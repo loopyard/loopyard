@@ -23,6 +23,8 @@ defmodule LoopyardRunner.Link do
   @silence_ms 50_000
   @backoff_min 500
   @backoff_max 10_000
+  # A link that has held this long is taken to be a good one.
+  @steady_ms 10_000
 
   def start_link(opts) do
     {name, opts} = Keyword.pop(opts, :name, __MODULE__)
@@ -50,6 +52,7 @@ defmodule LoopyardRunner.Link do
       status: nil,
       headers: [],
       heard_at: now(),
+      up_at: nil,
       backoff: @backoff_min
     }
 
@@ -124,7 +127,7 @@ defmodule LoopyardRunner.Link do
       {:ok, conn, ws} ->
         Logger.info("runner: attached to #{state.uri.host}:#{state.uri.port} as #{state.machine}")
 
-        %{state | conn: conn, ws: ws, backoff: @backoff_min, heard_at: now()}
+        %{state | conn: conn, ws: ws, heard_at: now(), up_at: now()}
         |> send_term({:hello, state.machine, Wire.version(), Procs.rows(), state.facts})
 
       {:error, conn, _reason} ->
@@ -191,9 +194,13 @@ defmodule LoopyardRunner.Link do
 
   # --- going down ---
 
+  # A link that held for a while is made again at once. One that keeps being
+  # closed as soon as it is made (something else is attached as this machine)
+  # is tried less and less often.
   defp drop(state, why) do
     Logger.warning("runner: link down (#{why}); processes keep running")
-    retry(state, nil)
+    steady? = state.up_at != nil and now() - state.up_at > @steady_ms
+    retry(%{state | up_at: nil, backoff: if(steady?, do: @backoff_min, else: state.backoff)}, nil)
   end
 
   defp retry(state, reason) do

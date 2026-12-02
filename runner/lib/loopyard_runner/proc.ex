@@ -76,10 +76,14 @@ defmodule LoopyardRunner.Proc do
     :exit, _ -> nil
   end
 
+  # The registry forgets a process a moment after it ends, so a name it still
+  # has is checked: the mothership must hear `gone`, not silence.
   defp cast(id, msg) do
-    case Registry.lookup(LoopyardRunner.Registry, id) do
-      [{pid, _}] -> GenServer.cast(pid, msg)
-      [] -> :gone
+    with [{pid, _}] <- Registry.lookup(LoopyardRunner.Registry, id),
+         true <- Process.alive?(pid) do
+      GenServer.cast(pid, msg)
+    else
+      _ -> :gone
     end
   end
 

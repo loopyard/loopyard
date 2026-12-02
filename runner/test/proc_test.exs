@@ -9,8 +9,20 @@ defmodule LoopyardRunner.ProcTest do
       Path.join(System.tmp_dir!(), "loopyard-runner-test-#{System.unique_integer([:positive])}")
 
     File.mkdir_p!(dir)
-    on_exit(fn -> File.rm_rf!(dir) end)
+    on_exit(fn -> remove(dir, 40) end)
     {:ok, dir: dir}
+  end
+
+  # A process that is being stopped as the test ends may still be writing here.
+  defp remove(dir, tries) do
+    case File.rm_rf(dir) do
+      {:error, _reason, _file} when tries > 0 ->
+        Process.sleep(50)
+        remove(dir, tries - 1)
+
+      _ ->
+        :ok
+    end
   end
 
   defp start(ctx, cmd, args, opts \\ []) do

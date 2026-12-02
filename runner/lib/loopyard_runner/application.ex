@@ -16,5 +16,7 @@ defmodule LoopyardRunner.Application do
   end
 
   defp link_children(nil), do: []
-  defp link_children(opts), do: [{LoopyardRunner.Link, opts}, LoopyardRunner.Vitals]
+
+  defp link_children(opts),
+    do: [LoopyardRunner.Single, {LoopyardRunner.Link, opts}, LoopyardRunner.Vitals]
 end
