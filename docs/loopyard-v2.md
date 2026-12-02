@@ -45,7 +45,7 @@ It is one command now. `loopyard server start` runs it from a single 12 MB file
 that holds the program and its Erlang runtime; `loopyard runner start` is the
 same file on another machine. What a person chooses is a flag, and nothing is
 read from environment variables. The instance on this Mac runs that way, and
-answered a real message through it. A hundred and four automated tests cover
+answered a real message through it. A hundred and six automated tests cover
 the same paths.
 
 There is a page for watching all of it, `/fleet`: every agent with its status,
@@ -55,9 +55,11 @@ working and has printed nothing); every account with its limit windows as bars,
 the agents on it and what was spent on it; every machine; and one sentence when
 another account is needed. It keeps itself current. Everything to watch has its
 own address, so a window can be torn off and left open: an agent is
-`/agents/<id>`, the fleet is `/fleet`, and the tab of each says what is
-happening ("shop · Needs you", "Fleet · 2 working") even while nobody is
-looking at it. Two windows on one agent both follow it live; anyone given the
+`/agents/<id>`, a sub-agent or a command left in the background inside it is
+`/agents/<id>/tasks/<call>`, the fleet is `/fleet`, and the tab of each says
+what is happening ("shop · Needs you", "Compute 17 times 3 · Running",
+"Fleet · 2 working") even while nobody is looking at it. An agent's page lists
+what is going on inside it under its bar, each a link to its page. Two windows on one agent both follow it live; anyone given the
 address and the password can follow along too.
 
 It is not yet in daily use. Not done: the second account's own token (its
@@ -445,7 +447,7 @@ the same session files, and any machine can use any account.
 **Between turns is not idle.** Claude can end its turn with a command still
 running and wait for it. The process then takes input, and the work is not
 finished. Loopyard keeps the list Claude reports (`background_tasks_changed`),
-shows such an agent as "Running in the background" rather than "Ready", and a
+shows such an agent as "In the background" rather than "Ready", and a
 move treats it as work in flight: no note is asked for (the conversation
 already holds everything Claude knew), but once the new process is up Claude is
 told which commands the move stopped and to start them again if still needed.
@@ -465,6 +467,22 @@ Claude reports about the limit windows.
 each agent, account and machine as they are now, on every change and every
 five seconds. Nothing new is kept on disk; spending is folded from the same
 record the conversation is.
+
+**A sub-agent's page is a reading too.** `/agents/<id>/tasks/<call>` is
+addressed by the id of the tool call that started the task. The agent's server
+picks the task's items out of the conversation it already holds
+(`Reader.part_of?/3`: what ran under that call, and later calls that name the
+task), and the page follows the same messages the agent's own page does. No
+process, store or topic was added for it. The reader keeps one map of tasks
+not yet over; "left in the background" and "going on now" are both read from
+it, where there used to be two lists.
+
+**Pages are compositions.** A page about one thing going on (an agent, a task)
+is `UI.focus`: the bar, the scrolling middle that keeps to the newest, the
+foot. A page of places is `UI.shell`. A run of conversation items is
+`Chat.items`. The agent page was hand-built before the task page needed the
+same shell; now both are the one component, so a fix to the layout at any
+width is made once.
 
 **One typeface: the system sans.** The first screens of V2 were set in a
 serif, following a stale comment in the Tailwind config. V1 used the system
@@ -504,9 +522,12 @@ browser at 375 px wide. No real phone has been used yet.
   page names the app. It is about the Mac's screen and Mac app windows only:
   a web page in a headless browser, the iOS Simulator and an app that draws
   itself are pictured without it, which is how every eval got its pictures.
-- **Inside an agent, nothing has its own address yet.** A sub-agent or a
-  command left in the background shows as a row in its agent's conversation,
-  not as a page of its own. Neither does a single account or machine.
+- **A background command's page does not show its output as it is written.**
+  Claude writes it to a file on the machine; the page shows the command, how
+  it stands, and each time Claude read or stopped it. Reading that file would
+  need a new, narrow request to the runner.
+- **A task cannot be stopped from its page.** Stopping is still the agent's.
+- **A single account or machine has no page of its own.**
 - **Following along means the one password.** There are no users and no
   watch-only link: whoever can open an agent's page can also type into it.
 - **Spending is counted per account only from records that say which account
