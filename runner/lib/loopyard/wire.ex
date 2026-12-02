@@ -20,6 +20,10 @@ defmodule Loopyard.Wire do
     * `{:peek, proc, ref, path}` — the end of the file a background command
       of that process writes its output to. The runner decides whether it is
       such a file (`LoopyardRunner.Peek`); `ref` comes back with the answer
+    * `{:unwelcome, wire}` — said instead of anything else to a runner whose
+      `hello` named another vocabulary version than the mothership's `wire`,
+      just before the link is closed. Adding it changed nothing for a runner
+      that is welcome, so the version did not move
 
   Runner to mothership:
 
@@ -94,6 +98,7 @@ defmodule Loopyard.Wire do
       when is_binary(proc) and is_binary(ref) and is_binary(path) and byte_size(path) <= 1024,
       do: true
 
+  def from_mothership?({:unwelcome, wire}) when is_integer(wire), do: true
   def from_mothership?(_), do: false
 
   @doc false

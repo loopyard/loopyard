@@ -185,6 +185,17 @@ defmodule LoopyardRunner.Link do
       else: send_term(state, {:gone, id})
   end
 
+  # This runner and the mothership are from different versions of Loopyard.
+  # It keeps asking, slowly: the mothership may be the one that changes.
+  defp act({:unwelcome, wire}, state) do
+    why =
+      "this runner speaks version #{Wire.version()} and the mothership speaks #{wire}. " <>
+        "Put the mothership's loopyard file on this machine and start the runner again"
+
+    if why != state.said, do: Logger.warning("runner: turned away: #{why}")
+    %{state | said: why, backoff: @backoff_max, up_at: nil}
+  end
+
   defp gone(:gone, id, state), do: send_term(state, {:gone, id})
   defp gone(_ok, _id, state), do: state
 

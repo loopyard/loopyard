@@ -196,6 +196,14 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, _view, html} = live(conn, "/machines")
     assert html =~ name
     refute html =~ "join-token"
+
+    # A runner that came with another version's words is said to need updating.
+    refute html =~ "Needs updating"
+    Machines.turned_away(machine.id, 1)
+    Machines.subscribe()
+    assert_receive {:machines, :changed}, 1_000
+    {:ok, _view, html} = live(conn, "/machines")
+    assert html =~ "Needs updating"
   end
 
   test "a Mac that may not look at its screen says which app to allow", %{conn: conn} do

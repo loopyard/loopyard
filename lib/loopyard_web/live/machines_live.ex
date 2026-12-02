@@ -142,8 +142,16 @@ defmodule LoopyardWeb.MachinesLive do
                   else: "text-brand-rose dark:text-brand-rose-bright"
                 )
               ]}>
-                {if m.attached, do: "Attached", else: "Offline"}
+                {cond do
+                  m.attached -> "Attached"
+                  m.outdated -> "Needs updating"
+                  true -> "Offline"
+                end}
               </span>
+            </p>
+            <p :if={m.outdated} class="text-meta text-neutral-700 dark:text-neutral-200">
+              Its runner is from another version of Loopyard and was turned away. Put this
+              version's loopyard file on that machine and start its runner again.
             </p>
             <p :if={m.attached} class="text-meta text-neutral-500 dark:text-neutral-400">
               {system(m.facts)}

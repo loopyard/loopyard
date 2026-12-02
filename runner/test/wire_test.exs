@@ -11,7 +11,8 @@ defmodule Loopyard.WireTest do
     {:stop, "p1"},
     {:ack, "p1", 7},
     {:resume, "p1", 0},
-    {:peek, "p1", "toolu_1", "/tmp/claude-501/x/tasks/b1.output"}
+    {:peek, "p1", "toolu_1", "/tmp/claude-501/x/tasks/b1.output"},
+    {:unwelcome, 4}
   ]
 
   @to_mothership [

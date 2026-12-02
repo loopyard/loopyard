@@ -32,6 +32,8 @@ defmodule Loopyard.Machines do
       %{
         machine: machine,
         attached: attached != nil,
+        # A runner that came with another version's vocabulary and was refused.
+        outdated: attached == nil and live({:turned_away, machine.id}) != nil,
         facts: attached[:facts] || %{},
         vitals: attached[:vitals]
       }
@@ -127,6 +129,9 @@ defmodule Loopyard.Machines do
 
   def vitals(id, report), do: GenServer.cast(__MODULE__, {:vitals, id, report})
 
+  @doc "A runner for `id` spoke vocabulary version `wire`, not ours, and was refused."
+  def turned_away(id, wire), do: GenServer.cast(__MODULE__, {:turned_away, id, wire})
+
   @doc "Send a term to a machine's runner. `:offline` when none is attached."
   def send_to(id, term) do
     case live(id) do
@@ -150,6 +155,7 @@ defmodule Loopyard.Machines do
     # A second runner for the same machine replaces the first.
     with %{pid: old} when old != pid <- live(id), do: send(old, :close)
     :ets.insert(@live, {id, %{pid: pid, ref: Process.monitor(pid), facts: facts, vitals: nil}})
+    :ets.delete(@live, {:turned_away, id})
     Loopyard.broadcast(@topic, {:machines, :changed})
     Loopyard.Agents.machine_attached(id, procs)
     {:reply, :ok, state}
@@ -158,10 +164,20 @@ defmodule Loopyard.Machines do
   def handle_call({:drop, id}, _from, state) do
     with %{pid: pid} <- live(id), do: send(pid, :close)
     :ets.delete(@live, id)
+    :ets.delete(@live, {:turned_away, id})
     {:reply, :ok, state}
   end
 
   @impl true
+  def handle_cast({:turned_away, id, wire}, state) do
+    if live({:turned_away, id}) != wire do
+      :ets.insert(@live, {{:turned_away, id}, wire})
+      Loopyard.broadcast(@topic, {:machines, :changed})
+    end
+
+    {:noreply, state}
+  end
+
   def handle_cast({:vitals, id, report}, state) do
     with %{} = attached <- live(id) do
       :ets.insert(@live, {id, %{attached | vitals: report}})

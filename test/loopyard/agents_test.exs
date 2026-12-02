@@ -601,4 +601,37 @@ defmodule Loopyard.AgentsTest do
     {:ok, _conn, responses} = Mint.WebSocket.stream(conn, message)
     assert {:status, ^ref, 403} = List.keyfind(responses, :status, 0)
   end
+
+  test "a runner from another version is told so, turned away, and the machine says why" do
+    {:ok, {machine, token}} = Machines.create("old-#{System.unique_integer([:positive])}")
+    on_exit(fn -> Machines.remove(machine.id) end)
+    Machines.subscribe()
+
+    {:ok, conn} = Mint.HTTP.connect(:http, "127.0.0.1", 4942, protocols: [:http1])
+
+    {:ok, conn, ref} =
+      Mint.WebSocket.upgrade(:ws, conn, "/runner/websocket", [{"x-loopyard-token", token}])
+
+    assert_receive {:tcp, _socket, _data} = message, 2_000
+    {:ok, conn, responses} = Mint.WebSocket.stream(conn, message)
+    {:status, ^ref, status} = List.keyfind(responses, :status, 0)
+    {:headers, ^ref, headers} = List.keyfind(responses, :headers, 0)
+    {:ok, conn, ws} = Mint.WebSocket.new(conn, ref, status, headers)
+
+    hello = Loopyard.Wire.encode({:hello, machine.name, Loopyard.Wire.version() - 1, [], %{}})
+    {:ok, ws, data} = Mint.WebSocket.encode(ws, {:binary, hello})
+    {:ok, conn} = Mint.WebSocket.stream_request_body(conn, ref, data)
+
+    assert_receive {:tcp, _socket, _data} = message, 2_000
+    {:ok, _conn, [{:data, ^ref, data}]} = Mint.WebSocket.stream(conn, message)
+    {:ok, _ws, [{:binary, frame} | _]} = Mint.WebSocket.decode(ws, data)
+
+    assert {:ok, {:unwelcome, Loopyard.Wire.version()}} ==
+             Loopyard.Wire.decode_from_mothership(frame)
+
+    assert_receive {:machines, :changed}, 2_000
+
+    assert %{attached: false, outdated: true} =
+             Enum.find(Machines.list(), &(&1.machine.id == machine.id))
+  end
 end

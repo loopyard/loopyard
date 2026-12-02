@@ -122,6 +122,7 @@ the connection is refused before a frame is read.
 | to runner | `input` | line number N for that process's stdin. Written once, in order, however often it is sent. |
 | to runner | `stop` | end the process and everything it started |
 | to runner | `peek` | the end of the file a background command of that process writes its output to |
+| to runner | `unwelcome` | said to a runner from another version, with the version the mothership speaks, just before the link is closed |
 | to runner | `ack` / `resume` | "I have stored output up to line N" / "send again everything after line N" |
 | to mothership | `hello` | which machine this is, the wire version, what is installed, and the processes it is running with their last line number |
 | to mothership | `started` / `start_failed` | the answer to `start` |
@@ -142,10 +143,13 @@ runner writes each number once and in order. So nothing is lost or done twice
 in either direction. A message the process ended without taking is not lost
 either: it goes to the next process, in the order it was sent.
 
-The two sides must speak the same wire version (now 3). A runner from an older
-build is refused. The one the mothership starts on its own machine is replaced
-at once; one on another machine has to be updated there, and the Machines page
-does not yet say why it is not attached.
+The two sides must speak the same wire version (now 3). A runner from another
+build is turned away. The one the mothership starts on its own machine is
+replaced at once. One on another machine has to be updated there: it is told
+which version the mothership speaks, writes that in its log with what to do,
+and asks again every ten seconds; the Machines page shows that machine as
+"Needs updating" until a runner of the right version attaches. The mothership
+does not send the new file to the machine.
 
 ### Accounts
 
@@ -573,8 +577,10 @@ browser at 375 px wide. No real phone has been used yet.
 - **A daemon outlives its agent.** A program that detaches itself is not in
   the process tree the runner remembers, so it keeps running after its agent's
   process is stopped or moved, and nothing in Loopyard lists it.
-- **An outdated runner on another machine is refused without a word** on the
-  Machines page; it just stays offline.
+- **An outdated runner is not updated for you.** The Machines page says it
+  needs updating and its own log says how, but the file has to be copied
+  there by hand. A runner built before `unwelcome` existed is only shown on
+  the page; its own log says no more than that the link was closed.
 - **Folder suggestions are this machine's.** They list the folders of the
   machine the mothership runs on, whichever machine the agent is for.
 - **A process that ends for any other reason is not picked up.** After a runner
