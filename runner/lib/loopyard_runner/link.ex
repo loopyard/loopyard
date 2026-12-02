@@ -53,6 +53,9 @@ defmodule LoopyardRunner.Link do
       headers: [],
       heard_at: now(),
       up_at: nil,
+      # The last reason given for not reaching the mothership, so that an
+      # outage is one line in the log, not one every few seconds.
+      said: nil,
       backoff: @backoff_min
     }
 
@@ -127,7 +130,7 @@ defmodule LoopyardRunner.Link do
       {:ok, conn, ws} ->
         Logger.info("runner: attached to #{state.uri.host}:#{state.uri.port} as #{state.machine}")
 
-        %{state | conn: conn, ws: ws, heard_at: now(), up_at: now()}
+        %{state | conn: conn, ws: ws, heard_at: now(), up_at: now(), said: nil}
         |> send_term({:hello, state.machine, Wire.version(), Procs.rows(), state.facts})
 
       {:error, conn, _reason} ->
@@ -204,10 +207,22 @@ defmodule LoopyardRunner.Link do
   end
 
   defp retry(state, reason) do
-    if reason, do: Logger.warning("runner: cannot reach the mothership: #{describe(reason)}")
+    why = reason && describe(reason)
+
+    if why && why != state.said,
+      do: Logger.warning("runner: cannot reach the mothership: #{why}; trying until it answers")
+
     if state.conn, do: Mint.HTTP.close(state.conn)
     Process.send_after(self(), :connect, state.backoff)
-    %{state | conn: nil, ref: nil, ws: nil, backoff: min(state.backoff * 2, @backoff_max)}
+
+    %{
+      state
+      | conn: nil,
+        ref: nil,
+        ws: nil,
+        said: why || state.said,
+        backoff: min(state.backoff * 2, @backoff_max)
+    }
   end
 
   defp describe(reason) when is_binary(reason), do: reason
