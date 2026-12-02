@@ -45,7 +45,7 @@ It is one command now. `loopyard server start` runs it from a single 12 MB file
 that holds the program and its Erlang runtime; `loopyard runner start` is the
 same file on another machine. What a person chooses is a flag, and nothing is
 read from environment variables. The instance on this Mac runs that way, and
-answered a real message through it. A hundred and ten automated tests cover
+answered a real message through it. A hundred and twelve automated tests cover
 the same paths.
 
 There is a page for watching all of it, `/fleet`: every agent with its status,
@@ -59,8 +59,12 @@ own address, so a window can be torn off and left open: an agent is
 `/agents/<id>/tasks/<call>`, the fleet is `/fleet`, and the tab of each says
 what is happening ("shop · Needs you", "Compute 17 times 3 · Running",
 "Fleet · 2 working") even while nobody is looking at it. An agent's page lists
-what is going on inside it under its bar, each a link to its page. Two windows on one agent both follow it live; anyone given the
-address and the password can follow along too.
+what is going on inside it under its bar, each a link to its page. Two
+windows on one agent both follow it live. Someone else can follow one agent
+without the password: its owner makes a watch link in the agent's panel,
+`/watch/<token>`, which shows the agent, its sub-agents and its background
+commands as they happen and has nothing on it that writes. The owner can end
+a link, and whoever has it open is turned away at once.
 
 It is not yet in daily use. Not done: the second account's own token (its
 sign-in was reached another way for the eval, see [Evals](#evals)), a real
@@ -479,6 +483,20 @@ process, store or topic was added for it. The reader keeps one map of tasks
 not yet over; "left in the background" and "going on now" are both read from
 it, where there used to be two lists.
 
+**Watching is a page with no way to act, not a switch.** A watch link opens
+`WatchLive` and the task page under `/watch/<token>`. Neither module has a
+single `handle_event`, so there is nothing a watcher's browser could send
+that would be acted on; a test holds that. The pages are built from the same
+components as the owner's (`UI.focus`, `Chat.items`), which take the address
+they hang off (`/agents/<id>` or `/watch/<token>`) and whether to show an
+open question without its buttons. The token is 32 random bytes, shown once
+and stored only as its SHA-256; it is checked when a page opens and again
+every time the agent changes, which is how ending a link reaches a page that
+is already open. The watch routes are their own live session outside the
+password gate, so nothing reachable from them leads to an owner's page
+without a new request that meets the gate. The token is a route parameter
+named `token`, which the log filter already blanks.
+
 **One file read, and a narrow one.** A background command writes its output
 to a file on its machine, and its page shows the end of it. That is the only
 time a runner reads a file because it was asked to, so the path never comes
@@ -542,8 +560,10 @@ browser at 375 px wide. No real phone has been used yet.
   re-read every two seconds while the page is open, not a stream.
 - **A task cannot be stopped from its page.** Stopping is still the agent's.
 - **A single account or machine has no page of its own.**
-- **Following along means the one password.** There are no users and no
-  watch-only link: whoever can open an agent's page can also type into it.
+- **A watch link is for one agent, and shows all of it.** Whoever has the
+  link sees the whole conversation, tool output included. There are still no
+  users: a link does not say who is watching, how many are, or when it was
+  last used, and there is no link for the fleet page.
 - **Spending is counted per account only from records that say which account
   a process started on.** Turns recorded before that was written count toward
   the agent and the total, not toward an account.
