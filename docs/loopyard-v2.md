@@ -34,15 +34,18 @@ Desktop, and the five evals below pass on real machines.
 It runs. On this Mac real Claude Code was driven from a phone-width browser: it
 answered, drew an image that showed inline in the chat, asked a two-part
 question that was answered from a card, and kept working through a restart of
-the mothership. One conversation was then carried back and forth between two
+the mothership. One conversation was carried back and forth between two
 different Claude accounts four times, on two different models, and finished its
-work. Sixty-six automated tests cover the same paths.
+work. Three agents then did real work from that same phone-width page, each in
+a folder that did not exist before: a Rails app with tests and a server, an
+iPhone app in the simulator, and a native Mac app, each showing its own
+screenshots in the chat. Seventy-six automated tests cover the same paths.
 
 It is not yet in daily use. Not done: the second account's own token (its
 sign-in was reached another way for the eval, see [Evals](#evals)), a real
-phone, the iOS and macOS screenshot evals, a second machine, running as a
-service. See [Evals](#evals) and [Known gaps](#known-gaps) for exactly what was
-and was not shown.
+phone, a second machine (Linux included), running as a service. See
+[Evals](#evals) and [Known gaps](#known-gaps) for exactly what was and was not
+shown.
 
 ## The model
 
@@ -141,7 +144,7 @@ does not yet say why it is not attached.
 
 ## How it is built
 
-Two Elixir projects in one repository: about 5,600 lines of code and 1,200 of tests.
+Two Elixir projects in one repository: about 5,900 lines of code and 1,600 of tests.
 
 **The runner** (`runner/`). One GenServer per OS process (`proc.ex`). It starts
 the program from a clean environment plus what the mothership gave, sends
@@ -243,6 +246,11 @@ Sanitized captures are in `test/fixtures/claude/`.
 | The permission mode is whatever the machine's Claude settings say (`bypassPermissions` on this Mac); Loopyard does not set it | observed |
 | An Erlang port reports a process's exit only once every holder of its stdout has closed it, so a background child hides its parent's death | observed; the runner watches the process itself |
 | Moving a working agent: from the interrupt to continuing on the other account took about 5 s, of which Claude's 1,000-character note took 3.4 s | observed once |
+| A folder Claude has never worked in is not asked about. The "do you trust this folder" question belongs to Claude Code's terminal screen; in the mode Loopyard uses there is none, and the process starts working at once | observed in three new folders. Choosing the folder when making the agent is the act of trust |
+| "Claude's default" is not one model: two agents made minutes apart on the same account got Opus 5.5 and Sonnet 5.5 | observed; the CLI decides, Loopyard shows which |
+| macOS decides whether a process may look at the screen by the app held responsible for it, and a detached runner is still the responsibility of whatever started the mothership (here the app whose shell ran `mix phx.server`). Without the permission `screencapture` fails with "could not create image from display"; asking whether it is allowed does not prompt | observed (`CGPreflightScreenCaptureAccess`, `responsibility_get_pid_responsible_for_pid`) |
+| `xcrun simctl io <device> screenshot` needs no such permission, and neither does an app drawing its own window into a file | observed |
+| A program that makes itself a daemon (the Rails server did, started "in the background" with a pid file) leaves the process tree at once and is not stopped when the agent's process is | observed; it had to be stopped by hand |
 | The exact shapes of the control protocol | not in the public docs; taken from runs and the Agent SDK's type definitions, so treat as version-dependent |
 
 ### Resume across accounts
@@ -397,9 +405,9 @@ browser at 375 px wide. No real phone has been used yet.
 
 | | Scenario | Status |
 |---|---|---|
-| E1 | Server development: change a small Rails app, run tests, show a browser screenshot on a phone. Also on an existing Linux server. | **Not run.** Shown in a real run: an agent ran commands and edited files in a folder, and an image it made showed inline. The runner has not been run on Linux. |
-| E2 | iOS: build a SwiftUI app, run it in the simulator, show the screenshot, change it, show again. | **Not run.** |
-| E3 | macOS: build and launch a native app, show its window. | **Not run.** Needs an answer to the Screen Recording question below. |
+| E1 | Server development: change a small Rails app, run tests, show a browser screenshot on a phone. Also on an existing Linux server. | **Passed on this Mac. Linux not run.** Real run, three messages: the agent made a Rails 8 app in a new folder and ran its tests (2 passing); started the server and showed a phone-sized screenshot taken with headless Chrome; then restyled the page, added a word count with tests (5 passing) and showed a new screenshot. It found by itself that the port it was given belonged to another project's server and used the next one. The runner has not been run on Linux. |
+| E2 | iOS: build a SwiftUI app, run it in the simulator, show the screenshot, change it, show again. | **Passed.** Real run, two messages: the agent wrote the app, made its own simulator (told not to touch the ones other work had booted, and it did not), built, installed, launched and showed the simulator's screenshot; then changed the counter and the button, rebuilt and showed the new one. It did not tap the button: nothing it had could tap in a simulator. |
+| E3 | macOS: build and launch a native app, show its window. | **Passed without a picture of the screen; a picture of the screen needs one permission.** Real run: the agent built and launched a SwiftUI app. `screencapture` failed, because the app responsible for the runner has no Screen Recording permission (see [What was measured](#what-was-measured)), and the agent said so. Asked to, it had the app draw its own window, title bar included, into a PNG after pressing its button three times, and that showed inline. The Machines page now says when a Mac may not look at its screen and which app to allow. Not done: a run with the permission granted. |
 | E4 | Continuity: start a long task, close the browser, reconnect; no lost output, no second execution. | **Passed for a mothership restart.** Real run: the mothership was down about 50 s while Claude finished a command; the answer it printed meanwhile arrived once, from the same process, and the open page reconnected and showed it. Tests cover a dropped link and a killed agent server. Restarting the runner ends its processes; the next message resumes the session (real run). |
 | E5 | Account move: two accounts, drain and move mid-task, move while idle, move after a forced stop. | **Passed across two real accounts, with a stand-in for the second one's token.** Real run: four moves of one conversation between the two accounts (between turns with background work, "Move now" mid-command, with a note mid-command), on Sonnet then Opus; the task was finished and the session never had to be rebuilt. See [Resume across accounts](#resume-across-accounts). Tests cover the same moves plus an account out of quota and a session that cannot be resumed. Not done: the second account through its own token, and an account that is really out of quota. |
 
@@ -412,6 +420,17 @@ browser at 375 px wide. No real phone has been used yet.
   warns about it, and what Claude prints when an account has no credit for a
   model has not been seen: the second account reported extra usage off for
   lack of credits, yet a one-word Fable turn on it went through.
+- **A Mac's screen cannot be pictured until one app is allowed to.** That is a
+  switch only the owner can flip, in System Settings. The Machines page names
+  the app. Until then an agent can still show a simulator, a headless browser,
+  or an app that draws itself.
+- **A daemon outlives its agent.** A program that detaches itself is not in
+  the process tree the runner remembers, so it keeps running after its agent's
+  process is stopped or moved, and nothing in Loopyard lists it.
+- **An outdated runner on another machine is refused without a word** on the
+  Machines page; it just stays offline.
+- **Folder suggestions are this machine's.** They list the folders of the
+  machine the mothership runs on, whichever machine the agent is for.
 - **A process that ends for any other reason is not picked up.** After a runner
   restart or a crash, work that was mid-turn or in the background stays
   stopped until the next message.
@@ -456,8 +475,9 @@ question tool. It has to exist: the CLI waits until it is answered.)
   pick one, ask, or keep a model per account?
 - Should a process that ended on its own, mid-work, be started again and told
   so without waiting for the owner?
-- Screenshots that need macOS Screen Recording permission: which process must
-  be granted it when the runner is started detached by the mothership.
+- When Loopyard runs as a service started by launchd, which name does macOS
+  show for it under Screen Recording? (Started from an app or a terminal, it is
+  that app.)
 - Does a copied, unsigned single-file runner run on macOS without a quarantine
   prompt.
 
@@ -466,6 +486,8 @@ question tool. It has to exist: the CLI waits until it is answered.)
 1. Run `claude setup-token` for the second account, paste it on the Accounts
    page, and repeat one move on that path.
 2. Reach it from a real phone.
+3. Run it as a service on this Mac and use it for a day of real work.
+4. A runner on a Linux machine, and E1 there.
 
 ## How to run
 
