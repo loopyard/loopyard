@@ -487,14 +487,16 @@ defmodule Loopyard.Claude.Reader do
     ended(r, item)
   end
 
+  # Not an error: nothing is asked of the person, and the next message starts
+  # Claude again where the conversation left off.
   defp note(r, %{"e" => "gone"} = entry),
     do:
       ended(r, [
         {:put,
          note_item(
            "n:#{entry["n"]}",
-           :error,
-           "The process was no longer running on the machine.",
+           :info,
+           "Claude was no longer running on the machine. The next message starts it again.",
            nil,
            entry
          )}
