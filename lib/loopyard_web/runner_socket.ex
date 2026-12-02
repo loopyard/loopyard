@@ -43,6 +43,10 @@ defmodule LoopyardWeb.RunnerSocket do
       Machines.attach(state.machine, self(), facts, procs)
       {:ok, %{state | attached: true}}
     else
+      # A runner from before the vocabulary changed. The one this mothership
+      # started itself is replaced at once; any other has to be updated where
+      # it runs.
+      Loopyard.LocalRunner.outdated(state.machine)
       {:stop, :normal, state}
     end
   end

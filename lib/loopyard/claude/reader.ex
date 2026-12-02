@@ -34,7 +34,13 @@ defmodule Loopyard.Claude.Reader do
             background: %{},
             turn_open: false,
             proc: :none,
-            pending: %{}
+            # A person's messages not yet handed to any process: entry => message.
+            pending: %{},
+            # The number of the last line written to the process that is up, and
+            # the lines the runner has not yet said it wrote:
+            # number => {entry to send again to the next process, or nil; message}.
+            input: 0,
+            flying: %{}
 
   @output_limit 30_000
 
@@ -43,11 +49,32 @@ defmodule Loopyard.Claude.Reader do
   def read(%__MODULE__{} = r, %{"k" => "raw"}), do: {up(r), []}
   def read(%__MODULE__{} = r, %{"k" => "in", "m" => %{} = m} = entry), do: sent(r, m, entry)
 
-  def read(%__MODULE__{} = r, %{"k" => "sent", "of" => n}),
-    do: {%{r | pending: Map.delete(r.pending, n), turn_open: true}, [{:turn, :open}]}
+  def read(%__MODULE__{} = r, %{"k" => "sent", "of" => n} = entry) do
+    r = fly(r, entry, n, r.pending[n])
+    {%{r | pending: Map.delete(r.pending, n), turn_open: true}, [{:turn, :open}]}
+  end
+
+  # The runner wrote the process's input up to line `x`.
+  def read(%__MODULE__{} = r, %{"k" => "taken", "x" => x}) when is_integer(x),
+    do: {%{r | flying: Map.reject(r.flying, fn {n, _} -> n <= x end)}, []}
 
   def read(%__MODULE__{} = r, %{"k" => "note"} = entry), do: note(r, entry)
   def read(%__MODULE__{} = r, _entry), do: {r, []}
+
+  # A line handed to the process that is up stays here until the runner says
+  # it wrote it. Lines from before input was numbered carry no number.
+  defp fly(r, %{"x" => x}, back, %{} = m) when is_integer(x),
+    do: %{r | input: x, flying: Map.put(r.flying, x, {back, m})}
+
+  defp fly(r, _entry, _back, _m), do: r
+
+  # The process is over, or another is starting. What a person said and the
+  # process never took goes to the next one; anything else it was owed (an
+  # answer, an interrupt, Loopyard's own asides) meant something only to it.
+  defp grounded(r) do
+    back = for {_x, {n, m}} <- r.flying, n != nil, into: %{}, do: {n, m}
+    %{r | flying: %{}, input: 0, pending: Map.merge(r.pending, back)}
+  end
 
   # A process is up once it has printed a line.
   defp up(%__MODULE__{proc: proc} = r) when proc in [:starting, :started],
@@ -60,6 +87,7 @@ defmodule Loopyard.Claude.Reader do
   defp sent(r, %{"type" => "user", "message" => %{"content" => content}} = m, entry) do
     n = entry["n"]
     r = if entry["d"] == false, do: %{r | pending: Map.put(r.pending, n, m)}, else: r
+    r = fly(r, entry, if(entry["ly"], do: nil, else: n), m)
 
     item =
       case entry["ly"] do
@@ -81,8 +109,8 @@ defmodule Loopyard.Claude.Reader do
 
   defp sent(
          r,
-         %{"type" => "control_response", "response" => %{"request_id" => rid} = response},
-         _entry
+         %{"type" => "control_response", "response" => %{"request_id" => rid} = response} = m,
+         entry
        ) do
     fields =
       case response["response"] do
@@ -99,10 +127,11 @@ defmodule Loopyard.Claude.Reader do
           %{status: :cancelled}
       end
 
+    r = fly(r, entry, nil, m)
     {%{r | asks: MapSet.delete(r.asks, rid)}, [{:patch, "ask:" <> rid, fields}]}
   end
 
-  defp sent(r, _m, _entry), do: {r, []}
+  defp sent(r, m, entry), do: {fly(r, entry, nil, m), []}
 
   defp ly("drain"), do: "Asked Claude for a note of where it is, before moving."
   defp ly("continue"), do: "Asked Claude to continue."
@@ -415,7 +444,8 @@ defmodule Loopyard.Claude.Reader do
 
   # --- what Loopyard itself did or saw ---
 
-  defp note(r, %{"e" => "starting"}), do: {%{r | proc: :starting, background: %{}}, []}
+  defp note(r, %{"e" => "starting"}),
+    do: {%{grounded(r) | proc: :starting, background: %{}}, []}
 
   defp note(r, %{"e" => "started"} = entry) do
     item =
@@ -509,7 +539,7 @@ defmodule Loopyard.Claude.Reader do
       for {{mid, index}, _text} <- r.live, do: {:patch, "m:#{mid}:#{index}", %{streaming: false}}
 
     r = %{
-      r
+      grounded(r)
       | proc: :none,
         turn_open: false,
         running: %{},

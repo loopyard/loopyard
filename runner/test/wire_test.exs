@@ -7,17 +7,18 @@ defmodule Loopyard.WireTest do
 
   @to_runner [
     {:start, "p1", @spec_},
-    {:input, "p1", "a line"},
+    {:input, "p1", 1, "a line"},
     {:stop, "p1"},
     {:ack, "p1", 7},
     {:resume, "p1", 0}
   ]
 
   @to_mothership [
-    {:hello, "mac", 1, [{"p1", 3, 4242}], %{"os" => "unix/darwin", "claude" => nil}},
+    {:hello, "mac", 2, [{"p1", 3, 4242}], %{"os" => "unix/darwin", "claude" => nil}},
     {:started, "p1", 4242},
     {:start_failed, "p1", "no such folder"},
     {:output, "p1", 1, ~s({"type":"system"})},
+    {:taken, "p1", 1},
     {:exited, "p1", 2, 0, ""},
     {:gone, "p1"},
     {:vitals, %{"load" => [0.5, 0.4, 0.3], "procs" => [%{"id" => "p1", "exited" => false}]}}
@@ -43,7 +44,10 @@ defmodule Loopyard.WireTest do
       {:eval, "System.halt()"},
       {:start, "p1", %{cmd: "x", args: [1], cwd: "/", env: %{}}},
       {:start, "p1", %{cmd: "x", args: [], cwd: "/", env: %{"A" => 1}}},
-      {:input, :p1, "x"},
+      {:input, :p1, 1, "x"},
+      # An input line without its number, as version 1 sent it.
+      {:input, "p1", "x"},
+      {:input, "p1", 0, "x"},
       {:ack, "p1", "7"},
       "just a string",
       nil

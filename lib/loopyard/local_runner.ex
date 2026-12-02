@@ -20,6 +20,14 @@ defmodule Loopyard.LocalRunner do
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
+  @doc "A runner that speaks an older vocabulary tried to attach as `machine`."
+  def outdated("local") do
+    if Process.whereis(__MODULE__), do: send(__MODULE__, :replace)
+    :ok
+  end
+
+  def outdated(_machine), do: :ok
+
   @impl true
   def init(nil) do
     Machines.local()
@@ -55,6 +63,17 @@ defmodule Loopyard.LocalRunner do
     # first), and the next look must come after it, not during it.
     Process.send_after(self(), :check, @check_ms)
     {:noreply, state}
+  end
+
+  # The runner left over from an older Loopyard cannot be talked to. It is
+  # ended here; the next look finds none and starts the current one.
+  def handle_info(:replace, state) do
+    with pid when is_integer(pid) <- alive() do
+      Logger.info("local runner #{pid} is from an older version; replacing it")
+      System.cmd("kill", [Integer.to_string(pid)], stderr_to_stdout: true)
+    end
+
+    {:noreply, %{state | unattached_since: nil}}
   end
 
   defp launch do

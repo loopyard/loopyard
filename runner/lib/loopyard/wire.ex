@@ -11,7 +11,9 @@ defmodule Loopyard.Wire do
 
     * `{:start, proc, spec}` — run `spec.cmd` with `spec.args` in `spec.cwd`
       with `spec.env` (on top of a clean base environment)
-    * `{:input, proc, data}` — a line for the process's stdin
+    * `{:input, proc, n, data}` — line `n` for the process's stdin. The
+      mothership numbers them from 1 and may send one more than once; the
+      runner writes each number once, in order
     * `{:stop, proc}` — end the process and everything it started
     * `{:ack, proc, seq}` — output up to `seq` is stored; the runner may drop it
     * `{:resume, proc, seq}` — send again everything after `seq`
@@ -23,6 +25,8 @@ defmodule Loopyard.Wire do
       per process) and what is installed (a map with string keys)
     * `{:started, proc, os_pid}` / `{:start_failed, proc, reason}`
     * `{:output, proc, seq, line}` — one line the process printed, untouched
+    * `{:taken, proc, n}` — input up to line `n` has been written to the
+      process; the mothership may stop keeping it
     * `{:exited, proc, seq, status, stderr_tail}` — the process ended; numbered
       in the same sequence as its output so it replays like a line
     * `{:gone, proc}` — the runner has no such process
@@ -32,7 +36,7 @@ defmodule Loopyard.Wire do
   `data` or `line`.
   """
 
-  @version 1
+  @version 2
 
   @type proc :: String.t()
   @type spec :: %{
@@ -73,7 +77,10 @@ defmodule Loopyard.Wire do
         Enum.all?(args, &is_binary/1) and
           Enum.all?(env, fn {k, v} -> is_binary(k) and is_binary(v) end)
 
-  def from_mothership?({:input, proc, data}) when is_binary(proc) and is_binary(data), do: true
+  def from_mothership?({:input, proc, n, data})
+      when is_binary(proc) and is_integer(n) and n > 0 and is_binary(data),
+      do: true
+
   def from_mothership?({:stop, proc}) when is_binary(proc), do: true
   def from_mothership?({:ack, proc, seq}) when is_binary(proc) and is_integer(seq), do: true
   def from_mothership?({:resume, proc, seq}) when is_binary(proc) and is_integer(seq), do: true
@@ -92,6 +99,8 @@ defmodule Loopyard.Wire do
   def from_runner?({:output, proc, seq, line})
       when is_binary(proc) and is_integer(seq) and is_binary(line),
       do: true
+
+  def from_runner?({:taken, proc, n}) when is_binary(proc) and is_integer(n) and n >= 0, do: true
 
   def from_runner?({:exited, proc, seq, status, tail})
       when is_binary(proc) and is_integer(seq) and is_integer(status) and is_binary(tail),

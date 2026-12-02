@@ -66,17 +66,44 @@ defmodule LoopyardRunner.ProcTest do
     {id, {:started, id, os_pid}} = start(ctx, "/bin/cat", [])
     assert os_pid > 1
 
-    Proc.input(id, "one")
+    Proc.input(id, 1, "one")
+    assert_receive {:taken, ^id, 1}, 2_000
     assert_receive {:output, ^id, 1, "one"}, 2_000
-    Proc.input(id, "two")
+    Proc.input(id, 2, "two")
+    assert_receive {:taken, ^id, 2}, 2_000
     assert_receive {:output, ^id, 2, "two"}, 2_000
 
     assert {id, 2, os_pid} in Procs.rows()
   end
 
+  test "a line of input is written once however often it is sent, and never out of order",
+       ctx do
+    {id, {:started, _, _}} = start(ctx, "/bin/cat", [])
+
+    Proc.input(id, 1, "one")
+    assert_receive {:taken, ^id, 1}, 2_000
+    assert_receive {:output, ^id, 1, "one"}, 2_000
+
+    # Sent again because the word that it was written never arrived.
+    Proc.input(id, 1, "one")
+    assert_receive {:taken, ^id, 1}, 2_000
+
+    # Ahead of a line that has not come: held back, and the count says so.
+    Proc.input(id, 3, "three")
+    assert_receive {:taken, ^id, 1}, 2_000
+    refute_receive {:output, ^id, _, _}, 200
+
+    Proc.input(id, 2, "two")
+    Proc.input(id, 3, "three")
+    assert_receive {:taken, ^id, 3}, 2_000
+    assert_receive {:output, ^id, 2, "two"}, 2_000
+    assert_receive {:output, ^id, 3, "three"}, 2_000
+    refute_receive {:output, ^id, _, _}, 200
+  end
+
   test "keeps output until acknowledged and sends it again on resume", ctx do
     {id, {:started, _, _}} = start(ctx, "/bin/cat", [])
-    for line <- ~w(a b c), do: Proc.input(id, line)
+    for {line, n} <- Enum.with_index(~w(a b c), 1), do: Proc.input(id, n, line)
 
     for {line, seq} <- Enum.with_index(~w(a b c), 1),
         do: assert_receive({:output, ^id, ^seq, ^line}, 2_000)
@@ -103,13 +130,14 @@ defmodule LoopyardRunner.ProcTest do
     assert_receive {:exited, ^id, 2, 3, ""}, 2_000
 
     # Input to a process that has ended is dropped, not a crash.
-    Proc.input(id, "too late")
+    Proc.input(id, 1, "too late")
+    refute_receive {:taken, ^id, _}, 200
     assert [{pid, _}] = Registry.lookup(LoopyardRunner.Registry, id)
     ref = Process.monitor(pid)
 
     Proc.ack(id, 2)
     assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
-    assert :gone == Proc.input(id, "nobody home")
+    assert :gone == Proc.input(id, 1, "nobody home")
   end
 
   test "stderr never mixes into the stream; its tail rides with the exit", ctx do
@@ -206,7 +234,7 @@ defmodule LoopyardRunner.ProcTest do
 
   test "vitals describe each process in plain data", ctx do
     {id, {:started, _, os_pid}} = start(ctx, "/bin/cat", [])
-    Proc.input(id, "x")
+    Proc.input(id, 1, "x")
     assert_receive {:output, ^id, 1, "x"}, 2_000
 
     report = LoopyardRunner.Vitals.report()

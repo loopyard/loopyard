@@ -8,8 +8,9 @@ defmodule LoopyardRunner.Link do
 
   While the link is down nothing is queued here: every process keeps its own
   unacknowledged output, and the mothership asks each one to resume once the
-  link is back. So this module holds no state worth saving, and losing it loses
-  nothing.
+  link is back. The mothership does the same for input, which it numbers and
+  sends again until told it was written. So this module holds no state worth
+  saving, and losing it loses nothing.
   """
   use GenServer
   require Logger
@@ -167,7 +168,7 @@ defmodule LoopyardRunner.Link do
   defp frame(_other, state), do: state
 
   defp act({:start, id, spec}, state), do: send_term(state, Procs.start(id, spec))
-  defp act({:input, id, data}, state), do: gone(Proc.input(id, data), id, state)
+  defp act({:input, id, n, data}, state), do: gone(Proc.input(id, n, data), id, state)
   defp act({:stop, id}, state), do: gone(Proc.stop(id), id, state)
   defp act({:resume, id, seq}, state), do: gone(Proc.resume(id, seq), id, state)
 

@@ -4,7 +4,9 @@ defmodule LoopyardRunner.Proc do
 
   Owns the port, numbers every line the process prints, and keeps those lines
   until the mothership acknowledges them, so a dropped connection or a
-  mothership restart loses nothing. It never looks inside a line.
+  mothership restart loses nothing. It never looks inside a line. Input is
+  numbered by the mothership; a number is written to the process once however
+  often it arrives, and the mothership is told how far the writing has got.
 
   Four measured facts shape this module (docs/loopyard-v2.md):
 
@@ -53,8 +55,8 @@ defmodule LoopyardRunner.Proc do
 
   def via(id), do: {:via, Registry, {LoopyardRunner.Registry, id}}
 
-  @doc "A line for the process's stdin."
-  def input(id, data), do: cast(id, {:input, data})
+  @doc "Line `n` for the process's stdin."
+  def input(id, n, data), do: cast(id, {:input, n, data})
   @doc "End the process and everything it started."
   def stop(id), do: cast(id, :stop)
   @doc "Output up to `seq` is stored upstream; drop it."
@@ -133,6 +135,8 @@ defmodule LoopyardRunner.Proc do
          stderr: stderr,
          seq: 0,
          acked: 0,
+         # How many lines of input have been written to the process.
+         taken: 0,
          buffer: :queue.new(),
          buffered: 0,
          partial: [],
@@ -160,6 +164,7 @@ defmodule LoopyardRunner.Proc do
       "id" => state.id,
       "os_pid" => state.os_pid,
       "seq" => state.seq,
+      "taken" => state.taken,
       "unacked_bytes" => state.buffered,
       "started_at" => state.started_at,
       "last_output_at" => state.last_output_at,
@@ -171,13 +176,23 @@ defmodule LoopyardRunner.Proc do
   end
 
   @impl true
-  def handle_cast({:input, _data}, %{exited: true} = state), do: {:noreply, state}
+  def handle_cast({:input, _n, _data}, %{exited: true} = state), do: {:noreply, state}
 
-  def handle_cast({:input, data}, state) do
+  def handle_cast({:input, n, data}, %{taken: taken} = state) when n == taken + 1 do
     Port.command(state.port, [data, "\n"])
-    {:noreply, state}
+    state.sink.({:taken, state.id, n})
+    {:noreply, %{state | taken: n}}
   rescue
+    # The port closed under it: the exit that follows says so.
     ArgumentError -> {:noreply, state}
+  end
+
+  # Written before (the word that it was never arrived), or ahead of a line
+  # that has not come yet. Either way nothing is written: the mothership is
+  # told where things stand and sends what is missing, in order.
+  def handle_cast({:input, _n, _data}, state) do
+    state.sink.({:taken, state.id, state.taken})
+    {:noreply, state}
   end
 
   def handle_cast(:stop, %{exited: true} = state), do: {:noreply, state}

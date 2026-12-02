@@ -81,12 +81,6 @@ defmodule Loopyard.Agents.Server do
           true -> :ready
         end,
       online: Machines.attached?(agent.machine_id),
-      # Lines recorded but not yet handed to a process: `{entry number, line}`.
-      queue:
-        for(
-          {n, message} <- Enum.sort(reader.pending),
-          do: {n, Claude.line(Artifacts.inline(id, message))}
-        ),
       requests: %{},
       models: [],
       model_now: nil,
@@ -132,7 +126,7 @@ defmodule Loopyard.Agents.Server do
 
   defp reconcile(state) do
     send_runner(state, {:resume, state.proc, state.seq})
-    state
+    resend(state)
   end
 
   # --- what the person does ---
@@ -235,7 +229,9 @@ defmodule Loopyard.Agents.Server do
 
     # Whatever it printed while nobody was listening is still held by the runner.
     send_runner(state, {:resume, proc, state.seq})
-    {:noreply, state |> hello() |> publish()}
+    # A start that is asked for twice is answered twice; hello is said once.
+    state = if state.reader.input == 0, do: hello(state), else: resend(state)
+    {:noreply, publish(state)}
   end
 
   def handle_cast({:runner, {:start_failed, proc, reason}}, %{proc: proc} = state) do
@@ -294,6 +290,16 @@ defmodule Loopyard.Agents.Server do
 
   def handle_cast({:runner, {:gone, proc}}, %{proc: proc} = state),
     do: {:noreply, state |> gone() |> publish()}
+
+  # The runner wrote input up to line `x`: those lines need not be kept.
+  def handle_cast({:runner, {:taken, proc, x}}, %{proc: proc} = state) do
+    state =
+      if Enum.any?(state.reader.flying, fn {n, _} -> n <= x end),
+        do: record(state, %{"k" => "taken", "x" => x}),
+        else: state
+
+    {:noreply, state}
+  end
 
   # Something about a process that is not this agent's current one.
   def handle_cast({:runner, {:exited, proc, seq, _status, _tail}}, state) do
@@ -458,26 +464,38 @@ defmodule Loopyard.Agents.Server do
   defp say(state, message, extra \\ %{}) do
     stored = Map.merge(%{"k" => "in", "m" => Artifacts.externalize(state.id, message)}, extra)
 
-    line = Claude.line(message)
-
-    if alive?(state) and send_runner(state, {:input, state.proc, line}) == :ok do
-      record(state, Map.put(stored, "d", true))
-    else
-      state = record(state, Map.put(stored, "d", false))
-      maybe_start(%{state | queue: state.queue ++ [{state.n, line}]})
-    end
+    if alive?(state),
+      do: write(state, Map.put(stored, "d", true), Claude.line(message)),
+      else: state |> record(Map.put(stored, "d", false)) |> maybe_start()
   end
 
   # A line that only means something to the process that is up now (an answer,
   # an interrupt). With no process it is dropped.
   defp tell(state, message) do
-    if alive?(state) do
-      state = record(state, %{"k" => "in", "m" => message, "d" => true})
-      send_runner(state, {:input, state.proc, Claude.line(message)})
-      state
-    else
-      state
+    if alive?(state),
+      do: write(state, %{"k" => "in", "m" => message, "d" => true}, Claude.line(message)),
+      else: state
+  end
+
+  # One line for the process's stdin. It is numbered and recorded before it is
+  # sent, and the reader keeps it (`flying`) until the runner says it wrote it.
+  # A link can die under a line without anyone noticing, so being sent proves
+  # nothing: whenever the runner comes back everything still flying is sent
+  # again, and the runner writes each number once.
+  defp write(state, entry, line) do
+    x = state.reader.input + 1
+    state = record(state, Map.put(entry, "x", x))
+    send_runner(state, {:input, state.proc, x, line})
+    state
+  end
+
+  defp resend(state) do
+    for {x, {_back, message}} <- Enum.sort(state.reader.flying) do
+      line = Claude.line(Artifacts.inline(state.id, message))
+      send_runner(state, {:input, state.proc, x, line})
     end
+
+    state
   end
 
   # A request to the CLI whose answer is expected.
@@ -495,34 +513,34 @@ defmodule Loopyard.Agents.Server do
   defp hello(state) do
     {request_id, message} = Claude.request("initialize", %{"hooks" => nil})
 
-    state =
-      record(%{state | requests: Map.put(state.requests, request_id, :initialize)}, %{
-        "k" => "in",
-        "m" => message,
-        "d" => true
-      })
-
-    send_runner(state, {:input, state.proc, Claude.line(message)})
-    state
+    write(
+      %{state | requests: Map.put(state.requests, request_id, :initialize)},
+      %{"k" => "in", "m" => message, "d" => true},
+      Claude.line(message)
+    )
   end
 
-  defp flush_queue(%{queue: []} = state), do: state
-
+  # What people said while no process was up (the reader's `pending`) goes to
+  # the one that now is, oldest first.
   defp flush_queue(state) do
-    Enum.reduce(state.queue, %{state | queue: []}, fn {n, line} = kept, state ->
-      case send_runner(state, {:input, state.proc, line}) do
-        :ok -> record(state, %{"k" => "sent", "of" => n})
-        :offline -> %{state | queue: state.queue ++ [kept]}
-      end
-    end)
+    if Machines.attached?(state.agent.machine_id) do
+      state.reader.pending
+      |> Enum.sort()
+      |> Enum.reduce(state, fn {n, message}, state ->
+        line = Claude.line(Artifacts.inline(state.id, message))
+        write(state, %{"k" => "sent", "of" => n}, line)
+      end)
+    else
+      state
+    end
   end
 
   defp send_runner(state, term), do: Machines.send_to(state.agent.machine_id, term)
 
   # --- the process ---
 
-  defp maybe_start(%{proc: nil, phase: :idle, queue: [_ | _], move: nil} = state),
-    do: start(state)
+  defp maybe_start(%{proc: nil, phase: :idle, move: nil} = state),
+    do: if(map_size(state.reader.pending) > 0, do: start(state), else: state)
 
   defp maybe_start(state), do: state
 
@@ -799,7 +817,7 @@ defmodule Loopyard.Agents.Server do
       online: state.online,
       moving: state.move && state.move.to,
       at: state.at,
-      queued: length(state.queue),
+      queued: map_size(state.reader.pending),
       # Commands Claude left running after its turn ended.
       background: map_size(state.reader.background)
     }

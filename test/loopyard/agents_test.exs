@@ -261,6 +261,96 @@ defmodule Loopyard.AgentsTest do
     assert %{status: %{queued: 0}} = Agents.view(agent.id)
   end
 
+  describe "a link that dies under a message" do
+    # The machine still looks attached (the mothership has not noticed the
+    # socket is gone), so the line is sent and goes nowhere.
+    defp lose_the_link(ctx) do
+      :sys.suspend(Loopyard.Machines)
+      on_exit(fn -> :sys.resume(Loopyard.Machines) end)
+      stop_supervised!(LoopyardRunner.Link)
+      Process.sleep(150)
+      assert Machines.attached?(ctx.machine.id)
+    end
+
+    defp link_again(ctx) do
+      :sys.resume(Loopyard.Machines)
+      eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
+      start_supervised!({LoopyardRunner.Link, ctx.link})
+    end
+
+    test "the message is delivered when the runner is back, once", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "hello")
+      ready(agent.id)
+
+      lose_the_link(ctx)
+      :ok = Agents.send_message(agent.id, "are you there")
+      # Recorded as sent, which is all that could be known.
+      assert %{phase: :working, queued: 0} = Agents.view(agent.id).status
+      Process.sleep(300)
+      assert answers(agent.id, "turn 2") == []
+
+      link_again(ctx)
+      eventually(fn -> answers(agent.id, "turn 2") != [] end, "the answer to the lost message")
+      ready(agent.id)
+
+      assert [_once] = answers(agent.id, "turn 2")
+      assert Agents.get(agent.id).incarnation == 1
+      assert ["hello", "are you there"] == Enum.map(items(agent.id, :user), & &1.text)
+    end
+
+    test "a line that arrives twice is written to Claude once", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "hello")
+      ready(agent.id)
+      eventually(fn -> answers(agent.id, "turn 1") != [] end, "the first answer")
+
+      # Line 2 was the message above (line 1 is Loopyard's own hello).
+      again = Loopyard.Claude.line(Loopyard.Claude.user("hello"))
+      proc = Agents.proc_id(Agents.get(agent.id))
+      :ok = Machines.send_to(ctx.machine.id, {:input, proc, 2, again})
+      :ok = Agents.send_message(agent.id, "next")
+      eventually(fn -> answers(agent.id, "turn 2") != [] end, "the next answer")
+      ready(agent.id)
+
+      assert [_, _] = answers(agent.id, "echo:")
+      assert answers(agent.id, "turn 3") == []
+    end
+
+    test "what a process never took goes to the next process, in order", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "hello")
+      ready(agent.id)
+      proc = Agents.proc_id(Agents.get(agent.id))
+      {^proc, _seq, os_pid} = Enum.find(LoopyardRunner.Procs.rows(), &(elem(&1, 0) == proc))
+
+      lose_the_link(ctx)
+      :ok = Agents.send_message(agent.id, "never arrived")
+      System.cmd("kill", ["-9", Integer.to_string(os_pid)])
+      link_again(ctx)
+
+      # The process is gone and the message is back to waiting. Nothing is
+      # started for it by itself: a process that dies as it starts must not loop.
+      eventually(
+        fn -> match?(%{phase: :idle, queued: 1}, Agents.view(agent.id).status) end,
+        "the message waiting again"
+      )
+
+      :ok = Agents.send_message(agent.id, "and this")
+
+      eventually(
+        fn -> length(answers(agent.id, "echo:")) == 3 end,
+        "both messages answered by the next process"
+      )
+
+      assert Agents.get(agent.id).incarnation == 2
+      assert %{queued: 0} = Agents.view(agent.id).status
+
+      assert ["hello", "never arrived", "and this"] ==
+               Enum.map(items(agent.id, :user), & &1.text)
+    end
+  end
+
   describe "moving to another account" do
     test "while nothing runs: the next start is on the other account, same session", ctx do
       agent = agent(ctx)
