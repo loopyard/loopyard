@@ -39,11 +39,19 @@ different Claude accounts four times, on two different models, and finished its
 work. Three agents then did real work from that same phone-width page, each in
 a folder that did not exist before: a Rails app with tests and a server, an
 iPhone app in the simulator, and a native Mac app, each showing its own
-screenshots in the chat. Seventy-six automated tests cover the same paths.
+screenshots in the chat.
+
+It is one command now. `loopyard server start` runs it from a single 12 MB file
+that holds the program and its Erlang runtime; `loopyard runner start` is the
+same file on another machine. What a person chooses is a flag, and nothing is
+read from environment variables. The instance on this Mac runs that way, and
+answered a real message through it. Ninety-two automated tests cover the same
+paths.
 
 It is not yet in daily use. Not done: the second account's own token (its
 sign-in was reached another way for the eval, see [Evals](#evals)), a real
-phone, a second machine (Linux included), running as a service. See
+phone, a second machine (Linux included), a file that runs on machines other
+than this one, starting by itself at login. See
 [Evals](#evals) and [Known gaps](#known-gaps) for exactly what was and was not
 shown.
 
@@ -144,7 +152,7 @@ does not yet say why it is not attached.
 
 ## How it is built
 
-Two Elixir projects in one repository: about 5,900 lines of code and 1,600 of tests.
+Two Elixir projects in one repository: about 6,700 lines of code and 1,750 of tests.
 
 **The runner** (`runner/`). One GenServer per OS process (`proc.ex`). It starts
 the program from a clean environment plus what the mothership gave, sends
@@ -157,7 +165,7 @@ dials the mothership and reconnects; processes keep running while it is down.
 **The mothership** (repository root).
 
 - `lib/loopyard/store.ex`: accounts, machines and agents as small JSON files
-  under `LOOPYARD_HOME` (default `~/.loopyard2`, mode 0700), cached in memory.
+  under the home (`--home`, default `~/.loopyard2`, mode 0700), cached in memory.
   No database.
 - `lib/loopyard/agents/log.ex`: each agent's record, `agents/<id>/log.jsonl`,
   appended and never rewritten. Every line Claude printed, every line Loopyard
@@ -197,9 +205,12 @@ Each step has a time limit (20 s, 3 min, 20 s) after which the next is forced.
 If the CLI cannot find the session, a new one is started and handed Loopyard's
 own record of the conversation.
 
-**What keeps it safe.** It listens on loopback unless `LOOPYARD_BIND` says
-otherwise, and then refuses to start without `LOOPYARD_PASSWORD`, which every
-page asks for. Tokens are in owner-only files, are passed in a process's
+**What keeps it safe.** It listens on loopback unless `--bind` says otherwise,
+and then does not start until a password is set, which every page asks for.
+The password is typed at a prompt that does not show it and is kept as a
+salted, stretched hash (`lib/loopyard/password.ex`); it is never a flag, and
+neither is a runner's join token, because a command line shows in the process
+list and stays in shell history. Tokens are in owner-only files, are passed in a process's
 environment and nowhere else, and a form field named `token` is never logged.
 What Claude writes is rendered as Markdown with raw HTML shown as text and
 script links emptied. Pages may load nothing from other sites, so an image
@@ -251,6 +262,10 @@ Sanitized captures are in `test/fixtures/claude/`.
 | macOS decides whether a process may look at the screen by the app held responsible for it, and a detached runner is still the responsibility of whatever started the mothership (here the app whose shell ran `mix phx.server`). Without the permission `screencapture` fails with "could not create image from display"; asking whether it is allowed does not prompt | observed (`CGPreflightScreenCaptureAccess`, `responsibility_get_pid_responsible_for_pid`) |
 | `xcrun simctl io <device> screenshot` needs no such permission, and neither does an app drawing its own window into a file | observed |
 | A program that makes itself a daemon (the Rails server did, started "in the background" with a pid file) leaves the process tree at once and is not stopped when the agent's process is | observed; it had to be stopped by hand |
+| Burrito's repository is archived (read-only) | observed 2026-12-02 through GitHub's API; version 1.6.0 from July 2026 is still on Hex |
+| The packed file is 11.9 MB and unpacks to 32 MB. A short command (`loopyard version`) took 0.7, 1.5 and 2.0 s loading code when first used, against 2.0, 4.1 and 6.8 s loading all of it first | observed, three alternating runs while this Mac was under very heavy load from other work; it now loads on first use |
+| Erlang from Homebrew links its crypto library to Homebrew's own OpenSSL, so a file packed on this Mac starts only where `openssl@3` from Homebrew is installed | observed (`otool -L` on `crypto.so`) |
+| A line can be read without showing it by putting the terminal in raw mode (`shell:start_interactive({noshell, raw})`), which works only when `TERM` is set; `io:get_password` does not work under `-noshell` | observed on OTP 29 |
 | The exact shapes of the control protocol | not in the public docs; taken from runs and the Agent SDK's type definitions, so treat as version-dependent |
 
 ### Resume across accounts
@@ -338,8 +353,8 @@ remote inspection is limited to what the runner reports.
 too thin.
 
 **Erlang terms on the wire, Elixir on both ends, one codebase.** No JSON schema
-to invent or keep in step. A single-file runner (Burrito) is planned for the
-second machine; untested here.
+to invent or keep in step. The runner is not a second program to ship: it is
+the same file as the server, started with `loopyard runner start`.
 
 **The runner is dumb.** It carries lines. Understanding a harness is one module
 on the mothership, so improving how Claude's stream is read never needs runners
@@ -374,12 +389,38 @@ there is one definition of it. The runner starts idle inside the mothership
 unless given a URL. The tests use that to run the real runner link in the test
 VM against the real endpoint.
 
-**The local runner is a separate, detached program** started by the mothership
+**The local runner is a separate, detached process** started by the mothership
 (`lib/loopyard/local_runner.ex`) and left running. It owns the processes, so it
-has to outlive a mothership restart.
+has to outlive a mothership restart. From the packed file it is that same file
+run as `loopyard runner start`; from a checkout it is `mix runner` in `runner/`.
 
-**One front door.** Loopback by default, a password on every page when it is
-not. No user accounts: there is one owner.
+**One command, and flags.** `loopyard server start|stop|password` and
+`loopyard runner start` (`lib/loopyard/cli.ex`, `runner/lib/loopyard_runner/cli.ex`).
+The program decides what to become when it starts (`application.ex`). Settings
+used to be environment variables because that was the least work under
+`mix phx.server`; there are none now. `mix loopyard ...` and `mix runner ...`
+take the same words from a checkout.
+
+**Packed by a short script of our own, not Burrito.** Burrito was the first
+choice. Its repository was archived on 2026-12-01, the day before this was
+built; it needs one exact old version of Zig to build; and it deletes older
+unpacked copies when a new version first runs, which here would pull the
+program out from under a runner that is still working. `rel/launcher.sh` is 53
+lines of shell placed in front of a compressed `mix release`: the first run
+unpacks to `~/.local/share/loopyard/<version>-<hash>` and every run after
+starts from there. A new build removes older copies except one that something
+is still running from. `MIX_ENV=prod mix package` builds it into `dist/`.
+*Would change if:* a maintained packer appears that also brings its own
+runtime for other systems, or Windows matters.
+
+**One server per home.** The server listens on a socket file in its home
+(`LoopyardRunner.Single`, the same guard the runner uses). A second
+`server start` on that home is refused, and `server stop` asks over that
+socket, so nothing depends on process ids.
+
+**One front door.** Loopback by default, a password on every page once one is
+set, and one must be set before it listens anywhere else. No user accounts:
+there is one owner, and the user name the browser asks for is not looked at.
 
 **An account is a token and nothing else.** A signed-in Claude config directory
 would also work as an account on the machine that has it, and would have saved
@@ -437,21 +478,38 @@ browser at 375 px wide. No real phone has been used yet.
 - **Permission mode** is not Loopyard's to set yet. An agent runs with the
   machine's own Claude settings; where those ask, the request shows as a card.
 - **No real phone yet.** The iOS keyboard, safe areas and the home-screen app
-  are untested. Reaching it from a phone needs `LOOPYARD_BIND` on a private
-  network address and a password.
-- **Not a service.** It is run with `mix phx.server` in development mode.
+  are untested. Reaching it from a phone is `loopyard server password` once,
+  then `loopyard server start --bind` with an address the phone can reach.
+  That path was checked from this Mac's own network address (refused without
+  the password, served with it), not from a phone. Tailscale is installed here
+  but was not connected.
+- **The packed file is for this Mac.** It is built for macOS on Apple silicon
+  and carries Homebrew's Erlang, which needs Homebrew's OpenSSL at run time.
+  A file for other people needs an Erlang with OpenSSL built in, and a Linux
+  build needs to be made on Linux. It is not signed, and what macOS says about
+  a copy downloaded with a browser is untested.
+- **Nothing starts it at login.** It runs in the foreground from
+  `loopyard server start` until Ctrl-C or `loopyard server stop`.
+- **Ctrl-C is immediate.** For the server nothing is lost: records are written
+  as they happen and the runner keeps the agents. A runner started by hand and
+  stopped with Ctrl-C does not get to end its agents' process trees;
+  `loopyard server stop --agents` and an ordinary `kill` do.
+- **A remote runner has no stop command.** `server stop --agents` stops this
+  machine's runner only.
 - **The folder picker lists folder names** in the owner's home directory to
   whoever can open the page.
 - **A conversation shows its last 400 items**; there is no way to scroll
   further back or search.
-- **Two runner tests are sensitive to timing** and failed about one run in
-  fifteen while this Mac was under very heavy load from other work.
+- **Some tests are sensitive to timing.** With this Mac's load average near
+  1,000 from other work, up to nine runner tests and one mothership test
+  failed in a run and passed in the next.
 - **In the move panel on a phone** a long account name is cut short when both
   buttons show.
 
 ## Deferred
 
-Other machines (VM, Docker, Fly, Linux) and the single-file runner; Codex;
+Other machines (VM, Docker, Fly, Linux); a signed build, an installer or a
+Homebrew formula; starting at login; Codex;
 tunnels to dev servers; the waiting-on-you inbox and push; automatic account
 rotation; a sub-agent tree beyond nested rows; moving an agent between
 machines; a guided `claude setup-token` sign-in; a model per account.
@@ -478,44 +536,62 @@ question tool. It has to exist: the CLI waits until it is answered.)
 - When Loopyard runs as a service started by launchd, which name does macOS
   show for it under Screen Recording? (Started from an app or a terminal, it is
   that app.)
-- Does a copied, unsigned single-file runner run on macOS without a quarantine
-  prompt.
+- Does the packed file, downloaded with a browser on another Mac, run without
+  a quarantine prompt? (It is a script followed by data, not a signed program.)
 
 ## Next action
 
-1. Run `claude setup-token` for the second account, paste it on the Accounts
+1. Reach it from a real phone: `loopyard server password`, then
+   `loopyard server start --bind` with this Mac's Tailscale or Wi-Fi address.
+2. Run `claude setup-token` for the second account, paste it on the Accounts
    page, and repeat one move on that path.
-2. Reach it from a real phone.
-3. Run it as a service on this Mac and use it for a day of real work.
-4. A runner on a Linux machine, and E1 there.
+3. Make the file run on other machines: pack it with an Erlang that has
+   OpenSSL built in, and build it on Linux. Then a runner on Linux, and E1
+   there.
+4. Use it for a day of real work.
 
 ## How to run
+
+```bash
+loopyard server start
+```
+
+Then open http://localhost:4040. It starts its own runner for this machine
+(log: `~/.loopyard2/runner.log`). Add an account on the Accounts page, make an
+agent, send it a message.
+
+| Command | |
+|---|---|
+| `loopyard server start` | run it here. `--port 4040`; `--home ~/.loopyard2` (accounts, tokens, machines, every agent's record); `--bind ADDRESS` to let other devices in |
+| `loopyard server stop` | stop it. Agents keep working and are there when it starts again; `--agents` stops them too |
+| `loopyard server password` | set or change the password every page asks for. Needed before `--bind` |
+| `loopyard runner start --url URL --name NAME` | let a server on another machine run agents on this one. It asks for the join token the first time and keeps it |
+
+From a phone: set a password, then start with `--bind` and an address of this
+machine that the phone can reach (its Tailscale address, its Wi-Fi address, or
+`0.0.0.0` for all of them). The start-up message lists the addresses to open.
+
+Another machine: add it on the Machines page, which shows the command to run
+there and, once, the join token to paste when that command asks.
+
+**Building the file.**
 
 ```bash
 mix setup
 ```
 
 ```bash
-mix phx.server
+MIX_ENV=prod mix package
 ```
 
-Then open http://localhost:4040. `mix setup` fetches dependencies for the app
-and the runner and builds the page assets. The mothership starts its own runner
-for this machine (log: `~/.loopyard2/runner.log`). Add an account on the
-Accounts page, make an agent, send it a message.
+That writes `dist/loopyard-macos-arm64` (named for the system it was built
+on). Copy it to a folder on the `PATH` as `loopyard`. `mix setup` fetches
+dependencies for the app and the runner and builds the page assets.
 
-In a checkout where another server holds `_build`, put
-`MIX_BUILD_PATH=$PWD/_build/dev` in front of both commands.
-
-| Setting | Default | |
-|---|---|---|
-| `LOOPYARD_PORT` | 4040 | |
-| `LOOPYARD_HOME` | `~/.loopyard2` | accounts, tokens, machines, every agent's record |
-| `LOOPYARD_BIND` | 127.0.0.1 | an address on a private network to reach it from a phone; needs the next one |
-| `LOOPYARD_PASSWORD` | none | asked for on every page (user `loopyard`) |
-
-Another machine: add it on the Machines page, which shows a join token once
-and the command to start a runner there with it.
+**From a checkout**, without packing: `mix loopyard server start` takes the
+same words, and `mix phx.server` runs it with code reloading. In a checkout
+where another server holds `_build`, put `MIX_BUILD_PATH=$PWD/_build/dev` in
+front.
 
 Tests:
 
