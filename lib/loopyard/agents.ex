@@ -128,6 +128,16 @@ defmodule Loopyard.Agents do
   @doc "One sub-agent or background command of an agent, by the id of the call that started it, or nil."
   def task(id, tool), do: call(id, {:task, tool})
 
+  @doc """
+  Ask the agent's machine for the end of a background command's output.
+  The answer comes to whoever follows the agent, as `{:task_output, tool,
+  text | nil}`; nothing comes if Claude is not running there.
+  """
+  def peek(id, tool) do
+    with {:ok, pid} <- ensure(id), do: GenServer.cast(pid, {:peek, tool})
+    :ok
+  end
+
   @doc "Say something to an agent. `images` are `%{media_type:, data:}` with base64 data."
   def send_message(id, text, images \\ []), do: call(id, {:send, text, images})
 

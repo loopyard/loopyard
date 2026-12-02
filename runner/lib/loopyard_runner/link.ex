@@ -16,7 +16,7 @@ defmodule LoopyardRunner.Link do
   require Logger
 
   alias Loopyard.Wire
-  alias LoopyardRunner.{OS, Proc, Procs}
+  alias LoopyardRunner.{OS, Peek, Proc, Procs}
 
   @ping_ms 15_000
   # Nothing heard for this long (pongs included) means the link is dead even
@@ -175,6 +175,14 @@ defmodule LoopyardRunner.Link do
   defp act({:ack, id, seq}, state) do
     Proc.ack(id, seq)
     state
+  end
+
+  # Only for a process this runner is running: a file is never read for a
+  # name it does not know.
+  defp act({:peek, id, ref, path}, state) do
+    if Proc.here?(id),
+      do: send_term(state, {:peeked, id, ref, Peek.tail(path)}),
+      else: send_term(state, {:gone, id})
   end
 
   defp gone(:gone, id, state), do: send_term(state, {:gone, id})

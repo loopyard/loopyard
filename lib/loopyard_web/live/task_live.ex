@@ -13,18 +13,23 @@ defmodule LoopyardWeb.TaskLive do
 
   alias Loopyard.{Agents, Claude.Reader}
 
+  @peek_ms 2_000
+
   @impl true
   def mount(%{"id" => id, "task" => tool}, _session, socket) do
     with true <- Loopyard.id?(id),
          true <- tool =~ ~r/\A[A-Za-z0-9_-]{1,128}\z/,
          %{agent: %{archived: false}, head: _} = view <- Agents.task(id, tool) do
-      if connected?(socket), do: Agents.subscribe(id)
+      if connected?(socket) do
+        Agents.subscribe(id)
+        send(self(), :peek)
+      end
 
       {:ok,
        socket
        # Something still going is followed; something over is read from the top.
-       |> assign(id: id, tool: tool, agent: view.agent)
-       |> assign(follow: view.head.task.status in ["running", "pending"])
+       |> assign(id: id, tool: tool, agent: view.agent, output: nil)
+       |> assign(follow: going?(view.head), timer: nil)
        |> head(view.head)
        |> stream_configure(:items, dom_id: &dom_id/1)
        |> stream(:items, Enum.map(view.items, &flat/1))}
@@ -54,6 +59,12 @@ defmodule LoopyardWeb.TaskLive do
     {:noreply,
      Enum.reduce(items, socket, fn
        %{id: "t:" <> ^tool, task: %{}} = item, socket ->
+         # What it printed last is read once more when it ends, and its file
+         # may only now be known.
+         if going?(socket.assigns.head) != going?(item) or
+              socket.assigns.head.task[:output_file] != item.task[:output_file],
+            do: send(self(), :peek)
+
          head(socket, item)
 
        item, socket ->
@@ -70,7 +81,31 @@ defmodule LoopyardWeb.TaskLive do
     end
   end
 
+  # A background command's output is read from its machine every two
+  # seconds while it runs and someone has this page open.
+  def handle_info(:peek, socket) do
+    %{id: id, tool: tool, head: head} = socket.assigns
+    if socket.assigns.timer, do: Process.cancel_timer(socket.assigns.timer)
+
+    timer =
+      if is_binary(head.task[:output_file]) do
+        Agents.peek(id, tool)
+        if going?(head), do: Process.send_after(self(), :peek, @peek_ms)
+      end
+
+    {:noreply, assign(socket, timer: timer)}
+  end
+
+  def handle_info({:task_output, tool, tail}, %{assigns: %{tool: tool}} = socket)
+      when is_binary(tail),
+      do: {:noreply, assign(socket, output: plain(tail))}
+
   def handle_info(_other, socket), do: {:noreply, socket}
+
+  defp going?(%{task: %{status: status}}), do: status in ["running", "pending"]
+
+  # Colour and cursor codes mean nothing on a page.
+  defp plain(text), do: String.replace(text, ~r/\e\[[0-9;?]*[A-Za-z]/, "")
 
   # --- wording ---
 
@@ -131,6 +166,16 @@ defmodule LoopyardWeb.TaskLive do
           :if={!@head.task.agent}
           class="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-meta"
         >{asked(@head)}</pre>
+      </.part>
+      <.part :if={@output} label="Output">
+        <p :if={@output == ""} class="text-body text-neutral-500 dark:text-neutral-400">
+          Nothing printed yet.
+        </p>
+        <pre
+          :if={@output != ""}
+          id="output"
+          class="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded bg-black/5 p-2 font-mono text-meta dark:bg-white/10"
+        >{@output}</pre>
       </.part>
       <.part label={if @head.task.agent, do: "What it did", else: "Claude's checks on it"}>
         <.items id="items" items={@streams.items} agent_id={@id}>

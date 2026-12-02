@@ -177,8 +177,11 @@ defmodule Loopyard.Claude.ReaderTest do
     assert Reader.background(result.reader) == []
     assert Reader.going(result.reader) == []
 
-    assert %{task: %{agent: false, shown: true, status: "killed"}} =
-             Enum.find(kind(result, :tool), & &1.task)
+    assert %{task: %{agent: false, shown: true, status: "killed", output_file: file}} =
+             Enum.find(kind(result, :tool), &(&1.task && &1.task.shown))
+
+    # Where it wrote its output is known, and is that task's own file.
+    assert file =~ ~r"/tasks/bmhebsfmo\.output$"
   end
 
   test "a resumed session reports the same session id" do

@@ -10,17 +10,20 @@ defmodule Loopyard.WireTest do
     {:input, "p1", 1, "a line"},
     {:stop, "p1"},
     {:ack, "p1", 7},
-    {:resume, "p1", 0}
+    {:resume, "p1", 0},
+    {:peek, "p1", "toolu_1", "/tmp/claude-501/x/tasks/b1.output"}
   ]
 
   @to_mothership [
-    {:hello, "mac", 2, [{"p1", 3, 4242}], %{"os" => "unix/darwin", "claude" => nil}},
+    {:hello, "mac", 3, [{"p1", 3, 4242}], %{"os" => "unix/darwin", "claude" => nil}},
     {:started, "p1", 4242},
     {:start_failed, "p1", "no such folder"},
     {:output, "p1", 1, ~s({"type":"system"})},
     {:taken, "p1", 1},
     {:exited, "p1", 2, 0, ""},
     {:gone, "p1"},
+    {:peeked, "p1", "toolu_1", "a line\n"},
+    {:peeked, "p1", "toolu_1", nil},
     {:vitals, %{"load" => [0.5, 0.4, 0.3], "procs" => [%{"id" => "p1", "exited" => false}]}}
   ]
 

@@ -79,7 +79,10 @@ while IFS= read -r line; do
           printf '{"type":"assistant","message":{"id":"msg_%s_%s_t","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"Bash","input":{"command":"sleep 600","run_in_background":true}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
           printf '{"type":"system","subtype":"background_tasks_changed","tasks":[{"description":"sleep 600","run_id":"run_%s","task_id":"bg_%s_%s","task_type":"local_bash"}],"session_id":"%s"}\n' "$turn" "$$" "$turn" "$sid"
           printf '{"type":"system","subtype":"task_started","task_id":"bg_%s_%s","tool_use_id":"tool_%s_%s","description":"sleep 600","task_type":"local_bash","is_backgrounded":true,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
-          printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_%s_%s","content":"Command running in background"}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$sid"
+          mkdir -p "$PWD/.fake/tasks"
+          out="$PWD/.fake/tasks/bg_$$_$turn.output"
+          printf 'first line from the background\n' > "$out"
+          printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_%s_%s","content":"Command running in background with ID: bg_%s_%s. Output is being written to: %s. You will be notified when it completes."}]},"parent_tool_use_id":null,"session_id":"%s","tool_use_result":{"backgroundTaskId":"bg_%s_%s","stdout":"","stderr":""}}\n' "$$" "$turn" "$$" "$turn" "$out" "$sid" "$$" "$turn"
           say "it runs in the background"
           done_ok ;;
         shot*)

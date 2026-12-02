@@ -246,6 +246,7 @@ defmodule Loopyard.Claude.Reader do
       shown: m["task_type"] != "local_bash" or m["is_backgrounded"] == true,
       status: "running",
       summary: nil,
+      output_file: nil,
       at: r.at,
       ended: nil,
       usage: nil
@@ -272,7 +273,13 @@ defmodule Loopyard.Claude.Reader do
        do: task_op(r, task, %{status: status})
 
   defp out(r, %{"type" => "system", "subtype" => "task_notification", "task_id" => task} = m),
-    do: task_op(r, task, %{status: m["status"], summary: m["summary"], usage: m["usage"]})
+    do:
+      task_op(r, task, %{
+        status: m["status"],
+        summary: m["summary"],
+        usage: m["usage"],
+        output_file: output_file(m["output_file"], task)
+      })
 
   # The whole list of what Claude has left running in the background, sent
   # whenever it changes. A turn can end with these still going: the process
@@ -351,16 +358,20 @@ defmodule Loopyard.Claude.Reader do
     {r, ops ++ usage(message["usage"], parent) ++ api_error(m["error"])}
   end
 
-  defp out(r, %{"type" => "user", "message" => %{"content" => content}}) when is_list(content) do
+  defp out(r, %{"type" => "user", "message" => %{"content" => content}} = m)
+       when is_list(content) do
     Enum.reduce(content, {r, []}, fn
       %{"type" => "tool_result", "tool_use_id" => tool} = block, {r, ops} ->
+        output = block["content"] |> text() |> clip()
+
         fields = %{
           status: if(block["is_error"] == true, do: :error, else: :ok),
-          output: block["content"] |> text() |> clip(),
+          output: output,
           images: images(block["content"])
         }
 
-        {%{r | running: Map.delete(r.running, tool)}, ops ++ [{:patch, "t:" <> tool, fields}]}
+        {%{r | running: Map.delete(r.running, tool)},
+         ops ++ [{:patch, "t:" <> tool, fields}] ++ writes_to(m["tool_use_result"], tool, output)}
 
       _other, acc ->
         acc
@@ -501,6 +512,29 @@ defmodule Loopyard.Claude.Reader do
       _ -> {"m:#{mid}:#{index}", r}
     end
   end
+
+  # Claude Code says where a command it put in the background writes its
+  # output, in the words it hands the model. Only its own words are read, and
+  # only for a result it marks as a background task.
+  defp writes_to(%{"backgroundTaskId" => task}, tool, output) when is_binary(task) do
+    with [_, path] <- Regex.run(~r/Output is being written to: (\/\S+\.output)/, output),
+         path when is_binary(path) <- output_file(path, task) do
+      [{:merge, "t:" <> tool, :task, %{output_file: path}}]
+    else
+      _ -> []
+    end
+  end
+
+  defp writes_to(_result, _tool, _output), do: []
+
+  # A task's output file is `…/tasks/<task>.output`; anything else is not one.
+  defp output_file(path, task) when is_binary(path) and is_binary(task) do
+    if Path.type(path) == :absolute and Path.basename(path) == task <> ".output" and
+         Path.basename(Path.dirname(path)) == "tasks",
+       do: path
+  end
+
+  defp output_file(_path, _task), do: nil
 
   # A task changed. One that is over is no longer among the open ones, and
   # keeps the time it ended.

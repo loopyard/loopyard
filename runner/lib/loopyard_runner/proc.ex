@@ -64,6 +64,14 @@ defmodule LoopyardRunner.Proc do
   @doc "Send again everything after `seq`."
   def resume(id, seq), do: cast(id, {:resume, seq})
 
+  @doc "Whether this runner has the process."
+  def here?(id) do
+    case Registry.lookup(LoopyardRunner.Registry, id) do
+      [{pid, _}] -> Process.alive?(pid)
+      _ -> false
+    end
+  end
+
   @doc "`{id, last_seq, os_pid}` for the hello message, or nil."
   def row(pid) do
     GenServer.call(pid, :row, 2_000)

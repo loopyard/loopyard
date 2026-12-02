@@ -17,6 +17,9 @@ defmodule Loopyard.Wire do
     * `{:stop, proc}` — end the process and everything it started
     * `{:ack, proc, seq}` — output up to `seq` is stored; the runner may drop it
     * `{:resume, proc, seq}` — send again everything after `seq`
+    * `{:peek, proc, ref, path}` — the end of the file a background command
+      of that process writes its output to. The runner decides whether it is
+      such a file (`LoopyardRunner.Peek`); `ref` comes back with the answer
 
   Runner to mothership:
 
@@ -30,13 +33,15 @@ defmodule Loopyard.Wire do
     * `{:exited, proc, seq, status, stderr_tail}` — the process ended; numbered
       in the same sequence as its output so it replays like a line
     * `{:gone, proc}` — the runner has no such process
+    * `{:peeked, proc, ref, tail}` — the answer to `peek`: the file's last
+      part as text, or nil if it may not or cannot be read
     * `{:vitals, report}` — a short health report (a map with string keys)
 
   `proc` is an id the mothership chooses. The runner never looks inside
   `data` or `line`.
   """
 
-  @version 2
+  @version 3
 
   @type proc :: String.t()
   @type spec :: %{
@@ -84,6 +89,11 @@ defmodule Loopyard.Wire do
   def from_mothership?({:stop, proc}) when is_binary(proc), do: true
   def from_mothership?({:ack, proc, seq}) when is_binary(proc) and is_integer(seq), do: true
   def from_mothership?({:resume, proc, seq}) when is_binary(proc) and is_integer(seq), do: true
+
+  def from_mothership?({:peek, proc, ref, path})
+      when is_binary(proc) and is_binary(ref) and is_binary(path) and byte_size(path) <= 1024,
+      do: true
+
   def from_mothership?(_), do: false
 
   @doc false
@@ -107,6 +117,11 @@ defmodule Loopyard.Wire do
       do: true
 
   def from_runner?({:gone, proc}) when is_binary(proc), do: true
+
+  def from_runner?({:peeked, proc, ref, tail})
+      when is_binary(proc) and is_binary(ref) and (is_binary(tail) or is_nil(tail)),
+      do: true
+
   def from_runner?({:vitals, report}) when is_map(report), do: plain?(report)
   def from_runner?(_), do: false
 

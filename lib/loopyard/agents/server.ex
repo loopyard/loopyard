@@ -321,6 +321,24 @@ defmodule Loopyard.Agents.Server do
     {:noreply, state}
   end
 
+  # The end of a background command's output file, for whoever is looking
+  # at its page. Nothing is kept: it goes straight to the screens.
+  def handle_cast({:peek, tool}, %{proc: proc} = state) when is_binary(proc) do
+    with %{task: %{output_file: path}} when is_binary(path) <-
+           Transcript.get(state.transcript, "t:" <> tool) do
+      send_runner(state, {:peek, proc, tool, path})
+    end
+
+    {:noreply, state}
+  end
+
+  def handle_cast({:peek, _tool}, state), do: {:noreply, state}
+
+  def handle_cast({:runner, {:peeked, proc, tool, tail}}, %{proc: proc} = state) do
+    Loopyard.broadcast("agent:" <> state.id, {:task_output, tool, tail})
+    {:noreply, state}
+  end
+
   # Something about a process that is not this agent's current one.
   def handle_cast({:runner, {:exited, proc, seq, _status, _tail}}, state) do
     send_runner(state, {:ack, proc, seq})

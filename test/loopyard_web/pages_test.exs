@@ -246,6 +246,12 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "$ sleep 600"
     assert page_title(task) =~ "sleep 600 · Running"
 
+    # What the command prints is read from its machine while the page is open.
+    eventually(
+      fn -> render(task) =~ "first line from the background" end,
+      "the command's output on its page"
+    )
+
     # Stopping the agent's process ends what ran inside it, and the page says so.
     :ok = Loopyard.Agents.stop(agent.id)
 
