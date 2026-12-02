@@ -1,44 +1,240 @@
 defmodule Loopyard.Application do
-  @moduledoc false
+  @moduledoc """
+  Where the program starts. What it becomes depends on the command it was
+  given (`Loopyard.CLI`): the server, a runner for a server elsewhere, or one
+  of the short commands that say something and end.
+  """
   use Application
+
+  alias Loopyard.{CLI, Password}
+  alias LoopyardRunner.Single
 
   @impl true
   def start(_type, _args) do
-    with {:error, why} <-
-           front_door(
-             Application.get_env(:loopyard, :exposed),
-             Application.get_env(:loopyard, :password)
-           ),
-         do: raise(why)
+    argv = CLI.argv()
 
-    File.mkdir_p!(Loopyard.home())
-    File.chmod(Loopyard.home(), 0o700)
+    case CLI.parse(argv) do
+      {:server, opts} ->
+        serve(opts, argv != nil)
 
-    children =
-      [
-        {Phoenix.PubSub, name: Loopyard.PubSub},
-        Loopyard.Store,
-        Loopyard.Machines,
-        {Registry, keys: :unique, name: Loopyard.Agents.Registry},
-        {DynamicSupervisor, name: Loopyard.Agents.Supervisor, strategy: :one_for_one},
-        LoopyardWeb.Endpoint
-      ] ++ local_runner()
+      {:runner, args} ->
+        case LoopyardRunner.CLI.start(args) do
+          :ok -> Supervisor.start_link([], strategy: :one_for_one)
+          {:error, text} -> quit(text <> "\n\n" <> LoopyardRunner.CLI.usage())
+        end
 
-    # rest_for_one: the endpoint (and with it every runner's socket) comes up
-    # only after the things a runner's first message needs.
-    Supervisor.start_link(children, strategy: :rest_for_one, name: Loopyard.Supervisor)
+      {:password, opts} ->
+        put_home(opts)
+
+        with {:ok, password} <- CLI.new_password(), :ok <- Password.set(password) do
+          say("Password set.")
+          System.halt(0)
+        else
+          {:error, :no_terminal} ->
+            quit("There is no terminal to ask on. Run this where you can type.")
+
+          {:error, text} ->
+            quit(text)
+        end
+
+      {:stop, opts} ->
+        put_home(opts)
+        runner = opts[:agents] && Single.stop(Loopyard.path(["runner", "runner.sock"]))
+
+        case {Single.stop(server_socket()), runner} do
+          {:ok, :ok} ->
+            say("Loopyard and this machine's agents have stopped.")
+
+          {:ok, _} ->
+            say("Loopyard has stopped. Agents keep working; start it again to see them.")
+
+          {:not_running, :ok} ->
+            say("Loopyard was not running. This machine's agents have stopped.")
+
+          {:not_running, _} ->
+            quit("Loopyard is not running out of #{Loopyard.home()}.")
+
+          _ ->
+            quit("It was asked to stop but has not yet. Look again in a moment.")
+        end
+
+        System.halt(0)
+
+      :version ->
+        say("loopyard " <> CLI.version())
+        System.halt(0)
+
+      :help ->
+        say(CLI.usage())
+        System.halt(0)
+
+      {:error, text} ->
+        quit(text <> "\n\n" <> CLI.usage())
+    end
+  end
+
+  # A flag wins over what the config files say (the tests pin a port and a
+  # throwaway home there); the defaults are for everyone else.
+  defp serve(opts, commanded?) do
+    put_home(opts)
+    port = opts[:port] || Application.get_env(:loopyard, :port) || 4040
+    {:ok, ip} = CLI.address(opts[:bind] || Application.get_env(:loopyard, :bind) || "127.0.0.1")
+
+    ask =
+      if commanded? do
+        fn ->
+          say("--bind lets other devices reach Loopyard, so every page will ask for a password.")
+          CLI.new_password()
+        end
+      else
+        fn -> {:error, :nobody_to_ask} end
+      end
+
+    with :ok <- only_one(),
+         :ok <- free(ip, port),
+         :ok <- front_door(ip, ask) do
+      Application.put_env(:loopyard, :port, port)
+
+      Application.put_env(
+        :loopyard,
+        LoopyardWeb.Endpoint,
+        Keyword.merge(Application.get_env(:loopyard, LoopyardWeb.Endpoint, []),
+          http: [ip: ip, port: port],
+          secret_key_base: secret_key_base(),
+          check_origin: :conn,
+          server: true
+        )
+      )
+
+      children =
+        [
+          {Single, path: server_socket(), name: Loopyard.Single},
+          {Phoenix.PubSub, name: Loopyard.PubSub},
+          Loopyard.Store,
+          Loopyard.Machines,
+          {Registry, keys: :unique, name: Loopyard.Agents.Registry},
+          {DynamicSupervisor, name: Loopyard.Agents.Supervisor, strategy: :one_for_one},
+          LoopyardWeb.Endpoint
+        ] ++ local_runner()
+
+      # rest_for_one: the endpoint (and with it every runner's socket) comes up
+      # only after the things a runner's first message needs.
+      with {:ok, pid} <-
+             Supervisor.start_link(children, strategy: :rest_for_one, name: Loopyard.Supervisor) do
+        if commanded?, do: announce(ip, port)
+        {:ok, pid}
+      end
+    else
+      {:error, text} -> if commanded?, do: quit(text), else: raise(text)
+    end
+  end
+
+  defp put_home(opts) do
+    home =
+      Path.expand(opts[:home] || Application.get_env(:loopyard, :home) || "~/.loopyard2")
+
+    Application.put_env(:loopyard, :home, home)
+    File.mkdir_p!(home)
+    File.chmod(home, 0o700)
   end
 
   @doc """
   Loopyard holds the accounts' tokens and starts programs on this machine, so
   it does not listen beyond this machine without a password on every page.
+  When there is none yet, `ask` is how one is asked for.
   """
-  def front_door(true, password) when password in [nil, ""],
-    do:
-      {:error,
-       "LOOPYARD_BIND makes Loopyard reachable from other machines. Set LOOPYARD_PASSWORD as well."}
+  def front_door(ip, ask) do
+    cond do
+      not CLI.exposed?(ip) ->
+        :ok
 
-  def front_door(_exposed, _password), do: :ok
+      Password.set?() ->
+        :ok
+
+      true ->
+        with {:ok, password} <- ask.(), :ok <- Password.set(password) do
+          :ok
+        else
+          {:error, text} when is_binary(text) and text != "" ->
+            {:error, text}
+
+          _ ->
+            {:error,
+             "Loopyard will not listen beyond this machine without a password. " <>
+               "Set one first: loopyard server password"}
+        end
+    end
+  end
+
+  defp server_socket, do: Loopyard.path("server.sock")
+
+  # Two servers on one home would write over each other's records.
+  defp only_one do
+    if Single.running?(server_socket()),
+      do:
+        {:error,
+         "Loopyard is already running out of #{Loopyard.home()}. Stop it first: loopyard server stop"},
+      else: :ok
+  end
+
+  # Said here, in a sentence, so that a port in use is not a page of crash
+  # report.
+  defp free(ip, port) do
+    family = if tuple_size(ip) == 8, do: [:inet6], else: []
+
+    case :gen_tcp.listen(port, family ++ [ip: ip, reuseaddr: true]) do
+      {:ok, socket} ->
+        :gen_tcp.close(socket)
+
+      {:error, :eaddrinuse} ->
+        {:error, "Port #{port} is in use. Is Loopyard already running? Choose another: --port"}
+
+      {:error, :eaddrnotavail} ->
+        {:error, "#{:inet.ntoa(ip)} is not an address of this machine."}
+
+      {:error, reason} ->
+        {:error, "Cannot listen on port #{port}: #{:inet.format_error(reason)}"}
+    end
+  end
+
+  # The signing secret is made once and kept with the rest of the state.
+  defp secret_key_base do
+    file = Loopyard.path("secret_key_base")
+
+    case File.read(file) do
+      {:ok, secret} when byte_size(secret) >= 64 ->
+        String.trim(secret)
+
+      _ ->
+        secret = 48 |> :crypto.strong_rand_bytes() |> Base.url_encode64()
+        Loopyard.write_private!(file, secret)
+        secret
+    end
+  end
+
+  defp announce(ip, port) do
+    asks =
+      if CLI.exposed?(ip),
+        do: "\nEvery page asks for the password. Any user name will do.\n",
+        else: ""
+
+    say("""
+    Loopyard is running. Open it at:
+    #{Enum.map_join(CLI.addresses(ip, port), "\n", &("  " <> &1))}
+    #{asks}\
+
+    Everything is kept in #{Loopyard.home()}.
+    Ctrl-C here, or "loopyard server stop" from anywhere, stops it.
+    Agents keep working and are here when it starts again.
+    """)
+  end
+
+  defp say(text), do: IO.puts(text)
+
+  defp quit(text) do
+    IO.puts(:stderr, text)
+    System.halt(1)
+  end
 
   defp local_runner do
     if Application.get_env(:loopyard, :local_runner), do: [Loopyard.LocalRunner], else: []

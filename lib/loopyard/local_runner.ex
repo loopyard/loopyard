@@ -2,11 +2,13 @@ defmodule Loopyard.LocalRunner do
   @moduledoc """
   Keeps a runner going on the machine Loopyard itself runs on.
 
-  The runner is a separate program on purpose: it owns the agents' processes,
-  so it must outlive a mothership restart. It is started detached from this
-  checkout's `runner/` project and left running; when the mothership comes back
-  the runner reattaches by itself. This module only starts one when none is
-  attached and none is alive.
+  The runner is a separate process on purpose: it owns the agents' processes,
+  so it must outlive a mothership restart. It is started detached and left
+  running; when the mothership comes back the runner reattaches by itself.
+  This module only starts one when none is attached and none is alive.
+
+  From the packed program the runner is that same program, run as
+  `loopyard runner start`. From a checkout it is `mix runner` in `runner/`.
   """
   use GenServer
   require Logger
@@ -80,41 +82,66 @@ defmodule Loopyard.LocalRunner do
     machine = Machines.local()
     log = Loopyard.path("runner.log")
 
-    env = [
-      {"LOOPYARD_URL", "http://127.0.0.1:#{Application.fetch_env!(:loopyard, :port)}"},
-      {"LOOPYARD_RUNNER_TOKEN_FILE", Machines.local_token_file()},
-      {"LOOPYARD_RUNNER_TOKEN", nil},
-      {"LOOPYARD_MACHINE", machine.name},
-      {"LOOPYARD_RUNNER_HOME", Loopyard.path("runner")},
-      {"LOOPYARD_PASSWORD", nil},
-      {"MIX_ENV", "prod"},
-      {"MIX_BUILD_PATH", Path.join(@runner_dir, "_build/prod")},
-      {"RUNNER_LOG", log},
-      {"RUNNER_PID", pid_file()}
+    flags = [
+      "--url",
+      "http://127.0.0.1:#{Application.fetch_env!(:loopyard, :port)}",
+      "--token-file",
+      Machines.local_token_file(),
+      "--name",
+      machine.name,
+      "--home",
+      Loopyard.path("runner")
     ]
 
-    # Built here, while waiting, so the runner itself starts in a moment and
-    # is not taken for one that hangs.
-    case System.cmd("mix", ["compile"], cd: @runner_dir, env: env, stderr_to_stdout: true) do
-      {_out, 0} ->
-        script =
-          ~s(nohup mix run --no-halt >>"$RUNNER_LOG" 2>&1 </dev/null & echo $! >"$RUNNER_PID")
+    with {:ok, command, opts} <- command(flags) do
+      # The command and its flags reach the shell as its own arguments, so
+      # nothing in them is ever read as shell.
+      script = ~s(nohup "$@" >>"$RUNNER_LOG" 2>&1 </dev/null & echo $! >"$RUNNER_PID")
+      env = [{"RUNNER_LOG", log}, {"RUNNER_PID", pid_file()}] ++ Keyword.get(opts, :env, [])
 
-        Logger.info("starting the local runner (log: #{log})")
-        System.cmd("/bin/sh", ["-c", script], cd: @runner_dir, env: env, stderr_to_stdout: true)
+      Logger.info("starting the local runner (log: #{log})")
 
-      {out, status} ->
-        Logger.error(
-          "the local runner did not build (exit #{status}): #{String.slice(out, -800, 800)}"
-        )
+      System.cmd(
+        "/bin/sh",
+        ["-c", script, "loopyard-runner" | command],
+        [env: env, stderr_to_stdout: true] ++ Keyword.take(opts, [:cd])
+      )
     end
   rescue
     error -> Logger.error("could not start the local runner: #{Exception.message(error)}")
   end
 
+  defp command(flags) do
+    case Loopyard.CLI.exe() do
+      exe when is_binary(exe) ->
+        {:ok, [exe, "runner", "start" | flags], []}
+
+      nil ->
+        opts = [
+          cd: @runner_dir,
+          env: [{"MIX_ENV", "prod"}, {"MIX_BUILD_PATH", Path.join(@runner_dir, "_build/prod")}]
+        ]
+
+        # Built here, while waiting, so the runner itself starts in a moment
+        # and is not taken for one that hangs.
+        case System.cmd("mix", ["compile"], [stderr_to_stdout: true] ++ opts) do
+          {_out, 0} ->
+            {:ok, ["mix", "runner" | flags], opts}
+
+          {out, status} ->
+            Logger.error(
+              "the local runner did not build (exit #{status}): #{String.slice(out, -800, 800)}"
+            )
+
+            :error
+        end
+    end
+  end
+
   # The pid of the runner this module last started, if it is still running.
-  # It is known by its arguments, which are the same at every stage of its
-  # start (nohup, the mix script, the Erlang VM); its name changes on the way.
+  # It is known by the token file among its arguments, which no other process
+  # is given and which stays in view at every stage of its start (nohup, the
+  # launcher or mix, the Erlang VM); its name changes on the way.
   defp alive do
     with {:ok, text} <- File.read(pid_file()),
          {pid, _} <- Integer.parse(String.trim(text)),
@@ -122,7 +149,7 @@ defmodule Loopyard.LocalRunner do
            System.cmd("ps", ["-o", "command=", "-p", Integer.to_string(pid)],
              stderr_to_stdout: true
            ),
-         true <- command =~ "run --no-halt" do
+         true <- String.contains?(command, Machines.local_token_file()) do
       pid
     else
       _ -> nil

@@ -10,7 +10,8 @@ defmodule Loopyard.MixProject do
       start_permanent: Mix.env() == :prod,
       listeners: [Phoenix.CodeReloader],
       aliases: aliases(),
-      deps: deps()
+      deps: deps(),
+      releases: releases()
     ]
   end
 
@@ -42,8 +43,65 @@ defmodule Loopyard.MixProject do
     ]
   end
 
+  defp releases do
+    [loopyard: [include_executables_for: [:unix], steps: [:assemble, &pack/1]]]
+  end
+
+  # The release, packed behind `rel/launcher.sh` as one file to run. The
+  # launcher unpacks it on first use; see the comments there.
+  defp pack(release) do
+    erts = to_string(release.erts_version)
+    payload = Path.join(Mix.Project.build_path(), "loopyard-payload.tar.gz")
+    folders = ["erts-" <> erts, "lib", "releases"]
+    {_, 0} = System.cmd("tar", ["-czf", payload, "-C", release.path | folders])
+    payload = File.read!(payload)
+    digest = :sha256 |> :crypto.hash(payload) |> Base.encode16(case: :lower)
+
+    launcher =
+      "rel/launcher.sh"
+      |> File.read!()
+      |> String.replace("@ID@", release.version <> "-" <> binary_part(digest, 0, 12))
+      |> String.replace("@ERTS@", erts)
+      |> String.replace("@VSN@", release.version)
+
+    lines = launcher |> String.split("\n") |> length()
+    launcher = String.replace(launcher, "@PAYLOAD_LINE@", Integer.to_string(lines))
+
+    file = Path.join("dist", "loopyard-" <> platform())
+    File.mkdir_p!("dist")
+    File.write!(file, [launcher, payload])
+    File.chmod!(file, 0o755)
+
+    Mix.shell().info(
+      "Packed #{file} (#{Float.round(File.stat!(file).size / 1_000_000, 1)} MB). " <>
+        "Run it as: #{file} server start"
+    )
+
+    release
+  end
+
+  defp platform do
+    os =
+      case :os.type() do
+        {:unix, :darwin} -> "macos"
+        {:unix, name} -> to_string(name)
+      end
+
+    arch =
+      case to_string(:erlang.system_info(:system_architecture)) do
+        "aarch64" <> _ -> "arm64"
+        "arm64" <> _ -> "arm64"
+        "x86_64" <> _ -> "x86_64"
+        other -> other |> String.split("-") |> hd()
+      end
+
+    os <> "-" <> arch
+  end
+
   defp aliases do
     [
+      # MIX_ENV=prod mix package: the one file that is Loopyard, in dist/.
+      package: ["assets.deploy", "release --overwrite", "phx.digest.clean --all"],
       setup: ["deps.get", "cmd --cd runner mix deps.get", "assets.setup", "assets.build"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
       "assets.build": ["tailwind loopyard", "esbuild loopyard"],

@@ -1,0 +1,71 @@
+defmodule Loopyard.CLITest do
+  use ExUnit.Case, async: true
+
+  alias Loopyard.CLI
+
+  test "with no command at all, as under mix or the tests, it serves with its defaults" do
+    assert CLI.parse(nil) == {:server, []}
+  end
+
+  test "the command alone, or asking for help, explains itself" do
+    assert CLI.parse([]) == :help
+    assert CLI.parse(["--help"]) == :help
+    assert CLI.parse(["version"]) == :version
+    assert CLI.usage() =~ "loopyard server start"
+  end
+
+  test "server start takes where to listen and where to keep things" do
+    assert {:server, opts} =
+             CLI.parse(~w(server start --port 8080 --bind 100.64.0.7 --home /tmp/yard))
+
+    assert opts[:port] == 8080
+    assert opts[:bind] == "100.64.0.7"
+    assert opts[:home] == "/tmp/yard"
+    assert CLI.parse(~w(server start)) == {:server, []}
+  end
+
+  test "a flag it does not know, a bad port or a bad address is said, not guessed at" do
+    assert {:error, text} = CLI.parse(~w(server start --prot 8080))
+    assert text =~ "--prot"
+    assert {:error, text} = CLI.parse(~w(server start --port 0))
+    assert text =~ "--port"
+    assert {:error, text} = CLI.parse(~w(server start --bind my-mac.local))
+    assert text =~ "IP address"
+    assert {:error, text} = CLI.parse(~w(server start now))
+    assert text =~ "now"
+    assert {:error, text} = CLI.parse(~w(serve))
+    assert text =~ "serve"
+    assert {:error, _} = CLI.parse(~w(server))
+  end
+
+  test "the password is never a flag" do
+    assert {:error, text} = CLI.parse(~w(server start --password hunter22))
+    assert text =~ "--password"
+    assert {:password, []} = CLI.parse(~w(server password))
+  end
+
+  test "server stop says which home, and whether the agents go too" do
+    assert CLI.parse(~w(server stop)) == {:stop, []}
+
+    assert CLI.parse(~w(server stop --agents --home /tmp/yard)) ==
+             {:stop, [agents: true, home: "/tmp/yard"]}
+  end
+
+  test "runner start hands its flags to the runner" do
+    assert CLI.parse(~w(runner start --url http://10.0.0.5:4040)) ==
+             {:runner, ~w(--url http://10.0.0.5:4040)}
+  end
+
+  test "only an address other than this machine's own lets other machines in" do
+    refute CLI.exposed?({127, 0, 0, 1})
+    refute CLI.exposed?({0, 0, 0, 0, 0, 0, 0, 1})
+    assert CLI.exposed?({0, 0, 0, 0})
+    assert CLI.exposed?({100, 64, 0, 7})
+  end
+
+  test "it says where to open it" do
+    assert CLI.addresses({127, 0, 0, 1}, 4040) == ["http://localhost:4040"]
+    assert CLI.addresses({100, 64, 0, 7}, 8080) == ["http://100.64.0.7:8080"]
+    assert ["http://localhost:4040" | _] = CLI.addresses({0, 0, 0, 0}, 4040)
+  end
+end

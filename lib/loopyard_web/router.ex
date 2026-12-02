@@ -30,15 +30,18 @@ defmodule LoopyardWeb.Router do
     get "/agents/:id/artifacts/:sha", ArtifactController, :show
   end
 
-  # The one front door. Loopyard listens on loopback unless told otherwise;
-  # when LOOPYARD_PASSWORD is set every page asks for it.
+  # The one front door: once a password is set (`loopyard server password`),
+  # every page asks for it. The user name is not looked at.
   defp gate(conn, _opts) do
-    case Application.get_env(:loopyard, :password) do
-      password when is_binary(password) and password != "" ->
-        Plug.BasicAuth.basic_auth(conn, username: "loopyard", password: password)
-
-      _ ->
+    if Loopyard.Password.set?() do
+      with {_user, password} <- Plug.BasicAuth.parse_basic_auth(conn),
+           true <- Loopyard.Password.check(password) do
         conn
+      else
+        _ -> conn |> Plug.BasicAuth.request_basic_auth(realm: "Loopyard") |> halt()
+      end
+    else
+      conn
     end
   end
 end

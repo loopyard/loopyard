@@ -4,11 +4,11 @@ defmodule LoopyardRunner do
   mothership, carries their input and output, cleans up after them and reports
   vitals. It does not know what the processes are.
 
-  It is configured by application environment (set from `LOOPYARD_URL`,
-  `LOOPYARD_RUNNER_TOKEN` or `LOOPYARD_RUNNER_TOKEN_FILE`, and
-  `LOOPYARD_MACHINE` in `config/runtime.exs`). Without a URL it starts idle,
-  which is how the mothership can depend on this project for `Loopyard.Wire`
-  without also becoming a runner.
+  It is told what to do on its command line (`LoopyardRunner.CLI`): where
+  its mothership is, the join token that mothership issued for this machine,
+  and what to call the machine. Until then it is idle, which is how the
+  mothership can depend on this project for `Loopyard.Wire` without also
+  becoming a runner.
   """
 
   @doc "Where the runner keeps its few files (stderr of running processes)."
@@ -17,18 +17,18 @@ defmodule LoopyardRunner do
       Path.join(System.user_home() || System.tmp_dir!(), ".loopyard-runner")
   end
 
-  @doc "The link settings, or nil when this runner has no mothership to dial."
-  def link do
-    case Application.get_env(:loopyard_runner, :url) do
-      url when is_binary(url) and url != "" ->
-        [
-          url: url,
-          token: Application.get_env(:loopyard_runner, :token) || "",
-          machine: Application.get_env(:loopyard_runner, :machine) || "runner"
-        ]
+  @doc """
+  Start keeping a link to a mothership: `url`, `token` and `machine`. One
+  runner at most works out of a state directory (`LoopyardRunner.Single`).
+  """
+  def attach(link) do
+    children = [LoopyardRunner.Single, {LoopyardRunner.Link, link}, LoopyardRunner.Vitals]
 
-      _ ->
-        nil
-    end
+    Enum.reduce_while(children, :ok, fn child, :ok ->
+      case Supervisor.start_child(LoopyardRunner.Supervisor, child) do
+        {:ok, _} -> {:cont, :ok}
+        {:error, reason} -> {:halt, {:error, "The runner could not start: #{inspect(reason)}"}}
+      end
+    end)
   end
 end

@@ -83,6 +83,17 @@ defmodule LoopyardWeb.MachinesLive do
 
   defp screen_capture(_facts), do: nil
 
+  # What to type on the machine being added. The token is not part of it: a
+  # command line shows in the process list and stays in shell history.
+  defp join_command(address, name) do
+    url = address || "http://ADDRESS:#{Application.get_env(:loopyard, :port, 4040)}"
+
+    name =
+      if name =~ ~r/\A[\w.-]+\z/, do: name, else: "'" <> String.replace(name, "'", "'\\''") <> "'"
+
+    "loopyard runner start --url #{url} --name #{name}"
+  end
+
   defp running(%{"procs" => procs}), do: Enum.count(procs, &(&1["exited"] == false))
   defp running(_), do: 0
 
@@ -193,16 +204,20 @@ defmodule LoopyardWeb.MachinesLive do
       </ul>
 
       <section :if={@made} class="pt-10" id="made">
-        <.group_label label={"Join token for " <> @made.name} />
+        <.group_label label={"Join " <> @made.name} />
         <div class="space-y-3 px-3">
-          <p class="text-body">This is shown once. Start a runner on that machine with it:</p>
-          <pre class="overflow-x-auto rounded-lg bg-black/5 p-3 font-mono text-meta dark:bg-white/10">LOOPYARD_URL={@address || "<address of this Loopyard>"} \
-    LOOPYARD_RUNNER_TOKEN={@made.token} \
-    LOOPYARD_MACHINE={@made.name} mix run --no-halt   # in runner/</pre>
+          <p class="text-body">Start a runner on that machine:</p>
+          <pre class="whitespace-pre-wrap break-words rounded-lg bg-black/5 p-3 font-mono text-meta dark:bg-white/10">{join_command(@address, @made.name)}</pre>
           <p :if={!@address} class="text-meta text-neutral-600 dark:text-neutral-300">
             You opened this page on this machine itself, at an address no other machine can reach.
-            Put the address the other machine would use in its place.
+            Put the address the other machine would use in place of ADDRESS, and start Loopyard
+            with --bind so that it can be reached there.
           </p>
+          <p class="text-body">It asks for the join token. This is shown once:</p>
+          <pre
+            id="join-token"
+            class="whitespace-pre-wrap break-words rounded-lg bg-black/5 p-3 font-mono text-meta dark:bg-white/10"
+          >{@made.token}</pre>
         </div>
       </section>
 
@@ -210,8 +225,8 @@ defmodule LoopyardWeb.MachinesLive do
         <.group_label label="Add a machine" />
         <div class="px-3">
           <p class="pb-4 text-body text-neutral-600 dark:text-neutral-300">
-            A machine is anything a runner runs on: another Mac, a Linux server, a VM. It needs Claude Code installed.
-            It does not need to be signed in to Claude.
+            A machine is anything a runner runs on: another Mac, a Linux server, a VM. It needs Loopyard and
+            Claude Code installed. It does not need to be signed in to Claude.
           </p>
           <form id="add-machine" phx-submit="add" class="space-y-4">
             <p :if={@error} role="alert" class="text-body text-brand-rose dark:text-brand-rose-bright">

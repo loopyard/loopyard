@@ -1,0 +1,154 @@
+defmodule Loopyard.CLI do
+  @moduledoc """
+  The `loopyard` command: what was typed, read into what to do.
+
+      loopyard server start --port 4040 --bind 100.64.0.7
+      loopyard server stop
+      loopyard server password
+      loopyard runner start --url http://100.64.0.7:4040 --name studio
+
+  Everything a person chooses is a flag. Secrets are never flags: the password
+  and a runner's join token are asked for without being shown.
+
+  The words come from the packed program (`rel/launcher.sh` passes them on and
+  names itself in `LOOPYARD_EXE`) or from `mix loopyard`. With neither, as
+  under `mix phx.server` or the tests, there is no command and Loopyard serves
+  with its defaults.
+  """
+
+  @version Mix.Project.config()[:version]
+
+  @usage """
+  Loopyard #{@version}: Claude Code agents on your machines and accounts, from one page.
+
+  Usage:
+    loopyard server start [--port 4040] [--bind ADDRESS] [--home DIR]
+    loopyard server stop [--agents] [--home DIR]
+    loopyard server password [--home DIR]
+    loopyard runner start --url URL [--name NAME] [--home DIR]
+    loopyard version
+
+  server start
+    Run Loopyard on this machine and keep a runner going beside it.
+      --port N        the port to listen on (default 4040)
+      --bind ADDRESS  an address of this machine that other devices can reach:
+                      its Tailscale or Wi-Fi address, or 0.0.0.0 for all of
+                      them. Without it only this machine can open Loopyard.
+                      With it every page asks for the password.
+      --home DIR      where accounts, machines and conversations are kept
+                      (default ~/.loopyard2)
+
+  server stop
+    Stop the server that is running out of --home. Agents keep working and are
+    there when it starts again.
+      --agents        stop this machine's agents as well
+
+  server password
+    Set or change the password. It is asked for, never passed as a flag.
+
+  runner start
+    Let a Loopyard server on another machine run agents on this one.
+      --url URL       where that server is, as this machine reaches it
+      --name NAME     what the server calls this machine (default: host name)
+      --home DIR      where the runner keeps its files (default ~/.loopyard-runner)
+  """
+
+  @server_flags [port: :integer, bind: :string, home: :string]
+
+  def usage, do: @usage
+  def version, do: @version
+
+  @doc "The words after `loopyard`, or nil when Loopyard was not started as a command."
+  def argv do
+    cond do
+      args = Application.get_env(:loopyard, :argv) -> args
+      exe() -> Enum.map(:init.get_plain_arguments(), &to_string/1)
+      true -> nil
+    end
+  end
+
+  @doc "The packed program this is running from, or nil when run from a checkout."
+  def exe, do: System.get_env("LOOPYARD_EXE")
+
+  @doc "Read the words into what to do."
+  def parse(nil), do: {:server, []}
+  def parse([]), do: :help
+  def parse([word | _]) when word in ["help", "--help", "-h"], do: :help
+  def parse([word | _]) when word in ["version", "--version", "-v"], do: :version
+  def parse(["server", "start" | flags]), do: flags(:server, flags, @server_flags)
+  def parse(["server", "stop" | flags]), do: flags(:stop, flags, home: :string, agents: :boolean)
+  def parse(["server", "password" | flags]), do: flags(:password, flags, home: :string)
+  def parse(["runner", "start" | rest]), do: {:runner, rest}
+
+  def parse(["server" | _]),
+    do: {:error, "Say what to do with the server: start, stop or password."}
+
+  def parse(["runner" | _]), do: {:error, "Say what to do with the runner: start."}
+  def parse([word | _]), do: {:error, "There is no \"#{word}\" command."}
+
+  defp flags(command, args, allowed) do
+    case OptionParser.parse(args, strict: allowed) do
+      {_opts, _, [{flag, _} | _]} -> {:error, "Unknown or incomplete flag: #{flag}"}
+      {_opts, [word | _], _} -> {:error, "Did not expect \"#{word}\"."}
+      {opts, [], []} -> check(command, opts)
+    end
+  end
+
+  defp check(command, opts) do
+    cond do
+      opts[:port] && opts[:port] not in 1..65_535 -> {:error, "--port must be from 1 to 65535."}
+      opts[:bind] && address(opts[:bind]) == :error -> {:error, bad_address(opts[:bind])}
+      true -> {command, opts}
+    end
+  end
+
+  @doc "An IP address as the listener wants it."
+  def address(text) do
+    case text |> String.to_charlist() |> :inet.parse_address() do
+      {:ok, ip} -> {:ok, ip}
+      {:error, _} -> :error
+    end
+  end
+
+  defp bad_address(text),
+    do: "--bind takes an IP address of this machine, such as 100.64.0.7 or 0.0.0.0, not #{text}."
+
+  @doc "Whether listening on `ip` lets other machines in."
+  def exposed?(ip), do: ip not in [{127, 0, 0, 1}, {0, 0, 0, 0, 0, 0, 0, 1}]
+
+  @doc """
+  Ask for a new password, twice, without showing it. Used by `server password`
+  and by the first `server start --bind` on a machine that has none.
+  """
+  def new_password do
+    with {:ok, first} <- LoopyardRunner.CLI.secret("New password: "),
+         :ok <- Loopyard.Password.acceptable(first),
+         {:ok, again} <- LoopyardRunner.CLI.secret("Again: ") do
+      if first == again, do: {:ok, first}, else: {:error, "Those were not the same."}
+    end
+  end
+
+  @doc "Where to open Loopyard, one address per line."
+  def addresses(ip, port) do
+    hosts =
+      cond do
+        not exposed?(ip) -> ["localhost"]
+        ip in [{0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0}] -> ["localhost" | reachable()]
+        true -> [ip |> :inet.ntoa() |> to_string()]
+      end
+
+    Enum.map(hosts, &"http://#{&1}:#{port}")
+  end
+
+  # This machine's own addresses on the networks it is joined to.
+  defp reachable do
+    with {:ok, interfaces} <- :inet.getifaddrs() do
+      for {_name, facts} <- interfaces,
+          {:addr, {a, _, _, _} = ip} <- facts,
+          a != 127,
+          do: ip |> :inet.ntoa() |> to_string()
+    else
+      _ -> []
+    end
+  end
+end

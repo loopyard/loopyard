@@ -24,4 +24,14 @@ defmodule LoopyardRunner.SingleTest do
     assert {:ok, again} = Single.claim(path)
     :gen_tcp.close(again)
   end
+
+  test "anyone can see whether a program is working out of a folder", %{path: path} do
+    refute Single.running?(path)
+    assert Single.stop(path) == :not_running
+
+    start_supervised!({Single, path: path, name: :"single-#{System.unique_integer([:positive])}"})
+    assert Single.running?(path)
+    # Knocking is not asking it to stop.
+    assert Single.running?(path)
+  end
 end

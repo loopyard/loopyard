@@ -182,9 +182,10 @@ defmodule LoopyardWeb.PagesTest do
     name = "box-#{System.unique_integer([:positive])}"
     box = view |> element("#add-machine input[name=name]") |> render()
     html = view |> form("#add-machine", %{name: name}) |> render_submit()
-    assert html =~ name and html =~ "LOOPYARD_RUNNER_TOKEN"
     # The address the page was opened at is the one the runner is told to dial.
-    assert html =~ "LOOPYARD_URL=http://www.example.com"
+    # The token is shown beside the command, never as part of it.
+    assert html =~ "loopyard runner start --url http://www.example.com --name #{name}"
+    assert html =~ ~s(id="join-token")
     # The box is replaced, so the name does not sit there to be added twice.
     refute view |> element("#add-machine input[name=name]") |> render() == box
 
@@ -193,7 +194,7 @@ defmodule LoopyardWeb.PagesTest do
 
     {:ok, _view, html} = live(conn, "/machines")
     assert html =~ name
-    refute html =~ "LOOPYARD_RUNNER_TOKEN="
+    refute html =~ "join-token"
   end
 
   test "a Mac that may not look at its screen says which app to allow", %{conn: conn} do
@@ -227,15 +228,41 @@ defmodule LoopyardWeb.PagesTest do
   end
 
   test "it will not listen beyond this machine without a password" do
-    assert {:error, _} = Loopyard.Application.front_door(true, nil)
-    assert {:error, _} = Loopyard.Application.front_door(true, "")
-    assert :ok = Loopyard.Application.front_door(true, "open sesame")
-    assert :ok = Loopyard.Application.front_door(false, nil)
+    on_exit(&Loopyard.Password.clear/0)
+    nobody = fn -> {:error, :nobody_to_ask} end
+    wifi = {192, 168, 1, 20}
+
+    assert :ok = Loopyard.Application.front_door({127, 0, 0, 1}, nobody)
+    assert {:error, text} = Loopyard.Application.front_door(wifi, nobody)
+    assert text =~ "loopyard server password"
+
+    # Asked for on the spot when there is someone to ask, and kept.
+    assert {:error, text} = Loopyard.Application.front_door(wifi, fn -> {:ok, "short"} end)
+    assert text =~ "at least"
+    assert :ok = Loopyard.Application.front_door(wifi, fn -> {:ok, "open sesame"} end)
+    assert :ok = Loopyard.Application.front_door(wifi, nobody)
+  end
+
+  test "the password is kept as a hash, and only the right one passes" do
+    on_exit(&Loopyard.Password.clear/0)
+    refute Loopyard.Password.set?()
+    refute Loopyard.Password.check("open sesame")
+
+    :ok = Loopyard.Password.set("open sesame")
+    refute File.read!(Loopyard.Password.file()) =~ "open sesame"
+    assert Loopyard.Password.check("open sesame")
+    assert Loopyard.Password.check("open sesame")
+    refute Loopyard.Password.check("open says me")
+
+    # Changed while running: the old one stops working at once.
+    :ok = Loopyard.Password.set("something else")
+    refute Loopyard.Password.check("open sesame")
+    assert Loopyard.Password.check("something else")
   end
 
   test "with a password set, nothing is served without it", %{conn: conn} do
-    Application.put_env(:loopyard, :password, "open sesame")
-    on_exit(fn -> Application.delete_env(:loopyard, :password) end)
+    :ok = Loopyard.Password.set("open sesame")
+    on_exit(&Loopyard.Password.clear/0)
 
     assert get(conn, "/").status == 401
     assert get(conn, "/accounts").status == 401
@@ -249,5 +276,11 @@ defmodule LoopyardWeb.PagesTest do
       )
 
     assert get(authed, "/").status == 200
+
+    # Any user name will do; a wrong password will not.
+    wrong = Plug.BasicAuth.encode_basic_auth("me", "open says me")
+    assert get(put_req_header(conn, "authorization", wrong), "/").status == 401
+    right = Plug.BasicAuth.encode_basic_auth("me", "open sesame")
+    assert get(put_req_header(conn, "authorization", right), "/").status == 200
   end
 end
