@@ -181,7 +181,7 @@ defmodule LoopyardWeb.Chat do
         src={~p"/agents/#{@agent_id}/artifacts/#{image.sha}"}
         alt="Image from the conversation"
         loading="lazy"
-        class="max-h-screen w-auto max-w-full rounded-lg border border-black/10 dark:border-white/10"
+        class="max-h-[70vh] w-auto max-w-full rounded-lg border border-black/10 dark:border-white/10"
       />
     </a>
     """

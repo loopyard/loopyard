@@ -257,6 +257,21 @@ defmodule LoopyardRunner.ProcTest do
              Loopyard.Wire.decode_from_runner(Loopyard.Wire.encode({:vitals, report}))
   end
 
+  test "what the runner says about its machine is plain data the wire accepts" do
+    facts = OS.facts()
+
+    assert {:ok, {:hello, "m", _wire, [], ^facts}} =
+             Loopyard.Wire.decode_from_runner(
+               Loopyard.Wire.encode({:hello, "m", Loopyard.Wire.version(), [], facts})
+             )
+
+    # A Mac knows whether it may look at its own screen, and who to allow if not.
+    if :os.type() == {:unix, :darwin} do
+      assert is_boolean(facts["screen_capture"])
+      assert is_binary(facts["screen_capture_app"])
+    end
+  end
+
   defp pgid(pid) do
     {out, 0} = System.cmd("ps", ["-o", "pgid=", "-p", Integer.to_string(pid)])
     out |> String.trim() |> String.to_integer()

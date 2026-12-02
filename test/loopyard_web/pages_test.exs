@@ -191,6 +191,26 @@ defmodule LoopyardWeb.PagesTest do
     refute html =~ "LOOPYARD_RUNNER_TOKEN="
   end
 
+  test "a Mac that may not look at its screen says which app to allow", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/machines")
+    name = "mac-#{System.unique_integer([:positive])}"
+    view |> form("#add-machine", %{name: name}) |> render_submit()
+    machine = Enum.find(Machines.list(), &(&1.machine.name == name)).machine
+    on_exit(fn -> Machines.remove(machine.id) end)
+
+    row = fn ->
+      {:ok, view, _html} = live(conn, "/machines")
+      view |> element("#machine-#{machine.id}") |> render()
+    end
+
+    Machines.attach(machine.id, self(), %{"screen_capture" => true}, [])
+    refute row.() =~ "Screen Recording"
+
+    facts = %{"screen_capture" => false, "screen_capture_app" => "Terminal"}
+    Machines.attach(machine.id, self(), facts, [])
+    assert row.() =~ "allow Terminal under System Settings"
+  end
+
   test "a token typed into a form is never written to a log" do
     assert %{"name" => "work", "token" => "[FILTERED]"} =
              Phoenix.Logger.filter_values(%{"name" => "work", "token" => "tok-secret"})

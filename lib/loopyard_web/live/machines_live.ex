@@ -48,6 +48,19 @@ defmodule LoopyardWeb.MachinesLive do
     end)
   end
 
+  # Only said when it is off: then nothing Claude runs there can take a picture
+  # of the screen or of an app's window, and one switch in System Settings is
+  # what changes it.
+  defp screen_capture(%{"screen_capture" => false} = facts) do
+    app = facts["screen_capture_app"] || "the app Loopyard was started from"
+
+    "Cannot take pictures of the screen. To let agents here do that, allow " <>
+      "#{app} under System Settings → Privacy & Security → Screen Recording, " <>
+      "then start Loopyard again."
+  end
+
+  defp screen_capture(_facts), do: nil
+
   defp running(%{"procs" => procs}), do: Enum.count(procs, &(&1["exited"] == false))
   defp running(_), do: 0
 
@@ -91,6 +104,12 @@ defmodule LoopyardWeb.MachinesLive do
               class="text-meta text-neutral-500 dark:text-neutral-400"
             >
               {installed(m.facts)}
+            </p>
+            <p
+              :if={m.attached and screen_capture(m.facts)}
+              class="text-meta text-brand-rose dark:text-brand-rose-bright"
+            >
+              {screen_capture(m.facts)}
             </p>
             <p :if={m.attached and m.vitals} class="text-meta text-neutral-500 dark:text-neutral-400">
               {[

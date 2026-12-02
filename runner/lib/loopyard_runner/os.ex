@@ -96,6 +96,57 @@ defmodule LoopyardRunner.OS do
       "codex" => version("codex", ["--version"]),
       "xcode" => version("xcodebuild", ["-version"])
     }
+    |> Map.merge(screen())
+  end
+
+  # macOS lets a process look at the screen only if the app held responsible
+  # for it was allowed to in System Settings. That app is whatever the runner
+  # was started from, even when the runner was detached from it (measured).
+  # So the runner asks for itself: whether it may, and who would have to be
+  # allowed. Asked through osascript, which is on every Mac; nothing here
+  # triggers the permission prompt. Other systems have no such question.
+  @screen_js """
+  ObjC.bindFunction('CGPreflightScreenCaptureAccess', ['bool', []]);
+  ObjC.bindFunction('responsibility_get_pid_responsible_for_pid', ['int', ['int']]);
+  var me = $.NSProcessInfo.processInfo.processIdentifier;
+  ($.CGPreflightScreenCaptureAccess() ? 'yes' : 'no') + ' ' +
+    $.responsibility_get_pid_responsible_for_pid(me);
+  """
+
+  defp screen do
+    with {:unix, :darwin} <- :os.type(),
+         {:ok, {out, 0}} <-
+           within(3_000, "/usr/bin/osascript", ["-l", "JavaScript", "-e", @screen_js]),
+         [allowed, pid] when allowed in ["yes", "no"] <- String.split(out) do
+      %{"screen_capture" => allowed == "yes", "screen_capture_app" => app_name(pid)}
+    else
+      _ -> %{}
+    end
+  rescue
+    _ -> %{}
+  end
+
+  # "Terminal" from /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal;
+  # for a program that is not an app, its own name.
+  defp app_name(pid) do
+    with {:ok, {out, 0}} <- within(3_000, "/bin/ps", ["-o", "comm=", "-p", pid]),
+         path when path != "" <- String.trim(out) do
+      path
+      |> Path.split()
+      |> Enum.reverse()
+      |> Enum.find(&String.ends_with?(&1, ".app"))
+      |> case do
+        nil -> Path.basename(path)
+        app -> String.replace_suffix(app, ".app", "")
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp within(ms, exe, args) do
+    task = Task.async(fn -> System.cmd(exe, args, stderr_to_stdout: true) end)
+    Task.yield(task, ms) || Task.shutdown(task, :brutal_kill)
   end
 
   defp hostname do

@@ -90,21 +90,31 @@ the connection is refused before a frame is read.
 | Direction | Message | Meaning |
 |---|---|---|
 | to runner | `start` | run this program with these arguments, in this folder, with this environment. Asking twice starts it once. |
-| to runner | `input` | a line for that process's stdin |
+| to runner | `input` | line number N for that process's stdin. Written once, in order, however often it is sent. |
 | to runner | `stop` | end the process and everything it started |
 | to runner | `ack` / `resume` | "I have stored output up to line N" / "send again everything after line N" |
 | to mothership | `hello` | which machine this is, the wire version, what is installed, and the processes it is running with their last line number |
 | to mothership | `started` / `start_failed` | the answer to `start` |
 | to mothership | `output` | one line the process printed, untouched, numbered |
 | to mothership | `exited` | the process ended, with its status and the tail of its stderr. It is the last numbered item. |
+| to mothership | `taken` | "I have written input up to line N" |
 | to mothership | `gone` | the answer to anything about a process the runner does not have |
 | to mothership | `vitals` | every five seconds: each process's memory and children, and the machine's load |
 
-The runner numbers output lines and keeps them until acknowledged. After a
-dropped connection or a mothership restart the mothership asks to resume from
-the last line it stored, so nothing is lost or shown twice.
+Both directions are numbered, and each side keeps what it sent until the other
+says it has it. The runner numbers output lines and keeps them until
+acknowledged; after a dropped connection or a mothership restart the mothership
+asks to resume from the last line it stored. The mothership numbers every line
+of input from 1 for each process, records it before sending, and sends again
+everything the runner has not said it wrote whenever a runner comes back; the
+runner writes each number once and in order. So nothing is lost or done twice
+in either direction. A message the process ended without taking is not lost
+either: it goes to the next process, in the order it was sent.
 
-Input is not acknowledged yet. See [Known gaps](#known-gaps).
+The two sides must speak the same wire version (now 2). A runner from an older
+build is refused. The one the mothership starts on its own machine is replaced
+at once; one on another machine has to be updated there, and the Machines page
+does not yet say why it is not attached.
 
 ### Accounts
 
@@ -395,10 +405,6 @@ browser at 375 px wide. No real phone has been used yet.
 
 ## Known gaps
 
-- **Input is not acknowledged.** A line written to a link that dies at that
-  instant is recorded as sent and never arrives; the agent then shows "Working"
-  with nothing happening. "Stop the process" and sending again recovers. The
-  fix is to number input the way output is numbered.
 - **The second account has no token yet.** Until `claude setup-token` is run
   for it and pasted on the Accounts page, it cannot be used from the product.
 - **A move does not change the model.** If the other account cannot run the
@@ -459,9 +465,7 @@ question tool. It has to exist: the CLI waits until it is answered.)
 
 1. Run `claude setup-token` for the second account, paste it on the Accounts
    page, and repeat one move on that path.
-2. Number and acknowledge input.
-3. Reach it from a real phone and run E1.
-4. E3, then E2, once the Screen Recording question is answered.
+2. Reach it from a real phone.
 
 ## How to run
 
