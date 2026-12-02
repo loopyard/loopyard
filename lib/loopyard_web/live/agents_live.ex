@@ -113,7 +113,7 @@ defmodule LoopyardWeb.AgentsLive do
     ~H"""
     <.shell active={:agents} flash={@flash}>
       <.page_title title="New agent" />
-      <p :if={@accounts == []} class="mb-6 text-body">
+      <p :if={@accounts == []} class="mb-6 px-3 text-body">
         An agent runs on a Claude account.
         <.link navigate={~p"/accounts"} class="text-brand-iris underline dark:text-brand-iris-bright">Add an account</.link>
         first.
@@ -226,14 +226,20 @@ defmodule LoopyardWeb.AgentsLive do
       <.page_title title="Agents">
         <:action>
           <.link
-            navigate={~p"/agents/new"}
+            navigate={if @accounts == [], do: ~p"/accounts", else: ~p"/agents/new"}
             class="focus-ring inline-flex min-h-11 items-center rounded-lg bg-brand-iris px-4 text-body font-medium text-white hover:bg-brand-iris-deep"
           >
-            New agent
+            {if @accounts == [], do: "Add an account", else: "New agent"}
           </.link>
         </:action>
       </.page_title>
-      <p :if={@agents == []} class="text-body text-neutral-600 dark:text-neutral-300">
+      <p :if={@accounts == []} class="px-3 text-body text-neutral-600 dark:text-neutral-300">
+        Start by adding a Claude account. Then make an agent: one conversation with Claude Code, working in a folder on this machine.
+      </p>
+      <p
+        :if={@accounts != [] and @agents == []}
+        class="px-3 text-body text-neutral-600 dark:text-neutral-300"
+      >
         No agents yet. An agent is one conversation with Claude Code, working in a folder on one of your accounts.
       </p>
       <section

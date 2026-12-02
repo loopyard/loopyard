@@ -7,7 +7,11 @@ defmodule Loopyard.Folders do
 
   @limit 14
 
-  @doc "Directories that continue what has been typed so far, written with `~`."
+  @doc """
+  Directories that continue what has been typed so far, written with `~`.
+  The ones changed most recently come first: in a home folder those are the
+  ones being worked in, and an alphabetical list cut short never reaches them.
+  """
   def suggest(typed) when is_binary(typed) do
     home = System.user_home() || "/"
     typed = if String.trim(typed) == "", do: "~/", else: String.trim(typed)
@@ -25,11 +29,16 @@ defmodule Loopyard.Folders do
           &(not String.starts_with?(&1, ".") and
               String.starts_with?(String.downcase(&1), String.downcase(prefix)))
         )
-        |> Enum.sort_by(&String.downcase/1)
         |> Enum.map(&Path.join(dir, &1))
-        |> Enum.filter(&File.dir?/1)
+        |> Enum.flat_map(fn path ->
+          case File.stat(path, time: :posix) do
+            {:ok, %File.Stat{type: :directory, mtime: mtime}} -> [{path, mtime}]
+            _ -> []
+          end
+        end)
+        |> Enum.sort_by(fn {path, mtime} -> {-mtime, String.downcase(path)} end)
         |> Enum.take(@limit)
-        |> Enum.map(&tilde(&1, home))
+        |> Enum.map(fn {path, _mtime} -> tilde(path, home) end)
 
       _ ->
         []

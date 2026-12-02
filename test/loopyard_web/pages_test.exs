@@ -180,8 +180,13 @@ defmodule LoopyardWeb.PagesTest do
   test "a new machine is given its join token once", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/machines")
     name = "box-#{System.unique_integer([:positive])}"
+    box = view |> element("#add-machine input[name=name]") |> render()
     html = view |> form("#add-machine", %{name: name}) |> render_submit()
     assert html =~ name and html =~ "LOOPYARD_RUNNER_TOKEN"
+    # The address the page was opened at is the one the runner is told to dial.
+    assert html =~ "LOOPYARD_URL=http://www.example.com"
+    # The box is replaced, so the name does not sit there to be added twice.
+    refute view |> element("#add-machine input[name=name]") |> render() == box
 
     machine = Enum.find(Machines.list(), &(&1.machine.name == name)).machine
     on_exit(fn -> Machines.remove(machine.id) end)

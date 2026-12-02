@@ -7,7 +7,26 @@ defmodule LoopyardWeb.MachinesLive do
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket), do: Machines.subscribe()
-    {:ok, socket |> assign(page_title: "Machines", error: nil, made: nil) |> load()}
+
+    {:ok,
+     socket
+     |> assign(page_title: "Machines", error: nil, made: nil, added: 0, address: nil)
+     |> load()}
+  end
+
+  # The address this page was opened at is the one a runner should dial,
+  # unless it is this machine's own name for itself, which no other machine
+  # can reach.
+  @impl true
+  def handle_params(_params, uri, socket) do
+    %URI{scheme: scheme, host: host, port: port} = URI.parse(uri)
+
+    address =
+      if host in ["localhost", "127.0.0.1", "::1"],
+        do: nil,
+        else: "#{scheme}://#{host}#{if port in [80, 443], do: "", else: ":#{port}"}"
+
+    {:noreply, assign(socket, address: address)}
   end
 
   defp load(socket), do: assign(socket, machines: Machines.list(), agents: Loopyard.Agents.list())
@@ -17,7 +36,10 @@ defmodule LoopyardWeb.MachinesLive do
     case Machines.create(name) do
       {:ok, {machine, token}} ->
         {:noreply,
-         socket |> assign(made: %{name: machine.name, token: token}, error: nil) |> load()}
+         socket
+         |> assign(made: %{name: machine.name, token: token}, error: nil)
+         |> update(:added, &(&1 + 1))
+         |> load()}
 
       {:error, text} ->
         {:noreply, assign(socket, error: text)}
@@ -174,9 +196,13 @@ defmodule LoopyardWeb.MachinesLive do
         <.group_label label={"Join token for " <> @made.name} />
         <div class="space-y-3 px-3">
           <p class="text-body">This is shown once. Start a runner on that machine with it:</p>
-          <pre class="overflow-x-auto rounded-lg bg-black/5 p-3 font-mono text-meta dark:bg-white/10">LOOPYARD_URL=&lt;this mothership's address&gt; \
+          <pre class="overflow-x-auto rounded-lg bg-black/5 p-3 font-mono text-meta dark:bg-white/10">LOOPYARD_URL={@address || "<address of this Loopyard>"} \
     LOOPYARD_RUNNER_TOKEN={@made.token} \
     LOOPYARD_MACHINE={@made.name} mix run --no-halt   # in runner/</pre>
+          <p :if={!@address} class="text-meta text-neutral-600 dark:text-neutral-300">
+            You opened this page on this machine itself, at an address no other machine can reach.
+            Put the address the other machine would use in its place.
+          </p>
         </div>
       </section>
 
@@ -192,7 +218,13 @@ defmodule LoopyardWeb.MachinesLive do
               {@error}
             </p>
             <.field label="Name">
-              <input type="text" name="name" class={input_class()} autocomplete="off" />
+              <input
+                id={"machine-name-#{@added}"}
+                type="text"
+                name="name"
+                class={input_class()}
+                autocomplete="off"
+              />
             </.field>
             <.button type="submit" kind={:primary}>Add machine</.button>
           </form>
