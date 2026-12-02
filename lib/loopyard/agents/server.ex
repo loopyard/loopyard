@@ -309,8 +309,13 @@ defmodule Loopyard.Agents.Server do
 
   def handle_cast({:runner, _other}, state), do: {:noreply, state}
 
-  def handle_cast(:attached, state),
-    do: {:noreply, %{state | online: true} |> reconcile() |> publish()}
+  def handle_cast(:attached, state) do
+    state = reconcile(%{state | online: true})
+    # What was written while the machine was away goes to the process that
+    # kept running there.
+    state = if state.phase in [:ready, :working], do: flush_queue(state), else: state
+    {:noreply, publish(state)}
+  end
 
   def handle_cast(:detached, state), do: {:noreply, publish(%{state | online: false})}
 
@@ -441,20 +446,25 @@ defmodule Loopyard.Agents.Server do
 
   # --- writing to Claude ---
 
-  defp alive?(state), do: state.proc != nil and state.online and state.phase in [:ready, :working]
+  # Asked of the machines themselves, not of what this server last heard: a
+  # link can have dropped a moment ago.
+  defp alive?(state),
+    do:
+      state.proc != nil and state.phase in [:ready, :working] and
+        Machines.attached?(state.agent.machine_id)
 
   # A message for Claude that must not be lost: recorded first, sent now if a
   # process is up, otherwise kept and sent as soon as one is.
   defp say(state, message, extra \\ %{}) do
     stored = Map.merge(%{"k" => "in", "m" => Artifacts.externalize(state.id, message)}, extra)
 
-    if alive?(state) do
-      state = record(state, Map.put(stored, "d", true))
-      send_runner(state, {:input, state.proc, Claude.line(message)})
-      state
+    line = Claude.line(message)
+
+    if alive?(state) and send_runner(state, {:input, state.proc, line}) == :ok do
+      record(state, Map.put(stored, "d", true))
     else
       state = record(state, Map.put(stored, "d", false))
-      maybe_start(%{state | queue: state.queue ++ [{state.n, Claude.line(message)}]})
+      maybe_start(%{state | queue: state.queue ++ [{state.n, line}]})
     end
   end
 
@@ -499,9 +509,11 @@ defmodule Loopyard.Agents.Server do
   defp flush_queue(%{queue: []} = state), do: state
 
   defp flush_queue(state) do
-    Enum.reduce(state.queue, %{state | queue: []}, fn {n, line}, state ->
-      send_runner(state, {:input, state.proc, line})
-      record(state, %{"k" => "sent", "of" => n})
+    Enum.reduce(state.queue, %{state | queue: []}, fn {n, line} = kept, state ->
+      case send_runner(state, {:input, state.proc, line}) do
+        :ok -> record(state, %{"k" => "sent", "of" => n})
+        :offline -> %{state | queue: state.queue ++ [kept]}
+      end
     end)
   end
 

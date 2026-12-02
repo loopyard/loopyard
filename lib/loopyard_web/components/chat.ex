@@ -55,9 +55,11 @@ defmodule LoopyardWeb.Chat do
           >{@item.output}</pre>
         </div>
       </details>
-      <p :if={@item.task} class="px-3 pt-1 font-sans text-meta text-neutral-500 dark:text-neutral-400">
-        Sub-agent{if @item.task[:type], do: " (#{@item.task[:type]})"}: {@item.task[:summary] ||
-          @item.task[:description]} · {@item.task[:status]}
+      <p
+        :if={@item.task && @item.task[:shown] != false}
+        class="px-3 pt-1 font-sans text-meta text-neutral-500 dark:text-neutral-400"
+      >
+        {task_line(@item.task)}
       </p>
       <.images images={@item.images} agent_id={@agent_id} />
     </div>
@@ -72,7 +74,7 @@ defmodule LoopyardWeb.Chat do
       id={"form-" <> @item.request_id}
     >
       <input type="hidden" name="request_id" value={@item.request_id} />
-      <fieldset :for={{question, index} <- Enum.with_index(@item.questions)} class="pt-8 first:pt-0">
+      <fieldset :for={{question, index} <- Enum.with_index(@item.questions)} class="mt-8 first:mt-0">
         <input type="hidden" name={"text[#{index}]"} value={question["question"]} />
         <legend class="pb-2">
           <span
@@ -228,6 +230,19 @@ defmodule LoopyardWeb.Chat do
       {:ok, json} -> json
       _ -> inspect(input)
     end
+  end
+
+  # What a sub-agent or a background command is doing. Once it is over, what
+  # Claude was told about it says everything.
+  defp task_line(%{summary: summary}) when is_binary(summary), do: summary
+
+  defp task_line(task) do
+    who =
+      if task[:agent] == false,
+        do: "In the background",
+        else: "Sub-agent" <> if(task[:type], do: " (#{task[:type]})", else: "")
+
+    "#{who}: #{task[:description]} · #{task[:status]}"
   end
 
   defp closed(:answered), do: "Answered."

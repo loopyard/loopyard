@@ -293,7 +293,7 @@ defmodule LoopyardWeb.AgentLive do
               <textarea
                 name="text"
                 rows="1"
-                placeholder="Message Claude"
+                placeholder="Message"
                 enterkeyhint="send"
                 class="focus-ring block max-h-60 min-h-11 w-full resize-none rounded-lg border border-black/15 bg-white px-3 py-2.5 font-sans text-body dark:border-white/20 dark:bg-brand-ink-raised"
               ></textarea>

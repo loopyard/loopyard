@@ -29,4 +29,8 @@ config :tailwind,
 config :logger, :default_formatter, format: "$time [$level] $message\n"
 config :phoenix, :json_library, Jason
 
+# What is never written to a log, whatever the level: an account's token is
+# pasted into a form field named `token`.
+config :phoenix, :filter_parameters, ["password", "token", "secret"]
+
 import_config "#{config_env()}.exs"

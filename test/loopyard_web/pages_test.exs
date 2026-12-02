@@ -184,6 +184,16 @@ defmodule LoopyardWeb.PagesTest do
     refute html =~ "LOOPYARD_RUNNER_TOKEN="
   end
 
+  test "a token typed into a form is never written to a log" do
+    assert %{"name" => "work", "token" => "[FILTERED]"} =
+             Phoenix.Logger.filter_values(%{"name" => "work", "token" => "tok-secret"})
+  end
+
+  test "pages may load nothing from anywhere else", %{conn: conn} do
+    [policy] = conn |> get("/") |> get_resp_header("content-security-policy")
+    assert policy =~ "default-src 'self'" and policy =~ "img-src 'self' data: blob:"
+  end
+
   test "with a password set, nothing is served without it", %{conn: conn} do
     Application.put_env(:loopyard, :password, "open sesame")
     on_exit(fn -> Application.delete_env(:loopyard, :password) end)

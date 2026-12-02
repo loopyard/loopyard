@@ -30,27 +30,31 @@ defmodule Loopyard.LocalRunner do
 
   @impl true
   def handle_info(:check, state) do
+    state =
+      cond do
+        Machines.attached?("local") ->
+          %{state | unattached_since: nil}
+
+        pid = alive() ->
+          since = state.unattached_since || now()
+
+          if now() - since > @stuck_ms do
+            Logger.warning("local runner #{pid} is running but not attached; replacing it")
+            System.cmd("kill", [Integer.to_string(pid)], stderr_to_stdout: true)
+            %{state | unattached_since: nil}
+          else
+            %{state | unattached_since: since}
+          end
+
+        true ->
+          launch()
+          %{state | unattached_since: now()}
+      end
+
+    # Asked for only now: a launch can take a while (it builds the runner
+    # first), and the next look must come after it, not during it.
     Process.send_after(self(), :check, @check_ms)
-
-    cond do
-      Machines.attached?("local") ->
-        {:noreply, %{state | unattached_since: nil}}
-
-      pid = alive() ->
-        since = state.unattached_since || now()
-
-        if now() - since > @stuck_ms do
-          Logger.warning("local runner #{pid} is running but not attached; replacing it")
-          System.cmd("kill", [Integer.to_string(pid)], stderr_to_stdout: true)
-          {:noreply, %{state | unattached_since: nil}}
-        else
-          {:noreply, %{state | unattached_since: since}}
-        end
-
-      true ->
-        launch()
-        {:noreply, %{state | unattached_since: now()}}
-    end
+    {:noreply, state}
   end
 
   defp launch do
@@ -89,13 +93,17 @@ defmodule Loopyard.LocalRunner do
     error -> Logger.error("could not start the local runner: #{Exception.message(error)}")
   end
 
-  # The pid of the runner this module last started, if it is still a BEAM.
+  # The pid of the runner this module last started, if it is still running.
+  # It is known by its arguments, which are the same at every stage of its
+  # start (nohup, the mix script, the Erlang VM); its name changes on the way.
   defp alive do
     with {:ok, text} <- File.read(pid_file()),
          {pid, _} <- Integer.parse(String.trim(text)),
-         {name, 0} <-
-           System.cmd("ps", ["-o", "comm=", "-p", Integer.to_string(pid)], stderr_to_stdout: true),
-         true <- name =~ "beam" or name =~ "erl" or name =~ "mix" or name =~ "elixir" do
+         {command, 0} <-
+           System.cmd("ps", ["-o", "command=", "-p", Integer.to_string(pid)],
+             stderr_to_stdout: true
+           ),
+         true <- command =~ "run --no-halt" do
       pid
     else
       _ -> nil

@@ -241,6 +241,26 @@ defmodule Loopyard.AgentsTest do
     assert [_one] = answers(agent.id, "echo:")
   end
 
+  test "a message written while the machine is away reaches the process that kept running", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+
+    stop_supervised!(LoopyardRunner.Link)
+    eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
+    :ok = Agents.send_message(agent.id, "still there?")
+
+    eventually(
+      fn -> match?(%{status: %{queued: 1}}, Agents.view(agent.id)) end,
+      "the kept message"
+    )
+
+    start_supervised!({LoopyardRunner.Link, ctx.link})
+    eventually(fn -> answers(agent.id, "turn 2") != [] end, "the answer from the same process")
+    assert Agents.get(agent.id).incarnation == 1
+    assert %{status: %{queued: 0}} = Agents.view(agent.id)
+  end
+
   describe "moving to another account" do
     test "while nothing runs: the next start is on the other account, same session", ctx do
       agent = agent(ctx)

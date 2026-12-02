@@ -14,5 +14,9 @@ config :loopyard, LoopyardWeb.Endpoint,
     ]
   ]
 
+# Conversations pass through here; at :debug every event is logged with what
+# was typed.
+config :logger, level: :info
+
 config :phoenix, :plug_init_mode, :runtime
 config :phoenix_live_view, debug_heex_annotations: false

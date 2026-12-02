@@ -132,6 +132,10 @@ defmodule Loopyard.Claude.Reader do
     fields = %{
       description: m["description"],
       type: m["subagent_type"],
+      # A sub-agent, or a command Claude left running in the background. An
+      # ordinary command is a task too, and says nothing its row does not.
+      agent: m["task_type"] != "local_bash",
+      shown: m["task_type"] != "local_bash" or m["is_backgrounded"] == true,
       status: "running",
       summary: nil
     }
