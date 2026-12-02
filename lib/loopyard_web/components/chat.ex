@@ -12,7 +12,7 @@ defmodule LoopyardWeb.Chat do
 
   def item(%{item: %{kind: :user}} = assigns) do
     ~H"""
-    <div class="rounded-xl bg-brand-iris-wash px-4 py-3 font-sans dark:bg-brand-iris-wash-dark">
+    <div class="rounded-xl bg-brand-iris-wash px-4 py-3 dark:bg-brand-iris-wash-dark">
       <p :if={@item.text != ""} class="whitespace-pre-wrap break-words text-body">{@item.text}</p>
       <.images images={@item.images} agent_id={@agent_id} />
     </div>
@@ -40,7 +40,7 @@ defmodule LoopyardWeb.Chat do
     ~H"""
     <div class={nested(@item)}>
       <details class="group rounded-lg border border-black/10 dark:border-white/10">
-        <summary class="focus-ring flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 font-sans text-meta">
+        <summary class="focus-ring flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-meta">
           <.tool_mark status={@item.status} />
           <span class="font-semibold">{tool_name(@item)}</span>
           <span class="min-w-0 flex-1 truncate text-neutral-500 dark:text-neutral-400">{tool_line(
@@ -57,7 +57,7 @@ defmodule LoopyardWeb.Chat do
       </details>
       <p
         :if={@item.task && @item.task[:shown] != false}
-        class="px-3 pt-1 font-sans text-meta text-neutral-500 dark:text-neutral-400"
+        class="px-3 pt-1 text-meta text-neutral-500 dark:text-neutral-400"
       >
         {task_line(@item.task)}
       </p>
@@ -70,7 +70,7 @@ defmodule LoopyardWeb.Chat do
     ~H"""
     <form
       phx-submit="answer_question"
-      class="rounded-xl border-2 border-brand-flame/60 p-4 font-sans"
+      class="rounded-xl border-2 border-brand-flame/60 p-4"
       id={"form-" <> @item.request_id}
     >
       <input type="hidden" name="request_id" value={@item.request_id} />
@@ -116,7 +116,7 @@ defmodule LoopyardWeb.Chat do
 
   def item(%{item: %{kind: :question}} = assigns) do
     ~H"""
-    <div class="rounded-xl border border-black/10 px-4 py-3 font-sans dark:border-white/10">
+    <div class="rounded-xl border border-black/10 px-4 py-3 dark:border-white/10">
       <p :for={question <- @item.questions} class="text-body">
         <span class="text-neutral-500 dark:text-neutral-400">{question["question"]}</span>
         <span class="font-medium">{@item.answers[question["question"]] || closed(@item.status)}</span>
@@ -128,7 +128,7 @@ defmodule LoopyardWeb.Chat do
   def item(%{item: %{kind: :permission}} = assigns) do
     ~H"""
     <div class={[
-      "rounded-xl p-4 font-sans",
+      "rounded-xl p-4",
       if(@item.status == :open,
         do: "border-2 border-brand-flame/60",
         else: "border border-black/10 dark:border-white/10"
@@ -156,7 +156,7 @@ defmodule LoopyardWeb.Chat do
 
   def item(%{item: %{kind: :note}} = assigns) do
     ~H"""
-    <div class={["font-sans text-meta", note_tone(@item.tone)]}>
+    <div class={["text-meta", note_tone(@item.tone)]}>
       <p>{note_text(@item, @accounts)}</p>
       <p :if={@item.detail} class="whitespace-pre-wrap break-words pt-1 opacity-80">{@item.detail}</p>
     </div>

@@ -399,11 +399,8 @@ html:has([data-snap-deck]) {
   .markdown-body hr { border-color: rgba(255, 255, 255, 0.1); }
 }
 
-/* The human prompt band uses the COMPOSER's face (the app sans) + size, so a
-   typed message flows seamlessly from the "Type a message…" input into the
-   prompt band as it queues — no font shift on "peel off". The agent's prose
-   stays serif, so the two voices read distinctly: human = crisp sans, agent =
-   document serif. font-family:inherit picks up whatever the input inherits. */
+/* One typeface for everything: the system sans. A person's message is told
+   from the agent's prose by its band of colour, not by a change of face. */
 /* ---- The chat type scale — THREE sizes, used everywhere in the stream ----
    body: primary reading text (prose, prompts, question heroes, composer input)
    sub:  supporting content (option labels/descriptions, card details)

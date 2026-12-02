@@ -147,7 +147,7 @@ defmodule LoopyardWeb.AgentsLive do
               type="button"
               phx-click="folder"
               phx-value-path={path}
-              class="focus-ring inline-flex min-h-11 items-center rounded-lg bg-black/5 px-3 font-sans text-body dark:bg-white/10"
+              class="focus-ring inline-flex min-h-11 items-center rounded-lg bg-black/5 px-3 text-body dark:bg-white/10"
             >
               {Path.basename(path)}
             </button>

@@ -54,7 +54,8 @@ defmodule LoopyardWeb.AgentLive do
       meter: view.meter,
       models: view.models,
       model_now: view.model_now,
-      page_title: view.agent.name
+      # A window left open says what its agent is doing in its tab.
+      page_title: "#{view.agent.name} · #{view.status |> status_words() |> elem(0)}"
     )
   end
 
@@ -194,7 +195,7 @@ defmodule LoopyardWeb.AgentLive do
               <span class="truncate text-body font-semibold">{@agent.name}</span>
               <.status status={@status} />
             </p>
-            <p class="truncate font-sans text-meta text-neutral-500 dark:text-neutral-400">
+            <p class="truncate text-meta text-neutral-500 dark:text-neutral-400">
               {facts(assigns)}
             </p>
           </div>
@@ -228,14 +229,14 @@ defmodule LoopyardWeb.AgentLive do
           <p
             :if={msg = Phoenix.Flash.get(@flash, :error)}
             role="alert"
-            class="mb-4 rounded-lg bg-rose-50 px-3 py-2 font-sans text-body text-brand-rose dark:bg-rose-950/40 dark:text-brand-rose-bright"
+            class="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-body text-brand-rose dark:bg-rose-950/40 dark:text-brand-rose-bright"
           >
             {msg}
           </p>
           <div id="items" phx-update="stream" class="space-y-4">
             <p
               id="items-empty"
-              class="hidden font-sans text-body text-neutral-500 only:block dark:text-neutral-400"
+              class="hidden text-body text-neutral-500 only:block dark:text-neutral-400"
             >
               Nothing yet. Claude starts in <span class="font-mono">{@agent.folder}</span>
               when you send the first message.
@@ -263,14 +264,14 @@ defmodule LoopyardWeb.AgentLive do
                 type="button"
                 phx-click="drop_image"
                 phx-value-ref={entry.ref}
-                class="focus-ring tap-target absolute -right-2 -top-2 h-6 w-6 rounded-full bg-neutral-900 font-sans text-meta text-white"
+                class="focus-ring tap-target absolute -right-2 -top-2 h-6 w-6 rounded-full bg-neutral-900 text-meta text-white"
                 aria-label="Remove image"
               >
                 ×
               </button>
               <p
                 :for={error <- upload_errors(@uploads.images, entry)}
-                class="font-sans text-meta text-brand-rose"
+                class="text-meta text-brand-rose"
               >
                 {upload_error(error)}
               </p>
@@ -278,13 +279,13 @@ defmodule LoopyardWeb.AgentLive do
           </div>
           <p
             :for={error <- upload_errors(@uploads.images)}
-            class="pb-2 font-sans text-meta text-brand-rose"
+            class="pb-2 text-meta text-brand-rose"
           >
             {upload_error(error)}
           </p>
           <div class="flex items-end gap-2">
             <label
-              class="focus-ring inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg border border-black/15 font-sans text-lead dark:border-white/20"
+              class="focus-ring inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg border border-black/15 text-lead dark:border-white/20"
               aria-label="Attach an image"
             >
               ＋<.live_file_input upload={@uploads.images} class="sr-only" />
@@ -295,7 +296,7 @@ defmodule LoopyardWeb.AgentLive do
                 rows="1"
                 placeholder="Message"
                 enterkeyhint="send"
-                class="focus-ring block max-h-60 min-h-11 w-full resize-none rounded-lg border border-black/15 bg-white px-3 py-2.5 font-sans text-body dark:border-white/20 dark:bg-brand-ink-raised"
+                class="focus-ring block max-h-60 min-h-11 w-full resize-none rounded-lg border border-black/15 bg-white px-3 py-2.5 text-body dark:border-white/20 dark:bg-brand-ink-raised"
               ></textarea>
             </div>
             <.button :if={@status.phase == :working} phx-click="interrupt">Stop</.button>
@@ -318,7 +319,7 @@ defmodule LoopyardWeb.AgentLive do
     ~H"""
     <div
       id="panel"
-      class="max-h-96 overflow-y-auto border-t border-black/10 bg-brand-paper-shade font-sans dark:border-white/10 dark:bg-brand-ink-raised"
+      class="max-h-96 overflow-y-auto border-t border-black/10 bg-brand-paper-shade dark:border-white/10 dark:bg-brand-ink-raised"
     >
       <div class="mx-auto max-w-3xl px-3 pb-6">
         <section class="pt-4">

@@ -32,6 +32,7 @@ defmodule LoopyardWeb.PagesTest do
     for {path, expected} <- [
           {"/", "billing"},
           {"/agents/new", "Create agent"},
+          {"/fleet", "billing"},
           {"/accounts", ctx.a.name},
           {"/machines", ctx.machine.name}
         ] do
@@ -215,6 +216,78 @@ defmodule LoopyardWeb.PagesTest do
     facts = %{"screen_capture" => false, "screen_capture_app" => "Terminal"}
     Machines.attach(machine.id, self(), facts, [])
     assert row.() =~ "allow Terminal under System Settings"
+    # It is about the Mac's own screen only, and says what works without it.
+    assert row.() =~ "headless browser"
+  end
+
+  test "two windows open on one agent both follow it", %{conn: conn} = ctx do
+    {agent, first, _html} = open_agent(conn, ctx, %{"name" => "watched"})
+    {:ok, second, _html} = live(conn, ~p"/agents/#{agent.id}")
+
+    say(first, "typed in the first window")
+    shows(second, "typed in the first window")
+    shows(second, "echo: token tok-a-")
+    # The tab of a window left open says what its agent is doing.
+    eventually(fn -> page_title(second) =~ "watched · Ready" end, "the tab's title")
+  end
+
+  test "the fleet page follows an agent: its status, its process, what it spent",
+       %{conn: conn} = ctx do
+    agent = agent(ctx, %{"name" => "watched"})
+    {:ok, fleet, html} = live(conn, "/fleet")
+    row = fn -> fleet |> element("#fleet-agent-#{agent.id}") |> render() end
+
+    # Every row opens the thing it is about at that thing's own address.
+    assert html =~ ~s(href="/agents/#{agent.id}")
+    assert row.() =~ "Idle"
+    assert row.() =~ "Not running"
+    assert row.() =~ ctx.a.name
+
+    {:ok, chat, _html} = live(conn, ~p"/agents/#{agent.id}")
+    say(chat, "slow build")
+    eventually(fn -> row.() =~ "Working" end, "the fleet page saying it is working")
+    eventually(fn -> page_title(fleet) =~ "working" end, "the fleet tab's title")
+
+    render_click(chat, "interrupt")
+    say(chat, "hello")
+    eventually(fn -> row.() =~ "$0.01 in 24 h" end, "the fleet page showing what was spent")
+    assert row.() =~ "fake-model"
+
+    now = System.system_time(:second)
+
+    proc = %{
+      "id" => Agents.proc_id(Agents.get(agent.id)),
+      "os_pid" => 4242,
+      "exited" => false,
+      "started_at" => now - 600,
+      "last_output_at" => now,
+      "children" => 1,
+      "rss_kb" => 204_800
+    }
+
+    Machines.vitals(ctx.machine.id, %{"load" => [2.0], "procs" => [proc]})
+    eventually(fn -> row.() =~ "pid 4242 · 200 MB · 1 child process" end, "the process report")
+    assert row.() =~ "Up 10 min"
+
+    accounts = fleet |> element("#fleet-account-#{ctx.a.id}") |> render()
+    assert accounts =~ "50%"
+    assert accounts =~ "the week"
+    assert fleet |> element("#fleet-machine-#{ctx.machine.id}") |> render() =~ "1 running"
+  end
+
+  test "the fleet page says when another account is needed", %{conn: conn} do
+    for account <- Accounts.list() do
+      Accounts.observe(account.id, %{
+        "status" => "rejected",
+        "resetsAt" => System.system_time(:second) + 7_000
+      })
+    end
+
+    {:ok, fleet, _html} = live(conn, "/fleet")
+    advice = fleet |> element("#fleet-advice") |> render()
+    assert advice =~ "Every account is at its limit."
+    assert advice =~ "The first one resets in 2 h."
+    assert advice =~ ~s(href="/accounts")
   end
 
   test "a token typed into a form is never written to a log" do

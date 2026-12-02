@@ -12,35 +12,41 @@ defmodule LoopyardWeb.UI do
 
   attr :active, :atom, required: true
   attr :flash, :map, default: %{}
+  attr :wide, :boolean, default: false, doc: "a page of columns, for a large screen"
   slot :inner_block, required: true
 
-  @doc "A page with the three places across the top."
+  @doc "A page with the four places across the top."
   def shell(assigns) do
     ~H"""
     <div class="min-h-dvh">
       <header class="sticky top-0 z-20 border-b border-black/10 bg-brand-paper safe-area-top dark:border-white/10 dark:bg-brand-ink">
-        <nav class="mx-auto flex h-14 max-w-3xl items-center gap-1 px-3" aria-label="Loopyard">
+        <nav class={["mx-auto flex h-14 items-center px-3", width(@wide)]} aria-label="Loopyard">
+          <%!-- Four words fill a phone's width; the mark is for screens with room. --%>
           <.link
             navigate="/"
-            class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center"
+            class="focus-ring hidden min-h-11 min-w-11 items-center justify-center md:inline-flex"
             aria-label="Loopyard"
           >
             <Brand.mark class="h-6 w-6" />
           </.link>
-          <div class="ml-auto flex items-center">
+          <div class="flex flex-1 items-center justify-between md:ml-auto md:flex-none md:justify-end">
             <.place to="/" on={@active == :agents}>Agents</.place>
+            <.place to="/fleet" on={@active == :fleet}>Fleet</.place>
             <.place to="/accounts" on={@active == :accounts}>Accounts</.place>
             <.place to="/machines" on={@active == :machines}>Machines</.place>
           </div>
         </nav>
       </header>
-      <main class="mx-auto max-w-3xl px-3 pb-16 pt-6">
+      <main class={["mx-auto px-3 pb-16 pt-6", width(@wide)]}>
         <.flash_line flash={@flash} />
         {render_slot(@inner_block)}
       </main>
     </div>
     """
   end
+
+  defp width(true), do: "max-w-7xl"
+  defp width(false), do: "max-w-3xl"
 
   attr :to, :string, required: true
   attr :on, :boolean, default: false
@@ -159,7 +165,7 @@ defmodule LoopyardWeb.UI do
   @doc "The classes of a text input or select, so every one looks the same."
   def input_class,
     do:
-      "focus-ring block min-h-11 w-full rounded-lg border border-black/15 bg-white px-3 font-sans text-body dark:border-white/20 dark:bg-brand-ink-raised"
+      "focus-ring block min-h-11 w-full rounded-lg border border-black/15 bg-white px-3 text-body dark:border-white/20 dark:bg-brand-ink-raised"
 
   # --- an agent's status ---
 
@@ -198,12 +204,13 @@ defmodule LoopyardWeb.UI do
   def status_words(%{queued: n}, _) when n > 0, do: {"Waiting to start", :warn}
   def status_words(_, _), do: {"Idle", :quiet}
 
-  defp tone_class(:live), do: "text-brand-iris dark:text-brand-iris-bright"
-  defp tone_class(:ask), do: "text-brand-flame dark:text-brand-flame-bright"
-  defp tone_class(:good), do: "text-brand-moss dark:text-brand-moss-bright"
-  defp tone_class(:warn), do: "text-brand-amber dark:text-brand-amber-bright"
-  defp tone_class(:bad), do: "text-brand-rose dark:text-brand-rose-bright"
-  defp tone_class(_), do: "text-neutral-500 dark:text-neutral-400"
+  @doc "The colour a state is said in."
+  def tone_class(:live), do: "text-brand-iris dark:text-brand-iris-bright"
+  def tone_class(:ask), do: "text-brand-flame dark:text-brand-flame-bright"
+  def tone_class(:good), do: "text-brand-moss dark:text-brand-moss-bright"
+  def tone_class(:warn), do: "text-brand-amber dark:text-brand-amber-bright"
+  def tone_class(:bad), do: "text-brand-rose dark:text-brand-rose-bright"
+  def tone_class(_), do: "text-neutral-500 dark:text-neutral-400"
 
   # --- wording ---
 
@@ -257,4 +264,68 @@ defmodule LoopyardWeb.UI do
       do: "#{round(used / window * 100)}% context"
 
   def context(_), do: nil
+
+  @doc "A length of time in seconds, as `40 s`, `12 min`, `3 h` or `2 d`."
+  def lasting(seconds) when is_integer(seconds) do
+    case max(seconds, 0) do
+      s when s < 60 -> "#{s} s"
+      s when s < 3_600 -> "#{div(s, 60)} min"
+      s when s < 172_800 -> "#{div(s, 3_600)} h"
+      s -> "#{div(s, 86_400)} d"
+    end
+  end
+
+  @doc "Dollars, as `$0.33`. Anything real under a cent is said so, not rounded to nothing."
+  def money(usd) when is_number(usd) do
+    cond do
+      usd <= 0 -> "$0.00"
+      usd < 0.005 -> "under $0.01"
+      usd < 100 -> "$" <> :erlang.float_to_binary(usd / 1, decimals: 2)
+      true -> "$#{round(usd)}"
+    end
+  end
+
+  @doc "A large count, as `840`, `12k` or `1.2M`."
+  def count(n) when is_integer(n) do
+    cond do
+      n < 1_000 -> "#{n}"
+      n < 999_500 -> "#{round(n / 1_000)}k"
+      true -> "#{Float.round(n / 1_000_000, 1)}M"
+    end
+  end
+
+  @doc "Memory given in kilobytes, as `412 MB` or `1.4 GB`, or nil."
+  def memory(kb) when is_integer(kb) and kb >= 1_048_576,
+    do: "#{Float.round(kb / 1_048_576, 1)} GB"
+
+  def memory(kb) when is_integer(kb) and kb > 0, do: "#{div(kb, 1024)} MB"
+  def memory(_), do: nil
+
+  @doc """
+  A machine's latest report in a line: `4 running · 1.4 GB · load 3 on 10
+  cores`. A load figure means nothing without the cores it is spread over.
+  """
+  def vitals(%{"procs" => procs} = vitals, facts) do
+    load =
+      case {vitals["load"], facts["cores"]} do
+        {[one | _], cores} when is_number(one) and is_integer(cores) ->
+          "load #{round(one)} on #{cores} cores"
+
+        {[one | _], _} when is_number(one) ->
+          "load #{round(one)}"
+
+        _ ->
+          nil
+      end
+
+    [
+      "#{Enum.count(procs, &(&1["exited"] == false))} running",
+      memory(Enum.sum(for %{"rss_kb" => kb} <- procs, is_integer(kb), do: kb)),
+      load
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join(" · ")
+  end
+
+  def vitals(_vitals, _facts), do: nil
 end

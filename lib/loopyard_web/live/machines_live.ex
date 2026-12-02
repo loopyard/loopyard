@@ -70,13 +70,14 @@ defmodule LoopyardWeb.MachinesLive do
     end)
   end
 
-  # Only said when it is off: then nothing Claude runs there can take a picture
-  # of the screen or of an app's window, and one switch in System Settings is
-  # what changes it.
+  # Only said when it is off, and only about what it stops: a picture of the
+  # Mac's own screen or of a Mac app's window. A web page in a headless
+  # browser and an app in the iOS Simulator are pictured without it.
   defp screen_capture(%{"screen_capture" => false} = facts) do
     app = facts["screen_capture_app"] || "the app Loopyard was started from"
 
-    "Cannot take pictures of the screen. To let agents here do that, allow " <>
+    "Agents here can take pictures of web pages (in a headless browser) and of the iOS " <>
+      "Simulator. To let them picture this Mac's own screen and app windows too, allow " <>
       "#{app} under System Settings → Privacy & Security → Screen Recording, " <>
       "then start Loopyard again."
   end
@@ -93,28 +94,6 @@ defmodule LoopyardWeb.MachinesLive do
 
     "loopyard runner start --url #{url} --name #{name}"
   end
-
-  defp running(%{"procs" => procs}), do: Enum.count(procs, &(&1["exited"] == false))
-  defp running(_), do: 0
-
-  defp memory(%{"procs" => procs}) do
-    case Enum.sum(for %{"rss_kb" => kb} <- procs, is_integer(kb), do: kb) do
-      0 -> nil
-      kb -> "#{div(kb, 1024)} MB"
-    end
-  end
-
-  defp memory(_), do: nil
-
-  # A load figure means nothing without the number of cores it is spread over.
-  defp load_avg(%{"load" => [one | _]}, facts) when is_number(one) do
-    case facts["cores"] do
-      cores when is_integer(cores) -> "load #{round(one)} on #{cores} cores"
-      _ -> "load #{round(one)}"
-    end
-  end
-
-  defp load_avg(_vitals, _facts), do: nil
 
   # "macOS · Apple silicon" rather than what the Erlang VM calls them.
   defp system(facts) do
@@ -182,13 +161,7 @@ defmodule LoopyardWeb.MachinesLive do
               {screen_capture(m.facts)}
             </p>
             <p :if={m.attached and m.vitals} class="text-meta text-neutral-500 dark:text-neutral-400">
-              {[
-                "#{running(m.vitals)} running",
-                memory(m.vitals),
-                load_avg(m.vitals, m.facts)
-              ]
-              |> Enum.filter(& &1)
-              |> Enum.join(" · ")}
+              {vitals(m.vitals, m.facts)}
             </p>
           </div>
           <.button

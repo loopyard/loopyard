@@ -173,6 +173,47 @@ defmodule Loopyard.Claude.ReaderTest do
     assert byte_size(id) == 36
   end
 
+  test "what a turn cost is the step up in Claude's running total, on the account it ran on" do
+    out = fn m, n, t -> %{"k" => "out", "n" => n, "t" => t, "m" => m} end
+    init = &%{"type" => "system", "subtype" => "init", "session_id" => &1, "model" => "m"}
+    started = &%{"k" => "note", "e" => "started", "n" => &1, "t" => &2, "account" => &3}
+
+    result =
+      &%{
+        "type" => "result",
+        "uuid" => "r#{&2}",
+        "total_cost_usd" => &1,
+        "usage" => %{"input_tokens" => &2, "output_tokens" => 1, "cache_read_input_tokens" => 9}
+      }
+
+    entries = [
+      started.(1, 1_000, "a"),
+      out.(init.("s1"), 2, 1_100),
+      out.(result.(0.10, 100), 3, 2_000),
+      out.(init.("s1"), 4, 2_100),
+      out.(result.(0.25, 200), 5, 3_000),
+      # Moved to another account: the session resumes and its total carries on.
+      started.(6, 3_500, "b"),
+      out.(init.("s1"), 7, 3_600),
+      out.(result.(0.30, 50), 8, 4_000),
+      # A new session counts from nothing again.
+      out.(init.("s2"), 9, 4_100),
+      out.(result.(0.40, 10), 10, 5_000)
+    ]
+
+    reader = Enum.reduce(entries, %Reader{}, &elem(Reader.read(&2, &1), 0))
+
+    assert [
+             %{at: 5_000, account: "b", usd: 0.40, tokens: 20},
+             %{at: 4_000, account: "b", tokens: 60} = moved,
+             %{at: 3_000, account: "a", tokens: 210} = second,
+             %{at: 2_000, account: "a", usd: 0.10, tokens: 110}
+           ] = reader.spent
+
+    assert_in_delta second.usd, 0.15, 1.0e-9
+    assert_in_delta moved.usd, 0.05, 1.0e-9
+  end
+
   test "the same record always reads the same" do
     assert read("turns").items == read("turns").items
   end

@@ -23,6 +23,7 @@ defmodule LoopyardWeb.Router do
       live "/", AgentsLive, :index
       live "/agents/new", AgentsLive, :new
       live "/agents/:id", AgentLive, :show
+      live "/fleet", FleetLive, :index
       live "/accounts", AccountsLive, :index
       live "/machines", MachinesLive, :index
     end

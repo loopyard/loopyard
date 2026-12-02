@@ -1,0 +1,188 @@
+defmodule Loopyard.Fleet do
+  @moduledoc """
+  Everything that is running, in one look: each agent with the Claude process
+  behind it, each account with its limits and what was spent on it, and each
+  machine.
+
+  Money here is what Claude Code says a turn would have cost at API prices. On
+  a subscription nothing is billed per turn; it is the one measure of use that
+  can be compared across models, agents and accounts.
+  """
+
+  alias Loopyard.{Accounts, Agents, Machines}
+
+  @hour 3_600_000
+  @day 24 * @hour
+  @week 7 * @day
+
+  # A limit window this full is worth a look before it stops an agent.
+  @low 0.8
+
+  # A process that is meant to be working and has printed nothing for this
+  # many seconds is worth a look too.
+  @quiet 600
+
+  @doc "How full a limit window is before an account counts as running low."
+  def low, do: @low
+
+  @doc """
+  The fleet as it is now.
+
+    * `agents` — `%{agent, status, model, meter, proc, health, spent}`, where
+      `proc` is the runner's report on the process (nil when none is up),
+      `health` is `:offline`, `:none`, `:unreported`, `:ok` or `{:quiet, seconds}`, and
+      `spent` is `%{hour, day, tokens}`: dollars in the last hour and the last
+      24 hours, and the tokens read and written in those 24 hours
+    * `accounts` — `%{account, windows, state, agents, working, spent}`, where
+      `state` is `:out`, `:low`, `:ok` or `:unknown` and `spent` is
+      `%{day, week}`
+    * `machines` — as `Loopyard.Machines.list/0`
+    * `spent` — `%{hour, day}` across everything
+    * `advice` — whether another account is needed: `:none`, `:first`,
+      `{:all_out, resets_at}`, `:all_low` or `{:stranded, [row], row}` (agents
+      sitting on accounts that are out, and an account with room)
+  """
+  def snapshot(now \\ Loopyard.now()) do
+    machines = Machines.list()
+    procs = procs(machines)
+    looks = looks(Agents.list())
+    agents = Enum.map(looks, &agent(&1, procs, now))
+    turns = Enum.flat_map(looks, & &1.spent)
+    accounts = Enum.map(Accounts.list(), &account(&1, agents, turns, now))
+
+    %{
+      at: now,
+      agents: Enum.sort_by(agents, &{rank(&1), String.downcase(&1.agent.name)}),
+      accounts: accounts,
+      machines: machines,
+      spent: %{hour: since(turns, now - @hour), day: since(turns, now - @day)},
+      advice: advice(accounts)
+    }
+  end
+
+  # Each agent's own account of itself. Asked side by side: one that is slow
+  # to answer does not hold up the rest, and is shown from what is on record.
+  defp looks(agents) do
+    agents
+    |> Task.async_stream(&look/1, max_concurrency: 16, timeout: 5_000, on_timeout: :kill_task)
+    |> Enum.zip(agents)
+    |> Enum.map(fn
+      {{:ok, %{} = look}, _agent} -> look
+      {_slow, agent} -> blank(agent)
+    end)
+  end
+
+  defp look(agent) do
+    case Agents.summary(agent.id) do
+      %{agent: _} = summary -> summary
+      _ -> blank(agent)
+    end
+  end
+
+  defp blank(agent),
+    do: %{agent: agent, status: Agents.status(agent), meter: %{}, model_now: nil, spent: []}
+
+  # The runners' reports on every process, by the name the process goes by.
+  defp procs(machines) do
+    for %{vitals: %{"procs" => rows}} <- machines, %{"id" => id} = row <- rows, into: %{} do
+      {id, row}
+    end
+  end
+
+  defp agent(look, procs, now) do
+    proc =
+      case procs[Agents.proc_id(look.agent)] do
+        %{"exited" => false} = row -> row
+        _ -> nil
+      end
+
+    %{
+      agent: look.agent,
+      status: look.status,
+      model: look.model_now || look.agent.model,
+      meter: look.meter,
+      proc: proc,
+      health: health(look.status, proc, div(now, 1000)),
+      spent: %{
+        hour: since(look.spent, now - @hour),
+        day: since(look.spent, now - @day),
+        tokens: since(look.spent, now - @day, :tokens)
+      }
+    }
+  end
+
+  defp health(%{online: false}, _proc, _now), do: :offline
+  defp health(%{phase: :idle}, nil, _now), do: :none
+  # A process is known to be up, and its runner has not reported on it yet.
+  defp health(_status, nil, _now), do: :unreported
+
+  defp health(%{phase: :working, waiting: false}, proc, now) do
+    case now - (proc["last_output_at"] || proc["started_at"] || now) do
+      quiet when quiet >= @quiet -> {:quiet, quiet}
+      _ -> :ok
+    end
+  end
+
+  defp health(_status, _proc, _now), do: :ok
+
+  # What needs a person comes first, then what is working, then the rest.
+  defp rank(%{status: %{online: false}}), do: 0
+  defp rank(%{status: %{waiting: true}}), do: 0
+  defp rank(%{health: {:quiet, _}}), do: 1
+  defp rank(%{status: %{phase: phase}}) when phase in [:working, :starting, :stopping], do: 2
+  defp rank(%{proc: %{}}), do: 3
+  defp rank(_), do: 4
+
+  defp account(account, agents, turns, now) do
+    windows = Accounts.windows(account)
+    mine = Enum.filter(agents, &(&1.agent.account_id == account.id))
+    spent = Enum.filter(turns, &(&1.account == account.id))
+
+    %{
+      account: account,
+      windows: windows,
+      state:
+        cond do
+          Accounts.out?(account) -> :out
+          Enum.any?(windows, &(&1.used >= @low)) -> :low
+          windows == [] -> :unknown
+          true -> :ok
+        end,
+      agents: length(mine),
+      working: Enum.count(mine, &(&1.status.phase in [:working, :starting])),
+      spent: %{day: since(spent, now - @day), week: since(spent, now - @week)}
+    }
+  end
+
+  @doc """
+  Whether another account is needed, from the accounts' rows: `:first` when
+  there is none, `{:all_out, resets_at}` when every one is at its limit,
+  `:all_low` when none has room to spare, `{:stranded, rows, to}` when agents
+  sit on accounts that are out while `to` has room, otherwise `:none`.
+  """
+  def advice([]), do: :first
+
+  def advice(accounts) do
+    {out, usable} = Enum.split_with(accounts, &(&1.state == :out))
+    roomy = Enum.reject(usable, &(&1.state == :low))
+    stranded = Enum.filter(out, &(&1.agents > 0))
+
+    cond do
+      usable == [] -> {:all_out, out |> Enum.map(&resets/1) |> Enum.min()}
+      roomy == [] -> :all_low
+      stranded != [] -> {:stranded, stranded, hd(roomy)}
+      true -> :none
+    end
+  end
+
+  defp resets(%{account: %{limits: %{"resetsAt" => at}}}) when is_integer(at), do: at
+  defp resets(_), do: nil
+
+  # What the turns since `from` add up to.
+  defp since(turns, from, what \\ :usd) do
+    turns
+    |> Enum.filter(&(is_integer(&1.at) and &1.at >= from))
+    |> Enum.map(&Map.fetch!(&1, what))
+    |> Enum.sum()
+  end
+end

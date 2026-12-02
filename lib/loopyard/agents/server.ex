@@ -52,7 +52,7 @@ defmodule Loopyard.Agents.Server do
   @impl true
   def handle_continue(:load, %{id: id, agent: agent}) do
     entries = Log.read(id)
-    {reader, transcript, meter} = replay(entries)
+    {reader, transcript, meter, model} = replay(entries)
     proc = if reader.proc != :none, do: Agents.proc_id(agent)
 
     state = %{
@@ -83,7 +83,7 @@ defmodule Loopyard.Agents.Server do
       online: Machines.attached?(agent.machine_id),
       requests: %{},
       models: [],
-      model_now: nil,
+      model_now: model,
       dirty: MapSet.new(),
       flush: nil,
       ack: nil,
@@ -95,14 +95,18 @@ defmodule Loopyard.Agents.Server do
     {:noreply, state |> reconcile() |> publish()}
   end
 
+  # The conversation, the meter and the model Claude last said it is, as the
+  # record has them.
   defp replay(entries) do
-    Enum.reduce(entries, {%Reader{}, Transcript.new(), %{}}, fn entry,
-                                                                {reader, transcript, meter} ->
+    Enum.reduce(entries, {%Reader{}, Transcript.new(), %{}, nil}, fn entry,
+                                                                     {reader, transcript, meter,
+                                                                      model} ->
       {reader, ops} = Reader.read(reader, entry)
 
-      Enum.reduce(ops, {reader, transcript, meter}, fn
-        {:meter, fields}, {r, t, m} -> {r, t, Map.merge(m, fields)}
-        op, {r, t, m} -> {r, Transcript.change(t, op), m}
+      Enum.reduce(ops, {reader, transcript, meter, model}, fn
+        {:meter, fields}, {r, t, m, model} -> {r, t, Map.merge(m, fields), model}
+        {:model, model}, {r, t, m, _was} -> {r, t, m, model}
+        op, {r, t, m, model} -> {r, Transcript.change(t, op), m, model}
       end)
     end)
   end
@@ -805,7 +809,9 @@ defmodule Loopyard.Agents.Server do
       status: status(state),
       meter: state.meter,
       models: state.models,
-      model_now: state.model_now
+      model_now: state.model_now,
+      # What each finished turn cost, newest first (`Loopyard.Claude.Reader`).
+      spent: state.reader.spent
     }
 
   defp save(state, %Agent{} = agent), do: %{state | agent: Store.put(agent)}

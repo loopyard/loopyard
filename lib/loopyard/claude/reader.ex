@@ -40,12 +40,21 @@ defmodule Loopyard.Claude.Reader do
             # the lines the runner has not yet said it wrote:
             # number => {entry to send again to the next process, or nil; message}.
             input: 0,
-            flying: %{}
+            flying: %{},
+            # The account the last process was started on, Claude's session and
+            # its running total, and what each finished turn cost (newest first):
+            # `%{at: ms, account: id, usd: number, tokens: count}`.
+            account: nil,
+            session: nil,
+            cost: 0,
+            spent: []
 
   @output_limit 30_000
 
   @doc "Read one entry of the record."
-  def read(%__MODULE__{} = r, %{"k" => "out", "m" => %{} = m}), do: out(up(r), m)
+  def read(%__MODULE__{} = r, %{"k" => "out", "m" => %{} = m} = entry),
+    do: out(r |> up() |> spend(m, entry["t"]), m)
+
   def read(%__MODULE__{} = r, %{"k" => "raw"}), do: {up(r), []}
   def read(%__MODULE__{} = r, %{"k" => "in", "m" => %{} = m} = entry), do: sent(r, m, entry)
 
@@ -81,6 +90,41 @@ defmodule Loopyard.Claude.Reader do
     do: %{r | proc: :running}
 
   defp up(r), do: r
+
+  # --- what it cost ---
+
+  # Claude reports one running total for a session, at API prices. The total
+  # carries on through a resume, onto another account too, and starts again
+  # from nothing with a new session. So what one turn cost is the step up from
+  # the total before it.
+  defp spend(
+         %__MODULE__{session: was} = r,
+         %{"type" => "system", "subtype" => "init", "session_id" => id},
+         _at
+       )
+       when is_binary(id) and id != was,
+       do: %{r | session: id, cost: 0}
+
+  defp spend(r, %{"type" => "result", "total_cost_usd" => total} = m, at) when is_number(total) do
+    usd = if total >= r.cost, do: total - r.cost, else: total
+    turn = %{at: at, account: r.account, usd: usd, tokens: tokens(m["usage"])}
+    %{r | cost: total, spent: [turn | r.spent]}
+  end
+
+  defp spend(r, _m, _at), do: r
+
+  # Everything the turn read and wrote, cached or not.
+  defp tokens(%{} = usage) do
+    Enum.sum(
+      for key <-
+            ~w(input_tokens output_tokens cache_read_input_tokens cache_creation_input_tokens),
+          n = usage[key],
+          is_integer(n),
+          do: n
+    )
+  end
+
+  defp tokens(_), do: 0
 
   # --- what Loopyard wrote to Claude ---
 
@@ -452,7 +496,7 @@ defmodule Loopyard.Claude.Reader do
       note_item("n:#{entry["n"]}", :quiet, "Started", nil, entry)
       |> Map.put(:account, entry["account"])
 
-    {%{r | proc: :started}, [{:put, item}]}
+    {%{r | proc: :started, account: entry["account"]}, [{:put, item}]}
   end
 
   defp note(r, %{"e" => "start_failed"} = entry),

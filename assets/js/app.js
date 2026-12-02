@@ -1,5 +1,6 @@
 // The browser does as little as possible: LiveView renders everything on the
-// server. These two hooks are the parts only a browser can do.
+// server. The two hooks, and the tab title at the end, are the parts only a
+// browser can do.
 import "phoenix_html"
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
@@ -79,5 +80,15 @@ Hooks.Composer = {
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {params: {_csrf_token: csrfToken}, hooks: Hooks})
+
+// A tab left in the background says what its agent is doing ("shop · Needs
+// you"). LiveView puts a changed title on the next animation frame, and a tab
+// nobody is looking at has none, so its title would wait until it is looked
+// at. Set it as the change arrives instead.
+liveSocket.socket.onMessage(({event, payload}) => {
+  const change = event === "diff" ? payload : payload?.response?.diff || payload?.response?.rendered
+  if (change && typeof change.t === "string" && change.t.trim() !== "") document.title = change.t
+})
+
 liveSocket.connect()
 window.liveSocket = liveSocket
