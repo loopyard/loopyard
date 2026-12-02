@@ -51,6 +51,7 @@ defmodule Loopyard.MixProject do
   # launcher unpacks it on first use; see the comments there.
   defp pack(release) do
     erts = to_string(release.erts_version)
+    carry_libraries(release.path)
     payload = Path.join(Mix.Project.build_path(), "loopyard-payload.tar.gz")
     folders = ["erts-" <> erts, "lib", "releases"]
     {_, 0} = System.cmd("tar", ["-czf", payload, "-C", release.path | folders])
@@ -78,6 +79,40 @@ defmodule Loopyard.MixProject do
     )
 
     release
+  end
+
+  # On a Mac, Erlang's own libraries may lean on ones outside the system
+  # (Homebrew's OpenSSL, for `crypto`), which another Mac does not have. Each
+  # such library is put beside the one that needs it and looked for there.
+  # Changing a library ends its signature, so it is signed again, by no one.
+  defp carry_libraries(path) do
+    if :os.type() == {:unix, :darwin} do
+      for lib <- Path.wildcard(Path.join(path, "**/*.so")),
+          {out, 0} = System.cmd("otool", ["-L", lib]),
+          [_, needs] <- Regex.scan(~r/^\t(\/\S+)/m, out),
+          not String.starts_with?(needs, ["/usr/lib/", "/System/"]),
+          File.regular?(needs) do
+        beside = Path.join(Path.dirname(lib), Path.basename(needs))
+        name = "@loader_path/" <> Path.basename(needs)
+
+        unless File.exists?(beside) do
+          File.cp!(needs, beside)
+          File.chmod!(beside, 0o644)
+          {_, 0} = System.cmd("install_name_tool", ["-id", name, beside], stderr_to_stdout: true)
+          {_, 0} = System.cmd("codesign", ["--force", "-s", "-", beside], stderr_to_stdout: true)
+        end
+
+        File.chmod!(lib, 0o755)
+
+        {_, 0} =
+          System.cmd("install_name_tool", ["-change", needs, name, lib], stderr_to_stdout: true)
+
+        {_, 0} = System.cmd("codesign", ["--force", "-s", "-", lib], stderr_to_stdout: true)
+        Mix.shell().info("Carried #{Path.basename(needs)} for #{Path.basename(lib)}")
+      end
+    end
+
+    :ok
   end
 
   defp platform do

@@ -284,7 +284,8 @@ Sanitized captures are in `test/fixtures/claude/`.
 | A program that makes itself a daemon (the Rails server did, started "in the background" with a pid file) leaves the process tree at once and is not stopped when the agent's process is | observed; it had to be stopped by hand |
 | Burrito's repository is archived (read-only) | observed 2026-12-02 through GitHub's API; version 1.6.0 from July 2026 is still on Hex |
 | The packed file is 11.9 MB and unpacks to 32 MB. A short command (`loopyard version`) took 0.7, 1.5 and 2.0 s loading code when first used, against 2.0, 4.1 and 6.8 s loading all of it first | observed, three alternating runs while this Mac was under very heavy load from other work; it now loads on first use |
-| Erlang from Homebrew links its crypto library to Homebrew's own OpenSSL, so a file packed on this Mac starts only where `openssl@3` from Homebrew is installed | observed (`otool -L` on `crypto.so`) |
+| Erlang from Homebrew links its crypto library to Homebrew's own OpenSSL. Packing now puts that library (`libcrypto.3.dylib`, 4.9 MB) beside `crypto.so`, points `crypto.so` at it and signs both again with no identity; nothing in the packed file names Homebrew afterwards, and the file is 14.3 MB | observed (`otool -L` on every binary in the release; the running program had its own copy open) |
+| On a Mac that has Homebrew's OpenSSL, that OpenSSL's optional "legacy" module (old ciphers) is still found at its built-in address and brings Homebrew's copy in beside ours; on a Mac without it the module is absent. Nothing here uses those ciphers | observed (`lsof` on the running program; `otool -L` on `legacy.dylib`) |
 | A line can be read without showing it by putting the terminal in raw mode (`shell:start_interactive({noshell, raw})`), which works only when `TERM` is set; `io:get_password` does not work under `-noshell` | observed on OTP 29 |
 | The exact shapes of the control protocol | not in the public docs; taken from runs and the Agent SDK's type definitions, so treat as version-dependent |
 
@@ -587,11 +588,12 @@ browser at 375 px wide. No real phone has been used yet.
   That path was checked from this Mac's own network address (refused without
   the password, served with it), not from a phone. Tailscale is installed here
   but was not connected.
-- **The packed file is for this Mac.** It is built for macOS on Apple silicon
-  and carries Homebrew's Erlang, which needs Homebrew's OpenSSL at run time.
-  A file for other people needs an Erlang with OpenSSL built in, and a Linux
-  build needs to be made on Linux. It is not signed, and what macOS says about
-  a copy downloaded with a browser is untested.
+- **The packed file has run only on this Mac.** It is built for macOS on
+  Apple silicon and now carries its own OpenSSL, so it no longer needs
+  Homebrew; that was checked by reading what every binary in it links to, not
+  on a second Mac. A Linux build has to be made on Linux and has not been.
+  The file is not signed by anyone, and what macOS says about a copy
+  downloaded with a browser is untested.
 - **Nothing starts it at login.** It runs in the foreground from
   `loopyard server start` until Ctrl-C or `loopyard server stop`.
 - **Ctrl-C is immediate.** For the server nothing is lost: records are written
@@ -649,9 +651,8 @@ question tool. It has to exist: the CLI waits until it is answered.)
    `loopyard server start --bind` with this Mac's Tailscale or Wi-Fi address.
 2. Run `claude setup-token` for the second account, paste it on the Accounts
    page, and repeat one move on that path.
-3. Make the file run on other machines: pack it with an Erlang that has
-   OpenSSL built in, and build it on Linux. Then a runner on Linux, and E1
-   there.
+3. Run the packed file on a second Mac. Build it on Linux (Docker was not
+   running here), then a runner on Linux, and E1 there.
 4. Use it for a day of real work.
 
 ## How to run
