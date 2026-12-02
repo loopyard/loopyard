@@ -45,7 +45,7 @@ It is one command now. `loopyard server start` runs it from a single 12 MB file
 that holds the program and its Erlang runtime; `loopyard runner start` is the
 same file on another machine. What a person chooses is a flag, and nothing is
 read from environment variables. The instance on this Mac runs that way, and
-answered a real message through it. A hundred and six automated tests cover
+answered a real message through it. A hundred and ten automated tests cover
 the same paths.
 
 There is a page for watching all of it, `/fleet`: every agent with its status,
@@ -117,6 +117,7 @@ the connection is refused before a frame is read.
 | to runner | `start` | run this program with these arguments, in this folder, with this environment. Asking twice starts it once. |
 | to runner | `input` | line number N for that process's stdin. Written once, in order, however often it is sent. |
 | to runner | `stop` | end the process and everything it started |
+| to runner | `peek` | the end of the file a background command of that process writes its output to |
 | to runner | `ack` / `resume` | "I have stored output up to line N" / "send again everything after line N" |
 | to mothership | `hello` | which machine this is, the wire version, what is installed, and the processes it is running with their last line number |
 | to mothership | `started` / `start_failed` | the answer to `start` |
@@ -124,6 +125,7 @@ the connection is refused before a frame is read.
 | to mothership | `exited` | the process ended, with its status and the tail of its stderr. It is the last numbered item. |
 | to mothership | `taken` | "I have written input up to line N" |
 | to mothership | `gone` | the answer to anything about a process the runner does not have |
+| to mothership | `peeked` | the answer to `peek`: the file's last 32 kB as text, or nothing |
 | to mothership | `vitals` | every five seconds: each process's memory and children, and the machine's load |
 
 Both directions are numbered, and each side keeps what it sent until the other
@@ -136,7 +138,7 @@ runner writes each number once and in order. So nothing is lost or done twice
 in either direction. A message the process ended without taking is not lost
 either: it goes to the next process, in the order it was sent.
 
-The two sides must speak the same wire version (now 2). A runner from an older
+The two sides must speak the same wire version (now 3). A runner from an older
 build is refused. The one the mothership starts on its own machine is replaced
 at once; one on another machine has to be updated there, and the Machines page
 does not yet say why it is not attached.
@@ -477,6 +479,17 @@ process, store or topic was added for it. The reader keeps one map of tasks
 not yet over; "left in the background" and "going on now" are both read from
 it, where there used to be two lists.
 
+**One file read, and a narrow one.** A background command writes its output
+to a file on its machine, and its page shows the end of it. That is the only
+time a runner reads a file because it was asked to, so the path never comes
+from an address or a person: the reader takes it from Claude Code's own words
+about a result it marks as a background task, and keeps it only if it is
+`…/tasks/<that task>.output`. The runner checks again for itself
+(`LoopyardRunner.Peek`): that shape, an ordinary file and not a link, owned by
+the runner's own user, for a process it is running, last 32 kB only. The text
+is shown escaped in a `<pre>`; nothing acts on it. It is asked for every two
+seconds by the page while it is open and the command runs, and kept nowhere.
+
 **Pages are compositions.** A page about one thing going on (an agent, a task)
 is `UI.focus`: the bar, the scrolling middle that keeps to the newest, the
 foot. A page of places is `UI.shell`. A run of conversation items is
@@ -522,10 +535,11 @@ browser at 375 px wide. No real phone has been used yet.
   page names the app. It is about the Mac's screen and Mac app windows only:
   a web page in a headless browser, the iOS Simulator and an app that draws
   itself are pictured without it, which is how every eval got its pictures.
-- **A background command's page does not show its output as it is written.**
-  Claude writes it to a file on the machine; the page shows the command, how
-  it stands, and each time Claude read or stopped it. Reading that file would
-  need a new, narrow request to the runner.
+- **A background command's output shows only while Claude is running on the
+  machine.** The runner reads the file only for a process it has, so after
+  the agent's process is stopped the page keeps the command, how it ended and
+  each time Claude read it, but not the output itself. It is the last 32 kB,
+  re-read every two seconds while the page is open, not a stream.
 - **A task cannot be stopped from its page.** Stopping is still the agent's.
 - **A single account or machine has no page of its own.**
 - **Following along means the one password.** There are no users and no
