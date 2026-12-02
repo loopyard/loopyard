@@ -5,7 +5,18 @@ defmodule LoopyardWeb.ArtifactController do
   """
   use LoopyardWeb, :controller
 
-  def show(conn, %{"id" => id, "sha" => sha}) do
+  def show(conn, %{"id" => id, "sha" => sha}), do: image(conn, id, sha)
+
+  # The same image for someone following with a watch link: the token says
+  # which agent, and only that agent's images are looked up.
+  def watch(conn, %{"token" => token, "sha" => sha}) do
+    case Loopyard.Agents.watched(token) do
+      %{id: id} -> image(conn, id, sha)
+      nil -> send_resp(conn, 404, "Not found")
+    end
+  end
+
+  defp image(conn, id, sha) do
     case Loopyard.Artifacts.find(id, sha) do
       {:ok, path, type} ->
         conn

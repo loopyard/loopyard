@@ -45,8 +45,8 @@ defmodule LoopyardWeb.UI do
     """
   end
 
-  attr :back, :string, required: true, doc: "where the ‹ goes"
-  attr :back_label, :string, required: true
+  attr :back, :string, default: nil, doc: "where the ‹ goes; none for a page with nowhere back"
+  attr :back_label, :string, default: "Back"
   attr :title, :string, required: true
   attr :facts, :string, default: nil
   attr :flash, :map, default: %{}
@@ -67,10 +67,15 @@ defmodule LoopyardWeb.UI do
       <header class="z-20 flex-none border-b border-black/10 bg-brand-paper safe-area-top dark:border-white/10 dark:bg-brand-ink">
         <div class="mx-auto flex min-h-14 max-w-3xl items-center gap-1 px-1">
           <.link
+            :if={@back}
             navigate={@back}
             class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center text-lead"
             aria-label={@back_label}
           >‹</.link>
+          <%!-- With no way back the mark holds the same column, so the title stays put. --%>
+          <span :if={!@back} class="inline-flex min-h-11 min-w-11 items-center justify-center">
+            <Brand.mark class="h-6 w-6" />
+          </span>
           <div class="min-w-0 flex-1 py-1 pr-2">
             <p class="flex items-center gap-2">
               <span class="truncate text-body font-semibold">{@title}</span>
@@ -100,7 +105,7 @@ defmodule LoopyardWeb.UI do
     """
   end
 
-  attr :agent_id, :string, required: true
+  attr :base, :string, required: true, doc: "the address of the agent's page"
   attr :going, :list, required: true
 
   @doc """
@@ -113,7 +118,7 @@ defmodule LoopyardWeb.UI do
       <ul class="mx-auto max-w-3xl px-1">
         <li :for={task <- @going}>
           <.link
-            navigate={"/agents/#{@agent_id}/tasks/#{task.tool}"}
+            navigate={"#{@base}/tasks/#{task.tool}"}
             class="focus-ring flex min-h-11 items-center gap-1 rounded-lg text-meta hover:bg-black/5 dark:hover:bg-white/10"
           >
             <span class="inline-flex min-w-11 flex-none justify-center text-brand-iris dark:text-brand-iris-bright">

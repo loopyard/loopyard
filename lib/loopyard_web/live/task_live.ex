@@ -16,8 +16,10 @@ defmodule LoopyardWeb.TaskLive do
   @peek_ms 2_000
 
   @impl true
-  def mount(%{"id" => id, "task" => tool}, _session, socket) do
-    with true <- Loopyard.id?(id),
+  def mount(%{"task" => tool} = params, _session, socket) do
+    {id, base, token} = whose(params)
+
+    with true <- is_binary(id),
          true <- tool =~ ~r/\A[A-Za-z0-9_-]{1,128}\z/,
          %{agent: %{archived: false}, head: _} = view <- Agents.task(id, tool) do
       if connected?(socket) do
@@ -28,7 +30,7 @@ defmodule LoopyardWeb.TaskLive do
       {:ok,
        socket
        # Something still going is followed; something over is read from the top.
-       |> assign(id: id, tool: tool, agent: view.agent, output: nil)
+       |> assign(id: id, base: base, token: token, tool: tool, agent: view.agent, output: nil)
        |> assign(follow: going?(view.head), timer: nil)
        |> head(view.head)
        |> stream_configure(:items, dom_id: &dom_id/1)
@@ -38,10 +40,22 @@ defmodule LoopyardWeb.TaskLive do
         {:ok,
          socket
          |> put_flash(:error, "That is not something this agent ran.")
-         |> push_navigate(
-           to: if(Loopyard.id?(id) && Agents.get(id), do: ~p"/agents/#{id}", else: ~p"/")
-         )}
+         |> push_navigate(to: base)}
     end
+  end
+
+  # Whose task this is, and the address its pages hang off: the owner's
+  # (`/agents/<id>`) or a watch link's (`/watch/<token>`), which shows the
+  # same thing to someone who can only look.
+  defp whose(%{"token" => token}) do
+    case Agents.watched(token) do
+      %{id: id} -> {id, "/watch/" <> token, token}
+      nil -> {nil, "/watch/" <> URI.encode_www_form(token), token}
+    end
+  end
+
+  defp whose(%{"id" => id}) do
+    if Loopyard.id?(id) && Agents.get(id), do: {id, "/agents/" <> id, nil}, else: {nil, "/", nil}
   end
 
   defp head(socket, head) do
@@ -74,10 +88,22 @@ defmodule LoopyardWeb.TaskLive do
      end)}
   end
 
+  # The agent changed. A watch link that was ended stops working here too.
   def handle_info({:agent_view, id}, socket) do
+    %{token: token, base: base} = socket.assigns
+
     case Agents.get(id) do
-      %{archived: false} = agent -> {:noreply, assign(socket, agent: agent)}
-      _ -> {:noreply, push_navigate(socket, to: ~p"/")}
+      %{archived: false} = agent when token == nil ->
+        {:noreply, assign(socket, agent: agent)}
+
+      _ when token == nil ->
+        {:noreply, push_navigate(socket, to: ~p"/")}
+
+      _ ->
+        case Agents.watched(token) do
+          %{id: ^id} = agent -> {:noreply, assign(socket, agent: agent)}
+          _ -> {:noreply, push_navigate(socket, to: base)}
+        end
     end
   end
 
@@ -149,7 +175,7 @@ defmodule LoopyardWeb.TaskLive do
   def render(assigns) do
     ~H"""
     <.focus
-      back={~p"/agents/#{@id}"}
+      back={@base}
       back_label={"Back to " <> @agent.name}
       title={title(@head)}
       facts={facts(@agent, @head)}
@@ -179,7 +205,7 @@ defmodule LoopyardWeb.TaskLive do
         >{@output}</pre>
       </.part>
       <.part label={if @head.task.agent, do: "What it did", else: "Claude's checks on it"}>
-        <.items id="items" items={@streams.items} agent_id={@id}>
+        <.items id="items" items={@streams.items} base={@base} watching={@token != nil}>
           {if @head.task.agent,
             do: "Nothing yet.",
             else: "Claude has not looked at it since it started."}

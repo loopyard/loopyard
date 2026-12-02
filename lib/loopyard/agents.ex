@@ -19,7 +19,11 @@ defmodule Loopyard.Agent do
     :session_id,
     :created_at,
     incarnation: 0,
-    archived: false
+    archived: false,
+    # Links that let someone follow this agent without the password:
+    # `%{"id" => id, "hash" => sha256 of the token, "at" => ms}`. The token
+    # itself is shown once and never kept.
+    watch: []
   ]
 end
 
@@ -93,6 +97,29 @@ defmodule Loopyard.Agents do
   @doc "Change an agent's name or group."
   def update(id, attrs),
     do: call(id, {:update, %{name: clean(attrs["name"]), group: clean(attrs["group"])}})
+
+  @doc """
+  Make a link that lets someone follow this agent: read what it says and
+  does, never write to it. Answers `{:ok, token}`; the token is not kept, so
+  this is the only time it can be shown.
+  """
+  def watch_link(id), do: call(id, :watch_link)
+
+  @doc "End one watch link. Whoever has it open is turned away at once."
+  def unwatch(id, link_id), do: call(id, {:unwatch, link_id})
+
+  @doc "The agent a watch token is for, or nil. A token that was ended, or never was one, is nil."
+  def watched(token) when is_binary(token) do
+    if token =~ ~r/\A[A-Za-z0-9_-]{43}\z/ do
+      hash = watch_hash(token)
+      Enum.find(list(), fn agent -> Enum.any?(agent.watch || [], &(&1["hash"] == hash)) end)
+    end
+  end
+
+  def watched(_token), do: nil
+
+  @doc false
+  def watch_hash(token), do: :sha256 |> :crypto.hash(token) |> Base.encode16(case: :lower)
 
   @doc "Put an agent away: its process is stopped and it leaves the list. Its record is kept."
   def archive(id), do: call(id, :archive)

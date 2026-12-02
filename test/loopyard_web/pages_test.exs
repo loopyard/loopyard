@@ -263,6 +263,69 @@ defmodule LoopyardWeb.PagesTest do
     eventually(fn -> not has_element?(view, "#going a") end, "nothing going on any more")
   end
 
+  test "a watch link shows an agent and its tasks live, has nothing that writes, and can be ended",
+       %{conn: conn} = ctx do
+    {agent, owner, _html} = open_agent(conn, ctx, %{"name" => "shared"})
+    say(owner, "bg please")
+    shows(owner, "it runs in the background")
+
+    # The owner makes a link in the agent's panel. It is shown once.
+    render_click(owner, "panel")
+    render_click(owner, "watch_link")
+    [url] = Regex.run(~r"http://[^\"]+/watch/[A-Za-z0-9_-]{43}", render(owner))
+    path = URI.parse(url).path
+    "/watch/" <> token = path
+    refute File.read!(Loopyard.Store.file(Loopyard.Agent, agent.id)) =~ token
+
+    # Someone with the link follows along: the conversation, live.
+    {:ok, watcher, html} = live(conn, path)
+    assert html =~ "it runs in the background"
+    assert html =~ "Watching"
+    refute html =~ ~s(id="composer")
+    refute html =~ "Agent settings"
+    say(owner, "typed by the owner")
+    shows(watcher, "typed by the owner")
+
+    # Nothing on a watcher's pages writes: neither has any event to answer.
+    Code.ensure_loaded!(LoopyardWeb.WatchLive)
+    Code.ensure_loaded!(LoopyardWeb.TaskLive)
+    refute function_exported?(LoopyardWeb.WatchLive, :handle_event, 3)
+    refute function_exported?(LoopyardWeb.TaskLive, :handle_event, 3)
+
+    # Its tasks have pages under the same link, with their output.
+    [task_path] = Regex.run(~r"#{path}/tasks/tool_[A-Za-z0-9_]+", render(watcher))
+    {:ok, task, task_html} = live(conn, task_path)
+    assert task_html =~ "$ sleep 600"
+    eventually(fn -> render(task) =~ "first line from the background" end, "the output")
+
+    # The owner's addresses are not reachable through the token.
+    assert Loopyard.Agents.watched(token).id == agent.id
+    assert Loopyard.Agents.watched(String.reverse(token)) == nil
+    assert Loopyard.Agents.watched("nope") == nil
+
+    # Ending the link turns away whoever has it open, on both pages.
+    [%{"id" => link_id}] = Loopyard.Agents.get(agent.id).watch
+    render_click(owner, "unwatch", %{"id" => link_id})
+    assert_redirect(watcher, path)
+    assert_redirect(task, path)
+    {:ok, _dead, dead_html} = live(conn, path)
+    assert dead_html =~ "This watch link does not work"
+    assert get(conn, path <> "/artifacts/" <> String.duplicate("a", 64)).status == 404
+  end
+
+  test "with a password set, a watch link still opens, and only what it is for",
+       %{conn: conn} = ctx do
+    agent = agent(ctx, %{"name" => "behind"})
+    {:ok, token} = Loopyard.Agents.watch_link(agent.id)
+    Loopyard.Password.set("correct horse")
+    on_exit(fn -> Loopyard.Password.clear() end)
+
+    assert get(conn, ~p"/agents/#{agent.id}").status == 401
+    assert get(conn, ~p"/fleet").status == 401
+    assert get(conn, "/watch/" <> token).status == 200
+    assert html_response(get(conn, "/watch/" <> token), 200) =~ "behind"
+  end
+
   test "a task that is not there sends you back to its agent", %{conn: conn} = ctx do
     agent = agent(ctx)
 

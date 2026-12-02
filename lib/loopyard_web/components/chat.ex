@@ -8,7 +8,8 @@ defmodule LoopyardWeb.Chat do
 
   attr :id, :string, required: true
   attr :items, :any, required: true, doc: "a LiveView stream of items"
-  attr :agent_id, :string, required: true
+  attr :base, :string, required: true, doc: "the address everything here hangs off"
+  attr :watching, :boolean, default: false, doc: "show, with nothing to press"
   attr :accounts, :list, default: []
   slot :inner_block, doc: "what to say while there is nothing"
 
@@ -23,7 +24,7 @@ defmodule LoopyardWeb.Chat do
         {render_slot(@inner_block)}
       </p>
       <div :for={{dom_id, item} <- @items} id={dom_id}>
-        <.item item={item} agent_id={@agent_id} accounts={@accounts} />
+        <.item item={item} base={@base} watching={@watching} accounts={@accounts} />
       </div>
     </div>
     """
@@ -33,14 +34,15 @@ defmodule LoopyardWeb.Chat do
   def dom_id(%{id: id}), do: "i-" <> String.replace(id, ~r/[^A-Za-z0-9_-]/, "-")
 
   attr :item, :map, required: true
-  attr :agent_id, :string, required: true
+  attr :base, :string, required: true
+  attr :watching, :boolean, default: false
   attr :accounts, :list, default: []
 
   def item(%{item: %{kind: :user}} = assigns) do
     ~H"""
     <div class="rounded-xl bg-brand-iris-wash px-4 py-3 dark:bg-brand-iris-wash-dark">
       <p :if={@item.text != ""} class="whitespace-pre-wrap break-words text-body">{@item.text}</p>
-      <.images images={@item.images} agent_id={@agent_id} />
+      <.images images={@item.images} base={@base} />
     </div>
     """
   end
@@ -84,7 +86,7 @@ defmodule LoopyardWeb.Chat do
       <%!-- A sub-agent or a background command has a page of its own. --%>
       <.link
         :if={@item.task && @item.task[:shown] != false}
-        navigate={~p"/agents/#{@agent_id}/tasks/#{String.replace_prefix(@item.id, "t:", "")}"}
+        navigate={"#{@base}/tasks/#{String.replace_prefix(@item.id, "t:", "")}"}
         class="focus-ring flex min-h-11 items-center gap-2 rounded-lg px-3 text-meta hover:bg-black/5 dark:hover:bg-white/10"
       >
         <span class="min-w-0 flex-1 truncate text-neutral-500 dark:text-neutral-400">
@@ -92,7 +94,23 @@ defmodule LoopyardWeb.Chat do
         </span>
         <span class="flex-none text-brand-iris dark:text-brand-iris-bright">Open ›</span>
       </.link>
-      <.images images={@item.images} agent_id={@agent_id} />
+      <.images images={@item.images} base={@base} />
+    </div>
+    """
+  end
+
+  # Someone following along sees what is being asked, with nothing to press.
+  def item(%{item: %{kind: kind, status: :open}, watching: true} = assigns)
+      when kind in [:question, :permission] do
+    ~H"""
+    <div class="rounded-xl border-2 border-brand-flame/60 p-4">
+      <p class="text-meta font-semibold uppercase tracking-wide text-brand-flame dark:text-brand-flame-bright">
+        Waiting for its owner
+      </p>
+      <p :for={question <- @item[:questions] || []} class="pt-1 text-body">{question["question"]}</p>
+      <p :if={@item.kind == :permission} class="pt-1 text-body">
+        Claude wants to use {@item.tool}<span :if={@item.description}>: {@item.description}</span>
+      </p>
     </div>
     """
   end
@@ -197,19 +215,19 @@ defmodule LoopyardWeb.Chat do
   def item(assigns), do: ~H""
 
   attr :images, :list, required: true
-  attr :agent_id, :string, required: true
+  attr :base, :string, required: true
 
   defp images(assigns) do
     ~H"""
     <a
       :for={image <- @images}
-      href={~p"/agents/#{@agent_id}/artifacts/#{image.sha}"}
+      href={"#{@base}/artifacts/#{image.sha}"}
       target="_blank"
       rel="noopener"
       class="focus-ring mt-2 block"
     >
       <img
-        src={~p"/agents/#{@agent_id}/artifacts/#{image.sha}"}
+        src={"#{@base}/artifacts/#{image.sha}"}
         alt="Image from the conversation"
         loading="lazy"
         class="max-h-[70vh] w-auto max-w-full rounded-lg border border-black/10 dark:border-white/10"

@@ -6,18 +6,38 @@ defmodule LoopyardWeb.Router do
   # report to a stranger.
   @csp "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
-  pipeline :browser do
+  # Every page: a session, the layout, what a page may load.
+  pipeline :page do
     plug :accepts, ["html"]
     plug :fetch_session
     plug :fetch_live_flash
     plug :put_root_layout, html: {LoopyardWeb.Layouts, :root}
     plug :protect_from_forgery
     plug :put_secure_browser_headers, %{"content-security-policy" => @csp}
+  end
+
+  # The owner's pages, behind the password once one is set.
+  pipeline :owner do
     plug :gate
   end
 
+  # Following one agent with a watch link: the token in the address is the
+  # key, and these pages have nothing on them that writes. They are their own
+  # live session, so there is no way from one of them into the owner's pages
+  # without a fresh request that meets the gate.
+  scope "/watch", LoopyardWeb do
+    pipe_through :page
+
+    live_session :watch do
+      live "/:token", WatchLive, :show
+      live "/:token/tasks/:task", TaskLive, :watch
+    end
+
+    get "/:token/artifacts/:sha", ArtifactController, :watch
+  end
+
   scope "/", LoopyardWeb do
-    pipe_through :browser
+    pipe_through [:page, :owner]
 
     live_session :app do
       live "/", AgentsLive, :index

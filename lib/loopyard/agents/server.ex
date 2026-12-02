@@ -215,6 +215,27 @@ defmodule Loopyard.Agents.Server do
     {:reply, :ok, publish(state, true)}
   end
 
+  # A new watch link. Only the hash of its token is kept.
+  def handle_call(:watch_link, _from, state) do
+    token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+
+    link = %{
+      "id" => Loopyard.new_id(),
+      "hash" => Agents.watch_hash(token),
+      "at" => Loopyard.now()
+    }
+
+    state = save(state, %{state.agent | watch: (state.agent.watch || []) ++ [link]})
+    {:reply, {:ok, token}, publish(state, true)}
+  end
+
+  # Publishing tells every open page to look again, so a watcher holding the
+  # ended link is turned away.
+  def handle_call({:unwatch, link_id}, _from, state) do
+    watch = Enum.reject(state.agent.watch || [], &(&1["id"] == link_id))
+    {:reply, :ok, publish(save(state, %{state.agent | watch: watch}), true)}
+  end
+
   def handle_call(:archive, _from, state) do
     if state.proc, do: send_runner(state, {:stop, state.proc})
     save(state, %{state.agent | archived: true})

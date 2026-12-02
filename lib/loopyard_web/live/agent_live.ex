@@ -26,7 +26,7 @@ defmodule LoopyardWeb.AgentLive do
 
         socket =
           socket
-          |> assign(id: id, panel: false, accounts: Accounts.list())
+          |> assign(id: id, panel: false, accounts: Accounts.list(), watch_url: nil, origin: "")
           |> summary(view)
           |> stream_configure(:items, dom_id: &dom_id/1)
           |> stream(:items, view.items)
@@ -43,6 +43,14 @@ defmodule LoopyardWeb.AgentLive do
         {:ok,
          socket |> put_flash(:error, "That agent does not exist.") |> push_navigate(to: ~p"/")}
     end
+  end
+
+  # The address this page was opened at, so a link made here works from
+  # wherever the person is (this Mac's name, a Tailscale address).
+  @impl true
+  def handle_params(_params, uri, socket) do
+    %URI{scheme: scheme, authority: authority} = URI.parse(uri)
+    {:noreply, assign(socket, origin: "#{scheme}://#{authority}")}
   end
 
   defp summary(socket, view) do
@@ -148,6 +156,20 @@ defmodule LoopyardWeb.AgentLive do
   def handle_event("rename", params, socket),
     do: act(assign(socket, panel: false), Agents.update(socket.assigns.id, params))
 
+  # The token is shown once, here, and kept nowhere.
+  def handle_event("watch_link", _params, socket) do
+    case Agents.watch_link(socket.assigns.id) do
+      {:ok, token} ->
+        {:noreply, assign(socket, watch_url: "#{socket.assigns.origin}/watch/#{token}")}
+
+      other ->
+        act(socket, other)
+    end
+  end
+
+  def handle_event("unwatch", %{"id" => link_id}, socket),
+    do: act(assign(socket, watch_url: nil), Agents.unwatch(socket.assigns.id, link_id))
+
   def handle_event("archive", _params, socket) do
     Agents.archive(socket.assigns.id)
     {:noreply, push_navigate(socket, to: ~p"/")}
@@ -202,7 +224,7 @@ defmodule LoopyardWeb.AgentLive do
         </button>
       </:action>
       <:under>
-        <.going agent_id={@id} going={@going} />
+        <.going base={~p"/agents/#{@id}"} going={@going} />
         <.panel
           :if={@panel}
           agent={@agent}
@@ -210,9 +232,10 @@ defmodule LoopyardWeb.AgentLive do
           status={@status}
           models={@models}
           model_now={@model_now}
+          watch_url={@watch_url}
         />
       </:under>
-      <.items id="items" items={@streams.items} agent_id={@id} accounts={@accounts}>
+      <.items id="items" items={@streams.items} base={~p"/agents/#{@id}"} accounts={@accounts}>
         Nothing yet. Claude starts in <span class="font-mono">{@agent.folder}</span>
         when you send the first message.
       </.items>
@@ -283,6 +306,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :status, :map, required: true
   attr :models, :list, required: true
   attr :model_now, :string, default: nil
+  attr :watch_url, :string, default: nil
 
   # What can be done to the agent. Opens under the bar; closes on a choice.
   defp panel(assigns) do
@@ -370,6 +394,38 @@ defmodule LoopyardWeb.AgentLive do
             />
             <.button type="submit">Save</.button>
           </form>
+        </section>
+
+        <section class="pt-8">
+          <.group_label label="Watch links" />
+          <p class="px-3 pb-3 text-body text-neutral-600 dark:text-neutral-300">
+            A watch link lets someone follow this agent, its sub-agents and its background commands as they happen, without the password. They see everything in the conversation and can press nothing.
+          </p>
+          <div :if={@watch_url} class="px-3 pb-3">
+            <input
+              type="text"
+              readonly
+              id="watch-url"
+              value={@watch_url}
+              class={input_class()}
+              aria-label="The new watch link"
+            />
+            <p class="pt-1 text-meta text-neutral-500 dark:text-neutral-400">
+              Copy it now. It is not kept, so it cannot be shown again.
+            </p>
+          </div>
+          <ul class="space-y-px">
+            <li
+              :for={link <- @agent.watch || []}
+              class="flex min-h-row items-center gap-3 px-3 py-1"
+            >
+              <p class="min-w-0 flex-1 text-body">A link made {ago(link["at"])}</p>
+              <.button phx-click="unwatch" phx-value-id={link["id"]}>End it</.button>
+            </li>
+          </ul>
+          <div class="px-3 pt-3">
+            <.button phx-click="watch_link">Make a watch link</.button>
+          </div>
         </section>
 
         <section class="pt-8">
