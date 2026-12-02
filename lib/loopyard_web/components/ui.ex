@@ -71,7 +71,7 @@ defmodule LoopyardWeb.UI do
             class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center text-lead"
             aria-label={@back_label}
           >‹</.link>
-          <div class="min-w-0 flex-1 py-1">
+          <div class="min-w-0 flex-1 py-1 pr-2">
             <p class="flex items-center gap-2">
               <span class="truncate text-body font-semibold">{@title}</span>
               {render_slot(@status)}

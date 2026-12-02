@@ -171,10 +171,11 @@ defmodule LoopyardWeb.TaskLive do
         <p :if={@output == ""} class="text-body text-neutral-500 dark:text-neutral-400">
           Nothing printed yet.
         </p>
+        <%!-- Not a box that scrolls by itself: the page follows the newest line. --%>
         <pre
           :if={@output != ""}
           id="output"
-          class="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded bg-black/5 p-2 font-mono text-meta dark:bg-white/10"
+          class="whitespace-pre-wrap break-words rounded bg-black/5 p-2 font-mono text-meta dark:bg-white/10"
         >{@output}</pre>
       </.part>
       <.part label={if @head.task.agent, do: "What it did", else: "Claude's checks on it"}>
