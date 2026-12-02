@@ -1,0 +1,243 @@
+defmodule Loopyard.Agent do
+  @moduledoc """
+  One conversation with Claude Code. Its identity is Loopyard's own `id`;
+  Claude's session id is something it carries, and changes if a session ever
+  has to be rebuilt.
+
+  `incarnation` counts the processes that have been started for it: the
+  process a runner holds is named `<id>.<incarnation>`.
+  """
+  @derive Jason.Encoder
+  defstruct [
+    :id,
+    :name,
+    :group,
+    :folder,
+    :machine_id,
+    :account_id,
+    :model,
+    :session_id,
+    :created_at,
+    incarnation: 0,
+    archived: false
+  ]
+end
+
+defmodule Loopyard.Agents do
+  @moduledoc """
+  Agents: making them, finding them, and talking to the server that runs each
+  one (`Loopyard.Agents.Server`).
+
+  An agent has a folder, a machine, an account and a model. A group is a label
+  the owner makes up; nothing here reads it.
+  """
+
+  alias Loopyard.{Accounts, Agent, Machines, Store}
+  alias Loopyard.Agents.Server
+
+  @registry Loopyard.Agents.Registry
+
+  def subscribe, do: Loopyard.subscribe("agents")
+  def subscribe(id), do: Loopyard.subscribe("agent:" <> id)
+
+  def list, do: Agent |> Store.all() |> Enum.reject(& &1.archived)
+  def get(id), do: Store.get(Agent, id)
+
+  @doc "The group labels in use, in alphabetical order."
+  def groups,
+    do:
+      list()
+      |> Enum.map(& &1.group)
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.uniq()
+      |> Enum.sort()
+
+  @doc "Make an agent. Nothing runs until it is sent its first message."
+  def create(attrs) do
+    name = clean(attrs["name"])
+    folder = clean(attrs["folder"])
+
+    cond do
+      folder == nil ->
+        {:error, "Choose the folder to work in."}
+
+      Machines.get(attrs["machine_id"] || "") == nil ->
+        {:error, "Choose a machine."}
+
+      Accounts.get(attrs["account_id"] || "") == nil ->
+        {:error, "Choose an account."}
+
+      true ->
+        agent = %Agent{
+          id: Loopyard.new_id(),
+          name: name || Path.basename(folder),
+          group: clean(attrs["group"]),
+          folder: folder,
+          machine_id: attrs["machine_id"],
+          account_id: attrs["account_id"],
+          model: clean(attrs["model"]),
+          created_at: Loopyard.now()
+        }
+
+        Store.put(agent)
+        Loopyard.broadcast("agents", {:agents, :changed})
+        {:ok, agent}
+    end
+  end
+
+  defp clean(value) when is_binary(value),
+    do: if(String.trim(value) == "", do: nil, else: String.trim(value))
+
+  defp clean(_), do: nil
+
+  @doc "Change an agent's name or group."
+  def update(id, attrs),
+    do: call(id, {:update, %{name: clean(attrs["name"]), group: clean(attrs["group"])}})
+
+  @doc "Put an agent away: its process is stopped and it leaves the list. Its record is kept."
+  def archive(id), do: call(id, :archive)
+
+  @doc """
+  What an agent is doing, without waking it: `phase` (`:idle`, `:starting`,
+  `:ready`, `:working`, `:stopping`), whether it is `waiting` on the person,
+  whether its machine is `online`, and the account it is `moving` to, if any.
+  """
+  def status(%Agent{id: id, machine_id: machine_id}) do
+    case Registry.lookup(@registry, id) do
+      [{_pid, %{} = status}] ->
+        status
+
+      _ ->
+        %{
+          phase: :idle,
+          waiting: false,
+          online: Machines.attached?(machine_id),
+          moving: nil,
+          at: nil,
+          queued: 0
+        }
+    end
+  end
+
+  @doc "Everything a screen needs to show an agent."
+  def view(id), do: call(id, :view)
+
+  @doc "The same without the conversation: for a screen that already has it."
+  def summary(id), do: call(id, :summary)
+
+  @doc "Say something to an agent. `images` are `%{media_type:, data:}` with base64 data."
+  def send_message(id, text, images \\ []), do: call(id, {:send, text, images})
+
+  @doc "Stop what Claude is doing now; the conversation stays."
+  def interrupt(id), do: call(id, :interrupt)
+
+  @doc "End the agent's process. It starts again, resuming, on the next message."
+  def stop(id), do: call(id, :stop)
+
+  @doc "Answer a question (`{:answers, map}`) or a permission (`:allow`, `:deny`)."
+  def answer(id, request_id, answer), do: call(id, {:answer, request_id, answer})
+
+  @doc """
+  Continue an agent on another account. `:drain` first asks Claude to note
+  where it is (skipped when the account is out of quota or nothing is
+  running); `:now` stops it as it is.
+  """
+  def move(id, account_id, mode \\ :drain) when mode in [:drain, :now],
+    do: call(id, {:move, account_id, mode})
+
+  def set_model(id, model), do: call(id, {:model, clean(model)})
+
+  defp call(id, message, tries \\ 3) do
+    case ensure(id) do
+      {:ok, pid} -> GenServer.call(pid, message, 15_000)
+      :error -> {:error, "No such agent."}
+    end
+  catch
+    # Its server ended just now and has not been replaced yet. Nothing was
+    # delivered, so asking again is safe.
+    :exit, {:noproc, _} when tries > 1 ->
+      Process.sleep(25)
+      call(id, message, tries - 1)
+
+    :exit, _ ->
+      {:error, "The agent is not responding."}
+  end
+
+  defp ensure(id) do
+    case DynamicSupervisor.start_child(Loopyard.Agents.Supervisor, {Server, id}) do
+      {:ok, pid} -> {:ok, pid}
+      {:error, {:already_started, pid}} -> {:ok, pid}
+      _ -> :error
+    end
+  end
+
+  # --- from the runners ---
+
+  @doc "A runner said something about a process. Its name says whose it is."
+  def from_runner(machine_id, message) do
+    proc = elem(message, 1)
+
+    with {:ok, agent_id, _incarnation} <- parse(proc),
+         %Agent{machine_id: ^machine_id, archived: false} <- get(agent_id),
+         {:ok, pid} <- ensure(agent_id) do
+      GenServer.cast(pid, {:runner, message})
+    else
+      _ -> disown(machine_id, message)
+    end
+  end
+
+  # A process nobody here answers for is ended, and its exit acknowledged so
+  # the runner can let go of it.
+  defp disown(machine_id, {:output, proc, _seq, _line}),
+    do: Machines.send_to(machine_id, {:stop, proc})
+
+  defp disown(machine_id, {:started, proc, _os_pid}),
+    do: Machines.send_to(machine_id, {:stop, proc})
+
+  defp disown(machine_id, {:exited, proc, seq, _status, _tail}),
+    do: Machines.send_to(machine_id, {:ack, proc, seq})
+
+  defp disown(_machine_id, _message), do: :ok
+
+  @doc "A machine's runner attached and is running `procs` (`{proc, seq, os_pid}`)."
+  def machine_attached(machine_id, procs) do
+    for {proc, _seq, _os_pid} <- procs do
+      case parse(proc) do
+        {:ok, agent_id, incarnation} ->
+          case get(agent_id) do
+            %Agent{machine_id: ^machine_id, archived: false, incarnation: ^incarnation} -> :ok
+            _ -> Machines.send_to(machine_id, {:stop, proc})
+          end
+
+        :error ->
+          Machines.send_to(machine_id, {:stop, proc})
+      end
+    end
+
+    for %Agent{machine_id: ^machine_id, id: id} <- list(),
+        {:ok, pid} <- [ensure(id)],
+        do: GenServer.cast(pid, :attached)
+
+    :ok
+  end
+
+  def machine_detached(machine_id) do
+    for %Agent{machine_id: ^machine_id, id: id} <- list(),
+        [{pid, _}] <- [Registry.lookup(@registry, id)],
+        do: GenServer.cast(pid, :detached)
+
+    :ok
+  end
+
+  @doc "The name of the process for an agent's current incarnation."
+  def proc_id(%Agent{id: id, incarnation: incarnation}), do: "#{id}.#{incarnation}"
+
+  defp parse(proc) do
+    with [agent_id, incarnation] <- String.split(proc, "."),
+         {incarnation, ""} <- Integer.parse(incarnation) do
+      {:ok, agent_id, incarnation}
+    else
+      _ -> :error
+    end
+  end
+end

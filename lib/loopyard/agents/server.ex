@@ -1,0 +1,792 @@
+defmodule Loopyard.Agents.Server do
+  @moduledoc """
+  One agent, live: its record, the conversation built from it, and the process
+  a runner holds for it.
+
+  The process belongs to the runner, not to this server. If this server or the
+  whole mothership restarts, the process keeps running; on the way back up the
+  record is read again and the runner is asked to resume from the last line
+  that was stored. Nothing is started twice and nothing is asked of Claude
+  twice: every line written to Claude is recorded first, and a line still
+  waiting for a process is marked so and sent once one is up.
+
+  Phases: `:idle` (no process), `:starting` (asked for, and not yet heard
+  from), `:ready` (Claude waiting), `:working` (a turn is running),
+  `:stopping`. A process counts as up only once it has printed a line: until
+  then nothing the person wrote is handed to it, so a process that dies on the
+  way up (a session it cannot resume) takes nothing with it.
+
+  An account move (`move`) is a short sequence on top of those: interrupt and
+  ask for a note (a drain), stop the process, switch the account, start again
+  resuming the same session, and ask Claude to continue.
+  """
+  use GenServer, restart: :transient
+
+  alias Loopyard.{Accounts, Agent, Agents, Artifacts, Claude, Machines, Store, Transcript}
+  alias Loopyard.Agents.Log
+  alias Loopyard.Claude.Reader
+
+  @ack_ms 150
+  @flush_ms 50
+  # How long each step of a move may take before it is forced on.
+  @interrupt_ms 20_000
+  @drain_ms 180_000
+  @stop_ms 20_000
+  # How much of a long conversation a screen is handed at once.
+  @shown 400
+
+  def start_link(id),
+    do:
+      GenServer.start_link(__MODULE__, id, name: {:via, Registry, {Loopyard.Agents.Registry, id}})
+
+  # --- starting up ---
+
+  @impl true
+  def init(id) do
+    case Store.get(Agent, id) do
+      %Agent{archived: false} = agent -> {:ok, %{id: id, agent: agent}, {:continue, :load}}
+      _ -> :ignore
+    end
+  end
+
+  @impl true
+  def handle_continue(:load, %{id: id, agent: agent}) do
+    entries = Log.read(id)
+    {reader, transcript, meter} = replay(entries)
+    proc = if reader.proc != :none, do: Agents.proc_id(agent)
+
+    state = %{
+      id: id,
+      agent: agent,
+      log: Log.open(id),
+      n: entries |> Enum.map(&(&1["n"] || 0)) |> Enum.max(fn -> 0 end),
+      at: entries |> List.last() |> then(&(&1 && &1["t"])),
+      reader: reader,
+      transcript: transcript,
+      meter: meter,
+      proc: proc,
+      os_pid: nil,
+      # The last line stored for the process that is (believed) running.
+      seq:
+        Enum.find_value(
+          Enum.reverse(entries),
+          0,
+          &(&1["i"] == agent.incarnation && is_integer(&1["s"]) && &1["s"])
+        ),
+      phase:
+        cond do
+          proc == nil -> :idle
+          reader.proc in [:starting, :started] -> :starting
+          reader.turn_open -> :working
+          true -> :ready
+        end,
+      online: Machines.attached?(agent.machine_id),
+      # Lines recorded but not yet handed to a process: `{entry number, line}`.
+      queue:
+        for(
+          {n, message} <- Enum.sort(reader.pending),
+          do: {n, Claude.line(Artifacts.inline(id, message))}
+        ),
+      requests: %{},
+      models: [],
+      model_now: nil,
+      dirty: MapSet.new(),
+      flush: nil,
+      ack: nil,
+      move: nil,
+      stopping: nil,
+      status: nil
+    }
+
+    {:noreply, state |> reconcile() |> publish()}
+  end
+
+  defp replay(entries) do
+    Enum.reduce(entries, {%Reader{}, Transcript.new(), %{}}, fn entry,
+                                                                {reader, transcript, meter} ->
+      {reader, ops} = Reader.read(reader, entry)
+
+      Enum.reduce(ops, {reader, transcript, meter}, fn
+        {:meter, fields}, {r, t, m} -> {r, t, Map.merge(m, fields)}
+        op, {r, t, m} -> {r, Transcript.change(t, op), m}
+      end)
+    end)
+  end
+
+  # Make what the runner holds agree with what the record says.
+  defp reconcile(%{online: false} = state), do: state
+  defp reconcile(%{proc: nil} = state), do: maybe_start(state)
+
+  defp reconcile(%{phase: :starting} = state) do
+    # The start may never have reached the runner, or its answer may never
+    # have reached here. Asking again is safe: a runner starts a name once.
+    case Accounts.token(state.agent.account_id) do
+      {:ok, token} ->
+        send_runner(state, {:start, state.proc, spec(state.agent, token)})
+        state
+
+      :error ->
+        gone(state)
+    end
+  end
+
+  defp reconcile(state) do
+    send_runner(state, {:resume, state.proc, state.seq})
+    state
+  end
+
+  # --- what the person does ---
+
+  @impl true
+  def handle_call(:view, _from, state),
+    do:
+      {:reply, Map.put(summary(state), :items, Transcript.tail(state.transcript, @shown)), state}
+
+  def handle_call(:summary, _from, state), do: {:reply, summary(state), state}
+
+  def handle_call({:send, text, images}, _from, state) do
+    state = %{state | at: Loopyard.now()} |> say(Claude.user(text, images)) |> publish()
+    {:reply, :ok, state}
+  end
+
+  def handle_call(:interrupt, _from, state),
+    do: {:reply, :ok, state |> ask("interrupt", %{}, :interrupt) |> publish()}
+
+  def handle_call(:stop, _from, %{proc: nil} = state), do: {:reply, :ok, state}
+
+  def handle_call(:stop, _from, state) do
+    send_runner(state, {:stop, state.proc})
+    Process.send_after(self(), {:stop_timeout, state.proc}, @stop_ms)
+    {:reply, :ok, publish(%{state | phase: :stopping, stopping: :user})}
+  end
+
+  def handle_call({:answer, request_id, answer}, _from, state) do
+    reply =
+      case {Transcript.get(state.transcript, "ask:" <> request_id), answer} do
+        {%{status: :open, kind: :permission, input: input}, :allow} ->
+          Claude.allow(request_id, input)
+
+        {%{status: :open, kind: :question, input: input}, {:answers, %{} = answers}} ->
+          Claude.allow(request_id, Map.put(input, "answers", answers))
+
+        {%{status: :open}, :deny} ->
+          Claude.deny(request_id, "The person declined this.")
+
+        _ ->
+          nil
+      end
+
+    cond do
+      reply == nil -> {:reply, {:error, "That is no longer waiting for an answer."}, state}
+      not alive?(state) -> {:reply, {:error, "The agent is not running."}, state}
+      true -> {:reply, :ok, state |> tell(reply) |> publish()}
+    end
+  end
+
+  def handle_call({:model, model}, _from, state) do
+    state = save(state, %{state.agent | model: model})
+
+    state =
+      if model && alive?(state),
+        do: ask(state, "set_model", %{"model" => model}, :model),
+        else: state
+
+    {:reply, :ok, publish(state)}
+  end
+
+  def handle_call({:update, fields}, _from, state) do
+    name = fields.name || state.agent.name
+    state = save(state, %{state.agent | name: name, group: fields.group})
+    Loopyard.broadcast("agents", {:agents, :changed})
+    {:reply, :ok, publish(state, true)}
+  end
+
+  def handle_call(:archive, _from, state) do
+    if state.proc, do: send_runner(state, {:stop, state.proc})
+    save(state, %{state.agent | archived: true})
+    Loopyard.broadcast("agents", {:agents, :changed})
+    {:stop, :normal, :ok, state}
+  end
+
+  def handle_call({:move, to, mode}, _from, state) do
+    cond do
+      Accounts.get(to) == nil -> {:reply, {:error, "No such account."}, state}
+      to == state.agent.account_id -> {:reply, {:error, "It is already on that account."}, state}
+      state.move != nil -> {:reply, {:error, "A move is already under way."}, state}
+      true -> {:reply, :ok, state |> begin_move(to, mode) |> publish()}
+    end
+  end
+
+  # --- what the runner says ---
+
+  @impl true
+  def handle_cast({:runner, {:started, proc, os_pid}}, %{proc: proc, phase: :starting} = state) do
+    state = %{state | os_pid: os_pid}
+
+    # Said again when a start is asked for twice (see `reconcile/1`).
+    state =
+      if state.reader.proc == :starting,
+        do:
+          record(
+            state,
+            note("started", %{"i" => state.agent.incarnation, "account" => state.agent.account_id})
+          ),
+        else: state
+
+    # Whatever it printed while nobody was listening is still held by the runner.
+    send_runner(state, {:resume, proc, state.seq})
+    {:noreply, state |> hello() |> publish()}
+  end
+
+  def handle_cast({:runner, {:start_failed, proc, reason}}, %{proc: proc} = state) do
+    state =
+      record(
+        %{state | proc: nil, phase: :idle, move: nil},
+        note("start_failed", %{"reason" => reason})
+      )
+
+    {:noreply, publish(state)}
+  end
+
+  def handle_cast({:runner, {:output, proc, seq, line}}, %{proc: proc} = state)
+      when seq > state.seq do
+    entry =
+      case Jason.decode(line) do
+        {:ok, %{} = message} ->
+          %{
+            "k" => "out",
+            "i" => state.agent.incarnation,
+            "s" => seq,
+            "m" => Artifacts.externalize(state.id, message)
+          }
+
+        _ ->
+          %{
+            "k" => "raw",
+            "i" => state.agent.incarnation,
+            "s" => seq,
+            "line" => String.slice(line, 0, 4_000)
+          }
+      end
+
+    # Its first line is what says the process is up.
+    up? = state.phase == :starting
+    state = %{state | seq: seq, phase: if(up?, do: :ready, else: state.phase)}
+
+    # Partial text is shown as it arrives but not kept: the finished message
+    # that follows says the same thing in one line.
+    state =
+      case entry do
+        %{"m" => %{"type" => "stream_event"}} -> fold(state, entry)
+        _ -> record(state, entry)
+      end
+
+    state =
+      if up?, do: state |> rebuild_prompt() |> flush_queue() |> moved_and_started(), else: state
+
+    {:noreply, state |> schedule_ack() |> publish()}
+  end
+
+  def handle_cast({:runner, {:exited, proc, seq, status, tail}}, %{proc: proc} = state) do
+    send_runner(state, {:ack, proc, seq})
+    {:noreply, state |> exited(status, tail) |> publish()}
+  end
+
+  def handle_cast({:runner, {:gone, proc}}, %{proc: proc} = state),
+    do: {:noreply, state |> gone() |> publish()}
+
+  # Something about a process that is not this agent's current one.
+  def handle_cast({:runner, {:exited, proc, seq, _status, _tail}}, state) do
+    send_runner(state, {:ack, proc, seq})
+    {:noreply, state}
+  end
+
+  def handle_cast({:runner, {kind, proc, _, _}}, state)
+      when kind == :output and proc != state.proc do
+    send_runner(state, {:stop, proc})
+    {:noreply, state}
+  end
+
+  def handle_cast({:runner, _other}, state), do: {:noreply, state}
+
+  def handle_cast(:attached, state),
+    do: {:noreply, %{state | online: true} |> reconcile() |> publish()}
+
+  def handle_cast(:detached, state), do: {:noreply, publish(%{state | online: false})}
+
+  # --- timers ---
+
+  @impl true
+  def handle_info(:flush, state) do
+    items =
+      state.dirty
+      |> Enum.flat_map(&List.wrap(Transcript.get(state.transcript, &1)))
+      |> Enum.sort_by(& &1.pos)
+
+    if items != [], do: Loopyard.broadcast("agent:" <> state.id, {:agent_items, state.id, items})
+    {:noreply, %{state | dirty: MapSet.new(), flush: nil}}
+  end
+
+  def handle_info(:ack, state) do
+    if state.proc, do: send_runner(state, {:ack, state.proc, state.seq})
+    {:noreply, %{state | ack: nil}}
+  end
+
+  def handle_info({:stop_timeout, proc}, %{proc: proc, phase: :stopping} = state),
+    do: {:noreply, state |> gone() |> publish()}
+
+  def handle_info({:move_timeout, ref, stage}, %{move: %{ref: ref, stage: stage}} = state) do
+    state =
+      case stage do
+        stage when stage in [:interrupting, :draining] -> stop_for_move(state)
+        :stopping -> gone(state)
+      end
+
+    {:noreply, publish(state)}
+  end
+
+  def handle_info(_other, state), do: {:noreply, state}
+
+  # --- the record ---
+
+  # Write an entry to the record, then act on what it means.
+  defp record(state, entry) do
+    n = state.n + 1
+    entry = Map.merge(entry, %{"n" => n, "t" => Loopyard.now()})
+    Log.append(state.log, entry)
+    fold(%{state | n: n}, entry)
+  end
+
+  defp fold(state, entry) do
+    {reader, ops} = Reader.read(state.reader, entry)
+    Enum.reduce(ops, %{state | reader: reader}, &apply_op/2)
+  end
+
+  defp note(event, fields), do: Map.merge(%{"k" => "note", "e" => event}, fields)
+
+  defp apply_op({:put, item} = op, state), do: changed(state, op, item.id)
+  defp apply_op({:patch, id, _fields} = op, state), do: changed(state, op, id)
+  defp apply_op({:merge, id, _key, _fields} = op, state), do: changed(state, op, id)
+
+  defp apply_op({:turn, :open}, %{phase: :ready} = state), do: %{state | phase: :working}
+  defp apply_op({:turn, :open}, state), do: state
+
+  defp apply_op({:turn, :closed}, state) do
+    state = if state.phase == :working, do: %{state | phase: :ready}, else: state
+    if alive?(state), do: state |> Map.put(:at, Loopyard.now()) |> turn_closed(), else: state
+  end
+
+  defp apply_op({:session, id}, state),
+    do:
+      if(state.agent.session_id == id,
+        do: state,
+        else: save(state, %{state.agent | session_id: id})
+      )
+
+  defp apply_op({:model, model}, state), do: %{state | model_now: model}
+  defp apply_op({:meter, fields}, state), do: %{state | meter: Map.merge(state.meter, fields)}
+
+  defp apply_op({:limits, info}, state) do
+    Accounts.observe(state.agent.account_id, info)
+    state
+  end
+
+  defp apply_op({:response, request_id, _subtype, body}, state) do
+    {kind, requests} = Map.pop(state.requests, request_id)
+    state = %{state | requests: requests}
+
+    case kind do
+      :initialize -> %{state | models: with([] <- models(body), do: state.models)}
+      :context -> %{state | meter: Map.merge(state.meter, context(body))}
+      _ -> state
+    end
+  end
+
+  defp apply_op({:unsupported, request_id}, state),
+    do: tell(state, Claude.unsupported(request_id))
+
+  defp apply_op(_other, state), do: state
+
+  defp changed(state, op, id),
+    do: %{
+      state
+      | transcript: Transcript.change(state.transcript, op),
+        dirty: MapSet.put(state.dirty, id)
+    }
+
+  defp models(%{"models" => models}) when is_list(models) do
+    for %{"value" => value} = model <- models,
+        do: %{
+          value: value,
+          name: model["displayName"] || value,
+          description: model["description"]
+        }
+  end
+
+  defp models(_), do: []
+
+  defp context(%{"totalTokens" => used, "maxTokens" => window})
+       when is_integer(used) and is_integer(window),
+       do: %{context: used, window: window}
+
+  defp context(_), do: %{}
+
+  # After a turn: move a drain along, and ask how full the context is.
+  defp turn_closed(%{move: %{stage: :interrupting}} = state), do: drain(state)
+
+  defp turn_closed(%{move: %{stage: :draining} = move} = state),
+    do: stop_for_move(%{state | move: %{move | drained: true}})
+
+  defp turn_closed(state), do: ask(state, "get_context_usage", %{}, :context)
+
+  # --- writing to Claude ---
+
+  defp alive?(state), do: state.proc != nil and state.online and state.phase in [:ready, :working]
+
+  # A message for Claude that must not be lost: recorded first, sent now if a
+  # process is up, otherwise kept and sent as soon as one is.
+  defp say(state, message, extra \\ %{}) do
+    stored = Map.merge(%{"k" => "in", "m" => Artifacts.externalize(state.id, message)}, extra)
+
+    if alive?(state) do
+      state = record(state, Map.put(stored, "d", true))
+      send_runner(state, {:input, state.proc, Claude.line(message)})
+      state
+    else
+      state = record(state, Map.put(stored, "d", false))
+      maybe_start(%{state | queue: state.queue ++ [{state.n, Claude.line(message)}]})
+    end
+  end
+
+  # A line that only means something to the process that is up now (an answer,
+  # an interrupt). With no process it is dropped.
+  defp tell(state, message) do
+    if alive?(state) do
+      state = record(state, %{"k" => "in", "m" => message, "d" => true})
+      send_runner(state, {:input, state.proc, Claude.line(message)})
+      state
+    else
+      state
+    end
+  end
+
+  # A request to the CLI whose answer is expected.
+  defp ask(state, subtype, fields, kind) do
+    if alive?(state) do
+      {request_id, message} = Claude.request(subtype, fields)
+      tell(%{state | requests: Map.put(state.requests, request_id, kind)}, message)
+    else
+      state
+    end
+  end
+
+  # The first thing said to a new process. Its answer lists the models, and is
+  # the line that shows the process is up.
+  defp hello(state) do
+    {request_id, message} = Claude.request("initialize", %{"hooks" => nil})
+
+    state =
+      record(%{state | requests: Map.put(state.requests, request_id, :initialize)}, %{
+        "k" => "in",
+        "m" => message,
+        "d" => true
+      })
+
+    send_runner(state, {:input, state.proc, Claude.line(message)})
+    state
+  end
+
+  defp flush_queue(%{queue: []} = state), do: state
+
+  defp flush_queue(state) do
+    Enum.reduce(state.queue, %{state | queue: []}, fn {n, line}, state ->
+      send_runner(state, {:input, state.proc, line})
+      record(state, %{"k" => "sent", "of" => n})
+    end)
+  end
+
+  defp send_runner(state, term), do: Machines.send_to(state.agent.machine_id, term)
+
+  # --- the process ---
+
+  defp maybe_start(%{proc: nil, phase: :idle, queue: [_ | _], move: nil} = state),
+    do: start(state)
+
+  defp maybe_start(state), do: state
+
+  defp start(%{online: false} = state), do: state
+
+  defp start(state) do
+    case Accounts.token(state.agent.account_id) do
+      {:ok, token} ->
+        agent = Store.put(%{state.agent | incarnation: state.agent.incarnation + 1})
+
+        state = %{
+          state
+          | agent: agent,
+            proc: Agents.proc_id(agent),
+            seq: 0,
+            os_pid: nil,
+            phase: :starting
+        }
+
+        state =
+          record(
+            state,
+            note("starting", %{
+              "i" => agent.incarnation,
+              "account" => agent.account_id,
+              "resume" => agent.session_id != nil
+            })
+          )
+
+        send_runner(state, {:start, state.proc, spec(agent, token)})
+        state
+
+      :error ->
+        record(
+          %{state | move: nil},
+          note("error", %{
+            "text" =>
+              "This agent's account has no token. Add the account again, or move the agent to another."
+          })
+        )
+    end
+  end
+
+  defp spec(agent, token) do
+    home =
+      Enum.find_value(Machines.list(), fn m ->
+        m.machine.id == agent.machine_id && m.facts["home"]
+      end)
+
+    Claude.start_spec(agent, token, home)
+  end
+
+  defp exited(state, status, tail) do
+    why =
+      cond do
+        match?(%{stage: :stopping}, state.move) -> "move"
+        state.stopping == :user -> "stop"
+        true -> "unexpected"
+      end
+
+    # A session the CLI cannot find is started over from Loopyard's own record
+    # (see `rebuild_prompt/1`). It cannot happen twice in a row: the next start
+    # resumes nothing.
+    lost_session? =
+      why == "unexpected" and state.phase == :starting and state.agent.session_id != nil and
+        tail =~ ~r/No conversation found/i
+
+    state = %{state | proc: nil, os_pid: nil, phase: :idle, stopping: nil, ack: cancel(state.ack)}
+
+    cond do
+      lost_session? ->
+        state =
+          record(
+            state,
+            note("error", %{
+              "text" =>
+                "The earlier session could not be resumed here; starting a new one from Loopyard's record."
+            })
+          )
+
+        start(save(state, %{state.agent | session_id: nil}))
+
+      why == "move" ->
+        state |> record(note("exited", %{"why" => why, "status" => status})) |> switch_account()
+
+      true ->
+        state =
+          record(
+            %{state | move: nil},
+            note("exited", %{"why" => why, "status" => status, "tail" => tail})
+          )
+
+        if why == "stop", do: maybe_start(state), else: state
+    end
+  end
+
+  # The runner no longer has the process, or never answered a stop.
+  defp gone(%{move: %{stage: :stopping}} = state), do: exited(state, -1, "")
+
+  defp gone(state) do
+    state = %{
+      state
+      | proc: nil,
+        os_pid: nil,
+        phase: :idle,
+        stopping: nil,
+        move: nil,
+        ack: cancel(state.ack)
+    }
+
+    record(state, note("gone", %{}))
+  end
+
+  # A process that resumes no session, for a conversation Claude has already
+  # taken part in, is a new session that knows none of it: it is handed
+  # Loopyard's record first.
+  defp rebuild_prompt(%{agent: %Agent{session_id: nil}} = state) do
+    if Enum.any?(Transcript.list(state.transcript), &(&1.kind == :text)),
+      do:
+        say(state, Claude.user(Claude.rebuild_prompt(Transcript.record(state.transcript))), %{
+          "ly" => "rebuild"
+        }),
+      else: state
+  end
+
+  defp rebuild_prompt(state), do: state
+
+  # --- moving to another account ---
+
+  defp begin_move(state, to, mode) do
+    move = %{
+      to: to,
+      stage: nil,
+      continue: false,
+      drained: false,
+      interrupted: [],
+      ref: make_ref()
+    }
+
+    out? = Accounts.out?(Accounts.get(state.agent.account_id))
+
+    cond do
+      state.proc == nil ->
+        # Nothing is running: the next start simply uses the other account.
+        switch_account(%{state | move: %{move | stage: :stopping}}, false)
+
+      state.phase == :working and mode == :drain and not out? and state.online ->
+        # Interrupt, so Claude can be asked something now rather than whenever
+        # the current turn would have ended.
+        state
+        |> timed(%{move | stage: :interrupting, continue: true}, @interrupt_ms)
+        |> ask("interrupt", %{}, :interrupt)
+
+      true ->
+        stop_for_move(%{state | move: %{move | continue: state.phase == :working}})
+    end
+  end
+
+  defp drain(state),
+    do:
+      state
+      |> timed(%{state.move | stage: :draining}, @drain_ms)
+      |> say(Claude.user(Claude.drain_prompt()), %{"ly" => "drain"})
+
+  defp stop_for_move(state) do
+    send_runner(state, {:stop, state.proc})
+    move = %{state.move | stage: :stopping, interrupted: Map.values(state.reader.running)}
+    timed(%{state | phase: :stopping}, move, @stop_ms)
+  end
+
+  defp timed(state, move, ms) do
+    move = %{move | ref: make_ref()}
+    Process.send_after(self(), {:move_timeout, move.ref, move.stage}, ms)
+    %{state | move: move}
+  end
+
+  # The old process is gone (or there was none): change the account, say so in
+  # the record, and start again on it.
+  defp switch_account(state, restart? \\ true) do
+    move = state.move
+    from = state.agent.account_id
+
+    detail =
+      cond do
+        not restart? -> "Nothing was running."
+        move.drained -> "Claude left a note first."
+        move.continue -> "Stopped as it was; no note."
+        true -> "It was between turns."
+      end
+
+    interrupted =
+      if move.interrupted == [],
+        do: "",
+        else: " Running when it stopped: #{Enum.join(move.interrupted, ", ")}."
+
+    state =
+      state
+      |> save(%{state.agent | account_id: move.to})
+      |> record(
+        note("moved", %{"from" => from, "to" => move.to, "detail" => detail <> interrupted})
+      )
+
+    Loopyard.broadcast("agents", {:agents, :changed})
+
+    if restart? do
+      state = start(%{state | move: %{move | stage: :starting}})
+      if state.proc == nil, do: %{state | move: nil}, else: state
+    else
+      maybe_start(%{state | move: nil})
+    end
+  end
+
+  defp moved_and_started(%{move: %{stage: :starting} = move} = state) do
+    state = %{state | move: nil}
+
+    if move.continue,
+      do:
+        say(state, Claude.user(Claude.continue_prompt(move.drained, move.interrupted)), %{
+          "ly" => "continue"
+        }),
+      else: state
+  end
+
+  defp moved_and_started(state), do: state
+
+  # --- telling the screens ---
+
+  defp summary(state),
+    do: %{
+      agent: state.agent,
+      status: status(state),
+      meter: state.meter,
+      models: state.models,
+      model_now: state.model_now
+    }
+
+  defp save(state, %Agent{} = agent), do: %{state | agent: Store.put(agent)}
+
+  defp status(state) do
+    %{
+      phase: state.phase,
+      waiting: MapSet.size(state.reader.asks) > 0,
+      online: state.online,
+      moving: state.move && state.move.to,
+      at: state.at,
+      queued: length(state.queue)
+    }
+  end
+
+  defp publish(state, force \\ false) do
+    status = status(state)
+
+    state =
+      if force or status != state.status do
+        Registry.update_value(Loopyard.Agents.Registry, state.id, fn _ -> status end)
+        Loopyard.broadcast("agents", {:agent_status, state.id, status})
+        Loopyard.broadcast("agent:" <> state.id, {:agent_view, state.id})
+        %{state | status: status}
+      else
+        state
+      end
+
+    if MapSet.size(state.dirty) > 0 and state.flush == nil,
+      do: %{state | flush: Process.send_after(self(), :flush, @flush_ms)},
+      else: state
+  end
+
+  defp schedule_ack(%{ack: nil} = state),
+    do: %{state | ack: Process.send_after(self(), :ack, @ack_ms)}
+
+  defp schedule_ack(state), do: state
+
+  defp cancel(nil), do: nil
+
+  defp cancel(timer) do
+    Process.cancel_timer(timer)
+    nil
+  end
+end

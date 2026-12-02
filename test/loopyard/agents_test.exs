@@ -1,0 +1,459 @@
+defmodule Loopyard.AgentsTest do
+  # End to end: mothership, the real runner link, a real OS process. Only
+  # Claude itself is a stand-in (test/support/fake_claude). One runner link per
+  # VM, so not async.
+  use Loopyard.Case, async: false
+
+  alias Loopyard.{Agent, Artifacts, Store}
+
+  defp answers(id, pattern), do: Enum.filter(said(id), &(&1 =~ pattern))
+  defp session(id), do: Agents.get(id).session_id
+
+  defp notes(id),
+    do: Enum.map(items(id, :note), &Map.take(&1, [:text, :detail, :from, :to, :account, :tone]))
+
+  defp ready(id, what \\ "the agent"),
+    do: eventually(fn -> phase(id) == :ready end, "#{what} being ready")
+
+  test "a message starts Claude in the folder on the agent's account, and the answer arrives",
+       ctx do
+    agent = agent(ctx)
+    assert %{phase: :idle} = Agents.status(agent)
+
+    :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> answers(agent.id, "echo:") != [] end, "an answer")
+    ready(agent.id)
+
+    assert [text] = answers(agent.id, "echo:")
+    assert text =~ "token tok-a-" and text =~ "turn 1"
+    assert "sess-" <> _ = session(agent.id)
+    assert text =~ "session " <> session(agent.id)
+
+    view = Agents.view(agent.id)
+    assert [%{text: "hello", images: []}] = Enum.filter(view.items, &(&1.kind == :user))
+    assert Enum.any?(view.items, &(&1.kind == :note and &1[:account] == ctx.a.id))
+    assert [%{value: "default"}, %{value: "opus"}] = view.models
+    assert view.model_now == "fake-model"
+
+    eventually(
+      fn -> match?(%{context: 20_000, window: 200_000}, Agents.view(agent.id).meter) end,
+      "the context meter"
+    )
+
+    # What Claude said about the account's limits is kept with the account.
+    assert %{name: "seven_day", used: 0.5} = hd(Accounts.windows(Accounts.get(ctx.a.id)))
+  end
+
+  test "the token reaches the process and nothing else: not the record, not a file on disk",
+       ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+
+    {:ok, token} = Accounts.token(ctx.a.id)
+    record = File.read!(Loopyard.Agents.Log.file(agent.id))
+    # The stand-in repeats its token in its reply, which is the one place it shows.
+    assert record =~ "echo: token " <> token
+    refute record =~ "CLAUDE_CODE_OAUTH_TOKEN"
+    assert String.split(record, token) |> length() == 2
+    refute File.read!(Store.file(Loopyard.Account, ctx.a.id)) =~ token
+  end
+
+  test "messages sent while Claude works are all delivered, in order, to one process", ctx do
+    agent = agent(ctx)
+    for text <- ~w(one two three), do: :ok = Agents.send_message(agent.id, text)
+
+    eventually(fn -> length(answers(agent.id, "echo:")) == 3 end, "three answers")
+    assert [one, two, three] = answers(agent.id, "echo:")
+    assert one =~ "turn 1" and two =~ "turn 2" and three =~ "turn 3"
+    assert Agents.get(agent.id).incarnation == 1
+    assert ~w(one two three) == Enum.map(items(agent.id, :user), & &1.text)
+  end
+
+  test "a question waits for the person and the answer goes back to Claude", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "ask me")
+
+    eventually(fn -> Agents.view(agent.id).status.waiting end, "the agent waiting")
+
+    assert [%{status: :open, request_id: request, questions: [%{"question" => "Which color?"}]}] =
+             items(agent.id, :question)
+
+    assert {:error, _} = Agents.answer(agent.id, "no-such-request", :allow)
+    :ok = Agents.answer(agent.id, request, {:answers, %{"Which color?" => "Blue"}})
+
+    eventually(fn -> "you answered" in said(agent.id) end, "Claude carrying on")
+
+    assert [%{status: :answered, answers: %{"Which color?" => "Blue"}}] =
+             items(agent.id, :question)
+
+    refute Agents.view(agent.id).status.waiting
+    assert {:error, _} = Agents.answer(agent.id, request, :deny)
+  end
+
+  test "a permission request can be refused", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "permit this")
+
+    eventually(fn -> items(agent.id, :permission) != [] end, "a permission card")
+
+    assert [%{status: :open, tool: "Bash", description: "Remove x", request_id: request}] =
+             items(agent.id, :permission)
+
+    :ok = Agents.answer(agent.id, request, :deny)
+    eventually(fn -> "you said no" in said(agent.id) end, "Claude hearing no")
+    assert [%{status: :denied}] = items(agent.id, :permission)
+  end
+
+  test "a screenshot Claude reads becomes an image in the conversation", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "shot please")
+    eventually(fn -> "here is the screenshot" in said(agent.id) end, "the screenshot turn")
+
+    assert [%{name: "Read", status: :ok, images: [%{sha: sha, media_type: "image/png"}]}] =
+             items(agent.id, :tool)
+
+    assert {:ok, path, "image/png"} = Artifacts.find(agent.id, sha)
+    assert <<0x89, "PNG", _::binary>> = File.read!(path)
+    refute File.read!(Loopyard.Agents.Log.file(agent.id)) =~ "iVBORw0KGgo"
+  end
+
+  test "an image the person attaches is stored once and sent to Claude", ctx do
+    agent = agent(ctx)
+
+    png =
+      Base.decode64!(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+      )
+
+    :ok =
+      Agents.send_message(agent.id, "look at this", [
+        %{media_type: "image/png", data: Base.encode64(png)}
+      ])
+
+    ready(agent.id)
+
+    assert [%{text: "look at this", images: [%{sha: sha}]}] = items(agent.id, :user)
+    assert {:ok, path, "image/png"} = Artifacts.find(agent.id, sha)
+    assert File.read!(path) == png
+  end
+
+  test "interrupt ends the turn; the same process takes the next message", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "slow build")
+    eventually(fn -> match?([%{status: :running}], items(agent.id, :tool)) end, "a running tool")
+    assert phase(agent.id) == :working
+
+    :ok = Agents.interrupt(agent.id)
+    ready(agent.id)
+    assert Enum.any?(items(agent.id, :note), &(&1.text == "Interrupted."))
+    # The half-streamed text is settled, not left as if still arriving.
+    refute Enum.any?(items(agent.id, :text), & &1.streaming)
+
+    :ok = Agents.send_message(agent.id, "again")
+    eventually(fn -> answers(agent.id, "turn 2") != [] end, "the next answer")
+    assert Agents.get(agent.id).incarnation == 1
+  end
+
+  test "stop ends the process; the next message resumes the same session in a new one", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hi")
+    ready(agent.id)
+    first = session(agent.id)
+
+    :ok = Agents.stop(agent.id)
+    eventually(fn -> phase(agent.id) == :idle end, "the process ending")
+    assert Enum.any?(items(agent.id, :note), &(&1.text == "Stopped."))
+
+    :ok = Agents.send_message(agent.id, "hi again")
+    eventually(fn -> length(answers(agent.id, "echo:")) == 2 end, "the second answer")
+    assert List.last(answers(agent.id, "echo:")) =~ "session " <> first
+    assert session(agent.id) == first
+    assert Agents.get(agent.id).incarnation == 2
+  end
+
+  test "what Claude prints while the link is down arrives once the link is back, once", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "later please")
+    eventually(fn -> phase(agent.id) == :working end, "the turn starting")
+
+    stop_supervised!(LoopyardRunner.Link)
+    eventually(fn -> not Agents.view(agent.id).status.online end, "the machine going offline")
+    # The answer is printed now, with nobody listening.
+    Process.sleep(1_300)
+    assert answers(agent.id, "later:") == []
+
+    start_supervised!({LoopyardRunner.Link, ctx.link})
+    eventually(fn -> answers(agent.id, "later:") != [] end, "the answer arriving after reattach")
+    ready(agent.id)
+    assert [_once] = answers(agent.id, "later:")
+    assert Agents.get(agent.id).incarnation == 1
+  end
+
+  test "the agent's server can die mid-turn and pick the same process back up", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "slow build")
+    eventually(fn -> match?([%{status: :running}], items(agent.id, :tool)) end, "a running tool")
+
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    Process.exit(pid, :kill)
+
+    eventually(
+      fn ->
+        match?([{new, _}] when new != pid, Registry.lookup(Loopyard.Agents.Registry, agent.id))
+      end,
+      "a new server"
+    )
+
+    # Rebuilt from the record: still mid-turn, the tool still running.
+    assert phase(agent.id) == :working
+    assert [%{status: :running}] = items(agent.id, :tool)
+
+    :ok = Agents.interrupt(agent.id)
+    ready(agent.id)
+    :ok = Agents.send_message(agent.id, "next")
+    eventually(fn -> answers(agent.id, "turn 2") != [] end, "the same process answering")
+
+    assert Agents.get(agent.id).incarnation == 1
+    assert ["slow build", "next"] == Enum.map(items(agent.id, :user), & &1.text)
+  end
+
+  test "a message sent while the machine is offline is kept and delivered when it attaches",
+       ctx do
+    agent = agent(ctx)
+    stop_supervised!(LoopyardRunner.Link)
+    eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
+
+    :ok = Agents.send_message(agent.id, "are you there")
+    assert %{phase: :idle, queued: 1, online: false} = Agents.view(agent.id).status
+
+    # Even a restart of the agent's server does not lose it.
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    Process.exit(pid, :kill)
+
+    eventually(
+      fn -> match?(%{status: %{queued: 1}}, Agents.view(agent.id)) end,
+      "the kept message"
+    )
+
+    start_supervised!({LoopyardRunner.Link, ctx.link})
+    eventually(fn -> answers(agent.id, "echo:") != [] end, "the answer")
+    assert [_one] = answers(agent.id, "echo:")
+  end
+
+  describe "moving to another account" do
+    test "while nothing runs: the next start is on the other account, same session", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "hi")
+      ready(agent.id)
+      first = session(agent.id)
+      :ok = Agents.stop(agent.id)
+      eventually(fn -> phase(agent.id) == :idle end, "the process ending")
+
+      assert {:error, _} = Agents.move(agent.id, ctx.a.id)
+      assert {:error, _} = Agents.move(agent.id, "nosuchaccount")
+      :ok = Agents.move(agent.id, ctx.b.id)
+      assert Agents.get(agent.id).account_id == ctx.b.id
+      assert phase(agent.id) == :idle
+
+      :ok = Agents.send_message(agent.id, "hi again")
+
+      eventually(
+        fn -> answers(agent.id, "token tok-b-") != [] end,
+        "an answer from the other account"
+      )
+
+      assert hd(answers(agent.id, "token tok-b-")) =~ "session " <> first
+
+      assert Enum.any?(
+               notes(agent.id),
+               &(&1[:from] == ctx.a.id and &1[:to] == ctx.b.id and
+                   &1.detail =~ "Nothing was running")
+             )
+    end
+
+    test "while idle but running: restarts on the other account without a word to Claude", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "hi")
+      ready(agent.id)
+
+      :ok = Agents.move(agent.id, ctx.b.id)
+
+      eventually(
+        fn -> Agents.get(agent.id).incarnation == 2 and phase(agent.id) == :ready end,
+        "the restart"
+      )
+
+      assert Enum.any?(notes(agent.id), &(&1[:to] == ctx.b.id and &1.detail =~ "between turns"))
+      # Nothing was asked of Claude: still one turn.
+      assert [_only] = answers(agent.id, "echo:")
+      refute Agents.view(agent.id).status.moving
+    end
+
+    test "mid-task: Claude leaves a note, then continues on the other account", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "slow build")
+
+      eventually(
+        fn -> match?([%{status: :running}], items(agent.id, :tool)) end,
+        "a running tool"
+      )
+
+      first = session(agent.id)
+
+      :ok = Agents.move(agent.id, ctx.b.id, :drain)
+      assert {:error, _} = Agents.move(agent.id, ctx.b.id, :now)
+
+      eventually(
+        fn -> answers(agent.id, "token tok-b-") != [] end,
+        "Claude continuing on the other account"
+      )
+
+      ready(agent.id)
+
+      # The note was written on the old account, the continuation on the new,
+      # both in the same session.
+      assert [note] = answers(agent.id, "token tok-a-")
+      assert [continued] = answers(agent.id, "token tok-b-")
+      assert note =~ "session " <> first and continued =~ "session " <> first
+      assert Agents.get(agent.id).account_id == ctx.b.id
+      assert Agents.get(agent.id).incarnation == 2
+
+      texts = Enum.map(notes(agent.id), & &1.text)
+      assert "Asked Claude for a note of where it is, before moving." in texts
+      assert "Asked Claude to continue." in texts
+      assert Enum.any?(notes(agent.id), &(&1[:to] == ctx.b.id and &1.detail =~ "left a note"))
+      # The person's own messages are untouched by Loopyard's.
+      assert ["slow build"] == Enum.map(items(agent.id, :user), & &1.text)
+      refute Agents.view(agent.id).status.moving
+    end
+
+    test "mid-task, now: stopped as it is, and what was cut off is named", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "slow build")
+
+      eventually(
+        fn -> match?([%{status: :running}], items(agent.id, :tool)) end,
+        "a running tool"
+      )
+
+      :ok = Agents.move(agent.id, ctx.b.id, :now)
+
+      eventually(
+        fn -> answers(agent.id, "token tok-b-") != [] end,
+        "Claude continuing on the other account"
+      )
+
+      assert answers(agent.id, "token tok-a-") == []
+      assert [%{status: :interrupted}] = items(agent.id, :tool)
+
+      assert Enum.any?(
+               notes(agent.id),
+               &(&1[:to] == ctx.b.id and &1.detail =~ "Stopped as it was" and &1.detail =~ "Bash")
+             )
+    end
+
+    test "an account that is out of quota is not asked for a note it could not write", ctx do
+      {:ok, out} =
+        Accounts.add(
+          "out-#{System.unique_integer([:positive])}",
+          "tok-out-" <> String.duplicate("x", 20)
+        )
+
+      agent = agent(ctx, %{"account_id" => out.id})
+      :ok = Agents.send_message(agent.id, "slow build")
+
+      eventually(
+        fn -> match?([%{status: :running}], items(agent.id, :tool)) end,
+        "a running tool"
+      )
+
+      assert Accounts.out?(Accounts.get(out.id))
+
+      :ok = Agents.move(agent.id, ctx.b.id, :drain)
+
+      eventually(
+        fn -> answers(agent.id, "token tok-b-") != [] end,
+        "Claude continuing on the other account"
+      )
+
+      refute "Asked Claude for a note of where it is, before moving." in Enum.map(
+               notes(agent.id),
+               & &1.text
+             )
+
+      assert Enum.any?(
+               notes(agent.id),
+               &(&1[:to] == ctx.b.id and &1.detail =~ "Stopped as it was")
+             )
+    end
+  end
+
+  test "a session that cannot be resumed is started over from Loopyard's own record", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "first thing")
+    ready(agent.id)
+    :ok = Agents.stop(agent.id)
+    eventually(fn -> phase(agent.id) == :idle end, "the process ending")
+
+    # As if this account's CLI has no such session.
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+
+    :sys.replace_state(pid, fn state ->
+      %{state | agent: Store.put(%{state.agent | session_id: "lost"})}
+    end)
+
+    :ok = Agents.send_message(agent.id, "second thing")
+    eventually(fn -> length(answers(agent.id, "echo:")) == 3 end, "the rebuilt session answering")
+
+    assert "sess-" <> _ = session(agent.id)
+    texts = Enum.map(notes(agent.id), & &1.text)
+    assert Enum.any?(texts, &(&1 =~ "could not be resumed"))
+    assert "Gave Claude the record of this conversation to continue from." in texts
+    assert ["first thing", "second thing"] == Enum.map(items(agent.id, :user), & &1.text)
+  end
+
+  test "a start that fails says why and does not loop", ctx do
+    agent = agent(ctx, %{"folder" => "/no/such/folder"})
+    :ok = Agents.send_message(agent.id, "hello")
+
+    eventually(
+      fn -> Enum.any?(notes(agent.id), &(&1.text =~ "Could not start: no such folder")) end,
+      "the reason"
+    )
+
+    assert phase(agent.id) == :idle
+    assert %Agent{incarnation: 1} = Agents.get(agent.id)
+  end
+
+  test "a process on the runner that no agent answers for is ended", ctx do
+    {:started, "ghost.1", os_pid} =
+      LoopyardRunner.Procs.start("ghost.1", %{
+        cmd: "/bin/cat",
+        args: [],
+        cwd: System.tmp_dir!(),
+        env: %{}
+      })
+
+    stop_supervised!(LoopyardRunner.Link)
+    start_supervised!({LoopyardRunner.Link, ctx.link})
+
+    eventually(
+      fn -> Registry.lookup(LoopyardRunner.Registry, "ghost.1") == [] end,
+      "the stray process ending"
+    )
+
+    assert LoopyardRunner.OS.alive([os_pid]) == []
+  end
+
+  test "a runner without a known join token is refused before anything is read" do
+    {:ok, conn} = Mint.HTTP.connect(:http, "127.0.0.1", 4942, protocols: [:http1])
+
+    {:ok, conn, ref} =
+      Mint.WebSocket.upgrade(:ws, conn, "/runner/websocket", [{"x-loopyard-token", "not-a-token"}])
+
+    assert_receive message, 2_000
+    {:ok, _conn, responses} = Mint.WebSocket.stream(conn, message)
+    assert {:status, ^ref, 403} = List.keyfind(responses, :status, 0)
+  end
+end

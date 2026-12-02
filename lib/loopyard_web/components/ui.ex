@@ -1,0 +1,256 @@
+defmodule LoopyardWeb.UI do
+  @moduledoc """
+  The few pieces every page shares, and how facts are worded.
+
+  Type uses only the five sizes of the scale (`text-meta`, `text-body`,
+  `text-lead`, `text-title`, `text-hero`); anything tappable is at least 44px
+  tall (`min-h-11`); see .claude/skills/ui-build.
+  """
+  use Phoenix.Component
+
+  # --- page chrome ---
+
+  attr :active, :atom, required: true
+  attr :flash, :map, default: %{}
+  slot :inner_block, required: true
+
+  @doc "A page with the three places across the top."
+  def shell(assigns) do
+    ~H"""
+    <div class="min-h-dvh">
+      <header class="sticky top-0 z-20 border-b border-black/10 bg-brand-paper safe-area-top dark:border-white/10 dark:bg-brand-ink">
+        <nav class="mx-auto flex h-14 max-w-3xl items-center gap-1 px-3" aria-label="Loopyard">
+          <.link
+            navigate="/"
+            class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center"
+            aria-label="Loopyard"
+          >
+            <Brand.mark class="h-6 w-6" />
+          </.link>
+          <div class="ml-auto flex items-center">
+            <.place to="/" on={@active == :agents}>Agents</.place>
+            <.place to="/accounts" on={@active == :accounts}>Accounts</.place>
+            <.place to="/machines" on={@active == :machines}>Machines</.place>
+          </div>
+        </nav>
+      </header>
+      <main class="mx-auto max-w-3xl px-3 pb-16 pt-6">
+        <.flash_line flash={@flash} />
+        {render_slot(@inner_block)}
+      </main>
+    </div>
+    """
+  end
+
+  attr :to, :string, required: true
+  attr :on, :boolean, default: false
+  slot :inner_block, required: true
+
+  defp place(assigns) do
+    ~H"""
+    <.link
+      navigate={@to}
+      aria-current={@on && "page"}
+      class={[
+        "focus-ring inline-flex min-h-11 items-center px-3 text-body",
+        if(@on,
+          do: "font-semibold text-brand-iris dark:text-brand-iris-bright",
+          else: "text-neutral-600 dark:text-neutral-300"
+        )
+      ]}
+    >
+      {render_slot(@inner_block)}
+    </.link>
+    """
+  end
+
+  attr :flash, :map, required: true
+
+  def flash_line(assigns) do
+    ~H"""
+    <p
+      :if={msg = Phoenix.Flash.get(@flash, :error)}
+      role="alert"
+      class="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-body text-brand-rose dark:bg-rose-950/40 dark:text-brand-rose-bright"
+    >
+      {msg}
+    </p>
+    <p
+      :if={msg = Phoenix.Flash.get(@flash, :info)}
+      role="status"
+      class="mb-4 rounded-lg bg-emerald-50 px-3 py-2 text-body text-brand-moss dark:bg-emerald-950/40 dark:text-brand-moss-bright"
+    >
+      {msg}
+    </p>
+    """
+  end
+
+  attr :title, :string, required: true
+  slot :action
+
+  def page_title(assigns) do
+    ~H"""
+    <div class="mb-6 flex items-center gap-3">
+      <h1 class="text-title font-semibold">{@title}</h1>
+      <div class="ml-auto">{render_slot(@action)}</div>
+    </div>
+    """
+  end
+
+  attr :label, :string, required: true
+
+  @doc "The small heading over a group of rows."
+  def group_label(assigns) do
+    ~H"""
+    <h2 class="px-3 pb-1 text-meta font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+      {@label}
+    </h2>
+    """
+  end
+
+  # --- controls ---
+
+  attr :kind, :atom, default: :plain, values: [:primary, :plain, :danger]
+  attr :type, :string, default: "button"
+  attr :class, :string, default: nil
+
+  attr :rest, :global,
+    include:
+      ~w(disabled name value form phx-click phx-value-id phx-value-to phx-value-mode phx-value-answer data-confirm)
+
+  slot :inner_block, required: true
+
+  @doc "A button. Buttons in one row are the same size; fill carries the weight."
+  def button(assigns) do
+    ~H"""
+    <button
+      type={@type}
+      class={[
+        "focus-ring inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-body font-medium disabled:opacity-50",
+        @kind == :primary && "bg-brand-iris text-white hover:bg-brand-iris-deep",
+        @kind == :plain &&
+          "border border-black/15 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10",
+        @kind == :danger &&
+          "border border-brand-rose/40 text-brand-rose hover:bg-rose-50 dark:text-brand-rose-bright dark:hover:bg-rose-950/40",
+        @class
+      ]}
+      {@rest}
+    >
+      {render_slot(@inner_block)}
+    </button>
+    """
+  end
+
+  attr :label, :string, required: true
+  attr :hint, :string, default: nil
+  slot :inner_block, required: true
+
+  @doc "A labelled form field; the control goes in the slot."
+  def field(assigns) do
+    ~H"""
+    <label class="block">
+      <span class="block pb-1 text-meta font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">{@label}</span>
+      {render_slot(@inner_block)}
+      <span :if={@hint} class="block pt-1 text-meta text-neutral-500 dark:text-neutral-400">{@hint}</span>
+    </label>
+    """
+  end
+
+  @doc "The classes of a text input or select, so every one looks the same."
+  def input_class,
+    do:
+      "focus-ring block min-h-11 w-full rounded-lg border border-black/15 bg-white px-3 font-sans text-body dark:border-white/20 dark:bg-brand-ink-raised"
+
+  # --- an agent's status ---
+
+  attr :status, :map, required: true
+  attr :account, :any, default: nil
+
+  @doc "What an agent is doing, in a word or two."
+  def status(assigns) do
+    {label, tone} = status_words(assigns.status, assigns.account)
+    assigns = assign(assigns, label: label, tone: tone)
+
+    ~H"""
+    <span class={[
+      "inline-flex items-center gap-1.5 whitespace-nowrap text-meta font-medium",
+      tone_class(@tone)
+    ]}>
+      <Brand.mark :if={@tone == :live} class="h-4 w-4" animated />
+      <span :if={@tone != :live} class="h-2 w-2 rounded-full bg-current" aria-hidden="true"></span>
+      {@label}
+    </span>
+    """
+  end
+
+  def status_words(status, account \\ nil)
+  def status_words(%{online: false}, _), do: {"Machine offline", :bad}
+  def status_words(%{moving: to}, _) when is_binary(to), do: {"Moving account", :warn}
+  def status_words(%{waiting: true}, _), do: {"Needs you", :ask}
+  def status_words(%{phase: :working}, _), do: {"Working", :live}
+  def status_words(%{phase: :starting}, _), do: {"Starting", :live}
+  def status_words(%{phase: :stopping}, _), do: {"Stopping", :warn}
+  def status_words(%{phase: :ready}, _), do: {"Ready", :good}
+  def status_words(%{queued: n}, _) when n > 0, do: {"Waiting to start", :warn}
+  def status_words(_, _), do: {"Idle", :quiet}
+
+  defp tone_class(:live), do: "text-brand-iris dark:text-brand-iris-bright"
+  defp tone_class(:ask), do: "text-brand-flame dark:text-brand-flame-bright"
+  defp tone_class(:good), do: "text-brand-moss dark:text-brand-moss-bright"
+  defp tone_class(:warn), do: "text-brand-amber dark:text-brand-amber-bright"
+  defp tone_class(:bad), do: "text-brand-rose dark:text-brand-rose-bright"
+  defp tone_class(_), do: "text-neutral-500 dark:text-neutral-400"
+
+  # --- wording ---
+
+  @doc "An account's fullest limit window, as `74% of the week`, or nil."
+  def usage(nil), do: nil
+
+  def usage(account) do
+    case Loopyard.Accounts.windows(account) do
+      [%{name: name, used: used} | _] -> "#{round(used * 100)}% of #{window_name(name)}"
+      [] -> nil
+    end
+  end
+
+  def window_name("seven_day"), do: "the week"
+  def window_name("five_hour"), do: "5 hours"
+  def window_name("seven_day_opus"), do: "the week (Opus)"
+  def window_name("seven_day_sonnet"), do: "the week (Sonnet)"
+  def window_name(other), do: String.replace(other, "_", " ")
+
+  @doc "When a limit window resets, as `in 3 h` or `in 2 d`."
+  def until(unix_seconds) when is_integer(unix_seconds) do
+    case unix_seconds - System.system_time(:second) do
+      s when s <= 0 -> "now"
+      s when s < 3_600 -> "in #{div(s, 60) + 1} min"
+      s when s < 172_800 -> "in #{div(s, 3_600) + 1} h"
+      s -> "in #{div(s, 86_400)} d"
+    end
+  end
+
+  def until(_), do: nil
+
+  @doc "How long ago a time in milliseconds was."
+  def ago(nil), do: nil
+
+  def ago(ms) do
+    case div(Loopyard.now() - ms, 1000) do
+      s when s < 60 -> "just now"
+      s when s < 3_600 -> "#{div(s, 60)} min ago"
+      s when s < 86_400 -> "#{div(s, 3_600)} h ago"
+      s -> "#{div(s, 86_400)} d ago"
+    end
+  end
+
+  @doc "A folder, short enough for a row: the last two parts."
+  def short_folder(nil), do: ""
+  def short_folder(folder), do: folder |> Path.split() |> Enum.take(-2) |> Path.join()
+
+  @doc "How full the context is, as `12% context`, or nil."
+  def context(%{context: used, window: window})
+      when is_integer(used) and is_integer(window) and window > 0,
+      do: "#{round(used / window * 100)}% context"
+
+  def context(_), do: nil
+end

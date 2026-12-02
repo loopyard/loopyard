@@ -1,0 +1,157 @@
+defmodule LoopyardWeb.MachinesLive do
+  @moduledoc "The machines: which have a runner attached, what is on them, what they are running."
+  use LoopyardWeb, :live_view
+
+  alias Loopyard.Machines
+
+  @impl true
+  def mount(_params, _session, socket) do
+    if connected?(socket), do: Machines.subscribe()
+    {:ok, socket |> assign(page_title: "Machines", error: nil, made: nil) |> load()}
+  end
+
+  defp load(socket), do: assign(socket, machines: Machines.list(), agents: Loopyard.Agents.list())
+
+  @impl true
+  def handle_event("add", %{"name" => name}, socket) do
+    case Machines.create(name) do
+      {:ok, {machine, token}} ->
+        {:noreply,
+         socket |> assign(made: %{name: machine.name, token: token}, error: nil) |> load()}
+
+      {:error, text} ->
+        {:noreply, assign(socket, error: text)}
+    end
+  end
+
+  def handle_event("remove", %{"id" => id}, socket) do
+    cond do
+      Enum.any?(socket.assigns.agents, &(&1.machine_id == id)) ->
+        {:noreply, put_flash(socket, :error, "Agents still live on that machine.")}
+
+      match?({:error, _}, Machines.remove(id)) ->
+        {:noreply, put_flash(socket, :error, "This machine cannot be removed.")}
+
+      true ->
+        {:noreply, load(socket)}
+    end
+  end
+
+  @impl true
+  def handle_info(_changed, socket), do: {:noreply, load(socket)}
+
+  defp installed(facts) do
+    [{"Claude Code", facts["claude"]}, {"Codex", facts["codex"]}, {"Xcode", facts["xcode"]}]
+    |> Enum.filter(fn {_name, version} -> is_binary(version) end)
+    |> Enum.map_join(" · ", fn {name, version} ->
+      "#{name} #{version |> String.replace(~r/^(Xcode|codex-cli)\s*/i, "") |> String.replace(" (Claude Code)", "")}"
+    end)
+  end
+
+  defp running(%{"procs" => procs}), do: Enum.count(procs, &(&1["exited"] == false))
+  defp running(_), do: 0
+
+  defp memory(%{"procs" => procs}) do
+    case Enum.sum(for %{"rss_kb" => kb} <- procs, is_integer(kb), do: kb) do
+      0 -> nil
+      kb -> "#{div(kb, 1024)} MB"
+    end
+  end
+
+  defp memory(_), do: nil
+
+  defp load_avg(%{"load" => [one | _]}) when is_number(one),
+    do: "load #{Float.round(one * 1.0, 1)}"
+
+  defp load_avg(_), do: nil
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <.shell active={:machines} flash={@flash}>
+      <.page_title title="Machines" />
+      <ul class="space-y-px">
+        <li
+          :for={m <- @machines}
+          class="flex min-h-row items-center gap-3 rounded-lg px-3 py-2"
+          id={"machine-" <> m.machine.id}
+        >
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-body font-medium">
+              {m.machine.name}<span
+                :if={m.machine.local}
+                class="font-normal text-neutral-500 dark:text-neutral-400"
+              > · this machine</span>
+            </p>
+            <p :if={m.attached} class="text-meta text-neutral-500 dark:text-neutral-400">
+              {[m.facts["os"], m.facts["arch"]] |> Enum.filter(& &1) |> Enum.join(" · ")}
+            </p>
+            <p
+              :if={m.attached and installed(m.facts) != ""}
+              class="text-meta text-neutral-500 dark:text-neutral-400"
+            >
+              {installed(m.facts)}
+            </p>
+            <p :if={m.attached and m.vitals} class="text-meta text-neutral-500 dark:text-neutral-400">
+              {[
+                "#{running(m.vitals)} running",
+                memory(m.vitals),
+                load_avg(m.vitals)
+              ]
+              |> Enum.filter(& &1)
+              |> Enum.join(" · ")}
+            </p>
+          </div>
+          <span class={[
+            "whitespace-nowrap text-meta font-medium",
+            if(m.attached,
+              do: "text-brand-moss dark:text-brand-moss-bright",
+              else: "text-brand-rose dark:text-brand-rose-bright"
+            )
+          ]}>
+            {if m.attached, do: "Attached", else: "Offline"}
+          </span>
+          <.button
+            :if={!m.machine.local}
+            kind={:danger}
+            phx-click="remove"
+            phx-value-id={m.machine.id}
+            data-confirm={"Remove #{m.machine.name}?"}
+          >
+            Remove
+          </.button>
+        </li>
+      </ul>
+
+      <section :if={@made} class="pt-10" id="made">
+        <.group_label label={"Join token for " <> @made.name} />
+        <div class="space-y-3 px-3">
+          <p class="text-body">This is shown once. Start a runner on that machine with it:</p>
+          <pre class="overflow-x-auto rounded-lg bg-black/5 p-3 font-mono text-meta dark:bg-white/10">LOOPYARD_URL=&lt;this mothership's address&gt; \
+    LOOPYARD_RUNNER_TOKEN={@made.token} \
+    LOOPYARD_MACHINE={@made.name} mix run --no-halt   # in runner/</pre>
+        </div>
+      </section>
+
+      <section class="pt-10">
+        <.group_label label="Add a machine" />
+        <div class="px-3">
+          <p class="pb-4 text-body text-neutral-600 dark:text-neutral-300">
+            A machine is anything a runner runs on: another Mac, a Linux server, a VM. It needs Claude Code installed.
+            It does not need to be signed in to Claude.
+          </p>
+          <form id="add-machine" phx-submit="add" class="space-y-4">
+            <p :if={@error} role="alert" class="text-body text-brand-rose dark:text-brand-rose-bright">
+              {@error}
+            </p>
+            <.field label="Name">
+              <input type="text" name="name" class={input_class()} autocomplete="off" />
+            </.field>
+            <.button type="submit" kind={:primary}>Add machine</.button>
+          </form>
+        </div>
+      </section>
+    </.shell>
+    """
+  end
+end

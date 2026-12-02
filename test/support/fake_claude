@@ -1,0 +1,87 @@
+#!/bin/sh
+# A stand-in for `claude -p --input-format stream-json --output-format stream-json`,
+# for tests. It speaks just enough of the protocol (shapes as in
+# test/fixtures/claude) to exercise Loopyard, and says in its replies which
+# token and session it was started with, so a test can see an account move.
+#
+# What a user message's text makes it do:
+#   slow ...   start a turn and never finish it (until interrupted)
+#   later ...  answer after a second
+#   ask ...    ask a question and wait for the answer
+#   shot ...   read an image
+#   anything else: answer at once
+
+sid=""
+while [ $# -gt 0 ]; do
+  case "$1" in --resume) sid="$2"; shift ;; esac
+  shift
+done
+[ -n "$sid" ] || sid="sess-$$"
+
+if [ "$sid" = "lost" ]; then
+  echo "No conversation found with session ID: lost" >&2
+  exit 1
+fi
+
+tok="$CLAUDE_CODE_OAUTH_TOKEN"
+limit="allowed"
+case "$tok" in tok-out*) limit="rejected" ;; esac
+turn=0
+busy=0
+png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+
+rid() { printf '%s' "$1" | sed 's/.*"request_id":"\([^"]*\)".*/\1/'; }
+say() { printf '{"type":"assistant","message":{"id":"msg_%s_%s","role":"assistant","content":[{"type":"text","text":"%s"}],"usage":{"input_tokens":10,"cache_read_input_tokens":90,"cache_creation_input_tokens":0}},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$1" "$sid"; }
+done_ok() { printf '{"type":"result","subtype":"success","is_error":false,"result":"ok","uuid":"res_%s_%s","session_id":"%s","total_cost_usd":0.01,"queued_turn_count":0,"terminal_reason":"completed","modelUsage":{"fake":{"contextWindow":200000}}}\n' "$$" "$turn" "$sid"; }
+
+while IFS= read -r line; do
+  case "$line" in
+    *'"subtype":"initialize"'*)
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"models":[{"value":"default","displayName":"Default","description":"The default"},{"value":"opus","displayName":"Opus","description":"Bigger"}]}}}\n' "$(rid "$line")" ;;
+    *'"subtype":"get_context_usage"'*)
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"totalTokens":20000,"maxTokens":200000}}}\n' "$(rid "$line")" ;;
+    *'"subtype":"interrupt"'*)
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"still_queued":[]}}}\n' "$(rid "$line")"
+      if [ "$busy" = 1 ]; then
+        busy=0
+        printf '{"type":"result","subtype":"error_during_execution","is_error":true,"uuid":"res_%s_%s_int","session_id":"%s","queued_turn_count":0,"terminal_reason":"aborted_streaming"}\n' "$$" "$turn" "$sid"
+      fi ;;
+    *'"subtype":"set_model"'*)
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"model":"opus"}}}\n' "$(rid "$line")" ;;
+    *'"type":"control_response"'*)
+      busy=0
+      case "$line" in *'"behavior":"deny"'*) say "you said no" ;; *) say "you answered" ;; esac
+      done_ok ;;
+    *'"type":"user"'*)
+      turn=$((turn + 1))
+      text=$(printf '%s' "$line" | sed 's/.*"text":"\([^"]*\)".*/\1/')
+      printf '{"type":"system","subtype":"init","session_id":"%s","model":"fake-model","cwd":"%s"}\n' "$sid" "$PWD"
+      printf '{"type":"rate_limit_event","rate_limit_info":{"status":"%s","resetsAt":1900000000,"rateLimitType":"seven_day","unifiedWindows":{"seven_day":{"utilization":0.5,"resetsAt":1900000000,"status":"%s"}}},"session_id":"%s"}\n' "$limit" "$limit" "$sid"
+      case "$text" in
+        slow*)
+          busy=1
+          printf '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"thinking about it"}},"api_message_id":"msg_%s_%s","parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$sid"
+          printf '{"type":"assistant","message":{"id":"msg_%s_%s_t","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"Bash","input":{"command":"sleep 600","description":"A long build"}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid" ;;
+        later*)
+          sleep 1
+          say "later: token $tok session $sid turn $turn"
+          done_ok ;;
+        ask*)
+          busy=1
+          printf '{"type":"assistant","message":{"id":"msg_%s_%s","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"AskUserQuestion","input":{}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
+          printf '{"type":"control_request","request_id":"ask_%s_%s","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which color?","header":"Color","options":[{"label":"Red","description":"Warm"},{"label":"Blue","description":"Cool"}],"multiSelect":false}]},"tool_use_id":"tool_%s_%s"}}\n' "$$" "$turn" "$$" "$turn" ;;
+        permit*)
+          busy=1
+          printf '{"type":"assistant","message":{"id":"msg_%s_%s","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"Bash","input":{"command":"rm x"}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
+          printf '{"type":"control_request","request_id":"ask_%s_%s","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm x"},"description":"Remove x","tool_use_id":"tool_%s_%s"}}\n' "$$" "$turn" "$$" "$turn" ;;
+        shot*)
+          printf '{"type":"assistant","message":{"id":"msg_%s_%s_t","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"Read","input":{"file_path":"/tmp/shot.png"}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
+          printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_%s_%s","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"%s"}}]}]},"parent_tool_use_id":null,"session_id":"%s","tool_use_result":{"type":"image","file":{"base64":"%s"}}}\n' "$$" "$turn" "$png" "$sid" "$png"
+          say "here is the screenshot"
+          done_ok ;;
+        *)
+          say "echo: token $tok session $sid turn $turn"
+          done_ok ;;
+      esac ;;
+  esac
+done

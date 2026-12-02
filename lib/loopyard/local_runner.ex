@@ -1,0 +1,107 @@
+defmodule Loopyard.LocalRunner do
+  @moduledoc """
+  Keeps a runner going on the machine Loopyard itself runs on.
+
+  The runner is a separate program on purpose: it owns the agents' processes,
+  so it must outlive a mothership restart. It is started detached from this
+  checkout's `runner/` project and left running; when the mothership comes back
+  the runner reattaches by itself. This module only starts one when none is
+  attached and none is alive.
+  """
+  use GenServer
+  require Logger
+
+  alias Loopyard.Machines
+
+  @runner_dir Path.expand("../../runner", __DIR__)
+  @check_ms 5_000
+  # A runner that is alive but has not attached for this long is replaced.
+  @stuck_ms 60_000
+
+  def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
+
+  @impl true
+  def init(nil) do
+    Machines.local()
+    # A runner that outlived the last mothership needs a moment to reattach.
+    Process.send_after(self(), :check, 3_000)
+    {:ok, %{unattached_since: nil}}
+  end
+
+  @impl true
+  def handle_info(:check, state) do
+    Process.send_after(self(), :check, @check_ms)
+
+    cond do
+      Machines.attached?("local") ->
+        {:noreply, %{state | unattached_since: nil}}
+
+      pid = alive() ->
+        since = state.unattached_since || now()
+
+        if now() - since > @stuck_ms do
+          Logger.warning("local runner #{pid} is running but not attached; replacing it")
+          System.cmd("kill", [Integer.to_string(pid)], stderr_to_stdout: true)
+          {:noreply, %{state | unattached_since: nil}}
+        else
+          {:noreply, %{state | unattached_since: since}}
+        end
+
+      true ->
+        launch()
+        {:noreply, %{state | unattached_since: now()}}
+    end
+  end
+
+  defp launch do
+    machine = Machines.local()
+    log = Loopyard.path("runner.log")
+
+    env = [
+      {"LOOPYARD_URL", "http://127.0.0.1:#{Application.fetch_env!(:loopyard, :port)}"},
+      {"LOOPYARD_RUNNER_TOKEN_FILE", Machines.local_token_file()},
+      {"LOOPYARD_RUNNER_TOKEN", nil},
+      {"LOOPYARD_MACHINE", machine.name},
+      {"LOOPYARD_RUNNER_HOME", Loopyard.path("runner")},
+      {"LOOPYARD_PASSWORD", nil},
+      {"MIX_ENV", "prod"},
+      {"MIX_BUILD_PATH", Path.join(@runner_dir, "_build/prod")},
+      {"RUNNER_LOG", log},
+      {"RUNNER_PID", pid_file()}
+    ]
+
+    # Built here, while waiting, so the runner itself starts in a moment and
+    # is not taken for one that hangs.
+    case System.cmd("mix", ["compile"], cd: @runner_dir, env: env, stderr_to_stdout: true) do
+      {_out, 0} ->
+        script =
+          ~s(nohup mix run --no-halt >>"$RUNNER_LOG" 2>&1 </dev/null & echo $! >"$RUNNER_PID")
+
+        Logger.info("starting the local runner (log: #{log})")
+        System.cmd("/bin/sh", ["-c", script], cd: @runner_dir, env: env, stderr_to_stdout: true)
+
+      {out, status} ->
+        Logger.error(
+          "the local runner did not build (exit #{status}): #{String.slice(out, -800, 800)}"
+        )
+    end
+  rescue
+    error -> Logger.error("could not start the local runner: #{Exception.message(error)}")
+  end
+
+  # The pid of the runner this module last started, if it is still a BEAM.
+  defp alive do
+    with {:ok, text} <- File.read(pid_file()),
+         {pid, _} <- Integer.parse(String.trim(text)),
+         {name, 0} <-
+           System.cmd("ps", ["-o", "comm=", "-p", Integer.to_string(pid)], stderr_to_stdout: true),
+         true <- name =~ "beam" or name =~ "erl" or name =~ "mix" or name =~ "elixir" do
+      pid
+    else
+      _ -> nil
+    end
+  end
+
+  defp pid_file, do: Loopyard.path("runner.pid")
+  defp now, do: System.monotonic_time(:millisecond)
+end

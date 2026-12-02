@@ -1,0 +1,196 @@
+defmodule Loopyard.Claude.ReaderTest do
+  # Against captures of the real CLI (2.1.329), cleaned of anything personal.
+  use ExUnit.Case, async: true
+
+  alias Loopyard.{Artifacts, Transcript}
+  alias Loopyard.Claude.Reader
+
+  @fixtures Path.expand("../fixtures/claude", __DIR__)
+
+  # Read a capture the way an agent's server records and reads it.
+  defp read(name) do
+    agent = "fx" <> name
+
+    entries =
+      [@fixtures, name <> ".jsonl"]
+      |> Path.join()
+      |> File.stream!()
+      |> Enum.with_index(1)
+      |> Enum.map(fn {line, n} ->
+        case Jason.decode!(line) do
+          %{"dir" => "out", "msg" => msg} ->
+            %{"k" => "out", "n" => n, "m" => Artifacts.externalize(agent, msg)}
+
+          %{"dir" => "in", "msg" => msg} ->
+            %{"k" => "in", "n" => n, "d" => true, "m" => msg}
+        end
+      end)
+
+    {reader, transcript, ops} =
+      Enum.reduce(entries, {%Reader{}, Transcript.new(), []}, fn entry,
+                                                                 {reader, transcript, all} ->
+        {reader, ops} = Reader.read(reader, entry)
+        {reader, Enum.reduce(ops, transcript, &Transcript.change(&2, &1)), all ++ ops}
+      end)
+
+    %{
+      agent: agent,
+      entries: entries,
+      reader: reader,
+      items: Transcript.list(transcript),
+      ops: ops
+    }
+  end
+
+  defp kind(result, kind), do: Enum.filter(result.items, &(&1.kind == kind))
+
+  test "several turns over one process: what was said, the session, the model, the limits" do
+    result = read("turns")
+
+    assert [%{text: "Reply with exactly: one"} | _] = users = kind(result, :user)
+    assert length(users) == 4
+    assert "one" in Enum.map(kind(result, :text), & &1.text)
+
+    assert Enum.any?(result.ops, &match?({:session, <<_::binary-size(36)>>}, &1))
+    assert {:model, "claude-haiku-5-5"} in result.ops
+
+    assert Enum.any?(
+             result.ops,
+             &match?(
+               {:limits, %{"status" => "allowed", "unifiedWindows" => %{"seven_day" => _}}},
+               &1
+             )
+           )
+
+    assert Enum.any?(result.ops, &match?({:response, _, "success", %{"models" => [_ | _]}}, &1))
+    assert Enum.any?(result.ops, &match?({:meter, %{window: 1_000_000}}, &1))
+  end
+
+  test "text that streamed in and the finished message are one item, not two" do
+    result = read("turns")
+    texts = kind(result, :text)
+
+    finished =
+      for %{"k" => "out", "m" => %{"type" => "assistant", "message" => %{"content" => content}}} <-
+            result.entries,
+          %{"type" => "text"} <- content,
+          do: 1
+
+    assert length(texts) == length(finished)
+    refute Enum.any?(texts, & &1.streaming)
+  end
+
+  test "an interrupt closes the turn and says so" do
+    result = read("turns")
+    assert Enum.any?(kind(result, :note), &(&1.text == "Interrupted."))
+    assert {:turn, :closed} == List.last(Enum.filter(result.ops, &match?({:turn, _}, &1)))
+    refute result.reader.turn_open
+  end
+
+  test "permission requests become cards that record what was decided" do
+    result = read("permission")
+
+    assert [
+             %{
+               tool: "Bash",
+               status: :allowed,
+               description: "Write perm_ok.txt with a single character"
+             },
+             %{tool: "Bash", status: :denied}
+           ] =
+             kind(result, :permission)
+
+    assert [%{name: "Bash", status: :ok}, %{name: "Bash", status: :error}] = kind(result, :tool)
+    assert MapSet.size(result.reader.asks) == 0
+  end
+
+  test "a question is a card, not a tool row, and keeps its answer" do
+    result = read("question")
+
+    assert [
+             %{
+               status: :answered,
+               answers: %{"Which color do you prefer?" => "Blue"},
+               questions: [%{"options" => [_, _]}]
+             }
+           ] =
+             kind(result, :question)
+
+    refute Enum.any?(kind(result, :tool), &(&1.name == "AskUserQuestion"))
+  end
+
+  test "an image Claude read is moved out to a file and shown with the tool that read it" do
+    result = read("image")
+
+    assert [%{name: "Read", status: :ok, images: [%{sha: sha, media_type: "image/png"}]}] =
+             kind(result, :tool)
+
+    assert {:ok, path, "image/png"} = Artifacts.find(result.agent, sha)
+    assert <<0x89, "PNG", _::binary>> = File.read!(path)
+
+    # Neither copy of the image the CLI sends is left in the record.
+    refute Jason.encode!(result.entries) =~ "iVBORw0KGgo"
+  end
+
+  test "a sub-agent shows under the call that started it, with how it ended" do
+    result = read("subagent")
+
+    assert %{
+             id: "t:" <> tool,
+             task: %{status: "completed", summary: "17*3 = 51", type: "general-purpose"}
+           } =
+             Enum.find(kind(result, :tool), & &1.task)
+
+    assert Enum.any?(result.items, &(&1[:parent] == tool))
+  end
+
+  test "a resumed session reports the same session id" do
+    result = read("resume")
+    assert [{:session, id}] = Enum.uniq(Enum.filter(result.ops, &match?({:session, _}, &1)))
+    assert byte_size(id) == 36
+  end
+
+  test "the same record always reads the same" do
+    assert read("turns").items == read("turns").items
+  end
+
+  test "when the process ends, nothing is left running or waiting" do
+    {reader, _} =
+      Reader.read(%Reader{}, %{
+        "k" => "out",
+        "m" => %{
+          "type" => "assistant",
+          "message" => %{
+            "id" => "m1",
+            "content" => [%{"type" => "tool_use", "id" => "t1", "name" => "Bash", "input" => %{}}]
+          },
+          "parent_tool_use_id" => nil
+        }
+      })
+
+    {reader, _} =
+      Reader.read(reader, %{
+        "k" => "out",
+        "m" => %{
+          "type" => "control_request",
+          "request_id" => "r1",
+          "request" => %{"subtype" => "can_use_tool", "tool_name" => "Bash", "input" => %{}}
+        }
+      })
+
+    {reader, ops} =
+      Reader.read(reader, %{
+        "k" => "note",
+        "e" => "exited",
+        "n" => 9,
+        "why" => "unexpected",
+        "status" => 1,
+        "tail" => "boom"
+      })
+
+    assert {:patch, "t:t1", %{status: :interrupted}} in ops
+    assert {:patch, "ask:r1", %{status: :cancelled}} in ops
+    assert Enum.any?(ops, &match?({:put, %{kind: :note, tone: :error, detail: "boom"}}, &1))
+    assert reader.proc == :none and reader.running == %{} and MapSet.size(reader.asks) == 0
+  end
+end

@@ -1,7 +1,6 @@
 @import "tailwindcss/base";
 @import "tailwindcss/components";
 @import "tailwindcss/utilities";
-@import "@xterm/xterm/css/xterm.css";
 @import "../../packages/brand/assets/brand.css";
 
 /* THE TYPE SCALE'S ACTUAL SIZES — the one place they live.

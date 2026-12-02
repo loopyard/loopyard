@@ -1,0 +1,32 @@
+import Config
+
+config :loopyard, LoopyardWeb.Endpoint,
+  url: [host: "localhost"],
+  adapter: Bandit.PhoenixAdapter,
+  render_errors: [formats: [html: LoopyardWeb.ErrorHTML], layout: false],
+  pubsub_server: Loopyard.PubSub,
+  live_view: [signing_salt: "loopyard2-lv"]
+
+# The program an agent runs. Tests point this at a stand-in.
+config :loopyard, claude_cmd: "claude", local_runner: true
+
+config :esbuild,
+  version: "0.17.11",
+  loopyard: [
+    args: ~w(js/app.js --bundle --target=es2020 --outdir=../priv/static/assets),
+    cd: Path.expand("../assets", __DIR__),
+    env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
+  ]
+
+config :tailwind,
+  version: "3.4.3",
+  loopyard: [
+    args:
+      ~w(--config=tailwind.config.js --input=css/app.css --output=../priv/static/assets/app.css),
+    cd: Path.expand("../assets", __DIR__)
+  ]
+
+config :logger, :default_formatter, format: "$time [$level] $message\n"
+config :phoenix, :json_library, Jason
+
+import_config "#{config_env()}.exs"

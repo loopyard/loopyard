@@ -1,0 +1,22 @@
+defmodule LoopyardWeb.ArtifactController do
+  @moduledoc """
+  Serves an image that rode in an agent's stream. A file is addressed only by
+  agent and content hash; nothing in the request can name a path.
+  """
+  use LoopyardWeb, :controller
+
+  def show(conn, %{"id" => id, "sha" => sha}) do
+    case Loopyard.Artifacts.find(id, sha) do
+      {:ok, path, type} ->
+        conn
+        |> put_resp_content_type(type, nil)
+        |> put_resp_header("cache-control", "private, max-age=31536000, immutable")
+        |> put_resp_header("x-content-type-options", "nosniff")
+        |> put_resp_header("content-security-policy", "default-src 'none'")
+        |> send_file(200, path)
+
+      :error ->
+        send_resp(conn, 404, "Not found")
+    end
+  end
+end

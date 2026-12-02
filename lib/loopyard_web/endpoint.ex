@@ -1,0 +1,46 @@
+defmodule LoopyardWeb.Endpoint do
+  use Phoenix.Endpoint, otp_app: :loopyard
+
+  @session_options [
+    store: :cookie,
+    key: "_loopyard2",
+    signing_salt: "loopyard2-session",
+    same_site: "Lax"
+  ]
+
+  socket "/live", Phoenix.LiveView.Socket,
+    websocket: [connect_info: [session: @session_options]],
+    longpoll: false
+
+  # Where runners dial in. The join token rides in a header, and one frame may
+  # carry a whole screenshot, so frames are allowed to be large.
+  socket "/runner", LoopyardWeb.RunnerSocket,
+    websocket: [
+      connect_info: [:x_headers],
+      timeout: 60_000,
+      max_frame_size: 96_000_000,
+      compress: false
+    ],
+    longpoll: false
+
+  plug Plug.Static, at: "/", from: :loopyard, gzip: false, only: LoopyardWeb.static_paths()
+
+  if code_reloading? do
+    socket "/phoenix/live_reload/socket", Phoenix.LiveReloader.Socket
+    plug Phoenix.LiveReloader
+    plug Phoenix.CodeReloader
+  end
+
+  plug Plug.RequestId
+
+  plug Plug.Parsers,
+    parsers: [:urlencoded, :multipart, :json],
+    pass: ["*/*"],
+    json_decoder: Jason,
+    length: 60_000_000
+
+  plug Plug.MethodOverride
+  plug Plug.Head
+  plug Plug.Session, @session_options
+  plug LoopyardWeb.Router
+end

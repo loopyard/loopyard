@@ -1,0 +1,252 @@
+defmodule LoopyardWeb.Chat do
+  @moduledoc """
+  How each item of a conversation is drawn (see `Loopyard.Transcript` for the
+  kinds). Screenshots are never hidden inside a collapsed row: an image is
+  shown where it happened, full width, and opens at full size on a tap.
+  """
+  use LoopyardWeb, :html
+
+  attr :item, :map, required: true
+  attr :agent_id, :string, required: true
+  attr :accounts, :list, default: []
+
+  def item(%{item: %{kind: :user}} = assigns) do
+    ~H"""
+    <div class="rounded-xl bg-brand-iris-wash px-4 py-3 font-sans dark:bg-brand-iris-wash-dark">
+      <p :if={@item.text != ""} class="whitespace-pre-wrap break-words text-body">{@item.text}</p>
+      <.images images={@item.images} agent_id={@agent_id} />
+    </div>
+    """
+  end
+
+  def item(%{item: %{kind: :text}} = assigns) do
+    ~H"""
+    <div class={["markdown-body min-w-0 break-words", nested(@item)]}>
+      {Loopyard.Markdown.to_html(@item.text)}
+    </div>
+    """
+  end
+
+  def item(%{item: %{kind: :thinking}} = assigns) do
+    ~H"""
+    <details class={["text-meta text-neutral-500 dark:text-neutral-400", nested(@item)]}>
+      <summary class="focus-ring inline-flex min-h-11 cursor-pointer items-center">Thought</summary>
+      <p class="whitespace-pre-wrap break-words pb-2">{@item.text}</p>
+    </details>
+    """
+  end
+
+  def item(%{item: %{kind: :tool}} = assigns) do
+    ~H"""
+    <div class={nested(@item)}>
+      <details class="group rounded-lg border border-black/10 dark:border-white/10">
+        <summary class="focus-ring flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 font-sans text-meta">
+          <.tool_mark status={@item.status} />
+          <span class="font-semibold">{tool_name(@item)}</span>
+          <span class="min-w-0 flex-1 truncate text-neutral-500 dark:text-neutral-400">{tool_line(
+            @item
+          )}</span>
+        </summary>
+        <div class="space-y-2 border-t border-black/10 p-3 dark:border-white/10">
+          <pre class="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-meta">{tool_input(@item)}</pre>
+          <pre
+            :if={@item.output not in [nil, ""]}
+            class="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded bg-black/5 p-2 font-mono text-meta dark:bg-white/10"
+          >{@item.output}</pre>
+        </div>
+      </details>
+      <p :if={@item.task} class="px-3 pt-1 font-sans text-meta text-neutral-500 dark:text-neutral-400">
+        Sub-agent{if @item.task[:type], do: " (#{@item.task[:type]})"}: {@item.task[:summary] ||
+          @item.task[:description]} · {@item.task[:status]}
+      </p>
+      <.images images={@item.images} agent_id={@agent_id} />
+    </div>
+    """
+  end
+
+  def item(%{item: %{kind: :question, status: :open}} = assigns) do
+    ~H"""
+    <form
+      phx-submit="answer_question"
+      class="rounded-xl border-2 border-brand-flame/60 p-4 font-sans"
+      id={"form-" <> @item.request_id}
+    >
+      <input type="hidden" name="request_id" value={@item.request_id} />
+      <fieldset :for={{question, index} <- Enum.with_index(@item.questions)} class="pt-8 first:pt-0">
+        <input type="hidden" name={"text[#{index}]"} value={question["question"]} />
+        <legend class="pb-2">
+          <span
+            :if={question["header"]}
+            class="block text-meta font-semibold uppercase tracking-wide text-brand-flame dark:text-brand-flame-bright"
+          >{question["header"]}</span>
+          <span class="block text-body font-medium">{question["question"]}</span>
+        </legend>
+        <label
+          :for={option <- List.wrap(question["options"])}
+          class="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg px-2 py-2 hover:bg-black/5 dark:hover:bg-white/10"
+        >
+          <input
+            type={if question["multiSelect"], do: "checkbox", else: "radio"}
+            name={"choice[#{index}][]"}
+            value={option["label"]}
+            class="mt-1 h-dot w-dot flex-none accent-brand-iris"
+          />
+          <span class="min-w-0">
+            <span class="block text-body">{option["label"]}</span>
+            <span
+              :if={option["description"]}
+              class="block text-meta text-neutral-500 dark:text-neutral-400"
+            >{option["description"]}</span>
+          </span>
+        </label>
+        <input
+          type="text"
+          name={"other[#{index}]"}
+          placeholder="Or say something else"
+          class={[input_class(), "mt-2"]}
+          autocomplete="off"
+        />
+      </fieldset>
+      <div class="pt-6"><.button type="submit" kind={:primary}>Send answer</.button></div>
+    </form>
+    """
+  end
+
+  def item(%{item: %{kind: :question}} = assigns) do
+    ~H"""
+    <div class="rounded-xl border border-black/10 px-4 py-3 font-sans dark:border-white/10">
+      <p :for={question <- @item.questions} class="text-body">
+        <span class="text-neutral-500 dark:text-neutral-400">{question["question"]}</span>
+        <span class="font-medium">{@item.answers[question["question"]] || closed(@item.status)}</span>
+      </p>
+    </div>
+    """
+  end
+
+  def item(%{item: %{kind: :permission}} = assigns) do
+    ~H"""
+    <div class={[
+      "rounded-xl p-4 font-sans",
+      if(@item.status == :open,
+        do: "border-2 border-brand-flame/60",
+        else: "border border-black/10 dark:border-white/10"
+      )
+    ]}>
+      <p class="text-body">
+        <span class="font-medium">Claude wants to use {@item.tool}</span><span :if={@item.description}>: {@item.description}</span>
+      </p>
+      <pre class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-black/5 p-2 font-mono text-meta dark:bg-white/10">{tool_input(@item)}</pre>
+      <div :if={@item.status == :open} class="flex gap-3 pt-3">
+        <.button
+          kind={:primary}
+          phx-click="answer"
+          phx-value-id={@item.request_id}
+          phx-value-answer="allow"
+        >Allow</.button>
+        <.button phx-click="answer" phx-value-id={@item.request_id} phx-value-answer="deny">Deny</.button>
+      </div>
+      <p :if={@item.status != :open} class="pt-2 text-meta text-neutral-500 dark:text-neutral-400">
+        {closed(@item.status)}
+      </p>
+    </div>
+    """
+  end
+
+  def item(%{item: %{kind: :note}} = assigns) do
+    ~H"""
+    <div class={["font-sans text-meta", note_tone(@item.tone)]}>
+      <p>{note_text(@item, @accounts)}</p>
+      <p :if={@item.detail} class="whitespace-pre-wrap break-words pt-1 opacity-80">{@item.detail}</p>
+    </div>
+    """
+  end
+
+  def item(assigns), do: ~H""
+
+  attr :images, :list, required: true
+  attr :agent_id, :string, required: true
+
+  defp images(assigns) do
+    ~H"""
+    <a
+      :for={image <- @images}
+      href={~p"/agents/#{@agent_id}/artifacts/#{image.sha}"}
+      target="_blank"
+      rel="noopener"
+      class="focus-ring mt-2 block"
+    >
+      <img
+        src={~p"/agents/#{@agent_id}/artifacts/#{image.sha}"}
+        alt="Image from the conversation"
+        loading="lazy"
+        class="max-h-screen w-auto max-w-full rounded-lg border border-black/10 dark:border-white/10"
+      />
+    </a>
+    """
+  end
+
+  attr :status, :atom, required: true
+
+  defp tool_mark(%{status: :running} = assigns),
+    do:
+      ~H|<Brand.mark class="h-4 w-4 flex-none text-brand-iris dark:text-brand-iris-bright" animated />|
+
+  defp tool_mark(%{status: :ok} = assigns),
+    do:
+      ~H|<span class="flex-none text-brand-moss dark:text-brand-moss-bright" aria-label="Done">✓</span>|
+
+  defp tool_mark(%{status: :error} = assigns),
+    do:
+      ~H|<span class="flex-none text-brand-rose dark:text-brand-rose-bright" aria-label="Failed">✕</span>|
+
+  defp tool_mark(assigns),
+    do: ~H|<span class="flex-none text-neutral-400" aria-label="Interrupted">–</span>|
+
+  # What a sub-agent did sits under the call that started it, set in.
+  defp nested(%{parent: parent}) when is_binary(parent),
+    do: "ml-3 border-l-2 border-brand-iris-soft/50 pl-3"
+
+  defp nested(_), do: nil
+
+  defp tool_name(%{name: "mcp__" <> rest}), do: rest |> String.split("__") |> List.last()
+  defp tool_name(%{name: name}), do: name
+
+  defp tool_line(%{input: %{"description" => text}}) when is_binary(text), do: text
+  defp tool_line(%{input: %{"command" => text}}) when is_binary(text), do: text
+  defp tool_line(%{input: %{"file_path" => path}}) when is_binary(path), do: short_folder(path)
+  defp tool_line(%{input: %{"pattern" => text}}) when is_binary(text), do: text
+  defp tool_line(%{input: %{"query" => text}}) when is_binary(text), do: text
+  defp tool_line(%{input: %{"url" => text}}) when is_binary(text), do: text
+  defp tool_line(%{input: %{"prompt" => text}}) when is_binary(text), do: text
+  defp tool_line(_), do: nil
+
+  defp tool_input(%{input: %{"command" => command}}) when is_binary(command), do: "$ " <> command
+
+  defp tool_input(%{input: input}) do
+    case Jason.encode(input, pretty: true) do
+      {:ok, json} when byte_size(json) > 4_000 -> String.slice(json, 0, 4_000) <> "\n…"
+      {:ok, json} -> json
+      _ -> inspect(input)
+    end
+  end
+
+  defp closed(:answered), do: "Answered."
+  defp closed(:allowed), do: "Allowed."
+  defp closed(:denied), do: "Denied."
+  defp closed(_), do: "No longer waiting."
+
+  defp note_tone(:error), do: "text-brand-rose dark:text-brand-rose-bright"
+  defp note_tone(:ok), do: "text-brand-moss dark:text-brand-moss-bright"
+  defp note_tone(_), do: "text-neutral-500 dark:text-neutral-400"
+
+  defp note_text(%{account: id}, accounts) when is_binary(id),
+    do: "Started on #{name(accounts, id)}."
+
+  defp note_text(%{from: from, to: to}, accounts) when is_binary(to),
+    do: "Moved from #{name(accounts, from)} to #{name(accounts, to)}."
+
+  defp note_text(%{text: text}, _accounts), do: text
+
+  defp name(accounts, id),
+    do: Enum.find_value(accounts, "an account that was removed", &(&1.id == id && &1.name))
+end

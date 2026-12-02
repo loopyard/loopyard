@@ -1,0 +1,18 @@
+import Config
+
+config :loopyard, LoopyardWeb.Endpoint,
+  code_reloader: true,
+  debug_errors: true,
+  watchers: [
+    esbuild: {Esbuild, :install_and_run, [:loopyard, ~w(--sourcemap=inline --watch)]},
+    tailwind: {Tailwind, :install_and_run, [:loopyard, ~w(--watch)]}
+  ],
+  live_reload: [
+    patterns: [
+      ~r"priv/static/(?!uploads/).*(js|css|png|jpeg|jpg|gif|svg)$",
+      ~r"lib/loopyard_web/.*(ex|heex)$"
+    ]
+  ]
+
+config :phoenix, :plug_init_mode, :runtime
+config :phoenix_live_view, debug_heex_annotations: false

@@ -1,0 +1,204 @@
+defmodule LoopyardWeb.PagesTest do
+  # The pages, driven the way a browser drives them, over a real agent with the
+  # stand-in Claude behind it.
+  use Loopyard.Case, async: false
+
+  use LoopyardWeb, :verified_routes
+
+  import Plug.Conn, only: [get_resp_header: 2, put_req_header: 3]
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+
+  @endpoint LoopyardWeb.Endpoint
+
+  setup do
+    {:ok, conn: build_conn()}
+  end
+
+  defp open_agent(conn, ctx, attrs \\ %{}) do
+    agent = agent(ctx, attrs)
+    {:ok, view, html} = live(conn, ~p"/agents/#{agent.id}")
+    {agent, view, html}
+  end
+
+  defp say(view, text), do: view |> form("#composer", %{text: text}) |> render_submit()
+
+  defp shows(view, what),
+    do: eventually(fn -> render(view) =~ what end, "the page showing #{inspect(what)}")
+
+  test "every page renders", %{conn: conn} = ctx do
+    agent(ctx, %{"name" => "billing", "group" => "shop"})
+
+    for {path, expected} <- [
+          {"/", "billing"},
+          {"/agents/new", "Create agent"},
+          {"/accounts", ctx.a.name},
+          {"/machines", ctx.machine.name}
+        ] do
+      {:ok, _view, html} = live(conn, path)
+      assert html =~ expected
+    end
+
+    {:ok, _view, html} = live(conn, "/")
+    assert html =~ "shop"
+  end
+
+  test "an account is added by pasting its token, which is never shown back", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/accounts")
+    name = "pasted-#{System.unique_integer([:positive])}"
+    token = "tok-pasted-" <> String.duplicate("z", 30)
+
+    html = view |> form("#add-account", %{name: name, token: "short"}) |> render_submit()
+    assert html =~ "role=\"alert\""
+    refute html =~ "short\""
+
+    html = view |> form("#add-account", %{name: name, token: token}) |> render_submit()
+    assert html =~ name
+    refute html =~ token
+
+    account = Enum.find(Accounts.list(), &(&1.name == name))
+    assert {:ok, ^token} = Accounts.token(account.id)
+    # Owner-only on disk.
+    assert %File.Stat{mode: mode} =
+             File.stat!(Loopyard.path(["accounts", account.id <> ".token"]))
+
+    assert Bitwise.band(mode, 0o077) == 0
+    Accounts.remove(account.id)
+  end
+
+  test "an agent is made from the form and answers in its chat", %{conn: conn} = ctx do
+    {:ok, view, _html} = live(conn, "/agents/new")
+    name = "made-#{System.unique_integer([:positive])}"
+
+    {:error, {:live_redirect, %{to: "/agents/" <> id = path}}} =
+      view
+      |> form("#new-agent",
+        agent: %{
+          folder: System.tmp_dir!() <> "/",
+          account_id: ctx.a.id,
+          name: name,
+          group: "pages"
+        }
+      )
+      |> render_submit()
+
+    on_exit(fn -> Agents.archive(id) end)
+    assert %{name: ^name, group: "pages", machine_id: machine} = Agents.get(id)
+    assert machine == ctx.machine.id
+
+    {:ok, view, html} = live(conn, path)
+    assert html =~ name and html =~ "Nothing yet"
+
+    say(view, "hello from the page")
+    shows(view, "hello from the page")
+    shows(view, "echo: token tok-a-")
+    shows(view, ctx.a.name)
+    # What the account has left shows in the bar once Claude has reported it.
+    shows(view, "50%")
+  end
+
+  test "a screenshot shows in the chat and is served only by its hash", %{conn: conn} = ctx do
+    {agent, view, _html} = open_agent(conn, ctx)
+    say(view, "shot please")
+    shows(view, "here is the screenshot")
+
+    assert [_, path] =
+             Regex.run(~r|<img src="(/agents/#{agent.id}/artifacts/[0-9a-f]{64})"|, render(view))
+
+    image = get(conn, path)
+    assert image.status == 200
+    assert get_resp_header(image, "content-type") == ["image/png"]
+    assert get_resp_header(image, "x-content-type-options") == ["nosniff"]
+    assert <<0x89, "PNG", _::binary>> = image.resp_body
+
+    sha = Path.basename(path)
+    other = agent(ctx)
+    assert get(conn, ~p"/agents/#{other.id}/artifacts/#{sha}").status == 404
+    assert get(conn, ~p"/agents/#{agent.id}/artifacts/#{String.duplicate("0", 64)}").status == 404
+    assert get(conn, "/agents/#{agent.id}/artifacts/..%2Fagent.json").status == 404
+    assert get(conn, "/agents/..%2F..%2Faccounts/artifacts/#{sha}").status == 404
+  end
+
+  test "a question is answered from its card, a permission from its buttons",
+       %{conn: conn} = ctx do
+    {_agent, view, _html} = open_agent(conn, ctx)
+
+    say(view, "ask me")
+    shows(view, "Which color?")
+
+    request =
+      view
+      |> element("form[phx-submit=answer_question] input[name=request_id]")
+      |> render()
+      |> then(&Regex.run(~r/value="([^"]+)"/, &1))
+      |> List.last()
+
+    view
+    |> form("#form-" <> request, %{"choice" => %{"0" => ["Blue"]}})
+    |> render_submit()
+
+    shows(view, "you answered")
+    assert render(view) =~ "Blue"
+    refute has_element?(view, "form[phx-submit=answer_question]")
+
+    say(view, "permit this")
+    shows(view, "Claude wants to use Bash")
+    view |> element("button[phx-value-answer=deny]") |> render_click()
+    shows(view, "you said no")
+    assert render(view) =~ "Denied."
+  end
+
+  test "the agent is moved to another account from its panel", %{conn: conn} = ctx do
+    {agent, view, _html} = open_agent(conn, ctx)
+    say(view, "slow build")
+    shows(view, "A long build")
+
+    refute has_element?(view, "#panel")
+    view |> element("button[phx-click=panel]") |> render_click()
+    assert has_element?(view, "#panel")
+    assert render(view) =~ "Move now"
+
+    view |> element("button[phx-value-to='#{ctx.b.id}'][phx-value-mode=drain]") |> render_click()
+    shows(view, "Moved from #{ctx.a.name} to #{ctx.b.name}.")
+    shows(view, "token tok-b-")
+    assert Agents.get(agent.id).account_id == ctx.b.id
+    refute has_element?(view, "#panel")
+  end
+
+  test "an agent that does not exist sends you back to the list", %{conn: conn} do
+    assert {:error, {:live_redirect, %{to: "/"}}} = live(conn, "/agents/nosuchagent")
+    assert {:error, {:live_redirect, %{to: "/"}}} = live(conn, "/agents/..%2F..")
+  end
+
+  test "a new machine is given its join token once", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/machines")
+    name = "box-#{System.unique_integer([:positive])}"
+    html = view |> form("#add-machine", %{name: name}) |> render_submit()
+    assert html =~ name and html =~ "LOOPYARD_RUNNER_TOKEN"
+
+    machine = Enum.find(Machines.list(), &(&1.machine.name == name)).machine
+    on_exit(fn -> Machines.remove(machine.id) end)
+
+    {:ok, _view, html} = live(conn, "/machines")
+    assert html =~ name
+    refute html =~ "LOOPYARD_RUNNER_TOKEN="
+  end
+
+  test "with a password set, nothing is served without it", %{conn: conn} do
+    Application.put_env(:loopyard, :password, "open sesame")
+    on_exit(fn -> Application.delete_env(:loopyard, :password) end)
+
+    assert get(conn, "/").status == 401
+    assert get(conn, "/accounts").status == 401
+    assert get(conn, "/agents/x/artifacts/#{String.duplicate("0", 64)}").status == 401
+
+    authed =
+      put_req_header(
+        conn,
+        "authorization",
+        Plug.BasicAuth.encode_basic_auth("loopyard", "open sesame")
+      )
+
+    assert get(authed, "/").status == 200
+  end
+end

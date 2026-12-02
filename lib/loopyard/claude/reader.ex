@@ -1,0 +1,534 @@
+defmodule Loopyard.Claude.Reader do
+  @moduledoc """
+  Reads an agent's record (`Loopyard.Agents.Log`) one entry at a time and says
+  what each entry means: changes to the conversation on screen, and facts the
+  agent's server acts on.
+
+  This is the only place that understands what Claude Code prints. It is a
+  pure fold: the same entries always give the same result, so the conversation
+  can be rebuilt from the record at any time, and a better reading here applies
+  to everything already recorded.
+
+  `read/2` returns the new reader and a list of operations:
+
+    * `{:put, item}` / `{:patch, id, fields}` / `{:merge, id, key, fields}` —
+      changes to `Loopyard.Transcript`
+    * `{:turn, :open | :closed}` — Claude started or finished working
+    * `{:session, id}` / `{:model, name}` — from Claude's `init`
+    * `{:limits, info}` — the account's limit windows, as Claude reported them
+    * `{:meter, map}` — context tokens in use, the window, the running cost
+    * `{:ask, request_id}` — Claude is waiting for an answer (a question or a
+      permission); the item was put just before
+    * `{:response, request_id, subtype, body}` — the answer to one of
+      Loopyard's own requests
+    * `{:unsupported, request_id}` — a request from the CLI Loopyard has no
+      answer for and must refuse so the CLI does not wait
+    * `{:api_error, kind}` — the API refused the turn (`"rate_limit"`, …)
+  """
+
+  defstruct blocks: %{},
+            live: %{},
+            running: %{},
+            asks: MapSet.new(),
+            tasks: %{},
+            turn_open: false,
+            proc: :none,
+            pending: %{}
+
+  @output_limit 30_000
+
+  @doc "Read one entry of the record."
+  def read(%__MODULE__{} = r, %{"k" => "out", "m" => %{} = m}), do: out(up(r), m)
+  def read(%__MODULE__{} = r, %{"k" => "raw"}), do: {up(r), []}
+  def read(%__MODULE__{} = r, %{"k" => "in", "m" => %{} = m} = entry), do: sent(r, m, entry)
+
+  def read(%__MODULE__{} = r, %{"k" => "sent", "of" => n}),
+    do: {%{r | pending: Map.delete(r.pending, n), turn_open: true}, [{:turn, :open}]}
+
+  def read(%__MODULE__{} = r, %{"k" => "note"} = entry), do: note(r, entry)
+  def read(%__MODULE__{} = r, _entry), do: {r, []}
+
+  # A process is up once it has printed a line.
+  defp up(%__MODULE__{proc: proc} = r) when proc in [:starting, :started],
+    do: %{r | proc: :running}
+
+  defp up(r), do: r
+
+  # --- what Loopyard wrote to Claude ---
+
+  defp sent(r, %{"type" => "user", "message" => %{"content" => content}} = m, entry) do
+    n = entry["n"]
+    r = if entry["d"] == false, do: %{r | pending: Map.put(r.pending, n, m)}, else: r
+
+    item =
+      case entry["ly"] do
+        nil ->
+          %{
+            id: "u:#{n}",
+            kind: :user,
+            text: text(content),
+            images: images(content),
+            at: entry["t"]
+          }
+
+        why ->
+          note_item("u:#{n}", :info, ly(why), nil, entry)
+      end
+
+    {%{r | turn_open: true}, [{:put, item}, {:turn, :open}]}
+  end
+
+  defp sent(
+         r,
+         %{"type" => "control_response", "response" => %{"request_id" => rid} = response},
+         _entry
+       ) do
+    fields =
+      case response["response"] do
+        %{"behavior" => "allow", "updatedInput" => %{"answers" => %{} = answers}} ->
+          %{status: :answered, answers: answers}
+
+        %{"behavior" => "allow"} ->
+          %{status: :allowed}
+
+        %{"behavior" => "deny"} ->
+          %{status: :denied}
+
+        _ ->
+          %{status: :cancelled}
+      end
+
+    {%{r | asks: MapSet.delete(r.asks, rid)}, [{:patch, "ask:" <> rid, fields}]}
+  end
+
+  defp sent(r, _m, _entry), do: {r, []}
+
+  defp ly("drain"), do: "Asked Claude for a note of where it is, before moving."
+  defp ly("continue"), do: "Asked Claude to continue."
+  defp ly("rebuild"), do: "Gave Claude the record of this conversation to continue from."
+  defp ly(_), do: "Loopyard sent a message."
+
+  # --- what Claude printed ---
+
+  defp out(r, %{"type" => "system", "subtype" => "init"} = m) do
+    {r,
+     for(
+       {key, value} <- [session: m["session_id"], model: m["model"]],
+       is_binary(value),
+       do: {key, value}
+     )}
+  end
+
+  defp out(
+         r,
+         %{
+           "type" => "system",
+           "subtype" => "task_started",
+           "task_id" => task,
+           "tool_use_id" => tool
+         } = m
+       )
+       when is_binary(tool) do
+    fields = %{
+      description: m["description"],
+      type: m["subagent_type"],
+      status: "running",
+      summary: nil
+    }
+
+    {%{r | tasks: Map.put(r.tasks, task, tool)}, [{:patch, "t:" <> tool, %{task: fields}}]}
+  end
+
+  defp out(r, %{
+         "type" => "system",
+         "subtype" => "task_updated",
+         "task_id" => task,
+         "patch" => %{"status" => status}
+       }),
+       do: {r, task_op(r, task, %{status: status})}
+
+  defp out(r, %{"type" => "system", "subtype" => "task_notification", "task_id" => task} = m),
+    do: {r, task_op(r, task, %{status: m["status"], summary: m["summary"]})}
+
+  defp out(
+         r,
+         %{
+           "type" => "stream_event",
+           "event" => %{"type" => "content_block_delta", "index" => index} = event
+         } = m
+       ) do
+    with %{"type" => "text_delta", "text" => more} <- event["delta"],
+         mid when is_binary(mid) <- m["api_message_id"] do
+      text = Map.get(r.live, {mid, index}, "") <> more
+
+      item = %{
+        id: "m:#{mid}:#{index}",
+        kind: :text,
+        text: text,
+        streaming: true,
+        parent: m["parent_tool_use_id"]
+      }
+
+      {%{r | live: Map.put(r.live, {mid, index}, text)}, [{:put, item}]}
+    else
+      _ -> {r, []}
+    end
+  end
+
+  defp out(
+         r,
+         %{"type" => "assistant", "message" => %{"id" => mid, "content" => content} = message} = m
+       )
+       when is_list(content) do
+    parent = m["parent_tool_use_id"]
+
+    {r, ops} =
+      Enum.reduce(content, {r, []}, fn block, {r, ops} ->
+        index = Map.get(r.blocks, mid, 0)
+
+        {r, more} =
+          block(%{r | blocks: Map.put(r.blocks, mid, index + 1)}, block, mid, index, parent)
+
+        {r, ops ++ more}
+      end)
+
+    {r, ops ++ usage(message["usage"], parent) ++ api_error(m["error"])}
+  end
+
+  defp out(r, %{"type" => "user", "message" => %{"content" => content}}) when is_list(content) do
+    Enum.reduce(content, {r, []}, fn
+      %{"type" => "tool_result", "tool_use_id" => tool} = block, {r, ops} ->
+        fields = %{
+          status: if(block["is_error"] == true, do: :error, else: :ok),
+          output: block["content"] |> text() |> clip(),
+          images: images(block["content"])
+        }
+
+        {%{r | running: Map.delete(r.running, tool)}, ops ++ [{:patch, "t:" <> tool, fields}]}
+
+      _other, acc ->
+        acc
+    end)
+  end
+
+  defp out(r, %{"type" => "rate_limit_event", "rate_limit_info" => %{} = info}),
+    do: {r, [{:limits, info}]}
+
+  defp out(r, %{"type" => "result"} = m) do
+    closed? = m["queued_turn_count"] in [nil, 0]
+
+    note =
+      cond do
+        is_binary(m["terminal_reason"]) and String.starts_with?(m["terminal_reason"], "aborted") ->
+          [{:put, note_item("r:#{m["uuid"]}", :info, "Interrupted.", nil, %{})}]
+
+        m["is_error"] == true ->
+          [{:put, note_item("r:#{m["uuid"]}", :error, error_text(m), nil, %{})}]
+
+        true ->
+          []
+      end
+
+    # A stream that never got its final message is still closed by the turn.
+    settle =
+      for {{mid, index}, _text} <- r.live, do: {:patch, "m:#{mid}:#{index}", %{streaming: false}}
+
+    r = %{r | turn_open: not closed?, live: %{}}
+    {r, settle ++ note ++ meter(m) ++ if(closed?, do: [{:turn, :closed}], else: [])}
+  end
+
+  defp out(r, %{
+         "type" => "control_request",
+         "request_id" => rid,
+         "request" => %{"subtype" => "can_use_tool"} = request
+       }) do
+    input = request["input"] || %{}
+
+    item =
+      case request["tool_name"] do
+        "AskUserQuestion" ->
+          %{
+            id: "ask:" <> rid,
+            kind: :question,
+            request_id: rid,
+            input: input,
+            questions: List.wrap(input["questions"]),
+            status: :open,
+            answers: %{}
+          }
+
+        name ->
+          %{
+            id: "ask:" <> rid,
+            kind: :permission,
+            request_id: rid,
+            tool: name,
+            input: input,
+            description: request["description"],
+            status: :open
+          }
+      end
+
+    {%{r | asks: MapSet.put(r.asks, rid)}, [{:put, item}, {:ask, rid}]}
+  end
+
+  defp out(r, %{"type" => "control_request", "request_id" => rid}), do: {r, [{:unsupported, rid}]}
+
+  defp out(r, %{"type" => "control_cancel_request", "request_id" => rid}),
+    do:
+      {%{r | asks: MapSet.delete(r.asks, rid)}, [{:patch, "ask:" <> rid, %{status: :cancelled}}]}
+
+  defp out(r, %{"type" => "control_response", "response" => %{"request_id" => rid} = response}),
+    do: {r, [{:response, rid, response["subtype"], response["response"] || %{}}]}
+
+  defp out(r, _other), do: {r, []}
+
+  # One block of an assistant message. Claude prints a message one finished
+  # block per line, in order, so the block's place in the message is how its
+  # streamed text (keyed by the API's block index) is matched to it.
+  defp block(r, %{"type" => "text", "text" => text}, mid, index, parent)
+       when is_binary(text) and text != "" do
+    {key, r} = settle(r, mid, index, text)
+    {r, [{:put, %{id: key, kind: :text, text: text, streaming: false, parent: parent}}]}
+  end
+
+  defp block(r, %{"type" => "thinking", "thinking" => text}, mid, index, parent)
+       when is_binary(text) and text != "",
+       do: {r, [{:put, %{id: "m:#{mid}:#{index}", kind: :thinking, text: text, parent: parent}}]}
+
+  # The question itself arrives as a request and is shown as a card.
+  defp block(r, %{"type" => "tool_use", "name" => "AskUserQuestion"}, _mid, _index, _parent),
+    do: {r, []}
+
+  defp block(
+         r,
+         %{"type" => "tool_use", "id" => tool, "name" => name} = block,
+         _mid,
+         _index,
+         parent
+       ) do
+    item = %{
+      id: "t:" <> tool,
+      kind: :tool,
+      name: name,
+      input: block["input"] || %{},
+      status: :running,
+      output: nil,
+      images: [],
+      parent: parent,
+      task: nil
+    }
+
+    {if(parent == nil, do: %{r | running: Map.put(r.running, tool, name)}, else: r),
+     [{:put, item}]}
+  end
+
+  defp block(r, _block, _mid, _index, _parent), do: {r, []}
+
+  # The id of the item a finished text block replaces: the streamed one at the
+  # same index, or, should the indexes ever disagree, the streamed one of the
+  # same message that this text continues.
+  defp settle(r, mid, index, text) do
+    key =
+      cond do
+        is_map_key(r.live, {mid, index}) ->
+          {mid, index}
+
+        true ->
+          Enum.find_value(r.live, fn {{m, _} = key, partial} ->
+            m == mid and String.starts_with?(text, partial) and key
+          end)
+      end
+
+    case key do
+      {m, i} -> {"m:#{m}:#{i}", %{r | live: Map.delete(r.live, key)}}
+      _ -> {"m:#{mid}:#{index}", r}
+    end
+  end
+
+  defp task_op(r, task, fields) do
+    case r.tasks[task] do
+      nil -> []
+      tool -> [{:merge, "t:" <> tool, :task, Map.reject(fields, fn {_k, v} -> is_nil(v) end)}]
+    end
+  end
+
+  defp usage(%{} = usage, nil) do
+    context =
+      Enum.sum(
+        for key <- ~w(input_tokens cache_read_input_tokens cache_creation_input_tokens),
+            n = usage[key],
+            is_integer(n),
+            do: n
+      )
+
+    if context > 0, do: [{:meter, %{context: context}}], else: []
+  end
+
+  defp usage(_usage, _parent), do: []
+
+  defp api_error(kind) when is_binary(kind), do: [{:api_error, kind}]
+  defp api_error(_), do: []
+
+  defp meter(m) do
+    window =
+      case m["modelUsage"] do
+        %{} = models ->
+          models
+          |> Map.values()
+          |> Enum.map(& &1["contextWindow"])
+          |> Enum.filter(&is_integer/1)
+          |> Enum.max(fn -> nil end)
+
+        _ ->
+          nil
+      end
+
+    fields = Map.reject(%{window: window, cost: m["total_cost_usd"]}, fn {_k, v} -> is_nil(v) end)
+    if fields == %{}, do: [], else: [{:meter, fields}]
+  end
+
+  defp error_text(m) do
+    case m["result"] do
+      text when is_binary(text) and text != "" -> text
+      _ -> "The turn ended with an error (#{m["subtype"] || "unknown"})."
+    end
+  end
+
+  # --- what Loopyard itself did or saw ---
+
+  defp note(r, %{"e" => "starting"}), do: {%{r | proc: :starting}, []}
+
+  defp note(r, %{"e" => "started"} = entry) do
+    item =
+      note_item("n:#{entry["n"]}", :quiet, "Started", nil, entry)
+      |> Map.put(:account, entry["account"])
+
+    {%{r | proc: :started}, [{:put, item}]}
+  end
+
+  defp note(r, %{"e" => "start_failed"} = entry),
+    do:
+      ended(r, [
+        {:put,
+         note_item("n:#{entry["n"]}", :error, "Could not start: #{entry["reason"]}", nil, entry)}
+      ])
+
+  defp note(r, %{"e" => "exited"} = entry) do
+    item =
+      case entry["why"] do
+        "stop" ->
+          [{:put, note_item("n:#{entry["n"]}", :quiet, "Stopped.", nil, entry)}]
+
+        "move" ->
+          []
+
+        _ ->
+          [
+            {:put,
+             note_item(
+               "n:#{entry["n"]}",
+               :error,
+               "Claude stopped unexpectedly (exit #{entry["status"]}).",
+               blank(entry["tail"]),
+               entry
+             )}
+          ]
+      end
+
+    ended(r, item)
+  end
+
+  defp note(r, %{"e" => "gone"} = entry),
+    do:
+      ended(r, [
+        {:put,
+         note_item(
+           "n:#{entry["n"]}",
+           :error,
+           "The process was no longer running on the machine.",
+           nil,
+           entry
+         )}
+      ])
+
+  defp note(r, %{"e" => "moved"} = entry) do
+    item =
+      note_item(
+        "n:#{entry["n"]}",
+        :ok,
+        "Moved to another account.",
+        blank(entry["detail"]),
+        entry
+      )
+      |> Map.merge(%{from: entry["from"], to: entry["to"]})
+
+    {r, [{:put, item}]}
+  end
+
+  defp note(r, %{"e" => "error"} = entry),
+    do:
+      {r,
+       [
+         {:put,
+          note_item(
+            "n:#{entry["n"]}",
+            :error,
+            entry["text"] || "Something went wrong.",
+            blank(entry["detail"]),
+            entry
+          )}
+       ]}
+
+  defp note(r, _entry), do: {r, []}
+
+  # The process is over: nothing is running, nothing can be answered.
+  defp ended(r, ops) do
+    tools = for {tool, _name} <- r.running, do: {:patch, "t:" <> tool, %{status: :interrupted}}
+    asks = for rid <- r.asks, do: {:patch, "ask:" <> rid, %{status: :cancelled}}
+
+    texts =
+      for {{mid, index}, _text} <- r.live, do: {:patch, "m:#{mid}:#{index}", %{streaming: false}}
+
+    r = %{r | proc: :none, turn_open: false, running: %{}, asks: MapSet.new(), live: %{}}
+    {r, tools ++ asks ++ texts ++ ops ++ [{:turn, :closed}]}
+  end
+
+  defp note_item(id, tone, text, detail, entry),
+    do: %{id: id, kind: :note, tone: tone, text: text, detail: detail, at: entry["t"]}
+
+  defp blank(text) when is_binary(text),
+    do: if(String.trim(text) == "", do: nil, else: String.trim(text))
+
+  defp blank(_), do: nil
+
+  # --- content ---
+
+  defp text(content) when is_binary(content), do: content
+
+  defp text(content) when is_list(content) do
+    content
+    |> Enum.flat_map(fn
+      %{"type" => "text", "text" => text} when is_binary(text) -> [text]
+      _ -> []
+    end)
+    |> Enum.join("\n")
+  end
+
+  defp text(_), do: ""
+
+  defp images(content) when is_list(content) do
+    for %{"type" => "image", "source" => %{"type" => "artifact", "sha" => sha} = source} <-
+          content,
+        do: %{sha: sha, media_type: source["media_type"]}
+  end
+
+  defp images(_), do: []
+
+  defp clip(text) when byte_size(text) > @output_limit,
+    do:
+      String.slice(text, 0, @output_limit) <>
+        "\n… (#{byte_size(text) - @output_limit} more bytes not shown)"
+
+  defp clip(text), do: text
+end
