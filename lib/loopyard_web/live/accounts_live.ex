@@ -7,7 +7,7 @@ defmodule LoopyardWeb.AccountsLive do
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket), do: Accounts.subscribe()
-    {:ok, socket |> assign(page_title: "Accounts", error: nil, name: "") |> load()}
+    {:ok, socket |> assign(page_title: "Accounts", error: nil, name: "", added: 0) |> load()}
   end
 
   defp load(socket) do
@@ -26,7 +26,9 @@ defmodule LoopyardWeb.AccountsLive do
       {:ok, _account} ->
         {:noreply,
          socket
-         |> assign(error: nil, name: "")
+         # A new pair of boxes: the browser would otherwise keep the pasted
+         # token sitting in the old one.
+         |> assign(error: nil, name: "", added: socket.assigns.added + 1)
          |> put_flash(:info, "Added #{String.trim(name)}.")
          |> load()}
 
@@ -118,6 +120,7 @@ defmodule LoopyardWeb.AccountsLive do
             </p>
             <.field label="Name">
               <input
+                id={"account-name-#{@added}"}
                 type="text"
                 name="name"
                 value={@name}
@@ -127,7 +130,14 @@ defmodule LoopyardWeb.AccountsLive do
               />
             </.field>
             <.field label="Token">
-              <input type="password" name="token" value="" class={input_class()} autocomplete="off" />
+              <input
+                id={"account-token-#{@added}"}
+                type="password"
+                name="token"
+                value=""
+                class={input_class()}
+                autocomplete="off"
+              />
             </.field>
             <.button type="submit" kind={:primary}>Add account</.button>
           </form>

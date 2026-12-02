@@ -190,6 +190,10 @@ defmodule LoopyardWeb.UI do
   def status_words(%{phase: :working}, _), do: {"Working", :live}
   def status_words(%{phase: :starting}, _), do: {"Starting", :live}
   def status_words(%{phase: :stopping}, _), do: {"Stopping", :warn}
+
+  def status_words(%{phase: :ready, background: n}, _) when n > 0,
+    do: {"Running in the background", :live}
+
   def status_words(%{phase: :ready}, _), do: {"Ready", :good}
   def status_words(%{queued: n}, _) when n > 0, do: {"Waiting to start", :warn}
   def status_words(_, _), do: {"Idle", :quiet}

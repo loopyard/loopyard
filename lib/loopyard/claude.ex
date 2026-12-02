@@ -120,7 +120,12 @@ defmodule Loopyard.Claude do
       "and the exact next step, so the work can be picked up from this note."
   end
 
-  def continue_prompt(drained?, interrupted) do
+  @doc """
+  What Claude is told once it is running on the other account. `how` is how the
+  move found it: `:drained` (it left a note), `:cut` (stopped mid-turn, no
+  note) or `:between` (between turns, with work still going in the background).
+  """
+  def continue_prompt(how, interrupted, background) do
     cut =
       case interrupted do
         [] ->
@@ -130,12 +135,28 @@ defmodule Loopyard.Claude do
           " These were running when it stopped and may be half done: #{Enum.join(names, ", ")}."
       end
 
-    if drained? do
-      "Loopyard: you are now on a different Claude account; nothing else changed. " <>
-        "Continue from your note above." <> cut
-    else
-      "Loopyard: this conversation was stopped part-way and is now on a different Claude account." <>
-        cut <> " Check the state of the work first, then continue."
+    lost =
+      case background do
+        [] ->
+          ""
+
+        names ->
+          " These were running in the background and were stopped before they finished: " <>
+            Enum.join(names, "; ") <> ". Start them again if the work still needs them."
+      end
+
+    case how do
+      :drained ->
+        "Loopyard: you are now on a different Claude account; nothing else changed." <>
+          cut <> lost <> " Continue from your note above."
+
+      :cut ->
+        "Loopyard: this conversation was stopped part-way and is now on a different Claude account." <>
+          cut <> lost <> " Check the state of the work first, then continue."
+
+      :between ->
+        "Loopyard: this conversation is now on a different Claude account. It was between turns." <>
+          lost <> " Then carry on with what you were waiting for."
     end
   end
 

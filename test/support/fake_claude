@@ -9,6 +9,7 @@
 #   later ...  answer after a second
 #   ask ...    ask a question and wait for the answer
 #   shot ...   read an image
+#   bg ...     leave a command running in the background and end the turn
 #   anything else: answer at once
 
 sid=""
@@ -74,6 +75,13 @@ while IFS= read -r line; do
           busy=1
           printf '{"type":"assistant","message":{"id":"msg_%s_%s","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"Bash","input":{"command":"rm x"}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
           printf '{"type":"control_request","request_id":"ask_%s_%s","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm x"},"description":"Remove x","tool_use_id":"tool_%s_%s"}}\n' "$$" "$turn" "$$" "$turn" ;;
+        bg*)
+          printf '{"type":"assistant","message":{"id":"msg_%s_%s_t","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"Bash","input":{"command":"sleep 600","run_in_background":true}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
+          printf '{"type":"system","subtype":"background_tasks_changed","tasks":[{"description":"sleep 600","run_id":"run_%s","task_id":"bg_%s_%s","task_type":"local_bash"}],"session_id":"%s"}\n' "$turn" "$$" "$turn" "$sid"
+          printf '{"type":"system","subtype":"task_started","task_id":"bg_%s_%s","tool_use_id":"tool_%s_%s","description":"sleep 600","task_type":"local_bash","is_backgrounded":true,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
+          printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_%s_%s","content":"Command running in background"}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$sid"
+          say "it runs in the background"
+          done_ok ;;
         shot*)
           printf '{"type":"assistant","message":{"id":"msg_%s_%s_t","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"Read","input":{"file_path":"/tmp/shot.png"}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
           printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_%s_%s","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"%s"}}]}]},"parent_tool_use_id":null,"session_id":"%s","tool_use_result":{"type":"image","file":{"base64":"%s"}}}\n' "$$" "$turn" "$png" "$sid" "$png"

@@ -144,6 +144,29 @@ defmodule Loopyard.Claude.ReaderTest do
     assert Enum.any?(result.items, &(&1[:parent] == tool))
   end
 
+  test "a command left in the background outlives its turn and is known until it stops" do
+    result = read("background")
+
+    # Up to the end of the turn: the turn is closed and the command still runs.
+    at_turn_end =
+      Enum.reduce_while(result.entries, %Reader{}, fn entry, reader ->
+        {reader, _ops} = Reader.read(reader, entry)
+
+        if match?(%{"m" => %{"type" => "result"}}, entry),
+          do: {:halt, reader},
+          else: {:cont, reader}
+      end)
+
+    refute at_turn_end.turn_open
+    assert Map.values(at_turn_end.background) == ["sleep 70 && echo build-finished"]
+
+    # The process was then stopped, which Claude reports before it goes.
+    assert result.reader.background == %{}
+
+    assert %{task: %{agent: false, shown: true, status: "killed"}} =
+             Enum.find(kind(result, :tool), & &1.task)
+  end
+
   test "a resumed session reports the same session id" do
     result = read("resume")
     assert [{:session, id}] = Enum.uniq(Enum.filter(result.ops, &match?({:session, _}, &1)))

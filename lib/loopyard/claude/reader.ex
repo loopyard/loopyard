@@ -31,6 +31,7 @@ defmodule Loopyard.Claude.Reader do
             running: %{},
             asks: MapSet.new(),
             tasks: %{},
+            background: %{},
             turn_open: false,
             proc: :none,
             pending: %{}
@@ -153,6 +154,19 @@ defmodule Loopyard.Claude.Reader do
 
   defp out(r, %{"type" => "system", "subtype" => "task_notification", "task_id" => task} = m),
     do: {r, task_op(r, task, %{status: m["status"], summary: m["summary"]})}
+
+  # The whole list of what Claude has left running in the background, sent
+  # whenever it changes. A turn can end with these still going: the process
+  # looks idle and is not.
+  defp out(r, %{"type" => "system", "subtype" => "background_tasks_changed", "tasks" => tasks})
+       when is_list(tasks) do
+    background =
+      for %{"task_id" => id} = task <- tasks, into: %{} do
+        {id, String.slice(task["description"] || "a background task", 0, 200)}
+      end
+
+    {%{r | background: background}, []}
+  end
 
   defp out(
          r,
@@ -401,7 +415,7 @@ defmodule Loopyard.Claude.Reader do
 
   # --- what Loopyard itself did or saw ---
 
-  defp note(r, %{"e" => "starting"}), do: {%{r | proc: :starting}, []}
+  defp note(r, %{"e" => "starting"}), do: {%{r | proc: :starting, background: %{}}, []}
 
   defp note(r, %{"e" => "started"} = entry) do
     item =
@@ -494,7 +508,16 @@ defmodule Loopyard.Claude.Reader do
     texts =
       for {{mid, index}, _text} <- r.live, do: {:patch, "m:#{mid}:#{index}", %{streaming: false}}
 
-    r = %{r | proc: :none, turn_open: false, running: %{}, asks: MapSet.new(), live: %{}}
+    r = %{
+      r
+      | proc: :none,
+        turn_open: false,
+        running: %{},
+        background: %{},
+        asks: MapSet.new(),
+        live: %{}
+    }
+
     {r, tools ++ asks ++ texts ++ ops ++ [{:turn, :closed}]}
   end
 

@@ -310,6 +310,40 @@ defmodule Loopyard.AgentsTest do
       refute Agents.view(agent.id).status.moving
     end
 
+    test "between turns with a command still in the background: Claude is told it was cut off",
+         ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "bg build")
+      ready(agent.id)
+      # The turn is over and the process takes input, yet work is going on.
+      assert Agents.view(agent.id).status.background == 1
+
+      :ok = Agents.move(agent.id, ctx.b.id)
+
+      eventually(
+        fn -> answers(agent.id, "echo: token tok-b-") != [] end,
+        "Claude continuing on the other account"
+      )
+
+      ready(agent.id)
+      assert Agents.view(agent.id).status.background == 0
+
+      # No note was asked for: it was between turns, and all it knew is in the
+      # conversation. It is told what the move stopped.
+      texts = Enum.map(notes(agent.id), & &1.text)
+      assert "Asked Claude to continue." in texts
+      refute "Asked Claude for a note of where it is, before moving." in texts
+
+      assert Enum.any?(
+               notes(agent.id),
+               &(&1[:to] == ctx.b.id and &1.detail =~ "between turns" and
+                   &1.detail =~ "Stopped in the background: sleep 600")
+             )
+
+      assert Loopyard.Claude.continue_prompt(:between, [], ["sleep 600"]) =~
+               "stopped before they finished: sleep 600"
+    end
+
     test "mid-task: Claude leaves a note, then continues on the other account", ctx do
       agent = agent(ctx)
       :ok = Agents.send_message(agent.id, "slow build")

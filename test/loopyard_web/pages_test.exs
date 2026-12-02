@@ -51,10 +51,13 @@ defmodule LoopyardWeb.PagesTest do
     html = view |> form("#add-account", %{name: name, token: "short"}) |> render_submit()
     assert html =~ "role=\"alert\""
     refute html =~ "short\""
+    box = view |> element("#add-account input[name=token]") |> render()
 
     html = view |> form("#add-account", %{name: name, token: token}) |> render_submit()
     assert html =~ name
     refute html =~ token
+    # The box it was pasted into is replaced, so the browser does not keep it.
+    refute view |> element("#add-account input[name=token]") |> render() == box
 
     account = Enum.find(Accounts.list(), &(&1.name == name))
     assert {:ok, ^token} = Accounts.token(account.id)
@@ -93,6 +96,10 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "hello from the page")
     shows(view, "echo: token tok-a-")
     shows(view, ctx.a.name)
+
+    # A command left running after the turn is not "Ready".
+    say(view, "bg build")
+    shows(view, "Running in the background")
     # What the account has left shows in the bar once Claude has reported it.
     shows(view, "50%")
   end

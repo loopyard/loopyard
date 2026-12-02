@@ -31,16 +31,18 @@ Desktop, and the five evals below pass on real machines.
 
 ## Where it stands
 
-It runs. On this Mac, with one real account, real Claude Code was driven from a
-phone-width browser: it answered, drew an image that showed inline in the chat,
-asked a two-part question that was answered from a card, kept working through a
-restart of the mothership, and was moved to another account in the middle of a
-task and back again. Sixty-four automated tests cover the same paths.
+It runs. On this Mac real Claude Code was driven from a phone-width browser: it
+answered, drew an image that showed inline in the chat, asked a two-part
+question that was answered from a card, and kept working through a restart of
+the mothership. One conversation was then carried back and forth between two
+different Claude accounts four times, on two different models, and finished its
+work. Sixty-six automated tests cover the same paths.
 
-It is not yet in daily use. Not done: a second real account, a real phone, the
-iOS and macOS screenshot evals, a second machine, running as a service. See
-[Evals](#evals) and [Known gaps](#known-gaps) for exactly what was and was not
-shown.
+It is not yet in daily use. Not done: the second account's own token (its
+sign-in was reached another way for the eval, see [Evals](#evals)), a real
+phone, the iOS and macOS screenshot evals, a second machine, running as a
+service. See [Evals](#evals) and [Known gaps](#known-gaps) for exactly what was
+and was not shown.
 
 ## The model
 
@@ -222,6 +224,11 @@ Sanitized captures are in `test/fixtures/claude/`.
 | `result.queued_turn_count` says whether more turns follow | observed |
 | Every Bash command is a task (`task_type: local_bash`); `is_backgrounded` tells the ones left running from ordinary ones. A sub-agent is `local_agent`. | observed |
 | A turn can end while a background command runs; when it finishes the CLI starts a new turn by itself | observed, including while the mothership was down |
+| `background_tasks_changed` carries the whole list of what is still running in the background, each time it changes | observed; this is how Loopyard knows a quiet process is not idle |
+| Stopping the CLI stops its background commands (`task_notification` `stopped`, `task_updated` `killed`). The resumed process then reports "Background shell command didn't finish before the previous session ended" and closes an empty turn of its own; it does not start the work again | observed |
+| `rate_limit_info` also says whether extra usage is on (`overageStatus`, `overageDisabledReason: out_of_credits`, `isUsingOverage`) and may carry a second window (`seven_day_overage_included`) | observed on the second account |
+| The model list and the default model differ by sign-in: "default" was Sonnet 5.5 on one account and Opus 5.5 on the other | observed; the second account also had its own config directory in that run, so which of the two decides was not separated |
+| A session written by Sonnet 5.5 on one account, with a signed thinking block, was resumed by Opus 5.5 on another account | observed |
 | `initialize` reports where the token came from by name (`tokenSource: CLAUDE_CODE_OAUTH_TOKEN`), never its value | observed; the value was searched for in the record and logs and not found |
 | The permission mode is whatever the machine's Claude settings say (`bypassPermissions` on this Mac); Loopyard does not set it | observed |
 | An Erlang port reports a process's exit only once every holder of its stdout has closed it, so a background child hides its parent's death | observed; the runner watches the process itself |
@@ -237,13 +244,30 @@ from the earlier conversation. The two accounts reported different weekly limit
 windows (different utilisation and reset times), so they were distinct. The
 transcript contained a signed thinking block, which was accepted.
 
-Through the product itself, one session was carried across four processes: a
-restart of runner and mothership, a move in the middle of a tool call, and a
-move while idle. Both "accounts" in that run were the same sign-in under two
-names, because only one account's token was at hand.
+Through the product itself, with one sign-in under two names, one session was
+carried across four processes: a restart of runner and mothership, a move in
+the middle of a tool call, and a move while idle.
 
-Not yet tested: two different accounts through the product (each piece is
-verified, the combination is not), long sessions, and the larger models.
+Then with two different accounts (weekly windows at 74% and 26%), in a second
+instance on its own port and state directory, driven through the pages at
+375 px. One session, five processes, no error and no rebuild from the record:
+
+| Move | How it found the agent | What happened |
+|---|---|---|
+| first → second | between turns, a command running in the background | Moved, and nothing went on: the command died with the old process and nobody told Claude. **This was a bug**; see the decision "Between turns is not idle". The model was changed from Sonnet to Opus for this move. On the second account Claude still knew a code word given on the first. |
+| second → first | between turns, a command running in the background (after the fix) | The note in the chat names the command that was stopped. Claude was told 0.9 s after the new process started, started the command again, waited for it and finished the task. |
+| first → second, "Move now" | in the middle of a foreground command | Old process gone at once, new one up 0.2 s later, told to continue at 1.1 s. Claude checked the file, saw the step had not happened and ran it again. |
+| second → first, with a note | in the middle of a foreground command | Interrupted, wrote a handoff note (what was asked, what was finished, the exact next step) in 6.5 s, continued on the first account at 7.7 s and finished. |
+
+The second account had no token: it exists on this Mac only as a signed-in
+Claude config directory. For the eval, a short script stood between the
+runner and `claude`. For that account it ran `claude` with that directory
+instead of a token and copied the session's transcript in and out of it, which
+is where the transcript already is when both accounts are tokens. Everything
+else was the product as it is. The script is not in the repository.
+
+Not yet tested: the second account through its own token, long sessions, and
+Fable on both ends.
 
 ### Provider terms
 
@@ -339,6 +363,22 @@ has to outlive a mothership restart.
 **One front door.** Loopback by default, a password on every page when it is
 not. No user accounts: there is one owner.
 
+**An account is a token and nothing else.** A signed-in Claude config directory
+would also work as an account on the machine that has it, and would have saved
+pasting a token for the eval. It was left out: such a directory is a sign-in
+plus its own settings, hooks, plugins and session files, so moving an agent to
+it would change how the agent behaves, not only who pays, and its conversations
+would sit somewhere else. With tokens every account runs in the same setup and
+the same session files, and any machine can use any account.
+
+**Between turns is not idle.** Claude can end its turn with a command still
+running and wait for it. The process then takes input, and the work is not
+finished. Loopyard keeps the list Claude reports (`background_tasks_changed`),
+shows such an agent as "Running in the background" rather than "Ready", and a
+move treats it as work in flight: no note is asked for (the conversation
+already holds everything Claude knew), but once the new process is up Claude is
+told which commands the move stopped and to start them again if still needed.
+
 ## Evals
 
 What each row would take to pass, and what has actually been shown. "Real run"
@@ -351,7 +391,7 @@ browser at 375 px wide. No real phone has been used yet.
 | E2 | iOS: build a SwiftUI app, run it in the simulator, show the screenshot, change it, show again. | **Not run.** |
 | E3 | macOS: build and launch a native app, show its window. | **Not run.** Needs an answer to the Screen Recording question below. |
 | E4 | Continuity: start a long task, close the browser, reconnect; no lost output, no second execution. | **Passed for a mothership restart.** Real run: the mothership was down about 50 s while Claude finished a command; the answer it printed meanwhile arrived once, from the same process, and the open page reconnected and showed it. Tests cover a dropped link and a killed agent server. Restarting the runner ends its processes; the next message resumes the session (real run). |
-| E5 | Account move: two accounts, drain and move mid-task, move while idle, move after a forced stop. | **Mechanism passed, with one sign-in under two names.** Real run: moved mid-task with a note and continued from the right line; moved back while idle. Tests cover "Move now", an account out of quota, and a session that cannot be resumed. Not done: two different accounts, and an account that is really out of quota. |
+| E5 | Account move: two accounts, drain and move mid-task, move while idle, move after a forced stop. | **Passed across two real accounts, with a stand-in for the second one's token.** Real run: four moves of one conversation between the two accounts (between turns with background work, "Move now" mid-command, with a note mid-command), on Sonnet then Opus; the task was finished and the session never had to be rebuilt. See [Resume across accounts](#resume-across-accounts). Tests cover the same moves plus an account out of quota and a session that cannot be resumed. Not done: the second account through its own token, and an account that is really out of quota. |
 
 ## Known gaps
 
@@ -359,8 +399,16 @@ browser at 375 px wide. No real phone has been used yet.
   instant is recorded as sent and never arrives; the agent then shows "Working"
   with nothing happening. "Stop the process" and sending again recovers. The
   fix is to number input the way output is numbered.
-- **A second real account** has not been added, so E5 has not been run across
-  two accounts.
+- **The second account has no token yet.** Until `claude setup-token` is run
+  for it and pasted on the Accounts page, it cannot be used from the product.
+- **A move does not change the model.** If the other account cannot run the
+  agent's model, the model has to be changed in the same panel first. Nothing
+  warns about it, and what Claude prints when an account has no credit for a
+  model has not been seen: the second account reported extra usage off for
+  lack of credits, yet a one-word Fable turn on it went through.
+- **A process that ends for any other reason is not picked up.** After a runner
+  restart or a crash, work that was mid-turn or in the background stays
+  stopped until the next message.
 - **Permission mode** is not Loopyard's to set yet. An agent runs with the
   machine's own Claude settings; where those ask, the request shows as a card.
 - **No real phone yet.** The iOS keyboard, safe areas and the home-screen app
@@ -381,11 +429,27 @@ browser at 375 px wide. No real phone has been used yet.
 Other machines (VM, Docker, Fly, Linux) and the single-file runner; Codex;
 tunnels to dev servers; the waiting-on-you inbox and push; automatic account
 rotation; a sub-agent tree beyond nested rows; moving an agent between
-machines; a guided `claude setup-token` sign-in.
+machines; a guided `claude setup-token` sign-in; a model per account.
+
+**An agent that knows the whole fleet.** The owner would like one agent to talk
+to that understands everything going on: which agents exist, where, on which
+accounts, what each is doing, and that could start projects. V1 had a special
+"chief of staff" agent and its own question tools for this; neither was carried
+over, and nothing here depends on them. The likely shape in V2 is an ordinary
+agent that has been given a set of Loopyard tools, and more generally agents
+as things you start and put tools into. Whether agents should be allowed to
+start and stop things on the mothership is undecided. Not being worked on.
+(The only question card in V2 is the one that answers Claude Code's own
+question tool. It has to exist: the CLI waits until it is answered.)
 
 ## Open questions
 
-- Does resume across accounts hold for long sessions and the larger models?
+- Does resume across accounts hold for long sessions and for Fable? (Short
+  sessions on Sonnet and Opus: yes.)
+- When an agent moves to an account that cannot run its model, should Loopyard
+  pick one, ask, or keep a model per account?
+- Should a process that ended on its own, mid-work, be started again and told
+  so without waiting for the owner?
 - Screenshots that need macOS Screen Recording permission: which process must
   be granted it when the runner is started detached by the mothership.
 - Does a copied, unsigned single-file runner run on macOS without a quarantine
@@ -393,8 +457,8 @@ machines; a guided `claude setup-token` sign-in.
 
 ## Next action
 
-1. Add a second account (`claude setup-token`, paste it on the Accounts page)
-   and run E5 across two real accounts.
+1. Run `claude setup-token` for the second account, paste it on the Accounts
+   page, and repeat one move on that path.
 2. Number and acknowledge input.
 3. Reach it from a real phone and run E1.
 4. E3, then E2, once the Screen Recording question is answered.

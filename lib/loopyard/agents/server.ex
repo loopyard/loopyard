@@ -658,7 +658,9 @@ defmodule Loopyard.Agents.Server do
       stage: nil,
       continue: false,
       drained: false,
+      mid_turn: state.phase == :working,
       interrupted: [],
+      background: [],
       ref: make_ref()
     }
 
@@ -677,7 +679,11 @@ defmodule Loopyard.Agents.Server do
         |> ask("interrupt", %{}, :interrupt)
 
       true ->
-        stop_for_move(%{state | move: %{move | continue: state.phase == :working}})
+        # Between turns is not the same as nothing going on: Claude may have
+        # left a command running in the background and be waiting for it. That
+        # dies with the process, so Claude is told afterwards.
+        busy? = state.phase == :working or map_size(state.reader.background) > 0
+        stop_for_move(%{state | move: %{move | continue: busy?}})
     end
   end
 
@@ -689,7 +695,14 @@ defmodule Loopyard.Agents.Server do
 
   defp stop_for_move(state) do
     send_runner(state, {:stop, state.proc})
-    move = %{state.move | stage: :stopping, interrupted: Map.values(state.reader.running)}
+
+    move = %{
+      state.move
+      | stage: :stopping,
+        interrupted: Map.values(state.reader.running),
+        background: Map.values(state.reader.background)
+    }
+
     timed(%{state | phase: :stopping}, move, @stop_ms)
   end
 
@@ -709,7 +722,7 @@ defmodule Loopyard.Agents.Server do
       cond do
         not restart? -> "Nothing was running."
         move.drained -> "Claude left a note first."
-        move.continue -> "Stopped as it was; no note."
+        move.mid_turn -> "Stopped as it was; no note."
         true -> "It was between turns."
       end
 
@@ -718,11 +731,20 @@ defmodule Loopyard.Agents.Server do
         do: "",
         else: " Running when it stopped: #{Enum.join(move.interrupted, ", ")}."
 
+    background =
+      if move.background == [],
+        do: "",
+        else: " Stopped in the background: #{Enum.join(move.background, "; ")}."
+
     state =
       state
       |> save(%{state.agent | account_id: move.to})
       |> record(
-        note("moved", %{"from" => from, "to" => move.to, "detail" => detail <> interrupted})
+        note("moved", %{
+          "from" => from,
+          "to" => move.to,
+          "detail" => detail <> interrupted <> background
+        })
       )
 
     Loopyard.broadcast("agents", {:agents, :changed})
@@ -738,11 +760,20 @@ defmodule Loopyard.Agents.Server do
   defp moved_and_started(%{move: %{stage: :starting} = move} = state) do
     state = %{state | move: nil}
 
+    how =
+      cond do
+        move.drained -> :drained
+        move.mid_turn -> :cut
+        true -> :between
+      end
+
     if move.continue,
       do:
-        say(state, Claude.user(Claude.continue_prompt(move.drained, move.interrupted)), %{
-          "ly" => "continue"
-        }),
+        say(
+          state,
+          Claude.user(Claude.continue_prompt(how, move.interrupted, move.background)),
+          %{"ly" => "continue"}
+        ),
       else: state
   end
 
@@ -768,7 +799,9 @@ defmodule Loopyard.Agents.Server do
       online: state.online,
       moving: state.move && state.move.to,
       at: state.at,
-      queued: length(state.queue)
+      queued: length(state.queue),
+      # Commands Claude left running after its turn ended.
+      background: map_size(state.reader.background)
     }
   end
 
