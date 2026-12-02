@@ -1,0 +1,164 @@
+defmodule LoopyardRunner.OS do
+  @moduledoc """
+  The few things the runner asks the operating system: the process tree under
+  a pid, signalling pids, the PATH processes start with, and what is installed.
+  """
+
+  @doc """
+  Every descendant of `root`, by walking parent links. Process groups are not
+  enough: a command an agent starts in the background gets its own group.
+  """
+  @spec descendants(integer()) :: [integer()]
+  def descendants(root) when is_integer(root) and root > 1 do
+    children = Enum.group_by(table(), fn {_pid, ppid} -> ppid end, fn {pid, _ppid} -> pid end)
+
+    walk([root], children, [])
+  end
+
+  def descendants(_), do: []
+
+  defp walk([], _children, acc), do: acc
+
+  defp walk([pid | rest], children, acc) do
+    kids = Map.get(children, pid, [])
+    walk(kids ++ rest, children, kids ++ acc)
+  end
+
+  # `{pid, parent}` for every process that is still running. A zombie (ended,
+  # not yet collected) is not running and is left out.
+  defp table do
+    case System.cmd("ps", ["-axo", "pid=,ppid=,stat="], stderr_to_stdout: true) do
+      {out, 0} ->
+        for line <- String.split(out, "\n", trim: true),
+            [pid, ppid, stat] <- [String.split(line, " ", trim: true)],
+            not String.starts_with?(stat, "Z"),
+            do: {String.to_integer(pid), String.to_integer(ppid)}
+
+      _ ->
+        []
+    end
+  rescue
+    _ -> []
+  end
+
+  @doc "Which of `pids` are still running."
+  def alive(pids) do
+    live = MapSet.new(table(), fn {pid, _} -> pid end)
+    Enum.filter(pids, &(&1 > 1 and MapSet.member?(live, &1)))
+  end
+
+  @doc "Send `signal` (\"TERM\", \"KILL\") to `pids`. Never raises."
+  def signal(_signal, []), do: :ok
+
+  def signal(signal, pids) do
+    pids = pids |> Enum.filter(&(is_integer(&1) and &1 > 1)) |> Enum.map(&Integer.to_string/1)
+    if pids != [], do: System.cmd("kill", ["-" <> signal | pids], stderr_to_stdout: true)
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  @doc """
+  The PATH a process starts with: the runner's own, plus the places a
+  per-user install of a coding CLI usually lands. A runner started by launchd
+  or systemd has a bare PATH, and `~/.local/bin` is where `claude` lives.
+  """
+  def path do
+    home = System.user_home() || "/"
+
+    extra = [
+      Path.join(home, ".local/bin"),
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/usr/bin",
+      "/bin",
+      "/usr/sbin",
+      "/sbin"
+    ]
+
+    (String.split(System.get_env("PATH", ""), ":", trim: true) ++ extra)
+    |> Enum.uniq()
+    |> Enum.join(":")
+  end
+
+  @doc "What this machine is and has, for the hello message. String keys only."
+  def facts do
+    {family, name} = :os.type()
+
+    %{
+      "os" => "#{family}/#{name}",
+      "arch" => to_string(:erlang.system_info(:system_architecture)),
+      "hostname" => hostname(),
+      "user" => System.get_env("USER") || "",
+      "home" => System.user_home() || "",
+      "runner" => to_string(Application.spec(:loopyard_runner, :vsn) || "dev"),
+      "claude" => version("claude", ["--version"]),
+      "codex" => version("codex", ["--version"]),
+      "xcode" => version("xcodebuild", ["-version"])
+    }
+  end
+
+  defp hostname do
+    case :inet.gethostname() do
+      {:ok, name} -> to_string(name)
+      _ -> ""
+    end
+  end
+
+  # The first line a tool prints for its version, or nil when it isn't there.
+  defp version(cmd, args) do
+    exe =
+      path()
+      |> String.split(":", trim: true)
+      |> Enum.map(&Path.join(&1, cmd))
+      |> Enum.find(&File.regular?/1)
+
+    if exe do
+      task =
+        Task.async(fn ->
+          System.cmd(exe, args, stderr_to_stdout: true, env: [{"PATH", path()}])
+        end)
+
+      case Task.yield(task, 8_000) || Task.shutdown(task, :brutal_kill) do
+        {:ok, {out, 0}} -> out |> String.split("\n", trim: true) |> List.first()
+        _ -> nil
+      end
+    end
+  rescue
+    _ -> nil
+  end
+
+  @doc "Load averages and the runner's own memory, for vitals. String keys only."
+  def load do
+    %{"load" => loadavg(), "runner_memory" => :erlang.memory(:total)}
+  end
+
+  defp loadavg do
+    case File.read("/proc/loadavg") do
+      {:ok, text} ->
+        text |> String.split(" ", trim: true) |> Enum.take(3) |> Enum.map(&to_float/1)
+
+      _ ->
+        case System.cmd("sysctl", ["-n", "vm.loadavg"], stderr_to_stdout: true) do
+          {out, 0} ->
+            out
+            |> String.replace(["{", "}"], "")
+            |> String.split(" ", trim: true)
+            |> Enum.take(3)
+            |> Enum.map(&to_float/1)
+
+          _ ->
+            []
+        end
+    end
+  rescue
+    _ -> []
+  end
+
+  defp to_float(text) do
+    case Float.parse(text) do
+      {f, _} -> f
+      :error -> 0.0
+    end
+  end
+end

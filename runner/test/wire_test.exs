@@ -1,0 +1,76 @@
+defmodule Loopyard.WireTest do
+  use ExUnit.Case, async: true
+
+  alias Loopyard.Wire
+
+  @spec_ %{cmd: "claude", args: ["-p"], cwd: "/tmp", env: %{"A" => "b"}}
+
+  @to_runner [
+    {:start, "p1", @spec_},
+    {:input, "p1", "a line"},
+    {:stop, "p1"},
+    {:ack, "p1", 7},
+    {:resume, "p1", 0}
+  ]
+
+  @to_mothership [
+    {:hello, "mac", 1, [{"p1", 3, 4242}], %{"os" => "unix/darwin", "claude" => nil}},
+    {:started, "p1", 4242},
+    {:start_failed, "p1", "no such folder"},
+    {:output, "p1", 1, ~s({"type":"system"})},
+    {:exited, "p1", 2, 0, ""},
+    {:gone, "p1"},
+    {:vitals, %{"load" => [0.5, 0.4, 0.3], "procs" => [%{"id" => "p1", "exited" => false}]}}
+  ]
+
+  test "every message survives the trip in its own direction" do
+    for term <- @to_runner,
+        do: assert({:ok, term} == Wire.decode_from_mothership(Wire.encode(term)))
+
+    for term <- @to_mothership,
+        do: assert({:ok, term} == Wire.decode_from_runner(Wire.encode(term)))
+  end
+
+  test "a message is refused in the wrong direction" do
+    for term <- @to_runner, do: assert(:error == Wire.decode_from_runner(Wire.encode(term)))
+
+    for term <- @to_mothership,
+        do: assert(:error == Wire.decode_from_mothership(Wire.encode(term)))
+  end
+
+  test "shapes outside the vocabulary are refused" do
+    refused = [
+      {:eval, "System.halt()"},
+      {:start, "p1", %{cmd: "x", args: [1], cwd: "/", env: %{}}},
+      {:start, "p1", %{cmd: "x", args: [], cwd: "/", env: %{"A" => 1}}},
+      {:input, :p1, "x"},
+      {:ack, "p1", "7"},
+      "just a string",
+      nil
+    ]
+
+    for term <- refused, do: assert(:error == Wire.decode_from_mothership(Wire.encode(term)))
+  end
+
+  test "a runner cannot send pids, funs or atoms in its free-form maps" do
+    assert :error == Wire.decode_from_runner(Wire.encode({:vitals, %{"pid" => self()}}))
+    assert :error == Wire.decode_from_runner(Wire.encode({:vitals, %{"fun" => fn -> :ok end}}))
+    assert :error == Wire.decode_from_runner(Wire.encode({:vitals, %{"status" => :running}}))
+    assert :error == Wire.decode_from_runner(Wire.encode({:hello, "m", 1, [], %{os: "darwin"}}))
+  end
+
+  test "an atom this node has never seen is refused, not created" do
+    name = "never_seen_" <> Integer.to_string(System.unique_integer([:positive]))
+    # A hand-built external term: version 131, SMALL_ATOM_UTF8_EXT (119), length, name.
+    frame = <<131, 119, byte_size(name), name::binary>>
+
+    assert :error == Wire.decode_from_runner(frame)
+    assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+  end
+
+  test "bytes that are not a term are refused" do
+    assert :error == Wire.decode_from_runner("not a term")
+    assert :error == Wire.decode_from_mothership(<<131, 255, 0>>)
+    assert :error == Wire.decode_from_mothership(:not_a_binary)
+  end
+end

@@ -1,0 +1,388 @@
+defmodule LoopyardRunner.Proc do
+  @moduledoc """
+  One OS process the mothership asked for.
+
+  Owns the port, numbers every line the process prints, and keeps those lines
+  until the mothership acknowledges them, so a dropped connection or a
+  mothership restart loses nothing. It never looks inside a line.
+
+  Four measured facts shape this module (docs/loopyard-v2.md):
+
+    * commands an agent starts in the background run in their OWN process
+      groups and survive the CLI being killed, so stopping means walking the
+      process tree, not signalling a group;
+    * the CLI does not exit on stdin close while such a command runs, so a stop
+      is a signal with a deadline, never "close the input and wait";
+    * a single line can be megabytes (a screenshot rides in one), so partial
+      lines are accumulated with a ceiling;
+    * an Erlang port reports a process's exit only once its output pipe is
+      closed by EVERY holder, so a child that inherited the pipe hides its
+      parent's death. The process is therefore watched by pid as well, and
+      whatever it left behind is ended so the pipe closes.
+
+  The process's exit is the last numbered item in its output, so it is
+  replayed like a line and the mothership cannot miss it.
+  """
+  use GenServer, restart: :temporary
+
+  alias LoopyardRunner.OS
+
+  # How the port chunks lines; longer lines arrive as `:noeol` pieces.
+  @chunk 1_048_576
+  # A single line larger than this is dropped and replaced by a marker.
+  @max_line 48_000_000
+  # Unacknowledged output kept in memory; past it the oldest lines go.
+  @max_buffer 128_000_000
+  # Between the polite signal and the kill.
+  @grace_ms 5_000
+  # How long an exited process waits for its exit to be acknowledged.
+  @linger_ms :timer.minutes(60)
+  # How often the process tree is looked at, and how often while stopping.
+  @tree_ms 3_000
+  @stopping_ms 200
+  # Looks after the root is gone before giving up on the port saying so.
+  @orphan_looks 5
+
+  # The base environment a process starts from. Everything else the runner
+  # itself holds is unset, so a stray ANTHROPIC_API_KEY on the machine can't
+  # change who pays, and nothing of the runner's own leaks in.
+  @passthrough ~w(HOME USER LOGNAME LANG LC_ALL SHELL TMPDIR TERM)
+
+  def start_link({id, spec, opts}),
+    do: GenServer.start_link(__MODULE__, {id, spec, opts}, name: via(id))
+
+  def via(id), do: {:via, Registry, {LoopyardRunner.Registry, id}}
+
+  @doc "A line for the process's stdin."
+  def input(id, data), do: cast(id, {:input, data})
+  @doc "End the process and everything it started."
+  def stop(id), do: cast(id, :stop)
+  @doc "Output up to `seq` is stored upstream; drop it."
+  def ack(id, seq), do: cast(id, {:ack, seq})
+  @doc "Send again everything after `seq`."
+  def resume(id, seq), do: cast(id, {:resume, seq})
+
+  @doc "`{id, last_seq, os_pid}` for the hello message, or nil."
+  def row(pid) do
+    GenServer.call(pid, :row, 2_000)
+  catch
+    :exit, _ -> nil
+  end
+
+  @doc "A vitals row, or nil."
+  def vitals(pid) do
+    GenServer.call(pid, :vitals, 2_000)
+  catch
+    :exit, _ -> nil
+  end
+
+  defp cast(id, msg) do
+    case Registry.lookup(LoopyardRunner.Registry, id) do
+      [{pid, _}] -> GenServer.cast(pid, msg)
+      [] -> :gone
+    end
+  end
+
+  # --- server ---
+
+  @impl true
+  def init({id, spec, opts}) do
+    # So `terminate/2` runs when the runner shuts down and the tree is cleaned up.
+    Process.flag(:trap_exit, true)
+    sink = Keyword.get(opts, :sink, &LoopyardRunner.Link.push/1)
+    dir = Keyword.get(opts, :state_dir, LoopyardRunner.state_dir())
+    File.mkdir_p!(dir)
+    File.chmod(dir, 0o700)
+    stderr = Path.join(dir, safe_name(id) <> ".stderr")
+    File.write!(stderr, "")
+    env = child_env(spec.env, stderr)
+
+    with true <- File.dir?(spec.cwd) || {:error, "no such folder: #{spec.cwd}"},
+         {:ok, exe} <- find_executable(spec.cmd, env) do
+      port =
+        Port.open({:spawn_executable, ~c"/bin/sh"}, [
+          :binary,
+          :exit_status,
+          {:line, @chunk},
+          {:cd, String.to_charlist(spec.cwd)},
+          {:env, port_env(env)},
+          # stderr goes to a file so it can never interleave with the stream.
+          {:args, ["-c", ~s(exec "$0" "$@" 2>>"$LOOPYARD_STDERR"), exe | spec.args]}
+        ])
+
+      os_pid =
+        case Port.info(port, :os_pid) do
+          {:os_pid, pid} -> pid
+          _ -> 0
+        end
+
+      tree_ms = Keyword.get(opts, :tree_ms, @tree_ms)
+      Process.send_after(self(), :watch, tree_ms)
+
+      {:ok,
+       %{
+         id: id,
+         tree_ms: tree_ms,
+         port: port,
+         os_pid: os_pid,
+         sink: sink,
+         stderr: stderr,
+         seq: 0,
+         acked: 0,
+         buffer: :queue.new(),
+         buffered: 0,
+         partial: [],
+         partial_size: 0,
+         dropping: false,
+         tree: [],
+         orphan_looks: 0,
+         stopping: false,
+         exited: false,
+         started_at: System.system_time(:second),
+         last_output_at: nil
+       }}
+    else
+      {:error, reason} ->
+        File.rm(stderr)
+        {:stop, {:shutdown, {:start_failed, reason}}}
+    end
+  end
+
+  @impl true
+  def handle_call(:row, _from, state), do: {:reply, {state.id, state.seq, state.os_pid}, state}
+
+  def handle_call(:vitals, _from, state) do
+    row = %{
+      "id" => state.id,
+      "os_pid" => state.os_pid,
+      "seq" => state.seq,
+      "unacked_bytes" => state.buffered,
+      "started_at" => state.started_at,
+      "last_output_at" => state.last_output_at,
+      "exited" => state.exited,
+      "children" => length(state.tree)
+    }
+
+    {:reply, row, state}
+  end
+
+  @impl true
+  def handle_cast({:input, _data}, %{exited: true} = state), do: {:noreply, state}
+
+  def handle_cast({:input, data}, state) do
+    Port.command(state.port, [data, "\n"])
+    {:noreply, state}
+  rescue
+    ArgumentError -> {:noreply, state}
+  end
+
+  def handle_cast(:stop, %{exited: true} = state), do: {:noreply, state}
+  def handle_cast(:stop, %{stopping: true} = state), do: {:noreply, state}
+
+  def handle_cast(:stop, state) do
+    tree = Enum.uniq(OS.descendants(state.os_pid) ++ state.tree)
+    OS.signal("TERM", [state.os_pid])
+    Process.send_after(self(), :kill, @grace_ms)
+    Process.send_after(self(), :watch, @stopping_ms)
+    {:noreply, %{state | stopping: true, tree: tree}}
+  end
+
+  def handle_cast({:ack, seq}, state) do
+    state = drop_through(state, seq)
+
+    if state.exited and state.acked >= state.seq,
+      do: {:stop, :normal, state},
+      else: {:noreply, state}
+  end
+
+  def handle_cast({:resume, seq}, state) do
+    state = drop_through(state, seq)
+    for item <- :queue.to_list(state.buffer), do: state.sink.(wire(state.id, item))
+    {:noreply, state}
+  end
+
+  @impl true
+  def handle_info({port, {:data, {:eol, chunk}}}, %{port: port} = state) do
+    state =
+      cond do
+        state.dropping ->
+          emit(%{state | dropping: false, partial: [], partial_size: 0}, {:line, too_long()})
+
+        true ->
+          line = IO.iodata_to_binary(Enum.reverse([chunk | state.partial]))
+          emit(%{state | partial: [], partial_size: 0}, {:line, line})
+      end
+
+    {:noreply, %{state | last_output_at: System.system_time(:second)}}
+  end
+
+  def handle_info({port, {:data, {:noeol, _chunk}}}, %{port: port, dropping: true} = state),
+    do: {:noreply, state}
+
+  def handle_info({port, {:data, {:noeol, chunk}}}, %{port: port} = state) do
+    size = state.partial_size + byte_size(chunk)
+
+    if size > @max_line,
+      do: {:noreply, %{state | dropping: true, partial: [], partial_size: 0}},
+      else: {:noreply, %{state | partial: [chunk | state.partial], partial_size: size}}
+  end
+
+  def handle_info({port, {:exit_status, status}}, %{port: port, exited: false} = state),
+    do: {:noreply, finish(state, status)}
+
+  def handle_info(:kill, %{exited: false} = state) do
+    OS.signal("KILL", OS.alive([state.os_pid | state.tree]))
+    {:noreply, state}
+  end
+
+  def handle_info(:watch, %{exited: false} = state) do
+    Process.send_after(self(), :watch, if(state.stopping, do: @stopping_ms, else: state.tree_ms))
+
+    cond do
+      OS.alive([state.os_pid]) != [] ->
+        # Remembered so that leftovers can still be found after the root is
+        # gone and its children have been re-parented.
+        tree = Enum.uniq(OS.descendants(state.os_pid) ++ OS.alive(state.tree))
+        {:noreply, %{state | tree: tree}}
+
+      state.orphan_looks >= @orphan_looks ->
+        # The root is long gone and the port still has not said so: something
+        # outside the tree we know holds the pipe. Stop waiting for it.
+        if Port.info(state.port), do: Port.close(state.port)
+        {:noreply, finish(state, -1)}
+
+      true ->
+        # The root is gone but the port is silent: what it started still holds
+        # its output pipe. Ending those closes the pipe and the exit arrives.
+        OS.signal("KILL", OS.alive(state.tree))
+        {:noreply, %{state | orphan_looks: state.orphan_looks + 1}}
+    end
+  end
+
+  def handle_info(:linger_over, state), do: {:stop, :normal, state}
+  def handle_info(_other, state), do: {:noreply, state}
+
+  @impl true
+  def terminate(_reason, %{exited: false} = state) do
+    # The runner itself is going down: don't leave the tree behind.
+    OS.signal("KILL", OS.alive([state.os_pid | OS.descendants(state.os_pid) ++ state.tree]))
+    :ok
+  end
+
+  def terminate(_reason, _state), do: :ok
+
+  # The process is over: whatever it started and left behind goes with it
+  # (scoped to its own tree; nothing else on the machine is touched), and its
+  # exit becomes the last numbered item.
+  defp finish(state, status) do
+    leftovers = Enum.uniq(OS.descendants(state.os_pid) ++ state.tree)
+    OS.signal("KILL", OS.alive(leftovers))
+
+    state = emit(state, {:exit, status, stderr_tail(state.stderr)})
+    File.rm(state.stderr)
+    Process.send_after(self(), :linger_over, @linger_ms)
+    %{state | exited: true, tree: []}
+  end
+
+  # --- output bookkeeping ---
+
+  defp emit(state, body) do
+    seq = state.seq + 1
+    item = {seq, body}
+    state.sink.(wire(state.id, item))
+
+    %{
+      state
+      | seq: seq,
+        buffer: :queue.in(item, state.buffer),
+        buffered: state.buffered + size(body)
+    }
+    |> trim()
+  end
+
+  defp wire(id, {seq, {:line, line}}), do: {:output, id, seq, line}
+  defp wire(id, {seq, {:exit, status, tail}}), do: {:exited, id, seq, status, tail}
+
+  defp size({:line, line}), do: byte_size(line)
+  defp size({:exit, _status, tail}), do: byte_size(tail)
+
+  defp drop_through(state, seq) do
+    {buffer, freed} = drop(state.buffer, seq, 0)
+    %{state | buffer: buffer, buffered: state.buffered - freed, acked: max(state.acked, seq)}
+  end
+
+  defp drop(queue, seq, freed) do
+    case :queue.peek(queue) do
+      {:value, {s, body}} when s <= seq -> drop(:queue.drop(queue), seq, freed + size(body))
+      _ -> {queue, freed}
+    end
+  end
+
+  # Nobody acknowledged for a very long time and the buffer is full: let the
+  # oldest lines go. The mothership sees the gap as a jump in `seq`.
+  defp trim(%{buffered: buffered} = state) when buffered > @max_buffer do
+    case :queue.out(state.buffer) do
+      {{:value, {_seq, {:exit, _, _}} = item}, rest} ->
+        %{state | buffer: :queue.in_r(item, rest)}
+
+      {{:value, {_seq, body}}, rest} ->
+        trim(%{state | buffer: rest, buffered: buffered - size(body)})
+
+      {:empty, _} ->
+        state
+    end
+  end
+
+  defp trim(state), do: state
+
+  defp too_long,
+    do:
+      ~s({"type":"loopyard","subtype":"line_dropped","reason":"line exceeded #{@max_line} bytes"})
+
+  defp stderr_tail(path) do
+    case File.read(path) do
+      {:ok, data} when byte_size(data) > 4_000 ->
+        binary_part(data, byte_size(data) - 4_000, 4_000)
+
+      {:ok, data} ->
+        data
+
+      _ ->
+        ""
+    end
+  end
+
+  # --- environment ---
+
+  defp child_env(spec_env, stderr) do
+    System.get_env()
+    |> Map.take(@passthrough)
+    |> Map.put("PATH", OS.path())
+    |> Map.merge(spec_env)
+    |> Map.put("LOOPYARD_STDERR", stderr)
+  end
+
+  defp port_env(env) do
+    unset =
+      for {key, _} <- System.get_env(),
+          not Map.has_key?(env, key),
+          do: {String.to_charlist(key), false}
+
+    unset ++ for {key, value} <- env, do: {String.to_charlist(key), String.to_charlist(value)}
+  end
+
+  defp find_executable(cmd, env) do
+    found =
+      if String.contains?(cmd, "/"),
+        do: if(File.regular?(cmd), do: cmd),
+        else:
+          env["PATH"]
+          |> String.split(":", trim: true)
+          |> Enum.map(&Path.join(&1, cmd))
+          |> Enum.find(&File.regular?/1)
+
+    if found, do: {:ok, found}, else: {:error, "#{cmd} is not installed on this machine"}
+  end
+
+  defp safe_name(id), do: String.replace(id, ~r/[^A-Za-z0-9_.-]/, "_")
+end

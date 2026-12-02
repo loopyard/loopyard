@@ -1,23 +1,15 @@
-# Dependencies and build
-/deps
-/_build
-# Any alternate build path (e.g. MIX_BUILD_PATH=_build_wt when compiling a
-# git worktree so it never touches the main checkout's build).
-/_build*
-/assets/node_modules/
-/.mix_home
-/.hex_home
-/.mix
-/.hex
-
-# Static artifacts
+# Dependencies and build output, for the mothership (repo root) and runner/.
+deps/
+_build*/
+node_modules/
 /priv/static/assets/
+/priv/static/cache_manifest.json
 
-# Editor
+# Editor and local tool state
 .elixir_ls/
-
-# Claude Code local settings
 .claude/settings.local.json
+.claude/scheduled_tasks.lock
+.DS_Store
 
 # Environment (never commit secrets)
 .env
@@ -25,51 +17,7 @@
 .envrc
 !.env.example
 
-# SSH host keys for the embedded SSH server (private — never commit)
-/ssh/
-
-# Build cache
-/.cache
-
-# Loopyard workspace (generated per-workspace files)
-.loopyard/
-
-# Loopyard home dir for test env
-.loopyard_home/
-
-# Loopyard local dev server state
-.loopyard_dev/
-
-# Loopyard per-workspace state when developing in-tree (never tracked)
-/workspaces/
-
-# Erlang crash dumps
-erl_crash.dump
-
-# Eval project clones (large, machine-local)
-evals/*/project/
-
-# OS
-.DS_Store
-
-# Eval projects (the actual repos being tested)
-evals/*/project/
-projects.json
-
+# Local state when run from the checkout
 /tmp/
-
-ports.json
-worktrees/
-
-.claude/scheduled_tasks.lock
 *.log
-sagas.log
-
-# Legacy paths from the BoomLooper→Loopyard rename — kept so leftover dirs
-# on old workstations don't accidentally get committed.
-.boomlooper_home/
-.gstack/
-/tmp/showcase/
-
-# Dialyzer PLT (built in CI, cached; see mix.exs :dialyzer)
-priv/plts/
+erl_crash.dump

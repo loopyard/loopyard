@@ -1,0 +1,215 @@
+defmodule LoopyardRunner.ProcTest do
+  # Real OS processes; not async so the process-table assertions are stable.
+  use ExUnit.Case, async: false
+
+  alias LoopyardRunner.{OS, Proc, Procs}
+
+  setup do
+    dir =
+      Path.join(System.tmp_dir!(), "loopyard-runner-test-#{System.unique_integer([:positive])}")
+
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+    {:ok, dir: dir}
+  end
+
+  defp start(ctx, cmd, args, opts \\ []) do
+    id = "t#{System.unique_integer([:positive])}"
+    test = self()
+
+    spec = %{
+      cmd: cmd,
+      args: args,
+      cwd: Keyword.get(opts, :cwd, ctx.dir),
+      env: Keyword.get(opts, :env, %{})
+    }
+
+    reply =
+      Procs.start(id, spec,
+        sink: &send(test, &1),
+        state_dir: Path.join(ctx.dir, "state"),
+        tree_ms: Keyword.get(opts, :tree_ms, 3_000)
+      )
+
+    on_exit(fn -> Proc.stop(id) end)
+    {id, reply}
+  end
+
+  defp lines(id, acc \\ []) do
+    receive do
+      {:output, ^id, _seq, line} -> lines(id, [line | acc])
+      {:exited, ^id, _seq, _status, _tail} -> Enum.reverse(acc)
+    after
+      5_000 -> flunk("the process did not exit; got #{inspect(Enum.reverse(acc))}")
+    end
+  end
+
+  defp gone?(pid) do
+    Enum.any?(1..40, fn _ ->
+      OS.alive([pid]) == [] or (Process.sleep(50) && false)
+    end)
+  end
+
+  test "carries input in and numbered lines out", ctx do
+    {id, {:started, id, os_pid}} = start(ctx, "/bin/cat", [])
+    assert os_pid > 1
+
+    Proc.input(id, "one")
+    assert_receive {:output, ^id, 1, "one"}, 2_000
+    Proc.input(id, "two")
+    assert_receive {:output, ^id, 2, "two"}, 2_000
+
+    assert {id, 2, os_pid} in Procs.rows()
+  end
+
+  test "keeps output until acknowledged and sends it again on resume", ctx do
+    {id, {:started, _, _}} = start(ctx, "/bin/cat", [])
+    for line <- ~w(a b c), do: Proc.input(id, line)
+
+    for {line, seq} <- Enum.with_index(~w(a b c), 1),
+        do: assert_receive({:output, ^id, ^seq, ^line}, 2_000)
+
+    Proc.resume(id, 0)
+
+    for {line, seq} <- Enum.with_index(~w(a b c), 1),
+        do: assert_receive({:output, ^id, ^seq, ^line}, 2_000)
+
+    Proc.ack(id, 2)
+    Proc.resume(id, 2)
+    assert_receive {:output, ^id, 3, "c"}, 2_000
+    refute_receive {:output, ^id, _, _}, 200
+  end
+
+  test "the exit is the last numbered item, replays like a line, and ends the proc once acknowledged",
+       ctx do
+    {id, {:started, _, _}} = start(ctx, "/bin/sh", ["-c", "echo hi; exit 3"])
+    assert_receive {:output, ^id, 1, "hi"}, 2_000
+    assert_receive {:exited, ^id, 2, 3, ""}, 2_000
+
+    Proc.resume(id, 0)
+    assert_receive {:output, ^id, 1, "hi"}, 2_000
+    assert_receive {:exited, ^id, 2, 3, ""}, 2_000
+
+    # Input to a process that has ended is dropped, not a crash.
+    Proc.input(id, "too late")
+    assert [{pid, _}] = Registry.lookup(LoopyardRunner.Registry, id)
+    ref = Process.monitor(pid)
+
+    Proc.ack(id, 2)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
+    assert :gone == Proc.input(id, "nobody home")
+  end
+
+  test "stderr never mixes into the stream; its tail rides with the exit", ctx do
+    {id, {:started, _, _}} = start(ctx, "/bin/sh", ["-c", "echo out; echo oops >&2; exit 1"])
+    assert_receive {:output, ^id, 1, "out"}, 2_000
+    assert_receive {:exited, ^id, 2, 1, tail}, 2_000
+    assert tail =~ "oops"
+  end
+
+  test "starts from a clean environment plus what the mothership gave", ctx do
+    System.put_env("ANTHROPIC_API_KEY", "leaked-from-the-machine")
+    System.put_env("LOOPYARD_RUNNER_TOKEN", "the-join-token")
+
+    on_exit(fn ->
+      System.delete_env("ANTHROPIC_API_KEY")
+      System.delete_env("LOOPYARD_RUNNER_TOKEN")
+    end)
+
+    {id, {:started, _, _}} =
+      start(ctx, "/usr/bin/env", [], env: %{"CLAUDE_CODE_OAUTH_TOKEN" => "given"})
+
+    env = lines(id)
+
+    assert "CLAUDE_CODE_OAUTH_TOKEN=given" in env
+    assert Enum.any?(env, &String.starts_with?(&1, "HOME="))
+    assert Enum.any?(env, &String.starts_with?(&1, "PATH="))
+    refute Enum.any?(env, &String.starts_with?(&1, "ANTHROPIC_API_KEY="))
+    refute Enum.any?(env, &String.starts_with?(&1, "LOOPYARD_RUNNER_TOKEN="))
+  end
+
+  test "runs in the folder it was given", ctx do
+    {id, {:started, _, _}} = start(ctx, "/bin/pwd", [])
+    assert [dir] = lines(id)
+    assert Path.basename(dir) == Path.basename(ctx.dir)
+  end
+
+  test "a line of several megabytes arrives whole", ctx do
+    {id, {:started, _, _}} =
+      start(ctx, "/bin/sh", ["-c", ~s(head -c 3000000 /dev/zero | tr '\\0' x; echo; echo after)])
+
+    assert [big, "after"] = lines(id)
+    assert byte_size(big) == 3_000_000
+    assert big == String.duplicate("x", 3_000_000)
+  end
+
+  test "stop ends the process and a background child in its own process group", ctx do
+    {id, {:started, _, root}} =
+      start(ctx, "/bin/sh", ["-c", "set -m; sleep 4321 & echo $!; exec cat"])
+
+    assert_receive {:output, ^id, 1, child}, 2_000
+    child = String.to_integer(child)
+
+    # The case that makes signalling a process group useless: the child is in
+    # a group of its own, as a command Claude starts in the background is.
+    assert pgid(child) != pgid(root)
+    assert child in OS.descendants(root)
+
+    # The child inherited the output pipe, which is exactly what hides the
+    # root's death from the port; the stop must not wait out the kill timer.
+    Proc.stop(id)
+    assert_receive {:exited, ^id, 2, _status, _tail}, 2_000
+    assert gone?(root)
+    assert gone?(child)
+  end
+
+  test "a process that dies on its own does not leave its children behind", ctx do
+    {id, {:started, _, root}} =
+      start(ctx, "/bin/sh", ["-c", "set -m; sleep 4322 & echo $!; exec cat"], tree_ms: 50)
+
+    assert_receive {:output, ^id, 1, child}, 2_000
+    child = String.to_integer(child)
+    # Long enough for the tree to have been looked at once.
+    Process.sleep(300)
+
+    System.cmd("kill", ["-9", Integer.to_string(root)])
+    assert_receive {:exited, ^id, 2, _status, _tail}, 3_000
+    assert gone?(child)
+  end
+
+  test "says why it could not start", ctx do
+    assert {_, {:start_failed, _, "no such folder: /no/such/folder"}} =
+             start(ctx, "/bin/cat", [], cwd: "/no/such/folder")
+
+    assert {_, {:start_failed, _, "no-such-program-xyz is not installed on this machine"}} =
+             start(ctx, "no-such-program-xyz", [])
+  end
+
+  test "asking to start a running process again starts nothing", ctx do
+    {id, {:started, id, os_pid}} = start(ctx, "/bin/cat", [])
+
+    assert {:started, ^id, ^os_pid} =
+             Procs.start(id, %{cmd: "/bin/cat", args: [], cwd: ctx.dir, env: %{}})
+  end
+
+  test "vitals describe each process in plain data", ctx do
+    {id, {:started, _, os_pid}} = start(ctx, "/bin/cat", [])
+    Proc.input(id, "x")
+    assert_receive {:output, ^id, 1, "x"}, 2_000
+
+    report = LoopyardRunner.Vitals.report()
+
+    assert %{"id" => ^id, "seq" => 1, "exited" => false, "rss_kb" => rss} =
+             Enum.find(report["procs"], &(&1["os_pid"] == os_pid))
+
+    assert is_integer(rss)
+
+    assert {:ok, {:vitals, ^report}} =
+             Loopyard.Wire.decode_from_runner(Loopyard.Wire.encode({:vitals, report}))
+  end
+
+  defp pgid(pid) do
+    {out, 0} = System.cmd("ps", ["-o", "pgid=", "-p", Integer.to_string(pid)])
+    out |> String.trim() |> String.to_integer()
+  end
+end

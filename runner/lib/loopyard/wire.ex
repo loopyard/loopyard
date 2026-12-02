@@ -1,0 +1,123 @@
+defmodule Loopyard.Wire do
+  @moduledoc """
+  Everything a mothership and a runner say to each other.
+
+  Messages are plain Elixir terms, one per WebSocket frame, serialized with
+  Erlang's external term format. This module is the whole vocabulary: a term
+  that is not listed here is refused on decode, so neither side can be made to
+  act on a shape it does not know.
+
+  Mothership to runner:
+
+    * `{:start, proc, spec}` — run `spec.cmd` with `spec.args` in `spec.cwd`
+      with `spec.env` (on top of a clean base environment)
+    * `{:input, proc, data}` — a line for the process's stdin
+    * `{:stop, proc}` — end the process and everything it started
+    * `{:ack, proc, seq}` — output up to `seq` is stored; the runner may drop it
+    * `{:resume, proc, seq}` — send again everything after `seq`
+
+  Runner to mothership:
+
+    * `{:hello, machine, wire, procs, facts}` — which machine this is, the
+      vocabulary version it speaks, what it is running (`{proc, seq, os_pid}`
+      per process) and what is installed (a map with string keys)
+    * `{:started, proc, os_pid}` / `{:start_failed, proc, reason}`
+    * `{:output, proc, seq, line}` — one line the process printed, untouched
+    * `{:exited, proc, seq, status, stderr_tail}` — the process ended; numbered
+      in the same sequence as its output so it replays like a line
+    * `{:gone, proc}` — the runner has no such process
+    * `{:vitals, report}` — a short health report (a map with string keys)
+
+  `proc` is an id the mothership chooses. The runner never looks inside
+  `data` or `line`.
+  """
+
+  @version 1
+
+  @type proc :: String.t()
+  @type spec :: %{
+          cmd: String.t(),
+          args: [String.t()],
+          cwd: String.t(),
+          env: %{String.t() => String.t()}
+        }
+
+  @doc "The vocabulary version; a runner reports it in `hello`."
+  def version, do: @version
+
+  @doc "Serialize a message."
+  @spec encode(term()) :: binary()
+  def encode(term), do: :erlang.term_to_binary(term)
+
+  @doc "Decode a frame a RUNNER sent. Unknown shapes are `:error`."
+  @spec decode_from_runner(binary()) :: {:ok, term()} | :error
+  def decode_from_runner(bin), do: decode(bin, &from_runner?/1)
+
+  @doc "Decode a frame the MOTHERSHIP sent. Unknown shapes are `:error`."
+  @spec decode_from_mothership(binary()) :: {:ok, term()} | :error
+  def decode_from_mothership(bin), do: decode(bin, &from_mothership?/1)
+
+  defp decode(bin, valid?) when is_binary(bin) do
+    term = :erlang.binary_to_term(bin, [:safe])
+    if valid?.(term), do: {:ok, term}, else: :error
+  rescue
+    ArgumentError -> :error
+  end
+
+  defp decode(_bin, _valid?), do: :error
+
+  @doc false
+  def from_mothership?({:start, proc, %{cmd: cmd, args: args, cwd: cwd, env: env}})
+      when is_binary(proc) and is_binary(cmd) and is_list(args) and is_binary(cwd) and is_map(env),
+      do:
+        Enum.all?(args, &is_binary/1) and
+          Enum.all?(env, fn {k, v} -> is_binary(k) and is_binary(v) end)
+
+  def from_mothership?({:input, proc, data}) when is_binary(proc) and is_binary(data), do: true
+  def from_mothership?({:stop, proc}) when is_binary(proc), do: true
+  def from_mothership?({:ack, proc, seq}) when is_binary(proc) and is_integer(seq), do: true
+  def from_mothership?({:resume, proc, seq}) when is_binary(proc) and is_integer(seq), do: true
+  def from_mothership?(_), do: false
+
+  @doc false
+  def from_runner?({:hello, machine, wire, procs, facts})
+      when is_binary(machine) and is_integer(wire) and is_list(procs) and is_map(facts),
+      do: Enum.all?(procs, &proc_row?/1) and plain?(facts)
+
+  def from_runner?({:started, proc, os_pid}) when is_binary(proc) and is_integer(os_pid), do: true
+
+  def from_runner?({:start_failed, proc, reason}) when is_binary(proc) and is_binary(reason),
+    do: true
+
+  def from_runner?({:output, proc, seq, line})
+      when is_binary(proc) and is_integer(seq) and is_binary(line),
+      do: true
+
+  def from_runner?({:exited, proc, seq, status, tail})
+      when is_binary(proc) and is_integer(seq) and is_integer(status) and is_binary(tail),
+      do: true
+
+  def from_runner?({:gone, proc}) when is_binary(proc), do: true
+  def from_runner?({:vitals, report}) when is_map(report), do: plain?(report)
+  def from_runner?(_), do: false
+
+  defp proc_row?({proc, seq, os_pid})
+       when is_binary(proc) and is_integer(seq) and is_integer(os_pid),
+       do: true
+
+  defp proc_row?(_), do: false
+
+  # Facts and vitals are free-form but must be plain data with string keys: no
+  # pids, funs, references or ports can ride in from a runner, and no atoms
+  # beyond true/false/nil (decoding is `:safe`, so an unknown atom would refuse
+  # the whole frame).
+  defp plain?(term) when is_binary(term) or is_number(term) or is_boolean(term) or is_nil(term),
+    do: true
+
+  defp plain?(term) when is_list(term), do: Enum.all?(term, &plain?/1)
+
+  defp plain?(term) when is_map(term),
+    do: Enum.all?(term, fn {k, v} -> plain?(k) and plain?(v) end)
+
+  defp plain?(_), do: false
+end
