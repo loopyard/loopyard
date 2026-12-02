@@ -558,11 +558,12 @@ defmodule Loopyard.AgentsTest do
   end
 
   test "a start that fails says why and does not loop", ctx do
-    agent = agent(ctx, %{"folder" => "/no/such/folder"})
+    # A folder cannot be made underneath a file.
+    agent = agent(ctx, %{"folder" => "/etc/hosts/project"})
     :ok = Agents.send_message(agent.id, "hello")
 
     eventually(
-      fn -> Enum.any?(notes(agent.id), &(&1.text =~ "Could not start: no such folder")) end,
+      fn -> Enum.any?(notes(agent.id), &(&1.text =~ "Could not start: cannot use")) end,
       "the reason"
     )
 

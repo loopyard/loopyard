@@ -129,7 +129,7 @@ defmodule LoopyardWeb.AgentsLive do
           {@error}
         </p>
         <div>
-          <.field label="Folder" hint="Where Claude works. It is started in this folder, as it is.">
+          <.field label="Folder" hint="Where Claude works. A folder that is not there yet is made.">
             <input
               type="text"
               name="agent[folder]"

@@ -103,7 +103,7 @@ defmodule LoopyardRunner.Proc do
     File.write!(stderr, "")
     env = child_env(spec.env, stderr)
 
-    with true <- File.dir?(spec.cwd) || {:error, "no such folder: #{spec.cwd}"},
+    with :ok <- folder(spec.cwd),
          {:ok, exe} <- find_executable(spec.cmd, env) do
       port =
         Port.open({:spawn_executable, ~c"/bin/sh"}, [
@@ -368,6 +368,14 @@ defmodule LoopyardRunner.Proc do
 
       _ ->
         ""
+    end
+  end
+
+  # A folder that is not there yet is a new project: it is made.
+  defp folder(cwd) do
+    case File.mkdir_p(cwd) do
+      :ok -> :ok
+      {:error, reason} -> {:error, "cannot use #{cwd}: #{:file.format_error(reason)}"}
     end
   end
 

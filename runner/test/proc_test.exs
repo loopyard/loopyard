@@ -217,9 +217,18 @@ defmodule LoopyardRunner.ProcTest do
     assert gone?(child)
   end
 
+  test "a folder that is not there yet is made: it is a new project", ctx do
+    fresh = Path.join(ctx.dir, "new/project")
+    {id, {:started, _, _}} = start(ctx, "/bin/pwd", [], cwd: fresh)
+    assert_receive {:output, ^id, 1, where}, 2_000
+    assert Path.basename(where) == "project"
+    assert File.dir?(fresh)
+  end
+
   test "says why it could not start", ctx do
-    assert {_, {:start_failed, _, "no such folder: /no/such/folder"}} =
-             start(ctx, "/bin/cat", [], cwd: "/no/such/folder")
+    # A folder cannot be made underneath a file.
+    assert {_, {:start_failed, _, "cannot use /etc/hosts/project: " <> _}} =
+             start(ctx, "/bin/cat", [], cwd: "/etc/hosts/project")
 
     assert {_, {:start_failed, _, "no-such-program-xyz is not installed on this machine"}} =
              start(ctx, "no-such-program-xyz", [])
