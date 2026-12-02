@@ -62,7 +62,7 @@ defmodule LoopyardWeb.AccountsLive do
     ~H"""
     <.shell active={:accounts} flash={@flash}>
       <.page_title title="Accounts" />
-      <p :if={@accounts == []} class="pb-6 text-body text-neutral-600 dark:text-neutral-300">
+      <p :if={@accounts == []} class="px-3 pb-6 text-body text-neutral-600 dark:text-neutral-300">
         No accounts yet. Add each Claude subscription once; agents can then run on any of them, and move between them.
       </p>
       <ul class="space-y-px">

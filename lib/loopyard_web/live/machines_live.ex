@@ -73,10 +73,36 @@ defmodule LoopyardWeb.MachinesLive do
 
   defp memory(_), do: nil
 
-  defp load_avg(%{"load" => [one | _]}) when is_number(one),
-    do: "load #{Float.round(one * 1.0, 1)}"
+  # A load figure means nothing without the number of cores it is spread over.
+  defp load_avg(%{"load" => [one | _]}, facts) when is_number(one) do
+    case facts["cores"] do
+      cores when is_integer(cores) -> "load #{round(one)} on #{cores} cores"
+      _ -> "load #{round(one)}"
+    end
+  end
 
-  defp load_avg(_), do: nil
+  defp load_avg(_vitals, _facts), do: nil
+
+  # "macOS · Apple silicon" rather than what the Erlang VM calls them.
+  defp system(facts) do
+    os =
+      case facts["os"] do
+        "unix/darwin" -> "macOS"
+        "unix/linux" -> "Linux"
+        other -> other
+      end
+
+    chip =
+      case facts["arch"] do
+        "aarch64" <> _ when os == "macOS" -> "Apple silicon"
+        "aarch64" <> _ -> "ARM"
+        "arm" <> _ -> "ARM"
+        "x86_64" <> _ -> "Intel"
+        other -> other
+      end
+
+    [os, chip] |> Enum.filter(& &1) |> Enum.join(" · ")
+  end
 
   @impl true
   def render(assigns) do
@@ -86,18 +112,29 @@ defmodule LoopyardWeb.MachinesLive do
       <ul class="space-y-px">
         <li
           :for={m <- @machines}
-          class="flex min-h-row items-center gap-3 rounded-lg px-3 py-2"
+          class="flex min-h-row items-start gap-3 rounded-lg px-3 py-2"
           id={"machine-" <> m.machine.id}
         >
           <div class="min-w-0 flex-1">
-            <p class="truncate text-body font-medium">
-              {m.machine.name}<span
-                :if={m.machine.local}
-                class="font-normal text-neutral-500 dark:text-neutral-400"
-              > · this machine</span>
+            <p class="flex items-baseline gap-3 text-body font-medium">
+              <span class="min-w-0 truncate">
+                {m.machine.name}<span
+                  :if={m.machine.local}
+                  class="font-normal text-neutral-500 dark:text-neutral-400"
+                > · this machine</span>
+              </span>
+              <span class={[
+                "ml-auto whitespace-nowrap text-meta",
+                if(m.attached,
+                  do: "text-brand-moss dark:text-brand-moss-bright",
+                  else: "text-brand-rose dark:text-brand-rose-bright"
+                )
+              ]}>
+                {if m.attached, do: "Attached", else: "Offline"}
+              </span>
             </p>
             <p :if={m.attached} class="text-meta text-neutral-500 dark:text-neutral-400">
-              {[m.facts["os"], m.facts["arch"]] |> Enum.filter(& &1) |> Enum.join(" · ")}
+              {system(m.facts)}
             </p>
             <p
               :if={m.attached and installed(m.facts) != ""}
@@ -107,7 +144,7 @@ defmodule LoopyardWeb.MachinesLive do
             </p>
             <p
               :if={m.attached and screen_capture(m.facts)}
-              class="text-meta text-brand-rose dark:text-brand-rose-bright"
+              class="pt-1 text-meta text-neutral-700 dark:text-neutral-200"
             >
               {screen_capture(m.facts)}
             </p>
@@ -115,21 +152,12 @@ defmodule LoopyardWeb.MachinesLive do
               {[
                 "#{running(m.vitals)} running",
                 memory(m.vitals),
-                load_avg(m.vitals)
+                load_avg(m.vitals, m.facts)
               ]
               |> Enum.filter(& &1)
               |> Enum.join(" · ")}
             </p>
           </div>
-          <span class={[
-            "whitespace-nowrap text-meta font-medium",
-            if(m.attached,
-              do: "text-brand-moss dark:text-brand-moss-bright",
-              else: "text-brand-rose dark:text-brand-rose-bright"
-            )
-          ]}>
-            {if m.attached, do: "Attached", else: "Offline"}
-          </span>
           <.button
             :if={!m.machine.local}
             kind={:danger}

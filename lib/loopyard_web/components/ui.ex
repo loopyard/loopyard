@@ -90,7 +90,7 @@ defmodule LoopyardWeb.UI do
 
   def page_title(assigns) do
     ~H"""
-    <div class="mb-6 flex items-center gap-3">
+    <div class="mb-6 flex items-center gap-3 px-3">
       <h1 class="text-title font-semibold">{@title}</h1>
       <div class="ml-auto">{render_slot(@action)}</div>
     </div>

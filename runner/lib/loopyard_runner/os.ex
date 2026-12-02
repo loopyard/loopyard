@@ -88,6 +88,7 @@ defmodule LoopyardRunner.OS do
     %{
       "os" => "#{family}/#{name}",
       "arch" => to_string(:erlang.system_info(:system_architecture)),
+      "cores" => :erlang.system_info(:logical_processors_available) |> cores(),
       "hostname" => hostname(),
       "user" => System.get_env("USER") || "",
       "home" => System.user_home() || "",
@@ -148,6 +149,9 @@ defmodule LoopyardRunner.OS do
     task = Task.async(fn -> System.cmd(exe, args, stderr_to_stdout: true) end)
     Task.yield(task, ms) || Task.shutdown(task, :brutal_kill)
   end
+
+  defp cores(n) when is_integer(n), do: n
+  defp cores(_unknown), do: :erlang.system_info(:schedulers_online)
 
   defp hostname do
     case :inet.gethostname() do

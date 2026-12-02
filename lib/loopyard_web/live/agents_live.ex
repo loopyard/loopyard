@@ -123,7 +123,7 @@ defmodule LoopyardWeb.AgentsLive do
         id="new-agent"
         phx-change="change"
         phx-submit="create"
-        class="space-y-6"
+        class="space-y-6 px-3"
       >
         <p :if={@error} role="alert" class="text-body text-brand-rose dark:text-brand-rose-bright">
           {@error}
