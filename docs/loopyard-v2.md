@@ -45,8 +45,20 @@ It is one command now. `loopyard server start` runs it from a single 12 MB file
 that holds the program and its Erlang runtime; `loopyard runner start` is the
 same file on another machine. What a person chooses is a flag, and nothing is
 read from environment variables. The instance on this Mac runs that way, and
-answered a real message through it. Ninety-two automated tests cover the same
-paths.
+answered a real message through it. A hundred and four automated tests cover
+the same paths.
+
+There is a page for watching all of it, `/fleet`: every agent with its status,
+account, model, context and the Claude process behind it (pid, memory, how long
+it has been up, child processes, and "Quiet for 12 min" when it is meant to be
+working and has printed nothing); every account with its limit windows as bars,
+the agents on it and what was spent on it; every machine; and one sentence when
+another account is needed. It keeps itself current. Everything to watch has its
+own address, so a window can be torn off and left open: an agent is
+`/agents/<id>`, the fleet is `/fleet`, and the tab of each says what is
+happening ("shop · Needs you", "Fleet · 2 working") even while nobody is
+looking at it. Two windows on one agent both follow it live; anyone given the
+address and the password can follow along too.
 
 It is not yet in daily use. Not done: the second account's own token (its
 sign-in was reached another way for the eval, see [Evals](#evals)), a real
@@ -438,6 +450,32 @@ move treats it as work in flight: no note is asked for (the conversation
 already holds everything Claude knew), but once the new process is up Claude is
 told which commands the move stopped and to start them again if still needed.
 
+**What a turn cost is read from Claude's running total.** Claude Code prints
+`total_cost_usd` with every finished turn: one running total per session, at
+API prices. Measured on real records: it carries on through a resume, onto
+another account too, and starts from nothing with a new session. So a turn's
+own cost is the step up from the total before it, counted against the account
+the process was started on (`Loopyard.Claude.Reader`). On a subscription
+nothing is billed per turn; the figure is the one measure of use that compares
+across models, agents and accounts, and the fleet page says so. How much of an
+account's limit is left is never worked out from it: that comes only from what
+Claude reports about the limit windows.
+
+**The fleet page is a reading, not a store.** `Loopyard.Fleet.snapshot/0` asks
+each agent, account and machine as they are now, on every change and every
+five seconds. Nothing new is kept on disk; spending is folded from the same
+record the conversation is.
+
+**One typeface: the system sans.** The first screens of V2 were set in a
+serif, following a stale comment in the Tailwind config. V1 used the system
+sans and so does V2 now, set once on `<body>`; mono is for commands, paths and
+code.
+
+**A tab's title is set as the change arrives.** LiveView puts a changed title
+on the next animation frame, and a tab in the background has none, so the
+title of a window left open would not move until it was looked at. Eight lines
+in `app.js` set it from the same message.
+
 ## Evals
 
 What each row would take to pass, and what has actually been shown. "Real run"
@@ -461,10 +499,21 @@ browser at 375 px wide. No real phone has been used yet.
   warns about it, and what Claude prints when an account has no credit for a
   model has not been seen: the second account reported extra usage off for
   lack of credits, yet a one-word Fable turn on it went through.
-- **A Mac's screen cannot be pictured until one app is allowed to.** That is a
-  switch only the owner can flip, in System Settings. The Machines page names
-  the app. Until then an agent can still show a simulator, a headless browser,
-  or an app that draws itself.
+- **A Mac's own screen cannot be pictured until one app is allowed to.** That
+  is a switch only the owner can flip, in System Settings, and the Machines
+  page names the app. It is about the Mac's screen and Mac app windows only:
+  a web page in a headless browser, the iOS Simulator and an app that draws
+  itself are pictured without it, which is how every eval got its pictures.
+- **Inside an agent, nothing has its own address yet.** A sub-agent or a
+  command left in the background shows as a row in its agent's conversation,
+  not as a page of its own. Neither does a single account or machine.
+- **Following along means the one password.** There are no users and no
+  watch-only link: whoever can open an agent's page can also type into it.
+- **Spending is counted per account only from records that say which account
+  a process started on.** Turns recorded before that was written count toward
+  the agent and the total, not toward an account.
+- **The fleet page asks every agent every five seconds.** Fine for tens of
+  agents on one mothership; not measured beyond that.
 - **A daemon outlives its agent.** A program that detaches itself is not in
   the process tree the runner remembers, so it keeps running after its agent's
   process is stopped or moved, and nothing in Loopyard lists it.
