@@ -194,6 +194,13 @@ defmodule LoopyardWeb.PagesTest do
     assert policy =~ "default-src 'self'" and policy =~ "img-src 'self' data: blob:"
   end
 
+  test "it will not listen beyond this machine without a password" do
+    assert {:error, _} = Loopyard.Application.front_door(true, nil)
+    assert {:error, _} = Loopyard.Application.front_door(true, "")
+    assert :ok = Loopyard.Application.front_door(true, "open sesame")
+    assert :ok = Loopyard.Application.front_door(false, nil)
+  end
+
   test "with a password set, nothing is served without it", %{conn: conn} do
     Application.put_env(:loopyard, :password, "open sesame")
     on_exit(fn -> Application.delete_env(:loopyard, :password) end)

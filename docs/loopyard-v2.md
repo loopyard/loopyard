@@ -29,6 +29,19 @@ system.
 Done means the owner uses it for ordinary development in place of Claude
 Desktop, and the five evals below pass on real machines.
 
+## Where it stands
+
+It runs. On this Mac, with one real account, real Claude Code was driven from a
+phone-width browser: it answered, drew an image that showed inline in the chat,
+asked a two-part question that was answered from a card, kept working through a
+restart of the mothership, and was moved to another account in the middle of a
+task and back again. Sixty-four automated tests cover the same paths.
+
+It is not yet in daily use. Not done: a second real account, a real phone, the
+iOS and macOS screenshot evals, a second machine, running as a service. See
+[Evals](#evals) and [Known gaps](#known-gaps) for exactly what was and was not
+shown.
+
 ## The model
 
 ```
@@ -67,29 +80,37 @@ runs (the harness, Claude Code today), and how a machine came to exist
 ### What passes between mothership and runner
 
 Plain Elixir terms, serialized with Erlang's external term format, one term per
-WebSocket frame. The runner dials the mothership's normal web address and
-presents a join token; the mothership accepts only this vocabulary from it.
+WebSocket frame, decoded with `:safe` and accepted only if they are in this
+vocabulary (`runner/lib/loopyard/wire.ex`). The runner dials the mothership's
+normal web address and presents a join token in a header; without a known token
+the connection is refused before a frame is read.
 
 | Direction | Message | Meaning |
 |---|---|---|
-| to runner | `start` | run this program with these arguments, in this folder, with this environment |
+| to runner | `start` | run this program with these arguments, in this folder, with this environment. Asking twice starts it once. |
 | to runner | `input` | a line for that process's stdin |
 | to runner | `stop` | end the process and everything it started |
-| to runner | `ack` / `resume` | "I have output up to line N" / "send again from line N" |
-| to mothership | `hello` | which machine this is, what is installed, runner version |
+| to runner | `ack` / `resume` | "I have stored output up to line N" / "send again everything after line N" |
+| to mothership | `hello` | which machine this is, the wire version, what is installed, and the processes it is running with their last line number |
+| to mothership | `started` / `start_failed` | the answer to `start` |
 | to mothership | `output` | one line the process printed, untouched, numbered |
-| to mothership | `exited` | the process ended, with its status |
-| to mothership | `vitals` | a short health report every few seconds |
+| to mothership | `exited` | the process ended, with its status and the tail of its stderr. It is the last numbered item. |
+| to mothership | `gone` | the answer to anything about a process the runner does not have |
+| to mothership | `vitals` | every five seconds: each process's memory and children, and the machine's load |
 
 The runner numbers output lines and keeps them until acknowledged. After a
 dropped connection or a mothership restart the mothership asks to resume from
 the last line it stored, so nothing is lost or shown twice.
 
+Input is not acknowledged yet. See [Known gaps](#known-gaps).
+
 ### Accounts
 
-- `claude setup-token` produces a one-year token for an account. The mothership
-  stores one per account and hands it to the runner for each process, which sets
-  it as `CLAUDE_CODE_OAUTH_TOKEN` in that process's environment.
+- `claude setup-token` produces a one-year token for an account. It is pasted
+  into the Accounts page once. The mothership keeps one per account in a file
+  only the owner can read and hands it to the runner for each process, which
+  sets it as `CLAUDE_CODE_OAUTH_TOKEN` in that process's environment. A sign-in
+  made with Loopyard 1 can be imported with one tap instead.
 - No machine is ever signed in to Claude. Four machines means four runner
   installs and no extra Claude sign-ins.
 - The runner starts Claude with a clean environment. A stray `ANTHROPIC_API_KEY`
@@ -106,12 +127,76 @@ the last line it stored, so nothing is lost or shown twice.
 - The move is the owner's one tap. Automatic rotation between accounts is not
   built.
 
+## How it is built
+
+Two Elixir projects in one repository: about 5,600 lines of code and 1,200 of tests.
+
+**The runner** (`runner/`). One GenServer per OS process (`proc.ex`). It starts
+the program from a clean environment plus what the mothership gave, sends
+stderr to a file so it never mixes into the stream, numbers stdout lines, and
+keeps them until acknowledged. It remembers the process's descendants and kills
+them when the process ends, is stopped, or the runner goes down. `link.ex`
+dials the mothership and reconnects; processes keep running while it is down.
+`single.ex` makes sure only one runner works out of a state directory.
+
+**The mothership** (repository root).
+
+- `lib/loopyard/store.ex`: accounts, machines and agents as small JSON files
+  under `LOOPYARD_HOME` (default `~/.loopyard2`, mode 0700), cached in memory.
+  No database.
+- `lib/loopyard/agents/log.ex`: each agent's record, `agents/<id>/log.jsonl`,
+  appended and never rewritten. Every line Claude printed, every line Loopyard
+  wrote to it, and what Loopyard did (started, stopped, moved).
+- `lib/loopyard/artifacts.ex`: images in the stream are moved out to
+  `agents/<id>/artifacts/<sha256>.<ext>` and served only by agent and hash.
+- `lib/loopyard/claude/reader.ex`: the only code that understands what Claude
+  prints. A pure fold from record entries to changes in the conversation
+  (`lib/loopyard/transcript.ex`). Tested against captures of the real CLI in
+  `test/fixtures/claude/`.
+- `lib/loopyard/agents/server.ex`: one GenServer per agent. It can die at any
+  time: on the way back it reads the record and asks the runner to resume from
+  the last stored line.
+- `lib/loopyard_web/`: four LiveView pages (agents, one agent's chat, accounts,
+  machines), the runner's socket, and the route that serves images.
+
+**An agent's life.** Nothing runs until the first message. Then the mothership
+asks the agent's machine to start `claude` in the agent's folder with the
+account's token, sends `initialize`, and waits for the process to print a line.
+Only then is anything the person wrote handed over, so a process that dies on
+the way up takes nothing with it. Each message is written to the record before
+it is sent. A message written while no process is up, or while the machine is
+away, is kept and delivered when one is.
+
+**Moving to another account** (`server.ex`, `begin_move/3` onward):
+
+1. If a turn is running: interrupt it, then ask Claude for a note of where it
+   is. Skipped when the account is out of quota (it could not answer), when
+   nothing is running, or when the owner chose "Move now".
+2. Stop the process.
+3. Change the agent's account and start a new process, resuming the same
+   Claude session.
+4. If a turn was cut off, ask Claude to continue, naming the tools that were
+   running when it stopped.
+
+Each step has a time limit (20 s, 3 min, 20 s) after which the next is forced.
+If the CLI cannot find the session, a new one is started and handed Loopyard's
+own record of the conversation.
+
+**What keeps it safe.** It listens on loopback unless `LOOPYARD_BIND` says
+otherwise, and then refuses to start without `LOOPYARD_PASSWORD`, which every
+page asks for. Tokens are in owner-only files, are passed in a process's
+environment and nowhere else, and a form field named `token` is never logged.
+What Claude writes is rendered as Markdown with raw HTML shown as text and
+script links emptied. Pages may load nothing from other sites, so an image
+address in agent output is never fetched. An image is addressed only by agent
+and content hash; no request can name a path.
+
 ## What was measured
 
 All on Claude Code CLI 2.1.329, macOS, driven directly over stdio with
 `claude -p --input-format stream-json --output-format stream-json --verbose`
 from a clean environment. "Observed" means seen in a real run on 2026-12-01.
-The captures live in `test/fixtures/claude/` once the stream reader lands.
+Sanitized captures are in `test/fixtures/claude/`.
 
 | Behaviour | Status |
 |---|---|
@@ -132,6 +217,15 @@ The captures live in `test/fixtures/claude/` once the stream reader lands.
 | Background commands the agent starts run in their own process groups and survive the CLI being killed | observed |
 | The CLI does not exit on stdin close while a background command is running (waited 30 s) | observed |
 | The macOS keychain entry for a login is named per `CLAUDE_CONFIG_DIR` (`Claude Code-credentials-<first 8 hex of sha256(dir)>`) | observed |
+| Claude emits `system/init` at the start of every turn, not once per process | observed |
+| The first line a new process prints may be a hook line (`hook_started`) or the answer to `initialize`; nothing is printed before input | observed |
+| `result.queued_turn_count` says whether more turns follow | observed |
+| Every Bash command is a task (`task_type: local_bash`); `is_backgrounded` tells the ones left running from ordinary ones. A sub-agent is `local_agent`. | observed |
+| A turn can end while a background command runs; when it finishes the CLI starts a new turn by itself | observed, including while the mothership was down |
+| `initialize` reports where the token came from by name (`tokenSource: CLAUDE_CODE_OAUTH_TOKEN`), never its value | observed; the value was searched for in the record and logs and not found |
+| The permission mode is whatever the machine's Claude settings say (`bypassPermissions` on this Mac); Loopyard does not set it | observed |
+| An Erlang port reports a process's exit only once every holder of its stdout has closed it, so a background child hides its parent's death | observed; the runner watches the process itself |
+| Moving a working agent: from the interrupt to continuing on the other account took about 5 s, of which Claude's 1,000-character note took 3.4 s | observed once |
 | The exact shapes of the control protocol | not in the public docs; taken from runs and the Agent SDK's type definitions, so treat as version-dependent |
 
 ### Resume across accounts
@@ -143,10 +237,13 @@ from the earlier conversation. The two accounts reported different weekly limit
 windows (different utilisation and reset times), so they were distinct. The
 transcript contained a signed thinking block, which was accepted.
 
-Not yet tested: long sessions, the larger models, a session stopped in the
-middle of a tool call, and resume where both accounts use an environment token
-in one config directory (the mechanism the product uses; the pieces are each
-verified, the combination is not).
+Through the product itself, one session was carried across four processes: a
+restart of runner and mothership, a move in the middle of a tool call, and a
+move while idle. Both "accounts" in that run were the same sign-in under two
+names, because only one account's token was at hand.
+
+Not yet tested: two different accounts through the product (each piece is
+verified, the combination is not), long sessions, and the larger models.
 
 ### Provider terms
 
@@ -173,10 +270,11 @@ function.
 **V1 is removed from this branch.** It stays on `main` and in history. Parts are
 copied back as they earn a place.
 
-**Pull in:** the design system and brand package; streaming markdown, tool cards
-and the question card; the composer behaviour (instant send, queue while busy,
-never lose a message, phone keyboard rules); the logic that drives
-`claude setup-token`.
+**Pulled in:** the design system (type scale, spacing and colour tokens, the
+Markdown styles) and the brand package. The chat, tool rows, question card and
+message box were written new to V1's interface rules rather than copied: V1's
+versions were tied to its agent runtime. Still to bring over: the logic that
+drives `claude setup-token`.
 
 **Parked:** the Docker work (returns as "a container is a machine with a
 runner"); the waiting-on-you inbox and phone push.
@@ -215,36 +313,126 @@ questions that do arise are shown in the chat.
 
 **Groups are loose labels.** Decoupled from folders, accounts and machines.
 
+**Files, not a database.** A handful of accounts and machines, tens of agents,
+and an append-only record per agent. JSON files are enough, can be read with a
+text editor, and leave nothing to migrate.
+*Would change if:* agents number in the thousands or records need searching.
+
+**Streamed text is shown but not kept.** With partial messages on, Claude sends
+each piece of text as it is written and then the finished message. Only the
+finished message goes in the record; the pieces would double its size and say
+nothing more.
+
+**A process is up when it prints its first line**, not when the runner says it
+started. A session that cannot be resumed fails after starting and before
+printing.
+
+**The mothership depends on the runner project** for the wire vocabulary, so
+there is one definition of it. The runner starts idle inside the mothership
+unless given a URL. The tests use that to run the real runner link in the test
+VM against the real endpoint.
+
+**The local runner is a separate, detached program** started by the mothership
+(`lib/loopyard/local_runner.ex`) and left running. It owns the processes, so it
+has to outlive a mothership restart.
+
+**One front door.** Loopback by default, a password on every page when it is
+not. No user accounts: there is one owner.
+
 ## Evals
+
+What each row would take to pass, and what has actually been shown. "Real run"
+means real Claude Code on this Mac on 2026-12-01, driven through the pages in a
+browser at 375 px wide. No real phone has been used yet.
 
 | | Scenario | Status |
 |---|---|---|
-| E1 | Server development: change a small Rails app, run tests, show a browser screenshot on a phone. Also on an existing Linux server. | not started |
-| E2 | iOS: build a SwiftUI app, run it in the simulator, show the screenshot, change it, show again. | not started |
-| E3 | macOS: build and launch a native app, show its window. | not started |
-| E4 | Continuity: start a long task, close the browser, reconnect; no lost output, no second execution. | not started |
-| E5 | Account move: two accounts, drain and move mid-task, move while idle, move after a forced stop. | feasibility shown (resume across accounts); not built |
+| E1 | Server development: change a small Rails app, run tests, show a browser screenshot on a phone. Also on an existing Linux server. | **Not run.** Shown in a real run: an agent ran commands and edited files in a folder, and an image it made showed inline. The runner has not been run on Linux. |
+| E2 | iOS: build a SwiftUI app, run it in the simulator, show the screenshot, change it, show again. | **Not run.** |
+| E3 | macOS: build and launch a native app, show its window. | **Not run.** Needs an answer to the Screen Recording question below. |
+| E4 | Continuity: start a long task, close the browser, reconnect; no lost output, no second execution. | **Passed for a mothership restart.** Real run: the mothership was down about 50 s while Claude finished a command; the answer it printed meanwhile arrived once, from the same process, and the open page reconnected and showed it. Tests cover a dropped link and a killed agent server. Restarting the runner ends its processes; the next message resumes the session (real run). |
+| E5 | Account move: two accounts, drain and move mid-task, move while idle, move after a forced stop. | **Mechanism passed, with one sign-in under two names.** Real run: moved mid-task with a note and continued from the right line; moved back while idle. Tests cover "Move now", an account out of quota, and a session that cannot be resumed. Not done: two different accounts, and an account that is really out of quota. |
+
+## Known gaps
+
+- **Input is not acknowledged.** A line written to a link that dies at that
+  instant is recorded as sent and never arrives; the agent then shows "Working"
+  with nothing happening. "Stop the process" and sending again recovers. The
+  fix is to number input the way output is numbered.
+- **A second real account** has not been added, so E5 has not been run across
+  two accounts.
+- **Permission mode** is not Loopyard's to set yet. An agent runs with the
+  machine's own Claude settings; where those ask, the request shows as a card.
+- **No real phone yet.** The iOS keyboard, safe areas and the home-screen app
+  are untested. Reaching it from a phone needs `LOOPYARD_BIND` on a private
+  network address and a password.
+- **Not a service.** It is run with `mix phx.server` in development mode.
+- **The folder picker lists folder names** in the owner's home directory to
+  whoever can open the page.
+- **A conversation shows its last 400 items**; there is no way to scroll
+  further back or search.
+- **Two runner tests are sensitive to timing** and failed about one run in
+  fifteen while this Mac was under very heavy load from other work.
+- **In the move panel on a phone** a long account name is cut short when both
+  buttons show.
 
 ## Deferred
 
 Other machines (VM, Docker, Fly, Linux) and the single-file runner; Codex;
 tunnels to dev servers; the waiting-on-you inbox and push; automatic account
-rotation; a sub-agent tree beyond nested rows; moving an agent between machines.
+rotation; a sub-agent tree beyond nested rows; moving an agent between
+machines; a guided `claude setup-token` sign-in.
 
 ## Open questions
 
-- Does resume across accounts hold for long sessions, the larger models and a
-  session stopped mid tool call?
-- Screenshots that need macOS Screen Recording permission: which process must be
-  granted it when the runner is started by launchd.
+- Does resume across accounts hold for long sessions and the larger models?
+- Screenshots that need macOS Screen Recording permission: which process must
+  be granted it when the runner is started detached by the mothership.
 - Does a copied, unsigned single-file runner run on macOS without a quarantine
   prompt.
 
 ## Next action
 
-Build the first slice: this Mac, one account, the runner as its own process, and
-a phone chat that shows screenshots. Then a second account and the account move.
+1. Add a second account (`claude setup-token`, paste it on the Accounts page)
+   and run E5 across two real accounts.
+2. Number and acknowledge input.
+3. Reach it from a real phone and run E1.
+4. E3, then E2, once the Screen Recording question is answered.
 
 ## How to run
 
-Not runnable yet. This section is filled in with the first slice.
+```bash
+mix setup
+```
+
+```bash
+mix phx.server
+```
+
+Then open http://localhost:4040. `mix setup` fetches dependencies for the app
+and the runner and builds the page assets. The mothership starts its own runner
+for this machine (log: `~/.loopyard2/runner.log`). Add an account on the
+Accounts page, make an agent, send it a message.
+
+In a checkout where another server holds `_build`, put
+`MIX_BUILD_PATH=$PWD/_build/dev` in front of both commands.
+
+| Setting | Default | |
+|---|---|---|
+| `LOOPYARD_PORT` | 4040 | |
+| `LOOPYARD_HOME` | `~/.loopyard2` | accounts, tokens, machines, every agent's record |
+| `LOOPYARD_BIND` | 127.0.0.1 | an address on a private network to reach it from a phone; needs the next one |
+| `LOOPYARD_PASSWORD` | none | asked for on every page (user `loopyard`) |
+
+Another machine: add it on the Machines page, which shows a join token once
+and the command to start a runner there with it.
+
+Tests:
+
+```bash
+mix test
+```
+
+```bash
+cd runner && mix test
+```
