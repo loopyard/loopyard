@@ -142,6 +142,22 @@ defmodule Loopyard.Agents.Server do
 
   def handle_call(:summary, _from, state), do: {:reply, summary(state), state}
 
+  # One sub-agent or background command: the call that started it and what
+  # was done inside it. Read from the conversation; nothing more is kept.
+  def handle_call({:task, tool}, _from, state) do
+    reply =
+      case Transcript.get(state.transcript, "t:" <> tool) do
+        %{task: %{} = task} = head ->
+          items = Enum.filter(Transcript.list(state.transcript), &Reader.part_of?(&1, tool, task))
+          Map.merge(summary(state), %{head: head, items: items})
+
+        _ ->
+          nil
+      end
+
+    {:reply, reply, state}
+  end
+
   def handle_call({:send, text, images}, _from, state) do
     state = %{state | at: Loopyard.now()} |> say(Claude.user(text, images)) |> publish()
     {:reply, :ok, state}
@@ -704,7 +720,7 @@ defmodule Loopyard.Agents.Server do
         # Between turns is not the same as nothing going on: Claude may have
         # left a command running in the background and be waiting for it. That
         # dies with the process, so Claude is told afterwards.
-        busy? = state.phase == :working or map_size(state.reader.background) > 0
+        busy? = state.phase == :working or Reader.background(state.reader) != []
         stop_for_move(%{state | move: %{move | continue: busy?}})
     end
   end
@@ -722,7 +738,7 @@ defmodule Loopyard.Agents.Server do
       state.move
       | stage: :stopping,
         interrupted: Map.values(state.reader.running),
-        background: Map.values(state.reader.background)
+        background: Reader.background(state.reader)
     }
 
     timed(%{state | phase: :stopping}, move, @stop_ms)
@@ -811,7 +827,8 @@ defmodule Loopyard.Agents.Server do
       models: state.models,
       model_now: state.model_now,
       # What each finished turn cost, newest first (`Loopyard.Claude.Reader`).
-      spent: state.reader.spent
+      spent: state.reader.spent,
+      going: Reader.going(state.reader)
     }
 
   defp save(state, %Agent{} = agent), do: %{state | agent: Store.put(agent)}
@@ -825,7 +842,7 @@ defmodule Loopyard.Agents.Server do
       at: state.at,
       queued: map_size(state.reader.pending),
       # Commands Claude left running after its turn ended.
-      background: map_size(state.reader.background)
+      background: length(Reader.background(state.reader))
     }
   end
 

@@ -6,6 +6,32 @@ defmodule LoopyardWeb.Chat do
   """
   use LoopyardWeb, :html
 
+  attr :id, :string, required: true
+  attr :items, :any, required: true, doc: "a LiveView stream of items"
+  attr :agent_id, :string, required: true
+  attr :accounts, :list, default: []
+  slot :inner_block, doc: "what to say while there is nothing"
+
+  @doc "A run of items, newest last, kept up to date in place."
+  def items(assigns) do
+    ~H"""
+    <div id={@id} phx-update="stream" class="space-y-4">
+      <p
+        id={@id <> "-empty"}
+        class="hidden text-body text-neutral-500 only:block dark:text-neutral-400"
+      >
+        {render_slot(@inner_block)}
+      </p>
+      <div :for={{dom_id, item} <- @items} id={dom_id}>
+        <.item item={item} agent_id={@agent_id} accounts={@accounts} />
+      </div>
+    </div>
+    """
+  end
+
+  @doc "The id an item takes in the page."
+  def dom_id(%{id: id}), do: "i-" <> String.replace(id, ~r/[^A-Za-z0-9_-]/, "-")
+
   attr :item, :map, required: true
   attr :agent_id, :string, required: true
   attr :accounts, :list, default: []
@@ -55,12 +81,17 @@ defmodule LoopyardWeb.Chat do
           >{@item.output}</pre>
         </div>
       </details>
-      <p
+      <%!-- A sub-agent or a background command has a page of its own. --%>
+      <.link
         :if={@item.task && @item.task[:shown] != false}
-        class="px-3 pt-1 text-meta text-neutral-500 dark:text-neutral-400"
+        navigate={~p"/agents/#{@agent_id}/tasks/#{String.replace_prefix(@item.id, "t:", "")}"}
+        class="focus-ring flex min-h-11 items-center gap-2 rounded-lg px-3 text-meta hover:bg-black/5 dark:hover:bg-white/10"
       >
-        {task_line(@item.task)}
-      </p>
+        <span class="min-w-0 flex-1 truncate text-neutral-500 dark:text-neutral-400">
+          {task_line(@item.task)}
+        </span>
+        <span class="flex-none text-brand-iris dark:text-brand-iris-bright">Open ›</span>
+      </.link>
       <.images images={@item.images} agent_id={@agent_id} />
     </div>
     """
@@ -236,14 +267,8 @@ defmodule LoopyardWeb.Chat do
   # Claude was told about it says everything.
   defp task_line(%{summary: summary}) when is_binary(summary), do: summary
 
-  defp task_line(task) do
-    who =
-      if task[:agent] == false,
-        do: "In the background",
-        else: "Sub-agent" <> if(task[:type], do: " (#{task[:type]})", else: "")
-
-    "#{who}: #{task[:description]} · #{task[:status]}"
-  end
+  defp task_line(task),
+    do: "#{task_kind(task)}: #{task[:description]} · #{task |> task_words() |> elem(0)}"
 
   defp closed(:answered), do: "Answered."
   defp closed(:allowed), do: "Allowed."

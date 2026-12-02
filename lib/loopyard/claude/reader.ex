@@ -31,7 +31,12 @@ defmodule Loopyard.Claude.Reader do
             running: %{},
             asks: MapSet.new(),
             tasks: %{},
-            background: %{},
+            # Every task not yet over (a sub-agent or a command): task =>
+            # `%{tool: id or nil, description: text, agent: boolean,
+            # background: boolean}`. One in the background outlives its turn.
+            open: %{},
+            # When the entry being read was written.
+            at: nil,
             turn_open: false,
             proc: :none,
             # A person's messages not yet handed to any process: entry => message.
@@ -53,7 +58,7 @@ defmodule Loopyard.Claude.Reader do
 
   @doc "Read one entry of the record."
   def read(%__MODULE__{} = r, %{"k" => "out", "m" => %{} = m} = entry),
-    do: out(r |> up() |> spend(m, entry["t"]), m)
+    do: out(%{r | at: entry["t"]} |> up() |> spend(m, entry["t"]), m)
 
   def read(%__MODULE__{} = r, %{"k" => "raw"}), do: {up(r), []}
   def read(%__MODULE__{} = r, %{"k" => "in", "m" => %{} = m} = entry), do: sent(r, m, entry)
@@ -67,7 +72,7 @@ defmodule Loopyard.Claude.Reader do
   def read(%__MODULE__{} = r, %{"k" => "taken", "x" => x}) when is_integer(x),
     do: {%{r | flying: Map.reject(r.flying, fn {n, _} -> n <= x end)}, []}
 
-  def read(%__MODULE__{} = r, %{"k" => "note"} = entry), do: note(r, entry)
+  def read(%__MODULE__{} = r, %{"k" => "note"} = entry), do: note(%{r | at: entry["t"]}, entry)
   def read(%__MODULE__{} = r, _entry), do: {r, []}
 
   # A line handed to the process that is up stays here until the runner says
@@ -90,6 +95,33 @@ defmodule Loopyard.Claude.Reader do
     do: %{r | proc: :running}
 
   defp up(r), do: r
+
+  @doc "What Claude has left running in the background, each in a line."
+  def background(%__MODULE__{open: open}),
+    do: for({_id, %{background: true, description: text}} <- open, do: String.slice(text, 0, 200))
+
+  @doc """
+  The sub-agents and background commands going on now, each with the id of
+  the call that started it: `%{tool: id, description: text, agent: boolean}`.
+  """
+  def going(%__MODULE__{open: open}) do
+    for {_id, %{tool: tool} = task} <- open,
+        is_binary(tool),
+        task.agent or task.background,
+        do: Map.take(task, [:tool, :description, :agent])
+  end
+
+  @doc """
+  Whether an item belongs on a task's own page: what a sub-agent said and
+  did, or a later call about that task (reading a background command's
+  output, stopping it). `tool` is the id of the call that started the task.
+  """
+  def part_of?(%{parent: tool}, tool, _task) when is_binary(tool), do: true
+
+  def part_of?(%{kind: :tool, input: %{} = input}, _tool, %{id: id}) when is_binary(id),
+    do: id in [input["task_id"], input["bash_id"], input["shell_id"]]
+
+  def part_of?(_item, _tool, _task), do: false
 
   # --- what it cost ---
 
@@ -204,17 +236,31 @@ defmodule Loopyard.Claude.Reader do
        )
        when is_binary(tool) do
     fields = %{
+      id: task,
       description: m["description"],
       type: m["subagent_type"],
+      prompt: m["prompt"],
       # A sub-agent, or a command Claude left running in the background. An
       # ordinary command is a task too, and says nothing its row does not.
       agent: m["task_type"] != "local_bash",
       shown: m["task_type"] != "local_bash" or m["is_backgrounded"] == true,
       status: "running",
-      summary: nil
+      summary: nil,
+      at: r.at,
+      ended: nil,
+      usage: nil
     }
 
-    {%{r | tasks: Map.put(r.tasks, task, tool)}, [{:patch, "t:" <> tool, %{task: fields}}]}
+    open =
+      Map.put(r.open, task, %{
+        tool: tool,
+        description: fields.description,
+        agent: fields.agent,
+        background: m["is_backgrounded"] == true
+      })
+
+    {%{r | tasks: Map.put(r.tasks, task, tool), open: open},
+     [{:patch, "t:" <> tool, %{task: fields}}]}
   end
 
   defp out(r, %{
@@ -223,22 +269,41 @@ defmodule Loopyard.Claude.Reader do
          "task_id" => task,
          "patch" => %{"status" => status}
        }),
-       do: {r, task_op(r, task, %{status: status})}
+       do: task_op(r, task, %{status: status})
 
   defp out(r, %{"type" => "system", "subtype" => "task_notification", "task_id" => task} = m),
-    do: {r, task_op(r, task, %{status: m["status"], summary: m["summary"]})}
+    do: task_op(r, task, %{status: m["status"], summary: m["summary"], usage: m["usage"]})
 
   # The whole list of what Claude has left running in the background, sent
   # whenever it changes. A turn can end with these still going: the process
   # looks idle and is not.
   defp out(r, %{"type" => "system", "subtype" => "background_tasks_changed", "tasks" => tasks})
        when is_list(tasks) do
-    background =
-      for %{"task_id" => id} = task <- tasks, into: %{} do
-        {id, String.slice(task["description"] || "a background task", 0, 200)}
+    listed = Map.new(for %{"task_id" => id} = task <- tasks, do: {id, task})
+
+    known =
+      Map.new(r.open, fn {id, task} -> {id, %{task | background: is_map_key(listed, id)}} end)
+
+    open =
+      for {id, task} <- listed, not is_map_key(known, id), into: known do
+        {id,
+         %{
+           tool: r.tasks[id],
+           description: task["description"] || "a background task",
+           agent: task["task_type"] != "local_bash",
+           background: true
+         }}
       end
 
-    {%{r | background: background}, []}
+    # A command that went to the background after it started has something
+    # to say under its row from now on.
+    shown =
+      for {id, %{tool: tool, background: true}} <- open,
+          is_binary(tool),
+          not match?(%{background: true}, r.open[id]),
+          do: {:merge, "t:" <> tool, :task, %{shown: true}}
+
+    {%{r | open: open}, shown}
   end
 
   defp out(
@@ -437,11 +502,33 @@ defmodule Loopyard.Claude.Reader do
     end
   end
 
+  # A task changed. One that is over is no longer among the open ones, and
+  # keeps the time it ended.
   defp task_op(r, task, fields) do
+    over? = is_binary(fields[:status]) and fields[:status] not in ["running", "pending"]
+
+    fields =
+      if over? and is_map_key(r.open, task), do: Map.put(fields, :ended, r.at), else: fields
+
+    r = if over?, do: %{r | open: Map.delete(r.open, task)}, else: r
+
     case r.tasks[task] do
-      nil -> []
-      tool -> [{:merge, "t:" <> tool, :task, Map.reject(fields, fn {_k, v} -> is_nil(v) end)}]
+      nil ->
+        {r, []}
+
+      tool ->
+        {r, [{:merge, "t:" <> tool, :task, Map.reject(fields, fn {_k, v} -> is_nil(v) end)}]}
     end
+  end
+
+  # The process they ran in is gone, so they are too, whatever was last said.
+  defp close_tasks(r) do
+    ops =
+      for {_task, %{tool: tool}} <- r.open,
+          is_binary(tool),
+          do: {:merge, "t:" <> tool, :task, %{status: "stopped", ended: r.at}}
+
+    {%{r | open: %{}}, ops}
   end
 
   defp usage(%{} = usage, nil) do
@@ -488,8 +575,10 @@ defmodule Loopyard.Claude.Reader do
 
   # --- what Loopyard itself did or saw ---
 
-  defp note(r, %{"e" => "starting"}),
-    do: {%{grounded(r) | proc: :starting, background: %{}}, []}
+  defp note(r, %{"e" => "starting"}) do
+    {r, ops} = close_tasks(r)
+    {%{grounded(r) | proc: :starting}, ops}
+  end
 
   defp note(r, %{"e" => "started"} = entry) do
     item =
@@ -584,17 +673,18 @@ defmodule Loopyard.Claude.Reader do
     texts =
       for {{mid, index}, _text} <- r.live, do: {:patch, "m:#{mid}:#{index}", %{streaming: false}}
 
+    {r, tasks} = close_tasks(r)
+
     r = %{
       grounded(r)
       | proc: :none,
         turn_open: false,
         running: %{},
-        background: %{},
         asks: MapSet.new(),
         live: %{}
     }
 
-    {r, tools ++ asks ++ texts ++ ops ++ [{:turn, :closed}]}
+    {r, tools ++ asks ++ tasks ++ texts ++ ops ++ [{:turn, :closed}]}
   end
 
   defp note_item(id, tone, text, detail, entry),

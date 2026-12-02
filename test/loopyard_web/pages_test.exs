@@ -100,7 +100,7 @@ defmodule LoopyardWeb.PagesTest do
 
     # A command left running after the turn is not "Ready".
     say(view, "bg build")
-    shows(view, "Running in the background")
+    shows(view, "In the background")
     # What the account has left shows in the bar once Claude has reported it.
     shows(view, "50%")
   end
@@ -229,6 +229,40 @@ defmodule LoopyardWeb.PagesTest do
     shows(second, "echo: token tok-a-")
     # The tab of a window left open says what its agent is doing.
     eventually(fn -> page_title(second) =~ "watched · Ready" end, "the tab's title")
+  end
+
+  test "a background command has a page of its own, linked from the agent, that follows it",
+       %{conn: conn} = ctx do
+    {agent, view, _html} = open_agent(conn, ctx, %{"name" => "builder"})
+    say(view, "bg please")
+    shows(view, "it runs in the background")
+
+    # The agent's page lists what is going on inside it, each a link.
+    eventually(fn -> has_element?(view, "#going a") end, "the list of what is going on")
+    [path] = Regex.run(~r"/agents/#{agent.id}/tasks/tool_[A-Za-z0-9_]+", render(view))
+
+    {:ok, task, html} = live(conn, path)
+    assert html =~ "builder · background command"
+    assert html =~ "$ sleep 600"
+    assert page_title(task) =~ "sleep 600 · Running"
+
+    # Stopping the agent's process ends what ran inside it, and the page says so.
+    :ok = Loopyard.Agents.stop(agent.id)
+
+    eventually(
+      fn -> page_title(task) =~ "sleep 600 · Stopped" end,
+      "the task's page saying it stopped"
+    )
+
+    eventually(fn -> not has_element?(view, "#going a") end, "nothing going on any more")
+  end
+
+  test "a task that is not there sends you back to its agent", %{conn: conn} = ctx do
+    agent = agent(ctx)
+
+    assert {:error, {:live_redirect, %{to: to}}} = live(conn, ~p"/agents/#{agent.id}/tasks/nope")
+    assert to == ~p"/agents/#{agent.id}"
+    assert {:error, {:live_redirect, %{to: "/"}}} = live(conn, "/agents/nope/tasks/nope")
   end
 
   test "the fleet page follows an agent: its status, its process, what it spent",

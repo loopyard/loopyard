@@ -45,6 +45,104 @@ defmodule LoopyardWeb.UI do
     """
   end
 
+  attr :back, :string, required: true, doc: "where the ‹ goes"
+  attr :back_label, :string, required: true
+  attr :title, :string, required: true
+  attr :facts, :string, default: nil
+  attr :flash, :map, default: %{}
+  attr :follow, :boolean, default: true, doc: "keep to the newest as it arrives"
+  slot :status, doc: "beside the title"
+  slot :action, doc: "at the end of the bar"
+  slot :under, doc: "under the bar, still pinned"
+  slot :inner_block, required: true
+  slot :foot, doc: "pinned to the bottom"
+
+  @doc """
+  A page about one thing going on (an agent, a sub-agent): the bar and the
+  foot stay put and only the middle scrolls, keeping to the newest.
+  """
+  def focus(assigns) do
+    ~H"""
+    <div class="flex h-dvh flex-col">
+      <header class="z-20 flex-none border-b border-black/10 bg-brand-paper safe-area-top dark:border-white/10 dark:bg-brand-ink">
+        <div class="mx-auto flex min-h-14 max-w-3xl items-center gap-1 px-1">
+          <.link
+            navigate={@back}
+            class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center text-lead"
+            aria-label={@back_label}
+          >‹</.link>
+          <div class="min-w-0 flex-1 py-1">
+            <p class="flex items-center gap-2">
+              <span class="truncate text-body font-semibold">{@title}</span>
+              {render_slot(@status)}
+            </p>
+            <%!-- Facts wrap on a narrow screen: the last of them matters as much as the first. --%>
+            <p :if={@facts} class="break-words text-meta text-neutral-500 dark:text-neutral-400">
+              {@facts}
+            </p>
+          </div>
+          {render_slot(@action)}
+        </div>
+        {render_slot(@under)}
+      </header>
+      <div
+        id="conversation"
+        phx-hook={@follow && "Scroll"}
+        class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+      >
+        <div class="mx-auto max-w-3xl px-3 py-4">
+          <.flash_line flash={@flash} />
+          {render_slot(@inner_block)}
+        </div>
+      </div>
+      {render_slot(@foot)}
+    </div>
+    """
+  end
+
+  attr :agent_id, :string, required: true
+  attr :going, :list, required: true
+
+  @doc """
+  The sub-agents and background commands going on inside an agent, each a
+  link to its own page. Sits under a `focus` bar, on the bar's own columns.
+  """
+  def going(assigns) do
+    ~H"""
+    <div :if={@going != []} id="going" class="border-t border-black/10 dark:border-white/10">
+      <ul class="mx-auto max-w-3xl px-1">
+        <li :for={task <- @going}>
+          <.link
+            navigate={"/agents/#{@agent_id}/tasks/#{task.tool}"}
+            class="focus-ring flex min-h-11 items-center gap-1 rounded-lg text-meta hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <span class="inline-flex min-w-11 flex-none justify-center text-brand-iris dark:text-brand-iris-bright">
+              <Brand.mark class="h-4 w-4" animated />
+            </span>
+            <span class="flex-none font-semibold">{task_kind(task)}</span>
+            <span class="min-w-0 flex-1 truncate pr-3 text-neutral-500 dark:text-neutral-400">
+              {task.description}
+            </span>
+          </.link>
+        </li>
+      </ul>
+    </div>
+    """
+  end
+
+  @doc "What a task is, in a word or two."
+  def task_kind(%{agent: false}), do: "Background command"
+  def task_kind(%{type: type}) when is_binary(type), do: "Sub-agent (#{type})"
+  def task_kind(_), do: "Sub-agent"
+
+  @doc "How a task stands: the word and its tone."
+  def task_words(%{status: "running"}), do: {"Running", :live}
+  def task_words(%{status: "pending"}), do: {"Starting", :live}
+  def task_words(%{status: "completed"}), do: {"Done", :good}
+  def task_words(%{status: "failed"}), do: {"Failed", :bad}
+  def task_words(%{status: status}) when status in ["killed", "stopped"], do: {"Stopped", :quiet}
+  def task_words(_), do: {"Over", :quiet}
+
   defp width(true), do: "max-w-7xl"
   defp width(false), do: "max-w-3xl"
 
@@ -176,7 +274,14 @@ defmodule LoopyardWeb.UI do
   def status(assigns) do
     {label, tone} = status_words(assigns.status, assigns.account)
     assigns = assign(assigns, label: label, tone: tone)
+    ~H|<.state label={@label} tone={@tone} />|
+  end
 
+  attr :label, :string, required: true
+  attr :tone, :atom, required: true
+
+  @doc "A state in a word, with its mark and colour."
+  def state(assigns) do
     ~H"""
     <span class={[
       "inline-flex items-center gap-1.5 whitespace-nowrap text-meta font-medium",
@@ -198,7 +303,7 @@ defmodule LoopyardWeb.UI do
   def status_words(%{phase: :stopping}, _), do: {"Stopping", :warn}
 
   def status_words(%{phase: :ready, background: n}, _) when n > 0,
-    do: {"Running in the background", :live}
+    do: {"In the background", :live}
 
   def status_words(%{phase: :ready}, _), do: {"Ready", :good}
   def status_words(%{queued: n}, _) when n > 0, do: {"Waiting to start", :warn}

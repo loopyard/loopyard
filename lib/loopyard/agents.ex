@@ -125,6 +125,9 @@ defmodule Loopyard.Agents do
   @doc "The same without the conversation: for a screen that already has it."
   def summary(id), do: call(id, :summary)
 
+  @doc "One sub-agent or background command of an agent, by the id of the call that started it, or nil."
+  def task(id, tool), do: call(id, {:task, tool})
+
   @doc "Say something to an agent. `images` are `%{media_type:, data:}` with base64 data."
   def send_message(id, text, images \\ []), do: call(id, {:send, text, images})
 

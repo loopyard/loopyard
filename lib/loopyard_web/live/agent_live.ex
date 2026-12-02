@@ -45,8 +45,6 @@ defmodule LoopyardWeb.AgentLive do
     end
   end
 
-  defp dom_id(%{id: id}), do: "i-" <> String.replace(id, ~r/[^A-Za-z0-9_-]/, "-")
-
   defp summary(socket, view) do
     assign(socket,
       agent: view.agent,
@@ -54,6 +52,7 @@ defmodule LoopyardWeb.AgentLive do
       meter: view.meter,
       models: view.models,
       model_now: view.model_now,
+      going: view.going,
       # A window left open says what its agent is doing in its tab.
       page_title: "#{view.agent.name} · #{view.status |> status_words() |> elem(0)}"
     )
@@ -182,34 +181,28 @@ defmodule LoopyardWeb.AgentLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="flex h-dvh flex-col">
-      <header class="z-20 flex-none border-b border-black/10 bg-brand-paper safe-area-top dark:border-white/10 dark:bg-brand-ink">
-        <div class="mx-auto flex min-h-14 max-w-3xl items-center gap-1 px-1">
-          <.link
-            navigate={~p"/"}
-            class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center text-lead"
-            aria-label="All agents"
-          >‹</.link>
-          <div class="min-w-0 flex-1 py-1">
-            <p class="flex items-center gap-2">
-              <span class="truncate text-body font-semibold">{@agent.name}</span>
-              <.status status={@status} />
-            </p>
-            <p class="truncate text-meta text-neutral-500 dark:text-neutral-400">
-              {facts(assigns)}
-            </p>
-          </div>
-          <button
-            type="button"
-            phx-click="panel"
-            aria-expanded={to_string(@panel)}
-            aria-controls="panel"
-            class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center text-lead"
-            aria-label="Agent settings"
-          >
-            ⋯
-          </button>
-        </div>
+    <.focus
+      back={~p"/"}
+      back_label="All agents"
+      title={@agent.name}
+      facts={facts(assigns)}
+      flash={@flash}
+    >
+      <:status><.status status={@status} /></:status>
+      <:action>
+        <button
+          type="button"
+          phx-click="panel"
+          aria-expanded={to_string(@panel)}
+          aria-controls="panel"
+          class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center text-lead"
+          aria-label="Agent settings"
+        >
+          ⋯
+        </button>
+      </:action>
+      <:under>
+        <.going agent_id={@id} going={@going} />
         <.panel
           :if={@panel}
           agent={@agent}
@@ -218,93 +211,70 @@ defmodule LoopyardWeb.AgentLive do
           models={@models}
           model_now={@model_now}
         />
-      </header>
-
-      <div
-        id="conversation"
-        phx-hook="Scroll"
-        class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-      >
-        <div class="mx-auto max-w-3xl px-3 py-4">
-          <p
-            :if={msg = Phoenix.Flash.get(@flash, :error)}
-            role="alert"
-            class="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-body text-brand-rose dark:bg-rose-950/40 dark:text-brand-rose-bright"
-          >
-            {msg}
-          </p>
-          <div id="items" phx-update="stream" class="space-y-4">
+      </:under>
+      <.items id="items" items={@streams.items} agent_id={@id} accounts={@accounts}>
+        Nothing yet. Claude starts in <span class="font-mono">{@agent.folder}</span>
+        when you send the first message.
+      </.items>
+      <:foot>
+        <form
+          id="composer"
+          phx-hook="Composer"
+          phx-change="validate"
+          phx-submit="send"
+          data-agent={@id}
+          class="flex-none border-t border-black/10 bg-brand-paper pb-safe dark:border-white/10 dark:bg-brand-ink"
+        >
+          <div class="mx-auto max-w-3xl px-3 pt-2">
+            <div :if={@uploads.images.entries != []} class="flex flex-wrap gap-2 pb-2">
+              <div :for={entry <- @uploads.images.entries} class="relative">
+                <.live_img_preview entry={entry} class="h-16 w-16 rounded-lg object-cover" />
+                <button
+                  type="button"
+                  phx-click="drop_image"
+                  phx-value-ref={entry.ref}
+                  class="focus-ring tap-target absolute -right-2 -top-2 h-6 w-6 rounded-full bg-neutral-900 text-meta text-white"
+                  aria-label="Remove image"
+                >
+                  ×
+                </button>
+                <p
+                  :for={error <- upload_errors(@uploads.images, entry)}
+                  class="text-meta text-brand-rose"
+                >
+                  {upload_error(error)}
+                </p>
+              </div>
+            </div>
             <p
-              id="items-empty"
-              class="hidden text-body text-neutral-500 only:block dark:text-neutral-400"
+              :for={error <- upload_errors(@uploads.images)}
+              class="pb-2 text-meta text-brand-rose"
             >
-              Nothing yet. Claude starts in <span class="font-mono">{@agent.folder}</span>
-              when you send the first message.
+              {upload_error(error)}
             </p>
-            <div :for={{dom_id, item} <- @streams.items} id={dom_id}>
-              <.item item={item} agent_id={@id} accounts={@accounts} />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <form
-        id="composer"
-        phx-hook="Composer"
-        phx-change="validate"
-        phx-submit="send"
-        data-agent={@id}
-        class="flex-none border-t border-black/10 bg-brand-paper pb-safe dark:border-white/10 dark:bg-brand-ink"
-      >
-        <div class="mx-auto max-w-3xl px-3 pt-2">
-          <div :if={@uploads.images.entries != []} class="flex flex-wrap gap-2 pb-2">
-            <div :for={entry <- @uploads.images.entries} class="relative">
-              <.live_img_preview entry={entry} class="h-16 w-16 rounded-lg object-cover" />
-              <button
-                type="button"
-                phx-click="drop_image"
-                phx-value-ref={entry.ref}
-                class="focus-ring tap-target absolute -right-2 -top-2 h-6 w-6 rounded-full bg-neutral-900 text-meta text-white"
-                aria-label="Remove image"
+            <div class="flex items-end gap-2">
+              <label
+                class="focus-ring inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg border border-black/15 text-lead dark:border-white/20"
+                aria-label="Attach an image"
               >
-                ×
-              </button>
-              <p
-                :for={error <- upload_errors(@uploads.images, entry)}
-                class="text-meta text-brand-rose"
-              >
-                {upload_error(error)}
-              </p>
+                ＋<.live_file_input upload={@uploads.images} class="sr-only" />
+              </label>
+              <div id="composer-box" phx-update="ignore" class="min-w-0 flex-1">
+                <textarea
+                  name="text"
+                  rows="1"
+                  placeholder="Message"
+                  enterkeyhint="send"
+                  class="focus-ring block max-h-60 min-h-11 w-full resize-none rounded-lg border border-black/15 bg-white px-3 py-2.5 text-body dark:border-white/20 dark:bg-brand-ink-raised"
+                ></textarea>
+              </div>
+              <.button :if={@status.phase == :working} phx-click="interrupt">Stop</.button>
+              <.button type="submit" kind={:primary}>Send</.button>
             </div>
           </div>
-          <p
-            :for={error <- upload_errors(@uploads.images)}
-            class="pb-2 text-meta text-brand-rose"
-          >
-            {upload_error(error)}
-          </p>
-          <div class="flex items-end gap-2">
-            <label
-              class="focus-ring inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg border border-black/15 text-lead dark:border-white/20"
-              aria-label="Attach an image"
-            >
-              ＋<.live_file_input upload={@uploads.images} class="sr-only" />
-            </label>
-            <div id="composer-box" phx-update="ignore" class="min-w-0 flex-1">
-              <textarea
-                name="text"
-                rows="1"
-                placeholder="Message"
-                enterkeyhint="send"
-                class="focus-ring block max-h-60 min-h-11 w-full resize-none rounded-lg border border-black/15 bg-white px-3 py-2.5 text-body dark:border-white/20 dark:bg-brand-ink-raised"
-              ></textarea>
-            </div>
-            <.button :if={@status.phase == :working} phx-click="interrupt">Stop</.button>
-            <.button type="submit" kind={:primary}>Send</.button>
-          </div>
-        </div>
-      </form>
-    </div>
+        </form>
+      </:foot>
+    </.focus>
     """
   end
 

@@ -101,6 +101,8 @@ defmodule Loopyard.Fleet do
       status: look.status,
       model: look.model_now || look.agent.model,
       meter: look.meter,
+      # Sub-agents and background commands going on inside it.
+      going: length(Map.get(look, :going, [])),
       proc: proc,
       health: health(look.status, proc, div(now, 1000)),
       spent: %{

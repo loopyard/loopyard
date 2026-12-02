@@ -339,7 +339,7 @@ defmodule LoopyardWeb.FleetLive do
                     :if={ago(row.status.at)}
                     class="truncate text-meta text-neutral-500 dark:text-neutral-400"
                   >
-                    {ago(row.status.at)}
+                    {ago(row.status.at)}{if row.going > 0, do: " · #{row.going} inside"}
                   </p>
                 </div>
               </div>

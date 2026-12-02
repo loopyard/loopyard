@@ -19,10 +19,10 @@ defmodule Loopyard.Claude.ReaderTest do
       |> Enum.map(fn {line, n} ->
         case Jason.decode!(line) do
           %{"dir" => "out", "msg" => msg} ->
-            %{"k" => "out", "n" => n, "m" => Artifacts.externalize(agent, msg)}
+            %{"k" => "out", "n" => n, "t" => n * 1_000, "m" => Artifacts.externalize(agent, msg)}
 
           %{"dir" => "in", "msg" => msg} ->
-            %{"k" => "in", "n" => n, "d" => true, "m" => msg}
+            %{"k" => "in", "n" => n, "t" => n * 1_000, "d" => true, "m" => msg}
         end
       end)
 
@@ -142,6 +142,16 @@ defmodule Loopyard.Claude.ReaderTest do
              Enum.find(kind(result, :tool), & &1.task)
 
     assert Enum.any?(result.items, &(&1[:parent] == tool))
+
+    # Its own page shows what it was asked, how long it took and what it used.
+    %{task: task} = Enum.find(kind(result, :tool), & &1.task)
+    assert task.prompt =~ "Compute 17*3"
+    assert is_integer(task.at) and is_integer(task.ended) and task.ended >= task.at
+    assert %{"total_tokens" => 15674} = task.usage
+    assert Enum.filter(result.items, &Reader.part_of?(&1, tool, task)) != []
+
+    # Once over it is no longer among what is going on.
+    assert Reader.going(result.reader) == []
   end
 
   test "a command left in the background outlives its turn and is known until it stops" do
@@ -158,10 +168,14 @@ defmodule Loopyard.Claude.ReaderTest do
       end)
 
     refute at_turn_end.turn_open
-    assert Map.values(at_turn_end.background) == ["sleep 70 && echo build-finished"]
+    assert Reader.background(at_turn_end) == ["sleep 70 && echo build-finished"]
+
+    assert [%{tool: "toolu_" <> _, agent: false, description: "sleep 70" <> _}] =
+             Reader.going(at_turn_end)
 
     # The process was then stopped, which Claude reports before it goes.
-    assert result.reader.background == %{}
+    assert Reader.background(result.reader) == []
+    assert Reader.going(result.reader) == []
 
     assert %{task: %{agent: false, shown: true, status: "killed"}} =
              Enum.find(kind(result, :tool), & &1.task)
