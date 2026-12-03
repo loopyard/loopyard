@@ -520,6 +520,31 @@ foot. A page of places is `UI.shell`. A run of conversation items is
 same shell; now both are the one component, so a fix to the layout at any
 width is made once.
 
+**Three columns, as V1 had them.** `UI.focus` takes two optional slots beside
+the middle: `rail` (every agent by group with its status, `UI.agents_rail`,
+288 px, from 768 px up) and `side` (what the page is about, 320 px, from
+1280 px up). The whole page is one screen tall and each column scrolls inside
+itself. Below 1280 px the agent's facts and controls are behind the ⋯ button
+instead, drawn by the same function; below 768 px the list of agents is its
+own page and the bar has a ‹ back to it. The agent page fills both slots; the
+task and watch pages fill neither and are unchanged.
+
+**A new agent asks for a folder and little else.** Typing a few letters
+searches the folders up to three levels under home (`Folders.search`: an
+index kept in memory, refreshed in the background when older than 30 s,
+projects not descended into, eight results); typing a path completes it.
+"Browse folders" is a screen per folder at `/agents/new/browse`. Account,
+machine and model are radio pills (`UI.choice`). Name and group are not asked:
+the name is the folder's, and both are changed later from the agent's page.
+Arrow keys through the results are the `Picker` hook, the third
+piece of JavaScript.
+
+**Whether tool output is folded is a setting, not a state of the page.**
+"Tool output: Folded / Always shown" on the agent's page is kept in
+`settings.json` in Loopyard's home (`Loopyard.Settings`) and applies to every
+agent. Shown, each tool card is a `<details open>` from the server; nothing
+in the browser remembers it.
+
 **One typeface: the system sans.** The first screens of V2 were set in a
 serif, following a stale comment in the Tailwind config. V1 used the system
 sans and so does V2 now, set once on `<body>`; mono is for commands, paths and
@@ -619,6 +644,11 @@ browser at 375 px wide. No real phone has been used yet.
   machine's runner only.
 - **The folder picker lists folder names** in the owner's home directory to
   whoever can open the page.
+- **"Always shown" covers the agent's page only.** A task's page and a watch
+  link still fold tool output.
+- **The agent's side column says what it is, not what it has been doing.**
+  There is no activity over time yet, and sub-agents and background commands
+  are still only in the strip under the bar.
 - **A conversation shows its last 400 items**; there is no way to scroll
   further back or search.
 - **Some tests are sensitive to timing.** With this Mac's load average near

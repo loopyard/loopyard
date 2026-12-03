@@ -11,6 +11,7 @@ defmodule LoopyardWeb.Chat do
   attr :base, :string, required: true, doc: "the address everything here hangs off"
   attr :watching, :boolean, default: false, doc: "show, with nothing to press"
   attr :accounts, :list, default: []
+  attr :open, :boolean, default: false, doc: "show what each tool was given and gave back"
   slot :inner_block, doc: "what to say while there is nothing"
 
   @doc "A run of items, newest last, kept up to date in place."
@@ -24,7 +25,7 @@ defmodule LoopyardWeb.Chat do
         {render_slot(@inner_block)}
       </p>
       <div :for={{dom_id, item} <- @items} id={dom_id}>
-        <.item item={item} base={@base} watching={@watching} accounts={@accounts} />
+        <.item item={item} base={@base} watching={@watching} accounts={@accounts} open={@open} />
       </div>
     </div>
     """
@@ -37,6 +38,7 @@ defmodule LoopyardWeb.Chat do
   attr :base, :string, required: true
   attr :watching, :boolean, default: false
   attr :accounts, :list, default: []
+  attr :open, :boolean, default: false
 
   def item(%{item: %{kind: :user}} = assigns) do
     ~H"""
@@ -67,7 +69,10 @@ defmodule LoopyardWeb.Chat do
   def item(%{item: %{kind: :tool}} = assigns) do
     ~H"""
     <div class={nested(@item)}>
-      <details class="group rounded-lg border border-black/10 dark:border-white/10">
+      <details
+        open={assigns[:open]}
+        class="group rounded-lg border border-black/10 dark:border-white/10"
+      >
         <summary class="focus-ring flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-meta">
           <.tool_mark status={@item.status} />
           <span class="font-semibold">{tool_name(@item)}</span>

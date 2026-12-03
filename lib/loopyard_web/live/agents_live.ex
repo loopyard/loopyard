@@ -115,13 +115,6 @@ defmodule LoopyardWeb.AgentsLive do
 
   def handle_info(_changed, socket), do: {:noreply, load(socket)}
 
-  # Agents under their group label; the ones without a group come first.
-  defp grouped(agents) do
-    agents
-    |> Enum.group_by(&(&1.group || ""))
-    |> Enum.sort_by(fn {group, _} -> {group != "", String.downcase(group)} end)
-  end
-
   defp account_name(accounts, id),
     do: Enum.find_value(accounts, "no account", &(&1.id == id && &1.name))
 
@@ -313,7 +306,7 @@ defmodule LoopyardWeb.AgentsLive do
         No agents yet. An agent is one conversation with Claude Code, working in a folder on one of your accounts.
       </p>
       <section
-        :for={{group, agents} <- grouped(@agents)}
+        :for={{group, agents} <- by_group(@agents)}
         class="pt-6 first:pt-0"
         id={"group-" <> if(group == "", do: "none", else: group)}
       >

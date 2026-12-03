@@ -102,6 +102,14 @@ defmodule LoopyardWeb.PagesTest do
 
     say(view, "hello from the page")
     shows(view, "hello from the page")
+
+    # The other agents are down the left, this one marked; a tool's input and
+    # output are folded until the owner says to always show them.
+    assert has_element?(view, ~s(nav[aria-label=Agents] a[aria-current=page]), name)
+    refute has_element?(view, "#items details[open]")
+    view |> form("#open-tools-side", %{open: "true"}) |> render_change()
+    assert Loopyard.Settings.get("open_tools") == true
+    on_exit(fn -> Loopyard.Settings.put("open_tools", false) end)
     shows(view, "echo: token tok-a-")
     shows(view, ctx.a.name)
 
@@ -173,7 +181,10 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, "#panel")
     assert render(view) =~ "Move now"
 
-    view |> element("button[phx-value-to='#{ctx.b.id}'][phx-value-mode=drain]") |> render_click()
+    view
+    |> element("#panel button[phx-value-to='#{ctx.b.id}'][phx-value-mode=drain]")
+    |> render_click()
+
     shows(view, "Moved from #{ctx.a.name} to #{ctx.b.name}.")
     shows(view, "token tok-b-")
     assert Agents.get(agent.id).account_id == ctx.b.id

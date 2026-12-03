@@ -56,6 +56,8 @@ defmodule LoopyardWeb.UI do
   slot :under, doc: "under the bar, still pinned"
   slot :inner_block, required: true
   slot :foot, doc: "pinned to the bottom"
+  slot :rail, doc: "a column on the left, from a tablet's width up: where else to go"
+  slot :side, doc: "a column on the right, on a wide screen: about what is in the middle"
 
   @doc """
   A page about one thing going on (an agent, a sub-agent): the bar and the
@@ -63,46 +65,137 @@ defmodule LoopyardWeb.UI do
   """
   def focus(assigns) do
     ~H"""
-    <div class="flex h-dvh flex-col">
-      <header class="z-20 flex-none border-b border-black/10 bg-brand-paper safe-area-top dark:border-white/10 dark:bg-brand-ink">
-        <div class="mx-auto flex min-h-14 max-w-3xl items-center gap-1 px-1">
-          <.link
-            :if={@back}
-            navigate={@back}
-            class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center text-lead"
-            aria-label={@back_label}
-          >‹</.link>
-          <%!-- With no way back the mark holds the same column, so the title stays put. --%>
-          <span :if={!@back} class="inline-flex min-h-11 min-w-11 items-center justify-center">
-            <Brand.mark class="h-6 w-6" />
-          </span>
-          <div class="min-w-0 flex-1 py-1 pr-2">
-            <p class="flex items-center gap-2">
-              <span class="truncate text-body font-semibold">{@title}</span>
-              {render_slot(@status)}
-            </p>
-            <%!-- Facts wrap on a narrow screen: the last of them matters as much as the first. --%>
-            <p :if={@facts} class="break-words text-meta text-neutral-500 dark:text-neutral-400">
-              {@facts}
-            </p>
-          </div>
-          {render_slot(@action)}
-        </div>
-        {render_slot(@under)}
-      </header>
-      <div
-        id="conversation"
-        phx-hook={@follow && "Scroll"}
-        class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+    <%!-- One, two or three columns by width. A phone has the middle only: its
+    way to the left column is the ‹, its way to the right one is the page's
+    own. Each column scrolls by itself; the window never does. --%>
+    <div class="flex h-dvh">
+      <aside
+        :if={@rail != []}
+        class="hidden w-72 flex-none flex-col overflow-y-auto overscroll-contain border-r border-black/10 bg-brand-paper-shade safe-area-top md:flex dark:border-white/10 dark:bg-brand-ink-raised"
       >
-        <div class="mx-auto max-w-3xl px-3 py-4">
-          <.flash_line flash={@flash} />
-          {render_slot(@inner_block)}
+        {render_slot(@rail)}
+      </aside>
+      <div class="flex min-w-0 flex-1 flex-col">
+        <header class="z-20 flex-none border-b border-black/10 bg-brand-paper safe-area-top dark:border-white/10 dark:bg-brand-ink">
+          <div class="mx-auto flex min-h-14 max-w-3xl items-center gap-1 px-1">
+            <.link
+              :if={@back}
+              navigate={@back}
+              class={[
+                "focus-ring min-h-11 min-w-11 items-center justify-center text-lead",
+                if(@rail != [], do: "inline-flex md:hidden", else: "inline-flex")
+              ]}
+              aria-label={@back_label}
+            >‹</.link>
+            <%!-- Beside the left column the title starts on the conversation's edge. --%>
+            <span :if={@back && @rail != []} class="hidden w-2 md:block"></span>
+            <%!-- With no way back the mark holds the same column, so the title stays put. --%>
+            <span :if={!@back} class="inline-flex min-h-11 min-w-11 items-center justify-center">
+              <Brand.mark class="h-6 w-6" />
+            </span>
+            <div class="min-w-0 flex-1 py-1 pr-2">
+              <p class="flex items-center gap-2">
+                <span class="truncate text-body font-semibold">{@title}</span>
+                {render_slot(@status)}
+              </p>
+              <%!-- Facts wrap on a narrow screen: the last of them matters as much as the first. --%>
+              <p :if={@facts} class="break-words text-meta text-neutral-500 dark:text-neutral-400">
+                {@facts}
+              </p>
+            </div>
+            {render_slot(@action)}
+          </div>
+          {render_slot(@under)}
+        </header>
+        <div
+          id="conversation"
+          phx-hook={@follow && "Scroll"}
+          class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        >
+          <div class="mx-auto max-w-3xl px-3 py-4">
+            <.flash_line flash={@flash} />
+            {render_slot(@inner_block)}
+          </div>
         </div>
+        {render_slot(@foot)}
       </div>
-      {render_slot(@foot)}
+      <aside
+        :if={@side != []}
+        class="hidden w-80 flex-none flex-col overflow-y-auto overscroll-contain border-l border-black/10 bg-brand-paper-shade safe-area-top xl:flex dark:border-white/10 dark:bg-brand-ink-raised"
+      >
+        {render_slot(@side)}
+      </aside>
     </div>
     """
+  end
+
+  attr :agents, :list, required: true
+  attr :statuses, :map, required: true
+  attr :current, :string, default: nil
+
+  @doc """
+  Every agent with what it is doing, under its group, and the other places.
+  The left column of an agent's page, so another agent is one press away.
+  """
+  def agents_rail(assigns) do
+    ~H"""
+    <nav aria-label="Agents" class="flex min-h-full flex-col px-2 pb-4">
+      <div class="flex h-14 flex-none items-center gap-1">
+        <.link
+          navigate="/"
+          class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center"
+          aria-label="Loopyard"
+        >
+          <Brand.mark class="h-6 w-6" />
+        </.link>
+        <.link
+          navigate="/agents/new"
+          class="focus-ring ml-auto inline-flex min-h-11 items-center rounded-lg px-3 text-body font-medium text-brand-iris hover:bg-black/5 dark:text-brand-iris-bright dark:hover:bg-white/10"
+        >
+          New agent
+        </.link>
+      </div>
+      <section :for={{group, agents} <- by_group(@agents)} class="pt-4 first:pt-0">
+        <.group_label :if={group != ""} label={group} />
+        <ul class="space-y-px">
+          <li :for={agent <- agents}>
+            <.link
+              navigate={"/agents/" <> agent.id}
+              aria-current={agent.id == @current && "page"}
+              class={[
+                "focus-ring flex min-h-11 items-center gap-2 rounded-lg px-3 py-1 text-body",
+                if(agent.id == @current,
+                  do: "bg-black/10 font-medium dark:bg-white/15",
+                  else: "hover:bg-black/5 dark:hover:bg-white/10"
+                )
+              ]}
+            >
+              <span class="min-w-0 flex-1 truncate">{agent.name}</span>
+              <.status :if={@statuses[agent.id]} status={@statuses[agent.id]} />
+            </.link>
+          </li>
+        </ul>
+      </section>
+      <div class="mt-auto space-y-px pt-6">
+        <.link
+          :for={
+            {label, to} <- [{"Fleet", "/fleet"}, {"Accounts", "/accounts"}, {"Machines", "/machines"}]
+          }
+          navigate={to}
+          class="focus-ring flex min-h-11 items-center rounded-lg px-3 text-body text-neutral-600 hover:bg-black/5 dark:text-neutral-300 dark:hover:bg-white/10"
+        >
+          {label}
+        </.link>
+      </div>
+    </nav>
+    """
+  end
+
+  @doc "Agents under their group label; the ones without a group come first."
+  def by_group(agents) do
+    agents
+    |> Enum.group_by(&(&1.group || ""))
+    |> Enum.sort_by(fn {group, _} -> {group != "", String.downcase(group)} end)
   end
 
   attr :base, :string, required: true, doc: "the address of the agent's page"
