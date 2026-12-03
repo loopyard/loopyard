@@ -604,8 +604,13 @@ browser at 375 px wide. No real phone has been used yet.
   It prints one warning there at start (no `libsctp`), which means nothing.
   Neither file is signed by anyone, and what macOS says about a copy
   downloaded with a browser is untested.
-- **Nothing starts it at login.** It runs in the foreground from
-  `loopyard server start` until Ctrl-C or `loopyard server stop`.
+- **Starting at login is written but has not been switched on here.**
+  `loopyard server install` writes a launchd agent (`ai.loopyard2.server`;
+  Loopyard 1's service holds the name without the 2) that runs
+  `server start` now, at login and again if it ends, with the PATH of the
+  terminal it was installed from. Its text and the commands are tested; the
+  agent itself has not been loaded on this Mac yet, so what macOS shows for
+  it under Screen Recording is still unknown. macOS only.
 - **Ctrl-C is immediate.** For the server nothing is lost: records are written
   as they happen and the runner keeps the agents. A runner started by hand and
   stopped with Ctrl-C does not get to end its agents' process trees;
@@ -679,6 +684,8 @@ agent, send it a message.
 |---|---|
 | `loopyard server start` | run it here. `--port 4040`; `--home ~/.loopyard2` (accounts, tokens, machines, every agent's record); `--bind ADDRESS` to let other devices in |
 | `loopyard server stop` | stop it. Agents keep working and are there when it starts again; `--agents` stops them too |
+| `loopyard server install` | keep it running on this Mac: now, at every login, and again if it ends. Takes the flags of `server start`. After that `server stop` starts it afresh, which is how a new file is taken up; its log is `~/.loopyard2/server.log` |
+| `loopyard server uninstall` | stop it and no longer start it at login |
 | `loopyard server password` | set or change the password every page asks for. Needed before `--bind` |
 | `loopyard runner start --url URL --name NAME` | let a server on another machine run agents on this one. It asks for the join token the first time and keeps it |
 

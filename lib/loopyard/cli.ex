@@ -5,6 +5,7 @@ defmodule Loopyard.CLI do
       loopyard server start --port 4040 --bind 100.64.0.7
       loopyard server stop
       loopyard server password
+      loopyard server install
       loopyard runner start --url http://100.64.0.7:4040 --name studio
 
   Everything a person chooses is a flag. Secrets are never flags: the password
@@ -25,6 +26,8 @@ defmodule Loopyard.CLI do
     loopyard server start [--port 4040] [--bind ADDRESS] [--home DIR]
     loopyard server stop [--agents] [--home DIR]
     loopyard server password [--home DIR]
+    loopyard server install [--port 4040] [--bind ADDRESS] [--home DIR]
+    loopyard server uninstall
     loopyard runner start --url URL [--name NAME] [--home DIR]
     loopyard version
 
@@ -45,6 +48,15 @@ defmodule Loopyard.CLI do
 
   server password
     Set or change the password. It is asked for, never passed as a flag.
+
+  server install
+    Keep Loopyard running on this Mac: started now, at every login, and again
+    if it ends, with no terminal to keep open. Takes the flags of server
+    start. After that, server stop starts it afresh (use it after putting a
+    new loopyard file in place); server uninstall ends it.
+
+  server uninstall
+    Stop Loopyard and no longer start it at login. Agents keep working.
 
   runner start
     Let a Loopyard server on another machine run agents on this one.
@@ -78,10 +90,12 @@ defmodule Loopyard.CLI do
   def parse(["server", "start" | flags]), do: flags(:server, flags, @server_flags)
   def parse(["server", "stop" | flags]), do: flags(:stop, flags, home: :string, agents: :boolean)
   def parse(["server", "password" | flags]), do: flags(:password, flags, home: :string)
+  def parse(["server", "install" | flags]), do: flags(:install, flags, @server_flags)
+  def parse(["server", "uninstall"]), do: :uninstall
   def parse(["runner", "start" | rest]), do: {:runner, rest}
 
   def parse(["server" | _]),
-    do: {:error, "Say what to do with the server: start, stop or password."}
+    do: {:error, "Say what to do with the server: start, stop, password, install or uninstall."}
 
   def parse(["runner" | _]), do: {:error, "Say what to do with the runner: start."}
   def parse([word | _]), do: {:error, "There is no \"#{word}\" command."}

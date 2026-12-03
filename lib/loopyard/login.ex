@@ -1,0 +1,102 @@
+defmodule Loopyard.Login do
+  @moduledoc """
+  Loopyard as something this Mac keeps running: started at login, started
+  again if it ends, with no terminal window to keep open.
+
+  That is one launchd agent, a small file in `~/Library/LaunchAgents` that
+  runs `loopyard server start` with the flags it was installed with. launchd
+  does the keeping; nothing here watches anything.
+  """
+
+  # Loopyard 1 runs on this name without the 2; the two must not take each other's place.
+  @label "ai.loopyard2.server"
+
+  def label, do: @label
+  def file, do: Path.expand("~/Library/LaunchAgents/#{@label}.plist")
+  def installed?, do: File.exists?(file())
+  def log, do: Loopyard.path("server.log")
+
+  @doc """
+  The launchd agent, as text. `flags` are the words after `server start`. The
+  PATH is the one of the terminal it was installed from, so agents find what
+  that terminal finds; launchd's own is nearly empty.
+  """
+  def plist(exe, flags, path, log) do
+    args =
+      Enum.map_join([exe, "server", "start" | flags], "\n", &"    <string>#{xml(&1)}</string>")
+
+    """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0">
+    <dict>
+      <key>Label</key>
+      <string>#{@label}</string>
+      <key>ProgramArguments</key>
+      <array>
+    #{args}
+      </array>
+      <key>EnvironmentVariables</key>
+      <dict>
+        <key>PATH</key>
+        <string>#{xml(path)}</string>
+      </dict>
+      <key>RunAtLoad</key>
+      <true/>
+      <key>KeepAlive</key>
+      <true/>
+      <key>ProcessType</key>
+      <string>Interactive</string>
+      <key>StandardOutPath</key>
+      <string>#{xml(log)}</string>
+      <key>StandardErrorPath</key>
+      <string>#{xml(log)}</string>
+    </dict>
+    </plist>
+    """
+  end
+
+  defp xml(text) do
+    text
+    |> String.replace("&", "&amp;")
+    |> String.replace("<", "&lt;")
+    |> String.replace(">", "&gt;")
+  end
+
+  @doc "Write the agent and hand it to launchd, which starts Loopyard at once."
+  def install(exe, flags) do
+    with :ok <- mac() do
+      File.mkdir_p!(Path.dirname(file()))
+      File.write!(file(), plist(exe, flags, System.get_env("PATH", ""), log()))
+      launchctl(["bootout", target() <> "/" <> @label])
+
+      case launchctl(["bootstrap", target(), file()]) do
+        {_, 0} -> :ok
+        {out, _} -> {:error, "launchd would not take it: " <> String.trim(out)}
+      end
+    end
+  end
+
+  @doc "Take the agent away from launchd, which stops Loopyard, and remove its file."
+  def uninstall do
+    with :ok <- mac() do
+      was = installed?()
+      launchctl(["bootout", target() <> "/" <> @label])
+      File.rm(file())
+      if was, do: :ok, else: :not_installed
+    end
+  end
+
+  defp mac do
+    if :os.type() == {:unix, :darwin},
+      do: :ok,
+      else: {:error, "Starting at login is only made for macOS so far."}
+  end
+
+  defp target do
+    {uid, 0} = System.cmd("id", ["-u"])
+    "gui/" <> String.trim(uid)
+  end
+
+  defp launchctl(args), do: System.cmd("launchctl", args, stderr_to_stdout: true)
+end

@@ -44,6 +44,30 @@ defmodule Loopyard.CLITest do
     assert {:password, []} = CLI.parse(~w(server password))
   end
 
+  test "server install takes the flags of server start; uninstall takes none" do
+    assert CLI.parse(~w(server install --port 4141)) == {:install, [port: 4141]}
+    assert {:error, _} = CLI.parse(~w(server install --agents))
+    assert CLI.parse(~w(server uninstall)) == :uninstall
+  end
+
+  test "the launchd agent runs server start with its flags, kept alive, and escapes what it is given" do
+    plist =
+      Loopyard.Login.plist(
+        "/Users/a&b/bin/loopyard",
+        ["--port", "4141"],
+        "/usr/bin:/bin",
+        "/tmp/l.log"
+      )
+
+    assert plist =~
+             "<string>/Users/a&amp;b/bin/loopyard</string>\n    <string>server</string>\n    <string>start</string>\n    <string>--port</string>\n    <string>4141</string>"
+
+    assert plist =~ "<key>KeepAlive</key>\n  <true/>"
+    assert plist =~ "<key>RunAtLoad</key>\n  <true/>"
+    assert plist =~ "<string>/usr/bin:/bin</string>"
+    refute plist =~ "a&b"
+  end
+
   test "server stop says which home, and whether the agents go too" do
     assert CLI.parse(~w(server stop)) == {:stop, []}
 

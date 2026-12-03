@@ -37,6 +37,50 @@ defmodule Loopyard.Application do
             quit(text)
         end
 
+      {:install, opts} ->
+        put_home(opts)
+        {:ok, ip} = CLI.address(opts[:bind] || "127.0.0.1")
+        # The home is always written in, so the agent does not depend on a default.
+        flags =
+          opts
+          |> Keyword.put(:home, Loopyard.home())
+          |> Enum.flat_map(fn {name, value} -> ["--#{name}", to_string(value)] end)
+
+        with exe when is_binary(exe) <- CLI.exe() || {:error, :checkout},
+             :ok <- front_door(ip, fn -> CLI.new_password() end),
+             _ = Single.stop(server_socket()),
+             :ok <- Loopyard.Login.install(exe, flags) do
+          say("""
+          Loopyard now runs on this Mac by itself: from now, at every login, and again if it ends.
+          Open it at:
+          #{Enum.map_join(CLI.addresses(ip, opts[:port] || 4040), "\n", &("  " <> &1))}
+
+          Its log is #{Loopyard.Login.log()}.
+          After putting a new loopyard file in place: loopyard server stop (it starts afresh).
+          To end this: loopyard server uninstall
+          """)
+
+          System.halt(0)
+        else
+          {:error, :checkout} ->
+            quit("Only the packed loopyard program can be installed, not a checkout.")
+
+          {:error, text} when is_binary(text) and text != "" ->
+            quit(text)
+
+          _ ->
+            quit("Not installed.")
+        end
+
+      :uninstall ->
+        case Loopyard.Login.uninstall() do
+          :ok -> say("Loopyard has stopped and no longer starts at login. Agents keep working.")
+          :not_installed -> say("Loopyard was not set to start at login.")
+          {:error, text} -> quit(text)
+        end
+
+        System.halt(0)
+
       {:stop, opts} ->
         put_home(opts)
         runner = opts[:agents] && Single.stop(Loopyard.path(["runner", "runner.sock"]))
@@ -46,7 +90,12 @@ defmodule Loopyard.Application do
             say("Loopyard and this machine's agents have stopped.")
 
           {:ok, _} ->
-            say("Loopyard has stopped. Agents keep working; start it again to see them.")
+            if Loopyard.Login.installed?(),
+              do:
+                say(
+                  "Loopyard has stopped and this Mac is starting it afresh. Agents keep working."
+                ),
+              else: say("Loopyard has stopped. Agents keep working; start it again to see them.")
 
           {:not_running, :ok} ->
             say("Loopyard was not running. This machine's agents have stopped.")
