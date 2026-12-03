@@ -27,6 +27,39 @@ defmodule Loopyard.FoldersTest do
              ["Projects", "photos"]
   end
 
+  test "a few letters find a folder anywhere under the home folder, its own name first", %{
+    dir: dir
+  } do
+    for path <- [
+          "Projects/shop",
+          "Projects/shop/web",
+          "apps/workshop",
+          "Projects/node_modules/shop"
+        ],
+        do: File.mkdir_p!(Path.join(dir, path))
+
+    assert Folders.search("shop", dir) |> Enum.map(&Path.relative_to(&1, "~")) ==
+             ["Projects/shop", "apps/workshop", "Projects/shop/web"]
+
+    # Every word has to be somewhere in the path.
+    assert Folders.search("pro web", dir) |> Enum.map(&Path.relative_to(&1, "~")) ==
+             ["Projects/shop/web"]
+
+    # What is inside a project (a git checkout) is left out: an agent starts at its top.
+    File.mkdir_p!(Path.join(dir, "apps/workshop/.git"))
+    File.mkdir_p!(Path.join(dir, "apps/workshop/shop-assets"))
+    :persistent_term.erase({Folders, dir})
+
+    assert Folders.search("shop", dir) |> Enum.map(&Path.relative_to(&1, "~")) ==
+             ["Projects/shop", "apps/workshop", "Projects/shop/web"]
+
+    assert Folders.search("nothing-like-this", dir) == []
+  end
+
+  test "the folders inside one, by name, without the hidden ones", %{dir: dir} do
+    assert Folders.inside(dir) == ["apps", "photos", "Projects"]
+  end
+
   test "a folder that is not there suggests nothing", %{dir: dir} do
     assert Folders.suggest(Path.join(dir, "nowhere/else")) == []
   end

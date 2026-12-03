@@ -1,5 +1,5 @@
 // The browser does as little as possible: LiveView renders everything on the
-// server. The two hooks, and the tab title at the end, are the parts only a
+// server. The three hooks, and the tab title at the end, are the parts only a
 // browser can do.
 import "phoenix_html"
 import {Socket} from "phoenix"
@@ -75,6 +75,26 @@ Hooks.Composer = {
         try { localStorage.removeItem(key) } catch (_) {}
       }, 0)
     }, true)
+  }
+}
+
+// The folder search: the arrow keys move between the box and what was found,
+// and choosing something puts the cursor back in the box. Only the focus is
+// moved here; what is found and what a choice does are the server's.
+Hooks.Picker = {
+  mounted() {
+    const box = () => this.el.querySelector("input[type=text]")
+    this.el.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
+      const stops = [box(), ...this.el.querySelectorAll("#found button, #found a")]
+      const next = stops[stops.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1)]
+      if (next) { e.preventDefault(); next.focus() }
+    })
+    this.el.addEventListener("click", (e) => { if (e.target.closest("button")) box().focus() })
+  },
+  updated() {
+    const b = this.el.querySelector("input[type=text]")
+    if (document.activeElement === b) b.setSelectionRange(b.value.length, b.value.length)
   }
 }
 

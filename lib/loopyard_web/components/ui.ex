@@ -265,6 +265,42 @@ defmodule LoopyardWeb.UI do
     """
   end
 
+  attr :label, :string, required: true
+  attr :name, :string, required: true
+  attr :value, :any, default: nil
+  attr :options, :list, required: true, doc: "`{text, value}` or `{text, value, note}`"
+
+  @doc """
+  One of a few, all in view: a labelled row of options to tap, the chosen one
+  filled. For choices short enough to show; no menu to open.
+  """
+  def choice(assigns) do
+    ~H"""
+    <fieldset>
+      <legend class="block pb-1 text-meta font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+        {@label}
+      </legend>
+      <div class="flex flex-wrap gap-1">
+        <label :for={option <- @options} class="cursor-pointer">
+          <input
+            type="radio"
+            name={@name}
+            value={elem(option, 1)}
+            checked={to_string(elem(option, 1)) == to_string(@value || "")}
+            class="peer sr-only"
+          />
+          <span class="inline-flex min-h-11 items-center gap-2 rounded-lg border border-black/15 px-4 text-body peer-checked:border-brand-iris peer-checked:bg-brand-iris peer-checked:font-medium peer-checked:text-white peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand-iris dark:border-white/20">
+            {elem(option, 0)}
+            <span :if={tuple_size(option) == 3 and elem(option, 2)} class="opacity-70">
+              {elem(option, 2)}
+            </span>
+          </span>
+        </label>
+      </div>
+    </fieldset>
+    """
+  end
+
   @doc "The classes of a text input or select, so every one looks the same."
   def input_class,
     do:

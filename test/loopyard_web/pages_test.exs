@@ -71,23 +71,30 @@ defmodule LoopyardWeb.PagesTest do
   end
 
   test "an agent is made from the form and answers in its chat", %{conn: conn} = ctx do
-    {:ok, view, _html} = live(conn, "/agents/new")
+    {:ok, view, html} = live(conn, "/agents/new")
+    # Only what has to be chosen is asked: a name and a group can be given later.
+    refute html =~ "agent[name]" or html =~ "agent[group]"
     name = "made-#{System.unique_integer([:positive])}"
+    folder = Path.join(System.tmp_dir!(), name)
+    File.mkdir_p!(Path.join(folder, "inner"))
+    on_exit(fn -> File.rm_rf(folder) end)
+
+    # A folder can be chosen a screen at a time, and the rest of the form is kept.
+    view
+    |> form("#new-agent", agent: %{folder: folder <> "/", account_id: ctx.a.id, model: "haiku"})
+    |> render_change()
+
+    html = view |> element(~s(a[href^="/agents/new/browse"])) |> render_click()
+    assert html =~ "Choose a folder" and html =~ "inner"
+    html = view |> element("a", "Use this folder") |> render_click()
+    assert html =~ ~s(value="#{folder}/")
+    assert view |> element(~s(input[name="agent[model]"][value=haiku][checked])) |> has_element?()
 
     {:error, {:live_redirect, %{to: "/agents/" <> id = path}}} =
-      view
-      |> form("#new-agent",
-        agent: %{
-          folder: System.tmp_dir!() <> "/",
-          account_id: ctx.a.id,
-          name: name,
-          group: "pages"
-        }
-      )
-      |> render_submit()
+      view |> form("#new-agent", agent: %{account_id: ctx.a.id}) |> render_submit()
 
     on_exit(fn -> Agents.archive(id) end)
-    assert %{name: ^name, group: "pages", machine_id: machine} = Agents.get(id)
+    assert %{name: ^name, group: nil, model: "haiku", machine_id: machine} = Agents.get(id)
     assert machine == ctx.machine.id
 
     {:ok, view, html} = live(conn, path)
