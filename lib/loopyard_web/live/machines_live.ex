@@ -171,16 +171,18 @@ defmodule LoopyardWeb.MachinesLive do
             <p :if={m.attached and m.vitals} class="text-meta text-neutral-500 dark:text-neutral-400">
               {vitals(m.vitals, m.facts)}
             </p>
+            <%!-- Under the facts, so every row's status sits on the same edge. --%>
+            <div :if={!m.machine.local} class="pt-2">
+              <.button
+                kind={:danger}
+                phx-click="remove"
+                phx-value-id={m.machine.id}
+                data-confirm={"Remove #{m.machine.name}?"}
+              >
+                Remove
+              </.button>
+            </div>
           </div>
-          <.button
-            :if={!m.machine.local}
-            kind={:danger}
-            phx-click="remove"
-            phx-value-id={m.machine.id}
-            data-confirm={"Remove #{m.machine.name}?"}
-          >
-            Remove
-          </.button>
         </li>
       </ul>
 

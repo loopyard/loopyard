@@ -43,10 +43,11 @@ export LOOPYARD_EXE
 # A crash must not leave a dump in whatever folder the person happened to be in.
 export ERL_CRASH_DUMP_SECONDS=0
 
-# +Bd: Ctrl-C stops it, without the Erlang break menu. Code is loaded when it
-# is first used, which starts a short command three times sooner than loading
-# all of it up front.
-exec "$root/erts-@ERTS@/bin/erl" -noshell +Bd -mode interactive \
+# +Bd: Ctrl-C stops it, without the Erlang break menu. +fnu: file names are
+# UTF-8 whatever the machine's locale says (a bare Linux box says none).
+# Code is loaded when it is first used, which starts a short command three
+# times sooner than loading all of it up front.
+exec "$root/erts-@ERTS@/bin/erl" -noshell +Bd +fnu -mode interactive \
   -boot "$root/releases/@VSN@/start" -boot_var RELEASE_LIB "$root/lib" \
   -config "$root/releases/@VSN@/sys" \
   -extra "$@"

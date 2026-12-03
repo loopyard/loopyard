@@ -538,7 +538,7 @@ browser at 375 px wide. No real phone has been used yet.
 
 | | Scenario | Status |
 |---|---|---|
-| E1 | Server development: change a small Rails app, run tests, show a browser screenshot on a phone. Also on an existing Linux server. | **Passed on this Mac. Linux not run.** Real run, three messages: the agent made a Rails 8 app in a new folder and ran its tests (2 passing); started the server and showed a phone-sized screenshot taken with headless Chrome; then restyled the page, added a word count with tests (5 passing) and showed a new screenshot. It found by itself that the port it was given belonged to another project's server and used the next one. The runner has not been run on Linux. |
+| E1 | Server development: change a small Rails app, run tests, show a browser screenshot on a phone. Also on an existing Linux server. | **Passed on this Mac. On Linux only a one-message check has run, not E1.** Real run, three messages: the agent made a Rails 8 app in a new folder and ran its tests (2 passing); started the server and showed a phone-sized screenshot taken with headless Chrome; then restyled the page, added a word count with tests (5 passing) and showed a new screenshot. It found by itself that the port it was given belonged to another project's server and used the next one. On Linux (2026-12-02): the file built in a Debian 12 container ran as a runner in a second container that had only Claude Code installed, as an ordinary user; it attached, and an agent made there on the `brad` account ran `uname -sm` through Bash and answered `Linux aarch64`. The account's token came from the mothership; nothing was signed in on that machine. The Rails work of E1 was not repeated there. |
 | E2 | iOS: build a SwiftUI app, run it in the simulator, show the screenshot, change it, show again. | **Passed.** Real run, two messages: the agent wrote the app, made its own simulator (told not to touch the ones other work had booted, and it did not), built, installed, launched and showed the simulator's screenshot; then changed the counter and the button, rebuilt and showed the new one. It did not tap the button: nothing it had could tap in a simulator. |
 | E3 | macOS: build and launch a native app, show its window. | **Passed without a picture of the screen; a picture of the screen needs one permission.** Real run: the agent built and launched a SwiftUI app. `screencapture` failed, because the app responsible for the runner has no Screen Recording permission (see [What was measured](#what-was-measured)), and the agent said so. Asked to, it had the app draw its own window, title bar included, into a PNG after pressing its button three times, and that showed inline. The Machines page now says when a Mac may not look at its screen and which app to allow. Not done: a run with the permission granted. |
 | E4 | Continuity: start a long task, close the browser, reconnect; no lost output, no second execution. | **Passed for a mothership restart.** Real run: the mothership was down about 50 s while Claude finished a command; the answer it printed meanwhile arrived once, from the same process, and the open page reconnected and showed it. Tests cover a dropped link and a killed agent server. Restarting the runner ends its processes; the next message resumes the session (real run). |
@@ -594,11 +594,15 @@ browser at 375 px wide. No real phone has been used yet.
   That path was checked from this Mac's own network address (refused without
   the password, served with it), not from a phone. Tailscale is installed here
   but was not connected.
-- **The packed file has run only on this Mac.** It is built for macOS on
-  Apple silicon and now carries its own OpenSSL, so it no longer needs
-  Homebrew; that was checked by reading what every binary in it links to, not
-  on a second Mac. A Linux build has to be made on Linux and has not been.
-  The file is not signed by anyone, and what macOS says about a copy
+- **The packed files have run on this Mac and in Linux containers on it.**
+  The macOS file (Apple silicon) carries its own OpenSSL, so it no longer
+  needs Homebrew; that was checked by reading what every binary in it links
+  to, not on a second Mac. The Linux file (ARM, built on Debian 12) carries
+  OpenSSL too and ran on a bare Debian 12; it needs a C library at least as
+  new as Debian 12's (glibc 2.36), so not Alpine and not older releases, and
+  there is no Intel build. Only the runner was run on Linux, not the server.
+  It prints one warning there at start (no `libsctp`), which means nothing.
+  Neither file is signed by anyone, and what macOS says about a copy
   downloaded with a browser is untested.
 - **Nothing starts it at login.** It runs in the foreground from
   `loopyard server start` until Ctrl-C or `loopyard server stop`.
@@ -657,8 +661,8 @@ question tool. It has to exist: the CLI waits until it is answered.)
    `loopyard server start --bind` with this Mac's Tailscale or Wi-Fi address.
 2. Run `claude setup-token` for the second account, paste it on the Accounts
    page, and repeat one move on that path.
-3. Run the packed file on a second Mac. Build it on Linux (Docker was not
-   running here), then a runner on Linux, and E1 there.
+3. Run the packed file on a second Mac, and the Linux one on a real Linux
+   server (so far: a container on this Mac). E1 there. An Intel Linux build.
 4. Use it for a day of real work.
 
 ## How to run
@@ -696,7 +700,10 @@ MIX_ENV=prod mix package
 ```
 
 That writes `dist/loopyard-macos-arm64` (named for the system it was built
-on). Copy it to a folder on the `PATH` as `loopyard`. `mix setup` fetches
+on). On Linux it writes `dist/loopyard-linux-arm64` and needs `patchelf`
+installed; it was built in the `hexpm/elixir` image for Elixir 1.20.2 and
+Erlang 29 on Debian 12, with the checkout mounted and `MIX_BUILD_PATH` set to
+a folder outside it. Copy it to a folder on the `PATH` as `loopyard`. `mix setup` fetches
 dependencies for the app and the runner and builds the page assets.
 
 **From a checkout**, without packing: `mix loopyard server start` takes the

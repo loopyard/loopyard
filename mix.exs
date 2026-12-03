@@ -81,38 +81,62 @@ defmodule Loopyard.MixProject do
     release
   end
 
-  # On a Mac, Erlang's own libraries may lean on ones outside the system
-  # (Homebrew's OpenSSL, for `crypto`), which another Mac does not have. Each
-  # such library is put beside the one that needs it and looked for there.
-  # Changing a library ends its signature, so it is signed again, by no one.
+  # Erlang's own libraries may lean on ones a bare machine does not have:
+  # OpenSSL, for `crypto` (Homebrew's on a Mac, the distribution's on Linux).
+  # Each such library is put beside the one that needs it and looked for
+  # there, so the file runs where OpenSSL is not installed.
   defp carry_libraries(path) do
-    if :os.type() == {:unix, :darwin} do
-      for lib <- Path.wildcard(Path.join(path, "**/*.so")),
-          {out, 0} = System.cmd("otool", ["-L", lib]),
-          [_, needs] <- Regex.scan(~r/^\t(\/\S+)/m, out),
-          not String.starts_with?(needs, ["/usr/lib/", "/System/"]),
-          File.regular?(needs) do
-        beside = Path.join(Path.dirname(lib), Path.basename(needs))
-        name = "@loader_path/" <> Path.basename(needs)
-
-        unless File.exists?(beside) do
-          File.cp!(needs, beside)
-          File.chmod!(beside, 0o644)
-          {_, 0} = System.cmd("install_name_tool", ["-id", name, beside], stderr_to_stdout: true)
-          {_, 0} = System.cmd("codesign", ["--force", "-s", "-", beside], stderr_to_stdout: true)
-        end
-
-        File.chmod!(lib, 0o755)
-
-        {_, 0} =
-          System.cmd("install_name_tool", ["-change", needs, name, lib], stderr_to_stdout: true)
-
-        {_, 0} = System.cmd("codesign", ["--force", "-s", "-", lib], stderr_to_stdout: true)
-        Mix.shell().info("Carried #{Path.basename(needs)} for #{Path.basename(lib)}")
-      end
+    for lib <- Path.wildcard(Path.join(path, "**/*.so")),
+        needs <- needs(:os.type(), lib) do
+      beside = Path.join(Path.dirname(lib), Path.basename(needs))
+      unless File.exists?(beside), do: File.cp!(needs, beside)
+      File.chmod!(beside, 0o644)
+      File.chmod!(lib, 0o755)
+      look_beside(:os.type(), lib, needs, beside)
+      Mix.shell().info("Carried #{Path.basename(needs)} for #{Path.basename(lib)}")
     end
 
     :ok
+  end
+
+  # On a Mac: anything from outside the system.
+  defp needs({:unix, :darwin}, lib) do
+    {out, 0} = System.cmd("otool", ["-L", lib])
+
+    for [_, needs] <- Regex.scan(~r/^\t(\/\S+)/m, out),
+        not String.starts_with?(needs, ["/usr/lib/", "/System/"]),
+        File.regular?(needs),
+        do: needs
+  end
+
+  # On Linux: OpenSSL. The C library and its kin are every machine's own.
+  defp needs({:unix, :linux}, lib) do
+    {out, _} = System.cmd("ldd", [lib], stderr_to_stdout: true)
+
+    for [_, needs] <- Regex.scan(~r/=> (\/\S+)/, out),
+        String.starts_with?(Path.basename(needs), ["libcrypto", "libssl"]),
+        do: needs
+  end
+
+  defp needs(_other, _lib), do: []
+
+  # Changing a Mac library ends its signature, so it is signed again, by no one.
+  defp look_beside({:unix, :darwin}, lib, needs, beside) do
+    name = "@loader_path/" <> Path.basename(needs)
+    tool!("install_name_tool", ["-id", name, beside])
+    tool!("codesign", ["--force", "-s", "-", beside])
+    tool!("install_name_tool", ["-change", needs, name, lib])
+    tool!("codesign", ["--force", "-s", "-", lib])
+  end
+
+  defp look_beside({:unix, :linux}, lib, _needs, _beside),
+    do: tool!("patchelf", ["--set-rpath", "$ORIGIN", lib])
+
+  defp tool!(name, args) do
+    unless System.find_executable(name),
+      do: Mix.raise("Packing needs `#{name}`, which is not installed here.")
+
+    {_, 0} = System.cmd(name, args, stderr_to_stdout: true)
   end
 
   defp platform do
