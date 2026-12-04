@@ -6,6 +6,8 @@ defmodule LoopyardWeb.Chat do
   """
   use LoopyardWeb, :html
 
+  alias LoopyardWeb.Chat.Tools
+
   attr :id, :string, required: true
   attr :items, :any, required: true, doc: "a LiveView stream of items"
   attr :base, :string, required: true, doc: "the address everything here hangs off"
@@ -79,6 +81,9 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
+  # Every tool shares one frame: a line saying what it was, then what it was
+  # given and gave back, drawn by that tool's renderer (`Chat.Tools`). The
+  # frame is the one fill; nothing inside it is a box of its own.
   def item(%{item: %{kind: :tool}} = assigns) do
     ~H"""
     <div class={nested(@item)}>
@@ -86,16 +91,16 @@ defmodule LoopyardWeb.Chat do
         open={assigns[:open]}
         class={["group rounded-lg", surface_class()]}
       >
-        <summary class="focus-ring flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-meta">
+        <summary class="focus-ring flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-body">
           <.tool_mark status={@item.status} />
-          <span class="font-mono font-semibold">{tool_name(@item)}</span>
-          <span class={["min-w-0 flex-1 truncate", quiet_class()]}>{tool_line(@item)}</span>
+          <span class="min-w-0 truncate font-mono font-semibold">{Tools.name(@item)}</span>
+          <span :if={Tools.server(@item)} class={["min-w-0 truncate font-mono", quiet_class()]}>
+            {Tools.server(@item)}
+          </span>
+          <span class={["min-w-0 flex-1 truncate", quiet_class()]}>{Tools.gist(@item)}</span>
           <.here :if={assigns[:at]} at={@at} what="command" class="-mr-2 min-h-11" />
         </summary>
-        <div class="space-y-2 px-3 pb-3">
-          <.code kind={:bare} max={:mid} text={tool_input(@item)} />
-          <.code :if={@item.output not in [nil, ""]} kind={:output} max={:tall} text={@item.output} />
-        </div>
+        <Tools.body item={@item} />
       </details>
       <%!-- A sub-agent or a background command has a page of its own. --%>
       <.link
@@ -140,12 +145,15 @@ defmodule LoopyardWeb.Chat do
       id={"form-" <> @item.request_id}
     >
       <input type="hidden" name="request_id" value={@item.request_id} />
-      <fieldset :for={{question, index} <- Enum.with_index(@item.questions)} class="mt-8 first:mt-0">
+      <fieldset
+        :for={{question, index} <- Enum.with_index(@item.questions)}
+        class="mt-8 first-of-type:mt-0"
+      >
         <input type="hidden" name={"text[#{index}]"} value={question["question"]} />
         <legend class="pb-2">
           <span
             :if={question["header"]}
-            class="block text-meta font-semibold uppercase tracking-wide text-brand-flame dark:text-brand-flame-bright"
+            class="placard block text-brand-flame dark:text-brand-flame-bright"
           >{question["header"]}</span>
           <span class="block text-body font-medium">{question["question"]}</span>
         </legend>
@@ -295,18 +303,6 @@ defmodule LoopyardWeb.Chat do
     do: "ml-3 border-l-2 border-brand-iris-soft/50 pl-3"
 
   defp nested(_), do: nil
-
-  defp tool_name(%{name: "mcp__" <> rest}), do: rest |> String.split("__") |> List.last()
-  defp tool_name(%{name: name}), do: name
-
-  defp tool_line(%{input: %{"description" => text}}) when is_binary(text), do: text
-  defp tool_line(%{input: %{"command" => text}}) when is_binary(text), do: text
-  defp tool_line(%{input: %{"file_path" => path}}) when is_binary(path), do: short_folder(path)
-  defp tool_line(%{input: %{"pattern" => text}}) when is_binary(text), do: text
-  defp tool_line(%{input: %{"query" => text}}) when is_binary(text), do: text
-  defp tool_line(%{input: %{"url" => text}}) when is_binary(text), do: text
-  defp tool_line(%{input: %{"prompt" => text}}) when is_binary(text), do: text
-  defp tool_line(_), do: nil
 
   defp tool_input(%{input: %{"command" => command}}) when is_binary(command), do: "$ " <> command
 

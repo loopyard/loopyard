@@ -138,4 +138,35 @@ defmodule LoopyardWeb.UI.Words do
   end
 
   def vitals(_vitals, _facts), do: nil
+
+  @doc "A process in a word and its tone, from a Fleet row (with `fleet_at`)."
+  def process_state(%{health: :offline}), do: {"Machine offline", :bad}
+  def process_state(%{health: :none}), do: {"Not running", :quiet}
+  def process_state(%{health: :unreported}), do: {"Running", :quiet}
+  def process_state(%{health: {:quiet, seconds}}), do: {"Quiet for #{lasting(seconds)}", :warn}
+
+  def process_state(%{health: :ok, proc: proc, fleet_at: now}) do
+    case proc["started_at"] do
+      at when is_integer(at) -> {"Up #{lasting(div(now, 1000) - at)}", :good}
+      _ -> {"Up", :good}
+    end
+  end
+
+  @doc "A process's particulars in a line, or nil."
+  def process_line(%{proc: nil, health: :none}), do: "Starts when needed"
+  def process_line(%{proc: nil, health: :unreported}), do: "No report from its machine yet"
+  def process_line(%{proc: nil}), do: nil
+
+  def process_line(%{proc: proc}) do
+    children =
+      case proc["children"] do
+        1 -> "1 child process"
+        n when is_integer(n) and n > 1 -> "#{n} child processes"
+        _ -> nil
+      end
+
+    ["pid #{proc["os_pid"]}", memory(proc["rss_kb"]), children]
+    |> Enum.filter(& &1)
+    |> Enum.join(" · ")
+  end
 end

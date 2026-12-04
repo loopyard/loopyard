@@ -41,7 +41,7 @@ defmodule LoopyardWeb.AgentLive do
           |> stream(:items, view.items)
           |> allow_upload(:images,
             accept: ~w(.png .jpg .jpeg .gif .webp),
-            max_entries: 4,
+            max_entries: 10,
             max_file_size: 8_000_000,
             auto_upload: true
           )
@@ -297,6 +297,7 @@ defmodule LoopyardWeb.AgentLive do
       socket={@socket}
       me={assigns[:me]}
       current={@id}
+      drop={@uploads.images.ref}
       back={~p"/"}
       back_label="All agents"
       title={@agent.name}
@@ -383,7 +384,7 @@ defmodule LoopyardWeb.AgentLive do
           data-agent={@id}
           class="flex-none bg-brand-paper pb-safe dark:bg-brand-ink"
         >
-          <div class="mx-auto max-w-3xl px-3 pt-2">
+          <div class="mx-auto max-w-3xl px-3 pt-2 md:px-6">
             <div :if={@uploads.images.entries != []} class="flex flex-wrap gap-2 pb-2">
               <div :for={entry <- @uploads.images.entries} class="relative">
                 <.live_img_preview entry={entry} class="h-16 w-16 rounded-lg object-cover" />
@@ -411,14 +412,11 @@ defmodule LoopyardWeb.AgentLive do
               {upload_error(error)}
             </p>
             <%!-- One box: what is typed on top, what can be done with it underneath.
-            Images can be dropped anywhere on it (LiveView's own drop target). --%>
-            <div
-              phx-drop-target={@uploads.images.ref}
-              class={[
-                "rounded-xl focus-within:ring-2 focus-within:ring-brand-iris/40",
-                inset_class()
-              ]}
-            >
+            Images can be dropped anywhere in the conversation (see `focus`). --%>
+            <div class={[
+              "rounded-xl focus-within:ring-2 focus-within:ring-brand-iris/40",
+              inset_class()
+            ]}>
               <div id="composer-box" phx-update="ignore">
                 <textarea
                   name="text"
@@ -504,7 +502,7 @@ defmodule LoopyardWeb.AgentLive do
     assigns = assign(assigns, account: account(assigns.accounts, assigns.agent.account_id))
 
     ~H"""
-    <div class="space-y-6 px-3 pt-4">
+    <div class="space-y-6 px-4 pt-4">
       <section>
         <.heading name={@agent.name}><.status status={@status} /></.heading>
         <p class={["flex items-center gap-2 pt-1 text-meta", quiet_class()]}>
@@ -686,15 +684,18 @@ defmodule LoopyardWeb.AgentLive do
         </div>
       </section>
 
+      <%!-- What is seldom wanted is a step away: the process, stopping it, archiving. --%>
       <section class="pb-6">
-        <.actions>
-          <.button :if={@status.phase != :idle} phx-click="stop">Stop the process</.button>
-          <.button
-            kind={:danger}
-            phx-click="archive"
-            data-confirm={"Archive #{@agent.name}? Its process is stopped and it leaves the list."}
-          >Archive</.button>
-        </.actions>
+        <.rows>
+          <.row navigate={"/agents/#{@id}/process"} chevron id={"process-row-" <> @at}>
+            <span class={quiet_class()}>Process</span>
+            <:trail>
+              <span class="font-medium">
+                {if @status.phase == :idle, do: "Not running", else: "Running"}
+              </span>
+            </:trail>
+          </.row>
+        </.rows>
       </section>
     </div>
     """

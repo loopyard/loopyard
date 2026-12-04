@@ -160,10 +160,24 @@ defmodule Loopyard.Agents.Server do
 
   # `by` is who typed it, where the page knows: kept beside the message in the
   # log, never sent to Claude.
-  def handle_call({:send, text, images, by}, _from, state) do
-    extra = if is_binary(by), do: %{"by" => by}, else: %{}
-    state = %{state | at: Loopyard.now()} |> say(Claude.user(text, images), extra) |> publish()
-    {:reply, :ok, state}
+  #
+  # While Claude is waiting on a question, what is typed is the answer to it:
+  # Claude reads nothing else until the question is answered, so a message
+  # sent then would sit behind it, looking sent and doing nothing.
+  def handle_call({:send, text, images, by}, from, state) do
+    case images == [] and text != "" and alive?(state) and open_question(state) do
+      {request_id, questions} ->
+        answers = Map.new(questions, &{&1["question"], text})
+        handle_call({:answer, request_id, {:answers, answers}}, from, state)
+
+      _ ->
+        extra = if is_binary(by), do: %{"by" => by}, else: %{}
+
+        state =
+          %{state | at: Loopyard.now()} |> say(Claude.user(text, images), extra) |> publish()
+
+        {:reply, :ok, state}
+    end
   end
 
   def handle_call(:interrupt, _from, state),
@@ -523,6 +537,19 @@ defmodule Loopyard.Agents.Server do
 
   # A message for Claude that must not be lost: recorded first, sent now if a
   # process is up, otherwise kept and sent as soon as one is.
+  # The question Claude is waiting on, if any: its request and what it asks.
+  defp open_question(state) do
+    Enum.find_value(state.reader.asks, fn request_id ->
+      case Transcript.get(state.transcript, "ask:" <> request_id) do
+        %{status: :open, kind: :question, questions: [_ | _] = questions} ->
+          {request_id, questions}
+
+        _ ->
+          nil
+      end
+    end)
+  end
+
   defp say(state, message, extra) do
     stored = Map.merge(%{"k" => "in", "m" => Artifacts.externalize(state.id, message)}, extra)
 

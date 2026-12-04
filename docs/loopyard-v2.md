@@ -665,6 +665,31 @@ and `UI.Words` (how numbers, times and states are worded). Left by hand, on
 purpose: the message box and the agent's right column, each the only one of
 its kind.
 
+**A command is shown as what it was.** Every tool call sits in one frame, and
+`Chat.Tools` draws the inside by kind: a shell command as a terminal, a fetch
+as its link and what was asked of it, a read as the path and lines or the
+picture, an edit as before and after, a search as its pattern and matches, a
+to-do list as a list, anything else as names and values. Text in a
+conversation is one of three sizes. What came back is checked before it is
+printed: bytes that are not text are said to be binary, with their size, and
+never shown.
+
+**The process has its own page.** `/agents/:id/process` says what is running
+(process id, started, memory, children, machine, folder, account, spend) and
+is where an agent is stopped or archived. The agent's own page links to it
+and no longer carries those buttons.
+
+**A message sent while a question waits is the answer to it.** The agent's
+server answers the open question with the text, so a typed message is never
+held behind a card nobody clicked.
+
+**Pictures can be dropped anywhere on the conversation.** The whole middle
+column is the drop target; up to ten go with one message and show above the
+message box before it is sent.
+
+**The left column says what each agent is doing.** A lamp in the icons'
+column, the name, and a quiet line under it with the state in words.
+
 **Tone separates, lines do not.** Columns, headers, groups of rows, tiles,
 tool rows, buttons and the message box are told apart by a fill, not by a
 border. The borders left mean something: the dashed tile is an empty place to
@@ -673,8 +698,12 @@ picture is the picture's.
 
 ## Known gaps
 
-- **Who is here does not show on a phone.** It lives in the left column, which
-  a phone does not have.
+- **Sending needs a live connection.** A message typed while the page is
+  reconnecting (a server restart, a dropped network) is not queued in the
+  browser, and a message waiting behind a working agent cannot be withdrawn.
+- **An edit shows before and after, not a line-by-line difference.**
+- **Dropping a picture on the conversation was checked by its markup, not by a
+  real drop** since the target moved from the message box to the column.
 - **A name is whatever was typed.** Two people can take the same name, and
   anyone inside can prompt any agent, on whatever account it runs on. Whose
   Claude account an agent may spend is still the owner's to arrange.

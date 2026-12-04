@@ -70,6 +70,20 @@ defmodule Loopyard.AgentsTest do
     assert ~w(one two three) == Enum.map(items(agent.id, :user), & &1.text)
   end
 
+  test "a message sent while a question waits is the answer to it", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "ask me")
+    eventually(fn -> Agents.view(agent.id).status.waiting end, "the agent waiting")
+
+    :ok = Agents.send_message(agent.id, "Let's talk about it first")
+    eventually(fn -> "you answered" in said(agent.id) end, "Claude carrying on")
+
+    assert [%{status: :answered, answers: %{"Which color?" => "Let's talk about it first"}}] =
+             items(agent.id, :question)
+
+    refute Agents.view(agent.id).status.waiting
+  end
+
   test "a question waits for the person and the answer goes back to Claude", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "ask me")

@@ -1,0 +1,178 @@
+defmodule LoopyardWeb.ChatToolsTest do
+  # Each tool is drawn by a renderer of its own inside one frame; these read
+  # what each puts on the page.
+  use ExUnit.Case, async: true
+
+  import Phoenix.LiveViewTest
+
+  defp tool(name, input, fields \\ %{}) do
+    Map.merge(
+      %{
+        id: "t:tool_1",
+        kind: :tool,
+        name: name,
+        input: input,
+        status: :ok,
+        output: nil,
+        images: [],
+        parent: nil,
+        task: nil
+      },
+      fields
+    )
+  end
+
+  defp draw(item), do: render_component(&LoopyardWeb.Chat.item/1, item: item, base: "/agents/a1")
+
+  # The words on the page, tags taken out.
+  defp words(html), do: html |> String.replace(~r/<[^>]*>/, "") |> String.replace(~r/\s+/, " ")
+
+  test "Bash is a terminal: the prompt and the command, then what it printed, with no JSON" do
+    html =
+      draw(
+        tool("Bash", %{"command" => "ls -la", "description" => "List files"}, %{
+          output: "a.txt\nb.txt"
+        })
+      )
+
+    assert html =~ "terminal"
+    assert words(html) =~ "$ ls -la"
+    assert html =~ "a.txt\nb.txt"
+    refute html =~ "{"
+    refute html =~ "&quot;command&quot;"
+  end
+
+  test "a running Bash shows its cursor; a failed one is said in red; a background one says so" do
+    running =
+      draw(
+        tool("Bash", %{"command" => "sleep 5", "run_in_background" => true}, %{status: :running})
+      )
+
+    assert running =~ "terminal-cursor"
+    assert running =~ "in the background"
+
+    failed = draw(tool("Bash", %{"command" => "false"}, %{status: :error, output: "Exit code 1"}))
+    assert failed =~ "text-brand-rose-bright"
+    refute failed =~ "terminal-cursor"
+  end
+
+  test "WebFetch links its address and says its prompt as a sentence, not JSON" do
+    html =
+      draw(
+        tool(
+          "WebFetch",
+          %{"url" => "https://example.com/docs?x=1", "prompt" => "Summarise it"},
+          %{
+            output: "<fetched-web-content>\nThe page says hello.\n</fetched-web-content>"
+          }
+        )
+      )
+
+    assert html =~ ~s(href="https://example.com/docs?x=1")
+    assert html =~ ~s(rel="noopener noreferrer")
+    assert html =~ ~s(target="_blank")
+    assert html =~ "Summarise it"
+    assert html =~ "The page says hello."
+    refute html =~ "fetched-web-content"
+    refute html =~ "&quot;prompt&quot;"
+  end
+
+  test "an address that is not http or https is never a link" do
+    html = draw(tool("WebFetch", %{"url" => "javascript:alert(1)"}))
+    refute html =~ "href=\"javascript"
+    assert html =~ "javascript:alert(1)"
+  end
+
+  test "a Read whose output is PNG bytes is not shown, and none of the bytes are" do
+    bytes = "     1\t�PNG\r\n\u001A\n\u0000\u0000\u0000\rIHDR���"
+    html = draw(tool("Read", %{"file_path" => "/work/app/priv/logo.png"}, %{output: bytes}))
+
+    assert html =~ "not shown"
+    refute html =~ "IHDR"
+    refute html =~ "PNG"
+    assert html =~ "logo.png"
+  end
+
+  test "a Read with an image shows the image and not the text" do
+    html =
+      draw(
+        tool("Read", %{"file_path" => "/work/shot.png"}, %{
+          output: "the text of the read",
+          images: [%{sha: "abc123", media_type: "image/png"}]
+        })
+      )
+
+    assert html =~ ~s(src="/agents/a1/artifacts/abc123")
+    refute html =~ "the text of the read"
+  end
+
+  test "a Read of text keeps its line numbers and says the range" do
+    html =
+      draw(
+        tool("Read", %{"file_path" => "/a/b/c/d/e.ex", "offset" => 10, "limit" => 5}, %{
+          output: "    10\tdefmodule E do"
+        })
+      )
+
+    assert html =~ "    10\tdefmodule E do"
+    assert html =~ "lines 10–14"
+    assert html =~ ~s(title="/a/b/c/d/e.ex")
+  end
+
+  test "an Edit is a before and after" do
+    html =
+      draw(
+        tool("Edit", %{
+          "file_path" => "/x/y.ex",
+          "old_string" => "old line",
+          "new_string" => "new line"
+        })
+      )
+
+    assert html =~ "bg-brand-rose/10"
+    assert html =~ "bg-brand-moss/10"
+    assert words(html) =~ "- old line"
+    assert words(html) =~ "+ new line"
+  end
+
+  test "a todo list is drawn as items with their marks" do
+    todos = [
+      %{"content" => "Write it", "status" => "completed"},
+      %{"content" => "Test it", "status" => "in_progress"}
+    ]
+
+    html = draw(tool("TodoWrite", %{"todos" => todos}))
+    assert html =~ "Write it"
+    assert html =~ "✓"
+    refute html =~ "&quot;content&quot;"
+  end
+
+  test "an MCP tool shows its own name, its server quietly beside it" do
+    html = draw(tool("mcp__github__create_issue", %{"title" => "Bug"}))
+    assert html =~ "create_issue"
+    assert html =~ "github"
+    refute html =~ "mcp__"
+  end
+
+  test "an unknown tool falls back to names and values, then its output as text" do
+    html =
+      draw(
+        tool("Frobnicate", %{"level" => 3, "target" => "the widget", "opts" => %{"a" => 1}}, %{
+          output: "frobnicated"
+        })
+      )
+
+    assert html =~ "<dl"
+    assert html =~ "<dt"
+    assert html =~ "level"
+    assert html =~ "the widget"
+    assert html =~ "{&quot;a&quot;:1}"
+    assert html =~ "frobnicated"
+    refute html =~ "\"level\": 3"
+  end
+
+  test "output is never marked safe" do
+    html = draw(tool("Bash", %{"command" => "echo"}, %{output: "<script>alert(1)</script>"}))
+    refute html =~ "<script>"
+  end
+end

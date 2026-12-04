@@ -114,10 +114,18 @@ defmodule LoopyardWeb.RailLive do
             <.link
               navigate={"/agents/" <> agent.id}
               aria-current={agent.id == @current && "page"}
-              class={[row_class(agent.id == @current), "gap-2"]}
+              class={[row_class(agent.id == @current), "gap-3 py-1.5"]}
             >
-              <span class="min-w-0 flex-1 truncate">{agent.name}</span>
-              <.status :if={@statuses[agent.id]} status={@statuses[agent.id]} lamp />
+              <% {doing, tone} = status_words(@statuses[agent.id] || %{}) %>
+              <%!-- The lamp holds the icons' column, so the names fall on one line down the page. --%>
+              <span class={["flex w-4 flex-none justify-center", tone_class(tone)]} aria-hidden="true">
+                <Brand.mark :if={tone == :live} class="h-4 w-4" animated />
+                <span :if={tone != :live} class="h-2 w-2 rounded-full bg-current"></span>
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="block truncate">{agent.name}</span>
+                <span class={["block truncate text-meta font-normal", quiet_class()]}>{doing}</span>
+              </span>
             </.link>
           </li>
         </ul>

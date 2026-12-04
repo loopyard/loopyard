@@ -55,7 +55,7 @@ defmodule LoopyardWeb.UI do
           </nav>
         </header>
         <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain xl:flex xl:overflow-hidden">
-          <main class="min-w-0 px-3 pb-10 pt-6 xl:flex-1 xl:overflow-y-auto xl:px-6">
+          <main class="min-w-0 px-3 pb-10 pt-6 md:px-6 xl:flex-1 xl:overflow-y-auto">
             <div class={@narrow && "max-w-2xl"}>
               <.flash_line flash={@flash} />
               <p :if={@back} class="px-3 pb-2 text-meta">
@@ -122,6 +122,11 @@ defmodule LoopyardWeb.UI do
   slot :under, doc: "under the bar, still pinned"
   slot :inner_block, required: true
   slot :foot, doc: "pinned to the bottom"
+
+  attr :drop, :string,
+    default: nil,
+    doc: "an upload's ref: files dropped anywhere in the middle go to it"
+
   attr :socket, :any, default: nil, doc: "given, the rail is the left column"
   attr :me, :any, default: nil, doc: "the name this browser goes by"
   attr :current, :string, default: nil, doc: "the agent this page is about, for the rail"
@@ -138,9 +143,13 @@ defmodule LoopyardWeb.UI do
     own. Each column scrolls by itself; the window never does. --%>
     <div class="flex h-dvh">
       <.rail :if={@socket} socket={@socket} me={@me} current={@current} />
-      <div class="flex min-w-0 flex-1 flex-col">
+      <%!-- LiveView marks the place a file is being dragged over; the ring says "here". --%>
+      <div
+        phx-drop-target={@drop}
+        class="flex min-w-0 flex-1 flex-col [&.phx-drop-target-active]:ring-2 [&.phx-drop-target-active]:ring-inset [&.phx-drop-target-active]:ring-brand-iris/50"
+      >
         <header class="z-20 flex-none bg-brand-paper safe-area-top dark:bg-brand-ink">
-          <div class="mx-auto flex min-h-14 max-w-3xl items-center gap-1 px-1">
+          <div class="mx-auto flex min-h-14 max-w-3xl items-center gap-1 px-1 md:px-4">
             <.link
               :if={@back}
               navigate={@back}
@@ -175,7 +184,7 @@ defmodule LoopyardWeb.UI do
           phx-hook={@follow && "Scroll"}
           class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
-          <div class="mx-auto max-w-3xl px-3 py-4">
+          <div class="mx-auto max-w-3xl px-3 py-4 md:px-6">
             <.flash_line flash={@flash} />
             {render_slot(@inner_block)}
           </div>
@@ -202,7 +211,7 @@ defmodule LoopyardWeb.UI do
   def going(assigns) do
     ~H"""
     <div :if={@going != []} id="going" class="">
-      <ul class="mx-auto max-w-3xl px-1">
+      <ul class="mx-auto max-w-3xl px-1 md:px-4">
         <li :for={task <- @going}>
           <.link
             navigate={"#{@base}/tasks/#{task.tool}"}

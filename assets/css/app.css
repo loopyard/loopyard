@@ -761,3 +761,33 @@ input[type="range"].volume-slider:focus-visible {
   -webkit-mask-image: repeating-linear-gradient(90deg, #000 0, #000 calc(10% - 2px), transparent calc(10% - 2px), transparent 10%);
   mask-image: repeating-linear-gradient(90deg, #000 0, #000 calc(10% - 2px), transparent calc(10% - 2px), transparent 10%);
 }
+
+/* CONVERSATION PROSE IS ONE SIZE WITH THE REST OF THE CONVERSATION. Claude's
+ * prose, a person's message and a tool's line are all text-body; a heading in
+ * prose steps up to text-lead at most; code, inline or in a block, is mono at
+ * the meta size, like everything inside a tool. These override the rules
+ * above, which set prose a step up and code by an em multiplier. */
+.markdown-body { @apply text-body; }
+.markdown-body h1, .markdown-body h2 { @apply text-lead; }
+.markdown-body h3, .markdown-body h4 { @apply text-body; }
+.markdown-body code, .markdown-body pre code { @apply text-meta; }
+
+/* A TOOL'S TERMINAL. A Bash call is drawn as a terminal, dark by day as by
+ * night (the one surface that is a picture of something). While the command
+ * runs, a block cursor blinks after what it has printed. */
+.terminal-cursor {
+  display: inline-block;
+  width: 0.6em;
+  height: 1.1em;
+  vertical-align: text-bottom;
+  background: currentColor;
+  opacity: 0.7;
+  animation: terminal-cursor 1s step-end infinite;
+}
+@keyframes terminal-cursor {
+  0%, 49% { opacity: 0.7; }
+  50%, 100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .terminal-cursor { animation: none; }
+}

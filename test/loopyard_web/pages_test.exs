@@ -58,6 +58,23 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "outline: 2px solid"
   end
 
+  test "an agent's process has a page of its own, where it is stopped or the agent archived",
+       %{conn: conn} = ctx do
+    agent = agent(ctx, %{"name" => "billing"})
+    {:ok, view, html} = live(conn, "/agents/#{agent.id}")
+    refute html =~ "Stop the process"
+    assert has_element?(view, ~s|a[href="/agents/#{agent.id}/process"]|)
+
+    {:ok, process, html} = live(conn, "/agents/#{agent.id}/process")
+    assert html =~ "Stop the process"
+    assert html =~ agent.folder
+    assert has_element?(process, "#process-facts")
+
+    process |> element("button", "Archive agent") |> render_click()
+    assert_redirect(process, "/")
+    assert Agents.list() |> Enum.all?(&(&1.id != agent.id))
+  end
+
   test "every page renders", %{conn: conn} = ctx do
     agent(ctx, %{"name" => "billing", "group" => "shop"})
 

@@ -69,35 +69,6 @@ defmodule LoopyardWeb.FleetLive do
   defp model(model), do: String.replace_prefix(model, "claude-", "")
 
   # The process behind an agent, in a word and a tone.
-  defp health(%{health: :offline}), do: {"Machine offline", :bad}
-  defp health(%{health: :none}), do: {"Not running", :quiet}
-  defp health(%{health: :unreported}), do: {"Running", :quiet}
-  defp health(%{health: {:quiet, seconds}}), do: {"Quiet for #{lasting(seconds)}", :warn}
-
-  defp health(%{health: :ok, proc: proc, fleet_at: now}) do
-    case proc["started_at"] do
-      at when is_integer(at) -> {"Up #{lasting(div(now, 1000) - at)}", :good}
-      _ -> {"Up", :good}
-    end
-  end
-
-  defp process(%{proc: nil, health: :none}), do: "Starts when needed"
-  defp process(%{proc: nil, health: :unreported}), do: "No report from its machine yet"
-  defp process(%{proc: nil}), do: nil
-
-  defp process(%{proc: proc}) do
-    children =
-      case proc["children"] do
-        1 -> "1 child process"
-        n when is_integer(n) and n > 1 -> "#{n} child processes"
-        _ -> nil
-      end
-
-    ["pid #{proc["os_pid"]}", memory(proc["rss_kb"]), children]
-    |> Enum.filter(& &1)
-    |> Enum.join(" · ")
-  end
-
   defp machine_note(m) do
     [m.machine.local && "This machine", m.attached && vitals(m.vitals, m.facts)]
     |> Enum.filter(& &1)
@@ -325,10 +296,10 @@ defmodule LoopyardWeb.FleetLive do
               {model(row.model)}
               <:note :if={context(row.meter)}>{context(row.meter)}</:note>
             </.cell>
-            <% {word, tone} = health(Map.put(row, :fleet_at, @fleet.at)) %>
+            <% {word, tone} = process_state(Map.put(row, :fleet_at, @fleet.at)) %>
             <.cell>
               <span class={["font-medium", tone_class(tone)]}>{word}</span>
-              <:note :if={process(row)}>{process(row)}</:note>
+              <:note :if={process_line(row)}>{process_line(row)}</:note>
             </.cell>
             <.cell class="text-right">
               {money(row.spent.day)} in 24 h
