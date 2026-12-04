@@ -179,6 +179,8 @@ defmodule LoopyardWeb.PagesTest do
   end
 
   test "an agent is made from the form and answers in its chat", %{conn: conn} = ctx do
+    {:ok, _in_group, in_group} = live(conn, "/agents/new?group=Demo")
+    assert in_group =~ "New agent in Demo"
     {:ok, view, html} = live(conn, "/agents/new")
     # Only what has to be chosen is asked: a name and a group can be given later.
     refute html =~ "agent[name]" or html =~ "agent[group]"

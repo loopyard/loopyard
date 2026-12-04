@@ -227,7 +227,7 @@ defmodule LoopyardWeb.AgentsLive do
       me={assigns[:me]}
       flash={@flash}
       narrow
-      title="New agent"
+      title={if @form["group"] in [nil, ""], do: "New agent", else: "New agent in " <> @form["group"]}
     >
       <p :if={@accounts == []} class="mb-6 px-3 text-body">
         An agent runs on a Claude account.
@@ -311,6 +311,15 @@ defmodule LoopyardWeb.AgentsLive do
           value={@form["machine_id"]}
         />
         <.choice label="Model" name="agent[model]" value={@form["model"]} options={@models} />
+        <%!-- Asked only once there are groups to choose from; the plus beside a
+        group's heading arrives with that group chosen. --%>
+        <.choice
+          :if={@groups != []}
+          label="Group"
+          name="agent[group]"
+          value={@form["group"] || ""}
+          options={[{"None", ""} | Enum.map(@groups, &{&1, &1})]}
+        />
         <.actions>
           <.button type="submit" kind={:primary}>Create agent</.button>
           <.link navigate={~p"/"} class={button_class(:quiet)}>Cancel</.link>
