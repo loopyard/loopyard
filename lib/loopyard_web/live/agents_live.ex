@@ -337,22 +337,12 @@ defmodule LoopyardWeb.AgentsLive do
         <.group_label :if={group != ""} label={group} />
         <ul class={tiles_class()}>
           <li :for={agent <- agents} class="min-w-0">
-            <.link
-              navigate={~p"/agents/#{agent.id}"}
-              class={[tile_class(), "focus-ring hover:bg-black/5 dark:hover:bg-white/10"]}
-            >
-              <span class="flex items-center gap-3">
-                <span class="min-w-0 flex-1 truncate text-lead font-semibold">{agent.name}</span>
-                <.status status={@statuses[agent.id]} />
-              </span>
-              <span class="flex items-center gap-2 pt-2 text-meta text-neutral-500 dark:text-neutral-400">
-                <.folder_icon class="h-4 w-4" />
-                <span class="min-w-0 truncate font-mono">{short_folder(agent.folder)}</span>
-              </span>
-              <span class="pt-1 text-meta text-neutral-500 dark:text-neutral-400">
-                {account_name(@accounts, agent.account_id)}
-              </span>
-            </.link>
+            <.strip
+              to={~p"/agents/#{agent.id}"}
+              name={agent.name}
+              status={@statuses[agent.id]}
+              fields={[short_folder(agent.folder), account_name(@accounts, agent.account_id)]}
+            />
           </li>
         </ul>
       </section>

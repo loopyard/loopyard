@@ -45,6 +45,22 @@ module.exports = {
       hero: ['var(--t-hero)', '1.25']
     },
     extend: {
+      // The app's own surfaces. The brand palette is shared with the site and
+      // stays as it is; here the canvas is plain white with a cool grey beside
+      // it, and the dark side is a cockpit at night: near black, a little blue.
+      colors: {
+        brand: {
+          paper: "#ffffff",
+          "paper-shade": "#f5f6f7",
+          ink: "#0b0d10",
+          "ink-raised": "#12161b"
+        }
+      },
+      // Corners are tight, as on an instrument, and set here once.
+      borderRadius: {
+        lg: "6px",
+        xl: "8px"
+      },
       // The ULTRAWIDE cutover. Below it the chat's prompt bands + composer run
       // edge-to-edge of the pane (a bar touching the sides is the normal look);
       // at/after it the document column breaks off the edges and centers —

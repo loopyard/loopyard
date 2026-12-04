@@ -637,6 +637,20 @@ sent from the page is logged with who typed it (`"by"` in the log entry, never
 sent to Claude) and shown with that name. Sharing an agent is sharing its
 address.
 
+**The look is a panel of instruments, in daylight.** Linear's structure (a
+quiet left column, dense rows, one accent) with the conventions of a flight
+deck, so that what a thing is for shows in how it looks. Colour means state
+and nothing else: violet is active, green is normal, amber is caution, orange
+is waiting for a person, red is trouble, grey is at rest. A label is a
+placard (`.placard`: small spaced capitals in mono) and a figure is data
+(`.data`: mono, one width per digit). An agent is a strip (`UI.strip`), as on
+a controller's board: name, state, particulars, and an edge in its state's
+colour. A limit is a gauge marked in tenths (`.gauge`), green until it is low.
+Fleet opens with four annunciators that light in their state's colour. Corners
+are tight and set once in the Tailwind config, where the app's own surfaces
+also live: white with a cool grey beside it by day, near black with a little
+blue by night. The brand palette shared with the site is not touched.
+
 **Tone separates, lines do not.** Columns, headers, groups of rows, tiles,
 tool rows, buttons and the message box are told apart by a fill, not by a
 border. The borders left mean something: the dashed tile is an empty place to
@@ -645,6 +659,8 @@ picture is the picture's.
 
 ## Known gaps
 
+- **On a phone a long state squeezes an agent's name** on its strip ("In the
+  background" beside a long name).
 - **Who is here does not show on a phone.** It lives in the left column, which
   a phone does not have.
 - **A name is whatever was typed.** Two people can take the same name, and

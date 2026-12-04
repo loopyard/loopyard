@@ -738,3 +738,26 @@ input[type="range"].volume-slider:focus-visible {
   outline-offset: -8px;
   background-color: rgb(124 58 237 / 0.04);
 }
+
+/* THE INSTRUMENT FACE. Three things make a page read as a panel of
+ * instruments, and each lives here once.
+ *
+ * .placard  a label as engraved on a panel: small capitals, spaced, mono.
+ *           It names a group or a state; it carries no colour of its own, so
+ *           a state can light it in its colour.
+ * .data     figures: mono, one width per digit, so columns of them line up.
+ * .gauge    a bar marked in tenths. The marks are cut out of the bar and its
+ *           track alike, so they show whatever lies behind. */
+.placard {
+  @apply font-mono text-meta uppercase;
+  letter-spacing: 0.08em;
+}
+.data {
+  @apply font-mono;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.gauge {
+  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0, #000 calc(10% - 2px), transparent calc(10% - 2px), transparent 10%);
+  mask-image: repeating-linear-gradient(90deg, #000 0, #000 calc(10% - 2px), transparent calc(10% - 2px), transparent 10%);
+}

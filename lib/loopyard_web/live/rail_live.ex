@@ -117,7 +117,7 @@ defmodule LoopyardWeb.RailLive do
               class={[row_class(agent.id == @current), "gap-2"]}
             >
               <span class="min-w-0 flex-1 truncate">{agent.name}</span>
-              <.status :if={@statuses[agent.id]} status={@statuses[agent.id]} />
+              <.status :if={@statuses[agent.id]} status={@statuses[agent.id]} lamp />
             </.link>
           </li>
         </ul>

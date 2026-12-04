@@ -88,7 +88,7 @@ defmodule LoopyardWeb.Chat do
       >
         <summary class="focus-ring flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-meta">
           <.tool_mark status={@item.status} />
-          <span class="font-semibold">{tool_name(@item)}</span>
+          <span class="font-mono font-semibold">{tool_name(@item)}</span>
           <span class="min-w-0 flex-1 truncate text-neutral-500 dark:text-neutral-400">{tool_line(
             @item
           )}</span>

@@ -129,7 +129,10 @@ defmodule LoopyardWeb.UI do
                 {render_slot(@status)}
               </p>
               <%!-- Facts wrap on a narrow screen: the last of them matters as much as the first. --%>
-              <p :if={@facts} class="break-words text-meta text-neutral-500 dark:text-neutral-400">
+              <p
+                :if={@facts}
+                class="data break-words text-meta text-neutral-500 dark:text-neutral-400"
+              >
                 {@facts}
               </p>
             </div>
@@ -271,7 +274,7 @@ defmodule LoopyardWeb.UI do
   def group_label(assigns) do
     ~H"""
     <h2 class={[
-      "pb-1 text-meta font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400",
+      "placard pb-1.5 text-neutral-500 dark:text-neutral-400",
       !@flush && "px-3"
     ]}>
       {@label}
@@ -416,21 +419,20 @@ defmodule LoopyardWeb.UI do
     <div>
       <p class="flex items-baseline gap-3 text-meta">
         <span class="min-w-0 flex-1 truncate">{window_name(@window.name)}</span>
-        <span class="whitespace-nowrap text-neutral-500 dark:text-neutral-400">
+        <span class="data whitespace-nowrap text-neutral-500 dark:text-neutral-400">
           {percent(@window.used)}%{if until(@window.resets_at),
             do: " · resets " <> until(@window.resets_at)}
         </span>
       </p>
       <div
-        class="mt-1 h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/15"
+        class="gauge mt-1.5 h-1.5 overflow-hidden bg-black/10 dark:bg-white/15"
         role="meter"
         aria-label={window_name(@window.name)}
         aria-valuemin="0"
         aria-valuemax="100"
         aria-valuenow={percent(@window.used)}
       >
-        <div class={["h-full rounded-full", bar(@window)]} style={"width: #{percent(@window.used)}%"}>
-        </div>
+        <div class={["h-full", bar(@window)]} style={"width: #{percent(@window.used)}%"}></div>
       </div>
     </div>
     """
@@ -440,7 +442,7 @@ defmodule LoopyardWeb.UI do
     cond do
       window[:status] == "rejected" or used >= 1 -> "bg-brand-rose dark:bg-brand-rose-bright"
       used >= Loopyard.Fleet.low() -> "bg-brand-amber dark:bg-brand-amber-bright"
-      true -> "bg-brand-iris dark:bg-brand-iris-bright"
+      true -> "bg-brand-moss dark:bg-brand-moss-bright"
     end
   end
 
@@ -569,31 +571,77 @@ defmodule LoopyardWeb.UI do
     """
   end
 
+  attr :to, :string, required: true
+  attr :name, :string, required: true
+  attr :status, :map, required: true
+  attr :fields, :list, default: [], doc: "what to say under the name, most telling first"
+
+  @doc """
+  An agent as a strip, the way a controller's board holds a flight: its name,
+  what it is doing, and its particulars in one line. The edge is its state's
+  colour, so a board of strips is read at a glance.
+  """
+  def strip(assigns) do
+    {_label, tone} = status_words(assigns.status)
+    assigns = assign(assigns, tone: tone)
+
+    ~H"""
+    <.link
+      navigate={@to}
+      class="focus-ring flex h-full min-w-0 items-stretch overflow-hidden rounded-lg bg-black/[.04] hover:bg-black/[.07] dark:bg-white/[.07] dark:hover:bg-white/10"
+    >
+      <span class={["w-1 flex-none", lamp_class(@tone)]} aria-hidden="true"></span>
+      <span class="flex min-w-0 flex-1 flex-col gap-1 px-4 py-3">
+        <span class="flex items-center gap-3">
+          <span class="min-w-0 flex-1 truncate text-lead font-semibold">{@name}</span>
+          <.status status={@status} />
+        </span>
+        <span class="data truncate text-meta text-neutral-500 dark:text-neutral-400">
+          {@fields |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join("  ·  ")}
+        </span>
+      </span>
+    </.link>
+    """
+  end
+
+  @doc "A state's colour as a lamp: a filled mark, not words."
+  def lamp_class(:live), do: "bg-brand-iris dark:bg-brand-iris-bright"
+  def lamp_class(:ask), do: "bg-brand-flame dark:bg-brand-flame-bright"
+  def lamp_class(:good), do: "bg-brand-moss dark:bg-brand-moss-bright"
+  def lamp_class(:warn), do: "bg-brand-amber dark:bg-brand-amber-bright"
+  def lamp_class(:bad), do: "bg-brand-rose dark:bg-brand-rose-bright"
+  def lamp_class(_), do: "bg-neutral-300 dark:bg-neutral-600"
+
   # --- an agent's status ---
 
   attr :status, :map, required: true
   attr :account, :any, default: nil
+  attr :lamp, :boolean, default: false, doc: "the mark alone; the word is its name"
 
   @doc "What an agent is doing, in a word or two."
   def status(assigns) do
     {label, tone} = status_words(assigns.status, assigns.account)
     assigns = assign(assigns, label: label, tone: tone)
-    ~H|<.state label={@label} tone={@tone} />|
+    ~H|<.state label={@label} tone={@tone} lamp={@lamp} />|
   end
 
   attr :label, :string, required: true
   attr :tone, :atom, required: true
+  attr :lamp, :boolean, default: false
 
   @doc "A state in a word, with its mark and colour."
   def state(assigns) do
     ~H"""
-    <span class={[
-      "inline-flex items-center gap-1.5 whitespace-nowrap text-meta font-medium",
-      tone_class(@tone)
-    ]}>
+    <span
+      title={@lamp && @label}
+      class={[
+        "placard inline-flex items-center gap-1.5 whitespace-nowrap",
+        tone_class(@tone)
+      ]}
+    >
       <Brand.mark :if={@tone == :live} class="h-4 w-4" animated />
       <span :if={@tone != :live} class="h-2 w-2 rounded-full bg-current" aria-hidden="true"></span>
-      {@label}
+      <span class={@lamp && "sr-only"}>{@label}</span>
     </span>
     """
   end

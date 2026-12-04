@@ -129,7 +129,7 @@ defmodule LoopyardWeb.MachinesLive do
   defp attached(assigns) do
     ~H"""
     <span class={[
-      "flex-none whitespace-nowrap text-meta font-medium",
+      "placard flex-none whitespace-nowrap",
       if(@m.attached,
         do: "text-brand-moss dark:text-brand-moss-bright",
         else: "text-brand-rose dark:text-brand-rose-bright"

@@ -155,14 +155,17 @@ defmodule LoopyardWeb.FleetLive do
   # One number about the whole fleet.
   defp figure(assigns) do
     ~H"""
-    <div class="min-w-0">
-      <dt class="text-meta text-neutral-500 dark:text-neutral-400">{@label}</dt>
-      <dd class={["text-title font-semibold", @tone && tone_class(@tone)]}>
-        {render_slot(@inner_block)}
-      </dd>
-      <dd :if={@note != []} class="text-meta text-neutral-500 dark:text-neutral-400">
-        {render_slot(@note)}
-      </dd>
+    <div class="flex min-w-0 overflow-hidden rounded-lg bg-black/[.04] dark:bg-white/[.07]">
+      <span class={["w-1 flex-none", @tone && lamp_class(@tone)]} aria-hidden="true"></span>
+      <div class="min-w-0 flex-1 px-4 py-3">
+        <dt class="placard text-neutral-500 dark:text-neutral-400">{@label}</dt>
+        <dd class={["data text-hero font-semibold", @tone && tone_class(@tone)]}>
+          {render_slot(@inner_block)}
+        </dd>
+        <dd :if={@note != []} class="text-meta text-neutral-500 dark:text-neutral-400">
+          {render_slot(@note)}
+        </dd>
+      </div>
     </div>
     """
   end
@@ -190,7 +193,7 @@ defmodule LoopyardWeb.FleetLive do
   defp columns(assigns) do
     ~H"""
     <div
-      class="hidden grid-cols-6 gap-x-4 px-3 pb-1 text-meta text-neutral-500 lg:grid dark:text-neutral-400"
+      class="placard hidden grid-cols-6 gap-x-4 px-3 pb-1.5 text-neutral-500 lg:grid dark:text-neutral-400"
       aria-hidden="true"
     >
       <span :for={{name, class} <- @names} class={class}>{name}</span>
@@ -219,7 +222,7 @@ defmodule LoopyardWeb.FleetLive do
     <.shell active={:fleet} socket={@socket} me={assigns[:me]} flash={@flash}>
       <.page_title title="Fleet" />
 
-      <dl id="fleet-figures" class="grid grid-cols-2 gap-x-4 gap-y-4 px-3 lg:grid-cols-4">
+      <dl id="fleet-figures" class="grid grid-cols-2 gap-3 px-3 lg:grid-cols-4">
         <.figure label="Working" tone={@working > 0 && :live}>
           {@working} of {length(@fleet.agents)}
           <:note>{@up} {if @up == 1, do: "process", else: "processes"} up</:note>
@@ -285,7 +288,7 @@ defmodule LoopyardWeb.FleetLive do
             {"Spent", "text-right"}
           ]}
         />
-        <ul class="divide-y divide-black/10 dark:divide-white/10">
+        <ul class="space-y-px">
           <li :for={row <- @fleet.agents} id={"fleet-agent-" <> row.agent.id}>
             <.link navigate={~p"/agents/#{row.agent.id}"} class={row()}>
               <div class="col-span-2 flex items-start gap-3 lg:contents">
@@ -345,7 +348,7 @@ defmodule LoopyardWeb.FleetLive do
             {"Spent", "text-right"}
           ]}
         />
-        <ul class="divide-y divide-black/10 dark:divide-white/10">
+        <ul class="space-y-px">
           <li :for={row <- @fleet.accounts} id={"fleet-account-" <> row.account.id}>
             <.link navigate={~p"/accounts"} class={row()}>
               <% {word, tone} = account_state(row.state) %>
@@ -374,7 +377,7 @@ defmodule LoopyardWeb.FleetLive do
 
       <section class="pt-10" id="fleet-machines">
         <.group_label label="Machines" />
-        <ul class="divide-y divide-black/10 dark:divide-white/10">
+        <ul class="space-y-px">
           <li :for={m <- @fleet.machines} id={"fleet-machine-" <> m.machine.id}>
             <.link
               navigate={~p"/machines"}
