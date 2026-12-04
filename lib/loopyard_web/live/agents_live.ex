@@ -81,7 +81,7 @@ defmodule LoopyardWeb.AgentsLive do
   # machine's cannot be seen from here.
   defp found(%{"machine_id" => id, "folder" => folder}, machines) do
     if Enum.any?(machines, &(&1.machine.id == id and &1.machine.local)),
-      do: Folders.search(folder || ""),
+      do: folder |> Kernel.||("") |> Folders.search() |> Enum.take(6),
       else: []
   end
 
@@ -130,56 +130,80 @@ defmodule LoopyardWeb.AgentsLive do
 
   defp up(dir), do: Folders.tilde(Path.dirname(dir))
 
+  # The folders from home (or the root) down to this one, each with its address.
+  defp crumbs(dir) do
+    home = System.user_home() || "/"
+
+    {root, parts} =
+      if dir == home or String.starts_with?(dir, home <> "/"),
+        do: {"~", dir |> Path.relative_to(home) |> Path.split() |> Enum.reject(&(&1 == "."))},
+        else: {"/", dir |> Path.split() |> Enum.reject(&(&1 == "/"))}
+
+    {crumbs, _} =
+      Enum.map_reduce(parts, root, fn part, at ->
+        at = Path.join(at, part)
+        {{part, at}, at}
+      end)
+
+    [{if(root == "~", do: "Home", else: "/"), root} | crumbs]
+  end
+
   @impl true
   def render(%{live_action: :browse} = assigns) do
     ~H"""
-    <.shell active={:agents} flash={@flash}>
+    <.shell active={:agents} socket={@socket} flash={@flash} narrow>
       <.page_title title="Choose a folder" />
-      <p class="break-all px-3 pb-4 font-mono text-body">{Folders.tilde(@dir)}</p>
-      <div class="flex gap-3 px-3 pb-6">
-        <.link
-          patch={~p"/agents/new?#{[folder: Folders.tilde(@dir) <> "/"]}"}
-          class="focus-ring inline-flex min-h-11 items-center rounded-lg bg-brand-iris px-4 text-body font-medium text-white hover:bg-brand-iris-deep"
-        >
-          Use this folder
-        </.link>
-        <.link
-          patch={~p"/agents/new"}
-          class="focus-ring inline-flex min-h-11 items-center px-4 text-body"
-        >
-          Cancel
-        </.link>
-      </div>
-      <ul class="space-y-px" id="inside">
+      <nav aria-label="Path" class="flex flex-wrap items-center px-1 pb-3 text-body">
+        <span :for={{{name, at}, i} <- Enum.with_index(crumbs(@dir))} class="inline-flex items-center">
+          <span :if={i > 0} aria-hidden="true" class="text-neutral-400">/</span>
+          <.link
+            patch={~p"/agents/new/browse?#{[in: at]}"}
+            class="focus-ring inline-flex min-h-11 items-center rounded-lg px-2 hover:bg-black/5 md:min-h-9 dark:hover:bg-white/10"
+          >
+            {name}
+          </.link>
+        </span>
+      </nav>
+      <ul class={box_class()} id="inside">
         <li :if={@dir != "/"}>
           <.link
             patch={~p"/agents/new/browse?#{[in: up(@dir)]}"}
-            class="focus-ring flex min-h-row items-center gap-3 rounded-lg px-3 py-2 text-body text-neutral-500 hover:bg-black/5 dark:text-neutral-400 dark:hover:bg-white/10"
+            class="focus-ring flex min-h-11 items-center gap-3 px-3 py-2 text-body text-neutral-500 hover:bg-black/5 dark:text-neutral-400 dark:hover:bg-white/10"
           >
-            <span aria-hidden="true">‹</span>
+            <span aria-hidden="true" class="inline-flex w-5 justify-center">‹</span>
             <span class="min-w-0 flex-1 truncate">Up to {up(@dir)}</span>
           </.link>
         </li>
         <li :for={name <- @inside}>
           <.link
             patch={~p"/agents/new/browse?#{[in: Folders.tilde(Path.join(@dir, name))]}"}
-            class="focus-ring flex min-h-row items-center gap-3 rounded-lg px-3 py-2 text-body hover:bg-black/5 dark:hover:bg-white/10"
+            class="focus-ring flex min-h-11 items-center gap-3 px-3 py-2 text-body hover:bg-black/5 dark:hover:bg-white/10"
           >
-            <span class="min-w-0 flex-1 truncate font-medium">{name}</span>
+            <.folder_icon />
+            <span class="min-w-0 flex-1 truncate">{name}</span>
             <span aria-hidden="true" class="text-neutral-400">›</span>
           </.link>
         </li>
+        <li :if={@inside == []} class="px-3 py-3 text-body text-neutral-500 dark:text-neutral-400">
+          No folders in here.
+        </li>
       </ul>
-      <p :if={@inside == []} class="px-3 pt-2 text-body text-neutral-500 dark:text-neutral-400">
-        No folders in here.
-      </p>
+      <div class="flex items-center gap-2 pt-6">
+        <.link
+          patch={~p"/agents/new?#{[folder: Folders.tilde(@dir) <> "/"]}"}
+          class={button_class(:primary)}
+        >
+          Use this folder
+        </.link>
+        <.link patch={~p"/agents/new"} class={button_class(:quiet)}>Cancel</.link>
+      </div>
     </.shell>
     """
   end
 
   def render(%{live_action: :new} = assigns) do
     ~H"""
-    <.shell active={:agents} flash={@flash}>
+    <.shell active={:agents} socket={@socket} flash={@flash} narrow>
       <.page_title title="New agent" />
       <p :if={@accounts == []} class="mb-6 px-3 text-body">
         An agent runs on a Claude account.
@@ -193,22 +217,21 @@ defmodule LoopyardWeb.AgentsLive do
         phx-submit="create"
         class="space-y-8"
       >
-        <p
-          :if={@error}
-          role="alert"
-          class="px-3 text-body text-brand-rose dark:text-brand-rose-bright"
-        >
+        <p :if={@error} role="alert" class="text-body text-brand-rose dark:text-brand-rose-bright">
           {@error}
         </p>
         <%!-- Arrow keys move between the box and what was found (the Picker hook). --%>
         <div id="folder-picker" phx-hook="Picker">
-          <div class="px-3">
-            <.field label="Folder">
+          <.field label="Folder" hint="Where Claude works. A folder that is not there yet is made.">
+            <span class="relative block">
+              <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center">
+                <.folder_icon />
+              </span>
               <input
                 type="text"
                 name="agent[folder]"
                 value={@form["folder"]}
-                class={input_class()}
+                class={[input_class(), "pl-10 font-mono"]}
                 placeholder="A few letters of its name, or a path"
                 autocomplete="off"
                 autocapitalize="off"
@@ -216,18 +239,19 @@ defmodule LoopyardWeb.AgentsLive do
                 autofocus
                 phx-debounce="80"
               />
-            </.field>
-          </div>
-          <ul class="space-y-px pt-2" id="found">
+            </span>
+          </.field>
+          <ul class={[box_class(), "mt-2"]} id="found">
             <li :for={path <- @found}>
               <button
                 type="button"
                 phx-click="folder"
                 phx-value-path={path}
-                class="focus-ring flex min-h-11 w-full items-baseline gap-3 rounded-lg px-3 py-2 text-left hover:bg-black/5 dark:hover:bg-white/10"
+                class="focus-ring flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left hover:bg-black/5 dark:hover:bg-white/10"
               >
+                <.folder_icon />
                 <span class="flex-none text-body font-medium">{Path.basename(path)}</span>
-                <span class="min-w-0 flex-1 truncate text-meta text-neutral-500 dark:text-neutral-400">
+                <span class="min-w-0 flex-1 truncate font-mono text-meta text-neutral-500 dark:text-neutral-400">
                   {Path.dirname(path)}
                 </span>
               </button>
@@ -235,48 +259,48 @@ defmodule LoopyardWeb.AgentsLive do
             <li>
               <.link
                 patch={~p"/agents/new/browse?#{[in: browse_from(@form["folder"])]}"}
-                class="focus-ring flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-body text-brand-iris hover:bg-black/5 dark:text-brand-iris-bright dark:hover:bg-white/10"
+                class="focus-ring flex min-h-11 items-center gap-3 px-3 py-2 text-body text-brand-iris hover:bg-black/5 dark:text-brand-iris-bright dark:hover:bg-white/10"
               >
                 <span class="min-w-0 flex-1">Browse folders</span>
                 <span aria-hidden="true">›</span>
               </.link>
             </li>
           </ul>
-          <p class="px-3 pt-1 text-meta text-neutral-500 dark:text-neutral-400">
-            Where Claude works. A folder that is not there yet is made.
-          </p>
         </div>
-        <div class="space-y-8 px-3">
+        <div>
           <.choice
             label="Account"
             name="agent[account_id]"
             value={@form["account_id"]}
             options={for account <- @accounts, do: {account.name, account.id, usage(account)}}
           />
-          <.choice
-            :if={length(@machines) > 1}
-            label="Machine"
-            name="agent[machine_id]"
-            value={@form["machine_id"]}
-            options={
-              for m <- @machines,
-                  do: {m.machine.name, m.machine.id, if(!m.attached, do: "offline")}
-            }
-          />
-          <input
-            :if={length(@machines) <= 1}
-            type="hidden"
-            name="agent[machine_id]"
-            value={@form["machine_id"]}
-          />
-          <.choice label="Model" name="agent[model]" value={@form["model"]} options={@models} />
-          <div class="flex gap-3">
-            <.button type="submit" kind={:primary}>Create agent</.button>
-            <.link
-              navigate={~p"/"}
-              class="focus-ring inline-flex min-h-11 items-center px-4 text-body"
-            >Cancel</.link>
-          </div>
+          <.link
+            navigate={~p"/accounts"}
+            class="focus-ring inline-flex min-h-11 items-center text-body text-brand-iris md:min-h-9 dark:text-brand-iris-bright"
+          >
+            Add or look at accounts
+          </.link>
+        </div>
+        <.choice
+          :if={length(@machines) > 1}
+          label="Machine"
+          name="agent[machine_id]"
+          value={@form["machine_id"]}
+          options={
+            for m <- @machines,
+                do: {m.machine.name, m.machine.id, if(!m.attached, do: "offline")}
+          }
+        />
+        <input
+          :if={length(@machines) <= 1}
+          type="hidden"
+          name="agent[machine_id]"
+          value={@form["machine_id"]}
+        />
+        <.choice label="Model" name="agent[model]" value={@form["model"]} options={@models} />
+        <div class="flex items-center gap-2">
+          <.button type="submit" kind={:primary}>Create agent</.button>
+          <.link navigate={~p"/"} class={button_class(:quiet)}>Cancel</.link>
         </div>
       </form>
     </.shell>
@@ -285,12 +309,12 @@ defmodule LoopyardWeb.AgentsLive do
 
   def render(assigns) do
     ~H"""
-    <.shell active={:agents} flash={@flash}>
+    <.shell active={:agents} socket={@socket} flash={@flash}>
       <.page_title title="Agents">
         <:action>
           <.link
             navigate={if @accounts == [], do: ~p"/accounts", else: ~p"/agents/new"}
-            class="focus-ring inline-flex min-h-11 items-center rounded-lg bg-brand-iris px-4 text-body font-medium text-white hover:bg-brand-iris-deep"
+            class={button_class(:primary)}
           >
             {if @accounts == [], do: "Add an account", else: "New agent"}
           </.link>
@@ -307,23 +331,27 @@ defmodule LoopyardWeb.AgentsLive do
       </p>
       <section
         :for={{group, agents} <- by_group(@agents)}
-        class="pt-6 first:pt-0"
+        class="pt-8 first:pt-0"
         id={"group-" <> if(group == "", do: "none", else: group)}
       >
         <.group_label :if={group != ""} label={group} />
-        <ul class="space-y-px">
-          <li :for={agent <- agents}>
+        <ul class={tiles_class()}>
+          <li :for={agent <- agents} class="min-w-0">
             <.link
               navigate={~p"/agents/#{agent.id}"}
-              class="focus-ring flex min-h-row items-center gap-3 rounded-lg px-3 py-2 hover:bg-black/5 dark:hover:bg-white/10"
+              class={[tile_class(), "focus-ring hover:bg-black/5 dark:hover:bg-white/10"]}
             >
-              <span class="min-w-0 flex-1">
-                <span class="block truncate text-body font-medium">{agent.name}</span>
-                <span class="block truncate text-meta text-neutral-500 dark:text-neutral-400">
-                  {short_folder(agent.folder)} · {account_name(@accounts, agent.account_id)}
-                </span>
+              <span class="flex items-center gap-3">
+                <span class="min-w-0 flex-1 truncate text-lead font-semibold">{agent.name}</span>
+                <.status status={@statuses[agent.id]} />
               </span>
-              <.status status={@statuses[agent.id]} />
+              <span class="flex items-center gap-2 pt-2 text-meta text-neutral-500 dark:text-neutral-400">
+                <.folder_icon class="h-4 w-4" />
+                <span class="min-w-0 truncate font-mono">{short_folder(agent.folder)}</span>
+              </span>
+              <span class="pt-1 text-meta text-neutral-500 dark:text-neutral-400">
+                {account_name(@accounts, agent.account_id)}
+              </span>
             </.link>
           </li>
         </ul>

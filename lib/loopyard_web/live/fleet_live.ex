@@ -114,16 +114,6 @@ defmodule LoopyardWeb.FleetLive do
   defp on_it(%{agents: 1}), do: "1 agent"
   defp on_it(%{agents: n}), do: "#{n} agents"
 
-  defp bar(%{used: used, status: status}) do
-    cond do
-      status == "rejected" or used >= 1 -> "bg-brand-rose dark:bg-brand-rose-bright"
-      used >= Fleet.low() -> "bg-brand-amber dark:bg-brand-amber-bright"
-      true -> "bg-brand-iris dark:bg-brand-iris-bright"
-    end
-  end
-
-  defp percent(used), do: used |> Kernel.*(100) |> round() |> min(100) |> max(0)
-
   # The fullest limit window of any account: `{account row, window}` or nil.
   defp fullest(accounts) do
     for(row <- accounts, window <- Enum.take(row.windows, 1), do: {row, window})
@@ -208,34 +198,6 @@ defmodule LoopyardWeb.FleetLive do
     """
   end
 
-  attr :window, :map, required: true
-
-  # One limit window: how full, and when it starts again.
-  defp window(assigns) do
-    ~H"""
-    <div>
-      <p class="flex items-baseline gap-3 text-meta">
-        <span class="min-w-0 flex-1 truncate">{window_name(@window.name)}</span>
-        <span class="whitespace-nowrap text-neutral-500 dark:text-neutral-400">
-          {percent(@window.used)}%{if until(@window.resets_at),
-            do: " · resets " <> until(@window.resets_at)}
-        </span>
-      </p>
-      <div
-        class="mt-1 h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/15"
-        role="meter"
-        aria-label={window_name(@window.name)}
-        aria-valuemin="0"
-        aria-valuemax="100"
-        aria-valuenow={percent(@window.used)}
-      >
-        <div class={["h-full rounded-full", bar(@window)]} style={"width: #{percent(@window.used)}%"}>
-        </div>
-      </div>
-    </div>
-    """
-  end
-
   @row "focus-ring grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg px-3 py-3 hover:bg-black/5 lg:grid-cols-6 dark:hover:bg-white/10"
 
   defp row, do: @row
@@ -254,7 +216,7 @@ defmodule LoopyardWeb.FleetLive do
       )
 
     ~H"""
-    <.shell active={:fleet} flash={@flash} wide>
+    <.shell active={:fleet} socket={@socket} flash={@flash}>
       <.page_title title="Fleet" />
 
       <dl id="fleet-figures" class="grid grid-cols-2 gap-x-4 gap-y-4 px-3 lg:grid-cols-4">
@@ -395,7 +357,7 @@ defmodule LoopyardWeb.FleetLive do
                 <p :if={row.windows == []} class="text-meta text-neutral-500 dark:text-neutral-400">
                   No usage reported yet. It shows after an agent's first turn on this account.
                 </p>
-                <.window :for={window <- row.windows} window={window} />
+                <.meter :for={window <- row.windows} window={window} />
               </div>
               <.cell>
                 {on_it(row)}

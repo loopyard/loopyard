@@ -119,16 +119,12 @@ defmodule LoopyardWeb.MachinesLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <.shell active={:machines} flash={@flash}>
+    <.shell active={:machines} socket={@socket} flash={@flash}>
       <.page_title title="Machines" />
-      <ul class="space-y-px">
-        <li
-          :for={m <- @machines}
-          class="flex min-h-row items-start gap-3 rounded-lg px-3 py-2"
-          id={"machine-" <> m.machine.id}
-        >
-          <div class="min-w-0 flex-1">
-            <p class="flex items-baseline gap-3 text-body font-medium">
+      <ul class={tiles_class()}>
+        <li :for={m <- @machines} class={tile_class()} id={"machine-" <> m.machine.id}>
+          <div class="min-w-0 flex-1 space-y-1">
+            <p class="flex items-baseline gap-3 text-lead font-semibold">
               <span class="min-w-0 truncate">
                 {m.machine.name}<span
                   :if={m.machine.local}
@@ -204,7 +200,7 @@ defmodule LoopyardWeb.MachinesLive do
         </div>
       </section>
 
-      <section class="pt-10">
+      <:side>
         <.group_label label="Add a machine" />
         <div class="px-3">
           <p class="pb-4 text-body text-neutral-600 dark:text-neutral-300">
@@ -227,7 +223,7 @@ defmodule LoopyardWeb.MachinesLive do
             <.button type="submit" kind={:primary}>Add machine</.button>
           </form>
         </div>
-      </section>
+      </:side>
     </.shell>
     """
   end

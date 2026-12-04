@@ -11,37 +11,63 @@ defmodule LoopyardWeb.UI do
   # --- page chrome ---
 
   attr :active, :atom, required: true
+  attr :socket, :any, required: true
   attr :flash, :map, default: %{}
-  attr :wide, :boolean, default: false, doc: "a page of columns, for a large screen"
+  attr :narrow, :boolean, default: false, doc: "a form: lines no longer than reading width"
   slot :inner_block, required: true
+  slot :side, doc: "beside the page on a wide screen, under it otherwise: what is added here"
 
-  @doc "A page with the four places across the top."
+  @doc """
+  A page of places. The same frame as `focus`: the rail on the left from a
+  tablet's width up, the page in the middle filling what is left, and on a
+  wide screen an optional column on the right. A phone has the four places
+  across the top instead of the rail.
+  """
   def shell(assigns) do
     ~H"""
-    <div class="min-h-dvh">
-      <header class="sticky top-0 z-20 border-b border-black/10 bg-brand-paper safe-area-top dark:border-white/10 dark:bg-brand-ink">
-        <nav class={["mx-auto flex h-14 items-center px-3", width(@wide)]} aria-label="Loopyard">
-          <%!-- Four words fill a phone's width; the mark is for screens with room. --%>
-          <.link
-            navigate="/"
-            class="focus-ring hidden min-h-11 min-w-11 items-center justify-center md:inline-flex"
-            aria-label="Loopyard"
-          >
-            <Brand.mark class="h-6 w-6" />
-          </.link>
-          <div class="flex flex-1 items-center justify-between md:ml-auto md:flex-none md:justify-end">
+    <div class="flex h-dvh">
+      <.rail socket={@socket} active={@active} />
+      <div class="flex min-w-0 flex-1 flex-col">
+        <header class="z-20 flex-none border-b border-black/10 bg-brand-paper safe-area-top md:hidden dark:border-white/10 dark:bg-brand-ink">
+          <nav class="flex h-14 items-center justify-between px-3" aria-label="Loopyard">
             <.place to="/" on={@active == :agents}>Agents</.place>
             <.place to="/fleet" on={@active == :fleet}>Fleet</.place>
             <.place to="/accounts" on={@active == :accounts}>Accounts</.place>
             <.place to="/machines" on={@active == :machines}>Machines</.place>
-          </div>
-        </nav>
-      </header>
-      <main class={["mx-auto px-3 pb-16 pt-6", width(@wide)]}>
-        <.flash_line flash={@flash} />
-        {render_slot(@inner_block)}
-      </main>
+          </nav>
+        </header>
+        <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain xl:flex xl:overflow-hidden">
+          <main class="min-w-0 px-3 pb-10 pt-6 xl:flex-1 xl:overflow-y-auto xl:px-6">
+            <div class={@narrow && "max-w-2xl"}>
+              <.flash_line flash={@flash} />
+              {render_slot(@inner_block)}
+            </div>
+          </main>
+          <aside
+            :if={@side != []}
+            class="px-3 pb-16 xl:w-96 xl:flex-none xl:overflow-y-auto xl:border-l xl:border-black/10 xl:bg-brand-paper-shade xl:pt-6 dark:xl:border-white/10 dark:xl:bg-brand-ink-raised"
+          >
+            {render_slot(@side)}
+          </aside>
+        </div>
+      </div>
     </div>
+    """
+  end
+
+  attr :socket, :any, required: true
+  attr :active, :atom, default: nil
+  attr :current, :string, default: nil
+
+  # The left column, from a tablet's width up.
+  defp rail(assigns) do
+    ~H"""
+    <aside class="hidden w-72 flex-none flex-col overflow-y-auto overscroll-contain border-r border-black/10 bg-brand-paper-shade safe-area-top md:flex dark:border-white/10 dark:bg-brand-ink-raised">
+      {Phoenix.Component.live_render(@socket, LoopyardWeb.RailLive,
+        id: "rail",
+        session: %{"active" => @active && to_string(@active), "current" => @current}
+      )}
+    </aside>
     """
   end
 
@@ -56,7 +82,8 @@ defmodule LoopyardWeb.UI do
   slot :under, doc: "under the bar, still pinned"
   slot :inner_block, required: true
   slot :foot, doc: "pinned to the bottom"
-  slot :rail, doc: "a column on the left, from a tablet's width up: where else to go"
+  attr :socket, :any, default: nil, doc: "given, the rail is the left column"
+  attr :current, :string, default: nil, doc: "the agent this page is about, for the rail"
   slot :side, doc: "a column on the right, on a wide screen: about what is in the middle"
 
   @doc """
@@ -69,12 +96,7 @@ defmodule LoopyardWeb.UI do
     way to the left column is the ‹, its way to the right one is the page's
     own. Each column scrolls by itself; the window never does. --%>
     <div class="flex h-dvh">
-      <aside
-        :if={@rail != []}
-        class="hidden w-72 flex-none flex-col overflow-y-auto overscroll-contain border-r border-black/10 bg-brand-paper-shade safe-area-top md:flex dark:border-white/10 dark:bg-brand-ink-raised"
-      >
-        {render_slot(@rail)}
-      </aside>
+      <.rail :if={@socket} socket={@socket} current={@current} />
       <div class="flex min-w-0 flex-1 flex-col">
         <header class="z-20 flex-none border-b border-black/10 bg-brand-paper safe-area-top dark:border-white/10 dark:bg-brand-ink">
           <div class="mx-auto flex min-h-14 max-w-3xl items-center gap-1 px-1">
@@ -83,12 +105,12 @@ defmodule LoopyardWeb.UI do
               navigate={@back}
               class={[
                 "focus-ring min-h-11 min-w-11 items-center justify-center text-lead",
-                if(@rail != [], do: "inline-flex md:hidden", else: "inline-flex")
+                if(@socket, do: "inline-flex md:hidden", else: "inline-flex")
               ]}
               aria-label={@back_label}
             >‹</.link>
             <%!-- Beside the left column the title starts on the conversation's edge. --%>
-            <span :if={@back && @rail != []} class="hidden w-2 md:block"></span>
+            <span :if={@back && @socket} class="hidden w-2 md:block"></span>
             <%!-- With no way back the mark holds the same column, so the title stays put. --%>
             <span :if={!@back} class="inline-flex min-h-11 min-w-11 items-center justify-center">
               <Brand.mark class="h-6 w-6" />
@@ -126,68 +148,6 @@ defmodule LoopyardWeb.UI do
         {render_slot(@side)}
       </aside>
     </div>
-    """
-  end
-
-  attr :agents, :list, required: true
-  attr :statuses, :map, required: true
-  attr :current, :string, default: nil
-
-  @doc """
-  Every agent with what it is doing, under its group, and the other places.
-  The left column of an agent's page, so another agent is one press away.
-  """
-  def agents_rail(assigns) do
-    ~H"""
-    <nav aria-label="Agents" class="flex min-h-full flex-col px-2 pb-4">
-      <div class="flex h-14 flex-none items-center gap-1">
-        <.link
-          navigate="/"
-          class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center"
-          aria-label="Loopyard"
-        >
-          <Brand.mark class="h-6 w-6" />
-        </.link>
-        <.link
-          navigate="/agents/new"
-          class="focus-ring ml-auto inline-flex min-h-11 items-center rounded-lg px-3 text-body font-medium text-brand-iris hover:bg-black/5 dark:text-brand-iris-bright dark:hover:bg-white/10"
-        >
-          New agent
-        </.link>
-      </div>
-      <section :for={{group, agents} <- by_group(@agents)} class="pt-4 first:pt-0">
-        <.group_label :if={group != ""} label={group} />
-        <ul class="space-y-px">
-          <li :for={agent <- agents}>
-            <.link
-              navigate={"/agents/" <> agent.id}
-              aria-current={agent.id == @current && "page"}
-              class={[
-                "focus-ring flex min-h-11 items-center gap-2 rounded-lg px-3 py-1 text-body",
-                if(agent.id == @current,
-                  do: "bg-black/10 font-medium dark:bg-white/15",
-                  else: "hover:bg-black/5 dark:hover:bg-white/10"
-                )
-              ]}
-            >
-              <span class="min-w-0 flex-1 truncate">{agent.name}</span>
-              <.status :if={@statuses[agent.id]} status={@statuses[agent.id]} />
-            </.link>
-          </li>
-        </ul>
-      </section>
-      <div class="mt-auto space-y-px pt-6">
-        <.link
-          :for={
-            {label, to} <- [{"Fleet", "/fleet"}, {"Accounts", "/accounts"}, {"Machines", "/machines"}]
-          }
-          navigate={to}
-          class="focus-ring flex min-h-11 items-center rounded-lg px-3 text-body text-neutral-600 hover:bg-black/5 dark:text-neutral-300 dark:hover:bg-white/10"
-        >
-          {label}
-        </.link>
-      </div>
-    </nav>
     """
   end
 
@@ -240,9 +200,6 @@ defmodule LoopyardWeb.UI do
   def task_words(%{status: "failed"}), do: {"Failed", :bad}
   def task_words(%{status: status}) when status in ["killed", "stopped"], do: {"Stopped", :quiet}
   def task_words(_), do: {"Over", :quiet}
-
-  defp width(true), do: "max-w-7xl"
-  defp width(false), do: "max-w-3xl"
 
   attr :to, :string, required: true
   attr :on, :boolean, default: false
@@ -312,7 +269,7 @@ defmodule LoopyardWeb.UI do
 
   # --- controls ---
 
-  attr :kind, :atom, default: :plain, values: [:primary, :plain, :danger]
+  attr :kind, :atom, default: :plain, values: [:primary, :plain, :quiet, :danger]
   attr :type, :string, default: "button"
   attr :class, :string, default: nil
 
@@ -327,20 +284,29 @@ defmodule LoopyardWeb.UI do
     ~H"""
     <button
       type={@type}
-      class={[
-        "focus-ring inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-body font-medium disabled:opacity-50",
-        @kind == :primary && "bg-brand-iris text-white hover:bg-brand-iris-deep",
-        @kind == :plain &&
-          "border border-black/15 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10",
-        @kind == :danger &&
-          "border border-brand-rose/40 text-brand-rose hover:bg-rose-50 dark:text-brand-rose-bright dark:hover:bg-rose-950/40",
-        @class
-      ]}
+      class={[button_class(@kind), @class]}
       {@rest}
     >
       {render_slot(@inner_block)}
     </button>
     """
+  end
+
+  @doc """
+  The classes of a button, for a link that is one too. A finger's height on a
+  phone; on a screen with a pointer, the height of the text beside it.
+  """
+  def button_class(kind \\ :plain) do
+    [
+      "focus-ring inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-body font-medium disabled:opacity-50 md:min-h-9 md:px-3",
+      kind == :primary && "bg-brand-iris text-white hover:bg-brand-iris-deep",
+      kind == :plain &&
+        "border border-black/15 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10",
+      kind == :quiet &&
+        "text-neutral-600 hover:bg-black/5 dark:text-neutral-300 dark:hover:bg-white/10",
+      kind == :danger &&
+        "border border-brand-rose/40 text-brand-rose hover:bg-rose-50 dark:text-brand-rose-bright dark:hover:bg-rose-950/40"
+    ]
   end
 
   attr :label, :string, required: true
@@ -364,8 +330,8 @@ defmodule LoopyardWeb.UI do
   attr :options, :list, required: true, doc: "`{text, value}` or `{text, value, note}`"
 
   @doc """
-  One of a few, all in view: a labelled row of options to tap, the chosen one
-  filled. For choices short enough to show; no menu to open.
+  One of a few, all in view: a labelled box of rows, each with its radio
+  button, what it is and a note at the end. No menu to open.
   """
   def choice(assigns) do
     ~H"""
@@ -373,20 +339,24 @@ defmodule LoopyardWeb.UI do
       <legend class="block pb-1 text-meta font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
         {@label}
       </legend>
-      <div class="flex flex-wrap gap-1">
-        <label :for={option <- @options} class="cursor-pointer">
+      <div class={box_class()}>
+        <label
+          :for={option <- @options}
+          class="flex min-h-11 cursor-pointer items-center gap-3 px-3 py-1 text-body hover:bg-black/5 has-[:checked]:bg-brand-iris/10 md:min-h-9 dark:hover:bg-white/10"
+        >
           <input
             type="radio"
             name={@name}
             value={elem(option, 1)}
             checked={to_string(elem(option, 1)) == to_string(@value || "")}
-            class="peer sr-only"
+            class="h-4 w-4 flex-none accent-brand-iris"
           />
-          <span class="inline-flex min-h-11 items-center gap-2 rounded-lg border border-black/15 px-4 text-body peer-checked:border-brand-iris peer-checked:bg-brand-iris peer-checked:font-medium peer-checked:text-white peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand-iris dark:border-white/20">
-            {elem(option, 0)}
-            <span :if={tuple_size(option) == 3 and elem(option, 2)} class="opacity-70">
-              {elem(option, 2)}
-            </span>
+          <span class="min-w-0 flex-1 truncate">{elem(option, 0)}</span>
+          <span
+            :if={tuple_size(option) == 3 and elem(option, 2)}
+            class="flex-none text-meta text-neutral-500 dark:text-neutral-400"
+          >
+            {elem(option, 2)}
           </span>
         </label>
       </div>
@@ -394,10 +364,77 @@ defmodule LoopyardWeb.UI do
     """
   end
 
+  @doc "A box of rows with a line between them: a list to pick from, a set of cards' frame."
+  def box_class,
+    do:
+      "divide-y divide-black/10 overflow-hidden rounded-lg border border-black/15 dark:divide-white/10 dark:border-white/20"
+
+  attr :class, :string, default: "h-5 w-5"
+
+  @doc "A folder, drawn."
+  def folder_icon(assigns) do
+    ~H"""
+    <svg
+      class={["flex-none text-brand-iris dark:text-brand-iris-bright", @class]}
+      viewBox="0 0 20 20"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h3.9a1.5 1.5 0 0 1 1.06.44L9.9 5.9h6.6A1.5 1.5 0 0 1 18 7.4v7.1a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 14.5v-9Z" />
+    </svg>
+    """
+  end
+
   @doc "The classes of a text input or select, so every one looks the same."
   def input_class,
     do:
-      "focus-ring block min-h-11 w-full rounded-lg border border-black/15 bg-white px-3 text-body dark:border-white/20 dark:bg-brand-ink-raised"
+      "focus-ring block min-h-11 w-full rounded-lg border border-black/15 bg-white px-3 text-body md:min-h-9 dark:border-white/20 dark:bg-brand-ink-raised"
+
+  attr :window, :map, required: true
+
+  @doc "One limit window of an account: how full, and when it starts again."
+  def meter(assigns) do
+    ~H"""
+    <div>
+      <p class="flex items-baseline gap-3 text-meta">
+        <span class="min-w-0 flex-1 truncate">{window_name(@window.name)}</span>
+        <span class="whitespace-nowrap text-neutral-500 dark:text-neutral-400">
+          {percent(@window.used)}%{if until(@window.resets_at),
+            do: " · resets " <> until(@window.resets_at)}
+        </span>
+      </p>
+      <div
+        class="mt-1 h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/15"
+        role="meter"
+        aria-label={window_name(@window.name)}
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow={percent(@window.used)}
+      >
+        <div class={["h-full rounded-full", bar(@window)]} style={"width: #{percent(@window.used)}%"}>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  defp bar(%{used: used} = window) do
+    cond do
+      window[:status] == "rejected" or used >= 1 -> "bg-brand-rose dark:bg-brand-rose-bright"
+      used >= Loopyard.Fleet.low() -> "bg-brand-amber dark:bg-brand-amber-bright"
+      true -> "bg-brand-iris dark:bg-brand-iris-bright"
+    end
+  end
+
+  @doc "A share as a whole percent, 0 to 100."
+  def percent(used), do: used |> Kernel.*(100) |> round() |> min(100) |> max(0)
+
+  @doc "A grid of tiles: one column on a phone, more as the screen widens."
+  def tiles_class, do: "grid gap-3 sm:grid-cols-2 2xl:grid-cols-3 wide:grid-cols-4"
+
+  @doc "One tile of that grid."
+  def tile_class,
+    do: "flex min-w-0 flex-col rounded-lg border border-black/15 p-4 dark:border-white/20"
 
   # --- an agent's status ---
 

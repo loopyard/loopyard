@@ -60,52 +60,54 @@ defmodule LoopyardWeb.AccountsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <.shell active={:accounts} flash={@flash}>
+    <.shell active={:accounts} socket={@socket} flash={@flash}>
       <.page_title title="Accounts" />
       <p :if={@accounts == []} class="px-3 pb-6 text-body text-neutral-600 dark:text-neutral-300">
         No accounts yet. Add each Claude subscription once; agents can then run on any of them, and move between them.
       </p>
-      <ul class="space-y-px">
-        <li
-          :for={account <- @accounts}
-          class="flex min-h-row items-center gap-3 rounded-lg px-3 py-2"
-          id={"account-" <> account.id}
-        >
-          <div class="min-w-0 flex-1">
-            <p class="truncate text-body font-medium">{account.name}</p>
-            <p
-              :if={Accounts.windows(account) == []}
-              class="text-meta text-neutral-500 dark:text-neutral-400"
-            >
-              No usage reported yet. It shows after an agent's first turn on this account.
-            </p>
-            <p
-              :for={window <- Accounts.windows(account)}
-              class="text-meta text-neutral-500 dark:text-neutral-400"
-            >
-              {round(window.used * 100)}% of {window_name(window.name)} used · resets {until(
-                window.resets_at
-              )}
-            </p>
-            <p
+      <ul class={tiles_class()}>
+        <li :for={account <- @accounts} class={tile_class()} id={"account-" <> account.id}>
+          <p class="flex items-center gap-3">
+            <span class="min-w-0 flex-1 truncate text-lead font-semibold">{account.name}</span>
+            <span
               :if={Accounts.out?(account)}
-              class="text-meta font-medium text-brand-rose dark:text-brand-rose-bright"
+              class="flex-none text-meta font-medium text-brand-rose dark:text-brand-rose-bright"
             >
-              Out of quota for now.
-            </p>
-          </div>
-          <.button
-            kind={:danger}
-            phx-click="remove"
-            phx-value-id={account.id}
-            data-confirm={"Remove #{account.name}? Its token is deleted from this machine."}
+              Out of quota
+            </span>
+          </p>
+          <p
+            :if={Accounts.windows(account) == []}
+            class="pt-2 text-meta text-neutral-500 dark:text-neutral-400"
           >
-            Remove
-          </.button>
+            No usage reported yet. It shows after an agent's first turn on this account.
+          </p>
+          <div class="space-y-3 pt-3">
+            <.meter :for={window <- Accounts.windows(account)} window={window} />
+          </div>
+          <div class="mt-auto pt-4">
+            <.button
+              kind={:danger}
+              phx-click="remove"
+              phx-value-id={account.id}
+              data-confirm={"Remove #{account.name}? Its token is deleted from this machine."}
+            >
+              Remove
+            </.button>
+          </div>
         </li>
       </ul>
 
-      <section class="pt-10">
+      <section :if={@importable != []} class="pt-10">
+        <.group_label label="Already signed in with Loopyard 1" />
+        <ul class={box_class()}>
+          <li :for={name <- @importable} class="flex min-h-row items-center gap-3 px-3">
+            <span class="flex-1 text-body">{name}</span>
+            <.button phx-click="import" phx-value-name={name}>Import</.button>
+          </li>
+        </ul>
+      </section>
+      <:side>
         <.group_label label="Add an account" />
         <div class="px-3">
           <p class="pb-4 text-body text-neutral-600 dark:text-neutral-300">
@@ -142,17 +144,7 @@ defmodule LoopyardWeb.AccountsLive do
             <.button type="submit" kind={:primary}>Add account</.button>
           </form>
         </div>
-      </section>
-
-      <section :if={@importable != []} class="pt-10">
-        <.group_label label="Already signed in with Loopyard 1" />
-        <ul class="space-y-px">
-          <li :for={name <- @importable} class="flex min-h-row items-center gap-3 px-3">
-            <span class="flex-1 text-body">{name}</span>
-            <.button phx-click="import" phx-value-name={name}>Import</.button>
-          </li>
-        </ul>
-      </section>
+      </:side>
     </.shell>
     """
   end

@@ -19,7 +19,6 @@ defmodule LoopyardWeb.AgentLive do
       %{archived: false} ->
         if connected?(socket) do
           Agents.subscribe(id)
-          Agents.subscribe()
           Accounts.subscribe()
         end
 
@@ -29,7 +28,6 @@ defmodule LoopyardWeb.AgentLive do
           socket
           |> assign(id: id, panel: false, accounts: Accounts.list(), watch_url: nil, origin: "")
           |> assign(open: Loopyard.Settings.get("open_tools", false))
-          |> others()
           |> summary(view)
           |> stream_configure(:items, dom_id: &dom_id/1)
           |> stream(:items, view.items)
@@ -54,12 +52,6 @@ defmodule LoopyardWeb.AgentLive do
   def handle_params(_params, uri, socket) do
     %URI{scheme: scheme, authority: authority} = URI.parse(uri)
     {:noreply, assign(socket, origin: "#{scheme}://#{authority}")}
-  end
-
-  # The other agents, for the left column.
-  defp others(socket) do
-    agents = Agents.list()
-    assign(socket, agents: agents, statuses: Map.new(agents, &{&1.id, Agents.status(&1)}))
   end
 
   defp summary(socket, view) do
@@ -87,11 +79,6 @@ defmodule LoopyardWeb.AgentLive do
       _ -> {:noreply, push_navigate(socket, to: ~p"/")}
     end
   end
-
-  def handle_info({:agent_status, id, status}, socket),
-    do: {:noreply, update(socket, :statuses, &Map.put(&1, id, status))}
-
-  def handle_info({:agents, :changed}, socket), do: {:noreply, others(socket)}
 
   def handle_info({:accounts, _}, socket),
     do: {:noreply, assign(socket, accounts: Accounts.list())}
@@ -231,6 +218,8 @@ defmodule LoopyardWeb.AgentLive do
   def render(assigns) do
     ~H"""
     <.focus
+      socket={@socket}
+      current={@id}
       back={~p"/"}
       back_label="All agents"
       title={@agent.name}
@@ -271,7 +260,6 @@ defmodule LoopyardWeb.AgentLive do
           </div>
         </div>
       </:under>
-      <:rail><.agents_rail agents={@agents} statuses={@statuses} current={@id} /></:rail>
       <:side>
         <div class="px-2 pb-6">
           <div class="flex min-h-14 flex-col justify-center px-3">
