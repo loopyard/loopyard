@@ -1,8 +1,14 @@
 defmodule LoopyardWeb.AccountLive do
-  @moduledoc "One Claude account: how full it is, the agents on it, its name, signing it in again."
+  @moduledoc """
+  One Claude account: how full it is, what was spent on it, the agents on it
+  and what each spent, its name, signing it in again.
+  """
   use LoopyardWeb, :live_view
 
-  alias Loopyard.{Accounts, Agents, SignIn}
+  alias Loopyard.{Accounts, Agents, Fleet, Machines, SignIn}
+
+  # Changes that arrive close together are read once.
+  @settle 250
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -11,10 +17,12 @@ defmodule LoopyardWeb.AccountLive do
         if connected?(socket) do
           Accounts.subscribe()
           Agents.subscribe()
+          Machines.subscribe()
           SignIn.subscribe()
         end
 
-        {:ok, socket |> assign(id: id, editing: nil, sign_in: SignIn.state()) |> load()}
+        {:ok,
+         socket |> assign(id: id, editing: nil, sign_in: SignIn.state(), due: false) |> load()}
 
       _ ->
         {:ok, push_navigate(socket, to: ~p"/accounts")}
@@ -27,13 +35,15 @@ defmodule LoopyardWeb.AccountLive do
         push_navigate(socket, to: ~p"/accounts")
 
       account ->
-        agents = Enum.filter(Agents.list(), &(&1.account_id == account.id))
+        fleet = Fleet.snapshot()
 
         assign(socket,
           account: account,
           page_title: account.name,
-          agents: agents,
-          statuses: Map.new(agents, &{&1.id, Agents.status(&1)})
+          fleet: fleet,
+          row: Enum.find(fleet.accounts, &(&1.account.id == account.id)),
+          agents: Enum.filter(fleet.agents, &(&1.agent.account_id == account.id)),
+          due: false
         )
     end
   end
@@ -98,12 +108,13 @@ defmodule LoopyardWeb.AccountLive do
 
   def handle_info({:sign_in, state}, socket), do: {:noreply, assign(socket, sign_in: state)}
 
-  def handle_info({:agent_status, id, status}, socket),
-    do:
-      {:noreply,
-       update(socket, :statuses, &if(Map.has_key?(&1, id), do: Map.put(&1, id, status), else: &1))}
+  def handle_info(:look, socket), do: {:noreply, load(socket)}
+  def handle_info(_changed, %{assigns: %{due: true}} = socket), do: {:noreply, socket}
 
-  def handle_info(_changed, socket), do: {:noreply, load(socket)}
+  def handle_info(_changed, socket) do
+    Process.send_after(self(), :look, @settle)
+    {:noreply, assign(socket, due: true)}
+  end
 
   defp mine?(%{target: {:account, id}}, id), do: true
   defp mine?(_state, _id), do: false
@@ -135,34 +146,31 @@ defmodule LoopyardWeb.AccountLive do
       </:sub>
 
       <.section label="Usage">
-        <.note :if={Accounts.windows(@account) == []} quiet class="px-3">
+        <.note :if={Accounts.windows(@account) == []} quiet class="px-3 pb-3">
           Nothing reported yet. It shows after an agent's first turn on this account.
         </.note>
-        <.tiles>
-          <li :for={window <- Accounts.windows(@account)} class="min-w-0">
-            <.annunciator label={String.capitalize(window_name(window.name))}>
-              {percent(window.used)}%
-              <:foot><.meter window={window} /></:foot>
-            </.annunciator>
-          </li>
-        </.tiles>
+        <.figures id="account-figures">
+          <.annunciator
+            :for={window <- Accounts.windows(@account)}
+            label={String.capitalize(window_name(window.name))}
+          >
+            {percent(window.used)}%
+            <:foot><.meter window={window} /></:foot>
+          </.annunciator>
+          <.annunciator :if={@row} label="Spent in 24 hours">
+            {money(@row.spent.day)}
+            <:note>{money(@row.spent.week)} in 7 days</:note>
+          </.annunciator>
+          <.annunciator :if={@row} label="Working" tone={@row.working > 0 && :live}>
+            {@row.working} of {@row.agents}
+            <:note>{agents(@row.agents)} on it</:note>
+          </.annunciator>
+        </.figures>
       </.section>
 
-      <.section label={"Agents on " <> @account.name}>
+      <.section id="account-agents" label={"Agents on " <> @account.name}>
         <.note :if={@agents == []} quiet class="px-3">None yet.</.note>
-        <.tiles :if={@agents != []}>
-          <.tile
-            :for={agent <- @agents}
-            to={~p"/agents/#{agent.id}"}
-            title={agent.name}
-          >
-            <:state><.status status={@statuses[agent.id]} /></:state>
-            <:line>
-              <.folder_icon class="h-4 w-4" />
-              <span class="min-w-0 truncate font-mono">{short_folder(agent.folder)}</span>
-            </:line>
-          </.tile>
-        </.tiles>
+        <.board rows={@agents} prefix="account-agent-" at={@fleet.at} machines={@fleet.machines} />
       </.section>
       <:side>
         <.section label="This account" gutter>

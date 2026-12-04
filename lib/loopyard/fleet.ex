@@ -157,6 +157,56 @@ defmodule Loopyard.Fleet do
   end
 
   @doc """
+  What a process takes in memory, in kB: its whole tree when its runner says
+  so, otherwise the process alone (a runner built before trees were counted),
+  or nil when there is no figure.
+  """
+  def footprint(%{"tree_rss_kb" => kb}) when is_integer(kb), do: kb
+  def footprint(%{"rss_kb" => kb}) when is_integer(kb), do: kb
+  def footprint(_proc), do: nil
+
+  @doc """
+  A machine's resources, from a snapshot and one of its machines:
+
+    * `agents` — the snapshot's agent rows that live on it, those taking the
+      most memory first
+    * `up`, `processes` — Claude processes up, and every process under them
+    * `agents_kb` — the memory those processes take
+    * `load`, `cores` — the one-minute load average and the cores it is
+      spread over
+    * `total_kb`, `used_kb` — the machine's memory and how much is in use
+    * `runner_kb` — the runner's own memory
+
+  Anything its runner did not report is nil: a runner built before a figure
+  existed does not send it.
+  """
+  def machine(fleet, m) do
+    vitals = m.vitals || %{}
+    procs = for %{"exited" => false} = proc <- vitals["procs"] || [], do: proc
+
+    agents =
+      fleet.agents
+      |> Enum.filter(&(&1.agent.machine_id == m.machine.id))
+      |> Enum.sort_by(&(-(footprint(&1.proc) || 0)))
+
+    %{
+      agents: agents,
+      up: length(procs),
+      processes: Enum.sum(Enum.map(procs, &(&1["tree_procs"] || 1 + (&1["children"] || 0)))),
+      agents_kb: Enum.sum(for proc <- procs, kb <- [footprint(proc)], is_integer(kb), do: kb),
+      load:
+        case vitals["load"] do
+          [one | _] when is_number(one) -> one
+          _ -> nil
+        end,
+      cores: m.facts["cores"],
+      total_kb: vitals["mem_total_kb"],
+      used_kb: vitals["mem_used_kb"],
+      runner_kb: if(is_integer(vitals["runner_memory"]), do: div(vitals["runner_memory"], 1024))
+    }
+  end
+
+  @doc """
   Whether another account is needed, from the accounts' rows: `:first` when
   there is none, `{:all_out, resets_at}` when every one is at its limit,
   `:all_low` when none has room to spare, `{:stranded, rows, to}` when agents

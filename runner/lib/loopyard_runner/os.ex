@@ -188,6 +188,121 @@ defmodule LoopyardRunner.OS do
     %{"load" => loadavg(), "runner_memory" => :erlang.memory(:total)}
   end
 
+  @doc """
+  What each process tree under `roots` takes now, from one `ps`: by root pid,
+  `rss_kb` (the root alone), `tree_rss_kb` and `tree_cpu` (the root and every
+  descendant, summed) and `tree_procs` (how many processes that is). Memory
+  shared between processes is counted in each, so a sum can run high. CPU is
+  what `ps` says: a recent average on macOS, the average since the process
+  started on Linux. A root that is not running is left out.
+  """
+  def usage([]), do: %{}
+
+  def usage(roots) do
+    rows = usage_table()
+    own = Map.new(rows, fn {pid, _ppid, rss, cpu} -> {pid, {rss, cpu}} end)
+    children = Enum.group_by(rows, &elem(&1, 1), &elem(&1, 0))
+
+    for root <- roots, is_integer(root), root > 1, Map.has_key?(own, root), into: %{} do
+      tree = [root | walk([root], children, [])]
+
+      {rss, cpu} =
+        Enum.reduce(tree, {0, 0.0}, fn pid, {rss, cpu} ->
+          {r, c} = Map.get(own, pid, {0, 0.0})
+          {rss + r, cpu + c}
+        end)
+
+      {root,
+       %{
+         "rss_kb" => elem(own[root], 0),
+         "tree_rss_kb" => rss,
+         "tree_cpu" => Float.round(cpu, 1),
+         "tree_procs" => length(tree)
+       }}
+    end
+  end
+
+  # `{pid, parent, rss in kB, cpu %}` for every process still running.
+  defp usage_table do
+    args = ["-axo", "pid=,ppid=,rss=,pcpu=,stat="]
+
+    case System.cmd("ps", args, stderr_to_stdout: true, env: [{"LC_ALL", "C"}]) do
+      {out, 0} ->
+        for line <- String.split(out, "\n", trim: true),
+            [pid, ppid, rss, cpu, stat | _] <- [String.split(line, " ", trim: true)],
+            not String.starts_with?(stat, "Z"),
+            {pid, ""} <- [Integer.parse(pid)],
+            {ppid, ""} <- [Integer.parse(ppid)],
+            {rss, ""} <- [Integer.parse(rss)],
+            do: {pid, ppid, rss, to_float(cpu)}
+
+      _ ->
+        []
+    end
+  rescue
+    _ -> []
+  end
+
+  @doc """
+  The machine's memory: `mem_total_kb` and `mem_used_kb`, or nothing when the
+  system will not say. Used is what programs hold and cannot give back at
+  once: on Linux all but what is available, on macOS app memory, wired and
+  compressed, as Activity Monitor counts it.
+  """
+  def memory do
+    case File.read("/proc/meminfo") do
+      {:ok, text} -> meminfo(text)
+      _ -> darwin_memory()
+    end
+  rescue
+    _ -> %{}
+  end
+
+  defp meminfo(text) do
+    kb =
+      for line <- String.split(text, "\n", trim: true),
+          [key, value | _] <- [String.split(line, [":", " "], trim: true)],
+          {n, ""} <- [Integer.parse(value)],
+          into: %{},
+          do: {key, n}
+
+    case kb do
+      %{"MemTotal" => total, "MemAvailable" => free} ->
+        %{"mem_total_kb" => total, "mem_used_kb" => total - free}
+
+      _ ->
+        %{}
+    end
+  end
+
+  defp darwin_memory do
+    with {:unix, :darwin} <- :os.type(),
+         {total, 0} <- System.cmd("sysctl", ["-n", "hw.memsize"], stderr_to_stdout: true),
+         {total, _} <- Integer.parse(String.trim(total)),
+         {stat, 0} <- System.cmd("vm_stat", [], stderr_to_stdout: true),
+         [_, size] <- Regex.run(~r/page size of (\d+) bytes/, stat) do
+      pages =
+        for [_, key, n] <- Regex.scan(~r/^"?([^:"]+)"?:\s+(\d+)\.?$/m, stat),
+            into: %{},
+            do: {key, String.to_integer(n)}
+
+      app =
+        case pages do
+          %{"Anonymous pages" => anon} -> anon - Map.get(pages, "Pages purgeable", 0)
+          _ -> Map.get(pages, "Pages active", 0)
+        end
+
+      used = app + Map.get(pages, "Pages wired down", 0) + Map.get(pages, "Pages occupied by compressor", 0)
+
+      %{
+        "mem_total_kb" => div(total, 1024),
+        "mem_used_kb" => div(used * String.to_integer(size), 1024)
+      }
+    else
+      _ -> %{}
+    end
+  end
+
   defp loadavg do
     case File.read("/proc/loadavg") do
       {:ok, text} ->

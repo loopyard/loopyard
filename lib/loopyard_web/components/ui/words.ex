@@ -68,6 +68,13 @@ defmodule LoopyardWeb.UI.Words do
   def short_folder(nil), do: ""
   def short_folder(folder), do: folder |> Path.split() |> Enum.take(-2) |> Path.join()
 
+  @doc "How full the context is, 0 to 1, or nil before Claude has said."
+  def context_used(%{context: used, window: window})
+      when is_integer(used) and is_integer(window) and window > 0,
+      do: used / window
+
+  def context_used(_), do: nil
+
   @doc "How full the context is, as `12% context`, or nil."
   def context(%{context: used, window: window})
       when is_integer(used) and is_integer(window) and window > 0,
@@ -139,6 +146,27 @@ defmodule LoopyardWeb.UI.Words do
 
   def vitals(_vitals, _facts), do: nil
 
+  @doc "What a machine is, from its runner's facts: `macOS · Apple silicon`."
+  def machine_kind(facts) do
+    os =
+      case facts["os"] do
+        "unix/darwin" -> "macOS"
+        "unix/linux" -> "Linux"
+        other -> other
+      end
+
+    chip =
+      case facts["arch"] do
+        "aarch64" <> _ when os == "macOS" -> "Apple silicon"
+        "aarch64" <> _ -> "ARM"
+        "arm" <> _ -> "ARM"
+        "x86_64" <> _ -> "Intel"
+        other -> other
+      end
+
+    [os, chip] |> Enum.filter(& &1) |> Enum.join(" · ")
+  end
+
   @doc "A process in a word and its tone, from a Fleet row (with `fleet_at`)."
   def process_state(%{health: :offline}), do: {"Machine offline", :bad}
   def process_state(%{health: :none}), do: {"Not running", :quiet}
@@ -158,15 +186,41 @@ defmodule LoopyardWeb.UI.Words do
   def process_line(%{proc: nil}), do: nil
 
   def process_line(%{proc: proc}) do
-    children =
-      case proc["children"] do
-        1 -> "1 child process"
-        n when is_integer(n) and n > 1 -> "#{n} child processes"
-        _ -> nil
-      end
-
-    ["pid #{proc["os_pid"]}", memory(proc["rss_kb"]), children]
+    ["pid #{proc["os_pid"]}", memory(Loopyard.Fleet.footprint(proc)), child_processes(proc)]
     |> Enum.filter(& &1)
     |> Enum.join(" · ")
   end
+
+  @doc "What a process has started, as `1 child process`, or nil when none."
+  def child_processes(%{"children" => 1}), do: "1 child process"
+  def child_processes(%{"children" => n}) when is_integer(n) and n > 1, do: "#{n} child processes"
+  def child_processes(_proc), do: nil
+
+  @doc "A share of the processor, as `12% CPU` (a whole core is 100%), or nil."
+  def cpu(%{"tree_cpu" => cpu}) when is_number(cpu), do: "#{round(cpu)}% CPU"
+  def cpu(_proc), do: nil
+
+  @doc "A count of processes, as `1 process` or `12 processes`."
+  def processes(1), do: "1 process"
+  def processes(n), do: "#{n} processes"
+
+  @doc "A count of agents, as `No agents`, `1 agent` or `3 agents`."
+  def agents(0), do: "No agents"
+  def agents(1), do: "1 agent"
+  def agents(n), do: "#{n} agents"
+
+  @doc "A model's name without the family's prefix; Claude's default when none was chosen."
+  def model_name(model) when model in [nil, ""], do: "Claude's default"
+  def model_name(model), do: String.replace_prefix(model, "claude-", "")
+
+  @doc "How an account stands, from its Fleet row's state: the word and its tone."
+  def account_state(:out), do: {"At its limit", :bad}
+  def account_state(:low), do: {"Running low", :warn}
+  def account_state(:ok), do: {"Has room", :good}
+  def account_state(_unknown), do: {"Not used yet", :quiet}
+
+  @doc "A load average, as `3` or `0.4`: a tenth only where a whole number would say nothing."
+  def load_average(load) when is_number(load) and load < 10, do: "#{Float.round(load / 1, 1)}"
+  def load_average(load) when is_number(load), do: "#{round(load)}"
+  def load_average(_), do: nil
 end

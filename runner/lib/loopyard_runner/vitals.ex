@@ -1,8 +1,11 @@
 defmodule LoopyardRunner.Vitals do
   @moduledoc """
   A short health report to the mothership every few seconds: each process's
-  pid, memory, line count and when it last printed, plus the machine's load.
-  Numbers only; the mothership decides what any of it means.
+  pid, memory, line count and when it last printed, what its whole process
+  tree takes (`tree_rss_kb`, `tree_cpu`, `tree_procs`), plus the machine's
+  load and memory (`mem_total_kb`, `mem_used_kb`). Numbers only; the
+  mothership decides what any of it means. A mothership reads every key as
+  optional: a runner built before one was added does not send it.
   """
   use GenServer
 
@@ -15,13 +18,18 @@ defmodule LoopyardRunner.Vitals do
   @doc "The report as it would be sent now."
   def report do
     rows = Procs.vitals()
-    memory = rss(Enum.map(rows, & &1["os_pid"]))
+    usage = OS.usage(Enum.map(rows, & &1["os_pid"]))
 
-    Map.merge(OS.load(), %{
+    OS.load()
+    |> Map.merge(OS.memory())
+    |> Map.merge(%{
       "at" => System.system_time(:second),
-      "procs" => Enum.map(rows, &Map.put(&1, "rss_kb", Map.get(memory, &1["os_pid"])))
+      "procs" => Enum.map(rows, &Map.merge(&1, usage_of(usage, &1["os_pid"])))
     })
   end
+
+  # A process `ps` no longer lists still says it has no memory figure.
+  defp usage_of(usage, pid), do: Map.get(usage, pid, %{"rss_kb" => nil})
 
   @impl true
   def init(nil) do
@@ -34,23 +42,5 @@ defmodule LoopyardRunner.Vitals do
     Process.send_after(self(), :tick, @every)
     Link.push({:vitals, report()})
     {:noreply, state}
-  end
-
-  defp rss([]), do: %{}
-
-  defp rss(pids) do
-    args = ["-o", "pid=,rss=", "-p", Enum.map_join(pids, ",", &Integer.to_string/1)]
-
-    case System.cmd("ps", args, stderr_to_stdout: true) do
-      {out, _} ->
-        for line <- String.split(out, "\n", trim: true),
-            [pid, kb] <- [String.split(line, " ", trim: true)],
-            {pid, ""} <- [Integer.parse(pid)],
-            {kb, ""} <- [Integer.parse(kb)],
-            into: %{},
-            do: {pid, kb}
-    end
-  rescue
-    _ -> %{}
   end
 end

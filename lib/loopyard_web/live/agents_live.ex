@@ -351,7 +351,12 @@ defmodule LoopyardWeb.AgentsLive do
         <.tiles><.add_tile to={~p"/agents/new"} label="New agent" /></.tiles>
       </.section>
       <%!-- A phone has no left column, where this otherwise lives. --%>
-      <.section :if={@people != []} id="people-here" label="Here now" class="md:hidden">
+      <.section
+        :if={Enum.any?(@people, fn {name, _} -> name != assigns[:me] end)}
+        id="people-here"
+        label="People here"
+        class="md:hidden"
+      >
         <.rows>
           <.row :for={{name, ids} <- @people} href={if name == assigns[:me], do: "/hello"}>
             <:icon>

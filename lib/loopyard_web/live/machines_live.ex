@@ -1,16 +1,26 @@
 defmodule LoopyardWeb.MachinesLive do
-  @moduledoc "The machines: which have a runner attached, what is on them, what they are running."
+  @moduledoc """
+  The machines: which have a runner attached, what is on them, what they are
+  running, and what each agent's processes take of the machine. It keeps
+  itself current from the runners' reports.
+  """
   use LoopyardWeb, :live_view
 
-  alias Loopyard.Machines
+  alias Loopyard.{Agents, Fleet, Machines}
+
+  # Changes that arrive close together are read once.
+  @settle 250
 
   @impl true
   def mount(_params, _session, socket) do
-    if connected?(socket), do: Machines.subscribe()
+    if connected?(socket) do
+      Machines.subscribe()
+      Agents.subscribe()
+    end
 
     {:ok,
      socket
-     |> assign(page_title: "Machines", error: nil, made: nil, added: 0, address: nil)
+     |> assign(page_title: "Machines", error: nil, made: nil, added: 0, address: nil, due: false)
      |> load()}
   end
 
@@ -29,7 +39,16 @@ defmodule LoopyardWeb.MachinesLive do
     {:noreply, assign(socket, address: address, id: params["id"])}
   end
 
-  defp load(socket), do: assign(socket, machines: Machines.list(), agents: Loopyard.Agents.list())
+  defp load(socket) do
+    fleet = Fleet.snapshot()
+
+    assign(socket,
+      fleet: fleet,
+      machines: fleet.machines,
+      agents: Enum.map(fleet.agents, & &1.agent),
+      due: false
+    )
+  end
 
   @impl true
   def handle_event("add", %{"name" => name}, socket) do
@@ -60,7 +79,13 @@ defmodule LoopyardWeb.MachinesLive do
   end
 
   @impl true
-  def handle_info(_changed, socket), do: {:noreply, load(socket)}
+  def handle_info(:look, socket), do: {:noreply, load(socket)}
+  def handle_info(_changed, %{assigns: %{due: true}} = socket), do: {:noreply, socket}
+
+  def handle_info(_changed, socket) do
+    Process.send_after(self(), :look, @settle)
+    {:noreply, assign(socket, due: true)}
+  end
 
   defp installed(facts) do
     [{"Claude Code", facts["claude"]}, {"Codex", facts["codex"]}, {"Xcode", facts["xcode"]}]
@@ -95,59 +120,10 @@ defmodule LoopyardWeb.MachinesLive do
     "curl -fsSL #{url}/install.sh | sh -s -- #{name}"
   end
 
-  # "macOS · Apple silicon" rather than what the Erlang VM calls them.
-  defp system(facts) do
-    os =
-      case facts["os"] do
-        "unix/darwin" -> "macOS"
-        "unix/linux" -> "Linux"
-        other -> other
-      end
-
-    chip =
-      case facts["arch"] do
-        "aarch64" <> _ when os == "macOS" -> "Apple silicon"
-        "aarch64" <> _ -> "ARM"
-        "arm" <> _ -> "ARM"
-        "x86_64" <> _ -> "Intel"
-        other -> other
-      end
-
-    [os, chip] |> Enum.filter(& &1) |> Enum.join(" · ")
-  end
-
-  defp agents_on(agents, m) do
-    case Enum.count(agents, &(&1.machine_id == m.machine.id)) do
-      0 -> "No agents"
-      1 -> "1 agent"
-      n -> "#{n} agents"
-    end
-  end
-
-  attr :m, :map, required: true
-
-  defp attached(assigns) do
-    ~H"""
-    <.state
-      label={
-        cond do
-          @m.attached -> "Attached"
-          @m.outdated -> "Needs updating"
-          true -> "Offline"
-        end
-      }
-      tone={if @m.attached, do: :good, else: :bad}
-    />
-    """
-  end
-
   @impl true
   def render(%{live_action: :show} = assigns) do
-    assigns =
-      assign(assigns,
-        m: Enum.find(assigns.machines, &(&1.machine.id == assigns.id)),
-        here: Enum.filter(assigns.agents, &(&1.machine_id == assigns.id))
-      )
+    m = Enum.find(assigns.machines, &(&1.machine.id == assigns.id))
+    assigns = assign(assigns, m: m, use: m && Fleet.machine(assigns.fleet, m))
 
     ~H"""
     <.shell
@@ -161,35 +137,90 @@ defmodule LoopyardWeb.MachinesLive do
       back_label="Machines"
     >
       <:action :if={@m}><.attached m={@m} /></:action>
+      <:sub :if={@m}>
+        <.note class="pt-1">
+          {[
+            @m.machine.local && "The machine Loopyard itself runs on",
+            @m.attached && machine_kind(@m.facts)
+          ]
+          |> Enum.filter(& &1)
+          |> Enum.join(" · ")}
+        </.note>
+      </:sub>
       <p :if={!@m} class="px-3 text-body">There is no such machine.</p>
-      <div :if={@m} class="max-w-2xl space-y-2 px-3">
-        <p :if={@m.machine.local} class="text-body">The machine Loopyard itself runs on.</p>
+      <div :if={@m && !@m.attached} class="max-w-2xl space-y-2 px-3">
         <p :if={@m.outdated} class="text-body">
           Its runner is from another version of Loopyard and was turned away. Run the install line on that machine again to bring it up to date.
         </p>
-        <.note :if={!@m.attached and !@m.outdated}>
-          No runner is attached. Agents here wait until one is.
-        </.note>
-        <.facts
-          :if={@m.attached}
-          facts={[
-            {"System", system(@m.facts)},
+        <.note :if={!@m.outdated}>No runner is attached. Agents here wait until one is.</.note>
+      </div>
+
+      <.figures :if={@m && @m.attached && @m.vitals} id="machine-figures">
+        <.annunciator label="Load" tone={@use.load && @use.cores && busy_tone(@use.load / @use.cores)}>
+          {load_average(@use.load) || "–"}
+          <:note>{if @use.cores, do: "on #{@use.cores} cores", else: "cores not reported"}</:note>
+          <:foot :if={@use.load && @use.cores}>
+            <.gauge
+              used={min(@use.load / @use.cores, 1.0)}
+              tone={busy_tone(@use.load / @use.cores)}
+              label="Load"
+            />
+          </:foot>
+        </.annunciator>
+        <.annunciator
+          label="Memory"
+          tone={@use.total_kb && @use.used_kb && busy_tone(@use.used_kb / @use.total_kb)}
+        >
+          {memory(@use.used_kb || @use.agents_kb) || "–"}
+          <:note>
+            {if @use.total_kb, do: "of #{memory(@use.total_kb)}", else: "for agents"}
+          </:note>
+          <:foot :if={@use.total_kb && @use.used_kb}>
+            <.gauge
+              used={@use.used_kb / @use.total_kb}
+              tone={busy_tone(@use.used_kb / @use.total_kb)}
+              label="Memory"
+            />
+          </:foot>
+        </.annunciator>
+        <.annunciator label="Agents up" tone={@use.up > 0 && :good}>
+          {@use.up}
+          <:note>{processes(@use.processes)} under them</:note>
+        </.annunciator>
+        <.annunciator label="Runner">
+          {memory(@use.runner_kb) || "–"}
+          <:note>Loopyard's own process</:note>
+        </.annunciator>
+      </.figures>
+
+      <.section :if={@m && @m.attached && @m.vitals} id="machine-memory" label="Memory by agent">
+        <div class="max-w-3xl">
+          <.memory_reading use={@use} />
+        </div>
+        <.note :if={@use.up == 0} quiet class="px-3 pt-3">No agent has a process up here.</.note>
+      </.section>
+
+      <.section :if={@m} label={"Agents on " <> @m.machine.name}>
+        <.note :if={@use.agents == []} quiet class="px-3">None.</.note>
+        <.board
+          rows={@use.agents}
+          prefix="machine-agent-"
+          at={@fleet.at}
+          accounts={@fleet.accounts}
+        />
+      </.section>
+
+      <.section :if={@m && @m.attached} label="What it is">
+        <div class="max-w-2xl space-y-2">
+          <.facts facts={[
+            {"System", machine_kind(@m.facts)},
             {"Installed", installed(@m.facts)},
             {"Now", @m.vitals && vitals(@m.vitals, @m.facts)}
-          ]}
-        />
-        <.note :if={@m.attached and screen_capture(@m.facts)} small>
-          {screen_capture(@m.facts)}
-        </.note>
-      </div>
-      <.section :if={@m} label={"Agents on " <> @m.machine.name}>
-        <.note :if={@here == []} quiet class="px-3">None.</.note>
-        <.rows :if={@here != []} class="max-w-2xl">
-          <.row :for={agent <- @here} navigate={~p"/agents/#{agent.id}"}>
-            {agent.name}
-            <:trail><.status status={Loopyard.Agents.status(agent)} /></:trail>
-          </.row>
-        </.rows>
+          ]} />
+          <.note :if={screen_capture(@m.facts)} small class="px-3">
+            {screen_capture(@m.facts)}
+          </.note>
+        </div>
       </.section>
       <:side :if={@m && !@m.machine.local}>
         <.section label="This machine" gutter>
@@ -262,24 +293,12 @@ defmodule LoopyardWeb.MachinesLive do
     ~H"""
     <.shell active={:machines} socket={@socket} me={assigns[:me]} flash={@flash} title="Machines">
       <.tiles>
-        <.tile
+        <.machine_tile
           :for={m <- @machines}
           id={"machine-" <> m.machine.id}
-          to={~p"/machines/#{m.machine.id}"}
-          title={m.machine.name}
-        >
-          <:state><.attached m={m} /></:state>
-          <:line>
-            {[
-              m.machine.local && "This machine",
-              m.attached && system(m.facts),
-              agents_on(@agents, m)
-            ]
-            |> Enum.filter(& &1)
-            |> Enum.join(" · ")}
-          </:line>
-          <:line :if={m.attached and m.vitals}>{vitals(m.vitals, m.facts)}</:line>
-        </.tile>
+          m={m}
+          fleet={@fleet}
+        />
         <.add_tile to={~p"/machines/new"} label="Add a machine" />
       </.tiles>
     </.shell>

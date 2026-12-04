@@ -22,13 +22,25 @@ defmodule LoopyardWeb.RailLive do
     {:ok,
      socket
      |> assign(active: session["active"], current: session["current"], me: me)
-     |> assign(people: Presence.people())
-     |> load(), layout: false}
+     |> assign(people: Presence.people(), level: nil)
+     |> refresh()
+     |> level(), layout: false}
   end
 
-  defp load(socket) do
+  defp refresh(socket) do
     agents = Agents.list()
     assign(socket, agents: agents, statuses: Map.new(agents, &{&1.id, Agents.status(&1)}))
+  end
+
+  # How many agents are working is told to the browser when it changes: the
+  # Sound hook's hum follows it.
+  defp level(socket) do
+    working =
+      Enum.count(socket.assigns.statuses, fn {_id, status} -> status[:phase] == :working end)
+
+    if working == socket.assigns.level or not connected?(socket),
+      do: socket,
+      else: socket |> assign(level: working) |> push_event("level", %{working: working})
   end
 
   # A change worth hearing is sent to the browser, which plays it if sound is
@@ -41,17 +53,20 @@ defmodule LoopyardWeb.RailLive do
         kind -> push_event(socket, "chime", %{kind: kind})
       end
 
-    {:noreply, update(socket, :statuses, &Map.put(&1, id, status))}
+    {:noreply, socket |> update(:statuses, &Map.put(&1, id, status)) |> level()}
   end
 
   def handle_info(%{event: "presence_diff"}, socket),
     do: {:noreply, assign(socket, people: Presence.people())}
 
-  def handle_info(_changed, socket), do: {:noreply, load(socket)}
+  def handle_info(_changed, socket), do: {:noreply, socket |> refresh() |> level()}
 
   # "Ana · api, website": who, and the agents they have open.
   defp looking_at(ids, agents) do
-    agents |> Enum.filter(&(&1.id in ids)) |> Enum.map_join(", ", & &1.name)
+    case agents |> Enum.filter(&(&1.id in ids)) |> Enum.map_join(", ", & &1.name) do
+      "" -> "Looking around"
+      names -> "On " <> names
+    end
   end
 
   defp chime(nil, _now), do: nil
@@ -86,7 +101,49 @@ defmodule LoopyardWeb.RailLive do
         >
           <Brand.mark class="h-6 w-6" />
         </.link>
-        <.link navigate="/agents/new" class={[button_class(:plain), "ml-auto"]}>New agent</.link>
+        <%!-- What is true everywhere sits up here: sound, who you are, and anyone
+        else who has this Loopyard open now. --%>
+        <div class="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            id="sound"
+            phx-hook="Sound"
+            phx-update="ignore"
+            aria-pressed="false"
+            title="Sound: a low hum while agents work, rising as more do, and a chime when one finishes or needs you"
+            class={[
+              "focus-ring tap-target inline-flex h-8 w-8 items-center justify-center rounded-lg aria-pressed:text-brand-iris dark:aria-pressed:text-brand-iris-bright",
+              quiet_class(),
+              hover_class()
+            ]}
+          >
+            <svg class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path d="M9.4 3.3a.75.75 0 0 1 1.1.7v12a.75.75 0 0 1-1.2.6L5.4 13.5H3.5A1.5 1.5 0 0 1 2 12V8a1.5 1.5 0 0 1 1.5-1.5h1.9l4-3.2Zm3.9 3.4a.75.75 0 0 1 1 0 4.6 4.6 0 0 1 0 6.6.75.75 0 1 1-1-1.1 3.1 3.1 0 0 0 0-4.4.75.75 0 0 1 0-1.1Z" />
+            </svg>
+            <span data-word class="sr-only">Sound off</span>
+          </button>
+          <span id="people" class="flex items-center -space-x-1">
+            <span
+              :for={{name, ids} <- @people}
+              :if={name != @me}
+              title={name <> " · " <> looking_at(ids, @agents)}
+              class={face_class()}
+            >
+              <span aria-hidden="true">{String.first(name)}</span>
+              <span class="sr-only">{name}, {looking_at(ids, @agents)}</span>
+            </span>
+          </span>
+          <a
+            :if={@me}
+            href="/hello"
+            title={"You are " <> @me <> ". Change your name"}
+            class={[face_class(), "focus-ring tap-target", tone_class(:live)]}
+          >
+            <span aria-hidden="true">{String.first(@me)}</span>
+            <span class="sr-only">You are {@me}. Change your name</span>
+          </a>
+          <.link navigate="/agents/new" class={[button_class(:plain), "ml-1"]}>New agent</.link>
+        </div>
       </div>
       <div class="space-y-px">
         <.link
@@ -96,7 +153,7 @@ defmodule LoopyardWeb.RailLive do
           class={[row_class(@active == key), "gap-3"]}
         >
           <svg
-            class={["h-4 w-4 flex-none", quiet_class()]}
+            class={["h-5 w-5 flex-none p-0.5", quiet_class()]}
             viewBox="0 0 20 20"
             fill="currentColor"
             fill-rule="evenodd"
@@ -117,63 +174,74 @@ defmodule LoopyardWeb.RailLive do
               class={[row_class(agent.id == @current), "gap-3 py-1.5"]}
             >
               <% {doing, tone} = status_words(@statuses[agent.id] || %{}) %>
-              <%!-- The lamp holds the icons' column, so the names fall on one line down the page. --%>
-              <span class={["flex w-4 flex-none justify-center", tone_class(tone)]} aria-hidden="true">
-                <Brand.mark :if={tone == :live} class="h-4 w-4" animated />
-                <span :if={tone != :live} class="h-2 w-2 rounded-full bg-current"></span>
-              </span>
+              <%!-- The mark holds the icons' column, so the names fall on one line down the page. --%>
+              <.mark tone={tone} />
               <span class="min-w-0 flex-1">
-                <span class="block truncate">{agent.name}</span>
-                <span class={["block truncate text-meta font-normal", quiet_class()]}>{doing}</span>
+                <span class="block truncate leading-5">{agent.name}</span>
+                <span class={["block truncate text-meta font-normal leading-4", quiet_class()]}>
+                  {doing}
+                </span>
               </span>
             </.link>
           </li>
         </ul>
       </section>
-      <%!-- Sound is this browser's own choice, kept in it; the hook words the button. --%>
-      <section :if={@people != []} class="mt-auto pt-6" id="people">
-        <.group_label label="Here now" />
-        <ul class="space-y-px">
-          <li :for={{name, ids} <- @people}>
-            <%!-- Your own name is the way to change it; anyone else's is only said. --%>
-            <a
-              href={if name == @me, do: "/hello"}
-              title={if name == @me, do: "Change your name"}
-              class={[row_class(false), "gap-2", name != @me && "hover:bg-transparent"]}
-            >
-              <span class="h-2 w-2 flex-none rounded-full bg-brand-moss dark:bg-brand-moss-bright"></span>
-              <span class="min-w-0 truncate">{name}</span>
-              <span
-                :if={name == @me}
-                class={["flex-none text-meta", quiet_class()]}
-              >
-                you
-              </span>
-              <span class={["min-w-0 flex-1 truncate text-right text-meta", quiet_class()]}>
-                {looking_at(ids, @agents)}
-              </span>
-            </a>
-          </li>
-        </ul>
-      </section>
-      <div class={if @people == [], do: "mt-auto pt-6", else: "pt-4"}>
-        <button
-          type="button"
-          id="sound"
-          phx-hook="Sound"
-          phx-update="ignore"
-          aria-pressed="false"
-          class={[row_class(false), "w-full gap-3", soft_class()]}
-        >
-          <svg class="h-4 w-4 flex-none" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-            <path d="M9.4 3.3a.75.75 0 0 1 1.1.7v12a.75.75 0 0 1-1.2.6L5.4 13.5H3.5A1.5 1.5 0 0 1 2 12V8a1.5 1.5 0 0 1 1.5-1.5h1.9l4-3.2Zm3.9 3.4a.75.75 0 0 1 1 0 4.6 4.6 0 0 1 0 6.6.75.75 0 1 1-1-1.1 3.1 3.1 0 0 0 0-4.4.75.75 0 0 1 0-1.1Z" />
-          </svg>
-          <span data-word>Sound off</span>
-        </button>
-      </div>
     </nav>
     """
   end
+
+  # A person as a round tile with their initial.
+  defp face_class do
+    [
+      "inline-flex h-7 w-7 flex-none items-center justify-center rounded-full text-meta font-semibold uppercase ring-2 ring-brand-paper-shade dark:ring-brand-ink-raised",
+      inset_class()
+    ]
+  end
+
+  attr :tone, :atom, required: true
+
+  # An agent's state as a mark the size of the places' icons: Loopyard's own
+  # mark turning while it works, otherwise a tile in the state's colour with a
+  # sign in it, so the state reads without the colour too.
+  defp mark(%{tone: :live} = assigns) do
+    ~H"""
+    <span class={["flex h-5 w-5 flex-none items-center justify-center", tone_class(:live)]}>
+      <Brand.mark class="h-5 w-5" animated />
+    </span>
+    """
+  end
+
+  defp mark(assigns) do
+    ~H"""
+    <span
+      class={[
+        "relative flex h-5 w-5 flex-none items-center justify-center overflow-hidden rounded-md",
+        tone_class(@tone)
+      ]}
+      aria-hidden="true"
+    >
+      <span class="absolute inset-0 bg-current opacity-15"></span>
+      <svg
+        class="relative h-3 w-3"
+        viewBox="0 0 12 12"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d={sign(@tone)} />
+      </svg>
+    </span>
+    """
+  end
+
+  # Ready: a tick. Waiting for a person: a question. Trouble or caution: a
+  # stroke and a point. At rest: two bars.
+  defp sign(:good), do: "M2.5 6.5 5 9l4.5-6"
+  defp sign(:ask), do: "M4 4.2a2 2 0 1 1 3 1.8c-.7.4-1 .8-1 1.5M6 10v.1"
+  defp sign(:quiet), do: "M4.2 3.5v5M7.8 3.5v5"
+  defp sign(_), do: "M6 2.5v4.5M6 9.8v.1"
 
   defp row_class(on) do
     [

@@ -42,7 +42,6 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, view, _html} = live(conn, "/agents/#{agent.id}")
     ana = Plug.Test.init_test_session(build_conn(), %{"name" => "Ana"})
     {:ok, other, _html} = live(ana, "/fleet")
-    shows(other, "Here now")
     eventually(fn -> other |> element("#people") |> render() =~ "billing" end)
     assert other |> element("#people") |> render() =~ "Pat"
     {:ok, _overview, html} = live(ana, "/")
@@ -490,7 +489,7 @@ defmodule LoopyardWeb.PagesTest do
 
     render_click(chat, "interrupt")
     say(chat, "hello")
-    eventually(fn -> row.() =~ "$0.01 in 24 h" end, "the fleet page showing what was spent")
+    eventually(fn -> row.() =~ "$0.01" end, "the fleet page showing what was spent")
     assert row.() =~ "fake-model"
 
     now = System.system_time(:second)
@@ -505,14 +504,67 @@ defmodule LoopyardWeb.PagesTest do
       "rss_kb" => 204_800
     }
 
+    # An older runner: the process alone, no tree, no machine memory.
     Machines.vitals(ctx.machine.id, %{"load" => [2.0], "procs" => [proc]})
-    eventually(fn -> row.() =~ "pid 4242 · 200 MB · 1 child process" end, "the process report")
+    eventually(fn -> row.() =~ "200 MB" end, "the process report")
     assert row.() =~ "Up 10 min"
+    assert row.() =~ "1 child process"
+
+    # The row opens the agent, its process, its account and its machine.
+    for to <- [
+          "/agents/#{agent.id}",
+          "/agents/#{agent.id}/process",
+          "/accounts/#{ctx.a.id}",
+          "/machines/#{ctx.machine.id}"
+        ] do
+      assert has_element?(fleet, ~s|#fleet-agent-#{agent.id} a[href="#{to}"]|)
+    end
 
     accounts = fleet |> element("#fleet-account-#{ctx.a.id}") |> render()
     assert accounts =~ "50%"
     assert accounts =~ "the week"
-    assert fleet |> element("#fleet-machine-#{ctx.machine.id}") |> render() =~ "1 running"
+    # The account's agents are chips, each opening its agent.
+    assert has_element?(fleet, ~s|#fleet-account-#{ctx.a.id} a[href="/agents/#{agent.id}"]|)
+    machine = fleet |> element("#fleet-machine-#{ctx.machine.id}") |> render()
+    assert machine =~ "1 running"
+    assert machine =~ "2.0 on 10 cores"
+
+    # A newer runner counts the whole tree and the machine's memory.
+    tree = Map.merge(proc, %{"tree_rss_kb" => 409_600, "tree_procs" => 3, "tree_cpu" => 12.0})
+
+    Machines.vitals(ctx.machine.id, %{
+      "load" => [2.0],
+      "procs" => [tree],
+      "mem_total_kb" => 16_777_216,
+      "mem_used_kb" => 8_388_608,
+      "runner_memory" => 52_428_800
+    })
+
+    eventually(fn -> row.() =~ "400 MB" end, "the tree's memory")
+    assert row.() =~ "12% CPU"
+
+    # The machine's page splits its memory by agent, each linked to its process.
+    {:ok, page, html} = live(conn, "/machines/#{ctx.machine.id}")
+    assert html =~ "8.0 GB of 16.0 GB"
+    memory = page |> element("#machine-memory") |> render()
+    assert memory =~ "watched"
+    assert memory =~ "400 MB"
+    assert memory =~ "1 child process · 12% CPU"
+    assert has_element?(page, ~s|#machine-memory a[href="/agents/#{agent.id}/process"]|)
+    assert has_element?(page, ~s|#machine-agent-#{agent.id} a[href="/accounts/#{ctx.a.id}"]|)
+    figures = page |> element("#machine-figures") |> render()
+    assert figures =~ "50 MB"
+    assert figures =~ "3 processes under them"
+
+    # The account's page lists its agents with what each spent.
+    {:ok, account, _html} = live(conn, "/accounts/#{ctx.a.id}")
+    agents = account |> element("#account-agent-#{agent.id}") |> render()
+    assert agents =~ "$0.01"
+
+    assert has_element?(
+             account,
+             ~s|#account-agent-#{agent.id} a[href="/machines/#{ctx.machine.id}"]|
+           )
   end
 
   test "the fleet page says when another account is needed", %{conn: conn} do

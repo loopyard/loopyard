@@ -6,6 +6,7 @@ defmodule LoopyardWeb.UI.Display do
   only what goes in it.
   """
   use Phoenix.Component
+  use LoopyardWeb, :verified_routes
 
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Words
@@ -27,29 +28,40 @@ defmodule LoopyardWeb.UI.Display do
   attr :id, :string, default: nil
   attr :to, :string, required: true
   attr :title, :string, required: true
+  attr :tone, :atom, default: nil, doc: "an edge in its state's colour; none, no edge"
   slot :state, doc: "beside the title"
   slot :line, doc: "a quiet line under the title; each its own"
   slot :inner_block, doc: "under the lines: a meter, a longer note"
+  slot :foot, doc: "at the bottom: links of their own, such as chips"
 
-  @doc "One tile of a grid: a thing's name and state, what is said about it, and a link to its page."
+  @doc """
+  One tile of a grid: a thing's name and state, what is said about it, and a
+  link to its page. The name is the link and the whole tile with it, so what
+  is in the foot can link somewhere else.
+  """
   def tile(assigns) do
     ~H"""
-    <li class="min-w-0" id={@id}>
-      <.link
-        navigate={@to}
-        class={["focus-ring flex h-full min-w-0 flex-col rounded-lg p-4", surface_link_class()]}
+    <li
+      class={["relative flex min-w-0 flex-col overflow-hidden rounded-lg p-4", surface_link_class()]}
+      id={@id}
+    >
+      <span
+        :if={@tone}
+        class={["absolute inset-y-0 left-0 w-1", lamp_class(@tone)]}
+        aria-hidden="true"
+      ></span>
+      <.heading name={@title} to={@to}>{render_slot(@state)}</.heading>
+      <p
+        :for={line <- @line}
+        class={["flex min-w-0 items-center gap-2 pt-1 text-meta", quiet_class()]}
       >
-        <.heading name={@title}>{render_slot(@state)}</.heading>
-        <span
-          :for={line <- @line}
-          class={["flex min-w-0 items-center gap-2 pt-1 text-meta", quiet_class()]}
-        >
-          {render_slot(line)}
-        </span>
-        <span :if={@inner_block != []} class="block space-y-3 pt-3">
-          {render_slot(@inner_block)}
-        </span>
-      </.link>
+        {render_slot(line)}
+      </p>
+      <div :if={@inner_block != []} class="space-y-3 pt-3">{render_slot(@inner_block)}</div>
+      <%!-- Positioned, so it sits over the name's link, which covers the tile. --%>
+      <div :if={@foot != []} class="relative mt-auto flex flex-wrap gap-1.5 pt-4">
+        {render_slot(@foot)}
+      </div>
     </li>
     """
   end
@@ -112,6 +124,11 @@ defmodule LoopyardWeb.UI.Display do
   end
 
   attr :name, :string, required: true
+
+  attr :to, :string,
+    default: nil,
+    doc: "the name is a link that covers the positioned box it is in"
+
   slot :inner_block, doc: "its state"
 
   @doc """
@@ -121,7 +138,14 @@ defmodule LoopyardWeb.UI.Display do
   def heading(assigns) do
     ~H"""
     <span class="flex flex-wrap items-center gap-x-3">
-      <span class="min-w-0 grow basis-1/2 truncate text-lead font-semibold">{@name}</span>
+      <.link
+        :if={@to}
+        navigate={@to}
+        class="focus-ring min-w-0 grow basis-1/2 truncate text-lead font-semibold after:absolute after:inset-0"
+      >
+        {@name}
+      </.link>
+      <span :if={!@to} class="min-w-0 grow basis-1/2 truncate text-lead font-semibold">{@name}</span>
       {render_slot(@inner_block)}
     </span>
     """
@@ -302,40 +326,574 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
-  attr :window, :map, required: true
+  attr :id, :string, default: nil
+  slot :inner_block, required: true
 
-  @doc "One limit window of an account: how full, and when it starts again."
-  def meter(assigns) do
+  @doc "A row of annunciators: two across on a phone, four on a wide screen."
+  def figures(assigns) do
     ~H"""
-    <div>
-      <p class="flex items-baseline gap-3 text-meta">
-        <span class="min-w-0 flex-1 truncate">{window_name(@window.name)}</span>
-        <span class={["data whitespace-nowrap", quiet_class()]}>
-          {percent(@window.used)}%{if until(@window.resets_at),
-            do: " · resets " <> until(@window.resets_at)}
-        </span>
-      </p>
-      <div
-        class="gauge mt-1.5 h-1.5 overflow-hidden bg-black/10 dark:bg-white/15"
-        role="meter"
-        aria-label={window_name(@window.name)}
-        aria-valuemin="0"
-        aria-valuemax="100"
-        aria-valuenow={percent(@window.used)}
-      >
-        <div class={["h-full", bar(@window)]} style={"width: #{percent(@window.used)}%"}></div>
+    <div id={@id} class="grid grid-cols-2 gap-3 lg:grid-cols-4">{render_slot(@inner_block)}</div>
+    """
+  end
+
+  attr :used, :any, required: true, doc: "how full, 0 to 1; nil leaves the track empty"
+  attr :tone, :atom, default: nil, doc: "the fill's state; none, the ink of a plain amount"
+  attr :label, :string, required: true, doc: "what it measures, for a reader"
+  attr :class, :any, default: nil, doc: "where it sits: margin only"
+
+  @doc "A gauge: a bar marked in tenths, filled as far as a thing is full."
+  def gauge(assigns) do
+    ~H"""
+    <div
+      class={["gauge h-1.5 overflow-hidden bg-black/10 dark:bg-white/15", @class]}
+      role="meter"
+      aria-label={@label}
+      aria-valuemin="0"
+      aria-valuemax="100"
+      aria-valuenow={@used && percent(@used)}
+    >
+      <div :if={@used} class={["h-full", fill_class(@tone)]} style={"width: #{percent(@used)}%"}>
       </div>
     </div>
     """
   end
 
-  defp bar(%{used: used} = window) do
+  defp fill_class(nil), do: "bg-neutral-500 dark:bg-neutral-400"
+  defp fill_class(tone), do: lamp_class(tone)
+
+  attr :label, :string, required: true
+  attr :value, :string, default: nil, doc: "the figure, at the end of the line"
+  attr :used, :any, default: nil, doc: "how full, 0 to 1, for a gauge under the line"
+  attr :tone, :atom, default: nil, doc: "the gauge's state"
+  slot :inner_block, doc: "another bar in place of the gauge"
+
+  @doc "A reading: what is measured and its figure on a line, and its gauge under it."
+  def reading(assigns) do
+    ~H"""
+    <div>
+      <p class="flex items-baseline gap-3 text-meta">
+        <span class="min-w-0 flex-1 truncate">{@label}</span>
+        <span :if={@value} class={["data whitespace-nowrap", quiet_class()]}>{@value}</span>
+      </p>
+      <.gauge :if={@used} used={@used} tone={@tone} label={@label} class="mt-1.5" />
+      <div :if={@inner_block != []} class="mt-1.5">{render_slot(@inner_block)}</div>
+    </div>
+    """
+  end
+
+  attr :window, :map, required: true
+
+  @doc "One limit window of an account: how full, and when it starts again."
+  def meter(assigns) do
+    ~H"""
+    <.reading
+      label={window_name(@window.name)}
+      value={"#{percent(@window.used)}%" <> if(until(@window.resets_at), do: " · resets " <> until(@window.resets_at), else: "")}
+      used={@window.used}
+      tone={window_tone(@window)}
+    />
+    """
+  end
+
+  defp window_tone(%{used: used} = window) do
     cond do
-      window[:status] == "rejected" or used >= 1 -> lamp_class(:bad)
-      used >= Loopyard.Fleet.low() -> lamp_class(:warn)
-      true -> lamp_class(:good)
+      window[:status] == "rejected" or used >= 1 -> :bad
+      used >= Loopyard.Fleet.low() -> :warn
+      true -> :good
     end
   end
+
+  attr :items, :list, required: true, doc: "`{label, value}`, up to three"
+
+  @doc "Figures side by side, each under its placard."
+  def readouts(assigns) do
+    ~H"""
+    <dl class="grid grid-cols-3 gap-x-3">
+      <div :for={{label, value} <- @items} class="min-w-0">
+        <dt class={["placard break-words", quiet_class()]}>{label}</dt>
+        <dd class="data truncate text-body">{value}</dd>
+      </div>
+    </dl>
+    """
+  end
+
+  attr :to, :string, required: true
+  attr :label, :string, required: true
+  attr :tone, :atom, default: nil, doc: "a lamp in its state's colour"
+  attr :state, :string, default: nil, doc: "the state in words, for a reader"
+
+  @doc "A small link to one thing, with its lamp: an agent on an account or a machine."
+  def chip(assigns) do
+    ~H"""
+    <.link
+      navigate={@to}
+      title={@label}
+      class={[
+        "focus-ring inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded px-2.5 text-meta md:min-h-8",
+        inset_class(),
+        "hover:bg-black/10 dark:hover:bg-white/15"
+      ]}
+    >
+      <span class={["h-2 w-2 flex-none rounded-full", lamp_class(@tone)]} aria-hidden="true"></span>
+      <span class="truncate">{@label}</span>
+      <span :if={@state} class="sr-only">, {@state}</span>
+    </.link>
+    """
+  end
+
+  attr :label, :string, required: true, doc: "what the whole is, for a reader"
+  attr :parts, :list, required: true, doc: "`%{label, kb, tone, to, note}`, one per part"
+  attr :other_kb, :integer, default: nil, doc: "what everything else takes"
+  attr :total_kb, :integer, default: nil, doc: "the whole; without it the parts fill the bar"
+  attr :legend, :boolean, default: true, doc: "the parts as rows under the bar"
+
+  @doc """
+  A whole and what takes it: a bar with one segment per part, lit in that
+  part's state, then everything else, then what is free; under it, the parts
+  as rows, each a link, with their size.
+  """
+  def breakdown(assigns) do
+    parts = Enum.filter(assigns.parts, &(is_integer(&1.kb) and &1.kb > 0))
+    sum = parts |> Enum.map(& &1.kb) |> Enum.sum()
+    other = max(assigns.other_kb || 0, 0)
+    whole = max(assigns.total_kb || 0, sum + other)
+
+    assigns =
+      assign(assigns,
+        shown: parts,
+        other: other,
+        whole: whole,
+        free: assigns.total_kb && whole - sum - other
+      )
+
+    ~H"""
+    <div>
+      <div
+        :if={@whole > 0}
+        class="flex h-3 gap-0.5 overflow-hidden rounded-sm bg-black/10 dark:bg-white/15"
+        role="img"
+        aria-label={@label}
+      >
+        <div
+          :for={part <- @shown}
+          class={["h-full", lamp_class(part.tone)]}
+          style={"width: #{share(part.kb, @whole)}%"}
+          title={"#{part.label} · #{memory(part.kb)}"}
+        >
+        </div>
+        <div
+          :if={@other > 0}
+          class={["h-full", fill_class(nil)]}
+          style={"width: #{share(@other, @whole)}%"}
+          title={"Everything else · #{memory(@other)}"}
+        >
+        </div>
+      </div>
+      <.rows :if={@legend and (@shown != [] or @other > 0)} class="mt-3">
+        <.row :for={part <- @shown} navigate={part.to}>
+          <:icon><.swatch class={lamp_class(part.tone)} /></:icon>
+          <span class="font-medium">{part.label}</span>
+          <span :if={part[:note] not in [nil, ""]} class={quiet_class()}>&nbsp; {part.note}</span>
+          <:trail><span class="data">{memory(part.kb)}</span></:trail>
+        </.row>
+        <.row :if={@other > 0}>
+          <:icon><.swatch class={fill_class(nil)} /></:icon>
+          <span class={soft_class()}>Everything else on the machine</span>
+          <:trail><span class="data">{memory(@other)}</span></:trail>
+        </.row>
+        <.row :if={@free && @free > 0}>
+          <:icon><.swatch class="bg-black/10 dark:bg-white/15" /></:icon>
+          <span class={soft_class()}>Free</span>
+          <:trail><span class="data">{memory(@free)}</span></:trail>
+        </.row>
+      </.rows>
+    </div>
+    """
+  end
+
+  attr :class, :any, required: true
+
+  defp swatch(assigns) do
+    ~H"""
+    <span class={["h-2.5 w-2.5 flex-none rounded-sm", @class]} aria-hidden="true"></span>
+    """
+  end
+
+  defp share(part, whole) when whole > 0, do: Float.round(part / whole * 100, 2)
+  defp share(_part, _whole), do: 0
+
+  # --- the fleet ---
+
+  attr :rows, :list, required: true, doc: "`Loopyard.Fleet` agent rows"
+  attr :prefix, :string, required: true, doc: "each row's id is this and its agent's id"
+
+  attr :at, :integer,
+    required: true,
+    doc: "the snapshot's time, for how long a process has been up"
+
+  attr :accounts, :list,
+    default: [],
+    doc: "the snapshot's account rows, to name each agent's; none, accounts are left out"
+
+  attr :machines, :list, default: [], doc: "the snapshot's machines, to name each agent's"
+
+  @doc """
+  Agents as a board: a card each on a phone, two across on a tablet, and on a
+  wide screen one line each on columns that line up from line to line. Each
+  says the agent's name and folder, its state, how full its context is, what
+  its process takes beside the largest on the board, what it spent in 24
+  hours, and its account and machine. The name opens the agent, and the
+  whole line with it; the process opens the process's page, the account and
+  the machine their own.
+  """
+  def board(assigns) do
+    biggest =
+      assigns.rows
+      |> Enum.map(&(Loopyard.Fleet.footprint(&1.proc) || 0))
+      |> Enum.max(fn -> 0 end)
+
+    assigns = assign(assigns, biggest: biggest)
+
+    ~H"""
+    <div>
+      <div
+        class={["placard hidden grid-cols-12 gap-x-4 px-4 pb-1.5 2xl:grid", quiet_class()]}
+        aria-hidden="true"
+      >
+        <span class="col-span-3">Agent</span>
+        <span class="col-span-2">State</span>
+        <span class="col-span-2 text-right">Context</span>
+        <span class="col-span-2 text-right">Process</span>
+        <span class="col-span-2">{if @accounts != [], do: "Account · machine", else: "Machine"}</span>
+        <span class="text-right">Spent 24 h</span>
+      </div>
+      <ul class="grid gap-2 lg:grid-cols-2 2xl:grid-cols-1 2xl:gap-px">
+        <.board_row
+          :for={row <- @rows}
+          id={@prefix <> row.agent.id}
+          row={row}
+          at={@at}
+          biggest={@biggest}
+          account={Enum.find(@accounts, &(&1.account.id == row.agent.account_id))}
+          accounts?={@accounts != []}
+          machine={Enum.find(@machines, &(&1.machine.id == row.agent.machine_id))}
+        />
+      </ul>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :row, :map, required: true
+  attr :at, :integer, required: true
+  attr :biggest, :integer, required: true
+  attr :account, :map, default: nil
+  attr :accounts?, :boolean, required: true
+  attr :machine, :map, default: nil
+
+  defp board_row(assigns) do
+    row = assigns.row
+    {word, tone} = status_words(row.status)
+    {pword, ptone} = process_state(Map.put(row, :fleet_at, assigns.at))
+    kb = Loopyard.Fleet.footprint(row.proc)
+    used = context_used(row.meter)
+
+    assigns =
+      assign(assigns,
+        word: word,
+        tone: tone,
+        pword: pword,
+        ptone: ptone,
+        kb: kb,
+        share: kb && assigns.biggest > 0 && kb / assigns.biggest,
+        used: used,
+        about:
+          [ago(row.status.at), row.going > 0 && "#{row.going} inside"]
+          |> Enum.filter(& &1)
+          |> Enum.join(" · "),
+        size: [child_processes(row.proc || %{}), cpu(row.proc || %{})] |> Enum.filter(& &1)
+      )
+
+    ~H"""
+    <li
+      id={@id}
+      class={[
+        "relative grid min-w-0 grid-cols-2 content-start gap-x-4 gap-y-3 overflow-hidden rounded-lg px-4 py-3",
+        "2xl:grid-cols-12 2xl:items-center 2xl:rounded-none 2xl:first:rounded-t-lg 2xl:last:rounded-b-lg",
+        surface_link_class()
+      ]}
+    >
+      <span class={["absolute inset-y-0 left-0 w-1", lamp_class(@tone)]} aria-hidden="true"></span>
+      <div class="col-span-2 min-w-0 2xl:col-span-3">
+        <%!-- Covers the line, so the whole of it opens the agent; the links
+        after it are positioned and sit over it. --%>
+        <.link
+          navigate={~p"/agents/#{@row.agent.id}"}
+          class="focus-ring block truncate text-lead font-semibold after:absolute after:inset-0"
+        >
+          {@row.agent.name}
+        </.link>
+        <p class={["data truncate text-meta", quiet_class()]}>{short_folder(@row.agent.folder)}</p>
+      </div>
+      <div class="min-w-0 2xl:col-span-2">
+        <p class={["placard flex min-w-0 items-center gap-1.5", tone_class(@tone)]}>
+          <Brand.mark :if={@tone == :live} class="h-4 w-4 flex-none" animated />
+          <span
+            :if={@tone != :live}
+            class="h-2 w-2 flex-none rounded-full bg-current"
+            aria-hidden="true"
+          ></span>
+          <span class="min-w-0 break-words">{@word}</span>
+        </p>
+        <p :if={@about != ""} class={["truncate text-meta", quiet_class()]}>{@about}</p>
+      </div>
+      <div class="min-w-0 2xl:order-last">
+        <.board_figure label="Spent" value={money(@row.spent.day)} />
+        <p class={["truncate text-right text-meta", quiet_class()]}>
+          <span class="2xl:hidden">in 24 h ·</span> {count(@row.spent.tokens)} tokens
+        </p>
+      </div>
+      <div class="min-w-0 2xl:col-span-2">
+        <.board_figure label="Context" value={@used && "#{percent(@used)}%"} />
+        <.gauge used={@used} tone={@used && busy_tone(@used)} label="Context" class="mt-1.5" />
+        <p class={["truncate pt-1 text-meta", quiet_class()]}>{model_name(@row.model)}</p>
+      </div>
+      <.link
+        navigate={~p"/agents/#{@row.agent.id}/process"}
+        class="focus-ring relative block min-w-0 rounded hover:underline 2xl:col-span-2"
+      >
+        <.board_figure label="Process" value={memory(@kb)} />
+        <.gauge used={@share} label="Memory, beside the largest here" class="mt-1.5" />
+        <p class="break-words pt-1 text-meta">
+          <span class={tone_class(@ptone)}>{@pword}</span><span
+            :for={bit <- @size}
+            class={quiet_class()}
+          > · {bit}</span>
+        </p>
+      </.link>
+      <div class="col-span-2 flex min-w-0 flex-wrap gap-x-4 2xl:col-span-2 2xl:block">
+        <.link
+          :if={@account}
+          navigate={~p"/accounts/#{@account.account.id}"}
+          class="focus-ring relative flex min-h-11 min-w-0 items-center gap-2 text-body hover:underline md:min-h-0"
+        >
+          <span
+            :if={@account.state in [:out, :low]}
+            class={[
+              "h-2 w-2 flex-none rounded-full",
+              lamp_class(elem(account_state(@account.state), 1))
+            ]}
+            title={elem(account_state(@account.state), 0)}
+          ></span>
+          <span class="truncate">{@account.account.name}</span>
+        </.link>
+        <p
+          :if={@accounts? and !@account}
+          class={["flex min-h-11 items-center text-body md:min-h-0", quiet_class()]}
+        >
+          No account
+        </p>
+        <.link
+          :if={@machine}
+          navigate={~p"/machines/#{@machine.machine.id}"}
+          class={[
+            "focus-ring relative flex min-h-11 min-w-0 items-center text-meta hover:underline md:min-h-0",
+            quiet_class()
+          ]}
+        >
+          <span class="truncate">{@machine.machine.name}</span>
+        </.link>
+      </div>
+    </li>
+    """
+  end
+
+  attr :label, :string, required: true
+  attr :value, :string, default: nil
+
+  # A figure in a board's line: its placard where the line is a card, the
+  # column's heading where it is a row; the figure at the end.
+  defp board_figure(assigns) do
+    ~H"""
+    <p class="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2">
+      <span class={["placard 2xl:sr-only", quiet_class()]}>{@label}</span>
+      <span class="data ml-auto text-body font-medium">{@value || "–"}</span>
+    </p>
+    """
+  end
+
+  attr :id, :string, default: nil
+  attr :row, :map, required: true, doc: "a `Loopyard.Fleet` account row"
+  attr :agents, :list, required: true, doc: "the snapshot's agent rows; those on it are shown"
+
+  @doc """
+  An account as a tile: its state, each limit window as a gauge, what was
+  spent on it, and the agents on it as chips, each opening its agent.
+  """
+  def account_tile(assigns) do
+    {word, tone} = account_state(assigns.row.state)
+    mine = Enum.filter(assigns.agents, &(&1.agent.account_id == assigns.row.account.id))
+    assigns = assign(assigns, word: word, tone: tone, mine: mine)
+
+    ~H"""
+    <.tile id={@id} to={~p"/accounts/#{@row.account.id}"} title={@row.account.name} tone={@tone}>
+      <:state><.state label={@word} tone={@tone} /></:state>
+      <:line>
+        {[@row.account.login, agents(@row.agents)] |> Enum.filter(& &1) |> Enum.join(" · ")}
+      </:line>
+      <.note :if={@row.windows == []} small quiet>
+        No usage reported yet. It shows after an agent's first turn on this account.
+      </.note>
+      <.meter :for={window <- @row.windows} window={window} />
+      <.readouts items={[
+        {"Spent 24 h", money(@row.spent.day)},
+        {"Spent 7 days", money(@row.spent.week)},
+        {"Working", if(@row.agents == 0, do: "None", else: "#{@row.working} of #{@row.agents}")}
+      ]} />
+      <:foot :if={@mine != []}>
+        <.agent_chip :for={agent <- @mine} row={agent} />
+      </:foot>
+    </.tile>
+    """
+  end
+
+  attr :row, :map, required: true
+
+  defp agent_chip(assigns) do
+    {word, tone} = status_words(assigns.row.status)
+    assigns = assign(assigns, word: word, tone: tone)
+
+    ~H"""
+    <.chip to={~p"/agents/#{@row.agent.id}"} label={@row.agent.name} tone={@tone} state={@word} />
+    """
+  end
+
+  attr :id, :string, default: nil
+  attr :m, :map, required: true, doc: "a machine, as `Loopyard.Machines.list/0` gives it"
+  attr :fleet, :map, required: true, doc: "a `Loopyard.Fleet` snapshot"
+
+  @doc """
+  A machine as a tile: whether its runner is attached, its load against its
+  cores, its memory split by the agents taking it, and its agents as chips.
+  """
+  def machine_tile(assigns) do
+    assigns = assign(assigns, use: Loopyard.Fleet.machine(assigns.fleet, assigns.m))
+
+    ~H"""
+    <.tile
+      id={@id}
+      to={~p"/machines/#{@m.machine.id}"}
+      title={@m.machine.name}
+      tone={if @m.attached, do: :good, else: :bad}
+    >
+      <:state><.attached m={@m} /></:state>
+      <:line>
+        {[
+          @m.machine.local && "This machine",
+          @m.attached && machine_kind(@m.facts),
+          agents(length(@use.agents))
+        ]
+        |> Enum.filter(& &1)
+        |> Enum.join(" · ")}
+      </:line>
+      <:line :if={@m.attached and @m.vitals}>
+        {[
+          "#{@use.up} running",
+          @use.up > 0 && processes(@use.processes),
+          @use.agents_kb > 0 && "#{memory(@use.agents_kb)} for agents"
+        ]
+        |> Enum.filter(& &1)
+        |> Enum.join(" · ")}
+      </:line>
+      <.load_reading :if={@m.attached and @use.load} use={@use} />
+      <.memory_reading :if={@m.attached and @m.vitals} use={@use} legend={false} />
+      <:foot :if={@use.agents != []}>
+        <.agent_chip :for={agent <- @use.agents} row={agent} />
+      </:foot>
+    </.tile>
+    """
+  end
+
+  attr :m, :map, required: true
+
+  @doc "Whether a machine's runner is attached, as a state."
+  def attached(assigns) do
+    ~H"""
+    <.state
+      label={
+        cond do
+          @m.attached -> "Attached"
+          @m.outdated -> "Needs updating"
+          true -> "Offline"
+        end
+      }
+      tone={if @m.attached, do: :good, else: :bad}
+    />
+    """
+  end
+
+  attr :use, :map, required: true, doc: "`Loopyard.Fleet.machine/2`"
+
+  @doc "A machine's load against its cores, as a reading."
+  def load_reading(assigns) do
+    ~H"""
+    <.reading
+      label="Load"
+      value={
+        if @use.cores,
+          do: "#{load_average(@use.load)} on #{@use.cores} cores",
+          else: load_average(@use.load)
+      }
+      used={@use.cores && min(@use.load / @use.cores, 1.0)}
+      tone={@use.cores && busy_tone(@use.load / @use.cores)}
+    />
+    """
+  end
+
+  attr :use, :map, required: true, doc: "`Loopyard.Fleet.machine/2`"
+  attr :legend, :boolean, default: true
+
+  @doc """
+  A machine's memory as a reading: a segment for each agent's process tree in
+  its state's colour, then the rest of the machine, then what is free. A
+  runner that does not report the machine's memory shows the agents alone.
+  """
+  def memory_reading(assigns) do
+    ~H"""
+    <.reading
+      label={if @use.total_kb, do: "Memory", else: "Memory for agents"}
+      value={
+        if @use.total_kb && @use.used_kb,
+          do: "#{memory(@use.used_kb)} of #{memory(@use.total_kb)}",
+          else: memory(@use.agents_kb)
+      }
+    >
+      <.breakdown
+        label="Memory by agent"
+        legend={@legend}
+        total_kb={@use.total_kb}
+        other_kb={@use.used_kb && @use.used_kb - @use.agents_kb}
+        parts={
+          for row <- @use.agents, row.proc do
+            %{
+              label: row.agent.name,
+              kb: Loopyard.Fleet.footprint(row.proc),
+              tone: elem(status_words(row.status), 1),
+              to: ~p"/agents/#{row.agent.id}/process",
+              note:
+                [child_processes(row.proc), cpu(row.proc)] |> Enum.filter(& &1) |> Enum.join(" · ")
+            }
+          end
+        }
+      />
+    </.reading>
+    """
+  end
+
+  @doc "How busy a share of a whole is, as a tone: normal, then caution, then trouble."
+  def busy_tone(share) when share >= 0.95, do: :bad
+  def busy_tone(share) when share >= 0.8, do: :warn
+  def busy_tone(_share), do: :good
 
   attr :class, :string, default: "h-5 w-5"
 

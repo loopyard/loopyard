@@ -691,6 +691,30 @@ heading the size of what is inside it. The terminal follows the page's light
 or dark. Claude gives a command's output whole when it ends, so a foreground
 command does not stream; a background one has its own page that does.
 
+**Fleet, Accounts and Machines are boards, not tables.** An agent is one
+`board` row (a card on a phone, aligned columns on a wide screen) with its
+state, a context gauge, memory against the largest agent, spend, and links to
+its process, account and machine. An account is a tile with a gauge per limit
+window, its spend and its agents as chips. A machine shows load on its cores
+and memory split by agent (`breakdown`). The runner reports each agent's
+whole process tree (memory, CPU, process count) and the machine's memory in
+one `ps` call; a runner started before this reports less and the pages say
+only what they were told.
+
+**What is true everywhere sits at the top of the left column.** Sound, your
+own initial (the way to change your name) and the initials of anyone else who
+has this Loopyard open, each saying which agent they are on. Alone, only your
+own shows. On a phone the Overview lists other people when there are any.
+
+**Sound is a hum and chimes.** While agents work a low chord plays, a little
+louder and much brighter as more of them do, silent when none does. A chime
+marks an agent finishing, needing a person, or going offline. It is the
+browser's own choice, off until switched on.
+
+**An agent's state in the left column is a mark, not a dot.** Loopyard's mark
+turning while it works; otherwise a tile in the state's colour with a sign in
+it (tick, question, stroke, bars).
+
 **A message sent while a question waits is the answer to it.** The agent's
 server answers the open question with the text, so a typed message is never
 held behind a card nobody clicked.
@@ -710,10 +734,15 @@ picture is the picture's.
 
 ## Known gaps
 
-- **Waiting messages were checked by test, not by eye.** Remove and Send now
-  have not been pressed on a real agent mid-turn, and sending on reconnect has
-  not been tried by dropping the connection. Pictures are not kept for a send
-  that waits for the connection.
+- **Sending on reconnect has not been tried by dropping the connection.**
+  Pictures are not kept for a send that waits for the connection. (Remove,
+  Send now and sending at the turn's end were tried on a real agent.)
+- **The hum has not been heard.** It was written and not listened to.
+- **The running runner predates the new figures.** Until it is restarted, the
+  machine page shows memory per agent's own process and no machine total.
+  Restarting the runner ends the Claude processes under it.
+- **The new boards were looked at on a desktop and a phone in light only**, not
+  on a tablet, a very wide screen or in dark.
 - **A foreground command's output does not stream.** Claude sends it whole.
 - **An edit shows before and after, not a line-by-line difference.**
 - **Dropping a picture on the conversation was checked by its markup, not by a
@@ -740,7 +769,6 @@ picture is the picture's.
   each time Claude read it, but not the output itself. It is the last 32 kB,
   re-read every two seconds while the page is open, not a stream.
 - **A task cannot be stopped from its page.** Stopping is still the agent's.
-- **A single account or machine has no page of its own.**
 - **A watch link is for one agent, and shows all of it.** Whoever has the
   link sees the whole conversation, tool output included. There are still no
   users: a link does not say who is watching, how many are, or when it was

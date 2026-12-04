@@ -1,33 +1,45 @@
 defmodule LoopyardWeb.AccountsLive do
-  @moduledoc "The Claude accounts: what each has left, adding one, removing one."
+  @moduledoc """
+  The Claude accounts: what each has left, what was spent on it, the agents on
+  it; adding one, removing one.
+  """
   use LoopyardWeb, :live_view
 
-  alias Loopyard.{Accounts, SignIn}
+  alias Loopyard.{Accounts, Agents, Fleet, SignIn}
+
+  # Changes that arrive close together are read once.
+  @settle 250
 
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket) do
       Accounts.subscribe()
+      Agents.subscribe()
       SignIn.subscribe()
     end
 
     {:ok,
      socket
-     |> assign(page_title: "Accounts", error: nil, name: "", added: 0, by_token: false)
+     |> assign(
+       page_title: "Accounts",
+       error: nil,
+       name: "",
+       added: 0,
+       by_token: false,
+       due: false
+     )
      |> assign(sign_in: SignIn.state())
      |> load()}
   end
 
   defp load(socket) do
-    accounts = Accounts.list()
-    names = MapSet.new(accounts, & &1.name)
-
-    agents = Loopyard.Agents.list()
+    fleet = Fleet.snapshot()
+    names = MapSet.new(fleet.accounts, & &1.account.name)
 
     assign(socket,
-      accounts: accounts,
-      on: Map.new(accounts, fn a -> {a.id, Enum.count(agents, &(&1.account_id == a.id))} end),
-      importable: Enum.reject(Accounts.importable(), &(&1 in names))
+      fleet: fleet,
+      importable: Enum.reject(Accounts.importable(), &(&1 in names)),
+      due: false
     )
   end
 
@@ -78,7 +90,7 @@ defmodule LoopyardWeb.AccountsLive do
   end
 
   def handle_event("remove", %{"id" => id}, socket) do
-    if Enum.any?(Loopyard.Agents.list(), &(&1.account_id == id)) do
+    if Enum.any?(Agents.list(), &(&1.account_id == id)) do
       {:noreply,
        put_flash(socket, :error, "Agents still use that account. Move them to another first.")}
     else
@@ -99,11 +111,13 @@ defmodule LoopyardWeb.AccountsLive do
   end
 
   def handle_info({:sign_in, state}, socket), do: {:noreply, assign(socket, sign_in: state)}
-  def handle_info(_changed, socket), do: {:noreply, load(socket)}
+  def handle_info(:look, socket), do: {:noreply, load(socket)}
+  def handle_info(_changed, %{assigns: %{due: true}} = socket), do: {:noreply, socket}
 
-  defp agents_on(0), do: "No agents"
-  defp agents_on(1), do: "1 agent"
-  defp agents_on(n), do: "#{n} agents"
+  def handle_info(_changed, socket) do
+    Process.send_after(self(), :look, @settle)
+    {:noreply, assign(socket, due: true)}
+  end
 
   @impl true
   def render(%{live_action: :new} = assigns) do
@@ -194,25 +208,16 @@ defmodule LoopyardWeb.AccountsLive do
   def render(assigns) do
     ~H"""
     <.shell active={:accounts} socket={@socket} me={assigns[:me]} flash={@flash} title="Accounts">
-      <.note :if={@accounts == []} class="px-3 pb-6">
+      <.note :if={@fleet.accounts == []} class="px-3 pb-6">
         No accounts yet. Add each Claude subscription once; agents can then run on any of them, and move between them.
       </.note>
       <.tiles>
-        <.tile
-          :for={account <- @accounts}
-          id={"account-" <> account.id}
-          to={~p"/accounts/#{account.id}"}
-          title={account.name}
-        >
-          <:state :if={Accounts.out?(account)}><.state label="Out of quota" tone={:bad} /></:state>
-          <:line>
-            {[account.login, agents_on(@on[account.id])] |> Enum.filter(& &1) |> Enum.join(" · ")}
-          </:line>
-          <span :if={Accounts.windows(account) == []} class={["block text-meta", quiet_class()]}>
-            No usage reported yet. It shows after an agent's first turn on this account.
-          </span>
-          <.meter :for={window <- Accounts.windows(account)} window={window} />
-        </.tile>
+        <.account_tile
+          :for={row <- @fleet.accounts}
+          id={"account-" <> row.account.id}
+          row={row}
+          agents={@fleet.agents}
+        />
         <.add_tile to={~p"/accounts/new"} label="Add an account" />
       </.tiles>
 

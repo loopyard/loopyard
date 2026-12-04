@@ -137,8 +137,34 @@ const play = kind => {
     osc.start(at); osc.stop(at + 1)
   })
 }
+// THE HUM. While agents work there is a low chord under everything, and it
+// opens up as more of them do: louder a little, brighter mostly. Nothing
+// working, nothing heard. One for the whole browser tab, kept across pages.
+let hum = null, level = 0
+const tune = () => {
+  if (!audio) return
+  const on = soundOn() && level > 0
+  if (on && !hum) {
+    const gain = audio.createGain(), filter = audio.createBiquadFilter()
+    filter.type = "lowpass"; gain.gain.value = 0.0001
+    const voices = [110, 164.8, 220.6].map(hz => {
+      const osc = audio.createOscillator()
+      osc.type = "triangle"; osc.frequency.value = hz
+      osc.connect(filter); osc.start()
+      return osc
+    })
+    filter.connect(gain).connect(audio.destination)
+    hum = {gain, filter, voices}
+  }
+  if (!hum) return
+  if (audio.state == "suspended") audio.resume()
+  const now = audio.currentTime, n = Math.min(level, 6)
+  hum.gain.gain.setTargetAtTime(on ? 0.015 + 0.006 * n : 0.0001, now, 1.5)
+  hum.filter.frequency.setTargetAtTime(220 + 260 * n, now, 1.5)
+}
 Hooks.Sound = {
   mounted() {
+    this.handleEvent("level", ({working}) => { level = working; tune() })
     const word = () => {
       this.el.querySelector("[data-word]").textContent = soundOn() ? "Sound on" : "Sound off"
       this.el.setAttribute("aria-pressed", soundOn())
@@ -147,11 +173,12 @@ Hooks.Sound = {
     this.el.addEventListener("click", () => {
       try { localStorage.setItem("loopyard:sound", soundOn() ? "off" : "on") } catch (_e) {}
       audio = audio || new (window.AudioContext || window.webkitAudioContext)()
-      word(); play("done")
+      word(); play("done"); tune()
     })
     // A page opened with sound already on plays from the first press or key anywhere.
     if (soundOn() && !audio) addEventListener("pointerdown", () => {
       audio = audio || new (window.AudioContext || window.webkitAudioContext)()
+      tune()
     }, {once: true})
     this.handleEvent("chime", ({kind}) => play(kind))
   }
