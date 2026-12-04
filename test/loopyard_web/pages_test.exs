@@ -107,6 +107,7 @@ defmodule LoopyardWeb.PagesTest do
     # output are folded until the owner says to always show them.
     assert has_element?(view, ~s(nav[aria-label=Agents] a[aria-current=page]), name)
     refute has_element?(view, "#items details[open]")
+    view |> element("#setting-tools-side") |> render_click()
     view |> form("#open-tools-side", %{open: "true"}) |> render_change()
     assert Loopyard.Settings.get("open_tools") == true
     on_exit(fn -> Loopyard.Settings.put("open_tools", false) end)
@@ -179,6 +180,7 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(view, "#panel")
     view |> element("button[phx-click=panel]") |> render_click()
     assert has_element?(view, "#panel")
+    view |> element("#setting-account-panel") |> render_click()
     assert render(view) =~ "Move now"
 
     view

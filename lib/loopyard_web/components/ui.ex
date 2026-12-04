@@ -65,6 +65,7 @@ defmodule LoopyardWeb.UI do
     <aside class="hidden w-72 flex-none flex-col overflow-y-auto overscroll-contain border-r border-black/10 bg-brand-paper-shade safe-area-top md:flex dark:border-white/10 dark:bg-brand-ink-raised">
       {Phoenix.Component.live_render(@socket, LoopyardWeb.RailLive,
         id: "rail",
+        container: {:div, class: "flex min-h-full flex-col"},
         session: %{"active" => @active && to_string(@active), "current" => @current}
       )}
     </aside>
@@ -257,11 +258,15 @@ defmodule LoopyardWeb.UI do
   end
 
   attr :label, :string, required: true
+  attr :flush, :boolean, default: false, doc: "over a box, whose edge it shares"
 
   @doc "The small heading over a group of rows."
   def group_label(assigns) do
     ~H"""
-    <h2 class="px-3 pb-1 text-meta font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+    <h2 class={[
+      "pb-1 text-meta font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400",
+      !@flush && "px-3"
+    ]}>
       {@label}
     </h2>
     """
@@ -329,6 +334,10 @@ defmodule LoopyardWeb.UI do
   attr :value, :any, default: nil
   attr :options, :list, required: true, doc: "`{text, value}` or `{text, value, note}`"
 
+  attr :quiet, :boolean,
+    default: false,
+    doc: "the label is already said above; keep it for a reader only"
+
   @doc """
   One of a few, all in view: a labelled box of rows, each with its radio
   button, what it is and a note at the end. No menu to open.
@@ -336,7 +345,10 @@ defmodule LoopyardWeb.UI do
   def choice(assigns) do
     ~H"""
     <fieldset>
-      <legend class="block pb-1 text-meta font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+      <legend class={[
+        "block pb-1 text-meta font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400",
+        @quiet && "sr-only"
+      ]}>
         {@label}
       </legend>
       <div class={box_class()}>

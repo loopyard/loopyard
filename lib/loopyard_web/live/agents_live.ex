@@ -14,6 +14,9 @@ defmodule LoopyardWeb.AgentsLive do
     {"Haiku", "haiku"}
   ]
 
+  @doc "The models offered before Claude has listed its own: `{name, value}`."
+  def models, do: @models
+
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket) do

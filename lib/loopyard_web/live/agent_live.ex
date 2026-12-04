@@ -26,7 +26,14 @@ defmodule LoopyardWeb.AgentLive do
 
         socket =
           socket
-          |> assign(id: id, panel: false, accounts: Accounts.list(), watch_url: nil, origin: "")
+          |> assign(
+            id: id,
+            panel: false,
+            editing: nil,
+            accounts: Accounts.list(),
+            watch_url: nil,
+            origin: ""
+          )
           |> assign(open: Loopyard.Settings.get("open_tools", false))
           |> summary(view)
           |> stream_configure(:items, dom_id: &dom_id/1)
@@ -131,6 +138,10 @@ defmodule LoopyardWeb.AgentLive do
 
   def handle_event("panel", _params, socket), do: {:noreply, update(socket, :panel, &(not &1))}
 
+  # One row of the settings is open at a time; pressing the open one shuts it.
+  def handle_event("edit", %{"row" => row}, socket),
+    do: {:noreply, update(socket, :editing, &if(&1 == row, do: nil, else: row))}
+
   def handle_event("answer", %{"id" => request_id, "answer" => answer}, socket)
       when answer in ["allow", "deny"],
       do:
@@ -160,15 +171,15 @@ defmodule LoopyardWeb.AgentLive do
   def handle_event("move", %{"to" => to, "mode" => mode}, socket) when mode in ["drain", "now"],
     do:
       act(
-        assign(socket, panel: false),
+        assign(socket, panel: false, editing: nil),
         Agents.move(socket.assigns.id, to, String.to_existing_atom(mode))
       )
 
   def handle_event("model", %{"model" => model}, socket),
-    do: act(socket, Agents.set_model(socket.assigns.id, model))
+    do: act(assign(socket, editing: nil), Agents.set_model(socket.assigns.id, model))
 
   def handle_event("rename", params, socket),
-    do: act(assign(socket, panel: false), Agents.update(socket.assigns.id, params))
+    do: act(assign(socket, editing: nil), Agents.update(socket.assigns.id, params))
 
   # The token is shown once, here, and kept nowhere.
   def handle_event("watch_link", _params, socket) do
@@ -247,37 +258,37 @@ defmodule LoopyardWeb.AgentLive do
           id="panel"
           class="max-h-96 overflow-y-auto border-t border-black/10 bg-brand-paper-shade xl:hidden dark:border-white/10 dark:bg-brand-ink-raised"
         >
-          <div class="mx-auto max-w-3xl px-3 pb-6">
+          <div class="mx-auto max-w-3xl">
             <.about
               at="panel"
+              id={@id}
               agent={@agent}
               accounts={@accounts}
               status={@status}
               models={@models}
+              model_now={@model_now}
+              going={@going}
               watch_url={@watch_url}
               open={@open}
+              editing={@editing}
             />
           </div>
         </div>
       </:under>
       <:side>
-        <div class="px-2 pb-6">
-          <div class="flex min-h-14 flex-col justify-center px-3">
-            <p class="flex items-center gap-2">
-              <span class="truncate text-body font-semibold">{@agent.name}</span>
-              <.status status={@status} />
-            </p>
-          </div>
-          <.about
-            at="side"
-            agent={@agent}
-            accounts={@accounts}
-            status={@status}
-            models={@models}
-            watch_url={@watch_url}
-            open={@open}
-          />
-        </div>
+        <.about
+          at="side"
+          id={@id}
+          agent={@agent}
+          accounts={@accounts}
+          status={@status}
+          models={@models}
+          model_now={@model_now}
+          going={@going}
+          watch_url={@watch_url}
+          open={@open}
+          editing={@editing}
+        />
       </:side>
       <.items
         id="items"
@@ -352,162 +363,285 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   attr :at, :string, required: true, doc: "where this copy is: `panel` or `side`"
+  attr :id, :string, required: true
   attr :agent, :map, required: true
   attr :accounts, :list, required: true
   attr :status, :map, required: true
   attr :models, :list, required: true
+  attr :model_now, :string, default: nil
+  attr :going, :list, default: []
   attr :watch_url, :string, default: nil
   attr :open, :boolean, default: false
+  attr :editing, :string, default: nil
 
   # About the agent and what can be done to it. The same parts are the panel
-  # under the bar on a small screen and the right column on a wide one.
+  # under the bar on a small screen and the right column on a wide one. What
+  # it is comes first; what can be changed is a row each, showing what is set
+  # and opening in place to change it.
   defp about(assigns) do
+    assigns = assign(assigns, account: account(assigns.accounts, assigns.agent.account_id))
+
     ~H"""
-    <div>
-      <section class="pt-4">
-        <.group_label label="Working in" />
-        <p class="break-all px-3 font-mono text-meta text-neutral-600 dark:text-neutral-300">
-          {@agent.folder}
+    <div class="space-y-6 px-3 pt-4">
+      <section>
+        <p class="flex items-center gap-2">
+          <span class="min-w-0 flex-1 truncate text-lead font-semibold">{@agent.name}</span>
+          <.status status={@status} />
+        </p>
+        <p class="flex items-center gap-2 pt-1 text-meta text-neutral-500 dark:text-neutral-400">
+          <.folder_icon class="h-4 w-4" />
+          <span class="min-w-0 break-all font-mono">{Loopyard.Folders.tilde(@agent.folder)}</span>
         </p>
       </section>
 
-      <section class="pt-8">
-        <form id={"open-tools-" <> @at} phx-change="open_tools" class="px-3">
-          <.choice
-            label="Tool output"
-            name="open"
-            value={to_string(@open)}
-            options={[{"Folded", "false"}, {"Always shown", "true"}]}
-          />
-        </form>
+      <section :if={@account && Accounts.windows(@account) != []}>
+        <.group_label label={"Usage on " <> @account.name} flush />
+        <div class="space-y-3">
+          <.meter :for={window <- Accounts.windows(@account)} window={window} />
+        </div>
       </section>
 
-      <section class="pt-8">
-        <.group_label label="Continue on another account" />
-        <p :if={length(@accounts) < 2} class="px-3 text-body text-neutral-600 dark:text-neutral-300">
-          <.link navigate={~p"/accounts"} class="underline">Add a second account</.link>
-          to move an agent when one runs low.
-        </p>
-        <ul class="space-y-px">
-          <li
-            :for={account <- @accounts}
-            :if={account.id != @agent.account_id}
-            class="flex min-h-row items-center gap-3 px-3 py-1"
+      <section :if={@going != []}>
+        <.group_label label="Running now" flush />
+        <ul class={box_class()}>
+          <li :for={task <- @going}>
+            <.link
+              navigate={~p"/agents/#{@id}/tasks/#{task.tool}"}
+              class="focus-ring flex min-h-11 items-center gap-3 px-3 py-1 hover:bg-black/5 dark:hover:bg-white/10"
+            >
+              <span class="min-w-0 flex-1">
+                <span class="block truncate text-body">{task.description}</span>
+                <span class="block text-meta text-neutral-500 dark:text-neutral-400">
+                  {task_kind(task)}
+                </span>
+              </span>
+              <span aria-hidden="true" class="text-neutral-400">›</span>
+            </.link>
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <.group_label label="Settings" flush />
+        <div class={box_class()}>
+          <.setting row="name" label="Name" value={@agent.name} editing={@editing} at={@at}>
+            <form phx-submit="rename" class="flex gap-2">
+              <input type="hidden" name="group" value={@agent.group} />
+              <input
+                type="text"
+                name="name"
+                value={@agent.name}
+                class={input_class()}
+                aria-label="Name"
+                autocomplete="off"
+              />
+              <.button type="submit" kind={:primary}>Save</.button>
+            </form>
+          </.setting>
+          <.setting
+            row="group"
+            label="Group"
+            value={@agent.group || "None"}
+            editing={@editing}
+            at={@at}
           >
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-body">{account.name}</p>
-              <p class="text-meta text-neutral-500 dark:text-neutral-400">
-                {usage(account) || "usage not reported yet"}
+            <form phx-submit="rename" class="flex gap-2">
+              <input type="hidden" name="name" value={@agent.name} />
+              <input
+                type="text"
+                name="group"
+                value={@agent.group}
+                class={input_class()}
+                aria-label="Group"
+                placeholder="A word to file it under"
+                autocomplete="off"
+              />
+              <.button type="submit" kind={:primary}>Save</.button>
+            </form>
+          </.setting>
+          <.setting
+            row="account"
+            label="Account"
+            value={(@account && @account.name) || "None"}
+            editing={@editing}
+            at={@at}
+          >
+            <p
+              :if={length(@accounts) < 2}
+              class="text-body text-neutral-600 dark:text-neutral-300"
+            >
+              <.link navigate={~p"/accounts"} class="underline">Add a second account</.link>
+              to move this agent when one runs low.
+            </p>
+            <ul class="space-y-3">
+              <li :for={account <- @accounts} :if={account.id != @agent.account_id}>
+                <p class="text-body font-medium">{account.name}</p>
+                <p class="pb-2 text-meta text-neutral-500 dark:text-neutral-400">
+                  {usage(account) || "usage not reported yet"}
+                </p>
+                <div class="flex gap-2">
+                  <.button
+                    kind={:primary}
+                    phx-click="move"
+                    phx-value-to={account.id}
+                    phx-value-mode="drain"
+                  >Move here</.button>
+                  <.button
+                    :if={@status.phase == :working}
+                    phx-click="move"
+                    phx-value-to={account.id}
+                    phx-value-mode="now"
+                  >Move now</.button>
+                </div>
+              </li>
+            </ul>
+            <p
+              :if={@status.phase == :working and length(@accounts) > 1}
+              class="pt-3 text-meta text-neutral-500 dark:text-neutral-400"
+            >
+              Move here asks Claude for a note of where it is first. Move now stops it as it is.
+            </p>
+          </.setting>
+          <.setting
+            row="model"
+            label="Model"
+            value={model_name(@models, @agent.model, @model_now)}
+            editing={@editing}
+            at={@at}
+          >
+            <form id={"model-" <> @at} phx-change="model">
+              <.choice
+                label="Model"
+                quiet
+                name="model"
+                value={@agent.model}
+                options={model_choices(@models, @agent.model)}
+              />
+            </form>
+          </.setting>
+          <.setting
+            row="tools"
+            label="Tool output"
+            value={if @open, do: "Always shown", else: "Folded"}
+            editing={@editing}
+            at={@at}
+          >
+            <form id={"open-tools-" <> @at} phx-change="open_tools">
+              <.choice
+                quiet
+                label="Tool output, for every agent"
+                name="open"
+                value={to_string(@open)}
+                options={[{"Folded", "false"}, {"Always shown", "true"}]}
+              />
+            </form>
+          </.setting>
+          <.setting
+            row="watch"
+            label="Watch links"
+            value={watching(@agent.watch || [])}
+            editing={if @watch_url, do: "watch", else: @editing}
+            at={@at}
+          >
+            <p class="pb-3 text-meta text-neutral-600 dark:text-neutral-300">
+              A watch link lets someone follow this agent as it works, without the password. They see everything in the conversation and can press nothing.
+            </p>
+            <div :if={@watch_url} class="pb-3">
+              <input
+                type="text"
+                readonly
+                id={if @at == "panel", do: "watch-url", else: "watch-url-side"}
+                value={@watch_url}
+                class={input_class()}
+                aria-label="The new watch link"
+              />
+              <p class="pt-1 text-meta text-neutral-500 dark:text-neutral-400">
+                Copy it now. It is not kept, so it cannot be shown again.
               </p>
             </div>
-            <.button
-              :if={@status.phase == :working}
-              phx-click="move"
-              phx-value-to={account.id}
-              phx-value-mode="now"
-            >Move now</.button>
-            <.button
-              kind={:primary}
-              phx-click="move"
-              phx-value-to={account.id}
-              phx-value-mode="drain"
-            >Move</.button>
-          </li>
-        </ul>
-        <p
-          :if={@status.phase == :working and length(@accounts) > 1}
-          class="px-3 pt-2 text-meta text-neutral-500 dark:text-neutral-400"
-        >
-          Move asks Claude for a note of where it is first. Move now stops it as it is.
-        </p>
-      </section>
-
-      <section class="pt-8">
-        <.group_label label="Model" />
-        <form id={"model-" <> @at} phx-change="model" class="px-3">
-          <select name="model" class={input_class()} aria-label="Model">
-            <option value="" selected={@agent.model in [nil, ""]}>Claude's default</option>
-            <option
-              :for={model <- model_options(@models, @agent.model)}
-              value={model.value}
-              selected={@agent.model == model.value}
-            >
-              {model.name}{if model.description, do: " — " <> model.description}
-            </option>
-          </select>
-        </form>
-      </section>
-
-      <section class="pt-8">
-        <.group_label label="Name and group" />
-        <form phx-submit="rename" class="space-y-3 px-3">
-          <input
-            type="text"
-            name="name"
-            value={@agent.name}
-            class={input_class()}
-            aria-label="Name"
-            autocomplete="off"
-          />
-          <input
-            type="text"
-            name="group"
-            value={@agent.group}
-            class={input_class()}
-            aria-label="Group"
-            placeholder="Group (optional)"
-            autocomplete="off"
-          />
-          <.button type="submit">Save</.button>
-        </form>
-      </section>
-
-      <section class="pt-8">
-        <.group_label label="Watch links" />
-        <p class="px-3 pb-3 text-body text-neutral-600 dark:text-neutral-300">
-          A watch link lets someone follow this agent, its sub-agents and its background commands as they happen, without the password. They see everything in the conversation and can press nothing.
-        </p>
-        <div :if={@watch_url} class="px-3 pb-3">
-          <input
-            type="text"
-            readonly
-            id={if @at == "panel", do: "watch-url", else: "watch-url-side"}
-            value={@watch_url}
-            class={input_class()}
-            aria-label="The new watch link"
-          />
-          <p class="pt-1 text-meta text-neutral-500 dark:text-neutral-400">
-            Copy it now. It is not kept, so it cannot be shown again.
-          </p>
-        </div>
-        <ul class="space-y-px">
-          <li
-            :for={link <- @agent.watch || []}
-            class="flex min-h-row items-center gap-3 px-3 py-1"
-          >
-            <p class="min-w-0 flex-1 text-body">A link made {ago(link["at"])}</p>
-            <.button phx-click="unwatch" phx-value-id={link["id"]}>End it</.button>
-          </li>
-        </ul>
-        <div class="px-3 pt-3">
-          <.button phx-click="watch_link">Make a watch link</.button>
+            <ul class="space-y-2 pb-3">
+              <li :for={link <- @agent.watch || []} class="flex items-center gap-3">
+                <p class="min-w-0 flex-1 text-body">Made {ago(link["at"])}</p>
+                <.button phx-click="unwatch" phx-value-id={link["id"]}>End it</.button>
+              </li>
+            </ul>
+            <.button phx-click="watch_link">Make a watch link</.button>
+          </.setting>
         </div>
       </section>
 
-      <section class="pt-8">
-        <.group_label label="Process" />
-        <div class="flex gap-3 px-3">
-          <.button :if={@status.phase != :idle} phx-click="stop">Stop the process</.button>
-          <.button
-            kind={:danger}
-            phx-click="archive"
-            data-confirm={"Archive #{@agent.name}? Its process is stopped and it leaves the list."}
-          >Archive</.button>
-        </div>
+      <section class="flex gap-2 pb-6">
+        <.button :if={@status.phase != :idle} phx-click="stop">Stop the process</.button>
+        <.button
+          kind={:danger}
+          phx-click="archive"
+          data-confirm={"Archive #{@agent.name}? Its process is stopped and it leaves the list."}
+        >Archive</.button>
       </section>
     </div>
     """
   end
+
+  attr :row, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :string, required: true
+  attr :editing, :any, default: nil
+  attr :at, :string, required: true
+  slot :inner_block, required: true
+
+  # One thing that is set: what it is called and what it is now. Pressing it
+  # opens the way to change it, in place.
+  defp setting(assigns) do
+    ~H"""
+    <div>
+      <button
+        type="button"
+        phx-click="edit"
+        phx-value-row={@row}
+        aria-expanded={to_string(@editing == @row)}
+        id={"setting-#{@row}-#{@at}"}
+        class="focus-ring flex min-h-11 w-full items-center gap-3 px-3 py-1 text-left text-body hover:bg-black/5 dark:hover:bg-white/10"
+      >
+        <span class="flex-none text-neutral-500 dark:text-neutral-400">{@label}</span>
+        <span class="min-w-0 flex-1 truncate text-right font-medium">{@value}</span>
+        <span aria-hidden="true" class="flex-none text-neutral-400">
+          {if @editing == @row, do: "⌄", else: "›"}
+        </span>
+      </button>
+      <div :if={@editing == @row} class="px-3 pb-3 pt-1">
+        {render_slot(@inner_block)}
+      </div>
+    </div>
+    """
+  end
+
+  defp watching([]), do: "None"
+  defp watching([_]), do: "1 link"
+  defp watching(links), do: "#{length(links)} links"
+
+  defp model_name(models, set, now) do
+    cond do
+      set in [nil, ""] and is_binary(now) and now != "" -> "Default (#{now})"
+      set in [nil, ""] -> "Claude's default"
+      model = Enum.find(models, &(&1.value == set)) -> model.name
+      true -> set
+    end
+  end
+
+  # Claude's own list once it is running; before that, the short list an
+  # agent is made with.
+  defp model_choices([], current) do
+    known = LoopyardWeb.AgentsLive.models()
+
+    if current in [nil, ""] or Enum.any?(known, &(elem(&1, 1) == current)),
+      do: known,
+      else: known ++ [{current, current}]
+  end
+
+  defp model_choices(models, current),
+    do:
+      [{"Claude's default", ""}] ++
+        for(m <- model_options(models, current), do: {m.name, m.value})
 
   # The models Claude listed, plus the agent's own if it is not among them.
   defp model_options(models, current) do

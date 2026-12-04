@@ -1,5 +1,5 @@
 // The browser does as little as possible: LiveView renders everything on the
-// server. The three hooks, and the tab title at the end, are the parts only a
+// server. The four hooks, and the tab title at the end, are the parts only a
 // browser can do.
 import "phoenix_html"
 import {Socket} from "phoenix"
@@ -99,6 +99,46 @@ Hooks.Picker = {
 }
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
+// Sound: a short tone when an agent finishes, asks, or is in trouble. Off
+// until its button is pressed (a browser allows sound only after one), and
+// remembered in this browser. Each tone is sines under one gain that rises in
+// 10 ms and decays to silence before it is stopped, so nothing clicks.
+const TONES = {done: [[523.25, 0], [783.99, 0.09]], ask: [[440, 0], [440, 0.22]], trouble: [[659.25, 0], [622.25, 0.12]]}
+let audio = null
+const soundOn = () => { try { return localStorage.getItem("loopyard:sound") == "on" } catch (_e) { return false } }
+const play = kind => {
+  if (!audio || !soundOn() || !TONES[kind]) return
+  if (audio.state == "suspended") audio.resume()
+  TONES[kind].forEach(([hz, after]) => {
+    const at = audio.currentTime + 0.02 + after, osc = audio.createOscillator(), gain = audio.createGain()
+    osc.type = "sine"; osc.frequency.value = hz
+    gain.gain.setValueAtTime(0.0001, at)
+    gain.gain.exponentialRampToValueAtTime(0.12, at + 0.01)
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.9)
+    osc.connect(gain).connect(audio.destination)
+    osc.start(at); osc.stop(at + 1)
+  })
+}
+Hooks.Sound = {
+  mounted() {
+    const word = () => {
+      this.el.querySelector("[data-word]").textContent = soundOn() ? "Sound on" : "Sound off"
+      this.el.setAttribute("aria-pressed", soundOn())
+    }
+    word()
+    this.el.addEventListener("click", () => {
+      try { localStorage.setItem("loopyard:sound", soundOn() ? "off" : "on") } catch (_e) {}
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)()
+      word(); play("done")
+    })
+    // A page opened with sound already on plays from the first press or key anywhere.
+    if (soundOn() && !audio) addEventListener("pointerdown", () => {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)()
+    }, {once: true})
+    this.handleEvent("chime", ({kind}) => play(kind))
+  }
+}
+
 const liveSocket = new LiveSocket("/live", Socket, {params: {_csrf_token: csrfToken}, hooks: Hooks})
 
 // A tab left in the background says what its agent is doing ("shop · Needs
