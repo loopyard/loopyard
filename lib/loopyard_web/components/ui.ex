@@ -592,8 +592,10 @@ defmodule LoopyardWeb.UI do
     >
       <span class={["w-1 flex-none", lamp_class(@tone)]} aria-hidden="true"></span>
       <span class="flex min-w-0 flex-1 flex-col gap-1 px-4 py-3">
-        <span class="flex items-center gap-3">
-          <span class="min-w-0 flex-1 truncate text-lead font-semibold">{@name}</span>
+        <%!-- The name keeps at least half the strip: a state too long to sit
+        beside it goes to a line of its own. --%>
+        <span class="flex flex-wrap items-center gap-x-3">
+          <span class="min-w-0 grow basis-1/2 truncate text-lead font-semibold">{@name}</span>
           <.status status={@status} />
         </span>
         <span class="data truncate text-meta text-neutral-500 dark:text-neutral-400">

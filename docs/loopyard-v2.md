@@ -659,8 +659,6 @@ picture is the picture's.
 
 ## Known gaps
 
-- **On a phone a long state squeezes an agent's name** on its strip ("In the
-  background" beside a long name).
 - **Who is here does not show on a phone.** It lives in the left column, which
   a phone does not have.
 - **A name is whatever was typed.** Two people can take the same name, and
