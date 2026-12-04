@@ -59,19 +59,21 @@ defmodule LoopyardWeb.PagesTest do
     end)
 
     name = "signed-" <> Loopyard.new_id()
-    {:ok, view, _html} = live(conn, "/accounts")
+    {:ok, view, _html} = live(conn, "/accounts/new")
     view |> form("#sign-in-start", %{name: name}) |> render_submit()
 
     shows(view, "Open Claude sign-in")
     assert has_element?(view, "#sign-in a[href='https://claude.test/oauth/authorize?x=1']")
 
     view |> form("#sign-in-code", %{code: "abc123"}) |> render_submit()
-    shows(view, "Signed in to #{name}.")
-
+    # Signed in, it goes to the new account's own page.
+    {path, _flash} = assert_redirect(view, 5_000)
     account = Enum.find(Accounts.list(), &(&1.name == name))
     on_exit(fn -> Accounts.remove(account.id) end)
+    assert path == "/accounts/#{account.id}"
     assert {:ok, "sk-ant-oat01-abc123-0123456789abcdefghij"} = Accounts.token(account.id)
-    refute render(view) =~ "sk-ant-oat01"
+    {:ok, _view, html} = live(conn, "/accounts/#{account.id}")
+    refute html =~ "sk-ant-oat01"
 
     # Its own page: renamed there.
     {:ok, page, _html} = live(conn, "/accounts/#{account.id}")
@@ -103,7 +105,7 @@ defmodule LoopyardWeb.PagesTest do
   end
 
   test "an account is added by pasting its token, which is never shown back", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/accounts")
+    {:ok, view, _html} = live(conn, "/accounts/new")
     view |> element("button[phx-click=by_token]") |> render_click()
     name = "pasted-#{System.unique_integer([:positive])}"
     token = "tok-pasted-" <> String.duplicate("z", 30)
@@ -111,13 +113,12 @@ defmodule LoopyardWeb.PagesTest do
     html = view |> form("#add-account", %{name: name, token: "short"}) |> render_submit()
     assert html =~ "role=\"alert\""
     refute html =~ "short\""
-    box = view |> element("#add-account input[name=token]") |> render()
-
-    html = view |> form("#add-account", %{name: name, token: token}) |> render_submit()
+    view |> form("#add-account", %{name: name, token: token}) |> render_submit()
+    # Added, it goes back to the accounts; the token is on no page.
+    assert_redirect(view, "/accounts")
+    {:ok, _view, html} = live(conn, "/accounts")
     assert html =~ name
     refute html =~ token
-    # The box it was pasted into is replaced, so the browser does not keep it.
-    refute view |> element("#add-account input[name=token]") |> render() == box
 
     account = Enum.find(Accounts.list(), &(&1.name == name))
     assert {:ok, ^token} = Accounts.token(account.id)
@@ -258,7 +259,7 @@ defmodule LoopyardWeb.PagesTest do
   end
 
   test "a new machine is given its join token once", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/machines")
+    {:ok, view, _html} = live(conn, "/machines/new")
     name = "box-#{System.unique_integer([:positive])}"
     box = view |> element("#add-machine input[name=name]") |> render()
     html = view |> form("#add-machine", %{name: name}) |> render_submit()
@@ -286,7 +287,7 @@ defmodule LoopyardWeb.PagesTest do
   end
 
   test "a Mac that may not look at its screen says which app to allow", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/machines")
+    {:ok, view, _html} = live(conn, "/machines/new")
     name = "mac-#{System.unique_integer([:positive])}"
     view |> form("#add-machine", %{name: name}) |> render_submit()
     machine = Enum.find(Machines.list(), &(&1.machine.name == name)).machine

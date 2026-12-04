@@ -568,6 +568,24 @@ program for machines of its own kind, and whatever builds are in
 `downloads/` in its home for the others. Neither holds a secret, so neither
 is behind the password. Each machine has a page (`/machines/<id>`).
 
+**Adding is a tile, not a column.** The lists of agents, accounts and
+machines each end in a dashed tile that opens the form on a screen of its own
+(`/agents/new`, `/accounts/new`, `/machines/new`). The right column is kept
+for pages about one thing: an agent, an account, a machine.
+
+**The message box is one box.** What is typed on top; under it, attaching
+images (or dropping them on the box, LiveView's own drop target), Stop while
+Claude is working, and Send. A message sent while Claude is working is
+written to it at once and Claude takes it in at its next step, so there is
+nothing to take back and no cross on it.
+
+**A running command's address is a link.** Background commands are Claude
+Code's own, so the list is free. While one is going, the agent's page asks
+for the end of its output every few seconds until it names a local address
+(`http://localhost:3000`), then shows it as a link to that port on the host
+the page was reached at. It is a plain link: nothing is proxied, so it opens
+only if that port can be reached from the browser.
+
 **Sound is the browser's.** A button in the rail turns it on for that
 browser. `RailLive` sends a `chime` when an agent finishes, asks, or loses
 its machine; the `Sound` hook plays a short tone made in the browser, with
@@ -694,6 +712,14 @@ browser at 375 px wide. No real phone has been used yet.
   buttons show.
 
 ## Deferred
+
+- **An agent over the agents.** One always-running agent that finds, starts,
+  stops and reports on the others. Not built. What it would need is already
+  one place each: `Agents.list/0`, `Agents.status/1`, `Agents.view/1`,
+  `Fleet`, and the calls the pages use to send, stop and move. Giving those
+  to an agent as tools is the work; no page logic would have to move.
+- **Previews behind sign-in.** A proxy in front of an agent's dev server so a
+  preview opens from anywhere without being public. Today the link is plain.
 
 Other machines (VM, Docker, Fly, Linux); a signed build, an installer or a
 Homebrew formula; starting at login; Codex;

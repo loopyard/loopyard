@@ -235,6 +235,60 @@ defmodule LoopyardWeb.MachinesLive do
     """
   end
 
+  def render(%{live_action: :new} = assigns) do
+    ~H"""
+    <.shell active={:machines} socket={@socket} flash={@flash} narrow>
+      <p class="px-3 pb-2 text-meta">
+        <.link navigate={~p"/machines"} class="text-neutral-500 hover:underline dark:text-neutral-400">
+          ‹ Machines
+        </.link>
+      </p>
+      <.page_title title="Add a machine" />
+      <div class="px-3">
+        <p class="pb-4 text-body text-neutral-600 dark:text-neutral-300">
+          A machine is anything a runner runs on: another Mac, a Linux server, a VM. Name it here and
+          you get one line to run there, which installs Loopyard and joins it. It needs Claude Code,
+          and does not need to be signed in to Claude.
+        </p>
+        <form id="add-machine" phx-submit="add" class="space-y-4">
+          <p :if={@error} role="alert" class="text-body text-brand-rose dark:text-brand-rose-bright">
+            {@error}
+          </p>
+          <.field label="Name">
+            <input
+              id={"machine-name-#{@added}"}
+              type="text"
+              name="name"
+              class={input_class()}
+              autocomplete="off"
+            />
+          </.field>
+          <.button type="submit" kind={:primary}>Add machine</.button>
+        </form>
+      </div>
+      <section :if={@made} class="pt-10" id="made">
+        <.group_label label={"Join " <> @made.name} />
+        <div class="space-y-3 px-3">
+          <p class="text-body">
+            Run this on that machine. It works out what the machine is, fetches Loopyard from here and starts its runner:
+          </p>
+          <pre class="whitespace-pre-wrap break-words rounded-lg bg-black/5 p-3 font-mono text-meta dark:bg-white/10">{join_command(@address, @made.name)}</pre>
+          <p :if={!@address} class="text-meta text-neutral-600 dark:text-neutral-300">
+            You opened this page on this machine itself, at an address no other machine can reach.
+            Put the address the other machine would use in place of ADDRESS, and start Loopyard
+            with --bind so that it can be reached there.
+          </p>
+          <p class="text-body">It asks for this join token, which is shown once:</p>
+          <pre
+            id="join-token"
+            class="whitespace-pre-wrap break-words rounded-lg bg-black/5 p-3 font-mono text-meta dark:bg-white/10"
+          >{@made.token}</pre>
+        </div>
+      </section>
+    </.shell>
+    """
+  end
+
   def render(assigns) do
     ~H"""
     <.shell active={:machines} socket={@socket} flash={@flash}>
@@ -266,53 +320,8 @@ defmodule LoopyardWeb.MachinesLive do
             </span>
           </.link>
         </li>
+        <.add_tile to={~p"/machines/new"} label="Add a machine" />
       </ul>
-
-      <section :if={@made} class="pt-10" id="made">
-        <.group_label label={"Join " <> @made.name} />
-        <div class="space-y-3 px-3">
-          <p class="text-body">
-            Run this on that machine. It works out what the machine is, fetches Loopyard from here and starts its runner:
-          </p>
-          <pre class="whitespace-pre-wrap break-words rounded-lg bg-black/5 p-3 font-mono text-meta dark:bg-white/10">{join_command(@address, @made.name)}</pre>
-          <p :if={!@address} class="text-meta text-neutral-600 dark:text-neutral-300">
-            You opened this page on this machine itself, at an address no other machine can reach.
-            Put the address the other machine would use in place of ADDRESS, and start Loopyard
-            with --bind so that it can be reached there.
-          </p>
-          <p class="text-body">It asks for this join token, which is shown once:</p>
-          <pre
-            id="join-token"
-            class="whitespace-pre-wrap break-words rounded-lg bg-black/5 p-3 font-mono text-meta dark:bg-white/10"
-          >{@made.token}</pre>
-        </div>
-      </section>
-
-      <:side>
-        <.group_label label="Add a machine" />
-        <div class="px-3">
-          <p class="pb-4 text-body text-neutral-600 dark:text-neutral-300">
-            A machine is anything a runner runs on: another Mac, a Linux server, a VM. Name it here and
-            you get one line to run there, which installs Loopyard and joins it. It needs Claude Code,
-            and does not need to be signed in to Claude.
-          </p>
-          <form id="add-machine" phx-submit="add" class="space-y-4">
-            <p :if={@error} role="alert" class="text-body text-brand-rose dark:text-brand-rose-bright">
-              {@error}
-            </p>
-            <.field label="Name">
-              <input
-                id={"machine-name-#{@added}"}
-                type="text"
-                name="name"
-                class={input_class()}
-                autocomplete="off"
-              />
-            </.field>
-            <.button type="submit" kind={:primary}>Add machine</.button>
-          </form>
-        </div>
-      </:side>
     </.shell>
     """
   end

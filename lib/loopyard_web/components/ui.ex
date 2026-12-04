@@ -441,6 +441,23 @@ defmodule LoopyardWeb.UI do
   @doc "A share as a whole percent, 0 to 100."
   def percent(used), do: used |> Kernel.*(100) |> round() |> min(100) |> max(0)
 
+  attr :to, :string, required: true
+  attr :label, :string, required: true
+
+  @doc "The last tile of a grid: the way to add one more of what the grid holds."
+  def add_tile(assigns) do
+    ~H"""
+    <li class="min-w-0">
+      <.link
+        navigate={@to}
+        class="focus-ring flex h-full min-h-row items-center justify-center gap-2 rounded-lg border border-dashed border-black/20 p-4 text-body font-medium text-neutral-600 hover:bg-black/5 dark:border-white/25 dark:text-neutral-300 dark:hover:bg-white/10"
+      >
+        <span aria-hidden="true">+</span> {@label}
+      </.link>
+    </li>
+    """
+  end
+
   @doc "A grid of tiles: one column on a phone, more as the screen widens."
   def tiles_class, do: "grid gap-3 sm:grid-cols-2 2xl:grid-cols-3 wide:grid-cols-4"
 

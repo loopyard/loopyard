@@ -35,6 +35,7 @@ defmodule LoopyardWeb.AgentLive do
             origin: ""
           )
           |> assign(open: Loopyard.Settings.get("open_tools", false))
+          |> assign(links: %{}, looking: nil)
           |> summary(view)
           |> stream_configure(:items, dom_id: &dom_id/1)
           |> stream(:items, view.items)
@@ -72,6 +73,41 @@ defmodule LoopyardWeb.AgentLive do
       # A window left open says what its agent is doing in its tab.
       page_title: "#{view.agent.name} · #{view.status |> status_words() |> elem(0)}"
     )
+    |> look()
+  end
+
+  # A background command that serves something says where in what it prints
+  # (a dev server's "listening on http://localhost:3000"). While one is going
+  # with no address found yet, the end of its output is asked for every few
+  # seconds; found, it is a link beside the command.
+  defp look(socket) do
+    missing? =
+      Enum.any?(
+        socket.assigns.going,
+        &(not &1.agent and not is_map_key(socket.assigns.links, &1.tool))
+      )
+
+    if connected?(socket) and missing? and socket.assigns.looking == nil,
+      do: assign(socket, looking: Process.send_after(self(), :look, 3_000)),
+      else: socket
+  end
+
+  defp address(text) do
+    case Regex.run(
+           ~r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{2,5})(/[\x21-\x7E]*)?",
+           text
+         ) do
+      [_, port] -> {port, "/"}
+      [_, port, path] -> {port, path}
+      _ -> nil
+    end
+  end
+
+  # The same port on the machine this page was reached at: `localhost` in a
+  # command's output means the agent's machine, not the reader's.
+  defp link_to(origin, {port, path}) do
+    host = URI.parse(origin).host || "localhost"
+    "http://#{host}:#{port}#{path}"
   end
 
   # --- from the agent ---
@@ -89,6 +125,24 @@ defmodule LoopyardWeb.AgentLive do
 
   def handle_info({:accounts, _}, socket),
     do: {:noreply, assign(socket, accounts: Accounts.list())}
+
+  def handle_info(:look, socket) do
+    socket = assign(socket, looking: nil)
+
+    for task <- socket.assigns.going,
+        not task.agent,
+        not is_map_key(socket.assigns.links, task.tool),
+        do: Agents.peek(socket.assigns.id, task.tool)
+
+    {:noreply, look(socket)}
+  end
+
+  def handle_info({:task_output, tool, tail}, socket) when is_binary(tail) do
+    case address(tail) do
+      nil -> {:noreply, socket}
+      found -> {:noreply, update(socket, :links, &Map.put(&1, tool, found))}
+    end
+  end
 
   def handle_info(_other, socket), do: {:noreply, socket}
 
@@ -268,6 +322,8 @@ defmodule LoopyardWeb.AgentLive do
               models={@models}
               model_now={@model_now}
               going={@going}
+              links={@links}
+              origin={@origin}
               watch_url={@watch_url}
               open={@open}
               editing={@editing}
@@ -285,6 +341,8 @@ defmodule LoopyardWeb.AgentLive do
           models={@models}
           model_now={@model_now}
           going={@going}
+          links={@links}
+          origin={@origin}
           watch_url={@watch_url}
           open={@open}
           editing={@editing}
@@ -336,24 +394,63 @@ defmodule LoopyardWeb.AgentLive do
             >
               {upload_error(error)}
             </p>
-            <div class="flex items-end gap-2">
-              <label
-                class="focus-ring inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg border border-black/15 text-lead dark:border-white/20"
-                aria-label="Attach an image"
-              >
-                ＋<.live_file_input upload={@uploads.images} class="sr-only" />
-              </label>
-              <div id="composer-box" phx-update="ignore" class="min-w-0 flex-1">
+            <%!-- One box: what is typed on top, what can be done with it underneath.
+            Images can be dropped anywhere on it (LiveView's own drop target). --%>
+            <div
+              phx-drop-target={@uploads.images.ref}
+              class="rounded-xl border border-black/15 bg-white focus-within:border-brand-iris dark:border-white/20 dark:bg-brand-ink-raised"
+            >
+              <div id="composer-box" phx-update="ignore">
                 <textarea
                   name="text"
                   rows="1"
-                  placeholder="Message"
+                  placeholder={
+                    if @status.phase == :working,
+                      do: "Add to what Claude is doing…",
+                      else: "Message"
+                  }
                   enterkeyhint="send"
-                  class="focus-ring block max-h-60 min-h-11 w-full resize-none rounded-lg border border-black/15 bg-white px-3 py-2.5 text-body dark:border-white/20 dark:bg-brand-ink-raised"
+                  class="block max-h-60 min-h-11 w-full resize-none border-0 bg-transparent px-3 py-2.5 text-body outline-none focus:outline-none focus:ring-0"
                 ></textarea>
               </div>
-              <.button :if={@status.phase == :working} phx-click="interrupt">Stop</.button>
-              <.button type="submit" kind={:primary}>Send</.button>
+              <div class="flex items-center gap-1 px-1 pb-1">
+                <label
+                  class="focus-ring inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-meta text-neutral-500 hover:bg-black/5 md:min-h-9 dark:text-neutral-400 dark:hover:bg-white/10"
+                  title="Attach images, or drop them here"
+                >
+                  <svg
+                    class="h-5 w-5"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M14.5 9.5 9 15a3.2 3.2 0 0 1-4.5-4.5l6.4-6.4a2.1 2.1 0 0 1 3 3L7.6 13.4a1 1 0 0 1-1.5-1.5l5.4-5.4" />
+                  </svg>
+                  <span>Attach images</span>
+                  <.live_file_input upload={@uploads.images} class="sr-only" />
+                </label>
+                <span class="flex-1"></span>
+                <button
+                  :if={@status.phase == :working}
+                  type="button"
+                  phx-click="interrupt"
+                  class="focus-ring inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-body font-medium text-brand-rose hover:bg-rose-50 md:min-h-9 dark:text-brand-rose-bright dark:hover:bg-rose-950/40"
+                  title="Stop what Claude is doing"
+                >
+                  <span aria-hidden="true" class="h-3 w-3 rounded-sm bg-current"></span> Stop
+                </button>
+                <button
+                  type="submit"
+                  class="focus-ring inline-flex min-h-11 items-center gap-2 rounded-lg bg-brand-iris px-3 text-body font-medium text-white hover:bg-brand-iris-deep md:min-h-9"
+                  title="Send (Enter)"
+                >
+                  Send <span aria-hidden="true">↑</span>
+                </button>
+              </div>
             </div>
           </div>
         </form>
@@ -370,6 +467,8 @@ defmodule LoopyardWeb.AgentLive do
   attr :models, :list, required: true
   attr :model_now, :string, default: nil
   attr :going, :list, default: []
+  attr :links, :map, default: %{}
+  attr :origin, :string, default: ""
   attr :watch_url, :string, default: nil
   attr :open, :boolean, default: false
   attr :editing, :string, default: nil
@@ -417,6 +516,16 @@ defmodule LoopyardWeb.AgentLive do
               </span>
               <span aria-hidden="true" class="text-neutral-400">›</span>
             </.link>
+            <a
+              :if={@links[task.tool]}
+              href={link_to(@origin, @links[task.tool])}
+              target="_blank"
+              rel="noopener"
+              class="focus-ring flex min-h-11 items-center gap-2 border-t border-black/10 px-3 py-1 font-mono text-meta text-brand-iris hover:bg-black/5 md:min-h-9 dark:border-white/10 dark:text-brand-iris-bright dark:hover:bg-white/10"
+            >
+              <span class="min-w-0 flex-1 truncate">{link_to(@origin, @links[task.tool])}</span>
+              <span aria-hidden="true">↗</span>
+            </a>
           </li>
         </ul>
       </section>

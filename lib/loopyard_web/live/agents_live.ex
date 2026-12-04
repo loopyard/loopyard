@@ -313,16 +313,7 @@ defmodule LoopyardWeb.AgentsLive do
   def render(assigns) do
     ~H"""
     <.shell active={:agents} socket={@socket} flash={@flash}>
-      <.page_title title="Agents">
-        <:action>
-          <.link
-            navigate={if @accounts == [], do: ~p"/accounts", else: ~p"/agents/new"}
-            class={button_class(:primary)}
-          >
-            {if @accounts == [], do: "Add an account", else: "New agent"}
-          </.link>
-        </:action>
-      </.page_title>
+      <.page_title title="Agents" />
       <p :if={@accounts == []} class="px-3 text-body text-neutral-600 dark:text-neutral-300">
         Start by adding a Claude account. Then make an agent: one conversation with Claude Code, working in a folder on this machine.
       </p>
@@ -332,6 +323,12 @@ defmodule LoopyardWeb.AgentsLive do
       >
         No agents yet. An agent is one conversation with Claude Code, working in a folder on one of your accounts.
       </p>
+      <ul :if={@agents == []} class={tiles_class()}>
+        <.add_tile
+          to={if @accounts == [], do: ~p"/accounts/new", else: ~p"/agents/new"}
+          label={if @accounts == [], do: "Add an account", else: "New agent"}
+        />
+      </ul>
       <section
         :for={{group, agents} <- by_group(@agents)}
         class="pt-8 first:pt-0"
@@ -359,6 +356,9 @@ defmodule LoopyardWeb.AgentsLive do
           </li>
         </ul>
       </section>
+      <ul :if={@agents != []} class={[tiles_class(), "pt-8"]}>
+        <.add_tile to={~p"/agents/new"} label="New agent" />
+      </ul>
     </.shell>
     """
   end

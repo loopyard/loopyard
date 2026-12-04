@@ -41,7 +41,7 @@ defmodule LoopyardWeb.AccountsLive do
          # token sitting in the old one.
          |> assign(error: nil, name: "", added: socket.assigns.added + 1)
          |> put_flash(:info, "Added #{String.trim(name)}.")
-         |> load()}
+         |> push_navigate(to: ~p"/accounts")}
 
       {:error, text} ->
         {:noreply, assign(socket, error: text, name: name)}
@@ -94,9 +94,8 @@ defmodule LoopyardWeb.AccountsLive do
 
     {:noreply,
      socket
-     |> assign(sign_in: SignIn.state(), name: "", added: socket.assigns.added + 1)
      |> put_flash(:info, "Signed in to #{name}.")
-     |> load()}
+     |> push_navigate(to: ~p"/accounts/#{id}")}
   end
 
   def handle_info({:sign_in, state}, socket), do: {:noreply, assign(socket, sign_in: state)}
@@ -107,6 +106,91 @@ defmodule LoopyardWeb.AccountsLive do
   defp agents_on(n), do: "#{n} agents"
 
   @impl true
+  def render(%{live_action: :new} = assigns) do
+    ~H"""
+    <.shell active={:accounts} socket={@socket} flash={@flash} narrow>
+      <p class="px-3 pb-2 text-meta">
+        <.link navigate={~p"/accounts"} class="text-neutral-500 hover:underline dark:text-neutral-400">
+          ‹ Accounts
+        </.link>
+      </p>
+      <.page_title title="Add an account" />
+      <div class="space-y-4 px-3">
+        <p
+          :if={@error}
+          role="alert"
+          class="text-body text-brand-rose dark:text-brand-rose-bright"
+        >
+          {@error}
+        </p>
+        <form
+          :if={@sign_in.phase in [:idle, :failed, :done] or match?({:account, _}, @sign_in.target)}
+          id="sign-in-start"
+          phx-submit="sign_in"
+          class="space-y-4"
+        >
+          <p class="text-body text-neutral-600 dark:text-neutral-300">
+            Name it, then sign in with Claude in your browser. Nothing to install and no terminal.
+          </p>
+          <.field label="Name">
+            <input
+              id={"sign-in-name-#{@added}"}
+              type="text"
+              name="name"
+              value={@name}
+              class={input_class()}
+              autocomplete="off"
+              placeholder="personal, work, …"
+            />
+          </.field>
+          <.button type="submit" kind={:primary}>Sign in with Claude</.button>
+        </form>
+        <.sign_in_steps :if={match?({:new, _}, @sign_in.target)} state={@sign_in} />
+
+        <div class="border-t border-black/10 pt-2 dark:border-white/10">
+          <button
+            type="button"
+            phx-click="by_token"
+            aria-expanded={to_string(@by_token)}
+            class="focus-ring flex min-h-11 w-full items-center gap-3 text-left text-body text-neutral-600 md:min-h-9 dark:text-neutral-300"
+          >
+            <span class="flex-1">Paste a token instead</span>
+            <span aria-hidden="true">{if @by_token, do: "⌄", else: "›"}</span>
+          </button>
+          <form :if={@by_token} id="add-account" phx-submit="add" class="space-y-4 pt-2">
+            <p class="text-meta text-neutral-600 dark:text-neutral-300">
+              In a terminal signed in to that account, run
+              <code class="font-mono">claude setup-token</code>
+              and paste what it prints. It stays on this machine, in a file only you can read.
+            </p>
+            <.field label="Name">
+              <input
+                id={"account-name-#{@added}"}
+                type="text"
+                name="name"
+                value={@name}
+                class={input_class()}
+                autocomplete="off"
+              />
+            </.field>
+            <.field label="Token">
+              <input
+                id={"account-token-#{@added}"}
+                type="password"
+                name="token"
+                value=""
+                class={input_class()}
+                autocomplete="off"
+              />
+            </.field>
+            <.button type="submit">Add account</.button>
+          </form>
+        </div>
+      </div>
+    </.shell>
+    """
+  end
+
   def render(assigns) do
     ~H"""
     <.shell active={:accounts} socket={@socket} flash={@flash}>
@@ -143,6 +227,7 @@ defmodule LoopyardWeb.AccountsLive do
             </span>
           </.link>
         </li>
+        <.add_tile to={~p"/accounts/new"} label="Add an account" />
       </ul>
 
       <section :if={@importable != []} class="pt-10">
@@ -154,81 +239,6 @@ defmodule LoopyardWeb.AccountsLive do
           </li>
         </ul>
       </section>
-      <:side>
-        <.group_label label="Add an account" />
-        <div class="space-y-4 px-3">
-          <p
-            :if={@error}
-            role="alert"
-            class="text-body text-brand-rose dark:text-brand-rose-bright"
-          >
-            {@error}
-          </p>
-          <form
-            :if={@sign_in.phase in [:idle, :failed, :done] or match?({:account, _}, @sign_in.target)}
-            id="sign-in-start"
-            phx-submit="sign_in"
-            class="space-y-4"
-          >
-            <p class="text-body text-neutral-600 dark:text-neutral-300">
-              Name it, then sign in with Claude in your browser. Nothing to install and no terminal.
-            </p>
-            <.field label="Name">
-              <input
-                id={"sign-in-name-#{@added}"}
-                type="text"
-                name="name"
-                value={@name}
-                class={input_class()}
-                autocomplete="off"
-                placeholder="personal, work, …"
-              />
-            </.field>
-            <.button type="submit" kind={:primary}>Sign in with Claude</.button>
-          </form>
-          <.sign_in_steps :if={match?({:new, _}, @sign_in.target)} state={@sign_in} />
-
-          <div class="border-t border-black/10 pt-2 dark:border-white/10">
-            <button
-              type="button"
-              phx-click="by_token"
-              aria-expanded={to_string(@by_token)}
-              class="focus-ring flex min-h-11 w-full items-center gap-3 text-left text-body text-neutral-600 md:min-h-9 dark:text-neutral-300"
-            >
-              <span class="flex-1">Paste a token instead</span>
-              <span aria-hidden="true">{if @by_token, do: "⌄", else: "›"}</span>
-            </button>
-            <form :if={@by_token} id="add-account" phx-submit="add" class="space-y-4 pt-2">
-              <p class="text-meta text-neutral-600 dark:text-neutral-300">
-                In a terminal signed in to that account, run
-                <code class="font-mono">claude setup-token</code>
-                and paste what it prints. It stays on this machine, in a file only you can read.
-              </p>
-              <.field label="Name">
-                <input
-                  id={"account-name-#{@added}"}
-                  type="text"
-                  name="name"
-                  value={@name}
-                  class={input_class()}
-                  autocomplete="off"
-                />
-              </.field>
-              <.field label="Token">
-                <input
-                  id={"account-token-#{@added}"}
-                  type="password"
-                  name="token"
-                  value=""
-                  class={input_class()}
-                  autocomplete="off"
-                />
-              </.field>
-              <.button type="submit">Add account</.button>
-            </form>
-          </div>
-        </div>
-      </:side>
     </.shell>
     """
   end
