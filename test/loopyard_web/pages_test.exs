@@ -75,9 +75,13 @@ defmodule LoopyardWeb.PagesTest do
 
     # Its own page: renamed there.
     {:ok, page, _html} = live(conn, "/accounts/#{account.id}")
-    page |> element("button[phx-click=renaming]") |> render_click()
+    page |> element("#setting-name-page") |> render_click()
     page |> form("#rename-account", %{name: name <> "-2"}) |> render_submit()
     assert Accounts.get(account.id).name == name <> "-2"
+    # Which Claude login it is, is the owner's note: Claude does not say.
+    page |> element("#setting-login-page") |> render_click()
+    html = page |> form("#note-account", %{login: "me@example.com"}) |> render_submit()
+    assert html =~ "me@example.com"
   end
 
   test "another machine joins with one line: the script is served, and the build if there is one",

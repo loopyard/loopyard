@@ -582,39 +582,6 @@ defmodule LoopyardWeb.AgentLive do
     """
   end
 
-  attr :row, :string, required: true
-  attr :label, :string, required: true
-  attr :value, :string, required: true
-  attr :editing, :any, default: nil
-  attr :at, :string, required: true
-  slot :inner_block, required: true
-
-  # One thing that is set: what it is called and what it is now. Pressing it
-  # opens the way to change it, in place.
-  defp setting(assigns) do
-    ~H"""
-    <div>
-      <button
-        type="button"
-        phx-click="edit"
-        phx-value-row={@row}
-        aria-expanded={to_string(@editing == @row)}
-        id={"setting-#{@row}-#{@at}"}
-        class="focus-ring flex min-h-11 w-full items-center gap-3 px-3 py-1 text-left text-body hover:bg-black/5 dark:hover:bg-white/10"
-      >
-        <span class="flex-none text-neutral-500 dark:text-neutral-400">{@label}</span>
-        <span class="min-w-0 flex-1 truncate text-right font-medium">{@value}</span>
-        <span aria-hidden="true" class="flex-none text-neutral-400">
-          {if @editing == @row, do: "⌄", else: "›"}
-        </span>
-      </button>
-      <div :if={@editing == @row} class="px-3 pb-3 pt-1">
-        {render_slot(@inner_block)}
-      </div>
-    </div>
-    """
-  end
-
   defp watching([]), do: "None"
   defp watching([_]), do: "1 link"
   defp watching(links), do: "#{length(links)} links"

@@ -4,7 +4,9 @@ defmodule Loopyard.Account do
   separate owner-only file and is read only at the moment a process starts.
   """
   @derive Jason.Encoder
-  defstruct [:id, :name, :created_at, :limits, :limits_at]
+  # `login` is the owner's own note of which Claude login this is (Claude does
+  # not say whose a long-lived token is); `signed_at` is when its token came.
+  defstruct [:id, :name, :created_at, :limits, :limits_at, :login, :signed_at]
 end
 
 defmodule Loopyard.Accounts do
@@ -43,7 +45,8 @@ defmodule Loopyard.Accounts do
   end
 
   defp create(name, token) do
-    account = %Account{id: Loopyard.new_id(), name: name, created_at: Loopyard.now()}
+    now = Loopyard.now()
+    account = %Account{id: Loopyard.new_id(), name: name, created_at: now, signed_at: now}
     Loopyard.write_private!(token_file(account.id), token)
     changed(Store.put(account))
   end
@@ -56,12 +59,22 @@ defmodule Loopyard.Accounts do
     end
   end
 
+  @doc "Note which Claude login an account is, for the owner to tell them apart."
+  def note(id, login) when is_binary(login) do
+    with %Account{} = account <- get(id) do
+      login = login |> String.trim() |> String.slice(0, 120)
+      {:ok, changed(Store.put(%{account | login: if(login == "", do: nil, else: login)}))}
+    else
+      _ -> :error
+    end
+  end
+
   @doc "Give an account a new token, as after signing in again. Its name and agents stay."
   def renew(id, token) when is_binary(token) do
     with %Account{} = account <- get(id),
          token when byte_size(token) >= 20 <- String.trim(token) do
       Loopyard.write_private!(token_file(id), token)
-      {:ok, changed(account)}
+      {:ok, changed(Store.put(%{account | signed_at: Loopyard.now()}))}
     else
       _ -> :error
     end

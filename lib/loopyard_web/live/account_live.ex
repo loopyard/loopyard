@@ -14,7 +14,7 @@ defmodule LoopyardWeb.AccountLive do
           SignIn.subscribe()
         end
 
-        {:ok, socket |> assign(id: id, renaming: false, sign_in: SignIn.state()) |> load()}
+        {:ok, socket |> assign(id: id, editing: nil, sign_in: SignIn.state()) |> load()}
 
       _ ->
         {:ok, push_navigate(socket, to: ~p"/accounts")}
@@ -39,14 +39,19 @@ defmodule LoopyardWeb.AccountLive do
   end
 
   @impl true
-  def handle_event("renaming", _params, socket),
-    do: {:noreply, update(socket, :renaming, &(not &1))}
+  def handle_event("edit", %{"row" => row}, socket),
+    do: {:noreply, update(socket, :editing, &if(&1 == row, do: nil, else: row))}
 
   def handle_event("rename", %{"name" => name}, socket) do
     case Accounts.rename(socket.assigns.id, name) do
-      {:ok, _account} -> {:noreply, socket |> assign(renaming: false) |> load()}
+      {:ok, _account} -> {:noreply, socket |> assign(editing: nil) |> load()}
       _ -> {:noreply, put_flash(socket, :error, "Give the account a name.")}
     end
+  end
+
+  def handle_event("note", %{"login" => login}, socket) do
+    Accounts.note(socket.assigns.id, login)
+    {:noreply, socket |> assign(editing: nil) |> load()}
   end
 
   def handle_event("sign_in", _params, socket) do
@@ -103,6 +108,10 @@ defmodule LoopyardWeb.AccountLive do
   defp mine?(%{target: {:account, id}}, id), do: true
   defp mine?(_state, _id), do: false
 
+  defp signed(%{signed_at: at}) when is_integer(at), do: "Signed in " <> ago(at)
+  defp signed(%{created_at: at}) when is_integer(at), do: "Added " <> ago(at)
+  defp signed(_account), do: "Signed in"
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -112,43 +121,57 @@ defmodule LoopyardWeb.AccountLive do
           ‹ Accounts
         </.link>
       </p>
-      <.page_title title={@account.name}>
-        <:action>
-          <span
-            :if={Accounts.out?(@account)}
-            class="text-meta font-medium text-brand-rose dark:text-brand-rose-bright"
-          >
-            Out of quota for now
-          </span>
-        </:action>
-      </.page_title>
+      <header class="px-3 pb-8">
+        <h1 class="text-hero font-semibold">{@account.name}</h1>
+        <p class="pt-1 text-body text-neutral-600 dark:text-neutral-300">
+          {[@account.login || "Claude subscription", signed(@account)] |> Enum.join(" · ")}
+        </p>
+        <p
+          :if={Accounts.out?(@account)}
+          class="pt-2 text-body font-medium text-brand-rose dark:text-brand-rose-bright"
+        >
+          Out of quota for now. Agents on it wait, or can be moved to another account.
+        </p>
+      </header>
 
-      <section class="max-w-2xl">
+      <section>
         <.group_label label="Usage" />
-        <div class="space-y-3 px-3">
-          <p
-            :if={Accounts.windows(@account) == []}
-            class="text-body text-neutral-500 dark:text-neutral-400"
-          >
-            Nothing reported yet. It shows after an agent's first turn on this account.
-          </p>
-          <.meter :for={window <- Accounts.windows(@account)} window={window} />
-        </div>
+        <p
+          :if={Accounts.windows(@account) == []}
+          class="px-3 text-body text-neutral-500 dark:text-neutral-400"
+        >
+          Nothing reported yet. It shows after an agent's first turn on this account.
+        </p>
+        <ul class={tiles_class()}>
+          <li :for={window <- Accounts.windows(@account)} class={tile_class()}>
+            <p class="text-meta text-neutral-500 dark:text-neutral-400">
+              {String.capitalize(window_name(window.name))}
+            </p>
+            <p class="pb-3 text-hero font-semibold">{percent(window.used)}%</p>
+            <.meter window={window} />
+          </li>
+        </ul>
       </section>
 
       <section class="pt-8">
         <.group_label label={"Agents on " <> @account.name} />
         <p :if={@agents == []} class="px-3 text-body text-neutral-500 dark:text-neutral-400">
-          None.
+          None yet.
         </p>
-        <ul :if={@agents != []} class={[box_class(), "max-w-2xl"]}>
-          <li :for={agent <- @agents}>
+        <ul :if={@agents != []} class={tiles_class()}>
+          <li :for={agent <- @agents} class="min-w-0">
             <.link
               navigate={~p"/agents/#{agent.id}"}
-              class="focus-ring flex min-h-11 items-center gap-3 px-3 py-1 text-body hover:bg-black/5 dark:hover:bg-white/10"
+              class={[tile_class(), "focus-ring hover:bg-black/5 dark:hover:bg-white/10"]}
             >
-              <span class="min-w-0 flex-1 truncate">{agent.name}</span>
-              <.status status={@statuses[agent.id]} />
+              <span class="flex items-center gap-3">
+                <span class="min-w-0 flex-1 truncate text-body font-semibold">{agent.name}</span>
+                <.status status={@statuses[agent.id]} />
+              </span>
+              <span class="flex items-center gap-2 pt-1 text-meta text-neutral-500 dark:text-neutral-400">
+                <.folder_icon class="h-4 w-4" />
+                <span class="min-w-0 truncate font-mono">{short_folder(agent.folder)}</span>
+              </span>
             </.link>
           </li>
         </ul>
@@ -156,38 +179,64 @@ defmodule LoopyardWeb.AccountLive do
       <:side>
         <.group_label label="This account" />
         <div class="space-y-6 px-3">
-          <div>
-            <.button :if={!@renaming} phx-click="renaming">Rename</.button>
-            <form :if={@renaming} id="rename-account" phx-submit="rename" class="flex gap-2">
-              <input
-                type="text"
-                name="name"
-                value={@account.name}
-                class={input_class()}
-                aria-label="Name"
-                autocomplete="off"
-              />
-              <.button type="submit" kind={:primary}>Save</.button>
-            </form>
-          </div>
-          <div class="space-y-3">
-            <p class="text-body text-neutral-600 dark:text-neutral-300">
-              If Claude says this account's sign-in has expired, sign in again here. Its agents and its name stay.
-            </p>
-            <.button :if={!mine?(@sign_in, @id) or @sign_in.phase == :failed} phx-click="sign_in">
-              Sign in again
-            </.button>
-            <.sign_in_steps :if={mine?(@sign_in, @id)} state={@sign_in} />
-          </div>
-          <div>
-            <.button
-              kind={:danger}
-              phx-click="remove"
-              data-confirm={"Remove #{@account.name}? Its token is deleted from this machine."}
+          <div class={box_class()}>
+            <.setting row="name" label="Name" value={@account.name} editing={@editing}>
+              <form id="rename-account" phx-submit="rename" class="flex gap-2">
+                <input
+                  type="text"
+                  name="name"
+                  value={@account.name}
+                  class={input_class()}
+                  aria-label="Name"
+                  autocomplete="off"
+                />
+                <.button type="submit" kind={:primary}>Save</.button>
+              </form>
+            </.setting>
+            <.setting
+              row="login"
+              label="Claude login"
+              value={@account.login || "Not noted"}
+              editing={@editing}
             >
-              Remove account
-            </.button>
+              <p class="pb-2 text-meta text-neutral-600 dark:text-neutral-300">
+                Claude does not say whose a sign-in token is, so note it here: the email you signed in to Claude with.
+              </p>
+              <form id="note-account" phx-submit="note" class="flex gap-2">
+                <input
+                  type="text"
+                  name="login"
+                  value={@account.login}
+                  class={input_class()}
+                  aria-label="Claude login"
+                  autocomplete="off"
+                  placeholder="you@example.com"
+                />
+                <.button type="submit" kind={:primary}>Save</.button>
+              </form>
+            </.setting>
+            <.setting
+              row="sign_in"
+              label="Sign-in"
+              value={signed(@account)}
+              editing={if mine?(@sign_in, @id), do: "sign_in", else: @editing}
+            >
+              <p class="pb-3 text-meta text-neutral-600 dark:text-neutral-300">
+                A sign-in lasts about a year. If Claude says it has expired, sign in again; the agents and the name stay.
+              </p>
+              <.button :if={!mine?(@sign_in, @id) or @sign_in.phase == :failed} phx-click="sign_in">
+                Sign in again
+              </.button>
+              <.sign_in_steps :if={mine?(@sign_in, @id)} state={@sign_in} />
+            </.setting>
           </div>
+          <.button
+            kind={:danger}
+            phx-click="remove"
+            data-confirm={"Remove #{@account.name}? Its token is deleted from this machine."}
+          >
+            Remove account
+          </.button>
         </div>
       </:side>
     </.shell>

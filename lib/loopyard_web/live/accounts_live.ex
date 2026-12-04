@@ -129,8 +129,8 @@ defmodule LoopyardWeb.AccountsLive do
                 Out of quota
               </span>
             </span>
-            <span class="pt-1 text-meta text-neutral-500 dark:text-neutral-400">
-              {agents_on(@on[account.id])}
+            <span class="truncate pt-1 text-meta text-neutral-500 dark:text-neutral-400">
+              {[account.login, agents_on(@on[account.id])] |> Enum.filter(& &1) |> Enum.join(" · ")}
             </span>
             <span
               :if={Accounts.windows(account) == []}
