@@ -520,30 +520,59 @@ foot. A page of places is `UI.shell`. A run of conversation items is
 same shell; now both are the one component, so a fix to the layout at any
 width is made once.
 
-**Three columns, as V1 had them.** `UI.focus` takes two optional slots beside
-the middle: `rail` (every agent by group with its status, `UI.agents_rail`,
-288 px, from 768 px up) and `side` (what the page is about, 320 px, from
-1280 px up). The whole page is one screen tall and each column scrolls inside
-itself. Below 1280 px the agent's facts and controls are behind the ⋯ button
-instead, drawn by the same function; below 768 px the list of agents is its
-own page and the bar has a ‹ back to it. The agent page fills both slots; the
-task and watch pages fill neither and are unchanged.
+**One frame for every page.** `UI.shell` (a page of places) and `UI.focus`
+(a page about one thing going on) draw the same three columns: the rail on
+the left (288 px, from 768 px up), the page in the middle filling what is
+left, and an optional column on the right (from 1280 px up) for what the page
+is about or what is added there. The whole page is one screen tall and each
+column scrolls inside itself. Below 1280 px a shell's right column goes under
+the page, and an agent's is behind its ⋯ button; below 768 px there is no
+rail: the four places are across the top, and an agent's page has a ‹ back.
+Lists of agents, accounts and machines are tiles in a grid that takes more
+columns as the screen widens. Buttons and inputs are 44 px tall on a phone
+and 36 px from 768 px up.
+
+**The rail is a LiveView of its own** (`RailLive`, rendered inside every
+page's). It lists the places and every agent with its status, and follows
+them itself, so no page has to know about the other agents to show them.
+
+**An agent's right column is what it is, then one row per setting.** Name,
+folder and status; how full its account is; what it is running now; then
+Name, Group, Account, Model, Tool output and Watch links, each a row showing
+what is set and opening in place to change it (one open at a time, kept by
+the server). Tool output is `settings.json` in Loopyard's home
+(`Loopyard.Settings`) and applies to every agent.
 
 **A new agent asks for a folder and little else.** Typing a few letters
-searches the folders up to three levels under home (`Folders.search`: an
-index kept in memory, refreshed in the background when older than 30 s,
-projects not descended into, eight results); typing a path completes it.
-"Browse folders" is a screen per folder at `/agents/new/browse`. Account,
-machine and model are radio pills (`UI.choice`). Name and group are not asked:
-the name is the folder's, and both are changed later from the agent's page.
-Arrow keys through the results are the `Picker` hook, the third
-piece of JavaScript.
+searches the folders up to three levels under home (`Folders.search`); typing
+a path completes it. "Browse folders" is a screen per folder at
+`/agents/new/browse`, with the path as links. Account, machine and model are
+radio buttons (`UI.choice`). Name and group are not asked.
 
-**Whether tool output is folded is a setting, not a state of the page.**
-"Tool output: Folded / Always shown" on the agent's page is kept in
-`settings.json` in Loopyard's home (`Loopyard.Settings`) and applies to every
-agent. Shown, each tool card is a `<details open>` from the server; nothing
-in the browser remembers it.
+**An account is signed in from the page** (`Loopyard.SignIn`). It runs
+`claude setup-token` on the mothership's machine under a pseudo-terminal
+(`script`), reads the address it prints, and shows it as a link. The owner
+signs in with Claude on any device and pastes back the code Claude shows;
+that is typed into the command, which prints the token, which goes to
+`Accounts` and nowhere else. If the browser ends instead on an address of
+its own machine (`localhost:PORT/callback?…`), pasting that address makes
+the same request on the mothership's machine, to that port and path only.
+Pasting a token still works. Each account has a page (`/accounts/<id>`):
+usage, its agents, rename, sign in again, remove.
+
+**Another machine joins with one line.** `GET /install.sh` is a script that
+works out the system and chip, fetches `/download/loopyard-<os>-<arch>` from
+the mothership, installs it in `~/.local/bin` and starts the runner, which
+asks for the join token at the terminal. The mothership hands out its own
+program for machines of its own kind, and whatever builds are in
+`downloads/` in its home for the others. Neither holds a secret, so neither
+is behind the password. Each machine has a page (`/machines/<id>`).
+
+**Sound is the browser's.** A button in the rail turns it on for that
+browser. `RailLive` sends a `chime` when an agent finishes, asks, or loses
+its machine; the `Sound` hook plays a short tone made in the browser, with
+gain that rises and falls so nothing clicks. V1 made sound on the server and
+streamed it, which was seconds late.
 
 **One typeface: the system sans.** The first screens of V2 were set in a
 serif, following a stale comment in the Tailwind config. V1 used the system
@@ -644,6 +673,13 @@ browser at 375 px wide. No real phone has been used yet.
   machine's runner only.
 - **The folder picker lists folder names** in the owner's home directory to
   whoever can open the page.
+- **Signing in from the page has not been finished against Claude itself.**
+  The address is read from the real command and a stand-in proves the rest;
+  a whole real sign-in has yet to be watched to the end.
+- **The install line starts a runner; it does not keep one.** It runs in the
+  terminal it was started in and is not started again at login. Only this
+  Mac's own build is handed out unless others are put in `downloads/`.
+- **Sound needs the rail**, so a phone has none.
 - **"Always shown" covers the agent's page only.** A task's page and a watch
   link still fold tool output.
 - **The agent's side column says what it is, not what it has been doing.**
