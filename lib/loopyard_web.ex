@@ -39,6 +39,9 @@ defmodule LoopyardWeb do
     quote do
       import Phoenix.HTML
       import LoopyardWeb.UI
+      import LoopyardWeb.UI.Look
+      import LoopyardWeb.UI.Display
+      import LoopyardWeb.UI.Words
       alias Phoenix.LiveView.JS
       unquote(verified_routes())
     end

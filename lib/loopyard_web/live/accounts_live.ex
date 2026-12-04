@@ -108,30 +108,27 @@ defmodule LoopyardWeb.AccountsLive do
   @impl true
   def render(%{live_action: :new} = assigns) do
     ~H"""
-    <.shell active={:accounts} socket={@socket} me={assigns[:me]} flash={@flash} narrow>
-      <p class="px-3 pb-2 text-meta">
-        <.link navigate={~p"/accounts"} class="text-neutral-500 hover:underline dark:text-neutral-400">
-          ‹ Accounts
-        </.link>
-      </p>
-      <.page_title title="Add an account" />
+    <.shell
+      active={:accounts}
+      socket={@socket}
+      me={assigns[:me]}
+      flash={@flash}
+      narrow
+      title="Add an account"
+      back={~p"/accounts"}
+      back_label="Accounts"
+    >
       <div class="space-y-4 px-3">
-        <p
-          :if={@error}
-          role="alert"
-          class="text-body text-brand-rose dark:text-brand-rose-bright"
-        >
-          {@error}
-        </p>
+        <.alert :if={@error}>{@error}</.alert>
         <form
           :if={@sign_in.phase in [:idle, :failed, :done] or match?({:account, _}, @sign_in.target)}
           id="sign-in-start"
           phx-submit="sign_in"
           class="space-y-4"
         >
-          <p class="text-body text-neutral-600 dark:text-neutral-300">
+          <.note>
             Name it, then sign in with Claude in your browser. Nothing to install and no terminal.
-          </p>
+          </.note>
           <.field label="Name">
             <input
               id={"sign-in-name-#{@added}"}
@@ -152,17 +149,20 @@ defmodule LoopyardWeb.AccountsLive do
             type="button"
             phx-click="by_token"
             aria-expanded={to_string(@by_token)}
-            class="focus-ring flex min-h-11 w-full items-center gap-3 text-left text-body text-neutral-600 md:min-h-9 dark:text-neutral-300"
+            class={[
+              "focus-ring flex min-h-11 w-full items-center gap-3 text-left text-body md:min-h-9",
+              soft_class()
+            ]}
           >
             <span class="flex-1">Paste a token instead</span>
             <span aria-hidden="true">{if @by_token, do: "⌄", else: "›"}</span>
           </button>
           <form :if={@by_token} id="add-account" phx-submit="add" class="space-y-4 pt-2">
-            <p class="text-meta text-neutral-600 dark:text-neutral-300">
+            <.note small>
               In a terminal signed in to that account, run
               <code class="font-mono">claude setup-token</code>
               and paste what it prints. It stays on this machine, in a file only you can read.
-            </p>
+            </.note>
             <.field label="Name">
               <input
                 id={"account-name-#{@added}"}
@@ -193,52 +193,37 @@ defmodule LoopyardWeb.AccountsLive do
 
   def render(assigns) do
     ~H"""
-    <.shell active={:accounts} socket={@socket} me={assigns[:me]} flash={@flash}>
-      <.page_title title="Accounts" />
-      <p :if={@accounts == []} class="px-3 pb-6 text-body text-neutral-600 dark:text-neutral-300">
+    <.shell active={:accounts} socket={@socket} me={assigns[:me]} flash={@flash} title="Accounts">
+      <.note :if={@accounts == []} class="px-3 pb-6">
         No accounts yet. Add each Claude subscription once; agents can then run on any of them, and move between them.
-      </p>
-      <ul class={tiles_class()}>
-        <li :for={account <- @accounts} class="min-w-0" id={"account-" <> account.id}>
-          <.link
-            navigate={~p"/accounts/#{account.id}"}
-            class={[tile_class(), "focus-ring h-full hover:bg-black/5 dark:hover:bg-white/10"]}
-          >
-            <span class="flex items-center gap-3">
-              <span class="min-w-0 flex-1 truncate text-lead font-semibold">{account.name}</span>
-              <span
-                :if={Accounts.out?(account)}
-                class="flex-none text-meta font-medium text-brand-rose dark:text-brand-rose-bright"
-              >
-                Out of quota
-              </span>
-            </span>
-            <span class="truncate pt-1 text-meta text-neutral-500 dark:text-neutral-400">
-              {[account.login, agents_on(@on[account.id])] |> Enum.filter(& &1) |> Enum.join(" · ")}
-            </span>
-            <span
-              :if={Accounts.windows(account) == []}
-              class="pt-3 text-meta text-neutral-500 dark:text-neutral-400"
-            >
-              No usage reported yet. It shows after an agent's first turn on this account.
-            </span>
-            <span class="block space-y-3 pt-3">
-              <.meter :for={window <- Accounts.windows(account)} window={window} />
-            </span>
-          </.link>
-        </li>
+      </.note>
+      <.tiles>
+        <.tile
+          :for={account <- @accounts}
+          id={"account-" <> account.id}
+          to={~p"/accounts/#{account.id}"}
+          title={account.name}
+        >
+          <:state :if={Accounts.out?(account)}><.state label="Out of quota" tone={:bad} /></:state>
+          <:line>
+            {[account.login, agents_on(@on[account.id])] |> Enum.filter(& &1) |> Enum.join(" · ")}
+          </:line>
+          <span :if={Accounts.windows(account) == []} class={["block text-meta", quiet_class()]}>
+            No usage reported yet. It shows after an agent's first turn on this account.
+          </span>
+          <.meter :for={window <- Accounts.windows(account)} window={window} />
+        </.tile>
         <.add_tile to={~p"/accounts/new"} label="Add an account" />
-      </ul>
+      </.tiles>
 
-      <section :if={@importable != []} class="pt-10">
-        <.group_label label="Already signed in with Loopyard 1" />
-        <ul class={box_class()}>
-          <li :for={name <- @importable} class="flex min-h-row items-center gap-3 px-3">
-            <span class="flex-1 text-body">{name}</span>
-            <.button phx-click="import" phx-value-name={name}>Import</.button>
-          </li>
-        </ul>
-      </section>
+      <.section :if={@importable != []} label="Already signed in with Loopyard 1">
+        <.rows>
+          <.row :for={name <- @importable}>
+            {name}
+            <:trail><.button phx-click="import" phx-value-name={name}>Import</.button></:trail>
+          </.row>
+        </.rows>
+      </.section>
     </.shell>
     """
   end

@@ -96,7 +96,7 @@ defmodule LoopyardWeb.RailLive do
           class={[row_class(@active == key), "gap-3"]}
         >
           <svg
-            class="h-4 w-4 flex-none text-neutral-500 dark:text-neutral-400"
+            class={["h-4 w-4 flex-none", quiet_class()]}
             viewBox="0 0 20 20"
             fill="currentColor"
             fill-rule="evenodd"
@@ -136,11 +136,11 @@ defmodule LoopyardWeb.RailLive do
               <span class="min-w-0 truncate">{name}</span>
               <span
                 :if={name == @me}
-                class="flex-none text-meta text-neutral-500 dark:text-neutral-400"
+                class={["flex-none text-meta", quiet_class()]}
               >
                 you
               </span>
-              <span class="min-w-0 flex-1 truncate text-right text-meta text-neutral-500 dark:text-neutral-400">
+              <span class={["min-w-0 flex-1 truncate text-right text-meta", quiet_class()]}>
                 {looking_at(ids, @agents)}
               </span>
             </.link>
@@ -154,7 +154,7 @@ defmodule LoopyardWeb.RailLive do
           phx-hook="Sound"
           phx-update="ignore"
           aria-pressed="false"
-          class={[row_class(false), "w-full gap-3 text-neutral-600 dark:text-neutral-300"]}
+          class={[row_class(false), "w-full gap-3", soft_class()]}
         >
           <svg class="h-4 w-4 flex-none" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
             <path d="M9.4 3.3a.75.75 0 0 1 1.1.7v12a.75.75 0 0 1-1.2.6L5.4 13.5H3.5A1.5 1.5 0 0 1 2 12V8a1.5 1.5 0 0 1 1.5-1.5h1.9l4-3.2Zm3.9 3.4a.75.75 0 0 1 1 0 4.6 4.6 0 0 1 0 6.6.75.75 0 1 1-1-1.1 3.1 3.1 0 0 0 0-4.4.75.75 0 0 1 0-1.1Z" />
@@ -171,7 +171,7 @@ defmodule LoopyardWeb.RailLive do
       "focus-ring flex min-h-11 items-center rounded-lg px-3 py-1 text-left text-body md:min-h-8",
       if(on,
         do: "bg-black/10 font-medium dark:bg-white/15",
-        else: "hover:bg-black/5 dark:hover:bg-white/10"
+        else: hover_class()
       )
     ]
   end

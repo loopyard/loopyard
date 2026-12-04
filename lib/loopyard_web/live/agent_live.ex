@@ -273,7 +273,7 @@ defmodule LoopyardWeb.AgentLive do
 
   defp account(accounts, id), do: Enum.find(accounts, &(&1.id == id))
 
-  defp facts(assigns) do
+  defp bar_facts(assigns) do
     account = account(assigns.accounts, assigns.agent.account_id)
 
     [
@@ -300,7 +300,7 @@ defmodule LoopyardWeb.AgentLive do
       back={~p"/"}
       back_label="All agents"
       title={@agent.name}
-      facts={facts(assigns)}
+      facts={bar_facts(assigns)}
       flash={@flash}
     >
       <:status><.status status={@status} /></:status>
@@ -398,7 +398,7 @@ defmodule LoopyardWeb.AgentLive do
                 </button>
                 <p
                   :for={error <- upload_errors(@uploads.images, entry)}
-                  class="text-meta text-brand-rose"
+                  class={["text-meta", tone_class(:bad)]}
                 >
                   {upload_error(error)}
                 </p>
@@ -406,7 +406,7 @@ defmodule LoopyardWeb.AgentLive do
             </div>
             <p
               :for={error <- upload_errors(@uploads.images)}
-              class="pb-2 text-meta text-brand-rose"
+              class={["pb-2 text-meta", tone_class(:bad)]}
             >
               {upload_error(error)}
             </p>
@@ -414,7 +414,10 @@ defmodule LoopyardWeb.AgentLive do
             Images can be dropped anywhere on it (LiveView's own drop target). --%>
             <div
               phx-drop-target={@uploads.images.ref}
-              class="rounded-xl bg-black/5 focus-within:ring-2 focus-within:ring-brand-iris/40 dark:bg-white/10"
+              class={[
+                "rounded-xl focus-within:ring-2 focus-within:ring-brand-iris/40",
+                inset_class()
+              ]}
             >
               <div id="composer-box" phx-update="ignore">
                 <textarea
@@ -431,7 +434,11 @@ defmodule LoopyardWeb.AgentLive do
               </div>
               <div class="flex items-center gap-1 px-1 pb-1">
                 <label
-                  class="focus-ring inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-meta text-neutral-500 hover:bg-black/5 md:min-h-9 dark:text-neutral-400 dark:hover:bg-white/10"
+                  class={[
+                    "focus-ring inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-meta md:min-h-9",
+                    quiet_class(),
+                    hover_class()
+                  ]}
                   title="Attach images, or drop them here"
                 >
                   <svg
@@ -499,11 +506,8 @@ defmodule LoopyardWeb.AgentLive do
     ~H"""
     <div class="space-y-6 px-3 pt-4">
       <section>
-        <p class="flex items-center gap-2">
-          <span class="min-w-0 flex-1 truncate text-lead font-semibold">{@agent.name}</span>
-          <.status status={@status} />
-        </p>
-        <p class="flex items-center gap-2 pt-1 text-meta text-neutral-500 dark:text-neutral-400">
+        <.heading name={@agent.name}><.status status={@status} /></.heading>
+        <p class={["flex items-center gap-2 pt-1 text-meta", quiet_class()]}>
           <.folder_icon class="h-4 w-4" />
           <span class="min-w-0 break-all font-mono">{Loopyard.Folders.tilde(@agent.folder)}</span>
         </p>
@@ -518,32 +522,25 @@ defmodule LoopyardWeb.AgentLive do
 
       <section :if={@going != []}>
         <.group_label label="Running now" flush />
-        <ul class={box_class()}>
-          <li :for={task <- @going}>
-            <.link
-              navigate={~p"/agents/#{@id}/tasks/#{task.tool}"}
-              class="focus-ring flex min-h-11 items-center gap-3 px-3 py-1 hover:bg-black/5 dark:hover:bg-white/10"
-            >
-              <span class="min-w-0 flex-1">
-                <span class="block truncate text-body">{task.description}</span>
-                <span class="block text-meta text-neutral-500 dark:text-neutral-400">
-                  {task_kind(task)}
-                </span>
-              </span>
-              <span aria-hidden="true" class="text-neutral-400">›</span>
-            </.link>
-            <a
+        <.rows>
+          <%= for task <- @going do %>
+            <.row navigate={~p"/agents/#{@id}/tasks/#{task.tool}"} chevron>
+              <span class="block truncate">{task.description}</span>
+              <span class={["block text-meta", quiet_class()]}>{task_kind(task)}</span>
+            </.row>
+            <.row
               :if={@links[task.tool]}
               href={link_to(@origin, @links[task.tool])}
               target="_blank"
               rel="noopener"
-              class="focus-ring flex min-h-11 items-center gap-2 px-3 py-1 font-mono text-meta text-brand-iris hover:bg-black/5 md:min-h-9 dark:text-brand-iris-bright dark:hover:bg-white/10"
+              tone={:link}
+              small
             >
-              <span class="min-w-0 flex-1 truncate">{link_to(@origin, @links[task.tool])}</span>
-              <span aria-hidden="true">↗</span>
-            </a>
-          </li>
-        </ul>
+              <span class="font-mono">{link_to(@origin, @links[task.tool])}</span>
+              <:trail><span aria-hidden="true">↗</span></:trail>
+            </.row>
+          <% end %>
+        </.rows>
       </section>
 
       <section>
@@ -591,20 +588,17 @@ defmodule LoopyardWeb.AgentLive do
             editing={@editing}
             at={@at}
           >
-            <p
-              :if={length(@accounts) < 2}
-              class="text-body text-neutral-600 dark:text-neutral-300"
-            >
-              <.link navigate={~p"/accounts"} class="underline">Add a second account</.link>
+            <.note :if={length(@accounts) < 2}>
+              <.text_link navigate={~p"/accounts"}>Add a second account</.text_link>
               to move this agent when one runs low.
-            </p>
+            </.note>
             <ul class="space-y-3">
               <li :for={account <- @accounts} :if={account.id != @agent.account_id}>
                 <p class="text-body font-medium">{account.name}</p>
-                <p class="pb-2 text-meta text-neutral-500 dark:text-neutral-400">
+                <.note small quiet class="pb-2">
                   {usage(account) || "usage not reported yet"}
-                </p>
-                <div class="flex gap-2">
+                </.note>
+                <.actions>
                   <.button
                     kind={:primary}
                     phx-click="move"
@@ -617,15 +611,12 @@ defmodule LoopyardWeb.AgentLive do
                     phx-value-to={account.id}
                     phx-value-mode="now"
                   >Move now</.button>
-                </div>
+                </.actions>
               </li>
             </ul>
-            <p
-              :if={@status.phase == :working and length(@accounts) > 1}
-              class="pt-3 text-meta text-neutral-500 dark:text-neutral-400"
-            >
+            <.note :if={@status.phase == :working and length(@accounts) > 1} small quiet class="pt-3">
               Move here asks Claude for a note of where it is first. Move now stops it as it is.
-            </p>
+            </.note>
           </.setting>
           <.setting
             row="model"
@@ -668,9 +659,9 @@ defmodule LoopyardWeb.AgentLive do
             editing={if @watch_url, do: "watch", else: @editing}
             at={@at}
           >
-            <p class="pb-3 text-meta text-neutral-600 dark:text-neutral-300">
+            <.note small class="pb-3">
               A watch link lets someone follow this agent as it works, without the password. They see everything in the conversation and can press nothing.
-            </p>
+            </.note>
             <div :if={@watch_url} class="pb-3">
               <input
                 type="text"
@@ -680,9 +671,9 @@ defmodule LoopyardWeb.AgentLive do
                 class={input_class()}
                 aria-label="The new watch link"
               />
-              <p class="pt-1 text-meta text-neutral-500 dark:text-neutral-400">
+              <.note small quiet class="pt-1">
                 Copy it now. It is not kept, so it cannot be shown again.
-              </p>
+              </.note>
             </div>
             <ul class="space-y-2 pb-3">
               <li :for={link <- @agent.watch || []} class="flex items-center gap-3">
@@ -695,13 +686,15 @@ defmodule LoopyardWeb.AgentLive do
         </div>
       </section>
 
-      <section class="flex gap-2 pb-6">
-        <.button :if={@status.phase != :idle} phx-click="stop">Stop the process</.button>
-        <.button
-          kind={:danger}
-          phx-click="archive"
-          data-confirm={"Archive #{@agent.name}? Its process is stopped and it leaves the list."}
-        >Archive</.button>
+      <section class="pb-6">
+        <.actions>
+          <.button :if={@status.phase != :idle} phx-click="stop">Stop the process</.button>
+          <.button
+            kind={:danger}
+            phx-click="archive"
+            data-confirm={"Archive #{@agent.name}? Its process is stopped and it leaves the list."}
+          >Archive</.button>
+        </.actions>
       </section>
     </div>
     """

@@ -651,6 +651,20 @@ are tight and set once in the Tailwind config, where the app's own surfaces
 also live: white with a cool grey beside it by day, near black with a little
 blue by night. The brand palette shared with the site is not touched.
 
+**Pages are composed, not assembled.** A page says what it holds in shared
+components and writes no class strings for surfaces, muted text, tiles, row
+lists, back links, code blocks or the space between sections. The shared
+layer is four modules, all imported for every page by `html_helpers`:
+`UI` (the frame and controls: `shell` with the page's title and back link,
+`focus`, `section`, `actions`, `button`, `field`, `choice`, `setting`),
+`UI.Look` (the one owner of each tone: `surface_class`, `quiet_class`,
+`soft_class`, `tone_class`, `lamp_class`, and `note`, `alert`, `text_link`,
+`status`), `UI.Display` (ways of showing things: `tiles`, `tile`, `strip`,
+`add_tile`, `heading`, `rows`/`row`, `facts`, `code`, `annunciator`, `meter`)
+and `UI.Words` (how numbers, times and states are worded). Left by hand, on
+purpose: the message box and the agent's right column, each the only one of
+its kind.
+
 **Tone separates, lines do not.** Columns, headers, groups of rows, tiles,
 tool rows, buttons and the message box are told apart by a fill, not by a
 border. The borders left mean something: the dashed tile is an empty place to

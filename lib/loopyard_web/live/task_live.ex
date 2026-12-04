@@ -186,62 +186,41 @@ defmodule LoopyardWeb.TaskLive do
         <% {label, tone} = task_words(@head.task) %>
         <.state label={label} tone={tone} />
       </:status>
-      <.part label="Asked">
+      <.section gutter label="Asked">
         <p :if={@head.task.agent} class="whitespace-pre-wrap break-words text-body">{asked(@head)}</p>
-        <pre
-          :if={!@head.task.agent}
-          class="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-meta"
-        >{asked(@head)}</pre>
-      </.part>
-      <.part :if={@output} label="Output">
-        <p :if={@output == ""} class="text-body text-neutral-500 dark:text-neutral-400">
-          Nothing printed yet.
-        </p>
+        <.code :if={!@head.task.agent} kind={:bare} max={:mid} text={asked(@head)} />
+      </.section>
+      <.section :if={@output} gutter label="Output">
+        <.note :if={@output == ""} quiet>Nothing printed yet.</.note>
         <%!-- Not a box that scrolls by itself: the page follows the newest line. --%>
-        <pre
-          :if={@output != ""}
-          id="output"
-          class="whitespace-pre-wrap break-words rounded bg-black/5 p-2 font-mono text-meta dark:bg-white/10"
-        >{@output}</pre>
-      </.part>
-      <.part label={if @head.task.agent, do: "What it did", else: "Claude's checks on it"}>
+        <.code :if={@output != ""} id="output" kind={:output} text={@output} />
+      </.section>
+      <.section gutter label={if @head.task.agent, do: "What it did", else: "Claude's checks on it"}>
         <.items id="items" items={@streams.items} base={@base} watching={@token != nil}>
           {if @head.task.agent,
             do: "Nothing yet.",
             else: "Claude has not looked at it since it started."}
         </.items>
-      </.part>
+      </.section>
       <%!-- A sub-agent ends with its own last words, already above. --%>
-      <.part :if={!@head.task.agent and is_binary(@head.task[:summary])} label="How it ended">
+      <.section
+        :if={!@head.task.agent and is_binary(@head.task[:summary])}
+        gutter
+        label="How it ended"
+      >
         <p class="whitespace-pre-wrap break-words text-body">{@head.task.summary}</p>
-      </.part>
-      <.part :if={@head.output not in [nil, ""]} label="Claude was told">
+      </.section>
+      <.section :if={@head.output not in [nil, ""]} gutter label="Claude was told">
         <%!-- A sub-agent's hand-back repeats its last words inside the harness's own wrapping. --%>
-        <details :if={@head.task.agent} class="text-meta text-neutral-500 dark:text-neutral-400">
+        <details :if={@head.task.agent} class={["text-meta", quiet_class()]}>
           <summary class="focus-ring inline-flex min-h-11 cursor-pointer items-center">
             The hand-back, as Claude received it
           </summary>
           <p class="whitespace-pre-wrap break-words pb-2">{@head.output}</p>
         </details>
-        <pre
-          :if={!@head.task.agent}
-          class="max-h-96 overflow-auto whitespace-pre-wrap break-words font-mono text-meta"
-        >{@head.output}</pre>
-      </.part>
+        <.code :if={!@head.task.agent} kind={:bare} max={:tall} text={@head.output} />
+      </.section>
     </.focus>
-    """
-  end
-
-  attr :label, :string, required: true
-  slot :inner_block, required: true
-
-  # A labelled part of the page. The label and what is under it share one edge.
-  defp part(assigns) do
-    ~H"""
-    <section class="pt-8 first:pt-0">
-      <.group_label label={@label} />
-      <div class="px-3">{render_slot(@inner_block)}</div>
-    </section>
     """
   end
 end

@@ -21,7 +21,7 @@ defmodule LoopyardWeb.Chat do
     <div id={@id} phx-update="stream" class="space-y-4">
       <p
         id={@id <> "-empty"}
-        class="hidden text-body text-neutral-500 only:block dark:text-neutral-400"
+        class={["hidden text-body only:block", quiet_class()]}
       >
         {render_slot(@inner_block)}
       </p>
@@ -53,7 +53,7 @@ defmodule LoopyardWeb.Chat do
     ~H"""
     <div class="rounded-xl bg-brand-iris-wash px-4 py-3 dark:bg-brand-iris-wash-dark">
       <.here :if={@at} at={@at} what="message" class="float-right -mr-2 -mt-1 ml-2 h-8" />
-      <p :if={@item[:by]} class="pb-1 text-meta font-semibold text-neutral-600 dark:text-neutral-300">
+      <p :if={@item[:by]} class={["pb-1 text-meta font-semibold", soft_class()]}>
         {@item.by}
       </p>
       <p :if={@item.text != ""} class="whitespace-pre-wrap break-words text-body">{@item.text}</p>
@@ -72,7 +72,7 @@ defmodule LoopyardWeb.Chat do
 
   def item(%{item: %{kind: :thinking}} = assigns) do
     ~H"""
-    <details class={["text-meta text-neutral-500 dark:text-neutral-400", nested(@item)]}>
+    <details class={["text-meta", quiet_class(), nested(@item)]}>
       <summary class="focus-ring inline-flex min-h-11 cursor-pointer items-center">Thought</summary>
       <p class="whitespace-pre-wrap break-words pb-2">{@item.text}</p>
     </details>
@@ -84,31 +84,29 @@ defmodule LoopyardWeb.Chat do
     <div class={nested(@item)}>
       <details
         open={assigns[:open]}
-        class="group rounded-lg bg-black/[.04] dark:bg-white/[.07]"
+        class={["group rounded-lg", surface_class()]}
       >
         <summary class="focus-ring flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-meta">
           <.tool_mark status={@item.status} />
           <span class="font-mono font-semibold">{tool_name(@item)}</span>
-          <span class="min-w-0 flex-1 truncate text-neutral-500 dark:text-neutral-400">{tool_line(
-            @item
-          )}</span>
+          <span class={["min-w-0 flex-1 truncate", quiet_class()]}>{tool_line(@item)}</span>
           <.here :if={assigns[:at]} at={@at} what="command" class="-mr-2 min-h-11" />
         </summary>
         <div class="space-y-2 px-3 pb-3">
-          <pre class="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-meta">{tool_input(@item)}</pre>
-          <pre
-            :if={@item.output not in [nil, ""]}
-            class="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded bg-black/5 p-2 font-mono text-meta dark:bg-white/10"
-          >{@item.output}</pre>
+          <.code kind={:bare} max={:mid} text={tool_input(@item)} />
+          <.code :if={@item.output not in [nil, ""]} kind={:output} max={:tall} text={@item.output} />
         </div>
       </details>
       <%!-- A sub-agent or a background command has a page of its own. --%>
       <.link
         :if={@item.task && @item.task[:shown] != false}
         navigate={"#{@base}/tasks/#{String.replace_prefix(@item.id, "t:", "")}"}
-        class="focus-ring flex min-h-11 items-center gap-2 rounded-lg px-3 text-meta hover:bg-black/5 dark:hover:bg-white/10"
+        class={[
+          "focus-ring flex min-h-11 items-center gap-2 rounded-lg px-3 text-meta",
+          hover_class()
+        ]}
       >
-        <span class="min-w-0 flex-1 truncate text-neutral-500 dark:text-neutral-400">
+        <span class={["min-w-0 flex-1 truncate", quiet_class()]}>
           {task_line(@item.task)}
         </span>
         <span class="flex-none text-brand-iris dark:text-brand-iris-bright">Open ›</span>
@@ -153,7 +151,10 @@ defmodule LoopyardWeb.Chat do
         </legend>
         <label
           :for={option <- List.wrap(question["options"])}
-          class="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg px-2 py-2 hover:bg-black/5 dark:hover:bg-white/10"
+          class={[
+            "flex min-h-11 cursor-pointer items-start gap-3 rounded-lg px-2 py-2",
+            hover_class()
+          ]}
         >
           <input
             type={if question["multiSelect"], do: "checkbox", else: "radio"}
@@ -165,7 +166,7 @@ defmodule LoopyardWeb.Chat do
             <span class="block text-body">{option["label"]}</span>
             <span
               :if={option["description"]}
-              class="block text-meta text-neutral-500 dark:text-neutral-400"
+              class={["block text-meta", quiet_class()]}
             >{option["description"]}</span>
           </span>
         </label>
@@ -184,9 +185,9 @@ defmodule LoopyardWeb.Chat do
 
   def item(%{item: %{kind: :question}} = assigns) do
     ~H"""
-    <div class="rounded-xl bg-black/[.04] px-4 py-3 dark:bg-white/[.07]">
+    <div class={["rounded-xl px-4 py-3", surface_class()]}>
       <p :for={question <- @item.questions} class="text-body">
-        <span class="text-neutral-500 dark:text-neutral-400">{question["question"]}</span>
+        <span class={quiet_class()}>{question["question"]}</span>
         <span class="font-medium">{@item.answers[question["question"]] || closed(@item.status)}</span>
       </p>
     </div>
@@ -199,13 +200,13 @@ defmodule LoopyardWeb.Chat do
       "rounded-xl p-4",
       if(@item.status == :open,
         do: "border-2 border-brand-flame/60",
-        else: "bg-black/[.04] dark:bg-white/[.07]"
+        else: surface_class()
       )
     ]}>
       <p class="text-body">
         <span class="font-medium">Claude wants to use {@item.tool}</span><span :if={@item.description}>: {@item.description}</span>
       </p>
-      <pre class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-black/5 p-2 font-mono text-meta dark:bg-white/10">{tool_input(@item)}</pre>
+      <.code kind={:output} max={:short} class="mt-2" text={tool_input(@item)} />
       <div :if={@item.status == :open} class="flex gap-3 pt-3">
         <.button
           kind={:primary}
@@ -215,9 +216,7 @@ defmodule LoopyardWeb.Chat do
         >Allow</.button>
         <.button phx-click="answer" phx-value-id={@item.request_id} phx-value-answer="deny">Deny</.button>
       </div>
-      <p :if={@item.status != :open} class="pt-2 text-meta text-neutral-500 dark:text-neutral-400">
-        {closed(@item.status)}
-      </p>
+      <.note :if={@item.status != :open} small quiet class="pt-2">{closed(@item.status)}</.note>
     </div>
     """
   end
@@ -258,19 +257,16 @@ defmodule LoopyardWeb.Chat do
   attr :status, :atom, required: true
 
   defp tool_mark(%{status: :running} = assigns),
-    do:
-      ~H|<Brand.mark class="h-4 w-4 flex-none text-brand-iris dark:text-brand-iris-bright" animated />|
+    do: ~H|<Brand.mark class={"h-4 w-4 flex-none " <> tone_class(:live)} animated />|
 
   defp tool_mark(%{status: :ok} = assigns),
-    do:
-      ~H|<span class="flex-none text-brand-moss dark:text-brand-moss-bright" aria-label="Done">✓</span>|
+    do: ~H|<span class={["flex-none", tone_class(:good)]} aria-label="Done">✓</span>|
 
   defp tool_mark(%{status: :error} = assigns),
-    do:
-      ~H|<span class="flex-none text-brand-rose dark:text-brand-rose-bright" aria-label="Failed">✕</span>|
+    do: ~H|<span class={["flex-none", tone_class(:bad)]} aria-label="Failed">✕</span>|
 
   defp tool_mark(assigns),
-    do: ~H|<span class="flex-none text-neutral-400" aria-label="Interrupted">–</span>|
+    do: ~H|<span class={["flex-none", faint_class()]} aria-label="Interrupted">–</span>|
 
   # What a sub-agent did sits under the call that started it, set in.
   attr :at, :string, required: true
@@ -334,9 +330,9 @@ defmodule LoopyardWeb.Chat do
   defp closed(:denied), do: "Denied."
   defp closed(_), do: "No longer waiting."
 
-  defp note_tone(:error), do: "text-brand-rose dark:text-brand-rose-bright"
-  defp note_tone(:ok), do: "text-brand-moss dark:text-brand-moss-bright"
-  defp note_tone(_), do: "text-neutral-500 dark:text-neutral-400"
+  defp note_tone(:error), do: tone_class(:bad)
+  defp note_tone(:ok), do: tone_class(:good)
+  defp note_tone(_), do: quiet_class()
 
   defp note_text(%{account: id}, accounts) when is_binary(id),
     do: "Started on #{name(accounts, id)}."

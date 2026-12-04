@@ -128,19 +128,16 @@ defmodule LoopyardWeb.MachinesLive do
 
   defp attached(assigns) do
     ~H"""
-    <span class={[
-      "placard flex-none whitespace-nowrap",
-      if(@m.attached,
-        do: "text-brand-moss dark:text-brand-moss-bright",
-        else: "text-brand-rose dark:text-brand-rose-bright"
-      )
-    ]}>
-      {cond do
-        @m.attached -> "Attached"
-        @m.outdated -> "Needs updating"
-        true -> "Offline"
-      end}
-    </span>
+    <.state
+      label={
+        cond do
+          @m.attached -> "Attached"
+          @m.outdated -> "Needs updating"
+          true -> "Offline"
+        end
+      }
+      tone={if @m.attached, do: :good, else: :bad}
+    />
     """
   end
 
@@ -153,74 +150,51 @@ defmodule LoopyardWeb.MachinesLive do
       )
 
     ~H"""
-    <.shell active={:machines} socket={@socket} me={assigns[:me]} flash={@flash}>
-      <p class="px-3 pb-2 text-meta">
-        <.link navigate={~p"/machines"} class="text-neutral-500 hover:underline dark:text-neutral-400">
-          ‹ Machines
-        </.link>
-      </p>
+    <.shell
+      active={:machines}
+      socket={@socket}
+      me={assigns[:me]}
+      flash={@flash}
+      title={@m && @m.machine.name}
+      hero
+      back={~p"/machines"}
+      back_label="Machines"
+    >
+      <:action :if={@m}><.attached m={@m} /></:action>
       <p :if={!@m} class="px-3 text-body">There is no such machine.</p>
-      <div :if={@m}>
-        <.page_title title={@m.machine.name}>
-          <:action><.attached m={@m} /></:action>
-        </.page_title>
-        <section class="max-w-2xl space-y-2 px-3">
-          <p :if={@m.machine.local} class="text-body">The machine Loopyard itself runs on.</p>
-          <p :if={@m.outdated} class="text-body">
-            Its runner is from another version of Loopyard and was turned away. Run the install line on that machine again to bring it up to date.
-          </p>
-          <p
-            :if={!@m.attached and !@m.outdated}
-            class="text-body text-neutral-600 dark:text-neutral-300"
-          >
-            No runner is attached. Agents here wait until one is.
-          </p>
-          <dl :if={@m.attached} class={box_class()}>
-            <div
-              :for={
-                {label, value} <- [
-                  {"System", system(@m.facts)},
-                  {"Installed", installed(@m.facts)},
-                  {"Now", @m.vitals && vitals(@m.vitals, @m.facts)}
-                ]
-              }
-              :if={value not in [nil, ""]}
-              class="flex gap-3 px-3 py-2 text-body"
-            >
-              <dt class="w-24 flex-none text-neutral-500 dark:text-neutral-400">{label}</dt>
-              <dd class="min-w-0 flex-1">{value}</dd>
-            </div>
-          </dl>
-          <p
-            :if={@m.attached and screen_capture(@m.facts)}
-            class="text-meta text-neutral-600 dark:text-neutral-300"
-          >
-            {screen_capture(@m.facts)}
-          </p>
-        </section>
-        <section class="pt-8">
-          <.group_label label={"Agents on " <> @m.machine.name} />
-          <p :if={@here == []} class="px-3 text-body text-neutral-500 dark:text-neutral-400">None.</p>
-          <ul :if={@here != []} class={[box_class(), "max-w-2xl"]}>
-            <li :for={agent <- @here}>
-              <.link
-                navigate={~p"/agents/#{agent.id}"}
-                class="focus-ring flex min-h-11 items-center gap-3 px-3 py-1 text-body hover:bg-black/5 dark:hover:bg-white/10"
-              >
-                <span class="min-w-0 flex-1 truncate">{agent.name}</span>
-                <.status status={Loopyard.Agents.status(agent)} />
-              </.link>
-            </li>
-          </ul>
-        </section>
+      <div :if={@m} class="max-w-2xl space-y-2 px-3">
+        <p :if={@m.machine.local} class="text-body">The machine Loopyard itself runs on.</p>
+        <p :if={@m.outdated} class="text-body">
+          Its runner is from another version of Loopyard and was turned away. Run the install line on that machine again to bring it up to date.
+        </p>
+        <.note :if={!@m.attached and !@m.outdated}>
+          No runner is attached. Agents here wait until one is.
+        </.note>
+        <.facts
+          :if={@m.attached}
+          facts={[
+            {"System", system(@m.facts)},
+            {"Installed", installed(@m.facts)},
+            {"Now", @m.vitals && vitals(@m.vitals, @m.facts)}
+          ]}
+        />
+        <.note :if={@m.attached and screen_capture(@m.facts)} small>
+          {screen_capture(@m.facts)}
+        </.note>
       </div>
+      <.section :if={@m} label={"Agents on " <> @m.machine.name}>
+        <.note :if={@here == []} quiet class="px-3">None.</.note>
+        <.rows :if={@here != []} class="max-w-2xl">
+          <.row :for={agent <- @here} navigate={~p"/agents/#{agent.id}"}>
+            {agent.name}
+            <:trail><.status status={Loopyard.Agents.status(agent)} /></:trail>
+          </.row>
+        </.rows>
+      </.section>
       <:side :if={@m && !@m.machine.local}>
-        <.group_label label="This machine" />
-        <div class="space-y-4 px-3">
-          <p class="text-body text-neutral-600 dark:text-neutral-300">
-            To update it or start its runner again, run this there:
-          </p>
-          <pre class="whitespace-pre-wrap break-all rounded-lg bg-black/5 p-3 font-mono text-meta dark:bg-white/10">{join_command(@address, @m.machine.name)}</pre>
+        <.section label="This machine" gutter>
+          <.note>To update it or start its runner again, run this there:</.note>
+          <.code text={join_command(@address, @m.machine.name)} />
           <.button
             kind={:danger}
             phx-click="remove"
@@ -229,7 +203,7 @@ defmodule LoopyardWeb.MachinesLive do
           >
             Remove machine
           </.button>
-        </div>
+        </.section>
       </:side>
     </.shell>
     """
@@ -237,23 +211,24 @@ defmodule LoopyardWeb.MachinesLive do
 
   def render(%{live_action: :new} = assigns) do
     ~H"""
-    <.shell active={:machines} socket={@socket} me={assigns[:me]} flash={@flash} narrow>
-      <p class="px-3 pb-2 text-meta">
-        <.link navigate={~p"/machines"} class="text-neutral-500 hover:underline dark:text-neutral-400">
-          ‹ Machines
-        </.link>
-      </p>
-      <.page_title title="Add a machine" />
+    <.shell
+      active={:machines}
+      socket={@socket}
+      me={assigns[:me]}
+      flash={@flash}
+      narrow
+      title="Add a machine"
+      back={~p"/machines"}
+      back_label="Machines"
+    >
       <div class="px-3">
-        <p class="pb-4 text-body text-neutral-600 dark:text-neutral-300">
+        <.note class="pb-4">
           A machine is anything a runner runs on: another Mac, a Linux server, a VM. Name it here and
           you get one line to run there, which installs Loopyard and joins it. It needs Claude Code,
           and does not need to be signed in to Claude.
-        </p>
+        </.note>
         <form id="add-machine" phx-submit="add" class="space-y-4">
-          <p :if={@error} role="alert" class="text-body text-brand-rose dark:text-brand-rose-bright">
-            {@error}
-          </p>
+          <.alert :if={@error}>{@error}</.alert>
           <.field label="Name">
             <input
               id={"machine-name-#{@added}"}
@@ -266,62 +241,47 @@ defmodule LoopyardWeb.MachinesLive do
           <.button type="submit" kind={:primary}>Add machine</.button>
         </form>
       </div>
-      <section :if={@made} class="pt-10" id="made">
-        <.group_label label={"Join " <> @made.name} />
-        <div class="space-y-3 px-3">
-          <p class="text-body">
-            Run this on that machine. It works out what the machine is, fetches Loopyard from here and starts its runner:
-          </p>
-          <pre class="whitespace-pre-wrap break-words rounded-lg bg-black/5 p-3 font-mono text-meta dark:bg-white/10">{join_command(@address, @made.name)}</pre>
-          <p :if={!@address} class="text-meta text-neutral-600 dark:text-neutral-300">
-            You opened this page on this machine itself, at an address no other machine can reach.
-            Put the address the other machine would use in place of ADDRESS, and start Loopyard
-            with --bind so that it can be reached there.
-          </p>
-          <p class="text-body">It asks for this join token, which is shown once:</p>
-          <pre
-            id="join-token"
-            class="whitespace-pre-wrap break-words rounded-lg bg-black/5 p-3 font-mono text-meta dark:bg-white/10"
-          >{@made.token}</pre>
-        </div>
-      </section>
+      <.section :if={@made} id="made" label={"Join " <> @made.name} gutter>
+        <p class="text-body">
+          Run this on that machine. It works out what the machine is, fetches Loopyard from here and starts its runner:
+        </p>
+        <.code text={join_command(@address, @made.name)} />
+        <.note :if={!@address} small>
+          You opened this page on this machine itself, at an address no other machine can reach.
+          Put the address the other machine would use in place of ADDRESS, and start Loopyard
+          with --bind so that it can be reached there.
+        </.note>
+        <p class="text-body">It asks for this join token, which is shown once:</p>
+        <.code id="join-token" text={@made.token} />
+      </.section>
     </.shell>
     """
   end
 
   def render(assigns) do
     ~H"""
-    <.shell active={:machines} socket={@socket} me={assigns[:me]} flash={@flash}>
-      <.page_title title="Machines" />
-      <ul class={tiles_class()}>
-        <li :for={m <- @machines} class="min-w-0" id={"machine-" <> m.machine.id}>
-          <.link
-            navigate={~p"/machines/#{m.machine.id}"}
-            class={[tile_class(), "focus-ring h-full hover:bg-black/5 dark:hover:bg-white/10"]}
-          >
-            <span class="flex items-center gap-3">
-              <span class="min-w-0 flex-1 truncate text-lead font-semibold">{m.machine.name}</span>
-              <.attached m={m} />
-            </span>
-            <span class="pt-1 text-meta text-neutral-500 dark:text-neutral-400">
-              {[
-                m.machine.local && "This machine",
-                m.attached && system(m.facts),
-                agents_on(@agents, m)
-              ]
-              |> Enum.filter(& &1)
-              |> Enum.join(" · ")}
-            </span>
-            <span
-              :if={m.attached and m.vitals}
-              class="pt-2 text-meta text-neutral-500 dark:text-neutral-400"
-            >
-              {vitals(m.vitals, m.facts)}
-            </span>
-          </.link>
-        </li>
+    <.shell active={:machines} socket={@socket} me={assigns[:me]} flash={@flash} title="Machines">
+      <.tiles>
+        <.tile
+          :for={m <- @machines}
+          id={"machine-" <> m.machine.id}
+          to={~p"/machines/#{m.machine.id}"}
+          title={m.machine.name}
+        >
+          <:state><.attached m={m} /></:state>
+          <:line>
+            {[
+              m.machine.local && "This machine",
+              m.attached && system(m.facts),
+              agents_on(@agents, m)
+            ]
+            |> Enum.filter(& &1)
+            |> Enum.join(" · ")}
+          </:line>
+          <:line :if={m.attached and m.vitals}>{vitals(m.vitals, m.facts)}</:line>
+        </.tile>
         <.add_tile to={~p"/machines/new"} label="Add a machine" />
-      </ul>
+      </.tiles>
     </.shell>
     """
   end

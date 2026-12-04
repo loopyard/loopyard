@@ -115,70 +115,57 @@ defmodule LoopyardWeb.AccountLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <.shell active={:accounts} socket={@socket} me={assigns[:me]} flash={@flash}>
-      <p class="px-3 pb-2 text-meta">
-        <.link navigate={~p"/accounts"} class="text-neutral-500 hover:underline dark:text-neutral-400">
-          ‹ Accounts
-        </.link>
-      </p>
-      <header class="px-3 pb-8">
-        <h1 class="text-hero font-semibold">{@account.name}</h1>
-        <p class="pt-1 text-body text-neutral-600 dark:text-neutral-300">
+    <.shell
+      active={:accounts}
+      socket={@socket}
+      me={assigns[:me]}
+      flash={@flash}
+      title={@account.name}
+      hero
+      back={~p"/accounts"}
+      back_label="Accounts"
+    >
+      <:sub>
+        <.note class="pt-1">
           {[@account.login || "Claude subscription", signed(@account)] |> Enum.join(" · ")}
-        </p>
-        <p
-          :if={Accounts.out?(@account)}
-          class="pt-2 text-body font-medium text-brand-rose dark:text-brand-rose-bright"
-        >
+        </.note>
+        <p :if={Accounts.out?(@account)} class={["pt-2 text-body font-medium", tone_class(:bad)]}>
           Out of quota for now. Agents on it wait, or can be moved to another account.
         </p>
-      </header>
+      </:sub>
 
-      <section>
-        <.group_label label="Usage" />
-        <p
-          :if={Accounts.windows(@account) == []}
-          class="px-3 text-body text-neutral-500 dark:text-neutral-400"
-        >
+      <.section label="Usage">
+        <.note :if={Accounts.windows(@account) == []} quiet class="px-3">
           Nothing reported yet. It shows after an agent's first turn on this account.
-        </p>
-        <ul class={tiles_class()}>
-          <li :for={window <- Accounts.windows(@account)} class={tile_class()}>
-            <p class="text-meta text-neutral-500 dark:text-neutral-400">
-              {String.capitalize(window_name(window.name))}
-            </p>
-            <p class="pb-3 text-hero font-semibold">{percent(window.used)}%</p>
-            <.meter window={window} />
+        </.note>
+        <.tiles>
+          <li :for={window <- Accounts.windows(@account)} class="min-w-0">
+            <.annunciator label={String.capitalize(window_name(window.name))}>
+              {percent(window.used)}%
+              <:foot><.meter window={window} /></:foot>
+            </.annunciator>
           </li>
-        </ul>
-      </section>
+        </.tiles>
+      </.section>
 
-      <section class="pt-8">
-        <.group_label label={"Agents on " <> @account.name} />
-        <p :if={@agents == []} class="px-3 text-body text-neutral-500 dark:text-neutral-400">
-          None yet.
-        </p>
-        <ul :if={@agents != []} class={tiles_class()}>
-          <li :for={agent <- @agents} class="min-w-0">
-            <.link
-              navigate={~p"/agents/#{agent.id}"}
-              class={[tile_class(), "focus-ring hover:bg-black/5 dark:hover:bg-white/10"]}
-            >
-              <span class="flex items-center gap-3">
-                <span class="min-w-0 flex-1 truncate text-body font-semibold">{agent.name}</span>
-                <.status status={@statuses[agent.id]} />
-              </span>
-              <span class="flex items-center gap-2 pt-1 text-meta text-neutral-500 dark:text-neutral-400">
-                <.folder_icon class="h-4 w-4" />
-                <span class="min-w-0 truncate font-mono">{short_folder(agent.folder)}</span>
-              </span>
-            </.link>
-          </li>
-        </ul>
-      </section>
+      <.section label={"Agents on " <> @account.name}>
+        <.note :if={@agents == []} quiet class="px-3">None yet.</.note>
+        <.tiles :if={@agents != []}>
+          <.tile
+            :for={agent <- @agents}
+            to={~p"/agents/#{agent.id}"}
+            title={agent.name}
+          >
+            <:state><.status status={@statuses[agent.id]} /></:state>
+            <:line>
+              <.folder_icon class="h-4 w-4" />
+              <span class="min-w-0 truncate font-mono">{short_folder(agent.folder)}</span>
+            </:line>
+          </.tile>
+        </.tiles>
+      </.section>
       <:side>
-        <.group_label label="This account" />
-        <div class="space-y-6 px-3">
+        <.section label="This account" gutter>
           <div class={box_class()}>
             <.setting row="name" label="Name" value={@account.name} editing={@editing}>
               <form id="rename-account" phx-submit="rename" class="flex gap-2">
@@ -199,9 +186,9 @@ defmodule LoopyardWeb.AccountLive do
               value={@account.login || "Not noted"}
               editing={@editing}
             >
-              <p class="pb-2 text-meta text-neutral-600 dark:text-neutral-300">
+              <.note small class="pb-2">
                 Claude does not say whose a sign-in token is, so note it here: the email you signed in to Claude with.
-              </p>
+              </.note>
               <form id="note-account" phx-submit="note" class="flex gap-2">
                 <input
                   type="text"
@@ -221,9 +208,9 @@ defmodule LoopyardWeb.AccountLive do
               value={signed(@account)}
               editing={if mine?(@sign_in, @id), do: "sign_in", else: @editing}
             >
-              <p class="pb-3 text-meta text-neutral-600 dark:text-neutral-300">
+              <.note small class="pb-3">
                 A sign-in lasts about a year. If Claude says it has expired, sign in again; the agents and the name stay.
-              </p>
+              </.note>
               <.button :if={!mine?(@sign_in, @id) or @sign_in.phase == :failed} phx-click="sign_in">
                 Sign in again
               </.button>
@@ -237,7 +224,7 @@ defmodule LoopyardWeb.AccountLive do
           >
             Remove account
           </.button>
-        </div>
+        </.section>
       </:side>
     </.shell>
     """

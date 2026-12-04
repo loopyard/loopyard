@@ -145,30 +145,7 @@ defmodule LoopyardWeb.FleetLive do
        "#{to.account.name} has room: move them from each agent's page.", false}
   end
 
-  # --- pieces ---
-
-  attr :label, :string, required: true
-  attr :tone, :atom, default: nil
-  slot :inner_block, required: true
-  slot :note
-
-  # One number about the whole fleet.
-  defp figure(assigns) do
-    ~H"""
-    <div class="flex min-w-0 overflow-hidden rounded-lg bg-black/[.04] dark:bg-white/[.07]">
-      <span class={["w-1 flex-none", @tone && lamp_class(@tone)]} aria-hidden="true"></span>
-      <div class="min-w-0 flex-1 px-4 py-3">
-        <dt class="placard text-neutral-500 dark:text-neutral-400">{@label}</dt>
-        <dd class={["data text-hero font-semibold", @tone && tone_class(@tone)]}>
-          {render_slot(@inner_block)}
-        </dd>
-        <dd :if={@note != []} class="text-meta text-neutral-500 dark:text-neutral-400">
-          {render_slot(@note)}
-        </dd>
-      </div>
-    </div>
-    """
-  end
+  # --- the table's own pieces ---
 
   attr :class, :string, default: nil
   slot :inner_block, required: true
@@ -180,7 +157,7 @@ defmodule LoopyardWeb.FleetLive do
     ~H"""
     <div class={["min-w-0", @class]}>
       <p class="truncate text-body">{render_slot(@inner_block)}</p>
-      <p :if={@note != []} class="break-words text-meta text-neutral-500 dark:text-neutral-400">
+      <p :if={@note != []} class={["break-words text-meta", quiet_class()]}>
         {render_slot(@note)}
       </p>
     </div>
@@ -193,7 +170,7 @@ defmodule LoopyardWeb.FleetLive do
   defp columns(assigns) do
     ~H"""
     <div
-      class="placard hidden grid-cols-6 gap-x-4 px-3 pb-1.5 text-neutral-500 lg:grid dark:text-neutral-400"
+      class={["placard hidden grid-cols-6 gap-x-4 px-3 pb-1.5 lg:grid", quiet_class()]}
       aria-hidden="true"
     >
       <span :for={{name, class} <- @names} class={class}>{name}</span>
@@ -201,9 +178,40 @@ defmodule LoopyardWeb.FleetLive do
     """
   end
 
-  @row "focus-ring grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg px-3 py-3 hover:bg-black/5 lg:grid-cols-6 dark:hover:bg-white/10"
+  slot :inner_block, required: true
 
-  defp row, do: @row
+  # The lines of a table, nearly touching.
+  defp lines(assigns) do
+    ~H"""
+    <ul class="space-y-px">{render_slot(@inner_block)}</ul>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :to, :string, required: true
+  attr :grid, :boolean, default: true, doc: "on the columns; otherwise a name and a state"
+  slot :inner_block, required: true
+
+  # One line of a table: the whole of it opens what it is about.
+  defp line(assigns) do
+    ~H"""
+    <li id={@id}>
+      <.link
+        navigate={@to}
+        class={[
+          "focus-ring rounded-lg px-3",
+          if(@grid,
+            do: "grid grid-cols-2 gap-x-4 gap-y-2 py-3 lg:grid-cols-6",
+            else: "flex min-h-row items-center gap-3 py-2"
+          ),
+          hover_class()
+        ]}
+      >
+        {render_slot(@inner_block)}
+      </.link>
+    </li>
+    """
+  end
 
   # --- the page ---
 
@@ -219,27 +227,25 @@ defmodule LoopyardWeb.FleetLive do
       )
 
     ~H"""
-    <.shell active={:fleet} socket={@socket} me={assigns[:me]} flash={@flash}>
-      <.page_title title="Fleet" />
-
-      <dl id="fleet-figures" class="grid grid-cols-2 gap-3 px-3 lg:grid-cols-4">
-        <.figure label="Working" tone={@working > 0 && :live}>
+    <.shell active={:fleet} socket={@socket} me={assigns[:me]} flash={@flash} title="Fleet">
+      <div id="fleet-figures" class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <.annunciator label="Working" tone={@working > 0 && :live}>
           {@working} of {length(@fleet.agents)}
           <:note>{@up} {if @up == 1, do: "process", else: "processes"} up</:note>
-        </.figure>
-        <.figure label="Need you" tone={@waiting != [] && :ask}>
+        </.annunciator>
+        <.annunciator label="Need you" tone={@waiting != [] && :ask}>
           {length(@waiting)}
           <:note>
             {if @waiting == [],
               do: "Nothing is waiting",
               else: Enum.map_join(@waiting, ", ", & &1.agent.name)}
           </:note>
-        </.figure>
-        <.figure label="Spent in 24 hours">
+        </.annunciator>
+        <.annunciator label="Spent in 24 hours">
           {money(@fleet.spent.day)}
           <:note>{money(@fleet.spent.hour)} in the last hour</:note>
-        </.figure>
-        <.figure
+        </.annunciator>
+        <.annunciator
           label="Fullest limit"
           tone={@fullest && elem(@fullest, 1).used >= Fleet.low() && :warn}
         >
@@ -255,8 +261,8 @@ defmodule LoopyardWeb.FleetLive do
               Shows after an agent's first turn
             <% end %>
           </:note>
-        </.figure>
-      </dl>
+        </.annunciator>
+      </div>
 
       <p
         :if={@advice}
@@ -265,18 +271,17 @@ defmodule LoopyardWeb.FleetLive do
         class={["px-3 pt-6 text-body font-medium", tone_class(elem(@advice, 0))]}
       >
         {elem(@advice, 1)}
+        <%!-- Underlined in the sentence's own colour: here colour is the state. --%>
         <.link :if={elem(@advice, 2)} navigate={~p"/accounts"} class="underline">
           Add an account
         </.link>
       </p>
 
-      <section class="pt-10" id="fleet-agents">
-        <.group_label label="Agents" />
-        <p :if={@fleet.agents == []} class="px-3 text-body text-neutral-600 dark:text-neutral-300">
-          No agents yet.
-          <.link navigate={~p"/"} class="text-brand-iris underline dark:text-brand-iris-bright">Make one</.link>
+      <.section id="fleet-agents" label="Agents">
+        <.note :if={@fleet.agents == []} class="px-3">
+          No agents yet. <.text_link navigate={~p"/"}>Make one</.text_link>
           and it shows here with its process and what it spends.
-        </p>
+        </.note>
         <.columns
           :if={@fleet.agents != []}
           names={[
@@ -288,57 +293,53 @@ defmodule LoopyardWeb.FleetLive do
             {"Spent", "text-right"}
           ]}
         />
-        <ul class="space-y-px">
-          <li :for={row <- @fleet.agents} id={"fleet-agent-" <> row.agent.id}>
-            <.link navigate={~p"/agents/#{row.agent.id}"} class={row()}>
-              <div class="col-span-2 flex items-start gap-3 lg:contents">
-                <.cell class="flex-1">
-                  <span class="font-medium">{row.agent.name}</span>
-                  <:note>{short_folder(row.agent.folder)}</:note>
-                </.cell>
-                <div class="min-w-0 text-right lg:text-left">
-                  <p class="flex min-h-6 items-center justify-end lg:justify-start">
-                    <.status status={row.status} />
-                  </p>
-                  <p
-                    :if={ago(row.status.at)}
-                    class="truncate text-meta text-neutral-500 dark:text-neutral-400"
-                  >
-                    {ago(row.status.at)}{if row.going > 0, do: " · #{row.going} inside"}
-                  </p>
-                </div>
+        <.lines>
+          <.line
+            :for={row <- @fleet.agents}
+            id={"fleet-agent-" <> row.agent.id}
+            to={~p"/agents/#{row.agent.id}"}
+          >
+            <div class="col-span-2 flex items-start gap-3 lg:contents">
+              <.cell class="flex-1">
+                <span class="font-medium">{row.agent.name}</span>
+                <:note>{short_folder(row.agent.folder)}</:note>
+              </.cell>
+              <div class="min-w-0 text-right lg:text-left">
+                <p class="flex min-h-6 items-center justify-end lg:justify-start">
+                  <.status status={row.status} />
+                </p>
+                <p :if={ago(row.status.at)} class={["truncate text-meta", quiet_class()]}>
+                  {ago(row.status.at)}{if row.going > 0, do: " · #{row.going} inside"}
+                </p>
               </div>
-              <% on = account(@fleet.accounts, row.agent.account_id) %>
-              <.cell>
-                {(on && on.account.name) || "No account"}
-                <:note :if={on}>
-                  <span :if={on.state == :out} class={tone_class(:bad)}>At its limit</span>
-                  <span :if={on.state != :out}>{usage(on.account) || "Not used yet"}</span>
-                </:note>
-              </.cell>
-              <.cell>
-                {model(row.model)}
-                <:note :if={context(row.meter)}>{context(row.meter)}</:note>
-              </.cell>
-              <% {word, tone} = health(Map.put(row, :fleet_at, @fleet.at)) %>
-              <.cell>
-                <span class={["font-medium", tone_class(tone)]}>{word}</span>
-                <:note :if={process(row)}>{process(row)}</:note>
-              </.cell>
-              <.cell class="text-right">
-                {money(row.spent.day)} in 24 h
-                <:note>{count(row.spent.tokens)} tokens</:note>
-              </.cell>
-            </.link>
-          </li>
-        </ul>
-      </section>
+            </div>
+            <% on = account(@fleet.accounts, row.agent.account_id) %>
+            <.cell>
+              {(on && on.account.name) || "No account"}
+              <:note :if={on}>
+                <span :if={on.state == :out} class={tone_class(:bad)}>At its limit</span>
+                <span :if={on.state != :out}>{usage(on.account) || "Not used yet"}</span>
+              </:note>
+            </.cell>
+            <.cell>
+              {model(row.model)}
+              <:note :if={context(row.meter)}>{context(row.meter)}</:note>
+            </.cell>
+            <% {word, tone} = health(Map.put(row, :fleet_at, @fleet.at)) %>
+            <.cell>
+              <span class={["font-medium", tone_class(tone)]}>{word}</span>
+              <:note :if={process(row)}>{process(row)}</:note>
+            </.cell>
+            <.cell class="text-right">
+              {money(row.spent.day)} in 24 h
+              <:note>{count(row.spent.tokens)} tokens</:note>
+            </.cell>
+          </.line>
+        </.lines>
+      </.section>
 
-      <section class="pt-10" id="fleet-accounts">
-        <.group_label label="Accounts" />
-        <p :if={@fleet.accounts == []} class="px-3 text-body text-neutral-600 dark:text-neutral-300">
-          No accounts yet.
-        </p>
+      <.section id="fleet-accounts" label="Accounts">
+        <.note :if={@fleet.accounts == []} class="px-3">No accounts yet.</.note>
         <.columns
           :if={@fleet.accounts != []}
           names={[
@@ -348,60 +349,61 @@ defmodule LoopyardWeb.FleetLive do
             {"Spent", "text-right"}
           ]}
         />
-        <ul class="space-y-px">
-          <li :for={row <- @fleet.accounts} id={"fleet-account-" <> row.account.id}>
-            <.link navigate={~p"/accounts"} class={row()}>
-              <% {word, tone} = account_state(row.state) %>
-              <div class="col-span-2 flex items-baseline gap-3 lg:col-span-1 lg:block">
-                <p class="min-w-0 flex-1 truncate text-body font-medium">{row.account.name}</p>
-                <p class={["whitespace-nowrap text-meta font-medium", tone_class(tone)]}>{word}</p>
-              </div>
-              <div class="col-span-2 space-y-2 lg:col-span-3">
-                <p :if={row.windows == []} class="text-meta text-neutral-500 dark:text-neutral-400">
-                  No usage reported yet. It shows after an agent's first turn on this account.
-                </p>
-                <.meter :for={window <- row.windows} window={window} />
-              </div>
-              <.cell>
-                {on_it(row)}
-                <:note :if={row.agents > 0}>{row.working} working</:note>
-              </.cell>
-              <.cell class="text-right">
-                {money(row.spent.day)} in 24 h
-                <:note>{money(row.spent.week)} in 7 days</:note>
-              </.cell>
-            </.link>
-          </li>
-        </ul>
-      </section>
+        <.lines>
+          <.line
+            :for={row <- @fleet.accounts}
+            id={"fleet-account-" <> row.account.id}
+            to={~p"/accounts"}
+          >
+            <% {word, tone} = account_state(row.state) %>
+            <div class="col-span-2 flex items-center gap-3 lg:col-span-1 lg:block">
+              <p class="min-w-0 flex-1 truncate text-body font-medium">{row.account.name}</p>
+              <.state label={word} tone={tone} />
+            </div>
+            <div class="col-span-2 space-y-2 lg:col-span-3">
+              <.note :if={row.windows == []} small quiet>
+                No usage reported yet. It shows after an agent's first turn on this account.
+              </.note>
+              <.meter :for={window <- row.windows} window={window} />
+            </div>
+            <.cell>
+              {on_it(row)}
+              <:note :if={row.agents > 0}>{row.working} working</:note>
+            </.cell>
+            <.cell class="text-right">
+              {money(row.spent.day)} in 24 h
+              <:note>{money(row.spent.week)} in 7 days</:note>
+            </.cell>
+          </.line>
+        </.lines>
+      </.section>
 
-      <section class="pt-10" id="fleet-machines">
-        <.group_label label="Machines" />
-        <ul class="space-y-px">
-          <li :for={m <- @fleet.machines} id={"fleet-machine-" <> m.machine.id}>
-            <.link
-              navigate={~p"/machines"}
-              class="focus-ring flex min-h-row items-center gap-3 rounded-lg px-3 py-2 hover:bg-black/5 dark:hover:bg-white/10"
-            >
-              <.cell class="flex-1">
-                <span class="font-medium">{m.machine.name}</span>
-                <:note :if={machine_note(m)}>{machine_note(m)}</:note>
-              </.cell>
-              <span class={[
-                "whitespace-nowrap text-meta font-medium",
-                tone_class(if(m.attached, do: :good, else: :bad))
-              ]}>
-                {if m.attached, do: "Attached", else: "Offline"}
-              </span>
-            </.link>
-          </li>
-        </ul>
-      </section>
+      <.section id="fleet-machines" label="Machines">
+        <.lines>
+          <.line
+            :for={m <- @fleet.machines}
+            id={"fleet-machine-" <> m.machine.id}
+            to={~p"/machines"}
+            grid={false}
+          >
+            <.cell class="flex-1">
+              <span class="font-medium">{m.machine.name}</span>
+              <:note :if={machine_note(m)}>{machine_note(m)}</:note>
+            </.cell>
+            <.state
+              label={if m.attached, do: "Attached", else: "Offline"}
+              tone={if m.attached, do: :good, else: :bad}
+            />
+          </.line>
+        </.lines>
+      </.section>
 
-      <p class="px-3 pt-10 text-meta text-neutral-500 dark:text-neutral-400">
-        Spent is what Claude Code says each turn would have cost at API prices. On a subscription
-        it is a measure of use, not a bill.
-      </p>
+      <.section gutter>
+        <.note small quiet>
+          Spent is what Claude Code says each turn would have cost at API prices. On a subscription
+          it is a measure of use, not a bill.
+        </.note>
+      </.section>
     </.shell>
     """
   end

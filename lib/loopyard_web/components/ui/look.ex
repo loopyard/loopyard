@@ -1,0 +1,151 @@
+defmodule LoopyardWeb.UI.Look do
+  @moduledoc """
+  The few tones everything is drawn in, each said once. Tone separates, lines
+  do not: a surface is a fill, a quiet word is a grey, and colour means state
+  and nothing else (see docs/loopyard-v2.md, "The look is a panel of
+  instruments").
+  """
+  use Phoenix.Component
+
+  # --- fills ---
+
+  @doc "The fill of anything that stands on the page: a tile, a strip, a box of rows, a tool row."
+  def surface_class, do: "bg-black/[.04] dark:bg-white/[.07]"
+
+  @doc "A surface that is pressed: the same fill, a little deeper under the pointer."
+  def surface_link_class,
+    do: "bg-black/[.04] hover:bg-black/[.07] dark:bg-white/[.07] dark:hover:bg-white/10"
+
+  @doc "A box of rows: a surface with its corners, holding rows that reach its edges."
+  def box_class, do: "overflow-hidden rounded-lg bg-black/[.04] dark:bg-white/[.07]"
+
+  @doc "The deeper fill of what is set into a surface or the page: an input, a code block, a plain button."
+  def inset_class, do: "bg-black/5 dark:bg-white/10"
+
+  @doc "What a row on a surface, or on the page, does under the pointer."
+  def hover_class, do: "hover:bg-black/5 dark:hover:bg-white/10"
+
+  # --- words ---
+
+  @doc "Quiet words: what is said about a thing, under or beside it."
+  def quiet_class, do: "text-neutral-500 dark:text-neutral-400"
+
+  @doc "Soft words: a sentence that explains, a step back from what it is about."
+  def soft_class, do: "text-neutral-600 dark:text-neutral-300"
+
+  @doc "The faintest mark: a chevron or a separator, there to be seen past."
+  def faint_class, do: "text-neutral-400"
+
+  @doc "The colour a state is said in."
+  def tone_class(:live), do: "text-brand-iris dark:text-brand-iris-bright"
+  def tone_class(:ask), do: "text-brand-flame dark:text-brand-flame-bright"
+  def tone_class(:good), do: "text-brand-moss dark:text-brand-moss-bright"
+  def tone_class(:warn), do: "text-brand-amber dark:text-brand-amber-bright"
+  def tone_class(:bad), do: "text-brand-rose dark:text-brand-rose-bright"
+  def tone_class(_), do: quiet_class()
+
+  @doc "A state's colour as a lamp: a filled mark, not words."
+  def lamp_class(:live), do: "bg-brand-iris dark:bg-brand-iris-bright"
+  def lamp_class(:ask), do: "bg-brand-flame dark:bg-brand-flame-bright"
+  def lamp_class(:good), do: "bg-brand-moss dark:bg-brand-moss-bright"
+  def lamp_class(:warn), do: "bg-brand-amber dark:bg-brand-amber-bright"
+  def lamp_class(:bad), do: "bg-brand-rose dark:bg-brand-rose-bright"
+  def lamp_class(_), do: "bg-neutral-300 dark:bg-neutral-600"
+
+  attr :small, :boolean, default: false, doc: "the size of a label, for help beside a control"
+  attr :quiet, :boolean, default: false, doc: "said about something rather than explaining it"
+  attr :class, :any, default: nil, doc: "where it sits: padding only"
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  @doc "A sentence on the page that explains, or says there is nothing yet."
+  def note(assigns) do
+    ~H"""
+    <p
+      class={[
+        if(@small, do: "text-meta", else: "text-body"),
+        if(@quiet, do: quiet_class(), else: soft_class()),
+        @class
+      ]}
+      {@rest}
+    >
+      {render_slot(@inner_block)}
+    </p>
+    """
+  end
+
+  attr :class, :any, default: nil, doc: "where it sits: padding only"
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  @doc "What went wrong, in a sentence, read out as it appears."
+  def alert(assigns) do
+    ~H"""
+    <p role="alert" class={["text-body", tone_class(:bad), @class]} {@rest}>
+      {render_slot(@inner_block)}
+    </p>
+    """
+  end
+
+  attr :rest, :global, include: ~w(navigate patch href)
+  slot :inner_block, required: true
+
+  @doc "A link inside a sentence."
+  def text_link(assigns) do
+    ~H"""
+    <.link class="text-brand-iris underline dark:text-brand-iris-bright" {@rest}>
+      {render_slot(@inner_block)}
+    </.link>
+    """
+  end
+
+  # --- states ---
+
+  attr :status, :map, required: true
+  attr :account, :any, default: nil
+  attr :lamp, :boolean, default: false, doc: "the mark alone; the word is its name"
+
+  @doc "What an agent is doing, in a word or two."
+  def status(assigns) do
+    {label, tone} = status_words(assigns.status, assigns.account)
+    assigns = assign(assigns, label: label, tone: tone)
+    ~H|<.state label={@label} tone={@tone} lamp={@lamp} />|
+  end
+
+  attr :label, :string, required: true
+  attr :tone, :atom, required: true
+  attr :lamp, :boolean, default: false
+
+  @doc "A state in a word, with its mark and colour."
+  def state(assigns) do
+    ~H"""
+    <span
+      title={@lamp && @label}
+      class={[
+        "placard inline-flex items-center gap-1.5 whitespace-nowrap",
+        tone_class(@tone)
+      ]}
+    >
+      <Brand.mark :if={@tone == :live} class="h-4 w-4" animated />
+      <span :if={@tone != :live} class="h-2 w-2 rounded-full bg-current" aria-hidden="true"></span>
+      <span class={@lamp && "sr-only"}>{@label}</span>
+    </span>
+    """
+  end
+
+  @doc "How an agent stands: the word and its tone."
+  def status_words(status, account \\ nil)
+  def status_words(%{online: false}, _), do: {"Machine offline", :bad}
+  def status_words(%{moving: to}, _) when is_binary(to), do: {"Moving account", :warn}
+  def status_words(%{waiting: true}, _), do: {"Needs you", :ask}
+  def status_words(%{phase: :working}, _), do: {"Working", :live}
+  def status_words(%{phase: :starting}, _), do: {"Starting", :live}
+  def status_words(%{phase: :stopping}, _), do: {"Stopping", :warn}
+
+  def status_words(%{phase: :ready, background: n}, _) when n > 0,
+    do: {"In the background", :live}
+
+  def status_words(%{phase: :ready}, _), do: {"Ready", :good}
+  def status_words(%{queued: n}, _) when n > 0, do: {"Waiting to start", :warn}
+  def status_words(_, _), do: {"Idle", :quiet}
+end

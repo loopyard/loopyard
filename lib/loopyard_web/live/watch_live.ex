@@ -67,9 +67,9 @@ defmodule LoopyardWeb.WatchLive do
     ~H"""
     <main class="mx-auto max-w-3xl px-3 py-16">
       <h1 class="px-3 text-title font-semibold">This watch link does not work</h1>
-      <p class="px-3 pt-2 text-body text-neutral-600 dark:text-neutral-300">
+      <.note class="px-3 pt-2">
         It was ended by the agent's owner, or it was never a link. Ask them for a new one.
-      </p>
+      </.note>
     </main>
     """
   end
