@@ -866,6 +866,16 @@ picture is the picture's.
 - **Previews behind sign-in.** A proxy in front of an agent's dev server so a
   preview opens from anywhere without being public. Today the link is plain.
 
+- **The hosted service.** The owner's plan for a paid offer: a cloud app
+  above all this that does billing, sign-in and proxying. Each customer gets
+  a server of their own running Loopyard as it is here, reached only through
+  that proxy, which also forwards the dev servers on their machines so their
+  running apps open behind the same sign-in. Tailscale would do it and is
+  more trouble than it should be. So Loopyard itself stays one owner's
+  server with no users and no sign-in of its own (hence `--lan`), and
+  identity is the front proxy's to add. How the runner is caught up in the
+  forwarding is undecided. Not being worked on.
+
 Other machines (VM, Docker, Fly, Linux); a signed build, an installer or a
 Homebrew formula; starting at login; Codex;
 tunnels to dev servers; the waiting-on-you inbox and push; automatic account
