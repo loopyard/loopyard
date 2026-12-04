@@ -27,7 +27,8 @@ defmodule LoopyardWeb.Chat do
       >
         {render_slot(@inner_block)}
       </p>
-      <div :for={{dom_id, item} <- @items} id={dom_id}>
+      <%!-- A message taken back before it was sent keeps its place, unseen. --%>
+      <div :for={{dom_id, item} <- @items} id={dom_id} hidden={item[:gone]}>
         <.item
           item={item}
           base={@base}
@@ -60,6 +61,12 @@ defmodule LoopyardWeb.Chat do
       </p>
       <p :if={@item.text != ""} class="whitespace-pre-wrap break-words text-body">{@item.text}</p>
       <.images images={@item.images} base={@base} />
+      <%!-- Not with Claude yet: it goes when the turn ends, unless taken back. --%>
+      <div :if={@item[:waiting]} class="flex flex-wrap items-center gap-2 pt-2">
+        <span class={["placard mr-auto", tone_class(:warn)]}>Waiting to send</span>
+        <.button :if={@at} phx-click="send_now" phx-value-n={@item.n}>Send now</.button>
+        <.button :if={@at} phx-click="unsend" phx-value-n={@item.n}>Remove</.button>
+      </div>
     </div>
     """
   end
@@ -89,9 +96,9 @@ defmodule LoopyardWeb.Chat do
     <div class={nested(@item)}>
       <details
         open={assigns[:open]}
-        class={["group rounded-lg", surface_class()]}
+        class={["group", card_class()]}
       >
-        <summary class="focus-ring flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-body">
+        <summary class="focus-ring flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-meta">
           <.tool_mark status={@item.status} />
           <span class="min-w-0 truncate font-mono font-semibold">{Tools.name(@item)}</span>
           <span :if={Tools.server(@item)} class={["min-w-0 truncate font-mono", quiet_class()]}>

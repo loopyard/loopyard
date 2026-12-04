@@ -65,8 +65,16 @@ defmodule Loopyard.Claude.Reader do
 
   def read(%__MODULE__{} = r, %{"k" => "sent", "of" => n} = entry) do
     r = fly(r, entry, n, r.pending[n])
-    {%{r | pending: Map.delete(r.pending, n), turn_open: true}, [{:turn, :open}]}
+
+    {%{r | pending: Map.delete(r.pending, n), turn_open: true},
+     [{:patch, "u:#{n}", %{waiting: false}}, {:turn, :open}]}
   end
+
+  # A message that was waiting was taken back before it was sent.
+  def read(%__MODULE__{} = r, %{"k" => "drop", "of" => n}),
+    do:
+      {%{r | pending: Map.delete(r.pending, n)},
+       [{:patch, "u:#{n}", %{waiting: false, gone: true}}]}
 
   # The runner wrote the process's input up to line `x`.
   def read(%__MODULE__{} = r, %{"k" => "taken", "x" => x}) when is_integer(x),
@@ -174,14 +182,19 @@ defmodule Loopyard.Claude.Reader do
             text: text(content),
             images: images(content),
             by: entry["by"],
-            at: entry["t"]
+            at: entry["t"],
+            n: n,
+            waiting: entry["d"] == false
           }
 
         why ->
           note_item("u:#{n}", :info, ly(why), nil, entry)
       end
 
-    {%{r | turn_open: true}, [{:put, item}, {:turn, :open}]}
+    # A message kept back starts no turn: it has not reached Claude.
+    if entry["d"] == false,
+      do: {r, [{:put, item}]},
+      else: {%{r | turn_open: true}, [{:put, item}, {:turn, :open}]}
   end
 
   defp sent(

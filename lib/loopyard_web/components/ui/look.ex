@@ -12,6 +12,14 @@ defmodule LoopyardWeb.UI.Look do
   @doc "The fill of anything that stands on the page: a tile, a strip, a box of rows, a tool row."
   def surface_class, do: "bg-black/[.04] dark:bg-white/[.07]"
 
+  @doc """
+  A card laid on the page: the page's own white lifted by a fine edge and a
+  soft shadow, for what is read one after another in a conversation.
+  """
+  def card_class,
+    do:
+      "rounded-lg bg-white shadow-sm ring-1 ring-black/10 dark:bg-brand-ink-raised dark:shadow-none dark:ring-white/10"
+
   @doc "A surface that is pressed: the same fill, a little deeper under the pointer."
   def surface_link_class,
     do: "bg-black/[.04] hover:bg-black/[.07] dark:bg-white/[.07] dark:hover:bg-white/10"

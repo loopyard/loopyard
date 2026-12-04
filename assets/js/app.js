@@ -67,19 +67,32 @@ Hooks.Composer = {
       }
     })
 
+    // Typing again takes back a send that was waiting for the connection.
+    box.addEventListener("input", () => this.owe(false))
+
     form.addEventListener("submit", (e) => {
-      // Offline: keep the text where it is rather than lose it.
+      // Offline: the text stays where it is and is sent when the page is back.
       if (!window.liveSocket.isConnected()) {
         e.preventDefault()
         e.stopImmediatePropagation()
+        this.owe(box.value.trim() !== "")
         return
       }
+      this.owe(false)
       setTimeout(() => {
         box.value = ""
         size()
         try { localStorage.removeItem(key) } catch (_) {}
       }, 0)
     }, true)
+  },
+  owe(on) {
+    this.owed = on
+    const word = this.el.querySelector("[data-owed]")
+    if (word) word.hidden = !on
+  },
+  reconnected() {
+    if (this.owed) this.el.requestSubmit()
   }
 }
 

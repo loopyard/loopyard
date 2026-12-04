@@ -319,7 +319,7 @@ defmodule LoopyardWeb.UI do
 
   attr :rest, :global,
     include:
-      ~w(disabled name value form phx-click phx-value-id phx-value-to phx-value-mode phx-value-answer data-confirm)
+      ~w(disabled name value form phx-click phx-value-id phx-value-n phx-value-to phx-value-mode phx-value-answer data-confirm)
 
   slot :inner_block, required: true
 

@@ -168,6 +168,12 @@ defmodule Loopyard.Agents do
   @doc "Say something to an agent. `images` are `%{media_type:, data:}` with base64 data."
   def send_message(id, text, images \\ [], by \\ nil), do: call(id, {:send, text, images, by})
 
+  @doc "Take back a message that is still waiting to be sent (`n` is its number)."
+  def unsend(id, n), do: call(id, {:unsend, n})
+
+  @doc "Hand a waiting message to Claude now, mid-turn."
+  def send_now(id, n), do: call(id, {:send_now, n})
+
   @doc "Stop what Claude is doing now; the conversation stays."
   def interrupt(id), do: call(id, :interrupt)
 

@@ -195,6 +195,16 @@ defmodule LoopyardWeb.AgentLive do
     end
   end
 
+  def handle_event(event, %{"n" => n}, socket) when event in ["unsend", "send_now"] do
+    case Integer.parse(n) do
+      {n, ""} when event == "unsend" -> Agents.unsend(socket.assigns.id, n)
+      {n, ""} -> Agents.send_now(socket.assigns.id, n)
+      _ -> :ok
+    end
+
+    {:noreply, socket}
+  end
+
   def handle_event("interrupt", _params, socket),
     do: act(socket, Agents.interrupt(socket.assigns.id))
 
@@ -423,12 +433,16 @@ defmodule LoopyardWeb.AgentLive do
                   rows="1"
                   placeholder={
                     if @status.phase == :working,
-                      do: "Add to what Claude is doing…",
+                      do: "Message: it goes when Claude is done, or sooner if you say",
                       else: "Message"
                   }
                   enterkeyhint="send"
                   class="block max-h-60 min-h-11 w-full resize-none border-0 bg-transparent px-3 py-2.5 text-body outline-none focus:outline-none focus:ring-0"
                 ></textarea>
+                <%!-- Shown by the Composer hook while a send waits for the connection. --%>
+                <p data-owed hidden class={["px-3 pb-1 text-meta", tone_class(:warn)]}>
+                  Not connected. This sends itself when the page is back; type to take it back.
+                </p>
               </div>
               <div class="flex items-center gap-1 px-1 pb-1">
                 <label

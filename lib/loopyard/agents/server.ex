@@ -173,11 +173,39 @@ defmodule Loopyard.Agents.Server do
       _ ->
         extra = if is_binary(by), do: %{"by" => by}, else: %{}
 
-        state =
-          %{state | at: Loopyard.now()} |> say(Claude.user(text, images), extra) |> publish()
+        message = Claude.user(text, images)
+        state = %{state | at: Loopyard.now()}
 
-        {:reply, :ok, state}
+        # Mid-turn it is kept here, not handed to Claude: what Claude holds
+        # cannot be taken back, what is kept here can (`:unsend`), or can be
+        # handed over at once (`:send_now`). It goes when the turn ends.
+        state =
+          if alive?(state) and state.phase == :working,
+            do: record(state, Map.merge(stored(state, message, extra), %{"d" => false})),
+            else: say(state, message, extra)
+
+        {:reply, :ok, publish(state)}
     end
+  end
+
+  # A message still kept here is taken back: it is never sent.
+  def handle_call({:unsend, n}, _from, state) do
+    state =
+      if is_map_key(state.reader.pending, n),
+        do: state |> record(%{"k" => "drop", "of" => n}) |> publish(),
+        else: state
+
+    {:reply, :ok, state}
+  end
+
+  def handle_call({:send_now, n}, _from, state) do
+    state =
+      case state.reader.pending do
+        %{^n => message} -> if alive?(state), do: hand_over(state, n, message), else: state
+        _ -> state
+      end
+
+    {:reply, :ok, publish(state)}
   end
 
   def handle_call(:interrupt, _from, state),
@@ -460,7 +488,10 @@ defmodule Loopyard.Agents.Server do
 
   defp apply_op({:turn, :closed}, state) do
     state = if state.phase == :working, do: %{state | phase: :ready}, else: state
-    if alive?(state), do: state |> Map.put(:at, Loopyard.now()) |> turn_closed(), else: state
+    # What was typed while the turn ran goes now.
+    if alive?(state),
+      do: state |> Map.put(:at, Loopyard.now()) |> turn_closed() |> flush_queue(),
+      else: state
   end
 
   defp apply_op({:session, id}, state),
@@ -551,12 +582,15 @@ defmodule Loopyard.Agents.Server do
   end
 
   defp say(state, message, extra) do
-    stored = Map.merge(%{"k" => "in", "m" => Artifacts.externalize(state.id, message)}, extra)
+    stored = stored(state, message, extra)
 
     if alive?(state),
       do: write(state, Map.put(stored, "d", true), Claude.line(message)),
       else: state |> record(Map.put(stored, "d", false)) |> maybe_start()
   end
+
+  defp stored(state, message, extra),
+    do: Map.merge(%{"k" => "in", "m" => Artifacts.externalize(state.id, message)}, extra)
 
   # A line that only means something to the process that is up now (an answer,
   # an interrupt). With no process it is dropped.
@@ -615,14 +649,15 @@ defmodule Loopyard.Agents.Server do
     if Machines.attached?(state.agent.machine_id) do
       state.reader.pending
       |> Enum.sort()
-      |> Enum.reduce(state, fn {n, message}, state ->
-        line = Claude.line(Artifacts.inline(state.id, message))
-        write(state, %{"k" => "sent", "of" => n}, line)
-      end)
+      |> Enum.reduce(state, fn {n, message}, state -> hand_over(state, n, message) end)
     else
       state
     end
   end
+
+  defp hand_over(state, n, message),
+    do:
+      write(state, %{"k" => "sent", "of" => n}, Claude.line(Artifacts.inline(state.id, message)))
 
   defp send_runner(state, term), do: Machines.send_to(state.agent.machine_id, term)
 

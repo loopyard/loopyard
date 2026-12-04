@@ -70,6 +70,35 @@ defmodule Loopyard.AgentsTest do
     assert ~w(one two three) == Enum.map(items(agent.id, :user), & &1.text)
   end
 
+  test "a message sent mid-turn waits here, can be taken back, and the rest go when the turn ends",
+       ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "later")
+    eventually(fn -> Agents.view(agent.id).status.phase == :working end, "Claude working")
+
+    :ok = Agents.send_message(agent.id, "two")
+    :ok = Agents.send_message(agent.id, "three")
+
+    assert [%{text: "two", waiting: true, n: n}, %{text: "three", waiting: true}] =
+             Enum.drop(items(agent.id, :user), 1)
+
+    :ok = Agents.unsend(agent.id, n)
+
+    assert [%{gone: true, waiting: false}, %{waiting: true}] =
+             Enum.drop(items(agent.id, :user), 1)
+
+    eventually(fn -> length(answers(agent.id, "echo:")) == 1 end, "the one left answered")
+    assert [three] = answers(agent.id, "echo:")
+    assert three =~ "turn 2"
+
+    assert [%{waiting: false}, %{gone: true}, %{text: "three", waiting: false}] =
+             items(agent.id, :user)
+
+    # Taking back what has already gone does nothing.
+    :ok = Agents.unsend(agent.id, n + 1)
+    refute Enum.any?(items(agent.id, :user), &(&1.text == "three" and &1[:gone]))
+  end
+
   test "a message sent while a question waits is the answer to it", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "ask me")

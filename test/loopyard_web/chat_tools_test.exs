@@ -131,8 +131,8 @@ defmodule LoopyardWeb.ChatToolsTest do
 
     assert html =~ "bg-brand-rose/10"
     assert html =~ "bg-brand-moss/10"
-    assert words(html) =~ "- old line"
-    assert words(html) =~ "+ new line"
+    assert words(html) =~ "-old line"
+    assert words(html) =~ "+new line"
   end
 
   test "a todo list is drawn as items with their marks" do

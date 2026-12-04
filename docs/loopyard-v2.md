@@ -679,6 +679,18 @@ never shown.
 is where an agent is stopped or archived. The agent's own page links to it
 and no longer carries those buttons.
 
+**A message sent mid-turn waits in Loopyard, not in Claude.** What Claude has
+been handed cannot be taken back, so the agent's server keeps a message typed
+while a turn runs and hands it over when the turn ends. Until then it shows
+in the conversation as waiting, with Remove (it is never sent; the record
+keeps a `drop` line) and Send now (handed over mid-turn, as before). With no
+connection the message box keeps the text and sends it when the page is back.
+
+**A tool call is a card.** White with a fine edge and a soft shadow, its
+heading the size of what is inside it. The terminal follows the page's light
+or dark. Claude gives a command's output whole when it ends, so a foreground
+command does not stream; a background one has its own page that does.
+
 **A message sent while a question waits is the answer to it.** The agent's
 server answers the open question with the text, so a typed message is never
 held behind a card nobody clicked.
@@ -698,9 +710,11 @@ picture is the picture's.
 
 ## Known gaps
 
-- **Sending needs a live connection.** A message typed while the page is
-  reconnecting (a server restart, a dropped network) is not queued in the
-  browser, and a message waiting behind a working agent cannot be withdrawn.
+- **Waiting messages were checked by test, not by eye.** Remove and Send now
+  have not been pressed on a real agent mid-turn, and sending on reconnect has
+  not been tried by dropping the connection. Pictures are not kept for a send
+  that waits for the connection.
+- **A foreground command's output does not stream.** Claude sends it whole.
 - **An edit shows before and after, not a line-by-line difference.**
 - **Dropping a picture on the conversation was checked by its markup, not by a
   real drop** since the target moved from the message box to the column.

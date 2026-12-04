@@ -60,14 +60,14 @@ defmodule LoopyardWeb.Chat.Tools do
       )
 
     ~H"""
-    <div class="terminal max-h-96 overflow-y-auto rounded-b-lg bg-brand-ink px-3 py-2 font-mono text-meta text-neutral-100 dark:bg-black/50">
+    <div class="terminal max-h-96 overflow-y-auto rounded-b-lg bg-black/[.05] px-3 py-2 font-mono text-meta dark:bg-black/40">
       <pre class="whitespace-pre-wrap break-words font-mono"><span class={prompt_class(@item.status)}>$ </span>{@command}</pre>
-      <p :if={@background} class="text-neutral-500"># left running in the background</p>
+      <p :if={@background} class={quiet_class()}># left running in the background</p>
       <pre
         :if={match?({:text, _}, @out)}
         class={["whitespace-pre-wrap break-words pt-1 font-mono", terminal_out(@item.status)]}
       >{elem(@out, 1)}</pre>
-      <p :if={match?({:binary, _}, @out)} class="pt-1 text-neutral-500">
+      <p :if={match?({:binary, _}, @out)} class={["pt-1", quiet_class()]}>
         {binary_line(@out)}
       </p>
       <span :if={@item.status == :running} class="terminal-cursor" aria-hidden="true"></span>
@@ -145,18 +145,8 @@ defmodule LoopyardWeb.Chat.Tools do
       <.path :if={@path} path={@path} note={@content && lines(@content)} />
       <div :if={@edits != []} class="max-h-96 space-y-2 overflow-y-auto font-mono">
         <div :for={{old, new} <- @edits}>
-          <p
-            :for={line <- diff_lines(old)}
-            class="whitespace-pre-wrap break-words bg-brand-rose/10 px-1 dark:bg-brand-rose-bright/15"
-          >
-            <span class={tone_class(:bad)} aria-label="removed">-</span> {line}
-          </p>
-          <p
-            :for={line <- diff_lines(new)}
-            class="whitespace-pre-wrap break-words bg-brand-moss/10 px-1 dark:bg-brand-moss-bright/15"
-          >
-            <span class={tone_class(:good)} aria-label="added">+</span> {line}
-          </p>
+          <.diff_line :for={line <- diff_lines(old)} sign="-" line={line} />
+          <.diff_line :for={line <- diff_lines(new)} sign="+" line={line} />
         </div>
       </div>
       <pre
@@ -278,6 +268,28 @@ defmodule LoopyardWeb.Chat.Tools do
   end
 
   # --- shared pieces ---
+
+  attr :sign, :string, required: true
+  attr :line, :string, required: true
+
+  # One line of an edit. Written on one line: inside `whitespace-pre-wrap`
+  # the template's own line breaks and indents would be drawn.
+  defp diff_line(assigns) do
+    ~H"""
+    <p class={[
+      "flex gap-2 px-2",
+      if(@sign == "-",
+        do: "bg-brand-rose/10 dark:bg-brand-rose-bright/15",
+        else: "bg-brand-moss/10 dark:bg-brand-moss-bright/15"
+      )
+    ]}>
+      <span
+        class={["flex-none select-none", tone_class(if(@sign == "-", do: :bad, else: :good))]}
+        aria-label={if(@sign == "-", do: "removed", else: "added")}
+      >{@sign}</span><span class="min-w-0 whitespace-pre-wrap break-words">{@line}</span>
+    </p>
+    """
+  end
 
   slot :inner_block, required: true
 
@@ -528,11 +540,11 @@ defmodule LoopyardWeb.Chat.Tools do
   defp clip(text) when byte_size(text) > @clip, do: String.slice(text, 0, @clip) <> "\n…"
   defp clip(text), do: text
 
-  defp prompt_class(:running), do: "text-brand-iris-bright"
-  defp prompt_class(:ok), do: "text-brand-moss-bright"
-  defp prompt_class(:error), do: "text-brand-rose-bright"
-  defp prompt_class(_), do: "text-neutral-500"
+  defp prompt_class(:running), do: tone_class(:live)
+  defp prompt_class(:ok), do: tone_class(:good)
+  defp prompt_class(:error), do: tone_class(:bad)
+  defp prompt_class(_), do: quiet_class()
 
-  defp terminal_out(:error), do: "text-brand-rose-bright"
-  defp terminal_out(_), do: "text-neutral-400"
+  defp terminal_out(:error), do: tone_class(:bad)
+  defp terminal_out(_), do: soft_class()
 end

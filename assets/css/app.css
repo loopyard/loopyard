@@ -772,8 +772,8 @@ input[type="range"].volume-slider:focus-visible {
 .markdown-body h3, .markdown-body h4 { @apply text-body; }
 .markdown-body code, .markdown-body pre code { @apply text-meta; }
 
-/* A TOOL'S TERMINAL. A Bash call is drawn as a terminal, dark by day as by
- * night (the one surface that is a picture of something). While the command
+/* A TOOL'S TERMINAL. A Bash call is drawn as a terminal in the page's own
+ * light or dark: a prompt, the command, what it printed. While the command
  * runs, a block cursor blinks after what it has printed. */
 .terminal-cursor {
   display: inline-block;
