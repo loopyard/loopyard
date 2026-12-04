@@ -127,10 +127,11 @@ defmodule LoopyardWeb.RailLive do
         <.group_label label="Here now" />
         <ul class="space-y-px">
           <li :for={{name, ids} <- @people}>
-            <.link
-              href={name == @me && "/hello"}
-              title={name == @me && "Change your name"}
-              class={[row_class(false), "gap-2", name != @me && "pointer-events-none"]}
+            <%!-- Your own name is the way to change it; anyone else's is only said. --%>
+            <a
+              href={if name == @me, do: "/hello"}
+              title={if name == @me, do: "Change your name"}
+              class={[row_class(false), "gap-2", name != @me && "hover:bg-transparent"]}
             >
               <span class="h-2 w-2 flex-none rounded-full bg-brand-moss dark:bg-brand-moss-bright"></span>
               <span class="min-w-0 truncate">{name}</span>
@@ -143,7 +144,7 @@ defmodule LoopyardWeb.RailLive do
               <span class={["min-w-0 flex-1 truncate text-right text-meta", quiet_class()]}>
                 {looking_at(ids, @agents)}
               </span>
-            </.link>
+            </a>
           </li>
         </ul>
       </section>

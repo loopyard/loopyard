@@ -23,9 +23,13 @@ defmodule LoopyardWeb.AgentsLive do
       Agents.subscribe()
       Accounts.subscribe()
       Machines.subscribe()
+      LoopyardWeb.Presence.subscribe()
     end
 
-    {:ok, socket |> assign(page_title: "Agents", models: @models) |> load()}
+    {:ok,
+     socket
+     |> assign(page_title: "Agents", models: @models, people: LoopyardWeb.Presence.people())
+     |> load()}
   end
 
   # What has been chosen so far stays while the folder is being browsed for:
@@ -116,7 +120,13 @@ defmodule LoopyardWeb.AgentsLive do
   def handle_info({:agent_status, id, status}, socket),
     do: {:noreply, update(socket, :statuses, &Map.put(&1, id, status))}
 
+  def handle_info(%{event: "presence_diff"}, socket),
+    do: {:noreply, assign(socket, people: LoopyardWeb.Presence.people())}
+
   def handle_info(_changed, socket), do: {:noreply, load(socket)}
+
+  defp looking_at(ids, agents),
+    do: agents |> Enum.filter(&(&1.id in ids)) |> Enum.map_join(", ", & &1.name)
 
   defp account_name(accounts, id),
     do: Enum.find_value(accounts, "no account", &(&1.id == id && &1.name))
@@ -339,6 +349,22 @@ defmodule LoopyardWeb.AgentsLive do
       </.section>
       <.section :if={@agents != []}>
         <.tiles><.add_tile to={~p"/agents/new"} label="New agent" /></.tiles>
+      </.section>
+      <%!-- A phone has no left column, where this otherwise lives. --%>
+      <.section :if={@people != []} id="people-here" label="Here now" class="md:hidden">
+        <.rows>
+          <.row :for={{name, ids} <- @people} href={if name == assigns[:me], do: "/hello"}>
+            <:icon>
+              <span class={["h-2 w-2 rounded-full", lamp_class(:good)]} aria-hidden="true"></span>
+            </:icon>
+            {name}
+            <:trail>
+              <span class={["text-meta", quiet_class()]}>
+                {if name == assigns[:me], do: "you", else: looking_at(ids, @agents)}
+              </span>
+            </:trail>
+          </.row>
+        </.rows>
       </.section>
     </.shell>
     """

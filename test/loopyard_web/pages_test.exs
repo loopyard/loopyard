@@ -40,10 +40,13 @@ defmodule LoopyardWeb.PagesTest do
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "billing"})
     {:ok, view, _html} = live(conn, "/agents/#{agent.id}")
-    {:ok, other, _html} = live(conn, "/fleet")
+    ana = Plug.Test.init_test_session(build_conn(), %{"name" => "Ana"})
+    {:ok, other, _html} = live(ana, "/fleet")
     shows(other, "Here now")
     eventually(fn -> other |> element("#people") |> render() =~ "billing" end)
     assert other |> element("#people") |> render() =~ "Pat"
+    {:ok, _overview, html} = live(ana, "/")
+    assert html =~ "people-here"
 
     view |> form("#composer", %{"text" => "hello there"}) |> render_submit()
     shows(view, "hello there")

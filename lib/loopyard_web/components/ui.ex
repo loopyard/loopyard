@@ -265,6 +265,7 @@ defmodule LoopyardWeb.UI do
 
   attr :label, :string, default: nil, doc: "none for a group that needs no name"
   attr :id, :string, default: nil
+  attr :class, :any, default: nil, doc: "where it shows, when not everywhere"
 
   attr :gutter, :boolean,
     default: false,
@@ -279,7 +280,7 @@ defmodule LoopyardWeb.UI do
   """
   def section(assigns) do
     ~H"""
-    <section id={@id} class="pt-8 first:pt-0">
+    <section id={@id} class={["pt-8 first:pt-0", @class]}>
       <.group_label :if={@label} label={@label} />
       <div :if={@gutter} class="space-y-4 px-3">{render_slot(@inner_block)}</div>
       <%= if !@gutter do %>
