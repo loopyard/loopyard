@@ -28,7 +28,7 @@ defmodule LoopyardWeb.UI.Display do
   attr :id, :string, default: nil
   attr :to, :string, required: true
   attr :title, :string, required: true
-  attr :tone, :atom, default: nil, doc: "an edge in its state's colour; none, no edge"
+  attr :tone, :atom, default: nil, doc: "its state, for callers that word it"
   slot :state, doc: "beside the title"
   slot :line, doc: "a quiet line under the title; each its own"
   slot :inner_block, doc: "under the lines: a meter, a longer note"
@@ -45,11 +45,6 @@ defmodule LoopyardWeb.UI.Display do
       class={["relative flex min-w-0 flex-col overflow-hidden rounded-lg p-4", surface_link_class()]}
       id={@id}
     >
-      <span
-        :if={@tone}
-        class={["absolute inset-y-0 left-0 w-1", lamp_class(@tone)]}
-        aria-hidden="true"
-      ></span>
       <.heading name={@title} to={@to}>{render_slot(@state)}</.heading>
       <p
         :for={line <- @line}
@@ -74,8 +69,7 @@ defmodule LoopyardWeb.UI.Display do
 
   @doc """
   An agent as a strip, the way a controller's board holds a flight: its name,
-  what it is doing, and its particulars in one line. The edge is its state's
-  colour, so a board of strips is read at a glance.
+  what it is doing, and its particulars in one line.
   """
   def strip(assigns) do
     {_label, tone} = status_words(assigns.status)
@@ -90,7 +84,6 @@ defmodule LoopyardWeb.UI.Display do
           surface_link_class()
         ]}
       >
-        <span class={["w-1 flex-none", lamp_class(@tone)]} aria-hidden="true"></span>
         <span class="flex min-w-0 flex-1 flex-col gap-1 px-4 py-3">
           <.heading name={@name}><.status status={@status} /></.heading>
           <span class={["data truncate text-meta", quiet_class()]}>
@@ -313,7 +306,6 @@ defmodule LoopyardWeb.UI.Display do
   def annunciator(assigns) do
     ~H"""
     <dl class={["flex min-w-0 overflow-hidden rounded-lg", surface_class()]}>
-      <div class={["w-1 flex-none", @tone && lamp_class(@tone)]} aria-hidden="true"></div>
       <div class="min-w-0 flex-1 px-4 py-3">
         <dt class={["placard", quiet_class()]}>{@label}</dt>
         <dd class={["data text-hero font-semibold", @tone && tone_class(@tone)]}>
@@ -623,7 +615,6 @@ defmodule LoopyardWeb.UI.Display do
         surface_link_class()
       ]}
     >
-      <span class={["absolute inset-y-0 left-0 w-1", lamp_class(@tone)]} aria-hidden="true"></span>
       <div class="col-span-2 min-w-0 2xl:col-span-3">
         <%!-- Covers the line, so the whole of it opens the agent; the links
         after it are positioned and sit over it. --%>

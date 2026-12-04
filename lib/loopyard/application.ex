@@ -127,7 +127,12 @@ defmodule Loopyard.Application do
   defp serve(opts, commanded?) do
     put_home(opts)
     port = opts[:port] || Application.get_env(:loopyard, :port) || 4040
-    {:ok, ip} = CLI.address(opts[:bind] || Application.get_env(:loopyard, :bind) || "127.0.0.1")
+    lan? = opts[:lan] == true
+
+    {:ok, ip} =
+      CLI.address(
+        opts[:bind] || (lan? && "0.0.0.0") || Application.get_env(:loopyard, :bind) || "127.0.0.1"
+      )
 
     ask =
       if commanded? do
@@ -141,7 +146,7 @@ defmodule Loopyard.Application do
 
     with :ok <- only_one(),
          :ok <- free(ip, port),
-         :ok <- front_door(ip, ask) do
+         :ok <- front_door(ip, ask, lan?) do
       Application.put_env(:loopyard, :port, port)
 
       Application.put_env(
@@ -192,11 +197,16 @@ defmodule Loopyard.Application do
   @doc """
   Loopyard holds the accounts' tokens and starts programs on this machine, so
   it does not listen beyond this machine without a password on every page.
-  When there is none yet, `ask` is how one is asked for.
+  When there is none yet, `ask` is how one is asked for. The owner can say
+  the network is theirs alone (`--lan`); it is then said at every
+  start that anyone who reaches the address is in.
   """
-  def front_door(ip, ask) do
+  def front_door(ip, ask, open? \\ false) do
     cond do
       not CLI.exposed?(ip) ->
+        :ok
+
+      open? ->
         :ok
 
       Password.set?() ->
@@ -265,9 +275,16 @@ defmodule Loopyard.Application do
 
   defp announce(ip, port) do
     asks =
-      if CLI.exposed?(ip),
-        do: "\nEvery page asks for the password. Any user name will do.\n",
-        else: ""
+      cond do
+        not CLI.exposed?(ip) ->
+          ""
+
+        Password.set?() ->
+          "\nEvery page asks for the password. Any user name will do.\n"
+
+        true ->
+          "\nNo password is set: anyone who can reach this address can use every agent and account here.\n"
+      end
 
     say("""
     Loopyard is running. Open it at:

@@ -20,6 +20,8 @@ defmodule Loopyard.CLITest do
 
     assert opts[:port] == 8080
     assert opts[:bind] == "100.64.0.7"
+    assert {:server, lan} = CLI.parse(~w(server start --lan --port 8080))
+    assert lan[:lan] and lan[:port] == 8080
     assert opts[:home] == "/tmp/yard"
     assert CLI.parse(~w(server start)) == {:server, []}
   end

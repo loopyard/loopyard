@@ -726,6 +726,19 @@ message box before it is sent.
 **The left column says what each agent is doing.** A lamp in the icons'
 column, the name, and a quiet line under it with the state in words.
 
+**`--lan` opens Loopyard to the network with no password.** `loopyard server
+start --lan` listens on every address of the machine and asks for no password
+unless one was set; the start says that anyone who can reach it is in.
+`--bind ADDRESS` still insists on a password. The owner's choice for a network
+that is theirs alone, until there is a front door worth having.
+
+**A new agent is a plus beside a group's heading.** The plus by "Agents"
+makes one with no group; the plus by a group makes one in it
+(`/agents/new?group=…`). There is no button for it in the top row.
+
+**No coloured edge on a card.** A card says its state with a lamp and a word,
+never with a stripe down its side.
+
 **Tone separates, lines do not.** Columns, headers, groups of rows, tiles,
 tool rows, buttons and the message box are told apart by a fill, not by a
 border. The borders left mean something: the dashed tile is an empty place to

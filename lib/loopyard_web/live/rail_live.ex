@@ -142,7 +142,6 @@ defmodule LoopyardWeb.RailLive do
             <span aria-hidden="true">{String.first(@me)}</span>
             <span class="sr-only">You are {@me}. Change your name</span>
           </a>
-          <.link navigate="/agents/new" class={[button_class(:plain), "ml-1"]}>New agent</.link>
         </div>
       </div>
       <div class="space-y-px">
@@ -164,8 +163,9 @@ defmodule LoopyardWeb.RailLive do
           {label}
         </.link>
       </div>
-      <section :for={{group, agents} <- by_group(@agents)} class="pt-4">
-        <.group_label label={if group == "", do: "Agents", else: group} />
+      <%!-- With no agent yet there is still the heading, and its plus. --%>
+      <section :for={{group, agents} <- groups(@agents)} class="pt-4">
+        <.group_head group={group} />
         <ul class="space-y-px">
           <li :for={agent <- agents}>
             <.link
@@ -187,6 +187,44 @@ defmodule LoopyardWeb.RailLive do
         </ul>
       </section>
     </nav>
+    """
+  end
+
+  defp groups([]), do: [{"", []}]
+  defp groups(agents), do: by_group(agents)
+
+  attr :group, :string, required: true
+
+  # A group's heading, and the plus that makes an agent in it.
+  defp group_head(assigns) do
+    assigns = assign(assigns, label: if(assigns.group == "", do: "Agents", else: assigns.group))
+
+    ~H"""
+    <div class="flex items-center pb-1.5 pl-3 pr-1">
+      <h2 class={["placard min-w-0 flex-1 truncate", quiet_class()]}>{@label}</h2>
+      <.link
+        navigate={if @group == "", do: ~p"/agents/new", else: ~p"/agents/new?#{[group: @group]}"}
+        title={if @group == "", do: "New agent", else: "New agent in " <> @group}
+        aria-label={if @group == "", do: "New agent", else: "New agent in " <> @group}
+        class={[
+          "focus-ring tap-target inline-flex h-6 w-6 flex-none items-center justify-center rounded-md",
+          quiet_class(),
+          hover_class()
+        ]}
+      >
+        <svg
+          class="h-3.5 w-3.5"
+          viewBox="0 0 14 14"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <path d="M7 2.5v9M2.5 7h9" />
+        </svg>
+      </.link>
+    </div>
     """
   end
 

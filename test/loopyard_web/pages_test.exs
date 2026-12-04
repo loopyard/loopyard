@@ -599,6 +599,8 @@ defmodule LoopyardWeb.PagesTest do
 
     assert :ok = Loopyard.Application.front_door({127, 0, 0, 1}, nobody)
     assert {:error, text} = Loopyard.Application.front_door(wifi, nobody)
+    # The owner can say the network is theirs alone.
+    assert :ok = Loopyard.Application.front_door(wifi, nobody, true)
     assert text =~ "loopyard server password"
 
     # Asked for on the spot when there is someone to ask, and kept.

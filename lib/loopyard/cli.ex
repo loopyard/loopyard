@@ -23,7 +23,7 @@ defmodule Loopyard.CLI do
   Loopyard #{@version}: Claude Code agents on your machines and accounts, from one page.
 
   Usage:
-    loopyard server start [--port 4040] [--bind ADDRESS] [--home DIR]
+    loopyard server start [--port 4040] [--bind ADDRESS | --lan] [--home DIR]
     loopyard server stop [--agents] [--home DIR]
     loopyard server password [--home DIR]
     loopyard server install [--port 4040] [--bind ADDRESS] [--home DIR]
@@ -38,6 +38,10 @@ defmodule Loopyard.CLI do
                       its Tailscale or Wi-Fi address, or 0.0.0.0 for all of
                       them. Without it only this machine can open Loopyard.
                       With it every page asks for the password.
+      --lan           listen on every address of this machine, with no
+                      password unless one has been set. Anyone on the network
+                      can then use every agent and account here: for a network
+                      that is yours alone.
       --home DIR      where accounts, machines and conversations are kept
                       (default ~/.loopyard2)
 
@@ -65,7 +69,7 @@ defmodule Loopyard.CLI do
       --home DIR      where the runner keeps its files (default ~/.loopyard-runner)
   """
 
-  @server_flags [port: :integer, bind: :string, home: :string]
+  @server_flags [port: :integer, bind: :string, home: :string, lan: :boolean]
 
   def usage, do: @usage
   def version, do: @version

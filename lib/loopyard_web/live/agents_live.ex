@@ -48,6 +48,9 @@ defmodule LoopyardWeb.AgentsLive do
     form =
       if is_binary(params["folder"]), do: Map.put(form, "folder", params["folder"]), else: form
 
+    # The plus beside a group's heading makes the agent in that group.
+    form = if is_binary(params["group"]), do: Map.put(form, "group", params["group"]), else: form
+
     dir =
       (params["in"] || "~") |> Loopyard.Claude.expand(System.user_home() || "/") |> Path.expand()
 
