@@ -47,6 +47,7 @@ defmodule LoopyardWeb.Router do
       live "/agents/:id/tasks/:task", TaskLive, :show
       live "/fleet", FleetLive, :index
       live "/accounts", AccountsLive, :index
+      live "/accounts/:id", AccountLive, :show
       live "/machines", MachinesLive, :index
     end
 

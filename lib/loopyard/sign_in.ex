@@ -1,0 +1,299 @@
+defmodule Loopyard.SignIn do
+  @moduledoc """
+  Signing an account in to Claude from the browser, with no terminal.
+
+  It runs Claude Code's own `claude setup-token` on this machine under a
+  pseudo-terminal, reads the sign-in address it prints, and waits. The owner
+  opens that address on any device, signs in with Claude, and pastes the code
+  Claude shows back here; this types it into the command, which prints the
+  long-lived token. The token goes straight to `Loopyard.Accounts` and nowhere
+  else: it is never broadcast, logged or put in a page, and what this process
+  holds of the command's output is left out of crash reports.
+
+  One sign-in at a time. Whoever has the Accounts page open is told of each
+  step (`subscribe/0`), so the page can be left for the sign-in and come back to.
+  """
+  use GenServer
+
+  alias Loopyard.Accounts
+
+  @topic "sign_in"
+  @prefix "sk-ant-oat01-"
+  # How long the owner has to come back with the code, and Claude to answer it.
+  @code_ms 10 * 60_000
+  @exchange_ms 60_000
+  @start_ms 30_000
+  @keep 64_000
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+
+  def subscribe, do: Loopyard.subscribe(@topic)
+
+  @doc """
+  Begin. `{:new, name}` adds an account under that name; `{:account, id}`
+  gives an account that is already here a new token.
+  """
+  def start(target), do: GenServer.call(__MODULE__, {:start, target})
+
+  @doc "The code Claude showed after signing in."
+  def code(code), do: GenServer.call(__MODULE__, {:code, code})
+
+  @doc "Give up, or put a finished one away."
+  def cancel, do: GenServer.call(__MODULE__, :cancel)
+
+  @doc "Where it stands: `%{phase:, target:, url:, error:}`. Never the token."
+  def state, do: GenServer.call(__MODULE__, :state)
+
+  # --- server ---
+
+  @idle %{
+    phase: :idle,
+    target: nil,
+    url: nil,
+    error: nil,
+    port: nil,
+    os_pid: nil,
+    buffer: "",
+    timer: nil
+  }
+
+  @impl true
+  def init(_opts) do
+    Process.flag(:trap_exit, true)
+    {:ok, @idle}
+  end
+
+  @impl true
+  def handle_call(:state, _from, state), do: {:reply, public(state), state}
+
+  def handle_call({:start, target}, _from, state) do
+    stop(state)
+
+    with :ok <- valid(target),
+         {:ok, port} <- open() do
+      os_pid = port |> Port.info(:os_pid) |> elem(1)
+      state = %{@idle | phase: :starting, target: target, port: port, os_pid: os_pid}
+      {:reply, :ok, state |> timer(@start_ms) |> tell()}
+    else
+      {:error, text} -> {:reply, {:error, text}, tell(%{@idle | phase: :failed, error: text})}
+    end
+  end
+
+  def handle_call({:code, code}, _from, %{phase: :awaiting_code} = state) do
+    code = String.trim(code)
+
+    if code != "" and byte_size(code) <= 2048 and code =~ ~r/\A[\x21-\x7E]+\z/ do
+      # The command is a full-screen program reading keys: Enter is a carriage return.
+      Port.command(state.port, code <> "\r")
+      {:reply, :ok, %{state | phase: :exchanging, buffer: ""} |> timer(@exchange_ms) |> tell()}
+    else
+      {:reply, {:error, "That does not look like the code Claude shows."}, state}
+    end
+  end
+
+  def handle_call({:code, _code}, _from, state),
+    do: {:reply, {:error, "There is no sign-in waiting for a code."}, state}
+
+  def handle_call(:cancel, _from, state), do: {:reply, :ok, tell(stop(state))}
+
+  @impl true
+  def handle_info({port, {:data, data}}, %{port: port} = state) do
+    buffer = state.buffer <> data
+    buffer = binary_part(buffer, max(byte_size(buffer) - @keep, 0), min(byte_size(buffer), @keep))
+    {:noreply, read(%{state | buffer: buffer})}
+  end
+
+  def handle_info({port, {:exit_status, _status}}, %{port: port} = state) do
+    if state.phase in [:done, :failed],
+      do: {:noreply, %{state | port: nil, os_pid: nil}},
+      else:
+        {:noreply,
+         fail(
+           %{state | port: nil, os_pid: nil},
+           "Claude's sign-in stopped before it finished. Start it again."
+         )}
+  end
+
+  def handle_info(:late, %{phase: :starting} = state),
+    do:
+      {:noreply,
+       fail(state, "Claude Code did not show a sign-in address. Is it installed on this machine?")}
+
+  def handle_info(:late, %{phase: :awaiting_code} = state),
+    do: {:noreply, fail(state, "The sign-in waited ten minutes for its code and was put away.")}
+
+  def handle_info(:late, %{phase: :exchanging} = state),
+    do: {:noreply, fail(state, "Claude did not answer that code. Start again.")}
+
+  def handle_info(_other, state), do: {:noreply, state}
+
+  @impl true
+  def terminate(_reason, state), do: stop(state)
+
+  # The command's output may hold the token.
+  @impl true
+  def format_status(status), do: Map.update(status, :state, nil, &%{&1 | buffer: "[left out]"})
+
+  # --- reading what the command prints ---
+
+  defp read(state) do
+    text = clean(state.buffer)
+
+    cond do
+      token = match(~r/(#{Regex.escape(@prefix)}[A-Za-z0-9_-]{20,})[^A-Za-z0-9_-]/, text) ->
+        store(state, token)
+
+      state.phase == :exchanging and
+          text =~ ~r/OAuth\s*error|Invalid\s*code|Press\s*Enter\s*to\s*retry/i ->
+        fail(state, "Claude did not accept that code. Start again and paste the whole of it.")
+
+      state.phase == :starting ->
+        # The space after it shows the whole address has arrived.
+        case match(~r{(https://[^\s]*oauth[^\s]*)\s}, text) do
+          nil -> state
+          url -> %{state | phase: :awaiting_code, url: url} |> timer(@code_ms) |> tell()
+        end
+
+      true ->
+        state
+    end
+  end
+
+  defp match(regex, text) do
+    case Regex.run(regex, text) do
+      [_, found] -> found
+      _ -> nil
+    end
+  end
+
+  # A terminal's colour, cursor and title codes mean nothing here.
+  defp clean(raw) do
+    raw
+    |> String.replace(~r/\e\[[0-9;?]*[ -\/]*[@-~]/, " ")
+    |> String.replace(~r/\e\][^\a\e]*(?:\a|\e\\)/, "")
+    |> String.replace(~r/\e[()][A-Za-z0-9]|\e[=>]/, "")
+    |> String.replace("\r", "\n")
+    |> String.replace(~r/[^\x20-\x7E\n]/, "")
+  end
+
+  defp store(state, token) do
+    result =
+      case state.target do
+        {:new, name} -> Accounts.add(name, token)
+        {:account, id} -> Accounts.renew(id, token)
+      end
+
+    state = stop(state, false)
+
+    case result do
+      {:ok, account} -> tell(%{state | phase: :done, target: {:account, account.id}})
+      _ -> tell(%{state | phase: :failed, error: "Signed in, but the token could not be saved."})
+    end
+  end
+
+  defp fail(state, text), do: tell(%{stop(state, false) | phase: :failed, error: text})
+
+  # --- the command ---
+
+  defp valid({:new, name}) when is_binary(name) do
+    cond do
+      String.trim(name) == "" ->
+        {:error, "Give the account a name."}
+
+      Enum.any?(Accounts.list(), &(&1.name == String.trim(name))) ->
+        {:error, "There is already an account called that."}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp valid({:account, id}),
+    do: if(Accounts.get(id), do: :ok, else: {:error, "No such account."})
+
+  defp valid(_), do: {:error, "Nothing to sign in."}
+
+  # Wide, so the address and the token are each on one line. BROWSER is a
+  # program that does nothing: the owner may be on another device, and a
+  # browser opening on this machine would help nobody.
+  defp open do
+    {exe, args} =
+      case Application.get_env(:loopyard, :sign_in_command) do
+        [exe | args] -> {exe, args}
+        nil -> command("stty cols 2000 rows 50; exec claude setup-token")
+      end
+
+    if exe && File.exists?(exe) do
+      home = System.user_home() || "/"
+
+      path =
+        Enum.join(
+          [
+            Path.join(home, ".local/bin"),
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            System.get_env("PATH") || ""
+          ],
+          ":"
+        )
+
+      quiet = System.find_executable("true") || "/usr/bin/true"
+
+      {:ok,
+       Port.open({:spawn_executable, exe}, [
+         :binary,
+         :exit_status,
+         :stderr_to_stdout,
+         args: args,
+         env: [{~c"BROWSER", String.to_charlist(quiet)}, {~c"PATH", String.to_charlist(path)}]
+       ])}
+    else
+      {:error, "This machine has no `script` program to run Claude's sign-in with."}
+    end
+  rescue
+    _ -> {:error, "Claude's sign-in could not be started on this machine."}
+  end
+
+  # `script` gives the command a terminal; its arguments differ by system.
+  defp command(line) do
+    exe = System.find_executable("script")
+
+    case :os.type() do
+      {:unix, :darwin} -> {exe, ["-q", "/dev/null", "/bin/sh", "-c", line]}
+      _ -> {exe, ["-qfc", line, "/dev/null"]}
+    end
+  end
+
+  defp stop(state, reset \\ true) do
+    if state.timer, do: Process.cancel_timer(state.timer)
+
+    if state.port do
+      try do
+        Port.close(state.port)
+      rescue
+        _ -> :ok
+      end
+    end
+
+    # Closing the port leaves the command running; end it and what it started.
+    if state.os_pid do
+      pid = Integer.to_string(state.os_pid)
+      System.cmd("pkill", ["-P", pid], stderr_to_stdout: true)
+      System.cmd("kill", [pid], stderr_to_stdout: true)
+    end
+
+    if reset, do: @idle, else: %{state | port: nil, os_pid: nil, buffer: "", timer: nil}
+  end
+
+  defp timer(state, ms) do
+    if state.timer, do: Process.cancel_timer(state.timer)
+    %{state | timer: Process.send_after(self(), :late, ms)}
+  end
+
+  defp tell(state) do
+    Loopyard.broadcast(@topic, {:sign_in, public(state)})
+    state
+  end
+
+  defp public(state), do: Map.take(state, [:phase, :target, :url, :error])
+end

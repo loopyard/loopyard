@@ -2,20 +2,31 @@ defmodule LoopyardWeb.AccountsLive do
   @moduledoc "The Claude accounts: what each has left, adding one, removing one."
   use LoopyardWeb, :live_view
 
-  alias Loopyard.Accounts
+  alias Loopyard.{Accounts, SignIn}
 
   @impl true
   def mount(_params, _session, socket) do
-    if connected?(socket), do: Accounts.subscribe()
-    {:ok, socket |> assign(page_title: "Accounts", error: nil, name: "", added: 0) |> load()}
+    if connected?(socket) do
+      Accounts.subscribe()
+      SignIn.subscribe()
+    end
+
+    {:ok,
+     socket
+     |> assign(page_title: "Accounts", error: nil, name: "", added: 0, by_token: false)
+     |> assign(sign_in: SignIn.state())
+     |> load()}
   end
 
   defp load(socket) do
     accounts = Accounts.list()
     names = MapSet.new(accounts, & &1.name)
 
+    agents = Loopyard.Agents.list()
+
     assign(socket,
       accounts: accounts,
+      on: Map.new(accounts, fn a -> {a.id, Enum.count(agents, &(&1.account_id == a.id))} end),
       importable: Enum.reject(Accounts.importable(), &(&1 in names))
     )
   end
@@ -37,6 +48,28 @@ defmodule LoopyardWeb.AccountsLive do
     end
   end
 
+  def handle_event("sign_in", %{"name" => name}, socket) do
+    case SignIn.start({:new, name}) do
+      :ok -> {:noreply, assign(socket, error: nil, name: name)}
+      {:error, text} -> {:noreply, assign(socket, error: text, name: name)}
+    end
+  end
+
+  def handle_event("sign_in_code", %{"code" => code}, socket) do
+    case SignIn.code(code) do
+      :ok -> {:noreply, assign(socket, error: nil)}
+      {:error, text} -> {:noreply, assign(socket, error: text)}
+    end
+  end
+
+  def handle_event("sign_in_cancel", _params, socket) do
+    SignIn.cancel()
+    {:noreply, assign(socket, error: nil)}
+  end
+
+  def handle_event("by_token", _params, socket),
+    do: {:noreply, update(socket, :by_token, &(not &1))}
+
   def handle_event("import", %{"name" => name}, socket) do
     case Accounts.import_v1(name) do
       {:ok, _account} -> {:noreply, socket |> put_flash(:info, "Imported #{name}.") |> load()}
@@ -55,7 +88,23 @@ defmodule LoopyardWeb.AccountsLive do
   end
 
   @impl true
+  def handle_info({:sign_in, %{phase: :done, target: {:account, id}}}, socket) do
+    SignIn.cancel()
+    name = (Accounts.get(id) || %{name: "the account"}).name
+
+    {:noreply,
+     socket
+     |> assign(sign_in: SignIn.state(), name: "", added: socket.assigns.added + 1)
+     |> put_flash(:info, "Signed in to #{name}.")
+     |> load()}
+  end
+
+  def handle_info({:sign_in, state}, socket), do: {:noreply, assign(socket, sign_in: state)}
   def handle_info(_changed, socket), do: {:noreply, load(socket)}
+
+  defp agents_on(0), do: "No agents"
+  defp agents_on(1), do: "1 agent"
+  defp agents_on(n), do: "#{n} agents"
 
   @impl true
   def render(assigns) do
@@ -66,35 +115,33 @@ defmodule LoopyardWeb.AccountsLive do
         No accounts yet. Add each Claude subscription once; agents can then run on any of them, and move between them.
       </p>
       <ul class={tiles_class()}>
-        <li :for={account <- @accounts} class={tile_class()} id={"account-" <> account.id}>
-          <p class="flex items-center gap-3">
-            <span class="min-w-0 flex-1 truncate text-lead font-semibold">{account.name}</span>
-            <span
-              :if={Accounts.out?(account)}
-              class="flex-none text-meta font-medium text-brand-rose dark:text-brand-rose-bright"
-            >
-              Out of quota
-            </span>
-          </p>
-          <p
-            :if={Accounts.windows(account) == []}
-            class="pt-2 text-meta text-neutral-500 dark:text-neutral-400"
+        <li :for={account <- @accounts} class="min-w-0" id={"account-" <> account.id}>
+          <.link
+            navigate={~p"/accounts/#{account.id}"}
+            class={[tile_class(), "focus-ring h-full hover:bg-black/5 dark:hover:bg-white/10"]}
           >
-            No usage reported yet. It shows after an agent's first turn on this account.
-          </p>
-          <div class="space-y-3 pt-3">
-            <.meter :for={window <- Accounts.windows(account)} window={window} />
-          </div>
-          <div class="mt-auto pt-4">
-            <.button
-              kind={:danger}
-              phx-click="remove"
-              phx-value-id={account.id}
-              data-confirm={"Remove #{account.name}? Its token is deleted from this machine."}
+            <span class="flex items-center gap-3">
+              <span class="min-w-0 flex-1 truncate text-lead font-semibold">{account.name}</span>
+              <span
+                :if={Accounts.out?(account)}
+                class="flex-none text-meta font-medium text-brand-rose dark:text-brand-rose-bright"
+              >
+                Out of quota
+              </span>
+            </span>
+            <span class="pt-1 text-meta text-neutral-500 dark:text-neutral-400">
+              {agents_on(@on[account.id])}
+            </span>
+            <span
+              :if={Accounts.windows(account) == []}
+              class="pt-3 text-meta text-neutral-500 dark:text-neutral-400"
             >
-              Remove
-            </.button>
-          </div>
+              No usage reported yet. It shows after an agent's first turn on this account.
+            </span>
+            <span class="block space-y-3 pt-3">
+              <.meter :for={window <- Accounts.windows(account)} window={window} />
+            </span>
+          </.link>
         </li>
       </ul>
 
@@ -109,20 +156,26 @@ defmodule LoopyardWeb.AccountsLive do
       </section>
       <:side>
         <.group_label label="Add an account" />
-        <div class="px-3">
-          <p class="pb-4 text-body text-neutral-600 dark:text-neutral-300">
-            In a terminal signed in to that account, run
-            <code class="font-mono">claude setup-token</code>
-            and paste what it prints. The token stays on this machine, in a file only you can read, and is
-            handed to an agent's process when it starts.
+        <div class="space-y-4 px-3">
+          <p
+            :if={@error}
+            role="alert"
+            class="text-body text-brand-rose dark:text-brand-rose-bright"
+          >
+            {@error}
           </p>
-          <form id="add-account" phx-submit="add" class="space-y-4">
-            <p :if={@error} role="alert" class="text-body text-brand-rose dark:text-brand-rose-bright">
-              {@error}
+          <form
+            :if={@sign_in.phase in [:idle, :failed, :done] or match?({:account, _}, @sign_in.target)}
+            id="sign-in-start"
+            phx-submit="sign_in"
+            class="space-y-4"
+          >
+            <p class="text-body text-neutral-600 dark:text-neutral-300">
+              Name it, then sign in with Claude in your browser. Nothing to install and no terminal.
             </p>
             <.field label="Name">
               <input
-                id={"account-name-#{@added}"}
+                id={"sign-in-name-#{@added}"}
                 type="text"
                 name="name"
                 value={@name}
@@ -131,18 +184,49 @@ defmodule LoopyardWeb.AccountsLive do
                 placeholder="personal, work, …"
               />
             </.field>
-            <.field label="Token">
-              <input
-                id={"account-token-#{@added}"}
-                type="password"
-                name="token"
-                value=""
-                class={input_class()}
-                autocomplete="off"
-              />
-            </.field>
-            <.button type="submit" kind={:primary}>Add account</.button>
+            <.button type="submit" kind={:primary}>Sign in with Claude</.button>
           </form>
+          <.sign_in_steps :if={match?({:new, _}, @sign_in.target)} state={@sign_in} />
+
+          <div class="border-t border-black/10 pt-2 dark:border-white/10">
+            <button
+              type="button"
+              phx-click="by_token"
+              aria-expanded={to_string(@by_token)}
+              class="focus-ring flex min-h-11 w-full items-center gap-3 text-left text-body text-neutral-600 md:min-h-9 dark:text-neutral-300"
+            >
+              <span class="flex-1">Paste a token instead</span>
+              <span aria-hidden="true">{if @by_token, do: "⌄", else: "›"}</span>
+            </button>
+            <form :if={@by_token} id="add-account" phx-submit="add" class="space-y-4 pt-2">
+              <p class="text-meta text-neutral-600 dark:text-neutral-300">
+                In a terminal signed in to that account, run
+                <code class="font-mono">claude setup-token</code>
+                and paste what it prints. It stays on this machine, in a file only you can read.
+              </p>
+              <.field label="Name">
+                <input
+                  id={"account-name-#{@added}"}
+                  type="text"
+                  name="name"
+                  value={@name}
+                  class={input_class()}
+                  autocomplete="off"
+                />
+              </.field>
+              <.field label="Token">
+                <input
+                  id={"account-token-#{@added}"}
+                  type="password"
+                  name="token"
+                  value=""
+                  class={input_class()}
+                  autocomplete="off"
+                />
+              </.field>
+              <.button type="submit">Add account</.button>
+            </form>
+          </div>
         </div>
       </:side>
     </.shell>

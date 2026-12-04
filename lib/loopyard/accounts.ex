@@ -56,6 +56,17 @@ defmodule Loopyard.Accounts do
     end
   end
 
+  @doc "Give an account a new token, as after signing in again. Its name and agents stay."
+  def renew(id, token) when is_binary(token) do
+    with %Account{} = account <- get(id),
+         token when byte_size(token) >= 20 <- String.trim(token) do
+      Loopyard.write_private!(token_file(id), token)
+      {:ok, changed(account)}
+    else
+      _ -> :error
+    end
+  end
+
   @doc "Remove an account and its token."
   def remove(id) do
     File.rm(token_file(id))

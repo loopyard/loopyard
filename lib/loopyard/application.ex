@@ -163,6 +163,7 @@ defmodule Loopyard.Application do
           Loopyard.Machines,
           {Registry, keys: :unique, name: Loopyard.Agents.Registry},
           {DynamicSupervisor, name: Loopyard.Agents.Supervisor, strategy: :one_for_one},
+          Loopyard.SignIn,
           LoopyardWeb.Endpoint
         ] ++ local_runner()
 

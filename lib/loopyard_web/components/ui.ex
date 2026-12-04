@@ -448,6 +448,68 @@ defmodule LoopyardWeb.UI do
   def tile_class,
     do: "flex min-w-0 flex-col rounded-lg border border-black/15 p-4 dark:border-white/20"
 
+  attr :state, :map, required: true, doc: "`Loopyard.SignIn.state/0`"
+
+  @doc """
+  The steps of a Claude sign-in under way: open the address, come back with
+  the code. The page it is on handles `sign_in_code` and `sign_in_cancel`.
+  """
+  def sign_in_steps(assigns) do
+    ~H"""
+    <div id="sign-in" class="space-y-4">
+      <p :if={@state.phase == :starting} class="text-body text-neutral-600 dark:text-neutral-300">
+        Asking Claude for a sign-in address…
+      </p>
+      <div :if={@state.phase == :awaiting_code} class="space-y-4">
+        <ol class="space-y-4 text-body">
+          <li>
+            <p class="pb-2">
+              <span class="font-semibold">1.</span> Sign in with Claude. It opens in a new tab.
+            </p>
+            <a href={@state.url} target="_blank" rel="noopener" class={button_class(:primary)}>
+              Open Claude sign-in ↗
+            </a>
+          </li>
+          <li>
+            <p class="pb-2">
+              <span class="font-semibold">2.</span> Claude shows a code at the end. Paste it here.
+            </p>
+            <form id="sign-in-code" phx-submit="sign_in_code" class="flex gap-2">
+              <input
+                type="text"
+                name="code"
+                class={[input_class(), "font-mono"]}
+                aria-label="Code"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+              />
+              <.button type="submit" kind={:primary}>Finish</.button>
+            </form>
+          </li>
+        </ol>
+      </div>
+      <p :if={@state.phase == :exchanging} class="text-body text-neutral-600 dark:text-neutral-300">
+        Checking the code with Claude…
+      </p>
+      <p
+        :if={@state.phase == :failed}
+        role="alert"
+        class="text-body text-brand-rose dark:text-brand-rose-bright"
+      >
+        {@state.error}
+      </p>
+      <.button
+        :if={@state.phase in [:starting, :awaiting_code, :exchanging]}
+        kind={:quiet}
+        phx-click="sign_in_cancel"
+      >
+        Cancel
+      </.button>
+    </div>
+    """
+  end
+
   # --- an agent's status ---
 
   attr :status, :map, required: true

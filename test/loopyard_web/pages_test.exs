@@ -44,8 +44,45 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "shop"
   end
 
+  test "an account is signed in from the page: the address to open, then the code", %{conn: conn} do
+    # Stands in for `claude setup-token`: prints an address, reads a code
+    # ended by a carriage return, prints a token made from it.
+    line =
+      ~S(printf 'Open https://claude.test/oauth/authorize?x=1 \n'; read -d $'\r' code; ) <>
+        ~S(printf 'Your token: sk-ant-oat01-%s-0123456789abcdefghij \n' "$code"; sleep 5)
+
+    Application.put_env(:loopyard, :sign_in_command, ["/bin/bash", "-c", line])
+
+    on_exit(fn ->
+      Application.delete_env(:loopyard, :sign_in_command)
+      Loopyard.SignIn.cancel()
+    end)
+
+    name = "signed-" <> Loopyard.new_id()
+    {:ok, view, _html} = live(conn, "/accounts")
+    view |> form("#sign-in-start", %{name: name}) |> render_submit()
+
+    shows(view, "Open Claude sign-in")
+    assert has_element?(view, "#sign-in a[href='https://claude.test/oauth/authorize?x=1']")
+
+    view |> form("#sign-in-code", %{code: "abc123"}) |> render_submit()
+    shows(view, "Signed in to #{name}.")
+
+    account = Enum.find(Accounts.list(), &(&1.name == name))
+    on_exit(fn -> Accounts.remove(account.id) end)
+    assert {:ok, "sk-ant-oat01-abc123-0123456789abcdefghij"} = Accounts.token(account.id)
+    refute render(view) =~ "sk-ant-oat01"
+
+    # Its own page: renamed there.
+    {:ok, page, _html} = live(conn, "/accounts/#{account.id}")
+    page |> element("button[phx-click=renaming]") |> render_click()
+    page |> form("#rename-account", %{name: name <> "-2"}) |> render_submit()
+    assert Accounts.get(account.id).name == name <> "-2"
+  end
+
   test "an account is added by pasting its token, which is never shown back", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/accounts")
+    view |> element("button[phx-click=by_token]") |> render_click()
     name = "pasted-#{System.unique_integer([:positive])}"
     token = "tok-pasted-" <> String.duplicate("z", 30)
 
