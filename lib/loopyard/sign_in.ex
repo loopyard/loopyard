@@ -82,6 +82,45 @@ defmodule Loopyard.SignIn do
   def handle_call({:code, code}, _from, %{phase: :awaiting_code} = state) do
     code = String.trim(code)
 
+    with [_, port, rest] <-
+           Regex.run(
+             ~r"\Ahttps?://(?:localhost|127\.0\.0\.1):(\d{2,5})(/callback\?[\x21-\x7E]+)\z",
+             code
+           ),
+         :ok <- replay(String.to_integer(port), rest) do
+      {:reply, :ok, %{state | phase: :exchanging, buffer: ""} |> timer(@exchange_ms) |> tell()}
+    else
+      {:error, text} -> {:reply, {:error, text}, state}
+      _ -> typed(code, state)
+    end
+  end
+
+  def handle_call({:code, _code}, _from, state),
+    do: {:reply, {:error, "There is no sign-in waiting for a code."}, state}
+
+  def handle_call(:cancel, _from, state), do: {:reply, :ok, tell(stop(state))}
+
+  # Signing in on another device can end on an address of that device's own
+  # (`localhost:PORT/callback?…`) that nothing there answers: the one waiting
+  # for it is Claude's sign-in on this machine. Pasted here, the same request
+  # is made on this machine, to that port and that path only.
+  defp replay(port, rest) do
+    with {:ok, socket} <- :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false], 3_000),
+         :ok <-
+           :gen_tcp.send(
+             socket,
+             "GET #{rest} HTTP/1.1\r\nHost: localhost:#{port}\r\nConnection: close\r\n\r\n"
+           ) do
+      :gen_tcp.recv(socket, 0, 5_000)
+      :gen_tcp.close(socket)
+      :ok
+    else
+      _ ->
+        {:error, "Nothing on this machine is waiting at that address. Start the sign-in again."}
+    end
+  end
+
+  defp typed(code, state) do
     if code != "" and byte_size(code) <= 2048 and code =~ ~r/\A[\x21-\x7E]+\z/ do
       # The command is a full-screen program reading keys: Enter is a carriage return.
       Port.command(state.port, code <> "\r")
@@ -90,11 +129,6 @@ defmodule Loopyard.SignIn do
       {:reply, {:error, "That does not look like the code Claude shows."}, state}
     end
   end
-
-  def handle_call({:code, _code}, _from, state),
-    do: {:reply, {:error, "There is no sign-in waiting for a code."}, state}
-
-  def handle_call(:cancel, _from, state), do: {:reply, :ok, tell(stop(state))}
 
   @impl true
   def handle_info({port, {:data, data}}, %{port: port} = state) do

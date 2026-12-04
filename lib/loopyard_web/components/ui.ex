@@ -472,7 +472,8 @@ defmodule LoopyardWeb.UI do
           </li>
           <li>
             <p class="pb-2">
-              <span class="font-semibold">2.</span> Claude shows a code at the end. Paste it here.
+              <span class="font-semibold">2.</span>
+              Claude shows a code at the end. Paste it here. If it ends on a page that will not open instead, paste that page's address.
             </p>
             <form id="sign-in-code" phx-submit="sign_in_code" class="flex gap-2">
               <input
