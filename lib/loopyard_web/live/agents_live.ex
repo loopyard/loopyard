@@ -154,7 +154,7 @@ defmodule LoopyardWeb.AgentsLive do
   @impl true
   def render(%{live_action: :browse} = assigns) do
     ~H"""
-    <.shell active={:agents} socket={@socket} flash={@flash} narrow>
+    <.shell active={:agents} socket={@socket} me={assigns[:me]} flash={@flash} narrow>
       <.page_title title="Choose a folder" />
       <nav aria-label="Path" class="flex flex-wrap items-center px-1 pb-3 text-body">
         <span :for={{{name, at}, i} <- Enum.with_index(crumbs(@dir))} class="inline-flex items-center">
@@ -206,7 +206,7 @@ defmodule LoopyardWeb.AgentsLive do
 
   def render(%{live_action: :new} = assigns) do
     ~H"""
-    <.shell active={:agents} socket={@socket} flash={@flash} narrow>
+    <.shell active={:agents} socket={@socket} me={assigns[:me]} flash={@flash} narrow>
       <.page_title title="New agent" />
       <p :if={@accounts == []} class="mb-6 px-3 text-body">
         An agent runs on a Claude account.
@@ -312,7 +312,7 @@ defmodule LoopyardWeb.AgentsLive do
 
   def render(assigns) do
     ~H"""
-    <.shell active={:agents} socket={@socket} flash={@flash}>
+    <.shell active={:agents} socket={@socket} me={assigns[:me]} flash={@flash}>
       <.page_title title="Agents" />
       <p :if={@accounts == []} class="px-3 text-body text-neutral-600 dark:text-neutral-300">
         Start by adding a Claude account. Then make an agent: one conversation with Claude Code, working in a folder on this machine.

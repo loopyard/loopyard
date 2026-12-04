@@ -57,9 +57,20 @@ defmodule LoopyardWeb.AgentLive do
   # The address this page was opened at, so a link made here works from
   # wherever the person is (this Mac's name, a Tailscale address).
   @impl true
-  def handle_params(_params, uri, socket) do
+  def handle_params(params, uri, socket) do
     %URI{scheme: scheme, authority: authority} = URI.parse(uri)
-    {:noreply, assign(socket, origin: "#{scheme}://#{authority}")}
+
+    # One message or command has an address of its own: the page opens on it
+    # and marks it. Only what an item's id in the page can be made of is let
+    # through, since it is written into a style rule.
+    at =
+      case params["item"] do
+        item when is_binary(item) -> if item =~ ~r/\A[A-Za-z0-9_-]+\z/, do: "i-" <> item
+        _ -> nil
+      end
+
+    socket = assign(socket, origin: "#{scheme}://#{authority}", at: at)
+    {:noreply, if(at, do: push_event(socket, "at", %{id: at}), else: socket)}
   end
 
   defp summary(socket, view) do
@@ -179,7 +190,7 @@ defmodule LoopyardWeb.AgentLive do
     if text == "" and images == [] do
       {:noreply, socket}
     else
-      Agents.send_message(socket.assigns.id, text, images)
+      Agents.send_message(socket.assigns.id, text, images, socket.assigns.me)
       {:noreply, push_event(socket, "sent", %{})}
     end
   end
@@ -284,6 +295,7 @@ defmodule LoopyardWeb.AgentLive do
     ~H"""
     <.focus
       socket={@socket}
+      me={assigns[:me]}
       current={@id}
       back={~p"/"}
       back_label="All agents"
@@ -310,7 +322,7 @@ defmodule LoopyardWeb.AgentLive do
         <div
           :if={@panel}
           id="panel"
-          class="max-h-96 overflow-y-auto border-t border-black/10 bg-brand-paper-shade xl:hidden dark:border-white/10 dark:bg-brand-ink-raised"
+          class="max-h-96 overflow-y-auto bg-brand-paper-shade xl:hidden dark:bg-brand-ink-raised"
         >
           <div class="mx-auto max-w-3xl">
             <.about
@@ -348,10 +360,14 @@ defmodule LoopyardWeb.AgentLive do
           editing={@editing}
         />
       </:side>
+      <style :if={@at}>
+        #<%= @at %> { outline: 2px solid var(--focus-ring-color); outline-offset: 6px; border-radius: 12px; }
+      </style>
       <.items
         id="items"
         items={@streams.items}
         base={~p"/agents/#{@id}"}
+        link
         accounts={@accounts}
         open={@open}
       >
@@ -365,7 +381,7 @@ defmodule LoopyardWeb.AgentLive do
           phx-change="validate"
           phx-submit="send"
           data-agent={@id}
-          class="flex-none border-t border-black/10 bg-brand-paper pb-safe dark:border-white/10 dark:bg-brand-ink"
+          class="flex-none bg-brand-paper pb-safe dark:bg-brand-ink"
         >
           <div class="mx-auto max-w-3xl px-3 pt-2">
             <div :if={@uploads.images.entries != []} class="flex flex-wrap gap-2 pb-2">
@@ -398,7 +414,7 @@ defmodule LoopyardWeb.AgentLive do
             Images can be dropped anywhere on it (LiveView's own drop target). --%>
             <div
               phx-drop-target={@uploads.images.ref}
-              class="rounded-xl border border-black/15 bg-white focus-within:border-brand-iris dark:border-white/20 dark:bg-brand-ink-raised"
+              class="rounded-xl bg-black/5 focus-within:ring-2 focus-within:ring-brand-iris/40 dark:bg-white/10"
             >
               <div id="composer-box" phx-update="ignore">
                 <textarea
@@ -521,7 +537,7 @@ defmodule LoopyardWeb.AgentLive do
               href={link_to(@origin, @links[task.tool])}
               target="_blank"
               rel="noopener"
-              class="focus-ring flex min-h-11 items-center gap-2 border-t border-black/10 px-3 py-1 font-mono text-meta text-brand-iris hover:bg-black/5 md:min-h-9 dark:border-white/10 dark:text-brand-iris-bright dark:hover:bg-white/10"
+              class="focus-ring flex min-h-11 items-center gap-2 px-3 py-1 font-mono text-meta text-brand-iris hover:bg-black/5 md:min-h-9 dark:text-brand-iris-bright dark:hover:bg-white/10"
             >
               <span class="min-w-0 flex-1 truncate">{link_to(@origin, @links[task.tool])}</span>
               <span aria-hidden="true">↗</span>

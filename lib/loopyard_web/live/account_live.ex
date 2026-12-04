@@ -115,7 +115,7 @@ defmodule LoopyardWeb.AccountLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <.shell active={:accounts} socket={@socket} flash={@flash}>
+    <.shell active={:accounts} socket={@socket} me={assigns[:me]} flash={@flash}>
       <p class="px-3 pb-2 text-meta">
         <.link navigate={~p"/accounts"} class="text-neutral-500 hover:underline dark:text-neutral-400">
           ‹ Accounts

@@ -166,7 +166,7 @@ defmodule Loopyard.Agents do
   end
 
   @doc "Say something to an agent. `images` are `%{media_type:, data:}` with base64 data."
-  def send_message(id, text, images \\ []), do: call(id, {:send, text, images})
+  def send_message(id, text, images \\ [], by \\ nil), do: call(id, {:send, text, images, by})
 
   @doc "Stop what Claude is doing now; the conversation stays."
   def interrupt(id), do: call(id, :interrupt)

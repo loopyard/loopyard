@@ -12,7 +12,7 @@ defmodule LoopyardWeb.PagesTest do
   @endpoint LoopyardWeb.Endpoint
 
   setup do
-    {:ok, conn: build_conn()}
+    {:ok, conn: Plug.Test.init_test_session(build_conn(), %{"name" => "Pat"})}
   end
 
   defp open_agent(conn, ctx, attrs \\ %{}) do
@@ -25,6 +25,35 @@ defmodule LoopyardWeb.PagesTest do
 
   defp shows(view, what),
     do: eventually(fn -> render(view) =~ what end, "the page showing #{inspect(what)}")
+
+  test "a browser is asked its name once, then goes where it was going" do
+    conn = get(build_conn(), "/fleet")
+    assert redirected_to(conn) == "/hello"
+    assert html_response(get(conn, "/hello"), 200) =~ "What should we call you?"
+
+    conn = post(conn, "/hello", %{"name" => "  Ana  "})
+    assert redirected_to(conn) == "/fleet"
+    assert Plug.Conn.get_session(conn, "name") == "Ana"
+  end
+
+  test "the left column says who is here and which agent they have open, and a message says who typed it",
+       %{conn: conn} = ctx do
+    agent = agent(ctx, %{"name" => "billing"})
+    {:ok, view, _html} = live(conn, "/agents/#{agent.id}")
+    {:ok, other, _html} = live(conn, "/fleet")
+    shows(other, "Here now")
+    eventually(fn -> other |> element("#people") |> render() =~ "billing" end)
+    assert other |> element("#people") |> render() =~ "Pat"
+
+    view |> form("#composer", %{"text" => "hello there"}) |> render_submit()
+    shows(view, "hello there")
+    assert render(view) =~ "Pat"
+
+    # The message links to itself, and its address opens the page marked on it.
+    [_, path] = Regex.run(~r{href="(/agents/#{agent.id}/items/[\w-]+)"}, render(view))
+    {:ok, _at, html} = live(conn, path)
+    assert html =~ "outline: 2px solid"
+  end
 
   test "every page renders", %{conn: conn} = ctx do
     agent(ctx, %{"name" => "billing", "group" => "shop"})

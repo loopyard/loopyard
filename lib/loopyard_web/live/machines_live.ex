@@ -153,7 +153,7 @@ defmodule LoopyardWeb.MachinesLive do
       )
 
     ~H"""
-    <.shell active={:machines} socket={@socket} flash={@flash}>
+    <.shell active={:machines} socket={@socket} me={assigns[:me]} flash={@flash}>
       <p class="px-3 pb-2 text-meta">
         <.link navigate={~p"/machines"} class="text-neutral-500 hover:underline dark:text-neutral-400">
           ‹ Machines
@@ -237,7 +237,7 @@ defmodule LoopyardWeb.MachinesLive do
 
   def render(%{live_action: :new} = assigns) do
     ~H"""
-    <.shell active={:machines} socket={@socket} flash={@flash} narrow>
+    <.shell active={:machines} socket={@socket} me={assigns[:me]} flash={@flash} narrow>
       <p class="px-3 pb-2 text-meta">
         <.link navigate={~p"/machines"} class="text-neutral-500 hover:underline dark:text-neutral-400">
           ‹ Machines
@@ -291,7 +291,7 @@ defmodule LoopyardWeb.MachinesLive do
 
   def render(assigns) do
     ~H"""
-    <.shell active={:machines} socket={@socket} flash={@flash}>
+    <.shell active={:machines} socket={@socket} me={assigns[:me]} flash={@flash}>
       <.page_title title="Machines" />
       <ul class={tiles_class()}>
         <li :for={m <- @machines} class="min-w-0" id={"machine-" <> m.machine.id}>

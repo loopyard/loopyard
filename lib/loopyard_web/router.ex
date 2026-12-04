@@ -19,6 +19,7 @@ defmodule LoopyardWeb.Router do
   # The owner's pages, behind the password once one is set.
   pipeline :owner do
     plug :gate
+    plug :named
   end
 
   # Following one agent with a watch link: the token in the address is the
@@ -46,11 +47,15 @@ defmodule LoopyardWeb.Router do
   scope "/", LoopyardWeb do
     pipe_through [:page, :owner]
 
-    live_session :app do
+    get "/hello", HelloController, :ask
+    post "/hello", HelloController, :name
+
+    live_session :app, on_mount: LoopyardWeb.Me do
       live "/", AgentsLive, :index
       live "/agents/new", AgentsLive, :new
       live "/agents/new/browse", AgentsLive, :browse
       live "/agents/:id", AgentLive, :show
+      live "/agents/:id/items/:item", AgentLive, :show
       live "/agents/:id/tasks/:task", TaskLive, :show
       live "/fleet", FleetLive, :index
       live "/accounts", AccountsLive, :index
@@ -66,6 +71,23 @@ defmodule LoopyardWeb.Router do
 
   # The one front door: once a password is set (`loopyard server password`),
   # every page asks for it. The user name is not looked at.
+  # Past the door, a browser says once what to call its person.
+  defp named(conn, _opts) do
+    cond do
+      conn.request_path == "/hello" or get_session(conn, "name") ->
+        conn
+
+      conn.method == "GET" ->
+        conn
+        |> put_session("back", conn.request_path)
+        |> Phoenix.Controller.redirect(to: "/hello")
+        |> halt()
+
+      true ->
+        conn |> Phoenix.Controller.redirect(to: "/hello") |> halt()
+    end
+  end
+
   defp gate(conn, _opts) do
     if Loopyard.Password.set?() do
       with {_user, password} <- Plug.BasicAuth.parse_basic_auth(conn),

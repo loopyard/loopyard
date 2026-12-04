@@ -108,7 +108,7 @@ defmodule LoopyardWeb.AccountsLive do
   @impl true
   def render(%{live_action: :new} = assigns) do
     ~H"""
-    <.shell active={:accounts} socket={@socket} flash={@flash} narrow>
+    <.shell active={:accounts} socket={@socket} me={assigns[:me]} flash={@flash} narrow>
       <p class="px-3 pb-2 text-meta">
         <.link navigate={~p"/accounts"} class="text-neutral-500 hover:underline dark:text-neutral-400">
           ‹ Accounts
@@ -147,7 +147,7 @@ defmodule LoopyardWeb.AccountsLive do
         </form>
         <.sign_in_steps :if={match?({:new, _}, @sign_in.target)} state={@sign_in} />
 
-        <div class="border-t border-black/10 pt-2 dark:border-white/10">
+        <div class="pt-6">
           <button
             type="button"
             phx-click="by_token"
@@ -193,7 +193,7 @@ defmodule LoopyardWeb.AccountsLive do
 
   def render(assigns) do
     ~H"""
-    <.shell active={:accounts} socket={@socket} flash={@flash}>
+    <.shell active={:accounts} socket={@socket} me={assigns[:me]} flash={@flash}>
       <.page_title title="Accounts" />
       <p :if={@accounts == []} class="px-3 pb-6 text-body text-neutral-600 dark:text-neutral-300">
         No accounts yet. Add each Claude subscription once; agents can then run on any of them, and move between them.

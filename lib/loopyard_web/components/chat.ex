@@ -12,6 +12,7 @@ defmodule LoopyardWeb.Chat do
   attr :watching, :boolean, default: false, doc: "show, with nothing to press"
   attr :accounts, :list, default: []
   attr :open, :boolean, default: false, doc: "show what each tool was given and gave back"
+  attr :link, :boolean, default: false, doc: "each message and command links to itself"
   slot :inner_block, doc: "what to say while there is nothing"
 
   @doc "A run of items, newest last, kept up to date in place."
@@ -25,7 +26,14 @@ defmodule LoopyardWeb.Chat do
         {render_slot(@inner_block)}
       </p>
       <div :for={{dom_id, item} <- @items} id={dom_id}>
-        <.item item={item} base={@base} watching={@watching} accounts={@accounts} open={@open} />
+        <.item
+          item={item}
+          base={@base}
+          watching={@watching}
+          accounts={@accounts}
+          open={@open}
+          at={@link && "#{@base}/items/#{String.replace_prefix(dom_id, "i-", "")}"}
+        />
       </div>
     </div>
     """
@@ -39,10 +47,15 @@ defmodule LoopyardWeb.Chat do
   attr :watching, :boolean, default: false
   attr :accounts, :list, default: []
   attr :open, :boolean, default: false
+  attr :at, :any, default: nil, doc: "this item's own address, when it is to link to itself"
 
   def item(%{item: %{kind: :user}} = assigns) do
     ~H"""
     <div class="rounded-xl bg-brand-iris-wash px-4 py-3 dark:bg-brand-iris-wash-dark">
+      <.here :if={@at} at={@at} what="message" class="float-right -mr-2 -mt-1 ml-2 h-8" />
+      <p :if={@item[:by]} class="pb-1 text-meta font-semibold text-neutral-600 dark:text-neutral-300">
+        {@item.by}
+      </p>
       <p :if={@item.text != ""} class="whitespace-pre-wrap break-words text-body">{@item.text}</p>
       <.images images={@item.images} base={@base} />
     </div>
@@ -71,7 +84,7 @@ defmodule LoopyardWeb.Chat do
     <div class={nested(@item)}>
       <details
         open={assigns[:open]}
-        class="group rounded-lg border border-black/10 dark:border-white/10"
+        class="group rounded-lg bg-black/[.04] dark:bg-white/[.07]"
       >
         <summary class="focus-ring flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-meta">
           <.tool_mark status={@item.status} />
@@ -79,8 +92,9 @@ defmodule LoopyardWeb.Chat do
           <span class="min-w-0 flex-1 truncate text-neutral-500 dark:text-neutral-400">{tool_line(
             @item
           )}</span>
+          <.here :if={assigns[:at]} at={@at} what="command" class="-mr-2 min-h-11" />
         </summary>
-        <div class="space-y-2 border-t border-black/10 p-3 dark:border-white/10">
+        <div class="space-y-2 px-3 pb-3">
           <pre class="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-meta">{tool_input(@item)}</pre>
           <pre
             :if={@item.output not in [nil, ""]}
@@ -170,7 +184,7 @@ defmodule LoopyardWeb.Chat do
 
   def item(%{item: %{kind: :question}} = assigns) do
     ~H"""
-    <div class="rounded-xl border border-black/10 px-4 py-3 dark:border-white/10">
+    <div class="rounded-xl bg-black/[.04] px-4 py-3 dark:bg-white/[.07]">
       <p :for={question <- @item.questions} class="text-body">
         <span class="text-neutral-500 dark:text-neutral-400">{question["question"]}</span>
         <span class="font-medium">{@item.answers[question["question"]] || closed(@item.status)}</span>
@@ -185,7 +199,7 @@ defmodule LoopyardWeb.Chat do
       "rounded-xl p-4",
       if(@item.status == :open,
         do: "border-2 border-brand-flame/60",
-        else: "border border-black/10 dark:border-white/10"
+        else: "bg-black/[.04] dark:bg-white/[.07]"
       )
     ]}>
       <p class="text-body">
@@ -259,6 +273,28 @@ defmodule LoopyardWeb.Chat do
     do: ~H|<span class="flex-none text-neutral-400" aria-label="Interrupted">–</span>|
 
   # What a sub-agent did sits under the call that started it, set in.
+  attr :at, :string, required: true
+  attr :what, :string, required: true
+  attr :class, :string, default: nil
+
+  # Pressing it puts this item's address in the address bar, to copy and send.
+  defp here(assigns) do
+    ~H"""
+    <.link
+      patch={@at}
+      aria-label={"Link to this " <> @what}
+      title={"Link to this " <> @what}
+      class={[
+        "focus-ring tap-target inline-flex w-8 flex-none items-center justify-center text-meta",
+        "text-neutral-400 hover:text-brand-iris dark:text-neutral-500 dark:hover:text-brand-iris-bright",
+        @class
+      ]}
+    >
+      #
+    </.link>
+    """
+  end
+
   defp nested(%{parent: parent}) when is_binary(parent),
     do: "ml-3 border-l-2 border-brand-iris-soft/50 pl-3"
 

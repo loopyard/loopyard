@@ -158,8 +158,11 @@ defmodule Loopyard.Agents.Server do
     {:reply, reply, state}
   end
 
-  def handle_call({:send, text, images}, _from, state) do
-    state = %{state | at: Loopyard.now()} |> say(Claude.user(text, images)) |> publish()
+  # `by` is who typed it, where the page knows: kept beside the message in the
+  # log, never sent to Claude.
+  def handle_call({:send, text, images, by}, _from, state) do
+    extra = if is_binary(by), do: %{"by" => by}, else: %{}
+    state = %{state | at: Loopyard.now()} |> say(Claude.user(text, images), extra) |> publish()
     {:reply, :ok, state}
   end
 
@@ -520,7 +523,7 @@ defmodule Loopyard.Agents.Server do
 
   # A message for Claude that must not be lost: recorded first, sent now if a
   # process is up, otherwise kept and sent as soon as one is.
-  defp say(state, message, extra \\ %{}) do
+  defp say(state, message, extra) do
     stored = Map.merge(%{"k" => "in", "m" => Artifacts.externalize(state.id, message)}, extra)
 
     if alive?(state),

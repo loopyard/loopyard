@@ -173,6 +173,7 @@ defmodule Loopyard.Claude.Reader do
             kind: :user,
             text: text(content),
             images: images(content),
+            by: entry["by"],
             at: entry["t"]
           }
 

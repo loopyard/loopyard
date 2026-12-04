@@ -616,8 +616,41 @@ browser at 375 px wide. No real phone has been used yet.
 | E4 | Continuity: start a long task, close the browser, reconnect; no lost output, no second execution. | **Passed for a mothership restart.** Real run: the mothership was down about 50 s while Claude finished a command; the answer it printed meanwhile arrived once, from the same process, and the open page reconnected and showed it. Tests cover a dropped link and a killed agent server. Restarting the runner ends its processes; the next message resumes the session (real run). |
 | E5 | Account move: two accounts, drain and move mid-task, move while idle, move after a forced stop. | **Passed across two real accounts, with a stand-in for the second one's token.** Real run: four moves of one conversation between the two accounts (between turns with background work, "Move now" mid-command, with a note mid-command), on Sonnet then Opus; the task was finished and the session never had to be rebuilt. See [Resume across accounts](#resume-across-accounts). Tests cover the same moves plus an account out of quota and a session that cannot be resumed. Not done: the second account through its own token, and an account that is really out of quota. |
 
+**A message or a command has an address.** `/agents/:id/items/:item` is the
+agent's page opened on one item: the server writes one style rule that marks
+it and tells the page to show it instead of the newest. Each of a person's
+messages and each tool row carries a `#` that goes to that address, so the
+address bar holds the link to send; nothing is copied by script. A sub-agent
+or background command still has its fuller page at `/agents/:id/tasks/:tool`.
+
+**People are a name, not an account.** The first time a browser comes in
+(past the password, if one is set) it is asked what to call its person, on
+`/hello`, a plain form that puts the name in the browser's session. There is
+nothing to sign up for and nothing to check: the front door decides who gets
+in, the name only says who is who among them. Every page gets it as `@me`
+(`LoopyardWeb.Me`, an `on_mount` of the live session).
+
+**Who is here is Phoenix Presence.** Each page's left column (`RailLive`)
+tracks its browser's name with the agent it has open, and shows "Here now":
+everyone with Loopyard open and the agents they are looking at. A message
+sent from the page is logged with who typed it (`"by"` in the log entry, never
+sent to Claude) and shown with that name. Sharing an agent is sharing its
+address.
+
+**Tone separates, lines do not.** Columns, headers, groups of rows, tiles,
+tool rows, buttons and the message box are told apart by a fill, not by a
+border. The borders left mean something: the dashed tile is an empty place to
+add, the flame outline is something waiting for a person, the edge of a
+picture is the picture's.
+
 ## Known gaps
 
+- **Who is here does not show on a phone.** It lives in the left column, which
+  a phone does not have.
+- **A name is whatever was typed.** Two people can take the same name, and
+  anyone inside can prompt any agent, on whatever account it runs on. Whose
+  Claude account an agent may spend is still the owner's to arrange.
+- **Messages sent before names existed say nobody typed them.**
 - **The second account has no token yet.** Until `claude setup-token` is run
   for it and pasted on the Accounts page, it cannot be used from the product.
 - **A move does not change the model.** If the other account cannot run the

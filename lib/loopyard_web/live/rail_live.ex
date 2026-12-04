@@ -7,13 +7,23 @@ defmodule LoopyardWeb.RailLive do
   use LoopyardWeb, :live_view
 
   alias Loopyard.Agents
+  alias LoopyardWeb.Presence
 
   @impl true
   def mount(_params, session, socket) do
-    if connected?(socket), do: Agents.subscribe()
+    me = session["me"]
 
-    {:ok, socket |> assign(active: session["active"], current: session["current"]) |> load(),
-     layout: false}
+    if connected?(socket) do
+      Agents.subscribe()
+      Presence.subscribe()
+      if me, do: Presence.here(me, session["current"])
+    end
+
+    {:ok,
+     socket
+     |> assign(active: session["active"], current: session["current"], me: me)
+     |> assign(people: Presence.people())
+     |> load(), layout: false}
   end
 
   defp load(socket) do
@@ -34,7 +44,15 @@ defmodule LoopyardWeb.RailLive do
     {:noreply, update(socket, :statuses, &Map.put(&1, id, status))}
   end
 
+  def handle_info(%{event: "presence_diff"}, socket),
+    do: {:noreply, assign(socket, people: Presence.people())}
+
   def handle_info(_changed, socket), do: {:noreply, load(socket)}
+
+  # "Ana · api, website": who, and the agents they have open.
+  defp looking_at(ids, agents) do
+    agents |> Enum.filter(&(&1.id in ids)) |> Enum.map_join(", ", & &1.name)
+  end
 
   defp chime(nil, _now), do: nil
   defp chime(%{waiting: false}, %{waiting: true}), do: "ask"
@@ -105,7 +123,31 @@ defmodule LoopyardWeb.RailLive do
         </ul>
       </section>
       <%!-- Sound is this browser's own choice, kept in it; the hook words the button. --%>
-      <div class="mt-auto pt-6">
+      <section :if={@people != []} class="mt-auto pt-6" id="people">
+        <.group_label label="Here now" />
+        <ul class="space-y-px">
+          <li :for={{name, ids} <- @people}>
+            <.link
+              href={name == @me && "/hello"}
+              title={name == @me && "Change your name"}
+              class={[row_class(false), "gap-2", name != @me && "pointer-events-none"]}
+            >
+              <span class="h-2 w-2 flex-none rounded-full bg-brand-moss dark:bg-brand-moss-bright"></span>
+              <span class="min-w-0 truncate">{name}</span>
+              <span
+                :if={name == @me}
+                class="flex-none text-meta text-neutral-500 dark:text-neutral-400"
+              >
+                you
+              </span>
+              <span class="min-w-0 flex-1 truncate text-right text-meta text-neutral-500 dark:text-neutral-400">
+                {looking_at(ids, @agents)}
+              </span>
+            </.link>
+          </li>
+        </ul>
+      </section>
+      <div class={if @people == [], do: "mt-auto pt-6", else: "pt-4"}>
         <button
           type="button"
           id="sound"

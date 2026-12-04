@@ -12,6 +12,7 @@ defmodule LoopyardWeb.UI do
 
   attr :active, :atom, required: true
   attr :socket, :any, required: true
+  attr :me, :any, default: nil, doc: "the name this browser goes by"
   attr :flash, :map, default: %{}
   attr :narrow, :boolean, default: false, doc: "a form: lines no longer than reading width"
   slot :inner_block, required: true
@@ -26,9 +27,9 @@ defmodule LoopyardWeb.UI do
   def shell(assigns) do
     ~H"""
     <div class="flex h-dvh">
-      <.rail socket={@socket} active={@active} />
+      <.rail socket={@socket} me={@me} active={@active} />
       <div class="flex min-w-0 flex-1 flex-col">
-        <header class="z-20 flex-none border-b border-black/10 bg-brand-paper safe-area-top md:hidden dark:border-white/10 dark:bg-brand-ink">
+        <header class="z-20 flex-none bg-brand-paper safe-area-top md:hidden dark:bg-brand-ink">
           <nav class="flex h-14 items-center justify-between px-3" aria-label="Loopyard">
             <.place to="/" on={@active == :agents}>Agents</.place>
             <.place to="/fleet" on={@active == :fleet}>Fleet</.place>
@@ -45,7 +46,7 @@ defmodule LoopyardWeb.UI do
           </main>
           <aside
             :if={@side != []}
-            class="px-3 pb-16 xl:w-96 xl:flex-none xl:overflow-y-auto xl:border-l xl:border-black/10 xl:bg-brand-paper-shade xl:pt-6 dark:xl:border-white/10 dark:xl:bg-brand-ink-raised"
+            class="px-3 pb-16 xl:w-96 xl:flex-none xl:overflow-y-auto xl:bg-brand-paper-shade xl:pt-6 dark:xl:bg-brand-ink-raised"
           >
             {render_slot(@side)}
           </aside>
@@ -56,17 +57,22 @@ defmodule LoopyardWeb.UI do
   end
 
   attr :socket, :any, required: true
+  attr :me, :any, default: nil
   attr :active, :atom, default: nil
   attr :current, :string, default: nil
 
   # The left column, from a tablet's width up.
   defp rail(assigns) do
     ~H"""
-    <aside class="hidden w-72 flex-none flex-col overflow-y-auto overscroll-contain border-r border-black/10 bg-brand-paper-shade safe-area-top md:flex dark:border-white/10 dark:bg-brand-ink-raised">
+    <aside class="hidden w-72 flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top md:flex dark:bg-brand-ink-raised">
       {Phoenix.Component.live_render(@socket, LoopyardWeb.RailLive,
         id: "rail",
         container: {:div, class: "flex min-h-full flex-col"},
-        session: %{"active" => @active && to_string(@active), "current" => @current}
+        session: %{
+          "active" => @active && to_string(@active),
+          "current" => @current,
+          "me" => @me
+        }
       )}
     </aside>
     """
@@ -84,6 +90,7 @@ defmodule LoopyardWeb.UI do
   slot :inner_block, required: true
   slot :foot, doc: "pinned to the bottom"
   attr :socket, :any, default: nil, doc: "given, the rail is the left column"
+  attr :me, :any, default: nil, doc: "the name this browser goes by"
   attr :current, :string, default: nil, doc: "the agent this page is about, for the rail"
   slot :side, doc: "a column on the right, on a wide screen: about what is in the middle"
 
@@ -97,9 +104,9 @@ defmodule LoopyardWeb.UI do
     way to the left column is the ‹, its way to the right one is the page's
     own. Each column scrolls by itself; the window never does. --%>
     <div class="flex h-dvh">
-      <.rail :if={@socket} socket={@socket} current={@current} />
+      <.rail :if={@socket} socket={@socket} me={@me} current={@current} />
       <div class="flex min-w-0 flex-1 flex-col">
-        <header class="z-20 flex-none border-b border-black/10 bg-brand-paper safe-area-top dark:border-white/10 dark:bg-brand-ink">
+        <header class="z-20 flex-none bg-brand-paper safe-area-top dark:bg-brand-ink">
           <div class="mx-auto flex min-h-14 max-w-3xl items-center gap-1 px-1">
             <.link
               :if={@back}
@@ -144,7 +151,7 @@ defmodule LoopyardWeb.UI do
       </div>
       <aside
         :if={@side != []}
-        class="hidden w-80 flex-none flex-col overflow-y-auto overscroll-contain border-l border-black/10 bg-brand-paper-shade safe-area-top xl:flex dark:border-white/10 dark:bg-brand-ink-raised"
+        class="hidden w-80 flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top xl:flex dark:bg-brand-ink-raised"
       >
         {render_slot(@side)}
       </aside>
@@ -168,7 +175,7 @@ defmodule LoopyardWeb.UI do
   """
   def going(assigns) do
     ~H"""
-    <div :if={@going != []} id="going" class="border-t border-black/10 dark:border-white/10">
+    <div :if={@going != []} id="going" class="">
       <ul class="mx-auto max-w-3xl px-1">
         <li :for={task <- @going}>
           <.link
@@ -306,11 +313,11 @@ defmodule LoopyardWeb.UI do
       "focus-ring inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-body font-medium disabled:opacity-50 md:min-h-9 md:px-3",
       kind == :primary && "bg-brand-iris text-white hover:bg-brand-iris-deep",
       kind == :plain &&
-        "border border-black/15 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10",
+        "bg-black/5 hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/15",
       kind == :quiet &&
         "text-neutral-600 hover:bg-black/5 dark:text-neutral-300 dark:hover:bg-white/10",
       kind == :danger &&
-        "border border-brand-rose/40 text-brand-rose hover:bg-rose-50 dark:text-brand-rose-bright dark:hover:bg-rose-950/40"
+        "bg-brand-rose/10 text-brand-rose hover:bg-brand-rose/15 dark:text-brand-rose-bright"
     ]
   end
 
@@ -378,8 +385,7 @@ defmodule LoopyardWeb.UI do
 
   @doc "A box of rows with a line between them: a list to pick from, a set of cards' frame."
   def box_class,
-    do:
-      "divide-y divide-black/10 overflow-hidden rounded-lg border border-black/15 dark:divide-white/10 dark:border-white/20"
+    do: "overflow-hidden rounded-lg bg-black/[.04] dark:bg-white/[.07]"
 
   attr :class, :string, default: "h-5 w-5"
 
@@ -400,7 +406,7 @@ defmodule LoopyardWeb.UI do
   @doc "The classes of a text input or select, so every one looks the same."
   def input_class,
     do:
-      "focus-ring block min-h-11 w-full rounded-lg border border-black/15 bg-white px-3 text-body md:min-h-9 dark:border-white/20 dark:bg-brand-ink-raised"
+      "focus-ring block min-h-11 w-full rounded-lg border-0 bg-black/5 px-3 text-body md:min-h-9 dark:bg-white/10"
 
   attr :window, :map, required: true
 
@@ -463,7 +469,7 @@ defmodule LoopyardWeb.UI do
 
   @doc "One tile of that grid."
   def tile_class,
-    do: "flex min-w-0 flex-col rounded-lg border border-black/15 p-4 dark:border-white/20"
+    do: "flex min-w-0 flex-col rounded-lg p-4 bg-black/[.04] dark:bg-white/[.07]"
 
   attr :state, :map, required: true, doc: "`Loopyard.SignIn.state/0`"
 

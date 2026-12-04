@@ -22,6 +22,11 @@ Hooks.Scroll = {
     // An image that finishes loading makes the page taller.
     el.addEventListener("load", () => { if (this.pinned) bottom() }, true)
     this.handleEvent("sent", () => { this.pinned = true; bottom() })
+    // Opened at one message's own address: show that one, not the newest.
+    this.handleEvent("at", ({id}) => {
+      const item = document.getElementById(id)
+      if (item) { this.pinned = false; item.scrollIntoView({block: "nearest"}) }
+    })
     bottom()
   },
   destroyed() { this.observer.disconnect() }

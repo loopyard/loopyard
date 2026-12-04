@@ -216,7 +216,7 @@ defmodule LoopyardWeb.FleetLive do
       )
 
     ~H"""
-    <.shell active={:fleet} socket={@socket} flash={@flash}>
+    <.shell active={:fleet} socket={@socket} me={assigns[:me]} flash={@flash}>
       <.page_title title="Fleet" />
 
       <dl id="fleet-figures" class="grid grid-cols-2 gap-x-4 gap-y-4 px-3 lg:grid-cols-4">
