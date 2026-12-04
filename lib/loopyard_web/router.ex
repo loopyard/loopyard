@@ -36,6 +36,13 @@ defmodule LoopyardWeb.Router do
     get "/:token/artifacts/:sha", ArtifactController, :watch
   end
 
+  # What another machine fetches to join: a script and the program. No
+  # secrets in either, so no password; see `InstallController`.
+  scope "/", LoopyardWeb do
+    get "/install.sh", InstallController, :script
+    get "/download/:file", InstallController, :download
+  end
+
   scope "/", LoopyardWeb do
     pipe_through [:page, :owner]
 
@@ -49,6 +56,7 @@ defmodule LoopyardWeb.Router do
       live "/accounts", AccountsLive, :index
       live "/accounts/:id", AccountLive, :show
       live "/machines", MachinesLive, :index
+      live "/machines/:id", MachinesLive, :show
     end
 
     get "/agents/:id/artifacts/:sha", ArtifactController, :show

@@ -80,6 +80,24 @@ defmodule LoopyardWeb.PagesTest do
     assert Accounts.get(account.id).name == name <> "-2"
   end
 
+  test "another machine joins with one line: the script is served, and the build if there is one",
+       %{conn: conn} do
+    script = conn |> get("/install.sh") |> response(200)
+    assert script =~ "uname -s"
+    assert script =~ "/download/loopyard-$os-$arch"
+    assert script =~ "runner start --url"
+    refute script =~ "token="
+
+    assert conn |> get("/download/loopyard-plan9-arm64") |> response(404)
+    assert conn |> get("/download/..%2F..%2Fpassword") |> response(404)
+
+    file = Loopyard.path(["downloads", "loopyard-linux-x86_64"])
+    File.mkdir_p!(Path.dirname(file))
+    File.write!(file, "a build")
+    on_exit(fn -> File.rm(file) end)
+    assert conn |> get("/download/loopyard-linux-x86_64") |> response(200) == "a build"
+  end
+
   test "an account is added by pasting its token, which is never shown back", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/accounts")
     view |> element("button[phx-click=by_token]") |> render_click()
@@ -242,7 +260,7 @@ defmodule LoopyardWeb.PagesTest do
     html = view |> form("#add-machine", %{name: name}) |> render_submit()
     # The address the page was opened at is the one the runner is told to dial.
     # The token is shown beside the command, never as part of it.
-    assert html =~ "loopyard runner start --url http://www.example.com --name #{name}"
+    assert html =~ "curl -fsSL http://www.example.com/install.sh | sh -s -- #{name}"
     assert html =~ ~s(id="join-token")
     # The box is replaced, so the name does not sit there to be added twice.
     refute view |> element("#add-machine input[name=name]") |> render() == box
@@ -271,8 +289,8 @@ defmodule LoopyardWeb.PagesTest do
     on_exit(fn -> Machines.remove(machine.id) end)
 
     row = fn ->
-      {:ok, view, _html} = live(conn, "/machines")
-      view |> element("#machine-#{machine.id}") |> render()
+      {:ok, _view, html} = live(conn, "/machines/#{machine.id}")
+      html
     end
 
     Machines.attach(machine.id, self(), %{"screen_capture" => true}, [])
