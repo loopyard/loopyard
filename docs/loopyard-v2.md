@@ -607,6 +607,19 @@ machines each end in a dashed tile that opens the form on a screen of its own
 (`/agents/new`, `/accounts/new`, `/machines/new`). The right column is kept
 for pages about one thing: an agent, an account, a machine.
 
+**A message typed while Claude works goes to Claude at once** (2026-12-05,
+replacing "what waits goes together" for the mid-turn case). Claude Code
+takes a message typed mid-turn at its next step; Loopyard used to hold it
+until the turn ended, which stacked "Waiting" cards and answered later. Now
+it is written to the process straight away and shown in the conversation
+where it was sent. It can no longer be taken back. Messages still wait, with
+their X and "Send now", only when no process can be reached (none running
+yet, or the machine away). The message box is a card: the text, and under it
+a paperclip and a round Send that is grey while the box is empty and filled
+once it is not (CSS `:placeholder-shown`, no script). Tool calls one after
+another are drawn as one block with hairlines between (`data-kind` on each
+item and three rules in `app.css`).
+
 **A page left open across an upgrade reloads itself.** It reconnects to the
 new server and is sent the new markup while still holding the old
 stylesheet, so it draws wrong (Brad, 2026-12-05: the bar's three columns

@@ -177,13 +177,12 @@ defmodule Loopyard.Agents.Server do
         message = Claude.user(text, images)
         state = %{state | at: Loopyard.now()}
 
-        # Mid-turn it is kept here, not handed to Claude: what Claude holds
-        # cannot be taken back, what is kept here can (`:unsend`), or can be
-        # handed over at once (`:send_now`). It goes when the turn ends.
-        state =
-          if alive?(state) and state.phase == :working,
-            do: record(state, Map.merge(stored(state, message, extra), %{"d" => false})),
-            else: say(state, message, extra)
+        # Mid-turn it goes to Claude at once, as Claude Code itself takes a
+        # message typed while it works: Claude reads it at its next step. It
+        # used to be kept here until the turn ended, which made a stack of
+        # waiting messages and a slower answer (Brad, 2026-12-05). What
+        # cannot reach a process (none running, machine away) still waits.
+        state = say(state, message, extra)
 
         {:reply, :ok, publish(state)}
     end

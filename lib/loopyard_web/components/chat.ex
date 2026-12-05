@@ -28,7 +28,8 @@ defmodule LoopyardWeb.Chat do
         {render_slot(@inner_block)}
       </p>
       <%!-- A message taken back before it was sent keeps its place, unseen. --%>
-      <div :for={{dom_id, item} <- @items} id={dom_id} hidden={item[:gone]}>
+      <%!-- `data-kind` lets the stylesheet join a run of tool calls into one block. --%>
+      <div :for={{dom_id, item} <- @items} id={dom_id} hidden={item[:gone]} data-kind={item.kind}>
         <.item
           item={item}
           base={@base}

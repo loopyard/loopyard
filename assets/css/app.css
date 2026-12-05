@@ -268,3 +268,18 @@ body {
   0%, 55% { outline-color: var(--focus-ring-color); }
   100% { outline-color: transparent; }
 }
+
+/* Tool calls one after another are one block: each row sits on the last with
+ * a hairline between, and only the run's first and last corners are round.
+ * The list's own gap stays between a run and anything else. */
+[data-kind="tool"] + [data-kind="tool"] {
+  margin-top: 1px !important;
+}
+[data-kind="tool"] + [data-kind="tool"] > div > details {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+[data-kind="tool"]:has(+ [data-kind="tool"]) > div > details {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}

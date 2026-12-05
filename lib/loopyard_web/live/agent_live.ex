@@ -494,7 +494,7 @@ defmodule LoopyardWeb.AgentLive do
           phx-change="validate"
           phx-submit="send"
           data-agent={@id}
-          class="flex-none border-t border-black/10 bg-brand-paper pb-safe dark:border-white/10 dark:bg-brand-ink"
+          class="flex-none bg-brand-paper pb-safe dark:bg-brand-ink"
         >
           <div class="mx-auto max-w-3xl px-3 md:px-6">
             <div :if={@uploads.images.entries != []} class="flex flex-wrap gap-2 pt-2">
@@ -523,63 +523,74 @@ defmodule LoopyardWeb.AgentLive do
             >
               {upload_error(error)}
             </p>
-            <%!-- The whole bar is the box: a paperclip, what is typed, and a quiet
-            arrow. Nothing here is filled, and neither Stop nor what waits to be
-            sent is here (see `waiting`): the one thing next to the words is Send. Images can
-            be dropped anywhere in the conversation (see `focus`). --%>
-            <div class="flex items-end gap-1 py-1">
-              <label
-                class={[round_class(), "-ml-3 cursor-pointer", quiet_class(), hover_class()]}
-                title="Attach images, or drop them here"
-              >
-                <svg
-                  class="h-5 w-5"
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.6"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M14.5 9.5 9 15a3.2 3.2 0 0 1-4.5-4.5l6.4-6.4a2.1 2.1 0 0 1 3 3L7.6 13.4a1 1 0 0 1-1.5-1.5l5.4-5.4" />
-                </svg>
-                <span class="sr-only">Attach images</span>
-                <.live_file_input upload={@uploads.images} class="sr-only" />
-              </label>
-              <div id="composer-box" phx-update="ignore" class="min-w-0 flex-1">
+            <%!-- The box is a card of its own: what is typed on top, and under it
+            the paperclip at one end and Send at the other. Send is grey while
+            there is nothing to send and filled once there is (the box's own
+            `:placeholder-shown`, so no script is asked). Images can be dropped
+            anywhere in the conversation (see `focus`). --%>
+            <div class={[
+              "group my-2 rounded-2xl p-1.5 focus-within:ring-brand-iris/50",
+              card_class()
+            ]}>
+              <div id="composer-box" phx-update="ignore">
                 <textarea
                   name="text"
                   rows="1"
                   placeholder="Message"
                   aria-label="Message"
                   enterkeyhint="send"
-                  class="block max-h-60 min-h-11 w-full resize-none border-0 bg-transparent px-1 py-2.5 text-lead leading-6 outline-none focus:outline-none focus:ring-0"
+                  class="block max-h-60 min-h-11 w-full resize-none border-0 bg-transparent px-2.5 py-2.5 text-lead leading-6 outline-none focus:outline-none focus:ring-0"
                 ></textarea>
                 <%!-- Shown by the Composer hook while a send waits for the connection. --%>
-                <p data-owed hidden class={["px-1 pb-1 text-meta", tone_class(:warn)]}>
+                <p data-owed hidden class={["px-2.5 pb-1 text-meta", tone_class(:warn)]}>
                   Not connected. This sends itself when the page is back; type to take it back.
                 </p>
               </div>
-              <button
-                type="submit"
-                aria-label="Send"
-                title="Send (Enter)"
-                class={[round_class(), "-mr-2.5", tone_class(:live), "hover:bg-brand-iris/10"]}
-              >
-                <svg
-                  class="h-6 w-6"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
+              <div class="flex items-center justify-between">
+                <label
+                  class={[round_class(), "cursor-pointer", quiet_class(), hover_class()]}
+                  title="Attach images, or drop them here"
                 >
-                  <path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
-                </svg>
-              </button>
+                  <svg
+                    class="h-5 w-5"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M14.5 9.5 9 15a3.2 3.2 0 0 1-4.5-4.5l6.4-6.4a2.1 2.1 0 0 1 3 3L7.6 13.4a1 1 0 0 1-1.5-1.5l5.4-5.4" />
+                  </svg>
+                  <span class="sr-only">Attach images</span>
+                  <.live_file_input upload={@uploads.images} class="sr-only" />
+                </label>
+                <button
+                  type="submit"
+                  aria-label="Send"
+                  title="Send (Enter)"
+                  class={[
+                    round_class(),
+                    "bg-brand-iris text-white hover:bg-brand-iris-deep",
+                    @uploads.images.entries == [] &&
+                      "group-has-[textarea:placeholder-shown]:bg-black/10 group-has-[textarea:placeholder-shown]:text-neutral-500 dark:group-has-[textarea:placeholder-shown]:bg-white/10 dark:group-has-[textarea:placeholder-shown]:text-neutral-400"
+                  ]}
+                >
+                  <svg
+                    class="h-5 w-5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
+                  </svg>
+                </button>
+              </div>
             </div>
           </div>
         </form>

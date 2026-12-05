@@ -75,8 +75,7 @@ defmodule Loopyard.AgentsTest do
     assert ~w(one two three) == Enum.map(items(agent.id, :user), & &1.text)
   end
 
-  test "a message sent mid-turn waits here, can be taken back, and the rest go when the turn ends",
-       ctx do
+  test "a message sent mid-turn goes to Claude at once, and nothing waits", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "later")
     eventually(fn -> Agents.view(agent.id).status.phase == :working end, "Claude working")
@@ -84,47 +83,43 @@ defmodule Loopyard.AgentsTest do
     :ok = Agents.send_message(agent.id, "two")
     :ok = Agents.send_message(agent.id, "three")
 
-    assert [%{text: "two", waiting: true, n: n}, %{text: "three", waiting: true}] =
-             Enum.drop(items(agent.id, :user), 1)
-
-    :ok = Agents.unsend(agent.id, n)
-
-    assert [%{gone: true, waiting: false}, %{waiting: true}] =
-             Enum.drop(items(agent.id, :user), 1)
-
-    eventually(fn -> length(answers(agent.id, "echo:")) == 1 end, "the one left answered")
-    assert [three] = answers(agent.id, "echo:")
-    assert three =~ "turn 2"
-
-    assert [%{waiting: false}, %{gone: true}, %{text: "three", waiting: false}] =
-             items(agent.id, :user)
-
-    # It takes its place when it is sent: after what Claude was doing, not
-    # where it was typed.
-    all = Agents.view(agent.id).items
-    at = fn pick -> Enum.find_index(all, pick) end
-    assert at.(&(&1.kind == :user and &1.text == "three")) > at.(&(&1.kind == :text))
-
-    # Taking back what has already gone does nothing.
-    :ok = Agents.unsend(agent.id, n + 1)
-    refute Enum.any?(items(agent.id, :user), &(&1.text == "three" and &1[:gone]))
-  end
-
-  test "what waits goes to Claude together, as one turn", ctx do
-    agent = agent(ctx)
-    :ok = Agents.send_message(agent.id, "later")
-    eventually(fn -> Agents.view(agent.id).status.phase == :working end, "Claude working")
-
-    :ok = Agents.send_message(agent.id, "two")
-    :ok = Agents.send_message(agent.id, "three")
-
-    eventually(fn -> answers(agent.id, "echo:") != [] end, "the two answered")
-    eventually(fn -> Agents.view(agent.id).status.phase == :ready end, "Claude done")
-    Process.sleep(200)
-    assert [both] = answers(agent.id, "echo:")
-    assert both =~ "turn 2"
+    # With Claude already, as Claude Code takes what is typed while it works.
+    assert %{queued: 0} = Agents.view(agent.id).status
 
     assert [_, %{text: "two", waiting: false}, %{text: "three", waiting: false}] =
+             items(agent.id, :user)
+
+    eventually(
+      fn -> match?(%{phase: :ready, queued: 0}, Agents.view(agent.id).status) end,
+      "all of it taken"
+    )
+
+    eventually(fn -> answers(agent.id, "echo:") != [] end, "what was sent mid-turn answered")
+    assert Agents.get(agent.id).incarnation == 1
+  end
+
+  test "what waits for the machine can be taken back, and the rest goes together as one turn",
+       ctx do
+    agent = agent(ctx)
+    stop_supervised!(LoopyardRunner.Link)
+    eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
+
+    # No process can be started, so these wait here.
+    for text <- ~w(one two three), do: :ok = Agents.send_message(agent.id, text)
+
+    assert [%{text: "one", waiting: true, n: n}, %{waiting: true}, %{waiting: true}] =
+             items(agent.id, :user)
+
+    :ok = Agents.unsend(agent.id, n)
+    assert %{queued: 2} = Agents.view(agent.id).status
+
+    start_supervised!({LoopyardRunner.Link, ctx.link})
+    eventually(fn -> answers(agent.id, "echo:") != [] end, "the two answered")
+    ready(agent.id)
+    # One answer for the two: they went as one turn.
+    assert [_both] = answers(agent.id, "echo:")
+
+    assert [%{gone: true}, %{text: "two", waiting: false}, %{text: "three", waiting: false}] =
              items(agent.id, :user)
   end
 
@@ -331,28 +326,6 @@ defmodule Loopyard.AgentsTest do
     eventually(fn -> answers(agent.id, "turn 2") != [] end, "the answer from the same process")
     assert Agents.get(agent.id).incarnation == 1
     assert %{status: %{queued: 0}} = Agents.view(agent.id)
-  end
-
-  test "what waits behind a turn still waits after the machine comes back", ctx do
-    agent = agent(ctx)
-    :ok = Agents.send_message(agent.id, "slow build")
-    eventually(fn -> match?([%{status: :running}], items(agent.id, :tool)) end, "a running tool")
-    :ok = Agents.send_message(agent.id, "after that")
-
-    # A server restart, as an upgrade is: the link drops and comes back.
-    stop_supervised!(LoopyardRunner.Link)
-    eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
-    start_supervised!({LoopyardRunner.Link, ctx.link})
-    eventually(fn -> Agents.view(agent.id).status.online end, "the machine coming back")
-    Process.sleep(300)
-
-    assert %{phase: :working, queued: 1} = Agents.view(agent.id).status
-    assert [_, %{text: "after that", waiting: true}] = items(agent.id, :user)
-
-    :ok = Agents.interrupt(agent.id)
-    eventually(fn -> answers(agent.id, "turn 2") != [] end, "it going once the turn ended")
-    assert [_, %{text: "after that", waiting: false}] = items(agent.id, :user)
-    assert Agents.get(agent.id).incarnation == 1
   end
 
   describe "a link that dies under a message" do
