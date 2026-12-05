@@ -396,7 +396,7 @@ defmodule LoopyardWeb.AgentLive do
       title={@agent.name}
       flash={@flash}
     >
-      <:status><.status status={@status} /></:status>
+      <:status><.status status={@status} lamp /></:status>
       <:action>
         <%!-- On a wide screen what this opens is the right column, always there;
         the chat alone has no right column, so it is always here. --%>
