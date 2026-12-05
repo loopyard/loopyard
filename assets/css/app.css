@@ -137,9 +137,18 @@ body {
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 .safe-area-top { padding-top: var(--safe-top); }
-.pb-safe { padding-bottom: max(0.75rem, var(--safe-bottom)); }
+/* A phone browser's own bar floats over the page's foot (Safari's address
+ * bar). A page is as tall as the screen with that bar away, so what scrolls
+ * shows under the bar and around it; `--bar` is the height the bar covers
+ * (none where there is no such bar), and whatever must stay clear of it
+ * stands that much higher. The page itself never scrolls: its parts do. */
+:root { --bar: calc(100lvh - 100dvh); }
+html:has(.h-page) { overflow: hidden; }
+.h-page { height: 100lvh; }
+.pb-bar { padding-bottom: var(--bar); }
+.pb-safe { padding-bottom: max(0.75rem, var(--safe-bottom), var(--bar)); }
 @media (min-width: 768px) {
-  .pb-safe { padding-bottom: max(1rem, var(--safe-bottom)); }
+  .pb-safe { padding-bottom: max(1rem, var(--safe-bottom), var(--bar)); }
 }
 
 /* WHAT CLAUDE WRITES. One size with the rest of the conversation: prose is

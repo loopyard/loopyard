@@ -593,6 +593,12 @@ message box floats over the conversation: `focus` puts its foot at the
 bottom of what scrolls (`sticky`), so the conversation passes under and
 around it, and at the end it sits below the last line and hides nothing. It
 stands 8px past the text on each side on a phone and 16px from a tablet up.
+A phone browser's own bar floats over the foot of the page (Safari's
+address bar). Every page is as tall as the screen with that bar away
+(`h-page`, `100lvh`) and never scrolls itself, so what scrolls shows under
+the bar; `--bar` (`100lvh - 100dvh`, nothing where there is no such bar) is
+how much the bar covers, and `pb-safe` and `pb-bar` keep the message box and
+the end of each page clear of it. Checked in the iOS simulator's Safari.
 An agent's state before its name in the bar is `agent_mark`, the mark its
 row in the column has, the same size and the same gap. It
 says both between the paperclip and Send ("Opus 5.5 · High");
@@ -1094,8 +1100,8 @@ picture is the picture's.
   stopped until the next message.
 - **Permission mode** is not Loopyard's to set yet. An agent runs with the
   machine's own Claude settings; where those ask, the request shows as a card.
-- **No real phone yet.** The iOS keyboard, safe areas and the home-screen app
-  are untested. Reaching it from a phone is `loopyard server password` once,
+- **No real phone yet.** Safari was checked in the iOS simulator; the
+  home-screen app is untested. Reaching it from a phone is `loopyard server password` once,
   then `loopyard server start --bind` with an address the phone can reach.
   That path was checked from this Mac's own network address (refused without
   the password, served with it), not from a phone. Tailscale is installed here

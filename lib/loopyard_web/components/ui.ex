@@ -47,7 +47,7 @@ defmodule LoopyardWeb.UI do
   """
   def shell(assigns) do
     ~H"""
-    <div class="flex h-dvh">
+    <div class="flex h-page">
       <.rail socket={@socket} me={@me} active={@active} />
       <div class="flex min-w-0 flex-1 flex-col">
         <%!-- A phone's bar: Loopyard's name on the home page, the way back to
@@ -72,7 +72,7 @@ defmodule LoopyardWeb.UI do
             </.link>
           </div>
         </header>
-        <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain xl:flex xl:overflow-hidden">
+        <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-bar xl:flex xl:overflow-hidden">
           <main class="min-w-0 px-3 pb-10 pt-6 md:px-6 xl:flex-1 xl:overflow-y-auto">
             <div class={@narrow && "max-w-2xl"}>
               <.flash_line flash={@flash} />
@@ -212,7 +212,7 @@ defmodule LoopyardWeb.UI do
     <%!-- One, two or three columns by width. A phone has the middle only: its
     way to the left column is the ‹, its way to the right one is the page's
     own. Each column scrolls by itself; the window never does. --%>
-    <div class="flex h-dvh">
+    <div class="flex h-page">
       <.rail :if={@socket} socket={@socket} me={@me} current={@current} />
       <%!-- LiveView marks the place a file is being dragged over; the ring says "here". --%>
       <div
