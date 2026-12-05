@@ -25,25 +25,13 @@ defmodule LoopyardWeb.RailLive do
      socket
      |> assign(active: session["active"], current: session["current"], me: me)
      |> assign(only: session["only"] == "agents")
-     |> assign(people: Presence.people(), level: nil, order: order(me))
-     |> refresh()
-     |> level(), layout: false}
+     |> assign(people: Presence.people(), order: order(me))
+     |> refresh(), layout: false}
   end
 
   defp refresh(socket) do
     agents = Agents.list()
     assign(socket, agents: agents, statuses: Map.new(agents, &{&1.id, Agents.status(&1)}))
-  end
-
-  # How many agents are working is told to the browser when it changes: the
-  # Sound hook's hum follows it.
-  defp level(socket) do
-    working =
-      Enum.count(socket.assigns.statuses, fn {_id, status} -> status[:phase] == :working end)
-
-    if working == socket.assigns.level or not connected?(socket),
-      do: socket,
-      else: socket |> assign(level: working) |> push_event("level", %{working: working})
   end
 
   # A change worth hearing is sent to the browser, which plays it if sound is
@@ -74,13 +62,13 @@ defmodule LoopyardWeb.RailLive do
         kind -> push_event(socket, "chime", %{kind: kind})
       end
 
-    {:noreply, socket |> update(:statuses, &Map.put(&1, id, status)) |> level()}
+    {:noreply, update(socket, :statuses, &Map.put(&1, id, status))}
   end
 
   def handle_info(%{event: "presence_diff"}, socket),
     do: {:noreply, assign(socket, people: Presence.people())}
 
-  def handle_info(_changed, socket), do: {:noreply, socket |> refresh() |> level()}
+  def handle_info(_changed, socket), do: {:noreply, refresh(socket)}
 
   defp chime(nil, _now), do: nil
   defp chime(%{waiting: false}, %{waiting: true}), do: "ask"

@@ -538,8 +538,8 @@ defmodule LoopyardWeb.AgentLive do
               {upload_error(error)}
             </p>
             <%!-- The box is a card of its own: what is typed on top, and under it
-            the paperclip at one end and Send at the other. Send is grey while
-            there is nothing to send and filled once there is (the box's own
+            the paperclip at one end and Send at the other. Send is a grey arrow, as plain
+            as the paperclip, while there is nothing to send and filled once there is (the box's own
             `:placeholder-shown`, so no script is asked). Images can be dropped
             anywhere in the conversation (see `focus`). --%>
             <%!-- Its own corners, rounder than a card's: `card_class` would
@@ -584,7 +584,8 @@ defmodule LoopyardWeb.AgentLive do
                   <.live_file_input upload={@uploads.images} class="sr-only" />
                 </label>
                 <%!-- What will answer: the model and its effort. Pressing it
-                opens the settings at the model, with effort under it. --%>
+                opens the settings at the model, with effort under it. Not on
+                a wide screen, where the right column already says both. --%>
                 <button
                   :if={@live_action != :chat}
                   type="button"
@@ -593,7 +594,7 @@ defmodule LoopyardWeb.AgentLive do
                   phx-value-row="model"
                   title="Model and effort"
                   class={[
-                    "focus-ring mr-auto flex min-h-11 min-w-0 items-center gap-1 rounded-full px-3 text-meta",
+                    "focus-ring mr-auto flex min-h-11 min-w-0 items-center gap-1 rounded-full px-3 text-meta xl:hidden",
                     quiet_class(),
                     hover_class()
                   ]}
@@ -609,7 +610,7 @@ defmodule LoopyardWeb.AgentLive do
                     round_class(),
                     "bg-brand-iris text-white hover:bg-brand-iris-deep",
                     @uploads.images.entries == [] &&
-                      "group-has-[textarea:placeholder-shown]:bg-black/10 group-has-[textarea:placeholder-shown]:text-neutral-500 dark:group-has-[textarea:placeholder-shown]:bg-white/10 dark:group-has-[textarea:placeholder-shown]:text-neutral-400"
+                      "group-has-[textarea:placeholder-shown]:bg-transparent group-has-[textarea:placeholder-shown]:text-neutral-500 dark:group-has-[textarea:placeholder-shown]:text-neutral-400"
                   ]}
                 >
                   <svg
@@ -761,30 +762,22 @@ defmodule LoopyardWeb.AgentLive do
 
     ~H"""
     <div class={[if(@at == "panel", do: "px-3 md:px-6", else: "px-4"), "pb-8 pt-4"]}>
-      <%!-- The name is the first thing here and always open: nothing to find or unfold. --%>
-      <.section label="Name" gutter>
-        <form id={"rename-" <> @at} phx-submit="rename" class="flex gap-2">
-          <input type="hidden" name="group" value={@agent.group} />
-          <.input
-            id={"name-" <> @at}
-            name="name"
-            value={@agent.name}
-            aria-label="Name"
-            autocomplete="off"
-          />
-          <.button type="submit" kind={:primary}>Rename</.button>
-        </form>
-      </.section>
-
       <.section gutter>
         <div>
           <%!-- Over the conversation the bar above already says the name and the state. --%>
           <.heading :if={@at != "panel"} name={@agent.name}>
             <.status status={@status} />
           </.heading>
-          <p class={["flex items-start gap-2 text-meta", quiet_class()]}>
-            <.folder_icon class="mt-0.5 h-4 w-4" />
-            <span class="literal min-w-0 break-all">{Agents.full_folder(@agent)}</span>
+          <%!-- One line, cut at the front: the end of a path is what tells
+          one folder from another. The whole of it is in the title. --%>
+          <p
+            class={["flex items-center gap-2 text-meta", quiet_class()]}
+            title={Agents.full_folder(@agent)}
+          >
+            <.folder_icon class="h-4 w-4" />
+            <span class="literal min-w-0 truncate text-left [direction:rtl]">
+              <bdi>{Agents.full_folder(@agent)}</bdi>
+            </span>
           </p>
         </div>
       </.section>
@@ -831,7 +824,7 @@ defmodule LoopyardWeb.AgentLive do
 
       <.section
         :if={@windows != [] or @used != ""}
-        label={if @account, do: "Usage on " <> @account.name, else: "Usage"}
+        label={if @account, do: "Usage on " <> account_label(@account), else: "Usage"}
         gutter
       >
         <.meter :for={window <- @windows} window={window} />
@@ -840,6 +833,19 @@ defmodule LoopyardWeb.AgentLive do
 
       <.section label="Settings">
         <div class={box_class()}>
+          <.setting row="name" label="Name" value={@agent.name} editing={@editing} at={@at}>
+            <form id={"rename-" <> @at} phx-submit="rename" class="flex gap-2">
+              <input type="hidden" name="group" value={@agent.group} />
+              <.input
+                id={"name-" <> @at}
+                name="name"
+                value={@agent.name}
+                aria-label="Name"
+                autocomplete="off"
+              />
+              <.button type="submit" kind={:primary}>Rename</.button>
+            </form>
+          </.setting>
           <.setting
             row="group"
             label="Group"
@@ -888,7 +894,7 @@ defmodule LoopyardWeb.AgentLive do
           <.setting
             row="account"
             label="Account"
-            value={(@account && @account.name) || "None"}
+            value={(@account && account_label(@account)) || "None"}
             editing={@editing}
             at={@at}
           >
@@ -898,7 +904,7 @@ defmodule LoopyardWeb.AgentLive do
             </.note>
             <ul class="space-y-4">
               <li :for={account <- @accounts} :if={account.id != @agent.account_id}>
-                <p class="text-body font-semibold">{account.name}</p>
+                <p class="break-all text-body font-semibold">{account_label(account)}</p>
                 <.note small quiet class="pb-2">
                   {usage(account) || "Usage not reported yet"}
                 </.note>
@@ -925,7 +931,7 @@ defmodule LoopyardWeb.AgentLive do
           <.setting
             row="model"
             label="Model"
-            value={model_label(@models, @agent.model, @model_now)}
+            value={model_label(@models, @agent.model, @model_now) || "Not set"}
             editing={@editing}
             at={@at}
           >
@@ -936,7 +942,7 @@ defmodule LoopyardWeb.AgentLive do
                 label="Model"
                 quiet
                 name="model"
-                value={@agent.model}
+                value={chosen(@models, @agent.model, @model_now)}
                 options={model_choices(@models, @agent.model)}
               />
             </form>
@@ -953,10 +959,8 @@ defmodule LoopyardWeb.AgentLive do
                 label="Effort"
                 quiet
                 name="effort"
-                value={@agent.effort}
-                options={[
-                  {"Claude's default", ""} | for(e <- Agents.efforts(), do: {effort_name(e), e})
-                ]}
+                value={@agent.effort || @effort_now}
+                options={for e <- Agents.efforts(), do: {effort_name(e), e}}
               />
             </form>
             <.note small quiet class="pt-3">
@@ -1042,55 +1046,77 @@ defmodule LoopyardWeb.AgentLive do
   defp effort_name("xhigh"), do: "Extra high"
   defp effort_name(effort), do: String.capitalize(effort)
 
-  defp effort_label(nil, now) when is_binary(now), do: "Default (#{effort_name(now)})"
-  defp effort_label(nil, _now), do: "Claude's default"
-  defp effort_label(set, _now), do: effort_name(set)
+  # An account by whose it is: the Claude login noted for it (an email, as a
+  # rule), else the name it was given. Claude does not say whose a token is.
+  defp account_label(%{login: login}) when is_binary(login) and login != "", do: login
+  defp account_label(account), do: account.name
+
+  # The effort that holds: the one set, else the one Claude says is in force.
+  defp effort_label(set, now) do
+    case set || now do
+      nil -> "Not set"
+      effort -> effort_name(effort)
+    end
+  end
 
   # The model and effort in force, as short as they go: "Opus 5.5 · High".
   defp using(models, agent, model_now, effort_now) do
-    model =
-      cond do
-        agent.model not in [nil, ""] -> model_label(models, agent.model, model_now)
-        is_binary(model_now) and model_now != "" -> model_name(model_now)
-        true -> "Default model"
+    [
+      model_label(models, agent.model, model_now),
+      (agent.effort || effort_now) |> then(&(&1 && effort_name(&1)))
+    ]
+    |> Enum.filter(& &1)
+    |> case do
+      [] -> "Choose a model"
+      parts -> Enum.join(parts, " · ")
+    end
+  end
+
+  # A model by its name and version ("Opus 5.5"): the one set, else the one
+  # Claude says it is using. Never "default": that names nothing.
+  defp model_label(models, set, now) do
+    case chosen(models, set, now) do
+      nil -> model_name(if(set in [nil, ""], do: now, else: set))
+      value -> Enum.find_value(model_choices(models, set), fn {name, v} -> v == value && name end)
+    end
+  end
+
+  # Which of the choices holds: the one set, else the one that is the model
+  # Claude says it is using.
+  defp chosen(models, set, now) do
+    choices = model_choices(models, set)
+
+    cond do
+      set not in [nil, "", "default"] -> set
+      true -> Enum.find_value(choices, fn {name, value} -> name == model_name(now) && value end)
+    end
+  end
+
+  # Claude's own list once it is running, each by name and version; before
+  # that, the short list an agent is made with. The agent's own model is
+  # there too if neither has it.
+  defp model_choices(models, current) do
+    listed =
+      case for(m <- models, m.value != "default", do: {listed_name(m), m.value}) do
+        [] -> for(m <- LoopyardWeb.AgentsLive.models(), do: {m.title, m.value})
+        named -> named
       end
 
-    case agent.effort || effort_now do
-      nil -> model
-      effort -> model <> " · " <> effort_name(effort)
-    end
+    if current in [nil, "", "default"] or Enum.any?(listed, &(elem(&1, 1) == current)),
+      do: listed,
+      else: listed ++ [{model_name(current), current}]
   end
 
-  defp model_label(models, set, now) do
-    cond do
-      set in [nil, ""] and is_binary(now) and now != "" -> "Default (#{model_name(now)})"
-      set in [nil, ""] -> "Claude's default"
-      model = Enum.find(models, &(&1.value == set)) -> model.name
-      true -> model_name(set)
-    end
-  end
+  # "Opus 5.5": what the name resolves to, else the start of Claude's own
+  # line about it, else what Claude calls it.
+  defp listed_name(%{resolved: resolved}) when is_binary(resolved), do: model_name(resolved)
 
-  # Claude's own list once it is running; before that, the short list an
-  # agent is made with.
-  defp model_choices([], current) do
-    known =
-      [{"Claude's default", ""}] ++
-        for(m <- LoopyardWeb.AgentsLive.models(), do: {m.title, m.value})
-
-    if current in [nil, ""] or Enum.any?(known, &(elem(&1, 1) == current)),
-      do: known,
-      else: known ++ [{current, current}]
-  end
-
-  defp model_choices(models, current),
+  defp listed_name(%{description: line} = model) when is_binary(line),
     do:
-      [{"Claude's default", ""}] ++
-        for(m <- model_options(models, current), do: {m.name, m.value})
+      line
+      |> String.split(" · ", parts: 2)
+      |> hd()
+      |> then(&if(&1 == "", do: model.name, else: &1))
 
-  # The models Claude listed, plus the agent's own if it is not among them.
-  defp model_options(models, current) do
-    if current in [nil, ""] or Enum.any?(models, &(&1.value == current)),
-      do: models,
-      else: models ++ [%{value: current, name: current, description: nil}]
-  end
+  defp listed_name(model), do: model.name
 end

@@ -55,7 +55,9 @@ defmodule LoopyardWeb.Chat do
 
   def item(%{item: %{kind: :user}} = assigns) do
     ~H"""
-    <div class="rounded-xl bg-brand-iris-wash px-4 py-3 dark:bg-brand-iris-wash-dark">
+    <%!-- Off-white with a little of the brand's violet in it: a person's
+    words are set apart, not shouted. --%>
+    <div class="rounded-xl bg-brand-iris-wash/50 px-4 py-3 dark:bg-brand-iris-wash-faint-dark">
       <.own_window :if={@at} to={@at} what="message" class="float-right -mr-2 -mt-1 ml-2 h-8" />
       <p :if={@item[:by]} class="placard pb-1">
         {@item.by}

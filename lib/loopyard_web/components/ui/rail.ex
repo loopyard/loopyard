@@ -34,7 +34,7 @@ defmodule LoopyardWeb.UI.Rail do
           phx-hook="Sound"
           phx-update="ignore"
           aria-pressed="false"
-          title="Sound: a low hum while agents work, rising as more do, and a chime when one finishes or needs you"
+          title="Sound: a chime when an agent finishes, needs you or is in trouble"
           class={[
             "focus-ring tap-target inline-flex h-8 w-8 items-center justify-center rounded-lg aria-pressed:text-brand-iris dark:aria-pressed:text-brand-iris-bright",
             quiet_class(),

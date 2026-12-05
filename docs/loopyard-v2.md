@@ -572,11 +572,15 @@ page's). It lists the places and every agent with its status, and follows
 them itself, so no page has to know about the other agents to show them.
 
 **An agent's right column is what it is, then one row per setting.** Name,
-folder and status; how full its account is; what it is running now; then
+folder (one line, cut at the front) and status; how full its account is; what it is running now; then
 Name, Group, Account, Model, Effort, Tool output and Watch links, each a row
 showing what is set and opening in place to change it (one open at a time,
-kept by the server). Effort (`Agent.effort`: low, medium, high, xhigh, max,
-or nil for Claude's default) goes to a new process as `--effort` and to a
+kept by the server). A model and an effort are shown by what holds
+("Opus 5.5", "Medium"): the one set, else the one Claude says is in force;
+the word "default" is never shown. An account is shown by the Claude login
+noted for it, when there is one, else by its name (Claude does not say whose
+a long-lived token is). Effort (`Agent.effort`: low, medium, high, xhigh, max,
+or nil for Claude's own) goes to a new process as `--effort` and to a
 running one at once; the row shows what Claude says is in force. The
 message box floats over the conversation: `focus` puts its foot at the
 bottom of what scrolls (`sticky`), so the conversation passes under and
@@ -960,10 +964,12 @@ own initial (the way to change your name) and the initials of anyone else who
 has this Loopyard open, each saying which agent they are on. Alone, only your
 own shows. On a phone the Overview lists other people when there are any.
 
-**Sound is a hum and chimes.** While agents work a low chord plays, a little
-louder and much brighter as more of them do, silent when none does. A chime
-marks an agent finishing, needing a person, or going offline. It is the
-browser's own choice, off until switched on.
+**Sound is chimes.** A chime marks an agent finishing, needing a person, or
+going offline. It is the browser's own choice, off until switched on. A hum
+under working agents was tried (three triangle waves, written and never
+listened to) and removed when it was heard: it was bad. Loopyard 1's ambient
+bed (`packages/aural` in history: synthesized tracks, activity driving the
+intensity) is the thing to port if sound under work is wanted again.
 
 **An agent's state in the left column is a mark, not a dot.** Loopyard's mark
 turning while it works; otherwise a tile in the state's colour with a sign in
@@ -1023,7 +1029,6 @@ picture is the picture's.
 - **Sending on reconnect has not been tried by dropping the connection.**
   Pictures are not kept for a send that waits for the connection. (Remove,
   Send now and sending at the turn's end were tried on a real agent.)
-- **The hum has not been heard.** It was written and not listened to.
 - **The running runner predates the new figures.** Until it is restarted, the
   machine page shows memory per agent's own process and no machine total.
   Restarting the runner ends the Claude processes under it.

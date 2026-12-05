@@ -212,9 +212,9 @@ defmodule LoopyardWeb.UI.Words do
   @doc """
   A model by its name, as a person says it: `claude-sonnet-5-5` and
   `claude-fable-5-2[1m]` are `Sonnet 5.5` and `Fable 5.2`, `opus` is `Opus`.
-  Anything else is left as it is; Claude's default when none was chosen.
+  Anything else is left as it is; nil when there is none to name.
   """
-  def model_name(model) when model in [nil, ""], do: "Claude's default"
+  def model_name(model) when model in [nil, ""], do: nil
 
   def model_name(model) do
     parts =

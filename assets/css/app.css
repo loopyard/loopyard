@@ -272,6 +272,11 @@ body {
 /* Tool calls one after another are one block: each row sits on the last with
  * a hairline between, and only the run's first and last corners are round.
  * The list's own gap stays between a run and anything else. */
+/* A person's message opens a turn: more room above it than between the
+   things inside a turn, and a little more under it before the answer. */
+[data-kind] ~ [data-kind="user"] { margin-top: 2rem !important; }
+[data-kind="user"] + :not([data-kind="user"]) { margin-top: 1.5rem !important; }
+[data-kind="user"] + [data-kind="user"] { margin-top: 0.5rem !important; }
 [data-kind="tool"] + [data-kind="tool"] {
   margin-top: 1px !important;
 }

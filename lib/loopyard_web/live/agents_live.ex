@@ -95,7 +95,7 @@ defmodule LoopyardWeb.AgentsLive do
     do: Enum.any?(machines, &(&1.machine.id == id and &1.machine.local))
 
   # Claude's own list, from an agent on the account whose process is up:
-  # each model once, by its name and version, the account's default marked.
+  # each model once, by its name and version.
   defp models_for(account_id, assigns) do
     listed =
       Enum.find_value(assigns.agents, [], fn agent ->
@@ -109,8 +109,6 @@ defmodule LoopyardWeb.AgentsLive do
         end
       end)
 
-    default = Enum.find_value(listed, &(&1.value == "default" && &1[:resolved]))
-
     options =
       for model <- listed, model.value != "default", is_binary(model[:description]) do
         {title, line} =
@@ -122,8 +120,7 @@ defmodule LoopyardWeb.AgentsLive do
         %{
           value: model.value,
           title: title,
-          line: line,
-          note: default && model[:resolved] == default && "Claude's default"
+          line: line
         }
       end
 

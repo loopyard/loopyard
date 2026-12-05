@@ -616,7 +616,8 @@ defmodule LoopyardWeb.PagesTest do
 
     # What is set is behind its gear.
     chat |> element("button[phx-click=panel]") |> render_click()
-    assert has_element?(chat, "#panel #rename-panel")
+    assert has_element?(chat, "#panel button[phx-value-row=name]")
+    refute has_element?(chat, "#panel #rename-panel")
 
     say(chat, "sent from the window")
     shows(chat, "sent from the window")
@@ -915,6 +916,8 @@ defmodule LoopyardWeb.PagesTest do
 
     view |> element("#using") |> render_click()
     assert has_element?(view, "#panel form#model-panel")
+    # A model goes by its name; "default" names nothing and is never shown.
+    refute render(view) =~ ~r/default/i
 
     view |> element("#panel button[phx-value-row=effort]") |> render_click()
     view |> form("#effort-panel", %{"effort" => "xhigh"}) |> render_change()
