@@ -129,8 +129,14 @@ defmodule LoopyardWeb.PagesTest do
     # The places are there too, so nothing is further away than it was.
     assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/fleet"]|)
 
-    # The agent's name is the way to the same list.
-    assert has_element?(view, ~s|header a#switch[href="/agents"]|, "billing")
+    # The agent's name opens the agents alone, this one marked, and a way back.
+    assert has_element?(view, ~s|header a#switch[href="/agents/#{one.id}/switch"]|, "billing")
+    {:ok, switcher, _html} = live(conn, "/agents/#{one.id}/switch")
+    assert has_element?(switcher, ~s|a#close[href="/agents/#{one.id}"]|)
+    assert has_element?(switcher, ~s|nav a[href="/agents/#{other.id}"]|)
+    assert has_element?(switcher, ~s|nav a[href="/agents/#{one.id}"][aria-current=page]|)
+    refute has_element?(switcher, ~s|nav a[href="/fleet"]|)
+    refute has_element?(switcher, "#sound")
 
     # Listed by who needs a person first, unless the reader would rather have
     # the groups; the choice is kept for them.

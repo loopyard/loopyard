@@ -641,8 +641,9 @@ top of the list, "Attention" or "Group", kept per person
 each by name: Needs you (asking, stuck, offline), Working, Ready (done,
 waiting for the next word), Idle (no process). Group is the groups as
 filed, with each group's plus. The agent's name in its bar, with a small
-down arrow, leads to the same list, as the back arrow does: that is the
-agent switcher.
+down arrow, opens the agent switcher (`/agents/:id/switch`): the same list
+with the agents alone, no places, that agent marked, and a cross that goes
+back to it. The back arrow leads to the whole column (`/agents`).
 
 **On a phone the agent's settings take the screen over.** The gear in the bar
 swaps the conversation for the settings, full height, and becomes Done; the

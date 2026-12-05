@@ -394,7 +394,7 @@ defmodule LoopyardWeb.AgentLive do
       back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/agents"}
       back_label={if @live_action == :chat, do: "Open in Loopyard", else: "All agents"}
       title={@agent.name}
-      switch={@live_action != :chat && ~p"/agents"}
+      switch={@live_action != :chat && ~p"/agents/#{@id}/switch"}
       flash={@flash}
     >
       <:status><.status status={@status} lamp /></:status>

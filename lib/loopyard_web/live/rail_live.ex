@@ -3,6 +3,8 @@ defmodule LoopyardWeb.RailLive do
   The left column of every page: the places, and every agent with what it is
   doing. A LiveView of its own inside the page's (`UI.shell` and `UI.focus`
   render it), so no page has to know about the other agents to show them.
+  With `"only" => "agents"` in its session it is the agents alone: the
+  switcher an agent's name opens.
   """
   use LoopyardWeb, :live_view
 
@@ -22,6 +24,7 @@ defmodule LoopyardWeb.RailLive do
     {:ok,
      socket
      |> assign(active: session["active"], current: session["current"], me: me)
+     |> assign(only: session["only"] == "agents")
      |> assign(people: Presence.people(), level: nil, order: order(me))
      |> refresh()
      |> level(), layout: false}
@@ -100,7 +103,7 @@ defmodule LoopyardWeb.RailLive do
 
     ~H"""
     <nav aria-label="Agents" class="flex flex-1 flex-col px-2 pb-4">
-      <div class="flex h-14 flex-none items-center gap-1">
+      <div :if={!@only} class="flex h-14 flex-none items-center gap-1">
         <.link
           navigate="/"
           class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center"
@@ -155,7 +158,7 @@ defmodule LoopyardWeb.RailLive do
           </a>
         </div>
       </div>
-      <div class="space-y-px">
+      <div :if={!@only} class="space-y-px">
         <.link
           :for={{key, label, to, drawing} <- @places}
           navigate={to}
@@ -180,7 +183,7 @@ defmodule LoopyardWeb.RailLive do
       <div
         role="group"
         aria-label="List agents by"
-        class="mt-4 flex gap-1 rounded-lg bg-black/5 p-1 dark:bg-white/10"
+        class={["flex gap-1 rounded-lg bg-black/5 p-1 dark:bg-white/10", !@only && "mt-4"]}
       >
         <button
           :for={{by, label} <- [{"attention", "Attention"}, {"groups", "Group"}]}
