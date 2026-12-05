@@ -1033,6 +1033,11 @@ picture is the picture's.
 - **More Loopyard tools.** `loopyard exec` (start a command under the
   runner, with a port and environment given to it) and secrets would go in
   the same MCP server as the port tools. Not built.
+- **Who a person is.** There is no user id: a person is a name typed into a
+  browser, and the same name on two devices is one person. Ideas for later,
+  none chosen: passkeys, or pairing a new device from one already in by a QR
+  code. It belongs with the front door (the hosted proxy), not in the server,
+  and a name is enough until then.
 - **Secrets Claude never sees.** The owner's idea, not built. Claude Code
   will not take a password typed into a conversation, and should not have
   to. With the Loopyard tools in place Claude could ask for a secret by
