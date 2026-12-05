@@ -18,6 +18,13 @@ defmodule LoopyardRunner do
   end
 
   @doc """
+  The folders this runner may start processes in (`LoopyardRunner.Roots`),
+  or nil when it was not told, as when it is used as a library in tests.
+  `loopyard runner start` does not start without them.
+  """
+  def roots, do: Application.get_env(:loopyard_runner, :roots)
+
+  @doc """
   Start keeping a link to a mothership: `url`, `token` and `machine`. One
   runner at most works out of a state directory (`LoopyardRunner.Single`).
   """

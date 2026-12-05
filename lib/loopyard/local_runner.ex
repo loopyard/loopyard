@@ -91,6 +91,7 @@ defmodule Loopyard.LocalRunner do
       machine.name,
       "--home",
       Loopyard.path("runner")
+      | Enum.flat_map(paths(), &["--path", &1])
     ]
 
     with {:ok, command, opts} <- command(flags) do
@@ -155,6 +156,11 @@ defmodule Loopyard.LocalRunner do
       _ -> nil
     end
   end
+
+  # Where the runner may start agents: what `server start --path` said, or
+  # the home folder (`Loopyard.CLI.runner_paths/1`).
+  defp paths,
+    do: Application.get_env(:loopyard, :runner_paths) || Loopyard.CLI.runner_paths([])
 
   defp pid_file, do: Loopyard.path("runner.pid")
   defp now, do: System.monotonic_time(:millisecond)

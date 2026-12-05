@@ -4,17 +4,21 @@ defmodule LoopyardWeb.AgentsLive do
 
   alias Loopyard.{Accounts, Agents, Folders, Machines}
 
-  # The models offered when an agent is made. Once it is running, the list
-  # comes from Claude itself.
+  # The models offered when no agent on the account has yet asked Claude for
+  # its own list. Named with their versions, which is what they are today:
+  # once any agent on the account is up, Claude's list replaces this.
   @models [
-    {"Claude's default", ""},
-    {"Fable", "claude-fable-5-2[1m]"},
-    {"Opus", "opus"},
-    {"Sonnet", "sonnet"},
-    {"Haiku", "haiku"}
+    %{value: "sonnet", title: "Sonnet 5.5", line: "Efficient for routine tasks"},
+    %{value: "opus", title: "Opus 5.5", line: "Best for everyday, complex tasks"},
+    %{
+      value: "claude-fable-5-2[1m]",
+      title: "Fable 5.2",
+      line: "Most capable, for the hardest and longest tasks"
+    },
+    %{value: "haiku", title: "Haiku 5.5", line: "Fastest for quick answers"}
   ]
 
-  @doc "The models offered before Claude has listed its own: `{name, value}`."
+  @doc "The models offered before Claude has listed its own."
   def models, do: @models
 
   @impl true
@@ -28,7 +32,7 @@ defmodule LoopyardWeb.AgentsLive do
 
     {:ok,
      socket
-     |> assign(page_title: "Agents", models: @models, people: LoopyardWeb.Presence.people())
+     |> assign(page_title: "Agents", people: LoopyardWeb.Presence.people())
      |> load()}
   end
 
@@ -51,18 +55,126 @@ defmodule LoopyardWeb.AgentsLive do
     # The plus beside a group's heading makes the agent in that group.
     form = if is_binary(params["group"]), do: Map.put(form, "group", params["group"]), else: form
 
-    dir =
-      (params["in"] || "~") |> Loopyard.Claude.expand(System.user_home() || "/") |> Path.expand()
-
-    {:noreply,
-     assign(socket,
-       form: form,
-       found: found(form, socket.assigns.machines),
-       error: nil,
-       dir: dir,
-       inside: if(socket.assigns.live_action == :browse, do: Folders.inside(dir), else: [])
-     )}
+    {:noreply, socket |> assign(error: nil) |> choose(form)}
   end
+
+  # What has been chosen, and what follows from it: the models the account
+  # offers (one is always chosen, so nothing is left to a default nobody can
+  # see) and the folder being looked at.
+  defp choose(socket, form) do
+    models = models_for(form["account_id"], socket.assigns)
+    values = Enum.map(models, & &1.value)
+
+    form =
+      if form["model"] in values,
+        do: form,
+        else: Map.put(form, "model", Enum.find(models, hd(models), & &1[:note]).value)
+
+    roots = roots(form["machine_id"])
+
+    form =
+      if String.trim(form["folder"] || "") == "" and local?(form, socket.assigns.machines),
+        do: Map.put(form, "folder", Folders.tilde(hd(roots || [home()])) <> "/"),
+        else: form
+
+    assign(socket,
+      form: form,
+      models: models,
+      roots: roots,
+      place: place(form, roots, socket.assigns.machines)
+    )
+  end
+
+  defp home, do: System.user_home() || "/"
+
+  # The folders the machine's runner said agents may use; nil when it has not said.
+  defp roots(machine_id), do: machine_id && Machines.roots(machine_id)
+
+  defp local?(%{"machine_id" => id}, machines),
+    do: Enum.any?(machines, &(&1.machine.id == id and &1.machine.local))
+
+  # Claude's own list, from an agent on the account whose process is up:
+  # each model once, by its name and version, the account's default marked.
+  defp models_for(account_id, assigns) do
+    listed =
+      Enum.find_value(assigns.agents, [], fn agent ->
+        up? = assigns.statuses[agent.id][:phase] in [:ready, :working]
+
+        with true <- up? and agent.account_id == account_id,
+             [_ | _] = models <- Agents.view(agent.id).models do
+          models
+        else
+          _ -> nil
+        end
+      end)
+
+    default = Enum.find_value(listed, &(&1.value == "default" && &1[:resolved]))
+
+    options =
+      for model <- listed, model.value != "default", is_binary(model[:description]) do
+        {title, line} =
+          case String.split(model.description, " · ", parts: 2) do
+            [title, line] -> {title, line}
+            [title] -> {title, nil}
+          end
+
+        %{
+          value: model.value,
+          title: title,
+          line: line,
+          note: default && model[:resolved] == default && "Claude's default"
+        }
+      end
+
+    if options == [], do: @models, else: options
+  end
+
+  # Where the folder box has got to. A path is followed a folder at a time:
+  # the folder it names (or, part-way through a name, the one it is in) and
+  # the folders inside that match. Anything else is looked for by name.
+  defp place(form, roots, machines) do
+    typed = String.trim(form["folder"] || "")
+
+    cond do
+      not local?(form, machines) ->
+        %{mode: :far}
+
+      String.starts_with?(typed, ["~", "/"]) ->
+        full = typed |> Loopyard.Claude.expand(home()) |> Path.expand()
+
+        {dir, rest} =
+          if File.dir?(full) or String.ends_with?(typed, "/"),
+            do: {full, ""},
+            else: {Path.dirname(full), Path.basename(full)}
+
+        kids =
+          dir
+          |> Folders.inside(roots)
+          |> Enum.filter(&String.contains?(String.downcase(&1), String.downcase(rest)))
+
+        %{
+          mode: :path,
+          dir: dir,
+          rest: rest,
+          kids: kids,
+          full: full,
+          there: File.dir?(full),
+          allowed: allowed?(full, roots)
+        }
+
+      true ->
+        %{mode: :search, found: typed |> Folders.search(home(), roots) |> Enum.take(8)}
+    end
+  end
+
+  defp allowed?(_path, nil), do: true
+
+  defp allowed?(path, roots),
+    do:
+      Enum.any?(
+        roots,
+        &(path == &1 or String.starts_with?(path, String.trim_trailing(&1, "/") <> "/"))
+      )
 
   defp load(socket) do
     agents = Agents.list()
@@ -87,27 +199,16 @@ defmodule LoopyardWeb.AgentsLive do
     end
   end
 
-  # Folders are looked for on the machine Loopyard itself runs on; another
-  # machine's cannot be seen from here.
-  defp found(%{"machine_id" => id, "folder" => folder}, machines) do
-    if Enum.any?(machines, &(&1.machine.id == id and &1.machine.local)),
-      do: folder |> Kernel.||("") |> Folders.search() |> Enum.take(6),
-      else: []
-  end
-
-  defp found(_form, _machines), do: []
-
   @impl true
   def handle_event("change", %{"agent" => form}, socket) do
-    form = Map.merge(socket.assigns.form, form)
-    {:noreply, assign(socket, form: form, found: found(form, socket.assigns.machines))}
+    {:noreply, choose(socket, Map.merge(socket.assigns.form, form))}
   end
 
   # A folder picked from the list. What is inside it is shown next, so a
   # second pick goes a level down.
   def handle_event("folder", %{"path" => path}, socket) do
-    form = Map.put(socket.assigns.form, "folder", path <> "/")
-    {:noreply, assign(socket, form: form, found: found(form, socket.assigns.machines))}
+    folder = String.trim_trailing(Folders.tilde(path), "/") <> "/"
+    {:noreply, choose(socket, Map.put(socket.assigns.form, "folder", folder))}
   end
 
   def handle_event("create", %{"agent" => form}, socket) do
@@ -115,7 +216,7 @@ defmodule LoopyardWeb.AgentsLive do
 
     case Agents.create(Map.update(form, "folder", nil, &String.trim_trailing(&1 || "", "/"))) do
       {:ok, agent} -> {:noreply, push_navigate(socket, to: ~p"/agents/#{agent.id}")}
-      {:error, text} -> {:noreply, assign(socket, form: form, error: text)}
+      {:error, text} -> {:noreply, socket |> assign(error: text) |> choose(form)}
     end
   end
 
@@ -126,7 +227,10 @@ defmodule LoopyardWeb.AgentsLive do
   def handle_info(%{event: "presence_diff"}, socket),
     do: {:noreply, assign(socket, people: LoopyardWeb.Presence.people())}
 
-  def handle_info(_changed, socket), do: {:noreply, load(socket)}
+  def handle_info(_changed, socket) do
+    socket = load(socket)
+    {:noreply, if(socket.assigns[:form], do: choose(socket, socket.assigns.form), else: socket)}
+  end
 
   defp looking_at(ids, agents),
     do: agents |> Enum.filter(&(&1.id in ids)) |> Enum.map_join(", ", & &1.name)
@@ -134,91 +238,170 @@ defmodule LoopyardWeb.AgentsLive do
   defp account_name(accounts, id),
     do: Enum.find_value(accounts, "no account", &(&1.id == id && &1.name))
 
-  # Browsing starts where the typing had got to, if that is a folder.
-  defp browse_from(typed) do
-    typed = String.trim(typed || "")
-    full = Loopyard.Claude.expand(typed, System.user_home() || "/")
+  # The folders from the top of what may be used down to this one.
+  defp crumbs(dir, roots) do
+    top =
+      Enum.find(roots || [], &allowed?(dir, [&1])) ||
+        if(allowed?(dir, [home()]), do: home(), else: "/")
 
-    if String.starts_with?(typed, ["~", "/"]) and File.dir?(full),
-      do: Folders.tilde(full),
-      else: "~"
-  end
-
-  defp up(dir), do: Folders.tilde(Path.dirname(dir))
-
-  # The folders from home (or the root) down to this one, each with its address.
-  defp crumbs(dir) do
-    home = System.user_home() || "/"
-
-    {root, parts} =
-      if dir == home or String.starts_with?(dir, home <> "/"),
-        do: {"~", dir |> Path.relative_to(home) |> Path.split() |> Enum.reject(&(&1 == "."))},
-        else: {"/", dir |> Path.split() |> Enum.reject(&(&1 == "/"))}
+    parts = dir |> Path.relative_to(top) |> Path.split() |> Enum.reject(&(&1 in [".", "/"]))
 
     {crumbs, _} =
-      Enum.map_reduce(parts, root, fn part, at ->
+      Enum.map_reduce(parts, top, fn part, at ->
         at = Path.join(at, part)
         {{part, at}, at}
       end)
 
-    [{if(root == "~", do: "Home", else: "/"), root} | crumbs]
+    [{Folders.tilde(top), top} | crumbs]
   end
 
-  @impl true
-  def render(%{live_action: :browse} = assigns) do
+  # Where other agents on this machine already work, most recent first.
+  defp used(agents, machine_id, roots) do
+    agents
+    |> Enum.filter(&(&1.machine_id == machine_id and is_binary(&1.folder)))
+    |> Enum.map(& &1.folder)
+    |> Enum.uniq()
+    |> Enum.filter(&allowed?(Path.expand(Loopyard.Claude.expand(&1, home())), roots))
+    |> Enum.take(5)
+  end
+
+  defp machine_options(machines) do
+    for m <- machines do
+      %{
+        value: m.machine.id,
+        title: m.machine.name,
+        note: if(m.attached, do: "Attached", else: "Offline"),
+        line:
+          case Machines.roots(m.machine.id) do
+            [_ | _] = roots -> "Agents work in " <> Enum.map_join(roots, ", ", &Folders.tilde/1)
+            _ -> if(m.machine.local, do: "The machine Loopyard runs on", else: "Another machine")
+          end
+      }
+    end
+  end
+
+  defp account_options(accounts),
+    do:
+      for(
+        account <- accounts,
+        do: %{value: account.id, title: account.name, line: usage(account)}
+      )
+
+  attr :form, :map, required: true
+  attr :place, :map, required: true
+  attr :roots, :any, required: true
+  attr :agents, :list, required: true
+
+  # One box and one list: what is typed is a path being walked, a folder at a
+  # time, and the list is what is inside where it has got to. Arrow keys move
+  # between the box and the list (the Picker hook).
+  defp folder_step(assigns) do
+    assigns =
+      assign(assigns, used: used(assigns.agents, assigns.form["machine_id"], assigns.roots))
+
     ~H"""
-    <.shell
-      active={:agents}
-      socket={@socket}
-      me={assigns[:me]}
-      flash={@flash}
-      narrow
-      title="Choose a folder"
-    >
-      <nav aria-label="Path" class="flex flex-wrap items-center px-1 pb-3 text-body">
-        <span :for={{{name, at}, i} <- Enum.with_index(crumbs(@dir))} class="inline-flex items-center">
+    <div id="folder-picker" phx-hook="Picker">
+      <span class="relative block">
+        <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center">
+          <.folder_icon />
+        </span>
+        <input
+          type="text"
+          name="agent[folder]"
+          value={@form["folder"]}
+          aria-label="Folder"
+          class={[input_class(), "pl-10 font-mono"]}
+          placeholder="A path, or a few letters of a folder's name"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          phx-debounce="80"
+        />
+      </span>
+      <p :if={@place.mode == :far} class={["pt-2 text-meta", quiet_class()]}>
+        Folders on another machine cannot be looked through from here. Type the path.
+      </p>
+      <nav
+        :if={@place.mode == :path}
+        aria-label="Path"
+        class="flex flex-wrap items-center pt-1 text-meta"
+      >
+        <span
+          :for={{{name, at}, i} <- Enum.with_index(crumbs(@place.dir, @roots))}
+          class="inline-flex items-center"
+        >
           <span :if={i > 0} aria-hidden="true" class={faint_class()}>/</span>
-          <.link
-            patch={~p"/agents/new/browse?#{[in: at]}"}
+          <button
+            type="button"
+            phx-click="folder"
+            phx-value-path={at}
             class={[
-              "focus-ring inline-flex min-h-11 items-center rounded-lg px-2 md:min-h-9",
+              "focus-ring inline-flex min-h-11 items-center rounded-md px-1.5 font-mono md:min-h-8",
               hover_class()
             ]}
           >
             {name}
-          </.link>
+          </button>
         </span>
       </nav>
-      <.rows id="inside">
-        <.row :if={@dir != "/"} patch={~p"/agents/new/browse?#{[in: up(@dir)]}"} tone={:quiet}>
-          <:icon><span aria-hidden="true" class="inline-flex w-5 justify-center">‹</span></:icon>
-          Up to {up(@dir)}
-        </.row>
+      <.rows :if={@place.mode == :path} id="found" class="max-h-72 overflow-y-auto">
         <.row
-          :for={name <- @inside}
-          patch={~p"/agents/new/browse?#{[in: Folders.tilde(Path.join(@dir, name))]}"}
+          :for={name <- @place.kids}
+          phx-click="folder"
+          phx-value-path={Path.join(@place.dir, name)}
           chevron
         >
           <:icon><.folder_icon /></:icon>
           {name}
         </.row>
-        <.row :if={@inside == []} tone={:quiet}>No folders in here.</.row>
+        <.row :if={@place.kids == []} tone={:quiet}>
+          {if @place.rest == "", do: "No folders in here.", else: "Nothing in here is called that."}
+        </.row>
       </.rows>
-      <div class="pt-6">
-        <.actions>
-          <.link
-            patch={~p"/agents/new?#{[folder: Folders.tilde(@dir) <> "/"]}"}
-            class={button_class(:primary)}
-          >
-            Use this folder
-          </.link>
-          <.link patch={~p"/agents/new"} class={button_class(:quiet)}>Cancel</.link>
-        </.actions>
-      </div>
-    </.shell>
+      <.rows :if={@place.mode == :search} id="found" class="mt-2">
+        <.row :for={path <- @place.found} phx-click="folder" phx-value-path={path} chevron>
+          <:icon><.folder_icon /></:icon>
+          <span class="font-medium">{Path.basename(path)}</span><span class={[
+            "pl-3 font-mono text-meta",
+            quiet_class()
+          ]}>{Path.dirname(path)}</span>
+        </.row>
+        <.row :if={@place.found == []} tone={:quiet}>No folder with that in its name.</.row>
+      </.rows>
+      <p :if={@place.mode == :path} id="working-in" class="pt-3 text-body">
+        <span :if={@place.allowed and @place.there}>
+          Claude will work in
+          <span class="font-mono font-semibold">{Folders.tilde(@place.full)}</span>
+        </span>
+        <span :if={@place.allowed and not @place.there}>
+          <span class="font-mono font-semibold">{Folders.tilde(@place.full)}</span>
+          is not there yet. It is made when the agent is.
+        </span>
+        <span :if={not @place.allowed} class={tone_class(:bad)}>
+          This machine's agents may only work in {Enum.map_join(@roots, ", ", &Folders.tilde/1)}.
+        </span>
+      </p>
+      <p :if={@used != []} class="flex flex-wrap items-center gap-2 pt-3">
+        <span class={["placard", quiet_class()]}>Used before</span>
+        <button
+          :for={folder <- @used}
+          type="button"
+          phx-click="folder"
+          phx-value-path={folder}
+          class={[
+            "focus-ring inline-flex min-h-11 items-center rounded-md px-2 font-mono text-meta md:min-h-8",
+            inset_class(),
+            hover_class()
+          ]}
+        >
+          {folder}
+        </button>
+      </p>
+    </div>
     """
   end
 
+  @impl true
   def render(%{live_action: :new} = assigns) do
     ~H"""
     <.shell
@@ -239,87 +422,37 @@ defmodule LoopyardWeb.AgentsLive do
         id="new-agent"
         phx-change="change"
         phx-submit="create"
-        class="space-y-8"
+        class="space-y-10"
       >
         <.alert :if={@error}>{@error}</.alert>
-        <%!-- Arrow keys move between the box and what was found (the Picker hook). --%>
-        <div id="folder-picker" phx-hook="Picker">
-          <.field label="Folder" hint="Where Claude works. A folder that is not there yet is made.">
-            <span class="relative block">
-              <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center">
-                <.folder_icon />
-              </span>
-              <input
-                type="text"
-                name="agent[folder]"
-                value={@form["folder"]}
-                class={[input_class(), "pl-10 font-mono"]}
-                placeholder="A few letters of its name, or a path"
-                autocomplete="off"
-                autocapitalize="off"
-                spellcheck="false"
-                autofocus
-                phx-debounce="80"
-              />
-            </span>
-          </.field>
-          <.rows id="found" class="mt-2">
-            <.row :for={path <- @found} phx-click="folder" phx-value-path={path}>
-              <:icon><.folder_icon /></:icon>
-              <span class="font-medium">{Path.basename(path)}</span><span class={[
-                "pl-3 font-mono text-meta",
-                quiet_class()
-              ]}>{Path.dirname(path)}</span>
-            </.row>
-            <.row
-              patch={~p"/agents/new/browse?#{[in: browse_from(@form["folder"])]}"}
-              tone={:link}
-              chevron
-            >
-              Browse folders
-            </.row>
-          </.rows>
-        </div>
-        <div>
-          <.choice
+        <.step n={1} label="Machine" hint="Where Claude runs.">
+          <.pick
+            label="Machine"
+            name="agent[machine_id]"
+            value={@form["machine_id"]}
+            options={machine_options(@machines)}
+          />
+        </.step>
+        <.step n={2} label="Folder" hint="Where on that machine Claude works.">
+          <.folder_step form={@form} place={@place} roots={@roots} agents={@agents} />
+        </.step>
+        <.step n={3} label="Account" hint="Whose Claude plan it spends.">
+          <.pick
             label="Account"
             name="agent[account_id]"
             value={@form["account_id"]}
-            options={for account <- @accounts, do: {account.name, account.id, usage(account)}}
+            options={account_options(@accounts)}
           />
-          <.link
+          <.text_link
             navigate={~p"/accounts"}
-            class="focus-ring inline-flex min-h-11 items-center text-body text-brand-iris md:min-h-9 dark:text-brand-iris-bright"
+            class="mt-2 inline-flex min-h-11 items-center md:min-h-9"
           >
             Add or look at accounts
-          </.link>
-        </div>
-        <.choice
-          :if={length(@machines) > 1}
-          label="Machine"
-          name="agent[machine_id]"
-          value={@form["machine_id"]}
-          options={
-            for m <- @machines,
-                do: {m.machine.name, m.machine.id, if(!m.attached, do: "offline")}
-          }
-        />
-        <input
-          :if={length(@machines) <= 1}
-          type="hidden"
-          name="agent[machine_id]"
-          value={@form["machine_id"]}
-        />
-        <.choice label="Model" name="agent[model]" value={@form["model"]} options={@models} />
-        <%!-- Asked only once there are groups to choose from; the plus beside a
-        group's heading arrives with that group chosen. --%>
-        <.choice
-          :if={@groups != []}
-          label="Group"
-          name="agent[group]"
-          value={@form["group"] || ""}
-          options={[{"None", ""} | Enum.map(@groups, &{&1, &1})]}
-        />
+          </.text_link>
+        </.step>
+        <.step n={4} label="Model" hint="Which Claude does the work. It can be changed later.">
+          <.pick label="Model" name="agent[model]" value={@form["model"]} options={@models} />
+        </.step>
         <.actions>
           <.button type="submit" kind={:primary}>Create agent</.button>
           <.link navigate={~p"/"} class={button_class(:quiet)}>Cancel</.link>

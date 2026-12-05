@@ -60,6 +60,36 @@ defmodule Loopyard.FoldersTest do
     assert Folders.inside(dir) == ["apps", "photos", "Projects"]
   end
 
+  test "limited to a machine's roots, only folders inside them or on the way to them are offered",
+       %{dir: dir} do
+    for path <- ["Projects/shop", "Projects/shop/web", "apps/workshop"],
+        do: File.mkdir_p!(Path.join(dir, path))
+
+    roots = [LoopyardRunner.Roots.real(Path.join(dir, "Projects"))]
+
+    assert Folders.search("shop", dir, roots) |> Enum.map(&Path.relative_to(&1, "~")) ==
+             ["Projects/shop", "Projects/shop/web"]
+
+    assert Folders.search(dir <> "/", dir, roots) |> Enum.map(&Path.basename/1) == ["Projects"]
+    assert Folders.search("", dir, roots) == Enum.map(roots, &Folders.tilde(&1, dir))
+    assert Folders.inside(dir, roots) == ["Projects"]
+    assert Folders.inside(Path.join(dir, "Projects"), roots) == ["shop"]
+    assert Folders.inside(Path.join(dir, "apps"), roots) == []
+
+    # Nil roots are unknown, and limit nothing.
+    assert Folders.inside(dir, nil) == ["apps", "photos", "Projects"]
+    assert length(Folders.search("shop", dir, nil)) == 3
+  end
+
+  test "a root outside the home folder is searched too", %{dir: dir} do
+    other = dir <> "-elsewhere"
+    File.mkdir_p!(Path.join(other, "shop-server"))
+    on_exit(fn -> File.rm_rf(other) end)
+    root = LoopyardRunner.Roots.real(other)
+
+    assert Folders.search("shop", dir, [root]) == [Path.join(root, "shop-server")]
+  end
+
   test "a folder that is not there suggests nothing", %{dir: dir} do
     assert Folders.suggest(Path.join(dir, "nowhere/else")) == []
   end

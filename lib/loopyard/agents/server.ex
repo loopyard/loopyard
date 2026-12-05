@@ -537,7 +537,8 @@ defmodule Loopyard.Agents.Server do
         do: %{
           value: value,
           name: model["displayName"] || value,
-          description: model["description"]
+          description: model["description"],
+          resolved: model["resolvedModel"]
         }
   end
 

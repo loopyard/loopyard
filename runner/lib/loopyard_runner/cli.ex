@@ -2,7 +2,12 @@ defmodule LoopyardRunner.CLI do
   @moduledoc """
   `loopyard runner start`: what a runner is told on its command line.
 
-      loopyard runner start --url http://mothership:4040 --name studio
+      loopyard runner start --url http://mothership:4040 --path ~/Projects --name studio
+
+  `--path` is required, once or more: the folders agents may be started in
+  (`--path /` for the whole machine). It limits where an agent starts, not
+  what Claude Code does once started; it is not a sandbox
+  (`LoopyardRunner.Roots`).
 
   The join token is a secret, so it is never an argument (arguments show in
   the process list and stay in shell history). The first start asks for it
@@ -10,12 +15,16 @@ defmodule LoopyardRunner.CLI do
   need nothing. A program that starts runners passes `--token-file`.
   """
 
-  @flags [url: :string, name: :string, home: :string, token_file: :string]
+  @flags [url: :string, path: :keep, name: :string, home: :string, token_file: :string]
 
   @usage """
-  Usage: loopyard runner start --url URL [--name NAME] [--home DIR] [--token-file FILE]
+  Usage: loopyard runner start --url URL --path DIR [--path DIR ...] [--name NAME] [--home DIR] [--token-file FILE]
 
     --url URL          where the Loopyard server is, as this machine reaches it
+    --path DIR         a folder agents may be started in, and every folder inside
+                       it. Give it once for each such folder; --path / allows the
+                       whole machine. Claude Code started there can still reach
+                       other folders, asking first as it always does.
     --name NAME        what the server calls this machine (default: its host name)
     --home DIR         where the runner keeps its files (default: ~/.loopyard-runner)
     --token-file FILE  read the join token from FILE instead of asking for it
@@ -39,10 +48,25 @@ defmodule LoopyardRunner.CLI do
 
       %URI{scheme: scheme, host: host}
       when scheme in ["http", "https"] and host not in [nil, ""] ->
-        {:ok, opts}
+        paths(opts)
 
       _ ->
         {:error, "--url must look like http://ADDRESS:4040"}
+    end
+  end
+
+  # The folders, made real, in place of what was typed: `opts[:path]` is then
+  # the list of them.
+  defp paths(opts) do
+    case Keyword.get_values(opts, :path) do
+      [] ->
+        {:error,
+         "Say which folders agents may work in on this machine: --path ~/Projects, " <>
+           "or --path / for the whole machine. Give --path again for each other folder."}
+
+      given ->
+        with {:ok, roots} <- LoopyardRunner.Roots.parse(given),
+             do: {:ok, opts |> Keyword.delete(:path) |> Keyword.put(:path, roots)}
     end
   end
 
@@ -55,6 +79,7 @@ defmodule LoopyardRunner.CLI do
          :ok <- home(opts[:home]),
          {:ok, token} <- token(opts[:token_file]) do
       {:ok, host} = :inet.gethostname()
+      Application.put_env(:loopyard_runner, :roots, opts[:path])
 
       LoopyardRunner.attach(
         url: opts[:url],

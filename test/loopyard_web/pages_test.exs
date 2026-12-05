@@ -51,10 +51,16 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "hello there")
     assert render(view) =~ "Pat"
 
-    # The message links to itself, and its address opens the page marked on it.
+    # The message opens on a page of its own, which gives its plain text for
+    # copying and leads back to where it was said, marked for a moment.
     [_, path] = Regex.run(~r{href="(/agents/#{agent.id}/items/[\w-]+)"}, render(view))
-    {:ok, _at, html} = live(conn, path)
-    assert html =~ "outline: 2px solid"
+    {:ok, _own, html} = live(conn, path)
+    assert html =~ "hello there" and html =~ "View in chat" and html =~ path <> "/raw"
+    assert conn |> get(path <> "/raw") |> response(200) == "hello there"
+    assert conn |> get("/agents/#{agent.id}/items/nothing-here/raw") |> response(404)
+    key = path |> String.split("/") |> List.last()
+    {:ok, _at, html} = live(conn, "/agents/#{agent.id}?at=#{key}")
+    assert html =~ "at-flash"
   end
 
   test "an agent's process has a page of its own, where it is stopped or the agent archived",
@@ -189,16 +195,34 @@ defmodule LoopyardWeb.PagesTest do
     File.mkdir_p!(Path.join(folder, "inner"))
     on_exit(fn -> File.rm_rf(folder) end)
 
-    # A folder can be chosen a screen at a time, and the rest of the form is kept.
-    view
-    |> form("#new-agent", agent: %{folder: folder <> "/", account_id: ctx.a.id, model: "haiku"})
-    |> render_change()
+    # The page is steps, each a choice in view; a model is always chosen, by
+    # its name and version, never left to a default nobody can see.
+    assert html =~ "Machine" and html =~ "Sonnet 5.5" and html =~ "Fable 5.2"
+    assert view |> element(~s(input[name="agent[model]"][checked])) |> has_element?()
 
-    html = view |> element(~s(a[href^="/agents/new/browse"])) |> render_click()
-    assert html =~ "Choose a folder" and html =~ "inner"
-    html = view |> element("a", "Use this folder") |> render_click()
-    assert html =~ ~s(value="#{folder}/")
+    # A folder is walked a level at a time in the one box, and the rest of the
+    # form is kept.
+    # Folders are walked on the machine Loopyard itself is on.
+    here = Machines.local()
+
+    html =
+      view
+      |> form("#new-agent",
+        agent: %{machine_id: here.id, folder: folder <> "/", account_id: ctx.a.id, model: "haiku"}
+      )
+      |> render_change()
+
+    assert html =~ "inner" and html =~ "Claude will work in"
+    html = view |> element("#found button", "inner") |> render_click()
+    assert html =~ ~s(value="#{folder}/inner/") and html =~ "No folders in here."
     assert view |> element(~s(input[name="agent[model]"][value=haiku][checked])) |> has_element?()
+
+    html = view |> form("#new-agent", agent: %{folder: folder <> "/new-one"}) |> render_change()
+    assert html =~ "is not there yet"
+
+    view
+    |> form("#new-agent", agent: %{machine_id: ctx.machine.id, folder: folder <> "/"})
+    |> render_change()
 
     {:error, {:live_redirect, %{to: "/agents/" <> id = path}}} =
       view |> form("#new-agent", agent: %{account_id: ctx.a.id}) |> render_submit()

@@ -291,20 +291,51 @@ defmodule LoopyardWeb.Chat do
   # Pressing it puts this item's address in the address bar, to copy and send.
   defp here(assigns) do
     ~H"""
-    <.link
-      patch={@at}
-      aria-label={"Link to this " <> @what}
-      title={"Link to this " <> @what}
+    <a
+      href={@at}
+      target="_blank"
+      rel="noopener"
+      aria-label={"Open this " <> @what <> " on its own"}
+      title={"Open this " <> @what <> " on its own"}
       class={[
         "focus-ring tap-target inline-flex w-8 flex-none items-center justify-center text-meta",
         "text-neutral-400 hover:text-brand-iris dark:text-neutral-500 dark:hover:text-brand-iris-bright",
         @class
       ]}
     >
-      #
-    </.link>
+      <svg
+        class="h-3.5 w-3.5"
+        viewBox="0 0 14 14"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M5.5 3H3v8h8V8.5M8 3h3v3M11 3 6.5 7.5" />
+      </svg>
+    </a>
     """
   end
+
+  @doc "An item's plain text, as it would be pasted: what was said, or a command and what it gave back."
+  def raw(%{kind: :tool} = item) do
+    asked =
+      case item.input do
+        %{"command" => command} when is_binary(command) -> "$ " <> command
+        %{} = input when map_size(input) > 0 -> Jason.encode!(input, pretty: true)
+        _ -> Tools.name(item)
+      end
+
+    case Tools.printable(item.output) do
+      {:text, text} -> asked <> "\n\n" <> text
+      _ -> asked
+    end
+  end
+
+  def raw(%{text: text}) when is_binary(text), do: text
+  def raw(_item), do: ""
 
   defp nested(%{parent: parent}) when is_binary(parent),
     do: "ml-3 border-l-2 border-brand-iris-soft/50 pl-3"

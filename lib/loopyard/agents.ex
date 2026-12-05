@@ -71,6 +71,9 @@ defmodule Loopyard.Agents do
       Accounts.get(attrs["account_id"] || "") == nil ->
         {:error, "Choose an account."}
 
+      not allowed?(attrs["machine_id"], folder) ->
+        {:error, outside(attrs["machine_id"], folder)}
+
       true ->
         agent = %Agent{
           id: Loopyard.new_id(),
@@ -87,6 +90,24 @@ defmodule Loopyard.Agents do
         Loopyard.broadcast("agents", {:agents, :changed})
         {:ok, agent}
     end
+  end
+
+  # The machine's runner says which folders it may start agents in; when it
+  # has not said, nothing is refused here. The runner checks again with real
+  # paths, so this is the early, readable refusal, not the only one.
+  defp allowed?(machine_id, folder) do
+    machine = Machines.get(machine_id)
+    Machines.allows?(Machines.roots(machine_id), folder, machine.home)
+  end
+
+  defp outside(machine_id, folder) do
+    machine = Machines.get(machine_id)
+    home = machine.home || System.user_home() || "/"
+
+    listed =
+      machine_id |> Machines.roots() |> Enum.map_join(", ", &Loopyard.Folders.tilde(&1, home))
+
+    "#{folder} is outside the folders agents may use on #{machine.name}: #{listed}."
   end
 
   defp clean(value) when is_binary(value),

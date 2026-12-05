@@ -768,7 +768,11 @@ defmodule LoopyardWeb.UI.Display do
   cores, its memory split by the agents taking it, and its agents as chips.
   """
   def machine_tile(assigns) do
-    assigns = assign(assigns, use: Loopyard.Fleet.machine(assigns.fleet, assigns.m))
+    assigns =
+      assign(assigns,
+        use: Loopyard.Fleet.machine(assigns.fleet, assigns.m),
+        folders: machine_folders(assigns.m.machine)
+      )
 
     ~H"""
     <.tile
@@ -796,6 +800,12 @@ defmodule LoopyardWeb.UI.Display do
         |> Enum.filter(& &1)
         |> Enum.join(" · ")}
       </:line>
+      <:line :if={@folders}>
+        <span class="min-w-0 truncate">
+          Folders agents may use: <span class="font-mono">{Enum.join(@folders, ", ")}</span>
+        </span>
+      </:line>
+      <:line :if={!@folders and @m.attached}>{machine_folders_unknown()}</:line>
       <.load_reading :if={@m.attached and @use.load} use={@use} />
       <.memory_reading :if={@m.attached and @m.vitals} use={@use} legend={false} />
       <:foot :if={@use.agents != []}>
@@ -804,6 +814,19 @@ defmodule LoopyardWeb.UI.Display do
     </.tile>
     """
   end
+
+  @doc """
+  The folders a machine's runner may start agents in, as a person writes them
+  (`~` for its home folder), or nil when its runner has not said.
+  """
+  def machine_folders(%Loopyard.Machine{roots: roots, home: home}) when is_list(roots) do
+    Enum.map(roots, fn root -> if home, do: Loopyard.Folders.tilde(root, home), else: root end)
+  end
+
+  def machine_folders(_machine), do: nil
+
+  @doc "What is said when a runner has not said which folders agents may use."
+  def machine_folders_unknown, do: "Not said by this runner; restart it to see them"
 
   attr :m, :map, required: true
 

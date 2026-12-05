@@ -46,7 +46,7 @@ defmodule LoopyardRunner.Link do
       uri: URI.parse(Keyword.fetch!(opts, :url)),
       token: Keyword.fetch!(opts, :token),
       machine: Keyword.fetch!(opts, :machine),
-      facts: OS.facts(),
+      facts: facts(),
       conn: nil,
       ref: nil,
       ws: nil,
@@ -129,7 +129,13 @@ defmodule LoopyardRunner.Link do
   defp response({:done, ref}, %{ref: ref, ws: nil} = state) do
     case Mint.WebSocket.new(state.conn, ref, state.status, state.headers) do
       {:ok, conn, ws} ->
-        Logger.info("runner: attached to #{state.uri.host}:#{state.uri.port} as #{state.machine}")
+        Logger.info(
+          "runner: attached to #{state.uri.host}:#{state.uri.port} as #{state.machine}" <>
+            if(roots = LoopyardRunner.roots(),
+              do: "; agents may be started in #{Enum.join(roots, ", ")}",
+              else: ""
+            )
+        )
 
         %{state | conn: conn, ws: ws, heard_at: now(), up_at: now(), said: nil}
         |> send_term({:hello, state.machine, Wire.version(), Procs.rows(), state.facts})
@@ -248,6 +254,16 @@ defmodule LoopyardRunner.Link do
   defp describe(reason) when is_binary(reason), do: reason
   defp describe(reason) when is_exception(reason), do: Exception.message(reason)
   defp describe(reason), do: inspect(reason)
+
+  # What the runner says about itself in `hello`. The folders it may start
+  # processes in ride along as "roots", so the vocabulary is unchanged and an
+  # older mothership simply does not read them.
+  defp facts do
+    case LoopyardRunner.roots() do
+      nil -> OS.facts()
+      roots -> Map.put(OS.facts(), "roots", roots)
+    end
+  end
 
   defp now, do: System.monotonic_time(:millisecond)
 end

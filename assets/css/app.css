@@ -791,3 +791,29 @@ input[type="range"].volume-slider:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .terminal-cursor { animation: none; }
 }
+
+/* THE ITEM A LINK POINTS AT is ringed for a moment when the page arrives at
+ * it, then left alone: the ring says "here", it is not a state. */
+@keyframes at-flash {
+  0%, 55% { outline-color: var(--focus-ring-color); }
+  100% { outline-color: transparent; }
+}
+
+/* A CONVERSATION READS LIKE A BRIEFING. Words keep a reading measure; what is
+ * shown rather than read (a code block, a table) takes the column's full
+ * width, the same as a tool's card, and a code block is drawn as the
+ * terminal is: the page's own light or dark, never a black slab. */
+.markdown-body { max-width: none; }
+.markdown-body > * { max-width: 68ch; }
+.markdown-body > pre,
+.markdown-body > table { max-width: 100%; }
+.markdown-body pre {
+  margin: 1em 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.05);
+  color: inherit;
+}
+@media (prefers-color-scheme: dark) {
+  .markdown-body pre { background: rgba(0, 0, 0, 0.4); }
+}

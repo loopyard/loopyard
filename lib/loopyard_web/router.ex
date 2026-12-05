@@ -53,10 +53,9 @@ defmodule LoopyardWeb.Router do
     live_session :app, on_mount: LoopyardWeb.Me do
       live "/", AgentsLive, :index
       live "/agents/new", AgentsLive, :new
-      live "/agents/new/browse", AgentsLive, :browse
       live "/agents/:id", AgentLive, :show
       live "/agents/:id/process", ProcessLive, :show
-      live "/agents/:id/items/:item", AgentLive, :show
+      live "/agents/:id/items/:item", ItemLive, :show
       live "/agents/:id/tasks/:task", TaskLive, :show
       live "/fleet", FleetLive, :index
       live "/accounts", AccountsLive, :index
@@ -68,6 +67,7 @@ defmodule LoopyardWeb.Router do
     end
 
     get "/agents/:id/artifacts/:sha", ArtifactController, :show
+    get "/agents/:id/items/:item/raw", ItemController, :raw
   end
 
   # The one front door: once a password is set (`loopyard server password`),

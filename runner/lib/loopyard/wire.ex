@@ -29,7 +29,9 @@ defmodule Loopyard.Wire do
 
     * `{:hello, machine, wire, procs, facts}` — which machine this is, the
       vocabulary version it speaks, what it is running (`{proc, seq, os_pid}`
-      per process) and what is installed (a map with string keys)
+      per process) and what is installed (a map with string keys). Among
+      the facts, "roots" lists the folders it may start processes in; a
+      runner from before that was added leaves it out
     * `{:started, proc, os_pid}` / `{:start_failed, proc, reason}`
     * `{:output, proc, seq, line}` — one line the process printed, untouched
     * `{:taken, proc, n}` — input up to line `n` has been written to the

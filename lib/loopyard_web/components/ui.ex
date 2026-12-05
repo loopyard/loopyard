@@ -64,11 +64,18 @@ defmodule LoopyardWeb.UI do
                 </.link>
               </p>
               <header :if={@title} class="mb-6 px-3">
-                <div class="flex items-center gap-3">
-                  <h1 class={["font-semibold", if(@hero, do: "text-hero", else: "text-title")]}>
+                <%!-- The title takes the room it needs; what can be done sits at the
+                     end of its line, or on a line of its own when there is no room. --%>
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <h1 class={[
+                    "min-w-0 grow basis-1/2 break-words font-semibold",
+                    if(@hero, do: "text-hero", else: "text-title")
+                  ]}>
                     {@title}
                   </h1>
-                  <div class="ml-auto">{render_slot(@action)}</div>
+                  <div :if={@action != []} class="flex shrink-0 gap-2 whitespace-nowrap">
+                    {render_slot(@action)}
+                  </div>
                 </div>
                 {render_slot(@sub)}
               </header>
@@ -319,7 +326,7 @@ defmodule LoopyardWeb.UI do
 
   attr :rest, :global,
     include:
-      ~w(disabled name value form phx-click phx-value-id phx-value-n phx-value-to phx-value-mode phx-value-answer data-confirm)
+      ~w(id disabled name value form data-earlier data-url phx-hook phx-click phx-value-id phx-value-n phx-value-to phx-value-mode phx-value-answer data-confirm)
 
   slot :inner_block, required: true
 
@@ -363,6 +370,79 @@ defmodule LoopyardWeb.UI do
   # The label of a control: small capitals over it.
   defp label_class,
     do: ["block pb-1 text-meta font-semibold uppercase tracking-wide", quiet_class()]
+
+  attr :n, :integer, required: true
+  attr :label, :string, required: true
+  attr :hint, :string, default: nil
+  slot :inner_block, required: true
+
+  @doc """
+  One step of something made in steps: its number, what is being chosen, a
+  line on why, and the way to choose. The number sits beside the step's name; on a
+  wide screen the choices line up under the name, on a narrow one they take
+  the whole width.
+  """
+  def step(assigns) do
+    ~H"""
+    <section class="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-3 md:gap-x-4">
+      <span
+        class={[
+          "data flex h-7 w-7 items-center justify-center rounded-full text-meta font-semibold",
+          inset_class()
+        ]}
+        aria-hidden="true"
+      >
+        {@n}
+      </span>
+      <h2 class="min-w-0 text-lead font-semibold leading-7">{@label}</h2>
+      <div class="col-span-2 min-w-0 md:col-span-1 md:col-start-2">
+        <p :if={@hint} class={["pb-3 text-meta", quiet_class()]}>{@hint}</p>
+        {render_slot(@inner_block)}
+      </div>
+    </section>
+    """
+  end
+
+  attr :label, :string, required: true, doc: "said to a reader; the step above shows it"
+  attr :name, :string, required: true
+  attr :value, :any, default: nil
+  attr :options, :list, required: true, doc: "maps: `value`, `title`, and maybe `line`, `note`"
+
+  @doc """
+  One of a few, as cards: each says what it is, a line about it and a note,
+  and the chosen one is ringed. For a choice worth reading before making.
+  """
+  def pick(assigns) do
+    ~H"""
+    <fieldset>
+      <legend class="sr-only">{@label}</legend>
+      <div class="grid gap-2 sm:grid-cols-2">
+        <label
+          :for={option <- @options}
+          class={[
+            "flex min-h-11 cursor-pointer flex-col justify-center gap-0.5 px-4 py-3 has-[:checked]:ring-2 has-[:checked]:ring-brand-iris has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-iris dark:has-[:checked]:ring-brand-iris-bright",
+            card_class()
+          ]}
+        >
+          <input
+            type="radio"
+            name={@name}
+            value={option.value}
+            checked={to_string(option.value) == to_string(@value || "")}
+            class="sr-only"
+          />
+          <span class="flex items-baseline gap-2">
+            <span class="min-w-0 flex-1 truncate text-body font-semibold">{option.title}</span>
+            <span :if={option[:note]} class={["placard flex-none", tone_class(:live)]}>
+              {option.note}
+            </span>
+          </span>
+          <span :if={option[:line]} class={["text-meta", quiet_class()]}>{option.line}</span>
+        </label>
+      </div>
+    </fieldset>
+    """
+  end
 
   attr :label, :string, required: true
   attr :hint, :string, default: nil

@@ -38,7 +38,7 @@ defmodule LoopyardWeb.AgentLive do
           |> assign(links: %{}, looking: nil)
           |> summary(view)
           |> stream_configure(:items, dom_id: &dom_id/1)
-          |> stream(:items, view.items)
+          |> tail(view.items)
           |> allow_upload(:images,
             accept: ~w(.png .jpg .jpeg .gif .webp),
             max_entries: 10,
@@ -60,17 +60,46 @@ defmodule LoopyardWeb.AgentLive do
   def handle_params(params, uri, socket) do
     %URI{scheme: scheme, authority: authority} = URI.parse(uri)
 
-    # One message or command has an address of its own: the page opens on it
-    # and marks it. Only what an item's id in the page can be made of is let
+    # Come from one message's or command's own page (`ItemLive`, "View in
+    # chat"): the conversation opens on it and marks it for a moment. Only what an item's id in the page can be made of is let
     # through, since it is written into a style rule.
     at =
-      case params["item"] do
+      case params["at"] do
         item when is_binary(item) -> if item =~ ~r/\A[A-Za-z0-9_-]+\z/, do: "i-" <> item
         _ -> nil
       end
 
     socket = assign(socket, origin: "#{scheme}://#{authority}", at: at)
+
+    # An address further back than what is on the page: the page is drawn
+    # again from just before it.
+    socket =
+      with true <- is_binary(at),
+           items = Agents.view(socket.assigns.id).items,
+           index when is_integer(index) <- Enum.find_index(items, &(dom_id(&1) == at)),
+           true <- index < socket.assigns.earlier do
+        tail(socket, items, max(index - 3, 0))
+      else
+        _ -> socket
+      end
+
     {:noreply, if(at, do: push_event(socket, "at", %{id: at}), else: socket)}
+  end
+
+  # A conversation opens on its end: only the latest items are drawn, which
+  # is what is looked at and is quick however long the conversation is. What
+  # came before is drawn a piece at a time when it is scrolled up to
+  # (`earlier`). `held` is what is not on the page, so a late change to one
+  # of those is not mistaken for something new.
+  @tail 60
+
+  defp tail(socket, items, from \\ nil) do
+    from = from || max(length(items) - @tail, 0)
+    {held, shown} = Enum.split(items, from)
+
+    socket
+    |> assign(earlier: from, held: MapSet.new(held, & &1.id))
+    |> stream(:items, shown, reset: true)
   end
 
   defp summary(socket, view) do
@@ -81,6 +110,7 @@ defmodule LoopyardWeb.AgentLive do
       models: view.models,
       model_now: view.model_now,
       going: view.going,
+      spent: view.spent,
       # A window left open says what its agent is doing in its tab.
       page_title: "#{view.agent.name} · #{view.status |> status_words() |> elem(0)}"
     )
@@ -124,8 +154,14 @@ defmodule LoopyardWeb.AgentLive do
   # --- from the agent ---
 
   @impl true
-  def handle_info({:agent_items, _id, items}, socket),
-    do: {:noreply, Enum.reduce(items, socket, &stream_insert(&2, :items, &1))}
+  def handle_info({:agent_items, _id, items}, socket) do
+    held = socket.assigns.held
+
+    {:noreply,
+     items
+     |> Enum.reject(&MapSet.member?(held, &1.id))
+     |> Enum.reduce(socket, &stream_insert(&2, :items, &1))}
+  end
 
   def handle_info({:agent_view, id}, socket) do
     case Agents.summary(id) do
@@ -172,7 +208,24 @@ defmodule LoopyardWeb.AgentLive do
     {:noreply,
      socket
      |> assign(open: open)
-     |> stream(:items, Agents.view(socket.assigns.id).items, reset: true)}
+     |> tail(Agents.view(socket.assigns.id).items, socket.assigns.earlier)}
+  end
+
+  # The piece before what is on the page, put above it.
+  def handle_event("earlier", _params, socket) do
+    {before, _shown} = Enum.split(Agents.view(socket.assigns.id).items, socket.assigns.earlier)
+    piece = Enum.take(before, -@tail)
+
+    socket =
+      piece
+      |> Enum.reverse()
+      |> Enum.reduce(socket, &stream_insert(&2, :items, &1, at: 0))
+
+    {:noreply,
+     assign(socket,
+       earlier: socket.assigns.earlier - length(piece),
+       held: Enum.reduce(piece, socket.assigns.held, &MapSet.delete(&2, &1.id))
+     )}
   end
 
   def handle_event("drop_image", %{"ref" => ref}, socket),
@@ -345,6 +398,7 @@ defmodule LoopyardWeb.AgentLive do
               models={@models}
               model_now={@model_now}
               going={@going}
+              spent={@spent}
               links={@links}
               origin={@origin}
               watch_url={@watch_url}
@@ -364,6 +418,7 @@ defmodule LoopyardWeb.AgentLive do
           models={@models}
           model_now={@model_now}
           going={@going}
+          spent={@spent}
           links={@links}
           origin={@origin}
           watch_url={@watch_url}
@@ -372,8 +427,15 @@ defmodule LoopyardWeb.AgentLive do
         />
       </:side>
       <style :if={@at}>
-        #<%= @at %> { outline: 2px solid var(--focus-ring-color); outline-offset: 6px; border-radius: 12px; }
+        #<%= @at %> { outline: 2px solid transparent; outline-offset: 6px; border-radius: 12px; animation: at-flash 2.4s ease-out; }
       </style>
+      <%!-- Reaching the top asks for the piece before (the Scroll hook presses
+      this, and keeps the place); it can be pressed as well. --%>
+      <div :if={@earlier > 0} class="flex justify-center pb-4">
+        <.button id="earlier" phx-click="earlier" data-earlier>
+          Show earlier ({@earlier} more)
+        </.button>
+      </div>
       <.items
         id="items"
         items={@streams.items}
@@ -502,6 +564,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :models, :list, required: true
   attr :model_now, :string, default: nil
   attr :going, :list, default: []
+  attr :spent, :list, default: []
   attr :links, :map, default: %{}
   attr :origin, :string, default: ""
   attr :watch_url, :string, default: nil
@@ -513,7 +576,17 @@ defmodule LoopyardWeb.AgentLive do
   # it is comes first; what can be changed is a row each, showing what is set
   # and opening in place to change it.
   defp about(assigns) do
-    assigns = assign(assigns, account: account(assigns.accounts, assigns.agent.account_id))
+    day =
+      Enum.filter(assigns.spent, &(is_integer(&1.at) and &1.at >= Loopyard.now() - 86_400_000))
+
+    assigns =
+      assign(assigns,
+        account: account(assigns.accounts, assigns.agent.account_id),
+        today: %{
+          usd: day |> Enum.map(& &1.usd) |> Enum.sum(),
+          tokens: day |> Enum.map(& &1.tokens) |> Enum.sum()
+        }
+      )
 
     ~H"""
     <div class="space-y-6 px-4 pt-4">
@@ -530,6 +603,14 @@ defmodule LoopyardWeb.AgentLive do
         <div class="space-y-3">
           <.meter :for={window <- Accounts.windows(@account)} window={window} />
         </div>
+        <p :if={@account.limits_at} class={["pt-2 text-meta", quiet_class()]}>
+          As Claude last reported it, {ago(@account.limits_at)}.
+        </p>
+      </section>
+
+      <section :if={@today.usd > 0}>
+        <.group_label label="This agent, last 24 hours" flush />
+        <.readouts items={[{"At API prices", money(@today.usd)}, {"Tokens", count(@today.tokens)}]} />
       </section>
 
       <section :if={@going != []}>

@@ -40,6 +40,31 @@ defmodule Loopyard.CLITest do
     assert {:error, _} = CLI.parse(~w(server))
   end
 
+  test "server start and install take the folders agents may be started in, made real" do
+    dir = Path.join(System.tmp_dir!(), "cli-path-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(Path.join(dir, "a"))
+    File.mkdir_p!(Path.join(dir, "b"))
+    on_exit(fn -> File.rm_rf(dir) end)
+    [a, b] = Enum.map(["a", "b"], &LoopyardRunner.Roots.real(Path.join(dir, &1)))
+
+    assert {:server, opts} =
+             CLI.parse(["server", "start", "--path", Path.join(dir, "a"), "--path", dir <> "/b/"])
+
+    assert Keyword.get_values(opts, :path) == [a, b]
+    assert CLI.runner_paths(opts) == [a, b]
+    assert {:install, opts} = CLI.parse(["server", "install", "--path", Path.join(dir, "a")])
+    assert Keyword.get_values(opts, :path) == [a]
+
+    assert {:error, text} = CLI.parse(["server", "start", "--path", Path.join(dir, "c")])
+    assert text =~ "no such folder"
+  end
+
+  test "with no --path the runner beside the server may start agents anywhere in the home folder" do
+    assert CLI.runner_paths([]) == [LoopyardRunner.Roots.real(System.user_home())]
+    assert CLI.usage() =~ "--path DIR"
+    refute CLI.usage() =~ "\u2014"
+  end
+
   test "the password is never a flag" do
     assert {:error, text} = CLI.parse(~w(server start --password hunter22))
     assert text =~ "--password"

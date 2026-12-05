@@ -210,6 +210,23 @@ defmodule LoopyardWeb.MachinesLive do
         />
       </.section>
 
+      <.section :if={@m} id="machine-folders" label="Folders agents may use">
+        <div class="max-w-2xl space-y-2">
+          <.rows :if={machine_folders(@m.machine)}>
+            <.row :for={folder <- machine_folders(@m.machine)}>
+              <span class="font-mono">{folder}</span>
+            </.row>
+          </.rows>
+          <.note :if={machine_folders(@m.machine)} small quiet class="px-3">
+            Agents can be started in these folders and the folders inside them. This is where they
+            start, not a fence: Claude Code can still reach other folders, asking first as it always does.
+          </.note>
+          <.note :if={!machine_folders(@m.machine)} class="px-3">
+            {machine_folders_unknown()}.
+          </.note>
+        </div>
+      </.section>
+
       <.section :if={@m && @m.attached} label="What it is">
         <div class="max-w-2xl space-y-2">
           <.facts facts={[

@@ -14,10 +14,29 @@ Hooks.Scroll = {
     const el = this.el
     const bottom = () => { el.scrollTop = el.scrollHeight }
     this.pinned = true
+    // What came before is asked for on reaching the top, and when it arrives
+    // the page stays on what was being read: it is put above, so the scroll
+    // is moved down by as much as was added.
+    const earlier = () => {
+      const more = el.querySelector("[data-earlier]")
+      if (!more || this.before != null) return
+      this.before = el.scrollHeight - el.scrollTop
+      more.click()
+    }
+    el.addEventListener("click", (e) => {
+      if (e.target.closest("[data-earlier]") && this.before == null) this.before = el.scrollHeight - el.scrollTop
+    }, true)
     el.addEventListener("scroll", () => {
       this.pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+      if (el.scrollTop < 400 && !this.pinned) earlier()
     }, {passive: true})
-    this.observer = new MutationObserver(() => { if (this.pinned) bottom() })
+    this.observer = new MutationObserver(() => {
+      if (this.before != null) {
+        el.scrollTop = el.scrollHeight - this.before
+        clearTimeout(this.settle)
+        this.settle = setTimeout(() => { this.before = null }, 150)
+      } else if (this.pinned) bottom()
+    })
     this.observer.observe(el, {childList: true, subtree: true, characterData: true})
     // An image that finishes loading makes the page taller.
     el.addEventListener("load", () => { if (this.pinned) bottom() }, true)
@@ -93,6 +112,30 @@ Hooks.Composer = {
   },
   reconnected() {
     if (this.owed) this.el.requestSubmit()
+  }
+}
+
+// COPY. The text is asked of the server when the button is pressed (it is
+// not in the page), and goes to the clipboard. Where the browser has no
+// clipboard to give (a page not on https or localhost), the text is opened
+// instead, to be copied by hand.
+Hooks.Copy = {
+  mounted() {
+    this.el.addEventListener("click", async () => {
+      const url = this.el.dataset.url, was = this.el.textContent
+      try {
+        const text = fetch(url).then((r) => r.text())
+        if (window.ClipboardItem && navigator.clipboard?.write) {
+          await navigator.clipboard.write([new ClipboardItem({"text/plain": text.then((t) => new Blob([t], {type: "text/plain"}))})])
+        } else {
+          await navigator.clipboard.writeText(await text)
+        }
+        this.el.textContent = "Copied"
+        setTimeout(() => { this.el.textContent = was }, 1500)
+      } catch (_e) {
+        window.open(url, "_blank", "noopener")
+      }
+    })
   }
 }
 

@@ -2,11 +2,11 @@ defmodule Loopyard.CLI do
   @moduledoc """
   The `loopyard` command: what was typed, read into what to do.
 
-      loopyard server start --port 4040 --bind 100.64.0.7
+      loopyard server start --port 4040 --bind 100.64.0.7 --path ~/Projects
       loopyard server stop
       loopyard server password
       loopyard server install
-      loopyard runner start --url http://100.64.0.7:4040 --name studio
+      loopyard runner start --url http://100.64.0.7:4040 --path ~/Projects --name studio
 
   Everything a person chooses is a flag. Secrets are never flags: the password
   and a runner's join token are asked for without being shown.
@@ -23,12 +23,12 @@ defmodule Loopyard.CLI do
   Loopyard #{@version}: Claude Code agents on your machines and accounts, from one page.
 
   Usage:
-    loopyard server start [--port 4040] [--bind ADDRESS | --lan] [--home DIR]
+    loopyard server start [--port 4040] [--bind ADDRESS | --lan] [--path DIR ...] [--home DIR]
     loopyard server stop [--agents] [--home DIR]
     loopyard server password [--home DIR]
-    loopyard server install [--port 4040] [--bind ADDRESS] [--home DIR]
+    loopyard server install [--port 4040] [--bind ADDRESS] [--path DIR ...] [--home DIR]
     loopyard server uninstall
-    loopyard runner start --url URL [--name NAME] [--home DIR]
+    loopyard runner start --url URL --path DIR [--path DIR ...] [--name NAME] [--home DIR]
     loopyard version
 
   server start
@@ -42,6 +42,11 @@ defmodule Loopyard.CLI do
                       password unless one has been set. Anyone on the network
                       can then use every agent and account here: for a network
                       that is yours alone.
+      --path DIR      a folder agents on this machine may be started in, and
+                      every folder inside it. Give it once for each folder;
+                      --path / allows the whole machine (default: your home
+                      folder). A runner already going keeps the folders it was
+                      started with until it starts again (server stop --agents).
       --home DIR      where accounts, machines and conversations are kept
                       (default ~/.loopyard2)
 
@@ -65,11 +70,16 @@ defmodule Loopyard.CLI do
   runner start
     Let a Loopyard server on another machine run agents on this one.
       --url URL       where that server is, as this machine reaches it
+      --path DIR      a folder agents may be started in, and every folder
+                      inside it. Required: give it once for each folder, or
+                      --path / for the whole machine. Claude Code started there
+                      can still reach other folders, asking first as it always
+                      does; this is where agents start, not a sandbox.
       --name NAME     what the server calls this machine (default: host name)
       --home DIR      where the runner keeps its files (default ~/.loopyard-runner)
   """
 
-  @server_flags [port: :integer, bind: :string, home: :string, lan: :boolean]
+  @server_flags [port: :integer, bind: :string, home: :string, lan: :boolean, path: :keep]
 
   def usage, do: @usage
   def version, do: @version
@@ -116,7 +126,31 @@ defmodule Loopyard.CLI do
     cond do
       opts[:port] && opts[:port] not in 1..65_535 -> {:error, "--port must be from 1 to 65535."}
       opts[:bind] && address(opts[:bind]) == :error -> {:error, bad_address(opts[:bind])}
-      true -> {command, opts}
+      true -> paths(command, opts)
+    end
+  end
+
+  # Each --path made real and absolute in place of what was typed, so an
+  # install writes in folders that mean the same from wherever it is started.
+  defp paths(command, opts) do
+    case Keyword.get_values(opts, :path) do
+      [] ->
+        {command, opts}
+
+      given ->
+        with {:ok, roots} <- LoopyardRunner.Roots.parse(given),
+             do: {command, Keyword.delete(opts, :path) ++ Enum.map(roots, &{:path, &1})}
+    end
+  end
+
+  @doc """
+  The folders the runner beside the server may start agents in: those given
+  with --path, or the home folder.
+  """
+  def runner_paths(opts) do
+    case Keyword.get_values(opts, :path) do
+      [] -> [LoopyardRunner.Roots.real(System.user_home() || "/")]
+      paths -> paths
     end
   end
 

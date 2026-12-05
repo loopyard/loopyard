@@ -4,6 +4,10 @@ defmodule Loopyard.Folders do
   letters, continued from a path, or chosen one screen at a time, so a path
   does not have to be typed out on a phone. Only names of directories are returned, never
   file contents, and only to the owner's own pages.
+
+  `search/3` and `inside/2` can be limited to a machine's roots
+  (`Loopyard.Machines.roots/1`): only folders inside one, and the folders on
+  the way to one, are offered. Nil roots mean no limit.
   """
 
   @limit 14
@@ -64,27 +68,78 @@ defmodule Loopyard.Folders do
   under a match, a project (a git checkout) before a plain folder, shallow
   before deep, recently changed before old. What is inside a project is not
   searched: an agent starts at its top.
+
+  With `roots`, only folders inside them (or, for a path being continued, on
+  the way to them) are offered, and roots outside the home folder are
+  searched too. Nothing typed then offers the roots themselves when none of
+  them holds the home folder.
   """
-  def search(typed, home \\ System.user_home() || "/") when is_binary(typed) do
+  def search(typed, home \\ System.user_home() || "/", roots \\ nil) when is_binary(typed) do
     typed = String.trim(typed)
+    real_home = real(home, roots)
 
-    if typed == "" or String.starts_with?(typed, ["~", "/"]) do
-      suggest(typed)
-    else
-      words = typed |> String.downcase() |> String.split()
+    cond do
+      typed == "" and roots != nil and not Enum.any?(roots, &within?(real_home, &1)) ->
+        roots |> Enum.take(@found) |> Enum.map(&tilde(&1, home))
 
-      home
-      |> index()
-      |> Enum.flat_map(fn {path, rel, name, depth, mtime, project?} ->
-        if Enum.all?(words, &String.contains?(rel, &1)),
-          do: [{{rank(name, words), not project?, depth, -mtime}, path}],
-          else: []
-      end)
-      |> Enum.sort()
-      |> Enum.take(@found)
-      |> Enum.map(fn {_score, path} -> tilde(path, home) end)
+      typed == "" or String.starts_with?(typed, ["~", "/"]) ->
+        typed
+        |> suggest()
+        |> Enum.filter(fn shown ->
+          shown
+          |> Loopyard.Claude.expand(System.user_home() || "/")
+          |> real(roots)
+          |> on_the_way?(roots)
+        end)
+
+      true ->
+        words = typed |> String.downcase() |> String.split()
+
+        roots
+        |> bases(home, real_home)
+        |> Enum.flat_map(fn base ->
+          # The walk does not follow links, so a folder's real path is its
+          # base's real path with the rest as found.
+          real_base = real(base, roots)
+
+          for {path, _, _, _, _, _} = entry <- index(base),
+              do: {entry, real_base <> String.trim_leading(path, base)}
+        end)
+        |> Enum.uniq_by(fn {entry, _real} -> elem(entry, 0) end)
+        |> Enum.flat_map(fn {{path, rel, name, depth, mtime, project?}, real} ->
+          if Enum.all?(words, &String.contains?(rel, &1)) and inside?(real, roots),
+            do: [{{rank(name, words), not project?, depth, -mtime}, path}],
+            else: []
+        end)
+        |> Enum.sort()
+        |> Enum.take(@found)
+        |> Enum.map(fn {_score, path} -> tilde(path, home) end)
     end
   end
+
+  # Where to walk: the home folder, and any root that is not under it (a root
+  # that holds the home folder, such as /, is not walked whole).
+  defp bases(nil, home, _real_home), do: [home]
+
+  defp bases(roots, home, real_home) do
+    [home | Enum.reject(roots, &(within?(&1, real_home) or within?(real_home, &1)))]
+  end
+
+  defp within?(path, root), do: LoopyardRunner.Roots.within?(path, root)
+
+  # Roots are real paths (links followed), so what is compared with them is
+  # made real too. Without roots there is nothing to compare, so no lookups.
+  defp real(path, nil), do: path
+  defp real(path, _roots), do: LoopyardRunner.Roots.real(path)
+
+  defp inside?(_path, nil), do: true
+  defp inside?(path, roots), do: Enum.any?(roots, &within?(path, &1))
+
+  # Inside a root, or a folder that leads to one.
+  defp on_the_way?(_path, nil), do: true
+
+  defp on_the_way?(path, roots),
+    do: inside?(path, roots) or Enum.any?(roots, &within?(&1, path))
 
   defp rank(name, words) do
     cond do
@@ -95,13 +150,19 @@ defmodule Loopyard.Folders do
     end
   end
 
-  @doc "The folders directly inside `dir`, by name. For choosing one screen at a time."
-  def inside(dir) do
+  @doc """
+  The folders directly inside `dir`, by name. For choosing one screen at a
+  time. With `roots`, only those inside a root or on the way to one.
+  """
+  def inside(dir, roots \\ nil) do
+    real_dir = real(Path.expand(dir), roots)
+
     case File.ls(dir) do
       {:ok, names} ->
         names
         |> Enum.reject(&String.starts_with?(&1, "."))
         |> Enum.filter(&File.dir?(Path.join(dir, &1)))
+        |> Enum.filter(&on_the_way?(Path.join(real_dir, &1), roots))
         |> Enum.sort_by(&String.downcase/1)
 
       _ ->
@@ -160,8 +221,10 @@ defmodule Loopyard.Folders do
 
   @doc "A path as a person writes it: under the home folder it starts with `~`."
   def tilde(path, home \\ System.user_home() || "/") do
-    if String.starts_with?(path, home <> "/"),
-      do: "~" <> String.trim_leading(path, home),
-      else: path
+    cond do
+      path == home -> "~"
+      String.starts_with?(path, home <> "/") -> "~" <> String.trim_leading(path, home)
+      true -> path
+    end
   end
 end

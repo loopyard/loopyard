@@ -93,7 +93,10 @@ shown.
 - **Runner**: a small program on each machine. Starts a process in a folder with
   a given environment, carries its input and output, keeps it alive, cleans up
   after it, and reports vitals. It never interprets the stream and does not know
-  what Claude is.
+  what Claude is. It is started with the folders it may start processes in
+  (`--path`, `/` for the whole machine) and refuses a start anywhere else. That
+  limits where an agent starts, not what Claude Code can reach once started:
+  it is not a sandbox.
 - **Machine**: anything a runner runs on. This Mac is the first. To the
   mothership every machine is remote, including the one it runs on. A VM, a
   Linux server, a Fly machine or a Docker container is another machine with a
@@ -124,7 +127,7 @@ the connection is refused before a frame is read.
 | to runner | `peek` | the end of the file a background command of that process writes its output to |
 | to runner | `unwelcome` | said to a runner from another version, with the version the mothership speaks, just before the link is closed |
 | to runner | `ack` / `resume` | "I have stored output up to line N" / "send again everything after line N" |
-| to mothership | `hello` | which machine this is, the wire version, what is installed, and the processes it is running with their last line number |
+| to mothership | `hello` | which machine this is, the wire version, what is installed, the folders it may start processes in (`"roots"` among its facts; an older runner leaves it out), and the processes it is running with their last line number |
 | to mothership | `started` / `start_failed` | the answer to `start` |
 | to mothership | `output` | one line the process printed, untouched, numbered |
 | to mothership | `exited` | the process ended, with its status and the tail of its stderr. It is the last numbered item. |
@@ -602,6 +605,39 @@ on the next animation frame, and a tab in the background has none, so the
 title of a window left open would not move until it was looked at. Eight lines
 in `app.js` set it from the same message.
 
+**A new agent is made in steps.** Machine, folder, account, model, each a
+choice in view, in that order because each narrows the next. Models are
+named as Claude names them, with the version (`Sonnet 5.5`), read from the
+list a running Claude on that account gives; the one Claude would pick by
+default is marked and one is always chosen, so nothing is left to a default
+nobody can see. The folder is one box: a path is walked a level at a time,
+anything else is looked for by name, and only folders the machine's runner
+allows are offered. The group is not asked: the plus beside a group's
+heading says it.
+
+**A conversation opens on its tail.** An agent's page draws the latest 60
+items and the count of the rest; scrolling to the top, or the button there,
+brings the 60 before, keeping the reader's place. A page that drew a whole
+long conversation took seconds; the same one now arrives in about 125 ms.
+
+**One thing has a page of its own.** Every message and tool call has an
+address, `/agents/:id/items/:item`, opened in a new window from its card,
+where a running command keeps filling in and nothing is cut short. Copy
+there asks the server for the raw text (`…/raw`, plain text) rather than
+reading the page; View in chat goes to it in the conversation, loading back
+to it if need be. Over plain http a browser gives no clipboard, so Copy
+opens the raw text instead.
+
+**Prose keeps a reading width; code and cards take the column.** Text is
+held to about 68 characters; code blocks, tables and tool cards run the full
+width, and a code block follows light and dark like the terminal.
+
+**Usage is what Claude last said, and says when.** The panel shows the
+account's windows with how long ago Claude reported them, and under it what
+this agent spent in the last day at API prices. Claude reports limits only
+on a turn, and with a `setup-token` it does not say whose account it is, so
+a figure can lag claude.ai and cannot be checked against a name.
+
 ## Evals
 
 What each row would take to pass, and what has actually been shown. "Real run"
@@ -863,6 +899,14 @@ picture is the picture's.
   one place each: `Agents.list/0`, `Agents.status/1`, `Agents.view/1`,
   `Fleet`, and the calls the pages use to send, stop and move. Giving those
   to an agent as tools is the work; no page logic would have to move.
+- **Ports.** Next to be built. The runner hands each Claude it starts a
+  small set of Loopyard tools over MCP, so Claude knows it is running under
+  Loopyard and can say what it has started: a dev server on a port is
+  registered through the runner's link, Loopyard gives it a port of its own
+  and carries the traffic over that link, and a Ports page beside Machines
+  lists each one with its machine and process. The same tools are where
+  `loopyard exec` (start a command under the runner, with a port and
+  environment given to it) and secrets would go later.
 - **Previews behind sign-in.** A proxy in front of an agent's dev server so a
   preview opens from anywhere without being public. Today the link is plain.
 
@@ -909,8 +953,8 @@ question tool. It has to exist: the CLI waits until it is answered.)
 
 ## Next action
 
-1. Reach it from a real phone: `loopyard server password`, then
-   `loopyard server start --bind` with this Mac's Tailscale or Wi-Fi address.
+1. Ports, as under Deferred. (Reaching it from a phone is
+   `loopyard server start --lan`.)
 2. Run `claude setup-token` for the second account, paste it on the Accounts
    page, and repeat one move on that path.
 3. Run the packed file on a second Mac, and the Linux one on a real Linux

@@ -44,7 +44,10 @@ defmodule Loopyard.Application do
         flags =
           opts
           |> Keyword.put(:home, Loopyard.home())
-          |> Enum.flat_map(fn {name, value} -> ["--#{name}", to_string(value)] end)
+          |> Enum.flat_map(fn
+            {name, true} -> ["--#{name}"]
+            {name, value} -> ["--#{name}", to_string(value)]
+          end)
 
         with exe when is_binary(exe) <- CLI.exe() || {:error, :checkout},
              :ok <- front_door(ip, fn -> CLI.new_password() end),
@@ -54,6 +57,8 @@ defmodule Loopyard.Application do
           Loopyard now runs on this Mac by itself: from now, at every login, and again if it ends.
           Open it at:
           #{Enum.map_join(CLI.addresses(ip, opts[:port] || 4040), "\n", &("  " <> &1))}
+
+          #{folders(CLI.runner_paths(opts), opts)}
 
           Its log is #{Loopyard.Login.log()}.
           After putting a new loopyard file in place: loopyard server stop (it starts afresh).
@@ -148,6 +153,7 @@ defmodule Loopyard.Application do
          :ok <- free(ip, port),
          :ok <- front_door(ip, ask, lan?) do
       Application.put_env(:loopyard, :port, port)
+      Application.put_env(:loopyard, :runner_paths, CLI.runner_paths(opts))
 
       Application.put_env(
         :loopyard,
@@ -177,7 +183,7 @@ defmodule Loopyard.Application do
       # only after the things a runner's first message needs.
       with {:ok, pid} <-
              Supervisor.start_link(children, strategy: :rest_for_one, name: Loopyard.Supervisor) do
-        if commanded?, do: announce(ip, port)
+        if commanded?, do: announce(ip, port, opts)
         {:ok, pid}
       end
     else
@@ -273,7 +279,7 @@ defmodule Loopyard.Application do
     end
   end
 
-  defp announce(ip, port) do
+  defp announce(ip, port, opts) do
     asks =
       cond do
         not CLI.exposed?(ip) ->
@@ -291,10 +297,23 @@ defmodule Loopyard.Application do
     #{Enum.map_join(CLI.addresses(ip, port), "\n", &("  " <> &1))}
     #{asks}\
 
+    #{folders(CLI.runner_paths(opts), opts)}
+
     Everything is kept in #{Loopyard.home()}.
     Ctrl-C here, or "loopyard server stop" from anywhere, stops it.
     Agents keep working and are here when it starts again.
     """)
+  end
+
+  # Where agents on this machine may be started, said at start-up. It is where
+  # they start, not a sandbox, and the words do not claim more.
+  defp folders(paths, opts) do
+    listed = Enum.map_join(paths, ", ", &Loopyard.Folders.tilde/1)
+
+    if Keyword.has_key?(opts, :path),
+      do: "Agents on this machine may be started in #{listed}.",
+      else:
+        "Agents on this machine may be started in #{listed}. Choose other folders with --path."
   end
 
   defp say(text), do: IO.puts(text)

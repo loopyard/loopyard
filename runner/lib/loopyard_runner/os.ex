@@ -292,7 +292,9 @@ defmodule LoopyardRunner.OS do
           _ -> Map.get(pages, "Pages active", 0)
         end
 
-      used = app + Map.get(pages, "Pages wired down", 0) + Map.get(pages, "Pages occupied by compressor", 0)
+      used =
+        app + Map.get(pages, "Pages wired down", 0) +
+          Map.get(pages, "Pages occupied by compressor", 0)
 
       %{
         "mem_total_kb" => div(total, 1024),

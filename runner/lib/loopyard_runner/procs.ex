@@ -1,13 +1,24 @@
 defmodule LoopyardRunner.Procs do
   @moduledoc "The set of processes this runner is running."
 
-  alias LoopyardRunner.Proc
+  alias LoopyardRunner.{Proc, Roots}
 
   @doc """
   Start a process, answering with the wire message to send back. Asking again
   for an id that is already running answers `started` again and starts nothing.
+
+  A folder outside the runner's roots is refused before anything starts
+  (`opts[:roots]`, by default `LoopyardRunner.roots/0`), answered as any other
+  failed start is.
   """
   def start(id, spec, opts \\ []) do
+    case Roots.check(Keyword.get(opts, :roots, LoopyardRunner.roots()), spec.cwd) do
+      :ok -> launch(id, spec, opts)
+      {:error, reason} -> {:start_failed, id, reason}
+    end
+  end
+
+  defp launch(id, spec, opts) do
     case DynamicSupervisor.start_child(LoopyardRunner.ProcSupervisor, {Proc, {id, spec, opts}}) do
       {:ok, pid} -> started(id, pid)
       {:error, {:already_started, pid}} -> started(id, pid)

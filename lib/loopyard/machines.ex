@@ -1,7 +1,13 @@
 defmodule Loopyard.Machine do
-  @moduledoc "A machine a runner runs on. `token_hash` is the hash of its join token."
+  @moduledoc """
+  A machine a runner runs on. `token_hash` is the hash of its join token.
+
+  `roots` are the folders its runner said it may start agents in, and `home`
+  its home folder, both as the runner last said when it attached; nil when it
+  did not say (a runner from before roots were said).
+  """
   @derive Jason.Encoder
-  defstruct [:id, :name, :token_hash, :created_at, local: false]
+  defstruct [:id, :name, :token_hash, :created_at, :roots, :home, local: false]
 end
 
 defmodule Loopyard.Machines do
@@ -41,6 +47,34 @@ defmodule Loopyard.Machines do
   end
 
   def attached?(id), do: live(id) != nil
+
+  @doc """
+  The folders a machine's runner may start agents in, as absolute paths, or
+  nil when that is not known (no runner has said, or one from before roots
+  were said attached last). Nil means unknown: do not restrict.
+
+  Kept from the last attach, so it is known while the runner is away. It is
+  where agents may START; Claude Code in an allowed folder can still reach
+  the rest of the machine, subject to its own permission prompts.
+  """
+  @spec roots(String.t()) :: [String.t()] | nil
+  def roots(machine_id) do
+    case get(machine_id) do
+      %Machine{roots: roots} when is_list(roots) -> roots
+      _ -> nil
+    end
+  end
+
+  @doc "Whether `folder` (absolute, or `~/...` on that machine) is inside one of `roots`."
+  @spec allows?([String.t()] | nil, String.t(), String.t() | nil) :: boolean()
+  def allows?(nil, _folder, _home), do: true
+
+  def allows?(roots, folder, home) when is_list(roots) and is_binary(folder) do
+    full = Loopyard.Claude.expand(folder, home)
+
+    Path.type(full) == :absolute and
+      Enum.any?(roots, &LoopyardRunner.Roots.within?(Path.expand(full), &1))
+  end
 
   @doc "Add a machine. Returns it with its join token, which is not kept and cannot be shown again."
   def create(name) do
@@ -155,6 +189,7 @@ defmodule Loopyard.Machines do
     # A second runner for the same machine replaces the first.
     with %{pid: old} when old != pid <- live(id), do: send(old, :close)
     :ets.insert(@live, {id, %{pid: pid, ref: Process.monitor(pid), facts: facts, vitals: nil}})
+    remember(id, facts)
     :ets.delete(@live, {:turned_away, id})
     Loopyard.broadcast(@topic, {:machines, :changed})
     Loopyard.Agents.machine_attached(id, procs)
@@ -201,4 +236,23 @@ defmodule Loopyard.Machines do
 
     {:noreply, state}
   end
+
+  # What the runner said that matters while it is away: its folders and home.
+  # A runner that does not say its roots leaves them unknown (nil), even if an
+  # earlier one said them, since it does not hold to them.
+  defp remember(id, facts) do
+    roots =
+      case facts["roots"] do
+        [_ | _] = roots -> if Enum.all?(roots, &absolute?/1), do: roots
+        _ -> nil
+      end
+
+    home = if is_binary(facts["home"]) and facts["home"] != "", do: facts["home"]
+
+    with %Machine{roots: was, home: had} = machine when was != roots or had != home <- get(id) do
+      Store.put(%{machine | roots: roots, home: home})
+    end
+  end
+
+  defp absolute?(path), do: is_binary(path) and Path.type(path) == :absolute
 end
