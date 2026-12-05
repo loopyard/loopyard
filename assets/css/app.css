@@ -11,13 +11,13 @@
  * breakpoint, so every template keeps a single class; per-element responsive
  * flips are banned (test/loopyard_web/design_system_test.exs). */
 :root {
-  /* On a phone, meta IS body: a label stays a label by case, tracking and
-   * colour, never by being too small to read. */
-  --t-meta: 17px;
-  --t-body: 17px;
-  --t-lead: 20px;
-  --t-title: 22px;
-  --t-hero: 26px;
+  /* A phone reads one notch up from a desk, no more. Body is 16px, the least
+   * a field can be before iOS zooms the page to it; meta stays readable at 14. */
+  --t-meta: 14px;
+  --t-body: 16px;
+  --t-lead: 18px;
+  --t-title: 20px;
+  --t-hero: 24px;
 }
 
 @media (min-width: 768px) {

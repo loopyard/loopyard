@@ -156,7 +156,13 @@ defmodule LoopyardWeb.UI do
         phx-drop-target={@drop}
         class="flex min-w-0 flex-1 flex-col [&.phx-drop-target-active]:ring-2 [&.phx-drop-target-active]:ring-inset [&.phx-drop-target-active]:ring-brand-iris/50"
       >
-        <header class="z-20 flex-none bg-brand-paper safe-area-top dark:bg-brand-ink">
+        <%!-- Beside a right column the bar would say again what that column
+        says (the name, the state, what is running), so it stands down and the
+        middle is the conversation alone. --%>
+        <header class={[
+          "z-20 flex-none bg-brand-paper safe-area-top dark:bg-brand-ink",
+          @side != [] && "xl:hidden"
+        ]}>
           <div class="mx-auto flex min-h-14 max-w-3xl items-center gap-1 px-1 md:px-4">
             <.link
               :if={@back}
@@ -602,6 +608,7 @@ defmodule LoopyardWeb.UI do
   attr :editing, :any, default: nil
   attr :at, :string, default: "page"
   attr :navigate, :string, default: nil, doc: "changed on a page of its own, which this opens"
+  attr :window, :string, default: nil, doc: "a page this opens in a window of its own"
   slot :inner_block
 
   @doc """
@@ -616,6 +623,22 @@ defmodule LoopyardWeb.UI do
       <span class="min-w-0 flex-1 truncate text-right">{@value}</span>
       <span aria-hidden="true" class={["w-3 flex-none text-center", faint_class()]}>›</span>
     </.link>
+    """
+  end
+
+  def setting(%{window: to} = assigns) when is_binary(to) do
+    ~H"""
+    <a
+      href={@window}
+      target="_blank"
+      rel="noopener"
+      id={"setting-#{@row}-#{@at}"}
+      class={setting_class()}
+    >
+      <span class={["flex-none", quiet_class()]}>{@label}</span>
+      <span class="min-w-0 flex-1 truncate text-right">{@value}</span>
+      <span aria-hidden="true" class={["w-3 flex-none text-center", faint_class()]}>↗</span>
+    </a>
     """
   end
 
@@ -653,7 +676,10 @@ defmodule LoopyardWeb.UI do
   attr :what, :string, required: true, doc: "said to a reader: `Open this <what> on its own`"
   attr :class, :any, default: nil
 
-  @doc "An icon that opens a thing on its own, in a new window."
+  @doc """
+  An icon that opens a thing on its own, in a new window. Not on a phone,
+  where there is one window and nothing to set beside it.
+  """
   def own_window(assigns) do
     ~H"""
     <a
@@ -663,7 +689,7 @@ defmodule LoopyardWeb.UI do
       aria-label={"Open this " <> @what <> " in its own window"}
       title={"Open this " <> @what <> " in its own window"}
       class={[
-        "focus-ring tap-target inline-flex w-8 flex-none items-center justify-center",
+        "focus-ring tap-target hidden w-8 flex-none items-center justify-center md:inline-flex",
         "text-neutral-400 hover:text-brand-iris dark:text-neutral-500 dark:hover:text-brand-iris-bright",
         @class
       ]}

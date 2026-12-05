@@ -708,9 +708,21 @@ where they were sent, not where they were typed. (Before, each was its own
 turn, and five ideas took five turns.)
 
 **A chat has a window of its own.** `/agents/:id/chat` is the same
-conversation with no left column and no side panel, opened from an icon in
-the agent's header, so several can be spread over screens. Its settings are
-behind the "⋯" panel and its title is "name · state".
+conversation with no left column and no side panel, opened from the
+"Chat only" row of the agent's settings (not shown on a phone, which has one
+window), so several can be spread over screens. Its settings are behind the
+"⋯" panel and its title is "name · state".
+
+**Beside the side panel the middle is the conversation alone.** On a wide
+screen the agent's bar (name, state, what is running) said again what the
+right column says, so it is not drawn there. Narrower, where there is no
+right column, the bar is the name, the state and "⋯", nothing more. The
+icons that open a message or a command in its own window are not drawn on a
+phone either.
+
+**A phone's type is one notch up from a desk's.** 14/16/18/20/24 against
+13/15/17/20/24. Body stays at 16px because iOS zooms the page to any field
+smaller than that. It was 17/17/20/22/26, which read as too big.
 
 **The page speaks in few voices.** Mono (`.literal`) is only for machine
 text: paths, commands, code, addresses, ids. Numbers, money, model names

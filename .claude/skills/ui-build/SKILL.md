@@ -18,11 +18,11 @@ hand-assembling something a component already did.
 
 | token | phone | desktop | job |
 |---|---|---|---|
-| `text-meta` | 17 | 13 | eyebrows, uppercase labels, timestamps |
-| `text-body` | 17 | 15 | everything you READ |
-| `text-lead` | 20 | 17 | headers, chat prose, list rows you tap |
-| `text-title` | 22 | 20 | page section headings |
-| `text-hero` | 26 | 24 | the one big number/name on a page |
+| `text-meta` | 14 | 13 | eyebrows, uppercase labels, timestamps |
+| `text-body` | 16 | 15 | everything you READ |
+| `text-lead` | 18 | 17 | headers, chat prose, list rows you tap |
+| `text-title` | 20 | 20 | page section headings |
+| `text-hero` | 24 | 24 | the one big number/name on a page |
 
 **Sizes live in CSS custom properties** (`assets/css/app.css` → `:root` and one
 `@media (min-width: 768px)`), which the Tailwind `fontSize` tokens reference.
@@ -37,10 +37,9 @@ Hard rules:
 - **Never write a responsive size flip** (`text-lead md:text-body`). The SCALE is
   responsive; individual elements are not. A flip means one element is two sizes
   for no reason, and it's how the same title ended up changing size on rotate.
-- **On a phone, `meta` IS `body`.** Not nearly — identically 17px. `meta` exists
-  for density on a desktop; a phone has no such affordance. Labels stay obviously
-  labels through uppercase, tracking, weight and colour. This single change fixed
-  a fortnight of "this text is too small" reports that hand-fixing never closed.
+- **A phone reads one notch up from a desk, no more.** Body is 16px, the least
+  a field can be before iOS zooms the page to it; meta is 14. (It was 17/17
+  until Dec 2026, which read as too big and made uppercase labels shout.)
 - **A header is ONE size.** Brand, ancestors, current page, identity — all
   `text-lead`. Two sizes in one bar reads as a mistake because it is one.
 - **em-relative sizes invent off-scale numbers.** `0.95em` inside 18px prose is

@@ -379,19 +379,6 @@ defmodule LoopyardWeb.AgentLive do
 
   defp account(accounts, id), do: Enum.find(accounts, &(&1.id == id))
 
-  defp bar_facts(assigns) do
-    account = account(assigns.accounts, assigns.agent.account_id)
-
-    [
-      (account && account.name) || "no account",
-      usage(account),
-      (model = assigns.model_now || assigns.agent.model) && model_name(model),
-      context(assigns.meter)
-    ]
-    |> Enum.filter(&(&1 not in [nil, ""]))
-    |> Enum.join(" · ")
-  end
-
   defp upload_error(:too_large), do: "That image is larger than 40 MB."
   defp upload_error(:too_many_files), do: "Ten images at most."
   defp upload_error(_), do: "That file is not an image Claude can read."
@@ -407,17 +394,10 @@ defmodule LoopyardWeb.AgentLive do
       back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/"}
       back_label={if @live_action == :chat, do: "Open in Loopyard", else: "All agents"}
       title={@agent.name}
-      facts={bar_facts(assigns)}
       flash={@flash}
     >
       <:status><.status status={@status} /></:status>
       <:action>
-        <.own_window
-          :if={@live_action != :chat}
-          to={~p"/agents/#{@id}/chat"}
-          what="chat"
-          class="min-h-11"
-        />
         <%!-- On a wide screen what this opens is the right column, always there;
         the chat alone has no right column, so it is always here. --%>
         <button
@@ -894,6 +874,16 @@ defmodule LoopyardWeb.AgentLive do
             </ul>
             <.button phx-click="watch_link">Make a watch link</.button>
           </.setting>
+          <%!-- The conversation alone, to set beside others; no use on a phone. --%>
+          <div class="hidden md:block">
+            <.setting
+              row="window"
+              label="Chat only"
+              value="New window"
+              window={~p"/agents/#{@id}/chat"}
+              at={@at}
+            />
+          </div>
           <%!-- What is seldom wanted is a step away: the process, stopping it, archiving. --%>
           <.setting
             row="process"

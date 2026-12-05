@@ -456,7 +456,7 @@ defmodule LoopyardWeb.PagesTest do
     # The agent's page links to it, for a new window.
     assert has_element?(
              page,
-             ~s|a[href="/agents/#{agent.id}/chat"][target="_blank"][title="Open this chat in its own window"]|
+             ~s|a#setting-window-side[href="/agents/#{agent.id}/chat"][target="_blank"]|
            )
 
     ana = Plug.Test.init_test_session(build_conn(), %{"name" => "Ana"})
