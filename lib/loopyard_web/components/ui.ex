@@ -177,6 +177,7 @@ defmodule LoopyardWeb.UI do
   attr :back_label, :string, default: "Back"
   attr :title, :string, required: true
   attr :facts, :string, default: nil
+  attr :switch, :string, default: nil, doc: "where the title leads: the list to pick another from"
   attr :flash, :map, default: %{}
   attr :follow, :boolean, default: true, doc: "keep to the newest as it arrives"
   slot :status, doc: "beside the title"
@@ -257,14 +258,35 @@ defmodule LoopyardWeb.UI do
               </span>
             </div>
             <div class="min-w-0 py-1 text-center">
-              <p class="flex items-center justify-center gap-2">
-                <%!-- The state is short and always whole; a long name is
-                     what gets cut. --%>
-                <span class="min-w-0 truncate text-body font-semibold">
-                  {@title}
-                </span>
+              <%!-- The state is short and always whole; a long name is what
+              gets cut. With somewhere to switch to, the title is the way
+              there, and a small arrow says so. --%>
+              <p :if={!@switch} class="flex items-center justify-center gap-2">
+                <span class="min-w-0 truncate text-body font-semibold">{@title}</span>
                 <span class="flex-none">{render_slot(@status)}</span>
               </p>
+              <.link
+                :if={@switch}
+                navigate={@switch}
+                id="switch"
+                aria-label={"#{@title}. Switch agent"}
+                class="focus-ring tap-target mx-auto flex min-h-11 max-w-full items-center justify-center gap-2 rounded-lg px-2"
+              >
+                <span class="min-w-0 truncate text-body font-semibold">{@title}</span>
+                <span class="flex-none">{render_slot(@status)}</span>
+                <svg
+                  class={["h-4 w-4 flex-none", quiet_class()]}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </.link>
               <%!-- One line, cut short where it runs out: the bar keeps its height. --%>
               <p :if={@facts} class={["truncate text-meta", quiet_class()]}>
                 {@facts}

@@ -22,7 +22,7 @@ defmodule LoopyardWeb.RailLive do
     {:ok,
      socket
      |> assign(active: session["active"], current: session["current"], me: me)
-     |> assign(people: Presence.people(), level: nil)
+     |> assign(people: Presence.people(), level: nil, order: order(me))
      |> refresh()
      |> level(), layout: false}
   end
@@ -45,6 +45,24 @@ defmodule LoopyardWeb.RailLive do
 
   # A change worth hearing is sent to the browser, which plays it if sound is
   # on there (the Sound hook). Nothing is played for what was already so.
+  @impl true
+  # How the agents are listed is this person's choice, kept between visits.
+  def handle_event("order", %{"by" => by}, socket) when by in ["attention", "groups"] do
+    if socket.assigns.me, do: Loopyard.Settings.put(order_key(socket.assigns.me), by)
+    {:noreply, assign(socket, order: by)}
+  end
+
+  defp order_key(me), do: "agents_order:" <> String.downcase(me)
+
+  defp order(me) when is_binary(me) do
+    case Loopyard.Settings.get(order_key(me)) do
+      "groups" -> "groups"
+      _ -> "attention"
+    end
+  end
+
+  defp order(_me), do: "attention"
+
   @impl true
   def handle_info({:agent_status, id, status}, socket) do
     socket =
@@ -157,8 +175,33 @@ defmodule LoopyardWeb.RailLive do
         </.link>
       </div>
       <%!-- With no agent yet there is still the heading, and its plus. --%>
-      <section :for={{group, agents} <- groups(@agents)} class="pt-4">
-        <.group_head group={group} />
+      <%!-- Two ways to list the agents: whoever needs a person first, or under
+      the groups they were filed in. --%>
+      <div
+        role="group"
+        aria-label="List agents by"
+        class="mt-4 flex gap-1 rounded-lg bg-black/5 p-1 dark:bg-white/10"
+      >
+        <button
+          :for={{by, label} <- [{"attention", "Needs me first"}, {"groups", "By group"}]}
+          type="button"
+          phx-click="order"
+          phx-value-by={by}
+          aria-pressed={to_string(@order == by)}
+          class={[
+            "focus-ring min-h-11 flex-1 rounded-md px-2 text-meta md:min-h-8",
+            if(@order == by,
+              do: "bg-white font-semibold shadow-sm dark:bg-white/15",
+              else: quiet_class()
+            )
+          ]}
+        >
+          {label}
+        </button>
+      </div>
+      <section :for={{group, agents} <- listed(@order, @agents, @statuses)} class="pt-4">
+        <.group_head :if={@order == "groups"} group={group} />
+        <h2 :if={@order != "groups"} class="placard pb-1.5 pl-3">{group}</h2>
         <ul class="space-y-px">
           <li :for={agent <- agents}>
             <.link
@@ -181,6 +224,27 @@ defmodule LoopyardWeb.RailLive do
       </section>
     </nav>
     """
+  end
+
+  defp listed("groups", agents, _statuses), do: groups(agents)
+  defp listed(_attention, [], _statuses), do: groups([])
+
+  # Whoever needs a person first: asking or stuck, then working, then done
+  # and waiting for the next word, then not running. By name within each.
+  defp listed(_attention, agents, statuses) do
+    ranked =
+      Enum.group_by(agents, fn agent ->
+        case status_words(statuses[agent.id] || %{}) do
+          {_word, tone} when tone in [:ask, :bad, :warn] -> 0
+          {_word, :live} -> 1
+          {_word, :good} -> 2
+          _ -> 3
+        end
+      end)
+
+    for {rank, label} <- [{0, "Needs you"}, {1, "Working"}, {2, "Ready"}, {3, "Idle"}],
+        is_map_key(ranked, rank),
+        do: {label, Enum.sort_by(ranked[rank], &String.downcase(&1.name))}
   end
 
   defp groups([]), do: [{"", []}]

@@ -18,6 +18,10 @@ defmodule Loopyard.MachinesTest do
     eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the runner leaving")
     start_supervised!({LoopyardRunner.Link, ctx.link})
     eventually(fn -> Machines.attached?(ctx.machine.id) end, "the runner attaching")
+    # It says its folders a moment after it attaches; on a busy machine that
+    # moment is long enough to be caught between the two.
+    said = Application.get_env(:loopyard_runner, :roots)
+    eventually(fn -> Machines.roots(ctx.machine.id) == said end, "the runner's folders arriving")
   end
 
   test "a runner says its folders when it attaches and the machine keeps them", ctx do

@@ -128,6 +128,28 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/agents/#{one.id}"]|)
     # The places are there too, so nothing is further away than it was.
     assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/fleet"]|)
+
+    # The agent's name is the way to the same list.
+    assert has_element?(view, ~s|header a#switch[href="/agents"]|, "billing")
+
+    # Listed by who needs a person first, unless the reader would rather have
+    # the groups; the choice is kept for them.
+    rail = find_live_child(column, "rail")
+
+    assert render(rail) =~ "Idle" and
+             has_element?(rail, ~s|button[aria-pressed="true"]|, "Needs me first")
+
+    refute has_element?(rail, ~s|a[title^="New agent"]|)
+    rail |> element("button", "By group") |> render_click()
+    assert has_element?(rail, ~s|button[aria-pressed="true"]|, "By group")
+    assert has_element?(rail, ~s|a[title^="New agent"]|)
+    {:ok, again, _html} = live(conn, "/agents")
+
+    assert has_element?(
+             find_live_child(again, "rail"),
+             ~s|button[aria-pressed="true"]|,
+             "By group"
+           )
   end
 
   test "an agent is filed under a group there already with one press, or under a new one",

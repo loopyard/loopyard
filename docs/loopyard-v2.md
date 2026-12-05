@@ -635,6 +635,15 @@ press. It used to lead to the home page of buttons, two presses from any
 other agent (Brad, 2026-12-05). The mark at the column's top still leads
 home.
 
+**The agents column lists whoever needs a person first.** A toggle at the
+top of the list, "Needs me first" or "By group", kept per person
+(`Settings`, key `agents_order:<name>`). Needs me first is four sections,
+each by name: Needs you (asking, stuck, offline), Working, Ready (done,
+waiting for the next word), Idle (no process). By group is the groups as
+filed, with each group's plus. The agent's name in its bar, with a small
+down arrow, leads to the same list, as the back arrow does: that is the
+agent switcher.
+
 **On a phone the agent's settings take the screen over.** The gear in the bar
 swaps the conversation for the settings, full height, and becomes Done; the
 conversation and what was typed are kept underneath. It used to drop down
