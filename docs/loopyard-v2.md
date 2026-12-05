@@ -603,9 +603,13 @@ machines each end in a dashed tile that opens the form on a screen of its own
 (`/agents/new`, `/accounts/new`, `/machines/new`). The right column is kept
 for pages about one thing: an agent, an account, a machine.
 
-**The message box is one box.** What is typed on top; under it, attaching
-images (or dropping them on the box, LiveView's own drop target), Stop while
-Claude is working, and Send. A message sent while Claude is working is
+**The message box is the whole bottom bar, and it is quiet.** One line under
+a rule: a paperclip (images can also be dropped anywhere in the conversation),
+the words, and an unfilled arrow that sends. Nothing in it is filled or
+boxed. Stop is not beside Send: while Claude works it is a word at the left
+end of the line above, where what waits to be sent is listed in the page's
+own grey. (Brad, 2026-12-05: the filled Send beside a red Stop and a boxed
+tray was "brutal"; V1's calm arrow was the model.) A message sent while Claude is working is
 written to it at once and Claude takes it in at its next step, so there is
 nothing to take back and no cross on it.
 

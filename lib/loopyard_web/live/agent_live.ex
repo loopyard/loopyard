@@ -492,11 +492,15 @@ defmodule LoopyardWeb.AgentLive do
           phx-change="validate"
           phx-submit="send"
           data-agent={@id}
-          class="flex-none bg-brand-paper pb-safe dark:bg-brand-ink"
+          class="flex-none border-t border-black/10 bg-brand-paper pb-safe dark:border-white/10 dark:bg-brand-ink"
         >
-          <div class="mx-auto max-w-3xl px-3 pt-2 md:px-6">
-            <.queue :if={@queued != []} queued={@queued} />
-            <div :if={@uploads.images.entries != []} class="flex flex-wrap gap-2 pb-2">
+          <div class="mx-auto max-w-3xl px-3 md:px-6">
+            <.waiting
+              :if={@queued != [] or @status.phase == :working}
+              queued={@queued}
+              working={@status.phase == :working}
+            />
+            <div :if={@uploads.images.entries != []} class="flex flex-wrap gap-2 pt-2">
               <div :for={entry <- @uploads.images.entries} class="relative">
                 <.live_img_preview entry={entry} class="h-16 w-16 rounded-lg object-cover" />
                 <button
@@ -518,67 +522,67 @@ defmodule LoopyardWeb.AgentLive do
             </div>
             <p
               :for={error <- upload_errors(@uploads.images)}
-              class={["pb-2 text-meta", tone_class(:bad)]}
+              class={["pt-2 text-meta", tone_class(:bad)]}
             >
               {upload_error(error)}
             </p>
-            <%!-- One box: what is typed on top, what can be done with it underneath.
-            Images can be dropped anywhere in the conversation (see `focus`). --%>
-            <div class={[
-              "rounded-xl focus-within:ring-2 focus-within:ring-brand-iris/40",
-              inset_class()
-            ]}>
-              <div id="composer-box" phx-update="ignore">
+            <%!-- The whole bar is the box: a paperclip, what is typed, and a quiet
+            arrow. Nothing here is filled, and Stop is not here at all (see
+            `waiting`), so the one thing next to the words is Send. Images can
+            be dropped anywhere in the conversation (see `focus`). --%>
+            <div class="flex items-end gap-1 py-1">
+              <label
+                class={[round_class(), "-ml-3 cursor-pointer", quiet_class(), hover_class()]}
+                title="Attach images, or drop them here"
+              >
+                <svg
+                  class="h-5 w-5"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M14.5 9.5 9 15a3.2 3.2 0 0 1-4.5-4.5l6.4-6.4a2.1 2.1 0 0 1 3 3L7.6 13.4a1 1 0 0 1-1.5-1.5l5.4-5.4" />
+                </svg>
+                <span class="sr-only">Attach images</span>
+                <.live_file_input upload={@uploads.images} class="sr-only" />
+              </label>
+              <div id="composer-box" phx-update="ignore" class="min-w-0 flex-1">
                 <textarea
                   name="text"
                   rows="1"
-                  placeholder={
-                    if @status.phase == :working,
-                      do: "Message: it goes when Claude is done, or sooner if you say",
-                      else: "Message"
-                  }
+                  placeholder="Message"
+                  aria-label="Message"
                   enterkeyhint="send"
-                  class="block max-h-60 min-h-11 w-full resize-none border-0 bg-transparent px-3 py-2.5 text-body outline-none focus:outline-none focus:ring-0"
+                  class="block max-h-60 min-h-11 w-full resize-none border-0 bg-transparent px-1 py-2.5 text-lead leading-6 outline-none focus:outline-none focus:ring-0"
                 ></textarea>
                 <%!-- Shown by the Composer hook while a send waits for the connection. --%>
-                <p data-owed hidden class={["px-3 pb-1 text-meta", tone_class(:warn)]}>
+                <p data-owed hidden class={["px-1 pb-1 text-meta", tone_class(:warn)]}>
                   Not connected. This sends itself when the page is back; type to take it back.
                 </p>
               </div>
-              <div class="flex items-center gap-1 px-1 pb-1">
-                <label
-                  class={[button_class(:quiet), "cursor-pointer gap-2 px-3"]}
-                  title="Attach images, or drop them here"
+              <button
+                type="submit"
+                aria-label="Send"
+                title="Send (Enter)"
+                class={[round_class(), "-mr-2.5", tone_class(:live), "hover:bg-brand-iris/10"]}
+              >
+                <svg
+                  class="h-6 w-6"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
                 >
-                  <svg
-                    class="h-5 w-5"
-                    viewBox="0 0 20 20"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.6"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M14.5 9.5 9 15a3.2 3.2 0 0 1-4.5-4.5l6.4-6.4a2.1 2.1 0 0 1 3 3L7.6 13.4a1 1 0 0 1-1.5-1.5l5.4-5.4" />
-                  </svg>
-                  <span class="sr-only sm:not-sr-only">Attach images</span>
-                  <.live_file_input upload={@uploads.images} class="sr-only" />
-                </label>
-                <span class="flex-1"></span>
-                <.button
-                  :if={@status.phase == :working}
-                  kind={:danger}
-                  phx-click="interrupt"
-                  class="gap-2"
-                  title="Stop what Claude is doing"
-                >
-                  <span aria-hidden="true" class="h-3 w-3 rounded-sm bg-current"></span> Stop
-                </.button>
-                <.button type="submit" kind={:primary} class="gap-2" title="Send (Enter)">
-                  Send <span aria-hidden="true">↑</span>
-                </.button>
-              </div>
+                  <path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
+                </svg>
+              </button>
             </div>
           </div>
         </form>
@@ -588,28 +592,51 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   attr :queued, :list, required: true
+  attr :working, :boolean, required: true
 
-  # What has been typed and not yet sent, oldest first, over the message box.
-  # "Send now" hands all of it to Claude as one message; each row can be
-  # taken back. Label, rows and buttons share the rows' edges.
-  defp queue(assigns) do
+  # The line over the message box while Claude works or messages wait. Stop
+  # is at its left end, as far from Send as the bar allows, and in words, so
+  # it is not pressed for Send. What waits is listed under it, oldest first,
+  # in the page's own quiet voice: "Send now" hands all of it to Claude as
+  # one message, and each row can be taken back.
+  defp waiting(assigns) do
     ~H"""
-    <section id="queue" class="pb-2" aria-label="Waiting to send">
-      <div class="flex min-h-11 items-center gap-2 pl-3 md:min-h-9">
-        <span class={["placard mr-auto", tone_class(:warn)]}>
-          Waiting to send · {length(@queued)}
-        </span>
-        <.button type="button" phx-click="send_now" phx-value-n={hd(@queued).n}>
-          Send now
-        </.button>
-      </div>
-      <ul class="max-h-48 space-y-px overflow-y-auto pt-1">
-        <li
-          :for={item <- @queued}
-          id={"q-#{item.n}"}
-          class="flex min-h-11 items-center gap-2 rounded-lg bg-brand-iris-wash pl-3 dark:bg-brand-iris-wash-dark md:min-h-9"
+    <section id="queue" aria-label="Waiting to send">
+      <div class="flex min-h-11 items-center gap-2 md:min-h-9">
+        <button
+          :if={@working}
+          type="button"
+          phx-click="interrupt"
+          title="Stop what Claude is doing"
+          class={[
+            "focus-ring -ml-2 inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-body md:min-h-9",
+            tone_class(:bad),
+            "hover:bg-brand-rose/10"
+          ]}
         >
-          <span class="min-w-0 grow truncate text-body">
+          <span aria-hidden="true" class="h-2.5 w-2.5 rounded-sm bg-current"></span> Stop
+        </button>
+        <span class="flex-1"></span>
+        <span :if={@queued != []} class={["placard", quiet_class()]}>
+          Waiting · {length(@queued)}
+        </span>
+        <button
+          :if={@queued != []}
+          type="button"
+          phx-click="send_now"
+          phx-value-n={hd(@queued).n}
+          class={[
+            "focus-ring -mr-2 inline-flex min-h-11 items-center rounded-lg px-2 text-body md:min-h-9",
+            tone_class(:live),
+            "hover:bg-brand-iris/10"
+          ]}
+        >
+          Send now
+        </button>
+      </div>
+      <ul :if={@queued != []} class="max-h-48 space-y-px overflow-y-auto pb-1">
+        <li :for={item <- @queued} id={"q-#{item.n}"} class="flex min-h-11 items-center md:min-h-9">
+          <span class={["min-w-0 grow truncate text-body", soft_class()]}>
             {if item.text == "", do: "Images", else: item.text}
           </span>
           <button
@@ -618,10 +645,7 @@ defmodule LoopyardWeb.AgentLive do
             phx-value-n={item.n}
             aria-label="Remove"
             title="Remove"
-            class={[
-              "focus-ring inline-flex min-h-11 min-w-11 flex-none items-center justify-center rounded-lg md:min-h-9 md:min-w-9",
-              "text-neutral-400 hover:bg-black/5 hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-white/10 dark:hover:text-neutral-200"
-            ]}
+            class={[round_class(), "-mr-3.5", faint_class(), hover_class()]}
           >
             <svg
               class="h-3.5 w-3.5"
@@ -640,6 +664,10 @@ defmodule LoopyardWeb.AgentLive do
     </section>
     """
   end
+
+  # A round, unfilled control the size of a fingertip: the bar's icons.
+  defp round_class,
+    do: "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-full"
 
   attr :at, :string, required: true, doc: "where this copy is: `panel` or `side`"
   attr :id, :string, required: true
