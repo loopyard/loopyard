@@ -517,7 +517,7 @@ defmodule LoopyardWeb.AgentLive do
           data-agent={@id}
           class="pb-safe"
         >
-          <div class="mx-auto max-w-3xl px-3 md:px-6">
+          <div class="mx-auto max-w-3xl px-4 md:px-6">
             <div :if={@uploads.images.entries != []} class="flex flex-wrap gap-2 pt-2">
               <div :for={entry <- @uploads.images.entries} class="relative">
                 <.live_img_preview entry={entry} class="h-16 w-16 rounded-lg object-cover" />

@@ -169,6 +169,10 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 // remembered in this browser. Each tone is sines under one gain that rises in
 // 10 ms and decays to silence before it is stopped, so nothing clicks.
 const TONES = {done: [[523.25, 0], [783.99, 0.09]], ask: [[440, 0], [440, 0.22]], trouble: [[659.25, 0], [622.25, 0.12]]}
+// Opened from an iPhone's home screen: the stylesheet needs to know, and
+// this is the only place iOS says so.
+if (navigator.standalone) document.documentElement.classList.add("app")
+
 let audio = null, rest = null
 // The sound output is open only while a tone plays. Left running, even
 // silent, it holds the machine's speakers open, which can be heard on some.

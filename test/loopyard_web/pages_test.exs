@@ -97,6 +97,22 @@ defmodule LoopyardWeb.PagesTest do
     assert Agents.list() |> Enum.all?(&(&1.id != agent.id))
   end
 
+  test "kept on a home screen it is an app: a manifest, its icons and the page's own links to them",
+       %{conn: conn} do
+    manifest = conn |> get("/manifest.webmanifest") |> response(200) |> Jason.decode!()
+    assert manifest["display"] == "standalone"
+    assert manifest["name"] == "Loopyard"
+
+    for %{"src" => src} <- manifest["icons"] do
+      assert conn |> get(src) |> response(200)
+    end
+
+    page = conn |> get("/") |> html_response(200)
+    assert page =~ ~s|rel="manifest"|
+    assert page =~ ~s|rel="apple-touch-icon"|
+    assert page =~ "viewport-fit=cover"
+  end
+
   test "every page renders", %{conn: conn} = ctx do
     agent(ctx, %{"name" => "billing", "group" => "shop"})
 

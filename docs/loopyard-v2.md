@@ -599,6 +599,20 @@ address bar). Every page is as tall as the screen with that bar away
 the bar; `--bar` (`100lvh - 100dvh`, nothing where there is no such bar) is
 how much the bar covers, and `pb-safe` and `pb-bar` keep the message box and
 the end of each page clear of it. Checked in the iOS simulator's Safari.
+Kept on a home screen or in a dock, Loopyard opens as an app of its own:
+`priv/static/manifest.webmanifest` gives the name, the standalone display
+and the icons, which are the brand's own (`packages/brand/priv/icons`,
+served at `/icons`). Every safe area is cleared through tokens
+(`--safe-top`, `--safe-bottom`, `--safe-left`, `--safe-right`). From an
+iPhone's home screen iOS reports a large viewport taller than the window and
+does not tell CSS it is an app, so `app.js` marks the page from
+`navigator.standalone` (`html.app`) and the page is pinned to the window.
+Checked in the iOS simulator: added to the Home Screen, opened, message box
+clear of the home indicator.
+The Attention/Group choice (`segmented`) is two words over a hairline, the
+one in force in ink with the line under it dark; no box. The conversation's
+gutter on a phone is 16px, so the message box stands 8px from the screen's
+edges.
 An agent's state before its name in the bar is `agent_mark`, the mark its
 row in the column has, the same size and the same gap. It
 says both between the paperclip and Send ("Opus 5.5 · High");
@@ -1100,8 +1114,8 @@ picture is the picture's.
   stopped until the next message.
 - **Permission mode** is not Loopyard's to set yet. An agent runs with the
   machine's own Claude settings; where those ask, the request shows as a card.
-- **No real phone yet.** Safari was checked in the iOS simulator; the
-  home-screen app is untested. Reaching it from a phone is `loopyard server password` once,
+- **No real phone yet.** Safari and the home-screen app were checked in the
+  iOS simulator; a desktop dock app was not opened. Reaching it from a phone is `loopyard server password` once,
   then `loopyard server start --bind` with an address the phone can reach.
   That path was checked from this Mac's own network address (refused without
   the password, served with it), not from a phone. Tailscale is installed here

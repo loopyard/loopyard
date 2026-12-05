@@ -135,6 +135,8 @@ body {
 :root {
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
 }
 .safe-area-top { padding-top: var(--safe-top); }
 /* A phone browser's own bar floats over the page's foot (Safari's address
@@ -144,8 +146,15 @@ body {
  * stands that much higher. The page itself never scrolls: its parts do. */
 :root { --bar: calc(100lvh - 100dvh); }
 html:has(.h-page) { overflow: hidden; }
-.h-page { height: 100lvh; }
-.pb-bar { padding-bottom: var(--bar); }
+.h-page { height: 100lvh; padding-left: var(--safe-left); padding-right: var(--safe-right); }
+.pb-bar { padding-bottom: max(var(--safe-bottom), var(--bar)); }
+/* Opened from an iPhone's home screen there is no browser bar, yet iOS
+ * reports a large viewport taller than the window (by the status bar) and
+ * does not tell CSS it is an app. `app.js` marks the page (`html.app`, from
+ * `navigator.standalone`), and the page is then pinned to the window's own
+ * edges with only the device's safe areas to clear. */
+html.app { --bar: 0px; }
+html.app .h-page { position: fixed; inset: 0; height: auto; }
 .pb-safe { padding-bottom: max(0.75rem, var(--safe-bottom), var(--bar)); }
 @media (min-width: 768px) {
   .pb-safe { padding-bottom: max(1rem, var(--safe-bottom), var(--bar)); }

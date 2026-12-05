@@ -234,7 +234,7 @@ defmodule LoopyardWeb.UI do
           The outer two are as wide as each other, so the title sits in the
           middle of the bar whatever is beside it; all three share one middle
           line. --%>
-          <div class="mx-auto grid min-h-14 max-w-3xl grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] items-center gap-2 px-3 md:px-6">
+          <div class="mx-auto grid min-h-14 max-w-3xl grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] items-center gap-2 px-4 md:px-6">
             <div class="flex items-center justify-start">
               <.link
                 :if={@back}
@@ -308,7 +308,7 @@ defmodule LoopyardWeb.UI do
             if(@cover == [], do: "flex", else: "hidden")
           ]}
         >
-          <div class="mx-auto w-full max-w-3xl flex-1 px-3 py-4 md:px-6">
+          <div class="mx-auto w-full max-w-3xl flex-1 px-4 py-4 md:px-6">
             <.flash_line flash={@flash} />
             {render_slot(@inner_block)}
           </div>
@@ -383,13 +383,17 @@ defmodule LoopyardWeb.UI do
   attr :options, :list, required: true, doc: "`{value, label}`, in order"
   attr :class, :any, default: nil
 
-  @doc "A choice of a few, side by side, the one in force raised."
+  @doc """
+  A choice of a few as words on one line over a hairline, the one in force
+  in full ink with the line under it drawn dark. No box and no track: it is
+  a heading that can be pressed, on the column's own left edge.
+  """
   def segmented(assigns) do
     ~H"""
     <div
       role="group"
       aria-label={@label}
-      class={["flex gap-1 rounded-lg p-1", inset_class(), @class]}
+      class={["flex gap-5 border-b border-black/10 dark:border-white/10", @class]}
     >
       <button
         :for={{value, label} <- @options}
@@ -398,10 +402,14 @@ defmodule LoopyardWeb.UI do
         {%{"phx-value-#{@name}" => value}}
         aria-pressed={to_string(@value == value)}
         class={[
-          "focus-ring min-h-11 flex-1 rounded-md px-2 text-meta md:min-h-8",
+          "focus-ring -mb-px min-h-11 border-b-2 text-meta md:min-h-9",
           if(@value == value,
-            do: "bg-white font-semibold shadow-sm dark:bg-white/15",
-            else: quiet_class()
+            do: "border-neutral-900 font-semibold dark:border-neutral-100",
+            else: [
+              "border-transparent",
+              quiet_class(),
+              "hover:text-neutral-900 dark:hover:text-neutral-100"
+            ]
           )
         ]}
       >

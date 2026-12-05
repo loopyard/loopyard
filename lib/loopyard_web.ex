@@ -1,7 +1,7 @@
 defmodule LoopyardWeb do
   @moduledoc "The web side of the mothership: the pages, and the socket runners dial."
 
-  def static_paths, do: ~w(assets favicon.ico robots.txt)
+  def static_paths, do: ~w(assets icons manifest.webmanifest favicon.ico robots.txt)
 
   def router do
     quote do

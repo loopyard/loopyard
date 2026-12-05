@@ -1,0 +1,17 @@
+{
+  "name": "Loopyard",
+  "short_name": "Loopyard",
+  "description": "Run and watch your agents from anywhere.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    { "src": "/icons/ios/AppIcon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/icons/android/play_store-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/android/play_store-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/ios/AppIcon-1024.png", "sizes": "1024x1024", "type": "image/png" }
+  ]
+}

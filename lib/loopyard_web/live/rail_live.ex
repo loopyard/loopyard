@@ -94,7 +94,7 @@ defmodule LoopyardWeb.RailLive do
         name="by"
         value={@order}
         options={[{"attention", "Attention"}, {"groups", "Group"}]}
-        class={!@only && "mt-4"}
+        class={["mx-3", !@only && "mt-4"]}
       />
       <.agent_list
         sections={listed(@order, @agents, @statuses)}
