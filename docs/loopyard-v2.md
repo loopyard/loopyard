@@ -556,7 +556,7 @@ the left (288 px, from 768 px up), the page in the middle filling what is
 left, and an optional column on the right (from 1280 px up) for what the page
 is about or what is added there. The whole page is one screen tall and each
 column scrolls inside itself. Below 1280 px a shell's right column goes under
-the page, and an agent's is behind its ⋯ button; below 768 px there is no
+the page, and an agent's is behind its gear button; below 768 px there is no
 rail: its home page (`/`) opens with Fleet, Accounts, Machines and Ports as
 four large buttons, each with a line on how it stands, over the agents; every
 other page has ‹ Home across the top, and an agent's page has a ‹ back. (It
@@ -607,7 +607,7 @@ machines each end in a dashed tile that opens the form on a screen of its own
 (`/agents/new`, `/accounts/new`, `/machines/new`). The right column is kept
 for pages about one thing: an agent, an account, a machine.
 
-**On a phone the agent's settings take the screen over.** The ⋯ in the bar
+**On a phone the agent's settings take the screen over.** The gear in the bar
 swaps the conversation for the settings, full height, and becomes Done; the
 conversation and what was typed are kept underneath. It used to drop down
 over the top half of the chat (Brad, 2026-12-05: "yuck"; it should take the
@@ -740,12 +740,12 @@ turn, and five ideas took five turns.)
 conversation with no left column and no side panel, opened from the
 "Chat only" row of the agent's settings (not shown on a phone, which has one
 window), so several can be spread over screens. Its settings are behind the
-"⋯" panel and its title is "name · state".
+gear panel and its title is "name · state".
 
 **Beside the side panel the middle is the conversation alone.** On a wide
 screen the agent's bar (name, state, what is running) said again what the
 right column says, so it is not drawn there. Narrower, where there is no
-right column, the bar is the name, the state and "⋯", nothing more. The
+right column, the bar is the name, the state and a gear, nothing more. The
 icons that open a message or a command in its own window are not drawn on a
 phone either.
 

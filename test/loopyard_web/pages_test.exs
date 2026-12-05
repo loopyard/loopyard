@@ -506,7 +506,7 @@ defmodule LoopyardWeb.PagesTest do
       "the viewer counted as on the agent"
     )
 
-    # What is set is under its ⋯.
+    # What is set is behind its gear.
     chat |> element("button[phx-click=panel]") |> render_click()
     assert has_element?(chat, "#panel #rename-panel")
 

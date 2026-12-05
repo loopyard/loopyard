@@ -7,7 +7,7 @@ defmodule LoopyardWeb.AgentLive do
   The page is a fixed shell: the bar and the message box stay put and only the
   conversation scrolls. At `/agents/:id/chat` (`:chat`) it is the chat alone,
   with no columns beside it, to be torn off into a window of its own; what is
-  set about the agent is under the bar's ⋯ there.
+  set about the agent is under the bar's gear there.
   """
   use LoopyardWeb, :live_view
 
@@ -411,7 +411,7 @@ defmodule LoopyardWeb.AgentLive do
           ]}
           aria-label={if @panel, do: "Back to the conversation", else: "Agent settings"}
         >
-          <span :if={!@panel}>⋯</span>
+          <.gear_icon :if={!@panel} class="h-6 w-6" />
           <span :if={@panel} class={["text-body", tone_class(:live)]}>Done</span>
         </button>
       </:action>
