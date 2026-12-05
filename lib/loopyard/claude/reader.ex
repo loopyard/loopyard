@@ -67,7 +67,7 @@ defmodule Loopyard.Claude.Reader do
     r = fly(r, entry, n, r.pending[n])
 
     {%{r | pending: Map.delete(r.pending, n), turn_open: true},
-     [{:patch, "u:#{n}", %{waiting: false}}, {:turn, :open}]}
+     [{:patch, "u:#{n}", %{waiting: false}}, {:move, "u:#{n}"}, {:turn, :open}]}
   end
 
   # A message that was waiting was taken back before it was sent.

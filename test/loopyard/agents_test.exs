@@ -94,6 +94,12 @@ defmodule Loopyard.AgentsTest do
     assert [%{waiting: false}, %{gone: true}, %{text: "three", waiting: false}] =
              items(agent.id, :user)
 
+    # It takes its place when it is sent: after what Claude was doing, not
+    # where it was typed.
+    all = Agents.view(agent.id).items
+    at = fn pick -> Enum.find_index(all, pick) end
+    assert at.(&(&1.kind == :user and &1.text == "three")) > at.(&(&1.kind == :text))
+
     # Taking back what has already gone does nothing.
     :ok = Agents.unsend(agent.id, n + 1)
     refute Enum.any?(items(agent.id, :user), &(&1.text == "three" and &1[:gone]))

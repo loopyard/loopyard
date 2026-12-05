@@ -37,7 +37,8 @@ defmodule Loopyard.Transcript do
 
   @doc """
   Apply one operation from a reader: `{:put, item}`, `{:patch, id, fields}` or
-  `{:merge, id, key, fields}` (merge into a map held in an item's field).
+  `{:merge, id, key, fields}` (merge into a map held in an item's field), or
+  `{:move, id}` (the item goes to the end).
   Anything else is not about the transcript and leaves it as it is.
   """
   def change(%__MODULE__{} = t, {:put, item}), do: put(t, item)
@@ -47,6 +48,17 @@ defmodule Loopyard.Transcript do
     case t.items do
       %{^id => item} -> patch(t, id, %{key => Map.merge(Map.get(item, key) || %{}, fields)})
       _ -> t
+    end
+  end
+
+  # A message that waited takes its place when it is sent, not when it was typed.
+  def change(%__MODULE__{} = t, {:move, id}) do
+    case t.items do
+      %{^id => item} ->
+        %{t | items: Map.put(t.items, id, %{item | pos: t.next}), next: t.next + 1}
+
+      _ ->
+        t
     end
   end
 

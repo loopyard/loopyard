@@ -98,8 +98,33 @@ defmodule LoopyardWeb.AgentLive do
     {held, shown} = Enum.split(items, from)
 
     socket
-    |> assign(earlier: from, held: MapSet.new(held, & &1.id))
-    |> stream(:items, shown, reset: true)
+    |> assign(
+      earlier: from,
+      held: MapSet.new(held, & &1.id),
+      queued: Enum.filter(items, & &1[:waiting])
+    )
+    |> stream(:items, Enum.reject(shown, & &1[:waiting]), reset: true)
+  end
+
+  # A message that is waiting is not in the conversation yet: it is held over
+  # the message box, and takes its place at the end when it is sent.
+  defp arrive(item, socket) do
+    queued = Enum.reject(socket.assigns.queued, &(&1.id == item.id))
+    was? = length(queued) != length(socket.assigns.queued)
+
+    cond do
+      item[:waiting] ->
+        assign(socket, queued: Enum.sort_by([item | queued], & &1.n))
+
+      item[:gone] ->
+        assign(socket, queued: queued)
+
+      was? ->
+        socket |> assign(queued: queued) |> stream_insert(:items, item, at: -1)
+
+      true ->
+        stream_insert(socket, :items, item)
+    end
   end
 
   defp summary(socket, view) do
@@ -160,7 +185,7 @@ defmodule LoopyardWeb.AgentLive do
     {:noreply,
      items
      |> Enum.reject(&MapSet.member?(held, &1.id))
-     |> Enum.reduce(socket, &stream_insert(&2, :items, &1))}
+     |> Enum.reduce(socket, &arrive/2)}
   end
 
   def handle_info({:agent_view, id}, socket) do
@@ -246,6 +271,11 @@ defmodule LoopyardWeb.AgentLive do
       Agents.send_message(socket.assigns.id, text, images, socket.assigns.me)
       {:noreply, push_event(socket, "sent", %{})}
     end
+  end
+
+  def handle_event("unsend_all", _params, socket) do
+    Enum.each(socket.assigns.queued, &Agents.unsend(socket.assigns.id, &1.n))
+    {:noreply, socket}
   end
 
   def handle_event(event, %{"n" => n}, socket) when event in ["unsend", "send_now"] do
@@ -457,6 +487,7 @@ defmodule LoopyardWeb.AgentLive do
           class="flex-none bg-brand-paper pb-safe dark:bg-brand-ink"
         >
           <div class="mx-auto max-w-3xl px-3 pt-2 md:px-6">
+            <.queue :if={@queued != []} queued={@queued} />
             <div :if={@uploads.images.entries != []} class="flex flex-wrap gap-2 pb-2">
               <div :for={entry <- @uploads.images.entries} class="relative">
                 <.live_img_preview entry={entry} class="h-16 w-16 rounded-lg object-cover" />
@@ -553,6 +584,38 @@ defmodule LoopyardWeb.AgentLive do
         </form>
       </:foot>
     </.focus>
+    """
+  end
+
+  attr :queued, :list, required: true
+
+  # What has been typed and not yet sent, oldest first, over the message box.
+  # Each goes into the conversation when Claude takes it.
+  defp queue(assigns) do
+    ~H"""
+    <section id="queue" class="pb-2" aria-label="Waiting to send">
+      <div class="flex items-center gap-2 pb-1">
+        <span class={["placard mr-auto", tone_class(:warn)]}>
+          Waiting to send · {length(@queued)}
+        </span>
+        <.button :if={length(@queued) > 1} type="button" phx-click="unsend_all">
+          Remove all
+        </.button>
+      </div>
+      <ul class="max-h-48 space-y-px overflow-y-auto">
+        <li
+          :for={item <- @queued}
+          id={"q-#{item.n}"}
+          class="flex items-center gap-2 rounded-lg bg-brand-iris-wash py-1 pl-3 pr-1 dark:bg-brand-iris-wash-dark"
+        >
+          <span class="min-w-0 grow truncate text-body">
+            {if item.text == "", do: "Images", else: item.text}
+          </span>
+          <.button type="button" phx-click="send_now" phx-value-n={item.n}>Send now</.button>
+          <.button type="button" phx-click="unsend" phx-value-n={item.n}>Remove</.button>
+        </li>
+      </ul>
+    </section>
     """
   end
 

@@ -122,15 +122,19 @@ defmodule LoopyardWeb.RailLive do
             </svg>
             <span data-word class="sr-only">Sound off</span>
           </button>
-          <span id="people" class="flex items-center -space-x-1">
+          <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
+          <span id="people" class="flex min-w-0 items-center gap-1">
             <span
               :for={{name, ids} <- @people}
               :if={name != @me}
               title={name <> " · " <> looking_at(ids, @agents)}
-              class={face_class()}
+              class={[
+                "inline-flex h-7 max-w-24 items-center rounded-full px-2 text-meta",
+                inset_class()
+              ]}
             >
-              <span aria-hidden="true">{String.first(name)}</span>
-              <span class="sr-only">{name}, {looking_at(ids, @agents)}</span>
+              <span class="truncate">{name}</span>
+              <span class="sr-only">, {looking_at(ids, @agents)}</span>
             </span>
           </span>
           <a

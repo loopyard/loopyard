@@ -482,6 +482,7 @@ defmodule Loopyard.Agents.Server do
   defp apply_op({:put, item} = op, state), do: changed(state, op, item.id)
   defp apply_op({:patch, id, _fields} = op, state), do: changed(state, op, id)
   defp apply_op({:merge, id, _key, _fields} = op, state), do: changed(state, op, id)
+  defp apply_op({:move, id} = op, state), do: changed(state, op, id)
 
   defp apply_op({:turn, :open}, %{phase: :ready} = state), do: %{state | phase: :working}
   defp apply_op({:turn, :open}, state), do: state

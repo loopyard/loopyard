@@ -734,9 +734,22 @@ input[type="range"].volume-slider:focus-visible {
    the phx-drop-target element while a drag hovers it. Iris = "you", dashed =
    "drop here". */
 .phx-drop-target-active {
+  position: relative;
+}
+
+/* Over everything in the pane, so it is plain wherever the file is held. */
+.phx-drop-target-active::after {
+  content: "Drop images to attach them to your next message";
+  @apply pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-xl text-lead font-semibold;
+  color: #7c3aed;
   outline: 2px dashed #7c3aed;
-  outline-offset: -8px;
-  background-color: rgb(124 58 237 / 0.04);
+  background-color: rgb(255 255 255 / 0.85);
+}
+
+@media (prefers-color-scheme: dark) {
+  .phx-drop-target-active::after {
+    background-color: rgb(20 20 24 / 0.85);
+  }
 }
 
 /* THE INSTRUMENT FACE. Three things make a page read as a panel of
