@@ -723,10 +723,16 @@ open as Loopyard itself, with no password of its own; the Ports page says so.
 
 Nothing about ports is kept on disk. After a mothership restart the runner
 says them again (`ports`, after `hello`), and Loopyard's numbers for them may
-change. `/ports` lists them beside Machines: Loopyard's port as a link on the
-host the page was reached at, the name, the machine, the agent, what listens
-on the far side, and whether the machine is attached. An agent's own page
-lists its ports in the side column.
+change. `/ports` lists them beside Machines: Loopyard's port, the name, the
+machine, the agent, what listens on the far side, and whether the machine is
+attached. Each opens its own page, `/ports/<number>`: whether anything
+answers there (`Ports.health/1` connects through Loopyard's own port, as a
+visitor would, so it needs nothing new from the runner: Answering, Not
+answering, or Machine away), checked on opening, every five seconds and on
+"Check again"; a button that opens it; and what it is and whose. The program
+and pid are as read when the agent registered the port, not live: asking the
+runner whether that pid still runs, and closing a port from the page, are
+not built. An agent's own page lists its ports in the side column.
 
 **What waits goes together.** Messages typed while Claude works sit in a
 list at the end of the conversation, each with an X to take it back and one Send now

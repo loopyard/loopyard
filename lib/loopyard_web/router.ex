@@ -66,6 +66,7 @@ defmodule LoopyardWeb.Router do
       live "/machines/new", MachinesLive, :new
       live "/machines/:id", MachinesLive, :show
       live "/ports", PortsLive, :index
+      live "/ports/:listen", PortLive, :show
     end
 
     get "/agents/:id/artifacts/:sha", ArtifactController, :show

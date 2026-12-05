@@ -50,6 +50,39 @@ defmodule Loopyard.Ports do
 
   def for_agent(agent_id), do: Enum.filter(list(), &(&1.agent_id == agent_id))
 
+  @doc "The port Loopyard serves at `listen`, or nil."
+  def get(listen), do: Enum.find(list(), &(&1.listen == listen))
+
+  @doc """
+  Whether anything answers at a port, found out the way a visitor would: by
+  connecting to Loopyard's own port, which carries the connection to the
+  agent's machine. `:up` when the far side took it, `:down` when it was
+  closed at once (nothing listens there), `:away` when the machine is not
+  attached, so nobody can tell. Takes up to `wait` ms; call it off the page.
+  """
+  def health(%{machine_id: machine, listen: listen}, wait \\ 1_500) do
+    with true <- Machines.attached?(machine),
+         {:ok, socket} <- :gen_tcp.connect(dial(ip()), listen, [:binary, active: false], wait) do
+      answer = :gen_tcp.recv(socket, 0, wait)
+      :gen_tcp.close(socket)
+
+      # A server waiting for a request says nothing: that is one listening.
+      case answer do
+        {:error, :timeout} -> :up
+        {:ok, _data} -> :up
+        {:error, _closed} -> :down
+      end
+    else
+      false -> :away
+      {:error, _reason} -> :down
+    end
+  end
+
+  # Where to reach a port of Loopyard's own from this machine.
+  defp dial({0, 0, 0, 0}), do: {127, 0, 0, 1}
+  defp dial({0, 0, 0, 0, 0, 0, 0, 0}), do: {0, 0, 0, 0, 0, 0, 0, 1}
+  defp dial(ip), do: ip
+
   @doc "A port message from the runner on `machine_id`."
   def from_runner(machine_id, message), do: GenServer.cast(__MODULE__, {machine_id, message})
 

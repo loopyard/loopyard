@@ -136,16 +136,34 @@ defmodule LoopyardWeb.PagesTest do
     [%{listen: listen}] = Loopyard.Ports.list()
     html = render(view)
     refute html =~ "An agent registers a dev server it starts"
-    # Opened on the host the page was reached at, in a new window.
-    assert has_element?(
-             view,
-             ~s|#port-#{listen} a[href="http://www.example.com:#{listen}/"][target="_blank"]|
-           )
+    # The tile opens the port's own page.
+    assert has_element?(view, ~s|#port-#{listen} a[href="/ports/#{listen}"]|)
 
     assert has_element?(view, ~s|#port-#{listen} a[href="/agents/#{agent.id}"]|, "shop")
     assert has_element?(view, ~s|#port-#{listen} a[href="/machines/#{ctx.machine.id}"]|)
     assert html =~ "beam.smp"
     assert html =~ "Attached"
+
+    # Its own page: what it is, a way to open it on the host the page was
+    # reached at, and whether anything answers, found by connecting through.
+    {:ok, one, html} = live(conn, "/ports/#{listen}")
+    assert html =~ "Rails app" and html =~ "beam.smp"
+
+    assert has_element?(
+             one,
+             ~s|a#open[href="http://www.example.com:#{listen}/"][target="_blank"]|
+           )
+
+    assert has_element?(one, ~s|#port a[href="/agents/#{agent.id}"]|, "shop")
+    shows(one, "Answering")
+    assert Loopyard.Ports.health(Loopyard.Ports.get(listen)) == :up
+
+    # What listened there stops: the page says so, and what to do about it.
+    :gen_tcp.close(listener)
+    assert Loopyard.Ports.health(Loopyard.Ports.get(listen)) == :down
+    one |> element("#check") |> render_click()
+    shows(one, "Not answering")
+    assert render(one) =~ "Nothing is listening on port #{port}"
 
     {:ok, page, _html} = live(conn, "/agents/#{agent.id}")
 
@@ -158,6 +176,7 @@ defmodule LoopyardWeb.PagesTest do
     # It goes when its agent's process does.
     :ok = Agents.stop(agent.id)
     shows(view, "An agent registers a dev server it starts")
+    shows(one, "Loopyard is not serving a port here now")
     eventually(fn -> not has_element?(page, "#side-ports") end, "the agent's ports going")
   end
 

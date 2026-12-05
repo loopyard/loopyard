@@ -1,0 +1,172 @@
+defmodule LoopyardWeb.PortLive do
+  @moduledoc """
+  One port: where it opens, what it leads to on the agent's machine, and
+  whether anything answers there. The answer is found by connecting through
+  Loopyard, as a visitor would (`Loopyard.Ports.health/1`), when the page
+  opens, every few seconds after, and when asked.
+  """
+  use LoopyardWeb, :live_view
+
+  alias Loopyard.{Agents, Machines, Ports}
+
+  @every 5_000
+
+  @impl true
+  def mount(%{"listen" => listen}, _session, socket) do
+    if connected?(socket) do
+      Ports.subscribe()
+      Machines.subscribe()
+      Agents.subscribe()
+    end
+
+    listen =
+      case Integer.parse(listen) do
+        {n, ""} -> n
+        _ -> nil
+      end
+
+    {:ok,
+     socket
+     |> assign(listen: listen, host: "localhost", health: nil, checked: nil)
+     |> load()
+     |> check()}
+  end
+
+  @impl true
+  def handle_params(_params, uri, socket),
+    do: {:noreply, assign(socket, host: LoopyardWeb.PortsLive.host(uri))}
+
+  defp load(socket) do
+    port = Ports.get(socket.assigns.listen)
+    agent = port && Agents.get(port.agent_id)
+
+    assign(socket,
+      port: port,
+      page_title: "Port #{socket.assigns.listen}",
+      agent: agent,
+      status: (agent && Agents.status(agent)) || %{},
+      m: port && Enum.find(Machines.list(), &(&1.machine.id == port.machine_id))
+    )
+  end
+
+  # Asked off the page, so a slow answer holds nothing up.
+  defp check(%{assigns: %{port: nil}} = socket), do: socket
+
+  defp check(socket) do
+    if connected?(socket) do
+      port = socket.assigns.port
+      start_async(socket, :health, fn -> Ports.health(port) end)
+    else
+      socket
+    end
+  end
+
+  @impl true
+  def handle_async(:health, {:ok, health}, socket) do
+    Process.send_after(self(), :check, @every)
+    {:noreply, assign(socket, health: health, checked: Loopyard.now())}
+  end
+
+  def handle_async(:health, _failed, socket), do: {:noreply, socket}
+
+  @impl true
+  def handle_event("check", _params, socket),
+    do: {:noreply, socket |> assign(health: nil) |> check()}
+
+  @impl true
+  def handle_info(:check, socket), do: {:noreply, check(socket)}
+  def handle_info(_changed, socket), do: {:noreply, load(socket)}
+
+  defp health_words(nil), do: {"Checking", :quiet}
+  defp health_words(:up), do: {"Answering", :good}
+  defp health_words(:down), do: {"Not answering", :bad}
+  defp health_words(:away), do: {"Machine away", :bad}
+
+  defp explain(:down, port),
+    do:
+      "Nothing is listening on port #{port.port} on the agent's machine. The server the agent started has stopped, or has not come up yet. Ask the agent to start it again."
+
+  defp explain(:away, _port),
+    do: "The agent's machine is not attached to Loopyard, so the port cannot be reached."
+
+  defp explain(_health, _port), do: nil
+
+  @impl true
+  def render(assigns) do
+    {word, tone} = health_words(assigns.health)
+    {state, state_tone} = status_words(assigns.status)
+    assigns = assign(assigns, word: word, tone: tone, state: state, state_tone: state_tone)
+
+    ~H"""
+    <.shell
+      active={:ports}
+      socket={@socket}
+      me={assigns[:me]}
+      flash={@flash}
+      title={if @port, do: "#{@host}:#{@listen}", else: "Port #{@listen}"}
+    >
+      <:sub>
+        <.note class="pt-1">
+          <.link navigate={~p"/ports"} class={["focus-ring", tone_class(:link)]}>‹ Ports</.link>
+        </.note>
+      </:sub>
+      <div :if={!@port} class="max-w-2xl px-3">
+        <.note>
+          Loopyard is not serving a port here now. The agent closed it, its process ended, or
+          Loopyard started again and gave it another number.
+        </.note>
+      </div>
+      <div :if={@port} id="port" class="max-w-2xl">
+        <.section label="Health" gutter>
+          <p id="health" class="flex items-center gap-3 text-lead">
+            <span class={["font-semibold", tone_class(@tone)]}>{@word}</span>
+            <span :if={@checked} class={["text-meta", quiet_class()]}>checked {ago(@checked)}</span>
+          </p>
+          <.note :if={explain(@health, @port)} class="pt-2">{explain(@health, @port)}</.note>
+          <div class="flex flex-wrap gap-2 pt-4">
+            <a
+              id="open"
+              href={"http://#{@host}:#{@listen}/"}
+              target="_blank"
+              rel="noopener"
+              class={button_class(:primary)}
+            >
+              Open ↗
+            </a>
+            <.button id="check" phx-click="check">Check again</.button>
+          </div>
+        </.section>
+
+        <.section label="What it is">
+          <.facts facts={[
+            {"Name", @port.name},
+            {"Opens at", "#{@host}:#{@listen}", :literal},
+            {"Leads to", "port #{@port.port} on #{@m && @m.machine.name}"},
+            {"Program", @port.command || "Not known", :literal},
+            {"Pid", @port.pid && to_string(@port.pid), :literal},
+            {"Read", "when the agent registered the port"}
+          ]} />
+        </.section>
+
+        <.section label="Whose it is" gutter>
+          <div class="flex flex-wrap gap-2">
+            <.chip
+              :if={@agent}
+              to={~p"/agents/#{@agent.id}"}
+              label={@agent.name}
+              tone={@state_tone}
+              state={@state}
+            />
+            <.chip
+              :if={@m}
+              to={~p"/machines/#{@port.machine_id}"}
+              label={@m.machine.name}
+              tone={if @m.attached, do: :good, else: :bad}
+            />
+          </div>
+        </.section>
+      </div>
+    </.shell>
+    """
+  end
+end

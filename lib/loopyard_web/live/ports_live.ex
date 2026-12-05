@@ -84,7 +84,7 @@ defmodule LoopyardWeb.PortsLive do
   attr :status, :map, required: true
   attr :m, :map, required: true
 
-  # A port as a tile: its address, opened in a new window, whether its
+  # A port as a tile, which opens the port's own page: its address, whether its
   # machine is attached, what it is and what listens there, and its agent and
   # machine.
   defp port_tile(assigns) do
@@ -94,7 +94,7 @@ defmodule LoopyardWeb.PortsLive do
     ~H"""
     <.tile
       id={"port-#{@port.listen}"}
-      href={"http://#{@host}:#{@port.listen}/"}
+      to={~p"/ports/#{@port.listen}"}
       title={"#{@host}:#{@port.listen}"}
       literal
     >
