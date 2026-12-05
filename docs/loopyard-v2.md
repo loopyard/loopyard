@@ -607,6 +607,13 @@ machines each end in a dashed tile that opens the form on a screen of its own
 (`/agents/new`, `/accounts/new`, `/machines/new`). The right column is kept
 for pages about one thing: an agent, an account, a machine.
 
+**On a phone an agent's back arrow opens the agents column.** `/agents` is
+the left column as a page (`RailPageLive`): the places, then every agent
+with what it is doing. Going from one agent to another is back, then a
+press. It used to lead to the home page of buttons, two presses from any
+other agent (Brad, 2026-12-05). The mark at the column's top still leads
+home.
+
 **On a phone the agent's settings take the screen over.** The gear in the bar
 swaps the conversation for the settings, full height, and becomes Done; the
 conversation and what was typed are kept underneath. It used to drop down

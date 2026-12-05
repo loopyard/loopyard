@@ -116,6 +116,20 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "shop"
   end
 
+  test "an agent's back arrow leads to the agents column as a page, where another is one press away",
+       %{conn: conn} = ctx do
+    one = agent(ctx, %{"name" => "billing"})
+    other = agent(ctx, %{"name" => "shop"})
+    {:ok, view, _html} = live(conn, "/agents/#{one.id}")
+    assert has_element?(view, ~s|header a[href="/agents"][aria-label="All agents"]|)
+
+    {:ok, column, _html} = live(conn, "/agents")
+    assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/agents/#{other.id}"]|)
+    assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/agents/#{one.id}"]|)
+    # The places are there too, so nothing is further away than it was.
+    assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/fleet"]|)
+  end
+
   test "an agent is filed under a group there already with one press, or under a new one",
        %{conn: conn} = ctx do
     agent(ctx, %{"name" => "billing", "group" => "shop"})

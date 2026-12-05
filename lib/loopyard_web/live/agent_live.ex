@@ -391,7 +391,7 @@ defmodule LoopyardWeb.AgentLive do
       me={assigns[:me]}
       current={@id}
       drop={@uploads.images.ref}
-      back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/"}
+      back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/agents"}
       back_label={if @live_action == :chat, do: "Open in Loopyard", else: "All agents"}
       title={@agent.name}
       flash={@flash}

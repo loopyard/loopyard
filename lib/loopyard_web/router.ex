@@ -52,6 +52,7 @@ defmodule LoopyardWeb.Router do
 
     live_session :app, on_mount: LoopyardWeb.Me do
       live "/", AgentsLive, :index
+      live "/agents", RailPageLive, :index
       live "/agents/new", AgentsLive, :new
       live "/agents/:id", AgentLive, :show
       live "/agents/:id/chat", AgentLive, :chat
