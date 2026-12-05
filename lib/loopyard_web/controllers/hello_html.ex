@@ -23,6 +23,14 @@ defmodule LoopyardWeb.HelloHTML do
         </.field>
         <.button type="submit" kind={:primary}>Continue</.button>
       </form>
+      <%!-- The same person on another device: one press, and no second spelling. --%>
+      <form :if={@here != []} method="post" action={~p"/hello"} id="here" class="pt-8">
+        <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
+        <.note>Already here on another device? That's you:</.note>
+        <div class="flex flex-wrap gap-2 pt-3">
+          <.button :for={name <- @here} type="submit" name="name" value={name}>{name}</.button>
+        </div>
+      </form>
     </main>
     """
   end

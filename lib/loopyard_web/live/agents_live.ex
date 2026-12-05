@@ -496,18 +496,25 @@ defmodule LoopyardWeb.AgentsLive do
       </.section>
       <%!-- A phone has no left column, where this otherwise lives. --%>
       <.section
-        :if={Enum.any?(@people, fn {name, _} -> name != assigns[:me] end)}
+        :if={
+          Enum.any?(@people, fn {name, _} -> not LoopyardWeb.Presence.same?(name, assigns[:me]) end)
+        }
         id="people-here"
         label="People here"
         class="md:hidden"
       >
         <.rows>
-          <.row :for={{name, ids} <- @people} href={if name == assigns[:me], do: "/hello"}>
+          <.row
+            :for={{name, ids} <- @people}
+            href={if LoopyardWeb.Presence.same?(name, assigns[:me]), do: "/hello"}
+          >
             <:icon><.lamp tone={:good} /></:icon>
             {name}
             <:trail>
               <span class={["text-meta", quiet_class()]}>
-                {if name == assigns[:me], do: "you", else: looking_at(ids, @agents)}
+                {if LoopyardWeb.Presence.same?(name, assigns[:me]),
+                  do: "you",
+                  else: looking_at(ids, @agents)}
               </span>
             </:trail>
           </.row>

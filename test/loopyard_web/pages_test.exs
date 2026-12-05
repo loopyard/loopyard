@@ -449,6 +449,36 @@ defmodule LoopyardWeb.PagesTest do
     eventually(fn -> page_title(second) =~ "watched · Ready" end, "the tab's title")
   end
 
+  test "one name from two devices is one person, however it is typed" do
+    alias LoopyardWeb.Presence
+    name = "Dev #{System.unique_integer([:positive])}"
+    me = self()
+
+    other =
+      spawn(fn ->
+        Presence.here("  " <> String.upcase(name), nil)
+        send(me, :there)
+        Process.sleep(:infinity)
+      end)
+
+    assert_receive :there
+    Presence.here(name, "a1")
+
+    assert [{_, ["a1"]}] =
+             Enum.filter(Presence.people(), fn {n, _} -> Presence.same?(n, name) end)
+
+    # The name page offers who is here, and typing it another way takes their spelling.
+    conn = Phoenix.ConnTest.build_conn() |> Plug.Test.init_test_session(%{})
+
+    assert html_response(get(conn, "/hello"), 200) =~
+             ~s|form method="post" action="/hello" id="here"|
+
+    conn = post(conn, "/hello", %{"name" => String.downcase(name) <> "  "})
+    assert Presence.same?(Plug.Conn.get_session(conn, "name"), name)
+    refute Plug.Conn.get_session(conn, "name") == String.downcase(name)
+    Process.exit(other, :kill)
+  end
+
   test "a chat opens alone in a window of its own, and works there as on the agent's page",
        %{conn: conn} = ctx do
     {agent, page, _html} = open_agent(conn, ctx, %{"name" => "torn"})

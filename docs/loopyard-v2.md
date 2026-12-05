@@ -720,6 +720,12 @@ right column, the bar is the name, the state and "⋯", nothing more. The
 icons that open a message or a command in its own window are not drawn on a
 phone either.
 
+**One name is one person, on any number of devices.** People here are
+counted by name, ignoring case and spacing, so the same name from a desk and
+a phone is one person looking at two things. The name page offers the names
+already here as buttons, and a name typed as someone present is called takes
+their spelling. (A name is still not an account: anyone may pick any name.)
+
 **A phone's type is one notch up from a desk's.** 14/16/18/20/24 against
 13/15/17/20/24. Body stays at 16px because iOS zooms the page to any field
 smaller than that. It was 17/17/20/22/26, which read as too big.

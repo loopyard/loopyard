@@ -129,7 +129,7 @@ defmodule LoopyardWeb.RailLive do
           <span id="people" class="flex min-w-0 items-center gap-1">
             <span
               :for={{name, ids} <- @people}
-              :if={name != @me}
+              :if={not Presence.same?(name, @me)}
               title={name <> " · " <> looking_at(ids, @agents)}
               class={[
                 "inline-flex h-7 max-w-24 items-center rounded-full px-2 text-meta",

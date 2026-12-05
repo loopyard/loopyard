@@ -7,15 +7,28 @@ defmodule LoopyardWeb.HelloController do
   """
   use LoopyardWeb, :controller
 
-  def ask(conn, _params),
-    do: render(conn, :ask, name: get_session(conn, "name") || "", page_title: "Your name")
+  alias LoopyardWeb.Presence
+
+  def ask(conn, _params) do
+    name = get_session(conn, "name") || ""
+    # Who is here already: a person joining from a second device picks their
+    # own name instead of typing it a second way and becoming a second person.
+    here = for {other, _} <- Presence.people(), not Presence.same?(other, name), do: other
+    render(conn, :ask, name: name, here: here, page_title: "Your name")
+  end
 
   def name(conn, %{"name" => name}) do
-    case name |> String.trim() |> String.slice(0, 40) do
+    case name |> String.split() |> Enum.join(" ") |> String.slice(0, 40) do
       "" ->
         redirect(conn, to: ~p"/hello")
 
       name ->
+        # Typed as someone here is called, it is that person, spelled their way.
+        name =
+          Enum.find_value(Presence.people(), name, fn {other, _} ->
+            Presence.same?(other, name) && other
+          end)
+
         conn
         |> put_session("name", name)
         |> delete_session("back")
