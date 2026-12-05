@@ -720,6 +720,15 @@ right column, the bar is the name, the state and "⋯", nothing more. The
 icons that open a message or a command in its own window are not drawn on a
 phone either.
 
+**A board has as many columns as fit.** The tile grid is
+`repeat(auto-fill, minmax(18rem, 1fr))` (the `tiles` token), not a column
+count per breakpoint: one column on a phone and on a tablet beside the left
+column, three on a laptop, seven on a 2560 screen, and a tile is never
+narrower than it can be read at. A tile's lines of facts wrap instead of
+being cut; only a path is cut short. On a very wide screen the row of
+figures at the top of Fleet takes the same columns, so its edges line up
+with the tiles under it.
+
 **One name is one person, on any number of devices.** People here are
 counted by name, ignoring case and spacing, so the same name from a desk and
 a phone is one person looking at two things. The name page offers the names

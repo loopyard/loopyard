@@ -81,7 +81,11 @@ module.exports = {
       // Labels and values side by side: the labels take the width of the
       // longest, the values start right after it on one edge.
       gridTemplateColumns: {
-        pairs: 'max-content minmax(0, 1fr)'
+        pairs: 'max-content minmax(0, 1fr)',
+        // A board of tiles: as many columns as fit at a tile's least useful
+        // width, on any screen, so no breakpoint decides it and no tile is
+        // squeezed (a tablet beside the rail) or stretched (a 5K display).
+        tiles: 'repeat(auto-fill, minmax(min(18rem, 100%), 1fr))'
       },
       fontFamily: {
         // System stacks only — no custom font downloads. The system sans

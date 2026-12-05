@@ -16,10 +16,10 @@ defmodule LoopyardWeb.UI.Display do
   attr :rest, :global
   slot :inner_block, required: true
 
-  @doc "A grid of tiles: one column on a phone, more as the screen widens."
+  @doc "A grid of tiles: as many columns as fit at a tile's least width, on any screen."
   def tiles(assigns) do
     ~H"""
-    <ul class="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3 wide:grid-cols-4" {@rest}>
+    <ul class="grid grid-cols-tiles gap-3" {@rest}>
       {render_slot(@inner_block)}
     </ul>
     """
@@ -31,7 +31,7 @@ defmodule LoopyardWeb.UI.Display do
   attr :title, :string, required: true
   attr :literal, :boolean, default: false, doc: "the title is machine text: an address"
   slot :state, doc: "at the end of the title's line"
-  slot :line, doc: "a quiet line under the title; each its own, cut short when long"
+  slot :line, doc: "a quiet line under the title; each its own, wrapping when long"
   slot :inner_block, doc: "under the lines: readings"
   slot :foot, doc: "at the bottom: links of their own, such as chips"
 
@@ -54,7 +54,9 @@ defmodule LoopyardWeb.UI.Display do
         <.heading name={@title} to={@to} href={@href} literal={@literal}>
           {render_slot(@state)}
         </.heading>
-        <p :for={line <- @line} class={["truncate text-meta", quiet_class()]}>
+        <%!-- A line of facts goes on to a second line in a narrow tile; nothing
+        it says is lost. Machine text (a path) is the caller's to cut short. --%>
+        <p :for={line <- @line} class={["break-words text-meta", quiet_class()]}>
           {render_slot(line)}
         </p>
       </div>
@@ -81,7 +83,9 @@ defmodule LoopyardWeb.UI.Display do
     ~H"""
     <.tile id={@id} to={@to} title={@name}>
       <:state><.status status={@status} /></:state>
-      <:line :if={@folder not in [nil, ""]}><span class="literal">{@folder}</span></:line>
+      <:line :if={@folder not in [nil, ""]}>
+        <span class="literal block truncate">{@folder}</span>
+      </:line>
       <:line :if={@account}>{@account}</:line>
     </.tile>
     """
@@ -323,7 +327,9 @@ defmodule LoopyardWeb.UI.Display do
   @doc "A row of annunciators: two across on a phone, four on a wide screen."
   def figures(assigns) do
     ~H"""
-    <div id={@id} class="grid grid-cols-2 gap-3 lg:grid-cols-4">{render_slot(@inner_block)}</div>
+    <div id={@id} class="grid grid-cols-2 gap-3 lg:grid-cols-4 wide:grid-cols-tiles">
+      {render_slot(@inner_block)}
+    </div>
     """
   end
 
@@ -373,7 +379,7 @@ defmodule LoopyardWeb.UI.Display do
       </p>
       <.gauge :if={@used || @track} used={@used} tone={@tone} label={@label} class="mt-1.5" />
       <div :if={@inner_block != []} class="mt-1.5">{render_slot(@inner_block)}</div>
-      <p :if={@note != []} class={["truncate pt-1 text-meta", quiet_class()]}>
+      <p :if={@note != []} class={["break-words pt-1 text-meta", quiet_class()]}>
         {render_slot(@note)}
       </p>
     </div>
@@ -588,7 +594,7 @@ defmodule LoopyardWeb.UI.Display do
     ~H"""
     <.tile id={@id} to={~p"/agents/#{@row.agent.id}"} title={@row.agent.name}>
       <:state><.state label={@word} tone={@tone} /></:state>
-      <:line><span class="literal">{short_folder(@row.agent.folder)}</span></:line>
+      <:line><span class="literal block truncate">{short_folder(@row.agent.folder)}</span></:line>
       <:line>{@about}</:line>
       <.reading
         label="Context"
