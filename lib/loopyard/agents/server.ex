@@ -422,8 +422,9 @@ defmodule Loopyard.Agents.Server do
   def handle_cast(:attached, state) do
     state = reconcile(%{state | online: true})
     # What was written while the machine was away goes to the process that
-    # kept running there.
-    state = if state.phase in [:ready, :working], do: flush_queue(state), else: state
+    # kept running there, unless it is mid-turn: then it waits for the turn
+    # to end, as it would have, and can still be taken back.
+    state = if state.phase == :ready, do: flush_queue(state), else: state
     {:noreply, publish(state)}
   end
 

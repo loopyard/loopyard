@@ -333,6 +333,28 @@ defmodule Loopyard.AgentsTest do
     assert %{status: %{queued: 0}} = Agents.view(agent.id)
   end
 
+  test "what waits behind a turn still waits after the machine comes back", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "slow build")
+    eventually(fn -> match?([%{status: :running}], items(agent.id, :tool)) end, "a running tool")
+    :ok = Agents.send_message(agent.id, "after that")
+
+    # A server restart, as an upgrade is: the link drops and comes back.
+    stop_supervised!(LoopyardRunner.Link)
+    eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
+    start_supervised!({LoopyardRunner.Link, ctx.link})
+    eventually(fn -> Agents.view(agent.id).status.online end, "the machine coming back")
+    Process.sleep(300)
+
+    assert %{phase: :working, queued: 1} = Agents.view(agent.id).status
+    assert [_, %{text: "after that", waiting: true}] = items(agent.id, :user)
+
+    :ok = Agents.interrupt(agent.id)
+    eventually(fn -> answers(agent.id, "turn 2") != [] end, "it going once the turn ended")
+    assert [_, %{text: "after that", waiting: false}] = items(agent.id, :user)
+    assert Agents.get(agent.id).incarnation == 1
+  end
+
   describe "a link that dies under a message" do
     # The machine still looks attached (the mothership has not noticed the
     # socket is gone), so the line is sent and goes nowhere.
