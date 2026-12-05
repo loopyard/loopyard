@@ -607,6 +607,14 @@ machines each end in a dashed tile that opens the form on a screen of its own
 (`/agents/new`, `/accounts/new`, `/machines/new`). The right column is kept
 for pages about one thing: an agent, an account, a machine.
 
+**A page left open across an upgrade reloads itself.** It reconnects to the
+new server and is sent the new markup while still holding the old
+stylesheet, so it draws wrong (Brad, 2026-12-05: the bar's three columns
+stacked into a staircase). `LoopyardWeb.Fresh` is on every live session: when
+a page connects holding files that are not this build's
+(`static_changed?/1`), it is loaded again once, where it was. What was typed
+and not sent is lost in that reload.
+
 **On a phone an agent's back arrow opens the agents column.** `/agents` is
 the left column as a page (`RailPageLive`): the places, then every agent
 with what it is doing. Going from one agent to another is back, then a

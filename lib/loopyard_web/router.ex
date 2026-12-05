@@ -29,7 +29,7 @@ defmodule LoopyardWeb.Router do
   scope "/watch", LoopyardWeb do
     pipe_through :page
 
-    live_session :watch do
+    live_session :watch, on_mount: LoopyardWeb.Fresh do
       live "/:token", WatchLive, :show
       live "/:token/tasks/:task", TaskLive, :watch
     end
