@@ -438,7 +438,9 @@ VM against the real endpoint.
 has to outlive a mothership restart. From the packed file it is that same file
 run as `loopyard runner start`; from a checkout it is `mix runner` in `runner/`.
 
-**One command, and flags.** `loopyard server start|stop|password` and
+**One command, and flags.** `loopyard` alone starts the server, with the
+server's flags straight after it (`loopyard --lan`); `loopyard server start`
+is the same thing spelled out. `loopyard server start|stop|password` and
 `loopyard runner start` (`lib/loopyard/cli.ex`, `runner/lib/loopyard_runner/cli.ex`).
 The program decides what to become when it starts (`application.ex`). Settings
 used to be environment variables because that was the least work under

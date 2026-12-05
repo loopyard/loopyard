@@ -23,6 +23,7 @@ defmodule Loopyard.CLI do
   Loopyard #{@version}: Claude Code agents on your machines and accounts, from one page.
 
   Usage:
+    loopyard [--port 4040] [--bind ADDRESS | --lan] [--path DIR ...] [--ports 4100-4199] [--home DIR]
     loopyard server start [--port 4040] [--bind ADDRESS | --lan] [--path DIR ...] [--ports 4100-4199] [--home DIR]
     loopyard server stop [--agents] [--home DIR]
     loopyard server password [--home DIR]
@@ -30,8 +31,9 @@ defmodule Loopyard.CLI do
     loopyard server uninstall
     loopyard runner start --url URL --path DIR [--path DIR ...] [--name NAME] [--home DIR]
     loopyard version
+    loopyard help
 
-  server start
+  loopyard, or loopyard server start
     Run Loopyard on this machine and keep a runner going beside it.
       --port N        the port to listen on (default 4040)
       --bind ADDRESS  an address of this machine that other devices can reach:
@@ -108,10 +110,12 @@ defmodule Loopyard.CLI do
 
   @doc "Read the words into what to do."
   def parse(nil), do: {:server, []}
-  def parse([]), do: :help
+  # `loopyard` alone is the server; its flags can follow at once.
+  def parse([]), do: {:server, []}
   def parse([word | _]) when word in ["help", "--help", "-h"], do: :help
   def parse([word | _]) when word in ["version", "--version", "-v"], do: :version
   def parse(["server", "start" | flags]), do: flags(:server, flags, @server_flags)
+  def parse(["-" <> _ | _] = flags), do: flags(:server, flags, @server_flags)
   def parse(["server", "stop" | flags]), do: flags(:stop, flags, home: :string, agents: :boolean)
   def parse(["server", "password" | flags]), do: flags(:password, flags, home: :string)
   def parse(["server", "install" | flags]), do: flags(:install, flags, @server_flags)

@@ -7,8 +7,15 @@ defmodule Loopyard.CLITest do
     assert CLI.parse(nil) == {:server, []}
   end
 
-  test "the command alone, or asking for help, explains itself" do
-    assert CLI.parse([]) == :help
+  test "the command alone is the server, and takes its flags at once" do
+    assert CLI.parse([]) == {:server, []}
+    assert {:server, opts} = CLI.parse(~w(--lan --port 8080))
+    assert opts[:lan] and opts[:port] == 8080
+    assert {:error, _} = CLI.parse(~w(--prot 8080))
+  end
+
+  test "asking for help explains itself" do
+    assert CLI.parse(["help"]) == :help
     assert CLI.parse(["--help"]) == :help
     assert CLI.parse(["version"]) == :version
     assert CLI.usage() =~ "loopyard server start"

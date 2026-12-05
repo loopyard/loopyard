@@ -15,7 +15,7 @@ curl -fsSL https://loopyard.ai/install.sh | sh
 ```
 
 ```bash
-loopyard server start
+loopyard
 ```
 
 Then open http://localhost:4040.
