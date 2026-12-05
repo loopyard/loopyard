@@ -47,6 +47,18 @@ defmodule Loopyard.Agents do
   def list, do: Agent |> Store.all() |> Enum.reject(& &1.archived)
   def get(id), do: Store.get(Agent, id)
 
+  @doc """
+  The agent's folder as its machine has it, in full: a folder is kept the way
+  it was chosen (`~/code/shop`), which says nothing of where that machine's
+  home is. As kept, when the machine has not said its home.
+  """
+  def full_folder(%Agent{folder: folder, machine_id: machine_id}) do
+    case Machines.get(machine_id) do
+      %{home: home} when is_binary(home) -> Loopyard.Claude.expand(folder, home)
+      _ -> folder
+    end
+  end
+
   @doc "The group labels in use, in alphabetical order."
   def groups,
     do:

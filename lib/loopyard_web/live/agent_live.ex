@@ -479,7 +479,7 @@ defmodule LoopyardWeb.AgentLive do
         accounts={@accounts}
         open={@open}
       >
-        Nothing yet. Claude starts in <span class="literal">{@agent.folder}</span>
+        Nothing yet. Claude starts in <span class="literal">{Agents.full_folder(@agent)}</span>
         when you send the first message.
       </.items>
       <.waiting
@@ -737,7 +737,7 @@ defmodule LoopyardWeb.AgentLive do
           </.heading>
           <p class={["flex items-start gap-2 text-meta", quiet_class()]}>
             <.folder_icon class="mt-0.5 h-4 w-4" />
-            <span class="literal min-w-0 break-all">{Loopyard.Folders.tilde(@agent.folder)}</span>
+            <span class="literal min-w-0 break-all">{Agents.full_folder(@agent)}</span>
           </p>
         </div>
       </.section>

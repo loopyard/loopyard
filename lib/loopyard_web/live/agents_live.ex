@@ -394,10 +394,10 @@ defmodule LoopyardWeb.AgentsLive do
       </.rows>
       <p :if={@place.mode == :path} id="working-in" class="pt-3 text-body">
         <span :if={@place.allowed and @place.there}>
-          Claude will work in <span class="literal font-semibold">{Folders.tilde(@place.full)}</span>
+          Claude will work in <span class="literal break-all font-semibold">{@place.full}</span>
         </span>
         <span :if={@place.allowed and not @place.there}>
-          <span class="literal font-semibold">{Folders.tilde(@place.full)}</span>
+          <span class="literal break-all font-semibold">{@place.full}</span>
           is not there yet. It is made when the agent is.
         </span>
         <span :if={not @place.allowed} class={tone_class(:bad)}>

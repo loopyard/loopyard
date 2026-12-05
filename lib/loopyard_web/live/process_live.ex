@@ -111,7 +111,7 @@ defmodule LoopyardWeb.ProcessLive do
             {"Children", children(@row)},
             {"Inside it", @row.going > 0 && "#{@row.going} running"},
             {"Machine", @machine && @machine.machine.name},
-            {"Folder", @row.agent.folder, :literal},
+            {"Folder", Loopyard.Agents.full_folder(@row.agent), :literal},
             {"Account", @account && @account.account.name},
             {"Model", @row.model && model_name(@row.model)},
             {"Context", context(@row.meter)}

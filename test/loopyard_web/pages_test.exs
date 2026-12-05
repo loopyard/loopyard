@@ -83,6 +83,13 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, process, html} = live(conn, "/agents/#{agent.id}/process")
     assert html =~ "Stop the process"
     assert html =~ agent.folder
+
+    # A folder kept as `~/...` is shown in full, as its machine has it.
+    home = Loopyard.Machines.get(ctx.machine.id).home
+    assert is_binary(home)
+    tilde = %{agent | folder: "~/somewhere"}
+    assert Agents.full_folder(tilde) == Path.join(home, "somewhere")
+    assert Agents.full_folder(%{agent | folder: "~"}) == home
     assert has_element?(process, "#process-facts")
 
     process |> element("button", "Archive agent") |> render_click()
