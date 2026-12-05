@@ -20,11 +20,13 @@ module.exports = {
   theme: {
     // THE TYPE SCALE — five sizes, each with a job, each visibly a step.
     //
-    //   meta  13  eyebrows, uppercase labels, timestamps, secondary detail
-    //   body  16  EVERYTHING you read — prose, rows, options, buttons, inputs
-    //   lead  18  card and section titles
-    //   title 20  page section headings
-    //   hero  24  the one big number or name on a page
+    //   meta  13  labels (.placard), timestamps, what is said about a thing
+    //   body  15  EVERYTHING you read — prose, rows, names, buttons, inputs
+    //   lead  17  a prose heading, the drop overlay
+    //   title 20  a page's title, a figure
+    //   hero  24  the name of the one thing a page is about
+    //
+    // (Desktop sizes; a phone runs a step larger, see app.css.)
     //
     // This REPLACES Tailwind's default scale rather than extending it, on
     // purpose: `text-sm` and `text-base` no longer exist, so the drift that
@@ -73,24 +75,18 @@ module.exports = {
       // 3px corners because nobody could see the other one. These are the
       // repeats that earned a token.
       spacing: {
-        // The tappable LIST ROW — taller than the 44px minimum because a row
-        // you scan wants air, not just a legal hit area.
-        row: '3.25rem',
         // The radio / check dot in a question's options.
         dot: '18px'
       },
-      boxShadow: {
-        // The lip under a header that has stuck to the top of its scroller.
-        stuck: '0 5px 6px -6px rgba(0, 0, 0, 0.28)'
+      // Labels and values side by side: the labels take the width of the
+      // longest, the values start right after it on one edge.
+      gridTemplateColumns: {
+        pairs: 'max-content minmax(0, 1fr)'
       },
-      // Raise the FLOOR of the type scale app-wide. Overriding these steps here
-      // re-sizes every `text-xs`/`text-sm`/`text-base` in one place — no more
-      // 12px chrome, and the small end is compressed toward base so the UI reads
-      // uniformly instead of a jumble of tiny sizes. `[size, lineHeight]` tuples.
       fontFamily: {
         // System stacks only — no custom font downloads. The system sans
         // is the one family for everything (<body class="font-sans">); mono
-        // is for commands, paths and code.
+        // is for machine text only, through `.literal` (app.css).
         serif: ['ui-serif', 'Georgia', 'Cambria', '"Times New Roman"', 'Times', 'serif'],
         sans: ['ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'sans-serif'],
         mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', '"Cascadia Code"', 'Consolas', 'monospace'],

@@ -63,9 +63,14 @@ defmodule Loopyard.AgentsTest do
     agent = agent(ctx)
     for text <- ~w(one two three), do: :ok = Agents.send_message(agent.id, text)
 
-    eventually(fn -> length(answers(agent.id, "echo:")) == 3 end, "three answers")
-    assert [one, two, three] = answers(agent.id, "echo:")
-    assert one =~ "turn 1" and two =~ "turn 2" and three =~ "turn 3"
+    # What piled up while there was no process, or while Claude worked, goes
+    # together: three messages take fewer than three turns.
+    eventually(
+      fn -> match?(%{phase: :ready, queued: 0}, Agents.view(agent.id).status) end,
+      "all of it taken"
+    )
+
+    assert length(answers(agent.id, "echo:")) in 1..2
     assert Agents.get(agent.id).incarnation == 1
     assert ~w(one two three) == Enum.map(items(agent.id, :user), & &1.text)
   end
@@ -103,6 +108,24 @@ defmodule Loopyard.AgentsTest do
     # Taking back what has already gone does nothing.
     :ok = Agents.unsend(agent.id, n + 1)
     refute Enum.any?(items(agent.id, :user), &(&1.text == "three" and &1[:gone]))
+  end
+
+  test "what waits goes to Claude together, as one turn", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "later")
+    eventually(fn -> Agents.view(agent.id).status.phase == :working end, "Claude working")
+
+    :ok = Agents.send_message(agent.id, "two")
+    :ok = Agents.send_message(agent.id, "three")
+
+    eventually(fn -> answers(agent.id, "echo:") != [] end, "the two answered")
+    eventually(fn -> Agents.view(agent.id).status.phase == :ready end, "Claude done")
+    Process.sleep(200)
+    assert [both] = answers(agent.id, "echo:")
+    assert both =~ "turn 2"
+
+    assert [_, %{text: "two", waiting: false}, %{text: "three", waiting: false}] =
+             items(agent.id, :user)
   end
 
   test "a message sent while a question waits is the answer to it", ctx do
@@ -388,8 +411,8 @@ defmodule Loopyard.AgentsTest do
       :ok = Agents.send_message(agent.id, "and this")
 
       eventually(
-        fn -> length(answers(agent.id, "echo:")) == 3 end,
-        "both messages answered by the next process"
+        fn -> length(answers(agent.id, "echo:")) == 2 end,
+        "both messages answered, together, by the next process"
       )
 
       assert Agents.get(agent.id).incarnation == 2

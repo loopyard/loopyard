@@ -12,11 +12,9 @@ defmodule LoopyardWeb.HelloHTML do
       <form method="post" action={~p"/hello"} class="space-y-4 pt-6">
         <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
         <.field label="Name">
-          <input
-            type="text"
+          <.input
             name="name"
             value={@name}
-            class={input_class()}
             autocomplete="nickname"
             maxlength="40"
             required

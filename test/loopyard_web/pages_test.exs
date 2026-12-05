@@ -449,6 +449,42 @@ defmodule LoopyardWeb.PagesTest do
     eventually(fn -> page_title(second) =~ "watched · Ready" end, "the tab's title")
   end
 
+  test "a chat opens alone in a window of its own, and works there as on the agent's page",
+       %{conn: conn} = ctx do
+    {agent, page, _html} = open_agent(conn, ctx, %{"name" => "torn"})
+
+    # The agent's page links to it, for a new window.
+    assert has_element?(
+             page,
+             ~s|a[href="/agents/#{agent.id}/chat"][target="_blank"][title="Open this chat in its own window"]|
+           )
+
+    ana = Plug.Test.init_test_session(build_conn(), %{"name" => "Ana"})
+    {:ok, chat, html} = live(ana, ~p"/agents/#{agent.id}/chat")
+    assert html =~ "torn" and html =~ ~s(id="composer") and html =~ ~s(id="items")
+    # The chat alone: no left column, no right column, a way back.
+    refute has_element?(chat, "#people")
+    refute has_element?(chat, "nav[aria-label=Agents]")
+    refute has_element?(chat, "#side-ports")
+    refute html =~ "setting-name-side"
+    assert has_element?(chat, ~s|a[href="/agents/#{agent.id}"][aria-label="Open in Loopyard"]|)
+    eventually(fn -> page_title(chat) =~ "torn · " end, "the tab's title")
+
+    # Whoever has it open is here, looking at that agent.
+    eventually(
+      fn -> {"Ana", [agent.id]} in LoopyardWeb.Presence.people() end,
+      "the viewer counted as on the agent"
+    )
+
+    # What is set is under its ⋯.
+    chat |> element("button[phx-click=panel]") |> render_click()
+    assert has_element?(chat, "#panel #setting-name-panel")
+
+    say(chat, "sent from the window")
+    shows(chat, "sent from the window")
+    shows(page, "sent from the window")
+  end
+
   test "a background command has a page of its own, linked from the agent, that follows it",
        %{conn: conn} = ctx do
     {agent, view, _html} = open_agent(conn, ctx, %{"name" => "builder"})
@@ -604,7 +640,7 @@ defmodule LoopyardWeb.PagesTest do
 
     accounts = fleet |> element("#fleet-account-#{ctx.a.id}") |> render()
     assert accounts =~ "50%"
-    assert accounts =~ "the week"
+    assert accounts =~ "The week"
     # The account's agents are chips, each opening its agent.
     assert has_element?(fleet, ~s|#fleet-account-#{ctx.a.id} a[href="/agents/#{agent.id}"]|)
     machine = fleet |> element("#fleet-machine-#{ctx.machine.id}") |> render()

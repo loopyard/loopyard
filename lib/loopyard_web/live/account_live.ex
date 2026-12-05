@@ -140,7 +140,7 @@ defmodule LoopyardWeb.AccountLive do
         <.note class="pt-1">
           {[@account.login || "Claude subscription", signed(@account)] |> Enum.join(" · ")}
         </.note>
-        <p :if={Accounts.out?(@account)} class={["pt-2 text-body font-medium", tone_class(:bad)]}>
+        <p :if={Accounts.out?(@account)} class={["pt-2 text-body", tone_class(:bad)]}>
           Out of quota for now. Agents on it wait, or can be moved to another account.
         </p>
       </:sub>
@@ -155,9 +155,12 @@ defmodule LoopyardWeb.AccountLive do
             label={String.capitalize(window_name(window.name))}
           >
             {percent(window.used)}%
-            <:foot><.meter window={window} /></:foot>
+            <:note :if={until(window.resets_at)}>Resets {until(window.resets_at)}</:note>
+            <:foot>
+              <.gauge used={window.used} tone={window_tone(window)} label={window_name(window.name)} />
+            </:foot>
           </.annunciator>
-          <.annunciator :if={@row} label="Spent in 24 hours">
+          <.annunciator :if={@row} label="Spent, 24 h">
             {money(@row.spent.day)}
             <:note>{money(@row.spent.week)} in 7 days</:note>
           </.annunciator>
@@ -177,14 +180,7 @@ defmodule LoopyardWeb.AccountLive do
           <div class={box_class()}>
             <.setting row="name" label="Name" value={@account.name} editing={@editing}>
               <form id="rename-account" phx-submit="rename" class="flex gap-2">
-                <input
-                  type="text"
-                  name="name"
-                  value={@account.name}
-                  class={input_class()}
-                  aria-label="Name"
-                  autocomplete="off"
-                />
+                <.input name="name" value={@account.name} aria-label="Name" autocomplete="off" />
                 <.button type="submit" kind={:primary}>Save</.button>
               </form>
             </.setting>
@@ -198,11 +194,9 @@ defmodule LoopyardWeb.AccountLive do
                 Claude does not say whose a sign-in token is, so note it here: the email you signed in to Claude with.
               </.note>
               <form id="note-account" phx-submit="note" class="flex gap-2">
-                <input
-                  type="text"
+                <.input
                   name="login"
                   value={@account.login}
-                  class={input_class()}
                   aria-label="Claude login"
                   autocomplete="off"
                   placeholder="you@example.com"

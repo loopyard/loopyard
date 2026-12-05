@@ -11,8 +11,8 @@ defmodule Loopyard.Agents.Log do
       moved out to files first (`Loopyard.Artifacts`).
     * `"raw"` — a line that was not JSON, as text in `"line"`.
     * `"in"` — a line Loopyard wrote to Claude, in `"m"`. `"d": false` means it
-      is waiting for a process; a later `"sent"` entry with `"of"` set to its
-      number says it was handed over. `"ly"` marks a message Loopyard wrote
+      is waiting for a process; a later `"sent"` entry with `"of"` listing the
+      numbers of what was waiting says they were handed over as one message. `"ly"` marks a message Loopyard wrote
       itself (around an account move) rather than the person.
     * `"note"` — something Loopyard did or saw: `"e"` is `starting`, `started`,
       `start_failed`, `exited`, `gone`, `moved` or `error`.

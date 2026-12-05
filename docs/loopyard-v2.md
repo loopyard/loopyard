@@ -699,6 +699,32 @@ host the page was reached at, the name, the machine, the agent, what listens
 on the far side, and whether the machine is attached. An agent's own page
 lists its ports in the side column.
 
+**What waits goes together.** Messages typed while Claude works sit in a
+tray over the message box, each with an X to take it back and one Send now
+for the lot. When the turn ends (or Send now is pressed) everything waiting
+is handed to Claude as one message, so it is one turn however many times
+send was pressed; in the conversation they stay separate messages, placed
+where they were sent, not where they were typed. (Before, each was its own
+turn, and five ideas took five turns.)
+
+**A chat has a window of its own.** `/agents/:id/chat` is the same
+conversation with no left column and no side panel, opened from an icon in
+the agent's header, so several can be spread over screens. Its settings are
+behind the "⋯" panel and its title is "name · state".
+
+**The page speaks in few voices.** Mono (`.literal`) is only for machine
+text: paths, commands, code, addresses, ids. Numbers, money, model names
+and states are sans, with tabular figures set once on `<body>`. Two weights,
+regular and semibold. One label voice (`.placard`) for section labels, rail
+headings, reading labels and states. Every board card is the one `tile`.
+`design_system_test.exs` fails the build on a third weight, a raw size, a
+size that changes with the screen, or `font-mono` in a page.
+
+**A machine that has only just gone is reconnecting.** For twenty seconds
+after a machine drops, or after Loopyard starts, its agents say
+"Reconnecting", quietly; only then "Machine offline", in red and with the
+trouble chime. A restart of the server is not an alarm.
+
 ## Evals
 
 What each row would take to pass, and what has actually been shown. "Real run"

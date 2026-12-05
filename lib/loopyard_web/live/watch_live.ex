@@ -39,7 +39,11 @@ defmodule LoopyardWeb.WatchLive do
       status: view.status,
       going: view.going,
       facts:
-        ["Watching", view.model_now || view.agent.model, context(view.meter)]
+        [
+          "Watching",
+          (model = view.model_now || view.agent.model) && model_name(model),
+          context(view.meter)
+        ]
         |> Enum.filter(&(&1 not in [nil, ""]))
         |> Enum.join(" · "),
       page_title: "#{view.agent.name} · #{view.status |> status_words() |> elem(0)}"

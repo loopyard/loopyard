@@ -63,11 +63,18 @@ defmodule Loopyard.Claude.Reader do
   def read(%__MODULE__{} = r, %{"k" => "raw"}), do: {up(r), []}
   def read(%__MODULE__{} = r, %{"k" => "in", "m" => %{} = m} = entry), do: sent(r, m, entry)
 
-  def read(%__MODULE__{} = r, %{"k" => "sent", "of" => n} = entry) do
-    r = fly(r, entry, n, r.pending[n])
+  # What was waiting is handed over, all of it as one message: `of` is the
+  # messages it is made of (one number in logs from before they were batched).
+  def read(%__MODULE__{} = r, %{"k" => "sent", "of" => of} = entry) do
+    pairs = for n <- List.wrap(of), m = r.pending[n], do: {n, m}
+    r = fly(r, entry, pairs, together(Enum.map(pairs, &elem(&1, 1))))
 
-    {%{r | pending: Map.delete(r.pending, n), turn_open: true},
-     [{:patch, "u:#{n}", %{waiting: false}}, {:move, "u:#{n}"}, {:turn, :open}]}
+    ops =
+      Enum.flat_map(pairs, fn {n, _} ->
+        [{:patch, "u:#{n}", %{waiting: false}}, {:move, "u:#{n}"}]
+      end)
+
+    {%{r | pending: Map.drop(r.pending, List.wrap(of)), turn_open: true}, ops ++ [{:turn, :open}]}
   end
 
   # A message that was waiting was taken back before it was sent.
@@ -94,9 +101,27 @@ defmodule Loopyard.Claude.Reader do
   # process never took goes to the next one; anything else it was owed (an
   # answer, an interrupt, Loopyard's own asides) meant something only to it.
   defp grounded(r) do
-    back = for {_x, {n, m}} <- r.flying, n != nil, into: %{}, do: {n, m}
+    back = for {_x, {back, m}} <- r.flying, pair <- owed(back, m), into: %{}, do: pair
     %{r | flying: %{}, input: 0, pending: Map.merge(r.pending, back)}
   end
+
+  @doc "Several messages from the person as the one message Claude is given."
+  def together([one]), do: one
+
+  def together([first | _] = messages),
+    do:
+      put_in(
+        first,
+        ["message", "content"],
+        Enum.flat_map(messages, &List.wrap(&1["message"]["content"]))
+      )
+
+  def together([]), do: nil
+
+  # The messages a line was made of, to wait again.
+  defp owed(nil, _m), do: []
+  defp owed(pairs, _m) when is_list(pairs), do: pairs
+  defp owed(n, m), do: [{n, m}]
 
   # A process is up once it has printed a line.
   defp up(%__MODULE__{proc: proc} = r) when proc in [:starting, :started],

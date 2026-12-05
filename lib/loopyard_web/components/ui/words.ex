@@ -209,9 +209,32 @@ defmodule LoopyardWeb.UI.Words do
   def agents(1), do: "1 agent"
   def agents(n), do: "#{n} agents"
 
-  @doc "A model's name without the family's prefix; Claude's default when none was chosen."
+  @doc """
+  A model by its name, as a person says it: `claude-sonnet-5-5` and
+  `claude-fable-5-2[1m]` are `Sonnet 5.5` and `Fable 5.2`, `opus` is `Opus`.
+  Anything else is left as it is; Claude's default when none was chosen.
+  """
   def model_name(model) when model in [nil, ""], do: "Claude's default"
-  def model_name(model), do: String.replace_prefix(model, "claude-", "")
+
+  def model_name(model) do
+    parts =
+      model
+      |> String.replace_prefix("claude-", "")
+      |> String.replace(~r/\[.*\]\z/, "")
+      |> String.replace(~r/-\d{8}\z/, "")
+      |> String.split("-")
+
+    case Enum.split_with(parts, &(not (&1 =~ ~r/\A\d+\z/))) do
+      {[family], []} when family in ~w(opus sonnet haiku fable) ->
+        String.capitalize(family)
+
+      {[family], version} when family in ~w(opus sonnet haiku fable) ->
+        String.capitalize(family) <> " " <> Enum.join(version, ".")
+
+      _ ->
+        model
+    end
+  end
 
   @doc "How an account stands, from its Fleet row's state: the word and its tone."
   def account_state(:out), do: {"At its limit", :bad}

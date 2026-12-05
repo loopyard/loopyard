@@ -9,7 +9,7 @@ defmodule LoopyardWeb.UI.Look do
 
   # --- fills ---
 
-  @doc "The fill of anything that stands on the page: a tile, a strip, a box of rows, a tool row."
+  @doc "The fill of anything that stands on the page: a tile, a box of rows, a tool row."
   def surface_class, do: "bg-black/[.04] dark:bg-white/[.07]"
 
   @doc """
@@ -26,6 +26,9 @@ defmodule LoopyardWeb.UI.Look do
 
   @doc "A box of rows: a surface with its corners, holding rows that reach its edges."
   def box_class, do: "overflow-hidden rounded-lg bg-black/[.04] dark:bg-white/[.07]"
+
+  @doc "A card that asks a person for something: the ask tone as a wash, never a border."
+  def ask_class, do: "rounded-xl bg-brand-flame/10 p-4 dark:bg-brand-flame-bright/10"
 
   @doc "The deeper fill of what is set into a surface or the page: an input, a code block, a plain button."
   def inset_class, do: "bg-black/5 dark:bg-white/10"
@@ -59,6 +62,17 @@ defmodule LoopyardWeb.UI.Look do
   def lamp_class(:warn), do: "bg-brand-amber dark:bg-brand-amber-bright"
   def lamp_class(:bad), do: "bg-brand-rose dark:bg-brand-rose-bright"
   def lamp_class(_), do: "bg-neutral-300 dark:bg-neutral-600"
+
+  attr :tone, :atom, default: nil
+  attr :label, :string, default: nil, doc: "the state in words, for a reader"
+
+  @doc "A state as a lamp: a dot in its colour."
+  def lamp(assigns) do
+    ~H"""
+    <span class={["h-2 w-2 flex-none rounded-full", lamp_class(@tone)]} aria-hidden="true"></span>
+    <span :if={@label} class="sr-only">{@label}</span>
+    """
+  end
 
   attr :small, :boolean, default: false, doc: "the size of a label, for help beside a control"
   attr :quiet, :boolean, default: false, doc: "said about something rather than explaining it"
@@ -124,7 +138,7 @@ defmodule LoopyardWeb.UI.Look do
   attr :tone, :atom, required: true
   attr :lamp, :boolean, default: false
 
-  @doc "A state in a word, with its mark and colour."
+  @doc "A state: its lamp and its word, in the label voice and the state's colour."
   def state(assigns) do
     ~H"""
     <span
@@ -143,6 +157,7 @@ defmodule LoopyardWeb.UI.Look do
 
   @doc "How an agent stands: the word and its tone."
   def status_words(status, account \\ nil)
+  def status_words(%{online: false, settling: true}, _), do: {"Reconnecting", :quiet}
   def status_words(%{online: false}, _), do: {"Machine offline", :bad}
   def status_words(%{moving: to}, _) when is_binary(to), do: {"Moving account", :warn}
   def status_words(%{waiting: true}, _), do: {"Needs you", :ask}

@@ -47,7 +47,7 @@ defmodule LoopyardWeb.UI do
       <.rail socket={@socket} me={@me} active={@active} />
       <div class="flex min-w-0 flex-1 flex-col">
         <header class="z-20 flex-none bg-brand-paper safe-area-top md:hidden dark:bg-brand-ink">
-          <nav class="flex h-14 items-center justify-between px-3" aria-label="Loopyard">
+          <nav class="flex h-14 items-center justify-between px-1.5" aria-label="Loopyard">
             <.place to="/" on={@active == :agents}>Agents</.place>
             <.place to="/fleet" on={@active == :fleet}>Fleet</.place>
             <.place to="/accounts" on={@active == :accounts}>Accounts</.place>
@@ -166,6 +166,7 @@ defmodule LoopyardWeb.UI do
                 if(@socket, do: "inline-flex md:hidden", else: "inline-flex")
               ]}
               aria-label={@back_label}
+              title={@back_label}
             >‹</.link>
             <%!-- Beside the left column the title starts on the conversation's edge. --%>
             <span :if={@back && @socket} class="hidden w-2 md:block"></span>
@@ -175,11 +176,15 @@ defmodule LoopyardWeb.UI do
             </span>
             <div class="min-w-0 flex-1 py-1 pr-2">
               <p class="flex items-center gap-2">
-                <span class="truncate text-body font-semibold">{@title}</span>
-                {render_slot(@status)}
+                <%!-- The name comes first: on a narrow screen it is the state
+                     that is cut short, never the name down to a letter. --%>
+                <span class="max-w-48 flex-none truncate text-body font-semibold md:max-w-md">
+                  {@title}
+                </span>
+                <span class="min-w-0 overflow-hidden">{render_slot(@status)}</span>
               </p>
-              <%!-- Facts wrap on a narrow screen: the last of them matters as much as the first. --%>
-              <p :if={@facts} class={["data break-words text-meta", quiet_class()]}>
+              <%!-- One line, cut short where it runs out: the bar keeps its height. --%>
+              <p :if={@facts} class={["truncate text-meta", quiet_class()]}>
                 {@facts}
               </p>
             </div>
@@ -228,7 +233,7 @@ defmodule LoopyardWeb.UI do
             <span class="inline-flex min-w-11 flex-none justify-center text-brand-iris dark:text-brand-iris-bright">
               <Brand.mark class="h-4 w-4" animated />
             </span>
-            <span class="flex-none font-semibold">{task_kind(task)}</span>
+            <span class="flex-none">{task_kind(task)}</span>
             <span class={["min-w-0 flex-1 truncate pr-3", quiet_class()]}>
               {task.description}
             </span>
@@ -249,7 +254,7 @@ defmodule LoopyardWeb.UI do
       navigate={@to}
       aria-current={@on && "page"}
       class={[
-        "focus-ring inline-flex min-h-11 items-center px-2 text-body",
+        "focus-ring inline-flex min-h-11 items-center px-1.5 text-body",
         if(@on, do: "font-semibold text-brand-iris dark:text-brand-iris-bright", else: soft_class())
       ]}
     >
@@ -310,10 +315,10 @@ defmodule LoopyardWeb.UI do
   attr :label, :string, required: true
   attr :flush, :boolean, default: false, doc: "over a box, whose edge it shares"
 
-  @doc "The small heading over a group of rows."
+  @doc "The small heading over a group of rows, in the one label voice (`.placard`)."
   def group_label(assigns) do
     ~H"""
-    <h2 class={["placard pb-1.5", quiet_class(), !@flush && "px-3"]}>
+    <h2 class={["placard pb-1.5", !@flush && "px-3"]}>
       {@label}
     </h2>
     """
@@ -350,7 +355,7 @@ defmodule LoopyardWeb.UI do
   """
   def button_class(kind \\ :plain) do
     [
-      "focus-ring inline-flex min-h-11 flex-none items-center justify-center whitespace-nowrap rounded-lg px-4 text-body font-medium disabled:opacity-50 md:min-h-9 md:px-3",
+      "focus-ring inline-flex min-h-11 flex-none items-center justify-center whitespace-nowrap rounded-lg px-4 text-body disabled:opacity-50 md:min-h-9 md:px-3",
       kind == :primary && "bg-brand-iris text-white hover:bg-brand-iris-deep",
       kind == :plain && [inset_class(), "hover:bg-black/10 dark:hover:bg-white/15"],
       kind == :quiet && [soft_class(), hover_class()],
@@ -368,9 +373,8 @@ defmodule LoopyardWeb.UI do
     """
   end
 
-  # The label of a control: small capitals over it.
-  defp label_class,
-    do: ["block pb-1 text-meta font-semibold uppercase tracking-wide", quiet_class()]
+  # The label of a control: the one label voice, over it.
+  defp label_class, do: "placard block pb-1.5"
 
   attr :n, :integer, required: true
   attr :label, :string, required: true
@@ -388,14 +392,14 @@ defmodule LoopyardWeb.UI do
     <section class="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-3 md:gap-x-4">
       <span
         class={[
-          "data flex h-7 w-7 items-center justify-center rounded-full text-meta font-semibold",
+          "flex h-7 w-7 items-center justify-center rounded-full text-meta font-semibold",
           inset_class()
         ]}
         aria-hidden="true"
       >
         {@n}
       </span>
-      <h2 class="min-w-0 text-lead font-semibold leading-7">{@label}</h2>
+      <h2 class="min-w-0 text-body font-semibold leading-7">{@label}</h2>
       <div class="col-span-2 min-w-0 md:col-span-1 md:col-start-2">
         <p :if={@hint} class={["pb-3 text-meta", quiet_class()]}>{@hint}</p>
         {render_slot(@inner_block)}
@@ -455,8 +459,34 @@ defmodule LoopyardWeb.UI do
     <label class="block">
       <span class={label_class()}>{@label}</span>
       {render_slot(@inner_block)}
-      <span :if={@hint} class={["block pt-1 text-meta", quiet_class()]}>{@hint}</span>
+      <span :if={@hint} class={["block pt-1.5 text-meta", quiet_class()]}>{@hint}</span>
     </label>
+    """
+  end
+
+  attr :type, :string, default: "text"
+  attr :name, :string, required: true
+  attr :value, :any, default: nil
+
+  attr :literal, :boolean,
+    default: false,
+    doc: "what goes in is machine text: a path, a code, a token"
+
+  attr :class, :any, default: nil, doc: "where it sits: padding only"
+
+  attr :rest, :global,
+    include: ~w(placeholder autocomplete maxlength required readonly form phx-debounce aria-label)
+
+  @doc "A box to type in. Every one on every page is this."
+  def input(assigns) do
+    ~H"""
+    <input
+      type={@type}
+      name={@name}
+      value={@value}
+      class={[input_class(), @literal && "literal", @class]}
+      {@rest}
+    />
     """
   end
 
@@ -540,10 +570,9 @@ defmodule LoopyardWeb.UI do
               Claude shows a code at the end. Paste it here. If it ends on a page that will not open instead, paste that page's address.
             </p>
             <form id="sign-in-code" phx-submit="sign_in_code" class="flex gap-2">
-              <input
-                type="text"
+              <.input
                 name="code"
-                class={[input_class(), "font-mono"]}
+                literal
                 aria-label="Code"
                 autocomplete="off"
                 autocapitalize="off"
@@ -572,12 +601,24 @@ defmodule LoopyardWeb.UI do
   attr :value, :string, required: true
   attr :editing, :any, default: nil
   attr :at, :string, default: "page"
-  slot :inner_block, required: true
+  attr :navigate, :string, default: nil, doc: "changed on a page of its own, which this opens"
+  slot :inner_block
 
   @doc """
-  One thing that is set: what it is called and what it is now. Pressing it
-  (`edit`, with the row) opens the way to change it, in place.
+  One thing that is set: what it is called on the left, what it is now on the
+  right. Pressing it (`edit`, with the row) opens the way to change it, in
+  place; one changed elsewhere opens that page instead.
   """
+  def setting(%{navigate: to} = assigns) when is_binary(to) do
+    ~H"""
+    <.link navigate={@navigate} id={"setting-#{@row}-#{@at}"} class={setting_class()}>
+      <span class={["flex-none", quiet_class()]}>{@label}</span>
+      <span class="min-w-0 flex-1 truncate text-right">{@value}</span>
+      <span aria-hidden="true" class={["w-3 flex-none text-center", faint_class()]}>›</span>
+    </.link>
+    """
+  end
+
   def setting(assigns) do
     ~H"""
     <div>
@@ -587,21 +628,59 @@ defmodule LoopyardWeb.UI do
         phx-value-row={@row}
         aria-expanded={to_string(@editing == @row)}
         id={"setting-#{@row}-#{@at}"}
-        class={[
-          "focus-ring flex min-h-11 w-full items-center gap-3 px-3 py-1 text-left text-body",
-          hover_class()
-        ]}
+        class={setting_class()}
       >
         <span class={["flex-none", quiet_class()]}>{@label}</span>
-        <span class="min-w-0 flex-1 truncate text-right font-medium">{@value}</span>
-        <span aria-hidden="true" class={["flex-none", faint_class()]}>
+        <span class="min-w-0 flex-1 truncate text-right">{@value}</span>
+        <span aria-hidden="true" class={["w-3 flex-none text-center", faint_class()]}>
           {if @editing == @row, do: "⌄", else: "›"}
         </span>
       </button>
-      <div :if={@editing == @row} class="px-3 pb-3 pt-1">
+      <div :if={@editing == @row} class="px-3 pb-4 pt-1">
         {render_slot(@inner_block)}
       </div>
     </div>
+    """
+  end
+
+  defp setting_class,
+    do: [
+      "focus-ring flex min-h-11 w-full items-center gap-3 px-3 py-1 text-left text-body",
+      hover_class()
+    ]
+
+  attr :to, :string, required: true
+  attr :what, :string, required: true, doc: "said to a reader: `Open this <what> on its own`"
+  attr :class, :any, default: nil
+
+  @doc "An icon that opens a thing on its own, in a new window."
+  def own_window(assigns) do
+    ~H"""
+    <a
+      href={@to}
+      target="_blank"
+      rel="noopener"
+      aria-label={"Open this " <> @what <> " in its own window"}
+      title={"Open this " <> @what <> " in its own window"}
+      class={[
+        "focus-ring tap-target inline-flex w-8 flex-none items-center justify-center",
+        "text-neutral-400 hover:text-brand-iris dark:text-neutral-500 dark:hover:text-brand-iris-bright",
+        @class
+      ]}
+    >
+      <svg
+        class="h-3.5 w-3.5"
+        viewBox="0 0 14 14"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M5.5 3H3v8h8V8.5M8 3h3v3M11 3 6.5 7.5" />
+      </svg>
+    </a>
     """
   end
 end

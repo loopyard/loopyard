@@ -144,12 +144,10 @@ defmodule LoopyardWeb.AccountsLive do
             Name it, then sign in with Claude in your browser. Nothing to install and no terminal.
           </.note>
           <.field label="Name">
-            <input
+            <.input
               id={"sign-in-name-#{@added}"}
-              type="text"
               name="name"
               value={@name}
-              class={input_class()}
               autocomplete="off"
               placeholder="personal, work, …"
             />
@@ -174,26 +172,19 @@ defmodule LoopyardWeb.AccountsLive do
           <form :if={@by_token} id="add-account" phx-submit="add" class="space-y-4 pt-2">
             <.note small>
               In a terminal signed in to that account, run
-              <code class="font-mono">claude setup-token</code>
+              <code class="literal">claude setup-token</code>
               and paste what it prints. It stays on this machine, in a file only you can read.
             </.note>
             <.field label="Name">
-              <input
-                id={"account-name-#{@added}"}
-                type="text"
-                name="name"
-                value={@name}
-                class={input_class()}
-                autocomplete="off"
-              />
+              <.input id={"account-name-#{@added}"} name="name" value={@name} autocomplete="off" />
             </.field>
             <.field label="Token">
-              <input
+              <.input
                 id={"account-token-#{@added}"}
                 type="password"
                 name="token"
                 value=""
-                class={input_class()}
+                literal
                 autocomplete="off"
               />
             </.field>
@@ -208,6 +199,9 @@ defmodule LoopyardWeb.AccountsLive do
   def render(assigns) do
     ~H"""
     <.shell active={:accounts} socket={@socket} me={assigns[:me]} flash={@flash} title="Accounts">
+      <:action>
+        <.link navigate={~p"/accounts/new"} class={button_class(:primary)}>Add an account</.link>
+      </:action>
       <.note :if={@fleet.accounts == []} class="px-3 pb-6">
         No accounts yet. Add each Claude subscription once; agents can then run on any of them, and move between them.
       </.note>
@@ -218,7 +212,6 @@ defmodule LoopyardWeb.AccountsLive do
           row={row}
           agents={@fleet.agents}
         />
-        <.add_tile to={~p"/accounts/new"} label="Add an account" />
       </.tiles>
 
       <.section :if={@importable != []} label="Already signed in with Loopyard 1">

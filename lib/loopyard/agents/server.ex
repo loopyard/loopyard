@@ -81,6 +81,7 @@ defmodule Loopyard.Agents.Server do
           true -> :ready
         end,
       online: Machines.attached?(agent.machine_id),
+      away: nil,
       requests: %{},
       models: [],
       model_now: model,
@@ -92,7 +93,7 @@ defmodule Loopyard.Agents.Server do
       status: nil
     }
 
-    {:noreply, state |> reconcile() |> publish()}
+    {:noreply, state |> away() |> reconcile() |> publish()}
   end
 
   # The conversation, the meter and the model Claude last said it is, as the
@@ -200,10 +201,9 @@ defmodule Loopyard.Agents.Server do
 
   def handle_call({:send_now, n}, _from, state) do
     state =
-      case state.reader.pending do
-        %{^n => message} -> if alive?(state), do: hand_over(state, n, message), else: state
-        _ -> state
-      end
+      if is_map_key(state.reader.pending, n) and alive?(state),
+        do: hand_over(state),
+        else: state
 
     {:reply, :ok, publish(state)}
   end
@@ -427,11 +427,30 @@ defmodule Loopyard.Agents.Server do
     {:noreply, publish(state)}
   end
 
-  def handle_cast(:detached, state), do: {:noreply, publish(%{state | online: false})}
+  def handle_cast(:detached, state), do: {:noreply, publish(away(%{state | online: false}))}
+
+  # A machine that has only just gone, or has not yet come back after
+  # Loopyard started, is most likely on its way: for a moment it is said to
+  # be reconnecting, and only after that to be offline.
+  @settle 20_000
+
+  defp away(%{online: false} = state) do
+    Process.send_after(self(), :settled, @settle + 100)
+    %{state | away: System.monotonic_time(:millisecond)}
+  end
+
+  defp away(state), do: state
+
+  defp settling?(%{online: false, away: at}) when is_integer(at),
+    do: System.monotonic_time(:millisecond) - at < @settle
+
+  defp settling?(_state), do: false
 
   # --- timers ---
 
   @impl true
+  def handle_info(:settled, state), do: {:noreply, publish(state)}
+
   def handle_info(:flush, state) do
     items =
       state.dirty
@@ -648,18 +667,26 @@ defmodule Loopyard.Agents.Server do
   # What people said while no process was up (the reader's `pending`) goes to
   # the one that now is, oldest first.
   defp flush_queue(state) do
-    if Machines.attached?(state.agent.machine_id) do
-      state.reader.pending
-      |> Enum.sort()
-      |> Enum.reduce(state, fn {n, message}, state -> hand_over(state, n, message) end)
-    else
-      state
-    end
+    if Machines.attached?(state.agent.machine_id), do: hand_over(state), else: state
   end
 
-  defp hand_over(state, n, message),
-    do:
-      write(state, %{"k" => "sent", "of" => n}, Claude.line(Artifacts.inline(state.id, message)))
+  # Everything waiting goes as one message, so Claude takes it in one turn
+  # however many times the person pressed send.
+  defp hand_over(state) do
+    case Enum.sort(state.reader.pending) do
+      [] ->
+        state
+
+      waiting ->
+        message = waiting |> Enum.map(&elem(&1, 1)) |> Reader.together()
+
+        write(
+          state,
+          %{"k" => "sent", "of" => Enum.map(waiting, &elem(&1, 0))},
+          Claude.line(Artifacts.inline(state.id, message))
+        )
+    end
+  end
 
   defp send_runner(state, term), do: Machines.send_to(state.agent.machine_id, term)
 
@@ -944,6 +971,7 @@ defmodule Loopyard.Agents.Server do
       phase: state.phase,
       waiting: MapSet.size(state.reader.asks) > 0,
       online: state.online,
+      settling: settling?(state),
       moving: state.move && state.move.to,
       at: state.at,
       queued: map_size(state.reader.pending),

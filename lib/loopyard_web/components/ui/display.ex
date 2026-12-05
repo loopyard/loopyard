@@ -1,6 +1,6 @@
 defmodule LoopyardWeb.UI.Display do
   @moduledoc """
-  How things are shown on a page: tiles and strips in a grid, a box of rows,
+  How things are shown on a page: tiles in a grid, a box of rows,
   label and value facts, a block of code, a lit figure, a limit's gauge. Each
   owns its surface, its words' tones and its spacing inside; the page says
   only what goes in it.
@@ -26,35 +26,41 @@ defmodule LoopyardWeb.UI.Display do
   end
 
   attr :id, :string, default: nil
-  attr :to, :string, required: true
+  attr :to, :string, default: nil, doc: "the thing's page; the whole tile opens it"
+  attr :href, :string, default: nil, doc: "an address elsewhere, opened in a new window"
   attr :title, :string, required: true
-  attr :tone, :atom, default: nil, doc: "its state, for callers that word it"
-  slot :state, doc: "beside the title"
-  slot :line, doc: "a quiet line under the title; each its own"
-  slot :inner_block, doc: "under the lines: a meter, a longer note"
+  attr :literal, :boolean, default: false, doc: "the title is machine text: an address"
+  slot :state, doc: "at the end of the title's line"
+  slot :line, doc: "a quiet line under the title; each its own, cut short when long"
+  slot :inner_block, doc: "under the lines: readings"
   slot :foot, doc: "at the bottom: links of their own, such as chips"
 
   @doc """
-  One tile of a grid: a thing's name and state, what is said about it, and a
-  link to its page. The name is the link and the whole tile with it, so what
-  is in the foot can link somewhere else.
+  The one tile every board is made of: a thing's name and state, the quiet
+  lines that say what it is, its readings, and links to what it is with. The
+  tile owns its padding and the spacing between those parts; the name is the
+  link and the whole tile with it, so what is in the foot can link elsewhere.
   """
   def tile(assigns) do
     ~H"""
     <li
-      class={["relative flex min-w-0 flex-col overflow-hidden rounded-lg p-4", surface_link_class()]}
       id={@id}
+      class={[
+        "relative flex min-w-0 flex-col gap-4 overflow-hidden rounded-lg p-4",
+        if(@to || @href, do: surface_link_class(), else: surface_class())
+      ]}
     >
-      <.heading name={@title} to={@to}>{render_slot(@state)}</.heading>
-      <p
-        :for={line <- @line}
-        class={["flex min-w-0 items-center gap-2 pt-1 text-meta", quiet_class()]}
-      >
-        {render_slot(line)}
-      </p>
-      <div :if={@inner_block != []} class="space-y-3 pt-3">{render_slot(@inner_block)}</div>
+      <div class="min-w-0">
+        <.heading name={@title} to={@to} href={@href} literal={@literal}>
+          {render_slot(@state)}
+        </.heading>
+        <p :for={line <- @line} class={["truncate text-meta", quiet_class()]}>
+          {render_slot(line)}
+        </p>
+      </div>
+      <div :if={@inner_block != []} class="space-y-4 empty:hidden">{render_slot(@inner_block)}</div>
       <%!-- Positioned, so it sits over the name's link, which covers the tile. --%>
-      <div :if={@foot != []} class="relative mt-auto flex flex-wrap gap-1.5 pt-4">
+      <div :if={@foot != []} class="relative mt-auto flex flex-wrap gap-1.5">
         {render_slot(@foot)}
       </div>
     </li>
@@ -65,54 +71,17 @@ defmodule LoopyardWeb.UI.Display do
   attr :to, :string, required: true
   attr :name, :string, required: true
   attr :status, :map, required: true
-  attr :fields, :list, default: [], doc: "what to say under the name, most telling first"
+  attr :folder, :string, default: nil
+  attr :account, :string, default: nil
 
-  @doc """
-  An agent as a strip, the way a controller's board holds a flight: its name,
-  what it is doing, and its particulars in one line.
-  """
-  def strip(assigns) do
-    {_label, tone} = status_words(assigns.status)
-    assigns = assign(assigns, tone: tone)
-
+  @doc "An agent as a tile: its name and what it is doing, its folder and its account."
+  def agent_tile(assigns) do
     ~H"""
-    <li class="min-w-0" id={@id}>
-      <.link
-        navigate={@to}
-        class={[
-          "focus-ring flex h-full min-w-0 items-stretch overflow-hidden rounded-lg",
-          surface_link_class()
-        ]}
-      >
-        <span class="flex min-w-0 flex-1 flex-col gap-1 px-4 py-3">
-          <.heading name={@name}><.status status={@status} /></.heading>
-          <span class={["data truncate text-meta", quiet_class()]}>
-            {@fields |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join("  ·  ")}
-          </span>
-        </span>
-      </.link>
-    </li>
-    """
-  end
-
-  attr :to, :string, required: true
-  attr :label, :string, required: true
-
-  @doc "The last tile of a grid: the way to add one more of what the grid holds."
-  def add_tile(assigns) do
-    ~H"""
-    <li class="min-w-0">
-      <.link
-        navigate={@to}
-        class={[
-          "focus-ring flex h-full min-h-row items-center justify-center gap-2 rounded-lg border border-dashed border-black/20 p-4 text-body font-medium dark:border-white/25",
-          soft_class(),
-          hover_class()
-        ]}
-      >
-        <span aria-hidden="true">+</span> {@label}
-      </.link>
-    </li>
+    <.tile id={@id} to={@to} title={@name}>
+      <:state><.status status={@status} /></:state>
+      <:line :if={@folder not in [nil, ""]}><span class="literal">{@folder}</span></:line>
+      <:line :if={@account}>{@account}</:line>
+    </.tile>
     """
   end
 
@@ -122,23 +91,37 @@ defmodule LoopyardWeb.UI.Display do
     default: nil,
     doc: "the name is a link that covers the positioned box it is in"
 
+  attr :href, :string, default: nil, doc: "the same, to an address elsewhere in a new window"
+  attr :literal, :boolean, default: false
   slot :inner_block, doc: "its state"
 
   @doc """
-  A thing's name with its state beside it. The name keeps at least half the
-  width: a state too long to sit beside it goes to a line of its own.
+  A thing's name, in the name voice, with its state at the end of the line.
+  The name keeps at least half the width: a state too long to sit beside it
+  goes to a line of its own.
   """
   def heading(assigns) do
     ~H"""
     <span class="flex flex-wrap items-center gap-x-3">
       <.link
-        :if={@to}
+        :if={@to || @href}
         navigate={@to}
-        class="focus-ring min-w-0 grow basis-1/2 truncate text-lead font-semibold after:absolute after:inset-0"
+        href={@href}
+        target={@href && "_blank"}
+        rel={@href && "noopener"}
+        class={[
+          "focus-ring min-w-0 grow basis-1/2 truncate text-body font-semibold after:absolute after:inset-0",
+          @literal && "literal"
+        ]}
+      >
+        {@name}<span :if={@href} aria-hidden="true"> ↗</span>
+      </.link>
+      <span
+        :if={!@to && !@href}
+        class={["min-w-0 grow basis-1/2 truncate text-body font-semibold", @literal && "literal"]}
       >
         {@name}
-      </.link>
-      <span :if={!@to} class="min-w-0 grow basis-1/2 truncate text-lead font-semibold">{@name}</span>
+      </span>
       {render_slot(@inner_block)}
     </span>
     """
@@ -235,21 +218,34 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
-  attr :facts, :list, required: true, doc: "`{label, value}`; one with no value is left out"
+  attr :facts, :list,
+    required: true,
+    doc:
+      "`{label, value}`, or `{label, value, :literal}` for machine text; one with no value is left out"
+
   attr :rest, :global
 
-  @doc "What a thing is, as labels and values in a box."
+  @doc """
+  What a thing is, as labels and values in a box: the labels in a column as
+  wide as the longest, the values on one edge after it.
+  """
   def facts(assigns) do
+    assigns =
+      assign(assigns,
+        shown:
+          for(
+            fact <- assigns.facts,
+            elem(fact, 1) not in [nil, "", false],
+            do: {elem(fact, 0), elem(fact, 1), tuple_size(fact) == 3}
+          )
+      )
+
     ~H"""
-    <dl class={box_class()} {@rest}>
-      <div
-        :for={{label, value} <- @facts}
-        :if={value not in [nil, ""]}
-        class="flex gap-3 px-3 py-2 text-body"
-      >
-        <dt class={["w-24 flex-none", quiet_class()]}>{label}</dt>
-        <dd class="min-w-0 flex-1">{value}</dd>
-      </div>
+    <dl class={["grid grid-cols-pairs gap-x-4 px-3 py-1.5 text-body", box_class()]} {@rest}>
+      <%= for {label, value, literal} <- @shown do %>
+        <dt class={["py-1", quiet_class()]}>{label}</dt>
+        <dd class={["min-w-0 break-words py-1", literal && "literal"]}>{value}</dd>
+      <% end %>
     </dl>
     """
   end
@@ -270,12 +266,12 @@ defmodule LoopyardWeb.UI.Display do
   attr :class, :any, default: nil, doc: "where it sits: margin only"
   attr :rest, :global
 
-  @doc "Code, a command or what one printed, in mono, wrapping rather than running off."
+  @doc "Code, a command or what one printed, as machine text, wrapping rather than running off."
   def code(assigns) do
     ~H"""
     <pre
       class={[
-        "whitespace-pre-wrap break-words font-mono text-meta",
+        "literal whitespace-pre-wrap break-words text-meta",
         code_box(@kind),
         code_max(@max),
         @class
@@ -302,18 +298,19 @@ defmodule LoopyardWeb.UI.Display do
   slot :note, doc: "a quiet line under the figure"
   slot :foot, doc: "under all of it: a gauge"
 
-  @doc "An annunciator: one figure under its placard, lit in its state's colour when it says something."
+  @doc """
+  An annunciator: one figure under its label, lit in its state's colour when
+  it says something. The same padding as a tile.
+  """
   def annunciator(assigns) do
     ~H"""
-    <dl class={["flex min-w-0 overflow-hidden rounded-lg", surface_class()]}>
-      <div class="min-w-0 flex-1 px-4 py-3">
-        <dt class={["placard", quiet_class()]}>{@label}</dt>
-        <dd class={["data text-hero font-semibold", @tone && tone_class(@tone)]}>
-          {render_slot(@inner_block)}
-        </dd>
-        <dd :if={@note != []} class={["text-meta", quiet_class()]}>{render_slot(@note)}</dd>
-        <dd :if={@foot != []} class="pt-3">{render_slot(@foot)}</dd>
-      </div>
+    <dl class={["min-w-0 overflow-hidden rounded-lg p-4", surface_class()]}>
+      <dt class="placard truncate">{@label}</dt>
+      <dd class={["truncate text-title font-semibold", @tone && tone_class(@tone)]}>
+        {render_slot(@inner_block)}
+      </dd>
+      <dd :if={@note != []} class={["truncate text-meta", quiet_class()]}>{render_slot(@note)}</dd>
+      <dd :if={@foot != []} class="pt-3">{render_slot(@foot)}</dd>
     </dl>
     """
   end
@@ -356,19 +353,27 @@ defmodule LoopyardWeb.UI.Display do
   attr :label, :string, required: true
   attr :value, :string, default: nil, doc: "the figure, at the end of the line"
   attr :used, :any, default: nil, doc: "how full, 0 to 1, for a gauge under the line"
+  attr :track, :boolean, default: false, doc: "the gauge's track even when nothing is known"
   attr :tone, :atom, default: nil, doc: "the gauge's state"
   slot :inner_block, doc: "another bar in place of the gauge"
+  slot :note, doc: "a quiet line under it all"
 
-  @doc "A reading: what is measured and its figure on a line, and its gauge under it."
+  @doc """
+  A reading: what is measured in the label voice and its figure on one line,
+  its gauge under it, and maybe a quiet line under that.
+  """
   def reading(assigns) do
     ~H"""
-    <div>
-      <p class="flex items-baseline gap-3 text-meta">
-        <span class="min-w-0 flex-1 truncate">{@label}</span>
-        <span :if={@value} class={["data whitespace-nowrap", quiet_class()]}>{@value}</span>
+    <div class="min-w-0">
+      <p class="flex items-baseline gap-3">
+        <span class="placard min-w-0 flex-1 truncate">{@label}</span>
+        <span class="whitespace-nowrap text-meta">{@value || "–"}</span>
       </p>
-      <.gauge :if={@used} used={@used} tone={@tone} label={@label} class="mt-1.5" />
+      <.gauge :if={@used || @track} used={@used} tone={@tone} label={@label} class="mt-1.5" />
       <div :if={@inner_block != []} class="mt-1.5">{render_slot(@inner_block)}</div>
+      <p :if={@note != []} class={["truncate pt-1 text-meta", quiet_class()]}>
+        {render_slot(@note)}
+      </p>
     </div>
     """
   end
@@ -379,7 +384,7 @@ defmodule LoopyardWeb.UI.Display do
   def meter(assigns) do
     ~H"""
     <.reading
-      label={window_name(@window.name)}
+      label={String.capitalize(window_name(@window.name))}
       value={"#{percent(@window.used)}%" <> if(until(@window.resets_at), do: " · resets " <> until(@window.resets_at), else: "")}
       used={@window.used}
       tone={window_tone(@window)}
@@ -387,26 +392,13 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
-  defp window_tone(%{used: used} = window) do
+  @doc "How full a limit window is, as a tone."
+  def window_tone(%{used: used} = window) do
     cond do
       window[:status] == "rejected" or used >= 1 -> :bad
       used >= Loopyard.Fleet.low() -> :warn
       true -> :good
     end
-  end
-
-  attr :items, :list, required: true, doc: "`{label, value}`, up to three"
-
-  @doc "Figures side by side, each under its placard."
-  def readouts(assigns) do
-    ~H"""
-    <dl class="grid grid-cols-3 gap-x-3">
-      <div :for={{label, value} <- @items} class="min-w-0">
-        <dt class={["placard break-words", quiet_class()]}>{label}</dt>
-        <dd class="data truncate text-body">{value}</dd>
-      </div>
-    </dl>
-    """
   end
 
   attr :to, :string, required: true
@@ -426,7 +418,7 @@ defmodule LoopyardWeb.UI.Display do
         "hover:bg-black/10 dark:hover:bg-white/15"
       ]}
     >
-      <span class={["h-2 w-2 flex-none rounded-full", lamp_class(@tone)]} aria-hidden="true"></span>
+      <.lamp tone={@tone} />
       <span class="truncate">{@label}</span>
       <span :if={@state} class="sr-only">, {@state}</span>
     </.link>
@@ -484,19 +476,19 @@ defmodule LoopyardWeb.UI.Display do
       <.rows :if={@legend and (@shown != [] or @other > 0)} class="mt-3">
         <.row :for={part <- @shown} navigate={part.to}>
           <:icon><.swatch class={lamp_class(part.tone)} /></:icon>
-          <span class="font-medium">{part.label}</span>
+          {part.label}
           <span :if={part[:note] not in [nil, ""]} class={quiet_class()}>&nbsp; {part.note}</span>
-          <:trail><span class="data">{memory(part.kb)}</span></:trail>
+          <:trail>{memory(part.kb)}</:trail>
         </.row>
         <.row :if={@other > 0}>
           <:icon><.swatch class={fill_class(nil)} /></:icon>
           <span class={soft_class()}>Everything else on the machine</span>
-          <:trail><span class="data">{memory(@other)}</span></:trail>
+          <:trail>{memory(@other)}</:trail>
         </.row>
         <.row :if={@free && @free > 0}>
           <:icon><.swatch class="bg-black/10 dark:bg-white/15" /></:icon>
           <span class={soft_class()}>Free</span>
-          <:trail><span class="data">{memory(@free)}</span></:trail>
+          <:trail>{memory(@free)}</:trail>
         </.row>
       </.rows>
     </div>
@@ -530,13 +522,11 @@ defmodule LoopyardWeb.UI.Display do
   attr :machines, :list, default: [], doc: "the snapshot's machines, to name each agent's"
 
   @doc """
-  Agents as a board: a card each on a phone, two across on a tablet, and on a
-  wide screen one line each on columns that line up from line to line. Each
-  says the agent's name and folder, its state, how full its context is, what
-  its process takes beside the largest on the board, what it spent in 24
-  hours, and its account and machine. The name opens the agent, and the
-  whole line with it; the process opens the process's page, the account and
-  the machine their own.
+  Agents as a board of tiles. Each says the agent's name, state and folder,
+  how full its context is, what its process takes beside the largest on the
+  board, what it spent in 24 hours, and its account and machine. The name
+  opens the agent, and the whole tile with it; the process opens the
+  process's page, the account and the machine their own.
   """
   def board(assigns) do
     biggest =
@@ -547,31 +537,18 @@ defmodule LoopyardWeb.UI.Display do
     assigns = assign(assigns, biggest: biggest)
 
     ~H"""
-    <div>
-      <div
-        class={["placard hidden grid-cols-12 gap-x-4 px-4 pb-1.5 2xl:grid", quiet_class()]}
-        aria-hidden="true"
-      >
-        <span class="col-span-3">Agent</span>
-        <span class="col-span-2">State</span>
-        <span class="col-span-2 text-right">Context</span>
-        <span class="col-span-2 text-right">Process</span>
-        <span class="col-span-2">{if @accounts != [], do: "Account · machine", else: "Machine"}</span>
-        <span class="text-right">Spent 24 h</span>
-      </div>
-      <ul class="grid gap-2 lg:grid-cols-2 2xl:grid-cols-1 2xl:gap-px">
-        <.board_row
-          :for={row <- @rows}
-          id={@prefix <> row.agent.id}
-          row={row}
-          at={@at}
-          biggest={@biggest}
-          account={Enum.find(@accounts, &(&1.account.id == row.agent.account_id))}
-          accounts?={@accounts != []}
-          machine={Enum.find(@machines, &(&1.machine.id == row.agent.machine_id))}
-        />
-      </ul>
-    </div>
+    <.tiles>
+      <.board_tile
+        :for={row <- @rows}
+        id={@prefix <> row.agent.id}
+        row={row}
+        at={@at}
+        biggest={@biggest}
+        account={Enum.find(@accounts, &(&1.account.id == row.agent.account_id))}
+        accounts?={@accounts != []}
+        machine={Enum.find(@machines, &(&1.machine.id == row.agent.machine_id))}
+      />
+    </.tiles>
     """
   end
 
@@ -583,7 +560,7 @@ defmodule LoopyardWeb.UI.Display do
   attr :accounts?, :boolean, required: true
   attr :machine, :map, default: nil
 
-  defp board_row(assigns) do
+  defp board_tile(assigns) do
     row = assigns.row
     {word, tone} = status_words(row.status)
     {pword, ptone} = process_state(Map.put(row, :fleet_at, assigns.at))
@@ -600,116 +577,61 @@ defmodule LoopyardWeb.UI.Display do
         share: kb && assigns.biggest > 0 && kb / assigns.biggest,
         used: used,
         about:
-          [ago(row.status.at), row.going > 0 && "#{row.going} inside"]
+          [ago(row.status.at), row.going > 0 && "#{row.going} inside", model_name(row.model)]
           |> Enum.filter(& &1)
           |> Enum.join(" · "),
         size: [child_processes(row.proc || %{}), cpu(row.proc || %{})] |> Enum.filter(& &1)
       )
 
     ~H"""
-    <li
-      id={@id}
-      class={[
-        "relative grid min-w-0 grid-cols-2 content-start gap-x-4 gap-y-3 overflow-hidden rounded-lg px-4 py-3",
-        "2xl:grid-cols-12 2xl:items-center 2xl:rounded-none 2xl:first:rounded-t-lg 2xl:last:rounded-b-lg",
-        surface_link_class()
-      ]}
-    >
-      <div class="col-span-2 min-w-0 2xl:col-span-3">
-        <%!-- Covers the line, so the whole of it opens the agent; the links
-        after it are positioned and sit over it. --%>
-        <.link
-          navigate={~p"/agents/#{@row.agent.id}"}
-          class="focus-ring block truncate text-lead font-semibold after:absolute after:inset-0"
-        >
-          {@row.agent.name}
-        </.link>
-        <p class={["data truncate text-meta", quiet_class()]}>{short_folder(@row.agent.folder)}</p>
-      </div>
-      <div class="min-w-0 2xl:col-span-2">
-        <p class={["placard flex min-w-0 items-center gap-1.5", tone_class(@tone)]}>
-          <Brand.mark :if={@tone == :live} class="h-4 w-4 flex-none" animated />
-          <span
-            :if={@tone != :live}
-            class="h-2 w-2 flex-none rounded-full bg-current"
-            aria-hidden="true"
-          ></span>
-          <span class="min-w-0 break-words">{@word}</span>
-        </p>
-        <p :if={@about != ""} class={["truncate text-meta", quiet_class()]}>{@about}</p>
-      </div>
-      <div class="min-w-0 2xl:order-last">
-        <.board_figure label="Spent" value={money(@row.spent.day)} />
-        <p class={["truncate text-right text-meta", quiet_class()]}>
-          <span class="2xl:hidden">in 24 h ·</span> {count(@row.spent.tokens)} tokens
-        </p>
-      </div>
-      <div class="min-w-0 2xl:col-span-2">
-        <.board_figure label="Context" value={@used && "#{percent(@used)}%"} />
-        <.gauge used={@used} tone={@used && busy_tone(@used)} label="Context" class="mt-1.5" />
-        <p class={["truncate pt-1 text-meta", quiet_class()]}>{model_name(@row.model)}</p>
-      </div>
+    <.tile id={@id} to={~p"/agents/#{@row.agent.id}"} title={@row.agent.name}>
+      <:state><.state label={@word} tone={@tone} /></:state>
+      <:line><span class="literal">{short_folder(@row.agent.folder)}</span></:line>
+      <:line>{@about}</:line>
+      <.reading
+        label="Context"
+        value={@used && "#{percent(@used)}%"}
+        used={@used}
+        track
+        tone={@used && busy_tone(@used)}
+      />
+      <%!-- Positioned over the tile's link: the process has a page of its own. --%>
       <.link
         navigate={~p"/agents/#{@row.agent.id}/process"}
-        class="focus-ring relative block min-w-0 rounded hover:underline 2xl:col-span-2"
+        class={["focus-ring relative -mx-2 -my-1 block rounded-lg px-2 py-1", hover_class()]}
       >
-        <.board_figure label="Process" value={memory(@kb)} />
-        <.gauge used={@share} label="Memory, beside the largest here" class="mt-1.5" />
-        <p class="break-words pt-1 text-meta">
-          <span class={tone_class(@ptone)}>{@pword}</span><span
-            :for={bit <- @size}
-            class={quiet_class()}
-          > · {bit}</span>
-        </p>
+        <.reading label="Process" value={memory(@kb)} used={@share} track>
+          <:note>
+            <span class={tone_class(@ptone)}>{@pword}</span><span :for={bit <- @size}> · {bit}</span>
+          </:note>
+        </.reading>
       </.link>
-      <div class="col-span-2 flex min-w-0 flex-wrap gap-x-4 2xl:col-span-2 2xl:block">
-        <.link
+      <.reading label="Spent in 24 h" value={money(@row.spent.day)}>
+        <:note>{count(@row.spent.tokens)} tokens</:note>
+      </.reading>
+      <:foot>
+        <.chip
           :if={@account}
-          navigate={~p"/accounts/#{@account.account.id}"}
-          class="focus-ring relative flex min-h-11 min-w-0 items-center gap-2 text-body hover:underline md:min-h-0"
-        >
-          <span
-            :if={@account.state in [:out, :low]}
-            class={[
-              "h-2 w-2 flex-none rounded-full",
-              lamp_class(elem(account_state(@account.state), 1))
-            ]}
-            title={elem(account_state(@account.state), 0)}
-          ></span>
-          <span class="truncate">{@account.account.name}</span>
-        </.link>
-        <p
+          to={~p"/accounts/#{@account.account.id}"}
+          label={@account.account.name}
+          tone={elem(account_state(@account.state), 1)}
+          state={elem(account_state(@account.state), 0)}
+        />
+        <span
           :if={@accounts? and !@account}
-          class={["flex min-h-11 items-center text-body md:min-h-0", quiet_class()]}
+          class={["inline-flex min-h-11 items-center text-meta md:min-h-8", quiet_class()]}
         >
           No account
-        </p>
-        <.link
+        </span>
+        <.chip
           :if={@machine}
-          navigate={~p"/machines/#{@machine.machine.id}"}
-          class={[
-            "focus-ring relative flex min-h-11 min-w-0 items-center text-meta hover:underline md:min-h-0",
-            quiet_class()
-          ]}
-        >
-          <span class="truncate">{@machine.machine.name}</span>
-        </.link>
-      </div>
-    </li>
-    """
-  end
-
-  attr :label, :string, required: true
-  attr :value, :string, default: nil
-
-  # A figure in a board's line: its placard where the line is a card, the
-  # column's heading where it is a row; the figure at the end.
-  defp board_figure(assigns) do
-    ~H"""
-    <p class="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2">
-      <span class={["placard 2xl:sr-only", quiet_class()]}>{@label}</span>
-      <span class="data ml-auto text-body font-medium">{@value || "–"}</span>
-    </p>
+          to={~p"/machines/#{@machine.machine.id}"}
+          label={@machine.machine.name}
+          tone={if @machine.attached, do: :good, else: :bad}
+          state={if @machine.attached, do: "Attached", else: "Offline"}
+        />
+      </:foot>
+    </.tile>
     """
   end
 
@@ -727,20 +649,24 @@ defmodule LoopyardWeb.UI.Display do
     assigns = assign(assigns, word: word, tone: tone, mine: mine)
 
     ~H"""
-    <.tile id={@id} to={~p"/accounts/#{@row.account.id}"} title={@row.account.name} tone={@tone}>
+    <.tile id={@id} to={~p"/accounts/#{@row.account.id}"} title={@row.account.name}>
       <:state><.state label={@word} tone={@tone} /></:state>
       <:line>
-        {[@row.account.login, agents(@row.agents)] |> Enum.filter(& &1) |> Enum.join(" · ")}
+        {[
+          @row.account.login,
+          agents(@row.agents),
+          @row.agents > 0 && "#{@row.working} working"
+        ]
+        |> Enum.filter(& &1)
+        |> Enum.join(" · ")}
+      </:line>
+      <:line>
+        {money(@row.spent.day)} in 24 h · {money(@row.spent.week)} in 7 days
       </:line>
       <.note :if={@row.windows == []} small quiet>
         No usage reported yet. It shows after an agent's first turn on this account.
       </.note>
       <.meter :for={window <- @row.windows} window={window} />
-      <.readouts items={[
-        {"Spent 24 h", money(@row.spent.day)},
-        {"Spent 7 days", money(@row.spent.week)},
-        {"Working", if(@row.agents == 0, do: "None", else: "#{@row.working} of #{@row.agents}")}
-      ]} />
       <:foot :if={@mine != []}>
         <.agent_chip :for={agent <- @mine} row={agent} />
       </:foot>
@@ -779,7 +705,6 @@ defmodule LoopyardWeb.UI.Display do
       id={@id}
       to={~p"/machines/#{@m.machine.id}"}
       title={@m.machine.name}
-      tone={if @m.attached, do: :good, else: :bad}
     >
       <:state><.attached m={@m} /></:state>
       <:line>
@@ -801,9 +726,7 @@ defmodule LoopyardWeb.UI.Display do
         |> Enum.join(" · ")}
       </:line>
       <:line :if={@folders}>
-        <span class="min-w-0 truncate">
-          Folders agents may use: <span class="font-mono">{Enum.join(@folders, ", ")}</span>
-        </span>
+        Agents work in <span class="literal">{Enum.join(@folders, ", ")}</span>
       </:line>
       <:line :if={!@folders and @m.attached}>{machine_folders_unknown()}</:line>
       <.load_reading :if={@m.attached and @use.load} use={@use} />

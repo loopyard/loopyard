@@ -55,8 +55,8 @@ defmodule LoopyardWeb.Chat do
   def item(%{item: %{kind: :user}} = assigns) do
     ~H"""
     <div class="rounded-xl bg-brand-iris-wash px-4 py-3 dark:bg-brand-iris-wash-dark">
-      <.here :if={@at} at={@at} what="message" class="float-right -mr-2 -mt-1 ml-2 h-8" />
-      <p :if={@item[:by]} class={["pb-1 text-meta font-semibold", soft_class()]}>
+      <.own_window :if={@at} to={@at} what="message" class="float-right -mr-2 -mt-1 ml-2 h-8" />
+      <p :if={@item[:by]} class="placard pb-1">
         {@item.by}
       </p>
       <p :if={@item.text != ""} class="whitespace-pre-wrap break-words text-body">{@item.text}</p>
@@ -100,12 +100,18 @@ defmodule LoopyardWeb.Chat do
       >
         <summary class="focus-ring flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-meta">
           <.tool_mark status={@item.status} />
-          <span class="min-w-0 truncate font-mono font-semibold">{Tools.name(@item)}</span>
-          <span :if={Tools.server(@item)} class={["min-w-0 truncate font-mono", quiet_class()]}>
+          <span class="min-w-0 truncate font-semibold">{Tools.name(@item)}</span>
+          <span :if={Tools.server(@item)} class={["min-w-0 truncate", quiet_class()]}>
             {Tools.server(@item)}
           </span>
-          <span class={["min-w-0 flex-1 truncate", quiet_class()]}>{Tools.gist(@item)}</span>
-          <.here :if={assigns[:at]} at={@at} what="command" class="-mr-2 min-h-11" />
+          <span class={[
+            "min-w-0 flex-1 truncate",
+            quiet_class(),
+            Tools.literal_gist?(@item) && "literal"
+          ]}>
+            {Tools.gist(@item)}
+          </span>
+          <.own_window :if={assigns[:at]} to={@at} what="command" class="-mr-2 min-h-11" />
         </summary>
         <Tools.body item={@item} />
       </details>
@@ -132,10 +138,8 @@ defmodule LoopyardWeb.Chat do
   def item(%{item: %{kind: kind, status: :open}, watching: true} = assigns)
       when kind in [:question, :permission] do
     ~H"""
-    <div class="rounded-xl border-2 border-brand-flame/60 p-4">
-      <p class="text-meta font-semibold uppercase tracking-wide text-brand-flame dark:text-brand-flame-bright">
-        Waiting for its owner
-      </p>
+    <div class={ask_class()}>
+      <p class={["placard", tone_class(:ask)]}>Waiting for its owner</p>
       <p :for={question <- @item[:questions] || []} class="pt-1 text-body">{question["question"]}</p>
       <p :if={@item.kind == :permission} class="pt-1 text-body">
         Claude wants to use {@item.tool}<span :if={@item.description}>: {@item.description}</span>
@@ -148,7 +152,7 @@ defmodule LoopyardWeb.Chat do
     ~H"""
     <form
       phx-submit="answer_question"
-      class="rounded-xl border-2 border-brand-flame/60 p-4"
+      class={ask_class()}
       id={"form-" <> @item.request_id}
     >
       <input type="hidden" name="request_id" value={@item.request_id} />
@@ -160,9 +164,9 @@ defmodule LoopyardWeb.Chat do
         <legend class="pb-2">
           <span
             :if={question["header"]}
-            class="placard block text-brand-flame dark:text-brand-flame-bright"
+            class={["placard block", tone_class(:ask)]}
           >{question["header"]}</span>
-          <span class="block text-body font-medium">{question["question"]}</span>
+          <span class="block text-body font-semibold">{question["question"]}</span>
         </legend>
         <label
           :for={option <- List.wrap(question["options"])}
@@ -203,7 +207,7 @@ defmodule LoopyardWeb.Chat do
     <div class={["rounded-xl px-4 py-3", surface_class()]}>
       <p :for={question <- @item.questions} class="text-body">
         <span class={quiet_class()}>{question["question"]}</span>
-        <span class="font-medium">{@item.answers[question["question"]] || closed(@item.status)}</span>
+        <span>{@item.answers[question["question"]] || closed(@item.status)}</span>
       </p>
     </div>
     """
@@ -211,15 +215,11 @@ defmodule LoopyardWeb.Chat do
 
   def item(%{item: %{kind: :permission}} = assigns) do
     ~H"""
-    <div class={[
-      "rounded-xl p-4",
-      if(@item.status == :open,
-        do: "border-2 border-brand-flame/60",
-        else: surface_class()
-      )
-    ]}>
+    <div class={if(@item.status == :open, do: ask_class(), else: ["rounded-xl p-4", surface_class()])}>
       <p class="text-body">
-        <span class="font-medium">Claude wants to use {@item.tool}</span><span :if={@item.description}>: {@item.description}</span>
+        <span class="font-semibold">Claude wants to use {@item.tool}</span><span :if={
+          @item.description
+        }>: {@item.description}</span>
       </p>
       <.code kind={:output} max={:short} class="mt-2" text={tool_input(@item)} />
       <div :if={@item.status == :open} class="flex gap-3 pt-3">
@@ -283,42 +283,6 @@ defmodule LoopyardWeb.Chat do
   defp tool_mark(assigns),
     do: ~H|<span class={["flex-none", faint_class()]} aria-label="Interrupted">–</span>|
 
-  # What a sub-agent did sits under the call that started it, set in.
-  attr :at, :string, required: true
-  attr :what, :string, required: true
-  attr :class, :string, default: nil
-
-  # Pressing it puts this item's address in the address bar, to copy and send.
-  defp here(assigns) do
-    ~H"""
-    <a
-      href={@at}
-      target="_blank"
-      rel="noopener"
-      aria-label={"Open this " <> @what <> " on its own"}
-      title={"Open this " <> @what <> " on its own"}
-      class={[
-        "focus-ring tap-target inline-flex w-8 flex-none items-center justify-center text-meta",
-        "text-neutral-400 hover:text-brand-iris dark:text-neutral-500 dark:hover:text-brand-iris-bright",
-        @class
-      ]}
-    >
-      <svg
-        class="h-3.5 w-3.5"
-        viewBox="0 0 14 14"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.5"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M5.5 3H3v8h8V8.5M8 3h3v3M11 3 6.5 7.5" />
-      </svg>
-    </a>
-    """
-  end
-
   @doc "An item's plain text, as it would be pasted: what was said, or a command and what it gave back."
   def raw(%{kind: :tool} = item) do
     asked =
@@ -337,8 +301,8 @@ defmodule LoopyardWeb.Chat do
   def raw(%{text: text}) when is_binary(text), do: text
   def raw(_item), do: ""
 
-  defp nested(%{parent: parent}) when is_binary(parent),
-    do: "ml-3 border-l-2 border-brand-iris-soft/50 pl-3"
+  # What a sub-agent did sits under the call that started it, set in.
+  defp nested(%{parent: parent}) when is_binary(parent), do: "pl-4 md:pl-6"
 
   defp nested(_), do: nil
 

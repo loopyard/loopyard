@@ -214,7 +214,7 @@ defmodule LoopyardWeb.MachinesLive do
         <div class="max-w-2xl space-y-2">
           <.rows :if={machine_folders(@m.machine)}>
             <.row :for={folder <- machine_folders(@m.machine)}>
-              <span class="font-mono">{folder}</span>
+              <span class="literal">{folder}</span>
             </.row>
           </.rows>
           <.note :if={machine_folders(@m.machine)} small quiet class="px-3">
@@ -278,13 +278,7 @@ defmodule LoopyardWeb.MachinesLive do
         <form id="add-machine" phx-submit="add" class="space-y-4">
           <.alert :if={@error}>{@error}</.alert>
           <.field label="Name">
-            <input
-              id={"machine-name-#{@added}"}
-              type="text"
-              name="name"
-              class={input_class()}
-              autocomplete="off"
-            />
+            <.input id={"machine-name-#{@added}"} name="name" autocomplete="off" />
           </.field>
           <.button type="submit" kind={:primary}>Add machine</.button>
         </form>
@@ -309,6 +303,9 @@ defmodule LoopyardWeb.MachinesLive do
   def render(assigns) do
     ~H"""
     <.shell active={:machines} socket={@socket} me={assigns[:me]} flash={@flash} title="Machines">
+      <:action>
+        <.link navigate={~p"/machines/new"} class={button_class(:primary)}>Add a machine</.link>
+      </:action>
       <.tiles>
         <.machine_tile
           :for={m <- @machines}
@@ -316,7 +313,6 @@ defmodule LoopyardWeb.MachinesLive do
           m={m}
           fleet={@fleet}
         />
-        <.add_tile to={~p"/machines/new"} label="Add a machine" />
       </.tiles>
     </.shell>
     """

@@ -122,7 +122,7 @@ defmodule LoopyardWeb.FleetLive do
               else: Enum.map_join(@waiting, ", ", & &1.agent.name)}
           </:note>
         </.annunciator>
-        <.annunciator label="Spent in 24 hours">
+        <.annunciator label="Spent, 24 h">
           {money(@fleet.spent.day)}
           <:note>{money(@fleet.spent.hour)} in the last hour</:note>
         </.annunciator>
@@ -149,7 +149,7 @@ defmodule LoopyardWeb.FleetLive do
         :if={@advice}
         id="fleet-advice"
         role="status"
-        class={["px-3 pt-6 text-body font-medium", tone_class(elem(@advice, 0))]}
+        class={["px-3 pt-6 text-body", tone_class(elem(@advice, 0))]}
       >
         {elem(@advice, 1)}
         <%!-- Underlined in the sentence's own colour: here colour is the state. --%>

@@ -5,7 +5,9 @@ defmodule LoopyardWeb.AgentLive do
   interrupt, stop, change model, continue on another account.
 
   The page is a fixed shell: the bar and the message box stay put and only the
-  conversation scrolls.
+  conversation scrolls. At `/agents/:id/chat` (`:chat`) it is the chat alone,
+  with no columns beside it, to be torn off into a window of its own; what is
+  set about the agent is under the bar's ⋯ there.
   """
   use LoopyardWeb, :live_view
 
@@ -21,6 +23,10 @@ defmodule LoopyardWeb.AgentLive do
           Agents.subscribe(id)
           Accounts.subscribe()
           Ports.subscribe()
+
+          # With no left column to say so, the page itself says who is here.
+          if socket.assigns.live_action == :chat and socket.assigns[:me],
+            do: LoopyardWeb.Presence.here(socket.assigns.me, id)
         end
 
         view = Agents.view(id)
@@ -277,11 +283,6 @@ defmodule LoopyardWeb.AgentLive do
     end
   end
 
-  def handle_event("unsend_all", _params, socket) do
-    Enum.each(socket.assigns.queued, &Agents.unsend(socket.assigns.id, &1.n))
-    {:noreply, socket}
-  end
-
   def handle_event(event, %{"n" => n}, socket) when event in ["unsend", "send_now"] do
     case Integer.parse(n) do
       {n, ""} when event == "unsend" -> Agents.unsend(socket.assigns.id, n)
@@ -376,7 +377,7 @@ defmodule LoopyardWeb.AgentLive do
     [
       (account && account.name) || "no account",
       usage(account),
-      assigns.model_now || assigns.agent.model,
+      (model = assigns.model_now || assigns.agent.model) && model_name(model),
       context(assigns.meter)
     ]
     |> Enum.filter(&(&1 not in [nil, ""]))
@@ -391,25 +392,35 @@ defmodule LoopyardWeb.AgentLive do
   def render(assigns) do
     ~H"""
     <.focus
-      socket={@socket}
+      socket={@live_action != :chat && @socket}
       me={assigns[:me]}
       current={@id}
       drop={@uploads.images.ref}
-      back={~p"/"}
-      back_label="All agents"
+      back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/"}
+      back_label={if @live_action == :chat, do: "Open in Loopyard", else: "All agents"}
       title={@agent.name}
       facts={bar_facts(assigns)}
       flash={@flash}
     >
       <:status><.status status={@status} /></:status>
       <:action>
-        <%!-- On a wide screen what this opens is the right column, always there. --%>
+        <.own_window
+          :if={@live_action != :chat}
+          to={~p"/agents/#{@id}/chat"}
+          what="chat"
+          class="min-h-11"
+        />
+        <%!-- On a wide screen what this opens is the right column, always there;
+        the chat alone has no right column, so it is always here. --%>
         <button
           type="button"
           phx-click="panel"
           aria-expanded={to_string(@panel)}
           aria-controls="panel"
-          class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center text-lead xl:hidden"
+          class={[
+            "focus-ring inline-flex min-h-11 min-w-11 items-center justify-center text-lead",
+            @live_action != :chat && "xl:hidden"
+          ]}
           aria-label="Agent settings"
         >
           ⋯
@@ -420,7 +431,10 @@ defmodule LoopyardWeb.AgentLive do
         <div
           :if={@panel}
           id="panel"
-          class="max-h-96 overflow-y-auto bg-brand-paper-shade xl:hidden dark:bg-brand-ink-raised"
+          class={[
+            "max-h-96 overflow-y-auto bg-brand-paper-shade dark:bg-brand-ink-raised",
+            @live_action != :chat && "xl:hidden"
+          ]}
         >
           <div class="mx-auto max-w-3xl">
             <.about
@@ -443,7 +457,7 @@ defmodule LoopyardWeb.AgentLive do
           </div>
         </div>
       </:under>
-      <:side>
+      <:side :if={@live_action != :chat}>
         <.about
           at="side"
           id={@id}
@@ -480,7 +494,7 @@ defmodule LoopyardWeb.AgentLive do
         accounts={@accounts}
         open={@open}
       >
-        Nothing yet. Claude starts in <span class="font-mono">{@agent.folder}</span>
+        Nothing yet. Claude starts in <span class="literal">{@agent.folder}</span>
         when you send the first message.
       </.items>
       <:foot>
@@ -545,11 +559,7 @@ defmodule LoopyardWeb.AgentLive do
               </div>
               <div class="flex items-center gap-1 px-1 pb-1">
                 <label
-                  class={[
-                    "focus-ring inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-meta md:min-h-9",
-                    quiet_class(),
-                    hover_class()
-                  ]}
+                  class={[button_class(:quiet), "cursor-pointer gap-2 px-3"]}
                   title="Attach images, or drop them here"
                 >
                   <svg
@@ -564,26 +574,22 @@ defmodule LoopyardWeb.AgentLive do
                   >
                     <path d="M14.5 9.5 9 15a3.2 3.2 0 0 1-4.5-4.5l6.4-6.4a2.1 2.1 0 0 1 3 3L7.6 13.4a1 1 0 0 1-1.5-1.5l5.4-5.4" />
                   </svg>
-                  <span>Attach images</span>
+                  <span class="sr-only sm:not-sr-only">Attach images</span>
                   <.live_file_input upload={@uploads.images} class="sr-only" />
                 </label>
                 <span class="flex-1"></span>
-                <button
+                <.button
                   :if={@status.phase == :working}
-                  type="button"
+                  kind={:danger}
                   phx-click="interrupt"
-                  class="focus-ring inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-body font-medium text-brand-rose hover:bg-rose-50 md:min-h-9 dark:text-brand-rose-bright dark:hover:bg-rose-950/40"
+                  class="gap-2"
                   title="Stop what Claude is doing"
                 >
                   <span aria-hidden="true" class="h-3 w-3 rounded-sm bg-current"></span> Stop
-                </button>
-                <button
-                  type="submit"
-                  class="focus-ring inline-flex min-h-11 items-center gap-2 rounded-lg bg-brand-iris px-3 text-body font-medium text-white hover:bg-brand-iris-deep md:min-h-9"
-                  title="Send (Enter)"
-                >
+                </.button>
+                <.button type="submit" kind={:primary} class="gap-2" title="Send (Enter)">
                   Send <span aria-hidden="true">↑</span>
-                </button>
+                </.button>
               </div>
             </div>
           </div>
@@ -596,29 +602,51 @@ defmodule LoopyardWeb.AgentLive do
   attr :queued, :list, required: true
 
   # What has been typed and not yet sent, oldest first, over the message box.
-  # Each goes into the conversation when Claude takes it.
+  # "Send now" hands all of it to Claude as one message; each row can be
+  # taken back. Label, rows and buttons share the rows' edges.
   defp queue(assigns) do
     ~H"""
     <section id="queue" class="pb-2" aria-label="Waiting to send">
-      <div class="flex items-center gap-2 pb-1">
+      <div class="flex min-h-11 items-center gap-2 pl-3 md:min-h-9">
         <span class={["placard mr-auto", tone_class(:warn)]}>
           Waiting to send · {length(@queued)}
         </span>
-        <.button :if={length(@queued) > 1} type="button" phx-click="unsend_all">
-          Remove all
+        <.button type="button" phx-click="send_now" phx-value-n={hd(@queued).n}>
+          Send now
         </.button>
       </div>
-      <ul class="max-h-48 space-y-px overflow-y-auto">
+      <ul class="max-h-48 space-y-px overflow-y-auto pt-1">
         <li
           :for={item <- @queued}
           id={"q-#{item.n}"}
-          class="flex items-center gap-2 rounded-lg bg-brand-iris-wash py-1 pl-3 pr-1 dark:bg-brand-iris-wash-dark"
+          class="flex min-h-11 items-center gap-2 rounded-lg bg-brand-iris-wash pl-3 dark:bg-brand-iris-wash-dark md:min-h-9"
         >
           <span class="min-w-0 grow truncate text-body">
             {if item.text == "", do: "Images", else: item.text}
           </span>
-          <.button type="button" phx-click="send_now" phx-value-n={item.n}>Send now</.button>
-          <.button type="button" phx-click="unsend" phx-value-n={item.n}>Remove</.button>
+          <button
+            type="button"
+            phx-click="unsend"
+            phx-value-n={item.n}
+            aria-label="Remove"
+            title="Remove"
+            class={[
+              "focus-ring inline-flex min-h-11 min-w-11 flex-none items-center justify-center rounded-lg md:min-h-9 md:min-w-9",
+              "text-neutral-400 hover:bg-black/5 hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-white/10 dark:hover:text-neutral-200"
+            ]}
+          >
+            <svg
+              class="h-3.5 w-3.5"
+              viewBox="0 0 14 14"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" />
+            </svg>
+          </button>
         </li>
       </ul>
     </section>
@@ -642,54 +670,53 @@ defmodule LoopyardWeb.AgentLive do
   attr :editing, :string, default: nil
 
   # About the agent and what can be done to it. The same parts are the panel
-  # under the bar on a small screen and the right column on a wide one. What
-  # it is comes first; what can be changed is a row each, showing what is set
-  # and opening in place to change it.
+  # under the bar on a small screen and the right column on a wide one, in
+  # four groups, most wanted first: what it is; what is live in it now; what
+  # it has used; what is set. Each group is a `section` (one spacing between
+  # groups, owned there); every word sits on the rows' left edge.
   defp about(assigns) do
     day =
       Enum.filter(assigns.spent, &(is_integer(&1.at) and &1.at >= Loopyard.now() - 86_400_000))
 
+    account = account(assigns.accounts, assigns.agent.account_id)
+    usd = day |> Enum.map(& &1.usd) |> Enum.sum()
+    tokens = day |> Enum.map(& &1.tokens) |> Enum.sum()
+
     assigns =
       assign(assigns,
-        account: account(assigns.accounts, assigns.agent.account_id),
-        today: %{
-          usd: day |> Enum.map(& &1.usd) |> Enum.sum(),
-          tokens: day |> Enum.map(& &1.tokens) |> Enum.sum()
-        }
+        account: account,
+        windows: if(account, do: Accounts.windows(account), else: []),
+        used:
+          [
+            usd > 0 && "#{money(usd)} and #{count(tokens)} tokens here in 24 h",
+            account && account.limits_at && "read #{ago(account.limits_at)}"
+          ]
+          |> Enum.filter(& &1)
+          |> Enum.join(" · ")
       )
 
     ~H"""
-    <div class="space-y-6 px-4 pt-4">
-      <section>
-        <.heading name={@agent.name}><.status status={@status} /></.heading>
-        <p class={["flex items-center gap-2 pt-1 text-meta", quiet_class()]}>
-          <.folder_icon class="h-4 w-4" />
-          <span class="min-w-0 break-all font-mono">{Loopyard.Folders.tilde(@agent.folder)}</span>
-        </p>
-      </section>
-
-      <section :if={@account && Accounts.windows(@account) != []}>
-        <.group_label label={"Usage on " <> @account.name} flush />
-        <div class="space-y-3">
-          <.meter :for={window <- Accounts.windows(@account)} window={window} />
+    <div class="px-4 pb-8 pt-4">
+      <.section gutter>
+        <div>
+          <.heading name={@agent.name}><.status status={@status} /></.heading>
+          <p class={["flex items-start gap-2 text-meta", quiet_class()]}>
+            <.folder_icon class="mt-0.5 h-4 w-4" />
+            <span class="literal min-w-0 break-all">{Loopyard.Folders.tilde(@agent.folder)}</span>
+          </p>
         </div>
-        <p :if={@account.limits_at} class={["pt-2 text-meta", quiet_class()]}>
-          As Claude last reported it, {ago(@account.limits_at)}.
-        </p>
-      </section>
+      </.section>
 
-      <section :if={@today.usd > 0}>
-        <.group_label label="This agent, last 24 hours" flush />
-        <.readouts items={[{"At API prices", money(@today.usd)}, {"Tokens", count(@today.tokens)}]} />
-      </section>
-
-      <section :if={@going != []}>
-        <.group_label label="Running now" flush />
+      <.section
+        :if={@going != [] or @ports != []}
+        id={@ports != [] && @at <> "-ports"}
+        label="Running now"
+      >
         <.rows>
           <%= for task <- @going do %>
             <.row navigate={~p"/agents/#{@id}/tasks/#{task.tool}"} chevron>
               <span class="block truncate">{task.description}</span>
-              <span class={["block text-meta", quiet_class()]}>{task_kind(task)}</span>
+              <span class={["block truncate text-meta", quiet_class()]}>{task_kind(task)}</span>
             </.row>
             <.row
               :if={@links[task.tool]}
@@ -699,23 +726,17 @@ defmodule LoopyardWeb.AgentLive do
               tone={:link}
               small
             >
-              <span class="font-mono">{link_to(@origin, @links[task.tool])}</span>
+              <span class="literal">{link_to(@origin, @links[task.tool])}</span>
               <:trail><span aria-hidden="true">↗</span></:trail>
             </.row>
           <% end %>
-        </.rows>
-      </section>
-
-      <section :if={@ports != []} id={"#{@at}-ports"}>
-        <.group_label label="Ports" flush />
-        <.rows>
           <.row
             :for={port <- @ports}
             href={"http://#{LoopyardWeb.PortsLive.host(@origin)}:#{port.listen}/"}
             target="_blank"
             rel="noopener"
           >
-            <span class={["data block truncate", tone_class(:live)]}>
+            <span class={["literal block truncate", tone_class(:live)]}>
               {LoopyardWeb.PortsLive.host(@origin)}:{port.listen}
             </span>
             <span class={["block truncate text-meta", quiet_class()]}>
@@ -724,22 +745,23 @@ defmodule LoopyardWeb.AgentLive do
             <:trail><span aria-hidden="true">↗</span></:trail>
           </.row>
         </.rows>
-      </section>
+      </.section>
 
-      <section>
-        <.group_label label="Settings" flush />
+      <.section
+        :if={@windows != [] or @used != ""}
+        label={if @account, do: "Usage on " <> @account.name, else: "Usage"}
+        gutter
+      >
+        <.meter :for={window <- @windows} window={window} />
+        <.note :if={@used != ""} small quiet>{@used}</.note>
+      </.section>
+
+      <.section label="Settings">
         <div class={box_class()}>
           <.setting row="name" label="Name" value={@agent.name} editing={@editing} at={@at}>
             <form phx-submit="rename" class="flex gap-2">
               <input type="hidden" name="group" value={@agent.group} />
-              <input
-                type="text"
-                name="name"
-                value={@agent.name}
-                class={input_class()}
-                aria-label="Name"
-                autocomplete="off"
-              />
+              <.input name="name" value={@agent.name} aria-label="Name" autocomplete="off" />
               <.button type="submit" kind={:primary}>Save</.button>
             </form>
           </.setting>
@@ -752,11 +774,9 @@ defmodule LoopyardWeb.AgentLive do
           >
             <form phx-submit="rename" class="flex gap-2">
               <input type="hidden" name="name" value={@agent.name} />
-              <input
-                type="text"
+              <.input
                 name="group"
                 value={@agent.group}
-                class={input_class()}
                 aria-label="Group"
                 placeholder="A word to file it under"
                 autocomplete="off"
@@ -775,11 +795,11 @@ defmodule LoopyardWeb.AgentLive do
               <.text_link navigate={~p"/accounts"}>Add a second account</.text_link>
               to move this agent when one runs low.
             </.note>
-            <ul class="space-y-3">
+            <ul class="space-y-4">
               <li :for={account <- @accounts} :if={account.id != @agent.account_id}>
-                <p class="text-body font-medium">{account.name}</p>
+                <p class="text-body font-semibold">{account.name}</p>
                 <.note small quiet class="pb-2">
-                  {usage(account) || "usage not reported yet"}
+                  {usage(account) || "Usage not reported yet"}
                 </.note>
                 <.actions>
                   <.button
@@ -804,7 +824,7 @@ defmodule LoopyardWeb.AgentLive do
           <.setting
             row="model"
             label="Model"
-            value={model_name(@models, @agent.model, @model_now)}
+            value={model_label(@models, @agent.model, @model_now)}
             editing={@editing}
             at={@at}
           >
@@ -846,15 +866,15 @@ defmodule LoopyardWeb.AgentLive do
               A watch link lets someone follow this agent as it works, without the password. They see everything in the conversation and can press nothing.
             </.note>
             <div :if={@watch_url} class="pb-3">
-              <input
-                type="text"
-                readonly
+              <.input
                 id={if @at == "panel", do: "watch-url", else: "watch-url-side"}
+                name="watch_url"
                 value={@watch_url}
-                class={input_class()}
+                literal
+                readonly
                 aria-label="The new watch link"
               />
-              <.note small quiet class="pt-1">
+              <.note small quiet class="pt-1.5">
                 Copy it now. It is not kept, so it cannot be shown again.
               </.note>
             </div>
@@ -866,22 +886,16 @@ defmodule LoopyardWeb.AgentLive do
             </ul>
             <.button phx-click="watch_link">Make a watch link</.button>
           </.setting>
+          <%!-- What is seldom wanted is a step away: the process, stopping it, archiving. --%>
+          <.setting
+            row="process"
+            label="Process"
+            value={if @status.phase == :idle, do: "Not running", else: "Running"}
+            navigate={~p"/agents/#{@id}/process"}
+            at={@at}
+          />
         </div>
-      </section>
-
-      <%!-- What is seldom wanted is a step away: the process, stopping it, archiving. --%>
-      <section class="pb-6">
-        <.rows>
-          <.row navigate={"/agents/#{@id}/process"} chevron id={"process-row-" <> @at}>
-            <span class={quiet_class()}>Process</span>
-            <:trail>
-              <span class="font-medium">
-                {if @status.phase == :idle, do: "Not running", else: "Running"}
-              </span>
-            </:trail>
-          </.row>
-        </.rows>
-      </section>
+      </.section>
     </div>
     """
   end
@@ -890,12 +904,12 @@ defmodule LoopyardWeb.AgentLive do
   defp watching([_]), do: "1 link"
   defp watching(links), do: "#{length(links)} links"
 
-  defp model_name(models, set, now) do
+  defp model_label(models, set, now) do
     cond do
-      set in [nil, ""] and is_binary(now) and now != "" -> "Default (#{now})"
+      set in [nil, ""] and is_binary(now) and now != "" -> "Default (#{model_name(now)})"
       set in [nil, ""] -> "Claude's default"
       model = Enum.find(models, &(&1.value == set)) -> model.name
-      true -> set
+      true -> model_name(set)
     end
   end
 

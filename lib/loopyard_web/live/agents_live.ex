@@ -305,12 +305,12 @@ defmodule LoopyardWeb.AgentsLive do
         <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center">
           <.folder_icon />
         </span>
-        <input
-          type="text"
+        <.input
           name="agent[folder]"
           value={@form["folder"]}
           aria-label="Folder"
-          class={[input_class(), "pl-10 font-mono"]}
+          literal
+          class="pl-10"
           placeholder="A path, or a few letters of a folder's name"
           autocomplete="off"
           autocapitalize="off"
@@ -336,7 +336,7 @@ defmodule LoopyardWeb.AgentsLive do
             phx-click="folder"
             phx-value-path={at}
             class={[
-              "focus-ring inline-flex min-h-11 items-center rounded-md px-1.5 font-mono md:min-h-8",
+              "focus-ring literal inline-flex min-h-11 items-center rounded-md px-1.5 md:min-h-8",
               hover_class()
             ]}
           >
@@ -361,8 +361,8 @@ defmodule LoopyardWeb.AgentsLive do
       <.rows :if={@place.mode == :search} id="found" class="mt-2">
         <.row :for={path <- @place.found} phx-click="folder" phx-value-path={path} chevron>
           <:icon><.folder_icon /></:icon>
-          <span class="font-medium">{Path.basename(path)}</span><span class={[
-            "pl-3 font-mono text-meta",
+          <span class="literal">{Path.basename(path)}</span><span class={[
+            "literal pl-3 text-meta",
             quiet_class()
           ]}>{Path.dirname(path)}</span>
         </.row>
@@ -370,11 +370,10 @@ defmodule LoopyardWeb.AgentsLive do
       </.rows>
       <p :if={@place.mode == :path} id="working-in" class="pt-3 text-body">
         <span :if={@place.allowed and @place.there}>
-          Claude will work in
-          <span class="font-mono font-semibold">{Folders.tilde(@place.full)}</span>
+          Claude will work in <span class="literal font-semibold">{Folders.tilde(@place.full)}</span>
         </span>
         <span :if={@place.allowed and not @place.there}>
-          <span class="font-mono font-semibold">{Folders.tilde(@place.full)}</span>
+          <span class="literal font-semibold">{Folders.tilde(@place.full)}</span>
           is not there yet. It is made when the agent is.
         </span>
         <span :if={not @place.allowed} class={tone_class(:bad)}>
@@ -382,14 +381,14 @@ defmodule LoopyardWeb.AgentsLive do
         </span>
       </p>
       <p :if={@used != []} class="flex flex-wrap items-center gap-2 pt-3">
-        <span class={["placard", quiet_class()]}>Used before</span>
+        <span class="placard">Used before</span>
         <button
           :for={folder <- @used}
           type="button"
           phx-click="folder"
           phx-value-path={folder}
           class={[
-            "focus-ring inline-flex min-h-11 items-center rounded-md px-2 font-mono text-meta md:min-h-8",
+            "focus-ring literal inline-flex min-h-11 items-center rounded-md px-2 text-meta md:min-h-8",
             inset_class(),
             hover_class()
           ]}
@@ -465,35 +464,35 @@ defmodule LoopyardWeb.AgentsLive do
   def render(assigns) do
     ~H"""
     <.shell active={:agents} socket={@socket} me={assigns[:me]} flash={@flash} title="Agents">
+      <:action>
+        <.link
+          navigate={if @accounts == [], do: ~p"/accounts/new", else: ~p"/agents/new"}
+          class={button_class(:primary)}
+        >
+          {if @accounts == [], do: "Add an account", else: "New agent"}
+        </.link>
+      </:action>
       <.note :if={@accounts == []} class="px-3">
         Start by adding a Claude account. Then make an agent: one conversation with Claude Code, working in a folder on this machine.
       </.note>
       <.note :if={@accounts != [] and @agents == []} class="px-3">
         No agents yet. An agent is one conversation with Claude Code, working in a folder on one of your accounts.
       </.note>
-      <.tiles :if={@agents == []}>
-        <.add_tile
-          to={if @accounts == [], do: ~p"/accounts/new", else: ~p"/agents/new"}
-          label={if @accounts == [], do: "Add an account", else: "New agent"}
-        />
-      </.tiles>
       <.section
         :for={{group, agents} <- by_group(@agents)}
         id={"group-" <> if(group == "", do: "none", else: group)}
         label={if group != "", do: group}
       >
         <.tiles>
-          <.strip
+          <.agent_tile
             :for={agent <- agents}
             to={~p"/agents/#{agent.id}"}
             name={agent.name}
             status={@statuses[agent.id]}
-            fields={[short_folder(agent.folder), account_name(@accounts, agent.account_id)]}
+            folder={short_folder(agent.folder)}
+            account={account_name(@accounts, agent.account_id)}
           />
         </.tiles>
-      </.section>
-      <.section :if={@agents != []}>
-        <.tiles><.add_tile to={~p"/agents/new"} label="New agent" /></.tiles>
       </.section>
       <%!-- A phone has no left column, where this otherwise lives. --%>
       <.section
@@ -504,9 +503,7 @@ defmodule LoopyardWeb.AgentsLive do
       >
         <.rows>
           <.row :for={{name, ids} <- @people} href={if name == assigns[:me], do: "/hello"}>
-            <:icon>
-              <span class={["h-2 w-2 rounded-full", lamp_class(:good)]} aria-hidden="true"></span>
-            </:icon>
+            <:icon><.lamp tone={:good} /></:icon>
             {name}
             <:trail>
               <span class={["text-meta", quiet_class()]}>

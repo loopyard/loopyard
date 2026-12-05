@@ -71,7 +71,8 @@ defmodule LoopyardWeb.RailLive do
 
   defp chime(nil, _now), do: nil
   defp chime(%{waiting: false}, %{waiting: true}), do: "ask"
-  defp chime(%{online: true}, %{online: false}), do: "trouble"
+  # A machine that drops and is back in a moment is not trouble.
+  defp chime(%{online: false, settling: true}, %{online: false, settling: false}), do: "trouble"
   defp chime(%{phase: :working}, %{phase: :ready, waiting: false}), do: "done"
   defp chime(_was, _now), do: nil
 
@@ -184,7 +185,7 @@ defmodule LoopyardWeb.RailLive do
               <.mark tone={tone} />
               <span class="min-w-0 flex-1">
                 <span class="block truncate leading-5">{agent.name}</span>
-                <span class={["block truncate text-meta font-normal leading-4", quiet_class()]}>
+                <span class={["block truncate text-meta leading-4", quiet_class()]}>
                   {doing}
                 </span>
               </span>
@@ -207,7 +208,7 @@ defmodule LoopyardWeb.RailLive do
 
     ~H"""
     <div class="flex items-center pb-1.5 pl-3 pr-1">
-      <h2 class={["placard min-w-0 flex-1 truncate", quiet_class()]}>{@label}</h2>
+      <h2 class="placard min-w-0 flex-1 truncate">{@label}</h2>
       <.link
         navigate={if @group == "", do: ~p"/agents/new", else: ~p"/agents/new?#{[group: @group]}"}
         title={if @group == "", do: "New agent", else: "New agent in " <> @group}
@@ -291,7 +292,7 @@ defmodule LoopyardWeb.RailLive do
     [
       "focus-ring flex min-h-11 items-center rounded-lg px-3 py-1 text-left text-body md:min-h-8",
       if(on,
-        do: "bg-black/10 font-medium dark:bg-white/15",
+        do: "bg-black/10 font-semibold dark:bg-white/15",
         else: hover_class()
       )
     ]

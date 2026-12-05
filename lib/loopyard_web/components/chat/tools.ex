@@ -6,8 +6,9 @@ defmodule LoopyardWeb.Chat.Tools do
   for gets the plain one: what it was given as names and values, and what it
   gave back as text.
 
-  One size inside: everything here is `text-meta`, mono where it is code or
-  output, sans where it is words. Nothing a tool printed is trusted: it is
+  Every renderer draws inside the same `panel`, so a tool card's padding and
+  spacing are one decision. Words are sans; only machine text (a command, a
+  path, code, what a command printed) is `.literal`. Nothing a tool printed is trusted: it is
   only ever interpolated, never marked safe, and output that is not text
   (an image read as bytes, a binary) is never printed.
   """
@@ -45,6 +46,14 @@ defmodule LoopyardWeb.Chat.Tools do
   def gist(%{input: %{"prompt" => text}}) when is_binary(text), do: text
   def gist(_), do: nil
 
+  @doc "Whether the line's gist is machine text: a command, a path or a pattern."
+  def literal_gist?(%{input: %{"description" => text}}) when is_binary(text), do: false
+  def literal_gist?(%{input: %{"command" => text}}) when is_binary(text), do: true
+  def literal_gist?(%{input: %{"file_path" => text}}) when is_binary(text), do: true
+  def literal_gist?(%{input: %{"notebook_path" => text}}) when is_binary(text), do: true
+  def literal_gist?(%{input: %{"pattern" => text}}) when is_binary(text), do: true
+  def literal_gist?(_), do: false
+
   # --- the body, by tool ---
 
   attr :item, :map, required: true
@@ -60,18 +69,21 @@ defmodule LoopyardWeb.Chat.Tools do
       )
 
     ~H"""
-    <div class="terminal max-h-96 overflow-y-auto rounded-b-lg bg-black/[.05] px-3 py-2 font-mono text-meta dark:bg-black/40">
-      <pre class="whitespace-pre-wrap break-words font-mono"><span class={prompt_class(@item.status)}>$ </span>{@command}</pre>
+    <.panel class="terminal literal rounded-b-lg bg-black/[.05] pt-2 dark:bg-black/40">
+      <pre class="whitespace-pre-wrap break-words"><span class={prompt_class(@item.status)}>$ </span>{@command}</pre>
       <p :if={@background} class={quiet_class()}># left running in the background</p>
       <pre
         :if={match?({:text, _}, @out)}
-        class={["whitespace-pre-wrap break-words pt-1 font-mono", terminal_out(@item.status)]}
+        class={[
+          "max-h-96 overflow-y-auto whitespace-pre-wrap break-words",
+          terminal_out(@item.status)
+        ]}
       >{elem(@out, 1)}</pre>
-      <p :if={match?({:binary, _}, @out)} class={["pt-1", quiet_class()]}>
+      <p :if={match?({:binary, _}, @out)} class={["font-sans", quiet_class()]}>
         {binary_line(@out)}
       </p>
       <span :if={@item.status == :running} class="terminal-cursor" aria-hidden="true"></span>
-    </div>
+    </.panel>
     """
   end
 
@@ -143,7 +155,7 @@ defmodule LoopyardWeb.Chat.Tools do
     ~H"""
     <.panel>
       <.path :if={@path} path={@path} note={@content && lines(@content)} />
-      <div :if={@edits != []} class="max-h-96 space-y-2 overflow-y-auto font-mono">
+      <div :if={@edits != []} class="literal max-h-96 space-y-2 overflow-y-auto">
         <div :for={{old, new} <- @edits}>
           <.diff_line :for={line <- diff_lines(old)} sign="-" line={line} />
           <.diff_line :for={line <- diff_lines(new)} sign="+" line={line} />
@@ -151,7 +163,7 @@ defmodule LoopyardWeb.Chat.Tools do
       </div>
       <pre
         :if={@content}
-        class="max-h-96 overflow-y-auto whitespace-pre-wrap break-words font-mono"
+        class="literal max-h-96 overflow-y-auto whitespace-pre-wrap break-words"
       >{clip(@content)}</pre>
       <.out value={@out} status={@item.status} />
     </.panel>
@@ -172,7 +184,7 @@ defmodule LoopyardWeb.Chat.Tools do
 
     ~H"""
     <.panel>
-      <p class="break-all font-mono">
+      <p class="literal break-all">
         {@pattern}<span :if={@where} class={quiet_class()}> in {@where}</span><span
           :if={@glob}
           class={quiet_class()}
@@ -194,7 +206,7 @@ defmodule LoopyardWeb.Chat.Tools do
 
     ~H"""
     <.panel>
-      <p :if={@type} class={["placard", quiet_class()]}>{@type}</p>
+      <p :if={@type} class="placard">{@type}</p>
       <p
         :if={@prompt}
         class={["max-h-48 overflow-y-auto whitespace-pre-wrap break-words", soft_class()]}
@@ -254,13 +266,16 @@ defmodule LoopyardWeb.Chat.Tools do
 
     ~H"""
     <.panel>
-      <dl :if={@pairs != []} class="space-y-1">
-        <div :for={{key, value} <- @pairs} class="flex min-w-0 gap-3">
-          <dt class={["w-24 flex-none break-words", quiet_class()]}>{key}</dt>
-          <dd class="max-h-48 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words font-mono">
+      <dl :if={@pairs != []} class="grid grid-cols-pairs items-baseline gap-x-3 gap-y-1">
+        <%= for {key, value, literal} <- @pairs do %>
+          <dt class={["break-words", quiet_class()]}>{key}</dt>
+          <dd class={[
+            "max-h-48 min-w-0 overflow-y-auto whitespace-pre-wrap break-words text-body",
+            literal && "literal"
+          ]}>
             {value}
           </dd>
-        </div>
+        <% end %>
       </dl>
       <.out value={@out} status={@item.status} />
     </.panel>
@@ -291,12 +306,14 @@ defmodule LoopyardWeb.Chat.Tools do
     """
   end
 
+  attr :class, :any, default: nil
   slot :inner_block, required: true
 
-  # The inside of the frame: on the frame's own fill, never a box of its own.
+  # The inside of the frame, the same for every tool: on the frame's own fill,
+  # never a box of its own, on the line's left edge.
   defp panel(assigns) do
     ~H"""
-    <div class="min-w-0 space-y-2 px-3 pb-3 text-meta">
+    <div class={["min-w-0 space-y-2 px-3 pb-3 text-meta", @class]}>
       {render_slot(@inner_block)}
     </div>
     """
@@ -315,7 +332,7 @@ defmodule LoopyardWeb.Chat.Tools do
     ~H"""
     <pre class={[
       "max-h-96 overflow-y-auto whitespace-pre-wrap break-words",
-      if(@words, do: "font-sans", else: "font-mono"),
+      !@words && "literal",
       @status == :error && tone_class(:bad),
       @class
     ]}>{@text}</pre>
@@ -335,8 +352,8 @@ defmodule LoopyardWeb.Chat.Tools do
 
   defp path(assigns) do
     ~H"""
-    <p class="break-all font-mono" title={@path}>
-      {short(@path, 3)}<span :if={@note} class={["font-sans", quiet_class()]}> · {@note}</span>
+    <p class="break-all" title={@path}>
+      <span class="literal">{short(@path, 3)}</span><span :if={@note} class={quiet_class()}> · {@note}</span>
     </p>
     """
   end
@@ -354,9 +371,9 @@ defmodule LoopyardWeb.Chat.Tools do
       target="_blank"
       rel="noopener noreferrer"
       title={@url}
-      class="focus-ring block break-all font-mono text-brand-iris dark:text-brand-iris-bright"
+      class="focus-ring literal block break-all text-brand-iris dark:text-brand-iris-bright"
     ><span class="font-semibold">{elem(@parts, 0)}</span><span class="opacity-70">{elem(@parts, 1)}</span></a>
-    <p :if={!@parts} class="break-all font-mono">{@url}</p>
+    <p :if={!@parts} class="literal break-all">{@url}</p>
     """
   end
 
@@ -500,10 +517,22 @@ defmodule LoopyardWeb.Chat.Tools do
     input
     |> Enum.reject(fn {_key, value} -> value in [nil, ""] or value == gist end)
     |> Enum.sort_by(fn {key, _} -> to_string(key) end)
-    |> Enum.map(fn {key, value} -> {to_string(key), value |> value() |> clip()} end)
+    |> Enum.map(fn {key, value} ->
+      {to_string(key), value |> value() |> clip(), literal?(to_string(key), value)}
+    end)
   end
 
   defp pairs(_, _), do: []
+
+  # A value is machine text when it is code (anything not a string is shown
+  # as JSON), or a path, a command or an address by its name or its look.
+  @literal_keys ~w(command cmd path file_path notebook_path cwd dir directory url pattern glob code script)
+
+  defp literal?(_key, value) when not is_binary(value), do: not is_number(value)
+  defp literal?(key, _value) when key in @literal_keys, do: true
+
+  defp literal?(_key, value),
+    do: String.starts_with?(value, ["/", "~/", "./", "http://", "https://"])
 
   defp value(value) when is_binary(value), do: value
 

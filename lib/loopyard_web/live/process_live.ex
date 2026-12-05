@@ -91,29 +91,29 @@ defmodule LoopyardWeb.ProcessLive do
       narrow
     >
       <:sub><.status status={@row.status} /></:sub>
-      <.tiles id="process-figures">
+      <.figures id="process-figures">
         <.annunciator label="Process" tone={@tone != :quiet && @tone}>
           {@word}
           <:note>{process_line(@row) || "Nothing to report"}</:note>
         </.annunciator>
-        <.annunciator label="Spent in 24 hours">
+        <.annunciator label="Spent, 24 h">
           {money(@row.spent.day)}
           <:note>{count(@row.spent.tokens)} tokens</:note>
         </.annunciator>
-      </.tiles>
+      </.figures>
       <.section label="What it is">
         <.facts
           id="process-facts"
           facts={[
-            {"Process id", @row.proc && to_string(@row.proc["os_pid"])},
+            {"Process id", @row.proc && to_string(@row.proc["os_pid"]), :literal},
             {"Started", started(@row)},
             {"Memory", @row.proc && memory(@row.proc["rss_kb"])},
             {"Children", children(@row)},
             {"Inside it", @row.going > 0 && "#{@row.going} running"},
             {"Machine", @machine && @machine.machine.name},
-            {"Folder", @row.agent.folder},
+            {"Folder", @row.agent.folder, :literal},
             {"Account", @account && @account.account.name},
-            {"Model", @row.model},
+            {"Model", @row.model && model_name(@row.model)},
             {"Context", context(@row.meter)}
           ]}
         />

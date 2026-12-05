@@ -64,28 +64,16 @@ defmodule LoopyardWeb.PortsLive do
           Agents started by an older runner cannot, until that runner is started again.
         </.note>
       </div>
-      <div :if={@ports != []}>
-        <div
-          class={["placard hidden grid-cols-12 gap-x-4 px-4 pb-1.5 2xl:grid", quiet_class()]}
-          aria-hidden="true"
-        >
-          <span class="col-span-3">Port</span>
-          <span class="col-span-3">Agent</span>
-          <span class="col-span-2">Machine</span>
-          <span class="col-span-2">Process</span>
-          <span class="col-span-2">State</span>
-        </div>
-        <ul id="ports" class="grid gap-2 lg:grid-cols-2 2xl:grid-cols-1 2xl:gap-px">
-          <.port_row
-            :for={port <- @ports}
-            port={port}
-            host={@host}
-            agent={@agents[port.agent_id]}
-            status={@statuses[port.agent_id] || %{}}
-            m={@machines[port.machine_id]}
-          />
-        </ul>
-      </div>
+      <.tiles :if={@ports != []} id="ports">
+        <.port_tile
+          :for={port <- @ports}
+          port={port}
+          host={@host}
+          agent={@agents[port.agent_id]}
+          status={@statuses[port.agent_id] || %{}}
+          m={@machines[port.machine_id]}
+        />
+      </.tiles>
     </.shell>
     """
   end
@@ -96,37 +84,28 @@ defmodule LoopyardWeb.PortsLive do
   attr :status, :map, required: true
   attr :m, :map, required: true
 
-  defp port_row(assigns) do
+  # A port as a tile: its address, opened in a new window, whether its
+  # machine is attached, what it is and what listens there, and its agent and
+  # machine.
+  defp port_tile(assigns) do
     {word, tone} = status_words(assigns.status)
     assigns = assign(assigns, word: word, tone: tone)
 
     ~H"""
-    <li
+    <.tile
       id={"port-#{@port.listen}"}
-      class={[
-        "grid min-w-0 grid-cols-2 content-start gap-x-4 gap-y-3 rounded-lg px-4 py-3",
-        "2xl:grid-cols-12 2xl:items-center 2xl:rounded-none 2xl:first:rounded-t-lg 2xl:last:rounded-b-lg",
-        surface_class()
-      ]}
+      href={"http://#{@host}:#{@port.listen}/"}
+      title={"#{@host}:#{@port.listen}"}
+      literal
     >
-      <div class="col-span-2 min-w-0 2xl:col-span-3">
-        <a
-          href={"http://#{@host}:#{@port.listen}/"}
-          target="_blank"
-          rel="noopener"
-          class={[
-            "focus-ring data inline-flex min-h-11 items-center gap-1.5 text-lead font-semibold hover:underline md:min-h-0",
-            tone_class(:live)
-          ]}
-        >
-          {@host}:{@port.listen} <span aria-hidden="true">↗</span>
-        </a>
-        <p class={["truncate text-meta", quiet_class()]}>
-          {@port.name || "Port #{@port.port}"} · port {@port.port} there
-        </p>
-      </div>
-      <div class="col-span-2 min-w-0 2xl:col-span-3">
-        <p class={["placard 2xl:sr-only", quiet_class()]}>Agent</p>
+      <:state><.attached m={@m} /></:state>
+      <:line>{@port.name || "Port #{@port.port}"} · port {@port.port} there</:line>
+      <:line>
+        <span :if={@port.command} class="literal">{@port.command}</span><span :if={!@port.command}>Not known</span><span :if={
+          @port.pid
+        }> · pid <span class="literal">{@port.pid}</span></span>
+      </:line>
+      <:foot>
         <.chip
           :if={@agent}
           to={~p"/agents/#{@agent.id}"}
@@ -134,26 +113,13 @@ defmodule LoopyardWeb.PortsLive do
           tone={@tone}
           state={@word}
         />
-      </div>
-      <div class="min-w-0 2xl:col-span-2">
-        <p class={["placard 2xl:sr-only", quiet_class()]}>Machine</p>
-        <.link
-          navigate={~p"/machines/#{@port.machine_id}"}
-          class="focus-ring flex min-h-11 min-w-0 items-center text-body hover:underline md:min-h-0"
-        >
-          <span class="truncate">{@m.machine.name}</span>
-        </.link>
-      </div>
-      <div class="min-w-0 2xl:col-span-2">
-        <p class={["placard 2xl:sr-only", quiet_class()]}>Process</p>
-        <p class="truncate text-body">
-          {@port.command || "Not known"}<span :if={@port.pid} class={quiet_class()}> · {@port.pid}</span>
-        </p>
-      </div>
-      <div class="col-span-2 min-w-0 2xl:col-span-2">
-        <.attached m={@m} />
-      </div>
-    </li>
+        <.chip
+          to={~p"/machines/#{@port.machine_id}"}
+          label={@m.machine.name}
+          tone={if @m.attached, do: :good, else: :bad}
+        />
+      </:foot>
+    </.tile>
     """
   end
 end
