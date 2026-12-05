@@ -701,6 +701,7 @@ defmodule LoopyardWeb.AgentLive do
     assigns =
       assign(assigns,
         account: account,
+        groups: Agents.groups(),
         windows: if(account, do: Accounts.windows(account), else: []),
         used:
           [
@@ -799,16 +800,42 @@ defmodule LoopyardWeb.AgentLive do
             editing={@editing}
             at={@at}
           >
-            <form phx-submit="rename" class="flex gap-2">
+            <%!-- The groups there are, one press each; then a box for a new one. --%>
+            <form
+              :if={@groups != [] or @agent.group}
+              id={"groups-" <> @at}
+              phx-submit="rename"
+              class="flex flex-wrap gap-2 pb-4"
+            >
+              <input type="hidden" name="name" value={@agent.name} />
+              <.button
+                :for={group <- @groups}
+                type="submit"
+                name="group"
+                value={group}
+                kind={if group == @agent.group, do: :primary, else: :plain}
+              >
+                {group}
+              </.button>
+              <.button
+                type="submit"
+                name="group"
+                value=""
+                kind={if @agent.group, do: :plain, else: :primary}
+              >
+                None
+              </.button>
+            </form>
+            <form id={"group-new-" <> @at} phx-submit="rename" class="flex gap-2">
               <input type="hidden" name="name" value={@agent.name} />
               <.input
                 name="group"
-                value={@agent.group}
-                aria-label="Group"
-                placeholder="A word to file it under"
+                value=""
+                aria-label="New group"
+                placeholder="A new group"
                 autocomplete="off"
               />
-              <.button type="submit" kind={:primary}>Save</.button>
+              <.button type="submit">Add</.button>
             </form>
           </.setting>
           <.setting

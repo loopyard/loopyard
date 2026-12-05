@@ -109,6 +109,28 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "shop"
   end
 
+  test "an agent is filed under a group there already with one press, or under a new one",
+       %{conn: conn} = ctx do
+    agent(ctx, %{"name" => "billing", "group" => "shop"})
+    agent = agent(ctx, %{"name" => "loose"})
+    {:ok, view, _html} = live(conn, "/agents/#{agent.id}")
+
+    view |> element("#setting-group-side") |> render_click()
+    assert has_element?(view, ~s|#groups-side button[name="group"][value="shop"]|)
+    view |> form("#groups-side") |> render_submit(%{"group" => "shop"})
+    assert Agents.get(agent.id).group == "shop"
+
+    view |> element("#setting-group-side") |> render_click()
+    view |> form("#group-new-side", %{group: "ops"}) |> render_submit()
+    assert Agents.get(agent.id).group == "ops"
+    assert Agents.get(agent.id).name == "loose"
+
+    view |> element("#setting-group-side") |> render_click()
+    assert has_element?(view, ~s|#groups-side button[value="ops"]|)
+    view |> form("#groups-side") |> render_submit(%{"group" => ""})
+    assert Agents.get(agent.id).group == nil
+  end
+
   test "the ports page says how ports get there, then lists one that opens it; so does its agent's page",
        %{conn: conn} = ctx do
     {:ok, view, html} = live(conn, "/ports")
