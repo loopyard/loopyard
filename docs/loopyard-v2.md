@@ -557,7 +557,11 @@ left, and an optional column on the right (from 1280 px up) for what the page
 is about or what is added there. The whole page is one screen tall and each
 column scrolls inside itself. Below 1280 px a shell's right column goes under
 the page, and an agent's is behind its ⋯ button; below 768 px there is no
-rail: the five places are across the top, and an agent's page has a ‹ back.
+rail: its home page (`/`) opens with Fleet, Accounts, Machines and Ports as
+four large buttons, each with a line on how it stands, over the agents; every
+other page has ‹ Home across the top, and an agent's page has a ‹ back. (It
+used to be five words across the top; Brad, 2026-12-05: "sucks on mobile",
+make it a home screen of big buttons.)
 Lists of agents, accounts and machines are tiles in a grid that takes more
 columns as the screen widens. Buttons and inputs are 44 px tall on a phone
 and 36 px from 768 px up.

@@ -27,6 +27,8 @@ defmodule LoopyardWeb.UI do
     default: false,
     doc: "the title is the name of the one thing the page is about"
 
+  attr :home, :boolean, default: false, doc: "this page is where a phone starts from"
+  attr :facts, :map, default: %{}, doc: "on the home page: a line under each place, by its key"
   attr :back, :string, default: nil, doc: "the page this one is inside, for the ‹ above the title"
   attr :back_label, :string, default: nil, doc: "that page's name"
   slot :action, doc: "at the end of the title's line"
@@ -37,8 +39,9 @@ defmodule LoopyardWeb.UI do
   @doc """
   A page of places. The same frame as `focus`: the rail on the left from a
   tablet's width up, the page in the middle filling what is left, and on a
-  wide screen an optional column on the right. A phone has the five places
-  across the top instead of the rail. The page's way back and its title are
+  wide screen an optional column on the right. A phone has no rail: its home
+  page opens with the places as large buttons, and every other page has the
+  way back to it across the top. The page's way back and its title are
   the frame's; what follows is the page's own.
   """
   def shell(assigns) do
@@ -46,19 +49,53 @@ defmodule LoopyardWeb.UI do
     <div class="flex h-dvh">
       <.rail socket={@socket} me={@me} active={@active} />
       <div class="flex min-w-0 flex-1 flex-col">
+        <%!-- A phone's bar: Loopyard's name on the home page, the way back to
+        it everywhere else. It starts on the titles' edge. --%>
         <header class="z-20 flex-none bg-brand-paper safe-area-top md:hidden dark:bg-brand-ink">
-          <nav class="flex h-14 items-center justify-between px-1.5" aria-label="Loopyard">
-            <.place to="/" on={@active == :agents}>Agents</.place>
-            <.place to="/fleet" on={@active == :fleet}>Fleet</.place>
-            <.place to="/accounts" on={@active == :accounts}>Accounts</.place>
-            <.place to="/machines" on={@active == :machines}>Machines</.place>
-            <.place to="/ports" on={@active == :ports}>Ports</.place>
-          </nav>
+          <div class="flex min-h-14 items-center px-6">
+            <span :if={@home} class="inline-flex min-h-11 items-center gap-2">
+              <Brand.mark class="h-6 w-6" />
+              <span class="text-lead font-semibold">Loopyard</span>
+            </span>
+            <.link
+              :if={!@home}
+              navigate="/"
+              class="focus-ring tap-target inline-flex min-h-11 items-center gap-2"
+            >
+              <span class={["text-lead", quiet_class()]} aria-hidden="true">‹</span>
+              <Brand.mark class="h-6 w-6" />
+              <span class="text-body font-semibold">Home</span>
+            </.link>
+          </div>
         </header>
         <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain xl:flex xl:overflow-hidden">
           <main class="min-w-0 px-3 pb-10 pt-6 md:px-6 xl:flex-1 xl:overflow-y-auto">
             <div class={@narrow && "max-w-2xl"}>
               <.flash_line flash={@flash} />
+              <%!-- A phone's home: each place as a button big enough to hit
+              without looking, with one line on how it stands. --%>
+              <nav :if={@home} class="grid grid-cols-2 gap-2 pb-10 md:hidden" aria-label="Places">
+                <.link
+                  :for={{key, name, to, drawing} <- Enum.reject(places(), &(elem(&1, 0) == "agents"))}
+                  navigate={to}
+                  class={["focus-ring flex flex-col gap-3 rounded-xl p-4", surface_link_class()]}
+                >
+                  <svg
+                    class={["h-6 w-6", tone_class(:live)]}
+                    viewBox="0 0 20 20"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path fill-rule="evenodd" clip-rule="evenodd" d={drawing} />
+                  </svg>
+                  <span>
+                    <span class="block text-lead font-semibold">{name}</span>
+                    <span class={["block truncate text-meta", quiet_class()]}>
+                      {@facts[key]}
+                    </span>
+                  </span>
+                </.link>
+              </nav>
               <p :if={@back} class="px-3 pb-2 text-meta">
                 <.link navigate={@back} class={[quiet_class(), "hover:underline"]}>
                   ‹ {@back_label}
@@ -96,6 +133,23 @@ defmodule LoopyardWeb.UI do
     </div>
     """
   end
+
+  # Each place: its key, its name, where it is, and its drawing (20 by 20).
+  @places [
+    {"agents", "Overview", "/",
+     "M3 4.5A1.5 1.5 0 0 1 4.5 3h3A1.5 1.5 0 0 1 9 4.5v3A1.5 1.5 0 0 1 7.5 9h-3A1.5 1.5 0 0 1 3 7.5v-3Zm8 0A1.5 1.5 0 0 1 12.5 3h3A1.5 1.5 0 0 1 17 4.5v3A1.5 1.5 0 0 1 15.5 9h-3A1.5 1.5 0 0 1 11 7.5v-3Zm-8 8A1.5 1.5 0 0 1 4.5 11h3A1.5 1.5 0 0 1 9 12.5v3A1.5 1.5 0 0 1 7.5 17h-3A1.5 1.5 0 0 1 3 15.5v-3Zm8 0a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-3Z"},
+    {"fleet", "Fleet", "/fleet",
+     "M3 11a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5Zm5.5-4a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1V7ZM14 4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2Z"},
+    {"accounts", "Accounts", "/accounts",
+     "M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6.5 6.2c0-2.9 2.9-4.7 6.5-4.7s6.5 1.8 6.5 4.7c0 .4-.4.8-.8.8H4.3c-.4 0-.8-.4-.8-.8Z"},
+    {"machines", "Machines", "/machines",
+     "M3.5 4A1.5 1.5 0 0 0 2 5.5v7A1.5 1.5 0 0 0 3.5 14H8v1.5H6.5a.75.75 0 0 0 0 1.5h7a.75.75 0 0 0 0-1.5H12V14h4.5a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 16.5 4h-13Z"},
+    {"ports", "Ports", "/ports",
+     "M8.5 2.75a.75.75 0 0 0-1.5 0V5h-.5A1.5 1.5 0 0 0 5 6.5V9a5 5 0 0 0 4.25 4.94v3.31a.75.75 0 0 0 1.5 0v-3.31A5 5 0 0 0 15 9V6.5A1.5 1.5 0 0 0 13.5 5H13V2.75a.75.75 0 0 0-1.5 0V5h-3V2.75Z"}
+  ]
+
+  @doc "The places, in order: the rail lists them, a phone's home page shows them as buttons."
+  def places, do: @places
 
   attr :socket, :any, required: true
   attr :me, :any, default: nil
@@ -272,25 +326,6 @@ defmodule LoopyardWeb.UI do
         </li>
       </ul>
     </div>
-    """
-  end
-
-  attr :to, :string, required: true
-  attr :on, :boolean, default: false
-  slot :inner_block, required: true
-
-  defp place(assigns) do
-    ~H"""
-    <.link
-      navigate={@to}
-      aria-current={@on && "page"}
-      class={[
-        "focus-ring inline-flex min-h-11 items-center px-1.5 text-body",
-        if(@on, do: "font-semibold text-brand-iris dark:text-brand-iris-bright", else: soft_class())
-      ]}
-    >
-      {render_slot(@inner_block)}
-    </.link>
     """
   end
 

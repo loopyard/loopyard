@@ -27,6 +27,7 @@ defmodule LoopyardWeb.AgentsLive do
       Agents.subscribe()
       Accounts.subscribe()
       Machines.subscribe()
+      Loopyard.Ports.subscribe()
       LoopyardWeb.Presence.subscribe()
     end
 
@@ -184,9 +185,32 @@ defmodule LoopyardWeb.AgentsLive do
       statuses: Map.new(agents, &{&1.id, Agents.status(&1)}),
       accounts: Accounts.list(),
       machines: Machines.list(),
-      groups: Agents.groups()
+      groups: Agents.groups(),
+      ports: Loopyard.Ports.list()
     )
   end
+
+  # One line under each place on a phone's home page: how it stands now.
+  defp standing(assigns) do
+    states = Map.values(assigns.statuses)
+    asking = Enum.count(states, &(&1[:waiting] == true))
+    working = Enum.count(states, &(&1[:phase] == :working))
+
+    %{
+      "fleet" =>
+        cond do
+          asking > 0 -> "#{asking} #{if asking == 1, do: "needs", else: "need"} you"
+          working > 0 -> "#{working} working"
+          true -> "All quiet"
+        end,
+      "accounts" => count(assigns.accounts, "account"),
+      "machines" => count(assigns.machines, "machine"),
+      "ports" => if(assigns.ports == [], do: "None open", else: "#{length(assigns.ports)} open")
+    }
+  end
+
+  defp count([_], word), do: "1 " <> word
+  defp count(list, word), do: "#{length(list)} #{word}s"
 
   defp first_id([first | _]), do: first.id
   defp first_id([]), do: nil
@@ -463,7 +487,15 @@ defmodule LoopyardWeb.AgentsLive do
 
   def render(assigns) do
     ~H"""
-    <.shell active={:agents} socket={@socket} me={assigns[:me]} flash={@flash} title="Agents">
+    <.shell
+      active={:agents}
+      socket={@socket}
+      me={assigns[:me]}
+      flash={@flash}
+      title="Agents"
+      home
+      facts={standing(assigns)}
+    >
       <:action>
         <.link
           navigate={if @accounts == [], do: ~p"/accounts/new", else: ~p"/agents/new"}
