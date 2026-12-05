@@ -485,6 +485,11 @@ defmodule LoopyardWeb.AgentLive do
         Nothing yet. Claude starts in <span class="literal">{@agent.folder}</span>
         when you send the first message.
       </.items>
+      <.waiting
+        :if={@queued != [] or @status.phase == :working}
+        queued={@queued}
+        working={@status.phase == :working}
+      />
       <:foot>
         <form
           id="composer"
@@ -495,11 +500,6 @@ defmodule LoopyardWeb.AgentLive do
           class="flex-none border-t border-black/10 bg-brand-paper pb-safe dark:border-white/10 dark:bg-brand-ink"
         >
           <div class="mx-auto max-w-3xl px-3 md:px-6">
-            <.waiting
-              :if={@queued != [] or @status.phase == :working}
-              queued={@queued}
-              working={@status.phase == :working}
-            />
             <div :if={@uploads.images.entries != []} class="flex flex-wrap gap-2 pt-2">
               <div :for={entry <- @uploads.images.entries} class="relative">
                 <.live_img_preview entry={entry} class="h-16 w-16 rounded-lg object-cover" />
@@ -527,8 +527,8 @@ defmodule LoopyardWeb.AgentLive do
               {upload_error(error)}
             </p>
             <%!-- The whole bar is the box: a paperclip, what is typed, and a quiet
-            arrow. Nothing here is filled, and Stop is not here at all (see
-            `waiting`), so the one thing next to the words is Send. Images can
+            arrow. Nothing here is filled, and neither Stop nor what waits to be
+            sent is here (see `waiting`): the one thing next to the words is Send. Images can
             be dropped anywhere in the conversation (see `focus`). --%>
             <div class="flex items-end gap-1 py-1">
               <label
@@ -594,73 +594,76 @@ defmodule LoopyardWeb.AgentLive do
   attr :queued, :list, required: true
   attr :working, :boolean, required: true
 
-  # The line over the message box while Claude works or messages wait. Stop
-  # is at its left end, as far from Send as the bar allows, and in words, so
-  # it is not pressed for Send. What waits is listed under it, oldest first,
-  # in the page's own quiet voice: "Send now" hands all of it to Claude as
-  # one message, and each row can be taken back.
+  # The end of the conversation while Claude works: a line that says so, with
+  # Stop at its far end (nowhere near Send), and under it what has been typed
+  # and not yet sent, each where it will land when it is. A waiting message
+  # is a fainter copy of a said one: it is not said yet. Each can be taken back;
+  # "Send now" hands all of them to Claude as one message.
   defp waiting(assigns) do
     ~H"""
-    <section id="queue" aria-label="Waiting to send">
-      <div class="flex min-h-11 items-center gap-2 md:min-h-9">
+    <section id="queue" class="space-y-4 pt-4" aria-label="Waiting to send">
+      <div :if={@working} class="flex items-center gap-2">
+        <span class={["text-meta", quiet_class()]}>Claude is working</span>
+        <span class="flex-1"></span>
         <button
-          :if={@working}
           type="button"
           phx-click="interrupt"
           title="Stop what Claude is doing"
           class={[
-            "focus-ring -ml-2 inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-body md:min-h-9",
+            "focus-ring tap-target -mr-2 inline-flex min-h-9 items-center gap-2 rounded-lg px-2 text-meta",
             tone_class(:bad),
             "hover:bg-brand-rose/10"
           ]}
         >
           <span aria-hidden="true" class="h-2.5 w-2.5 rounded-sm bg-current"></span> Stop
         </button>
-        <span class="flex-1"></span>
-        <span :if={@queued != []} class={["placard", quiet_class()]}>
-          Waiting · {length(@queued)}
-        </span>
+      </div>
+      <div
+        :for={item <- @queued}
+        id={"q-#{item.n}"}
+        class="rounded-xl bg-brand-iris-wash/50 px-4 py-3 dark:bg-brand-iris-wash-dark/50"
+      >
         <button
-          :if={@queued != []}
+          type="button"
+          phx-click="unsend"
+          phx-value-n={item.n}
+          aria-label="Remove"
+          title="Remove"
+          class={[
+            "focus-ring tap-target float-right -mr-2 -mt-1 ml-2 inline-flex h-8 w-8 items-center justify-center rounded-full",
+            faint_class(),
+            hover_class()
+          ]}
+        >
+          <svg
+            class="h-3.5 w-3.5"
+            viewBox="0 0 14 14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" />
+          </svg>
+        </button>
+        <p class={["placard pb-1", quiet_class()]}>Waiting</p>
+        <p class={["whitespace-pre-wrap break-words text-body", soft_class()]} phx-no-format>{if item.text == "", do: "Images", else: item.text}</p>
+      </div>
+      <div :if={@queued != []} class="flex justify-end">
+        <button
           type="button"
           phx-click="send_now"
           phx-value-n={hd(@queued).n}
           class={[
-            "focus-ring -mr-2 inline-flex min-h-11 items-center rounded-lg px-2 text-body md:min-h-9",
+            "focus-ring tap-target -mr-2 inline-flex min-h-9 items-center rounded-lg px-2 text-meta",
             tone_class(:live),
             "hover:bg-brand-iris/10"
           ]}
         >
-          Send now
+          Send {if length(@queued) == 1, do: "it", else: "these"} now
         </button>
       </div>
-      <ul :if={@queued != []} class="max-h-48 space-y-px overflow-y-auto pb-1">
-        <li :for={item <- @queued} id={"q-#{item.n}"} class="flex min-h-11 items-center md:min-h-9">
-          <span class={["min-w-0 grow truncate text-body", soft_class()]}>
-            {if item.text == "", do: "Images", else: item.text}
-          </span>
-          <button
-            type="button"
-            phx-click="unsend"
-            phx-value-n={item.n}
-            aria-label="Remove"
-            title="Remove"
-            class={[round_class(), "-mr-3.5", faint_class(), hover_class()]}
-          >
-            <svg
-              class="h-3.5 w-3.5"
-              viewBox="0 0 14 14"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" />
-            </svg>
-          </button>
-        </li>
-      </ul>
     </section>
     """
   end

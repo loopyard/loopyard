@@ -606,10 +606,14 @@ for pages about one thing: an agent, an account, a machine.
 **The message box is the whole bottom bar, and it is quiet.** One line under
 a rule: a paperclip (images can also be dropped anywhere in the conversation),
 the words, and an unfilled arrow that sends. Nothing in it is filled or
-boxed. Stop is not beside Send: while Claude works it is a word at the left
-end of the line above, where what waits to be sent is listed in the page's
-own grey. (Brad, 2026-12-05: the filled Send beside a red Stop and a boxed
-tray was "brutal"; V1's calm arrow was the model.) A message sent while Claude is working is
+boxed, and nothing else is in the bar. While Claude works, the end of the
+conversation says so in one grey line with Stop at its far end, which is
+where V1 kept it: nowhere near Send. What has been typed and not yet sent
+is shown under that line, where it will land, as fainter copies of a sent
+message marked Waiting, each with a cross to take it back and one "Send
+these now" after the last. There is no tray over the box. (Brad,
+2026-12-05: a filled Send beside a red Stop was "brutal", and a tray of
+rows over the box "clunky as hell"; V1's calm arrow was the model.) A message sent while Claude is working is
 written to it at once and Claude takes it in at its next step, so there is
 nothing to take back and no cross on it.
 
@@ -715,7 +719,7 @@ on the far side, and whether the machine is attached. An agent's own page
 lists its ports in the side column.
 
 **What waits goes together.** Messages typed while Claude works sit in a
-tray over the message box, each with an X to take it back and one Send now
+list at the end of the conversation, each with an X to take it back and one Send now
 for the lot. When the turn ends (or Send now is pressed) everything waiting
 is handed to Claude as one message, so it is one turn however many times
 send was pressed; in the conversation they stay separate messages, placed
