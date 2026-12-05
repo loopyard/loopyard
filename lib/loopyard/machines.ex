@@ -166,6 +166,14 @@ defmodule Loopyard.Machines do
   @doc "A runner for `id` spoke vocabulary version `wire`, not ours, and was refused."
   def turned_away(id, wire), do: GenServer.cast(__MODULE__, {:turned_away, id, wire})
 
+  @doc "The process holding the link to a machine's runner, or nil when none is attached."
+  def runner(id) do
+    case live(id) do
+      %{pid: pid} -> pid
+      nil -> nil
+    end
+  end
+
   @doc "Send a term to a machine's runner. `:offline` when none is attached."
   def send_to(id, term) do
     case live(id) do

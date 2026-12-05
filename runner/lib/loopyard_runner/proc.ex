@@ -79,6 +79,16 @@ defmodule LoopyardRunner.Proc do
     :exit, _ -> nil
   end
 
+  @doc "The OS pid of process `id` while it runs; nil when it is not here or has ended."
+  def os_pid(id) do
+    case Registry.lookup(LoopyardRunner.Registry, id) do
+      [{pid, _}] -> GenServer.call(pid, :os_pid, 2_000)
+      _ -> nil
+    end
+  catch
+    :exit, _ -> nil
+  end
+
   @doc "A vitals row, or nil."
   def vitals(pid) do
     GenServer.call(pid, :vitals, 2_000)
@@ -166,6 +176,9 @@ defmodule LoopyardRunner.Proc do
 
   @impl true
   def handle_call(:row, _from, state), do: {:reply, {state.id, state.seq, state.os_pid}, state}
+
+  def handle_call(:os_pid, _from, state),
+    do: {:reply, if(state.exited or state.os_pid == 0, do: nil, else: state.os_pid), state}
 
   def handle_call(:vitals, _from, state) do
     row = %{
@@ -307,6 +320,7 @@ defmodule LoopyardRunner.Proc do
 
     state = emit(state, {:exit, status, stderr_tail(state.stderr)})
     File.rm(state.stderr)
+    LoopyardRunner.Ports.proc_ended(state.id)
     Process.send_after(self(), :linger_over, @linger_ms)
     %{state | exited: true, tree: []}
   end

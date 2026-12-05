@@ -56,6 +56,16 @@ defmodule LoopyardWeb.RunnerSocket do
   # Nothing is accepted from a runner that has not said hello.
   defp receive_term(_term, %{attached: false} = state), do: {:ok, state}
 
+  defp receive_term(port, state) when elem(port, 0) in [:ports, :port_opened, :port_closed] do
+    Loopyard.Ports.from_runner(state.machine, port)
+    {:ok, state}
+  end
+
+  defp receive_term(tunnel, state) when elem(tunnel, 0) in [:tcp_data, :tcp_ack, :tcp_close] do
+    Loopyard.Ports.tunnel(state.machine, tunnel)
+    {:ok, state}
+  end
+
   defp receive_term({:vitals, report}, state) do
     Machines.vitals(state.machine, report)
     {:ok, state}

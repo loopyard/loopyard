@@ -37,7 +37,7 @@ defmodule LoopyardWeb.UI do
   @doc """
   A page of places. The same frame as `focus`: the rail on the left from a
   tablet's width up, the page in the middle filling what is left, and on a
-  wide screen an optional column on the right. A phone has the four places
+  wide screen an optional column on the right. A phone has the five places
   across the top instead of the rail. The page's way back and its title are
   the frame's; what follows is the page's own.
   """
@@ -52,6 +52,7 @@ defmodule LoopyardWeb.UI do
             <.place to="/fleet" on={@active == :fleet}>Fleet</.place>
             <.place to="/accounts" on={@active == :accounts}>Accounts</.place>
             <.place to="/machines" on={@active == :machines}>Machines</.place>
+            <.place to="/ports" on={@active == :ports}>Ports</.place>
           </nav>
         </header>
         <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain xl:flex xl:overflow-hidden">
@@ -248,7 +249,7 @@ defmodule LoopyardWeb.UI do
       navigate={@to}
       aria-current={@on && "page"}
       class={[
-        "focus-ring inline-flex min-h-11 items-center px-3 text-body",
+        "focus-ring inline-flex min-h-11 items-center px-2 text-body",
         if(@on, do: "font-semibold text-brand-iris dark:text-brand-iris-bright", else: soft_class())
       ]}
     >

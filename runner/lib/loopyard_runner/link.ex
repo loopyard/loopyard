@@ -16,7 +16,7 @@ defmodule LoopyardRunner.Link do
   require Logger
 
   alias Loopyard.Wire
-  alias LoopyardRunner.{OS, Peek, Proc, Procs}
+  alias LoopyardRunner.{OS, Peek, Ports, Proc, Procs}
 
   @ping_ms 15_000
   # Nothing heard for this long (pongs included) means the link is dead even
@@ -139,6 +139,9 @@ defmodule LoopyardRunner.Link do
 
         %{state | conn: conn, ws: ws, heard_at: now(), up_at: now(), said: nil}
         |> send_term({:hello, state.machine, Wire.version(), Procs.rows(), state.facts})
+        # The ports open now, for a mothership that has just started or that
+        # missed what was said while the link was down.
+        |> send_term({:ports, Ports.rows()})
 
       {:error, conn, _reason} ->
         retry(%{state | conn: conn}, refused(state.status))
@@ -202,6 +205,30 @@ defmodule LoopyardRunner.Link do
     %{state | said: why, backoff: @backoff_max, up_at: nil}
   end
 
+  defp act({:port_ready, id, port, urls}, state) do
+    Ports.ready(id, port, urls)
+    state
+  end
+
+  defp act({:port_refused, id, port, why}, state) do
+    Ports.refused(id, port, why)
+    state
+  end
+
+  defp act({:tcp_open, conn, id, port}, state) do
+    case Ports.tcp_open(conn, id, port) do
+      :absent -> send_term(state, {:tcp_close, conn})
+      _answered -> state
+    end
+  end
+
+  defp act(tunnel, state) when elem(tunnel, 0) in [:tcp_data, :tcp_ack, :tcp_close] do
+    case Ports.tunnel(tunnel) do
+      :ok -> state
+      :closed -> send_term(state, {:tcp_close, elem(tunnel, 1)})
+    end
+  end
+
   defp gone(:gone, id, state), do: send_term(state, {:gone, id})
   defp gone(_ok, _id, state), do: state
 
@@ -228,6 +255,7 @@ defmodule LoopyardRunner.Link do
   # is tried less and less often.
   defp drop(state, why) do
     Logger.warning("runner: link down (#{why}); processes keep running")
+    Ports.link_down()
     steady? = state.up_at != nil and now() - state.up_at > @steady_ms
     retry(%{state | up_at: nil, backoff: if(steady?, do: @backoff_min, else: state.backoff)}, nil)
   end
@@ -258,12 +286,19 @@ defmodule LoopyardRunner.Link do
   # What the runner says about itself in `hello`. The folders it may start
   # processes in ride along as "roots", so the vocabulary is unchanged and an
   # older mothership simply does not read them.
+  #
+  # How to start this runner's Loopyard tools for a process rides along the
+  # same way, as "mcp": the program and its arguments, to which the
+  # mothership adds `--agent <proc>`. A runner that cannot offer them
+  # (one used as a library) leaves it out, and its processes get none.
   defp facts do
-    case LoopyardRunner.roots() do
-      nil -> OS.facts()
-      roots -> Map.put(OS.facts(), "roots", roots)
-    end
+    OS.facts()
+    |> put_fact("roots", LoopyardRunner.roots())
+    |> put_fact("mcp", LoopyardRunner.mcp())
   end
+
+  defp put_fact(facts, _key, nil), do: facts
+  defp put_fact(facts, key, value), do: Map.put(facts, key, value)
 
   defp now, do: System.monotonic_time(:millisecond)
 end

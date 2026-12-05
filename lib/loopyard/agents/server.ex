@@ -711,12 +711,12 @@ defmodule Loopyard.Agents.Server do
   end
 
   defp spec(agent, token) do
-    home =
-      Enum.find_value(Machines.list(), fn m ->
-        m.machine.id == agent.machine_id && m.facts["home"]
+    facts =
+      Enum.find_value(Machines.list(), %{}, fn m ->
+        m.machine.id == agent.machine_id && m.facts
       end)
 
-    Claude.start_spec(agent, token, home)
+    Claude.start_spec(agent, token, facts["home"], {facts["mcp"], Agents.proc_id(agent)})
   end
 
   defp exited(state, status, tail) do

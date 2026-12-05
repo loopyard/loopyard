@@ -4,7 +4,7 @@ The one place for what Loopyard 2 is, why it is built this way, what has been
 measured, and what to do next. Read this first, then check the code and tests it
 links to. Update it in the same change as anything that makes it untrue.
 
-Last updated: 2026-12-01.
+Last updated: 2026-12-04.
 
 ## What it is for
 
@@ -45,7 +45,7 @@ It is one command now. `loopyard server start` runs it from a single 12 MB file
 that holds the program and its Erlang runtime; `loopyard runner start` is the
 same file on another machine. What a person chooses is a flag, and nothing is
 read from environment variables. The instance on this Mac runs that way, and
-answered a real message through it. A hundred and twelve automated tests cover
+answered a real message through it. A hundred and sixty-three automated tests cover
 the same paths.
 
 There is a page for watching all of it, `/fleet`: every agent with its status,
@@ -127,6 +127,8 @@ the connection is refused before a frame is read.
 | to runner | `peek` | the end of the file a background command of that process writes its output to |
 | to runner | `unwelcome` | said to a runner from another version, with the version the mothership speaks, just before the link is closed |
 | to runner | `ack` / `resume` | "I have stored output up to line N" / "send again everything after line N" |
+| to runner | `port_ready` / `port_refused` | the answer to `port_opened`: the addresses Loopyard serves that port at, or why it will not |
+| to runner | `tcp_open` | someone connected to Loopyard's port for this process's port: dial it on this machine's loopback and carry it as connection N |
 | to mothership | `hello` | which machine this is, the wire version, what is installed, the folders it may start processes in (`"roots"` among its facts; an older runner leaves it out), and the processes it is running with their last line number |
 | to mothership | `started` / `start_failed` | the answer to `start` |
 | to mothership | `output` | one line the process printed, untouched, numbered |
@@ -135,6 +137,9 @@ the connection is refused before a frame is read.
 | to mothership | `gone` | the answer to anything about a process the runner does not have |
 | to mothership | `peeked` | the answer to `peek`: the file's last 32 kB as text, or nothing |
 | to mothership | `vitals` | every five seconds: each process's memory and children, and the machine's load |
+| to mothership | `ports` | every port its processes have registered, said once after every `hello` |
+| to mothership | `port_opened` / `port_closed` | a process registered a port it serves (with a name, and the pid and program name of what listens there if `lsof` can tell), or no longer does |
+| both ways | `tcp_data` / `tcp_ack` / `tcp_close` | bytes of connection N; "I wrote one piece of yours"; "this end closed or could not connect" |
 
 Both directions are numbered, and each side keeps what it sent until the other
 says it has it. The runner numbers output lines and keeps them until
@@ -145,6 +150,10 @@ everything the runner has not said it wrote whenever a runner comes back; the
 runner writes each number once and in order. So nothing is lost or done twice
 in either direction. A message the process ended without taking is not lost
 either: it goes to the next process, in the order it was sent.
+
+The port and connection messages were added without moving the version, as
+`unwelcome` was: a runner from before them never sends them, and drops what it
+does not know unread, so it keeps working and its agents simply have no ports.
 
 The two sides must speak the same wire version (now 3). A runner from another
 build is turned away. The one the mothership starts on its own machine is
@@ -188,6 +197,10 @@ keeps them until acknowledged. It remembers the process's descendants and kills
 them when the process ends, is stopped, or the runner goes down. `link.ex`
 dials the mothership and reconnects; processes keep running while it is down.
 `single.ex` makes sure only one runner works out of a state directory.
+`ports.ex` keeps the ports its processes registered and the connections the
+mothership carries to them, `tunnel.ex` is one such connection (the same
+module at the mothership's end), and `mcp.ex` is the Loopyard tools a
+Claude process is given.
 
 **The mothership** (repository root).
 
@@ -206,8 +219,10 @@ dials the mothership and reconnects; processes keep running while it is down.
 - `lib/loopyard/agents/server.ex`: one GenServer per agent. It can die at any
   time: on the way back it reads the record and asks the runner to resume from
   the last stored line.
-- `lib/loopyard_web/`: four LiveView pages (agents, one agent's chat, accounts,
-  machines), the runner's socket, and the route that serves images.
+- `lib/loopyard/ports.ex`: the ports agents registered, each with a
+  listening port of Loopyard's own, and what accepts connections there.
+- `lib/loopyard_web/`: the LiveView pages, the runner's socket, and the route
+  that serves images.
 
 **An agent's life.** Nothing runs until the first message. Then the mothership
 asks the agent's machine to start `claude` in the agent's folder with the
@@ -294,6 +309,7 @@ Sanitized captures are in `test/fixtures/claude/`.
 | Erlang from Homebrew links its crypto library to Homebrew's own OpenSSL. Packing now puts that library (`libcrypto.3.dylib`, 4.9 MB) beside `crypto.so`, points `crypto.so` at it and signs both again with no identity; nothing in the packed file names Homebrew afterwards, and the file is 14.3 MB | observed (`otool -L` on every binary in the release; the running program had its own copy open) |
 | On a Mac that has Homebrew's OpenSSL, that OpenSSL's optional "legacy" module (old ciphers) is still found at its built-in address and brings Homebrew's copy in beside ours; on a Mac without it the module is absent. Nothing here uses those ciphers | observed (`lsof` on the running program; `otool -L` on `legacy.dylib`) |
 | A line can be read without showing it by putting the terminal in raw mode (`shell:start_interactive({noshell, raw})`), which works only when `TERM` is set; `io:get_password` does not work under `-noshell` | observed on OTP 29 |
+| `--mcp-config=<json>` takes `{"mcpServers": {name: {"type": "stdio", "command", "args", "env"}}}`; a wrong key is refused before anything starts ("Missing \"mcpServers\""). CLI 2.1.329 started the runner's MCP mode from it, completed the handshake (protocol 2025-11-25) and ended it with SIGINT | observed 2026-12-04 with a throwaway config directory and no sign-in, so no turn ran and nothing was billed |
 | The exact shapes of the control protocol | not in the public docs; taken from runs and the Agent SDK's type definitions, so treat as version-dependent |
 
 ### Resume across accounts
@@ -364,8 +380,8 @@ drives `claude setup-token`.
 **Parked:** the Docker work (returns as "a container is a machine with a
 runner"); the waiting-on-you inbox and phone push.
 
-**Not carried over:** compose, volumes and code sync; the port registry and
-proxies; the terminal and SSH server; the system pages; the ACP and Codex
+**Not carried over:** compose, volumes and code sync; V1's port registry and
+proxies (ports came back in a different shape, see "Ports" below); the terminal and SSH server; the system pages; the ACP and Codex
 adapters and the containment machinery; system agents and the fleet watcher.
 
 **Talk to Claude Code directly, no ACP.** The CLI's own stream carries
@@ -530,7 +546,7 @@ left, and an optional column on the right (from 1280 px up) for what the page
 is about or what is added there. The whole page is one screen tall and each
 column scrolls inside itself. Below 1280 px a shell's right column goes under
 the page, and an agent's is behind its ⋯ button; below 768 px there is no
-rail: the four places are across the top, and an agent's page has a ‹ back.
+rail: the five places are across the top, and an agent's page has a ‹ back.
 Lists of agents, accounts and machines are tiles in a grid that takes more
 columns as the screen widens. Buttons and inputs are 44 px tall on a phone
 and 36 px from 768 px up.
@@ -637,6 +653,51 @@ account's windows with how long ago Claude reported them, and under it what
 this agent spent in the last day at API prices. Claude reports limits only
 on a turn, and with a `setup-token` it does not say whose account it is, so
 a figure can lag claude.ai and cannot be checked against a name.
+
+**Ports: an agent says what it serves, and Loopyard carries it over the
+link.** Each Claude a runner starts is given a small MCP server of Loopyard's
+own, so it knows it runs under Loopyard and can say what it has started. The
+mothership adds it to the command only when the machine's runner offers it
+(an `"mcp"` entry among the facts in its `hello`): `--mcp-config=` with
+`{"mcpServers": {"loopyard": {"type": "stdio", "command", "args", "env"}}}`,
+the command being the runner's own program as `loopyard runner mcp --home
+<runner home> --agent <process>` (from a checkout, `mix runner mcp` in
+`runner/`), and `--allowedTools` for its three tools so using them never
+asks. Claude is told in its brief to register any dev server it starts.
+
+The tools are `open_port` (a port and a name), `close_port` and
+`list_ports`. The MCP mode (`LoopyardRunner.MCP`) is hand-written JSON-RPC
+on stdio, a line per message, with no dependency, and keeps nothing: each
+call goes to the runner over a socket file in the runner's home,
+`ports.sock`, which only the runner's user can open
+(`LoopyardRunner.Ports`). The runner asks the kernel which process is at the
+other end (`LOCAL_PEERPID` on macOS, `SO_PEERCRED` on Linux) and accepts the
+call only if that process is the agent's own Claude or something under it,
+so one agent cannot register ports for another. It looks up what listens on
+the port with `lsof` (pid and program name, never the arguments) and says
+`port_opened` over the link; the mothership gives it a port of its own from
+4100 to 4199 (`--ports`), on the address the web server listens on, and
+answers `port_ready` with the addresses, which is what the tool returns to
+Claude. When the process ends its ports close, at the runner and at the
+mothership.
+
+A connection to one of those ports is carried over the existing link, with
+no second connection: the mothership says `tcp_open`, the runner dials that
+port on its own loopback (127.0.0.1, then ::1), never anywhere else and only
+for a port that process registered, and the bytes go both ways as
+`tcp_data` until either side says `tcp_close`. Each end reads its socket
+only while fewer than eight of its pieces wait for a `tcp_ack`, so a slow
+reader at one end slows the other and nothing piles up in between
+(`LoopyardRunner.Tunnel`, the same module at both ends). A process may have
+16 ports and a port 64 connections at once. A port given by Loopyard is as
+open as Loopyard itself, with no password of its own; the Ports page says so.
+
+Nothing about ports is kept on disk. After a mothership restart the runner
+says them again (`ports`, after `hello`), and Loopyard's numbers for them may
+change. `/ports` lists them beside Machines: Loopyard's port as a link on the
+host the page was reached at, the name, the machine, the agent, what listens
+on the far side, and whether the machine is attached. An agent's own page
+lists its ports in the side column.
 
 ## Evals
 
@@ -783,6 +844,26 @@ picture is the picture's.
 
 ## Known gaps
 
+- **Ports have not met a real Claude or a real runner restart.** The tests
+  drive the MCP mode, the runner's socket, the link and the mothership's
+  listening ports with a stand-in for Claude, and CLI 2.1.329 was seen to
+  start the MCP mode from the exact `--mcp-config` and complete the
+  handshake (with no sign-in, so no turn ran). No real Claude has called
+  `open_port`, and the runner on this Mac predates ports: until it is
+  started again its agents have no Loopyard tools. Starting it again ends
+  the Claude processes under it.
+- **Ports carry bytes, not HTTP.** The browser's `Host` is the address it
+  used (`studio:4101`), which some dev servers refuse unless told to allow
+  it (Vite's `allowedHosts`; Rails' `config.hosts` for a name, not for an IP
+  address), and a page that links or redirects to `localhost:3000` sends the
+  browser there. Nothing is rewritten.
+- **The process on a port is what `lsof` saw when it was registered.** A
+  server registered before it listens shows "Not known"; one started again
+  later keeps the old pid until registered again.
+- **From a checkout, the tools are `mix runner mcp`**, which takes a second
+  or two to start and would print to Claude's stream if it had to compile
+  first (the local runner compiles before it starts, so it does not).
+
 - **Sending on reconnect has not been tried by dropping the connection.**
   Pictures are not kept for a send that waits for the connection. (Remove,
   Send now and sending at the turn's end were tried on a real agent.)
@@ -899,14 +980,17 @@ picture is the picture's.
   one place each: `Agents.list/0`, `Agents.status/1`, `Agents.view/1`,
   `Fleet`, and the calls the pages use to send, stop and move. Giving those
   to an agent as tools is the work; no page logic would have to move.
-- **Ports.** Next to be built. The runner hands each Claude it starts a
-  small set of Loopyard tools over MCP, so Claude knows it is running under
-  Loopyard and can say what it has started: a dev server on a port is
-  registered through the runner's link, Loopyard gives it a port of its own
-  and carries the traffic over that link, and a Ports page beside Machines
-  lists each one with its machine and process. The same tools are where
-  `loopyard exec` (start a command under the runner, with a port and
-  environment given to it) and secrets would go later.
+- **More Loopyard tools.** `loopyard exec` (start a command under the
+  runner, with a port and environment given to it) and secrets would go in
+  the same MCP server as the port tools. Not built.
+- **Secrets Claude never sees.** The owner's idea, not built. Claude Code
+  will not take a password typed into a conversation, and should not have
+  to. With the Loopyard tools in place Claude could ask for a secret by
+  name; Loopyard shows the owner a masked box; the value goes from the
+  server to the runner and straight into the command's environment or a
+  file, never into the conversation, the log, a prompt or another person's
+  screen. `loopyard exec` (start a command under the runner with a port and
+  environment given to it) belongs with it.
 - **Previews behind sign-in.** A proxy in front of an agent's dev server so a
   preview opens from anywhere without being public. Today the link is plain.
 
@@ -953,8 +1037,9 @@ question tool. It has to exist: the CLI waits until it is answered.)
 
 ## Next action
 
-1. Ports, as under Deferred. (Reaching it from a phone is
-   `loopyard server start --lan`.)
+1. Start the runner on this Mac again so its agents get the Loopyard tools
+   (it ends the Claude processes under it), ask an agent to start a dev
+   server, and open it from the Ports page on a phone.
 2. Run `claude setup-token` for the second account, paste it on the Accounts
    page, and repeat one move on that path.
 3. Run the packed file on a second Mac, and the Linux one on a real Linux
@@ -973,7 +1058,7 @@ agent, send it a message.
 
 | Command | |
 |---|---|
-| `loopyard server start` | run it here. `--port 4040`; `--home ~/.loopyard2` (accounts, tokens, machines, every agent's record); `--bind ADDRESS` to let other devices in |
+| `loopyard server start` | run it here. `--port 4040`; `--home ~/.loopyard2` (accounts, tokens, machines, every agent's record); `--bind ADDRESS` to let other devices in; `--ports 4100-4199` where agents' dev servers get a port of Loopyard's own |
 | `loopyard server stop` | stop it. Agents keep working and are there when it starts again; `--agents` stops them too |
 | `loopyard server install` | keep it running on this Mac: now, at every login, and again if it ends. Takes the flags of `server start`. After that `server stop` starts it afresh, which is how a new file is taken up; its log is `~/.loopyard2/server.log` |
 | `loopyard server uninstall` | stop it and no longer start it at login |

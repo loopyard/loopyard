@@ -1,0 +1,238 @@
+defmodule LoopyardRunner.PortsTest do
+  # A real process, the real socket file and the MCP mode run in this VM,
+  # with the link replaced by a sink that tells the test what would be sent.
+  use ExUnit.Case, async: false
+
+  alias LoopyardRunner.{MCP, OS, Ports, Proc, Procs}
+
+  setup do
+    dir = Path.join(System.tmp_dir!(), "lyp-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
+    {:ok, dir: dir}
+  end
+
+  defp ports(ctx, opts \\ []) do
+    test = self()
+
+    start_supervised!(
+      {Ports, [path: Ports.socket(ctx.dir), sink: &send(test, {:sent, &1})] ++ opts}
+    )
+  end
+
+  defp agent(ctx) do
+    id = "a#{System.unique_integer([:positive])}.1"
+    spec = %{cmd: "/bin/sleep", args: ["600"], cwd: ctx.dir, env: %{}}
+
+    {:started, ^id, _os_pid} =
+      Procs.start(id, spec, sink: fn _ -> :ok end, state_dir: Path.join(ctx.dir, "state"))
+
+    on_exit(fn ->
+      Proc.stop(id)
+      Enum.find(1..100, fn _ -> Proc.os_pid(id) == nil or (Process.sleep(50) && false) end)
+    end)
+
+    id
+  end
+
+  # The MCP mode, fed `messages` on its stdin; what it printed, decoded.
+  defp mcp(ctx, agent, messages) do
+    input = Enum.map_join(messages, "", &(JSON.encode!(&1) <> "\n"))
+    {:ok, io} = StringIO.open(input)
+
+    task =
+      Task.async(fn ->
+        Process.group_leader(self(), io)
+        MCP.main(["--home", ctx.dir, "--agent", agent])
+      end)
+
+    {task, io}
+  end
+
+  defp replies({task, io}) do
+    :ok = Task.await(task, 20_000)
+    {_in, out} = StringIO.contents(io)
+    out |> String.split("\n", trim: true) |> Enum.map(&JSON.decode!/1)
+  end
+
+  defp call(id, tool, args),
+    do: %{
+      "jsonrpc" => "2.0",
+      "id" => id,
+      "method" => "tools/call",
+      "params" => %{"name" => tool, "arguments" => args}
+    }
+
+  defp text(reply), do: get_in(reply, ["result", "content", Access.at(0), "text"])
+
+  test "the MCP mode says what it is and lists its three tools" do
+    ask = fn _ -> flunk("nothing should be asked") end
+
+    init =
+      MCP.handle(
+        %{
+          "jsonrpc" => "2.0",
+          "id" => 1,
+          "method" => "initialize",
+          "params" => %{"protocolVersion" => "2025-06-18"}
+        },
+        ask
+      )
+
+    assert init["result"]["protocolVersion"] == "2025-06-18"
+    assert init["result"]["capabilities"] == %{"tools" => %{}}
+    assert init["result"]["instructions"] =~ "Loopyard"
+    assert MCP.handle(%{"jsonrpc" => "2.0", "method" => "notifications/initialized"}, ask) == nil
+
+    tools = MCP.handle(%{"jsonrpc" => "2.0", "id" => 2, "method" => "tools/list"}, ask)
+    assert Enum.map(tools["result"]["tools"], & &1["name"]) == ~w(open_port close_port list_ports)
+    assert hd(tools["result"]["tools"])["description"] =~ "running under Loopyard"
+
+    bad = MCP.handle(call(3, "open_port", %{"port" => 70_000}), ask)
+    assert bad["result"]["isError"] and text(bad) =~ "1 to 65535"
+
+    assert MCP.handle(%{"jsonrpc" => "2.0", "id" => 4, "method" => "nope"}, ask)["error"]["code"] ==
+             -32_601
+  end
+
+  test "an agent's Claude registers, lists and closes a port through the runner", ctx do
+    ports(ctx, owns?: fn _proc, _peer -> true end)
+    agent = agent(ctx)
+
+    session = mcp(ctx, agent, [call(1, "open_port", %{"port" => 4567, "name" => "Rails app"})])
+    assert_receive {:sent, {:port_opened, ^agent, 4567, %{"name" => "Rails app"}}}, 5_000
+    # The mothership answers with where it serves it.
+    Ports.ready(agent, 4567, ["http://localhost:4100"])
+    [opened] = replies(session)
+    refute opened["result"]["isError"]
+    assert text(opened) =~ "http://localhost:4100"
+
+    assert [{^agent, 4567, %{"name" => "Rails app"}}] = Ports.rows()
+
+    [listed, closed, again] =
+      replies(
+        mcp(ctx, agent, [
+          call(2, "list_ports", %{}),
+          call(3, "close_port", %{"port" => 4567}),
+          call(4, "close_port", %{"port" => 4567})
+        ])
+      )
+
+    assert text(listed) =~ "4567 (Rails app): http://localhost:4100"
+    refute closed["result"]["isError"]
+    assert_receive {:sent, {:port_closed, ^agent, 4567}}
+    assert again["result"]["isError"]
+    assert Ports.rows() == []
+  end
+
+  test "only the agent's own process may register its ports", ctx do
+    # The real check: this VM is not part of the agent's process.
+    ports(ctx)
+    agent = agent(ctx)
+
+    [refused] = replies(mcp(ctx, agent, [call(1, "open_port", %{"port" => 4567})]))
+    assert refused["result"]["isError"]
+    assert text(refused) =~ "Only the agent's own"
+    refute_received {:sent, {:port_opened, _, _, _}}
+
+    # And a process that is part of it is let in.
+    os_pid = Proc.os_pid(agent)
+    assert Ports.owns?(agent, os_pid)
+    refute Ports.owns?(agent, String.to_integer(System.pid()))
+    refute Ports.owns?("nobody.1", os_pid)
+  end
+
+  test "a socket peer's process id is the kernel's", ctx do
+    path = Path.join(ctx.dir, "peer.sock")
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, ifaddr: {:local, path}, active: false])
+    {:ok, _client} = :gen_tcp.connect({:local, path}, 0, [:binary, active: false])
+    {:ok, server} = :gen_tcp.accept(listener)
+    assert OS.peer_pid(server) == {:ok, String.to_integer(System.pid())}
+  end
+
+  test "the socket file is the owner's alone", ctx do
+    ports(ctx)
+    %File.Stat{mode: mode} = File.stat!(Ports.socket(ctx.dir))
+    assert Bitwise.band(mode, 0o077) == 0
+  end
+
+  test "a connection is made only to a port the process registered, and carries both ways",
+       ctx do
+    ports(ctx)
+    agent = agent(ctx)
+    {listener, port} = echo_server()
+
+    # Not registered: refused, and the mothership told so.
+    assert Ports.tcp_open(1, agent, port) == :refused
+    assert_receive {:sent, {:tcp_close, 1}}
+
+    task = Task.async(fn -> Ports.open(agent, port, "echo") end)
+    assert_receive {:sent, {:port_opened, ^agent, ^port, _}}, 5_000
+    Ports.ready(agent, port, [])
+    assert {:ok, _} = Task.await(task)
+
+    assert Ports.tcp_open(2, agent, port) == :ok
+    {:ok, far} = :gen_tcp.accept(listener, 5_000)
+    echo(far)
+
+    assert Ports.tunnel({:tcp_data, 2, "hello"}) == :ok
+    assert_receive {:sent, {:tcp_ack, 2}}, 5_000
+    assert_receive {:sent, {:tcp_data, 2, "hello"}}, 5_000
+    Ports.tunnel({:tcp_ack, 2})
+
+    # A connection that is not there is answered with a close.
+    assert Ports.tunnel({:tcp_data, 99, "x"}) == :closed
+
+    # The process ends: its ports close, and their connections with them.
+    Proc.stop(agent)
+    assert_receive {:sent, {:port_closed, ^agent, ^port}}, 10_000
+    assert_receive {:sent, {:tcp_close, 2}}
+    assert Ports.rows() == []
+  end
+
+  test "a process has at most sixteen ports", ctx do
+    ports(ctx)
+    agent = agent(ctx)
+
+    for port <- 5001..5016 do
+      task = Task.async(fn -> Ports.open(agent, port, nil) end)
+      assert_receive {:sent, {:port_opened, ^agent, ^port, _}}, 5_000
+      Ports.ready(agent, port, [])
+      assert {:ok, _} = Task.await(task)
+    end
+
+    assert {:error, text} = Ports.open(agent, 5017, nil)
+    assert text =~ "16 ports"
+  end
+
+  defp echo_server do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
+    {:ok, port} = :inet.port(listener)
+    {listener, port}
+  end
+
+  defp echo(socket) do
+    pid =
+      spawn(fn ->
+        receive do
+          :go -> :ok
+        end
+
+        loop = fn loop ->
+          case :gen_tcp.recv(socket, 0) do
+            {:ok, data} ->
+              :gen_tcp.send(socket, data)
+              loop.(loop)
+
+            _ ->
+              :ok
+          end
+        end
+
+        loop.(loop)
+      end)
+
+    :gen_tcp.controlling_process(socket, pid)
+    send(pid, :go)
+  end
+end

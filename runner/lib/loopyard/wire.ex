@@ -24,6 +24,13 @@ defmodule Loopyard.Wire do
       `hello` named another vocabulary version than the mothership's `wire`,
       just before the link is closed. Adding it changed nothing for a runner
       that is welcome, so the version did not move
+    * `{:port_ready, proc, port, urls}` — Loopyard serves the port that
+      process registered at these addresses
+    * `{:port_refused, proc, port, reason}` — and this one it will not serve
+    * `{:tcp_open, conn, proc, port}` — someone connected to Loopyard's port
+      for that process's `port`: connect to it on this machine's loopback
+      and carry the bytes as `conn`. The runner does so only for a port that
+      process registered
 
   Runner to mothership:
 
@@ -42,6 +49,23 @@ defmodule Loopyard.Wire do
     * `{:peeked, proc, ref, tail}` — the answer to `peek`: the file's last
       part as text, or nil if it may not or cannot be read
     * `{:vitals, report}` — a short health report (a map with string keys)
+    * `{:ports, rows}` — every port its processes have registered
+      (`{proc, port, info}` each), said once after `hello`
+    * `{:port_opened, proc, port, info}` / `{:port_closed, proc, port}` — a
+      process registered a port it serves, or no longer does. `info` is a
+      plain map: "name", and "pid" and "command" of what listens there
+
+  Both ways, for a connection carried over the link (`LoopyardRunner.Tunnel`):
+
+    * `{:tcp_data, conn, bytes}` — bytes that arrived on one end
+    * `{:tcp_ack, conn}` — one `tcp_data` was written out at this end; the
+      other end reads ahead only a few unacknowledged pieces
+    * `{:tcp_close, conn}` — this end closed, or could not connect
+
+  The port and connection messages were added without moving the version:
+  a runner from before them never sends them and drops them unread (they are
+  not in its vocabulary), so it keeps working and its processes simply have
+  no ports.
 
   `proc` is an id the mothership chooses. The runner never looks inside
   `data` or `line`.
@@ -101,7 +125,20 @@ defmodule Loopyard.Wire do
       do: true
 
   def from_mothership?({:unwelcome, wire}) when is_integer(wire), do: true
-  def from_mothership?(_), do: false
+
+  def from_mothership?({:port_ready, proc, port, urls})
+      when is_binary(proc) and is_integer(port) and is_list(urls),
+      do: Enum.all?(urls, &is_binary/1)
+
+  def from_mothership?({:port_refused, proc, port, reason})
+      when is_binary(proc) and is_integer(port) and is_binary(reason),
+      do: true
+
+  def from_mothership?({:tcp_open, conn, proc, port})
+      when is_integer(conn) and is_binary(proc) and is_integer(port),
+      do: true
+
+  def from_mothership?(term), do: tunnel?(term)
 
   @doc false
   def from_runner?({:hello, machine, wire, procs, facts})
@@ -130,7 +167,31 @@ defmodule Loopyard.Wire do
       do: true
 
   def from_runner?({:vitals, report}) when is_map(report), do: plain?(report)
-  def from_runner?(_), do: false
+
+  def from_runner?({:ports, rows}) when is_list(rows),
+    do: Enum.all?(rows, &port_row?/1)
+
+  def from_runner?({:port_opened, proc, port, info}), do: port_row?({proc, port, info})
+
+  def from_runner?({:port_closed, proc, port}) when is_binary(proc) and is_integer(port),
+    do: true
+
+  def from_runner?(term), do: tunnel?(term)
+
+  # A connection carried over the link, the same both ways. A piece is at most
+  # what one end reads at a time, with room to spare.
+  defp tunnel?({:tcp_data, conn, data})
+       when is_integer(conn) and is_binary(data) and byte_size(data) <= 1_048_576,
+       do: true
+
+  defp tunnel?({:tcp_ack, conn}) when is_integer(conn), do: true
+  defp tunnel?({:tcp_close, conn}) when is_integer(conn), do: true
+  defp tunnel?(_), do: false
+
+  defp port_row?({proc, port, info}) when is_binary(proc) and is_integer(port) and is_map(info),
+    do: plain?(info)
+
+  defp port_row?(_), do: false
 
   defp proc_row?({proc, seq, os_pid})
        when is_binary(proc) and is_integer(seq) and is_integer(os_pid),

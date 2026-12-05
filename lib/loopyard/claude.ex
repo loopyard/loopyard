@@ -25,20 +25,69 @@ defmodule Loopyard.Claude do
   inline in the chat. Keep them posted in short messages.\
   """
 
+  # Said too when the runner gives the agent its Loopyard tools.
+  @ports_brief " If you start a dev server or anything else that listens on a port, \
+  register it with Loopyard's open_port tool so the person can open it."
+
+  @tools ~w(mcp__loopyard__open_port mcp__loopyard__close_port mcp__loopyard__list_ports)
+
   @doc """
   What a runner needs to start an agent: the program, its arguments, the
   folder and the environment. The token is passed in the environment and
   nowhere else. `home` is the machine's home directory, for a folder given as
   `~/...`.
+
+  `tools` is how that machine's runner starts its Loopyard tools (its "mcp"
+  fact) and the name of the process they are for, or nil for a runner that
+  has none. Given, Claude is handed them as an MCP server named `loopyard`
+  (`--mcp-config`, as JSON) and allowed to use them without asking.
   """
-  def start_spec(%Agent{} = agent, token, home \\ nil) when is_binary(token) do
+  def start_spec(%Agent{} = agent, token, home \\ nil, tools \\ nil) when is_binary(token) do
+    {tool_args, brief} =
+      case mcp_config(tools) do
+        nil ->
+          {[], @brief}
+
+        config ->
+          {["--mcp-config=" <> config, "--allowedTools=" <> Enum.join(@tools, ",")],
+           @brief <> @ports_brief}
+      end
+
     %{
       cmd: Application.get_env(:loopyard, :claude_cmd, "claude"),
-      args: @base ++ resume(agent) ++ model(agent) ++ ["--append-system-prompt", @brief],
+      args:
+        @base ++ resume(agent) ++ model(agent) ++ tool_args ++ ["--append-system-prompt", brief],
       cwd: expand(agent.folder, home),
       env: %{"CLAUDE_CODE_OAUTH_TOKEN" => token}
     }
   end
+
+  @doc """
+  The `--mcp-config` JSON for the runner's Loopyard tools, or nil when the
+  runner said nothing usable. The shape is Claude Code's own
+  (`{"mcpServers": {name: {"type": "stdio", "command", "args", "env"}}}`),
+  checked against CLI 2.1.329, which connected to it.
+  """
+  def mcp_config({%{"command" => command, "args" => args} = mcp, proc})
+      when is_binary(command) and is_list(args) and is_binary(proc) do
+    env = mcp["env"] || %{}
+
+    if Enum.all?(args, &is_binary/1) and is_map(env) and
+         Enum.all?(env, fn {k, v} -> is_binary(k) and is_binary(v) end) do
+      Jason.encode!(%{
+        "mcpServers" => %{
+          "loopyard" => %{
+            "type" => "stdio",
+            "command" => command,
+            "args" => args ++ ["--agent", proc],
+            "env" => env
+          }
+        }
+      })
+    end
+  end
+
+  def mcp_config(_), do: nil
 
   defp resume(%Agent{session_id: id}) when is_binary(id) and id != "", do: ["--resume", id]
   defp resume(_), do: []

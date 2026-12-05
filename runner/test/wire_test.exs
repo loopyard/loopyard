@@ -12,7 +12,10 @@ defmodule Loopyard.WireTest do
     {:ack, "p1", 7},
     {:resume, "p1", 0},
     {:peek, "p1", "toolu_1", "/tmp/claude-501/x/tasks/b1.output"},
-    {:unwelcome, 4}
+    {:unwelcome, 4},
+    {:port_ready, "p1", 3000, ["http://localhost:4100"]},
+    {:port_refused, "p1", 3000, "no free port"},
+    {:tcp_open, 17, "p1", 3000}
   ]
 
   @to_mothership [
@@ -25,8 +28,14 @@ defmodule Loopyard.WireTest do
     {:gone, "p1"},
     {:peeked, "p1", "toolu_1", "a line\n"},
     {:peeked, "p1", "toolu_1", nil},
-    {:vitals, %{"load" => [0.5, 0.4, 0.3], "procs" => [%{"id" => "p1", "exited" => false}]}}
+    {:vitals, %{"load" => [0.5, 0.4, 0.3], "procs" => [%{"id" => "p1", "exited" => false}]}},
+    {:ports, [{"p1", 3000, %{"name" => "web", "pid" => 4243, "command" => "node"}}]},
+    {:port_opened, "p1", 3000, %{"name" => "web"}},
+    {:port_closed, "p1", 3000}
   ]
+
+  # A connection carried over the link sounds the same from either end.
+  @both [{:tcp_data, 17, <<0, 1, 2>>}, {:tcp_ack, 17}, {:tcp_close, 17}]
 
   test "every message survives the trip in its own direction" do
     for term <- @to_runner,
@@ -34,6 +43,20 @@ defmodule Loopyard.WireTest do
 
     for term <- @to_mothership,
         do: assert({:ok, term} == Wire.decode_from_runner(Wire.encode(term)))
+  end
+
+  test "a carried connection's messages go both ways, and a piece has a ceiling" do
+    for term <- @both do
+      assert {:ok, term} == Wire.decode_from_mothership(Wire.encode(term))
+      assert {:ok, term} == Wire.decode_from_runner(Wire.encode(term))
+    end
+
+    big = {:tcp_data, 1, :binary.copy("x", 1_048_577)}
+    assert :error == Wire.decode_from_runner(Wire.encode(big))
+    assert :error == Wire.decode_from_runner(Wire.encode({:tcp_data, "1", "x"}))
+
+    assert :error ==
+             Wire.decode_from_runner(Wire.encode({:port_opened, "p", 1, %{"x" => self()}}))
   end
 
   test "a message is refused in the wrong direction" do

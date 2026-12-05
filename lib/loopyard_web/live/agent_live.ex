@@ -11,7 +11,7 @@ defmodule LoopyardWeb.AgentLive do
 
   import LoopyardWeb.Chat
 
-  alias Loopyard.{Accounts, Agents, Artifacts}
+  alias Loopyard.{Accounts, Agents, Artifacts, Ports}
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -20,6 +20,7 @@ defmodule LoopyardWeb.AgentLive do
         if connected?(socket) do
           Agents.subscribe(id)
           Accounts.subscribe()
+          Ports.subscribe()
         end
 
         view = Agents.view(id)
@@ -35,7 +36,7 @@ defmodule LoopyardWeb.AgentLive do
             origin: ""
           )
           |> assign(open: Loopyard.Settings.get("open_tools", false))
-          |> assign(links: %{}, looking: nil)
+          |> assign(links: %{}, looking: nil, ports: Ports.for_agent(id))
           |> summary(view)
           |> stream_configure(:items, dom_id: &dom_id/1)
           |> tail(view.items)
@@ -194,6 +195,9 @@ defmodule LoopyardWeb.AgentLive do
       _ -> {:noreply, push_navigate(socket, to: ~p"/")}
     end
   end
+
+  def handle_info({:ports, :changed}, socket),
+    do: {:noreply, assign(socket, ports: Ports.for_agent(socket.assigns.id))}
 
   def handle_info({:accounts, _}, socket),
     do: {:noreply, assign(socket, accounts: Accounts.list())}
@@ -430,6 +434,7 @@ defmodule LoopyardWeb.AgentLive do
               going={@going}
               spent={@spent}
               links={@links}
+              ports={@ports}
               origin={@origin}
               watch_url={@watch_url}
               open={@open}
@@ -450,6 +455,7 @@ defmodule LoopyardWeb.AgentLive do
           going={@going}
           spent={@spent}
           links={@links}
+          ports={@ports}
           origin={@origin}
           watch_url={@watch_url}
           open={@open}
@@ -629,6 +635,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :going, :list, default: []
   attr :spent, :list, default: []
   attr :links, :map, default: %{}
+  attr :ports, :list, default: []
   attr :origin, :string, default: ""
   attr :watch_url, :string, default: nil
   attr :open, :boolean, default: false
@@ -696,6 +703,26 @@ defmodule LoopyardWeb.AgentLive do
               <:trail><span aria-hidden="true">↗</span></:trail>
             </.row>
           <% end %>
+        </.rows>
+      </section>
+
+      <section :if={@ports != []} id={"#{@at}-ports"}>
+        <.group_label label="Ports" flush />
+        <.rows>
+          <.row
+            :for={port <- @ports}
+            href={"http://#{LoopyardWeb.PortsLive.host(@origin)}:#{port.listen}/"}
+            target="_blank"
+            rel="noopener"
+          >
+            <span class={["data block truncate", tone_class(:live)]}>
+              {LoopyardWeb.PortsLive.host(@origin)}:{port.listen}
+            </span>
+            <span class={["block truncate text-meta", quiet_class()]}>
+              {port.name || "Port #{port.port}"} · port {port.port} there
+            </span>
+            <:trail><span aria-hidden="true">↗</span></:trail>
+          </.row>
         </.rows>
       </section>
 

@@ -23,7 +23,7 @@ defmodule Loopyard.CLI do
   Loopyard #{@version}: Claude Code agents on your machines and accounts, from one page.
 
   Usage:
-    loopyard server start [--port 4040] [--bind ADDRESS | --lan] [--path DIR ...] [--home DIR]
+    loopyard server start [--port 4040] [--bind ADDRESS | --lan] [--path DIR ...] [--ports 4100-4199] [--home DIR]
     loopyard server stop [--agents] [--home DIR]
     loopyard server password [--home DIR]
     loopyard server install [--port 4040] [--bind ADDRESS] [--path DIR ...] [--home DIR]
@@ -47,6 +47,9 @@ defmodule Loopyard.CLI do
                       --path / allows the whole machine (default: your home
                       folder). A runner already going keeps the folders it was
                       started with until it starts again (server stop --agents).
+      --ports FROM-TO where Loopyard gives each dev server an agent registers
+                      a port of its own (default 4100-4199), on the address
+                      it listens on. They are as open as Loopyard itself.
       --home DIR      where accounts, machines and conversations are kept
                       (default ~/.loopyard2)
 
@@ -79,7 +82,14 @@ defmodule Loopyard.CLI do
       --home DIR      where the runner keeps its files (default ~/.loopyard-runner)
   """
 
-  @server_flags [port: :integer, bind: :string, home: :string, lan: :boolean, path: :keep]
+  @server_flags [
+    port: :integer,
+    bind: :string,
+    home: :string,
+    lan: :boolean,
+    path: :keep,
+    ports: :string
+  ]
 
   def usage, do: @usage
   def version, do: @version
@@ -107,6 +117,8 @@ defmodule Loopyard.CLI do
   def parse(["server", "install" | flags]), do: flags(:install, flags, @server_flags)
   def parse(["server", "uninstall"]), do: :uninstall
   def parse(["runner", "start" | rest]), do: {:runner, rest}
+  # Started by Claude Code, not a person: the Loopyard tools on stdio.
+  def parse(["runner", "mcp" | rest]), do: {:mcp, rest}
 
   def parse(["server" | _]),
     do: {:error, "Say what to do with the server: start, stop, password, install or uninstall."}
@@ -126,6 +138,7 @@ defmodule Loopyard.CLI do
     cond do
       opts[:port] && opts[:port] not in 1..65_535 -> {:error, "--port must be from 1 to 65535."}
       opts[:bind] && address(opts[:bind]) == :error -> {:error, bad_address(opts[:bind])}
+      opts[:ports] && ports(opts[:ports]) == :error -> {:error, bad_ports(opts[:ports])}
       true -> paths(command, opts)
     end
   end
@@ -153,6 +166,24 @@ defmodule Loopyard.CLI do
       paths -> paths
     end
   end
+
+  @doc """
+  The range `--ports` names (`4100-4199`): where Loopyard takes a port of its
+  own for each dev server an agent registers.
+  """
+  def ports(text) do
+    with [from, to] <- String.split(text, "-"),
+         {from, ""} <- Integer.parse(String.trim(from)),
+         {to, ""} <- Integer.parse(String.trim(to)),
+         true <- from in 1..65_535 and to in from..65_535//1 do
+      {:ok, from..to}
+    else
+      _ -> :error
+    end
+  end
+
+  defp bad_ports(text),
+    do: "--ports takes a range of ports such as 4100-4199, not #{text}."
 
   @doc "An IP address as the listener wants it."
   def address(text) do

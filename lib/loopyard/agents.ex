@@ -243,6 +243,8 @@ defmodule Loopyard.Agents do
   @doc "A runner said something about a process. Its name says whose it is."
   def from_runner(machine_id, message) do
     proc = elem(message, 1)
+    # A process's ports end with it, whoever it belonged to.
+    if elem(message, 0) == :exited, do: Loopyard.Ports.proc_ended(machine_id, proc)
 
     with {:ok, agent_id, _incarnation} <- parse(proc),
          %Agent{machine_id: ^machine_id, archived: false} <- get(agent_id),

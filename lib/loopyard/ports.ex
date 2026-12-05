@@ -1,0 +1,347 @@
+defmodule Loopyard.Ports do
+  @moduledoc """
+  Dev servers the agents registered, each given a port of Loopyard's own.
+
+  An agent's Claude Code registers a port it serves through its Loopyard
+  tools; its machine's runner says so over the link (`port_opened`,
+  `port_closed`, and the whole list as `ports` after every `hello`). Each one
+  is given a port from a small range (`--ports`, by default 4100 to 4199) on
+  the address the web server listens on, and the runner is told the addresses
+  (`port_ready`). Someone who connects there is carried over the link to that
+  port on the agent's machine (`LoopyardRunner.Tunnel` at both ends): the
+  mothership says `tcp_open`, and the bytes go both ways as `tcp_data` until
+  either end says `tcp_close`.
+
+  A forwarded port is as open as Loopyard's own: whoever can reach the web
+  server can reach it, with no password of its own.
+
+  Nothing is kept on disk. After a restart the runners say again what is
+  open; the ports Loopyard gives may then be different ones. A runner from
+  before ports says nothing, and its agents have none.
+  """
+  use GenServer
+  require Logger
+
+  alias Loopyard.{Agent, Agents, Machines}
+  alias LoopyardRunner.Tunnel
+
+  @topic "ports"
+  @registry Loopyard.Ports.Registry
+  @max_ports 16
+  @max_conns 64
+
+  def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
+  def subscribe, do: Loopyard.subscribe(@topic)
+
+  @doc "The range Loopyard's own ports are taken from."
+  def range, do: Application.get_env(:loopyard, :ports, 4100..4199)
+
+  @doc """
+  Every registered port, by machine then port: `listen` (Loopyard's port),
+  `port` (the agent's, on its machine), `name`, `pid` and `command` of what
+  listens there when the runner could tell, `machine_id`, `proc` and
+  `agent_id`.
+  """
+  def list do
+    GenServer.call(__MODULE__, :list)
+  catch
+    :exit, _ -> []
+  end
+
+  def for_agent(agent_id), do: Enum.filter(list(), &(&1.agent_id == agent_id))
+
+  @doc "A port message from the runner on `machine_id`."
+  def from_runner(machine_id, message), do: GenServer.cast(__MODULE__, {machine_id, message})
+
+  @doc "A process on `machine_id` ended: its ports close."
+  def proc_ended(machine_id, proc), do: GenServer.cast(__MODULE__, {machine_id, {:ended, proc}})
+
+  @doc "What the runner on `machine_id` said about one of the connections it carries."
+  def tunnel(machine_id, term) do
+    conn = elem(term, 1)
+
+    with :none <- Tunnel.deliver(@registry, conn, machine_id, Tunnel.message(term)),
+         :tcp_data <- elem(term, 0) do
+      Machines.send_to(machine_id, {:tcp_close, conn})
+    end
+
+    :ok
+  end
+
+  # --- server ---
+
+  @impl true
+  def init(nil) do
+    # An acceptor is linked to this process; this one outlives them.
+    Process.flag(:trap_exit, true)
+    {:ok, %{ports: %{}}}
+  end
+
+  @impl true
+  def handle_call(:list, _from, state) do
+    known = MapSet.new(Machines.list(), & &1.machine.id)
+
+    ports =
+      state.ports
+      |> Map.values()
+      |> Enum.filter(&MapSet.member?(known, &1.machine_id))
+      |> Enum.map(&Map.delete(&1, :acceptor))
+      |> Enum.sort_by(&{&1.machine_id, &1.listen})
+
+    {:reply, ports, state}
+  end
+
+  @impl true
+  def handle_cast({machine, {:ports, rows}}, state) do
+    said = MapSet.new(rows, fn {proc, port, _info} -> {machine, proc, port} end)
+
+    state =
+      state.ports
+      |> Map.keys()
+      |> Enum.filter(&(elem(&1, 0) == machine and not MapSet.member?(said, &1)))
+      |> Enum.reduce(state, &drop(&2, &1))
+
+    {:noreply,
+     Enum.reduce(rows, state, fn {proc, port, info}, state ->
+       open(state, machine, proc, port, info)
+     end)
+     |> changed()}
+  end
+
+  def handle_cast({machine, {:port_opened, proc, port, info}}, state),
+    do: {:noreply, state |> open(machine, proc, port, info) |> changed()}
+
+  def handle_cast({machine, {:port_closed, proc, port}}, state),
+    do: {:noreply, state |> drop({machine, proc, port}) |> changed()}
+
+  def handle_cast({machine, {:ended, proc}}, state) do
+    state =
+      state.ports
+      |> Map.keys()
+      |> Enum.filter(&match?({^machine, ^proc, _}, &1))
+      |> Enum.reduce(state, &drop(&2, &1))
+
+    {:noreply, changed(state)}
+  end
+
+  @impl true
+  def handle_info({:EXIT, pid, reason}, state) do
+    # An acceptor that ended by itself: its port no longer works, so it goes.
+    case Enum.find(state.ports, fn {_key, entry} -> entry.acceptor == pid end) do
+      {key, _} ->
+        Logger.warning("port #{elem(key, 2)} of #{elem(key, 1)} stopped: #{inspect(reason)}")
+        {:noreply, %{state | ports: Map.delete(state.ports, key)} |> changed()}
+
+      nil ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info(_other, state), do: {:noreply, state}
+
+  # --- opening and closing ---
+
+  defp open(state, machine, proc, port, info) do
+    key = {machine, proc, port}
+
+    case {state.ports[key], agent_of(machine, proc)} do
+      {_, nil} ->
+        refuse(state, key, "that process is not one of Loopyard's agents on this machine.")
+
+      {%{} = entry, _agent} ->
+        entry = Map.merge(entry, described(info))
+        ready(entry)
+        put_in(state.ports[key], entry)
+
+      {nil, _agent} when port not in 1..65_535 ->
+        refuse(state, key, "a port is a number from 1 to 65535.")
+
+      {nil, agent} ->
+        mine = Enum.count(state.ports, fn {{m, p, _}, _} -> m == machine and p == proc end)
+
+        if mine >= @max_ports,
+          do: refuse(state, key, "this agent already has #{@max_ports} ports open."),
+          else: listen(state, key, agent, info)
+    end
+  end
+
+  defp listen(state, {machine, proc, port} = key, agent, info) do
+    taken = MapSet.new(state.ports, fn {_key, entry} -> entry.listen end)
+    ip = ip()
+
+    found =
+      Enum.find_value(range(), fn listen ->
+        with false <- MapSet.member?(taken, listen),
+             {:ok, socket} <- :gen_tcp.listen(listen, listen_options(ip)) do
+          {listen, socket}
+        else
+          _ -> nil
+        end
+      end)
+
+    case found do
+      nil ->
+        first..last//_ = range()
+        refuse(state, key, "Loopyard has no free port left from #{first} to #{last}.")
+
+      {listen, socket} ->
+        acceptor = acceptor(socket, key)
+
+        entry =
+          Map.merge(
+            %{
+              machine_id: machine,
+              proc: proc,
+              agent_id: agent.id,
+              port: port,
+              listen: listen,
+              urls: Loopyard.CLI.addresses(ip, listen),
+              acceptor: acceptor,
+              name: nil,
+              pid: nil,
+              command: nil
+            },
+            described(info)
+          )
+
+        ready(entry)
+        put_in(state.ports[key], entry)
+    end
+  end
+
+  defp described(info) do
+    %{
+      name: text(info["name"]),
+      pid: if(is_integer(info["pid"]), do: info["pid"]),
+      command: text(info["command"])
+    }
+  end
+
+  defp text(value) when is_binary(value) and value != "", do: String.slice(value, 0, 80)
+  defp text(_), do: nil
+
+  defp ready(entry),
+    do: Machines.send_to(entry.machine_id, {:port_ready, entry.proc, entry.port, entry.urls})
+
+  defp refuse(state, {machine, proc, port}, why) do
+    Machines.send_to(machine, {:port_refused, proc, port, why})
+    state
+  end
+
+  defp drop(state, key) do
+    case Map.pop(state.ports, key) do
+      {nil, _} ->
+        state
+
+      {entry, ports} ->
+        Process.unlink(entry.acceptor)
+        Process.exit(entry.acceptor, :kill)
+        %{state | ports: ports}
+    end
+  end
+
+  defp changed(state) do
+    Loopyard.broadcast(@topic, {:ports, :changed})
+    state
+  end
+
+  # The process is one of Loopyard's agents, on the machine that says so.
+  defp agent_of(machine, proc) do
+    with [id, _incarnation] <- String.split(proc, "."),
+         %Agent{machine_id: ^machine, archived: false} = agent <- Agents.get(id) do
+      agent
+    else
+      _ -> nil
+    end
+  end
+
+  # The address the web server listens on: a forwarded port is reachable
+  # exactly where Loopyard itself is, and nowhere else.
+  defp ip do
+    http = Application.get_env(:loopyard, LoopyardWeb.Endpoint, [])[:http] || []
+    http[:ip] || {127, 0, 0, 1}
+  end
+
+  defp listen_options(ip) do
+    family = if tuple_size(ip) == 8, do: [:inet6], else: []
+    family ++ [:binary, ip: ip, active: false, reuseaddr: true, backlog: 128]
+  end
+
+  # --- one port's listener ---
+
+  # Owns the listening socket, so ending it closes the port; the tunnels it
+  # started are linked to it and end with it.
+  defp acceptor(socket, {machine, proc, port}) do
+    parent = self()
+
+    pid =
+      spawn_link(fn ->
+        Process.flag(:trap_exit, true)
+
+        receive do
+          :go -> :ok
+        end
+
+        accept(socket, %{
+          parent: parent,
+          machine: machine,
+          proc: proc,
+          port: port,
+          open: MapSet.new()
+        })
+      end)
+
+    :ok = :gen_tcp.controlling_process(socket, pid)
+    send(pid, :go)
+    pid
+  end
+
+  defp accept(socket, a) do
+    case :gen_tcp.accept(socket, 1_000) do
+      {:ok, client} ->
+        a = reap(a)
+        runner = Machines.runner(a.machine)
+
+        if runner == nil or MapSet.size(a.open) >= @max_conns do
+          :gen_tcp.close(client)
+          accept(socket, a)
+        else
+          accept(socket, %{a | open: MapSet.put(a.open, carry(client, runner, a))})
+        end
+
+      {:error, :timeout} ->
+        accept(socket, reap(a))
+
+      {:error, _closed} ->
+        exit(:shutdown)
+    end
+  end
+
+  # Tunnels that ended, and the parent if it has.
+  defp reap(a) do
+    receive do
+      {:EXIT, pid, _reason} when pid == a.parent -> exit(:shutdown)
+      {:EXIT, pid, _reason} -> reap(%{a | open: MapSet.delete(a.open, pid)})
+    after
+      0 -> a
+    end
+  end
+
+  defp carry(client, runner, a) do
+    conn = System.unique_integer([:positive, :monotonic])
+    machine = a.machine
+
+    {:ok, pid} =
+      Tunnel.start(
+        id: conn,
+        registry: @registry,
+        owner: machine,
+        send: &Machines.send_to(machine, &1),
+        watch: runner
+      )
+
+    Tunnel.give(pid, client)
+    Machines.send_to(machine, {:tcp_open, conn, a.proc, a.port})
+    pid
+  end
+end

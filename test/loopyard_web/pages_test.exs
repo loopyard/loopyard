@@ -53,7 +53,10 @@ defmodule LoopyardWeb.PagesTest do
 
     # The message opens on a page of its own, which gives its plain text for
     # copying and leads back to where it was said, marked for a moment.
-    [_, path] = Regex.run(~r{href="(/agents/#{agent.id}/items/[\w-]+)"}, render(view))
+    # (Until Claude has it, it waits over the message box and has no page yet.)
+    link = ~r{href="(/agents/#{agent.id}/items/[\w-]+)"}
+    eventually(fn -> render(view) =~ link end, "the message in the conversation")
+    [_, path] = Regex.run(link, render(view))
     {:ok, _own, html} = live(conn, path)
     assert html =~ "hello there" and html =~ "View in chat" and html =~ path <> "/raw"
     assert conn |> get(path <> "/raw") |> response(200) == "hello there"
@@ -88,7 +91,8 @@ defmodule LoopyardWeb.PagesTest do
           {"/agents/new", "Create agent"},
           {"/fleet", "billing"},
           {"/accounts", ctx.a.name},
-          {"/machines", ctx.machine.name}
+          {"/machines", ctx.machine.name},
+          {"/ports", "Ports"}
         ] do
       {:ok, _view, html} = live(conn, path)
       assert html =~ expected
@@ -96,6 +100,58 @@ defmodule LoopyardWeb.PagesTest do
 
     {:ok, _view, html} = live(conn, "/")
     assert html =~ "shop"
+  end
+
+  test "the ports page says how ports get there, then lists one that opens it; so does its agent's page",
+       %{conn: conn} = ctx do
+    {:ok, view, html} = live(conn, "/ports")
+    assert html =~ "An agent registers a dev server it starts"
+    assert html =~ "as open as Loopyard itself"
+    assert has_element?(view, ~s|a[href="/ports"]|)
+
+    # The runner's side of ports, in this VM like the case's link.
+    dir = Path.join(System.tmp_dir!(), "lypages-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf(dir) end)
+
+    start_supervised!(
+      {LoopyardRunner.Ports, path: Path.join(dir, "ports.sock"), owns?: fn _, _ -> true end}
+    )
+
+    agent = agent(ctx, %{"name" => "shop"})
+    :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> phase(agent.id) == :ready end, "the agent being ready")
+    proc = Agents.proc_id(Agents.get(agent.id))
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
+    {:ok, port} = :inet.port(listener)
+
+    assert {:ok, _} = LoopyardRunner.Ports.open(proc, port, "Rails app")
+    shows(view, "Rails app")
+    [%{listen: listen}] = Loopyard.Ports.list()
+    html = render(view)
+    refute html =~ "An agent registers a dev server it starts"
+    # Opened on the host the page was reached at, in a new window.
+    assert has_element?(
+             view,
+             ~s|#port-#{listen} a[href="http://www.example.com:#{listen}/"][target="_blank"]|
+           )
+
+    assert has_element?(view, ~s|#port-#{listen} a[href="/agents/#{agent.id}"]|, "shop")
+    assert has_element?(view, ~s|#port-#{listen} a[href="/machines/#{ctx.machine.id}"]|)
+    assert html =~ "beam.smp"
+    assert html =~ "Attached"
+
+    {:ok, page, _html} = live(conn, "/agents/#{agent.id}")
+
+    assert has_element?(
+             page,
+             ~s|#side-ports a[href="http://www.example.com:#{listen}/"]|,
+             "Rails app"
+           )
+
+    # It goes when its agent's process does.
+    :ok = Agents.stop(agent.id)
+    shows(view, "An agent registers a dev server it starts")
+    eventually(fn -> not has_element?(page, "#side-ports") end, "the agent's ports going")
   end
 
   test "an account is signed in from the page: the address to open, then the code", %{conn: conn} do

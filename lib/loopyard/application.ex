@@ -18,10 +18,25 @@ defmodule Loopyard.Application do
         serve(opts, argv != nil)
 
       {:runner, args} ->
+        # The runner's Loopyard tools are this same file (`runner mcp`).
+        if exe = CLI.exe(),
+          do: Application.put_env(:loopyard_runner, :program, {exe, ["runner"], %{}})
+
         case LoopyardRunner.CLI.start(args) do
           :ok -> Supervisor.start_link([], strategy: :one_for_one)
           {:error, text} -> quit(text <> "\n\n" <> LoopyardRunner.CLI.usage())
         end
+
+      {:mcp, args} ->
+        # stdout is the MCP stream, so nothing else may be written to it.
+        :logger.remove_handler(:default)
+
+        spawn(fn ->
+          Process.group_leader(self(), Process.whereis(:user))
+          System.halt(if LoopyardRunner.MCP.main(args) == :ok, do: 0, else: 1)
+        end)
+
+        Supervisor.start_link([], strategy: :one_for_one)
 
       {:password, opts} ->
         put_home(opts)
@@ -155,6 +170,10 @@ defmodule Loopyard.Application do
       Application.put_env(:loopyard, :port, port)
       Application.put_env(:loopyard, :runner_paths, CLI.runner_paths(opts))
 
+      with text when is_binary(text) <- opts[:ports],
+           {:ok, range} <- CLI.ports(text),
+           do: Application.put_env(:loopyard, :ports, range)
+
       Application.put_env(
         :loopyard,
         LoopyardWeb.Endpoint,
@@ -174,6 +193,8 @@ defmodule Loopyard.Application do
           Loopyard.Machines,
           {Registry, keys: :unique, name: Loopyard.Agents.Registry},
           {DynamicSupervisor, name: Loopyard.Agents.Supervisor, strategy: :one_for_one},
+          {Registry, keys: :unique, name: Loopyard.Ports.Registry},
+          Loopyard.Ports,
           Loopyard.SignIn,
           LoopyardWeb.Presence,
           LoopyardWeb.Endpoint

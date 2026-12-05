@@ -145,6 +145,57 @@ defmodule LoopyardRunner.OS do
     end
   end
 
+  @doc """
+  The OS pid of the process at the other end of a connected local (unix)
+  socket, as the kernel says it: `{:ok, pid}` or `:error` where this system
+  is not one this knows how to ask.
+  """
+  def peer_pid(socket) do
+    option =
+      case :os.type() do
+        # SOL_LOCAL, LOCAL_PEERPID
+        {:unix, :darwin} -> {:raw, 0, 2, 4}
+        # SOL_SOCKET, SO_PEERCRED: a struct ucred, the pid first
+        {:unix, :linux} -> {:raw, 1, 17, 12}
+        _ -> nil
+      end
+
+    with true <- option != nil,
+         {:ok, [{:raw, _, _, <<pid::native-signed-32, _::binary>>}]} when pid > 0 <-
+           :inet.getopts(socket, [option]) do
+      {:ok, pid}
+    else
+      _ -> :error
+    end
+  end
+
+  @doc """
+  What listens on TCP `port` on this machine, as `lsof` says: "pid" and
+  "command" (the program's name, never its arguments, which can hold
+  secrets). An empty map when nothing does or it cannot be told.
+  """
+  def listener(port) when is_integer(port) do
+    with exe when is_binary(exe) <- find("lsof"),
+         {:ok, {out, _status}} <-
+           within(3_000, exe, ["-w", "-nP", "-iTCP:#{port}", "-sTCP:LISTEN", "-Fpc", "+c", "0"]),
+         # Field lines only: "p<pid>", then "c<command>". Anything else lsof
+         # says (a warning about a mounted disk) is passed over.
+         ["p" <> pid, "c" <> command | _] <-
+           out |> String.split("\n", trim: true) |> Enum.drop_while(&(not (&1 =~ ~r/\Ap\d+\z/))),
+         {pid, ""} <- Integer.parse(pid) do
+      %{"pid" => pid, "command" => String.slice(command, 0, 80)}
+    else
+      _ -> %{}
+    end
+  end
+
+  defp find(cmd) do
+    path()
+    |> String.split(":", trim: true)
+    |> Enum.map(&Path.join(&1, cmd))
+    |> Enum.find(&File.regular?/1)
+  end
+
   defp within(ms, exe, args) do
     task = Task.async(fn -> System.cmd(exe, args, stderr_to_stdout: true) end)
     Task.yield(task, ms) || Task.shutdown(task, :brutal_kill)

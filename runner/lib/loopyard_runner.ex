@@ -25,11 +25,37 @@ defmodule LoopyardRunner do
   def roots, do: Application.get_env(:loopyard_runner, :roots)
 
   @doc """
+  How to start this runner's Loopyard tools (`LoopyardRunner.MCP`) for one of
+  its processes, as an MCP server entry without the process: `"command"`,
+  `"args"` and `"env"`. The mothership adds `--agent <proc>`. Nil when the
+  runner was not told what program it is (`:program`, set by whatever started
+  it: the packed `loopyard` file or `mix runner`).
+  """
+  def mcp do
+    case Application.get_env(:loopyard_runner, :program) do
+      {command, args, env} ->
+        %{
+          "command" => command,
+          "args" => args ++ ["mcp", "--home", state_dir()],
+          "env" => env
+        }
+
+      nil ->
+        nil
+    end
+  end
+
+  @doc """
   Start keeping a link to a mothership: `url`, `token` and `machine`. One
   runner at most works out of a state directory (`LoopyardRunner.Single`).
   """
   def attach(link) do
-    children = [LoopyardRunner.Single, {LoopyardRunner.Link, link}, LoopyardRunner.Vitals]
+    children = [
+      LoopyardRunner.Single,
+      LoopyardRunner.Ports,
+      {LoopyardRunner.Link, link},
+      LoopyardRunner.Vitals
+    ]
 
     Enum.reduce_while(children, :ok, fn child, :ok ->
       case Supervisor.start_child(LoopyardRunner.Supervisor, child) do
