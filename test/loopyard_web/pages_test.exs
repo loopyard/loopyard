@@ -137,18 +137,18 @@ defmodule LoopyardWeb.PagesTest do
     rail = find_live_child(column, "rail")
 
     assert render(rail) =~ "Idle" and
-             has_element?(rail, ~s|button[aria-pressed="true"]|, "Needs me first")
+             has_element?(rail, ~s|button[aria-pressed="true"]|, "Attention")
 
     refute has_element?(rail, ~s|a[title^="New agent"]|)
-    rail |> element("button", "By group") |> render_click()
-    assert has_element?(rail, ~s|button[aria-pressed="true"]|, "By group")
+    rail |> element("button", "Group") |> render_click()
+    assert has_element?(rail, ~s|button[aria-pressed="true"]|, "Group")
     assert has_element?(rail, ~s|a[title^="New agent"]|)
     {:ok, again, _html} = live(conn, "/agents")
 
     assert has_element?(
              find_live_child(again, "rail"),
              ~s|button[aria-pressed="true"]|,
-             "By group"
+             "Group"
            )
   end
 

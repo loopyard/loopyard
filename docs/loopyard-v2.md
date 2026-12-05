@@ -636,10 +636,10 @@ other agent (Brad, 2026-12-05). The mark at the column's top still leads
 home.
 
 **The agents column lists whoever needs a person first.** A toggle at the
-top of the list, "Needs me first" or "By group", kept per person
-(`Settings`, key `agents_order:<name>`). Needs me first is four sections,
+top of the list, "Attention" or "Group", kept per person
+(`Settings`, key `agents_order:<name>`). Attention is four sections,
 each by name: Needs you (asking, stuck, offline), Working, Ready (done,
-waiting for the next word), Idle (no process). By group is the groups as
+waiting for the next word), Idle (no process). Group is the groups as
 filed, with each group's plus. The agent's name in its bar, with a small
 down arrow, leads to the same list, as the back arrow does: that is the
 agent switcher.

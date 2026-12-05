@@ -183,7 +183,7 @@ defmodule LoopyardWeb.RailLive do
         class="mt-4 flex gap-1 rounded-lg bg-black/5 p-1 dark:bg-white/10"
       >
         <button
-          :for={{by, label} <- [{"attention", "Needs me first"}, {"groups", "By group"}]}
+          :for={{by, label} <- [{"attention", "Attention"}, {"groups", "Group"}]}
           type="button"
           phx-click="order"
           phx-value-by={by}
@@ -201,7 +201,11 @@ defmodule LoopyardWeb.RailLive do
       </div>
       <section :for={{group, agents} <- listed(@order, @agents, @statuses)} class="pt-4">
         <.group_head :if={@order == "groups"} group={group} />
-        <h2 :if={@order != "groups"} class="placard pb-1.5 pl-3">{group}</h2>
+        <%!-- As tall as a group's heading with its plus, so the list does not
+        move when the order is changed. --%>
+        <div :if={@order != "groups"} class="box-content flex h-6 items-center pb-1.5 pl-3 pr-1">
+          <h2 class="placard min-w-0 flex-1 truncate">{group}</h2>
+        </div>
         <ul class="space-y-px">
           <li :for={agent <- agents}>
             <.link
@@ -257,7 +261,7 @@ defmodule LoopyardWeb.RailLive do
     assigns = assign(assigns, label: if(assigns.group == "", do: "Agents", else: assigns.group))
 
     ~H"""
-    <div class="flex items-center pb-1.5 pl-3 pr-1">
+    <div class="box-content flex h-6 items-center pb-1.5 pl-3 pr-1">
       <h2 class="placard min-w-0 flex-1 truncate">{@label}</h2>
       <.link
         navigate={if @group == "", do: ~p"/agents/new", else: ~p"/agents/new?#{[group: @group]}"}
