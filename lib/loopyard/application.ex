@@ -164,7 +164,8 @@ defmodule Loopyard.Application do
         fn -> {:error, :nobody_to_ask} end
       end
 
-    with :ok <- only_one(),
+    with :ok <- short_home(),
+         :ok <- only_one(),
          :ok <- free(ip, port),
          :ok <- front_door(ip, ask, lan?) do
       Application.put_env(:loopyard, :port, port)
@@ -255,6 +256,23 @@ defmodule Loopyard.Application do
   end
 
   defp server_socket, do: Loopyard.path("server.sock")
+
+  # Loopyard and its runner are reached through socket files in the home, and
+  # the system caps a socket file's whole path at about a hundred bytes. Said
+  # here, in a sentence, instead of a crash report.
+  @socket_path_limit 103
+  defp short_home do
+    longest = Loopyard.path(["runner", "runner.sock"])
+
+    if byte_size(longest) > @socket_path_limit do
+      over = byte_size(longest) - @socket_path_limit
+
+      {:error,
+       "The folder for Loopyard's records, #{Loopyard.home()}, has a path #{over} characters too long for the socket files kept in it. Choose a shorter one with --home."}
+    else
+      :ok
+    end
+  end
 
   # Two servers on one home would write over each other's records.
   defp only_one do
