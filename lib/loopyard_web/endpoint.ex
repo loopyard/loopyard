@@ -5,7 +5,10 @@ defmodule LoopyardWeb.Endpoint do
     store: :cookie,
     key: "_loopyard2",
     signing_salt: "loopyard2-session",
-    same_site: "Lax"
+    same_site: "Lax",
+    # Kept for a year, not until the browser closes: a phone ends a browser's
+    # session whenever it likes, and would ask for the name again each time.
+    max_age: 365 * 24 * 60 * 60
   ]
 
   socket "/live", Phoenix.LiveView.Socket,

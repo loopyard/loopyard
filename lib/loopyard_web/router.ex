@@ -76,8 +76,15 @@ defmodule LoopyardWeb.Router do
   # every page asks for it. The user name is not looked at.
   # Past the door, a browser says once what to call its person.
   defp named(conn, _opts) do
+    name = get_session(conn, "name")
+
     cond do
-      conn.request_path == "/hello" or get_session(conn, "name") ->
+      # Written again on each page so the cookie's year starts over, and so
+      # one from before it had a life gets one.
+      name && conn.request_path != "/hello" ->
+        put_session(conn, "name", name)
+
+      conn.request_path == "/hello" ->
         conn
 
       conn.method == "GET" ->

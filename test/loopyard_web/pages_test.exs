@@ -34,6 +34,13 @@ defmodule LoopyardWeb.PagesTest do
     conn = post(conn, "/hello", %{"name" => "  Ana  "})
     assert redirected_to(conn) == "/fleet"
     assert Plug.Conn.get_session(conn, "name") == "Ana"
+
+    # Remembered for a year, and the year starts over with each page: a phone
+    # that ends the browser's session does not make it ask again.
+    assert %{max_age: 31_536_000} = conn.resp_cookies["_loopyard2"]
+    conn = get(recycle(conn), "/fleet")
+    assert html_response(conn, 200)
+    assert %{max_age: 31_536_000} = conn.resp_cookies["_loopyard2"]
   end
 
   test "the left column says who is here and which agent they have open, and a message says who typed it",

@@ -422,6 +422,7 @@ defmodule LoopyardWeb.AgentLive do
       wide one they are the right column, always there. --%>
       <:cover :if={@panel}>
         <div id="panel" class="mx-auto max-w-3xl">
+          <h2 class="px-6 pt-6 text-title font-semibold md:px-9">Agent settings</h2>
           <.about
             at="panel"
             id={@id}
