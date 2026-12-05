@@ -52,7 +52,10 @@ defmodule LoopyardWeb.UI do
       <div class="flex min-w-0 flex-1 flex-col">
         <%!-- A phone's bar: Loopyard's name on the home page, the way back to
         it everywhere else. It starts on the titles' edge. --%>
-        <header class="z-20 flex-none bg-brand-paper safe-area-top md:hidden dark:bg-brand-ink">
+        <header class={[
+          "z-20 flex-none bg-brand-paper safe-area-top md:hidden dark:bg-brand-ink",
+          bar_shadow()
+        ]}>
           <div class="flex min-h-14 items-center px-6">
             <span :if={@home} class="inline-flex min-h-11 items-center gap-2">
               <Brand.mark class="h-6 w-6" />
@@ -221,6 +224,7 @@ defmodule LoopyardWeb.UI do
         middle is the conversation alone. --%>
         <header class={[
           "z-20 flex-none bg-brand-paper safe-area-top dark:bg-brand-ink",
+          bar_shadow(),
           @side != [] && "xl:hidden"
         ]}>
           <%!-- The bar keeps the conversation's own edges: the ‹ starts on its
@@ -546,6 +550,10 @@ defmodule LoopyardWeb.UI do
     <div class="flex items-center gap-2">{render_slot(@inner_block)}</div>
     """
   end
+
+  # A bar across the top casts a soft shadow on what passes under it, so it
+  # reads as lying over the page. One owner, for every top bar.
+  defp bar_shadow, do: "shadow-md shadow-black/5 dark:shadow-black/40"
 
   # The label of a control: the one label voice, over it.
   defp label_class, do: "placard block pb-1.5"

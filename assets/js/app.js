@@ -169,11 +169,15 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 // remembered in this browser. Each tone is sines under one gain that rises in
 // 10 ms and decays to silence before it is stopped, so nothing clicks.
 const TONES = {done: [[523.25, 0], [783.99, 0.09]], ask: [[440, 0], [440, 0.22]], trouble: [[659.25, 0], [622.25, 0.12]]}
-let audio = null
+let audio = null, rest = null
+// The sound output is open only while a tone plays. Left running, even
+// silent, it holds the machine's speakers open, which can be heard on some.
+const quiet = () => { clearTimeout(rest); rest = setTimeout(() => { if (audio) audio.suspend() }, 1500) }
 const soundOn = () => { try { return localStorage.getItem("loopyard:sound") == "on" } catch (_e) { return false } }
 const play = kind => {
   if (!audio || !soundOn() || !TONES[kind]) return
   if (audio.state == "suspended") audio.resume()
+  quiet()
   TONES[kind].forEach(([hz, after]) => {
     const at = audio.currentTime + 0.02 + after, osc = audio.createOscillator(), gain = audio.createGain()
     osc.type = "sine"; osc.frequency.value = hz
@@ -199,6 +203,7 @@ Hooks.Sound = {
     // A page opened with sound already on plays from the first press or key anywhere.
     if (soundOn() && !audio) addEventListener("pointerdown", () => {
       audio = audio || new (window.AudioContext || window.webkitAudioContext)()
+      quiet()
     }, {once: true})
     this.handleEvent("chime", ({kind}) => play(kind))
   }

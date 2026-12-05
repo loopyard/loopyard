@@ -972,7 +972,11 @@ has this Loopyard open, each saying which agent they are on. Alone, only your
 own shows. On a phone the Overview lists other people when there are any.
 
 **Sound is chimes.** A chime marks an agent finishing, needing a person, or
-going offline. It is the browser's own choice, off until switched on. A hum
+going offline. It is the browser's own choice, off until switched on. The
+sound output is open only while a chime plays and is suspended after it:
+left running, even silent, it holds the machine's speakers open, which was
+heard as a faint hum on a Studio Display. Every top bar casts a soft shadow
+(`bar_shadow` in `UI`) on what passes under it. A hum
 under working agents was tried (three triangle waves, written and never
 listened to) and removed when it was heard: it was bad. Loopyard 1's ambient
 bed (`packages/aural` in history: synthesized tracks, activity driving the
