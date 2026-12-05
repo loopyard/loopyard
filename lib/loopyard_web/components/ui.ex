@@ -221,36 +221,56 @@ defmodule LoopyardWeb.UI do
           <%!-- The bar keeps the conversation's own edges: the ‹ starts on its
           left one and what is at the end of the bar stops on its right one,
           each reaching past its mark for a fingertip (`tap-target`). --%>
-          <div class="mx-auto flex min-h-14 max-w-3xl items-center gap-1 px-3 md:px-6">
-            <.link
-              :if={@back}
-              navigate={@back}
-              class={[
-                "focus-ring tap-target min-h-11 min-w-8 items-center justify-start text-lead",
-                if(@socket, do: "inline-flex md:hidden", else: "inline-flex")
-              ]}
-              aria-label={@back_label}
-              title={@back_label}
-            >‹</.link>
-            <%!-- With no way back the mark holds the same column, so the title stays put. --%>
-            <span :if={!@back} class="inline-flex min-h-11 min-w-8 items-center justify-start">
-              <Brand.mark class="h-6 w-6" />
-            </span>
-            <div class="min-w-0 flex-1 py-1 pr-2">
-              <p class="flex items-center gap-2">
-                <%!-- The name comes first: on a narrow screen it is the state
-                     that is cut short, never the name down to a letter. --%>
-                <span class="max-w-48 flex-none truncate text-body font-semibold md:max-w-md">
+          <%!-- Three columns: the way back, the title, what is at the end.
+          The outer two are as wide as each other, so the title sits in the
+          middle of the bar whatever is beside it; all three share one middle
+          line. --%>
+          <div class="mx-auto grid min-h-14 max-w-3xl grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] items-center gap-2 px-3 md:px-6">
+            <div class="flex items-center justify-start">
+              <.link
+                :if={@back}
+                navigate={@back}
+                class={[
+                  "focus-ring tap-target min-h-11 min-w-8 items-center justify-start",
+                  if(@socket, do: "inline-flex md:hidden", else: "inline-flex")
+                ]}
+                aria-label={@back_label}
+                title={@back_label}
+              >
+                <%!-- The same size and line as the gear at the other end. --%>
+                <svg
+                  class="-ml-1.5 h-6 w-6"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m15 5-7 7 7 7" />
+                </svg>
+              </.link>
+              <%!-- With no way back the mark holds the same column, so the title stays put. --%>
+              <span :if={!@back} class="inline-flex min-h-11 min-w-8 items-center justify-start">
+                <Brand.mark class="h-6 w-6" />
+              </span>
+            </div>
+            <div class="min-w-0 py-1 text-center">
+              <p class="flex items-center justify-center gap-2">
+                <%!-- The state is short and always whole; a long name is
+                     what gets cut. --%>
+                <span class="min-w-0 truncate text-body font-semibold">
                   {@title}
                 </span>
-                <span class="min-w-0 overflow-hidden">{render_slot(@status)}</span>
+                <span class="flex-none">{render_slot(@status)}</span>
               </p>
               <%!-- One line, cut short where it runs out: the bar keeps its height. --%>
               <p :if={@facts} class={["truncate text-meta", quiet_class()]}>
                 {@facts}
               </p>
             </div>
-            {render_slot(@action)}
+            <div class="flex items-center justify-end">{render_slot(@action)}</div>
           </div>
           {render_slot(@under)}
         </header>
