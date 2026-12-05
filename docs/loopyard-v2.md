@@ -454,6 +454,10 @@ lines of shell placed in front of a compressed `mix release`: the first run
 unpacks to `~/.local/share/loopyard/<version>-<hash>` and every run after
 starts from there. A new build removes older copies except one that something
 is still running from. `MIX_ENV=prod mix package` builds it into `dist/`.
+A build is published by attaching `dist/loopyard-macos-arm64` to a GitHub
+release; `curl -fsSL https://loopyard.ai/install.sh | sh` (the script lives in
+the website repo, `priv/static/install.sh`) downloads the latest release into
+`~/.local/bin`. There is no Homebrew formula and no Linux or Intel build yet.
 *Would change if:* a maintained packer appears that also brings its own
 runtime for other systems, or Windows matters.
 
