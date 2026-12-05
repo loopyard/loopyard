@@ -350,7 +350,7 @@ defmodule LoopyardWeb.UI do
   """
   def button_class(kind \\ :plain) do
     [
-      "focus-ring inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-body font-medium disabled:opacity-50 md:min-h-9 md:px-3",
+      "focus-ring inline-flex min-h-11 flex-none items-center justify-center whitespace-nowrap rounded-lg px-4 text-body font-medium disabled:opacity-50 md:min-h-9 md:px-3",
       kind == :primary && "bg-brand-iris text-white hover:bg-brand-iris-deep",
       kind == :plain && [inset_class(), "hover:bg-black/10 dark:hover:bg-white/15"],
       kind == :quiet && [soft_class(), hover_class()],
