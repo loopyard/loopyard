@@ -58,7 +58,9 @@ defmodule LoopyardWeb.UI.Display do
           {render_slot(line)}
         </p>
       </div>
-      <div :if={@inner_block != []} class="space-y-4 [&:not(:has(*))]:hidden">{render_slot(@inner_block)}</div>
+      <div :if={@inner_block != []} class="space-y-4 [&:not(:has(*))]:hidden">
+        {render_slot(@inner_block)}
+      </div>
       <%!-- Positioned, so it sits over the name's link, which covers the tile. --%>
       <div :if={@foot != []} class="relative mt-auto flex flex-wrap gap-1.5">
         {render_slot(@foot)}

@@ -13,7 +13,7 @@ defmodule LoopyardWeb.AgentLive do
 
   import LoopyardWeb.Chat
 
-  alias Loopyard.{Accounts, Agents, Artifacts, Ports}
+  alias Loopyard.{Accounts, Agents, Ports}
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -47,9 +47,11 @@ defmodule LoopyardWeb.AgentLive do
           |> stream_configure(:items, dom_id: &dom_id/1)
           |> tail(view.items)
           |> allow_upload(:images,
-            accept: ~w(.png .jpg .jpeg .gif .webp),
+            # Any picture: one Claude cannot read as it is, or a large one,
+            # is made a smaller JPEG when it is sent (`Loopyard.Images`).
+            accept: ~w(image/*),
             max_entries: 10,
-            max_file_size: 8_000_000,
+            max_file_size: 40_000_000,
             auto_upload: true
           )
 
@@ -269,11 +271,17 @@ defmodule LoopyardWeb.AgentLive do
   def handle_event("send", %{"text" => text}, socket) do
     images =
       consume_uploaded_entries(socket, :images, fn %{path: path}, entry ->
-        {:ok, %{media_type: entry.client_type, data: path |> File.read!() |> Base.encode64()}}
+        {:ok, Loopyard.Images.fit(path, entry.client_type)}
       end)
-      |> Enum.filter(&Artifacts.image?(&1.media_type))
 
+    lost = Enum.count(images, &(&1 == :error))
+    images = for {:ok, image} <- images, do: image
     text = String.trim(text)
+
+    socket =
+      if lost > 0,
+        do: put_flash(socket, :error, "An image could not be made small enough to send."),
+        else: socket
 
     if text == "" and images == [] do
       {:noreply, socket}
@@ -384,8 +392,8 @@ defmodule LoopyardWeb.AgentLive do
     |> Enum.join(" · ")
   end
 
-  defp upload_error(:too_large), do: "That image is larger than 8 MB."
-  defp upload_error(:too_many_files), do: "Four images at most."
+  defp upload_error(:too_large), do: "That image is larger than 40 MB."
+  defp upload_error(:too_many_files), do: "Ten images at most."
   defp upload_error(_), do: "That file is not an image Claude can read."
 
   @impl true

@@ -725,6 +725,13 @@ after a machine drops, or after Loopyard starts, its agents say
 "Reconnecting", quietly; only then "Machine offline", in red and with the
 trouble chime. A restart of the server is not an alarm.
 
+**An attached picture is made to fit.** Any image may be attached, up to
+40 MB, by the button, a drop or a paste. One Claude cannot read as it is
+(HEIC, TIFF) or over about 3.5 MB is made a JPEG of at most 2,000 pixels a
+side when the message is sent, by ImageMagick if the server has it, else by
+macOS's `sips` (`Loopyard.Images`). A server with neither can only send
+what is already small enough.
+
 ## Evals
 
 What each row would take to pass, and what has actually been shown. "Real run"

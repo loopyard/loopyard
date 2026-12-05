@@ -79,7 +79,11 @@ Hooks.Composer = {
     })
 
     box.addEventListener("paste", (e) => {
-      const images = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"))
+      // Some browsers (iOS Safari) give a pasted picture as an item, not a file.
+      const data = e.clipboardData
+      const files = [...(data?.files || [])]
+      const items = [...(data?.items || [])].filter((i) => i.kind === "file").map((i) => i.getAsFile())
+      const images = (files.length ? files : items).filter((f) => f && f.type.startsWith("image/"))
       if (images.length) {
         e.preventDefault()
         this.upload("images", images)
