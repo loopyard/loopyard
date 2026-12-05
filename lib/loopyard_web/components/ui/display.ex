@@ -229,6 +229,10 @@ defmodule LoopyardWeb.UI.Display do
     doc:
       "`{label, value}`, or `{label, value, :literal}` for machine text; one with no value is left out"
 
+  attr :small, :boolean,
+    default: false,
+    doc: "to glance at beside something else: small type, no box, on the words' edge"
+
   attr :rest, :global
 
   @doc """
@@ -247,10 +251,22 @@ defmodule LoopyardWeb.UI.Display do
       )
 
     ~H"""
-    <dl class={["grid grid-cols-pairs gap-x-4 px-3 py-1.5 text-body", box_class()]} {@rest}>
+    <dl
+      class={[
+        "grid grid-cols-pairs gap-x-4",
+        if(@small, do: "text-meta", else: ["px-3 py-1.5 text-body", box_class()])
+      ]}
+      {@rest}
+    >
       <%= for {label, value, literal} <- @shown do %>
-        <dt class={["py-1", quiet_class()]}>{label}</dt>
-        <dd class={["min-w-0 break-words py-1", literal && "literal"]}>{value}</dd>
+        <dt class={[if(@small, do: "py-0.5", else: "py-1"), quiet_class()]}>{label}</dt>
+        <dd class={[
+          "min-w-0 break-words",
+          if(@small, do: "py-0.5", else: "py-1"),
+          literal && "literal"
+        ]}>
+          {value}
+        </dd>
       <% end %>
     </dl>
     """

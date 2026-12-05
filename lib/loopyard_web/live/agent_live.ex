@@ -434,7 +434,14 @@ defmodule LoopyardWeb.AgentLive do
       wide one they are the right column, always there. --%>
       <:cover :if={@panel}>
         <div id="panel" class="mx-auto max-w-3xl">
-          <h2 class="px-6 pt-6 text-title font-semibold md:px-9">Agent settings</h2>
+          <%!-- On a wide screen the bar with its Done is not there (the right
+          column says what it would), so the way back is here. --%>
+          <div class="flex items-center gap-3 px-6 pt-6 md:px-9">
+            <h2 class="min-w-0 flex-1 text-title font-semibold">Agent settings</h2>
+            <span class="hidden xl:block">
+              <.button id="settings-done" phx-click="panel">Done</.button>
+            </span>
+          </div>
           <.about
             at="panel"
             id={@id}
@@ -831,7 +838,26 @@ defmodule LoopyardWeb.AgentLive do
         <.note :if={@used != ""} small quiet>{@used}</.note>
       </.section>
 
-      <.section label="Settings">
+      <%!-- Beside the conversation the column is for watching: what the agent
+      runs as, in small type, and one way to where any of it is changed. --%>
+      <.section :if={@at != "panel"} label="Running as" gutter>
+        <.facts
+          small
+          facts={[
+            {"Model", model_label(@models, @agent.model, @model_now)},
+            {"Effort", (@agent.effort || @effort_now) && effort_label(@agent.effort, @effort_now)},
+            {"Account", @account && account_label(@account)},
+            {"Group", @agent.group},
+            {"Process", if(@status.phase == :idle, do: "Not running", else: "Running")}
+          ]}
+        />
+        <.actions>
+          <.button id="settings-open" phx-click="panel">Settings</.button>
+          <.link navigate={~p"/agents/#{@id}/process"} class={button_class()}>Process</.link>
+        </.actions>
+      </.section>
+
+      <.section :if={@at == "panel"} label="Settings">
         <div class={box_class()}>
           <.setting row="name" label="Name" value={@agent.name} editing={@editing} at={@at}>
             <form id={"rename-" <> @at} phx-submit="rename" class="flex gap-2">

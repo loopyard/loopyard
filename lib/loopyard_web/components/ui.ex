@@ -283,14 +283,12 @@ defmodule LoopyardWeb.UI do
         <%!-- What covers the conversation is the whole screen under the bar,
         scrolling by itself. The conversation and the message box stay in the
         page, unseen, so what was typed and where it was scrolled to are
-        there when the cover goes. Beside a right column there is nothing to
-        cover with: that column already shows it. --%>
+        there when the cover goes. --%>
         <div
           :if={@cover != []}
           id="cover"
           class={[
-            "min-h-0 flex-1 overflow-y-auto overscroll-contain bg-brand-paper-shade pb-safe dark:bg-brand-ink-raised",
-            @side != [] && "xl:hidden"
+            "min-h-0 flex-1 overflow-y-auto overscroll-contain bg-brand-paper-shade pb-safe dark:bg-brand-ink-raised"
           ]}
         >
           {render_slot(@cover)}
@@ -303,7 +301,7 @@ defmodule LoopyardWeb.UI do
           phx-hook={@follow && "Scroll"}
           class={[
             "min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
-            if(@cover == [], do: "flex", else: if(@side != [], do: "hidden xl:flex", else: "hidden"))
+            if(@cover == [], do: "flex", else: "hidden")
           ]}
         >
           <div class="mx-auto w-full max-w-3xl flex-1 px-3 py-4 md:px-6">

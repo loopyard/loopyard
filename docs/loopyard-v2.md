@@ -571,7 +571,14 @@ and 36 px from 768 px up.
 page's). It lists the places and every agent with its status, and follows
 them itself, so no page has to know about the other agents to show them.
 
-**An agent's right column is what it is, then one row per setting.** Name,
+**An agent's right column is for watching; its settings are a step away.**
+Beside the conversation it says what the agent is, what it is running, its
+usage, and what it runs as (model, effort, account, group, process) in small
+type, with one Settings button. Settings open over the conversation at every
+width (the gear on a narrow screen, that button on a wide one, the model in
+the message box) and close with Done. What follows is the settings.
+
+**The settings are what it is, then one row per setting.** Name,
 folder (one line, cut at the front) and status; how full its account is; what it is running now; then
 Name, Group, Account, Model, Effort, Tool output and Watch links, each a row
 showing what is set and opening in place to change it (one open at a time,

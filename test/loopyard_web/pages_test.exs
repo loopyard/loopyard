@@ -164,19 +164,20 @@ defmodule LoopyardWeb.PagesTest do
     agent = agent(ctx, %{"name" => "loose"})
     {:ok, view, _html} = live(conn, "/agents/#{agent.id}")
 
-    view |> element("#setting-group-side") |> render_click()
-    assert has_element?(view, ~s|#groups-side button[name="group"][value="shop"]|)
-    view |> form("#groups-side") |> render_submit(%{"group" => "shop"})
+    view |> element("#settings-open") |> render_click()
+    view |> element("#setting-group-panel") |> render_click()
+    assert has_element?(view, ~s|#groups-panel button[name="group"][value="shop"]|)
+    view |> form("#groups-panel") |> render_submit(%{"group" => "shop"})
     assert Agents.get(agent.id).group == "shop"
 
-    view |> element("#setting-group-side") |> render_click()
-    view |> form("#group-new-side", %{group: "ops"}) |> render_submit()
+    view |> element("#setting-group-panel") |> render_click()
+    view |> form("#group-new-panel", %{group: "ops"}) |> render_submit()
     assert Agents.get(agent.id).group == "ops"
     assert Agents.get(agent.id).name == "loose"
 
-    view |> element("#setting-group-side") |> render_click()
-    assert has_element?(view, ~s|#groups-side button[value="ops"]|)
-    view |> form("#groups-side") |> render_submit(%{"group" => ""})
+    view |> element("#setting-group-panel") |> render_click()
+    assert has_element?(view, ~s|#groups-panel button[value="ops"]|)
+    view |> form("#groups-panel") |> render_submit(%{"group" => ""})
     assert Agents.get(agent.id).group == nil
   end
 
@@ -405,8 +406,9 @@ defmodule LoopyardWeb.PagesTest do
     # output are folded until the owner says to always show them.
     assert has_element?(view, ~s(nav[aria-label=Agents] a[aria-current=page]), name)
     refute has_element?(view, "#items details[open]")
-    view |> element("#setting-tools-side") |> render_click()
-    view |> form("#open-tools-side", %{open: "true"}) |> render_change()
+    view |> element("#settings-open") |> render_click()
+    view |> element("#setting-tools-panel") |> render_click()
+    view |> form("#open-tools-panel", %{open: "true"}) |> render_change()
     assert Loopyard.Settings.get("open_tools") == true
     on_exit(fn -> Loopyard.Settings.put("open_tools", false) end)
     shows(view, "echo: token tok-a-")
@@ -476,7 +478,7 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "A long build")
 
     refute has_element?(view, "#panel")
-    view |> element("button[phx-click=panel]") |> render_click()
+    view |> element("header button[phx-click=panel]") |> render_click()
     assert has_element?(view, "#panel")
     view |> element("#setting-account-panel") |> render_click()
     assert render(view) =~ "Move now"
@@ -592,9 +594,11 @@ defmodule LoopyardWeb.PagesTest do
     {agent, page, _html} = open_agent(conn, ctx, %{"name" => "torn"})
 
     # The agent's page links to it, for a new window.
+    page |> element("#settings-open") |> render_click()
+
     assert has_element?(
              page,
-             ~s|a#setting-window-side[href="/agents/#{agent.id}/chat"][target="_blank"]|
+             ~s|a#setting-window-panel[href="/agents/#{agent.id}/chat"][target="_blank"]|
            )
 
     ana = Plug.Test.init_test_session(build_conn(), %{"name" => "Ana"})
@@ -615,7 +619,7 @@ defmodule LoopyardWeb.PagesTest do
     )
 
     # What is set is behind its gear.
-    chat |> element("button[phx-click=panel]") |> render_click()
+    chat |> element("header button[phx-click=panel]") |> render_click()
     assert has_element?(chat, "#panel button[phx-value-row=name]")
     refute has_element?(chat, "#panel #rename-panel")
 
