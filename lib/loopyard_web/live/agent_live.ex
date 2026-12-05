@@ -143,6 +143,7 @@ defmodule LoopyardWeb.AgentLive do
       meter: view.meter,
       models: view.models,
       model_now: view.model_now,
+      effort_now: view[:effort_now],
       going: view.going,
       spent: view.spent,
       # A window left open says what its agent is doing in its tab.
@@ -349,6 +350,13 @@ defmodule LoopyardWeb.AgentLive do
   def handle_event("model", %{"model" => model}, socket),
     do: act(assign(socket, editing: nil), Agents.set_model(socket.assigns.id, model))
 
+  def handle_event("effort", %{"effort" => effort}, socket),
+    do: act(assign(socket, editing: nil), Agents.set_effort(socket.assigns.id, effort))
+
+  # From the message box: the settings, open at the row that was pressed.
+  def handle_event("setting", %{"row" => row}, socket),
+    do: {:noreply, assign(socket, panel: true, editing: row)}
+
   def handle_event("rename", params, socket),
     do: act(assign(socket, editing: nil), Agents.update(socket.assigns.id, params))
 
@@ -432,6 +440,7 @@ defmodule LoopyardWeb.AgentLive do
             status={@status}
             models={@models}
             model_now={@model_now}
+            effort_now={@effort_now}
             going={@going}
             spent={@spent}
             links={@links}
@@ -452,6 +461,7 @@ defmodule LoopyardWeb.AgentLive do
           status={@status}
           models={@models}
           model_now={@model_now}
+          effort_now={@effort_now}
           going={@going}
           spent={@spent}
           links={@links}
@@ -566,6 +576,24 @@ defmodule LoopyardWeb.AgentLive do
                   <span class="sr-only">Attach images</span>
                   <.live_file_input upload={@uploads.images} class="sr-only" />
                 </label>
+                <%!-- What will answer: the model and its effort. Pressing it
+                opens the settings at the model, with effort under it. --%>
+                <button
+                  :if={@live_action != :chat}
+                  type="button"
+                  id="using"
+                  phx-click="setting"
+                  phx-value-row="model"
+                  title="Model and effort"
+                  class={[
+                    "focus-ring mr-auto flex min-h-11 min-w-0 items-center gap-1 rounded-full px-3 text-meta",
+                    quiet_class(),
+                    hover_class()
+                  ]}
+                >
+                  <span class="truncate">{using(@models, @agent, @model_now, @effort_now)}</span>
+                  <.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
+                </button>
                 <button
                   type="submit"
                   aria-label="Send"
@@ -687,6 +715,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :status, :map, required: true
   attr :models, :list, required: true
   attr :model_now, :string, default: nil
+  attr :effort_now, :string, default: nil
   attr :going, :list, default: []
   attr :spent, :list, default: []
   attr :links, :map, default: %{}
@@ -893,7 +922,9 @@ defmodule LoopyardWeb.AgentLive do
             editing={@editing}
             at={@at}
           >
-            <form id={"model-" <> @at} phx-change="model">
+            <%!-- Opened from the message box it may be below the fold: taking
+            the focus brings it into view, with no script of ours. --%>
+            <form id={"model-" <> @at} phx-change="model" phx-mounted={JS.focus_first()}>
               <.choice
                 label="Model"
                 quiet
@@ -902,6 +933,28 @@ defmodule LoopyardWeb.AgentLive do
                 options={model_choices(@models, @agent.model)}
               />
             </form>
+          </.setting>
+          <.setting
+            row="effort"
+            label="Effort"
+            value={effort_label(@agent.effort, @effort_now)}
+            editing={@editing}
+            at={@at}
+          >
+            <form id={"effort-" <> @at} phx-change="effort">
+              <.choice
+                label="Effort"
+                quiet
+                name="effort"
+                value={@agent.effort}
+                options={[
+                  {"Claude's default", ""} | for(e <- Agents.efforts(), do: {effort_name(e), e})
+                ]}
+              />
+            </form>
+            <.note small quiet class="pt-3">
+              How hard Claude thinks before it answers. Takes hold with its next message.
+            </.note>
           </.setting>
           <.setting
             row="tools"
@@ -979,6 +1032,28 @@ defmodule LoopyardWeb.AgentLive do
   defp watching([_]), do: "1 link"
   defp watching(links), do: "#{length(links)} links"
 
+  defp effort_name("xhigh"), do: "Extra high"
+  defp effort_name(effort), do: String.capitalize(effort)
+
+  defp effort_label(nil, now) when is_binary(now), do: "Default (#{effort_name(now)})"
+  defp effort_label(nil, _now), do: "Claude's default"
+  defp effort_label(set, _now), do: effort_name(set)
+
+  # The model and effort in force, as short as they go: "Opus 5.5 · High".
+  defp using(models, agent, model_now, effort_now) do
+    model =
+      cond do
+        agent.model not in [nil, ""] -> model_label(models, agent.model, model_now)
+        is_binary(model_now) and model_now != "" -> model_name(model_now)
+        true -> "Default model"
+      end
+
+    case agent.effort || effort_now do
+      nil -> model
+      effort -> model <> " · " <> effort_name(effort)
+    end
+  end
+
   defp model_label(models, set, now) do
     cond do
       set in [nil, ""] and is_binary(now) and now != "" -> "Default (#{model_name(now)})"
@@ -991,7 +1066,9 @@ defmodule LoopyardWeb.AgentLive do
   # Claude's own list once it is running; before that, the short list an
   # agent is made with.
   defp model_choices([], current) do
-    known = LoopyardWeb.AgentsLive.models()
+    known =
+      [{"Claude's default", ""}] ++
+        for(m <- LoopyardWeb.AgentsLive.models(), do: {m.title, m.value})
 
     if current in [nil, ""] or Enum.any?(known, &(elem(&1, 1) == current)),
       do: known,

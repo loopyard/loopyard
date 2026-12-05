@@ -44,6 +44,25 @@ defmodule Loopyard.AgentsTest do
     assert %{name: "seven_day", used: 0.5} = hd(Accounts.windows(Accounts.get(ctx.a.id)))
   end
 
+  test "effort is kept, told to the running Claude, and a new process starts with it", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+    eventually(fn -> Agents.view(agent.id).effort_now == "medium" end, "Claude's own effort")
+
+    :ok = Agents.set_effort(agent.id, "high")
+    assert Agents.get(agent.id).effort == "high"
+    eventually(fn -> Agents.view(agent.id).effort_now == "high" end, "the effort in force")
+
+    assert "--effort" in Loopyard.Claude.start_spec(Agents.get(agent.id), "tok").args
+
+    # Anything that is not a level is Claude's own default again.
+    :ok = Agents.set_effort(agent.id, "")
+    assert Agents.get(agent.id).effort == nil
+    eventually(fn -> Agents.view(agent.id).effort_now == "medium" end, "the default again")
+    refute "--effort" in Loopyard.Claude.start_spec(Agents.get(agent.id), "tok").args
+  end
+
   test "the token reaches the process and nothing else: not the record, not a file on disk",
        ctx do
     agent = agent(ctx)

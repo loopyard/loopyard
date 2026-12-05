@@ -271,6 +271,7 @@ Sanitized captures are in `test/fixtures/claude/`.
 | Several user messages over one long-lived process | observed |
 | `initialize` control request returns the model list, commands and pid | observed |
 | `set_model` control request changes the model for the next turn | observed |
+| `--effort <low\|medium\|high\|xhigh\|max>` starts a session at that effort; `apply_flag_settings` with `{"settings": {"effortLevel": level}}` changes it mid-session (null puts the default back); `get_settings` answers `applied.effort`, the level in force | observed, 2.1.329, no message sent |
 | `interrupt` ends the turn (`error_during_execution` / `aborted_streaming`); the same process answers the next message | observed |
 | Partial text arrives as `stream_event` deltas with `--include-partial-messages` | observed |
 | Each turn emits a `rate_limit_event` with the account's weekly window, its utilisation and reset time | observed |
@@ -572,9 +573,13 @@ them itself, so no page has to know about the other agents to show them.
 
 **An agent's right column is what it is, then one row per setting.** Name,
 folder and status; how full its account is; what it is running now; then
-Name, Group, Account, Model, Tool output and Watch links, each a row showing
-what is set and opening in place to change it (one open at a time, kept by
-the server). Tool output is `settings.json` in Loopyard's home
+Name, Group, Account, Model, Effort, Tool output and Watch links, each a row
+showing what is set and opening in place to change it (one open at a time,
+kept by the server). Effort (`Agent.effort`: low, medium, high, xhigh, max,
+or nil for Claude's default) goes to a new process as `--effort` and to a
+running one at once; the row shows what Claude says is in force. The
+message box says both between the paperclip and Send ("Opus 5.5 · High");
+pressing that opens the settings at Model. Tool output is `settings.json` in Loopyard's home
 (`Loopyard.Settings`) and applies to every agent.
 
 **A new agent asks for a folder and little else.** Typing a few letters

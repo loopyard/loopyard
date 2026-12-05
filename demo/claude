@@ -217,7 +217,13 @@ for line in sys.stdin:
             out({"type": "result", "subtype": "error_during_execution", "is_error": True,
                  "uuid": str(uuid.uuid4()), "session_id": sid, "queued_turn_count": 0,
                  "terminal_reason": "aborted_streaming"})
+    elif kind == "control_request" and request.get("subtype") == "get_settings":
+        out({"type": "control_response", "response": {
+            "subtype": "success", "request_id": rid, "response": {
+                "applied": {"effort": current.get("effort") or "medium"}}}})
     elif kind == "control_request":
+        if request.get("subtype") == "apply_flag_settings":
+            current["effort"] = (request.get("settings") or {}).get("effortLevel")
         out({"type": "control_response", "response": {
             "subtype": "success", "request_id": rid, "response": {}}})
     elif kind == "control_response" and current["busy"]:  # a question, answered

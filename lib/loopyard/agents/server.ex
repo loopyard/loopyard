@@ -85,6 +85,8 @@ defmodule Loopyard.Agents.Server do
       requests: %{},
       models: [],
       model_now: model,
+      # The effort Claude says is in force, once it has been asked.
+      effort_now: nil,
       dirty: MapSet.new(),
       flush: nil,
       ack: nil,
@@ -249,7 +251,19 @@ defmodule Loopyard.Agents.Server do
         do: ask(state, "set_model", %{"model" => model}, :model),
         else: state
 
-    {:reply, :ok, publish(state)}
+    {:reply, :ok, publish(state, true)}
+  end
+
+  # Kept for the next process, and told to the one running: Claude takes it
+  # from its next message on (`apply_flag_settings`, checked against CLI
+  # 2.1.329; nil puts its own default back).
+  def handle_call({:effort, effort}, _from, state) do
+    state = save(state, %{state.agent | effort: effort})
+
+    state =
+      ask(state, "apply_flag_settings", %{"settings" => %{"effortLevel" => effort}}, :effort)
+
+    {:reply, :ok, publish(state, true)}
   end
 
   def handle_call({:update, fields}, _from, state) do
@@ -534,9 +548,29 @@ defmodule Loopyard.Agents.Server do
     state = %{state | requests: requests}
 
     case kind do
-      :initialize -> %{state | models: with([] <- models(body), do: state.models)}
-      :context -> %{state | meter: Map.merge(state.meter, context(body))}
-      _ -> state
+      :initialize ->
+        applied(%{state | models: with([] <- models(body), do: state.models)})
+
+      # A model may not take the effort the last one did: ask what holds now.
+      kind when kind in [:model, :effort] ->
+        applied(state)
+
+      :settings ->
+        case body do
+          %{"applied" => %{"effort" => effort}} when effort != state.effort_now ->
+            # Not part of the status, so the screens are told here.
+            Loopyard.broadcast("agent:" <> state.id, {:agent_view, state.id})
+            %{state | effort_now: effort}
+
+          _ ->
+            state
+        end
+
+      :context ->
+        %{state | meter: Map.merge(state.meter, context(body))}
+
+      _ ->
+        state
     end
   end
 
@@ -544,6 +578,10 @@ defmodule Loopyard.Agents.Server do
     do: tell(state, Claude.unsupported(request_id))
 
   defp apply_op(_other, state), do: state
+
+  # Ask Claude what it will use for its next message: the effort in force
+  # is its to say (a default, a model without effort, a cap).
+  defp applied(state), do: ask(state, "get_settings", %{}, :settings)
 
   defp changed(state, op, id),
     do: %{
@@ -959,6 +997,7 @@ defmodule Loopyard.Agents.Server do
       meter: state.meter,
       models: state.models,
       model_now: state.model_now,
+      effort_now: state.effort_now,
       # What each finished turn cost, newest first (`Loopyard.Claude.Reader`).
       spent: state.reader.spent,
       going: Reader.going(state.reader)

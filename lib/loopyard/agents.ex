@@ -16,6 +16,8 @@ defmodule Loopyard.Agent do
     :machine_id,
     :account_id,
     :model,
+    # How hard Claude thinks: low, medium, high, xhigh or max; nil is its default.
+    :effort,
     :session_id,
     :created_at,
     incarnation: 0,
@@ -225,6 +227,17 @@ defmodule Loopyard.Agents do
     do: call(id, {:move, account_id, mode})
 
   def set_model(id, model), do: call(id, {:model, clean(model)})
+
+  @efforts ~w(low medium high xhigh max)
+
+  @doc "The effort levels Claude Code takes, least first."
+  def efforts, do: @efforts
+
+  @doc """
+  How hard the agent's Claude thinks from its next message on: one of
+  `efforts/0`, or anything else for Claude's own default.
+  """
+  def set_effort(id, effort), do: call(id, {:effort, if(effort in @efforts, do: effort)})
 
   defp call(id, message, tries \\ 3) do
     case ensure(id) do

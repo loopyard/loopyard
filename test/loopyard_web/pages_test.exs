@@ -906,4 +906,21 @@ defmodule LoopyardWeb.PagesTest do
     right = Plug.BasicAuth.encode_basic_auth("me", "open sesame")
     assert get(put_req_header(conn, "authorization", right), "/").status == 200
   end
+
+  test "the message box says the model and effort, and leads to where they are set", ctx do
+    agent = agent(ctx, %{"name" => "billing", "model" => "opus"})
+    {:ok, view, _html} = live(ctx.conn, "/agents/#{agent.id}")
+    assert has_element?(view, "#composer button#using", "Opus")
+    refute has_element?(view, "#panel")
+
+    view |> element("#using") |> render_click()
+    assert has_element?(view, "#panel form#model-panel")
+
+    view |> element("#panel button[phx-value-row=effort]") |> render_click()
+    view |> form("#effort-panel", %{"effort" => "xhigh"}) |> render_change()
+    assert Loopyard.Agents.get(agent.id).effort == "xhigh"
+    # The settings cover the message box until they are closed.
+    view |> element("header button[phx-click=panel]") |> render_click()
+    assert has_element?(view, "#composer button#using", "Extra high")
+  end
 end

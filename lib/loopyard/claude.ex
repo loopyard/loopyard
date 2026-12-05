@@ -56,7 +56,9 @@ defmodule Loopyard.Claude do
     %{
       cmd: Application.get_env(:loopyard, :claude_cmd, "claude"),
       args:
-        @base ++ resume(agent) ++ model(agent) ++ tool_args ++ ["--append-system-prompt", brief],
+        @base ++
+          resume(agent) ++
+          model(agent) ++ effort(agent) ++ tool_args ++ ["--append-system-prompt", brief],
       cwd: expand(agent.folder, home),
       env: %{"CLAUDE_CODE_OAUTH_TOKEN" => token}
     }
@@ -94,6 +96,9 @@ defmodule Loopyard.Claude do
 
   defp model(%Agent{model: model}) when is_binary(model) and model != "", do: ["--model", model]
   defp model(_), do: []
+
+  defp effort(%Agent{effort: effort}) when is_binary(effort), do: ["--effort", effort]
+  defp effort(_), do: []
 
   @doc "A folder as the machine sees it: `~` is that machine's home."
   def expand("~", home) when is_binary(home), do: home
