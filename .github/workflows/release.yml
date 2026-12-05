@@ -1,0 +1,42 @@
+# Pushing a tag that starts with "v" builds Loopyard as one file and attaches
+# it to a GitHub release of that name. The installer at loopyard.ai/install.sh
+# downloads whatever the latest release holds.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  macos-arm64:
+    runs-on: macos-14
+    env:
+      MIX_ENV: prod
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Erlang and Elixir
+        run: |
+          brew install elixir
+          elixir --version
+          mix local.hex --force
+          mix local.rebar --force
+
+      - name: Build the one file
+        run: |
+          mix setup
+          mix package
+          dist/loopyard-macos-arm64 --version
+
+      - name: Attach it to the release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/loopyard-macos-arm64 --clobber
+          else
+            gh release create "$TAG" dist/loopyard-macos-arm64 --title "Loopyard ${TAG#v}" --generate-notes
+          fi
