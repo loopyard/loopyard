@@ -712,6 +712,21 @@ defmodule LoopyardWeb.AgentLive do
 
     ~H"""
     <div class={[if(@at == "panel", do: "px-3 md:px-6", else: "px-4"), "pb-8 pt-4"]}>
+      <%!-- The name is the first thing here and always open: nothing to find or unfold. --%>
+      <.section label="Name" gutter>
+        <form id={"rename-" <> @at} phx-submit="rename" class="flex gap-2">
+          <input type="hidden" name="group" value={@agent.group} />
+          <.input
+            id={"name-" <> @at}
+            name="name"
+            value={@agent.name}
+            aria-label="Name"
+            autocomplete="off"
+          />
+          <.button type="submit" kind={:primary}>Rename</.button>
+        </form>
+      </.section>
+
       <.section gutter>
         <div>
           <%!-- Over the conversation the bar above already says the name and the state. --%>
@@ -776,13 +791,6 @@ defmodule LoopyardWeb.AgentLive do
 
       <.section label="Settings">
         <div class={box_class()}>
-          <.setting row="name" label="Name" value={@agent.name} editing={@editing} at={@at}>
-            <form phx-submit="rename" class="flex gap-2">
-              <input type="hidden" name="group" value={@agent.group} />
-              <.input name="name" value={@agent.name} aria-label="Name" autocomplete="off" />
-              <.button type="submit" kind={:primary}>Save</.button>
-            </form>
-          </.setting>
           <.setting
             row="group"
             label="Group"

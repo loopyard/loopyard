@@ -496,7 +496,7 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(chat, "#people")
     refute has_element?(chat, "nav[aria-label=Agents]")
     refute has_element?(chat, "#side-ports")
-    refute html =~ "setting-name-side"
+    refute html =~ "rename-side"
     assert has_element?(chat, ~s|a[href="/agents/#{agent.id}"][aria-label="Open in Loopyard"]|)
     eventually(fn -> page_title(chat) =~ "torn · " end, "the tab's title")
 
@@ -508,7 +508,7 @@ defmodule LoopyardWeb.PagesTest do
 
     # What is set is under its ⋯.
     chat |> element("button[phx-click=panel]") |> render_click()
-    assert has_element?(chat, "#panel #setting-name-panel")
+    assert has_element?(chat, "#panel #rename-panel")
 
     say(chat, "sent from the window")
     shows(chat, "sent from the window")
