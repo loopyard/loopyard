@@ -208,6 +208,17 @@ defmodule LoopyardWeb.PagesTest do
     shows(one, "Not answering")
     assert render(one) =~ "Nothing is listening on port #{port}"
 
+    # Removed from its page: off the list, and still off when the runner
+    # says its ports again; back when the agent registers it again.
+    one |> element("#remove") |> render_click()
+    assert_redirect(one, "/ports")
+    assert Loopyard.Ports.list() == []
+    Loopyard.Ports.from_runner(ctx.machine.id, {:ports, LoopyardRunner.Ports.rows()})
+    assert Loopyard.Ports.list() == []
+    assert {:ok, _} = LoopyardRunner.Ports.open(proc, port, "Rails app")
+    [%{listen: listen}] = Loopyard.Ports.list()
+    {:ok, one, _html} = live(conn, "/ports/#{listen}")
+
     {:ok, page, _html} = live(conn, "/agents/#{agent.id}")
 
     assert has_element?(

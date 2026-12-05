@@ -83,6 +83,16 @@ defmodule Loopyard.Ports do
   defp dial({0, 0, 0, 0, 0, 0, 0, 0}), do: {0, 0, 0, 0, 0, 0, 0, 1}
   defp dial(ip), do: ip
 
+  @doc """
+  Take the port at `listen` off the list and stop serving it. The agent's
+  process is not told and is not touched. It stays off until the agent
+  registers the port again, which it does when it starts its server again;
+  the runner saying its list again (after a reconnect) does not bring it
+  back. Not kept on disk: after Loopyard starts again, a port the runner
+  still holds is listed again.
+  """
+  def remove(listen), do: GenServer.call(__MODULE__, {:remove, listen})
+
   @doc "A port message from the runner on `machine_id`."
   def from_runner(machine_id, message), do: GenServer.cast(__MODULE__, {machine_id, message})
 
@@ -107,7 +117,7 @@ defmodule Loopyard.Ports do
   def init(nil) do
     # An acceptor is linked to this process; this one outlives them.
     Process.flag(:trap_exit, true)
-    {:ok, %{ports: %{}}}
+    {:ok, %{ports: %{}, removed: MapSet.new()}}
   end
 
   @impl true
@@ -124,9 +134,31 @@ defmodule Loopyard.Ports do
     {:reply, ports, state}
   end
 
+  def handle_call({:remove, listen}, _from, state) do
+    case Enum.find(state.ports, fn {_key, entry} -> entry.listen == listen end) do
+      {key, _entry} ->
+        state = drop(%{state | removed: MapSet.put(state.removed, key)}, key)
+        {:reply, :ok, changed(state)}
+
+      nil ->
+        {:reply, :ok, state}
+    end
+  end
+
   @impl true
   def handle_cast({machine, {:ports, rows}}, state) do
     said = MapSet.new(rows, fn {proc, port, _info} -> {machine, proc, port} end)
+    # What was taken off the list stays off while the runner only repeats
+    # it; what the runner no longer holds need not be remembered.
+    gone =
+      MapSet.filter(state.removed, &(elem(&1, 0) == machine and not MapSet.member?(said, &1)))
+
+    state = %{state | removed: MapSet.difference(state.removed, gone)}
+
+    rows =
+      Enum.reject(rows, fn {proc, port, _info} ->
+        MapSet.member?(state.removed, {machine, proc, port})
+      end)
 
     state =
       state.ports
@@ -141,13 +173,22 @@ defmodule Loopyard.Ports do
      |> changed()}
   end
 
-  def handle_cast({machine, {:port_opened, proc, port, info}}, state),
-    do: {:noreply, state |> open(machine, proc, port, info) |> changed()}
+  # The agent registering a port again is it asking for one: a port taken
+  # off the list comes back.
+  def handle_cast({machine, {:port_opened, proc, port, info}}, state) do
+    state = %{state | removed: MapSet.delete(state.removed, {machine, proc, port})}
+    {:noreply, state |> open(machine, proc, port, info) |> changed()}
+  end
 
-  def handle_cast({machine, {:port_closed, proc, port}}, state),
-    do: {:noreply, state |> drop({machine, proc, port}) |> changed()}
+  def handle_cast({machine, {:port_closed, proc, port}}, state) do
+    state = %{state | removed: MapSet.delete(state.removed, {machine, proc, port})}
+    {:noreply, state |> drop({machine, proc, port}) |> changed()}
+  end
 
   def handle_cast({machine, {:ended, proc}}, state) do
+    removed = MapSet.reject(state.removed, &match?({^machine, ^proc, _}, &1))
+    state = %{state | removed: removed}
+
     state =
       state.ports
       |> Map.keys()

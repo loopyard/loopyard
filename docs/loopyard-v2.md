@@ -746,8 +746,13 @@ visitor would, so it needs nothing new from the runner: Answering, Not
 answering, or Machine away), checked on opening, every five seconds and on
 "Check again"; a button that opens it; and what it is and whose. The program
 and pid are as read when the agent registered the port, not live: asking the
-runner whether that pid still runs, and closing a port from the page, are
-not built. An agent's own page lists its ports in the side column.
+runner whether that pid still runs is not built. A port stays listed, at
+the same address, for as long as the agent's process runs, whether or not
+anything answers: a dev server started again on the same port keeps its
+address. "Remove port" takes one off the list (`Ports.remove/1`) without
+telling the agent; it stays off while the runner only repeats its list and
+comes back when the agent registers it again. What was removed is not kept
+on disk, so a Loopyard restart lists again whatever the runner still holds. An agent's own page lists its ports in the side column.
 
 **What waits goes together.** Messages typed while Claude works sit in a
 list at the end of the conversation, each with an X to take it back and one Send now

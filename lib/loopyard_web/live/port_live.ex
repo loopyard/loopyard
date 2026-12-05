@@ -73,6 +73,11 @@ defmodule LoopyardWeb.PortLive do
   def handle_event("check", _params, socket),
     do: {:noreply, socket |> assign(health: nil) |> check()}
 
+  def handle_event("remove", _params, socket) do
+    Ports.remove(socket.assigns.listen)
+    {:noreply, push_navigate(socket, to: ~p"/ports")}
+  end
+
   @impl true
   def handle_info(:check, socket), do: {:noreply, check(socket)}
   def handle_info(_changed, socket), do: {:noreply, load(socket)}
@@ -163,6 +168,24 @@ defmodule LoopyardWeb.PortLive do
               label={@m.machine.name}
               tone={if @m.attached, do: :good, else: :bad}
             />
+          </div>
+        </.section>
+        <.section label="Remove" gutter>
+          <.note>
+            Takes the port off the list and stops serving it here. The agent is not told. It
+            comes back when the agent registers it again, so there is no need to remove one
+            whose server is only being started again: it keeps this address while the agent's
+            process runs.
+          </.note>
+          <div class="pt-4">
+            <.button
+              id="remove"
+              kind={:danger}
+              phx-click="remove"
+              data-confirm={"Remove #{@host}:#{@listen} from the list?"}
+            >
+              Remove port
+            </.button>
           </div>
         </.section>
       </div>
