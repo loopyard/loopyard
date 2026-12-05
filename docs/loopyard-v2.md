@@ -844,14 +844,13 @@ picture is the picture's.
 
 ## Known gaps
 
-- **Ports have not met a real Claude or a real runner restart.** The tests
-  drive the MCP mode, the runner's socket, the link and the mothership's
-  listening ports with a stand-in for Claude, and CLI 2.1.329 was seen to
-  start the MCP mode from the exact `--mcp-config` and complete the
-  handshake (with no sign-in, so no turn ran). No real Claude has called
-  `open_port`, and the runner on this Mac predates ports: until it is
-  started again its agents have no Loopyard tools. Starting it again ends
-  the Claude processes under it.
+- **Ports were tried once, with one real agent.** On 2026-12-04, after the
+  runner on this Mac was started again, a real Claude (Sonnet) asked to
+  start `python3 -m http.server 8765` found `open_port` by itself, was given
+  port 4100, and the page loaded through it on `localhost` and the Wi-Fi
+  address. Not tried: a real dev server (Rails, Vite, Phoenix with a
+  socket), many connections at once, a port outliving a server restart, a
+  second machine.
 - **Ports carry bytes, not HTTP.** The browser's `Host` is the address it
   used (`studio:4101`), which some dev servers refuse unless told to allow
   it (Vite's `allowedHosts`; Rails' `config.hosts` for a name, not for an IP
