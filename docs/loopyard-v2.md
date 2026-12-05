@@ -893,14 +893,18 @@ blue by night. The brand palette shared with the site is not touched.
 **Pages are composed, not assembled.** A page says what it holds in shared
 components and writes no class strings for surfaces, muted text, tiles, row
 lists, back links, code blocks or the space between sections. The shared
-layer is four modules, all imported for every page by `html_helpers`:
+layer is five modules, all imported for every page by `html_helpers`:
 `UI` (the frame and controls: `shell` with the page's title and back link,
-`focus`, `section`, `actions`, `button`, `field`, `choice`, `setting`),
+`focus`, `section`, `actions`, `button`, `field`, `choice`, `setting`,
+`segmented`, `icon_link`, `sheet_head`),
 `UI.Look` (the one owner of each tone: `surface_class`, `quiet_class`,
 `soft_class`, `tone_class`, `lamp_class`, and `note`, `alert`, `text_link`,
 `status`), `UI.Display` (ways of showing things: `tiles`, `tile`, `strip`,
-`add_tile`, `heading`, `rows`/`row`, `facts`, `code`, `annunciator`, `meter`)
-and `UI.Words` (how numbers, times and states are worded). Left by hand, on
+`add_tile`, `heading`, `rows`/`row`, `facts`, `code`, `annunciator`, `meter`,
+`line_icon`), `UI.Rail` (the left column's parts, which the agent switcher
+is made of too: `rail_top`, `place_list`, `agent_list`, `list_head`,
+`agent_row`; `RailLive` holds the data and composes them) and `UI.Words`
+(how numbers, times and states are worded). Left by hand, on
 purpose: the message box and the agent's right column, each the only one of
 its kind.
 

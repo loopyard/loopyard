@@ -876,4 +876,31 @@ defmodule LoopyardWeb.UI.Display do
     </svg>
     """
   end
+
+  attr :name, :atom, required: true, values: [:back, :down, :cross, :plus]
+  attr :class, :any, default: "h-6 w-6"
+  attr :weight, :string, default: "1.7", doc: "the line's width, in a 24-unit square"
+
+  @doc "A sign drawn in one line, the gear's weight: back, down, a cross, a plus."
+  def line_icon(assigns) do
+    ~H"""
+    <svg
+      class={["flex-none", @class]}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width={@weight}
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d={line(@name)} />
+    </svg>
+    """
+  end
+
+  defp line(:back), do: "m15 5-7 7 7 7"
+  defp line(:down), do: "m6 9 6 6 6-6"
+  defp line(:cross), do: "M6 6l12 12M18 6 6 18"
+  defp line(:plus), do: "M12 4.5v15M4.5 12h15"
 end

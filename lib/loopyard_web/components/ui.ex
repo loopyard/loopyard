@@ -2,8 +2,8 @@ defmodule LoopyardWeb.UI do
   @moduledoc """
   The frame every page is drawn in, and the controls on it. With the tones
   (`UI.Look`), the ways of showing things (`UI.Display`) and the wording
-  (`UI.Words`), it is everything a page is composed of; `html_helpers` in
-  `LoopyardWeb` imports all four.
+  (`UI.Words`), and the left column's parts (`UI.Rail`), it is everything a
+  page is composed of; `html_helpers` in `LoopyardWeb` imports all five.
 
   Type uses only the five sizes of the scale (`text-meta`, `text-body`,
   `text-lead`, `text-title`, `text-hero`); anything tappable is at least 44px
@@ -11,6 +11,7 @@ defmodule LoopyardWeb.UI do
   """
   use Phoenix.Component
 
+  import LoopyardWeb.UI.Display, only: [line_icon: 1]
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Words
 
@@ -239,18 +240,7 @@ defmodule LoopyardWeb.UI do
                 title={@back_label}
               >
                 <%!-- The same size and line as the gear at the other end. --%>
-                <svg
-                  class="-ml-1.5 h-6 w-6"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.7"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="m15 5-7 7 7 7" />
-                </svg>
+                <.line_icon name={:back} class="-ml-1.5 h-6 w-6" />
               </.link>
               <%!-- With no way back the mark holds the same column, so the title stays put. --%>
               <span :if={!@back} class="inline-flex min-h-11 min-w-8 items-center justify-start">
@@ -274,18 +264,7 @@ defmodule LoopyardWeb.UI do
               >
                 <span class="min-w-0 truncate text-body font-semibold">{@title}</span>
                 <span class="flex-none">{render_slot(@status)}</span>
-                <svg
-                  class={["h-4 w-4 flex-none", quiet_class()]}
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="m6 9 6 6 6-6" />
-                </svg>
+                <.line_icon name={:down} class={["h-4 w-4", quiet_class()]} weight="2" />
               </.link>
               <%!-- One line, cut short where it runs out: the bar keeps its height. --%>
               <p :if={@facts} class={["truncate text-meta", quiet_class()]}>
@@ -337,6 +316,90 @@ defmodule LoopyardWeb.UI do
       >
         {render_slot(@side)}
       </aside>
+    </div>
+    """
+  end
+
+  attr :title, :string, required: true
+  attr :close, :string, required: true, doc: "where the cross leads: what this was opened over"
+
+  @doc """
+  The top of something opened over a page, a switcher say: what it is, and a
+  cross that goes back. As tall as a page's bar, on the column's gutter.
+  """
+  def sheet_head(assigns) do
+    ~H"""
+    <div class="flex h-14 flex-none items-center pl-5 pr-2">
+      <h1 class="min-w-0 flex-1 truncate text-body font-semibold">{@title}</h1>
+      <.icon_link id="close" to={@close} label="Close" icon={:cross} />
+    </div>
+    """
+  end
+
+  attr :to, :string, required: true
+  attr :label, :string, required: true, doc: "what it does, for a reader who cannot see the sign"
+  attr :icon, :atom, required: true, doc: "a `line_icon`"
+
+  attr :small, :boolean,
+    default: false,
+    doc: "drawn small in a line of text; still 44px to a finger"
+
+  attr :id, :string, default: nil
+
+  @doc "A link that is a sign alone."
+  def icon_link(assigns) do
+    ~H"""
+    <.link
+      id={@id}
+      navigate={@to}
+      title={@label}
+      aria-label={@label}
+      class={[
+        "focus-ring inline-flex flex-none items-center justify-center",
+        hover_class(),
+        if(@small, do: ["tap-target h-6 w-6 rounded-md", quiet_class()], else: "h-11 w-11 rounded-lg")
+      ]}
+    >
+      <.line_icon
+        name={@icon}
+        class={if @small, do: "h-3.5 w-3.5", else: "h-6 w-6"}
+        weight={if @small, do: "2.75", else: "1.7"}
+      />
+    </.link>
+    """
+  end
+
+  attr :label, :string, required: true, doc: "what is being chosen"
+  attr :event, :string, required: true
+  attr :name, :string, required: true, doc: "the event's key for the choice"
+  attr :value, :string, required: true, doc: "the choice in force"
+  attr :options, :list, required: true, doc: "`{value, label}`, in order"
+  attr :class, :any, default: nil
+
+  @doc "A choice of a few, side by side, the one in force raised."
+  def segmented(assigns) do
+    ~H"""
+    <div
+      role="group"
+      aria-label={@label}
+      class={["flex gap-1 rounded-lg p-1", inset_class(), @class]}
+    >
+      <button
+        :for={{value, label} <- @options}
+        type="button"
+        phx-click={@event}
+        {%{"phx-value-#{@name}" => value}}
+        aria-pressed={to_string(@value == value)}
+        class={[
+          "focus-ring min-h-11 flex-1 rounded-md px-2 text-meta md:min-h-8",
+          if(@value == value,
+            do: "bg-white font-semibold shadow-sm dark:bg-white/15",
+            else: quiet_class()
+          )
+        ]}
+      >
+        {label}
+      </button>
     </div>
     """
   end

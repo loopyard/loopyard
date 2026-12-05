@@ -19,30 +19,7 @@ defmodule LoopyardWeb.RailPageLive do
     ~H"""
     <div class="flex h-dvh">
       <aside class="flex w-full flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top md:w-72 dark:bg-brand-ink-raised">
-        <div :if={@from} class="flex h-14 flex-none items-center pl-5 pr-2">
-          <h1 class="min-w-0 flex-1 truncate text-body font-semibold">Switch agent</h1>
-          <.link
-            id="close"
-            navigate={~p"/agents/#{@from}"}
-            aria-label="Close"
-            class={[
-              "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg",
-              hover_class()
-            ]}
-          >
-            <svg
-              class="h-6 w-6"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.7"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <path d="M6 6l12 12M18 6 6 18" />
-            </svg>
-          </.link>
-        </div>
+        <.sheet_head :if={@from} title="Switch agent" close={~p"/agents/#{@from}"} />
         {live_render(@socket, LoopyardWeb.RailLive,
           id: "rail",
           container: {:div, class: "flex min-h-full flex-col"},

@@ -1,0 +1,248 @@
+defmodule LoopyardWeb.UI.Rail do
+  @moduledoc """
+  What the left column is made of, and the agent switcher with it: the bar
+  across its top, the places, the agents under their headings, an agent's
+  row and its mark. `RailLive` holds the data and composes these; nothing
+  else draws an agent's row.
+  """
+  use Phoenix.Component
+
+  import LoopyardWeb.UI, only: [places: 0, icon_link: 1]
+  import LoopyardWeb.UI.Look
+
+  alias LoopyardWeb.Presence
+
+  attr :me, :any, default: nil, doc: "the name this browser goes by"
+  attr :people, :list, required: true, doc: "who has Loopyard open, and the agents each is on"
+  attr :agents, :list, required: true
+
+  @doc "The column's top bar: the way home, sound, anyone else here, and you."
+  def rail_top(assigns) do
+    ~H"""
+    <div class="flex h-14 flex-none items-center gap-1">
+      <.link
+        navigate="/"
+        class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center"
+        aria-label="Loopyard"
+      >
+        <Brand.mark class="h-6 w-6" />
+      </.link>
+      <div class="ml-auto flex items-center gap-1">
+        <button
+          type="button"
+          id="sound"
+          phx-hook="Sound"
+          phx-update="ignore"
+          aria-pressed="false"
+          title="Sound: a low hum while agents work, rising as more do, and a chime when one finishes or needs you"
+          class={[
+            "focus-ring tap-target inline-flex h-8 w-8 items-center justify-center rounded-lg aria-pressed:text-brand-iris dark:aria-pressed:text-brand-iris-bright",
+            quiet_class(),
+            hover_class()
+          ]}
+        >
+          <svg class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path d="M9.4 3.3a.75.75 0 0 1 1.1.7v12a.75.75 0 0 1-1.2.6L5.4 13.5H3.5A1.5 1.5 0 0 1 2 12V8a1.5 1.5 0 0 1 1.5-1.5h1.9l4-3.2Zm3.9 3.4a.75.75 0 0 1 1 0 4.6 4.6 0 0 1 0 6.6.75.75 0 1 1-1-1.1 3.1 3.1 0 0 0 0-4.4.75.75 0 0 1 0-1.1Z" />
+          </svg>
+          <span data-word class="sr-only">Sound off</span>
+        </button>
+        <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
+        <span id="people" class="flex min-w-0 items-center gap-1">
+          <span
+            :for={{name, ids} <- @people}
+            :if={not Presence.same?(name, @me)}
+            title={name <> " · " <> looking_at(ids, @agents)}
+            class={[
+              "inline-flex h-7 max-w-24 items-center rounded-full px-2 text-meta",
+              inset_class()
+            ]}
+          >
+            <span class="truncate">{name}</span>
+            <span class="sr-only">, {looking_at(ids, @agents)}</span>
+          </span>
+        </span>
+        <a
+          :if={@me}
+          href="/hello"
+          title={"You are " <> @me <> ". Change your name"}
+          class={[face_class(), "focus-ring tap-target", tone_class(:live)]}
+        >
+          <span aria-hidden="true">{String.first(@me)}</span>
+          <span class="sr-only">You are {@me}. Change your name</span>
+        </a>
+      </div>
+    </div>
+    """
+  end
+
+  attr :active, :atom, default: nil, doc: "the place the page is in"
+
+  @doc "The places, one row each."
+  def place_list(assigns) do
+    ~H"""
+    <div class="space-y-px">
+      <.link
+        :for={{key, label, to, drawing} <- places()}
+        navigate={to}
+        aria-current={@active == key && "page"}
+        class={[row_class(@active == key), "gap-3"]}
+      >
+        <svg
+          class={["h-5 w-5 flex-none p-0.5", quiet_class()]}
+          viewBox="0 0 20 20"
+          fill="currentColor"
+          fill-rule="evenodd"
+          aria-hidden="true"
+        >
+          <path d={drawing} />
+        </svg>
+        {label}
+      </.link>
+    </div>
+    """
+  end
+
+  attr :sections, :list, required: true, doc: "`{heading, agents}`, in order"
+  attr :statuses, :map, required: true
+  attr :current, :string, default: nil, doc: "the agent the page is about"
+  attr :add, :boolean, default: false, doc: "each heading is a group, with a plus that adds to it"
+
+  @doc "The agents under their headings."
+  def agent_list(assigns) do
+    ~H"""
+    <section :for={{group, agents} <- @sections} class="pt-4">
+      <.list_head label={if @add and group == "", do: "Agents", else: group}>
+        <:action :if={@add}>
+          <.icon_link
+            to={
+              if group == "",
+                do: "/agents/new",
+                else: "/agents/new?" <> URI.encode_query(group: group)
+            }
+            label={if group == "", do: "New agent", else: "New agent in " <> group}
+            icon={:plus}
+            small
+          />
+        </:action>
+      </.list_head>
+      <ul class="space-y-px">
+        <li :for={agent <- agents}>
+          <.agent_row agent={agent} status={@statuses[agent.id] || %{}} on={agent.id == @current} />
+        </li>
+      </ul>
+    </section>
+    """
+  end
+
+  attr :label, :string, required: true
+  slot :action, doc: "at the end of the line"
+
+  @doc """
+  A heading over a list in the column. One height with or without something
+  at its end, so a list does not move when its headings change.
+  """
+  def list_head(assigns) do
+    ~H"""
+    <div class="box-content flex h-6 items-center pb-1.5 pl-3 pr-1">
+      <h2 class="placard min-w-0 flex-1 truncate">{@label}</h2>
+      {render_slot(@action)}
+    </div>
+    """
+  end
+
+  attr :agent, :map, required: true
+  attr :status, :map, required: true
+  attr :on, :boolean, default: false, doc: "the page is about this agent"
+
+  @doc "An agent as a row that leads to it: its mark, its name, what it is doing."
+  def agent_row(assigns) do
+    ~H"""
+    <.link
+      navigate={"/agents/" <> @agent.id}
+      aria-current={@on && "page"}
+      class={[row_class(@on), "gap-3 py-1.5"]}
+    >
+      <% {doing, tone} = status_words(@status) %>
+      <%!-- The mark holds the icons' column, so the names fall on one line down the page. --%>
+      <.mark tone={tone} />
+      <span class="min-w-0 flex-1">
+        <span class="block truncate leading-5">{@agent.name}</span>
+        <span class={["block truncate text-meta leading-4", quiet_class()]}>
+          {doing}
+        </span>
+      </span>
+    </.link>
+    """
+  end
+
+  # "Ana · api, website": who, and the agents they have open.
+  defp looking_at(ids, agents) do
+    case agents |> Enum.filter(&(&1.id in ids)) |> Enum.map_join(", ", & &1.name) do
+      "" -> "Looking around"
+      names -> "On " <> names
+    end
+  end
+
+  # A person as a round tile with their initial.
+  defp face_class do
+    [
+      "inline-flex h-7 w-7 flex-none items-center justify-center rounded-full text-meta font-semibold uppercase ring-2 ring-brand-paper-shade dark:ring-brand-ink-raised",
+      inset_class()
+    ]
+  end
+
+  attr :tone, :atom, required: true
+
+  # An agent's state as a mark the size of the places' icons: Loopyard's own
+  # mark turning while it works, otherwise a tile in the state's colour with a
+  # sign in it, so the state reads without the colour too.
+  defp mark(%{tone: :live} = assigns) do
+    ~H"""
+    <span class={["flex h-5 w-5 flex-none items-center justify-center", tone_class(:live)]}>
+      <Brand.mark class="h-5 w-5" animated />
+    </span>
+    """
+  end
+
+  defp mark(assigns) do
+    ~H"""
+    <span
+      class={[
+        "relative flex h-5 w-5 flex-none items-center justify-center overflow-hidden rounded-md",
+        tone_class(@tone)
+      ]}
+      aria-hidden="true"
+    >
+      <span class="absolute inset-0 bg-current opacity-15"></span>
+      <svg
+        class="relative h-3 w-3"
+        viewBox="0 0 12 12"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d={sign(@tone)} />
+      </svg>
+    </span>
+    """
+  end
+
+  # Ready: a tick. Waiting for a person: a question. Trouble or caution: a
+  # stroke and a point. At rest: two bars.
+  defp sign(:good), do: "M2.5 6.5 5 9l4.5-6"
+  defp sign(:ask), do: "M4 4.2a2 2 0 1 1 3 1.8c-.7.4-1 .8-1 1.5M6 10v.1"
+  defp sign(:quiet), do: "M4.2 3.5v5M7.8 3.5v5"
+  defp sign(_), do: "M6 2.5v4.5M6 9.8v.1"
+
+  defp row_class(on) do
+    [
+      "focus-ring flex min-h-11 items-center rounded-lg px-3 py-1 text-left text-body md:min-h-8",
+      if(on,
+        do: "bg-black/10 font-semibold dark:bg-white/15",
+        else: hover_class()
+      )
+    ]
+  end
+end
