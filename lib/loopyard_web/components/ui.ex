@@ -164,21 +164,22 @@ defmodule LoopyardWeb.UI do
           "z-20 flex-none bg-brand-paper safe-area-top dark:bg-brand-ink",
           @side != [] && "xl:hidden"
         ]}>
-          <div class="mx-auto flex min-h-14 max-w-3xl items-center gap-1 px-1 md:px-4">
+          <%!-- The bar keeps the conversation's own edges: the ‹ starts on its
+          left one and what is at the end of the bar stops on its right one,
+          each reaching past its mark for a fingertip (`tap-target`). --%>
+          <div class="mx-auto flex min-h-14 max-w-3xl items-center gap-1 px-3 md:px-6">
             <.link
               :if={@back}
               navigate={@back}
               class={[
-                "focus-ring min-h-11 min-w-11 items-center justify-center text-lead",
+                "focus-ring tap-target min-h-11 min-w-8 items-center justify-start text-lead",
                 if(@socket, do: "inline-flex md:hidden", else: "inline-flex")
               ]}
               aria-label={@back_label}
               title={@back_label}
             >‹</.link>
-            <%!-- Beside the left column the title starts on the conversation's edge. --%>
-            <span :if={@back && @socket} class="hidden w-2 md:block"></span>
             <%!-- With no way back the mark holds the same column, so the title stays put. --%>
-            <span :if={!@back} class="inline-flex min-h-11 min-w-11 items-center justify-center">
+            <span :if={!@back} class="inline-flex min-h-11 min-w-8 items-center justify-start">
               <Brand.mark class="h-6 w-6" />
             </span>
             <div class="min-w-0 flex-1 py-1 pr-2">

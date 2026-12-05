@@ -406,13 +406,13 @@ defmodule LoopyardWeb.AgentLive do
           aria-expanded={to_string(@panel)}
           aria-controls="panel"
           class={[
-            "focus-ring inline-flex min-h-11 min-w-11 items-center justify-center text-lead",
+            "focus-ring tap-target inline-flex min-h-11 min-w-8 items-center justify-end text-lead",
             @live_action != :chat && "xl:hidden"
           ]}
           aria-label={if @panel, do: "Back to the conversation", else: "Agent settings"}
         >
           <span :if={!@panel}>⋯</span>
-          <span :if={@panel} class={["px-2 text-body", tone_class(:live)]}>Done</span>
+          <span :if={@panel} class={["text-body", tone_class(:live)]}>Done</span>
         </button>
       </:action>
       <:under>
@@ -711,7 +711,7 @@ defmodule LoopyardWeb.AgentLive do
       )
 
     ~H"""
-    <div class="px-4 pb-8 pt-4">
+    <div class={[if(@at == "panel", do: "px-3 md:px-6", else: "px-4"), "pb-8 pt-4"]}>
       <.section gutter>
         <div>
           <%!-- Over the conversation the bar above already says the name and the state. --%>
