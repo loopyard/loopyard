@@ -409,42 +409,38 @@ defmodule LoopyardWeb.AgentLive do
             "focus-ring inline-flex min-h-11 min-w-11 items-center justify-center text-lead",
             @live_action != :chat && "xl:hidden"
           ]}
-          aria-label="Agent settings"
+          aria-label={if @panel, do: "Back to the conversation", else: "Agent settings"}
         >
-          ⋯
+          <span :if={!@panel}>⋯</span>
+          <span :if={@panel} class={["px-2 text-body", tone_class(:live)]}>Done</span>
         </button>
       </:action>
       <:under>
         <.going base={~p"/agents/#{@id}"} going={@going} />
-        <div
-          :if={@panel}
-          id="panel"
-          class={[
-            "max-h-96 overflow-y-auto bg-brand-paper-shade dark:bg-brand-ink-raised",
-            @live_action != :chat && "xl:hidden"
-          ]}
-        >
-          <div class="mx-auto max-w-3xl">
-            <.about
-              at="panel"
-              id={@id}
-              agent={@agent}
-              accounts={@accounts}
-              status={@status}
-              models={@models}
-              model_now={@model_now}
-              going={@going}
-              spent={@spent}
-              links={@links}
-              ports={@ports}
-              origin={@origin}
-              watch_url={@watch_url}
-              open={@open}
-              editing={@editing}
-            />
-          </div>
-        </div>
       </:under>
+      <%!-- On a small screen the agent's settings take the screen over; on a
+      wide one they are the right column, always there. --%>
+      <:cover :if={@panel}>
+        <div id="panel" class="mx-auto max-w-3xl">
+          <.about
+            at="panel"
+            id={@id}
+            agent={@agent}
+            accounts={@accounts}
+            status={@status}
+            models={@models}
+            model_now={@model_now}
+            going={@going}
+            spent={@spent}
+            links={@links}
+            ports={@ports}
+            origin={@origin}
+            watch_url={@watch_url}
+            open={@open}
+            editing={@editing}
+          />
+        </div>
+      </:cover>
       <:side :if={@live_action != :chat}>
         <.about
           at="side"
@@ -718,7 +714,10 @@ defmodule LoopyardWeb.AgentLive do
     <div class="px-4 pb-8 pt-4">
       <.section gutter>
         <div>
-          <.heading name={@agent.name}><.status status={@status} /></.heading>
+          <%!-- Over the conversation the bar above already says the name and the state. --%>
+          <.heading :if={@at != "panel"} name={@agent.name}>
+            <.status status={@status} />
+          </.heading>
           <p class={["flex items-start gap-2 text-meta", quiet_class()]}>
             <.folder_icon class="mt-0.5 h-4 w-4" />
             <span class="literal min-w-0 break-all">{Loopyard.Folders.tilde(@agent.folder)}</span>

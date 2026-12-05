@@ -128,6 +128,7 @@ defmodule LoopyardWeb.UI do
   slot :status, doc: "beside the title"
   slot :action, doc: "at the end of the bar"
   slot :under, doc: "under the bar, still pinned"
+  slot :cover, doc: "takes the conversation's place, and the foot's, until it is closed"
   slot :inner_block, required: true
   slot :foot, doc: "pinned to the bottom"
 
@@ -198,17 +199,40 @@ defmodule LoopyardWeb.UI do
           </div>
           {render_slot(@under)}
         </header>
+        <%!-- What covers the conversation is the whole screen under the bar,
+        scrolling by itself. The conversation and the message box stay in the
+        page, unseen, so what was typed and where it was scrolled to are
+        there when the cover goes. Beside a right column there is nothing to
+        cover with: that column already shows it. --%>
+        <div
+          :if={@cover != []}
+          id="cover"
+          class={[
+            "min-h-0 flex-1 overflow-y-auto overscroll-contain bg-brand-paper-shade pb-safe dark:bg-brand-ink-raised",
+            @side != [] && "xl:hidden"
+          ]}
+        >
+          {render_slot(@cover)}
+        </div>
         <div
           id="conversation"
           phx-hook={@follow && "Scroll"}
-          class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          class={[
+            "min-h-0 flex-1 overflow-y-auto overscroll-contain",
+            @cover != [] && if(@side != [], do: "hidden xl:block", else: "hidden")
+          ]}
         >
           <div class="mx-auto max-w-3xl px-3 py-4 md:px-6">
             <.flash_line flash={@flash} />
             {render_slot(@inner_block)}
           </div>
         </div>
-        {render_slot(@foot)}
+        <div class={[
+          "flex-none",
+          @cover != [] && if(@side != [], do: "hidden xl:block", else: "hidden")
+        ]}>
+          {render_slot(@foot)}
+        </div>
       </div>
       <aside
         :if={@side != []}

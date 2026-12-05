@@ -603,6 +603,12 @@ machines each end in a dashed tile that opens the form on a screen of its own
 (`/agents/new`, `/accounts/new`, `/machines/new`). The right column is kept
 for pages about one thing: an agent, an account, a machine.
 
+**On a phone the agent's settings take the screen over.** The ⋯ in the bar
+swaps the conversation for the settings, full height, and becomes Done; the
+conversation and what was typed are kept underneath. It used to drop down
+over the top half of the chat (Brad, 2026-12-05: "yuck"; it should take the
+screen over). On a wide screen the same settings are the right column.
+
 **The message box is the whole bottom bar, and it is quiet.** One line under
 a rule: a paperclip (images can also be dropped anywhere in the conversation),
 the words, and an unfilled arrow that sends. Nothing in it is filled or
