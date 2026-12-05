@@ -197,6 +197,9 @@ defmodule LoopyardWeb.UI do
   attr :current, :string, default: nil, doc: "the agent this page is about, for the rail"
   slot :side, doc: "a column on the right, on a wide screen: about what is in the middle"
 
+  slot :mark,
+    doc: "before the title: the thing's state as a mark, as its row in the column has it"
+
   @doc """
   A page about one thing going on (an agent, a sub-agent): the bar and the
   foot stay put and only the middle scrolls, keeping to the newest.
@@ -252,8 +255,9 @@ defmodule LoopyardWeb.UI do
               gets cut. With somewhere to switch to, the title is the way
               there, and a small arrow says so. --%>
               <p :if={!@switch} class="flex items-center justify-center gap-2">
+                <span :if={@mark != []} class="mr-1 flex-none">{render_slot(@mark)}</span>
                 <span class="min-w-0 truncate text-body font-semibold">{@title}</span>
-                <span class="flex-none">{render_slot(@status)}</span>
+                <span :if={@status != []} class="flex-none">{render_slot(@status)}</span>
               </p>
               <.link
                 :if={@switch}
@@ -262,8 +266,9 @@ defmodule LoopyardWeb.UI do
                 aria-label={"#{@title}. Switch agent"}
                 class="focus-ring tap-target mx-auto flex min-h-11 max-w-full items-center justify-center gap-2 rounded-lg px-2"
               >
+                <span :if={@mark != []} class="mr-1 flex-none">{render_slot(@mark)}</span>
                 <span class="min-w-0 truncate text-body font-semibold">{@title}</span>
-                <span class="flex-none">{render_slot(@status)}</span>
+                <span :if={@status != []} class="flex-none">{render_slot(@status)}</span>
                 <.line_icon name={:down} class={["h-4 w-4", quiet_class()]} weight="2" />
               </.link>
               <%!-- One line, cut short where it runs out: the bar keeps its height. --%>

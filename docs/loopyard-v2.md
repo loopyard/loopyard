@@ -581,6 +581,9 @@ running one at once; the row shows what Claude says is in force. The
 message box floats over the conversation: `focus` puts its foot at the
 bottom of what scrolls (`sticky`), so the conversation passes under and
 around it, and at the end it sits below the last line and hides nothing. It
+stands 8px past the text on each side on a phone and 16px from a tablet up.
+An agent's state before its name in the bar is `agent_mark`, the mark its
+row in the column has, the same size and the same gap. It
 says both between the paperclip and Send ("Opus 5.5 · High");
 pressing that opens the settings at Model. Tool output is `settings.json` in Loopyard's home
 (`Loopyard.Settings`) and applies to every agent.

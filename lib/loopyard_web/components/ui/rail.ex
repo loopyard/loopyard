@@ -164,7 +164,7 @@ defmodule LoopyardWeb.UI.Rail do
     >
       <% {doing, tone} = status_words(@status) %>
       <%!-- The mark holds the icons' column, so the names fall on one line down the page. --%>
-      <.mark tone={tone} />
+      <.agent_mark tone={tone} />
       <span class="min-w-0 flex-1">
         <span class="block truncate leading-5">{@agent.name}</span>
         <span class={["block truncate text-meta leading-4", quiet_class()]}>
@@ -193,27 +193,38 @@ defmodule LoopyardWeb.UI.Rail do
 
   attr :tone, :atom, required: true
 
-  # An agent's state as a mark the size of the places' icons: Loopyard's own
-  # mark turning while it works, otherwise a tile in the state's colour with a
-  # sign in it, so the state reads without the colour too.
-  defp mark(%{tone: :live} = assigns) do
+  attr :label, :string,
+    default: nil,
+    doc: "the state in words, where no word stands beside the mark"
+
+  @doc """
+  An agent's state as a mark the size of the places' icons: Loopyard's own
+  mark turning while it works, otherwise a tile in the state's colour with a
+  sign in it, so the state reads without the colour too. The one mark for an
+  agent's state: in the column's rows and before the name on its own page.
+  """
+  def agent_mark(%{tone: :live} = assigns) do
     ~H"""
-    <span class={["flex h-5 w-5 flex-none items-center justify-center", tone_class(:live)]}>
+    <span
+      title={@label}
+      class={["flex h-5 w-5 flex-none items-center justify-center", tone_class(:live)]}
+    >
       <Brand.mark class="h-5 w-5" animated />
+      <span :if={@label} class="sr-only">{@label}</span>
     </span>
     """
   end
 
-  defp mark(assigns) do
+  def agent_mark(assigns) do
     ~H"""
     <span
+      title={@label}
       class={[
         "relative flex h-5 w-5 flex-none items-center justify-center overflow-hidden rounded-md",
         tone_class(@tone)
       ]}
-      aria-hidden="true"
     >
-      <span class="absolute inset-0 bg-current opacity-15"></span>
+      <span class="absolute inset-0 bg-current opacity-15" aria-hidden="true"></span>
       <svg
         class="relative h-3 w-3"
         viewBox="0 0 12 12"
@@ -222,9 +233,11 @@ defmodule LoopyardWeb.UI.Rail do
         stroke-width="1.8"
         stroke-linecap="round"
         stroke-linejoin="round"
+        aria-hidden="true"
       >
         <path d={sign(@tone)} />
       </svg>
+      <span :if={@label} class="sr-only">{@label}</span>
     </span>
     """
   end

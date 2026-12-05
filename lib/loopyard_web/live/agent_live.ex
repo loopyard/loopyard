@@ -405,7 +405,10 @@ defmodule LoopyardWeb.AgentLive do
       switch={@live_action != :chat && ~p"/agents/#{@id}/switch"}
       flash={@flash}
     >
-      <:status><.status status={@status} lamp /></:status>
+      <:mark>
+        <% {word, tone} = status_words(@status) %>
+        <.agent_mark tone={tone} label={word} />
+      </:mark>
       <:action>
         <%!-- On a wide screen what this opens is the right column, always there;
         the chat alone has no right column, so it is always here. --%>
@@ -542,8 +545,10 @@ defmodule LoopyardWeb.AgentLive do
             <%!-- Its own corners, rounder than a card's: `card_class` would
             bring its smaller radius with it. It floats over the conversation
             (`focus` keeps the foot at the bottom of what scrolls), so it is
-            glass with a shadow, and the form around it has no ground. --%>
-            <div class="group my-2 rounded-3xl bg-white/90 p-1.5 shadow-lg shadow-black/10 ring-1 ring-black/10 backdrop-blur-md focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised/90 dark:shadow-black/40 dark:ring-white/10">
+            glass with a shadow, and the form around it has no ground. It
+            stands out past the conversation's edges on both sides, so it
+            reads as lying over the text, not as part of it. --%>
+            <div class="group -mx-2 my-2 rounded-3xl bg-white/90 md:-mx-4 p-1.5 shadow-lg shadow-black/10 ring-1 ring-black/10 backdrop-blur-md focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised/90 dark:shadow-black/40 dark:ring-white/10">
               <div id="composer-box" phx-update="ignore">
                 <textarea
                   name="text"
