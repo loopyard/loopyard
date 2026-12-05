@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""
+A scripted stand-in for `claude`, for pictures of Loopyard with made-up work
+in it (the website's screenshots). It speaks the same stream-json as Claude
+Code and plays the scene written for the folder it is started in
+(demo/scenes.py), one turn for each message it is sent. It calls no model
+and spends nothing. See demo/README.md.
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import scenes  # noqa: E402
+
+if "--version" in sys.argv:
+    print("2.1.329 (Claude Code)")
+    sys.exit(0)
+
+args = sys.argv[1:]
+
+
+def flag(name):
+    for i, a in enumerate(args):
+        if a == name and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith(name + "="):
+            return a.split("=", 1)[1]
+    return None
+
+
+sid = flag("--resume") or str(uuid.uuid4())
+scene = scenes.SCENES.get(os.path.basename(os.getcwd()), scenes.DEFAULT)
+model = flag("--model") or scene.get("model", "claude-sonnet-5-5")
+token = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+used = scenes.USED.get(token, 0.3)
+lock = threading.Lock()
+state_path = os.path.join(os.getcwd(), ".demo-turn")
+
+
+def out(d):
+    with lock:
+        sys.stdout.write(json.dumps(d) + "\n")
+        sys.stdout.flush()
+
+
+def usage(context):
+    return {
+        "input_tokens": 12,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": int(context),
+        "output_tokens": 240,
+    }
+
+
+def assistant(content, context, parent=None):
+    out({
+        "type": "assistant",
+        "message": {
+            "model": model, "id": "msg_" + uuid.uuid4().hex[:20], "type": "message",
+            "role": "assistant", "content": content, "usage": usage(context),
+        },
+        "parent_tool_use_id": parent, "session_id": sid, "uuid": str(uuid.uuid4()),
+    })
+
+
+def open_port(port, name):
+    """Registers a port through the runner's own tools, as Claude would."""
+    config = flag("--mcp-config")
+    if not config:
+        return "No Loopyard tools here."
+    server = json.loads(config)["mcpServers"]["loopyard"]
+    env = dict(os.environ, **server.get("env", {}))
+    calls = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "demo", "version": "1"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "open_port", "arguments": {"port": port, "name": name}}},
+    ]
+    try:
+        done = subprocess.run(
+            [server["command"]] + server["args"], env=env, timeout=20,
+            input="".join(json.dumps(c) + "\n" for c in calls), capture_output=True, text=True)
+        for line in done.stdout.splitlines():
+            reply = json.loads(line)
+            if reply.get("id") == 2:
+                return reply["result"]["content"][0]["text"]
+    except Exception as e:  # the picture goes on without the port
+        return "open_port failed: %s" % e
+    return "open_port said nothing."
+
+
+def play(turn):
+    context = turn.get("context", 40000)
+    out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "session_id": sid,
+         "model": model, "permissionMode": "bypassPermissions",
+         "claude_code_version": "2.1.329", "uuid": str(uuid.uuid4()), "tools": ["Bash"]})
+    out({"type": "rate_limit_event", "session_id": sid, "uuid": str(uuid.uuid4()),
+         "rate_limit_info": {
+             "status": "allowed", "resetsAt": int(time.time()) + 3 * 86400,
+             "rateLimitType": "seven_day", "isUsingOverage": False,
+             "unifiedWindows": {"seven_day": {
+                 "utilization": used, "resetsAt": int(time.time()) + 3 * 86400,
+                 "status": "allowed"}}}})
+    for step in turn["steps"]:
+        time.sleep(turn.get("pace", 0.15))
+        kind = step[0]
+        if kind == "say":
+            assistant([{"type": "text", "text": step[1]}], context)
+        elif kind in ("tool", "serve", "port"):
+            tid = "toolu_" + uuid.uuid4().hex[:22]
+            if kind == "serve":  # a real server, left running, so its port answers
+                _, port, folder = step
+                name, tool_input = "Bash", {
+                    "command": "python3 -m http.server %d" % port,
+                    "description": "Serve the docs", "run_in_background": True}
+                subprocess.Popen(
+                    [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"],
+                    cwd=os.path.join(os.getcwd(), folder), stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                result = "Command running in background with ID: bg_docs."
+            elif kind == "port":
+                _, port, label = step
+                name, tool_input = "mcp__loopyard__open_port", {"port": port, "name": label}
+                result = open_port(port, label)
+            else:
+                _, name, tool_input, result = step
+            assistant([{"type": "tool_use", "id": tid, "name": name, "input": tool_input}], context)
+            if result is None:  # still running: the turn stays open on it
+                return False
+            time.sleep(turn.get("pace", 0.15))
+            out({"type": "user", "session_id": sid, "parent_tool_use_id": None,
+                 "uuid": str(uuid.uuid4()),
+                 "message": {"role": "user", "content": [
+                     {"type": "tool_result", "tool_use_id": tid, "content": result}]},
+                 "tool_use_result": {"stdout": result, "stderr": ""}})
+        elif kind == "inside":  # a sub-agent, left working
+            _, description, prompt, said = step
+            tid = "toolu_" + uuid.uuid4().hex[:22]
+            task = uuid.uuid4().hex[:17]
+            assistant([{"type": "tool_use", "id": tid, "name": "Agent", "input": {
+                "description": description, "prompt": prompt,
+                "subagent_type": "general-purpose"}}], context)
+            out({"type": "system", "subtype": "task_started", "task_id": task,
+                 "run_id": uuid.uuid4().hex[:12], "tool_use_id": tid,
+                 "description": description, "subagent_type": "general-purpose",
+                 "is_backgrounded": False, "spawn_depth": 1, "task_type": "local_agent",
+                 "prompt": prompt, "uuid": str(uuid.uuid4()), "session_id": sid})
+            out({"type": "user", "message": {"role": "user", "content": [
+                {"type": "text", "text": prompt}]}, "parent_tool_use_id": tid,
+                "agent_id": task, "session_id": sid, "uuid": str(uuid.uuid4()),
+                "subagent_type": "general-purpose", "task_description": description})
+            for text in said:
+                time.sleep(turn.get("pace", 0.15))
+                assistant([{"type": "text", "text": text}], 9000, parent=tid)
+            return False
+        elif kind == "ask":
+            _, questions = step
+            tid = "toolu_" + uuid.uuid4().hex[:22]
+            assistant([{"type": "tool_use", "id": tid, "name": "AskUserQuestion",
+                        "input": {"questions": questions}}], context)
+            out({"type": "control_request", "request_id": "ask_" + uuid.uuid4().hex[:8],
+                 "request": {"subtype": "can_use_tool", "tool_name": "AskUserQuestion",
+                             "input": {"questions": questions}, "tool_use_id": tid}})
+            return False
+    return True
+
+
+def finish(turn):
+    context = turn.get("context", 40000)
+    out({"type": "result", "subtype": "success", "is_error": False, "result": "ok",
+         "uuid": str(uuid.uuid4()), "session_id": sid, "stop_reason": "end_turn",
+         "total_cost_usd": turn.get("cost", 0.42), "usage": dict(
+             usage(context), output_tokens=turn.get("tokens", 5200)),
+         "queued_turn_count": 0, "terminal_reason": "completed",
+         "modelUsage": {model: {"contextWindow": 200000}}})
+
+
+def turn_number():
+    try:
+        n = int(open(state_path).read())
+    except Exception:
+        n = 0
+    open(state_path, "w").write(str(n + 1))
+    return n
+
+
+current = {"turn": None, "busy": False}
+
+for line in sys.stdin:
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        continue
+    kind = msg.get("type")
+    request = msg.get("request", {})
+    rid = msg.get("request_id")
+    if kind == "control_request" and request.get("subtype") == "initialize":
+        out({"type": "control_response", "response": {
+            "subtype": "success", "request_id": rid, "response": {"models": scenes.MODELS}}})
+    elif kind == "control_request" and request.get("subtype") == "get_context_usage":
+        turn = current["turn"] or scene["turns"][0]
+        out({"type": "control_response", "response": {
+            "subtype": "success", "request_id": rid, "response": {
+                "totalTokens": turn.get("context", 40000), "maxTokens": 200000}}})
+    elif kind == "control_request" and request.get("subtype") == "interrupt":
+        out({"type": "control_response", "response": {
+            "subtype": "success", "request_id": rid, "response": {"still_queued": []}}})
+        if current["busy"]:
+            current["busy"] = False
+            out({"type": "result", "subtype": "error_during_execution", "is_error": True,
+                 "uuid": str(uuid.uuid4()), "session_id": sid, "queued_turn_count": 0,
+                 "terminal_reason": "aborted_streaming"})
+    elif kind == "control_request":
+        out({"type": "control_response", "response": {
+            "subtype": "success", "request_id": rid, "response": {}}})
+    elif kind == "control_response" and current["busy"]:  # a question, answered
+        current["busy"] = False
+        assistant([{"type": "text", "text": "Thanks. Going with that."}], 40000)
+        finish(current["turn"])
+    elif kind == "user":
+        n = turn_number()
+        turn = scene["turns"][min(n, len(scene["turns"]) - 1)]
+        current["turn"] = turn
+        current["busy"] = True
+        if play(turn):
+            current["busy"] = False
+            finish(turn)
