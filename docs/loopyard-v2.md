@@ -416,7 +416,11 @@ questions that do arise are shown in the chat.
 
 **Files, not a database.** A handful of accounts and machines, tens of agents,
 and an append-only record per agent. JSON files are enough, can be read with a
-text editor, and leave nothing to migrate.
+text editor. The home's shape has a number, kept in its `format` file
+(`Loopyard.Format`): at start the server runs, in order, the steps an older
+home has not had, and refuses a home written by a newer build. A home with no
+number is format 1. There are no steps yet; a change to a record's shape adds
+one at the end. The runner's own folder has no such number.
 *Would change if:* agents number in the thousands or records need searching.
 
 **Streamed text is shown but not kept.** With partial messages on, Claude sends

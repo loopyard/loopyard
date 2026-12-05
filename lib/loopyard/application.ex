@@ -166,6 +166,7 @@ defmodule Loopyard.Application do
 
     with :ok <- short_home(),
          :ok <- only_one(),
+         :ok <- Loopyard.Format.upgrade(Loopyard.home()),
          :ok <- free(ip, port),
          :ok <- front_door(ip, ask, lan?) do
       Application.put_env(:loopyard, :port, port)
