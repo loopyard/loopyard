@@ -758,9 +758,13 @@ reader at one end slows the other and nothing piles up in between
 16 ports and a port 64 connections at once. A port given by Loopyard is as
 open as Loopyard itself, with no password of its own; the Ports page says so.
 
-Nothing about ports is kept on disk. After a mothership restart the runner
-says them again (`ports`, after `hello`), and Loopyard's numbers for them may
-change. `/ports` lists them beside Machines: Loopyard's port, the name, the
+Which number each agent's port was given is kept in `ports.json` in the
+home, by machine, agent and port. After a mothership restart the runner says
+its ports again (`ports`, after `hello`) and each is given the number it
+had, so an address an agent handed out still opens the same thing. They used
+to be numbered afresh in the order the runner said them, and an upgrade
+swapped two of Brad's (2026-12-05). A number kept for one port is not given
+to another while any other is free. `/ports` lists them beside Machines: Loopyard's port, the name, the
 machine, the agent, what listens on the far side, and whether the machine is
 attached. Each opens its own page, `/ports/<number>`: whether anything
 answers there (`Ports.health/1` connects through Loopyard's own port, as a

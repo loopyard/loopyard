@@ -529,10 +529,9 @@ defmodule LoopyardWeb.AgentLive do
             there is nothing to send and filled once there is (the box's own
             `:placeholder-shown`, so no script is asked). Images can be dropped
             anywhere in the conversation (see `focus`). --%>
-            <div class={[
-              "group my-2 rounded-2xl p-1.5 focus-within:ring-brand-iris/50",
-              card_class()
-            ]}>
+            <%!-- Its own corners, rounder than a card's: `card_class` would
+            bring its smaller radius with it. --%>
+            <div class="group my-2 rounded-3xl bg-white p-1.5 shadow-sm ring-1 ring-black/10 focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised dark:shadow-none dark:ring-white/10">
               <div id="composer-box" phx-update="ignore">
                 <textarea
                   name="text"

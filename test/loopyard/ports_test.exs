@@ -72,6 +72,31 @@ defmodule Loopyard.PortsTest do
     assert {:error, :closed} = :gen_tcp.recv(client, 0, 5_000)
   end
 
+  test "a port is given the number it had before Loopyard started again",
+       %{agent: agent, proc: proc} = ctx do
+    {_one, first} = echo_server()
+    {_two, second} = echo_server()
+
+    # What an earlier run of Loopyard kept: this agent's port at the last
+    # number of the range, far from where a fresh one would be put.
+    _..last//_ = Ports.range()
+    file = Loopyard.path("ports.json")
+    on_exit(fn -> File.rm(file) end)
+    File.write!(file, Jason.encode!(%{"#{ctx.machine.id}/#{agent.id}/#{second}" => last}))
+
+    assert {:ok, _} = register(proc, first, "first")
+    assert {:ok, _} = register(proc, second, "second")
+    now = Map.new(Ports.list(), &{&1.port, &1.listen})
+    assert now[second] == last
+    # One with no number kept takes a free one, never one kept for another.
+    assert now[first] in Ports.range() and now[first] != last
+
+    # Both are kept for next time.
+    kept = file |> File.read!() |> Jason.decode!()
+    assert kept["#{ctx.machine.id}/#{agent.id}/#{first}"] == now[first]
+    assert kept["#{ctx.machine.id}/#{agent.id}/#{second}"] == last
+  end
+
   test "a port closes when the agent's process ends, and its address stops answering",
        %{agent: agent, proc: proc} do
     {_listener, port} = echo_server()

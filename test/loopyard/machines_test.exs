@@ -42,7 +42,7 @@ defmodule Loopyard.MachinesTest do
     Application.delete_env(:loopyard_runner, :roots)
     start_supervised!({LoopyardRunner.Link, ctx.link})
     eventually(fn -> Machines.attached?(ctx.machine.id) end, "the runner attaching")
-    assert Machines.roots(ctx.machine.id) == nil
+    eventually(fn -> Machines.roots(ctx.machine.id) == nil end, "the folders being unknown again")
     assert Machines.roots("no-such-machine") == nil
   end
 

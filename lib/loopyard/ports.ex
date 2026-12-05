@@ -242,9 +242,21 @@ defmodule Loopyard.Ports do
   defp listen(state, {machine, proc, port} = key, agent, info) do
     taken = MapSet.new(state.ports, fn {_key, entry} -> entry.listen end)
     ip = ip()
+    kept = kept()
+    mine = kept[kept_key(machine, agent.id, port)]
+    others = MapSet.new(Map.values(kept))
+
+    # The number it had before comes first, so an address an agent gave out
+    # still opens the same thing after Loopyard starts again; then numbers
+    # nobody is remembered at; then, with none of those left, any free one.
+    order =
+      Enum.uniq(
+        List.wrap(mine) ++
+          Enum.reject(range(), &MapSet.member?(others, &1)) ++ Enum.to_list(range())
+      )
 
     found =
-      Enum.find_value(range(), fn listen ->
+      Enum.find_value(order, fn listen ->
         with false <- MapSet.member?(taken, listen),
              {:ok, socket} <- :gen_tcp.listen(listen, listen_options(ip)) do
           {listen, socket}
@@ -259,6 +271,7 @@ defmodule Loopyard.Ports do
         refuse(state, key, "Loopyard has no free port left from #{first} to #{last}.")
 
       {listen, socket} ->
+        keep(kept, kept_key(machine, agent.id, port), listen)
         acceptor = acceptor(socket, key)
 
         entry =
@@ -281,6 +294,39 @@ defmodule Loopyard.Ports do
         ready(entry)
         put_in(state.ports[key], entry)
     end
+  end
+
+  # Which of Loopyard's numbers each agent's port was given, kept in the home
+  # so the numbers outlive a restart. By agent, not by process: a process
+  # started again is the same agent serving the same thing.
+  defp kept_file, do: Loopyard.path("ports.json")
+  defp kept_key(machine, agent_id, port), do: "#{machine}/#{agent_id}/#{port}"
+
+  defp kept do
+    with {:ok, text} <- File.read(kept_file()), {:ok, %{} = map} <- Jason.decode(text) do
+      Map.filter(map, fn {_key, listen} -> is_integer(listen) end)
+    else
+      _ -> %{}
+    end
+  end
+
+  defp keep(kept, key, listen) when :erlang.map_get(key, kept) == listen, do: :ok
+
+  defp keep(kept, key, listen) do
+    # A number goes to one port only; agents that are gone are forgotten.
+    kept =
+      kept
+      |> Map.reject(fn {_key, was} -> was == listen end)
+      |> Map.filter(fn {was, _listen} ->
+        match?([_machine, id, _port] when is_binary(id), String.split(was, "/")) and
+          match?(%Agent{archived: false}, Agents.get(Enum.at(String.split(was, "/"), 1)))
+      end)
+      |> Map.put(key, listen)
+
+    Loopyard.write_private!(kept_file(), Jason.encode_to_iodata!(kept, pretty: true))
+    :ok
+  rescue
+    error -> Logger.warning("ports: could not keep the numbers: #{Exception.message(error)}")
   end
 
   defp described(info) do
