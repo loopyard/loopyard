@@ -290,24 +290,24 @@ defmodule LoopyardWeb.UI do
         >
           {render_slot(@cover)}
         </div>
+        <%!-- The foot rides at the bottom of what scrolls (`sticky`), over the
+        conversation, which shows around it: at the end of the conversation
+        it sits under the last line and hides nothing. --%>
         <div
           id="conversation"
           phx-hook={@follow && "Scroll"}
           class={[
-            "min-h-0 flex-1 overflow-y-auto overscroll-contain",
-            @cover != [] && if(@side != [], do: "hidden xl:block", else: "hidden")
+            "min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
+            if(@cover == [], do: "flex", else: if(@side != [], do: "hidden xl:flex", else: "hidden"))
           ]}
         >
-          <div class="mx-auto max-w-3xl px-3 py-4 md:px-6">
+          <div class="mx-auto w-full max-w-3xl flex-1 px-3 py-4 md:px-6">
             <.flash_line flash={@flash} />
             {render_slot(@inner_block)}
           </div>
-        </div>
-        <div class={[
-          "flex-none",
-          @cover != [] && if(@side != [], do: "hidden xl:block", else: "hidden")
-        ]}>
-          {render_slot(@foot)}
+          <div :if={@foot != []} class="sticky bottom-0 z-10 flex-none">
+            {render_slot(@foot)}
+          </div>
         </div>
       </div>
       <aside

@@ -505,7 +505,7 @@ defmodule LoopyardWeb.AgentLive do
           phx-change="validate"
           phx-submit="send"
           data-agent={@id}
-          class="flex-none bg-brand-paper pb-safe dark:bg-brand-ink"
+          class="pb-safe"
         >
           <div class="mx-auto max-w-3xl px-3 md:px-6">
             <div :if={@uploads.images.entries != []} class="flex flex-wrap gap-2 pt-2">
@@ -540,8 +540,10 @@ defmodule LoopyardWeb.AgentLive do
             `:placeholder-shown`, so no script is asked). Images can be dropped
             anywhere in the conversation (see `focus`). --%>
             <%!-- Its own corners, rounder than a card's: `card_class` would
-            bring its smaller radius with it. --%>
-            <div class="group my-2 rounded-3xl bg-white p-1.5 shadow-sm ring-1 ring-black/10 focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised dark:shadow-none dark:ring-white/10">
+            bring its smaller radius with it. It floats over the conversation
+            (`focus` keeps the foot at the bottom of what scrolls), so it is
+            glass with a shadow, and the form around it has no ground. --%>
+            <div class="group my-2 rounded-3xl bg-white/90 p-1.5 shadow-lg shadow-black/10 ring-1 ring-black/10 backdrop-blur-md focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised/90 dark:shadow-black/40 dark:ring-white/10">
               <div id="composer-box" phx-update="ignore">
                 <textarea
                   name="text"

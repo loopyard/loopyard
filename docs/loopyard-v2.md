@@ -578,7 +578,10 @@ showing what is set and opening in place to change it (one open at a time,
 kept by the server). Effort (`Agent.effort`: low, medium, high, xhigh, max,
 or nil for Claude's default) goes to a new process as `--effort` and to a
 running one at once; the row shows what Claude says is in force. The
-message box says both between the paperclip and Send ("Opus 5.5 · High");
+message box floats over the conversation: `focus` puts its foot at the
+bottom of what scrolls (`sticky`), so the conversation passes under and
+around it, and at the end it sits below the last line and hides nothing. It
+says both between the paperclip and Send ("Opus 5.5 · High");
 pressing that opens the settings at Model. Tool output is `settings.json` in Loopyard's home
 (`Loopyard.Settings`) and applies to every agent.
 
