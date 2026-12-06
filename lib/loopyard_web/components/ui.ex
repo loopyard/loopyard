@@ -53,15 +53,15 @@ defmodule LoopyardWeb.UI do
   def shell(assigns) do
     ~H"""
     <div class="flex h-page" data-shell-present={@present}>
-      <.shell_tabs active={to_string(@active)} />
       <.rail socket={@socket} me={@me} active={@active} />
       <div class="relative flex min-w-0 flex-1 flex-col">
         <%!-- A phone's bar: Loopyard's name on the home page, the way back to
         it everywhere else. It starts on the titles' edge. It lies over the
         page, which scrolls under it (`pt-bar` keeps the page's start clear). --%>
-        <%!-- The native app draws its own bar in its place (`data-shell-chrome`). --%>
+        <%!-- The native app draws its own bar in its place (`data-shell-chrome`);
+        on the home page, its root, it draws none (`masthead`). --%>
         <header
-          data-shell-chrome="header"
+          data-shell-chrome={if @home, do: "masthead", else: "header"}
           data-shell-title={@title || "Loopyard"}
           class={[
             "absolute inset-x-0 top-0 z-20 safe-area-top md:hidden",
@@ -92,16 +92,15 @@ defmodule LoopyardWeb.UI do
               <.flash_line flash={@flash} />
               <%!-- A phone's home: each place as a button big enough to hit
               without looking, with one line on how it stands. --%>
-              <%!-- In the native app its tab bar is the places. --%>
               <nav
                 :if={@home}
-                data-shell-chrome="places"
                 class="grid grid-cols-2 gap-2 pb-10 md:hidden"
                 aria-label="Places"
               >
                 <.link
                   :for={{key, name, to, drawing} <- Enum.reject(places(), &(elem(&1, 0) == "agents"))}
                   navigate={to}
+                  data-shell="push"
                   class={["focus-ring flex flex-col gap-3 rounded-xl p-4", surface_link_class()]}
                 >
                   <svg
@@ -175,50 +174,18 @@ defmodule LoopyardWeb.UI do
   @doc "The places, in order: the rail lists them, a phone's home page shows them as buttons."
   def places, do: @places
 
-  attr :active, :string, default: nil, doc: "the place the page is in, by its key"
-
-  @doc """
-  The places as the native app's tab bar (Hyperkit's `data-shell-tabs`; see
-  "The native app" in docs/loopyard-v2.md). Never drawn by a browser, where
-  the rail and a phone's home already show the places: the app reads it and
-  draws its own bar. Every owner page has it, with the same ids.
-  """
-  def shell_tabs(assigns) do
-    ~H"""
-    <nav data-shell-tabs hidden>
-      <.link
-        :for={{key, name, to, _drawing} <- places()}
-        navigate={to}
-        data-shell-tab={key}
-        data-shell-icon={shell_icon(key)}
-        aria-current={@active == key && "page"}
-      >
-        {name}
-      </.link>
-    </nav>
-    """
-  end
-
-  # Each place's picture in the app's bar, by a name Hyperkit maps to an SF
-  # Symbol (its `ShellIconMap`, a fixed list): the nearest it has.
-  defp shell_icon("agents"), do: "grid"
-  defp shell_icon("fleet"), do: "sparkles"
-  defp shell_icon("accounts"), do: "account"
-  defp shell_icon("machines"), do: "tools"
-  defp shell_icon("ports"), do: "link"
-
   attr :socket, :any, required: true
   attr :me, :any, default: nil
   attr :active, :atom, default: nil
   attr :current, :string, default: nil
 
-  # The left column, from a tablet's width up. Its id is the one Hyperkit
-  # knows a wide window's sidebar by: a link to a row in it stays in place
-  # there instead of opening a new screen.
+  # The left column, from a tablet's width up. `data-shell-sidebar` tells
+  # the native app it is a wide window's sidebar: a link to a row in it
+  # stays in place there instead of opening a new screen.
   defp rail(assigns) do
     ~H"""
     <aside
-      id="facet-rail"
+      data-shell-sidebar
       class="hidden w-72 flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top md:flex dark:bg-brand-ink-raised"
     >
       {Phoenix.Component.live_render(@socket, LoopyardWeb.RailLive,
@@ -256,6 +223,12 @@ defmodule LoopyardWeb.UI do
   attr :socket, :any, default: nil, doc: "given, the rail is the left column"
   attr :me, :any, default: nil, doc: "the name this browser goes by"
   attr :current, :string, default: nil, doc: "the agent this page is about, for the rail"
+
+  attr :present, :string,
+    default: nil,
+    doc:
+      "how the native app shows the page (`data-shell-present`): a `sheet`'s way back closes it; a `push` page a sheet's flow lands on is pushed over the screen beneath"
+
   slot :side, doc: "a column on the right, on a wide screen: about what is in the middle"
 
   slot :detail,
@@ -274,8 +247,7 @@ defmodule LoopyardWeb.UI do
     <%!-- One, two or three columns by width. A phone has the middle only: its
     way to the left column is the ‹, its way to the right one is the page's
     own. Each column scrolls by itself; the window never does. --%>
-    <div class="relative flex h-page">
-      <.shell_tabs :if={@socket} active="agents" />
+    <div class="relative flex h-page" data-shell-present={@present}>
       <.rail :if={@socket} socket={@socket} me={@me} current={@current} />
       <%!-- LiveView marks the place a file is being dragged over; the ring says "here". --%>
       <div
@@ -303,10 +275,11 @@ defmodule LoopyardWeb.UI do
           line. --%>
           <%!-- The native app draws its own bar in this row's place
           (`data-shell-chrome`), with the back and what is at the end as its
-          buttons (`data-shell-item`); what is under the row stays. --%>
+          buttons (`data-shell-item`) and the title and facts as its words
+          (`data-shell-title`, `data-shell-subtitle`); what is under the row
+          stays. --%>
           <div
             data-shell-chrome="header"
-            data-shell-title={@title}
             class="mx-auto grid min-h-14 max-w-3xl grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] items-center gap-2 px-4 md:px-6"
           >
             <div class="flex items-center justify-start">
@@ -315,6 +288,7 @@ defmodule LoopyardWeb.UI do
                 navigate={@back}
                 data-shell-item="back"
                 data-shell-label={@back_label}
+                data-shell={@present == "sheet" && "dismiss"}
                 class={[
                   "focus-ring tap-target min-h-11 min-w-8 items-center justify-start",
                   if(@socket, do: "inline-flex md:hidden", else: "inline-flex")
@@ -356,7 +330,7 @@ defmodule LoopyardWeb.UI do
                 <.line_icon name={:down} class={["h-4 w-4", quiet_class()]} weight="2" />
               </.link>
               <%!-- One line, cut short where it runs out: the bar keeps its height. --%>
-              <p :if={@facts} class={["truncate text-meta", quiet_class()]}>
+              <p :if={@facts} data-shell-subtitle class={["truncate text-meta", quiet_class()]}>
                 {@facts}
               </p>
             </div>
@@ -598,7 +572,7 @@ defmodule LoopyardWeb.UI do
         <li :for={task <- @going}>
           <.link
             navigate={"#{@base}/tasks/#{task.tool}"}
-            data-shell="push"
+            data-shell="sheet"
             class={["focus-ring flex min-h-11 items-center gap-1 rounded-lg text-meta", hover_class()]}
           >
             <span class="inline-flex min-w-11 flex-none justify-center text-brand-iris dark:text-brand-iris-bright">

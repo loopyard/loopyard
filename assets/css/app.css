@@ -57,15 +57,20 @@ body {
   }
 }
 
-/* Accessibility: 44px is the touch floor; focus is always visible. */
+/* Accessibility: 44px is the touch floor; focus is always visible. The
+ * accent is the brand's iris, paper's and ink's (`brand-iris`, `-bright`):
+ * a checkbox or a radio takes it, and the native app tints its own
+ * controls by it (Hyperkit reads `accent-color` off the root). */
 :root {
   --tap-min: 44px;
   --focus-ring-color: #7c3aed;
   --focus-ring-offset: 2px;
+  accent-color: #7c3aed;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --focus-ring-color: #a78bfa;
+    accent-color: #a78bfa;
   }
 }
 
@@ -165,7 +170,7 @@ html:has(.h-page) { overflow: hidden; }
   padding-top: calc(var(--safe-top) + 3.5rem + var(--under, 0) * 2.75rem);
   scroll-padding-top: calc(var(--safe-top) + 3.5rem + var(--under, 0) * 2.75rem);
 }
-.pb-bar { padding-bottom: max(var(--safe-bottom), var(--bar), var(--shell-inset-bottom, 0px)); }
+.pb-bar { padding-bottom: max(var(--safe-bottom), var(--bar)); }
 /* Opened from an iPhone's home screen there is no browser bar, yet iOS
  * reports a large viewport taller than the window (by the status bar) and
  * does not tell CSS it is an app. `app.js` marks the page (`html.app`, from
@@ -173,19 +178,17 @@ html:has(.h-page) { overflow: hidden; }
  * edges with only the device's safe areas to clear. */
 html.app { --bar: 0px; }
 html.app .h-page { position: fixed; inset: 0; height: auto; }
-.pb-safe { padding-bottom: max(0.75rem, var(--safe-bottom), var(--bar), var(--shell-inset-bottom, 0px)); }
+.pb-safe { padding-bottom: max(0.75rem, var(--safe-bottom), var(--bar)); }
 @media (min-width: 768px) {
-  .pb-safe { padding-bottom: max(1rem, var(--safe-bottom), var(--bar), var(--shell-inset-bottom, 0px)); }
+  .pb-safe { padding-bottom: max(1rem, var(--safe-bottom), var(--bar)); }
 }
 
 /* THE NATIVE APP (Hyperkit; "The native app" in docs/loopyard-v2.md). In a
  * phone-width window the app marks the page `shell-native` and draws its own
- * bar over it and its own tab bar under it. The page's own bar and the home
- * page's buttons go (`data-shell-chrome`), what scrolls starts at the top
- * with only the rows under the bar kept clear, and the end of each page and
- * the message box stand clear of the tab bar by `--shell-inset-bottom`, which
- * the app sets (in `pb-bar` and `pb-safe` above). A browser sets neither, so
- * none of this applies there. */
+ * bar over it. The page's own bar goes (`data-shell-chrome`) and what
+ * scrolls starts at the top with only the rows under the bar kept clear.
+ * There is no tab bar: the message box has the whole bottom. A browser sets
+ * no such class, so none of this applies there. */
 .shell-native [data-shell-chrome] { display: none; }
 .shell-native .pt-bar {
   padding-top: calc(var(--safe-top) + var(--under, 0) * 2.75rem);

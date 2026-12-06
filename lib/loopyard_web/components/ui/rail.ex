@@ -108,33 +108,56 @@ defmodule LoopyardWeb.UI.Rail do
   attr :current, :string, default: nil, doc: "the agent the page is about"
   attr :add, :boolean, default: false, doc: "each heading is a group, with a plus that adds to it"
 
-  @doc "The agents under their headings."
+  @doc """
+  The agents under their headings. Beside an agent the same list is the
+  native app's agent switcher, the menu under the agent's name in its bar
+  (Hyperkit's `data-shell-menu`): each heading a section, each row an item
+  with its state as an icon and a second line. One list, so it is as live
+  as the column is, and a browser draws nothing more.
+  """
   def agent_list(assigns) do
     ~H"""
-    <section :for={{group, agents} <- @sections} class="pt-4">
-      <.list_head label={if @add and group == "", do: "Agents", else: group}>
-        <:action :if={@add}>
-          <.icon_link
-            to={
-              if group == "",
-                do: "/agents/new",
-                else: "/agents/new?" <> URI.encode_query(group: group)
-            }
-            label={if group == "", do: "New agent", else: "New agent in " <> group}
-            icon={:plus}
-            small
-            data-shell="sheet"
-          />
-        </:action>
-      </.list_head>
-      <ul class="space-y-px">
-        <li :for={agent <- agents}>
-          <.agent_row agent={agent} status={@statuses[agent.id] || %{}} on={agent.id == @current} />
-        </li>
-      </ul>
-    </section>
+    <div data-shell-menu={@current != nil} class="contents">
+      <section
+        :for={{group, agents} <- @sections}
+        role="group"
+        aria-label={heading(group, @add)}
+        class="pt-4"
+      >
+        <.list_head label={heading(group, @add)}>
+          <:action :if={@add}>
+            <.icon_link
+              to={
+                if group == "",
+                  do: "/agents/new",
+                  else: "/agents/new?" <> URI.encode_query(group: group)
+              }
+              label={if group == "", do: "New agent", else: "New agent in " <> group}
+              icon={:plus}
+              small
+              data-shell="sheet"
+              data-shell-label="New agent"
+              data-shell-icon="plus"
+            />
+          </:action>
+        </.list_head>
+        <ul class="space-y-px">
+          <li :for={agent <- agents}>
+            <.agent_row
+              agent={agent}
+              status={@statuses[agent.id] || %{}}
+              on={agent.id == @current}
+              beside={@current != nil}
+            />
+          </li>
+        </ul>
+      </section>
+    </div>
     """
   end
+
+  defp heading("", true), do: "Agents"
+  defp heading(group, _add), do: group
 
   attr :label, :string, required: true
   slot :action, doc: "at the end of the line"
@@ -155,14 +178,19 @@ defmodule LoopyardWeb.UI.Rail do
   attr :agent, :map, required: true
   attr :status, :map, required: true
   attr :on, :boolean, default: false, doc: "the page is about this agent"
+  attr :beside, :boolean, default: false, doc: "the page is about an agent: a row replaces it"
 
   @doc "An agent as a row that leads to it: its mark, its name, what it is doing."
   def agent_row(assigns) do
+    {doing, tone} = status_words(assigns.status)
+    assigns = assign(assigns, doing: doing, tone: tone)
+
     ~H"""
     <.link
       navigate={"/agents/" <> @agent.id}
       aria-current={@on && "page"}
-      data-shell="push"
+      data-shell={if @beside, do: "inline", else: "push"}
+      data-shell-icon={shell_icon(@tone)}
       data-drop-agent={@agent.id}
       class={[
         row_class(@on),
@@ -171,13 +199,12 @@ defmodule LoopyardWeb.UI.Rail do
     >
       <%!-- Files dropped on the row go to this agent's message box: the
       page goes there and takes them (`data-drop-agent`, in app.js). --%>
-      <% {doing, tone} = status_words(@status) %>
       <%!-- The mark holds the icons' column, so the names fall on one line down the page. --%>
-      <.agent_mark tone={tone} />
+      <.agent_mark tone={@tone} />
       <span class="min-w-0 flex-1">
-        <span class="block truncate leading-5">{@agent.name}</span>
-        <span class={["block truncate text-meta leading-4", quiet_class()]}>
-          {doing}
+        <span data-shell-title class="block truncate leading-5">{@agent.name}</span>
+        <span data-shell-subtitle class={["block truncate text-meta leading-4", quiet_class()]}>
+          {@doing}
         </span>
       </span>
     </.link>
@@ -257,6 +284,13 @@ defmodule LoopyardWeb.UI.Rail do
   defp sign(:ask), do: "M4 4.2a2 2 0 1 1 3 1.8c-.7.4-1 .8-1 1.5M6 10v.1"
   defp sign(:quiet), do: "M4.2 3.5v5M7.8 3.5v5"
   defp sign(_), do: "M6 2.5v4.5M6 9.8v.1"
+
+  # The state's sign as the SF Symbol nearest it, for the app's switcher.
+  defp shell_icon(:live), do: "ellipsis.circle"
+  defp shell_icon(:good), do: "checkmark.circle"
+  defp shell_icon(:ask), do: "questionmark.circle"
+  defp shell_icon(:quiet), do: "pause.circle"
+  defp shell_icon(_), do: "exclamationmark.circle"
 
   defp row_class(on) do
     [

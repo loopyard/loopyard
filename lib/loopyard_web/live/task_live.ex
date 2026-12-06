@@ -205,6 +205,7 @@ defmodule LoopyardWeb.TaskLive do
       socket={@token == nil && @socket}
       me={assigns[:me]}
       current={@id}
+      present={@token == nil && "sheet"}
       back={@base}
       back_label={"Back to " <> @agent.name}
       title={title(@head)}

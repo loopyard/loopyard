@@ -939,57 +939,71 @@ what is already small enough.
 ## The native app
 
 Loopyard runs as an iPhone, iPad and Mac app made with
-[Hyperkit](https://github.com/gbrainio/hyperkit) (0.1.2). The pages stay these
-pages, in a web view; the frame around them (a tab bar, a bar over each
-screen with its back button and buttons, sheets) is drawn natively from what
-each page declares. The app's code is in the private repository
-`loopyard/apps`, never here. The app knows one URL of its own: the server's
-address, which the person types on its first screen (Loopyard is
-self-hosted, so there is none to build in) and can change later in Settings
-or, on a Mac, Loopyard > Server Address…. It has no routes and builds no
-paths. Its user agent ends `LoopyardShell/<build>`; the server does not look
-at it and sends the same pages to a browser.
+[Hyperkit](https://github.com/gbrainio/hyperkit) (for now its branch
+`second-app-gaps`, until that is released). The pages stay these pages, in a
+web view; the frame around them (a bar over each screen with its back button
+and buttons, the agent switcher, sheets) is drawn natively from what each
+page declares. The app's code is in the private repository `loopyard/apps`,
+never here. The app knows one URL of its own: the server's address, which
+the person types on its first screen (Loopyard is self-hosted, so there is
+none to build in) and can change later in Settings or, on a Mac, Loopyard >
+Server Address…. It has no routes and builds no paths. Its user agent ends
+`LoopyardShell/<build>`; the server does not look at it and sends the same
+pages to a browser. Behind the optional password the app asks once,
+natively, and keeps what was typed in the system's credential store.
 
 What the server declares, every one of it inert in a browser:
 
-- **Tabs.** Every owner page carries the places (`UI.places/0`) as a
-  `<nav data-shell-tabs hidden>` (`UI.shell_tabs`), the same five ids on
-  every page, the page's own place `aria-current`; agent pages and the agents
-  column light Overview. A browser never draws it: the rail and a phone's
-  home already show the places. The icons are names from Hyperkit's own
-  list (`grid`, `sparkles`, `account`, `tools`, `link`), the nearest it has.
-- **The bar.** The phone bar of `UI.shell` and the bar row of `UI.focus`
-  are `data-shell-chrome="header"` with the page's title in
-  `data-shell-title`. On an agent the ‹ is `data-shell-item="back"` and the
-  gear `data-shell-item="action"` (Done while the settings are open); the
-  agent's mark is `data-shell-mark`. What is under the row (what is running)
-  stays in the page. The home page's place buttons are
-  `data-shell-chrome="places"`: the tab bar stands in for them.
-- **How links open.** An agent opened from a list (a tile, a row in the
-  column) is `data-shell="push"`, as are what is running under an agent.
-  New agent and Add an account are `data-shell="sheet"`, and both forms say
-  `data-shell-present="sheet"` (`UI.shell`'s `present`); the page a flow
-  lands on does not, which is how the app knows the flow is over. The new
-  agent's Cancel is `dismiss`. Links leaving Loopyard (Claude's sign-in, a
-  port, an address a command printed, a URL in a tool call) are `external`.
-  The rail's `<aside>` has the id `facet-rail`, which is how Hyperkit knows
-  a wide window's sidebar: a link to a row in it stays in place on a Mac
-  instead of opening a new screen.
-- **CSS.** In a phone-width window the app puts `shell-native` on `<html>`
-  and sets `--shell-inset-bottom` to the height of its tab bar. Under that
-  class `[data-shell-chrome]` is hidden, `pt-bar` keeps only the rows under
-  the bar, and `pb-bar` and `pb-safe` include the inset, so the end of each
-  page and the message box stand above the tab bar (the app takes the tab
-  bar away while the keyboard is up, and the inset goes to 0). A wide
-  window (a Mac, an iPad at full width) keeps the page's own rail and bars.
+- **No tab bar.** Home is the root screen: the agents, with the places
+  (Fleet, Accounts, Machines, Ports) as the page's own buttons above them.
+  Places and agents are pushed from it (`data-shell="push"`). The message
+  box has the whole bottom of an agent's screen.
+- **The bar.** The phone bar of `UI.shell` is `data-shell-chrome="header"`
+  with the page's title as its `data-shell-title` value; on Home it is
+  `masthead` instead, so the app hides it and draws no bar there. The bar row
+  of `UI.focus` is `header` too, its title and facts marked inside it
+  (`data-shell-title`, `data-shell-subtitle`). On an agent the ‹ is
+  `data-shell-item="back"` and the gear `data-shell-item="action"` (Done
+  while the settings are open); the agent's mark is `data-shell-mark`. What
+  is under the row (what is running) stays in the page.
+- **The agent switcher.** Beside an agent (an agent's page, a step's page)
+  the left column's agent list is a `data-shell-menu`, so the agent's name
+  in the app's bar opens a native menu of every agent, in memory before the
+  tap and live as the column is. The column's headings are its sections
+  (`role="group"`, `aria-label`); each row's name and state are its
+  `data-shell-title` and `data-shell-subtitle`, its state also an SF Symbol
+  (`data-shell-icon`), this agent `aria-current`. Beside an agent a row is
+  `data-shell="inline"`: choosing one replaces the agent in place, and back
+  still goes Home. A watcher's pages have no column, so no menu.
+- **The sidebar.** The rail's `<aside>` is `data-shell-sidebar`: on a wide
+  window a link to a row in it switches the page beside it in place instead
+  of opening a new screen.
+- **How links open.** New agent and Add an account are `data-shell="sheet"`,
+  and both forms say `data-shell-present="sheet"` (`UI.shell`'s `present`);
+  the page a flow lands on does not, which is how the app knows the flow is
+  over. The new agent's Cancel is `dismiss`. A step (a sub-agent, a
+  background command) is a sheet over its agent: the links to it say
+  `sheet`, its page says it (`UI.focus`'s `present`), its ‹ is `dismiss`, so
+  the app's ✕ closes it without reloading the agent, and a step inside it
+  opens in the same sheet. Links leaving Loopyard (Claude's sign-in, a port,
+  an address a command printed, a URL in a tool call) are `external`.
+- **CSS.** `:root` has `accent-color` set to the brand iris (`#7c3aed`, and
+  `#a78bfa` dark): checkboxes and radios take it, and the app tints its own
+  controls by it. In a phone-width window the app puts `shell-native` on
+  `<html>`; under it `[data-shell-chrome]` is hidden and `pt-bar` keeps only
+  the rows under the bar. A wide window (a Mac, an iPad at full width) keeps
+  the page's own rail and bars.
 
-Checked in the iOS simulator against the demo server (2026-12-06): the tab
-bar, an agent pushed with the native back and gear, the gear turning to
-Done, New agent as a sheet with a close, a second tab keeping its own
-screen. The same pages in a headless browser at 402 and 1440 px wide were
-as before. Not checked: an iPad, the Mac app's window, a password-protected
-server (Hyperkit answers no HTTP authentication challenge, so the optional
-password would stop the app), and a real phone.
+The Mac app opens several windows, never tabs: ⌘N is a new window, and
+⌘-click on a link opens it in one. Each window keeps its own place; all
+share one sign-in.
+
+Checked in December 2026 on an iPhone 17 Pro simulator against a demo server:
+Home, a place, an agent, the switcher (choosing an agent switches in place,
+and back goes Home), settings, the New agent sheet through to the agent it
+lands on, and a step opened as a sheet. `pages_test.exs` holds the
+declarations. Not yet checked by hand: the password prompt, and two windows
+on a Mac. The Mac app builds and starts.
 
 ## Evals
 

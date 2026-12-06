@@ -491,6 +491,7 @@ defmodule LoopyardWeb.AgentLive do
       socket={@live_action != :chat && @socket}
       me={assigns[:me]}
       current={@id}
+      present={@live_action != :chat && "push"}
       under_rows={length(@going)}
       drop={@uploads.files.ref}
       back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/agents"}
@@ -1184,7 +1185,7 @@ defmodule LoopyardWeb.AgentLive do
       >
         <.rows>
           <%= for task <- @going do %>
-            <.row navigate={~p"/agents/#{@id}/tasks/#{task.tool}"} chevron>
+            <.row navigate={~p"/agents/#{@id}/tasks/#{task.tool}"} data-shell="sheet" chevron>
               <span class="block truncate">{task.description}</span>
               <span class={["block truncate text-meta", quiet_class()]}>{task_kind(task)}</span>
             </.row>
