@@ -685,9 +685,10 @@ top of the list, "Attention" or "Group", kept per person
 each by name: Needs you (asking, stuck, offline), Working, Ready (done,
 waiting for the next word), Idle (no process). Group is the groups as
 filed, with each group's plus. The agent's name in its bar, with a small
-down arrow, opens the agent switcher (`/agents/:id/switch`): the same list
-with the agents alone, no places, that agent marked, and a cross that goes
-back to it. The back arrow leads to the whole column (`/agents`).
+down arrow, opens the agent switcher (`/agents`): the column as it is beside
+an agent (the mark that leads home, the agents, no places) with a new agent
+at its top. It is one address for every agent, so it marks none as the one
+it was opened from. The back arrow leads home, where the places are.
 
 **On a phone the agent's settings take the screen over.** The gear in the bar
 swaps the conversation for the settings, full height, and becomes Done; the
@@ -940,7 +941,7 @@ what is already small enough.
 
 Loopyard runs as an iPhone, iPad and Mac app made with
 [Hyperkit](https://github.com/gbrainio/hyperkit) (for now its branch
-`second-app-gaps`, until that is released). The pages stay these pages, in a
+`warm-popover`, until that is released). The pages stay these pages, in a
 web view; the frame around them (a bar over each screen with its back button
 and buttons, the agent switcher, sheets) is drawn natively from what each
 page declares. The app's code is in the private repository `loopyard/apps`,
@@ -966,15 +967,18 @@ What the server declares, every one of it inert in a browser:
   `data-shell-item="back"` and the gear `data-shell-item="action"` (Done
   while the settings are open); the agent's mark is `data-shell-mark`. What
   is under the row (what is running) stays in the page.
-- **The agent switcher.** Beside an agent (an agent's page, a step's page)
-  the left column's agent list is a `data-shell-menu`, so the agent's name
-  in the app's bar opens a native menu of every agent, in memory before the
-  tap and live as the column is. The column's headings are its sections
-  (`role="group"`, `aria-label`); each row's name and state are its
-  `data-shell-title` and `data-shell-subtitle`, its state also an SF Symbol
-  (`data-shell-icon`), this agent `aria-current`. Beside an agent a row is
-  `data-shell="inline"`: choosing one replaces the agent in place, and back
-  still goes Home. A watcher's pages have no column, so no menu.
+- **The agent switcher.** On an agent's page and a step's page the title is
+  a link to `/agents` that says `data-shell="popover"` and
+  `data-shell-warm`: the app opens it as a popover under the title, from a
+  copy it keeps loaded and connected, so it shows at once and is as live as
+  the column. It is one address for every agent so that one copy serves
+  them all. The page is the left column itself (`RailLive` with
+  `"switcher"`): the mark leading home, New agent (a sheet), the agents with
+  their marks, no sound (the page beneath has it). It says
+  `data-shell-present="popover"`, and a row in it is `data-shell="inline"`,
+  so an agent chosen there is where the popover's flow lands: the popover
+  closes and the screen beneath loads that agent in place, so back still
+  goes Home. A watcher's pages have no title link.
 - **The sidebar.** The rail's `<aside>` is `data-shell-sidebar`: on a wide
   window a link to a row in it switches the page beside it in place instead
   of opening a new screen.
@@ -987,6 +991,9 @@ What the server declares, every one of it inert in a browser:
   the app's ✕ closes it without reloading the agent, and a step inside it
   opens in the same sheet. Links leaving Loopyard (Claude's sign-in, a port,
   an address a command printed, a URL in a tool call) are `external`.
+- **The window's colour.** `<meta name="theme-color">` is the brand's paper
+  (`#fafaf9`) and ink (`#0a0a0a`), light and dark: the app paints its window
+  with it before a page has painted.
 - **CSS.** `:root` has `accent-color` set to the brand iris (`#7c3aed`, and
   `#a78bfa` dark): checkboxes and radios take it, and the app tints its own
   controls by it. In a phone-width window the app puts `shell-native` on
@@ -998,12 +1005,18 @@ The Mac app opens several windows, never tabs: ⌘N is a new window, and
 ⌘-click on a link opens it in one. Each window keeps its own place; all
 share one sign-in.
 
-Checked in December 2026 on an iPhone 17 Pro simulator against a demo server:
-Home, a place, an agent, the switcher (choosing an agent switches in place,
-and back goes Home), settings, the New agent sheet through to the agent it
-lands on, and a step opened as a sheet. `pages_test.exs` holds the
-declarations. Not yet checked by hand: the password prompt, and two windows
-on a Mac. The Mac app builds and starts.
+Checked in December 2026 on an iPhone 17 Pro simulator against a demo server,
+on Hyperkit's `warm-popover`: the switcher's popover shows its page in the
+first frame of its animation (fully open about 0.2 s later); choosing an
+agent replaces the one beneath, from an agent or from inside a step's sheet,
+and back goes Home; New agent opens its sheet from it; a step opens as a
+sheet. The chosen agent shows inside the popover for a frame or two before
+the screen beneath loads it. The mark in the switcher loads Home over the
+agent rather than going back to it (Hyperkit has no way yet for a landing to
+return to the screen it names). A cold start opens Home: nothing a root page
+can say makes the app push an agent over it at launch. `pages_test.exs`
+holds the declarations. Not yet checked by hand: the password prompt, and two
+windows on a Mac.
 
 ## Evals
 

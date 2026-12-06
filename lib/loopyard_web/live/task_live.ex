@@ -209,6 +209,7 @@ defmodule LoopyardWeb.TaskLive do
       back={@base}
       back_label={"Back to " <> @agent.name}
       title={title(@head)}
+      switch={@token == nil && ~p"/agents"}
       facts={facts(@agent, @head)}
       follow={@follow}
       flash={@flash}

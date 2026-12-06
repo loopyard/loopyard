@@ -10,6 +10,7 @@
 #   ask ...    ask a question and wait for the answer
 #   shot ...   read an image
 #   bg ...     leave a command running in the background and end the turn
+#   sub ...    start a sub-agent and leave the turn open on it (until interrupted)
 #   anything else: answer at once
 
 sid=""
@@ -76,6 +77,10 @@ while IFS= read -r line; do
           busy=1
           printf '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"thinking about it"}},"api_message_id":"msg_%s_%s","parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$sid"
           printf '{"type":"assistant","message":{"id":"msg_%s_%s_t","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"Bash","input":{"command":"sleep 600","description":"A long build"}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid" ;;
+        sub*)
+          busy=1
+          printf '{"type":"assistant","message":{"id":"msg_%s_%s_t","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"Agent","input":{"description":"Look around","prompt":"Look around the code","subagent_type":"general-purpose"}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
+          printf '{"type":"system","subtype":"task_started","task_id":"sub_%s_%s","tool_use_id":"tool_%s_%s","description":"Look around","subagent_type":"general-purpose","task_type":"local_agent","is_backgrounded":false,"prompt":"Look around the code","session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid" ;;
         later*)
           sleep 1
           say "later: token $tok session $sid turn $turn"

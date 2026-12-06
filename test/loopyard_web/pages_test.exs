@@ -152,9 +152,8 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, fleet, _html} = live(conn, "/fleet")
     assert has_element?(fleet, ~s|header[data-shell-chrome="header"][data-shell-title="Fleet"]|)
     assert has_element?(fleet, "aside[data-shell-sidebar]")
-    # Away from an agent the column is no menu, and a row in it is pushed.
+    # Away from an agent a row in the column is pushed.
     rail = find_live_child(fleet, "rail")
-    refute has_element?(rail, "[data-shell-menu]")
     assert has_element?(rail, ~s|a[href="/agents/#{agent.id}"][data-shell="push"]|)
 
     # An agent's bar: its name and facts as the marked words, the way back
@@ -163,7 +162,7 @@ defmodule LoopyardWeb.PagesTest do
     bar = ~s|[data-shell-chrome="header"]|
     refute has_element?(view, bar <> "[data-shell-title]")
     assert has_element?(view, bar <> " [data-shell-title]", "billing")
-    assert has_element?(view, bar <> ~s| a[data-shell-item="back"][href="/agents"]|)
+    assert has_element?(view, bar <> ~s| a[data-shell-item="back"][href="/"]|)
 
     assert has_element?(
              view,
@@ -174,28 +173,39 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, ~s|button[data-shell-item="action"][data-shell-label="Done"]|)
     refute has_element?(view, ~s|button[data-shell-item="action"][data-shell-icon]|)
 
-    # The agent's name opens the switcher: the left column's own list, by
-    # its headings, each agent with its state as an icon and a line, this
-    # one current, and choosing one replaces this one in place.
-    rail = find_live_child(view, "rail")
-    menu = "[data-shell-menu]"
-    # (by attention or by group, as the column was last left)
-    assert has_element?(rail, menu <> ~s| [role="group"][aria-label]|)
+    # The agent's name is the switcher: in the app a popover under it, kept
+    # loaded ahead, at one address for every agent so one copy serves all.
+    refute has_element?(view, "[data-shell-menu]")
 
-    for {a, current} <- [{agent, true}, {other, false}] do
-      item =
-        menu <>
-          ~s| [role="group"] a[href="/agents/#{a.id}"][data-shell="inline"][data-shell-icon="pause.circle"]|
+    assert has_element?(
+             view,
+             bar <>
+               ~s| a#switch[href="/agents"][data-shell="popover"][data-shell-warm] [data-shell-title]|,
+             "billing"
+           )
 
-      assert has_element?(rail, item <> " [data-shell-title]", a.name)
-      assert has_element?(rail, item <> " [data-shell-subtitle]", "Idle")
-      assert has_element?(rail, item <> ~s|[aria-current="page"]|) == current
+    {:ok, switcher, _html} = live(conn, "/agents")
+    assert has_element?(switcher, ~s|[data-shell-present="popover"]|)
+    rail = find_live_child(switcher, "rail")
+    # Its top: the mark leads home, and a new agent opens as a sheet. The
+    # sound is the page's beneath.
+    assert has_element?(rail, ~s|a[href="/"][aria-label="Loopyard"]|)
+    assert has_element?(rail, ~s|a#new-agent[href="/agents/new"][data-shell="sheet"]|)
+    refute has_element?(rail, "#sound")
+    refute has_element?(rail, ~s|a[href="/fleet"]|)
+
+    # Each agent replaces the page in place: the popover lands it beneath.
+    # Nothing in its address says which agent it was opened over.
+    for a <- [agent, other] do
+      assert has_element?(rail, ~s|a[href="/agents/#{a.id}"][data-shell="inline"]|, a.name)
     end
+
+    refute has_element?(rail, "[aria-current]")
 
     # Someone following a watch link is not the owner: no switcher, no column.
     {:ok, token} = Loopyard.Agents.watch_link(agent.id)
     {:ok, watch, _html} = live(conn, "/watch/" <> token)
-    refute has_element?(watch, "[data-shell-menu]")
+    refute has_element?(watch, "[data-shell-warm]")
     refute has_element?(watch, "[data-shell-sidebar]")
   end
 
@@ -222,33 +232,26 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(landing, ~s|[data-shell-present="push"]|)
   end
 
-  test "an agent's back arrow leads to the agents column as a page, where another is one press away",
+  test "an agent's back arrow leads home, and its name to the agents, where another is one press away",
        %{conn: conn} = ctx do
     one = agent(ctx, %{"name" => "billing"})
     other = agent(ctx, %{"name" => "shop"})
     {:ok, view, _html} = live(conn, "/agents/#{one.id}")
-    assert has_element?(view, ~s|header a[href="/agents"][aria-label="All agents"]|)
+    assert has_element?(view, ~s|header a[href="/"][aria-label="Home"]|)
+    assert has_element?(view, ~s|header a#switch[href="/agents"]|, "billing")
 
+    # The agents alone, as they are beside an agent; the places are home's.
     {:ok, column, _html} = live(conn, "/agents")
     assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/agents/#{other.id}"]|)
     assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/agents/#{one.id}"]|)
-    # The places are there too, so nothing is further away than it was.
-    assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/fleet"]|)
+    assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/"][aria-label="Loopyard"]|)
+    refute has_element?(column, ~s|nav[aria-label=Agents] a[href="/fleet"]|)
 
     # Beside an agent the column is the agents alone; the mark leads home.
     beside = find_live_child(view, "rail")
     assert has_element?(beside, ~s|a[href="/agents/#{other.id}"]|)
     assert has_element?(beside, ~s|a[href="/"][aria-label="Loopyard"]|)
     refute has_element?(beside, ~s|a[href="/fleet"]|)
-
-    # The agent's name opens the agents alone, this one marked, and a way back.
-    assert has_element?(view, ~s|header a#switch[href="/agents/#{one.id}/switch"]|, "billing")
-    {:ok, switcher, _html} = live(conn, "/agents/#{one.id}/switch")
-    assert has_element?(switcher, ~s|a#close[href="/agents/#{one.id}"]|)
-    assert has_element?(switcher, ~s|nav a[href="/agents/#{other.id}"]|)
-    assert has_element?(switcher, ~s|nav a[href="/agents/#{one.id}"][aria-current=page]|)
-    refute has_element?(switcher, ~s|nav a[href="/fleet"]|)
-    refute has_element?(switcher, "#sound")
 
     # Listed by who needs a person first, unless the reader would rather have
     # the groups; the choice is kept for them.
@@ -260,10 +263,10 @@ defmodule LoopyardWeb.PagesTest do
     # A row says whose it is, for files dropped on it (app.js takes them there).
     assert has_element?(rail, ~s|a[href="/agents/#{other.id}"][data-drop-agent="#{other.id}"]|)
 
-    refute has_element?(rail, ~s|a[title^="New agent"]|)
+    refute has_element?(rail, ~s|a[title^="New agent"]:not(#new-agent)|)
     rail |> element("button", "Group") |> render_click()
     assert has_element?(rail, ~s|button[aria-pressed="true"]|, "Group")
-    assert has_element?(rail, ~s|a[title^="New agent"]|)
+    assert has_element?(rail, ~s|a[title^="New agent"]:not(#new-agent)|)
     {:ok, again, _html} = live(conn, "/agents")
 
     assert has_element?(
@@ -819,6 +822,8 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(task, ~s|[data-shell-present="sheet"]|)
     assert has_element?(task, ~s|a[data-shell-item="back"][data-shell="dismiss"]|)
     assert has_element?(view, ~s|#going a[href="#{path}"][data-shell="sheet"]|)
+    # Its title is the agent switcher too, as the agent's name is.
+    assert has_element?(task, ~s|a#switch[href="/agents"][data-shell="popover"][data-shell-warm]|)
     # What each step gave back is shown unless folded, and the choice is here.
     assert task |> element("#open-steps") |> render() =~ "Fold what each step gave back"
     task |> element("#open-steps") |> render_click()
@@ -841,6 +846,22 @@ defmodule LoopyardWeb.PagesTest do
       "the task's page saying it stopped"
     )
 
+    eventually(fn -> not has_element?(view, "#going a") end, "nothing going on any more")
+  end
+
+  test "a sub-agent started in the middle of a turn is listed on a page already open",
+       %{conn: conn} = ctx do
+    {agent, view, _html} = open_agent(conn, ctx, %{"name" => "scout"})
+    say(view, "sub please")
+
+    # The agent was already working when the sub-agent started: what is going
+    # on changes while its state does not.
+    eventually(
+      fn -> has_element?(view, ~s|#going a[href^="/agents/#{agent.id}/tasks/tool_"]|) end,
+      "the sub-agent among what is going on"
+    )
+
+    :ok = Loopyard.Agents.stop(agent.id)
     eventually(fn -> not has_element?(view, "#going a") end, "nothing going on any more")
   end
 

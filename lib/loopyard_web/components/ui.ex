@@ -205,7 +205,11 @@ defmodule LoopyardWeb.UI do
   attr :back_label, :string, default: "Back"
   attr :title, :string, required: true
   attr :facts, :string, default: nil
-  attr :switch, :string, default: nil, doc: "where the title leads: the list to pick another from"
+
+  attr :switch, :string,
+    default: nil,
+    doc: "where the title leads: the agents, to pick another from"
+
   attr :flash, :map, default: %{}
   attr :follow, :boolean, default: true, doc: "keep to the newest as it arrives"
   slot :status, doc: "beside the title"
@@ -315,10 +319,15 @@ defmodule LoopyardWeb.UI do
                 <span data-shell-title class="min-w-0 truncate text-body font-semibold">{@title}</span>
                 <span :if={@status != []} class="flex-none">{render_slot(@status)}</span>
               </p>
+              <%!-- In the app the title is a button that opens the switcher
+              under it, kept loaded ahead so it shows at once (one address
+              for every agent, so one copy serves them all). --%>
               <.link
                 :if={@switch}
                 navigate={@switch}
                 id="switch"
+                data-shell="popover"
+                data-shell-warm
                 aria-label={"#{@title}. Switch agent"}
                 class="focus-ring tap-target mx-auto flex min-h-11 max-w-full items-center justify-center gap-2 rounded-lg px-2"
               >

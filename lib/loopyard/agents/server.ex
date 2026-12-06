@@ -92,7 +92,9 @@ defmodule Loopyard.Agents.Server do
       ack: nil,
       move: nil,
       stopping: nil,
-      status: nil
+      status: nil,
+      # The sub-agents and background commands the screens were last told of.
+      going: nil
     }
 
     {:noreply, state |> away() |> reconcile() |> publish()}
@@ -1021,15 +1023,24 @@ defmodule Loopyard.Agents.Server do
 
   defp publish(state, force \\ false) do
     status = status(state)
+    going = Reader.going(state.reader)
 
     state =
-      if force or status != state.status do
-        Registry.update_value(Loopyard.Agents.Registry, state.id, fn _ -> status end)
-        Loopyard.broadcast("agents", {:agent_status, state.id, status})
-        Loopyard.broadcast("agent:" <> state.id, {:agent_view, state.id})
-        %{state | status: status}
-      else
-        state
+      cond do
+        force or status != state.status ->
+          Registry.update_value(Loopyard.Agents.Registry, state.id, fn _ -> status end)
+          Loopyard.broadcast("agents", {:agent_status, state.id, status})
+          Loopyard.broadcast("agent:" <> state.id, {:agent_view, state.id})
+          %{state | status: status, going: going}
+
+        # A sub-agent starts or ends in the middle of a turn, which leaves the
+        # state as it was: only the agent's own screens list what is going on.
+        going != state.going ->
+          Loopyard.broadcast("agent:" <> state.id, {:agent_view, state.id})
+          %{state | going: going}
+
+        true ->
+          state
       end
 
     if MapSet.size(state.dirty) > 0 and state.flush == nil,

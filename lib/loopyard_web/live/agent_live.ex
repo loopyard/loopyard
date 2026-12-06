@@ -494,10 +494,10 @@ defmodule LoopyardWeb.AgentLive do
       present={@live_action != :chat && "push"}
       under_rows={length(@going)}
       drop={@uploads.files.ref}
-      back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/agents"}
-      back_label={if @live_action == :chat, do: "Open in Loopyard", else: "All agents"}
+      back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/"}
+      back_label={if @live_action == :chat, do: "Open in Loopyard", else: "Home"}
       title={@agent.name}
-      switch={@live_action != :chat && ~p"/agents/#{@id}/switch"}
+      switch={@live_action != :chat && ~p"/agents"}
       flash={@flash}
     >
       <:mark>

@@ -1,34 +1,30 @@
 defmodule LoopyardWeb.RailPageLive do
   @moduledoc """
-  The left column as a page of its own, for a phone, which has no room for it
-  beside a conversation: the places and every agent with what it is doing.
-  An agent's back arrow leads here, so going from one agent to another is
-  back, then a press. Reached from an agent's name (`/agents/:id/switch`) it
-  is the agents alone, with that agent marked: a quick way to another one,
-  and a cross that goes back. On a wider screen the column is already beside every
-  page; here it stands at its usual width beside a line saying what to do.
+  The agents, as a page of their own: the switcher an agent's name opens.
+  It is the left column as it stands beside an agent (the mark that leads
+  home, a new agent, every agent with what it is doing), at one address for
+  every agent, so the native app keeps one copy of it loaded and shows it
+  at once under the name (Hyperkit's `data-shell-warm`). That is also why
+  it marks no agent as the one you came from: nothing in its address says
+  which. On a wider screen the column is already beside every page; here it
+  stands at its usual width beside a line saying what to do.
   """
   use LoopyardWeb, :live_view
 
   @impl true
-  def mount(params, _session, socket),
-    do: {:ok, assign(socket, page_title: "Agents", from: params["id"])}
+  def mount(_params, _session, socket), do: {:ok, assign(socket, page_title: "Agents")}
 
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="page-shade flex h-page">
+    <%!-- In the app a popover under the agent's name: an agent chosen in it
+    is where the popover lands, loaded in place of the one beneath. --%>
+    <div class="page-shade flex h-page" data-shell-present="popover">
       <aside class="flex w-full flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade pb-bar safe-area-top md:w-72 dark:bg-brand-ink-raised">
-        <.sheet_head :if={@from} title="Switch agent" close={~p"/agents/#{@from}"} />
         {live_render(@socket, LoopyardWeb.RailLive,
           id: "rail",
           container: {:div, class: "flex min-h-full flex-col"},
-          session: %{
-            "active" => nil,
-            "current" => @from,
-            "me" => assigns[:me],
-            "only" => @from && "agents"
-          }
+          session: %{"active" => nil, "current" => nil, "me" => assigns[:me], "switcher" => true}
         )}
       </aside>
       <main class="hidden min-w-0 flex-1 items-center justify-center md:flex">

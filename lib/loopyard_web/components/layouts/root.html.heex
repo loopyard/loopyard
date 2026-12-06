@@ -7,8 +7,10 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
     />
     <meta name="csrf-token" content={get_csrf_token()} />
-    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0b0d10" media="(prefers-color-scheme: dark)" />
+    <%!-- The brand's paper and ink: a browser's own bars, and the native
+    app's window before a page has painted (a launch, a screen loading). --%>
+    <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
     <%!-- Kept on a home screen or in a dock it opens as an app of its own:
     no browser bars, its own icon and name. --%>
     <meta name="mobile-web-app-capable" content="yes" />

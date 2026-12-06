@@ -4,8 +4,9 @@ defmodule LoopyardWeb.RailLive do
   doing. Beside an agent (`"current"` in its session) the places are left
   out: the column is for getting between agents, and the mark leads home. A LiveView of its own inside the page's (`UI.shell` and `UI.focus`
   render it), so no page has to know about the other agents to show them.
-  With `"only" => "agents"` in its session it is the agents alone: the
-  switcher an agent's name opens.
+  With `"switcher" => true` in its session it is the switcher an agent's
+  name opens (`/agents`): the column as it is beside an agent, with a new
+  agent at its top, and no sound of its own, which the page beneath has.
   """
   use LoopyardWeb, :live_view
 
@@ -25,7 +26,7 @@ defmodule LoopyardWeb.RailLive do
     {:ok,
      socket
      |> assign(active: session["active"], current: session["current"], me: me)
-     |> assign(only: session["only"] == "agents")
+     |> assign(switcher: session["switcher"] == true)
      |> assign(people: Presence.people(), order: order(me))
      |> refresh(), layout: false}
   end
@@ -86,9 +87,9 @@ defmodule LoopyardWeb.RailLive do
       else who has this Loopyard open now. Then the places, on the pages
       that are places. Beside an agent the column is the agents alone, as a
       phone's switcher is: the mark up top leads home, where the places
-      are. The switcher has neither bar nor places. --%>
-      <.rail_top :if={!@only} me={@me} people={@people} agents={@agents} />
-      <.place_list :if={!@only and !@current} active={@active} />
+      are. The switcher is that column, with a new agent up top. --%>
+      <.rail_top me={@me} people={@people} agents={@agents} switcher={@switcher} />
+      <.place_list :if={!@switcher and !@current} active={@active} />
       <%!-- Two ways to list the agents: whoever needs a person first, or under
       the groups they were filed in. --%>
       <.segmented
@@ -97,12 +98,13 @@ defmodule LoopyardWeb.RailLive do
         name="by"
         value={@order}
         options={[{"attention", "Attention"}, {"groups", "Group"}]}
-        class={["mx-3", !@only && !@current && "mt-4"]}
+        class={["mx-3", !@switcher && !@current && "mt-4"]}
       />
       <.agent_list
         sections={listed(@order, @agents, @statuses)}
         statuses={@statuses}
         current={@current}
+        beside={@switcher or @current != nil}
         add={@order == "groups"}
       />
     </nav>
