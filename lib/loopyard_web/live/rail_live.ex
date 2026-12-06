@@ -1,7 +1,8 @@
 defmodule LoopyardWeb.RailLive do
   @moduledoc """
   The left column of every page: the places, and every agent with what it is
-  doing. A LiveView of its own inside the page's (`UI.shell` and `UI.focus`
+  doing. Beside an agent (`"current"` in its session) the places are left
+  out: the column is for getting between agents, and the mark leads home. A LiveView of its own inside the page's (`UI.shell` and `UI.focus`
   render it), so no page has to know about the other agents to show them.
   With `"only" => "agents"` in its session it is the agents alone: the
   switcher an agent's name opens.
@@ -82,10 +83,12 @@ defmodule LoopyardWeb.RailLive do
     ~H"""
     <nav aria-label="Agents" class="flex flex-1 flex-col px-2 pb-4">
       <%!-- What is true everywhere sits up top: sound, who you are, and anyone
-      else who has this Loopyard open now. Then the places. The switcher has
-      neither: it is the agents alone. --%>
+      else who has this Loopyard open now. Then the places, on the pages
+      that are places. Beside an agent the column is the agents alone, as a
+      phone's switcher is: the mark up top leads home, where the places
+      are. The switcher has neither bar nor places. --%>
       <.rail_top :if={!@only} me={@me} people={@people} agents={@agents} />
-      <.place_list :if={!@only} active={@active} />
+      <.place_list :if={!@only and !@current} active={@active} />
       <%!-- Two ways to list the agents: whoever needs a person first, or under
       the groups they were filed in. --%>
       <.segmented
@@ -94,7 +97,7 @@ defmodule LoopyardWeb.RailLive do
         name="by"
         value={@order}
         options={[{"attention", "Attention"}, {"groups", "Group"}]}
-        class={["mx-3", !@only && "mt-4"]}
+        class={["mx-3", !@only && !@current && "mt-4"]}
       />
       <.agent_list
         sections={listed(@order, @agents, @statuses)}

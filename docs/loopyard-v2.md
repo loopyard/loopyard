@@ -1039,6 +1039,12 @@ whole process tree (memory, CPU, process count) and the machine's memory in
 one `ps` call; a runner started before this reports less and the pages say
 only what they were told.
 
+**Beside an agent the left column is the agents alone.** Fleet, Accounts,
+Machines and Ports are left out there, as they are from a phone's
+switcher: the column is for getting between agents. The mark at its top
+leads home, where the places are, and on those pages the column lists them
+as before.
+
 **What is true everywhere sits at the top of the left column.** Sound, your
 own initial (the way to change your name) and the initials of anyone else who
 has this Loopyard open, each saying which agent they are on. Alone, only your

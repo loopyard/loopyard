@@ -145,6 +145,12 @@ defmodule LoopyardWeb.PagesTest do
     # The places are there too, so nothing is further away than it was.
     assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/fleet"]|)
 
+    # Beside an agent the column is the agents alone; the mark leads home.
+    beside = find_live_child(view, "rail")
+    assert has_element?(beside, ~s|a[href="/agents/#{other.id}"]|)
+    assert has_element?(beside, ~s|a[href="/"][aria-label="Loopyard"]|)
+    refute has_element?(beside, ~s|a[href="/fleet"]|)
+
     # The agent's name opens the agents alone, this one marked, and a way back.
     assert has_element?(view, ~s|header a#switch[href="/agents/#{one.id}/switch"]|, "billing")
     {:ok, switcher, _html} = live(conn, "/agents/#{one.id}/switch")
