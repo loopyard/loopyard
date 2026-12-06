@@ -1,7 +1,8 @@
 defmodule Loopyard.Artifacts do
   @moduledoc """
-  Images that ride in an agent's stream (a screenshot Claude read, a picture
-  the person attached), kept as files next to the agent's record.
+  Images and PDFs that ride in an agent's stream (a screenshot Claude read,
+  a picture or a PDF the person attached), kept as files next to the agent's
+  record.
 
   The stream carries them as base64 inside a line. They are moved out to
   `agents/<id>/artifacts/<sha256>.<ext>` and the line keeps a reference, so
@@ -13,7 +14,8 @@ defmodule Loopyard.Artifacts do
     "image/png" => "png",
     "image/jpeg" => "jpg",
     "image/gif" => "gif",
-    "image/webp" => "webp"
+    "image/webp" => "webp",
+    "application/pdf" => "pdf"
   }
   @max 30_000_000
 
@@ -41,8 +43,9 @@ defmodule Loopyard.Artifacts do
     end
   end
 
-  @doc "Which media types may be attached."
-  def image?(media_type), do: is_map_key(@types, media_type)
+  @doc "Whether Claude reads this kind of picture as it is."
+  def image?(media_type),
+    do: is_map_key(@types, media_type) and String.starts_with?(media_type, "image/")
 
   @doc """
   Move every inline image in a decoded message out to a file, leaving a
@@ -51,8 +54,9 @@ defmodule Loopyard.Artifacts do
   """
   def externalize(
         agent_id,
-        %{"type" => "image", "source" => %{"type" => "base64", "data" => data} = source} = block
-      ) do
+        %{"type" => kind, "source" => %{"type" => "base64", "data" => data} = source} = block
+      )
+      when kind in ["image", "document"] do
     with true <- byte_size(data) <= @max * 4 / 3,
          {:ok, bytes} <- Base.decode64(data, ignore: :whitespace) do
       %{
@@ -60,7 +64,7 @@ defmodule Loopyard.Artifacts do
         | "source" => put(agent_id, bytes, source["media_type"] || "application/octet-stream")
       }
     else
-      _ -> %{block | "source" => %{"type" => "dropped", "reason" => "not a readable image"}}
+      _ -> %{block | "source" => %{"type" => "dropped", "reason" => "not a readable #{kind}"}}
     end
   end
 
@@ -79,15 +83,16 @@ defmodule Loopyard.Artifacts do
   @doc "The reverse of `externalize/2`: put stored images back inline, to send a kept message again."
   def inline(
         agent_id,
-        %{"type" => "image", "source" => %{"type" => "artifact", "sha" => sha}} = block
-      ) do
+        %{"type" => kind, "source" => %{"type" => "artifact", "sha" => sha}} = block
+      )
+      when kind in ["image", "document"] do
     with {:ok, path, type} <- find(agent_id, sha), {:ok, bytes} <- File.read(path) do
       %{
         block
         | "source" => %{"type" => "base64", "media_type" => type, "data" => Base.encode64(bytes)}
       }
     else
-      _ -> %{"type" => "text", "text" => "[an attached image could not be read back]"}
+      _ -> %{"type" => "text", "text" => "[an attached #{kind} could not be read back]"}
     end
   end
 

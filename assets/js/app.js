@@ -83,10 +83,10 @@ Hooks.Composer = {
       const data = e.clipboardData
       const files = [...(data?.files || [])]
       const items = [...(data?.items || [])].filter((i) => i.kind === "file").map((i) => i.getAsFile())
-      const images = (files.length ? files : items).filter((f) => f && f.type.startsWith("image/"))
-      if (images.length) {
+      const pasted = (files.length ? files : items).filter(Boolean)
+      if (pasted.length) {
         e.preventDefault()
-        this.upload("images", images)
+        this.upload("files", pasted)
       }
     })
 

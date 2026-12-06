@@ -210,7 +210,7 @@ Claude process is given.
 - `lib/loopyard/agents/log.ex`: each agent's record, `agents/<id>/log.jsonl`,
   appended and never rewritten. Every line Claude printed, every line Loopyard
   wrote to it, and what Loopyard did (started, stopped, moved).
-- `lib/loopyard/artifacts.ex`: images in the stream are moved out to
+- `lib/loopyard/artifacts.ex`: images and PDFs in the stream are moved out to
   `agents/<id>/artifacts/<sha256>.<ext>` and served only by agent and hash.
 - `lib/loopyard/claude/reader.ex`: the only code that understands what Claude
   prints. A pure fold from record entries to changes in the conversation
@@ -696,7 +696,7 @@ over the top half of the chat (Brad, 2026-12-05: "yuck"; it should take the
 screen over). On a wide screen the same settings are the right column.
 
 **The message box is the whole bottom bar, and it is quiet.** One line under
-a rule: a paperclip (images can also be dropped anywhere in the conversation),
+a rule: a paperclip (files can also be dropped anywhere in the conversation),
 the words, and an unfilled arrow that sends. Nothing in it is filled or
 boxed, and nothing else is in the bar. While Claude works, the end of the
 conversation says so in one grey line with Stop at its far end, which is
@@ -884,8 +884,17 @@ after a machine drops, or after Loopyard starts, its agents say
 "Reconnecting", quietly; only then "Machine offline", in red and with the
 trouble chime. A restart of the server is not an alarm.
 
-**An attached picture is made to fit.** Any image may be attached, up to
-40 MB, by the button, a drop or a paste. One Claude cannot read as it is
+**Any file may be attached; Claude gets what it can read.** Up to ten
+files of 40 MB each, by the paperclip, a drop or a paste. Claude takes three
+kinds of thing in a message, so that is what goes (`Loopyard.Attachments`):
+a picture as a picture, a PDF as it is (20 MB at most), and any other file
+as text when text is what it holds (code, CSV, a log, Markdown, JSON; 1 MB
+at most). Anything else (an archive, a Word or Excel file) is turned away
+by name with the reason, and the rest of the message still goes. A PDF is
+kept beside the agent's record like an image and opens from the message;
+text is inside the message and only named there (`UI.file_chip`). That
+Claude Code takes a PDF and text this way was read from its code, not seen
+in a real turn. A picture is made to fit: one Claude cannot read as it is
 (HEIC, TIFF) or over about 3.5 MB is made a JPEG of at most 2,000 pixels a
 side when the message is sent, by ImageMagick if the server has it, else by
 macOS's `sips` (`Loopyard.Images`). A server with neither can only send

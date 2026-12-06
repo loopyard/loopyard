@@ -376,6 +376,53 @@ defmodule LoopyardWeb.UI do
     """
   end
 
+  attr :name, :string, required: true
+  attr :href, :string, default: nil, doc: "where it opens, when it can be opened"
+
+  @doc "A file by its name: one attached to a message, sent or about to be."
+  def file_chip(assigns) do
+    ~H"""
+    <.link
+      :if={@href}
+      href={@href}
+      target="_blank"
+      rel="noopener"
+      class={["focus-ring", file_chip_class(), hover_class()]}
+    >
+      <.file_chip_inner name={@name} />
+    </.link>
+    <span :if={!@href} class={file_chip_class()}>
+      <.file_chip_inner name={@name} />
+    </span>
+    """
+  end
+
+  defp file_chip_class,
+    do: [
+      "literal inline-flex min-h-11 max-w-full items-center gap-2 rounded-md px-3 text-meta md:min-h-8",
+      inset_class()
+    ]
+
+  attr :name, :string, required: true
+
+  defp file_chip_inner(assigns) do
+    ~H"""
+    <svg
+      class="h-4 w-4 flex-none"
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M11.5 3H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6.5L11.5 3Z" /><path d="M11.5 3v3.5H15" />
+    </svg>
+    <span class="truncate">{@name}</span>
+    """
+  end
+
   attr :label, :string, required: true, doc: "what is being chosen"
   attr :event, :string, required: true
   attr :name, :string, required: true, doc: "the event's key for the choice"

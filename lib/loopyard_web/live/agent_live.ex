@@ -46,10 +46,10 @@ defmodule LoopyardWeb.AgentLive do
           |> summary(view)
           |> stream_configure(:items, dom_id: &dom_id/1)
           |> tail(view.items)
-          |> allow_upload(:images,
-            # Any picture: one Claude cannot read as it is, or a large one,
-            # is made a smaller JPEG when it is sent (`Loopyard.Images`).
-            accept: ~w(image/*),
+          |> allow_upload(:files,
+            # Any file. What Claude can take of it is settled when it is
+            # sent (`Loopyard.Attachments`): a picture, a PDF, or text.
+            accept: :any,
             max_entries: 10,
             max_file_size: 40_000_000,
             auto_upload: true
@@ -266,28 +266,26 @@ defmodule LoopyardWeb.AgentLive do
      )}
   end
 
-  def handle_event("drop_image", %{"ref" => ref}, socket),
-    do: {:noreply, cancel_upload(socket, :images, ref)}
+  def handle_event("drop_file", %{"ref" => ref}, socket),
+    do: {:noreply, cancel_upload(socket, :files, ref)}
 
   def handle_event("send", %{"text" => text}, socket) do
-    images =
-      consume_uploaded_entries(socket, :images, fn %{path: path}, entry ->
-        {:ok, Loopyard.Images.fit(path, entry.client_type)}
+    fitted =
+      consume_uploaded_entries(socket, :files, fn %{path: path}, entry ->
+        {:ok, Loopyard.Attachments.fit(path, entry.client_type, entry.client_name)}
       end)
 
-    lost = Enum.count(images, &(&1 == :error))
-    images = for {:ok, image} <- images, do: image
+    lost = for {:error, why} <- fitted, do: why
+    files = for {:ok, file} <- fitted, do: file
     text = String.trim(text)
 
-    socket =
-      if lost > 0,
-        do: put_flash(socket, :error, "An image could not be made small enough to send."),
-        else: socket
+    # A file Claude cannot take is said, by name; the rest still goes.
+    socket = if lost == [], do: socket, else: put_flash(socket, :error, Enum.join(lost, " "))
 
-    if text == "" and images == [] do
+    if text == "" and files == [] do
       {:noreply, socket}
     else
-      Agents.send_message(socket.assigns.id, text, images, socket.assigns.me)
+      Agents.send_message(socket.assigns.id, text, files, socket.assigns.me)
       {:noreply, push_event(socket, "sent", %{})}
     end
   end
@@ -387,9 +385,9 @@ defmodule LoopyardWeb.AgentLive do
 
   defp account(accounts, id), do: Enum.find(accounts, &(&1.id == id))
 
-  defp upload_error(:too_large), do: "That image is larger than 40 MB."
-  defp upload_error(:too_many_files), do: "Ten images at most."
-  defp upload_error(_), do: "That file is not an image Claude can read."
+  defp upload_error(:too_large), do: "That file is larger than 40 MB."
+  defp upload_error(:too_many_files), do: "Ten files at most."
+  defp upload_error(_), do: "That file could not be attached."
 
   @impl true
   def render(assigns) do
@@ -398,7 +396,7 @@ defmodule LoopyardWeb.AgentLive do
       socket={@live_action != :chat && @socket}
       me={assigns[:me]}
       current={@id}
-      drop={@uploads.images.ref}
+      drop={@uploads.files.ref}
       back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/agents"}
       back_label={if @live_action == :chat, do: "Open in Loopyard", else: "All agents"}
       title={@agent.name}
@@ -518,20 +516,28 @@ defmodule LoopyardWeb.AgentLive do
           class="pb-safe"
         >
           <div class="mx-auto max-w-3xl px-4 md:px-6">
-            <div :if={@uploads.images.entries != []} class="flex flex-wrap gap-2 pt-2">
-              <div :for={entry <- @uploads.images.entries} class="relative">
-                <.live_img_preview entry={entry} class="h-16 w-16 rounded-lg object-cover" />
+            <div :if={@uploads.files.entries != []} class="flex flex-wrap gap-2 pt-2">
+              <div :for={entry <- @uploads.files.entries} class="relative">
+                <.live_img_preview
+                  :if={String.starts_with?(entry.client_type || "", "image/")}
+                  entry={entry}
+                  class="h-16 w-16 rounded-lg object-cover"
+                />
+                <.file_chip
+                  :if={not String.starts_with?(entry.client_type || "", "image/")}
+                  name={entry.client_name}
+                />
                 <button
                   type="button"
-                  phx-click="drop_image"
+                  phx-click="drop_file"
                   phx-value-ref={entry.ref}
                   class="focus-ring tap-target absolute -right-2 -top-2 h-6 w-6 rounded-full bg-neutral-900 text-meta text-white"
-                  aria-label="Remove image"
+                  aria-label={"Remove " <> entry.client_name}
                 >
                   ×
                 </button>
                 <p
-                  :for={error <- upload_errors(@uploads.images, entry)}
+                  :for={error <- upload_errors(@uploads.files, entry)}
                   class={["text-meta", tone_class(:bad)]}
                 >
                   {upload_error(error)}
@@ -539,7 +545,7 @@ defmodule LoopyardWeb.AgentLive do
               </div>
             </div>
             <p
-              :for={error <- upload_errors(@uploads.images)}
+              :for={error <- upload_errors(@uploads.files)}
               class={["pt-2 text-meta", tone_class(:bad)]}
             >
               {upload_error(error)}
@@ -573,7 +579,7 @@ defmodule LoopyardWeb.AgentLive do
               <div class="flex items-center justify-between">
                 <label
                   class={[round_class(), "cursor-pointer", quiet_class(), hover_class()]}
-                  title="Attach images, or drop them here"
+                  title="Attach files, or drop them here"
                 >
                   <svg
                     class="h-5 w-5"
@@ -587,8 +593,8 @@ defmodule LoopyardWeb.AgentLive do
                   >
                     <path d="M14.5 9.5 9 15a3.2 3.2 0 0 1-4.5-4.5l6.4-6.4a2.1 2.1 0 0 1 3 3L7.6 13.4a1 1 0 0 1-1.5-1.5l5.4-5.4" />
                   </svg>
-                  <span class="sr-only">Attach images</span>
-                  <.live_file_input upload={@uploads.images} class="sr-only" />
+                  <span class="sr-only">Attach files</span>
+                  <.live_file_input upload={@uploads.files} class="sr-only" />
                 </label>
                 <%!-- What will answer: the model and its effort. Pressing it
                 opens the settings at the model, with effort under it. Not on
@@ -616,7 +622,7 @@ defmodule LoopyardWeb.AgentLive do
                   class={[
                     round_class(),
                     "bg-brand-iris text-white hover:bg-brand-iris-deep",
-                    @uploads.images.entries == [] &&
+                    @uploads.files.entries == [] &&
                       "group-has-[textarea:placeholder-shown]:bg-transparent group-has-[textarea:placeholder-shown]:text-neutral-500 dark:group-has-[textarea:placeholder-shown]:text-neutral-400"
                   ]}
                 >

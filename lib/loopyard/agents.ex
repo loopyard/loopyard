@@ -200,7 +200,7 @@ defmodule Loopyard.Agents do
     :ok
   end
 
-  @doc "Say something to an agent. `images` are `%{media_type:, data:}` with base64 data."
+  @doc "Say something to an agent. `images` are what `Loopyard.Attachments.fit/3` gives."
   def send_message(id, text, images \\ [], by \\ nil), do: call(id, {:send, text, images, by})
 
   @doc "Take back a message that is still waiting to be sent (`n` is its number)."

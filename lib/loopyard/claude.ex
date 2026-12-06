@@ -105,14 +105,35 @@ defmodule Loopyard.Claude do
   def expand("~/" <> rest, home) when is_binary(home), do: Path.join(home, rest)
   def expand(folder, _home), do: folder
 
-  @doc "A message from the person. `images` are `%{media_type:, data:}` with base64 data."
-  def user(text, images \\ []) do
+  @doc """
+  A message from the person. `files` are what `Loopyard.Attachments.fit/3`
+  gives: a picture (`%{media_type:, data:}`, base64), a PDF (the same with a
+  `name`), or a file of text (`%{text:, name:}`).
+  """
+  def user(text, files \\ []) do
     blocks =
-      for(%{media_type: type, data: data} <- images) do
-        %{
-          "type" => "image",
-          "source" => %{"type" => "base64", "media_type" => type, "data" => data}
-        }
+      for file <- files do
+        case file do
+          %{text: body, name: name} ->
+            %{
+              "type" => "document",
+              "title" => name,
+              "source" => %{"type" => "text", "media_type" => "text/plain", "data" => body}
+            }
+
+          %{media_type: "application/pdf" = type, data: data} ->
+            %{
+              "type" => "document",
+              "title" => file[:name] || "document.pdf",
+              "source" => %{"type" => "base64", "media_type" => type, "data" => data}
+            }
+
+          %{media_type: type, data: data} ->
+            %{
+              "type" => "image",
+              "source" => %{"type" => "base64", "media_type" => type, "data" => data}
+            }
+        end
       end
 
     text = if text == "" and blocks != [], do: [], else: [%{"type" => "text", "text" => text}]

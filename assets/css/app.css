@@ -256,7 +256,7 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
   position: relative;
 }
 .phx-drop-target-active::after {
-  content: "Drop images to attach them to your next message";
+  content: "Drop files to attach them to your next message";
   @apply pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-xl text-lead font-semibold;
   color: #7c3aed;
   outline: 2px dashed #7c3aed;

@@ -206,6 +206,7 @@ defmodule Loopyard.Claude.Reader do
             kind: :user,
             text: text(content),
             images: images(content),
+            files: files(content),
             by: entry["by"],
             at: entry["t"],
             n: n,
@@ -790,6 +791,15 @@ defmodule Loopyard.Claude.Reader do
   end
 
   defp images(_), do: []
+
+  # Files attached to a message that are not pictures: a PDF kept as a file
+  # (it has a `sha` to open it by) or text that went inside the message.
+  defp files(content) when is_list(content) do
+    for %{"type" => "document"} = block <- content,
+        do: %{name: block["title"] || "file", sha: block["source"]["sha"]}
+  end
+
+  defp files(_), do: []
 
   defp clip(text) when byte_size(text) > @output_limit,
     do:

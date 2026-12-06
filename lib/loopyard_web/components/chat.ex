@@ -64,6 +64,7 @@ defmodule LoopyardWeb.Chat do
       </p>
       <p :if={@item.text != ""} class="whitespace-pre-wrap break-words text-body">{@item.text}</p>
       <.images images={@item.images} base={@base} />
+      <.files files={@item[:files] || []} base={@base} />
       <%!-- Not with Claude yet: it goes when the turn ends, unless taken back. --%>
       <div :if={@item[:waiting]} class="flex flex-wrap items-center gap-2 pt-2">
         <span class={["placard mr-auto", tone_class(:warn)]}>Waiting to send</span>
@@ -249,6 +250,23 @@ defmodule LoopyardWeb.Chat do
   end
 
   def item(assigns), do: ~H""
+
+  attr :files, :list, required: true
+  attr :base, :string, required: true
+
+  # Files sent with a message that are not pictures, by name. One kept as a
+  # file (a PDF) opens; text went inside the message and is only named.
+  defp files(assigns) do
+    ~H"""
+    <p :if={@files != []} class="flex flex-wrap gap-2 pt-2">
+      <.file_chip
+        :for={file <- @files}
+        name={file.name}
+        href={file.sha && "#{@base}/artifacts/#{file.sha}"}
+      />
+    </p>
+    """
+  end
 
   attr :images, :list, required: true
   attr :base, :string, required: true

@@ -224,6 +224,42 @@ defmodule Loopyard.AgentsTest do
     assert File.read!(path) == png
   end
 
+  test "a PDF and a file of text go to Claude; a file it cannot read is turned away by name",
+       ctx do
+    agent = agent(ctx)
+    dir = Path.join(System.tmp_dir!(), "attach-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
+    file = fn name, bytes -> Path.join(dir, name) |> tap(&File.write!(&1, bytes)) end
+
+    pdf = "%PDF-1.4\n%%EOF\n"
+    {:ok, a} = Loopyard.Attachments.fit(file.("plan.pdf", pdf), "application/pdf", "plan.pdf")
+    {:ok, b} = Loopyard.Attachments.fit(file.("rows.csv", "a,b\n1,2\n"), "text/csv", "rows.csv")
+
+    assert {:error, why} =
+             Loopyard.Attachments.fit(file.("x.zip", <<80, 75, 3, 4, 0, 255>>), "", "x.zip")
+
+    assert why =~ "x.zip"
+
+    # The PDF is a document Claude reads, the CSV is text inside the message.
+    assert [
+             _,
+             %{"type" => "document", "title" => "plan.pdf", "source" => %{"type" => "base64"}},
+             %{"type" => "document", "title" => "rows.csv", "source" => %{"data" => "a,b\n1,2\n"}}
+           ] =
+             Loopyard.Claude.user("read these", [a, b])["message"]["content"]
+
+    :ok = Agents.send_message(agent.id, "read these", [a, b])
+    ready(agent.id)
+
+    # The PDF is kept once as a file and can be opened; the text is only named.
+    assert [%{files: [%{name: "plan.pdf", sha: sha}, %{name: "rows.csv", sha: nil}]}] =
+             items(agent.id, :user)
+
+    assert {:ok, path, "application/pdf"} = Artifacts.find(agent.id, sha)
+    assert File.read!(path) == pdf
+  end
+
   test "interrupt ends the turn; the same process takes the next message", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "slow build")
