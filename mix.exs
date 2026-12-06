@@ -36,6 +36,9 @@ defmodule Loopyard.MixProject do
       {:lazy_html, ">= 0.1.0", only: :test},
       # The mark, its motion and the color tokens, shared with the marketing site.
       {:brand, path: "packages/brand"},
+      # A sound to work to, streamed. Off to the side: this line, one in
+      # config, a `forward` in the router and the link to it are all of it.
+      {:aural, path: "packages/aural"},
       # The runner is its own project (it runs on other machines). The
       # mothership depends on it for `Loopyard.Wire`, the one vocabulary both
       # ends share; with no mothership URL configured it starts idle here.

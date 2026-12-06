@@ -26,6 +26,9 @@ config :tailwind,
     cd: Path.expand("../assets", __DIR__)
   ]
 
+# How busy things are, for the sound Aural makes (packages/aural).
+config :aural, level: {Loopyard.Agents, :busy, []}
+
 config :logger, :default_formatter, format: "$time [$level] $message\n"
 config :phoenix, :json_library, Jason
 

@@ -72,6 +72,7 @@ defmodule LoopyardWeb.UI do
               <Brand.mark class="h-6 w-6" />
               <span class="text-body font-semibold">Home</span>
             </.link>
+            <.aural_link class="-mr-3 ml-auto h-11 w-11" />
           </div>
         </header>
         <div class="pt-bar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-bar md:pt-0 xl:flex xl:overflow-hidden">
@@ -656,6 +657,44 @@ defmodule LoopyardWeb.UI do
   # A bar across the top casts a soft shadow on what passes under it, so it
   # reads as lying over the page. One owner, for every top bar.
   defp bar_shadow, do: "shadow-md shadow-black/5 dark:shadow-black/40"
+
+  attr :class, :string, default: nil
+
+  @doc """
+  The way to Aural, a sound to work to (`packages/aural`), in a tab of its
+  own so it plays on whatever is done here. Nothing is drawn when the
+  package is not there.
+  """
+  def aural_link(assigns) do
+    ~H"""
+    <a
+      :if={Code.ensure_loaded?(Aural.Plug)}
+      href="/aural"
+      target="_blank"
+      rel="noopener"
+      title="Aural: a sound to work to, in its own tab"
+      aria-label="Aural: a sound to work to"
+      class={[
+        "focus-ring tap-target inline-flex items-center justify-center rounded-lg",
+        quiet_class(),
+        hover_class(),
+        @class
+      ]}
+    >
+      <svg
+        class="h-4 w-4"
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.75"
+        stroke-linecap="round"
+        aria-hidden="true"
+      >
+        <path d="M3 8.5v3M6.5 5.5v9M10 3v14M13.5 6.5v7M17 8.5v3" />
+      </svg>
+    </a>
+    """
+  end
 
   @doc """
   What floats over a page (a bar, the message box, the arrow back to the

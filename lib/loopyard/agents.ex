@@ -181,6 +181,15 @@ defmodule Loopyard.Agents do
     end
   end
 
+  @doc """
+  How busy the agents are, from 0.0 to 1.0: three or more working is 1.0.
+  Nothing is woken to answer.
+  """
+  def busy do
+    working = Enum.count(list(), &(status(&1).phase == :working))
+    min(working / 3, 1.0)
+  end
+
   @doc "Everything a screen needs to show an agent."
   def view(id), do: call(id, :view)
 

@@ -1056,10 +1056,24 @@ in `UI`: the page's colour at 85%, 12px of blur). The bar is laid over the
 scroller, not above it, and `pt-bar` keeps the scroller's start clear of it:
 the bar's 56px, the safe area, and 44px for each row under the bar
 (`under_rows`, the sub-agents going on). A hum
-under working agents was tried (three triangle waves, written and never
-listened to) and removed when it was heard: it was bad. Loopyard 1's ambient
-bed (`packages/aural` in history: synthesized tracks, activity driving the
-intensity) is the thing to port if sound under work is wanted again.
+under working agents was tried in the browser (three triangle waves, written
+and never listened to) and removed when it was heard: it was bad.
+
+**Aural is a sound to work to, off to the side.** `packages/aural` is its
+own application: brown noise over a quiet drone, made on the server only
+while someone listens, and sent to every listener as the same bytes. It
+rises a little as more agents work (`Agents.busy/0`, asked every two
+seconds). It is played by a plain `<audio>` element on a page of its own,
+`/aural`, with no script, opened in its own tab from the left column's top
+bar and, on a phone, from the home page's bar: so it plays on whatever is
+done in Loopyard, and on a phone with the screen locked. Loopyard touches
+it in four places and nothing else knows it is there: the dependency in
+`mix.exs`, one line of `config.exs`, a `forward` in the router (behind the
+same door as the pages), and `UI.aural_link`, which draws nothing when the
+package is gone. There is no encoder: it is a WAV, 48 kB a second for each
+listener. How the stream is dressed so that Safari will play it, and why it
+loops every half hour, is in `Aural.Plug`. Loopyard 1's Aural (in history)
+had nine tracks and an MP3 encoder through ffmpeg; this is one track.
 
 **An agent's state in the left column is a mark, not a dot.** Loopyard's mark
 turning while it works; otherwise a tile in the state's colour with a sign in
@@ -1216,7 +1230,14 @@ picture is the picture's.
 - **The install line starts a runner; it does not keep one.** It runs in the
   terminal it was started in and is not started again at login. Only this
   Mac's own build is handed out unless others are put in `downloads/`.
-- **Sound needs the rail**, so a phone has none.
+- **Chimes need the rail**, so a phone has none. (Aural plays on a phone.)
+- **Aural has been measured, not heard.** Chrome played it (4.5 s of sound
+  in 5 s), Apple's player played it muted (10.6 s in 12 s, and said it
+  could keep up) and Safari in the iPhone simulator played it with its
+  clock running; its levels were computed (never clipped, a little louder
+  when busy). Nobody has listened to it, which is how the last hum went
+  wrong. The loop at half an hour has not been sat through, and it has not
+  been tried on a real phone or with the screen locked.
 - **"Always shown" covers the agent's page only.** A task's page and a watch
   link still fold tool output.
 - **The agent's side column says what it is, not what it has been doing.**

@@ -7,7 +7,7 @@ defmodule LoopyardWeb.UI.Rail do
   """
   use Phoenix.Component
 
-  import LoopyardWeb.UI, only: [places: 0, icon_link: 1]
+  import LoopyardWeb.UI, only: [places: 0, icon_link: 1, aural_link: 1]
   import LoopyardWeb.UI.Look
 
   alias LoopyardWeb.Presence
@@ -28,6 +28,7 @@ defmodule LoopyardWeb.UI.Rail do
         <Brand.mark class="h-6 w-6" />
       </.link>
       <div class="ml-auto flex items-center gap-1">
+        <.aural_link class="h-8 w-8" />
         <button
           type="button"
           id="sound"

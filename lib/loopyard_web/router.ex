@@ -76,6 +76,12 @@ defmodule LoopyardWeb.Router do
     get "/agents/:id/items/:item/raw", ItemController, :raw
   end
 
+  # A sound to work to (packages/aural), behind the same door as the pages.
+  scope "/" do
+    pipe_through [:page, :owner]
+    forward "/aural", Aural.Plug
+  end
+
   # The one front door: once a password is set (`loopyard server password`),
   # every page asks for it. The user name is not looked at.
   # Past the door, a browser says once what to call its person.
