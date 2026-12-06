@@ -32,6 +32,9 @@ defmodule LoopyardWeb.TaskLive do
        # Something still going is followed; something over is read from the top.
        |> assign(id: id, base: base, token: token, tool: tool, agent: view.agent, output: nil)
        |> assign(follow: going?(view.head), timer: nil)
+       # What each step was given and gave back is shown here unless folded:
+       # this page is for reading what was done.
+       |> assign(open: params["steps"] != "folded")
        |> head(view.head)
        |> stream_configure(:items, dom_id: &dom_id/1)
        |> stream(:items, Enum.map(view.items, &flat/1))}
@@ -171,6 +174,28 @@ defmodule LoopyardWeb.TaskLive do
   defp asked(%{input: %{"command" => command}}) when is_binary(command), do: "$ " <> command
   defp asked(%{task: task}), do: task[:description] || ""
 
+  # Shown or folded is an option of the address (`?steps=folded`), so the page
+  # takes no event: someone watching by a link has the same choice and can
+  # change nothing but what they see.
+  @impl true
+  def handle_params(params, _uri, socket) do
+    open = params["steps"] != "folded"
+
+    if open == socket.assigns[:open] or not Map.has_key?(socket.assigns, :tool) do
+      {:noreply, socket}
+    else
+      %{id: id, tool: tool} = socket.assigns
+
+      items =
+        case Agents.task(id, tool) do
+          %{items: items} -> Enum.map(items, &flat/1)
+          _ -> []
+        end
+
+      {:noreply, socket |> assign(open: open) |> stream(:items, items, reset: true)}
+    end
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -201,7 +226,26 @@ defmodule LoopyardWeb.TaskLive do
         <.code :if={@output != ""} id="output" kind={:output} text={@output} />
       </.section>
       <.section gutter label={if @head.task.agent, do: "What it did", else: "Claude's checks on it"}>
-        <.items id="items" items={@streams.items} base={@base} watching={@token != nil}>
+        <p class="pb-3 text-meta">
+          <.link
+            id="open-steps"
+            patch={"#{@base}/tasks/#{@tool}" <> if(@open, do: "?steps=folded", else: "")}
+            class={[
+              "focus-ring inline-flex min-h-11 items-center rounded md:min-h-8",
+              quiet_class(),
+              "hover:underline"
+            ]}
+          >
+            {if @open, do: "Fold what each step gave back", else: "Show what each step gave back"}
+          </.link>
+        </p>
+        <.items
+          id="items"
+          items={@streams.items}
+          base={@base}
+          watching={@token != nil}
+          open={@open}
+        >
           {if @head.task.agent,
             do: "Nothing yet.",
             else: "Claude has not looked at it since it started."}

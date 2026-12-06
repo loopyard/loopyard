@@ -797,6 +797,11 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "builder · background command"
     # It sits where the conversation does, beside the same left column.
     assert has_element?(task, "#facet-rail")
+    # What each step gave back is shown unless folded, and the choice is here.
+    assert task |> element("#open-steps") |> render() =~ "Fold what each step gave back"
+    task |> element("#open-steps") |> render_click()
+    assert_patch(task, path <> "?steps=folded")
+    assert task |> element("#open-steps") |> render() =~ "Show what each step gave back"
     assert html =~ "$ sleep 600"
     assert page_title(task) =~ "sleep 600 · Running"
 

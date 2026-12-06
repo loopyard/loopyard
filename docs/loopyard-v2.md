@@ -1476,3 +1476,8 @@ is left out of the figure.
 
 A sub-agent or background command opened from "Running now" keeps the left
 column: it sits where the conversation does, with a ‹ back to the agent.
+
+A step's page shows what each of its steps was given and gave back, unfolded:
+it is a page for reading what was done. One link folds them, as an option of
+the address (`?steps=folded`), so the page still takes no event and someone
+watching by a link has the same choice.
