@@ -313,6 +313,28 @@ defmodule LoopyardWeb.UI do
             {render_slot(@inner_block)}
           </div>
           <div :if={@foot != []} class="sticky bottom-0 z-10 flex-none">
+            <%!-- Shown only while the reader is away from the end (the Scroll
+            hook marks the conversation `data-away`): back to the latest. --%>
+            <button
+              :if={@follow}
+              type="button"
+              data-bottom
+              aria-label="Go to the latest"
+              class="focus-ring absolute -top-14 left-1/2 hidden h-11 w-11 -translate-x-1/2 items-center justify-center rounded-full border border-black/10 bg-brand-paper text-neutral-700 shadow-md md:-top-12 md:h-9 md:w-9 dark:border-white/10 dark:bg-brand-ink-raised dark:text-neutral-200"
+            >
+              <svg
+                class="h-5 w-5"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 4v12M5 11l5 5 5-5" />
+              </svg>
+            </button>
             {render_slot(@foot)}
           </div>
         </div>

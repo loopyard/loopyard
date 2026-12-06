@@ -26,8 +26,17 @@ Hooks.Scroll = {
     el.addEventListener("click", (e) => {
       if (e.target.closest("[data-earlier]") && this.before == null) this.before = el.scrollHeight - el.scrollTop
     }, true)
+    // Away from the end, an arrow over the message box leads back to it.
+    this.mark = () => el.toggleAttribute("data-away", !this.pinned)
+    el.addEventListener("click", (e) => {
+      if (!e.target.closest("[data-bottom]")) return
+      this.pinned = true
+      this.mark()
+      el.scrollTo({top: el.scrollHeight, behavior: "smooth"})
+    })
     el.addEventListener("scroll", () => {
       this.pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+      this.mark()
       if (el.scrollTop < 400 && !this.pinned) earlier()
     }, {passive: true})
     this.observer = new MutationObserver(() => {
@@ -44,10 +53,12 @@ Hooks.Scroll = {
     // Opened at one message's own address: show that one, not the newest.
     this.handleEvent("at", ({id}) => {
       const item = document.getElementById(id)
-      if (item) { this.pinned = false; item.scrollIntoView({block: "nearest"}) }
+      if (item) { this.pinned = false; this.mark(); item.scrollIntoView({block: "nearest"}) }
     })
     bottom()
   },
+  // An update from the server rewrites the element's attributes.
+  updated() { this.mark() },
   destroyed() { this.observer.disconnect() }
 }
 

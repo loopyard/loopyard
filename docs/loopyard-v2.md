@@ -695,6 +695,12 @@ conversation and what was typed are kept underneath. It used to drop down
 over the top half of the chat (Brad, 2026-12-05: "yuck"; it should take the
 screen over). On a wide screen the same settings are the right column.
 
+**Away from the end, an arrow leads back.** The conversation follows new
+output only while the reader is within 120px of its end. Scrolled further
+up, a round down arrow stands centred over the message box; pressing it
+goes to the latest and follows again. The `Scroll` hook marks the
+conversation `data-away` and one CSS rule shows the button.
+
 **The message box is the whole bottom bar, and it is quiet.** One line under
 a rule: a paperclip (files can also be dropped anywhere in the conversation),
 the words, and an unfilled arrow that sends. Nothing in it is filled or

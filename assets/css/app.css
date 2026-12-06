@@ -250,6 +250,9 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
   .markdown-body a { color: #a78bfa; }
 }
 
+/* The arrow back to the latest shows only while the reader is away from it. */
+[data-away] [data-bottom] { display: inline-flex; }
+
 /* A file held over the conversation: LiveView marks the drop target while a
  * drag hovers it, and this says what a drop does. */
 .phx-drop-target-active {
