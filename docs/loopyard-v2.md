@@ -595,8 +595,9 @@ around it, and at the end it sits below the last line and hides nothing. It
 stands 8px past the text on each side on a phone and 16px from a tablet up.
 A phone browser's own bar floats over the foot of the page (Safari's
 address bar). Every page is as tall as the screen with that bar away
-(`h-page`, `100lvh`, pinned with `position: fixed` so a phone cannot
-scroll it up by the bar's height) and never scrolls itself, so what scrolls shows under
+(`h-page`, `100lvh`, in the flow because Safari draws under its bar only
+what is in the flow; `app.js` returns it to the top if a phone has moved
+it for the keyboard) and never scrolls itself, so what scrolls shows under
 the bar; `--bar` (`100lvh - 100dvh`, nothing where there is no such bar) is
 how much the bar covers, and `pb-safe` and `pb-bar` keep the message box and
 the end of each page clear of it. Checked in the iOS simulator's Safari.

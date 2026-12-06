@@ -178,6 +178,15 @@ const TONES = {done: [[523.25, 0], [783.99, 0.09]], ask: [[440, 0], [440, 0.22]]
 // this is the only place iOS says so.
 if (navigator.standalone) document.documentElement.classList.add("app")
 
+// A page that fills the screen never scrolls, but a phone moves it to bring
+// a box being typed in above the keys and leaves it there afterwards, with a
+// blank band under the message box. Put it back once nothing is typed in.
+const settle = () => {
+  if (scrollY && document.querySelector(".h-page") && !document.activeElement?.matches("input, textarea")) scrollTo(0, 0)
+}
+addEventListener("scroll", settle, {passive: true})
+addEventListener("focusout", () => setTimeout(settle, 50))
+
 let audio = null, rest = null
 // The sound output is open only while a tone plays. Left running, even
 // silent, it holds the machine's speakers open, which can be heard on some.
