@@ -874,8 +874,9 @@ gear panel and its title is "name · state".
 screen the agent's bar (name, state, what is running) said again what the
 right column says, so it is not drawn there. Narrower, where there is no
 right column, the bar is the name, the state and a gear, nothing more. The
-icons that open a message or a command in its own window are not drawn on a
-phone either.
+link to a message or a command at its own address is a chain icon
+(`UI.permalink`) that goes there in the same window, as a link does; it is
+not drawn on a phone either.
 
 **A board has as many columns as fit.** The tile grid is
 `repeat(auto-fill, minmax(18rem, 1fr))` (the `tiles` token), not a column

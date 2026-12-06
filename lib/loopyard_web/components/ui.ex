@@ -940,21 +940,21 @@ defmodule LoopyardWeb.UI do
     ]
 
   attr :to, :string, required: true
-  attr :what, :string, required: true, doc: "said to a reader: `Open this <what> on its own`"
+  attr :what, :string, required: true, doc: "said to a reader: `Link to this <what>`"
   attr :class, :any, default: nil
 
   @doc """
-  An icon that opens a thing on its own, in a new window. Not on a phone,
-  where there is one window and nothing to set beside it.
+  A link to one thing in a conversation, at its own address: a chain, as a
+  link is drawn everywhere. It goes there in this window, as any link does;
+  the address can be copied from it or opened elsewhere by the browser's own
+  means. Not on a phone, where the row has no room for it.
   """
-  def own_window(assigns) do
+  def permalink(assigns) do
     ~H"""
-    <a
-      href={@to}
-      target="_blank"
-      rel="noopener"
-      aria-label={"Open this " <> @what <> " in its own window"}
-      title={"Open this " <> @what <> " in its own window"}
+    <.link
+      navigate={@to}
+      aria-label={"Link to this " <> @what}
+      title={"Link to this " <> @what}
       class={[
         "focus-ring tap-target hidden w-8 flex-none items-center justify-center md:inline-flex",
         "text-neutral-400 hover:text-brand-iris dark:text-neutral-500 dark:hover:text-brand-iris-bright",
@@ -963,17 +963,18 @@ defmodule LoopyardWeb.UI do
     >
       <svg
         class="h-3.5 w-3.5"
-        viewBox="0 0 14 14"
+        viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        stroke-width="1.5"
+        stroke-width="2.25"
         stroke-linecap="round"
         stroke-linejoin="round"
         aria-hidden="true"
       >
-        <path d="M5.5 3H3v8h8V8.5M8 3h3v3M11 3 6.5 7.5" />
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
       </svg>
-    </a>
+    </.link>
     """
   end
 end
