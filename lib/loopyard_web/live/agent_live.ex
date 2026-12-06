@@ -14,6 +14,7 @@ defmodule LoopyardWeb.AgentLive do
   import LoopyardWeb.Chat
 
   alias Loopyard.{Accounts, Agents, Ports}
+  alias LoopyardWeb.Chat.Stack
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -92,8 +93,46 @@ defmodule LoopyardWeb.AgentLive do
         _ -> socket
       end
 
+    # A turn opened at its own address (`/agents/:id/turns/:item`, where the
+    # item is any one in it): everything in it, step by step.
+    socket =
+      assign(socket,
+        turn: socket.assigns.live_action == :turn && turn(socket.assigns.id, params["item"])
+      )
+
     {:noreply, if(at, do: push_event(socket, "at", %{id: at}), else: socket)}
   end
+
+  # A turn is a person's message and all that followed it, up to the next
+  # one. Before the first message there is one more: how the agent began.
+  defp turn(id, key) when is_binary(key) do
+    items = Enum.reject(Agents.view(id).items, &(&1[:waiting] || &1[:gone]))
+
+    with index when is_integer(index) <- Enum.find_index(items, &(dom_id(&1) == "i-" <> key)) do
+      start =
+        items
+        |> Enum.take(index + 1)
+        |> Enum.with_index()
+        |> Enum.reduce(0, fn {item, n}, start -> if item.kind == :user, do: n, else: start end)
+
+      [first | rest] = Enum.drop(items, start)
+      %{key: key, items: [first | Enum.take_while(rest, &(&1.kind != :user))]}
+    end
+  end
+
+  defp turn(_id, _key), do: nil
+
+  # What changed, in the open turn: a step already there is brought up to
+  # date in place; anything new means the turn is read again.
+  defp turn_changed(%{assigns: %{turn: %{items: shown} = turn}} = socket, items) do
+    changed = Map.new(items, &{&1.id, &1})
+
+    if Enum.all?(items, fn item -> Enum.any?(shown, &(&1.id == item.id)) end),
+      do: assign(socket, turn: %{turn | items: Enum.map(shown, &Map.get(changed, &1.id, &1))}),
+      else: assign(socket, turn: turn(socket.assigns.id, turn.key) || turn)
+  end
+
+  defp turn_changed(socket, _items), do: socket
 
   # A conversation opens on its end: only the latest items are drawn, which
   # is what is looked at and is quick however long the conversation is. What
@@ -106,13 +145,54 @@ defmodule LoopyardWeb.AgentLive do
     from = from || max(length(items) - @tail, 0)
     {held, shown} = Enum.split(items, from)
 
+    {shown, stacks, in_stack, last} = shown |> Enum.reject(& &1[:waiting]) |> stacked(socket)
+
     socket
     |> assign(
       earlier: from,
       held: MapSet.new(held, & &1.id),
-      queued: Enum.filter(items, & &1[:waiting])
+      queued: Enum.filter(items, & &1[:waiting]),
+      stacks: stacks,
+      in_stack: in_stack,
+      last: last
     )
-    |> stream(:items, Enum.reject(shown, & &1[:waiting]), reset: true)
+    |> stream(:items, shown, reset: true)
+  end
+
+  # Runs of steps are stacks (`Chat.Stack`), unless the owner chose to see
+  # what every tool was given and gave back: then each step is drawn.
+  defp stacked(items, socket) do
+    if socket.assigns.open, do: {items, %{}, %{}, nil}, else: Stack.fold(items)
+  end
+
+  # One item onto the page. A step joins the stack it is in, or the one the
+  # page ends on, or begins one; anything else is drawn as itself and ends
+  # the run.
+  defp show(socket, item, opts \\ []) do
+    %{stacks: stacks, in_stack: in_stack, last: last, open: open} = socket.assigns
+
+    cond do
+      open or not Stack.stackable?(item) ->
+        socket |> assign(last: nil) |> stream_insert(:items, item, opts)
+
+      id = in_stack[item.id] || last ->
+        stack = Stack.put(stacks[id], item)
+
+        socket
+        |> assign(stacks: Map.put(stacks, id, stack), in_stack: Map.put(in_stack, item.id, id))
+        |> stream_insert(:items, stack)
+
+      true ->
+        stack = Stack.new(item)
+
+        socket
+        |> assign(
+          stacks: Map.put(stacks, stack.id, stack),
+          in_stack: Map.put(in_stack, item.id, stack.id),
+          last: stack.id
+        )
+        |> stream_insert(:items, stack, at: -1)
+    end
   end
 
   # A message that is waiting is not in the conversation yet: it is held over
@@ -129,10 +209,10 @@ defmodule LoopyardWeb.AgentLive do
         assign(socket, queued: queued)
 
       was? ->
-        socket |> assign(queued: queued) |> stream_insert(:items, item, at: -1)
+        socket |> assign(queued: queued) |> show(item, at: -1)
 
       true ->
-        stream_insert(socket, :items, item)
+        show(socket, item)
     end
   end
 
@@ -195,7 +275,8 @@ defmodule LoopyardWeb.AgentLive do
     {:noreply,
      items
      |> Enum.reject(&MapSet.member?(held, &1.id))
-     |> Enum.reduce(socket, &arrive/2)}
+     |> Enum.reduce(socket, &arrive/2)
+     |> turn_changed(items)}
   end
 
   def handle_info({:agent_view, id}, socket) do
@@ -254,10 +335,16 @@ defmodule LoopyardWeb.AgentLive do
     {before, _shown} = Enum.split(Agents.view(socket.assigns.id).items, socket.assigns.earlier)
     piece = Enum.take(before, -@tail)
 
+    {shown, stacks, in_stack, _last} = stacked(piece, socket)
+
     socket =
-      piece
+      shown
       |> Enum.reverse()
       |> Enum.reduce(socket, &stream_insert(&2, :items, &1, at: 0))
+      |> assign(
+        stacks: Map.merge(socket.assigns.stacks, stacks),
+        in_stack: Map.merge(socket.assigns.in_stack, in_stack)
+      )
 
     {:noreply,
      assign(socket,
@@ -460,6 +547,35 @@ defmodule LoopyardWeb.AgentLive do
           />
         </div>
       </:cover>
+      <:detail :if={@turn}>
+        <div class="flex h-14 flex-none items-center pl-5 pr-2">
+          <h2 class="min-w-0 flex-1 truncate text-body font-semibold">Turn</h2>
+          <.link
+            id="close-turn"
+            patch={~p"/agents/#{@id}"}
+            aria-label="Close"
+            title="Close"
+            class={[
+              "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg",
+              hover_class()
+            ]}
+          >
+            <.line_icon name={:cross} class="h-6 w-6" weight="1.7" />
+          </.link>
+        </div>
+        <%!-- Every step, drawn as itself. Ids differ from the conversation's,
+        which holds the same items stacked. --%>
+        <div id="turn" class="space-y-4 px-5 pb-6">
+          <div :for={item <- @turn.items} id={"turn-" <> dom_id(item)} data-kind={item.kind}>
+            <.item
+              item={item}
+              base={~p"/agents/#{@id}"}
+              accounts={@accounts}
+              at={~p"/agents/#{@id}/items/#{String.replace_prefix(dom_id(item), "i-", "")}"}
+            />
+          </div>
+        </div>
+      </:detail>
       <:side :if={@live_action != :chat}>
         <.about
           at="side"

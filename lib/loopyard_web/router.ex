@@ -59,6 +59,7 @@ defmodule LoopyardWeb.Router do
       live "/agents/:id/chat", AgentLive, :chat
       live "/agents/:id/process", ProcessLive, :show
       live "/agents/:id/items/:item", ItemLive, :show
+      live "/agents/:id/turns/:item", AgentLive, :turn
       live "/agents/:id/tasks/:task", TaskLive, :show
       live "/fleet", FleetLive, :index
       live "/accounts", AccountsLive, :index

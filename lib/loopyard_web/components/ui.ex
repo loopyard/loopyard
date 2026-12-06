@@ -200,6 +200,10 @@ defmodule LoopyardWeb.UI do
   attr :current, :string, default: nil, doc: "the agent this page is about, for the rail"
   slot :side, doc: "a column on the right, on a wide screen: about what is in the middle"
 
+  slot :detail,
+    doc:
+      "one thing from the middle, opened: the right column on a wide screen, the whole screen on a small one"
+
   slot :mark,
     doc: "before the title: the thing's state as a mark, as its row in the column has it"
 
@@ -212,7 +216,7 @@ defmodule LoopyardWeb.UI do
     <%!-- One, two or three columns by width. A phone has the middle only: its
     way to the left column is the ‹, its way to the right one is the page's
     own. Each column scrolls by itself; the window never does. --%>
-    <div class="flex h-page">
+    <div class="relative flex h-page">
       <.rail :if={@socket} socket={@socket} me={@me} current={@current} />
       <%!-- LiveView marks the place a file is being dragged over; the ring says "here". --%>
       <div
@@ -340,11 +344,20 @@ defmodule LoopyardWeb.UI do
         </div>
       </div>
       <aside
-        :if={@side != []}
+        :if={@side != [] and @detail == []}
         class="hidden w-80 flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top xl:flex dark:bg-brand-ink-raised"
       >
         {render_slot(@side)}
       </aside>
+      <%!-- Drawn once: laid over the page on a small screen, a column of its
+      own on a wide one, in the right column's place. --%>
+      <section
+        :if={@detail != []}
+        id="detail"
+        class="absolute inset-0 z-40 flex flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade pb-bar safe-area-top xl:static xl:z-auto xl:w-[32rem] xl:flex-none dark:bg-brand-ink-raised"
+      >
+        {render_slot(@detail)}
+      </section>
     </div>
     """
   end

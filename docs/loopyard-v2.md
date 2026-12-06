@@ -695,6 +695,25 @@ conversation and what was typed are kept underneath. It used to drop down
 over the top half of the chat (Brad, 2026-12-05: "yuck"; it should take the
 screen over). On a wide screen the same settings are the right column.
 
+**A run of steps is one line, and a turn has an address.** Between what
+Claude says, it thinks and uses tools, often many in a row. In the
+conversation each such run is one item, a stack (`Chat.Stack`): a mark for
+how it stands (running while any step is, in error if one failed), what was
+done counted by kind ("Ran 5 commands, edited 2 files"), and under it
+whatever is running now. A picture a step made still shows where it
+happened, and a sub-agent or background command keeps its way in. A stack
+keeps only what its line needs of each step, so the page holds no tool
+output for the sake of a count. The line opens the turn the run is in, at
+`/agents/:id/turns/:item` (any item in the turn names it): the person's
+message and everything up to the next one, each step drawn as itself. It
+is the same page at another address (`AgentLive`, `:turn`), so opening and
+closing it is a patch and the conversation stays where it was. `UI.focus`
+draws it once (`detail`): the right column on a wide screen, in the place
+of the agent's own column, and over the whole screen on a small one. With
+"always show what tools were given" on, steps are not stacked. Someone
+following by a watch link sees steps as before. Not done: "View in chat"
+from a step's own page does not mark a step that is inside a stack.
+
 **Away from the end, an arrow leads back.** The conversation follows new
 output only while the reader is within 120px of its end. Scrolled further
 up, a round down arrow stands centred over the message box; pressing it

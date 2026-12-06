@@ -14,12 +14,17 @@ defmodule LoopyardWeb.Fresh do
 
   @doc "Reload the page when it connects holding another build's files."
   def watch(socket) do
+    # Asked while mounting, the only time it can be; the address is only
+    # known a step later, and a later change of address in the same page
+    # (a patch) has nothing to ask.
+    stale? = connected?(socket) and static_changed?(socket)
+
     attach_hook(socket, :fresh, :handle_params, fn _params, uri, socket ->
-      if connected?(socket) and static_changed?(socket) do
+      if stale? do
         %URI{path: path, query: query} = URI.parse(uri)
         {:halt, redirect(socket, to: if(query, do: "#{path}?#{query}", else: path || "/"))}
       else
-        {:cont, socket}
+        {:cont, detach_hook(socket, :fresh, :handle_params)}
       end
     end)
   end

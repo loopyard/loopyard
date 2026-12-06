@@ -6,7 +6,7 @@ defmodule LoopyardWeb.Chat do
   """
   use LoopyardWeb, :html
 
-  alias LoopyardWeb.Chat.Tools
+  alias LoopyardWeb.Chat.{Stack, Tools}
 
   attr :id, :string, required: true
   attr :items, :any, required: true, doc: "a LiveView stream of items"
@@ -89,6 +89,57 @@ defmodule LoopyardWeb.Chat do
       <summary class="focus-ring inline-flex min-h-11 cursor-pointer items-center">Thought</summary>
       <p class="whitespace-pre-wrap break-words pb-2">{@item.text}</p>
     </details>
+    """
+  end
+
+  # A run of steps as one line (`Chat.Stack`): what was done, counted, and
+  # what is running now. With an address it opens the turn the run is in,
+  # where each step is. A picture a step made is still shown where it
+  # happened, and a sub-agent or background command keeps its way in.
+  def item(%{item: %{kind: :stack}} = assigns) do
+    assigns =
+      assign(assigns,
+        to: assigns[:at] && "#{assigns.base}/turns/#{assigns.item.key}",
+        running: Enum.filter(assigns.item.steps, &(&1.status == :running and &1.tool))
+      )
+
+    ~H"""
+    <div>
+      <.link
+        :if={@to}
+        patch={@to}
+        class={[
+          "focus-ring -mx-2 flex min-h-11 items-center gap-2 rounded-lg px-2 text-meta",
+          hover_class()
+        ]}
+      >
+        <.stack_line item={@item} />
+        <span aria-hidden="true" class={["flex-none", quiet_class()]}>›</span>
+      </.link>
+      <p :if={!@to} class="flex min-h-11 items-center gap-2 text-meta">
+        <.stack_line item={@item} />
+      </p>
+      <p :for={step <- @running} class="flex min-h-8 items-center gap-2 text-meta">
+        <span class="w-4 flex-none" />
+        <span class="flex-none font-semibold">{step.name}</span>
+        <span class={["min-w-0 flex-1 truncate", quiet_class(), step.literal && "literal"]}>
+          {step.gist}
+        </span>
+      </p>
+      <.link
+        :for={step <- @item.steps}
+        :if={step.task && step.task[:shown] != false}
+        navigate={"#{@base}/tasks/#{String.replace_prefix(step.id, "t:", "")}"}
+        class={[
+          "focus-ring flex min-h-11 items-center gap-2 rounded-lg px-3 text-meta",
+          hover_class()
+        ]}
+      >
+        <span class={["min-w-0 flex-1 truncate", quiet_class()]}>{task_line(step.task)}</span>
+        <span class="flex-none text-brand-iris dark:text-brand-iris-bright">Open ›</span>
+      </.link>
+      <.images :for={step <- @item.steps} images={step.images} base={@base} />
+    </div>
     """
   end
 
@@ -287,6 +338,15 @@ defmodule LoopyardWeb.Chat do
         class="max-h-[70vh] w-auto max-w-full rounded-lg border border-black/10 dark:border-white/10"
       />
     </a>
+    """
+  end
+
+  attr :item, :map, required: true
+
+  defp stack_line(assigns) do
+    ~H"""
+    <.tool_mark status={Stack.status(@item)} />
+    <span class={["min-w-0 truncate", quiet_class()]}>{Stack.summary(@item)}</span>
     """
   end
 

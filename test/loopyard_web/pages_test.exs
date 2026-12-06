@@ -439,6 +439,61 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "50%")
   end
 
+  test "a run of steps is one line that opens the turn it is in", %{conn: conn} = ctx do
+    {agent, view, _html} = open_agent(conn, ctx)
+    say(view, "shot please")
+    shows(view, "here is the screenshot")
+
+    # In the conversation the steps are counted, not drawn; a picture one of
+    # them made still shows.
+    html = render(view)
+    assert html =~ "Read 1 file" and html =~ ~s(<img src="/agents/#{agent.id}/artifacts/)
+    refute has_element?(view, "#items details")
+    refute has_element?(view, "#detail")
+
+    # The line leads to the turn: the message that began it and every step.
+    [path] = Regex.run(~r|/agents/#{agent.id}/turns/[A-Za-z0-9_-]+|, html)
+    view |> element(~s(#items a[href="#{path}"])) |> render_click()
+    assert_patch(view, path)
+    assert has_element?(view, "#turn [data-kind=user]", "shot please")
+    assert has_element?(view, "#turn [data-kind=tool] details", "Read")
+    assert has_element?(view, "#turn [data-kind=text]", "here is the screenshot")
+
+    # Opened at its address it is the same, and it closes back to the agent.
+    {:ok, direct, _html} = live(conn, path)
+    assert has_element?(direct, "#turn [data-kind=tool] details", "Read")
+    direct |> element("#close-turn") |> render_click()
+    assert_patch(direct, ~p"/agents/#{agent.id}")
+    refute has_element?(direct, "#detail")
+  end
+
+  test "steps are counted by kind, and a stack stands as its worst step does" do
+    alias LoopyardWeb.Chat.Stack
+
+    tool = fn id, name, status ->
+      %{id: id, kind: :tool, name: name, status: status, input: %{}}
+    end
+
+    items = [
+      %{id: "u:1", kind: :user, text: "go"},
+      %{id: "k:1", kind: :thinking, text: "hm"},
+      tool.("t:1", "Bash", :ok),
+      tool.("t:2", "Bash", :ok),
+      tool.("t:3", "Edit", :error),
+      %{id: "x:1", kind: :text, text: "done"},
+      tool.("t:4", "mcp__x__y", :running)
+    ]
+
+    assert {[%{kind: :user}, %{kind: :stack} = first, %{kind: :text}, %{kind: :stack} = second],
+            stacks, in_stack, last} = Stack.fold(items)
+
+    assert Stack.summary(first) == "Ran 2 commands, edited 1 file"
+    assert Stack.status(first) == :error
+    assert Stack.summary(second) == "Used 1 tool" and Stack.status(second) == :running
+    assert last == second.id and map_size(stacks) == 2 and in_stack["t:3"] == first.id
+    assert Stack.summary(Stack.new(%{id: "k:2", kind: :thinking, text: "hm"})) == "Thought"
+  end
+
   test "a screenshot shows in the chat and is served only by its hash", %{conn: conn} = ctx do
     {agent, view, _html} = open_agent(conn, ctx)
     say(view, "shot please")
