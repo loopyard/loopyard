@@ -146,7 +146,16 @@ body {
  * stands that much higher. The page itself never scrolls: its parts do. */
 :root { --bar: calc(100lvh - 100dvh); }
 html:has(.h-page) { overflow: hidden; }
-.h-page { height: 100lvh; padding-left: var(--safe-left); padding-right: var(--safe-right); }
+/* Pinned, not in the flow: a page taller than what shows is one a phone
+ * will scroll, whatever `overflow` says, and it then rides up by the bar's
+ * height and leaves that much blank under the message box. */
+.h-page {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 100lvh;
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
+}
 .pb-bar { padding-bottom: max(var(--safe-bottom), var(--bar)); }
 /* Opened from an iPhone's home screen there is no browser bar, yet iOS
  * reports a large viewport taller than the window (by the status bar) and
@@ -154,7 +163,7 @@ html:has(.h-page) { overflow: hidden; }
  * `navigator.standalone`), and the page is then pinned to the window's own
  * edges with only the device's safe areas to clear. */
 html.app { --bar: 0px; }
-html.app .h-page { position: fixed; inset: 0; height: auto; }
+html.app .h-page { inset: 0; height: auto; }
 .pb-safe { padding-bottom: max(0.75rem, var(--safe-bottom), var(--bar)); }
 @media (min-width: 768px) {
   .pb-safe { padding-bottom: max(1rem, var(--safe-bottom), var(--bar)); }
