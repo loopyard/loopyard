@@ -155,11 +155,17 @@ Hooks.Picker = {
       const next = stops[stops.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1)]
       if (next) { e.preventDefault(); next.focus() }
     })
-    this.el.addEventListener("click", (e) => { if (e.target.closest("button")) box().focus() })
+    // A pick leaves the box, so the server's path lands in it (a box being
+    // typed in keeps its own text). With a keyboard the box is taken up
+    // again afterwards; on a touch screen that would only raise the keys.
+    this.el.addEventListener("click", (e) => { this.picked = !!e.target.closest("#found button") })
   },
   updated() {
+    if (!this.picked || !matchMedia("(pointer: fine)").matches) return
+    this.picked = false
     const b = this.el.querySelector("input[type=text]")
-    if (document.activeElement === b) b.setSelectionRange(b.value.length, b.value.length)
+    b.focus()
+    b.setSelectionRange(b.value.length, b.value.length)
   }
 }
 

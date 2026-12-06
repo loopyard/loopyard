@@ -393,13 +393,15 @@ defmodule LoopyardWeb.PagesTest do
       )
       |> render_change()
 
-    assert html =~ "inner" and html =~ "Claude will work in"
+    # The path is written once, in the box, with the way back up in the list.
+    assert html =~ "inner" and html =~ ~s(phx-value-path="#{Path.dirname(folder)}")
+    refute html =~ "Claude will work in" or html =~ "Used before" or html =~ ~s(aria-label="Path")
     html = view |> element("#found button", "inner") |> render_click()
     assert html =~ ~s(value="#{folder}/inner/") and html =~ "No folders in here."
     assert view |> element(~s(input[name="agent[model]"][value=haiku][checked])) |> has_element?()
 
     html = view |> form("#new-agent", agent: %{folder: folder <> "/new-one"}) |> render_change()
-    assert html =~ "is not there yet"
+    assert html =~ "Not there yet"
 
     view
     |> form("#new-agent", agent: %{machine_id: ctx.machine.id, folder: folder <> "/"})

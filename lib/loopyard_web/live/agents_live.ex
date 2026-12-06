@@ -259,31 +259,10 @@ defmodule LoopyardWeb.AgentsLive do
   defp account_name(accounts, id),
     do: Enum.find_value(accounts, "no account", &(&1.id == id && &1.name))
 
-  # The folders from the top of what may be used down to this one.
-  defp crumbs(dir, roots) do
-    top =
-      Enum.find(roots || [], &allowed?(dir, [&1])) ||
-        if(allowed?(dir, [home()]), do: home(), else: "/")
-
-    parts = dir |> Path.relative_to(top) |> Path.split() |> Enum.reject(&(&1 in [".", "/"]))
-
-    {crumbs, _} =
-      Enum.map_reduce(parts, top, fn part, at ->
-        at = Path.join(at, part)
-        {{part, at}, at}
-      end)
-
-    [{Folders.tilde(top), top} | crumbs]
-  end
-
-  # Where other agents on this machine already work, most recent first.
-  defp used(agents, machine_id, roots) do
-    agents
-    |> Enum.filter(&(&1.machine_id == machine_id and is_binary(&1.folder)))
-    |> Enum.map(& &1.folder)
-    |> Enum.uniq()
-    |> Enum.filter(&allowed?(Path.expand(Loopyard.Claude.expand(&1, home())), roots))
-    |> Enum.take(5)
+  # The folder above, when agents may work there.
+  defp up(dir, roots) do
+    above = Path.dirname(dir)
+    if above != dir and allowed?(above, roots), do: above
   end
 
   defp machine_options(machines) do
@@ -311,15 +290,12 @@ defmodule LoopyardWeb.AgentsLive do
   attr :form, :map, required: true
   attr :place, :map, required: true
   attr :roots, :any, required: true
-  attr :agents, :list, required: true
 
-  # One box and one list: what is typed is a path being walked, a folder at a
-  # time, and the list is what is inside where it has got to. Arrow keys move
-  # between the box and the list (the Picker hook).
+  # One box and one list. The box is the path, and the only place it is
+  # written; the list is the folders inside it, with the way back up first.
+  # Picking one puts it in the box. Arrow keys move between the two (the
+  # Picker hook).
   defp folder_step(assigns) do
-    assigns =
-      assign(assigns, used: used(assigns.agents, assigns.form["machine_id"], assigns.roots))
-
     ~H"""
     <div id="folder-picker" phx-hook="Picker">
       <span class="relative block">
@@ -342,30 +318,11 @@ defmodule LoopyardWeb.AgentsLive do
       <p :if={@place.mode == :far} class={["pt-2 text-meta", quiet_class()]}>
         Folders on another machine cannot be looked through from here. Type the path.
       </p>
-      <nav
-        :if={@place.mode == :path}
-        aria-label="Path"
-        class="flex flex-wrap items-center pt-1 text-meta"
-      >
-        <span
-          :for={{{name, at}, i} <- Enum.with_index(crumbs(@place.dir, @roots))}
-          class="inline-flex items-center"
-        >
-          <span :if={i > 0} aria-hidden="true" class={faint_class()}>/</span>
-          <button
-            type="button"
-            phx-click="folder"
-            phx-value-path={at}
-            class={[
-              "focus-ring literal inline-flex min-h-11 items-center rounded-md px-1.5 md:min-h-8",
-              hover_class()
-            ]}
-          >
-            {name}
-          </button>
-        </span>
-      </nav>
-      <.rows :if={@place.mode == :path} id="found" class="max-h-72 overflow-y-auto">
+      <.rows :if={@place.mode == :path} id="found" class="mt-2 max-h-72 overflow-y-auto">
+        <.row :if={up = up(@place.dir, @roots)} phx-click="folder" phx-value-path={up} tone={:quiet}>
+          <:icon><.folder_icon /></:icon>
+          <span class="literal">..</span>
+        </.row>
         <.row
           :for={name <- @place.kids}
           phx-click="folder"
@@ -389,33 +346,17 @@ defmodule LoopyardWeb.AgentsLive do
         </.row>
         <.row :if={@place.found == []} tone={:quiet}>No folder with that in its name.</.row>
       </.rows>
-      <p :if={@place.mode == :path} id="working-in" class="pt-3 text-body">
-        <span :if={@place.allowed and @place.there}>
-          Claude will work in <span class="literal break-all font-semibold">{@place.full}</span>
-        </span>
-        <span :if={@place.allowed and not @place.there}>
-          <span class="literal break-all font-semibold">{@place.full}</span>
-          is not there yet. It is made when the agent is.
+      <p
+        :if={@place.mode == :path and not (@place.allowed and @place.there)}
+        id="folder-note"
+        class="pt-3 text-meta"
+      >
+        <span :if={@place.allowed} class={quiet_class()}>
+          Not there yet. It is made when the agent is.
         </span>
         <span :if={not @place.allowed} class={tone_class(:bad)}>
           This machine's agents may only work in {Enum.map_join(@roots, ", ", &Folders.tilde/1)}.
         </span>
-      </p>
-      <p :if={@used != []} class="flex flex-wrap items-center gap-2 pt-3">
-        <span class="placard">Used before</span>
-        <button
-          :for={folder <- @used}
-          type="button"
-          phx-click="folder"
-          phx-value-path={folder}
-          class={[
-            "focus-ring literal inline-flex min-h-11 items-center rounded-md px-2 text-meta md:min-h-8",
-            inset_class(),
-            hover_class()
-          ]}
-        >
-          {folder}
-        </button>
       </p>
     </div>
     """
@@ -454,7 +395,7 @@ defmodule LoopyardWeb.AgentsLive do
           />
         </.step>
         <.step n={2} label="Folder" hint="Where on that machine Claude works.">
-          <.folder_step form={@form} place={@place} roots={@roots} agents={@agents} />
+          <.folder_step form={@form} place={@place} roots={@roots} />
         </.step>
         <.step n={3} label="Account" hint="Whose Claude plan it spends.">
           <.pick

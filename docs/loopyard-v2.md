@@ -619,11 +619,8 @@ says both between the paperclip and Send ("Opus 5.5 · High");
 pressing that opens the settings at Model. Tool output is `settings.json` in Loopyard's home
 (`Loopyard.Settings`) and applies to every agent.
 
-**A new agent asks for a folder and little else.** Typing a few letters
-searches the folders up to three levels under home (`Folders.search`); typing
-a path completes it. "Browse folders" is a screen per folder at
-`/agents/new/browse`, with the path as links. Account, machine and model are
-radio buttons (`UI.choice`). Name and group are not asked.
+**A new agent asks for a folder and little else.** Account, machine and
+model are radio buttons (`UI.choice`). Name and group are not asked.
 
 **An account is signed in from the page** (`Loopyard.SignIn`). It runs
 `claude setup-token` on the mothership's machine under a pseudo-terminal
@@ -735,9 +732,14 @@ choice in view, in that order because each narrows the next. Models are
 named as Claude names them, with the version (`Sonnet 5.5`), read from the
 list a running Claude on that account gives; the one Claude would pick by
 default is marked and one is always chosen, so nothing is left to a default
-nobody can see. The folder is one box: a path is walked a level at a time,
-anything else is looked for by name, and only folders the machine's runner
-allows are offered. The group is not asked: the plus beside a group's
+nobody can see. The folder is one box and one list. The box is the path, and the only
+place the path is written; the list is the folders inside it, with `..`
+first to go back up. Picking a folder puts it in the box. A few letters that
+are not a path are looked for by name (`Folders.search`). Only folders the
+machine's runner allows are offered. Nothing else is said unless the folder
+is not there yet or is not allowed. A pick takes focus out of the box, since
+a box being typed in keeps its own text and would then disagree with the
+list; with a mouse the `Picker` hook puts focus back after the update. The group is not asked: the plus beside a group's
 heading says it.
 
 **A conversation opens on its tail.** An agent's page draws the latest 60
