@@ -229,7 +229,12 @@ defmodule LoopyardWeb.AgentsLive do
   # second pick goes a level down.
   def handle_event("folder", %{"path" => path}, socket) do
     folder = String.trim_trailing(Folders.tilde(path), "/") <> "/"
-    {:noreply, choose(socket, Map.put(socket.assigns.form, "folder", folder))}
+    # The box is told directly: a box being typed in keeps its own text
+    # through an update, and a phone leaves it in focus when a row is tapped.
+    {:noreply,
+     socket
+     |> choose(Map.put(socket.assigns.form, "folder", folder))
+     |> push_event("folder", %{path: folder})}
   end
 
   def handle_event("create", %{"agent" => form}, socket) do

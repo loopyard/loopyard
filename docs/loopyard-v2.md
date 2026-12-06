@@ -610,7 +610,8 @@ does not tell CSS it is an app, so `app.js` marks the page from
 Checked in the iOS simulator: added to the Home Screen, opened, message box
 clear of the home indicator.
 The Attention/Group choice (`segmented`) is two words over a hairline, the
-one in force in ink with the line under it dark; no box. The conversation's
+one in force in ink with the line under it dark; no box, and both one
+weight so choosing moves nothing. The conversation's
 gutter on a phone is 16px, so the message box stands 8px from the screen's
 edges.
 An agent's state before its name in the bar is `agent_mark`, the mark its
@@ -737,9 +738,10 @@ place the path is written; the list is the folders inside it, with `..`
 first to go back up. Picking a folder puts it in the box. A few letters that
 are not a path are looked for by name (`Folders.search`). Only folders the
 machine's runner allows are offered. Nothing else is said unless the folder
-is not there yet or is not allowed. A pick takes focus out of the box, since
-a box being typed in keeps its own text and would then disagree with the
-list; with a mouse the `Picker` hook puts focus back after the update. The group is not asked: the plus beside a group's
+is not there yet or is not allowed. A pick is written into the box by the `Picker` hook from a
+`folder` event the server pushes, since a box in focus keeps its own text
+through an update and a phone leaves it in focus when a row is tapped; with
+a mouse the box is taken up again, on a touch screen the keys go away. The group is not asked: the plus beside a group's
 heading says it.
 
 **A conversation opens on its tail.** An agent's page draws the latest 60

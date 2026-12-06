@@ -155,17 +155,16 @@ Hooks.Picker = {
       const next = stops[stops.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1)]
       if (next) { e.preventDefault(); next.focus() }
     })
-    // A pick leaves the box, so the server's path lands in it (a box being
-    // typed in keeps its own text). With a keyboard the box is taken up
-    // again afterwards; on a touch screen that would only raise the keys.
-    this.el.addEventListener("click", (e) => { this.picked = !!e.target.closest("#found button") })
-  },
-  updated() {
-    if (!this.picked || !matchMedia("(pointer: fine)").matches) return
-    this.picked = false
-    const b = this.el.querySelector("input[type=text]")
-    b.focus()
-    b.setSelectionRange(b.value.length, b.value.length)
+    // A folder picked from the list: the server says the path and it is
+    // written into the box here, whether or not the box is in focus. With a
+    // keyboard the box is taken up again; on a touch screen the keys go away
+    // so the list can be seen.
+    this.handleEvent("folder", ({path}) => {
+      const b = box()
+      b.value = path
+      if (matchMedia("(pointer: fine)").matches) { b.focus(); b.setSelectionRange(path.length, path.length) }
+      else b.blur()
+    })
   }
 }
 

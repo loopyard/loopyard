@@ -386,7 +386,8 @@ defmodule LoopyardWeb.UI do
   @doc """
   A choice of a few as words on one line over a hairline, the one in force
   in full ink with the line under it drawn dark. No box and no track: it is
-  a heading that can be pressed, on the column's own left edge.
+  a heading that can be pressed, on the column's own left edge. Both words
+  are one weight, so choosing one moves nothing.
   """
   def segmented(assigns) do
     ~H"""
@@ -402,9 +403,9 @@ defmodule LoopyardWeb.UI do
         {%{"phx-value-#{@name}" => value}}
         aria-pressed={to_string(@value == value)}
         class={[
-          "focus-ring -mb-px min-h-11 border-b-2 text-meta md:min-h-9",
+          "focus-ring -mb-px min-h-11 border-b-2 text-meta font-semibold md:min-h-9",
           if(@value == value,
-            do: "border-neutral-900 font-semibold dark:border-neutral-100",
+            do: "border-neutral-900 dark:border-neutral-100",
             else: [
               "border-transparent",
               quiet_class(),
