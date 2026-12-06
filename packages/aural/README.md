@@ -1,8 +1,9 @@
 # Aural
 
-A low sound to work to: brown noise over a quiet drone, made on the server
-and sent to every listener as one endless WAV. It rises a little as the host
-says more is going on. A plain `<audio>` element plays it, so there is no
+A sound to work to: a slow pad in the manner of Loscil, six voices of a
+minor chord each swelling in and out on its own cycle, made on the server
+and sent to every listener as the same bytes. The chord fills out as the
+host says more is going on. A plain `<audio>` element plays it, so there is no
 JavaScript, and any player that can open an address can listen.
 
 It hangs off the side of its host. The host adds four things and nothing
@@ -38,4 +39,4 @@ There is no encoder: no ffmpeg, no native code. The price is size. On a
 phone's data plan this is 170 MB an hour.
 
 Aural 0.1 (in this repository's history, before Loopyard 2) had nine tracks
-and an MP3 encoder through ffmpeg. This is its `hum` track and no more.
+and an MP3 encoder through ffmpeg. This is one track and no encoder.

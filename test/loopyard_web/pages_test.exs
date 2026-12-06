@@ -161,6 +161,9 @@ defmodule LoopyardWeb.PagesTest do
     assert render(rail) =~ "Idle" and
              has_element?(rail, ~s|button[aria-pressed="true"]|, "Attention")
 
+    # A row says whose it is, for files dropped on it (app.js takes them there).
+    assert has_element?(rail, ~s|a[href="/agents/#{other.id}"][data-drop-agent="#{other.id}"]|)
+
     refute has_element?(rail, ~s|a[title^="New agent"]|)
     rail |> element("button", "Group") |> render_click()
     assert has_element?(rail, ~s|button[aria-pressed="true"]|, "Group")

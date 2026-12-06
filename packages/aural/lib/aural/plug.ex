@@ -154,7 +154,7 @@ defmodule Aural.Plug do
     <body>
     <main>
     <h1>Aural</h1>
-    <p>A low sound to work to. It rises a little as more agents are working, and everyone listening hears the same one. Leave this page open and it keeps playing.</p>
+    <p>A slow sound to work to. The chord fills out as more agents are working, and everyone listening hears the same one. Leave this page open and it keeps playing.</p>
     <audio controls loop preload="none" src="#{stream}">
     <a href="#{stream}">Open the sound</a>
     </audio>

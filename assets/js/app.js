@@ -62,6 +62,33 @@ Hooks.Scroll = {
   destroyed() { this.observer.disconnect() }
 }
 
+// FILES DROPPED ON AN AGENT in the left column go to that agent: the page
+// goes there and its message box takes them. Files cannot be sent ahead of
+// the page that will hold them, so they are carried here across the change
+// of page, which is not a reload.
+let carried = null
+const dropRow = e => e.target.closest?.("[data-drop-agent]")
+const withFiles = e => [...(e.dataTransfer?.types || [])].includes("Files")
+addEventListener("dragover", e => {
+  const row = dropRow(e)
+  if (!row || !withFiles(e)) return
+  e.preventDefault()
+  e.dataTransfer.dropEffect = "copy"
+  row.toggleAttribute("data-over", true)
+})
+addEventListener("dragleave", e => dropRow(e)?.removeAttribute("data-over"))
+addEventListener("drop", e => {
+  const row = dropRow(e)
+  if (!row || !withFiles(e)) return
+  e.preventDefault()
+  row.removeAttribute("data-over")
+  const files = [...e.dataTransfer.files], agent = row.dataset.dropAgent
+  if (!files.length) return
+  const here = document.querySelector(`#composer[data-agent="${CSS.escape(agent)}"]`)
+  if (here) here.dispatchEvent(new CustomEvent("loopyard:files", {detail: files}))
+  else { carried = {agent, files}; row.click() }
+})
+
 // The message box: grows with its text, sends on Enter where there is a real
 // keyboard, keeps an unsent draft, and never clears text it could not send.
 Hooks.Composer = {
@@ -100,6 +127,11 @@ Hooks.Composer = {
         this.upload("files", pasted)
       }
     })
+
+    // Files dropped on this agent in the left column: now, or carried here.
+    const take = files => { this.upload("files", files); box.focus() }
+    form.addEventListener("loopyard:files", e => take(e.detail))
+    if (carried?.agent === form.dataset.agent) { take(carried.files); carried = null }
 
     // Typing again takes back a send that was waiting for the connection.
     box.addEventListener("input", () => this.owe(false))

@@ -4,7 +4,7 @@ defmodule AuralTest do
 
   alias Aural.{Channel, Synth}
 
-  test "a chunk is two bytes a sample, never clipped, and louder when busy" do
+  test "a chunk is two bytes a sample, never clipped, and fuller when busy" do
     {quiet, state} = Synth.chunk(Synth.new(), 6000, 0.0)
     assert byte_size(quiet) == 12_000 and state.n == 6000
 

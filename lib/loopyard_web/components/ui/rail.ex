@@ -161,8 +161,14 @@ defmodule LoopyardWeb.UI.Rail do
     <.link
       navigate={"/agents/" <> @agent.id}
       aria-current={@on && "page"}
-      class={[row_class(@on), "gap-3 py-1.5"]}
+      data-drop-agent={@agent.id}
+      class={[
+        row_class(@on),
+        "gap-3 py-1.5 data-[over]:ring-2 data-[over]:ring-inset data-[over]:ring-brand-iris/50"
+      ]}
     >
+      <%!-- Files dropped on the row go to this agent's message box: the
+      page goes there and takes them (`data-drop-agent`, in app.js). --%>
       <% {doing, tone} = status_words(@status) %>
       <%!-- The mark holds the icons' column, so the names fall on one line down the page. --%>
       <.agent_mark tone={tone} />

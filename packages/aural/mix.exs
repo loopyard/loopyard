@@ -9,8 +9,7 @@ defmodule Aural.MixProject do
       elixirc_paths: ["lib"],
       start_permanent: Mix.env() == :prod,
       deps: [{:plug, "~> 1.16"}],
-      description:
-        "A low sound to work to, made on the server and streamed to an <audio> element."
+      description: "A slow pad to work to, made on the server and streamed to an <audio> element."
     ]
   end
 

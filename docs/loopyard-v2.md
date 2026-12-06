@@ -1060,9 +1060,10 @@ under working agents was tried in the browser (three triangle waves, written
 and never listened to) and removed when it was heard: it was bad.
 
 **Aural is a sound to work to, off to the side.** `packages/aural` is its
-own application: brown noise over a quiet drone, made on the server only
-while someone listens, and sent to every listener as the same bytes. It
-rises a little as more agents work (`Agents.busy/0`, asked every two
+own application: a slow pad in the manner of Loscil (six voices of a minor
+chord, each swelling in and out on its own cycle), made on the server only
+while someone listens, and sent to every listener as the same bytes. The
+chord fills out as more agents work (`Agents.busy/0`, asked every two
 seconds). It is played by a plain `<audio>` element on a page of its own,
 `/aural`, with no script, opened in its own tab from the left column's top
 bar and, on a phone, from the home page's bar: so it plays on whatever is
@@ -1088,6 +1089,15 @@ round a window that already casts a shadow reads as a box in a box. One
 picture is shown whole. Two or more in the same message sit small in a row,
 on one height (128px on a phone, 160px wider), and wrap; each opens whole
 (`images/1` in `Chat`).
+
+**Files dropped on an agent in the left column go to that agent.** The page
+goes to it and its message box takes them, ready to send: a bug's
+screenshot goes to the agent it is for without opening it first. Dropped on
+the agent already open, they are just attached. The row shows the same ring
+the conversation does while files are over it. This is script (about twenty
+lines in `app.js`): files cannot be sent ahead of the page that will hold
+them, so they are carried across the change of page. Without script the row
+is the link it always was.
 
 **Pictures can be dropped anywhere on the conversation.** The whole middle
 column is the drop target; up to ten go with one message and show above the
@@ -1235,8 +1245,9 @@ picture is the picture's.
   in 5 s), Apple's player played it muted (10.6 s in 12 s, and said it
   could keep up) and Safari in the iPhone simulator played it with its
   clock running; its levels were computed (never clipped, a little louder
-  when busy). Nobody has listened to it, which is how the last hum went
-  wrong. The loop at half an hour has not been sat through, and it has not
+  when busy). Its first sound was heard and was bad (two low notes and brown
+  noise held steady: a motor); the pad that replaced it has, again, been
+  measured and not heard. The loop at half an hour has not been sat through, and it has not
   been tried on a real phone or with the screen locked.
 - **"Always shown" covers the agent's page only.** A task's page and a watch
   link still fold tool output.
