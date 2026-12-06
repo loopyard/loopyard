@@ -1039,7 +1039,13 @@ going offline. It is the browser's own choice, off until switched on. The
 sound output is open only while a chime plays and is suspended after it:
 left running, even silent, it holds the machine's speakers open, which was
 heard as a faint hum on a Studio Display. Every top bar casts a soft shadow
-(`bar_shadow` in `UI`) on what passes under it. A hum
+(`bar_shadow` in `UI`) on what passes under it. A bar on a phone, the
+bar of a conversation, the message box and the arrow back to the latest all
+lie over what scrolls and let a little of it through, blurred (`glass_class`
+in `UI`: the page's colour at 85%, 12px of blur). The bar is laid over the
+scroller, not above it, and `pt-bar` keeps the scroller's start clear of it:
+the bar's 56px, the safe area, and 44px for each row under the bar
+(`under_rows`, the sub-agents going on). A hum
 under working agents was tried (three triangle waves, written and never
 listened to) and removed when it was heard: it was bad. Loopyard 1's ambient
 bed (`packages/aural` in history: synthesized tracks, activity driving the

@@ -49,11 +49,13 @@ defmodule LoopyardWeb.UI do
     ~H"""
     <div class="flex h-page">
       <.rail socket={@socket} me={@me} active={@active} />
-      <div class="flex min-w-0 flex-1 flex-col">
+      <div class="relative flex min-w-0 flex-1 flex-col">
         <%!-- A phone's bar: Loopyard's name on the home page, the way back to
-        it everywhere else. It starts on the titles' edge. --%>
+        it everywhere else. It starts on the titles' edge. It lies over the
+        page, which scrolls under it (`pt-bar` keeps the page's start clear). --%>
         <header class={[
-          "z-20 flex-none bg-brand-paper safe-area-top md:hidden dark:bg-brand-ink",
+          "absolute inset-x-0 top-0 z-20 safe-area-top md:hidden",
+          glass_class(),
           bar_shadow()
         ]}>
           <div class="flex min-h-14 items-center px-6">
@@ -72,7 +74,7 @@ defmodule LoopyardWeb.UI do
             </.link>
           </div>
         </header>
-        <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-bar xl:flex xl:overflow-hidden">
+        <div class="pt-bar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-bar md:pt-0 xl:flex xl:overflow-hidden">
           <main class="min-w-0 px-3 pb-10 pt-6 md:px-6 xl:flex-1 xl:overflow-y-auto">
             <div class={@narrow && "max-w-2xl"}>
               <.flash_line flash={@flash} />
@@ -187,6 +189,7 @@ defmodule LoopyardWeb.UI do
   slot :status, doc: "beside the title"
   slot :action, doc: "at the end of the bar"
   slot :under, doc: "under the bar, still pinned"
+  attr :under_rows, :integer, default: 0, doc: "how many 44px rows `under` holds"
   slot :cover, doc: "takes the conversation's place, and the foot's, until it is closed"
   slot :inner_block, required: true
   slot :foot, doc: "pinned to the bottom"
@@ -221,13 +224,17 @@ defmodule LoopyardWeb.UI do
       <%!-- LiveView marks the place a file is being dragged over; the ring says "here". --%>
       <div
         phx-drop-target={@drop}
-        class="flex min-w-0 flex-1 flex-col [&.phx-drop-target-active]:ring-2 [&.phx-drop-target-active]:ring-inset [&.phx-drop-target-active]:ring-brand-iris/50"
+        class="relative flex min-w-0 flex-1 flex-col [&.phx-drop-target-active]:ring-2 [&.phx-drop-target-active]:ring-inset [&.phx-drop-target-active]:ring-brand-iris/50"
       >
         <%!-- Beside a right column the bar would say again what that column
         says (the name, the state, what is running), so it stands down and the
         middle is the conversation alone. --%>
+        <%!-- It lies over the conversation, which scrolls under it. `pt-bar`
+        keeps the start of what scrolls clear of it: the bar's own height and
+        a row for each thing under it (`under_rows`). --%>
         <header class={[
-          "z-20 flex-none bg-brand-paper safe-area-top dark:bg-brand-ink",
+          "absolute inset-x-0 top-0 z-20 safe-area-top",
+          glass_class(),
           bar_shadow(),
           @side != [] && "xl:hidden"
         ]}>
@@ -295,8 +302,10 @@ defmodule LoopyardWeb.UI do
         <div
           :if={@cover != []}
           id="cover"
+          style={"--under: #{@under_rows}"}
           class={[
-            "min-h-0 flex-1 overflow-y-auto overscroll-contain bg-brand-paper-shade pb-safe dark:bg-brand-ink-raised"
+            "pt-bar min-h-0 flex-1 overflow-y-auto overscroll-contain bg-brand-paper-shade pb-safe dark:bg-brand-ink-raised",
+            @side != [] && "xl:!pt-0"
           ]}
         >
           {render_slot(@cover)}
@@ -307,8 +316,10 @@ defmodule LoopyardWeb.UI do
         <div
           id="conversation"
           phx-hook={@follow && "Scroll"}
+          style={"--under: #{@under_rows}"}
           class={[
-            "min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
+            "pt-bar min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
+            @side != [] && "xl:!pt-0",
             if(@cover == [], do: "flex", else: "hidden")
           ]}
         >
@@ -324,7 +335,7 @@ defmodule LoopyardWeb.UI do
               type="button"
               data-bottom
               aria-label="Go to the latest"
-              class="focus-ring absolute -top-14 left-1/2 hidden h-11 w-11 -translate-x-1/2 items-center justify-center rounded-full border border-black/10 bg-brand-paper text-neutral-700 shadow-md md:-top-12 md:h-9 md:w-9 dark:border-white/10 dark:bg-brand-ink-raised dark:text-neutral-200"
+              class="focus-ring absolute -top-14 left-1/2 hidden h-11 w-11 -translate-x-1/2 items-center justify-center rounded-full border border-black/10 bg-brand-paper/85 text-neutral-700 shadow-md backdrop-blur-md md:-top-12 md:h-9 md:w-9 dark:border-white/10 dark:bg-brand-ink-raised/85 dark:text-neutral-200"
             >
               <svg
                 class="h-5 w-5"
@@ -645,6 +656,13 @@ defmodule LoopyardWeb.UI do
   # A bar across the top casts a soft shadow on what passes under it, so it
   # reads as lying over the page. One owner, for every top bar.
   defp bar_shadow, do: "shadow-md shadow-black/5 dark:shadow-black/40"
+
+  @doc """
+  What floats over a page (a bar, the message box, the arrow back to the
+  latest): the page's own colour, a little let through and blurred, so what
+  passes under it is felt and not read.
+  """
+  def glass_class, do: "bg-brand-paper/85 backdrop-blur-md dark:bg-brand-ink/85"
 
   # The label of a control: the one label voice, over it.
   defp label_class, do: "placard block pb-1.5"

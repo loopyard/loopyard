@@ -80,7 +80,7 @@ defmodule LoopyardWeb.WatchLive do
 
   def render(assigns) do
     ~H"""
-    <.focus title={@agent.name} facts={@facts} flash={@flash}>
+    <.focus title={@agent.name} facts={@facts} flash={@flash} under_rows={length(@going)}>
       <:mark>
         <% {word, tone} = status_words(@status) %>
         <.agent_mark tone={tone} label={word} />

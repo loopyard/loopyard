@@ -483,6 +483,7 @@ defmodule LoopyardWeb.AgentLive do
       socket={@live_action != :chat && @socket}
       me={assigns[:me]}
       current={@id}
+      under_rows={length(@going)}
       drop={@uploads.files.ref}
       back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/agents"}
       back_label={if @live_action == :chat, do: "Open in Loopyard", else: "All agents"}
@@ -513,6 +514,7 @@ defmodule LoopyardWeb.AgentLive do
         </button>
       </:action>
       <:under>
+        <%!-- `under_rows` on the layout says how many rows this is. --%>
         <.going base={~p"/agents/#{@id}"} going={@going} />
       </:under>
       <%!-- On a small screen the agent's settings take the screen over; on a
@@ -677,7 +679,7 @@ defmodule LoopyardWeb.AgentLive do
             glass with a shadow, and the form around it has no ground. It
             stands out past the conversation's edges on both sides, so it
             reads as lying over the text, not as part of it. --%>
-            <div class="group -mx-2 my-2 rounded-3xl bg-white/90 md:-mx-4 p-1.5 shadow-lg shadow-black/10 ring-1 ring-black/10 backdrop-blur-md focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised/90 dark:shadow-black/40 dark:ring-white/10">
+            <div class="group -mx-2 my-2 rounded-3xl bg-white/85 md:-mx-4 p-1.5 shadow-lg shadow-black/10 ring-1 ring-black/10 backdrop-blur-md focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised/85 dark:shadow-black/40 dark:ring-white/10">
               <div id="composer-box" phx-update="ignore">
                 <textarea
                   name="text"

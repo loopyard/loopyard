@@ -157,6 +157,14 @@ html:has(.h-page) { overflow: hidden; }
 @media (max-width: 767px) {
   body:has(.page-shade) { @apply bg-brand-paper-shade dark:bg-brand-ink-raised; }
 }
+/* A page's top bar lies over what scrolls, which shows through it, blurred.
+ * The start of what scrolls is kept clear of the bar: its 56px, the safe
+ * area over it, and 44px for each row under it (`--under`). Anything
+ * scrolled to by name stops below it too. */
+.pt-bar {
+  padding-top: calc(var(--safe-top) + 3.5rem + var(--under, 0) * 2.75rem);
+  scroll-padding-top: calc(var(--safe-top) + 3.5rem + var(--under, 0) * 2.75rem);
+}
 .pb-bar { padding-bottom: max(var(--safe-bottom), var(--bar)); }
 /* Opened from an iPhone's home screen there is no browser bar, yet iOS
  * reports a large viewport taller than the window (by the status bar) and
