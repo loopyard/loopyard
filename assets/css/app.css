@@ -151,6 +151,12 @@ body {
 :root { --bar: calc(100lvh - 100dvh); }
 html:has(.h-page) { overflow: hidden; }
 .h-page { height: 100lvh; padding-left: var(--safe-left); padding-right: var(--safe-right); }
+/* A phone browser colours its own bars, and the strip behind the clock, from
+ * the body. On a phone a page that is all column is the column's colour, so
+ * the body under it is too and no band of another colour shows at either end. */
+@media (max-width: 767px) {
+  body:has(.page-shade) { @apply bg-brand-paper-shade dark:bg-brand-ink-raised; }
+}
 .pb-bar { padding-bottom: max(var(--safe-bottom), var(--bar)); }
 /* Opened from an iPhone's home screen there is no browser bar, yet iOS
  * reports a large viewport taller than the window (by the status bar) and
