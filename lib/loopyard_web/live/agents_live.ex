@@ -376,6 +376,7 @@ defmodule LoopyardWeb.AgentsLive do
       me={assigns[:me]}
       flash={@flash}
       narrow
+      present="sheet"
       title={if @form["group"] in [nil, ""], do: "New agent", else: "New agent in " <> @form["group"]}
     >
       <p :if={@accounts == []} class="mb-6 px-3 text-body">
@@ -421,7 +422,9 @@ defmodule LoopyardWeb.AgentsLive do
         </.step>
         <.actions>
           <.button type="submit" kind={:primary}>Create agent</.button>
-          <.link navigate={~p"/"} class={button_class(:quiet)}>Cancel</.link>
+          <.link navigate={~p"/"} data-shell="dismiss" class={button_class(:quiet)}>
+            Cancel
+          </.link>
         </.actions>
       </form>
     </.shell>
@@ -442,6 +445,7 @@ defmodule LoopyardWeb.AgentsLive do
       <:action>
         <.link
           navigate={if @accounts == [], do: ~p"/accounts/new", else: ~p"/agents/new"}
+          data-shell="sheet"
           class={button_class(:primary)}
         >
           {if @accounts == [], do: "Add an account", else: "New agent"}

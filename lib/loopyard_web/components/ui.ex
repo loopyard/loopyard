@@ -32,6 +32,11 @@ defmodule LoopyardWeb.UI do
   attr :facts, :map, default: %{}, doc: "on the home page: a line under each place, by its key"
   attr :back, :string, default: nil, doc: "the page this one is inside, for the ‹ above the title"
   attr :back_label, :string, default: nil, doc: "that page's name"
+
+  attr :present, :string,
+    default: nil,
+    doc: "how the native app shows this page (`sheet` for every page of a flow it opens as one)"
+
   slot :action, doc: "at the end of the title's line"
   slot :sub, doc: "under the title: what the thing is, in a line or two"
   slot :inner_block, required: true
@@ -47,17 +52,23 @@ defmodule LoopyardWeb.UI do
   """
   def shell(assigns) do
     ~H"""
-    <div class="flex h-page">
+    <div class="flex h-page" data-shell-present={@present}>
+      <.shell_tabs active={to_string(@active)} />
       <.rail socket={@socket} me={@me} active={@active} />
       <div class="relative flex min-w-0 flex-1 flex-col">
         <%!-- A phone's bar: Loopyard's name on the home page, the way back to
         it everywhere else. It starts on the titles' edge. It lies over the
         page, which scrolls under it (`pt-bar` keeps the page's start clear). --%>
-        <header class={[
-          "absolute inset-x-0 top-0 z-20 safe-area-top md:hidden",
-          glass_class(),
-          bar_shadow()
-        ]}>
+        <%!-- The native app draws its own bar in its place (`data-shell-chrome`). --%>
+        <header
+          data-shell-chrome="header"
+          data-shell-title={@title || "Loopyard"}
+          class={[
+            "absolute inset-x-0 top-0 z-20 safe-area-top md:hidden",
+            glass_class(),
+            bar_shadow()
+          ]}
+        >
           <div class="flex min-h-14 items-center px-6">
             <span :if={@home} class="inline-flex min-h-11 items-center gap-2">
               <Brand.mark class="h-6 w-6" />
@@ -81,7 +92,13 @@ defmodule LoopyardWeb.UI do
               <.flash_line flash={@flash} />
               <%!-- A phone's home: each place as a button big enough to hit
               without looking, with one line on how it stands. --%>
-              <nav :if={@home} class="grid grid-cols-2 gap-2 pb-10 md:hidden" aria-label="Places">
+              <%!-- In the native app its tab bar is the places. --%>
+              <nav
+                :if={@home}
+                data-shell-chrome="places"
+                class="grid grid-cols-2 gap-2 pb-10 md:hidden"
+                aria-label="Places"
+              >
                 <.link
                   :for={{key, name, to, drawing} <- Enum.reject(places(), &(elem(&1, 0) == "agents"))}
                   navigate={to}
@@ -158,15 +175,52 @@ defmodule LoopyardWeb.UI do
   @doc "The places, in order: the rail lists them, a phone's home page shows them as buttons."
   def places, do: @places
 
+  attr :active, :string, default: nil, doc: "the place the page is in, by its key"
+
+  @doc """
+  The places as the native app's tab bar (Hyperkit's `data-shell-tabs`; see
+  "The native app" in docs/loopyard-v2.md). Never drawn by a browser, where
+  the rail and a phone's home already show the places: the app reads it and
+  draws its own bar. Every owner page has it, with the same ids.
+  """
+  def shell_tabs(assigns) do
+    ~H"""
+    <nav data-shell-tabs hidden>
+      <.link
+        :for={{key, name, to, _drawing} <- places()}
+        navigate={to}
+        data-shell-tab={key}
+        data-shell-icon={shell_icon(key)}
+        aria-current={@active == key && "page"}
+      >
+        {name}
+      </.link>
+    </nav>
+    """
+  end
+
+  # Each place's picture in the app's bar, by a name Hyperkit maps to an SF
+  # Symbol (its `ShellIconMap`, a fixed list): the nearest it has.
+  defp shell_icon("agents"), do: "grid"
+  defp shell_icon("fleet"), do: "sparkles"
+  defp shell_icon("accounts"), do: "account"
+  defp shell_icon("machines"), do: "tools"
+  defp shell_icon("ports"), do: "link"
+
   attr :socket, :any, required: true
   attr :me, :any, default: nil
   attr :active, :atom, default: nil
   attr :current, :string, default: nil
 
-  # The left column, from a tablet's width up.
+  # The left column, from a tablet's width up. Its id is the one Hyperkit
+  # knows a wide window's sidebar by: a link to a row in it stays in place
+  # there instead of opening a new screen.
   defp rail(assigns) do
     ~H"""
-    <aside class="hidden w-72 flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top md:flex dark:bg-brand-ink-raised">
+    <aside
+      id="facet-rail"
+      class="hidden w-72 flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top md:flex dark:bg-brand-ink-raised"
+    >
       {Phoenix.Component.live_render(@socket, LoopyardWeb.RailLive,
         id: "rail",
         container: {:div, class: "flex min-h-full flex-col"},
@@ -221,6 +275,7 @@ defmodule LoopyardWeb.UI do
     way to the left column is the ‹, its way to the right one is the page's
     own. Each column scrolls by itself; the window never does. --%>
     <div class="relative flex h-page">
+      <.shell_tabs :if={@socket} active="agents" />
       <.rail :if={@socket} socket={@socket} me={@me} current={@current} />
       <%!-- LiveView marks the place a file is being dragged over; the ring says "here". --%>
       <div
@@ -246,11 +301,20 @@ defmodule LoopyardWeb.UI do
           The outer two are as wide as each other, so the title sits in the
           middle of the bar whatever is beside it; all three share one middle
           line. --%>
-          <div class="mx-auto grid min-h-14 max-w-3xl grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] items-center gap-2 px-4 md:px-6">
+          <%!-- The native app draws its own bar in this row's place
+          (`data-shell-chrome`), with the back and what is at the end as its
+          buttons (`data-shell-item`); what is under the row stays. --%>
+          <div
+            data-shell-chrome="header"
+            data-shell-title={@title}
+            class="mx-auto grid min-h-14 max-w-3xl grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] items-center gap-2 px-4 md:px-6"
+          >
             <div class="flex items-center justify-start">
               <.link
                 :if={@back}
                 navigate={@back}
+                data-shell-item="back"
+                data-shell-label={@back_label}
                 class={[
                   "focus-ring tap-target min-h-11 min-w-8 items-center justify-start",
                   if(@socket, do: "inline-flex md:hidden", else: "inline-flex")
@@ -271,8 +335,10 @@ defmodule LoopyardWeb.UI do
               gets cut. With somewhere to switch to, the title is the way
               there, and a small arrow says so. --%>
               <p :if={!@switch} class="flex items-center justify-center gap-2">
-                <span :if={@mark != []} class="mr-1 flex-none">{render_slot(@mark)}</span>
-                <span class="min-w-0 truncate text-body font-semibold">{@title}</span>
+                <span :if={@mark != []} data-shell-mark class="mr-1 flex-none">
+                  {render_slot(@mark)}
+                </span>
+                <span data-shell-title class="min-w-0 truncate text-body font-semibold">{@title}</span>
                 <span :if={@status != []} class="flex-none">{render_slot(@status)}</span>
               </p>
               <.link
@@ -282,8 +348,10 @@ defmodule LoopyardWeb.UI do
                 aria-label={"#{@title}. Switch agent"}
                 class="focus-ring tap-target mx-auto flex min-h-11 max-w-full items-center justify-center gap-2 rounded-lg px-2"
               >
-                <span :if={@mark != []} class="mr-1 flex-none">{render_slot(@mark)}</span>
-                <span class="min-w-0 truncate text-body font-semibold">{@title}</span>
+                <span :if={@mark != []} data-shell-mark class="mr-1 flex-none">
+                  {render_slot(@mark)}
+                </span>
+                <span data-shell-title class="min-w-0 truncate text-body font-semibold">{@title}</span>
                 <span :if={@status != []} class="flex-none">{render_slot(@status)}</span>
                 <.line_icon name={:down} class={["h-4 w-4", quiet_class()]} weight="2" />
               </.link>
@@ -399,6 +467,7 @@ defmodule LoopyardWeb.UI do
     doc: "drawn small in a line of text; still 44px to a finger"
 
   attr :id, :string, default: nil
+  attr :rest, :global, doc: "a declaration for the native app, such as `data-shell`"
 
   @doc "A link that is a sign alone."
   def icon_link(assigns) do
@@ -408,6 +477,7 @@ defmodule LoopyardWeb.UI do
       navigate={@to}
       title={@label}
       aria-label={@label}
+      {@rest}
       class={[
         "focus-ring inline-flex flex-none items-center justify-center",
         hover_class(),
@@ -528,6 +598,7 @@ defmodule LoopyardWeb.UI do
         <li :for={task <- @going}>
           <.link
             navigate={"#{@base}/tasks/#{task.tool}"}
+            data-shell="push"
             class={["focus-ring flex min-h-11 items-center gap-1 rounded-lg text-meta", hover_class()]}
           >
             <span class="inline-flex min-w-11 flex-none justify-center text-brand-iris dark:text-brand-iris-bright">
@@ -890,7 +961,13 @@ defmodule LoopyardWeb.UI do
             <p class="pb-2">
               <span class="font-semibold">1.</span> Sign in with Claude. It opens in a new tab.
             </p>
-            <a href={@state.url} target="_blank" rel="noopener" class={button_class(:primary)}>
+            <a
+              href={@state.url}
+              target="_blank"
+              rel="noopener"
+              data-shell="external"
+              class={button_class(:primary)}
+            >
               Open Claude sign-in ↗
             </a>
           </li>

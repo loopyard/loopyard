@@ -132,6 +132,79 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "shop"
   end
 
+  test "the native app is told its tabs and its bar by the page, and a browser shows none of it",
+       %{conn: conn} = ctx do
+    agent = agent(ctx, %{"name" => "billing"})
+
+    # Every owner page has the places as the app's tabs, the same five with
+    # the same ids, the page's own place lit. A browser never draws them.
+    for {path, lit} <- [{"/fleet", "fleet"}, {"/", "agents"}, {"/agents/#{agent.id}", "agents"}] do
+      {:ok, view, _html} = live(conn, path)
+      assert view |> element("nav[data-shell-tabs][hidden]") |> has_element?()
+
+      for {key, _name, to, _drawing} <- LoopyardWeb.UI.places() do
+        tab = ~s|nav[data-shell-tabs] a[data-shell-tab="#{key}"][data-shell-icon][href="#{to}"]|
+        assert has_element?(view, tab)
+        assert has_element?(view, tab <> "[aria-current=page]") == (key == lit)
+      end
+    end
+
+    # A page of places: its bar is the app's, titled as the page is; the
+    # home page's buttons are the tab bar there.
+    {:ok, fleet, _html} = live(conn, "/fleet")
+    assert has_element?(fleet, ~s|header[data-shell-chrome="header"][data-shell-title="Fleet"]|)
+    {:ok, home, _html} = live(conn, "/")
+    assert has_element?(home, ~s|nav[data-shell-chrome="places"][aria-label="Places"]|)
+    assert has_element?(home, ~s|a[href="/agents/#{agent.id}"][data-shell="push"]|)
+
+    # An agent's bar: its name, the way back and the settings as the app's
+    # own buttons, and the rows under the bar left in the page.
+    {:ok, view, _html} = live(conn, "/agents/#{agent.id}")
+    bar = ~s|[data-shell-chrome="header"][data-shell-title="billing"]|
+    assert has_element?(view, bar <> ~s| a[data-shell-item="back"][href="/agents"]|)
+
+    assert has_element?(
+             view,
+             bar <> ~s| button[data-shell-item="action"][data-shell-icon="gear"]|
+           )
+
+    render_click(view, "panel")
+    assert has_element?(view, ~s|button[data-shell-item="action"][data-shell-label="Done"]|)
+    refute has_element?(view, ~s|button[data-shell-item="action"][data-shell-icon]|)
+    # An agent opened from the left column is pushed.
+    {:ok, column, _html} = live(conn, "/agents")
+    assert has_element?(column, "nav[data-shell-tabs]")
+
+    assert has_element?(
+             find_live_child(column, "rail"),
+             ~s|a[href="/agents/#{agent.id}"][data-shell="push"]|
+           )
+
+    # Someone following a watch link is not the owner: no tabs.
+    {:ok, token} = Loopyard.Agents.watch_link(agent.id)
+    {:ok, watch, _html} = live(conn, "/watch/" <> token)
+    refute has_element?(watch, "nav[data-shell-tabs]")
+  end
+
+  test "a new agent and a new account open as sheets in the app, on every page of the flow",
+       %{conn: conn} do
+    {:ok, home, _html} = live(conn, "/")
+    assert has_element?(home, ~s|a[href="/agents/new"][data-shell="sheet"]|)
+    {:ok, accounts, _html} = live(conn, "/accounts")
+    assert has_element?(accounts, ~s|a[href="/accounts/new"][data-shell="sheet"]|)
+
+    {:ok, new_agent, _html} = live(conn, "/agents/new")
+    assert has_element?(new_agent, ~s|[data-shell-present="sheet"]|)
+    assert has_element?(new_agent, ~s|a[href="/"][data-shell="dismiss"]|, "Cancel")
+    {:ok, new_account, _html} = live(conn, "/accounts/new")
+    assert has_element?(new_account, ~s|[data-shell-present="sheet"]|)
+
+    # The pages a flow lands on do not say sheet, which is how the app knows
+    # the flow is over.
+    refute has_element?(home, "[data-shell-present]")
+    refute has_element?(accounts, "[data-shell-present]")
+  end
+
   test "an agent's back arrow leads to the agents column as a page, where another is one press away",
        %{conn: conn} = ctx do
     one = agent(ctx, %{"name" => "billing"})
@@ -722,6 +795,8 @@ defmodule LoopyardWeb.PagesTest do
 
     {:ok, task, html} = live(conn, path)
     assert html =~ "builder · background command"
+    # It sits where the conversation does, beside the same left column.
+    assert has_element?(task, "#facet-rail")
     assert html =~ "$ sleep 600"
     assert page_title(task) =~ "sleep 600 · Running"
 
@@ -908,6 +983,14 @@ defmodule LoopyardWeb.PagesTest do
              account,
              ~s|#account-agent-#{agent.id} a[href="/machines/#{ctx.machine.id}"]|
            )
+
+    # Beside the agent the accounts are one pool: what is left of the week
+    # across them, and each a way to its own page. No list of what it runs as.
+    {:ok, beside, html} = live(conn, "/agents/#{agent.id}")
+    assert has_element?(beside, ~s|[data-pool] a[href="/accounts/#{ctx.b.id}"]|)
+    assert html =~ "50% left"
+    assert html =~ "in use here"
+    refute html =~ "Running as"
   end
 
   test "the fleet page says when another account is needed", %{conn: conn} do

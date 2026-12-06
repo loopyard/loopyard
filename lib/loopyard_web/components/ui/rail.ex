@@ -123,6 +123,7 @@ defmodule LoopyardWeb.UI.Rail do
             label={if group == "", do: "New agent", else: "New agent in " <> group}
             icon={:plus}
             small
+            data-shell="sheet"
           />
         </:action>
       </.list_head>
@@ -161,6 +162,7 @@ defmodule LoopyardWeb.UI.Rail do
     <.link
       navigate={"/agents/" <> @agent.id}
       aria-current={@on && "page"}
+      data-shell="push"
       data-drop-agent={@agent.id}
       class={[
         row_class(@on),

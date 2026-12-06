@@ -18,6 +18,7 @@ defmodule LoopyardWeb.RailPageLive do
   def render(assigns) do
     ~H"""
     <div class="page-shade flex h-page">
+      <.shell_tabs :if={!@from} active="agents" />
       <aside class="flex w-full flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade pb-bar safe-area-top md:w-72 dark:bg-brand-ink-raised">
         <.sheet_head :if={@from} title="Switch agent" close={~p"/agents/#{@from}"} />
         {live_render(@socket, LoopyardWeb.RailLive,

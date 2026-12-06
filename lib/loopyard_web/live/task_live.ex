@@ -174,7 +174,12 @@ defmodule LoopyardWeb.TaskLive do
   @impl true
   def render(assigns) do
     ~H"""
+    <%!-- Where the conversation sits, beside the same left column: a step of
+    the agent's, not another place. Someone watching by a link has no column. --%>
     <.focus
+      socket={@token == nil && @socket}
+      me={assigns[:me]}
+      current={@id}
       back={@base}
       back_label={"Back to " <> @agent.name}
       title={title(@head)}

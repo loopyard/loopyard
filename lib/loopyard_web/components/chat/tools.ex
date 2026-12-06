@@ -370,6 +370,7 @@ defmodule LoopyardWeb.Chat.Tools do
       href={@url}
       target="_blank"
       rel="noopener noreferrer"
+      data-shell="external"
       title={@url}
       class="focus-ring literal block break-all text-brand-iris dark:text-brand-iris-bright"
     ><span class="font-semibold">{elem(@parts, 0)}</span><span class="opacity-70">{elem(@parts, 1)}</span></a>

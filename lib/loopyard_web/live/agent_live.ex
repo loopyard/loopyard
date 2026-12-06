@@ -506,9 +506,13 @@ defmodule LoopyardWeb.AgentLive do
       <:action>
         <%!-- On a wide screen what this opens is the right column, always there;
         the chat alone has no right column, so it is always here. --%>
+        <%!-- In the native app its bar's button (`data-shell-item`): the gear, then Done. --%>
         <button
           type="button"
           phx-click="panel"
+          data-shell-item="action"
+          data-shell-icon={!@panel && "gear"}
+          data-shell-label={if @panel, do: "Done", else: "Agent settings"}
           aria-expanded={to_string(@panel)}
           aria-controls="panel"
           class={[
@@ -920,71 +924,47 @@ defmodule LoopyardWeb.AgentLive do
               <bdi>{Agents.full_folder(@agent)}</bdi>
             </span>
           </p>
+          <p :if={@at != "panel"} data-runs-on class={["text-meta", quiet_class()]}>
+            {model_label(@models, @agent.model, @model_now)}
+            <span :if={@agent.effort || @effort_now}>
+              · {effort_label(@agent.effort, @effort_now)} effort
+            </span>
+          </p>
         </div>
       </.section>
 
-      <.section
-        :if={@going != [] or @ports != []}
-        id={@ports != [] && @at <> "-ports"}
-        label="Running now"
-      >
+      <%!-- Whose plan the agent draws on, by name and by the login noted for
+      it, and a way to that account's own page. --%>
+      <.section :if={length(@accounts) > 1} label="Accounts">
+        <.pool accounts={@accounts} current={@account && @account.id} />
+      </.section>
+
+      <.section :if={@account && length(@accounts) < 2} label="Account">
         <.rows>
-          <%= for task <- @going do %>
-            <.row navigate={~p"/agents/#{@id}/tasks/#{task.tool}"} chevron>
-              <span class="block truncate">{task.description}</span>
-              <span class={["block truncate text-meta", quiet_class()]}>{task_kind(task)}</span>
-            </.row>
-            <.row
-              :if={@links[task.tool]}
-              href={link_to(@origin, @links[task.tool])}
-              target="_blank"
-              rel="noopener"
-              tone={:link}
-              small
+          <.row navigate={~p"/accounts/#{@account.id}"} chevron>
+            <span class="block truncate capitalize">{@account.name}</span>
+            <span
+              :if={@account.login not in [nil, ""]}
+              class={["literal block truncate text-meta", quiet_class()]}
             >
-              <span class="literal">{link_to(@origin, @links[task.tool])}</span>
-              <:trail><span aria-hidden="true">↗</span></:trail>
-            </.row>
-          <% end %>
-          <.row
-            :for={port <- @ports}
-            href={"http://#{LoopyardWeb.PortsLive.host(@origin)}:#{port.listen}/"}
-            target="_blank"
-            rel="noopener"
-          >
-            <span class={["literal block truncate", tone_class(:live)]}>
-              {LoopyardWeb.PortsLive.host(@origin)}:{port.listen}
+              {@account.login}
             </span>
-            <span class={["block truncate text-meta", quiet_class()]}>
-              {port.name || "Port #{port.port}"} · port {port.port} there
-            </span>
-            <:trail><span aria-hidden="true">↗</span></:trail>
           </.row>
         </.rows>
       </.section>
 
       <.section
         :if={@windows != [] or @used != ""}
-        label={if @account, do: "Usage on " <> account_label(@account), else: "Usage"}
+        label={if @account && length(@accounts) > 1, do: "Usage on " <> @account.name, else: "Usage"}
         gutter
       >
         <.meter :for={window <- @windows} window={window} />
         <.note :if={@used != ""} small quiet>{@used}</.note>
       </.section>
 
-      <%!-- Beside the conversation the column is for watching: what the agent
-      runs as, in small type, and one way to where any of it is changed. --%>
-      <.section :if={@at != "panel"} label="Running as" gutter>
-        <.facts
-          small
-          facts={[
-            {"Model", model_label(@models, @agent.model, @model_now)},
-            {"Effort", (@agent.effort || @effort_now) && effort_label(@agent.effort, @effort_now)},
-            {"Account", @account && account_label(@account)},
-            {"Group", @agent.group},
-            {"Process", if(@status.phase == :idle, do: "Not running", else: "Running")}
-          ]}
-        />
+      <%!-- Beside the conversation the column is for watching; one way to
+      where any of it is changed. --%>
+      <.section :if={@at != "panel"} gutter>
         <.actions>
           <.button id="settings-open" phx-click="panel">Settings</.button>
           <.link navigate={~p"/agents/#{@id}/process"} class={button_class()}>Process</.link>
@@ -1194,6 +1174,49 @@ defmodule LoopyardWeb.AgentLive do
             at={@at}
           />
         </div>
+      </.section>
+
+      <%!-- Last, because it comes and goes: nothing under it to push about. --%>
+      <.section
+        :if={@going != [] or @ports != []}
+        id={@ports != [] && @at <> "-ports"}
+        label="Running now"
+      >
+        <.rows>
+          <%= for task <- @going do %>
+            <.row navigate={~p"/agents/#{@id}/tasks/#{task.tool}"} chevron>
+              <span class="block truncate">{task.description}</span>
+              <span class={["block truncate text-meta", quiet_class()]}>{task_kind(task)}</span>
+            </.row>
+            <.row
+              :if={@links[task.tool]}
+              href={link_to(@origin, @links[task.tool])}
+              target="_blank"
+              rel="noopener"
+              data-shell="external"
+              tone={:link}
+              small
+            >
+              <span class="literal">{link_to(@origin, @links[task.tool])}</span>
+              <:trail><span aria-hidden="true">↗</span></:trail>
+            </.row>
+          <% end %>
+          <.row
+            :for={port <- @ports}
+            href={"http://#{LoopyardWeb.PortsLive.host(@origin)}:#{port.listen}/"}
+            target="_blank"
+            rel="noopener"
+            data-shell="external"
+          >
+            <span class={["literal block truncate", tone_class(:live)]}>
+              {LoopyardWeb.PortsLive.host(@origin)}:{port.listen}
+            </span>
+            <span class={["block truncate text-meta", quiet_class()]}>
+              {port.name || "Port #{port.port}"} · port {port.port} there
+            </span>
+            <:trail><span aria-hidden="true">↗</span></:trail>
+          </.row>
+        </.rows>
       </.section>
     </div>
     """

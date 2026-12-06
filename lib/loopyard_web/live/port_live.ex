@@ -134,6 +134,7 @@ defmodule LoopyardWeb.PortLive do
               href={"http://#{@host}:#{@listen}/"}
               target="_blank"
               rel="noopener"
+              data-shell="external"
               class={button_class(:primary)}
             >
               Open ↗

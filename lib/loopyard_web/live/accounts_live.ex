@@ -128,6 +128,7 @@ defmodule LoopyardWeb.AccountsLive do
       me={assigns[:me]}
       flash={@flash}
       narrow
+      present="sheet"
       title="Add an account"
       back={~p"/accounts"}
       back_label="Accounts"
@@ -200,7 +201,9 @@ defmodule LoopyardWeb.AccountsLive do
     ~H"""
     <.shell active={:accounts} socket={@socket} me={assigns[:me]} flash={@flash} title="Accounts">
       <:action>
-        <.link navigate={~p"/accounts/new"} class={button_class(:primary)}>Add an account</.link>
+        <.link navigate={~p"/accounts/new"} data-shell="sheet" class={button_class(:primary)}>
+          Add an account
+        </.link>
       </:action>
       <.note :if={@fleet.accounts == []} class="px-3 pb-6">
         No accounts yet. Add each Claude subscription once; agents can then run on any of them, and move between them.

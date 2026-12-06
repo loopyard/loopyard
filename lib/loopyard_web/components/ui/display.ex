@@ -30,6 +30,7 @@ defmodule LoopyardWeb.UI.Display do
   attr :href, :string, default: nil, doc: "an address elsewhere, opened in a new window"
   attr :title, :string, required: true
   attr :literal, :boolean, default: false, doc: "the title is machine text: an address"
+  attr :shell, :string, default: nil, doc: "how the native app opens `to` (`push`)"
   slot :state, doc: "at the end of the title's line"
   slot :line, doc: "a quiet line under the title; each its own, wrapping when long"
   slot :inner_block, doc: "under the lines: readings"
@@ -51,7 +52,7 @@ defmodule LoopyardWeb.UI.Display do
       ]}
     >
       <div class="min-w-0">
-        <.heading name={@title} to={@to} href={@href} literal={@literal}>
+        <.heading name={@title} to={@to} href={@href} literal={@literal} shell={@shell}>
           {render_slot(@state)}
         </.heading>
         <%!-- A line of facts goes on to a second line in a narrow tile; nothing
@@ -81,7 +82,7 @@ defmodule LoopyardWeb.UI.Display do
   @doc "An agent as a tile: its name and what it is doing, its folder and its account."
   def agent_tile(assigns) do
     ~H"""
-    <.tile id={@id} to={@to} title={@name}>
+    <.tile id={@id} to={@to} title={@name} shell="push">
       <:state><.status status={@status} /></:state>
       <:line :if={@folder not in [nil, ""]}>
         <span class="literal block truncate">{@folder}</span>
@@ -99,6 +100,7 @@ defmodule LoopyardWeb.UI.Display do
 
   attr :href, :string, default: nil, doc: "the same, to an address elsewhere in a new window"
   attr :literal, :boolean, default: false
+  attr :shell, :string, default: nil, doc: "how the native app opens `to`; `href` leaves it"
   slot :inner_block, doc: "its state"
 
   @doc """
@@ -115,6 +117,7 @@ defmodule LoopyardWeb.UI.Display do
         href={@href}
         target={@href && "_blank"}
         rel={@href && "noopener"}
+        data-shell={if @href, do: "external", else: @shell}
         class={[
           "focus-ring min-w-0 grow basis-1/2 truncate text-body font-semibold after:absolute after:inset-0",
           @literal && "literal"
@@ -413,6 +416,94 @@ defmodule LoopyardWeb.UI.Display do
       used={@window.used}
       tone={window_tone(@window)}
     />
+    """
+  end
+
+  attr :accounts, :list, required: true, doc: "every account there is"
+  attr :current, :any, default: nil, doc: "the id of the account in use here"
+
+  @doc """
+  The accounts as one pool: how much of the week is left across them, a bar
+  with one stretch per account filled as far as that account is used, and
+  each account as a row that leads to its page.
+  """
+  def pool(assigns) do
+    parts =
+      Enum.map(assigns.accounts, fn account ->
+        week = Enum.find(Loopyard.Accounts.windows(account), &(&1.name == "seven_day"))
+        out = Loopyard.Accounts.out?(account)
+
+        %{
+          account: account,
+          used: if(out, do: 1.0, else: week && min(max(week.used, 0.0), 1.0)),
+          out: out,
+          tone: if(out, do: :bad, else: week && window_tone(week))
+        }
+      end)
+
+    known = Enum.filter(parts, & &1.used)
+
+    left =
+      known != [] && 1 - Enum.sum(Enum.map(known, & &1.used)) / length(known)
+
+    assigns = assign(assigns, parts: parts, left: left, known: length(known))
+
+    ~H"""
+    <div data-pool>
+      <p class="flex items-baseline gap-3 px-3">
+        <span class="placard min-w-0 flex-1 truncate">The week, {length(@parts)} accounts</span>
+        <span class="whitespace-nowrap text-meta">
+          {if @left, do: "#{percent(@left)}% left", else: "–"}
+        </span>
+      </p>
+      <div
+        class="mx-3 mt-1.5 flex h-1.5 gap-0.5"
+        role="img"
+        aria-label={
+          if @left,
+            do: "#{percent(@left)}% of the week left across #{@known} accounts",
+            else: "Not read yet"
+        }
+      >
+        <div
+          :for={part <- @parts}
+          class="gauge h-full flex-1 overflow-hidden bg-black/10 dark:bg-white/15"
+          title={part.account.name}
+        >
+          <div
+            :if={part.used}
+            class={["h-full", lamp_class(part.tone)]}
+            style={"width: #{percent(part.used)}%"}
+          >
+          </div>
+        </div>
+      </div>
+      <.rows class="mt-2">
+        <.row :for={part <- @parts} navigate={"/accounts/#{part.account.id}"} chevron>
+          <span class="block truncate">
+            <span class="capitalize">{part.account.name}</span>
+            <span :if={part.account.id == @current} class={["text-meta", quiet_class()]}>
+              &nbsp;in use here
+            </span>
+          </span>
+          <span
+            :if={part.account.login not in [nil, ""]}
+            class={["literal block truncate text-meta", quiet_class()]}
+          >
+            {part.account.login}
+          </span>
+          <:trail>
+            <span class={["whitespace-nowrap text-meta", part.out && tone_class(:bad)]}>
+              {cond do
+                part.out -> "Out"
+                part.used -> "#{percent(1 - part.used)}% left"
+                true -> "Not read"
+              end}
+            </span>
+          </:trail>
+        </.row>
+      </.rows>
+    </div>
     """
   end
 

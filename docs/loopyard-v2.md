@@ -936,6 +936,61 @@ side when the message is sent, by ImageMagick if the server has it, else by
 macOS's `sips` (`Loopyard.Images`). A server with neither can only send
 what is already small enough.
 
+## The native app
+
+Loopyard runs as an iPhone, iPad and Mac app made with
+[Hyperkit](https://github.com/gbrainio/hyperkit) (0.1.2). The pages stay these
+pages, in a web view; the frame around them (a tab bar, a bar over each
+screen with its back button and buttons, sheets) is drawn natively from what
+each page declares. The app's code is in the private repository
+`loopyard/apps`, never here. The app knows one URL of its own: the server's
+address, which the person types on its first screen (Loopyard is
+self-hosted, so there is none to build in) and can change later in Settings
+or, on a Mac, Loopyard > Server Address…. It has no routes and builds no
+paths. Its user agent ends `LoopyardShell/<build>`; the server does not look
+at it and sends the same pages to a browser.
+
+What the server declares, every one of it inert in a browser:
+
+- **Tabs.** Every owner page carries the places (`UI.places/0`) as a
+  `<nav data-shell-tabs hidden>` (`UI.shell_tabs`), the same five ids on
+  every page, the page's own place `aria-current`; agent pages and the agents
+  column light Overview. A browser never draws it: the rail and a phone's
+  home already show the places. The icons are names from Hyperkit's own
+  list (`grid`, `sparkles`, `account`, `tools`, `link`), the nearest it has.
+- **The bar.** The phone bar of `UI.shell` and the bar row of `UI.focus`
+  are `data-shell-chrome="header"` with the page's title in
+  `data-shell-title`. On an agent the ‹ is `data-shell-item="back"` and the
+  gear `data-shell-item="action"` (Done while the settings are open); the
+  agent's mark is `data-shell-mark`. What is under the row (what is running)
+  stays in the page. The home page's place buttons are
+  `data-shell-chrome="places"`: the tab bar stands in for them.
+- **How links open.** An agent opened from a list (a tile, a row in the
+  column) is `data-shell="push"`, as are what is running under an agent.
+  New agent and Add an account are `data-shell="sheet"`, and both forms say
+  `data-shell-present="sheet"` (`UI.shell`'s `present`); the page a flow
+  lands on does not, which is how the app knows the flow is over. The new
+  agent's Cancel is `dismiss`. Links leaving Loopyard (Claude's sign-in, a
+  port, an address a command printed, a URL in a tool call) are `external`.
+  The rail's `<aside>` has the id `facet-rail`, which is how Hyperkit knows
+  a wide window's sidebar: a link to a row in it stays in place on a Mac
+  instead of opening a new screen.
+- **CSS.** In a phone-width window the app puts `shell-native` on `<html>`
+  and sets `--shell-inset-bottom` to the height of its tab bar. Under that
+  class `[data-shell-chrome]` is hidden, `pt-bar` keeps only the rows under
+  the bar, and `pb-bar` and `pb-safe` include the inset, so the end of each
+  page and the message box stand above the tab bar (the app takes the tab
+  bar away while the keyboard is up, and the inset goes to 0). A wide
+  window (a Mac, an iPad at full width) keeps the page's own rail and bars.
+
+Checked in the iOS simulator against the demo server (2026-12-06): the tab
+bar, an agent pushed with the native back and gear, the gear turning to
+Done, New agent as a sheet with a close, a second tab keeping its own
+screen. The same pages in a headless browser at 402 and 1440 px wide were
+as before. Not checked: an iPad, the Mac app's window, a password-protected
+server (Hyperkit answers no HTTP authentication challenge, so the optional
+password would stop the app), and a real phone.
+
 ## Evals
 
 What each row would take to pass, and what has actually been shown. "Real run"
@@ -1403,3 +1458,21 @@ mix test
 ```bash
 cd runner && mix test
 ```
+
+## The column beside an agent, as of dev.49
+
+Top to bottom: the name, the folder and one quiet line for the model and
+effort; the accounts; the usage of the account in use; Settings and Process;
+and last, what is running now, because it comes and goes and nothing should
+sit under it to be pushed about.
+
+With one account the column shows it as a row (its name, the login noted for
+it, a way to its page). With two or more it shows them as a pool
+(`UI.pool/1`): how much of the week is left across the accounts that have
+been read, a bar with one stretch per account filled as far as that account
+is used, and a row per account with what it has left. An account Claude has
+refused counts as used up and says "Out"; one never read says "Not read" and
+is left out of the figure.
+
+A sub-agent or background command opened from "Running now" keeps the left
+column: it sits where the conversation does, with a ‹ back to the agent.
