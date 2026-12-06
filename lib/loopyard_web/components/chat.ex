@@ -325,22 +325,32 @@ defmodule LoopyardWeb.Chat do
   attr :images, :list, required: true
   attr :base, :string, required: true
 
+  # Pictures stand as they are, with no frame: a screenshot brings its own
+  # edge. One is shown whole. Several sit small in a row, on one height, so a
+  # message with five of them is still a message; each opens whole.
   defp images(assigns) do
+    assigns = assign(assigns, :row, match?([_, _ | _], assigns.images))
+
     ~H"""
-    <a
-      :for={image <- @images}
-      href={"#{@base}/artifacts/#{image.sha}"}
-      target="_blank"
-      rel="noopener"
-      class="focus-ring mt-2 block"
-    >
-      <img
-        src={"#{@base}/artifacts/#{image.sha}"}
-        alt="Image from the conversation"
-        loading="lazy"
-        class="max-h-[70vh] w-auto max-w-full rounded-lg border border-black/10 dark:border-white/10"
-      />
-    </a>
+    <div :if={@images != []} class={["mt-2", @row && "flex flex-wrap gap-2"]}>
+      <a
+        :for={image <- @images}
+        href={"#{@base}/artifacts/#{image.sha}"}
+        target="_blank"
+        rel="noopener"
+        class="focus-ring block rounded-lg"
+      >
+        <img
+          src={"#{@base}/artifacts/#{image.sha}"}
+          alt="Image from the conversation"
+          loading="lazy"
+          class={[
+            "w-auto rounded-lg",
+            if(@row, do: "h-32 max-w-full object-cover md:h-40", else: "max-h-[70vh] max-w-full")
+          ]}
+        />
+      </a>
+    </div>
     """
   end
 

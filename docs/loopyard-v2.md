@@ -1069,6 +1069,12 @@ it (tick, question, stroke, bars).
 server answers the open question with the text, so a typed message is never
 held behind a card nobody clicked.
 
+**A picture has no frame.** A screenshot brings its own edge, and a border
+round a window that already casts a shadow reads as a box in a box. One
+picture is shown whole. Two or more in the same message sit small in a row,
+on one height (128px on a phone, 160px wider), and wrap; each opens whole
+(`images/1` in `Chat`).
+
 **Pictures can be dropped anywhere on the conversation.** The whole middle
 column is the drop target; up to ten go with one message and show above the
 message box before it is sent.
