@@ -266,6 +266,14 @@ defmodule LoopyardWeb.AgentLive do
     "http://#{host}:#{port}#{path}"
   end
 
+  # Where the agent's `localhost` is for the reader of this page, for the links
+  # in what Claude writes (`Markdown.to_html/2`). Read on the machine itself,
+  # `localhost` is already right.
+  defp there(origin, ports) do
+    host = LoopyardWeb.PortsLive.host(origin)
+    if host in ["localhost", "127.0.0.1", "[::1]"], do: nil, else: {host, ports}
+  end
+
   # --- from the agent ---
 
   @impl true
@@ -573,6 +581,7 @@ defmodule LoopyardWeb.AgentLive do
               item={item}
               base={~p"/agents/#{@id}"}
               accounts={@accounts}
+              there={there(@origin, @ports)}
               at={~p"/agents/#{@id}/items/#{String.replace_prefix(dom_id(item), "i-", "")}"}
             />
           </div>
@@ -615,6 +624,7 @@ defmodule LoopyardWeb.AgentLive do
         link
         accounts={@accounts}
         open={@open}
+        there={there(@origin, @ports)}
       >
         Nothing yet. Claude starts in <span class="literal">{Agents.full_folder(@agent)}</span>
         when you send the first message.

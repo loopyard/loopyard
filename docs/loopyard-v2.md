@@ -823,6 +823,16 @@ answers `port_ready` with the addresses, which is what the tool returns to
 Claude. When the process ends its ports close, at the runner and at the
 mothership.
 
+Claude is given `localhost` addresses and writes them into its messages,
+where `localhost` means the agent's machine and not the reader's. A link to
+`localhost:PORT` in what Claude writes is pointed at the host the page was
+reached at (`Markdown.to_html/2`, given `{host, ports}` by the agent's
+page): Loopyard's own port for a registered one, whichever of the two
+numbers Claude wrote, and the same port otherwise. The link's words change
+with it; a command in a code block does not. Read on the machine itself
+nothing changes. Only the agent's page does this: a sub-agent's page, a
+message's own page and a watch link show the link as written.
+
 A connection to one of those ports is carried over the existing link, with
 no second connection: the mothership says `tcp_open`, the runner dials that
 port on its own loopback (127.0.0.1, then ::1), never anywhere else and only

@@ -15,6 +15,7 @@ defmodule LoopyardWeb.Chat do
   attr :accounts, :list, default: []
   attr :open, :boolean, default: false, doc: "show what each tool was given and gave back"
   attr :link, :boolean, default: false, doc: "each message and command links to itself"
+  attr :there, :any, default: nil, doc: "where the agent's localhost is: see `Markdown.to_html/2`"
   slot :inner_block, doc: "what to say while there is nothing"
 
   @doc "A run of items, newest last, kept up to date in place."
@@ -36,6 +37,7 @@ defmodule LoopyardWeb.Chat do
           watching={@watching}
           accounts={@accounts}
           open={@open}
+          there={@there}
           at={@link && "#{@base}/items/#{String.replace_prefix(dom_id, "i-", "")}"}
         />
       </div>
@@ -52,6 +54,7 @@ defmodule LoopyardWeb.Chat do
   attr :accounts, :list, default: []
   attr :open, :boolean, default: false
   attr :at, :any, default: nil, doc: "this item's own address, when it is to link to itself"
+  attr :there, :any, default: nil, doc: "where the agent's localhost is: see `Markdown.to_html/2`"
 
   def item(%{item: %{kind: :user}} = assigns) do
     ~H"""
@@ -78,7 +81,7 @@ defmodule LoopyardWeb.Chat do
   def item(%{item: %{kind: :text}} = assigns) do
     ~H"""
     <div class={["markdown-body min-w-0 break-words", nested(@item)]}>
-      {Loopyard.Markdown.to_html(@item.text)}
+      {Loopyard.Markdown.to_html(@item.text, @there)}
     </div>
     """
   end

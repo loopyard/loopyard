@@ -756,4 +756,33 @@ defmodule Loopyard.AgentsTest do
     assert %{attached: false, outdated: true} =
              Enum.find(Machines.list(), &(&1.machine.id == machine.id))
   end
+
+  describe "a link to localhost in what Claude writes" do
+    alias Loopyard.Markdown
+
+    defp html(text, there), do: text |> Markdown.to_html(there) |> Phoenix.HTML.safe_to_string()
+
+    test "goes to the host the page was reached at, words and all" do
+      out = html("Preview: http://localhost:4102/apps/email/vs/hey.", {"10.0.1.77", []})
+      assert out =~ ~s(href="http://10.0.1.77:4102/apps/email/vs/hey")
+      assert out =~ ">http://10.0.1.77:4102/apps/email/vs/hey</a>"
+      refute out =~ "localhost"
+    end
+
+    test "goes to Loopyard's port when Claude wrote the agent's own" do
+      there = {"10.0.1.77", [%{port: 3000, listen: 4102}]}
+
+      assert html("[the app](http://127.0.0.1:3000/x)", there) =~
+               ~s(href="http://10.0.1.77:4102/x")
+
+      assert html("http://localhost:4102", there) =~ ~s(href="http://10.0.1.77:4102")
+    end
+
+    test "leaves a command, another site and a reader on the machine alone" do
+      there = {"10.0.1.77", []}
+      assert html("`curl http://localhost:3000`", there) =~ "curl http://localhost:3000"
+      assert html("https://example.com:8080/a", there) =~ ~s(href="https://example.com:8080/a")
+      assert html("http://localhost:3000", nil) =~ ~s(href="http://localhost:3000")
+    end
+  end
 end
