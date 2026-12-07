@@ -17,6 +17,47 @@ defmodule LoopyardWeb.DesignSystemTest do
     {~r/\bfont-mono\b/, "mono written by hand: machine text takes the `literal` class"}
   ]
 
+  # A single-line label ends in an ellipsis: it never wraps, pushes what is
+  # at the end of its row away, or widens the page. The shared components
+  # hold it, so no page has to.
+  describe "a long label is cut short" do
+    import Phoenix.LiveViewTest
+
+    @long String.duplicate("Acme Corporation Engineering ", 4)
+
+    test "a group's heading" do
+      html = render_component(&LoopyardWeb.UI.group_label/1, label: @long)
+      assert html =~ ~r/<h2 class="[^"]*\btruncate\b/
+    end
+
+    test "a tile's lines" do
+      html =
+        render_component(&LoopyardWeb.UI.Display.agent_tile/1,
+          id: "t",
+          to: "/agents/a",
+          name: @long,
+          status: %{state: :idle, at: nil},
+          folder: "~/code",
+          account: @long
+        )
+
+      assert html =~ ~r/<p class="[^"]*\btruncate\b[^"]*">\s*Acme/
+    end
+
+    test "a pick's cards may shrink, so a long name does not widen the page" do
+      html =
+        render_component(&LoopyardWeb.UI.pick/1,
+          label: "Account",
+          name: "account",
+          options: [%{value: "a", title: @long, line: "62% of the week"}]
+        )
+
+      assert html =~ ~r/class="grid grid-cols-1\b/
+      assert html =~ ~r/<label class="[^"]*\bmin-w-0\b/
+      assert html =~ ~r/<span class="[^"]*\bmin-w-0 flex-1 truncate\b[^"]*">#{@long}/
+    end
+  end
+
   test "the sources exist" do
     assert length(@sources) > 10
   end

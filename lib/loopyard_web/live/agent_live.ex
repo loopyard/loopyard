@@ -627,6 +627,7 @@ defmodule LoopyardWeb.AgentLive do
         items={@streams.items}
         base={~p"/agents/#{@id}"}
         link
+        step="sheet"
         accounts={@accounts}
         open={@open}
         there={there(@origin, @ports)}

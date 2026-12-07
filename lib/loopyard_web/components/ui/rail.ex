@@ -255,25 +255,20 @@ defmodule LoopyardWeb.UI.Rail do
 
   def agent_mark(assigns) do
     ~H"""
-    <span
-      title={@label}
-      class={[
-        "relative flex h-5 w-5 flex-none items-center justify-center overflow-hidden rounded-md",
-        tone_class(@tone)
-      ]}
-    >
-      <span class="absolute inset-0 bg-current opacity-15" aria-hidden="true"></span>
-      <svg
-        class="relative h-3 w-3"
-        viewBox="0 0 12 12"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.8"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path d={sign(@tone)} />
+    <span title={@label} class={["flex h-5 w-5 flex-none", tone_class(@tone)]}>
+      <%!-- The tile and its sign are one drawing, so the native app, which
+      takes the mark beside a name as a picture (`data-shell-mark`), has the
+      whole tile and not a sign floating in space. --%>
+      <svg class="h-5 w-5" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <rect width="20" height="20" rx="6" fill="currentColor" fill-opacity="0.15" />
+        <path
+          d={sign(@tone)}
+          transform="translate(4 4)"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
       </svg>
       <span :if={@label} class="sr-only">{@label}</span>
     </span>

@@ -32,7 +32,7 @@ defmodule LoopyardWeb.UI.Display do
   attr :literal, :boolean, default: false, doc: "the title is machine text: an address"
   attr :shell, :string, default: nil, doc: "how the native app opens `to` (`push`)"
   slot :state, doc: "at the end of the title's line"
-  slot :line, doc: "a quiet line under the title; each its own, wrapping when long"
+  slot :line, doc: "a quiet line under the title; each its own, cut short with an ellipsis"
   slot :inner_block, doc: "under the lines: readings"
   slot :foot, doc: "at the bottom: links of their own, such as chips"
 
@@ -47,7 +47,7 @@ defmodule LoopyardWeb.UI.Display do
     <li
       id={@id}
       class={[
-        "relative flex min-w-0 flex-col gap-4 overflow-hidden rounded-lg p-4",
+        "relative flex min-w-0 flex-col gap-4 overflow-hidden rounded-lg px-3 py-4",
         if(@to || @href, do: surface_link_class(), else: surface_class())
       ]}
     >
@@ -55,9 +55,10 @@ defmodule LoopyardWeb.UI.Display do
         <.heading name={@title} to={@to} href={@href} literal={@literal} shell={@shell}>
           {render_slot(@state)}
         </.heading>
-        <%!-- A line of facts goes on to a second line in a narrow tile; nothing
-        it says is lost. Machine text (a path) is the caller's to cut short. --%>
-        <p :for={line <- @line} class={["break-words text-meta", quiet_class()]}>
+        <%!-- Each line of facts is one line: a long one ends in an ellipsis
+        rather than pushing the tile taller than its neighbours. A path is
+        the caller's to cut short from its head (`literal`). --%>
+        <p :for={line <- @line} class={["truncate text-meta", quiet_class()]}>
           {render_slot(line)}
         </p>
       </div>
@@ -329,7 +330,7 @@ defmodule LoopyardWeb.UI.Display do
   """
   def annunciator(assigns) do
     ~H"""
-    <dl class={["min-w-0 overflow-hidden rounded-lg p-4", surface_class()]}>
+    <dl class={["min-w-0 overflow-hidden rounded-lg px-3 py-4", surface_class()]}>
       <dt class="placard truncate">{@label}</dt>
       <dd class={["truncate text-title font-semibold", @tone && tone_class(@tone)]}>
         {render_slot(@inner_block)}
@@ -766,9 +767,10 @@ defmodule LoopyardWeb.UI.Display do
     ~H"""
     <.tile id={@id} to={~p"/accounts/#{@row.account.id}"} title={@row.account.name}>
       <:state><.state label={@word} tone={@tone} /></:state>
+      <%!-- The login on its own line: a long one is cut short, the counts are not. --%>
+      <:line :if={@row.account.login not in [nil, ""]}>{@row.account.login}</:line>
       <:line>
         {[
-          @row.account.login,
           agents(@row.agents),
           @row.agents > 0 && "#{@row.working} working"
         ]

@@ -137,7 +137,8 @@ defmodule LoopyardWeb.AccountLive do
       back_label="Accounts"
     >
       <:sub>
-        <.note class="pt-1">
+        <%!-- One line: a long login ends in an ellipsis, and is whole under This account. --%>
+        <.note class="truncate pt-1">
           {[@account.login || "Claude subscription", signed(@account)] |> Enum.join(" · ")}
         </.note>
         <p :if={Accounts.out?(@account)} class={["pt-2 text-body", tone_class(:bad)]}>

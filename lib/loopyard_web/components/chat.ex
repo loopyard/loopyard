@@ -16,6 +16,12 @@ defmodule LoopyardWeb.Chat do
   attr :open, :boolean, default: false, doc: "show what each tool was given and gave back"
   attr :link, :boolean, default: false, doc: "each message and command links to itself"
   attr :there, :any, default: nil, doc: "where the agent's localhost is: see `Markdown.to_html/2`"
+
+  attr :step, :string,
+    default: nil,
+    doc:
+      "how the native app opens a step's page (`data-shell`): `sheet` from the agent, as its Running now does; nothing from inside a step, which is a sheet already and opens the next in its place"
+
   slot :inner_block, doc: "what to say while there is nothing"
 
   @doc "A run of items, newest last, kept up to date in place."
@@ -38,6 +44,7 @@ defmodule LoopyardWeb.Chat do
           accounts={@accounts}
           open={@open}
           there={@there}
+          step={@step}
           at={@link && "#{@base}/items/#{String.replace_prefix(dom_id, "i-", "")}"}
         />
       </div>
@@ -55,6 +62,7 @@ defmodule LoopyardWeb.Chat do
   attr :open, :boolean, default: false
   attr :at, :any, default: nil, doc: "this item's own address, when it is to link to itself"
   attr :there, :any, default: nil, doc: "where the agent's localhost is: see `Markdown.to_html/2`"
+  attr :step, :string, default: nil, doc: "how the native app opens a step's page"
 
   def item(%{item: %{kind: :user}} = assigns) do
     ~H"""
@@ -133,6 +141,7 @@ defmodule LoopyardWeb.Chat do
         :for={step <- @item.steps}
         :if={step.task && step.task[:shown] != false}
         navigate={"#{@base}/tasks/#{String.replace_prefix(step.id, "t:", "")}"}
+        data-shell={@step}
         class={[
           "focus-ring flex min-h-11 items-center gap-2 rounded-lg px-3 text-meta",
           hover_class()
@@ -177,6 +186,7 @@ defmodule LoopyardWeb.Chat do
       <.link
         :if={@item.task && @item.task[:shown] != false}
         navigate={"#{@base}/tasks/#{String.replace_prefix(@item.id, "t:", "")}"}
+        data-shell={@step}
         class={[
           "focus-ring flex min-h-11 items-center gap-2 rounded-lg px-3 text-meta",
           hover_class()

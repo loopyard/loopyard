@@ -109,12 +109,9 @@ defmodule LoopyardWeb.PortLive do
       me={assigns[:me]}
       flash={@flash}
       title={if @port, do: "#{@host}:#{@listen}", else: "Port #{@listen}"}
+      back={~p"/ports"}
+      back_label="Ports"
     >
-      <:sub>
-        <.note class="pt-1">
-          <.link navigate={~p"/ports"} class={["focus-ring", tone_class(:link)]}>‹ Ports</.link>
-        </.note>
-      </:sub>
       <div :if={!@port} class="max-w-2xl px-3">
         <.note>
           Loopyard is not serving a port here now. The agent closed it, its process ended, or

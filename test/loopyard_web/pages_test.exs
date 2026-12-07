@@ -822,6 +822,8 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(task, ~s|[data-shell-present="sheet"]|)
     assert has_element?(task, ~s|a[data-shell-item="back"][data-shell="dismiss"]|)
     assert has_element?(view, ~s|#going a[href="#{path}"][data-shell="sheet"]|)
+    # The conversation's own way in opens it the same way.
+    assert has_element?(view, ~s|#items a[href="#{path}"][data-shell="sheet"]|)
     # Its title is the agent switcher too, as the agent's name is.
     assert has_element?(task, ~s|a#switch[href="/agents"][data-shell="popover"][data-shell-warm]|)
     # What each step gave back is shown unless folded, and the choice is here.

@@ -101,7 +101,7 @@ defmodule LoopyardWeb.UI do
                   :for={{key, name, to, drawing} <- Enum.reject(places(), &(elem(&1, 0) == "agents"))}
                   navigate={to}
                   data-shell="push"
-                  class={["focus-ring flex flex-col gap-3 rounded-xl p-4", surface_link_class()]}
+                  class={["focus-ring flex flex-col gap-3 rounded-xl px-3 py-4", surface_link_class()]}
                 >
                   <svg
                     class={["h-6 w-6", tone_class(:live)]}
@@ -119,7 +119,9 @@ defmodule LoopyardWeb.UI do
                   </span>
                 </.link>
               </nav>
-              <p :if={@back} class="px-3 pb-2 text-meta">
+              <%!-- The native app pushed this page, so its bar's ‹ is the way
+              back already (`data-shell-chrome`). --%>
+              <p :if={@back} data-shell-chrome="back" class="px-3 pb-2 text-meta">
                 <.link navigate={@back} class={[quiet_class(), "hover:underline"]}>
                   ‹ {@back_label}
                 </.link>
@@ -650,10 +652,10 @@ defmodule LoopyardWeb.UI do
   attr :label, :string, required: true
   attr :flush, :boolean, default: false, doc: "over a box, whose edge it shares"
 
-  @doc "The small heading over a group of rows, in the one label voice (`.placard`)."
+  @doc "The small heading over a group of rows, in the one label voice (`.placard`), on one line however long."
   def group_label(assigns) do
     ~H"""
-    <h2 class={["placard pb-1.5", !@flush && "px-3"]}>
+    <h2 class={["placard truncate pb-1.5", !@flush && "px-3"]}>
       {@label}
     </h2>
     """
@@ -805,11 +807,13 @@ defmodule LoopyardWeb.UI do
     ~H"""
     <fieldset>
       <legend class="sr-only">{@label}</legend>
-      <div class="grid gap-2 sm:grid-cols-2">
+      <%!-- Columns that may shrink (`grid-cols-1`) and cards that may too
+      (`min-w-0`): a long name ends in an ellipsis, it does not widen the page. --%>
+      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <label
           :for={option <- @options}
           class={[
-            "flex min-h-11 cursor-pointer flex-col justify-center gap-0.5 px-4 py-3 has-[:checked]:ring-2 has-[:checked]:ring-brand-iris has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-iris dark:has-[:checked]:ring-brand-iris-bright",
+            "flex min-h-11 min-w-0 cursor-pointer flex-col justify-center gap-0.5 px-3 py-3 has-[:checked]:ring-2 has-[:checked]:ring-brand-iris has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-iris dark:has-[:checked]:ring-brand-iris-bright",
             card_class()
           ]}
         >
@@ -826,7 +830,7 @@ defmodule LoopyardWeb.UI do
               {option.note}
             </span>
           </span>
-          <span :if={option[:line]} class={["text-meta", quiet_class()]}>{option.line}</span>
+          <span :if={option[:line]} class={["break-words text-meta", quiet_class()]}>{option.line}</span>
         </label>
       </div>
     </fieldset>

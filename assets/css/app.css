@@ -190,6 +190,10 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
  * There is no tab bar: the message box has the whole bottom. A browser sets
  * no such class, so none of this applies there. */
 .shell-native [data-shell-chrome] { display: none; }
+/* Home, the root, has no bar: its own bar stays only as glass behind the
+ * status bar, so what scrolls up goes under it, not under the clock. */
+.shell-native [data-shell-chrome="masthead"] { display: block; box-shadow: none; }
+.shell-native [data-shell-chrome="masthead"] > * { display: none; }
 .shell-native .pt-bar {
   padding-top: calc(var(--safe-top) + var(--under, 0) * 2.75rem);
   scroll-padding-top: calc(var(--safe-top) + var(--under, 0) * 2.75rem);
