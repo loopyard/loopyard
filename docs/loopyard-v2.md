@@ -972,7 +972,8 @@ What the server declares, every one of it inert in a browser:
   keeps the places in its left column and has no need of the page.
 - **A new agent is a plus.** `UI.shell`'s and `UI.focus`'s `add` puts a plus
   in the bar (`data-shell-item="add"`, `data-shell-icon="plus"`,
-  `data-shell="sheet"`): on Home, on an agent and at the top of the agents.
+  `data-shell="sheet"`): on Home and at the top of the agents. An agent's
+  own bar has none (Brad, 2026-12-06: the agents are one swipe away).
   It says `data-shell-toolbar`, so a wide window (an iPad, a Mac) draws it
   in its toolbar too, and the page's own New agent button, marked
   `in-toolbar`, is hidden there (`.shell-toolbar .in-toolbar`). In a phone's

@@ -189,10 +189,8 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, bar <> " [data-shell-title]", "billing")
     assert has_element?(view, bar <> ~s| a[data-shell-item="back"][href="/agents"]|)
 
-    assert has_element?(
-             view,
-             bar <> ~s| a[href="/agents/new"][data-shell-item="add"][data-shell-icon="plus"]|
-           )
+    # No plus on an agent: a new agent is made from the agents, one swipe left.
+    refute has_element?(view, bar <> ~s| a[data-shell-item="add"]|)
 
     assert has_element?(
              view,
