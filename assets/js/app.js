@@ -299,3 +299,57 @@ window.liveSocket = liveSocket
 
 // A row of things to swipe through (`#look`) opens on the one asked for.
 addEventListener("loopyard:show", e => e.target.scrollIntoView({inline: "center", block: "nearest"}))
+
+// Share (`data-share`) sends the picture in view: the row is swiped without
+// the server hearing of it, so the link is pointed there as it is clicked.
+addEventListener("click", e => {
+  const a = e.target.closest("a[data-share]"), row = document.getElementById("look")
+  if (!a || !row) return
+  const mid = row.getBoundingClientRect().left + row.clientWidth / 2
+  const slide = [...row.querySelectorAll("[data-slide]")].find(s => {
+    const r = s.getBoundingClientRect()
+    return r.left <= mid && mid < r.right
+  })
+  const img = slide && slide.querySelector("[data-zoom] img")
+  if (img) a.href = img.src
+  else e.preventDefault()
+}, true)
+
+// A picture is made larger where it stands (`data-zoom`): two fingers, a
+// trackpad's pinch, or two clicks. Its size is its layout, so moving over it
+// is the browser's own scrolling, and the place under the fingers stays put.
+const zoom = (box, to, x, y) => {
+  const img = box.querySelector("img"), was = img.getBoundingClientRect()
+  const scale = Math.min(Math.max(to, 1), 8)
+  if (!box.zoom) box.fit = [was.width, was.height]
+  box.zoom = scale > 1 ? scale : null
+  box.style.overscrollBehavior = scale > 1 ? "contain" : ""
+  img.style.maxWidth = img.style.maxHeight = scale > 1 ? "none" : ""
+  img.style.width = scale > 1 ? box.fit[0] * scale + "px" : ""
+  img.style.height = scale > 1 ? box.fit[1] * scale + "px" : ""
+  const now = img.getBoundingClientRect()
+  box.scrollLeft += now.left + (x - was.left) / was.width * now.width - x
+  box.scrollTop += now.top + (y - was.top) / was.height * now.height - y
+}
+const spread = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)
+let pinch = null
+addEventListener("touchstart", e => {
+  const box = e.touches.length == 2 && e.target.closest("[data-zoom]")
+  pinch = box ? {box, spread: spread(e.touches), zoom: box.zoom || 1} : null
+}, {passive: true})
+addEventListener("touchmove", e => {
+  if (!pinch || e.touches.length != 2) return
+  if (e.cancelable) e.preventDefault()
+  const t = e.touches
+  zoom(pinch.box, pinch.zoom * spread(t) / pinch.spread, (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2)
+}, {passive: false})
+addEventListener("wheel", e => {
+  const box = e.ctrlKey && e.target.closest("[data-zoom]")
+  if (!box) return
+  e.preventDefault()
+  zoom(box, (box.zoom || 1) * Math.exp(-e.deltaY / 100), e.clientX, e.clientY)
+}, {passive: false})
+addEventListener("dblclick", e => {
+  const box = e.target.closest("[data-zoom]")
+  if (box) zoom(box, box.zoom ? 1 : 2.5, e.clientX, e.clientY)
+})

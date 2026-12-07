@@ -719,10 +719,14 @@ swipe (`#look`, CSS scroll snap, no script beyond bringing the opened one
 into view): the turns and the pictures around the opened one, six each
 way, in the order they happened, with Earlier and Later at the ends. A
 picture in a message opens the same row at `/agents/:id/pictures/:sha`
-(`:picture`), so a swipe left or right goes through what happened. Under a
-picture is Save, a plain link that says `download`: a browser downloads
-the file, and the app fetches it and opens the system's share sheet (Save
-Image, Copy, AirDrop). Not done: "View in chat"
+(`:picture`), so a swipe left or right goes through what happened. A
+picture's slide is the picture alone (`data-zoom`): two fingers, a
+trackpad's pinch or two clicks make it larger, as its layout size, so
+moving over it is the browser's own scrolling. Share is in the bar, a
+plain link that says `download` (`data-share`; the app's bar draws it as
+its share sign through `data-shell-item`), pointed at the picture in view
+as it is clicked: a browser downloads the file, and the app fetches it and
+opens the system's share sheet (Save Image, Copy, AirDrop). Not done: "View in chat"
 from a step's own page does not mark a step that is inside a stack.
 
 **Away from the end, an arrow leads back.** The conversation follows new
@@ -1463,6 +1467,28 @@ as things you start and put tools into. Whether agents should be allowed to
 start and stop things on the mothership is undecided. Not being worked on.
 (The only question card in V2 is the one that answers Claude Code's own
 question tool. It has to exist: the CLI waits until it is answered.)
+
+## Direction: access by keys, not passwords (not built)
+
+Brad's sketch, Dec 7 2026. Nothing here is decided or built; today access is
+the network plus the optional password.
+
+- **Open on this Mac without typing an address.** The app registers a URL
+  scheme, and the `loopyard` command opens it with the server's address (or
+  a local socket), so the app is connected the moment it launches. The app's
+  examples say `localhost:4040`, never a LAN address.
+- **A grant instead of a password.** What the command hands the app is signed
+  by the server and names the server; a client holding it works with that
+  server only. A device gets in by being given a grant, not by knowing a
+  secret that is typed.
+- **Spread to your own devices.** Signed in on one device as you, you pair
+  the next (a code the phone scans) and it gets a grant of its own, chained
+  from the first. Grants can be revoked one by one.
+- **The proxy is what is sold.** Remote access through the app goes through
+  our cloud proxy, which only forwards: no data is kept. The server grants
+  the proxy the right to carry a user, and each end verifies the other, the
+  proxy and the server, by key. The local screens lead to it as the way to
+  reach the server from outside.
 
 ## Open questions
 

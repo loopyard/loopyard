@@ -559,6 +559,18 @@ defmodule LoopyardWeb.AgentLive do
         <%!-- On a wide screen what this opens is the right column, always there;
         the chat alone has no right column, so it is always here. --%>
         <%!-- In the native app its bar's button (`data-shell-item`): the gear, then Done. --%>
+        <%!-- A picture's is to share it. The page's own stands in the bar over
+        the picture; this one is the app's. --%>
+        <.share
+          :if={@live_action == :picture && @look}
+          id="share"
+          agent={@id}
+          sha={elem(@look.at, 1)}
+          data-shell-item="action"
+          data-shell-icon="square.and.arrow.up"
+          data-shell-label="Share"
+          class="hidden"
+        />
         <button
           :if={@live_action not in [:turn, :picture]}
           type="button"
@@ -614,6 +626,12 @@ defmodule LoopyardWeb.AgentLive do
         <%!-- In the app this is a sheet, whose bar names it and closes it. --%>
         <div data-shell-chrome="detail" class="flex h-14 flex-none items-center pl-5 pr-2">
           <h2 class="min-w-0 flex-1 truncate text-body font-semibold">What happened</h2>
+          <.share
+            :if={@live_action == :picture}
+            id="share-picture"
+            agent={@id}
+            sha={elem(@look.at, 1)}
+          />
           <.link
             id="close-turn"
             patch={~p"/agents/#{@id}"}
@@ -642,24 +660,19 @@ defmodule LoopyardWeb.AgentLive do
             phx-mounted={slide.id == @look.here && JS.dispatch("loopyard:show")}
             class="w-full flex-none snap-center overflow-y-auto overscroll-y-contain"
           >
-            <div :if={slide.kind == :picture} class="flex h-full flex-col items-center gap-3 p-3">
-              <div class="flex min-h-0 w-full flex-1 items-center justify-center">
-                <img
-                  src={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
-                  alt="Image from the conversation"
-                  class="max-h-full max-w-full rounded-lg object-contain"
-                />
-              </div>
-              <%!-- A link that downloads, as a link does. The app takes the file
-              and opens the system's share sheet (Save Image, AirDrop). --%>
-              <a
-                href={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
-                download={"loopyard-" <> String.slice(slide.sha, 0, 8)}
-                data-save
-                class={button_class()}
-              >
-                Save
-              </a>
+            <%!-- A picture alone, to look at: pinched larger and dragged about
+            (`data-zoom`). Its size is its layout, so moving over it is the
+            browser's own scrolling. --%>
+            <div
+              :if={slide.kind == :picture}
+              data-zoom
+              class="flex h-full touch-pan-x touch-pan-y overflow-auto p-3"
+            >
+              <img
+                src={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
+                alt="Image from the conversation"
+                class="m-auto max-h-full max-w-full rounded-lg object-contain"
+              />
             </div>
             <%!-- Every step, drawn as itself. Ids differ from the conversation's,
             which holds the same items stacked. --%>
@@ -1411,6 +1424,39 @@ defmodule LoopyardWeb.AgentLive do
       |> then(&if(&1 == "", do: model.name, else: &1))
 
   defp listed_name(model), do: model.name
+
+  attr :id, :string, required: true
+  attr :agent, :string, required: true
+
+  attr :sha, :string,
+    required: true,
+    doc: "the picture opened; the page points it at the one in view"
+
+  attr :class, :string, default: nil
+  attr :rest, :global
+
+  # A picture is shared by a link that downloads it, as a link does: a browser
+  # keeps the file, and the app opens the system's share sheet with it.
+  defp share(assigns) do
+    ~H"""
+    <a
+      id={@id}
+      href={~p"/agents/#{@agent}/artifacts/#{@sha}"}
+      download={"loopyard-" <> String.slice(@sha, 0, 8)}
+      data-share
+      aria-label="Share"
+      title="Share"
+      class={[
+        "focus-ring h-11 w-11 flex-none items-center justify-center rounded-lg",
+        hover_class(),
+        @class || "inline-flex"
+      ]}
+      {@rest}
+    >
+      <.line_icon name={:share} class="h-6 w-6" weight="1.7" />
+    </a>
+    """
+  end
 
   attr :to, :string, required: true
   attr :label, :string, required: true

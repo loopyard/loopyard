@@ -644,11 +644,17 @@ defmodule LoopyardWeb.PagesTest do
            )
 
     assert has_element?(direct, ~s(#look section#p-#{sha}[data-slide="picture"] img))
-    # It can be kept: a link that downloads it, which the app hands to the share sheet.
-    assert has_element?(
-             direct,
-             ~s(#p-#{sha} a[data-save][download][href="/agents/#{agent.id}/artifacts/#{sha}"])
-           )
+    # It is a picture alone, to pinch larger; sharing it is in the bar, the page's
+    # and the app's: a link that downloads it, which the app hands to the share sheet.
+    assert has_element?(direct, ~s(#p-#{sha} [data-zoom] img))
+    refute has_element?(direct, ~s(#p-#{sha} a))
+
+    for share <- ["#share-picture", ~s(#share[data-shell-item="action"][data-shell-icon])] do
+      assert has_element?(
+               direct,
+               ~s(#{share}[data-share][download][href="/agents/#{agent.id}/artifacts/#{sha}"])
+             )
+    end
 
     assert has_element?(direct, ~s(#look section[data-slide="turn"]))
   end
