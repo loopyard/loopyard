@@ -8,30 +8,23 @@ defmodule LoopyardWeb.UI.Rail do
   use Phoenix.Component
 
   import LoopyardWeb.UI, only: [places: 0, icon_link: 1, aural_link: 1]
-  import LoopyardWeb.UI.Display, only: [gear_icon: 1]
+  import LoopyardWeb.UI.Display, only: [gear_icon: 1, week_ring: 1]
   import LoopyardWeb.UI.Look
 
   alias LoopyardWeb.Presence
 
   attr :me, :any, default: nil, doc: "the name this browser goes by"
-  attr :people, :list, required: true, doc: "who has Loopyard open, and the agents each is on"
-  attr :agents, :list, required: true
 
-  attr :switcher, :boolean,
-    default: false,
-    doc: "the switcher's: a new agent where the sound is, which the page beneath has"
-
-  attr :add, :boolean,
-    default: false,
-    doc: "beside an agent: a new agent is made from here, since the agent's own bar has no plus"
-
-  @doc "The column's top bar: the way home, sound, anyone else here, and you."
+  @doc """
+  The top of a phone's switcher: the way home, a new agent, the settings
+  (a phone's way to the places) and you.
+  """
   def rail_top(assigns) do
     ~H"""
     <div class="flex h-14 flex-none items-center gap-1">
       <.link
         navigate="/"
-        data-shell={@switcher && "push"}
+        data-shell="push"
         class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center"
         aria-label="Loopyard"
       >
@@ -39,7 +32,6 @@ defmodule LoopyardWeb.UI.Rail do
       </.link>
       <div class="ml-auto flex items-center gap-1">
         <.icon_link
-          :if={@switcher or @add}
           id="new-agent"
           to="/agents/new"
           label="New agent"
@@ -48,7 +40,6 @@ defmodule LoopyardWeb.UI.Rail do
           data-shell-toolbar
         />
         <.link
-          :if={@switcher}
           id="settings"
           navigate="/settings"
           data-shell="push"
@@ -61,9 +52,69 @@ defmodule LoopyardWeb.UI.Rail do
         >
           <.gear_icon class="h-6 w-6" />
         </.link>
-        <.aural_link :if={!@switcher} class="h-8 w-8" />
+        <.you me={@me} />
+      </div>
+    </div>
+    """
+  end
+
+  attr :me, :any, default: nil, doc: "the name this browser goes by"
+  attr :people, :list, required: true, doc: "who has Loopyard open, and the agents each is on"
+  attr :agents, :list, required: true
+  attr :active, :atom, default: nil, doc: "the place the page is in"
+  attr :accounts, :list, required: true, doc: "every account: the week's ring is the way to them"
+
+  @doc """
+  The column's foot, the same on every page and held to the bottom: anyone
+  else here, then one row with the places as icons, sound and you. The way
+  to the accounts is the week as a ring: how much is used, at a glance.
+  The column above it is the agents alone, so it does not change from page
+  to page.
+  """
+  def rail_foot(assigns) do
+    ~H"""
+    <div class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-2 pt-4 dark:bg-brand-ink-raised">
+      <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
+      <p id="people" class="flex flex-wrap gap-1 px-3 empty:hidden">
+        <span
+          :for={{name, ids} <- @people}
+          :if={not Presence.same?(name, @me)}
+          title={name <> " · " <> looking_at(ids, @agents)}
+          class={["inline-flex h-7 max-w-24 items-center rounded-full px-2 text-meta", inset_class()]}
+        >
+          <span class="truncate">{name}</span>
+          <span class="sr-only">, {looking_at(ids, @agents)}</span>
+        </span>
+      </p>
+      <div class="flex items-center justify-between px-1">
+        <.link
+          :for={{key, label, to, drawing} <- places()}
+          navigate={to}
+          title={label}
+          aria-label={label}
+          aria-current={@active == key && "page"}
+          class={[
+            "focus-ring tap-target inline-flex h-8 w-8 flex-none items-center justify-center rounded-lg",
+            if(@active == key,
+              do: "bg-black/10 dark:bg-white/15",
+              else: [quiet_class(), hover_class()]
+            )
+          ]}
+        >
+          <.week_ring :if={key == "accounts"} accounts={@accounts} />
+          <svg
+            :if={key != "accounts"}
+            class="h-4 w-4"
+            viewBox="0 0 20 20"
+            fill="currentColor"
+            fill-rule="evenodd"
+            aria-hidden="true"
+          >
+            <path d={drawing} />
+          </svg>
+        </.link>
+        <.aural_link class="h-8 w-8" />
         <button
-          :if={!@switcher}
           type="button"
           id="sound"
           phx-hook="Sound"
@@ -81,63 +132,29 @@ defmodule LoopyardWeb.UI.Rail do
           </svg>
           <span data-word class="sr-only">Sound off</span>
         </button>
-        <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
-        <span id="people" class="flex min-w-0 items-center gap-1">
-          <span
-            :for={{name, ids} <- @people}
-            :if={not Presence.same?(name, @me)}
-            title={name <> " · " <> looking_at(ids, @agents)}
-            class={[
-              "inline-flex h-7 max-w-24 items-center rounded-full px-2 text-meta",
-              inset_class()
-            ]}
-          >
-            <span class="truncate">{name}</span>
-            <span class="sr-only">, {looking_at(ids, @agents)}</span>
-          </span>
-        </span>
-        <%!-- Over the page, not in place of it: the native app shows it as
-        a sheet (in the drawer a plain link would load inside the drawer; a
-        popover hung off a Mac's toolbar title, far from this). --%>
-        <a
-          :if={@me}
-          href="/hello"
-          data-shell="sheet"
-          title={"You are " <> @me <> ". Change your name"}
-          class={[face_class(), "focus-ring tap-target", tone_class(:live)]}
-        >
-          <span aria-hidden="true">{String.first(@me)}</span>
-          <span class="sr-only">You are {@me}. Change your name</span>
-        </a>
+        <.you me={@me} />
       </div>
     </div>
     """
   end
 
-  attr :active, :atom, default: nil, doc: "the place the page is in"
+  attr :me, :any, default: nil
 
-  @doc "The places, one row each."
-  def place_list(assigns) do
+  # You, as your initial. Over the page, not in place of it: the native app
+  # shows it as a sheet (in the drawer a plain link would load inside the
+  # drawer; a popover hung off a Mac's toolbar title, far from this).
+  defp you(assigns) do
     ~H"""
-    <div class="space-y-px">
-      <.link
-        :for={{key, label, to, drawing} <- places()}
-        navigate={to}
-        aria-current={@active == key && "page"}
-        class={[row_class(@active == key), "gap-3"]}
-      >
-        <svg
-          class={["h-5 w-5 flex-none p-0.5", quiet_class()]}
-          viewBox="0 0 20 20"
-          fill="currentColor"
-          fill-rule="evenodd"
-          aria-hidden="true"
-        >
-          <path d={drawing} />
-        </svg>
-        {label}
-      </.link>
-    </div>
+    <a
+      :if={@me}
+      href="/hello"
+      data-shell="sheet"
+      title={"You are " <> @me <> ". Change your name"}
+      class={[face_class(), "focus-ring tap-target", tone_class(:live)]}
+    >
+      <span aria-hidden="true">{String.first(@me)}</span>
+      <span class="sr-only">You are {@me}. Change your name</span>
+    </a>
     """
   end
 

@@ -296,11 +296,14 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/"][aria-label="Loopyard"]|)
     refute has_element?(column, ~s|nav[aria-label=Agents] a[href="/fleet"]|)
 
-    # Beside an agent the column is the agents alone; the mark leads home.
+    # Beside an agent the column is what it is everywhere: the agents, and
+    # at its foot the places as icons, the week as the way to the accounts.
     beside = find_live_child(view, "rail")
     assert has_element?(beside, ~s|a[href="/agents/#{other.id}"]|)
-    assert has_element?(beside, ~s|a[href="/"][aria-label="Loopyard"]|)
-    refute has_element?(beside, ~s|a[href="/fleet"]|)
+    assert has_element?(beside, ~s|a[href="/"][aria-label="Overview"]|)
+    assert has_element?(beside, ~s|a[href="/fleet"][aria-label="Fleet"]|)
+    assert has_element?(beside, ~s|a[href="/accounts"] svg[data-week]|)
+    assert has_element?(beside, ~s|a#rail-new-agent[href="/agents/new"][data-shell="sheet"]|)
 
     # Listed by who needs a person first, unless the reader would rather have
     # the groups; the choice is kept for them.
@@ -312,10 +315,10 @@ defmodule LoopyardWeb.PagesTest do
     # A row says whose it is, for files dropped on it (app.js takes them there).
     assert has_element?(rail, ~s|a[href="/agents/#{other.id}"][data-drop-agent="#{other.id}"]|)
 
-    refute has_element?(rail, ~s|a[title^="New agent"]:not(#new-agent)|)
+    refute has_element?(rail, ~s|a[title^="New agent"]:not(#new-agent):not(#rail-new-agent)|)
     rail |> element("button", "Group") |> render_click()
     assert has_element?(rail, ~s|button[aria-pressed="true"]|, "Group")
-    assert has_element?(rail, ~s|a[title^="New agent"]:not(#new-agent)|)
+    assert has_element?(rail, ~s|a[title^="New agent"]:not(#new-agent):not(#rail-new-agent)|)
     {:ok, again, _html} = live(conn, "/agents")
 
     assert has_element?(

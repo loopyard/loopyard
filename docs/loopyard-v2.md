@@ -1289,6 +1289,8 @@ the phone.
 
 In that window a page's name is in the toolbar and nowhere else: a list page's own heading is not drawn there, and what it adds with (Accounts' "Add an account") is the toolbar's plus. A new agent's sheet is titled "New agent", and its model starts on Opus.
 
+The left column is the same on every page: how the agents are listed, a new one, and the agents. Its foot holds what is true everywhere in one row of icons: the places, sound and you. The way to the accounts is the week drawn as a ring, one stretch per account, each filled as far as it is used. A phone's switcher keeps its own top (home, new agent, settings, you).
+
 **The app's pages leave no room for a browser bar.** A page is as tall as
 the large viewport and keeps clear of a browser's floating bar by `--bar`,
 the difference between the large and the dynamic viewport. In the native

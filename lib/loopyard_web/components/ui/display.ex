@@ -445,6 +445,72 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
+  attr :accounts, :list, required: true, doc: "every account there is"
+  attr :class, :any, default: "h-5 w-5"
+
+  @doc """
+  The week as a ring the size of an icon: one stretch per account, each
+  filled as far as that account is used, so the whole ring reads as how
+  much of the week is gone. What it leads to has the figures.
+  """
+  def week_ring(assigns) do
+    parts = pool_parts(assigns.accounts)
+    count = max(length(parts), 1)
+    gap = if count > 1, do: 6, else: 0
+    span = 100 / count - gap
+    known = Enum.filter(parts, & &1.used)
+    left = known != [] && 1 - Enum.sum(Enum.map(known, & &1.used)) / length(known)
+
+    arcs =
+      for {part, at} <-
+            Enum.with_index(if(parts == [], do: [%{used: nil, tone: nil}], else: parts)) do
+        %{at: at * 100 / count + gap / 2, used: part.used && span * part.used, tone: part.tone}
+      end
+
+    assigns = assign(assigns, arcs: arcs, span: span, left: left, known: length(known))
+
+    ~H"""
+    <svg
+      data-week
+      class={@class}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke-width="3"
+      role="img"
+      aria-label={
+        if @left,
+          do: "#{percent(@left)}% of the week left across #{@known} accounts",
+          else: "Accounts"
+      }
+    >
+      <g transform="rotate(-90 10 10)">
+        <%= for arc <- @arcs do %>
+          <circle
+            cx="10"
+            cy="10"
+            r="7.5"
+            pathLength="100"
+            class="stroke-black/15 dark:stroke-white/20"
+            stroke-dasharray={"#{Float.round(@span * 1.0, 2)} 100"}
+            stroke-dashoffset={-Float.round(arc.at * 1.0, 2)}
+          />
+          <circle
+            :if={arc.used && arc.used > 0}
+            cx="10"
+            cy="10"
+            r="7.5"
+            pathLength="100"
+            stroke="currentColor"
+            class={tone_class(arc.tone)}
+            stroke-dasharray={"#{Float.round(arc.used * 1.0, 2)} 100"}
+            stroke-dashoffset={-Float.round(arc.at * 1.0, 2)}
+          />
+        <% end %>
+      </g>
+    </svg>
+    """
+  end
+
   attr :parts, :list, required: true, doc: "from `pool_parts/1`"
 
   # What is left of the week, and a bar with one stretch per account filled

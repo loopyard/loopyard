@@ -86,33 +86,36 @@ defmodule LoopyardWeb.RailLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <nav aria-label="Agents" class="flex flex-1 flex-col px-2 pb-4">
-      <%!-- What is true everywhere sits up top: sound, who you are, and anyone
-      else who has this Loopyard open now. Then the places, on the pages
-      that are places. Beside an agent the column is the agents alone, as a
-      phone's switcher is: the mark up top leads home, where the places
-      are. The switcher is that column, with a new agent up top. --%>
-      <.rail_top
-        me={@me}
-        people={@people}
-        agents={@agents}
-        switcher={@switcher}
-        add={@current != nil}
-      />
-      <%!-- How much of the week is left, across every account: seen whenever
-      the column is, and a way to the accounts. --%>
-      <.week accounts={@accounts} data-shell={(@switcher || @current) && "push"} />
-      <.place_list :if={!@switcher and !@current} active={@active} />
+    <nav aria-label="Agents" class="flex flex-1 flex-col px-2">
+      <%!-- The column is the agents alone, on every page, so it does not
+      change from one page to the next: how they are listed and a new one up
+      top, and at the foot what is true everywhere (the week, the places,
+      sound, you). A phone's switcher is the same list under its own top:
+      its places are the settings'. --%>
+      <.rail_top :if={@switcher} me={@me} />
+      <.week :if={@switcher} accounts={@accounts} data-shell="push" />
       <%!-- Two ways to list the agents: whoever needs a person first, or under
       the groups they were filed in. --%>
-      <.segmented
-        label="List agents by"
-        event="order"
-        name="by"
-        value={@order}
-        options={[{"attention", "Attention"}, {"groups", "Group"}]}
-        class={["mx-3", !@switcher && !@current && "mt-4"]}
-      />
+      <div class={["flex items-center pr-1", !@switcher && "pt-3"]}>
+        <.segmented
+          label="List agents by"
+          event="order"
+          name="by"
+          value={@order}
+          options={[{"attention", "Attention"}, {"groups", "Group"}]}
+          class="ml-3 flex-1"
+        />
+        <.icon_link
+          :if={!@switcher}
+          id="rail-new-agent"
+          to="/agents/new"
+          label="New agent"
+          icon={:plus}
+          small
+          data-shell="sheet"
+          data-shell-toolbar
+        />
+      </div>
       <.agent_list
         sections={listed(@order, @agents, @statuses)}
         statuses={@statuses}
@@ -120,6 +123,15 @@ defmodule LoopyardWeb.RailLive do
         beside={@current != nil}
         add={@order == "groups"}
       />
+      <.rail_foot
+        :if={!@switcher}
+        me={@me}
+        people={@people}
+        agents={@agents}
+        accounts={@accounts}
+        active={@active}
+      />
+      <div :if={@switcher} class="pb-4"></div>
     </nav>
     """
   end
