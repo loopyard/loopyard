@@ -137,20 +137,45 @@ defmodule LoopyardWeb.PagesTest do
     agent = agent(ctx, %{"name" => "billing"})
     other = agent(ctx, %{"name" => "website"})
 
-    # No tab bar: home is the root, and its places are its own buttons,
-    # each pushed. Home has no bar of the app's; its masthead hides there.
+    # The places are tabs: one bar of them on every place's own page, the
+    # page's place lit. A place's page has no bar of the app's across the
+    # top; its masthead hides there.
     {:ok, home, _html} = live(conn, "/")
-    refute has_element?(home, "[data-shell-tabs]")
+
+    assert has_element?(
+             home,
+             ~s|nav[data-shell-tabs] a[href="/"][data-shell-tab="agents"][aria-current="page"]|
+           )
+
+    assert has_element?(
+             home,
+             ~s|nav[data-shell-tabs] a[href="/fleet"][data-shell-tab="fleet"][data-shell-icon]:not([aria-current])|
+           )
+
     refute has_element?(home, ~s|[data-shell-chrome="header"]|)
     assert has_element?(home, ~s|header[data-shell-chrome="masthead"]|)
-    refute has_element?(home, ~s|nav[aria-label="Places"][data-shell-chrome]|)
-    assert has_element?(home, ~s|nav[aria-label="Places"] a[href="/fleet"][data-shell="push"]|)
+
+    {:ok, fleet, _html} = live(conn, "/fleet")
+
+    assert has_element?(
+             fleet,
+             ~s|nav[data-shell-tabs] a[data-shell-tab="fleet"][aria-current="page"]|
+           )
+
+    refute has_element?(fleet, ~s|[data-shell-chrome="header"]|)
+    assert has_element?(fleet, ~s|header[data-shell-chrome="masthead"]|)
+
+    # A conversation, a page inside a place and a sheet declare no tabs, so
+    # the app's bar goes and the message box has the bottom.
+    {:ok, chat, _html} = live(conn, "/agents/#{agent.id}")
+    refute has_element?(chat, "[data-shell-tabs]")
+    {:ok, form, _html} = live(conn, "/agents/new")
+    refute has_element?(form, "[data-shell-tabs]")
     assert has_element?(home, ~s|a[href="/agents/#{agent.id}"][data-shell="push"]|)
 
-    # A page of places: its bar is the app's, titled as the page is, and
-    # its left column is a wide window's sidebar.
-    {:ok, fleet, _html} = live(conn, "/fleet")
-    assert has_element?(fleet, ~s|header[data-shell-chrome="header"][data-shell-title="Fleet"]|)
+    # A page of places is titled as the page is, and its left column is a
+    # wide window's sidebar.
+    assert has_element?(fleet, ~s|header[data-shell-title="Fleet"]|)
     assert has_element?(fleet, "aside[data-shell-sidebar]")
     # Away from an agent a row in the column is pushed.
     rail = find_live_child(fleet, "rail")

@@ -171,6 +171,14 @@ html:has(.h-page) { overflow: hidden; }
   scroll-padding-top: calc(var(--safe-top) + 3.5rem + var(--under, 0) * 2.75rem);
 }
 .pb-bar { padding-bottom: max(var(--safe-bottom), var(--bar)); }
+/* A place's page ends clear of the places' bar, which floats over its foot
+ * on a phone: the bar's 52px and its margin. From a tablet's width up there
+ * is no such bar. In the native app the bar is the app's, which says how
+ * far it reaches (`--shell-inset-bottom`). */
+.pb-tabs { padding-bottom: 6.5rem; }
+@media (min-width: 768px) { .pb-tabs { padding-bottom: 2.5rem; } }
+.shell-native .pb-tabs { padding-bottom: calc(2.5rem + var(--shell-inset-bottom, 0px)); }
+.shell-native [data-shell-tabs] { display: none; }
 /* Opened from an iPhone's home screen there is no browser bar, yet iOS
  * reports a large viewport taller than the window (by the status bar) and
  * does not tell CSS it is an app. `app.js` marks the page (`html.app`, from
@@ -194,10 +202,11 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
  * phone-width window the app marks the page `shell-native` and draws its own
  * bar over it. The page's own bar goes (`data-shell-chrome`) and what
  * scrolls starts at the top with only the rows under the bar kept clear.
- * There is no tab bar: the message box has the whole bottom. A browser sets
- * no such class, so none of this applies there. */
+ * A place's page declares the places as tabs, and the app draws its own bar
+ * of them; a conversation declares none, so the message box has the whole
+ * bottom there. A browser sets no such class, so none of this applies there. */
 .shell-native [data-shell-chrome] { display: none; }
-/* Home, the root, has no bar: its own bar stays only as glass behind the
+/* A place's page, a tab's root, has no bar: its own stays only as glass behind the
  * status bar, so what scrolls up goes under it, not under the clock. */
 .shell-native [data-shell-chrome="masthead"] { display: block; box-shadow: none; }
 .shell-native [data-shell-chrome="masthead"] > * { display: none; }

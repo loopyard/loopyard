@@ -955,13 +955,23 @@ natively, and keeps what was typed in the system's credential store.
 
 What the server declares, every one of it inert in a browser:
 
-- **No tab bar.** Home is the root screen: the agents, with the places
-  (Fleet, Accounts, Machines, Ports) as the page's own buttons above them.
-  Places and agents are pushed from it (`data-shell="push"`). The message
-  box has the whole bottom of an agent's screen.
+- **The places are tabs.** A place's own page (Overview, Fleet, Accounts,
+  Machines, Ports: a `UI.shell` page with no way back and no sheet) carries
+  `<nav data-shell-tabs>`, one link a place with its `data-shell-tab` and
+  `data-shell-icon`, the page's own lit (`aria-current`). On a phone the app
+  draws them as its glass bar at the foot: scrolling down folds it into the
+  lit place at the lower left, scrolling up or a tap opens it again. The
+  page ends clear of it (`pb-tabs`, `--shell-inset-bottom`). A phone's
+  browser draws the same nav itself, as a glass bar that does not fold; a
+  wider window has the left column and no bar. A conversation, a page inside
+  a place and a sheet declare no tabs, so the message box has the whole
+  bottom of an agent's screen. Agents are pushed (`data-shell="push"`). The
+  four buttons that stood above the agents on Home are gone, and with them
+  their lines of standing (Brad, 2026-12-06).
 - **The bar.** The phone bar of `UI.shell` is `data-shell-chrome="header"`
-  with the page's title as its `data-shell-title` value; on Home it is
-  `masthead` instead, so the app hides it and draws no bar there. The bar row
+  with the page's title as its `data-shell-title` value; on a place's page,
+  a tab's root, it is `masthead` instead, so the app hides it and draws no
+  bar there. The bar row
   of `UI.focus` is `header` too, its title and facts marked inside it
   (`data-shell-title`, `data-shell-subtitle`). On an agent the ‹ is
   `data-shell-item="back"` and the gear `data-shell-item="action"` (Done

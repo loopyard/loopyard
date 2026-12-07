@@ -96,7 +96,7 @@ defmodule LoopyardWeb.UI.Rail do
     ~H"""
     <div class="space-y-px">
       <.link
-        :for={{key, label, to, drawing} <- places()}
+        :for={{key, label, to, drawing, _symbol} <- places()}
         navigate={to}
         aria-current={@active == key && "page"}
         class={[row_class(@active == key), "gap-3"]}

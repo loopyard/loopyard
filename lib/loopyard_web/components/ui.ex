@@ -28,8 +28,6 @@ defmodule LoopyardWeb.UI do
     default: false,
     doc: "the title is the name of the one thing the page is about"
 
-  attr :home, :boolean, default: false, doc: "this page is where a phone starts from"
-  attr :facts, :map, default: %{}, doc: "on the home page: a line under each place, by its key"
   attr :back, :string, default: nil, doc: "the page this one is inside, for the ‹ above the title"
   attr :back_label, :string, default: nil, doc: "that page's name"
 
@@ -55,13 +53,13 @@ defmodule LoopyardWeb.UI do
     <div class="flex h-page" data-shell-present={@present}>
       <.rail socket={@socket} me={@me} active={@active} />
       <div class="relative flex min-w-0 flex-1 flex-col">
-        <%!-- A phone's bar: Loopyard's name on the home page, the way back to
-        it everywhere else. It starts on the titles' edge. It lies over the
+        <%!-- A phone's bar: Loopyard's name on a place's own page (the places
+        are the bar at the foot), the way home everywhere else. It starts on the titles' edge. It lies over the
         page, which scrolls under it (`pt-bar` keeps the page's start clear). --%>
         <%!-- The native app draws its own bar in its place (`data-shell-chrome`);
-        on the home page, its root, it draws none (`masthead`). --%>
+        on a place's page, a tab's root, it draws none (`masthead`). --%>
         <header
-          data-shell-chrome={if @home, do: "masthead", else: "header"}
+          data-shell-chrome={if tabs?(assigns), do: "masthead", else: "header"}
           data-shell-title={@title || "Loopyard"}
           class={[
             "absolute inset-x-0 top-0 z-20 safe-area-top md:hidden",
@@ -70,12 +68,12 @@ defmodule LoopyardWeb.UI do
           ]}
         >
           <div class="flex min-h-14 items-center px-6">
-            <span :if={@home} class="inline-flex min-h-11 items-center gap-2">
+            <span :if={tabs?(assigns)} class="inline-flex min-h-11 items-center gap-2">
               <Brand.mark class="h-6 w-6" />
               <span class="text-lead font-semibold">Loopyard</span>
             </span>
             <.link
-              :if={!@home}
+              :if={!tabs?(assigns)}
               navigate="/"
               class="focus-ring tap-target inline-flex min-h-11 items-center gap-2"
             >
@@ -87,38 +85,12 @@ defmodule LoopyardWeb.UI do
           </div>
         </header>
         <div class="pt-bar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-bar md:pt-0 xl:flex xl:overflow-hidden">
-          <main class="min-w-0 px-3 pb-10 pt-6 md:px-6 xl:flex-1 xl:overflow-y-auto">
+          <main class={[
+            "min-w-0 px-3 pt-6 md:px-6 xl:flex-1 xl:overflow-y-auto",
+            if(tabs?(assigns), do: "pb-tabs", else: "pb-10")
+          ]}>
             <div class={@narrow && "max-w-2xl"}>
               <.flash_line flash={@flash} />
-              <%!-- A phone's home: each place as a button big enough to hit
-              without looking, with one line on how it stands. --%>
-              <nav
-                :if={@home}
-                class="grid grid-cols-2 gap-2 pb-10 md:hidden"
-                aria-label="Places"
-              >
-                <.link
-                  :for={{key, name, to, drawing} <- Enum.reject(places(), &(elem(&1, 0) == "agents"))}
-                  navigate={to}
-                  data-shell="push"
-                  class={["focus-ring flex flex-col gap-3 rounded-xl px-3 py-4", surface_link_class()]}
-                >
-                  <svg
-                    class={["h-6 w-6", tone_class(:live)]}
-                    viewBox="0 0 20 20"
-                    fill="currentColor"
-                    aria-hidden="true"
-                  >
-                    <path fill-rule="evenodd" clip-rule="evenodd" d={drawing} />
-                  </svg>
-                  <span>
-                    <span class="block text-lead font-semibold">{name}</span>
-                    <span class={["block truncate text-meta", quiet_class()]}>
-                      {@facts[key]}
-                    </span>
-                  </span>
-                </.link>
-              </nav>
               <%!-- The native app pushed this page, so its bar's ‹ is the way
               back already (`data-shell-chrome`). --%>
               <p :if={@back} data-shell-chrome="back" class="px-3 pb-2 text-meta">
@@ -154,26 +126,74 @@ defmodule LoopyardWeb.UI do
             {render_slot(@side)}
           </aside>
         </div>
+        <.tabs :if={tabs?(assigns)} active={@active} />
       </div>
     </div>
     """
   end
 
-  # Each place: its key, its name, where it is, and its drawing (20 by 20).
+  # A place's own page has the places' bar. A page inside one (it has a way
+  # back) and a page of a flow opened as a sheet have none.
+  defp tabs?(assigns), do: is_nil(assigns.back) and is_nil(assigns.present)
+
+  attr :active, :atom, required: true
+
+  # A phone's places, in a bar of glass along the bottom: each a picture, the
+  # one the page is in with its name beside it. The native app draws a bar of
+  # its own from these links (`data-shell-tabs`; it folds to the lit place
+  # while a person reads) and hides this one.
+  defp tabs(assigns) do
+    ~H"""
+    <nav data-shell-tabs aria-label="Places" class="absolute inset-x-0 bottom-0 z-20 pb-bar md:hidden">
+      <div class={[
+        "mx-3 mb-2 flex items-center justify-between rounded-full p-1 shadow-lg ring-1 ring-black/5 dark:ring-white/10",
+        glass_class()
+      ]}>
+        <.link
+          :for={{key, name, to, drawing, symbol} <- places()}
+          navigate={to}
+          data-shell-tab={key}
+          data-shell-icon={symbol}
+          aria-current={to_string(@active) == key && "page"}
+          class={[
+            "focus-ring flex h-11 min-w-11 items-center justify-center gap-2 rounded-full px-3",
+            if(to_string(@active) == key,
+              do: ["bg-black/5 font-semibold dark:bg-white/10", tone_class(:live)],
+              else: quiet_class()
+            )
+          ]}
+        >
+          <svg class="h-6 w-6 flex-none" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path fill-rule="evenodd" clip-rule="evenodd" d={drawing} />
+          </svg>
+          <span class={["text-meta", to_string(@active) != key && "sr-only"]}>{name}</span>
+        </.link>
+      </div>
+    </nav>
+    """
+  end
+
+  # Each place: its key, its name, where it is, its drawing (20 by 20), and
+  # the name of the system symbol the native app draws for it.
   @places [
     {"agents", "Overview", "/",
-     "M3 4.5A1.5 1.5 0 0 1 4.5 3h3A1.5 1.5 0 0 1 9 4.5v3A1.5 1.5 0 0 1 7.5 9h-3A1.5 1.5 0 0 1 3 7.5v-3Zm8 0A1.5 1.5 0 0 1 12.5 3h3A1.5 1.5 0 0 1 17 4.5v3A1.5 1.5 0 0 1 15.5 9h-3A1.5 1.5 0 0 1 11 7.5v-3Zm-8 8A1.5 1.5 0 0 1 4.5 11h3A1.5 1.5 0 0 1 9 12.5v3A1.5 1.5 0 0 1 7.5 17h-3A1.5 1.5 0 0 1 3 15.5v-3Zm8 0a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-3Z"},
+     "M3 4.5A1.5 1.5 0 0 1 4.5 3h3A1.5 1.5 0 0 1 9 4.5v3A1.5 1.5 0 0 1 7.5 9h-3A1.5 1.5 0 0 1 3 7.5v-3Zm8 0A1.5 1.5 0 0 1 12.5 3h3A1.5 1.5 0 0 1 17 4.5v3A1.5 1.5 0 0 1 15.5 9h-3A1.5 1.5 0 0 1 11 7.5v-3Zm-8 8A1.5 1.5 0 0 1 4.5 11h3A1.5 1.5 0 0 1 9 12.5v3A1.5 1.5 0 0 1 7.5 17h-3A1.5 1.5 0 0 1 3 15.5v-3Zm8 0a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-3Z",
+     "square.grid.2x2"},
     {"fleet", "Fleet", "/fleet",
-     "M3 11a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5Zm5.5-4a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1V7ZM14 4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2Z"},
+     "M3 11a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5Zm5.5-4a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1V7ZM14 4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2Z",
+     "chart.bar"},
     {"accounts", "Accounts", "/accounts",
-     "M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6.5 6.2c0-2.9 2.9-4.7 6.5-4.7s6.5 1.8 6.5 4.7c0 .4-.4.8-.8.8H4.3c-.4 0-.8-.4-.8-.8Z"},
+     "M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6.5 6.2c0-2.9 2.9-4.7 6.5-4.7s6.5 1.8 6.5 4.7c0 .4-.4.8-.8.8H4.3c-.4 0-.8-.4-.8-.8Z",
+     "person"},
     {"machines", "Machines", "/machines",
-     "M3.5 4A1.5 1.5 0 0 0 2 5.5v7A1.5 1.5 0 0 0 3.5 14H8v1.5H6.5a.75.75 0 0 0 0 1.5h7a.75.75 0 0 0 0-1.5H12V14h4.5a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 16.5 4h-13Z"},
+     "M3.5 4A1.5 1.5 0 0 0 2 5.5v7A1.5 1.5 0 0 0 3.5 14H8v1.5H6.5a.75.75 0 0 0 0 1.5h7a.75.75 0 0 0 0-1.5H12V14h4.5a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 16.5 4h-13Z",
+     "desktopcomputer"},
     {"ports", "Ports", "/ports",
-     "M8.5 2.75a.75.75 0 0 0-1.5 0V5h-.5A1.5 1.5 0 0 0 5 6.5V9a5 5 0 0 0 4.25 4.94v3.31a.75.75 0 0 0 1.5 0v-3.31A5 5 0 0 0 15 9V6.5A1.5 1.5 0 0 0 13.5 5H13V2.75a.75.75 0 0 0-1.5 0V5h-3V2.75Z"}
+     "M8.5 2.75a.75.75 0 0 0-1.5 0V5h-.5A1.5 1.5 0 0 0 5 6.5V9a5 5 0 0 0 4.25 4.94v3.31a.75.75 0 0 0 1.5 0v-3.31A5 5 0 0 0 15 9V6.5A1.5 1.5 0 0 0 13.5 5H13V2.75a.75.75 0 0 0-1.5 0V5h-3V2.75Z",
+     "powerplug"}
   ]
 
-  @doc "The places, in order: the rail lists them, a phone's home page shows them as buttons."
+  @doc "The places, in order: the rail lists them, a phone has them in a bar along the bottom."
   def places, do: @places
 
   attr :socket, :any, required: true
