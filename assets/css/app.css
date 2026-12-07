@@ -234,7 +234,7 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
  * own (`column-hold`), so nothing in it is laid out again on the way. Shut,
  * it is out of the reach of the keys too. No script has a hand in it. */
 [data-shell-sidebar], [data-side] {
-  overflow-x: hidden;
+  overflow: hidden;
   transition: width 0.24s cubic-bezier(0.3, 0.7, 0.2, 1), visibility 0s,
     display 0.24s allow-discrete;
 }

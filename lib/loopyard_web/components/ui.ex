@@ -230,17 +230,21 @@ defmodule LoopyardWeb.UI do
     ></button>
     <aside
       data-shell-sidebar
-      class="hidden w-72 flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top md:flex dark:bg-brand-ink-raised"
+      class="hidden w-72 flex-none bg-brand-paper-shade md:flex dark:bg-brand-ink-raised"
     >
-      {Phoenix.Component.live_render(@socket, LoopyardWeb.RailLive,
-        id: "rail",
-        container: {:div, class: "flex min-h-full w-72 flex-none flex-col"},
-        session: %{
-          "active" => @active && to_string(@active),
-          "current" => @current,
-          "me" => @me
-        }
-      )}
+      <%!-- As wide as the column whatever the column is, and the part that
+      scrolls: the column slides shut around it (app.css). --%>
+      <div class="flex w-72 flex-none flex-col overflow-y-auto overscroll-contain safe-area-top">
+        {Phoenix.Component.live_render(@socket, LoopyardWeb.RailLive,
+          id: "rail",
+          container: {:div, class: "flex min-h-full flex-col"},
+          session: %{
+            "active" => @active && to_string(@active),
+            "current" => @current,
+            "me" => @me
+          }
+        )}
+      </div>
     </aside>
     """
   end
@@ -466,11 +470,13 @@ defmodule LoopyardWeb.UI do
       <aside
         :if={@side != [] and @detail == []}
         data-side
-        class="hidden w-80 flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top xl:flex dark:bg-brand-ink-raised"
+        class="hidden w-80 flex-none bg-brand-paper-shade xl:flex dark:bg-brand-ink-raised"
       >
-        <%!-- As wide as the column whatever the column is: it slides shut
-        around this (app.css). --%>
-        <div class="w-80 flex-none">{render_slot(@side)}</div>
+        <%!-- As wide as the column whatever the column is, and the part that
+        scrolls: the column slides shut around it (app.css). --%>
+        <div class="flex w-80 flex-none flex-col overflow-y-auto overscroll-contain safe-area-top">
+          {render_slot(@side)}
+        </div>
       </aside>
       <.drawer_tab :if={@present != "sheet"} />
       <%!-- Drawn once: laid over the page on a small screen, a column of its
