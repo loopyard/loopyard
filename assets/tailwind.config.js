@@ -61,7 +61,10 @@ module.exports = {
       // Corners are tight, as on an instrument, and set here once.
       borderRadius: {
         lg: "6px",
-        xl: "8px"
+        xl: "8px",
+        // The message box: a round 44px button 10px inside it has the same
+        // centre as its corner, and it sits in a phone's own round corner.
+        "4xl": "2rem"
       },
       // The ULTRAWIDE cutover. Below it the chat's prompt bands + composer run
       // edge-to-edge of the pane (a bar touching the sides is the normal look);

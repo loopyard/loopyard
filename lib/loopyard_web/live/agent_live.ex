@@ -818,7 +818,7 @@ defmodule LoopyardWeb.AgentLive do
             edge, the same distance from each side as from the bottom. --%>
             <div
               data-dropbox
-              class="group my-2 rounded-3xl bg-white/85 md:-mx-4 p-1.5 shadow-lg shadow-black/10 ring-1 ring-black/10 backdrop-blur-md focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised/85 dark:shadow-black/40 dark:ring-white/10"
+              class="group my-2 rounded-4xl bg-white/85 md:-mx-4 p-2.5 shadow-lg shadow-black/10 ring-1 ring-black/10 backdrop-blur-md focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised/85 dark:shadow-black/40 dark:ring-white/10"
             >
               <div id="composer-box" phx-update="ignore">
                 <textarea
