@@ -182,6 +182,13 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
 @media (min-width: 768px) {
   .pb-safe { padding-bottom: max(1rem, var(--safe-bottom), var(--bar)); }
 }
+/* Under the message box. The box floats, so on a phone it sits as far from
+ * the bottom edge as from the sides (16px with its own margin), inside the
+ * home indicator's strip as Messages does, not a whole safe area above it. */
+.pb-box { padding-bottom: max(0.5rem, var(--bar)); }
+@media (min-width: 768px) {
+  .pb-box { padding-bottom: max(1rem, var(--safe-bottom), var(--bar)); }
+}
 
 /* THE NATIVE APP (Hyperkit; "The native app" in docs/loopyard-v2.md). In a
  * phone-width window the app marks the page `shell-native` and draws its own

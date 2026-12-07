@@ -647,7 +647,7 @@ defmodule LoopyardWeb.AgentLive do
           phx-change="validate"
           phx-submit="send"
           data-agent={@id}
-          class="pb-safe"
+          class="pb-box"
         >
           <div class="mx-auto max-w-3xl px-4 md:px-6">
             <div :if={@uploads.files.entries != []} class="flex flex-wrap gap-2 pt-2">
@@ -694,11 +694,12 @@ defmodule LoopyardWeb.AgentLive do
             bring its smaller radius with it. It floats over the conversation
             (`focus` keeps the foot at the bottom of what scrolls), so it is
             glass with a shadow, and the form around it has no ground. It
-            stands out past the conversation's edges on both sides, so it
-            reads as lying over the text, not as part of it. --%>
+            stands out past the conversation's edges on a wide page, so it
+            reads as lying over the text; on a phone it keeps the text's own
+            edge, the same distance from each side as from the bottom. --%>
             <div
               data-dropbox
-              class="group -mx-2 my-2 rounded-3xl bg-white/85 md:-mx-4 p-1.5 shadow-lg shadow-black/10 ring-1 ring-black/10 backdrop-blur-md focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised/85 dark:shadow-black/40 dark:ring-white/10"
+              class="group my-2 rounded-3xl bg-white/85 md:-mx-4 p-1.5 shadow-lg shadow-black/10 ring-1 ring-black/10 backdrop-blur-md focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised/85 dark:shadow-black/40 dark:ring-white/10"
             >
               <div id="composer-box" phx-update="ignore">
                 <textarea
