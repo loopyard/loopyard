@@ -657,6 +657,23 @@ defmodule LoopyardWeb.PagesTest do
     end
 
     assert has_element?(direct, ~s(#look section[data-slide="turn"]))
+
+    # The app opens it as a sheet, a page that shows only this: the
+    # conversation under it is not drawn there, and is when the page is led to it.
+    assert has_element?(direct, ~s(#items [id^="i-"]))
+
+    {:ok, sheet, _html} =
+      build_conn()
+      |> Plug.Test.init_test_session(%{"name" => "Pat"})
+      |> put_req_header("user-agent", "Mozilla/5.0 LoopyardShell/20")
+      |> live(picture)
+
+    assert has_element?(sheet, ~s(#look section#p-#{sha} img))
+    refute has_element?(sheet, ~s(#items [id^="i-"]))
+    refute has_element?(sheet, "#earlier")
+
+    sheet |> element("#close-turn") |> render_click()
+    assert has_element?(sheet, ~s(#items [id^="i-"]))
   end
 
   test "steps are counted by kind, and a stack stands as its worst step does" do

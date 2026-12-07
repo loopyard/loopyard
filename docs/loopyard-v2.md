@@ -726,7 +726,14 @@ moving over it is the browser's own scrolling. Share is in the bar, a
 plain link that says `download` (`data-share`; the app's bar draws it as
 its share sign through `data-shell-item`), pointed at the picture in view
 as it is clicked: a browser downloads the file, and the app fetches it and
-opens the system's share sheet (Save Image, Copy, AirDrop). Not done: "View in chat"
+opens the system's share sheet (Save Image, Copy, AirDrop). The app opens
+a turn or a picture as a sheet, a page of its own: there the conversation
+the sheet would lie over is not drawn at all (`alone`; the app's web views
+name themselves in the user agent, `LoopyardWeb.Shell.app?/1`), which about
+halves that page, and it is drawn if the page is led on to it. Measured on
+the demo's longest agent: 678 elements with the conversation, 187 in the
+row itself. A browser still draws both, since a wide window shows them
+side by side. Not done: "View in chat"
 from a step's own page does not mark a step that is inside a stack.
 
 **Away from the end, an arrow leads back.** The conversation follows new

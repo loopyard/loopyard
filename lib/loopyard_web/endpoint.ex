@@ -12,7 +12,7 @@ defmodule LoopyardWeb.Endpoint do
   ]
 
   socket "/live", Phoenix.LiveView.Socket,
-    websocket: [connect_info: [session: @session_options]],
+    websocket: [connect_info: [:user_agent, session: @session_options]],
     longpoll: false
 
   # Where runners dial in. The join token rides in a header, and one frame may

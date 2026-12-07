@@ -46,7 +46,17 @@ defmodule LoopyardWeb.AgentLive do
           |> assign(links: %{}, looking: nil, ports: Ports.for_agent(id))
           |> summary(view)
           |> stream_configure(:items, dom_id: &dom_id/1)
-          |> tail(view.items)
+          |> then(fn socket ->
+            # The app opens a turn or a picture as a sheet: a page of its own
+            # that shows only that. The conversation it would lie over is not
+            # drawn there, only counted, until the page is led somewhere else.
+            alone =
+              socket.assigns.live_action in [:turn, :picture] and LoopyardWeb.Shell.app?(socket)
+
+            socket
+            |> assign(alone: alone)
+            |> tail(view.items, if(alone, do: length(view.items)))
+          end)
           |> allow_upload(:files,
             # Any file. What Claude can take of it is settled when it is
             # sent (`Loopyard.Attachments`): a picture, a PDF, or text.
@@ -80,6 +90,12 @@ defmodule LoopyardWeb.AgentLive do
       end
 
     socket = assign(socket, origin: "#{scheme}://#{authority}", at: at)
+
+    # Led from a sheet's page to the conversation itself: it is drawn now.
+    socket =
+      if socket.assigns.alone and socket.assigns.live_action not in [:turn, :picture],
+        do: socket |> assign(alone: false) |> tail(Agents.view(socket.assigns.id).items),
+        else: socket
 
     # An address further back than what is on the page: the page is drawn
     # again from just before it.
@@ -720,7 +736,7 @@ defmodule LoopyardWeb.AgentLive do
       </style>
       <%!-- Reaching the top asks for the piece before (the Scroll hook presses
       this, and keeps the place); it can be pressed as well. --%>
-      <div :if={@earlier > 0} class="flex justify-center pb-4">
+      <div :if={@earlier > 0 and not @alone} class="flex justify-center pb-4">
         <.button id="earlier" phx-click="earlier" data-earlier>
           Show earlier ({@earlier} more)
         </.button>
