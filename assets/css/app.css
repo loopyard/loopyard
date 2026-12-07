@@ -221,7 +221,7 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
  * toolbar, and what scrolls starts under it. */
 @media (min-width: 768px) {
   .shell-toolbar [data-shell-chrome="header"] { display: none; }
-  .shell-toolbar .bar-band { display: block; }
+  .shell-toolbar .bar-band { display: block; box-shadow: none; border: 0; }
   .shell-toolbar .pt-bar {
     padding-top: var(--safe-top) !important;
     scroll-padding-top: var(--safe-top);
@@ -230,12 +230,35 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
 /* The columns fold from the app's toolbar. The left one is there from a
  * tablet's width and folds away. The right one is there on a wide screen
  * and folds away, and on a narrower one is brought in. */
-html.rail-folded [data-shell-sidebar] { display: none; }
+/* A column slides: its width goes to nothing and what is in it keeps its
+ * own (`column-hold`), so nothing in it is laid out again on the way. Shut,
+ * it is out of the reach of the keys too. No script has a hand in it. */
+[data-shell-sidebar], [data-side] {
+  overflow-x: hidden;
+  transition: width 0.24s cubic-bezier(0.3, 0.7, 0.2, 1), visibility 0s,
+    display 0.24s allow-discrete;
+}
+html.rail-folded [data-shell-sidebar] {
+  width: 0;
+  visibility: hidden;
+  transition: width 0.24s cubic-bezier(0.3, 0.7, 0.2, 1), visibility 0s 0.24s;
+}
 @media (min-width: 768px) and (max-width: 1279px) {
-  html.side-flip [data-side] { display: flex; }
+  html [data-side] { width: 0; }
+  html.side-flip [data-side] { display: flex; width: 20rem; }
+  @starting-style {
+    html.side-flip [data-side] { width: 0; }
+  }
 }
 @media (min-width: 1280px) {
-  html.side-flip [data-side] { display: none; }
+  html.side-flip [data-side] {
+    width: 0;
+    visibility: hidden;
+    transition: width 0.24s cubic-bezier(0.3, 0.7, 0.2, 1), visibility 0s 0.24s;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-shell-sidebar], [data-side] { transition: none !important; }
 }
 
 /* WHAT CLAUDE WRITES. One size with the rest of the conversation: prose is

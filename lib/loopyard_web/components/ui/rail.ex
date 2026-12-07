@@ -97,11 +97,12 @@ defmodule LoopyardWeb.UI.Rail do
           </span>
         </span>
         <%!-- Over the page, not in place of it: the native app shows it as
-        a popover (in the drawer a plain link would load inside the drawer). --%>
+        a sheet (in the drawer a plain link would load inside the drawer; a
+        popover hung off a Mac's toolbar title, far from this). --%>
         <a
           :if={@me}
           href="/hello"
-          data-shell="popover"
+          data-shell="sheet"
           title={"You are " <> @me <> ". Change your name"}
           class={[face_class(), "focus-ring tap-target", tone_class(:live)]}
         >

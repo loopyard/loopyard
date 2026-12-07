@@ -46,11 +46,11 @@ defmodule LoopyardWeb.PagesTest do
   test "a name is changed over the page it was opened from, and the pages open under it load again",
        %{conn: conn} do
     {:ok, view, html} = live(conn, "/fleet")
-    assert html =~ ~s(href="/hello" data-shell="popover")
+    assert html =~ ~s(href="/hello" data-shell="sheet")
 
     page = conn |> put_req_header("referer", "http://www.example.com/fleet") |> get("/hello")
     html = html_response(page, 200)
-    assert html =~ ~s(data-shell-present="popover")
+    assert html =~ ~s(data-shell-present="sheet")
     assert html =~ ~s(name="from" value="/fleet")
     refute html =~ "Saved."
 
@@ -63,7 +63,7 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "Saved."
     refute html_response(get(recycle(saved), "/hello"), 200) =~ "Saved."
     assert html =~ ~s(href="/fleet" data-shell="dismiss")
-    assert html =~ ~s(data-shell-present="popover")
+    assert html =~ ~s(data-shell-present="sheet")
 
     # A way back is only ever a path here.
     html = html_response(get(recycle(saved), "/hello?from=//elsewhere.example"), 200)

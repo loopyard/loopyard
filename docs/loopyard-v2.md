@@ -1278,7 +1278,12 @@ unseen: the left column's show and hide (`data-shell-item="sidebar"`, a
 class on `<html>`), the right column's (`data-shell-item="inspector"`: on a
 wide screen it folds away, on a narrower one it is brought in), and the plus
 for a new agent (`data-shell-toolbar="only"`, given to builds after 24,
-since older ones drew it on a phone's bar too). The message box is less
+since older ones drew it on a phone's bar too). The columns slide open
+and shut by their width alone, in CSS, with what is in them kept at its own
+width so nothing in them is laid out again; the toolbar's title starts at
+the left column's edge and follows it. The window has no line under its
+toolbar, and the bar's glass no edge. Your name opens as a sheet in the app
+(a popover hung off the toolbar's title, far from the name). The message box is less
 round from a tablet's width up (`--box-corner`): a phone's is as round as
 the phone.
 

@@ -7,12 +7,12 @@ defmodule LoopyardWeb.HelloHTML do
       class={
         [
           "mx-auto flex max-w-sm flex-col px-6",
-          # A change starts at the top of the app's popover; on a wide page
+          # A change starts at the top of the app's sheet; on a wide page
           # of its own it sits in the middle, as the first asking does.
           if(@changing, do: "py-6 md:min-h-dvh md:justify-center", else: "min-h-dvh justify-center")
         ]
       }
-      data-shell-present={@changing && "popover"}
+      data-shell-present={@changing && "sheet"}
     >
       <Brand.mark :if={!@changing} class="h-8 w-8" />
       <h1 class={["text-title font-semibold", !@changing && "pt-6"]}>
@@ -37,7 +37,7 @@ defmodule LoopyardWeb.HelloHTML do
         <div class="flex items-center gap-3">
           <.button type="submit" kind={:primary}>{if @changing, do: "Save", else: "Continue"}</.button>
           <%!-- The way out of a change, back to the page this was opened
-          from. The native app has its own (the popover's close), so there it
+          from. The native app has its own (the sheet's close), so there it
           is not drawn (`data-shell-chrome`). --%>
           <a
             :if={@changing}

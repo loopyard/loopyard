@@ -234,7 +234,7 @@ defmodule LoopyardWeb.UI do
     >
       {Phoenix.Component.live_render(@socket, LoopyardWeb.RailLive,
         id: "rail",
-        container: {:div, class: "flex min-h-full flex-col"},
+        container: {:div, class: "flex min-h-full w-72 flex-none flex-col"},
         session: %{
           "active" => @active && to_string(@active),
           "current" => @current,
@@ -468,7 +468,9 @@ defmodule LoopyardWeb.UI do
         data-side
         class="hidden w-80 flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top xl:flex dark:bg-brand-ink-raised"
       >
-        {render_slot(@side)}
+        <%!-- As wide as the column whatever the column is: it slides shut
+        around this (app.css). --%>
+        <div class="w-80 flex-none">{render_slot(@side)}</div>
       </aside>
       <.drawer_tab :if={@present != "sheet"} />
       <%!-- Drawn once: laid over the page on a small screen, a column of its
