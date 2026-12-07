@@ -537,7 +537,6 @@ defmodule LoopyardWeb.AgentLive do
       me={assigns[:me]}
       current={@id}
       present={@live_action in [:turn, :picture] && "sheet"}
-      under_rows={length(@going)}
       drop={@uploads.files.ref}
       back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/agents"}
       back_label={if @live_action == :chat, do: "Open in Loopyard", else: "Agents"}
@@ -571,10 +570,6 @@ defmodule LoopyardWeb.AgentLive do
           <span :if={@panel} class={["text-body", tone_class(:live)]}>Done</span>
         </button>
       </:action>
-      <:under>
-        <%!-- `under_rows` on the layout says how many rows this is. --%>
-        <.going base={~p"/agents/#{@id}"} going={@going} />
-      </:under>
       <%!-- On a small screen the agent's settings take the screen over; on a
       wide one they are the right column, always there. --%>
       <:cover :if={@panel}>
@@ -1266,7 +1261,12 @@ defmodule LoopyardWeb.AgentLive do
       >
         <.rows>
           <%= for task <- @going do %>
-            <.row navigate={~p"/agents/#{@id}/tasks/#{task.tool}"} data-shell="sheet" chevron>
+            <.row
+              navigate={~p"/agents/#{@id}/tasks/#{task.tool}"}
+              data-shell="sheet"
+              data-going
+              chevron
+            >
               <span class="block truncate">{task.description}</span>
               <span class={["block truncate text-meta", quiet_class()]}>{task_kind(task)}</span>
             </.row>

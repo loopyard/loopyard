@@ -889,7 +889,12 @@ gear panel and its title is "name · state".
 **Beside the side panel the middle is the conversation alone.** On a wide
 screen the agent's bar (name, state, what is running) said again what the
 right column says, so it is not drawn there. Narrower, where there is no
-right column, the bar is the name, the state and a gear, nothing more. The
+right column, the bar is the name, the state and a gear, nothing more.
+What is running inside the agent (sub-agents, background commands) is not
+listed under the bar (Brad, 2026-12-06: it sat over the conversation and
+said what the conversation already says): it is in the right column, under
+Running now, which a phone reaches by the gear, and in the conversation
+where each was started. The
 link to a message or a command at its own address is a chain icon
 (`UI.permalink`) that goes there in the same window, as a link does; it is
 not drawn on a phone either.
@@ -996,8 +1001,7 @@ What the server declares, every one of it inert in a browser:
   (`data-shell-title`, `data-shell-subtitle`). On an agent the ‹ is
   `data-shell-item="back"` (to `/agents`) and the gear
   `data-shell-item="action"` (Done while the settings are open); the
-  agent's mark is `data-shell-mark`. What is under the row (what is
-  running) stays in the page. On an iPad's wide window the app draws no
+  agent's mark is `data-shell-mark`. On an iPad's wide window the app draws no
   bar of its own: the page is its own chrome and runs to the top of the
   screen, left column included (`.wide-pt-safe` keeps the main column clear
   of the status bar).

@@ -861,7 +861,7 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "it runs in the background")
 
     # The agent's page lists what is going on inside it, each a link.
-    eventually(fn -> has_element?(view, "#going a") end, "the list of what is going on")
+    eventually(fn -> has_element?(view, "a[data-going]") end, "the list of what is going on")
     [path] = Regex.run(~r"/agents/#{agent.id}/tasks/tool_[A-Za-z0-9_]+", render(view))
 
     {:ok, task, html} = live(conn, path)
@@ -872,7 +872,7 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(task, "[data-shell-sidebar]")
     assert has_element?(task, ~s|[data-shell-present="sheet"]|)
     assert has_element?(task, ~s|a[data-shell-item="back"][data-shell="dismiss"]|)
-    assert has_element?(view, ~s|#going a[href="#{path}"][data-shell="sheet"]|)
+    assert has_element?(view, ~s|a[data-going][href="#{path}"][data-shell="sheet"]|)
     # The conversation's own way in opens it the same way.
     assert has_element?(view, ~s|#items a[href="#{path}"][data-shell="sheet"]|)
     # Its title is the agent switcher too, as the agent's name is.
@@ -899,7 +899,7 @@ defmodule LoopyardWeb.PagesTest do
       "the task's page saying it stopped"
     )
 
-    eventually(fn -> not has_element?(view, "#going a") end, "nothing going on any more")
+    eventually(fn -> not has_element?(view, "a[data-going]") end, "nothing going on any more")
   end
 
   test "a sub-agent started in the middle of a turn is listed on a page already open",
@@ -910,12 +910,12 @@ defmodule LoopyardWeb.PagesTest do
     # The agent was already working when the sub-agent started: what is going
     # on changes while its state does not.
     eventually(
-      fn -> has_element?(view, ~s|#going a[href^="/agents/#{agent.id}/tasks/tool_"]|) end,
+      fn -> has_element?(view, ~s|a[data-going][href^="/agents/#{agent.id}/tasks/tool_"]|) end,
       "the sub-agent among what is going on"
     )
 
     :ok = Loopyard.Agents.stop(agent.id)
-    eventually(fn -> not has_element?(view, "#going a") end, "nothing going on any more")
+    eventually(fn -> not has_element?(view, "a[data-going]") end, "nothing going on any more")
   end
 
   test "a watch link shows an agent and its tasks live, has nothing that writes, and can be ended",

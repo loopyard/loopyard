@@ -163,12 +163,11 @@ html:has(.h-page) { overflow: hidden; }
   body:has(.page-shade) { @apply bg-brand-paper-shade dark:bg-brand-ink-raised; }
 }
 /* A page's top bar lies over what scrolls, which shows through it, blurred.
- * The start of what scrolls is kept clear of the bar: its 56px, the safe
- * area over it, and 44px for each row under it (`--under`). Anything
- * scrolled to by name stops below it too. */
+ * The start of what scrolls is kept clear of the bar: its 56px and the safe
+ * area over it. Anything scrolled to by name stops below it too. */
 .pt-bar {
-  padding-top: calc(var(--safe-top) + 3.5rem + var(--under, 0) * 2.75rem);
-  scroll-padding-top: calc(var(--safe-top) + 3.5rem + var(--under, 0) * 2.75rem);
+  padding-top: calc(var(--safe-top) + 3.5rem);
+  scroll-padding-top: calc(var(--safe-top) + 3.5rem);
 }
 .pb-bar { padding-bottom: max(var(--safe-bottom), var(--bar)); }
 /* Opened from an iPhone's home screen there is no browser bar, yet iOS
@@ -201,8 +200,8 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
 .strip { scrollbar-width: none; }
 .strip::-webkit-scrollbar { display: none; }
 .shell-native .pt-bar {
-  padding-top: calc(var(--safe-top) + var(--under, 0) * 2.75rem);
-  scroll-padding-top: calc(var(--safe-top) + var(--under, 0) * 2.75rem);
+  padding-top: var(--safe-top);
+  scroll-padding-top: var(--safe-top);
 }
 /* What the app draws in its toolbar in every window it opens (the plus that
  * makes a new one) is not drawn again in the page. */

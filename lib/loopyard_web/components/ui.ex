@@ -13,7 +13,6 @@ defmodule LoopyardWeb.UI do
 
   import LoopyardWeb.UI.Display, only: [line_icon: 1, gear_icon: 1]
   import LoopyardWeb.UI.Look
-  import LoopyardWeb.UI.Words
 
   # --- page chrome ---
 
@@ -252,8 +251,6 @@ defmodule LoopyardWeb.UI do
   attr :follow, :boolean, default: true, doc: "keep to the newest as it arrives"
   slot :status, doc: "beside the title"
   slot :action, doc: "at the end of the bar"
-  slot :under, doc: "under the bar, still pinned"
-  attr :under_rows, :integer, default: 0, doc: "how many 44px rows `under` holds"
   slot :cover, doc: "takes the conversation's place, and the foot's, until it is closed"
   slot :inner_block, required: true
   slot :foot, doc: "pinned to the bottom"
@@ -298,8 +295,7 @@ defmodule LoopyardWeb.UI do
         says (the name, the state, what is running), so it stands down and the
         middle is the conversation alone. --%>
         <%!-- It lies over the conversation, which scrolls under it. `pt-bar`
-        keeps the start of what scrolls clear of it: the bar's own height and
-        a row for each thing under it (`under_rows`). --%>
+        keeps the start of what scrolls clear of it. --%>
         <header class={[
           "absolute inset-x-0 top-0 z-20 safe-area-top",
           glass_class(),
@@ -316,8 +312,7 @@ defmodule LoopyardWeb.UI do
           <%!-- The native app draws its own bar in this row's place
           (`data-shell-chrome`), with the back and what is at the end as its
           buttons (`data-shell-item`) and the title and facts as its words
-          (`data-shell-title`, `data-shell-subtitle`); what is under the row
-          stays. --%>
+          (`data-shell-title`, `data-shell-subtitle`). --%>
           <div
             data-shell-chrome="header"
             class="mx-auto grid min-h-14 max-w-3xl grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] items-center gap-2 px-4 md:px-6"
@@ -374,7 +369,6 @@ defmodule LoopyardWeb.UI do
               {render_slot(@action)}
             </div>
           </div>
-          {render_slot(@under)}
         </header>
         <%!-- What covers the conversation is the whole screen under the bar,
         scrolling by itself. The conversation and the message box stay in the
@@ -383,7 +377,6 @@ defmodule LoopyardWeb.UI do
         <div
           :if={@cover != []}
           id="cover"
-          style={"--under: #{@under_rows}"}
           class={[
             "pt-bar min-h-0 flex-1 overflow-y-auto overscroll-contain bg-brand-paper-shade pb-safe dark:bg-brand-ink-raised",
             @side != [] && "xl:!pt-0"
@@ -397,7 +390,6 @@ defmodule LoopyardWeb.UI do
         <div
           id="conversation"
           phx-hook={@follow && "Scroll"}
-          style={"--under: #{@under_rows}"}
           class={[
             "pt-bar min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
             @side != [] && "xl:!pt-0",
@@ -593,37 +585,6 @@ defmodule LoopyardWeb.UI do
       >
         {label}
       </button>
-    </div>
-    """
-  end
-
-  attr :base, :string, required: true, doc: "the address of the agent's page"
-  attr :going, :list, required: true
-
-  @doc """
-  The sub-agents and background commands going on inside an agent, each a
-  link to its own page. Sits under a `focus` bar, on the bar's own columns.
-  """
-  def going(assigns) do
-    ~H"""
-    <div :if={@going != []} id="going" class="">
-      <ul class="mx-auto max-w-3xl px-1 md:px-4">
-        <li :for={task <- @going}>
-          <.link
-            navigate={"#{@base}/tasks/#{task.tool}"}
-            data-shell="sheet"
-            class={["focus-ring flex min-h-11 items-center gap-1 rounded-lg text-meta", hover_class()]}
-          >
-            <span class="inline-flex min-w-11 flex-none justify-center text-brand-iris dark:text-brand-iris-bright">
-              <Brand.mark class="h-4 w-4" animated />
-            </span>
-            <span class="flex-none">{task_kind(task)}</span>
-            <span class={["min-w-0 flex-1 truncate pr-3", quiet_class()]}>
-              {task.description}
-            </span>
-          </.link>
-        </li>
-      </ul>
     </div>
     """
   end
