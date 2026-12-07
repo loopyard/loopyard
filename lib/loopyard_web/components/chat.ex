@@ -151,7 +151,8 @@ defmodule LoopyardWeb.Chat do
         <span class={["min-w-0 flex-1 truncate", quiet_class()]}>{task_line(step.task)}</span>
         <span class="flex-none text-brand-iris dark:text-brand-iris-bright">Open ›</span>
       </.link>
-      <.images :for={step <- @item.steps} images={step.images} base={@base} />
+      <%!-- What the steps made, together: one grid, not a picture a step. --%>
+      <.images images={Enum.flat_map(@item.steps, & &1.images)} base={@base} />
     </div>
     """
   end
@@ -337,18 +338,24 @@ defmodule LoopyardWeb.Chat do
   attr :base, :string, required: true
 
   # Pictures stand as they are, with no frame: a screenshot brings its own
-  # edge. One is shown whole. Several sit small in a row, on one height, so a
-  # message with five of them is still a message; each opens whole, in the row of what happened (`/pictures/:sha`).
+  # edge. One is shown whole, no taller than a few lines of the conversation.
+  # Several are packed into a grid of equal squares, each cut to fill its
+  # own, so five of them are still one message; each opens whole, in the row
+  # of what happened (`/pictures/:sha`), where a swipe goes through them.
   defp images(assigns) do
-    assigns = assign(assigns, :row, match?([_, _ | _], assigns.images))
+    assigns = assign(assigns, :grid, match?([_, _ | _], assigns.images))
 
     ~H"""
-    <div :if={@images != []} class={["mt-2", @row && "flex flex-wrap gap-2"]}>
+    <div
+      :if={@images != []}
+      data-pictures={length(@images)}
+      class={["mt-2", @grid && "grid max-w-md grid-cols-3 gap-1 sm:grid-cols-4"]}
+    >
       <.link
         :for={image <- @images}
         patch={"#{@base}/pictures/#{image.sha}"}
         data-shell="sheet"
-        class="focus-ring block rounded-lg"
+        class={["focus-ring block rounded-lg", @grid && "aspect-square"]}
       >
         <img
           src={"#{@base}/artifacts/#{image.sha}"}
@@ -358,8 +365,8 @@ defmodule LoopyardWeb.Chat do
             [
               # The picture is the link: held, it previews where it opens, and
               # words in it are not picked up as text to select.
-              "w-auto select-none rounded-lg",
-              if(@row, do: "h-32 max-w-full object-cover md:h-40", else: "max-h-[70vh] max-w-full")
+              "select-none rounded-lg ring-1 ring-black/10 dark:ring-white/10",
+              if(@grid, do: "h-full w-full object-cover", else: "max-h-80 w-auto max-w-full")
             ]
           }
         />

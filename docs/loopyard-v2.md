@@ -1246,11 +1246,13 @@ it (tick, question, stroke, bars).
 server answers the open question with the text, so a typed message is never
 held behind a card nobody clicked.
 
-**A picture has no frame.** A screenshot brings its own edge, and a border
-round a window that already casts a shadow reads as a box in a box. One
-picture is shown whole. Two or more in the same message sit small in a row,
-on one height (128px on a phone, 160px wider), and wrap; each opens whole
-(`images/1` in `Chat`).
+**Pictures are packed.** One picture is shown whole, no taller than 320px.
+Two or more are a grid of equal squares, three across on a phone and four
+wider, each cut to fill its square; each opens whole, in the row to swipe
+(`images/1` in `Chat`). What a run of steps made is one such grid for the
+run, not a picture a step: a dozen screenshots, each at full size, was a
+page of nothing else. Each has a hairline round it, since a dark picture
+on a dark page has no edge of its own.
 
 **Files dropped on an agent in the left column go to that agent.** The page
 goes to it and its message box takes them, ready to send: a bug's
