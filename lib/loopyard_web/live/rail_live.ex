@@ -104,7 +104,7 @@ defmodule LoopyardWeb.RailLive do
         sections={listed(@order, @agents, @statuses)}
         statuses={@statuses}
         current={@current}
-        beside={@switcher or @current != nil}
+        beside={@current != nil}
         add={@order == "groups"}
       />
     </nav>

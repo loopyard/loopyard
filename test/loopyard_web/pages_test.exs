@@ -132,46 +132,46 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "shop"
   end
 
-  test "the native app is told its bar and its agent switcher by the page, and a browser shows none of it",
+  test "the native app is told its bar and the agents to its left by the page, and a browser shows none of it",
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "billing"})
     other = agent(ctx, %{"name" => "website"})
 
-    # The places are tabs: one bar of them on every place's own page, the
-    # page's place lit. A place's page has no bar of the app's across the
-    # top; its masthead hides there.
+    # One section, the agents: its page is the screen to the left of
+    # whatever is open on a phone. One tab alone draws no bar.
+    tab =
+      ~s|nav[data-shell-tabs][hidden] a[href="/agents"][data-shell-tab="agents"][data-shell-root="/"][aria-current="page"]|
+
     {:ok, home, _html} = live(conn, "/")
-
-    assert has_element?(
-             home,
-             ~s|nav[data-shell-tabs] a[href="/"][data-shell-tab="agents"][aria-current="page"]|
-           )
-
-    assert has_element?(
-             home,
-             ~s|nav[data-shell-tabs] a[href="/fleet"][data-shell-tab="fleet"][data-shell-icon]:not([aria-current])|
-           )
-
-    refute has_element?(home, ~s|[data-shell-chrome="header"]|)
-    assert has_element?(home, ~s|header[data-shell-chrome="masthead"]|)
-
+    assert has_element?(home, tab)
+    assert home |> render() |> String.split("data-shell-tab=") |> length() == 2
     {:ok, fleet, _html} = live(conn, "/fleet")
+    assert has_element?(fleet, tab)
+    {:ok, chat, _html} = live(conn, "/agents/#{agent.id}")
+    assert has_element?(chat, tab)
+
+    # Home's bar is the app's: its title, a plus that makes an agent (in a
+    # wide window's toolbar too), and no copy of it in the page there.
+    assert has_element?(home, ~s|header[data-shell-chrome="header"][data-shell-title="Agents"]|)
 
     assert has_element?(
-             fleet,
-             ~s|nav[data-shell-tabs] a[data-shell-tab="fleet"][aria-current="page"]|
+             home,
+             ~s|header a[href="/agents/new"][data-shell="sheet"][data-shell-item="add"][data-shell-icon="plus"][data-shell-toolbar]|
            )
 
-    refute has_element?(fleet, ~s|[data-shell-chrome="header"]|)
-    assert has_element?(fleet, ~s|header[data-shell-chrome="masthead"]|)
+    assert has_element?(home, ~s|a.in-toolbar[href="/agents/new"]|, "New agent")
+    assert has_element?(home, ~s|header a[href="/settings"]|)
+    # An agent takes the screen's place, so the agents stay to its left.
+    assert has_element?(home, ~s|a[href="/agents/#{agent.id}"][data-shell="inline"]|)
 
-    # A conversation, a page inside a place and a sheet declare no tabs, so
-    # the app's bar goes and the message box has the bottom.
-    {:ok, chat, _html} = live(conn, "/agents/#{agent.id}")
-    refute has_element?(chat, "[data-shell-tabs]")
-    {:ok, form, _html} = live(conn, "/agents/new")
-    refute has_element?(form, "[data-shell-tabs]")
-    assert has_element?(home, ~s|a[href="/agents/#{agent.id}"][data-shell="push"]|)
+    # The settings: a phone's way to the places, each pushed.
+    {:ok, settings, _html} = live(conn, "/settings")
+
+    for place <- ~w(/fleet /accounts /machines /ports) do
+      assert has_element?(settings, ~s|main a[href="#{place}"][data-shell="push"]|)
+    end
+
+    assert has_element?(settings, ~s|main a[href="/fleet"]|, "All quiet")
 
     # A page of places is titled as the page is, and its left column is a
     # wide window's sidebar.
@@ -187,7 +187,12 @@ defmodule LoopyardWeb.PagesTest do
     bar = ~s|[data-shell-chrome="header"]|
     refute has_element?(view, bar <> "[data-shell-title]")
     assert has_element?(view, bar <> " [data-shell-title]", "billing")
-    assert has_element?(view, bar <> ~s| a[data-shell-item="back"][href="/"]|)
+    assert has_element?(view, bar <> ~s| a[data-shell-item="back"][href="/agents"]|)
+
+    assert has_element?(
+             view,
+             bar <> ~s| a[href="/agents/new"][data-shell-item="add"][data-shell-icon="plus"]|
+           )
 
     assert has_element?(
              view,
@@ -198,31 +203,26 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, ~s|button[data-shell-item="action"][data-shell-label="Done"]|)
     refute has_element?(view, ~s|button[data-shell-item="action"][data-shell-icon]|)
 
-    # The agent's name is the switcher: in the app a popover under it, kept
-    # loaded ahead, at one address for every agent so one copy serves all.
+    # The name is only a name: the agents are to the left, not under it.
     refute has_element?(view, "[data-shell-menu]")
-
-    assert has_element?(
-             view,
-             bar <>
-               ~s| a#switch[href="/agents"][data-shell="popover"][data-shell-warm] [data-shell-title]|,
-             "billing"
-           )
+    refute has_element?(view, "[data-shell-warm]")
+    refute has_element?(view, bar <> " a [data-shell-title]")
 
     {:ok, switcher, _html} = live(conn, "/agents")
-    assert has_element?(switcher, ~s|[data-shell-present="popover"]|)
+    refute has_element?(switcher, "[data-shell-present]")
     rail = find_live_child(switcher, "rail")
-    # Its top: the mark leads home, and a new agent opens as a sheet. The
-    # sound is the page's beneath.
+    # Its top: the mark leads home, a new agent opens as a sheet, and the
+    # gear leads to the settings. The sound is the page's beneath.
+    assert has_element?(rail, ~s|a#settings[href="/settings"][data-shell="push"]|)
     assert has_element?(rail, ~s|a[href="/"][aria-label="Loopyard"]|)
     assert has_element?(rail, ~s|a#new-agent[href="/agents/new"][data-shell="sheet"]|)
     refute has_element?(rail, "#sound")
     refute has_element?(rail, ~s|a[href="/fleet"]|)
 
-    # Each agent replaces the page in place: the popover lands it beneath.
+    # Each agent takes the main screen's place when chosen from the left.
     # Nothing in its address says which agent it was opened over.
     for a <- [agent, other] do
-      assert has_element?(rail, ~s|a[href="/agents/#{a.id}"][data-shell="inline"]|, a.name)
+      assert has_element?(rail, ~s|a[href="/agents/#{a.id}"][data-shell="push"]|, a.name)
     end
 
     refute has_element?(rail, "[aria-current]")
@@ -251,19 +251,18 @@ defmodule LoopyardWeb.PagesTest do
     # the flow is over.
     refute has_element?(home, "[data-shell-present]")
     refute has_element?(accounts, "[data-shell-present]")
-    # A new agent's page, where its flow lands, is pushed over home, so back
-    # from it goes home.
+    # A new agent's page, where its flow lands, takes the screen's place.
     {:ok, landing, _html} = live(conn, "/agents/" <> agent(ctx, %{"name" => "new"}).id)
-    assert has_element?(landing, ~s|[data-shell-present="push"]|)
+    refute has_element?(landing, "[data-shell-present]")
   end
 
-  test "an agent's back arrow leads home, and its name to the agents, where another is one press away",
+  test "an agent's back arrow leads to the agents, where another is one press away",
        %{conn: conn} = ctx do
     one = agent(ctx, %{"name" => "billing"})
     other = agent(ctx, %{"name" => "shop"})
     {:ok, view, _html} = live(conn, "/agents/#{one.id}")
-    assert has_element?(view, ~s|header a[href="/"][aria-label="Home"]|)
-    assert has_element?(view, ~s|header a#switch[href="/agents"]|, "billing")
+    assert has_element?(view, ~s|header a[href="/agents"][aria-label="Agents"]|)
+    refute has_element?(view, "a#switch")
 
     # The agents alone, as they are beside an agent; the places are home's.
     {:ok, column, _html} = live(conn, "/agents")
@@ -580,8 +579,12 @@ defmodule LoopyardWeb.PagesTest do
 
     # The line leads to the turn: the message that began it and every step.
     [path] = Regex.run(~r|/agents/#{agent.id}/turns/[A-Za-z0-9_-]+|, html)
+    # In the app it opens as a sheet, whose bar says Turn and closes it.
+    assert has_element?(view, ~s(#items a[href="#{path}"][data-shell="sheet"]))
     view |> element(~s(#items a[href="#{path}"])) |> render_click()
     assert_patch(view, path)
+    assert has_element?(view, ~s([data-shell-present="sheet"] [data-shell-title]), "Turn")
+    assert has_element?(view, ~s(#close-turn[data-shell="dismiss"]))
     assert has_element?(view, "#turn [data-kind=user]", "shot please")
     assert has_element?(view, "#turn [data-kind=tool] details", "Read")
     assert has_element?(view, "#turn [data-kind=text]", "here is the screenshot")
@@ -850,7 +853,7 @@ defmodule LoopyardWeb.PagesTest do
     # The conversation's own way in opens it the same way.
     assert has_element?(view, ~s|#items a[href="#{path}"][data-shell="sheet"]|)
     # Its title is the agent switcher too, as the agent's name is.
-    assert has_element?(task, ~s|a#switch[href="/agents"][data-shell="popover"][data-shell-warm]|)
+    refute has_element?(task, "a#switch")
     # What each step gave back is shown unless folded, and the choice is here.
     assert task |> element("#open-steps") |> render() =~ "Fold what each step gave back"
     task |> element("#open-steps") |> render_click()

@@ -8,6 +8,7 @@ defmodule LoopyardWeb.UI.Rail do
   use Phoenix.Component
 
   import LoopyardWeb.UI, only: [places: 0, icon_link: 1, aural_link: 1]
+  import LoopyardWeb.UI.Display, only: [gear_icon: 1]
   import LoopyardWeb.UI.Look
 
   alias LoopyardWeb.Presence
@@ -40,6 +41,20 @@ defmodule LoopyardWeb.UI.Rail do
           icon={:plus}
           data-shell="sheet"
         />
+        <.link
+          :if={@switcher}
+          id="settings"
+          navigate="/settings"
+          data-shell="push"
+          title="Settings"
+          aria-label="Settings"
+          class={[
+            "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg",
+            hover_class()
+          ]}
+        >
+          <.gear_icon class="h-6 w-6" />
+        </.link>
         <.aural_link :if={!@switcher} class="h-8 w-8" />
         <button
           :if={!@switcher}
@@ -96,7 +111,7 @@ defmodule LoopyardWeb.UI.Rail do
     ~H"""
     <div class="space-y-px">
       <.link
-        :for={{key, label, to, drawing, _symbol} <- places()}
+        :for={{key, label, to, drawing} <- places()}
         navigate={to}
         aria-current={@active == key && "page"}
         class={[row_class(@active == key), "gap-3"]}
@@ -179,15 +194,14 @@ defmodule LoopyardWeb.UI.Rail do
   attr :status, :map, required: true
   attr :on, :boolean, default: false, doc: "the page is about this agent"
 
-  attr :beside, :boolean,
-    default: false,
-    doc: "beside an agent, or in the switcher: a row replaces it"
+  attr :beside, :boolean, default: false, doc: "beside an agent: a row replaces it"
 
   @doc "An agent as a row that leads to it: its mark, its name, what it is doing."
   def agent_row(assigns) do
     ~H"""
-    <%!-- Beside an agent, or in the app's switcher, the row loads in the
-    page's place: the switcher's popover lands it on the screen beneath. --%>
+    <%!-- Beside an agent the row loads in the page's place. In the app on a
+    phone this column is the screen to the left: a row pushed from there
+    takes the main screen's place. --%>
     <.link
       navigate={"/agents/" <> @agent.id}
       aria-current={@on && "page"}

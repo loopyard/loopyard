@@ -119,6 +119,7 @@ defmodule LoopyardWeb.Chat do
       <.link
         :if={@to}
         patch={@to}
+        data-shell="sheet"
         class={[
           "focus-ring -mx-2 flex min-h-11 items-center gap-2 rounded-lg px-2 text-meta",
           hover_class()

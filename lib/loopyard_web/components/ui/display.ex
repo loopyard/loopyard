@@ -83,7 +83,9 @@ defmodule LoopyardWeb.UI.Display do
   @doc "An agent as a tile: its name and what it is doing, its folder and its account."
   def agent_tile(assigns) do
     ~H"""
-    <.tile id={@id} to={@to} title={@name} shell="push">
+    <%!-- In the app on a phone an agent takes the screen's place, so the
+    agents stay one swipe to its left; it is not a screen pushed over this. --%>
+    <.tile id={@id} to={@to} title={@name} shell="inline">
       <:state><.status status={@status} /></:state>
       <:line :if={@folder not in [nil, ""]}>
         <span class="literal block truncate">{@folder}</span>

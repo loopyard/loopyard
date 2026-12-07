@@ -11,7 +11,7 @@ defmodule LoopyardWeb.UI do
   """
   use Phoenix.Component
 
-  import LoopyardWeb.UI.Display, only: [line_icon: 1]
+  import LoopyardWeb.UI.Display, only: [line_icon: 1, gear_icon: 1]
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Words
 
@@ -35,6 +35,15 @@ defmodule LoopyardWeb.UI do
     default: nil,
     doc: "how the native app shows this page (`sheet` for every page of a flow it opens as one)"
 
+  attr :home, :boolean, default: false, doc: "this page is where a phone starts from"
+
+  attr :add, :string,
+    default: nil,
+    doc:
+      "where a new one of what the page lists is made: a plus in a phone's bar and the app's toolbar"
+
+  attr :add_label, :string, default: "New"
+
   slot :action, doc: "at the end of the title's line"
   slot :sub, doc: "under the title: what the thing is, in a line or two"
   slot :inner_block, required: true
@@ -53,13 +62,16 @@ defmodule LoopyardWeb.UI do
     <div class="flex h-page" data-shell-present={@present}>
       <.rail socket={@socket} me={@me} active={@active} />
       <div class="relative flex min-w-0 flex-1 flex-col">
-        <%!-- A phone's bar: Loopyard's name on a place's own page (the places
-        are the bar at the foot), the way home everywhere else. It starts on the titles' edge. It lies over the
-        page, which scrolls under it (`pt-bar` keeps the page's start clear). --%>
-        <%!-- The native app draws its own bar in its place (`data-shell-chrome`);
-        on a place's page, a tab's root, it draws none (`masthead`). --%>
+        <%!-- A phone's bar: Loopyard's name on the home page, with the way
+        to the settings (the places are there); the way home everywhere
+        else. It starts on the titles' edge. It lies over the page, which
+        scrolls under it (`pt-bar` keeps the page's start clear). --%>
+        <%!-- The native app draws its own bar in its place
+        (`data-shell-chrome`), titled as the page is, with the plus as its
+        button (`data-shell-item`; `data-shell-toolbar` puts it in a wide
+        window's toolbar too). --%>
         <header
-          data-shell-chrome={if tabs?(assigns), do: "masthead", else: "header"}
+          data-shell-chrome="header"
           data-shell-title={@title || "Loopyard"}
           class={[
             "absolute inset-x-0 top-0 z-20 safe-area-top md:hidden",
@@ -67,13 +79,13 @@ defmodule LoopyardWeb.UI do
             bar_shadow()
           ]}
         >
-          <div class="flex min-h-14 items-center px-6">
-            <span :if={tabs?(assigns)} class="inline-flex min-h-11 items-center gap-2">
+          <div class="flex min-h-14 items-center gap-1 px-6">
+            <span :if={@home} class="inline-flex min-h-11 items-center gap-2">
               <Brand.mark class="h-6 w-6" />
               <span class="text-lead font-semibold">Loopyard</span>
             </span>
             <.link
-              :if={!tabs?(assigns)}
+              :if={!@home}
               navigate="/"
               class="focus-ring tap-target inline-flex min-h-11 items-center gap-2"
             >
@@ -81,13 +93,36 @@ defmodule LoopyardWeb.UI do
               <Brand.mark class="h-6 w-6" />
               <span class="text-body font-semibold">Home</span>
             </.link>
-            <.aural_link class="-mr-3 ml-auto h-11 w-11" />
+            <span class="ml-auto" />
+            <.icon_link
+              :if={@add}
+              to={@add}
+              label={@add_label}
+              icon={:plus}
+              data-shell="sheet"
+              data-shell-item="add"
+              data-shell-icon="plus"
+              data-shell-label={@add_label}
+              data-shell-toolbar
+            />
+            <.link
+              :if={@home}
+              navigate="/settings"
+              title="Settings"
+              aria-label="Settings"
+              class={[
+                "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg",
+                hover_class()
+              ]}
+            >
+              <.gear_icon class="h-6 w-6" />
+            </.link>
+            <.aural_link class="-mr-3 h-11 w-11" />
           </div>
         </header>
         <div class="pt-bar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-bar md:pt-0 xl:flex xl:overflow-hidden">
           <main class={[
-            "min-w-0 px-3 pt-6 md:px-6 xl:flex-1 xl:overflow-y-auto",
-            if(tabs?(assigns), do: "pb-tabs", else: "pb-10")
+            "min-w-0 px-3 pb-10 pt-6 md:px-6 xl:flex-1 xl:overflow-y-auto"
           ]}>
             <div class={@narrow && "max-w-2xl"}>
               <.flash_line flash={@flash} />
@@ -102,10 +137,13 @@ defmodule LoopyardWeb.UI do
                 <%!-- The title takes the room it needs; what can be done sits at the
                      end of its line, or on a line of its own when there is no room. --%>
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <h1 class={[
-                    "min-w-0 grow basis-1/2 break-words font-semibold",
-                    if(@hero, do: "text-hero", else: "text-title")
-                  ]}>
+                  <h1
+                    data-shell-heading
+                    class={[
+                      "min-w-0 grow basis-1/2 break-words font-semibold",
+                      if(@hero, do: "text-hero", else: "text-title")
+                    ]}
+                  >
                     {@title}
                   </h1>
                   <div :if={@action != []} class="flex shrink-0 gap-2 whitespace-nowrap">
@@ -126,74 +164,50 @@ defmodule LoopyardWeb.UI do
             {render_slot(@side)}
           </aside>
         </div>
-        <.tabs :if={tabs?(assigns)} active={@active} />
+        <.drawer_tab />
       </div>
     </div>
     """
   end
 
-  # A place's own page has the places' bar. A page inside one (it has a way
-  # back) and a page of a flow opened as a sheet have none.
-  defp tabs?(assigns), do: is_nil(assigns.back) and is_nil(assigns.present)
-
-  attr :active, :atom, required: true
-
-  # A phone's places, in a bar of glass along the bottom: each a picture, the
-  # one the page is in with its name beside it. The native app draws a bar of
-  # its own from these links (`data-shell-tabs`; it folds to the lit place
-  # while a person reads) and hides this one.
-  defp tabs(assigns) do
+  @doc """
+  What the native app is told about getting around on a phone: one section,
+  the agents. Its page (`/agents`, the column as a page) is the screen to
+  the left of whatever is open, pulled in from the left edge or by the
+  button the app's bar wears. One tab alone draws no bar.
+  """
+  def drawer_tab(assigns) do
     ~H"""
-    <nav data-shell-tabs aria-label="Places" class="absolute inset-x-0 bottom-0 z-20 pb-bar md:hidden">
-      <div class={[
-        "mx-3 mb-2 flex items-center justify-between rounded-full p-1 shadow-lg ring-1 ring-black/5 dark:ring-white/10",
-        glass_class()
-      ]}>
-        <.link
-          :for={{key, name, to, drawing, symbol} <- places()}
-          navigate={to}
-          data-shell-tab={key}
-          data-shell-icon={symbol}
-          aria-current={to_string(@active) == key && "page"}
-          class={[
-            "focus-ring flex h-11 min-w-11 items-center justify-center gap-2 rounded-full px-3",
-            if(to_string(@active) == key,
-              do: ["bg-black/5 font-semibold dark:bg-white/10", tone_class(:live)],
-              else: quiet_class()
-            )
-          ]}
-        >
-          <svg class="h-6 w-6 flex-none" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-            <path fill-rule="evenodd" clip-rule="evenodd" d={drawing} />
-          </svg>
-          <span class={["text-meta", to_string(@active) != key && "sr-only"]}>{name}</span>
-        </.link>
-      </div>
+    <nav data-shell-tabs hidden>
+      <a
+        href="/agents"
+        data-shell-tab="agents"
+        data-shell-root="/"
+        data-shell-section="Agents"
+        data-shell-section-icon="sidebar.left"
+        aria-current="page"
+      >
+        Agents
+      </a>
     </nav>
     """
   end
 
-  # Each place: its key, its name, where it is, its drawing (20 by 20), and
-  # the name of the system symbol the native app draws for it.
+  # Each place: its key, its name, where it is, and its drawing (20 by 20).
   @places [
     {"agents", "Overview", "/",
-     "M3 4.5A1.5 1.5 0 0 1 4.5 3h3A1.5 1.5 0 0 1 9 4.5v3A1.5 1.5 0 0 1 7.5 9h-3A1.5 1.5 0 0 1 3 7.5v-3Zm8 0A1.5 1.5 0 0 1 12.5 3h3A1.5 1.5 0 0 1 17 4.5v3A1.5 1.5 0 0 1 15.5 9h-3A1.5 1.5 0 0 1 11 7.5v-3Zm-8 8A1.5 1.5 0 0 1 4.5 11h3A1.5 1.5 0 0 1 9 12.5v3A1.5 1.5 0 0 1 7.5 17h-3A1.5 1.5 0 0 1 3 15.5v-3Zm8 0a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-3Z",
-     "square.grid.2x2"},
+     "M3 4.5A1.5 1.5 0 0 1 4.5 3h3A1.5 1.5 0 0 1 9 4.5v3A1.5 1.5 0 0 1 7.5 9h-3A1.5 1.5 0 0 1 3 7.5v-3Zm8 0A1.5 1.5 0 0 1 12.5 3h3A1.5 1.5 0 0 1 17 4.5v3A1.5 1.5 0 0 1 15.5 9h-3A1.5 1.5 0 0 1 11 7.5v-3Zm-8 8A1.5 1.5 0 0 1 4.5 11h3A1.5 1.5 0 0 1 9 12.5v3A1.5 1.5 0 0 1 7.5 17h-3A1.5 1.5 0 0 1 3 15.5v-3Zm8 0a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-3Z"},
     {"fleet", "Fleet", "/fleet",
-     "M3 11a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5Zm5.5-4a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1V7ZM14 4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2Z",
-     "chart.bar"},
+     "M3 11a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5Zm5.5-4a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1V7ZM14 4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2Z"},
     {"accounts", "Accounts", "/accounts",
-     "M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6.5 6.2c0-2.9 2.9-4.7 6.5-4.7s6.5 1.8 6.5 4.7c0 .4-.4.8-.8.8H4.3c-.4 0-.8-.4-.8-.8Z",
-     "person"},
+     "M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6.5 6.2c0-2.9 2.9-4.7 6.5-4.7s6.5 1.8 6.5 4.7c0 .4-.4.8-.8.8H4.3c-.4 0-.8-.4-.8-.8Z"},
     {"machines", "Machines", "/machines",
-     "M3.5 4A1.5 1.5 0 0 0 2 5.5v7A1.5 1.5 0 0 0 3.5 14H8v1.5H6.5a.75.75 0 0 0 0 1.5h7a.75.75 0 0 0 0-1.5H12V14h4.5a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 16.5 4h-13Z",
-     "desktopcomputer"},
+     "M3.5 4A1.5 1.5 0 0 0 2 5.5v7A1.5 1.5 0 0 0 3.5 14H8v1.5H6.5a.75.75 0 0 0 0 1.5h7a.75.75 0 0 0 0-1.5H12V14h4.5a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 16.5 4h-13Z"},
     {"ports", "Ports", "/ports",
-     "M8.5 2.75a.75.75 0 0 0-1.5 0V5h-.5A1.5 1.5 0 0 0 5 6.5V9a5 5 0 0 0 4.25 4.94v3.31a.75.75 0 0 0 1.5 0v-3.31A5 5 0 0 0 15 9V6.5A1.5 1.5 0 0 0 13.5 5H13V2.75a.75.75 0 0 0-1.5 0V5h-3V2.75Z",
-     "powerplug"}
+     "M8.5 2.75a.75.75 0 0 0-1.5 0V5h-.5A1.5 1.5 0 0 0 5 6.5V9a5 5 0 0 0 4.25 4.94v3.31a.75.75 0 0 0 1.5 0v-3.31A5 5 0 0 0 15 9V6.5A1.5 1.5 0 0 0 13.5 5H13V2.75a.75.75 0 0 0-1.5 0V5h-3V2.75Z"}
   ]
 
-  @doc "The places, in order: the rail lists them, a phone has them in a bar along the bottom."
+  @doc "The places, in order: the rail lists them, and a phone's settings page all but the first."
   def places, do: @places
 
   attr :socket, :any, required: true
@@ -228,9 +242,11 @@ defmodule LoopyardWeb.UI do
   attr :title, :string, required: true
   attr :facts, :string, default: nil
 
-  attr :switch, :string,
+  attr :add, :string,
     default: nil,
-    doc: "where the title leads: the agents, to pick another from"
+    doc: "where a new one is made: a plus at the end of the bar, and in the app's toolbar"
+
+  attr :add_label, :string, default: "New"
 
   attr :flash, :map, default: %{}
   attr :follow, :boolean, default: true, doc: "keep to the newest as it arrives"
@@ -330,40 +346,33 @@ defmodule LoopyardWeb.UI do
             </div>
             <div class="min-w-0 py-1 text-center">
               <%!-- The state is short and always whole; a long name is what
-              gets cut. With somewhere to switch to, the title is the way
-              there, and a small arrow says so. --%>
-              <p :if={!@switch} class="flex items-center justify-center gap-2">
+              gets cut. --%>
+              <p class="flex items-center justify-center gap-2">
                 <span :if={@mark != []} data-shell-mark class="mr-1 flex-none">
                   {render_slot(@mark)}
                 </span>
                 <span data-shell-title class="min-w-0 truncate text-body font-semibold">{@title}</span>
                 <span :if={@status != []} class="flex-none">{render_slot(@status)}</span>
               </p>
-              <%!-- In the app the title is a button that opens the switcher
-              under it, kept loaded ahead so it shows at once (one address
-              for every agent, so one copy serves them all). --%>
-              <.link
-                :if={@switch}
-                navigate={@switch}
-                id="switch"
-                data-shell="popover"
-                data-shell-warm
-                aria-label={"#{@title}. Switch agent"}
-                class="focus-ring tap-target mx-auto flex min-h-11 max-w-full items-center justify-center gap-2 rounded-lg px-2"
-              >
-                <span :if={@mark != []} data-shell-mark class="mr-1 flex-none">
-                  {render_slot(@mark)}
-                </span>
-                <span data-shell-title class="min-w-0 truncate text-body font-semibold">{@title}</span>
-                <span :if={@status != []} class="flex-none">{render_slot(@status)}</span>
-                <.line_icon name={:down} class={["h-4 w-4", quiet_class()]} weight="2" />
-              </.link>
               <%!-- One line, cut short where it runs out: the bar keeps its height. --%>
               <p :if={@facts} data-shell-subtitle class={["truncate text-meta", quiet_class()]}>
                 {@facts}
               </p>
             </div>
-            <div class="flex items-center justify-end">{render_slot(@action)}</div>
+            <div class="flex items-center justify-end gap-1">
+              <.icon_link
+                :if={@add}
+                to={@add}
+                label={@add_label}
+                icon={:plus}
+                data-shell="sheet"
+                data-shell-item="add"
+                data-shell-icon="plus"
+                data-shell-label={@add_label}
+                data-shell-toolbar
+              />
+              {render_slot(@action)}
+            </div>
           </div>
           {render_slot(@under)}
         </header>
@@ -432,6 +441,7 @@ defmodule LoopyardWeb.UI do
       >
         {render_slot(@side)}
       </aside>
+      <.drawer_tab :if={@present != "sheet"} />
       <%!-- Drawn once: laid over the page on a small screen, a column of its
       own on a wide one, in the right column's place. --%>
       <section

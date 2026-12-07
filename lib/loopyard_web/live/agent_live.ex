@@ -491,16 +491,17 @@ defmodule LoopyardWeb.AgentLive do
       socket={@live_action != :chat && @socket}
       me={assigns[:me]}
       current={@id}
-      present={@live_action != :chat && "push"}
+      present={@live_action == :turn && "sheet"}
       under_rows={length(@going)}
       drop={@uploads.files.ref}
-      back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/"}
-      back_label={if @live_action == :chat, do: "Open in Loopyard", else: "Home"}
-      title={@agent.name}
-      switch={@live_action != :chat && ~p"/agents"}
+      back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/agents"}
+      back_label={if @live_action == :chat, do: "Open in Loopyard", else: "Agents"}
+      add={@live_action == :show && ~p"/agents/new"}
+      add_label="New agent"
+      title={if @live_action == :turn, do: "Turn", else: @agent.name}
       flash={@flash}
     >
-      <:mark>
+      <:mark :if={@live_action != :turn}>
         <% {word, tone} = status_words(@status) %>
         <.agent_mark tone={tone} label={word} />
       </:mark>
@@ -509,6 +510,7 @@ defmodule LoopyardWeb.AgentLive do
         the chat alone has no right column, so it is always here. --%>
         <%!-- In the native app its bar's button (`data-shell-item`): the gear, then Done. --%>
         <button
+          :if={@live_action != :turn}
           type="button"
           phx-click="panel"
           data-shell-item="action"
@@ -563,11 +565,13 @@ defmodule LoopyardWeb.AgentLive do
         </div>
       </:cover>
       <:detail :if={@turn}>
-        <div class="flex h-14 flex-none items-center pl-5 pr-2">
+        <%!-- In the app the turn is a sheet, whose bar says Turn and closes it. --%>
+        <div data-shell-chrome="detail" class="flex h-14 flex-none items-center pl-5 pr-2">
           <h2 class="min-w-0 flex-1 truncate text-body font-semibold">Turn</h2>
           <.link
             id="close-turn"
             patch={~p"/agents/#{@id}"}
+            data-shell="dismiss"
             aria-label="Close"
             title="Close"
             class={[

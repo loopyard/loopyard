@@ -599,7 +599,7 @@ address bar). Every page is as tall as the screen with that bar away
 what is in the flow; `app.js` returns it to the top if a phone has moved
 it for the keyboard) and never scrolls itself. Safari colours its
 own bars from the body, so a phone page that is all column (`page-shade`,
-the switcher and the phone's home) gives the body the column's colour. What
+the agents' page and the phone's home) gives the body the column's colour. What
 scrolls shows under the bar; `--bar` (`100lvh - 100dvh`, nothing where there is no such bar) is
 how much the bar covers, and `pb-safe` and `pb-bar` keep the message box and
 the end of each page clear of it. Checked in the iOS simulator's Safari.
@@ -684,11 +684,11 @@ top of the list, "Attention" or "Group", kept per person
 (`Settings`, key `agents_order:<name>`). Attention is four sections,
 each by name: Needs you (asking, stuck, offline), Working, Ready (done,
 waiting for the next word), Idle (no process). Group is the groups as
-filed, with each group's plus. The agent's name in its bar, with a small
-down arrow, opens the agent switcher (`/agents`): the column as it is beside
-an agent (the mark that leads home, the agents, no places) with a new agent
-at its top. It is one address for every agent, so it marks none as the one
-it was opened from. The back arrow leads home, where the places are.
+filed, with each group's plus. On a phone the agents are a page of their
+own (`/agents`): the column as it is beside an agent (the mark that leads
+home, a plus for a new agent, a gear for Settings, the agents, no places).
+It is one address for every agent, so it marks none as the one it was
+opened from. An agent's back arrow leads there.
 
 **On a phone the agent's settings take the screen over.** The gear in the bar
 swaps the conversation for the settings, full height, and becomes Done; the
@@ -940,10 +940,9 @@ what is already small enough.
 ## The native app
 
 Loopyard runs as an iPhone, iPad and Mac app made with
-[Hyperkit](https://github.com/gbrainio/hyperkit) (for now its branch
-`warm-popover`, until that is released). The pages stay these pages, in a
+[Hyperkit](https://github.com/gbrainio/hyperkit) (0.6.0). The pages stay these pages, in a
 web view; the frame around them (a bar over each screen with its back button
-and buttons, the agent switcher, sheets) is drawn natively from what each
+and buttons, the agents to its left, sheets) is drawn natively from what each
 page declares. The app's code is in the private repository `loopyard/apps`,
 never here. The app knows one URL of its own: the server's address, which
 the person types on its first screen (Loopyard is self-hosted, so there is
@@ -955,40 +954,43 @@ natively, and keeps what was typed in the system's credential store.
 
 What the server declares, every one of it inert in a browser:
 
-- **The places are tabs.** A place's own page (Overview, Fleet, Accounts,
-  Machines, Ports: a `UI.shell` page with no way back and no sheet) carries
-  `<nav data-shell-tabs>`, one link a place with its `data-shell-tab` and
-  `data-shell-icon`, the page's own lit (`aria-current`). On a phone the app
-  draws them as its glass bar at the foot: scrolling down folds it into the
-  lit place at the lower left, scrolling up or a tap opens it again. The
-  page ends clear of it (`pb-tabs`, `--shell-inset-bottom`). A phone's
-  browser draws the same nav itself, as a glass bar that does not fold; a
-  wider window has the left column and no bar. A conversation, a page inside
-  a place and a sheet declare no tabs, so the message box has the whole
-  bottom of an agent's screen. Agents are pushed (`data-shell="push"`). The
-  four buttons that stood above the agents on Home are gone, and with them
-  their lines of standing (Brad, 2026-12-06).
+- **The agents are the screen to the left.** Every page that is not a sheet
+  carries one hidden tab (`UI.drawer_tab`): `<nav data-shell-tabs hidden>`
+  with a single link to `/agents` that says `data-shell-root`. One tab
+  draws no bar. On a phone the app keeps `/agents` as the screen to the
+  left of whatever is open: a finger put on the left edge and slid right
+  pulls it in, and so does the button at the left of the bar. Choosing an
+  agent there puts it in the screen's place (`data-shell="inline"` beside
+  an agent, and the tiles on Home), so the agents stay one swipe away and
+  the message box has the whole bottom of the screen. There is no bar at
+  the foot and no switcher in the title (Brad, 2026-12-06: the glass bar
+  of dev.57 lasted a day).
+- **Settings holds the places.** The gear at the top of the agents leads to
+  `/settings` (`SettingsLive`): Fleet, Accounts, Machines and Ports, each a
+  row with a line of how it stands ("2 working", "3 accounts", "None
+  open"), each pushed (`data-shell="push"`) so back returns. A wide window
+  keeps the places in its left column and has no need of the page.
+- **A new agent is a plus.** `UI.shell`'s and `UI.focus`'s `add` puts a plus
+  in the bar (`data-shell-item="add"`, `data-shell-icon="plus"`,
+  `data-shell="sheet"`): on Home, on an agent and at the top of the agents.
+  It says `data-shell-toolbar`, so a wide window (an iPad, a Mac) draws it
+  in its toolbar too, and the page's own New agent button, marked
+  `in-toolbar`, is hidden there (`.shell-toolbar .in-toolbar`). In a phone's
+  browser the button is hidden below `md` and the plus in the bar stands.
 - **The bar.** The phone bar of `UI.shell` is `data-shell-chrome="header"`
-  with the page's title as its `data-shell-title` value; on a place's page,
-  a tab's root, it is `masthead` instead, so the app hides it and draws no
-  bar there. The bar row
+  with the page's title as its `data-shell-title` value, and the page's
+  `<h1>` is `data-shell-heading`: while it is on screen the app leaves the
+  bar's title blank, so the name is not said twice. The bar row
   of `UI.focus` is `header` too, its title and facts marked inside it
   (`data-shell-title`, `data-shell-subtitle`). On an agent the ‹ is
-  `data-shell-item="back"` and the gear `data-shell-item="action"` (Done
-  while the settings are open); the agent's mark is `data-shell-mark`. What
-  is under the row (what is running) stays in the page.
-- **The agent switcher.** On an agent's page and a step's page the title is
-  a link to `/agents` that says `data-shell="popover"` and
-  `data-shell-warm`: the app opens it as a popover under the title, from a
-  copy it keeps loaded and connected, so it shows at once and is as live as
-  the column. It is one address for every agent so that one copy serves
-  them all. The page is the left column itself (`RailLive` with
-  `"switcher"`): the mark leading home, New agent (a sheet), the agents with
-  their marks, no sound (the page beneath has it). It says
-  `data-shell-present="popover"`, and a row in it is `data-shell="inline"`,
-  so an agent chosen there is where the popover's flow lands: the popover
-  closes and the screen beneath loads that agent in place, so back still
-  goes Home. A watcher's pages have no title link.
+  `data-shell-item="back"` (to `/agents`) and the gear
+  `data-shell-item="action"` (Done while the settings are open); the
+  agent's mark is `data-shell-mark`. What is under the row (what is
+  running) stays in the page.
+- **A turn is a sheet.** The link under a reply to everything Claude did in
+  that turn says `data-shell="sheet"`; the turn's page says so too, is
+  titled Turn, and its close is `dismiss`. In a browser it is the column
+  beside the conversation, as before.
 - **The sidebar.** The rail's `<aside>` is `data-shell-sidebar`: on a wide
   window a link to a row in it switches the page beside it in place instead
   of opening a new screen.
@@ -1015,16 +1017,14 @@ The Mac app opens several windows, never tabs: ⌘N is a new window, and
 ⌘-click on a link opens it in one. Each window keeps its own place; all
 share one sign-in.
 
-Checked in December 2026 on an iPhone 17 Pro simulator against a demo server,
-on Hyperkit's `warm-popover`: the switcher's popover shows its page in the
-first frame of its animation (fully open about 0.2 s later); choosing an
-agent replaces the one beneath, from an agent or from inside a step's sheet,
-and back goes Home; New agent opens its sheet from it; a step opens as a
-sheet. The chosen agent shows inside the popover for a frame or two before
-the screen beneath loads it. The mark in the switcher loads Home over the
-agent rather than going back to it (Hyperkit has no way yet for a landing to
-return to the screen it names). A cold start opens Home: nothing a root page
-can say makes the app push an agent over it at launch. `pages_test.exs`
+Checked in December 2026 against a demo server. On an iPhone 17 Pro
+simulator: Home with the button for the agents, its title and the plus; the
+agents pulled in by the button and by a swipe from the left edge; an agent
+chosen there takes the screen's place; the gear leads to Settings and Fleet
+is pushed over it with a way back; the plus opens the new agent's sheet; a
+turn opens as a sheet titled Turn. On an iPad Pro 13-inch simulator: the
+left column, no bar at the foot, the plus in the toolbar. The Mac app was
+built and launched but not looked at. `pages_test.exs`
 holds the declarations. Not yet checked by hand: the password prompt, and two
 windows on a Mac.
 
@@ -1088,7 +1088,7 @@ layer is five modules, all imported for every page by `html_helpers`:
 `soft_class`, `tone_class`, `lamp_class`, and `note`, `alert`, `text_link`,
 `status`), `UI.Display` (ways of showing things: `tiles`, `tile`, `strip`,
 `add_tile`, `heading`, `rows`/`row`, `facts`, `code`, `annunciator`, `meter`,
-`line_icon`), `UI.Rail` (the left column's parts, which the agent switcher
+`line_icon`), `UI.Rail` (the left column's parts, which the agents page
 is made of too: `rail_top`, `place_list`, `agent_list`, `list_head`,
 `agent_row`; `RailLive` holds the data and composes them) and `UI.Words`
 (how numbers, times and states are worded). Left by hand, on
@@ -1133,7 +1133,7 @@ only what they were told.
 
 **Beside an agent the left column is the agents alone.** Fleet, Accounts,
 Machines and Ports are left out there, as they are from a phone's
-switcher: the column is for getting between agents. The mark at its top
+agents page (its gear leads to them): the column is for getting between agents. The mark at its top
 leads home, where the places are, and on those pages the column lists them
 as before.
 

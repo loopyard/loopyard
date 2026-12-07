@@ -416,12 +416,17 @@ defmodule LoopyardWeb.AgentsLive do
       me={assigns[:me]}
       flash={@flash}
       title="Agents"
+      home
+      add={if @accounts == [], do: ~p"/accounts/new", else: ~p"/agents/new"}
+      add_label={if @accounts == [], do: "Add an account", else: "New agent"}
     >
       <:action>
+        <%!-- A phone has it as the plus in its bar, and the app in its
+        toolbar (`in-toolbar` hides this one there). --%>
         <.link
           navigate={if @accounts == [], do: ~p"/accounts/new", else: ~p"/agents/new"}
           data-shell="sheet"
-          class={button_class(:primary)}
+          class={[button_class(:primary), "in-toolbar max-md:hidden"]}
         >
           {if @accounts == [], do: "Add an account", else: "New agent"}
         </.link>

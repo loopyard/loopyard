@@ -1,13 +1,13 @@
 defmodule LoopyardWeb.RailPageLive do
   @moduledoc """
-  The agents, as a page of their own: the switcher an agent's name opens.
+  The agents, as a page of their own: where a phone goes to pick another.
   It is the left column as it stands beside an agent (the mark that leads
-  home, a new agent, every agent with what it is doing), at one address for
-  every agent, so the native app keeps one copy of it loaded and shows it
-  at once under the name (Hyperkit's `data-shell-warm`). That is also why
-  it marks no agent as the one you came from: nothing in its address says
-  which. On a wider screen the column is already beside every page; here it
-  stands at its usual width beside a line saying what to do.
+  home, a new agent, the settings, every agent with what it is doing). In
+  the native app on a phone it is the screen to the left of whatever is
+  open, pulled in from the left edge (`UI.drawer_tab`): one address for
+  every agent, so it marks none as the one you came from. On a wider screen
+  the column is already beside every page; here it stands at its usual
+  width beside a line saying what to do.
   """
   use LoopyardWeb, :live_view
 
@@ -17,9 +17,7 @@ defmodule LoopyardWeb.RailPageLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <%!-- In the app a popover under the agent's name: an agent chosen in it
-    is where the popover lands, loaded in place of the one beneath. --%>
-    <div class="page-shade flex h-page" data-shell-present="popover">
+    <div class="page-shade flex h-page">
       <aside class="flex w-full flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade pb-bar safe-area-top md:w-72 dark:bg-brand-ink-raised">
         {live_render(@socket, LoopyardWeb.RailLive,
           id: "rail",
