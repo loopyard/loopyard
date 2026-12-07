@@ -282,22 +282,23 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
 /* The arrow back to the latest shows only while the reader is away from it. */
 [data-away] [data-bottom] { display: inline-flex; }
 
-/* A file held over the conversation: LiveView marks the drop target while a
- * drag hovers it, and this says what a drop does. */
-.phx-drop-target-active {
-  position: relative;
+/* A file held over the conversation: LiveView marks the drop target (the
+ * whole middle column) while a drag hovers it. Only the message box answers,
+ * so the conversation stays readable: the box takes the accent and says what
+ * a drop does. */
+.phx-drop-target-active [data-dropbox] {
+  box-shadow: 0 0 0 2px #7c3aed, 0 10px 15px -3px rgb(124 58 237 / 0.25);
 }
-.phx-drop-target-active::after {
-  content: "Drop files to attach them to your next message";
-  @apply pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-xl text-lead font-semibold;
+.phx-drop-target-active [data-dropbox]::before {
+  content: "Drop to attach to your next message";
+  @apply block px-2.5 pt-2 text-meta font-semibold;
   color: #7c3aed;
-  outline: 2px dashed #7c3aed;
-  background-color: rgb(255 255 255 / 0.85);
 }
 @media (prefers-color-scheme: dark) {
-  .phx-drop-target-active::after {
-    background-color: rgb(20 20 24 / 0.85);
+  .phx-drop-target-active [data-dropbox] {
+    box-shadow: 0 0 0 2px #a78bfa, 0 10px 15px -3px rgb(167 139 250 / 0.25);
   }
+  .phx-drop-target-active [data-dropbox]::before { color: #a78bfa; }
 }
 
 /* A gauge: a bar marked in tenths. The marks are cut out of the bar and its

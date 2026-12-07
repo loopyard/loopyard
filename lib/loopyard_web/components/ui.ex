@@ -255,11 +255,9 @@ defmodule LoopyardWeb.UI do
     own. Each column scrolls by itself; the window never does. --%>
     <div class="relative flex h-page" data-shell-present={@present}>
       <.rail :if={@socket} socket={@socket} me={@me} current={@current} />
-      <%!-- LiveView marks the place a file is being dragged over; the ring says "here". --%>
-      <div
-        phx-drop-target={@drop}
-        class="relative flex min-w-0 flex-1 flex-col [&.phx-drop-target-active]:ring-2 [&.phx-drop-target-active]:ring-inset [&.phx-drop-target-active]:ring-brand-iris/50"
-      >
+      <%!-- The whole column takes a dropped file; only the message box
+      lights up while one is held over it (`[data-dropbox]` in app.css). --%>
+      <div phx-drop-target={@drop} class="relative flex min-w-0 flex-1 flex-col">
         <%!-- Beside a right column the bar would say again what that column
         says (the name, the state, what is running), so it stands down and the
         middle is the conversation alone. --%>
