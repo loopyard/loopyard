@@ -23,8 +23,8 @@ defmodule Loopyard.CLI do
   Loopyard #{@version}: Claude Code agents on your machines and accounts, from one page.
 
   Usage:
-    loopyard [--port 4040] [--bind ADDRESS | --lan] [--path DIR ...] [--ports 4100-4199] [--home DIR]
-    loopyard server start [--port 4040] [--bind ADDRESS | --lan] [--path DIR ...] [--ports 4100-4199] [--home DIR]
+    loopyard [--port 4040] [--bind ADDRESS | --lan] [--url URL] [--path DIR ...] [--ports 4100-4199] [--home DIR]
+    loopyard server start [--port 4040] [--bind ADDRESS | --lan] [--url URL] [--path DIR ...] [--ports 4100-4199] [--home DIR]
     loopyard server stop [--agents] [--home DIR]
     loopyard server password [--home DIR]
     loopyard server install [--port 4040] [--bind ADDRESS] [--path DIR ...] [--home DIR]
@@ -52,6 +52,11 @@ defmodule Loopyard.CLI do
       --ports FROM-TO where Loopyard gives each dev server an agent registers
                       a port of its own (default 4100-4199), on the address
                       it listens on. They are as open as Loopyard itself.
+      --url URL       the address people open Loopyard at, when something in
+                      front of it (a proxy that speaks https for it) gives it
+                      a different one than it listens on, such as
+                      https://loopyard.example.com. Pages opened at any other
+                      address then load but stay disconnected.
       --home DIR      where accounts, machines and conversations are kept
                       (default ~/.loopyard2)
 
@@ -90,10 +95,28 @@ defmodule Loopyard.CLI do
     home: :string,
     lan: :boolean,
     path: :keep,
-    ports: :string
+    ports: :string,
+    url: :string
   ]
 
   def usage, do: @usage
+
+  @doc """
+  The origin of a `--url`: its scheme, host and port, which is what a browser
+  names when a page of it opens the live connection.
+  """
+  def origin(text) do
+    case URI.parse(text) do
+      %URI{scheme: scheme, host: host, port: port}
+      when scheme in ["http", "https"] and is_binary(host) and host != "" ->
+        {:ok,
+         "#{scheme}://#{host}" <> if(port == URI.default_port(scheme), do: "", else: ":#{port}")}
+
+      _ ->
+        :error
+    end
+  end
+
   def version, do: @version
 
   @doc "The words after `loopyard`, or nil when Loopyard was not started as a command."
@@ -140,10 +163,21 @@ defmodule Loopyard.CLI do
 
   defp check(command, opts) do
     cond do
-      opts[:port] && opts[:port] not in 1..65_535 -> {:error, "--port must be from 1 to 65535."}
-      opts[:bind] && address(opts[:bind]) == :error -> {:error, bad_address(opts[:bind])}
-      opts[:ports] && ports(opts[:ports]) == :error -> {:error, bad_ports(opts[:ports])}
-      true -> paths(command, opts)
+      opts[:port] && opts[:port] not in 1..65_535 ->
+        {:error, "--port must be from 1 to 65535."}
+
+      opts[:bind] && address(opts[:bind]) == :error ->
+        {:error, bad_address(opts[:bind])}
+
+      opts[:ports] && ports(opts[:ports]) == :error ->
+        {:error, bad_ports(opts[:ports])}
+
+      opts[:url] && origin(opts[:url]) == :error ->
+        {:error,
+         "--url takes an address such as https://loopyard.example.com, not #{opts[:url]}."}
+
+      true ->
+        paths(command, opts)
     end
   end
 

@@ -182,7 +182,11 @@ defmodule Loopyard.Application do
         Keyword.merge(Application.get_env(:loopyard, LoopyardWeb.Endpoint, []),
           http: [ip: ip, port: port],
           secret_key_base: secret_key_base(),
-          check_origin: :conn,
+          # The live connection is taken only from a page of this server:
+          # the address it was reached at, or the one `--url` names when a
+          # proxy in front gives it another (the server sees plain http on
+          # its own port there, the browser https on the proxy's).
+          check_origin: origins(opts[:url]),
           server: true
         )
       )
@@ -286,6 +290,13 @@ defmodule Loopyard.Application do
 
   # Said here, in a sentence, so that a port in use is not a page of crash
   # report.
+  defp origins(nil), do: :conn
+
+  defp origins(url) do
+    {:ok, origin} = CLI.origin(url)
+    [origin]
+  end
+
   defp free(ip, port) do
     family = if tuple_size(ip) == 8, do: [:inet6], else: []
 

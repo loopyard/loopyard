@@ -1440,7 +1440,7 @@ agent, send it a message.
 
 | Command | |
 |---|---|
-| `loopyard server start` | run it here. `--port 4040`; `--home ~/.loopyard2` (accounts, tokens, machines, every agent's record); `--bind ADDRESS` to let other devices in; `--ports 4100-4199` where agents' dev servers get a port of Loopyard's own |
+| `loopyard server start` | run it here. `--port 4040`; `--home ~/.loopyard2` (accounts, tokens, machines, every agent's record); `--bind ADDRESS` to let other devices in; `--url URL` the address people open it at when a proxy in front speaks https for it (the live connection is taken only from pages of that address); `--ports 4100-4199` where agents' dev servers get a port of Loopyard's own |
 | `loopyard server stop` | stop it. Agents keep working and are there when it starts again; `--agents` stops them too |
 | `loopyard server install` | keep it running on this Mac: now, at every login, and again if it ends. Takes the flags of `server start`. After that `server stop` starts it afresh, which is how a new file is taken up; its log is `~/.loopyard2/server.log` |
 | `loopyard server uninstall` | stop it and no longer start it at login |

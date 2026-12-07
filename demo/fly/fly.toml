@@ -1,0 +1,18 @@
+# The public demo of Loopyard, for people (and App Review) to try the apps
+# against. Made-up work, a scripted stand-in for Claude, no tokens, no
+# password. It stops when idle and starts fresh each time.
+app = "loopyard-demo"
+primary_region = "sjc"
+kill_signal = "SIGTERM"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+[[vm]]
+  memory = "1gb"
+  cpu_kind = "shared"
+  cpus = 1

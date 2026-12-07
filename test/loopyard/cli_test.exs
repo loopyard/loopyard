@@ -33,6 +33,15 @@ defmodule Loopyard.CLITest do
     assert CLI.parse(~w(server start)) == {:server, []}
   end
 
+  test "behind a proxy it is told the address people open it at" do
+    assert {:server, opts} = CLI.parse(~w(server start --url https://yard.example.com/))
+    assert opts[:url] == "https://yard.example.com/"
+    assert CLI.origin("https://yard.example.com/") == {:ok, "https://yard.example.com"}
+    assert CLI.origin("http://yard.example.com:8443/x") == {:ok, "http://yard.example.com:8443"}
+    assert {:error, text} = CLI.parse(~w(server start --url yard.example.com))
+    assert text =~ "--url"
+  end
+
   test "a flag it does not know, a bad port or a bad address is said, not guessed at" do
     assert {:error, text} = CLI.parse(~w(server start --prot 8080))
     assert text =~ "--prot"

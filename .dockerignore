@@ -1,0 +1,12 @@
+.git
+_build
+deps
+dist
+shots
+.claude
+**/node_modules
+**/__pycache__
+runner/_build
+runner/deps
+packages/*/_build
+packages/*/deps
