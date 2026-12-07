@@ -634,12 +634,24 @@ defmodule LoopyardWeb.AgentLive do
             phx-mounted={slide.id == @look.here && JS.dispatch("loopyard:show")}
             class="w-full flex-none snap-center overflow-y-auto overscroll-y-contain"
           >
-            <div :if={slide.kind == :picture} class="flex h-full items-center justify-center p-3">
-              <img
-                src={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
-                alt="Image from the conversation"
-                class="max-h-full max-w-full rounded-lg object-contain"
-              />
+            <div :if={slide.kind == :picture} class="flex h-full flex-col items-center gap-3 p-3">
+              <div class="flex min-h-0 w-full flex-1 items-center justify-center">
+                <img
+                  src={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
+                  alt="Image from the conversation"
+                  class="max-h-full max-w-full rounded-lg object-contain"
+                />
+              </div>
+              <%!-- A link that downloads, as a link does. The app takes the file
+              and opens the system's share sheet (Save Image, AirDrop). --%>
+              <a
+                href={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
+                download={"loopyard-" <> String.slice(slide.sha, 0, 8)}
+                data-save
+                class={button_class()}
+              >
+                Save
+              </a>
             </div>
             <%!-- Every step, drawn as itself. Ids differ from the conversation's,
             which holds the same items stacked. --%>

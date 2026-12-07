@@ -717,7 +717,10 @@ swipe (`#look`, CSS scroll snap, no script beyond bringing the opened one
 into view): the turns and the pictures around the opened one, six each
 way, in the order they happened, with Earlier and Later at the ends. A
 picture in a message opens the same row at `/agents/:id/pictures/:sha`
-(`:picture`), so a swipe left or right goes through what happened. Not done: "View in chat"
+(`:picture`), so a swipe left or right goes through what happened. Under a
+picture is Save, a plain link that says `download`: a browser downloads
+the file, and the app fetches it and opens the system's share sheet (Save
+Image, Copy, AirDrop). Not done: "View in chat"
 from a step's own page does not mark a step that is inside a stack.
 
 **Away from the end, an arrow leads back.** The conversation follows new
