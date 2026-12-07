@@ -720,9 +720,11 @@ into view): the turns and the pictures around the opened one, six each
 way, in the order they happened, with Earlier and Later at the ends. A
 picture in a message opens the same row at `/agents/:id/pictures/:sha`
 (`:picture`), so a swipe left or right goes through what happened. A
-picture's slide is the picture alone (`data-zoom`): two fingers, a
-trackpad's pinch or two clicks make it larger, as its layout size, so
-moving over it is the browser's own scrolling. Share is in the bar, a
+picture's slide is the picture alone (`data-zoom`), fitted and with its
+edge drawn (a dark picture on a dark page has none): two taps, two
+fingers, a trackpad's pinch or two clicks make it larger, as its layout
+size, so moving over it is the browser's own scrolling. While two fingers
+are down nothing else scrolls, the row included. Share is in the bar, a
 plain link that says `download` (`data-share`; the app's bar draws it as
 its share sign through `data-shell-item`), pointed at the picture in view
 as it is clicked: a browser downloads the file, and the app fetches it and

@@ -332,10 +332,17 @@ const zoom = (box, to, x, y) => {
   box.scrollTop += now.top + (y - was.top) / was.height * now.height - y
 }
 const spread = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)
-let pinch = null
+// While two fingers are down nothing scrolls by itself, the row of slides
+// included: a finger that landed first would otherwise drag the page about
+// under the pinch.
+const still = (box, on) => [box, box.closest("#look")].forEach(el => el && (el.style.overflow = on ? "hidden" : ""))
+let pinch = null, tap = null, tapped = null
 addEventListener("touchstart", e => {
-  const box = e.touches.length == 2 && e.target.closest("[data-zoom]")
-  pinch = box ? {box, spread: spread(e.touches), zoom: box.zoom || 1} : null
+  const box = e.target.closest("[data-zoom]"), t = e.touches
+  if (pinch) still(pinch.box, false)
+  pinch = box && t.length == 2 ? {box, spread: spread(t), zoom: box.zoom || 1} : null
+  if (pinch) still(box, true)
+  tap = box && t.length == 1 ? {box, x: t[0].clientX, y: t[0].clientY, at: e.timeStamp} : null
 }, {passive: true})
 addEventListener("touchmove", e => {
   if (!pinch || e.touches.length != 2) return
@@ -343,13 +350,28 @@ addEventListener("touchmove", e => {
   const t = e.touches
   zoom(pinch.box, pinch.zoom * spread(t) / pinch.spread, (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2)
 }, {passive: false})
+// Two taps in one place: larger there, or back to the whole picture.
+const ended = e => {
+  if (pinch) { still(pinch.box, false); pinch = null }
+  const t = e.changedTouches[0], was = tap
+  tap = null
+  if (!was || e.type != "touchend" || e.timeStamp - was.at > 300 || Math.hypot(t.clientX - was.x, t.clientY - was.y) > 10) return
+  if (tapped && e.timeStamp - tapped.at < 350 && Math.hypot(t.clientX - tapped.x, t.clientY - tapped.y) < 40) {
+    e.preventDefault()
+    zoom(was.box, was.box.zoom ? 1 : 3, t.clientX, t.clientY)
+    tapped = null
+  } else tapped = {x: t.clientX, y: t.clientY, at: e.timeStamp}
+}
+addEventListener("touchend", ended, {passive: false})
+addEventListener("touchcancel", ended)
 addEventListener("wheel", e => {
   const box = e.ctrlKey && e.target.closest("[data-zoom]")
   if (!box) return
   e.preventDefault()
   zoom(box, (box.zoom || 1) * Math.exp(-e.deltaY / 100), e.clientX, e.clientY)
 }, {passive: false})
+// A mouse's two clicks; a finger's two taps were taken above.
 addEventListener("dblclick", e => {
   const box = e.target.closest("[data-zoom]")
-  if (box) zoom(box, box.zoom ? 1 : 2.5, e.clientX, e.clientY)
+  if (box && !matchMedia("(pointer: coarse)").matches) zoom(box, box.zoom ? 1 : 3, e.clientX, e.clientY)
 })

@@ -687,7 +687,7 @@ defmodule LoopyardWeb.AgentLive do
               <img
                 src={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
                 alt="Image from the conversation"
-                class="m-auto max-h-full max-w-full rounded-lg object-contain"
+                class="m-auto max-h-full max-w-full rounded-lg object-contain ring-1 ring-black/10 dark:ring-white/10"
               />
             </div>
             <%!-- Every step, drawn as itself. Ids differ from the conversation's,
