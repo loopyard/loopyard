@@ -355,6 +355,7 @@ defmodule LoopyardWeb.Chat do
         :for={image <- @images}
         patch={"#{@base}/pictures/#{image.sha}"}
         data-shell="sheet"
+        data-shell-share={"#{@base}/artifacts/#{image.sha}"}
         class={["focus-ring block rounded-lg", @grid && "aspect-square"]}
       >
         <img

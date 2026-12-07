@@ -633,6 +633,13 @@ defmodule LoopyardWeb.PagesTest do
     # turn that made it.
     [_, sha] = Regex.run(~r|/agents/#{agent.id}/pictures/([0-9a-f]{64})|, render(direct))
     picture = ~p"/agents/#{agent.id}/pictures/#{sha}"
+
+    # Held in the app, the picture's link offers its file to share.
+    assert has_element?(
+             direct,
+             ~s|a[href="#{picture}"][data-shell-share="/agents/#{agent.id}/artifacts/#{sha}"]|
+           )
+
     assert has_element?(direct, ~s(#items a[href="#{picture}"][data-shell="sheet"] img))
     direct |> element(~s(#items a[href="#{picture}"])) |> render_click()
     assert_patch(direct, picture)
@@ -717,7 +724,12 @@ defmodule LoopyardWeb.PagesTest do
     assert get_resp_header(image, "x-content-type-options") == ["nosniff"]
     assert <<0x89, "PNG", _::binary>> = image.resp_body
 
+    # Saved or shared, it has a short name with its kind's ending.
     sha = Path.basename(path)
+
+    assert get_resp_header(image, "content-disposition") ==
+             [~s|inline; filename="loopyard-#{String.slice(sha, 0, 8)}.png"|]
+
     other = agent(ctx)
     assert get(conn, ~p"/agents/#{other.id}/artifacts/#{sha}").status == 404
     assert get(conn, ~p"/agents/#{agent.id}/artifacts/#{String.duplicate("0", 64)}").status == 404

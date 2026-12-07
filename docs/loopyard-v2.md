@@ -1260,6 +1260,12 @@ run, not a picture a step: a dozen screenshots, each at full size, was a
 page of nothing else. Each has a hairline round it, since a dark picture
 on a dark page has no edge of its own.
 
+**A picture held in the app pops out.** The link says which file it stands
+for (`data-shell-share`, the artifact's address), so the preview Hyperkit
+lifts under a finger has two things under it: Open, which is the viewer,
+and Share, which hands the file to the system's share sheet without opening
+anything. In a browser a held picture is the browser's own business.
+
 **Files dropped on an agent in the left column go to that agent.** The page
 goes to it and its message box takes them, ready to send: a bug's
 screenshot goes to the agent it is for without opening it first. Dropped on
