@@ -1201,6 +1201,12 @@ agents page (its gear leads to them): the column is for getting between agents. 
 leads home, where the places are, and on those pages the column lists them
 as before.
 
+**The week is at the top of the left column.** Under the top row, on every
+page and in the app's drawer: what is left of the week across every
+account and the pool's bar, one stretch per account (`week/1`, which shares
+`pool_bar` with the agent's own pool). It leads to the accounts, and is
+kept current by the accounts' own announcements. Not drawn with no account.
+
 **What is true everywhere sits at the top of the left column.** Sound, your
 own initial (the way to change your name) and the initials of anyone else who
 has this Loopyard open, each saying which agent they are on. Alone, only your

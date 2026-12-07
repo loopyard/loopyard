@@ -423,6 +423,86 @@ defmodule LoopyardWeb.UI.Display do
   end
 
   attr :accounts, :list, required: true, doc: "every account there is"
+  attr :rest, :global
+
+  @doc """
+  The week across every account, at a glance: what is left, and the pool's
+  bar. A link to the accounts, for the top of the rail.
+  """
+  def week(assigns) do
+    assigns = assign(assigns, parts: pool_parts(assigns.accounts))
+
+    ~H"""
+    <.link
+      :if={@parts != []}
+      navigate="/accounts"
+      data-week
+      class={["focus-ring mb-2 block rounded-lg py-2", hover_class()]}
+      {@rest}
+    >
+      <.pool_bar parts={@parts} />
+    </.link>
+    """
+  end
+
+  attr :parts, :list, required: true, doc: "from `pool_parts/1`"
+
+  # What is left of the week, and a bar with one stretch per account filled
+  # as far as that account is used.
+  defp pool_bar(assigns) do
+    known = Enum.filter(assigns.parts, & &1.used)
+    left = known != [] && 1 - Enum.sum(Enum.map(known, & &1.used)) / length(known)
+    assigns = assign(assigns, left: left, known: length(known))
+
+    ~H"""
+    <p class="flex items-baseline gap-3 px-3">
+      <span class="placard min-w-0 flex-1 truncate">
+        The week, {length(@parts)} {if length(@parts) == 1, do: "account", else: "accounts"}
+      </span>
+      <span class="whitespace-nowrap text-meta">
+        {if @left, do: "#{percent(@left)}% left", else: "–"}
+      </span>
+    </p>
+    <div
+      class="mx-3 mt-1.5 flex h-1.5 gap-0.5"
+      role="img"
+      aria-label={
+        if @left,
+          do: "#{percent(@left)}% of the week left across #{@known} accounts",
+          else: "Not read yet"
+      }
+    >
+      <div
+        :for={part <- @parts}
+        class="gauge h-full flex-1 overflow-hidden bg-black/10 dark:bg-white/15"
+        title={part.account.name}
+      >
+        <div
+          :if={part.used}
+          class={["h-full", lamp_class(part.tone)]}
+          style={"width: #{percent(part.used)}%"}
+        >
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  defp pool_parts(accounts) do
+    Enum.map(accounts, fn account ->
+      week = Enum.find(Loopyard.Accounts.windows(account), &(&1.name == "seven_day"))
+      out = Loopyard.Accounts.out?(account)
+
+      %{
+        account: account,
+        used: if(out, do: 1.0, else: week && min(max(week.used, 0.0), 1.0)),
+        out: out,
+        tone: if(out, do: :bad, else: week && window_tone(week))
+      }
+    end)
+  end
+
+  attr :accounts, :list, required: true, doc: "every account there is"
   attr :current, :any, default: nil, doc: "the id of the account in use here"
 
   @doc """
@@ -431,56 +511,11 @@ defmodule LoopyardWeb.UI.Display do
   each account as a row that leads to its page.
   """
   def pool(assigns) do
-    parts =
-      Enum.map(assigns.accounts, fn account ->
-        week = Enum.find(Loopyard.Accounts.windows(account), &(&1.name == "seven_day"))
-        out = Loopyard.Accounts.out?(account)
-
-        %{
-          account: account,
-          used: if(out, do: 1.0, else: week && min(max(week.used, 0.0), 1.0)),
-          out: out,
-          tone: if(out, do: :bad, else: week && window_tone(week))
-        }
-      end)
-
-    known = Enum.filter(parts, & &1.used)
-
-    left =
-      known != [] && 1 - Enum.sum(Enum.map(known, & &1.used)) / length(known)
-
-    assigns = assign(assigns, parts: parts, left: left, known: length(known))
+    assigns = assign(assigns, parts: pool_parts(assigns.accounts))
 
     ~H"""
     <div data-pool>
-      <p class="flex items-baseline gap-3 px-3">
-        <span class="placard min-w-0 flex-1 truncate">The week, {length(@parts)} accounts</span>
-        <span class="whitespace-nowrap text-meta">
-          {if @left, do: "#{percent(@left)}% left", else: "–"}
-        </span>
-      </p>
-      <div
-        class="mx-3 mt-1.5 flex h-1.5 gap-0.5"
-        role="img"
-        aria-label={
-          if @left,
-            do: "#{percent(@left)}% of the week left across #{@known} accounts",
-            else: "Not read yet"
-        }
-      >
-        <div
-          :for={part <- @parts}
-          class="gauge h-full flex-1 overflow-hidden bg-black/10 dark:bg-white/15"
-          title={part.account.name}
-        >
-          <div
-            :if={part.used}
-            class={["h-full", lamp_class(part.tone)]}
-            style={"width: #{percent(part.used)}%"}
-          >
-          </div>
-        </div>
-      </div>
+      <.pool_bar parts={@parts} />
       <.rows class="mt-2">
         <.row :for={part <- @parts} navigate={"/accounts/#{part.account.id}"} chevron>
           <span class="block truncate">

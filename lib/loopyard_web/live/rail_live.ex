@@ -19,6 +19,7 @@ defmodule LoopyardWeb.RailLive do
 
     if connected?(socket) do
       Agents.subscribe()
+      Loopyard.Accounts.subscribe()
       Presence.subscribe()
       if me, do: Presence.here(me, session["current"])
     end
@@ -33,7 +34,10 @@ defmodule LoopyardWeb.RailLive do
 
   defp refresh(socket) do
     agents = Agents.list()
-    assign(socket, agents: agents, statuses: Map.new(agents, &{&1.id, Agents.status(&1)}))
+
+    socket
+    |> assign(agents: agents, statuses: Map.new(agents, &{&1.id, Agents.status(&1)}))
+    |> assign(accounts: Loopyard.Accounts.list())
   end
 
   # A change worth hearing is sent to the browser, which plays it if sound is
@@ -95,6 +99,9 @@ defmodule LoopyardWeb.RailLive do
         switcher={@switcher}
         add={@current != nil}
       />
+      <%!-- How much of the week is left, across every account: seen whenever
+      the column is, and a way to the accounts. --%>
+      <.week accounts={@accounts} data-shell={(@switcher || @current) && "push"} />
       <.place_list :if={!@switcher and !@current} active={@active} />
       <%!-- Two ways to list the agents: whoever needs a person first, or under
       the groups they were filed in. --%>
