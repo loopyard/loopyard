@@ -175,6 +175,11 @@ html:has(.h-page) { overflow: hidden; }
  * does not tell CSS it is an app. `app.js` marks the page (`html.app`, from
  * `navigator.standalone`), and the page is then pinned to the window's own
  * edges with only the device's safe areas to clear. */
+/* The native app is marked the same way, by the server (the root layout):
+ * its web view ends where the keyboard begins, and on some iOS versions the
+ * large viewport does not shrink with it, so `--bar` became the keyboard's
+ * height and the message box stood that far above the keys with a blank
+ * band under it. */
 html.app { --bar: 0px; }
 html.app .h-page { position: fixed; inset: 0; height: auto; }
 .pb-safe { padding-bottom: max(0.75rem, var(--safe-bottom), var(--bar)); }

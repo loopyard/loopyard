@@ -5,11 +5,12 @@ defmodule LoopyardWeb.Shell do
   app shows less; a page is the same page either way.
   """
 
-  @doc "Whether this page is being drawn for the app."
-  def app?(socket) do
-    case Phoenix.LiveView.get_connect_info(socket, :user_agent) do
-      agent when is_binary(agent) -> String.contains?(agent, "LoopyardShell/")
-      _ -> false
-    end
-  end
+  @doc "Whether this page is being drawn for the app: asked of a live socket, or of the request."
+  def app?(%Plug.Conn{} = conn),
+    do: conn |> Plug.Conn.get_req_header("user-agent") |> List.first() |> named?()
+
+  def app?(socket), do: socket |> Phoenix.LiveView.get_connect_info(:user_agent) |> named?()
+
+  defp named?(agent) when is_binary(agent), do: String.contains?(agent, "LoopyardShell/")
+  defp named?(_), do: false
 end

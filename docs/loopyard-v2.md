@@ -1266,6 +1266,18 @@ lifts under a finger has two things under it: Open, which is the viewer,
 and Share, which hands the file to the system's share sheet without opening
 anything. In a browser a held picture is the browser's own business.
 
+**The app's pages leave no room for a browser bar.** A page is as tall as
+the large viewport and keeps clear of a browser's floating bar by `--bar`,
+the difference between the large and the dynamic viewport. In the native
+app there is no such bar, and its web view ends where the keyboard begins:
+on some iOS versions the large viewport does not shrink with it, `--bar`
+became the keyboard's height, and the message box stood that far above the
+keys with a blank band under it. The root layout marks the app's pages
+(`html.app`, from the user agent, as a home-screen web app's are marked in
+app.js): `--bar` is nothing there and the page is pinned to the web view's
+own edges. Not reproduced in the iOS 27 simulator, where the two viewports
+agree; seen on a phone.
+
 **Nothing on the page is dragged into the page.** A finger that holds a
 picture and then moves was lifting it as a system drag, and the message box
 lit up to take it: a hold turned into an attachment nobody meant. On a

@@ -669,11 +669,17 @@ defmodule LoopyardWeb.PagesTest do
     # conversation under it is not drawn there, and is when the page is led to it.
     assert has_element?(direct, ~s(#items [id^="i-"]))
 
-    {:ok, sheet, _html} =
+    # The app's pages are marked as such before anything is drawn, so they
+    # leave no room for a browser bar; a browser's are not.
+    app =
       build_conn()
       |> Plug.Test.init_test_session(%{"name" => "Pat"})
       |> put_req_header("user-agent", "Mozilla/5.0 LoopyardShell/20")
-      |> live(picture)
+
+    assert app |> get(picture) |> html_response(200) =~ ~s(<html lang="en" class="app">)
+    refute conn |> get(picture) |> html_response(200) =~ ~s(class="app")
+
+    {:ok, sheet, _html} = live(app, picture)
 
     assert has_element?(sheet, ~s(#look section#p-#{sha} img))
     refute has_element?(sheet, ~s(#items [id^="i-"]))

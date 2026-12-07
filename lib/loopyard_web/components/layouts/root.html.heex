@@ -1,5 +1,8 @@
 <!DOCTYPE html>
-<html lang="en">
+<%!-- The native app is marked here, before anything is drawn: it has no
+browser bar to clear, and its page is pinned to the web view's own edges
+(`html.app` in app.css). --%>
+<html lang="en" class={LoopyardWeb.Shell.app?(@conn) && "app"}>
   <head>
     <meta charset="utf-8" />
     <meta
