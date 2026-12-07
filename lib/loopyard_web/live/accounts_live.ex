@@ -199,9 +199,23 @@ defmodule LoopyardWeb.AccountsLive do
 
   def render(assigns) do
     ~H"""
-    <.shell active={:accounts} socket={@socket} me={assigns[:me]} flash={@flash} title="Accounts">
+    <.shell
+      active={:accounts}
+      socket={@socket}
+      me={assigns[:me]}
+      flash={@flash}
+      title="Accounts"
+      add={~p"/accounts/new"}
+      add_label="Add an account"
+    >
       <:action>
-        <.link navigate={~p"/accounts/new"} data-shell="sheet" class={button_class(:primary)}>
+        <%!-- A phone has it as the plus in its bar, and the app in its
+        toolbar (`in-toolbar` hides this one there). --%>
+        <.link
+          navigate={~p"/accounts/new"}
+          data-shell="sheet"
+          class={[button_class(:primary), "in-toolbar max-md:hidden"]}
+        >
           Add an account
         </.link>
       </:action>

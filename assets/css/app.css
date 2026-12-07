@@ -222,6 +222,10 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
 @media (min-width: 768px) {
   .shell-toolbar [data-shell-chrome="header"] { display: none; }
   .shell-toolbar .bar-band { display: block; box-shadow: none; border: 0; }
+  /* A page's own title is the toolbar's there. What stands beside it (a
+   * button, a line under it) stays; a head left with nothing takes no room. */
+  .shell-toolbar .page-head [data-shell-heading] { display: none; }
+  .shell-toolbar .page-head:not(:has(> :nth-child(2))):not(:has(div > div :not(.in-toolbar))) { display: none; }
   .shell-toolbar .pt-bar {
     padding-top: var(--safe-top) !important;
     scroll-padding-top: var(--safe-top);

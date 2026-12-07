@@ -8,8 +8,8 @@ defmodule LoopyardWeb.AgentsLive do
   # its own list. Named with their versions, which is what they are today:
   # once any agent on the account is up, Claude's list replaces this.
   @models [
-    %{value: "sonnet", title: "Sonnet 5.5", line: "Efficient for routine tasks"},
     %{value: "opus", title: "Opus 5.5", line: "Best for everyday, complex tasks"},
+    %{value: "sonnet", title: "Sonnet 5.5", line: "Efficient for routine tasks"},
     %{
       value: "claude-fable-5-2[1m]",
       title: "Fable 5.2",
@@ -33,7 +33,10 @@ defmodule LoopyardWeb.AgentsLive do
 
     {:ok,
      socket
-     |> assign(page_title: "Agents", people: LoopyardWeb.Presence.people())
+     |> assign(
+       page_title: if(socket.assigns.live_action == :new, do: "New agent", else: "Agents"),
+       people: LoopyardWeb.Presence.people()
+     )
      |> load()}
   end
 
@@ -59,6 +62,15 @@ defmodule LoopyardWeb.AgentsLive do
     {:noreply, socket |> assign(error: nil) |> choose(form)}
   end
 
+  # The model a new agent starts on: Opus, since the work is mostly code and
+  # that is what it is for; else the one the account marks, else the first.
+  defp first_choice(models) do
+    Enum.find(models, &opus?/1) || Enum.find(models, hd(models), & &1[:note])
+  end
+
+  defp opus?(model),
+    do: String.contains?(String.downcase("#{model.value} #{model[:title]}"), "opus")
+
   # What has been chosen, and what follows from it: the models the account
   # offers (one is always chosen, so nothing is left to a default nobody can
   # see) and the folder being looked at.
@@ -69,7 +81,7 @@ defmodule LoopyardWeb.AgentsLive do
     form =
       if form["model"] in values,
         do: form,
-        else: Map.put(form, "model", Enum.find(models, hd(models), & &1[:note]).value)
+        else: Map.put(form, "model", first_choice(models).value)
 
     roots = roots(form["machine_id"])
 
@@ -389,7 +401,7 @@ defmodule LoopyardWeb.AgentsLive do
           />
           <.text_link
             navigate={~p"/accounts"}
-            class="mt-2 inline-flex min-h-11 items-center md:min-h-9"
+            class="mt-3 inline-flex min-h-11 items-center px-3 md:min-h-9"
           >
             Add or look at accounts
           </.text_link>

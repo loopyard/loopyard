@@ -1287,6 +1287,8 @@ toolbar, and the bar's glass no edge. Your name opens as a sheet in the app
 round from a tablet's width up (`--box-corner`): a phone's is as round as
 the phone.
 
+In that window a page's name is in the toolbar and nowhere else: a list page's own heading is not drawn there, and what it adds with (Accounts' "Add an account") is the toolbar's plus. A new agent's sheet is titled "New agent", and its model starts on Opus.
+
 **The app's pages leave no room for a browser bar.** A page is as tall as
 the large viewport and keeps clear of a browser's floating bar by `--bar`,
 the difference between the large and the dynamic viewport. In the native

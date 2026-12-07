@@ -132,7 +132,9 @@ defmodule LoopyardWeb.UI do
                   ‹ {@back_label}
                 </.link>
               </p>
-              <header :if={@title} class="mb-6 px-3">
+              <%!-- In the app's wide window (a Mac's) the toolbar says the
+              title, so the page does not say it again (`page-head`, app.css). --%>
+              <header :if={@title} class="page-head mb-6 px-3">
                 <%!-- The title takes the room it needs; what can be done sits at the
                      end of its line, or on a line of its own when there is no room. --%>
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
