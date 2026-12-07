@@ -95,9 +95,12 @@ defmodule LoopyardWeb.UI.Rail do
             <span class="sr-only">, {looking_at(ids, @agents)}</span>
           </span>
         </span>
+        <%!-- Over the page, not in place of it: the native app shows it as
+        a popover (in the drawer a plain link would load inside the drawer). --%>
         <a
           :if={@me}
           href="/hello"
+          data-shell="popover"
           title={"You are " <> @me <> ". Change your name"}
           class={[face_class(), "focus-ring tap-target", tone_class(:live)]}
         >

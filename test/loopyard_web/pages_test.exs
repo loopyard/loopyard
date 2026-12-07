@@ -43,6 +43,33 @@ defmodule LoopyardWeb.PagesTest do
     assert %{max_age: 31_536_000} = conn.resp_cookies["_loopyard2"]
   end
 
+  test "a name is changed over the page it was opened from, and the pages open under it load again",
+       %{conn: conn} do
+    {:ok, view, html} = live(conn, "/fleet")
+    assert html =~ ~s(href="/hello" data-shell="popover")
+
+    page = conn |> put_req_header("referer", "http://www.example.com/fleet") |> get("/hello")
+    html = html_response(page, 200)
+    assert html =~ ~s(data-shell-present="popover")
+    assert html =~ ~s(name="from" value="/fleet")
+    refute html =~ "Saved."
+
+    saved = post(recycle(page), "/hello", %{"name" => "Patricia", "from" => "/fleet"})
+    assert redirected_to(saved) == "/hello?saved=1&from=%2Ffleet"
+    assert Plug.Conn.get_session(saved, "name") == "Patricia"
+    assert_redirect(view, "/fleet")
+
+    html = html_response(get(recycle(saved), "/hello?saved=1&from=%2Ffleet"), 200)
+    assert html =~ "Saved."
+    refute html_response(get(recycle(saved), "/hello"), 200) =~ "Saved."
+    assert html =~ ~s(href="/fleet" data-shell="dismiss")
+    assert html =~ ~s(data-shell-present="popover")
+
+    # A way back is only ever a path here.
+    html = html_response(get(recycle(saved), "/hello?from=//elsewhere.example"), 200)
+    refute html =~ "elsewhere.example"
+  end
+
   test "the left column says who is here and which agent they have open, and a message says who typed it",
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "billing"})

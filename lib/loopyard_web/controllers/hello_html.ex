@@ -3,14 +3,27 @@ defmodule LoopyardWeb.HelloHTML do
 
   def ask(assigns) do
     ~H"""
-    <main class="mx-auto flex min-h-dvh max-w-sm flex-col justify-center px-6">
-      <Brand.mark class="h-8 w-8" />
-      <h1 class="pt-6 text-title font-semibold">What should we call you?</h1>
+    <main
+      class={
+        [
+          "mx-auto flex max-w-sm flex-col px-6",
+          # A change starts at the top of the app's popover; on a wide page
+          # of its own it sits in the middle, as the first asking does.
+          if(@changing, do: "py-6 md:min-h-dvh md:justify-center", else: "min-h-dvh justify-center")
+        ]
+      }
+      data-shell-present={@changing && "popover"}
+    >
+      <Brand.mark :if={!@changing} class="h-8 w-8" />
+      <h1 class={["text-title font-semibold", !@changing && "pt-6"]}>
+        {if @changing, do: "Your name", else: "What should we call you?"}
+      </h1>
       <.note class="pt-2">
         Others here see this name beside what you type and on the agent you are looking at.
       </.note>
       <form method="post" action={~p"/hello"} class="space-y-4 pt-6">
         <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
+        <input :if={@from} type="hidden" name="from" value={@from} />
         <.field label="Name">
           <.input
             name="name"
@@ -18,13 +31,30 @@ defmodule LoopyardWeb.HelloHTML do
             autocomplete="nickname"
             maxlength="40"
             required
-            autofocus
+            autofocus={!@saved}
           />
         </.field>
-        <.button type="submit" kind={:primary}>Continue</.button>
+        <div class="flex items-center gap-3">
+          <.button type="submit" kind={:primary}>{if @changing, do: "Save", else: "Continue"}</.button>
+          <%!-- The way out of a change, back to the page this was opened
+          from. The native app has its own (the popover's close), so there it
+          is not drawn (`data-shell-chrome`). --%>
+          <a
+            :if={@changing}
+            href={@from || ~p"/"}
+            data-shell="dismiss"
+            data-shell-chrome="back"
+            class={button_class(:plain)}
+          >
+            Done
+          </a>
+          <.note :if={@saved} role="status">Saved.</.note>
+        </div>
       </form>
-      <%!-- The same person on another device: one press, and no second spelling. --%>
-      <form :if={@here != []} method="post" action={~p"/hello"} id="here" class="pt-8">
+      <%!-- The same person on another device: one press, and no second
+      spelling. Not just after a change: the pages still loading again under
+      the old name would be offered as someone else. --%>
+      <form :if={@here != [] and not @saved} method="post" action={~p"/hello"} id="here" class="pt-8">
         <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
         <.note>Already here on another device? That's you:</.note>
         <div class="flex flex-wrap gap-2 pt-3">
