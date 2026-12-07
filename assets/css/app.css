@@ -205,7 +205,8 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
 }
 /* What the app draws in its toolbar in every window it opens (the plus that
  * makes a new one) is not drawn again in the page. */
-.shell-toolbar .in-toolbar { display: none; }
+.shell-toolbar .in-toolbar,
+.shell-toolbar [data-shell-toolbar] { display: none; }
 
 /* WHAT CLAUDE WRITES. One size with the rest of the conversation: prose is
  * body, a heading steps up to lead at most, code is literal at meta. Words

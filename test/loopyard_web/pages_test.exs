@@ -214,7 +214,7 @@ defmodule LoopyardWeb.PagesTest do
     # Its top: the mark leads home, a new agent opens as a sheet, and the
     # gear leads to the settings. The sound is the page's beneath.
     assert has_element?(rail, ~s|a#settings[href="/settings"][data-shell="push"]|)
-    assert has_element?(rail, ~s|a[href="/"][aria-label="Loopyard"]|)
+    assert has_element?(rail, ~s|a[href="/"][aria-label="Loopyard"][data-shell="push"]|)
     assert has_element?(rail, ~s|a#new-agent[href="/agents/new"][data-shell="sheet"]|)
     refute has_element?(rail, "#sound")
     refute has_element?(rail, ~s|a[href="/fleet"]|)

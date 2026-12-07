@@ -27,6 +27,7 @@ defmodule LoopyardWeb.UI.Rail do
     <div class="flex h-14 flex-none items-center gap-1">
       <.link
         navigate="/"
+        data-shell={@switcher && "push"}
         class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center"
         aria-label="Loopyard"
       >
