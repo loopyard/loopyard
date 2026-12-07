@@ -12,7 +12,9 @@ const Hooks = {}
 Hooks.Scroll = {
   mounted() {
     const el = this.el
-    const bottom = () => { el.scrollTop = el.scrollHeight }
+    // The box's shape as last dealt with: what a scroll is told apart by.
+    const seen = () => { this.shape = el.clientHeight + "/" + el.scrollHeight }
+    const bottom = () => { el.scrollTop = el.scrollHeight; seen() }
     this.pinned = true
     // What came before is asked for on reaching the top, and when it arrives
     // the page stays on what was being read: it is put above, so the scroll
@@ -34,7 +36,14 @@ Hooks.Scroll = {
       this.mark()
       el.scrollTo({top: el.scrollHeight, behavior: "smooth"})
     })
+    // A hand leaves the end, not the page changing shape under it (a window
+    // resized, a bar's height, a view put in another's place): a scroll that
+    // comes with the box a size nothing here has dealt with yet is followed
+    // to the end.
     el.addEventListener("scroll", () => {
+      const was = this.shape
+      seen()
+      if (was !== this.shape && this.pinned) return bottom()
       this.pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 120
       this.mark()
       if (el.scrollTop < 400 && !this.pinned) earlier()
@@ -45,12 +54,13 @@ Hooks.Scroll = {
         clearTimeout(this.settle)
         this.settle = setTimeout(() => { this.before = null }, 150)
       } else if (this.pinned) bottom()
+      seen()
     })
     this.observer.observe(el, {childList: true, subtree: true, characterData: true})
     // An image that finishes loading makes the page taller.
     el.addEventListener("load", () => { if (this.pinned) bottom() }, true)
     // A keyboard coming up, or a window resized, makes the page shorter.
-    this.sized = new ResizeObserver(() => { if (this.pinned) bottom() })
+    this.sized = new ResizeObserver(() => { if (this.pinned) bottom(); seen() })
     this.sized.observe(el)
     this.handleEvent("sent", () => { this.pinned = true; bottom() })
     // Opened at one message's own address: show that one, not the newest.

@@ -724,7 +724,10 @@ from a step's own page does not mark a step that is inside a stack.
 output only while the reader is within 120px of its end. Scrolled further
 up, a round down arrow stands centred over the message box; pressing it
 goes to the latest and follows again. The `Scroll` hook marks the
-conversation `data-away` and one CSS rule shows the button.
+conversation `data-away` and one CSS rule shows the button. Only a hand
+leaves the end: a scroll that arrives with the conversation's box a size
+the hook has not yet dealt with (a window resized, the app putting one
+page in another's place) is followed to the end instead.
 
 **The message box is the whole bottom bar, and it is quiet.** One line under
 a rule: a paperclip (files can also be dropped anywhere in the conversation),
@@ -978,7 +981,9 @@ What the server declares, every one of it inert in a browser:
   names it and keeps it connected, so it is drawn and current when it
   slides in; the last few agents shown stay loaded and connected too, so
   going back to one is a swap, not a load (they are let go when the system
-  is short of memory).
+  is short of memory). An agent not yet loaded loads off screen while the
+  agents stay where they are, and takes the screen once its page has drawn
+  and connected, or after 0.9s: no blank page, no jump to the end.
 - **Settings holds the places.** The gear at the top of the agents leads to
   `/settings` (`SettingsLive`): Fleet, Accounts, Machines and Ports, each a
   row with a line of how it stands ("2 working", "3 accounts", "None
