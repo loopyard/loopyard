@@ -286,3 +286,6 @@ liveSocket.socket.onMessage(({event, payload}) => {
 
 liveSocket.connect()
 window.liveSocket = liveSocket
+
+// A row of things to swipe through (`#look`) opens on the one asked for.
+addEventListener("loopyard:show", e => e.target.scrollIntoView({inline: "center", block: "nearest"}))

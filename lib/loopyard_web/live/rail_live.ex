@@ -88,7 +88,13 @@ defmodule LoopyardWeb.RailLive do
       that are places. Beside an agent the column is the agents alone, as a
       phone's switcher is: the mark up top leads home, where the places
       are. The switcher is that column, with a new agent up top. --%>
-      <.rail_top me={@me} people={@people} agents={@agents} switcher={@switcher} />
+      <.rail_top
+        me={@me}
+        people={@people}
+        agents={@agents}
+        switcher={@switcher}
+        add={@current != nil}
+      />
       <.place_list :if={!@switcher and !@current} active={@active} />
       <%!-- Two ways to list the agents: whoever needs a person first, or under
       the groups they were filed in. --%>

@@ -712,7 +712,12 @@ closing it is a patch and the conversation stays where it was. `UI.focus`
 draws it once (`detail`): the right column on a wide screen, in the place
 of the agent's own column, and over the whole screen on a small one. With
 "always show what tools were given" on, steps are not stacked. Someone
-following by a watch link sees steps as before. Not done: "View in chat"
+following by a watch link sees steps as before. What opens is a row to
+swipe (`#look`, CSS scroll snap, no script beyond bringing the opened one
+into view): the turns and the pictures around the opened one, six each
+way, in the order they happened, with Earlier and Later at the ends. A
+picture in a message opens the same row at `/agents/:id/pictures/:sha`
+(`:picture`), so a swipe left or right goes through what happened. Not done: "View in chat"
 from a step's own page does not mark a step that is inside a stack.
 
 **Away from the end, an arrow leads back.** The conversation follows new
@@ -964,7 +969,11 @@ What the server declares, every one of it inert in a browser:
   an agent, and the tiles on Home), so the agents stay one swipe away and
   the message box has the whole bottom of the screen. There is no bar at
   the foot and no switcher in the title (Brad, 2026-12-06: the glass bar
-  of dev.57 lasted a day).
+  of dev.57 lasted a day). The app loads that screen as soon as a page
+  names it and keeps it connected, so it is drawn and current when it
+  slides in; the last few agents shown stay loaded and connected too, so
+  going back to one is a swap, not a load (they are let go when the system
+  is short of memory).
 - **Settings holds the places.** The gear at the top of the agents leads to
   `/settings` (`SettingsLive`): Fleet, Accounts, Machines and Ports, each a
   row with a line of how it stands ("2 working", "3 accounts", "None
@@ -973,8 +982,9 @@ What the server declares, every one of it inert in a browser:
 - **A new agent is a plus.** `UI.shell`'s and `UI.focus`'s `add` puts a plus
   in the bar (`data-shell-item="add"`, `data-shell-icon="plus"`,
   `data-shell="sheet"`): on Home and at the top of the agents. An agent's
-  own bar has none (Brad, 2026-12-06: the agents are one swipe away).
-  It says `data-shell-toolbar`, so a wide window (an iPad, a Mac) draws it
+  own bar has none (Brad, 2026-12-06: the agents are one swipe away);
+  beside an agent on a wide screen the left column's top carries the plus.
+  It says `data-shell-toolbar`, so a Mac's window draws it
   in its toolbar too, and the page's own New agent button, marked
   `in-toolbar`, is hidden there (`.shell-toolbar .in-toolbar`). In a phone's
   browser the button is hidden below `md` and the plus in the bar stands.
@@ -987,10 +997,14 @@ What the server declares, every one of it inert in a browser:
   `data-shell-item="back"` (to `/agents`) and the gear
   `data-shell-item="action"` (Done while the settings are open); the
   agent's mark is `data-shell-mark`. What is under the row (what is
-  running) stays in the page.
+  running) stays in the page. On an iPad's wide window the app draws no
+  bar of its own: the page is its own chrome and runs to the top of the
+  screen, left column included (`.wide-pt-safe` keeps the main column clear
+  of the status bar).
 - **A turn is a sheet.** The link under a reply to everything Claude did in
-  that turn says `data-shell="sheet"`; the turn's page says so too, is
-  titled Turn, and its close is `dismiss`. In a browser it is the column
+  that turn says `data-shell="sheet"`, and so does a picture in a message;
+  the page they open says so too, is titled What happened, and its close is
+  `dismiss`. In a browser it is the column
   beside the conversation, as before.
 - **The sidebar.** The rail's `<aside>` is `data-shell-sidebar`: on a wide
   window a link to a row in it switches the page beside it in place instead

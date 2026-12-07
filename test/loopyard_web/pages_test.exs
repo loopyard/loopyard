@@ -577,15 +577,23 @@ defmodule LoopyardWeb.PagesTest do
 
     # The line leads to the turn: the message that began it and every step.
     [path] = Regex.run(~r|/agents/#{agent.id}/turns/[A-Za-z0-9_-]+|, html)
-    # In the app it opens as a sheet, whose bar says Turn and closes it.
+    # In the app it opens as a sheet, whose bar says what the row is and closes it.
     assert has_element?(view, ~s(#items a[href="#{path}"][data-shell="sheet"]))
     view |> element(~s(#items a[href="#{path}"])) |> render_click()
     assert_patch(view, path)
-    assert has_element?(view, ~s([data-shell-present="sheet"] [data-shell-title]), "Turn")
+
+    assert has_element?(
+             view,
+             ~s([data-shell-present="sheet"] [data-shell-title]),
+             "What happened"
+           )
+
     assert has_element?(view, ~s(#close-turn[data-shell="dismiss"]))
     assert has_element?(view, "#turn [data-kind=user]", "shot please")
     assert has_element?(view, "#turn [data-kind=tool] details", "Read")
     assert has_element?(view, "#turn [data-kind=text]", "here is the screenshot")
+    # It is one of a row to swipe through: what happened, turn by turn.
+    assert has_element?(view, ~s(#look.snap-x section[data-slide="turn"] #turn))
 
     # Opened at its address it is the same, and it closes back to the agent.
     {:ok, direct, _html} = live(conn, path)
@@ -593,6 +601,23 @@ defmodule LoopyardWeb.PagesTest do
     direct |> element("#close-turn") |> render_click()
     assert_patch(direct, ~p"/agents/#{agent.id}")
     refute has_element?(direct, "#detail")
+
+    # A picture opens in the same row, as a sheet in the app, beside the
+    # turn that made it.
+    [_, sha] = Regex.run(~r|/agents/#{agent.id}/pictures/([0-9a-f]{64})|, render(direct))
+    picture = ~p"/agents/#{agent.id}/pictures/#{sha}"
+    assert has_element?(direct, ~s(#items a[href="#{picture}"][data-shell="sheet"] img))
+    direct |> element(~s(#items a[href="#{picture}"])) |> render_click()
+    assert_patch(direct, picture)
+
+    assert has_element?(
+             direct,
+             ~s([data-shell-present="sheet"] [data-shell-title]),
+             "What happened"
+           )
+
+    assert has_element?(direct, ~s(#look section#p-#{sha}[data-slide="picture"] img))
+    assert has_element?(direct, ~s(#look section[data-slide="turn"]))
   end
 
   test "steps are counted by kind, and a stack stands as its worst step does" do

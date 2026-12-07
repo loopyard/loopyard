@@ -93,46 +93,91 @@ defmodule LoopyardWeb.AgentLive do
         _ -> socket
       end
 
-    # A turn opened at its own address (`/agents/:id/turns/:item`, where the
-    # item is any one in it): everything in it, step by step.
+    # A turn or a picture opened at its own address (`/agents/:id/turns/:item`,
+    # where the item is any one in the turn; `/agents/:id/pictures/:sha`):
+    # it, among what happened before and after.
     socket =
       assign(socket,
-        turn: socket.assigns.live_action == :turn && turn(socket.assigns.id, params["item"])
+        look:
+          case socket.assigns.live_action do
+            :turn -> look(socket.assigns.id, {:turn, params["item"]})
+            :picture -> look(socket.assigns.id, {:picture, params["sha"]})
+            _ -> nil
+          end
       )
 
     {:noreply, if(at, do: push_event(socket, "at", %{id: at}), else: socket)}
   end
 
-  # A turn is a person's message and all that followed it, up to the next
-  # one. Before the first message there is one more: how the agent began.
-  defp turn(id, key) when is_binary(key) do
-    items = Enum.reject(Agents.view(id).items, &(&1[:waiting] || &1[:gone]))
+  # What happened, as a row to swipe through: each turn (a person's message
+  # and all that followed it, up to the next) and each picture, in the order
+  # they came. A picture a person sent stands before their turn; one a step
+  # made, after it. Only the ones around the one opened are drawn, however
+  # long the conversation is; the row's ends lead on.
+  @around 6
 
-    with index when is_integer(index) <- Enum.find_index(items, &(dom_id(&1) == "i-" <> key)) do
-      start =
-        items
-        |> Enum.take(index + 1)
-        |> Enum.with_index()
-        |> Enum.reduce(0, fn {item, n}, start -> if item.kind == :user, do: n, else: start end)
+  defp look(id, {kind, key} = at) when is_binary(key) do
+    slides =
+      Agents.view(id).items
+      |> Enum.reject(&(&1[:waiting] || &1[:gone]))
+      |> Enum.chunk_while([], &turn_chunk/2, fn
+        [] -> {:cont, []}
+        turn -> {:cont, Enum.reverse(turn), []}
+      end)
+      |> Enum.flat_map(&slides/1)
+      |> Enum.uniq_by(& &1.id)
 
-      [first | rest] = Enum.drop(items, start)
-      %{key: key, items: [first | Enum.take_while(rest, &(&1.kind != :user))]}
+    here =
+      Enum.find_index(slides, fn
+        %{kind: :turn, keys: keys} -> kind == :turn and key in keys
+        %{kind: :picture, sha: sha} -> kind == :picture and sha == key
+      end)
+
+    if here do
+      from = max(here - @around, 0)
+      shown = Enum.slice(slides, from, 2 * @around + 1)
+
+      %{
+        at: at,
+        here: Enum.at(slides, here).id,
+        slides: shown,
+        earlier: from > 0 && Enum.at(slides, from - 1),
+        later: Enum.at(slides, from + length(shown))
+      }
     end
   end
 
-  defp turn(_id, _key), do: nil
+  defp look(_id, _at), do: nil
 
-  # What changed, in the open turn: a step already there is brought up to
-  # date in place; anything new means the turn is read again.
-  defp turn_changed(%{assigns: %{turn: %{items: shown} = turn}} = socket, items) do
-    changed = Map.new(items, &{&1.id, &1})
+  defp turn_chunk(%{kind: :user} = item, []), do: {:cont, [item]}
+  defp turn_chunk(%{kind: :user} = item, turn), do: {:cont, Enum.reverse(turn), [item]}
+  defp turn_chunk(item, turn), do: {:cont, [item | turn]}
 
-    if Enum.all?(items, fn item -> Enum.any?(shown, &(&1.id == item.id)) end),
-      do: assign(socket, turn: %{turn | items: Enum.map(shown, &Map.get(changed, &1.id, &1))}),
-      else: assign(socket, turn: turn(socket.assigns.id, turn.key) || turn)
+  defp slides([first | rest] = turn) do
+    {sent, made} = if first.kind == :user, do: {[first], rest}, else: {[], turn}
+    keys = Enum.map(turn, &key/1)
+
+    pictures(sent) ++
+      [%{kind: :turn, id: "t-" <> hd(keys), keys: keys, items: turn}] ++ pictures(made)
   end
 
-  defp turn_changed(socket, _items), do: socket
+  defp pictures(items) do
+    for item <- items, image <- item[:images] || [] do
+      %{kind: :picture, id: "p-" <> image.sha, sha: image.sha}
+    end
+  end
+
+  defp key(item), do: String.replace_prefix(dom_id(item), "i-", "")
+
+  defp slide_path(id, %{kind: :turn, keys: [key | _]}), do: ~p"/agents/#{id}/turns/#{key}"
+  defp slide_path(id, %{kind: :picture, sha: sha}), do: ~p"/agents/#{id}/pictures/#{sha}"
+
+  # The conversation moved while the row is open: it is read again, at the
+  # same place.
+  defp look_changed(%{assigns: %{look: %{at: at} = look}} = socket),
+    do: assign(socket, look: look(socket.assigns.id, at) || look)
+
+  defp look_changed(socket), do: socket
 
   # A conversation opens on its end: only the latest items are drawn, which
   # is what is looked at and is quick however long the conversation is. What
@@ -284,7 +329,7 @@ defmodule LoopyardWeb.AgentLive do
      items
      |> Enum.reject(&MapSet.member?(held, &1.id))
      |> Enum.reduce(socket, &arrive/2)
-     |> turn_changed(items)}
+     |> look_changed()}
   end
 
   def handle_info({:agent_view, id}, socket) do
@@ -491,15 +536,15 @@ defmodule LoopyardWeb.AgentLive do
       socket={@live_action != :chat && @socket}
       me={assigns[:me]}
       current={@id}
-      present={@live_action == :turn && "sheet"}
+      present={@live_action in [:turn, :picture] && "sheet"}
       under_rows={length(@going)}
       drop={@uploads.files.ref}
       back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/agents"}
       back_label={if @live_action == :chat, do: "Open in Loopyard", else: "Agents"}
-      title={if @live_action == :turn, do: "Turn", else: @agent.name}
+      title={if @live_action in [:turn, :picture], do: "What happened", else: @agent.name}
       flash={@flash}
     >
-      <:mark :if={@live_action != :turn}>
+      <:mark :if={@live_action not in [:turn, :picture]}>
         <% {word, tone} = status_words(@status) %>
         <.agent_mark tone={tone} label={word} />
       </:mark>
@@ -508,7 +553,7 @@ defmodule LoopyardWeb.AgentLive do
         the chat alone has no right column, so it is always here. --%>
         <%!-- In the native app its bar's button (`data-shell-item`): the gear, then Done. --%>
         <button
-          :if={@live_action != :turn}
+          :if={@live_action not in [:turn, :picture]}
           type="button"
           phx-click="panel"
           data-shell-item="action"
@@ -562,10 +607,10 @@ defmodule LoopyardWeb.AgentLive do
           />
         </div>
       </:cover>
-      <:detail :if={@turn}>
-        <%!-- In the app the turn is a sheet, whose bar says Turn and closes it. --%>
+      <:detail :if={@look}>
+        <%!-- In the app this is a sheet, whose bar names it and closes it. --%>
         <div data-shell-chrome="detail" class="flex h-14 flex-none items-center pl-5 pr-2">
-          <h2 class="min-w-0 flex-1 truncate text-body font-semibold">Turn</h2>
+          <h2 class="min-w-0 flex-1 truncate text-body font-semibold">What happened</h2>
           <.link
             id="close-turn"
             patch={~p"/agents/#{@id}"}
@@ -580,18 +625,46 @@ defmodule LoopyardWeb.AgentLive do
             <.line_icon name={:cross} class="h-6 w-6" weight="1.7" />
           </.link>
         </div>
-        <%!-- Every step, drawn as itself. Ids differ from the conversation's,
-        which holds the same items stacked. --%>
-        <div id="turn" class="space-y-4 px-5 pb-6">
-          <div :for={item <- @turn.items} id={"turn-" <> dom_id(item)} data-kind={item.kind}>
-            <.item
-              item={item}
-              base={~p"/agents/#{@id}"}
-              accounts={@accounts}
-              there={there(@origin, @ports)}
-              at={~p"/agents/#{@id}/items/#{String.replace_prefix(dom_id(item), "i-", "")}"}
-            />
-          </div>
+        <%!-- A row to swipe through: the one opened first, its neighbours to
+        either side. The browser's own scroll snapping does the swiping. --%>
+        <div
+          id="look"
+          class="strip flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overscroll-x-contain"
+        >
+          <.strip_end :if={@look.earlier} to={slide_path(@id, @look.earlier)} label="Earlier" />
+          <section
+            :for={slide <- @look.slides}
+            id={slide.id}
+            data-slide={slide.kind}
+            phx-mounted={slide.id == @look.here && JS.dispatch("loopyard:show")}
+            class="w-full flex-none snap-center overflow-y-auto overscroll-y-contain"
+          >
+            <div :if={slide.kind == :picture} class="flex h-full items-center justify-center p-3">
+              <img
+                src={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
+                alt="Image from the conversation"
+                class="max-h-full max-w-full rounded-lg object-contain"
+              />
+            </div>
+            <%!-- Every step, drawn as itself. Ids differ from the conversation's,
+            which holds the same items stacked. --%>
+            <div
+              :if={slide.kind == :turn}
+              id={slide.id == @look.here && "turn"}
+              class="space-y-4 px-5 pb-6 pt-1"
+            >
+              <div :for={item <- slide.items} id={"turn-" <> dom_id(item)} data-kind={item.kind}>
+                <.item
+                  item={item}
+                  base={~p"/agents/#{@id}"}
+                  accounts={@accounts}
+                  there={there(@origin, @ports)}
+                  at={~p"/agents/#{@id}/items/#{key(item)}"}
+                />
+              </div>
+            </div>
+          </section>
+          <.strip_end :if={@look.later} to={slide_path(@id, @look.later)} label="Later" />
         </div>
       </:detail>
       <:side :if={@live_action != :chat}>
@@ -1311,4 +1384,22 @@ defmodule LoopyardWeb.AgentLive do
       |> then(&if(&1 == "", do: model.name, else: &1))
 
   defp listed_name(model), do: model.name
+
+  attr :to, :string, required: true
+  attr :label, :string, required: true
+
+  # Where the row goes on: a tap draws the next stretch of it.
+  defp strip_end(assigns) do
+    ~H"""
+    <.link
+      patch={@to}
+      class={[
+        "focus-ring flex w-24 flex-none snap-center items-center justify-center text-meta",
+        quiet_class()
+      ]}
+    >
+      {@label}
+    </.link>
+    """
+  end
 end

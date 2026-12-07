@@ -338,17 +338,16 @@ defmodule LoopyardWeb.Chat do
 
   # Pictures stand as they are, with no frame: a screenshot brings its own
   # edge. One is shown whole. Several sit small in a row, on one height, so a
-  # message with five of them is still a message; each opens whole.
+  # message with five of them is still a message; each opens whole, in the row of what happened (`/pictures/:sha`).
   defp images(assigns) do
     assigns = assign(assigns, :row, match?([_, _ | _], assigns.images))
 
     ~H"""
     <div :if={@images != []} class={["mt-2", @row && "flex flex-wrap gap-2"]}>
-      <a
+      <.link
         :for={image <- @images}
-        href={"#{@base}/artifacts/#{image.sha}"}
-        target="_blank"
-        rel="noopener"
+        patch={"#{@base}/pictures/#{image.sha}"}
+        data-shell="sheet"
         class="focus-ring block rounded-lg"
       >
         <img
@@ -360,7 +359,7 @@ defmodule LoopyardWeb.Chat do
             if(@row, do: "h-32 max-w-full object-cover md:h-40", else: "max-h-[70vh] max-w-full")
           ]}
         />
-      </a>
+      </.link>
     </div>
     """
   end

@@ -120,7 +120,7 @@ defmodule LoopyardWeb.UI do
             <.aural_link class="-mr-3 h-11 w-11" />
           </div>
         </header>
-        <div class="pt-bar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-bar md:pt-0 xl:flex xl:overflow-hidden">
+        <div class="pt-bar wide-pt-safe min-h-0 flex-1 overflow-y-auto overscroll-contain pb-bar xl:flex xl:overflow-hidden">
           <main class={[
             "min-w-0 px-3 pb-10 pt-6 md:px-6 xl:flex-1 xl:overflow-y-auto"
           ]}>

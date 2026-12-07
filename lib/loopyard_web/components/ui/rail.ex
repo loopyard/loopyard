@@ -21,6 +21,10 @@ defmodule LoopyardWeb.UI.Rail do
     default: false,
     doc: "the switcher's: a new agent where the sound is, which the page beneath has"
 
+  attr :add, :boolean,
+    default: false,
+    doc: "beside an agent: a new agent is made from here, since the agent's own bar has no plus"
+
   @doc "The column's top bar: the way home, sound, anyone else here, and you."
   def rail_top(assigns) do
     ~H"""
@@ -35,7 +39,7 @@ defmodule LoopyardWeb.UI.Rail do
       </.link>
       <div class="ml-auto flex items-center gap-1">
         <.icon_link
-          :if={@switcher}
+          :if={@switcher or @add}
           id="new-agent"
           to="/agents/new"
           label="New agent"
