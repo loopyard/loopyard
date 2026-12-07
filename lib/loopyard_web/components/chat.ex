@@ -354,10 +354,14 @@ defmodule LoopyardWeb.Chat do
           src={"#{@base}/artifacts/#{image.sha}"}
           alt="Image from the conversation"
           loading="lazy"
-          class={[
-            "w-auto rounded-lg",
-            if(@row, do: "h-32 max-w-full object-cover md:h-40", else: "max-h-[70vh] max-w-full")
-          ]}
+          class={
+            [
+              # The picture is the link: held, it previews where it opens, and
+              # words in it are not picked up as text to select.
+              "w-auto select-none rounded-lg",
+              if(@row, do: "h-32 max-w-full object-cover md:h-40", else: "max-h-[70vh] max-w-full")
+            ]
+          }
         />
       </.link>
     </div>
