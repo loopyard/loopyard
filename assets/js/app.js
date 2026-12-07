@@ -49,6 +49,9 @@ Hooks.Scroll = {
     this.observer.observe(el, {childList: true, subtree: true, characterData: true})
     // An image that finishes loading makes the page taller.
     el.addEventListener("load", () => { if (this.pinned) bottom() }, true)
+    // A keyboard coming up, or a window resized, makes the page shorter.
+    this.sized = new ResizeObserver(() => { if (this.pinned) bottom() })
+    this.sized.observe(el)
     this.handleEvent("sent", () => { this.pinned = true; bottom() })
     // Opened at one message's own address: show that one, not the newest.
     this.handleEvent("at", ({id}) => {
@@ -59,7 +62,7 @@ Hooks.Scroll = {
   },
   // An update from the server rewrites the element's attributes.
   updated() { this.mark() },
-  destroyed() { this.observer.disconnect() }
+  destroyed() { this.observer.disconnect(); this.sized.disconnect() }
 }
 
 // FILES DROPPED ON AN AGENT in the left column go to that agent: the page
