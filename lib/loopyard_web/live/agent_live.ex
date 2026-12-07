@@ -529,6 +529,14 @@ defmodule LoopyardWeb.AgentLive do
   defp upload_error(:too_many_files), do: "Ten files at most."
   defp upload_error(_), do: "That file could not be attached."
 
+  # What the person attached that is kept on the agent's machine.
+  defp files_word(id) do
+    case Loopyard.Uploads.list(id) do
+      [] -> "None kept"
+      files -> "#{length(files)}, #{size(Enum.sum(Enum.map(files, &(&1["bytes"] || 0))))}"
+    end
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -1260,6 +1268,13 @@ defmodule LoopyardWeb.AgentLive do
             label="Process"
             value={if @status.phase == :idle, do: "Not running", else: "Running"}
             navigate={~p"/agents/#{@id}/process"}
+            at={@at}
+          />
+          <.setting
+            row="files"
+            label="Files"
+            value={files_word(@id)}
+            navigate={~p"/agents/#{@id}/files"}
             at={@at}
           />
         </div>

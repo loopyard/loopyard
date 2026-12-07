@@ -155,6 +155,8 @@ The port and connection messages were added without moving the version, as
 `unwelcome` was: a runner from before them never sends them, and drops what it
 does not know unread, so it keeps working and its agents simply have no ports.
 
+The file messages (`files`, `file`, `unfile`) were added the same way.
+
 The two sides must speak the same wire version (now 3). A runner from another
 build is turned away. The one the mothership starts on its own machine is
 replaced at once. One on another machine has to be updated there: it is told
@@ -952,6 +954,28 @@ in a real turn. A picture is made to fit: one Claude cannot read as it is
 side when the message is sent, by ImageMagick if the server has it, else by
 macOS's `sips` (`Loopyard.Images`). A server with neither can only send
 what is already small enough.
+
+**What is attached is also kept as a file on the agent's machine.** Claude
+reads a file in a message once, in that turn; asked later to put that photo
+on a site, it had nothing to open. So the runner keeps each attached file
+under its own name in a folder for that agent, `<runner state>/files/<agent
+id>/` (`LoopyardRunner.Files`; on the server's own machine that is
+`~/.loopyard2/runner/files/<agent id>/`). The message ends with a note for
+Claude saying where each file is, which the conversation does not show;
+Claude is started with that folder as one it may read (`--add-dir`) and is
+told of it in its brief. A file goes to the machine just ahead of its
+message, each time the message goes, so a link that drops between the two
+sends both again. Two files of one name are both kept, the second with the
+start of its hash in its name; a photo that was made a JPEG to send is kept
+as the JPEG. The mothership lists what was kept in
+`agents/<id>/uploads.json` (`Loopyard.Uploads`). An agent's Settings has
+Files, `/agents/:id/files`: the folder, how much is kept, each file with
+Remove, and Remove all. Removing takes the file off the machine; a picture
+stays in the conversation. A runner says it keeps files by its "files"
+fact; for one that does not, nothing changes. **Not seen with real Claude:**
+that it opens such a file later without asking was not run; the fake Claude
+of the demo got the note and the files were on disk. Pictures a step made
+(screenshots Claude read) are not on this page and cannot be removed yet.
 
 ## The native app
 

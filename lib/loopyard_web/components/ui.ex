@@ -525,12 +525,13 @@ defmodule LoopyardWeb.UI do
       inset_class()
     ]
 
-  attr :name, :string, required: true
+  attr :class, :any, default: "h-4 w-4"
 
-  defp file_chip_inner(assigns) do
+  @doc "The sign for a file that is not a picture."
+  def file_icon(assigns) do
     ~H"""
     <svg
-      class="h-4 w-4 flex-none"
+      class={["flex-none", @class]}
       viewBox="0 0 20 20"
       fill="none"
       stroke="currentColor"
@@ -541,6 +542,14 @@ defmodule LoopyardWeb.UI do
     >
       <path d="M11.5 3H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6.5L11.5 3Z" /><path d="M11.5 3v3.5H15" />
     </svg>
+    """
+  end
+
+  attr :name, :string, required: true
+
+  defp file_chip_inner(assigns) do
+    ~H"""
+    <.file_icon />
     <span class="truncate">{@name}</span>
     """
   end
@@ -658,7 +667,7 @@ defmodule LoopyardWeb.UI do
 
   attr :rest, :global,
     include:
-      ~w(id disabled name value form data-earlier data-url phx-hook phx-click phx-value-id phx-value-n phx-value-to phx-value-mode phx-value-answer data-confirm)
+      ~w(id disabled name value form data-earlier data-url phx-hook phx-click phx-value-id phx-value-n phx-value-to phx-value-mode phx-value-answer phx-value-name data-confirm)
 
   slot :inner_block, required: true
 

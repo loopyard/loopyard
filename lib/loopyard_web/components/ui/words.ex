@@ -111,6 +111,14 @@ defmodule LoopyardWeb.UI.Words do
     end
   end
 
+  @doc "A file's size in bytes, as `115 KB` or `1.2 MB`."
+  def size(bytes) when is_integer(bytes) and bytes >= 1_000_000,
+    do: "#{Float.round(bytes / 1_000_000, 1)} MB"
+
+  def size(bytes) when is_integer(bytes) and bytes >= 1_000, do: "#{div(bytes, 1_000)} KB"
+  def size(bytes) when is_integer(bytes), do: "#{bytes} B"
+  def size(_), do: nil
+
   @doc "Memory given in kilobytes, as `412 MB` or `1.4 GB`, or nil."
   def memory(kb) when is_integer(kb) and kb >= 1_048_576,
     do: "#{Float.round(kb / 1_048_576, 1)} GB"

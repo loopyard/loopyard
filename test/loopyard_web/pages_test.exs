@@ -1202,4 +1202,26 @@ defmodule LoopyardWeb.PagesTest do
     view |> element("header button[phx-click=panel]") |> render_click()
     assert has_element?(view, "#composer button#using", "Extra high")
   end
+
+  test "what was attached is listed with its folder and can be removed", %{conn: conn} = ctx do
+    agent = agent(ctx, %{"name" => "Site"})
+
+    saved =
+      Loopyard.Uploads.keep(agent.id, "/runner/files/" <> agent.id, [
+        %{media_type: "text/plain", text: "a,b\n1,2\n", name: "table.csv"},
+        %{media_type: "image/jpeg", data: Base.encode64("jpeg bytes"), name: "desk.HEIC"}
+      ])
+
+    assert saved == [
+             "/runner/files/#{agent.id}/table.csv",
+             "/runner/files/#{agent.id}/desk.jpg"
+           ]
+
+    {:ok, page, _html} = live(conn, "/agents/#{agent.id}/files")
+    assert page |> element("#files") |> render() =~ "table.csv"
+    assert page |> element("#files") |> render() =~ "desk.jpg"
+
+    refute render_click(page, "remove", %{"name" => "table.csv"}) =~ "table.csv"
+    assert [%{"name" => "desk.jpg"}] = Loopyard.Uploads.list(agent.id)
+  end
 end

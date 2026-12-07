@@ -29,6 +29,14 @@ defmodule Loopyard.Claude do
   @ports_brief " If you start a dev server or anything else that listens on a port, \
   register it with Loopyard's open_port tool so the person can open it."
 
+  # Said too when the runner keeps what the person attaches.
+  defp files_brief(dir),
+    do:
+      " Every file the person attaches to a message is also saved on this machine in " <>
+        dir <>
+        ", and the message says under which name. Look there when they " <>
+        "mean a file from an earlier message, or when you need one as a file."
+
   @tools ~w(mcp__loopyard__open_port mcp__loopyard__close_port mcp__loopyard__list_ports)
 
   @doc """
@@ -42,7 +50,8 @@ defmodule Loopyard.Claude do
   has none. Given, Claude is handed them as an MCP server named `loopyard`
   (`--mcp-config`, as JSON) and allowed to use them without asking.
   """
-  def start_spec(%Agent{} = agent, token, home \\ nil, tools \\ nil) when is_binary(token) do
+  def start_spec(%Agent{} = agent, token, home \\ nil, tools \\ nil, files \\ nil)
+      when is_binary(token) do
     {tool_args, brief} =
       case mcp_config(tools) do
         nil ->
@@ -53,16 +62,23 @@ defmodule Loopyard.Claude do
            @brief <> @ports_brief}
       end
 
+    brief = if files, do: brief <> files_brief(files), else: brief
+
     %{
       cmd: Application.get_env(:loopyard, :claude_cmd, "claude"),
       args:
         @base ++
           resume(agent) ++
-          model(agent) ++ effort(agent) ++ tool_args ++ ["--append-system-prompt", brief],
+          model(agent) ++
+          effort(agent) ++ tool_args ++ files_args(files) ++ ["--append-system-prompt", brief],
       cwd: expand(agent.folder, home),
       env: %{"CLAUDE_CODE_OAUTH_TOKEN" => token}
     }
   end
+
+  # The folder of attached files is one Claude may read without asking.
+  defp files_args(nil), do: []
+  defp files_args(dir), do: ["--add-dir", dir]
 
   @doc """
   The `--mcp-config` JSON for the runner's Loopyard tools, or nil when the
@@ -108,9 +124,11 @@ defmodule Loopyard.Claude do
   @doc """
   A message from the person. `files` are what `Loopyard.Attachments.fit/3`
   gives: a picture (`%{media_type:, data:}`, base64), a PDF (the same with a
-  `name`), or a file of text (`%{text:, name:}`).
+  `name`), or a file of text (`%{text:, name:}`). `saved` is where each was
+  kept on the agent's machine, in the same order (`Loopyard.Uploads`), said
+  to Claude after them.
   """
-  def user(text, files \\ []) do
+  def user(text, files \\ [], saved \\ []) do
     blocks =
       for file <- files do
         case file do
@@ -137,6 +155,7 @@ defmodule Loopyard.Claude do
       end
 
     text = if text == "" and blocks != [], do: [], else: [%{"type" => "text", "text" => text}]
+    blocks = blocks ++ Loopyard.Uploads.note(saved)
 
     %{
       "type" => "user",

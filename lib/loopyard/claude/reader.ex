@@ -776,8 +776,12 @@ defmodule Loopyard.Claude.Reader do
   defp text(content) when is_list(content) do
     content
     |> Enum.flat_map(fn
-      %{"type" => "text", "text" => text} when is_binary(text) -> [text]
-      _ -> []
+      %{"type" => "text", "text" => text} when is_binary(text) ->
+        # Where Loopyard kept the attached files is for Claude, not the page.
+        if Loopyard.Uploads.note?(text), do: [], else: [text]
+
+      _ ->
+        []
     end)
     |> Enum.join("\n")
   end

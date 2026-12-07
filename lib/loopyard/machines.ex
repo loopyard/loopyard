@@ -48,6 +48,9 @@ defmodule Loopyard.Machines do
 
   def attached?(id), do: live(id) != nil
 
+  @doc "What the runner attached as `id` said about itself; empty when none is."
+  def facts(id), do: (live(id) || %{})[:facts] || %{}
+
   @doc """
   The folders a machine's runner may start agents in, as absolute paths, or
   nil when that is not known (no runner has said, or one from before roots

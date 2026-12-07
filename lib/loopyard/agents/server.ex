@@ -22,7 +22,18 @@ defmodule Loopyard.Agents.Server do
   """
   use GenServer, restart: :transient
 
-  alias Loopyard.{Accounts, Agent, Agents, Artifacts, Claude, Machines, Store, Transcript}
+  alias Loopyard.{
+    Accounts,
+    Agent,
+    Agents,
+    Artifacts,
+    Claude,
+    Machines,
+    Store,
+    Transcript,
+    Uploads
+  }
+
   alias Loopyard.Agents.Log
   alias Loopyard.Claude.Reader
 
@@ -125,7 +136,7 @@ defmodule Loopyard.Agents.Server do
     # have reached here. Asking again is safe: a runner starts a name once.
     case Accounts.token(state.agent.account_id) do
       {:ok, token} ->
-        send_runner(state, {:start, state.proc, spec(state.agent, token)})
+        start_runner(state, state.agent, token)
         state
 
       :error ->
@@ -178,7 +189,8 @@ defmodule Loopyard.Agents.Server do
       _ ->
         extra = if is_binary(by), do: %{"by" => by}, else: %{}
 
-        message = Claude.user(text, images)
+        saved = Uploads.keep(state.id, Uploads.dir(state.agent), images)
+        message = Claude.user(text, images, saved)
         state = %{state | at: Loopyard.now()}
 
         # Mid-turn it goes to Claude at once, as Claude Code itself takes a
@@ -301,6 +313,19 @@ defmodule Loopyard.Agents.Server do
     save(state, %{state.agent | archived: true})
     Loopyard.broadcast("agents", {:agents, :changed})
     {:stop, :normal, :ok, state}
+  end
+
+  # A file the person attached is removed from the agent's machine and from
+  # the list. Only while the machine is there to be told.
+  def handle_call({:unfile, name}, _from, state) do
+    case send_runner(state, {:unfile, state.id, name}) do
+      :ok ->
+        Uploads.forget(state.id, name)
+        {:reply, :ok, state}
+
+      _ ->
+        {:reply, {:error, "Its machine is offline, so the file cannot be removed now."}, state}
+    end
   end
 
   def handle_call({:move, to, mode}, _from, state) do
@@ -646,7 +671,7 @@ defmodule Loopyard.Agents.Server do
     stored = stored(state, message, extra)
 
     if alive?(state),
-      do: write(state, Map.put(stored, "d", true), Claude.line(message)),
+      do: state |> send_files(message) |> write(Map.put(stored, "d", true), Claude.line(message)),
       else: state |> record(Map.put(stored, "d", false)) |> maybe_start()
   end
 
@@ -675,8 +700,9 @@ defmodule Loopyard.Agents.Server do
 
   defp resend(state) do
     for {x, {_back, message}} <- Enum.sort(state.reader.flying) do
-      line = Claude.line(Artifacts.inline(state.id, message))
-      send_runner(state, {:input, state.proc, x, line})
+      message = Artifacts.inline(state.id, message)
+      send_files(state, message)
+      send_runner(state, {:input, state.proc, x, Claude.line(message)})
     end
 
     state
@@ -718,12 +744,14 @@ defmodule Loopyard.Agents.Server do
         state
 
       waiting ->
-        message = waiting |> Enum.map(&elem(&1, 1)) |> Reader.together()
+        message =
+          Artifacts.inline(state.id, waiting |> Enum.map(&elem(&1, 1)) |> Reader.together())
 
-        write(
-          state,
+        state
+        |> send_files(message)
+        |> write(
           %{"k" => "sent", "of" => Enum.map(waiting, &elem(&1, 0))},
-          Claude.line(Artifacts.inline(state.id, message))
+          Claude.line(message)
         )
     end
   end
@@ -763,7 +791,7 @@ defmodule Loopyard.Agents.Server do
             })
           )
 
-        send_runner(state, {:start, state.proc, spec(agent, token)})
+        start_runner(state, agent, token)
         state
 
       :error ->
@@ -777,13 +805,33 @@ defmodule Loopyard.Agents.Server do
     end
   end
 
-  defp spec(agent, token) do
-    facts =
-      Enum.find_value(Machines.list(), %{}, fn m ->
-        m.machine.id == agent.machine_id && m.facts
-      end)
+  # The folder for what the person attaches is made first, since Claude is
+  # pointed at it as it starts.
+  defp start_runner(state, agent, token) do
+    files = Uploads.dir(agent)
+    if files, do: send_runner(state, {:files, agent.id})
+    facts = Machines.facts(agent.machine_id)
 
-    Claude.start_spec(agent, token, facts["home"], {facts["mcp"], Agents.proc_id(agent)})
+    spec =
+      Claude.start_spec(
+        agent,
+        token,
+        facts["home"],
+        {facts["mcp"], Agents.proc_id(agent)},
+        files
+      )
+
+    send_runner(state, {:start, state.proc, spec})
+  end
+
+  # A message's files go to the agent's machine just ahead of the message,
+  # every time the message goes: a link that drops between the two sends
+  # both again.
+  defp send_files(state, message) do
+    for {name, bytes} <- Uploads.carried(message),
+        do: send_runner(state, {:file, state.id, name, bytes})
+
+    state
   end
 
   defp exited(state, status, tail) do

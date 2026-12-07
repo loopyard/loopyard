@@ -32,6 +32,14 @@ defmodule Loopyard.Wire do
       and carry the bytes as `conn`. The runner does so only for a port that
       process registered
 
+    * `{:files, owner}` — make the folder this machine keeps `owner`'s
+      attached files in (`LoopyardRunner.Files`), so a program can be
+      pointed at it before it holds anything
+    * `{:file, owner, name, bytes}` — keep a file a person attached under
+      that name in that folder. May be said more than once
+    * `{:unfile, owner, name}` — remove it; with `nil` for the name, all of
+      that owner's files
+
   Runner to mothership:
 
     * `{:hello, machine, wire, procs, facts}` — which machine this is, the
@@ -66,6 +74,10 @@ defmodule Loopyard.Wire do
   a runner from before them never sends them and drops them unread (they are
   not in its vocabulary), so it keeps working and its processes simply have
   no ports.
+
+  The file messages were added the same way. A runner that keeps files says
+  where in its facts ("files"), and the mothership sends none to a runner
+  that does not.
 
   `proc` is an id the mothership chooses. The runner never looks inside
   `data` or `line`.
@@ -136,6 +148,17 @@ defmodule Loopyard.Wire do
 
   def from_mothership?({:tcp_open, conn, proc, port})
       when is_integer(conn) and is_binary(proc) and is_integer(port),
+      do: true
+
+  def from_mothership?({:files, owner}) when is_binary(owner), do: true
+
+  def from_mothership?({:file, owner, name, bytes})
+      when is_binary(owner) and is_binary(name) and is_binary(bytes) and
+             byte_size(bytes) <= 41_943_040,
+      do: true
+
+  def from_mothership?({:unfile, owner, name})
+      when is_binary(owner) and (is_binary(name) or is_nil(name)),
       do: true
 
   def from_mothership?(term), do: tunnel?(term)

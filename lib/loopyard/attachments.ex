@@ -20,7 +20,7 @@ defmodule Loopyard.Attachments do
     cond do
       String.starts_with?(type || "", "image/") ->
         case Images.fit(path, type) do
-          {:ok, image} -> {:ok, image}
+          {:ok, image} -> {:ok, Map.put(image, :name, name)}
           :error -> {:error, "#{name} could not be made small enough to send."}
         end
 

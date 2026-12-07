@@ -16,7 +16,7 @@ defmodule LoopyardRunner.Link do
   require Logger
 
   alias Loopyard.Wire
-  alias LoopyardRunner.{OS, Peek, Ports, Proc, Procs}
+  alias LoopyardRunner.{Files, OS, Peek, Ports, Proc, Procs}
 
   @ping_ms 15_000
   # Nothing heard for this long (pongs included) means the link is dead even
@@ -194,6 +194,17 @@ defmodule LoopyardRunner.Link do
       else: send_term(state, {:gone, id})
   end
 
+  # Files a person attached, kept for what runs here to open. Nothing is
+  # said back: the mothership sends a file again with any message that
+  # speaks of it, until that message is taken.
+  defp act({:files, owner}, state), do: filed(Files.home(owner), "make a folder", state)
+
+  defp act({:file, owner, name, bytes}, state),
+    do: filed(Files.put(owner, name, bytes), "keep an attached file", state)
+
+  defp act({:unfile, owner, name}, state),
+    do: filed(Files.drop(owner, name), "remove an attached file", state)
+
   # This runner and the mothership are from different versions of Loopyard.
   # It keeps asking, slowly: the mothership may be the one that changes.
   defp act({:unwelcome, wire}, state) do
@@ -227,6 +238,13 @@ defmodule LoopyardRunner.Link do
       :ok -> state
       :closed -> send_term(state, {:tcp_close, elem(tunnel, 1)})
     end
+  end
+
+  defp filed(:ok, _what, state), do: state
+
+  defp filed(other, what, state) do
+    Logger.warning("runner: could not #{what}: #{inspect(other)}")
+    state
   end
 
   defp gone(:gone, id, state), do: send_term(state, {:gone, id})
@@ -291,10 +309,13 @@ defmodule LoopyardRunner.Link do
   # same way, as "mcp": the program and its arguments, to which the
   # mothership adds `--agent <proc>`. A runner that cannot offer them
   # (one used as a library) leaves it out, and its processes get none.
+  #
+  # "files" is the folder it keeps attached files in (`LoopyardRunner.Files`).
   defp facts do
     OS.facts()
     |> put_fact("roots", LoopyardRunner.roots())
     |> put_fact("mcp", LoopyardRunner.mcp())
+    |> put_fact("files", Files.dir())
   end
 
   defp put_fact(facts, _key, nil), do: facts
