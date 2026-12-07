@@ -1266,6 +1266,14 @@ lifts under a finger has two things under it: Open, which is the viewer,
 and Share, which hands the file to the system's share sheet without opening
 anything. In a browser a held picture is the browser's own business.
 
+**Nothing on the page is dragged into the page.** A finger that holds a
+picture and then moves was lifting it as a system drag, and the message box
+lit up to take it: a hold turned into an attachment nobody meant. On a
+touch screen the page now starts no drag (`dragstart` in app.js). With a
+mouse a picture still drags out to the desktop, but the page's own drag
+lights no drop target and cannot be dropped here. Files from outside drop
+as before.
+
 **Files dropped on an agent in the left column go to that agent.** The page
 goes to it and its message box takes them, ready to send: a bug's
 screenshot goes to the agent it is for without opening it first. Dropped on

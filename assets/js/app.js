@@ -75,6 +75,21 @@ Hooks.Scroll = {
   destroyed() { this.observer.disconnect(); this.sized.disconnect() }
 }
 
+// NOTHING ON THE PAGE IS DRAGGED INTO THE PAGE. Under a finger a held
+// picture or link is lifted by the system as something to drag, and the
+// message box then offers to take it: a hold is for looking, not for
+// carrying, so on a touch screen the page starts no drag at all. With a
+// mouse a picture can still be dragged out to the desktop, but while it is
+// over the page nothing lights up to take it, and it cannot be dropped here.
+let own = false
+addEventListener("dragstart", e => {
+  if (matchMedia("(pointer: coarse)").matches) e.preventDefault()
+  else own = true
+}, true)
+addEventListener("dragend", () => { own = false }, true)
+for (const kind of ["dragenter", "dragover", "drop"])
+  addEventListener(kind, e => { if (own) e.stopImmediatePropagation() }, true)
+
 // FILES DROPPED ON AN AGENT in the left column go to that agent: the page
 // goes there and its message box takes them. Files cannot be sent ahead of
 // the page that will hold them, so they are carried here across the change
