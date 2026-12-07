@@ -679,6 +679,21 @@ defmodule LoopyardWeb.PagesTest do
     assert app |> get(picture) |> html_response(200) =~ ~s(<html lang="en" class="app">)
     refute conn |> get(picture) |> html_response(200) =~ ~s(class="app")
 
+    # The app's wide window: its toolbar shows and hides the two columns and
+    # makes a new agent, by clicking what the page marks for it. A build
+    # that would draw the plus on a phone's bar too is not given it.
+    agent_page = String.replace(picture, ~r|/pictures/.*|, "")
+    newer = put_req_header(app, "user-agent", "Mozilla/5.0 LoopyardShell/25")
+    {:ok, wide, _html} = live(newer, agent_page)
+
+    assert has_element?(wide, ~s(button[hidden][data-shell-item="sidebar"]))
+    assert has_element?(wide, ~s(button[hidden][data-shell-item="inspector"]))
+    assert has_element?(wide, ~s(a[hidden][data-shell-item="add"][data-shell-toolbar="only"]))
+    assert has_element?(wide, ~s(aside[data-side]))
+
+    {:ok, older, _html} = live(app, agent_page)
+    refute has_element?(older, ~s([data-shell-toolbar="only"]))
+
     {:ok, sheet, _html} = live(app, picture)
 
     assert has_element?(sheet, ~s(#look section#p-#{sha} img))

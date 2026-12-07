@@ -45,6 +45,7 @@ defmodule LoopyardWeb.UI.Rail do
           label="New agent"
           icon={:plus}
           data-shell="sheet"
+          data-shell-toolbar
         />
         <.link
           :if={@switcher}

@@ -138,7 +138,10 @@ body {
 
 /* Safe areas, through tokens so a screenshot renderer can set them. */
 :root {
-  --safe-top: env(safe-area-inset-top, 0px);
+  /* What the device keeps at the top, or the toolbar of the app's window
+   * where the page runs under it (`--shell-inset-top`, a Mac's). */
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--shell-inset-top, 0px));
+  --box-corner: 2rem;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
@@ -212,6 +215,28 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
  * makes a new one) is not drawn again in the page. */
 .shell-toolbar .in-toolbar,
 .shell-toolbar [data-shell-toolbar] { display: none; }
+/* A wide window of the app (a Mac's): its toolbar lies over the top of the
+ * page and says what a page's bar says (the title, the plus, the columns'
+ * show and hide), so the bar's words go. Its glass stays, as tall as the
+ * toolbar, and what scrolls starts under it. */
+@media (min-width: 768px) {
+  .shell-toolbar [data-shell-chrome="header"] { display: none; }
+  .shell-toolbar .bar-band { display: block; }
+  .shell-toolbar .pt-bar {
+    padding-top: var(--safe-top) !important;
+    scroll-padding-top: var(--safe-top);
+  }
+}
+/* The columns fold from the app's toolbar. The left one is there from a
+ * tablet's width and folds away. The right one is there on a wide screen
+ * and folds away, and on a narrower one is brought in. */
+html.rail-folded [data-shell-sidebar] { display: none; }
+@media (min-width: 768px) and (max-width: 1279px) {
+  html.side-flip [data-side] { display: flex; }
+}
+@media (min-width: 1280px) {
+  html.side-flip [data-side] { display: none; }
+}
 
 /* WHAT CLAUDE WRITES. One size with the rest of the conversation: prose is
  * body, a heading steps up to lead at most, code is literal at meta. Words
@@ -369,4 +394,6 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
  * the window): nothing in a browser. Last, so it outranks `pt-bar`. */
 @media (min-width: 768px) {
   .wide-pt-safe { padding-top: var(--safe-top); scroll-padding-top: var(--safe-top); }
+  /* The message box on a wide screen: a phone's is as round as the phone. */
+  :root { --box-corner: 1rem; }
 }

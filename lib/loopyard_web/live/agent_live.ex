@@ -37,6 +37,7 @@ defmodule LoopyardWeb.AgentLive do
           |> assign(
             id: id,
             panel: false,
+            wide_plus: LoopyardWeb.Shell.wide_items?(socket),
             editing: nil,
             accounts: Accounts.list(),
             watch_url: nil,
@@ -560,6 +561,8 @@ defmodule LoopyardWeb.AgentLive do
       socket={@live_action != :chat && @socket}
       me={assigns[:me]}
       current={@id}
+      wide_add={@wide_plus && @live_action == :show && ~p"/agents/new"}
+      add_label="New agent"
       present={@live_action in [:turn, :picture] && "sheet"}
       drop={@uploads.files.ref}
       back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/agents"}

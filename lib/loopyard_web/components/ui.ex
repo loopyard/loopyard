@@ -219,6 +219,15 @@ defmodule LoopyardWeb.UI do
   # stays in place there instead of opening a new screen.
   defp rail(assigns) do
     ~H"""
+    <%!-- The column's show and hide, for the native app: its toolbar draws
+    the button and clicks this one (`data-shell-item="sidebar"`). --%>
+    <button
+      type="button"
+      hidden
+      data-shell-item="sidebar"
+      aria-label="Agents"
+      phx-click={Phoenix.LiveView.JS.toggle_class("rail-folded", to: "html")}
+    ></button>
     <aside
       data-shell-sidebar
       class="hidden w-72 flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top md:flex dark:bg-brand-ink-raised"
@@ -246,6 +255,10 @@ defmodule LoopyardWeb.UI do
     doc: "where a new one is made: a plus at the end of the bar, and in the app's toolbar"
 
   attr :add_label, :string, default: "New"
+
+  attr :wide_add, :string,
+    default: nil,
+    doc: "where a new one is made, from the toolbar of the app's wide window only"
 
   attr :flash, :map, default: %{}
   attr :follow, :boolean, default: true, doc: "keep to the newest as it arrives"
@@ -296,8 +309,10 @@ defmodule LoopyardWeb.UI do
         middle is the conversation alone. --%>
         <%!-- It lies over the conversation, which scrolls under it. `pt-bar`
         keeps the start of what scrolls clear of it. --%>
+        <%!-- `bar-band`: where the app's toolbar lies over the page (a Mac's
+        window) the bar's words go and its glass stays, behind the toolbar. --%>
         <header class={[
-          "absolute inset-x-0 top-0 z-20 safe-area-top",
+          "bar-band absolute inset-x-0 top-0 z-20 safe-area-top",
           glass_class(),
           bar_shadow(),
           @side != [] && "xl:hidden"
@@ -366,6 +381,27 @@ defmodule LoopyardWeb.UI do
                 data-shell-label={@add_label}
                 data-shell-toolbar
               />
+              <%!-- For the app's wide window alone, whose toolbar has the
+              plus at its end (`only`: a phone's bar leaves it out) and the
+              right column's show and hide after it (`inspector`). --%>
+              <a
+                :if={@wide_add}
+                hidden
+                href={@wide_add}
+                data-shell="sheet"
+                data-shell-item="add"
+                data-shell-icon="plus"
+                data-shell-label={@add_label}
+                data-shell-toolbar="only"
+              ></a>
+              <button
+                :if={@side != []}
+                type="button"
+                hidden
+                data-shell-item="inspector"
+                aria-label="Details"
+                phx-click={Phoenix.LiveView.JS.toggle_class("side-flip", to: "html")}
+              ></button>
               {render_slot(@action)}
             </div>
           </div>
@@ -429,6 +465,7 @@ defmodule LoopyardWeb.UI do
       </div>
       <aside
         :if={@side != [] and @detail == []}
+        data-side
         class="hidden w-80 flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top xl:flex dark:bg-brand-ink-raised"
       >
         {render_slot(@side)}

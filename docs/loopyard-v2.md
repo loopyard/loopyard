@@ -1266,6 +1266,22 @@ lifts under a finger has two things under it: Open, which is the viewer,
 and Share, which hands the file to the system's share sheet without opening
 anything. In a browser a held picture is the browser's own business.
 
+**A Mac's window is the page under its toolbar.** The app has the page run
+to the top of the window (Hyperkit's `pageUnderBar`), so the left column is
+full height, under the window's buttons, and the toolbar has no background
+of its own. The page is told the toolbar's height (`--shell-inset-top`,
+which `--safe-top` takes in) and keeps every column clear of it. The
+toolbar says what a page's bar says, so on a wide window the bar's words go
+(`data-shell-chrome="header"`) and its glass stays behind the toolbar
+(`bar-band`). The toolbar's buttons click what the page marks, all of it
+unseen: the left column's show and hide (`data-shell-item="sidebar"`, a
+class on `<html>`), the right column's (`data-shell-item="inspector"`: on a
+wide screen it folds away, on a narrower one it is brought in), and the plus
+for a new agent (`data-shell-toolbar="only"`, given to builds after 24,
+since older ones drew it on a phone's bar too). The message box is less
+round from a tablet's width up (`--box-corner`): a phone's is as round as
+the phone.
+
 **The app's pages leave no room for a browser bar.** A page is as tall as
 the large viewport and keeps clear of a browser's floating bar by `--bar`,
 the difference between the large and the dynamic viewport. In the native
