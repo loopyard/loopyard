@@ -508,10 +508,6 @@ defmodule LoopyardWeb.AgentLive do
   def handle_event("effort", %{"effort" => effort}, socket),
     do: act(assign(socket, editing: nil), Agents.set_effort(socket.assigns.id, effort))
 
-  # From the message box: the settings, open at the row that was pressed.
-  def handle_event("setting", %{"row" => row}, socket),
-    do: {:noreply, assign(socket, panel: true, editing: row)}
-
   def handle_event("rename", params, socket),
     do: act(assign(socket, editing: nil), Agents.update(socket.assigns.id, params))
 
@@ -857,26 +853,13 @@ defmodule LoopyardWeb.AgentLive do
                   <span class="sr-only">Attach files</span>
                   <.live_file_input upload={@uploads.files} class="sr-only" />
                 </label>
-                <%!-- What will answer: the model and its effort. Pressing it
-                opens the settings at the model, with effort under it. At
-                every width: it is where the message is written that what
-                answers it matters. --%>
-                <button
+                <.using_menu
                   :if={@live_action != :chat}
-                  type="button"
-                  id="using"
-                  phx-click="setting"
-                  phx-value-row="model"
-                  title="Model and effort"
-                  class={[
-                    "focus-ring mr-auto flex min-h-11 min-w-0 items-center gap-1 rounded-full px-3 text-meta",
-                    quiet_class(),
-                    hover_class()
-                  ]}
-                >
-                  <span class="truncate">{using(@models, @agent, @model_now, @effort_now)}</span>
-                  <.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
-                </button>
+                  models={@models}
+                  agent={@agent}
+                  model_now={@model_now}
+                  effort_now={@effort_now}
+                />
                 <button
                   type="submit"
                   aria-label="Send"
@@ -1382,6 +1365,97 @@ defmodule LoopyardWeb.AgentLive do
       nil -> "Not set"
       effort -> effort_name(effort)
     end
+  end
+
+  attr :models, :list, required: true
+  attr :agent, :map, required: true
+  attr :model_now, :any, required: true
+  attr :effort_now, :any, required: true
+
+  # What will answer, in the message box: the model and its effort, and
+  # pressed, a small menu over the box to choose each. It opens and shuts in
+  # the page (`JS.toggle`); a choice is the same event the settings send.
+  defp using_menu(assigns) do
+    assigns =
+      assign(assigns,
+        model: chosen(assigns.models, assigns.agent.model, assigns.model_now),
+        effort: assigns.agent.effort || assigns.effort_now
+      )
+
+    ~H"""
+    <div class="relative mr-auto min-w-0" phx-click-away={JS.hide(to: "#using-menu")}>
+      <button
+        type="button"
+        id="using"
+        aria-haspopup="menu"
+        aria-controls="using-menu"
+        phx-click={JS.toggle(to: "#using-menu")}
+        title="Model and effort"
+        class={[
+          "focus-ring flex min-h-11 min-w-0 items-center gap-1 rounded-full px-3 text-meta",
+          quiet_class(),
+          hover_class()
+        ]}
+      >
+        <span class="truncate">{using(@models, @agent, @model_now, @effort_now)}</span>
+        <.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
+      </button>
+      <div
+        id="using-menu"
+        role="menu"
+        phx-window-keydown={JS.hide(to: "#using-menu")}
+        phx-key="escape"
+        class="absolute bottom-full left-0 z-30 mb-2 hidden max-h-[60vh] w-64 overflow-y-auto rounded-xl bg-brand-paper p-1 shadow-lg shadow-black/10 ring-1 ring-black/10 dark:bg-brand-ink-raised dark:shadow-black/40 dark:ring-white/10"
+      >
+        <p class="placard px-3 pb-1 pt-2">Model</p>
+        <.using_choice
+          :for={{name, value} <- model_choices(@models, @agent.model)}
+          event="model"
+          key="model"
+          value={value}
+          on={value == @model}
+        >
+          {name}
+        </.using_choice>
+        <p class="placard px-3 pb-1 pt-4">Effort</p>
+        <.using_choice
+          :for={effort <- Agents.efforts()}
+          event="effort"
+          key="effort"
+          value={effort}
+          on={effort == @effort}
+        >
+          {effort_name(effort)}
+        </.using_choice>
+      </div>
+    </div>
+    """
+  end
+
+  attr :event, :string, required: true
+  attr :key, :string, required: true
+  attr :value, :string, required: true
+  attr :on, :boolean, required: true
+  slot :inner_block, required: true
+
+  # One choice in the menu: the one in force is ticked.
+  defp using_choice(assigns) do
+    ~H"""
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={to_string(@on)}
+      phx-click={JS.push(@event, value: %{@key => @value}) |> JS.hide(to: "#using-menu")}
+      class={[
+        "focus-ring flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-body md:min-h-8",
+        hover_class(),
+        @on && "font-semibold"
+      ]}
+    >
+      <span class="min-w-0 flex-1 truncate">{render_slot(@inner_block)}</span>
+      <span :if={@on} aria-hidden="true">✓</span>
+    </button>
+    """
   end
 
   # The model and effort in force, as short as they go: "Opus 5.5 · High".

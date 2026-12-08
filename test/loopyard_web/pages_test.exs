@@ -1270,23 +1270,21 @@ defmodule LoopyardWeb.PagesTest do
     assert get(put_req_header(conn, "authorization", right), "/").status == 200
   end
 
-  test "the message box says the model and effort, and leads to where they are set", ctx do
+  test "the message box says the model and effort, and a menu at it sets them", ctx do
     agent = agent(ctx, %{"name" => "billing", "model" => "opus"})
     {:ok, view, _html} = live(ctx.conn, "/agents/#{agent.id}")
     assert has_element?(view, "#composer button#using", "Opus")
+    # A menu over the box, not the settings: nothing else on the page opens.
+    assert has_element?(view, "#composer #using-menu[role=menu]")
     refute has_element?(view, "#panel")
-
-    view |> element("#using") |> render_click()
-    assert has_element?(view, "#panel form#model-panel")
     # A model goes by its name; "default" names nothing and is never shown.
     refute render(view) =~ ~r/default/i
 
-    view |> element("#panel button[phx-value-row=effort]") |> render_click()
-    view |> form("#effort-panel", %{"effort" => "xhigh"}) |> render_change()
+    view |> element("#using-menu button", "Extra high") |> render_click()
     assert Loopyard.Agents.get(agent.id).effort == "xhigh"
-    # The settings cover the message box until they are closed.
-    view |> element("header button[phx-click=panel]") |> render_click()
+    refute has_element?(view, "#panel")
     assert has_element?(view, "#composer button#using", "Extra high")
+    assert has_element?(view, ~s|#using-menu button[aria-checked="true"]|, "Extra high")
   end
 
   test "what was attached is listed with its folder and can be removed", %{conn: conn} = ctx do
