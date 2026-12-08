@@ -833,7 +833,9 @@ defmodule LoopyardWeb.AgentLive do
                   Not connected. This sends itself when the page is back; type to take it back.
                 </p>
               </div>
-              <div class="flex items-center justify-between">
+              <%!-- On a phone the box is one line until it is in use (in focus,
+              or holding a draft): `data-box-tools`, app.css. --%>
+              <div data-box-tools class="flex items-center justify-between">
                 <label
                   class={[round_class(), "cursor-pointer", quiet_class(), hover_class()]}
                   title="Attach files, or drop them here"

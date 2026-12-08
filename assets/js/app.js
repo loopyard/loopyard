@@ -161,6 +161,19 @@ Hooks.Composer = {
     form.addEventListener("loopyard:files", e => take(e.detail))
     if (carried?.agent === form.dataset.agent) { take(carried.files); carried = null }
 
+    // A tap anywhere else puts the keys away, as a click elsewhere does
+    // with a mouse (a touch screen leaves the box in focus). A tap, not a
+    // drag: the conversation can be scrolled with the keys up.
+    let from = null
+    this.down = e => { from = [e.clientX, e.clientY] }
+    this.up = e => {
+      const tap = from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 10
+      from = null
+      if (tap && document.activeElement === box && !form.contains(e.target)) box.blur()
+    }
+    addEventListener("pointerdown", this.down, {passive: true})
+    addEventListener("pointerup", this.up, {passive: true})
+
     // Typing again takes back a send that was waiting for the connection.
     box.addEventListener("input", () => this.owe(false))
 
@@ -179,6 +192,10 @@ Hooks.Composer = {
         try { localStorage.removeItem(key) } catch (_) {}
       }, 0)
     }, true)
+  },
+  destroyed() {
+    removeEventListener("pointerdown", this.down)
+    removeEventListener("pointerup", this.up)
   },
   owe(on) {
     this.owed = on
@@ -252,10 +269,19 @@ if (navigator.standalone) document.documentElement.classList.add("app")
 // A page that fills the screen never scrolls, but a phone moves it to bring
 // a box being typed in above the keys and leaves it there afterwards, with a
 // blank band under the message box. Put it back once nothing is typed in.
+// In the app the page is pinned to a window that already ends where the keys
+// begin, so it is never right for it to be moved, typing or not: WebKit
+// still moves it to "show" the box, which left the box at the top of the
+// screen over a blank page.
 const settle = () => {
-  if (scrollY && document.querySelector(".h-page") && !document.activeElement?.matches("input, textarea")) scrollTo(0, 0)
+  const moved = scrollY || visualViewport?.offsetTop
+  const pinned = document.documentElement.classList.contains("app")
+  if (moved && document.querySelector(".h-page") && (pinned || !document.activeElement?.matches("input, textarea"))) scrollTo(0, 0)
 }
 addEventListener("scroll", settle, {passive: true})
+visualViewport?.addEventListener("scroll", settle)
+visualViewport?.addEventListener("resize", settle)
+addEventListener("focusin", () => setTimeout(settle, 50))
 addEventListener("focusout", () => setTimeout(settle, 50))
 
 let audio = null, rest = null

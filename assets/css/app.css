@@ -197,6 +197,13 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
   .pb-box { padding-bottom: max(1rem, var(--safe-bottom), var(--bar)); }
 }
 
+/* The message box stays out of the way on a phone: one line until it is in
+ * use, which is while it has the focus or holds a draft. Then it shows what
+ * goes with a message (files, the model, send). */
+@media (max-width: 767px) {
+  [data-dropbox]:not(:focus-within):not(:has(textarea:not(:placeholder-shown))) [data-box-tools] { display: none; }
+}
+
 /* THE NATIVE APP (Hyperkit; "The native app" in docs/loopyard-v2.md). In a
  * phone-width window the app marks the page `shell-native` and draws its own
  * bar over it. The page's own bar goes (`data-shell-chrome`) and what
