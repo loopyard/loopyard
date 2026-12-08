@@ -73,7 +73,14 @@ Hooks.Scroll = {
     // resized, a bar's height, a view put in another's place): a scroll that
     // comes with the box a size nothing here has dealt with yet is followed
     // to the end.
-    el.addEventListener("scroll", () => {
+    // Once a frame, however many scroll events came: a phone sends several a
+    // frame, and each measured the page (the probe's reports showed the
+    // conversation's own scrolling some 40 ms late a second). A piece is
+    // asked for well before the reader reaches it, so it arrives while they
+    // read, not under their finger.
+    let scrolled = false
+    const onScroll = () => {
+      scrolled = false
       const was = this.shape
       seen()
       if (was !== this.shape && this.pinned) return bottom()
@@ -83,8 +90,11 @@ Hooks.Scroll = {
       // Measured after a change and before it is kept, the item would be
       // where the change left it: it is noted again once that is done.
       if (!queued) note()
-      if (el.scrollTop < 400 && !this.pinned && el.querySelector("[data-earlier]")) ask("earlier")
-      else if (left < 400 && short()) ask("later")
+      if (el.scrollTop < 1500 && !this.pinned && el.querySelector("[data-earlier]")) ask("earlier")
+      else if (left < 1500 && short()) ask("later")
+    }
+    el.addEventListener("scroll", () => {
+      if (!scrolled) { scrolled = true; requestAnimationFrame(onScroll) }
     }, {passive: true})
     // Once a frame at most: output arrives a few words at a time, and
     // measuring the page for each change kept a phone busy (and hot) while
