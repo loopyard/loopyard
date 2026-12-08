@@ -10,6 +10,12 @@ browser bar to clear, and its page is pinned to the web view's own edges
       content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
     />
     <meta name="csrf-token" content={get_csrf_token()} />
+    <%!-- The native app measures how each screen performs and sends it
+    here (`LoopyardWeb.ProbeController`); a browser does nothing with it.
+    Off with "probe": false in settings.json; "probe_heat": true draws the
+    hotspots over the page. --%>
+    <meta :if={Loopyard.Settings.get("probe", true)} name="shell:probe" content="/probe" />
+    <meta :if={Loopyard.Settings.get("probe_heat", false)} name="shell:probe-heat" content="on" />
     <%!-- The brand's paper and ink: a browser's own bars, and the native
     app's window before a page has painted (a launch, a screen loading). --%>
     <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)" />

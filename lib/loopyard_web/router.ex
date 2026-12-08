@@ -16,6 +16,13 @@ defmodule LoopyardWeb.Router do
     plug :put_secure_browser_headers, %{"content-security-policy" => @csp}
   end
 
+  # What the native app's probe sends: a session and the owner's door, but
+  # no forgery check, since `sendBeacon` cannot send a token (`ProbeController`).
+  pipeline :report do
+    plug :accepts, ["json"]
+    plug :fetch_session
+  end
+
   # The owner's pages, behind the password once one is set.
   pipeline :owner do
     plug :gate
@@ -76,6 +83,13 @@ defmodule LoopyardWeb.Router do
 
     get "/agents/:id/artifacts/:sha", ArtifactController, :show
     get "/agents/:id/items/:item/raw", ItemController, :raw
+  end
+
+  scope "/", LoopyardWeb do
+    pipe_through [:report, :owner]
+
+    post "/probe", ProbeController, :create
+    get "/probe", ProbeController, :index
   end
 
   # A sound to work to (packages/aural), behind the same door as the pages.
