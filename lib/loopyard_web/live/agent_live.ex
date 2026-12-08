@@ -40,7 +40,11 @@ defmodule LoopyardWeb.AgentLive do
             wide_plus: LoopyardWeb.Shell.wide_items?(socket),
             # In the native app + and the model open sheets the app draws
             # (`AttachLive`, `ModelLive`); in a browser, menus over the box.
-            app: LoopyardWeb.Shell.app?(socket),
+            # Off until they are walked on a real phone and Mac: on 0.15–0.17
+            # a fit sheet drew its page outside it on a phone, and on a Mac
+            # the page took the whole window with no way back.
+            # "native_sheets": true in settings.json turns them on.
+            app: LoopyardWeb.Shell.app?(socket) and Loopyard.Settings.get("native_sheets", false),
             attached: Loopyard.Attached.list(id, socket.assigns[:me]),
             editing: nil,
             accounts: Accounts.list(),
@@ -1166,25 +1170,27 @@ defmodule LoopyardWeb.AgentLive do
               <%!-- On a phone the box is one line until it is in use (in focus,
               or holding a draft): `data-box-tools`, app.css. --%>
               <div data-box-tools class="flex items-center justify-between">
+                <%!-- A native sheet in a phone-width window; in a wide one (a
+                Mac, an iPad) the menu over the box and the system's file
+                panel, as in a browser. --%>
                 <a
                   :if={@app}
                   href={~p"/agents/#{@id}/attach"}
                   data-shell="sheet"
-                  class={[round_class(), quiet_class(), hover_class()]}
+                  class={[round_class(), quiet_class(), hover_class(), "md:!hidden"]}
                   title="Attach files"
                 >
                   <.line_icon name={:plus} class="h-5 w-5" weight="2" />
                   <span class="sr-only">Attach files</span>
                 </a>
                 <button
-                  :if={!@app}
                   type="button"
                   id="attach"
                   data-attach
                   aria-haspopup="menu"
                   aria-controls="attach-menu"
                   phx-click={JS.toggle(to: "#attach-menu") |> JS.toggle(to: "#attach-scrim")}
-                  class={[round_class(), quiet_class(), hover_class()]}
+                  class={[round_class(), quiet_class(), hover_class(), @app && "max-md:!hidden"]}
                   title="Attach files, or drop them here"
                 >
                   <.line_icon name={:plus} class="h-5 w-5" weight="2" />
@@ -1731,7 +1737,7 @@ defmodule LoopyardWeb.AgentLive do
       data-shell="sheet"
       title="Model and effort"
       class={[
-        "focus-ring mr-auto flex min-h-11 min-w-0 items-center gap-1 rounded-full px-3 text-meta",
+        "focus-ring mr-auto flex min-h-11 min-w-0 items-center gap-1 rounded-full px-3 text-meta md:!hidden",
         quiet_class(),
         hover_class()
       ]}
@@ -1740,8 +1746,7 @@ defmodule LoopyardWeb.AgentLive do
       <.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
     </a>
     <div
-      :if={!@app}
-      class="relative mr-auto min-w-0"
+      class={["relative mr-auto min-w-0", @app && "max-md:!hidden"]}
       phx-click-away={JS.hide(to: "#using-menu")}
     >
       <button

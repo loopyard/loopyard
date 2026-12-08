@@ -17,9 +17,16 @@ defmodule LoopyardWeb.SheetsTest do
 
   defp app(conn), do: put_req_header(conn, "user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/40")
 
-  test "in the app, + and the model open sheets; in a browser, menus over the box",
+  test "the app gets the menus over the box unless native sheets are turned on",
        %{conn: conn} = ctx do
     agent = agent(ctx)
+    {:ok, _view, html} = live(app(conn), ~p"/agents/#{agent.id}")
+    refute html =~ ~s(href="/agents/#{agent.id}/attach" data-shell="sheet")
+    refute html =~ ~s(href="/agents/#{agent.id}/model" data-shell="sheet")
+    assert html =~ ~s(id="attach-menu")
+
+    Loopyard.Settings.put("native_sheets", true)
+    on_exit(fn -> Loopyard.Settings.put("native_sheets", false) end)
     {:ok, _view, html} = live(app(conn), ~p"/agents/#{agent.id}")
     assert html =~ ~s(href="/agents/#{agent.id}/attach" data-shell="sheet")
     assert html =~ ~s(href="/agents/#{agent.id}/model" data-shell="sheet")

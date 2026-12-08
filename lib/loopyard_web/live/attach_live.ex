@@ -74,7 +74,22 @@ defmodule LoopyardWeb.AttachLive do
     a fit sheet on a phone (the page at the top of the screen, the sheet
     empty below). A full sheet until that is fixed. --%>
     <div id="attach-sheet" phx-hook="Dismiss" class="mx-auto max-w-md px-4 pb-6 pt-2">
-      <h1 class="px-3 pb-2 pt-1 text-title font-semibold">Attach</h1>
+      <%!-- Done: closes the sheet in the app; a page shown as a whole window
+      (or in a browser) goes back to the chat with it. --%>
+      <div class="flex items-center gap-3 px-3 pb-2 pt-1">
+        <h1 class="min-w-0 flex-1 text-title font-semibold">Attach</h1>
+        <a
+          href={~p"/agents/#{@id}"}
+          data-shell="dismiss"
+          data-dismiss
+          class={[
+            "focus-ring inline-flex min-h-11 items-center rounded-lg px-3 text-body font-semibold",
+            tone_class(:live)
+          ]}
+        >
+          Done
+        </a>
+      </div>
       <form id="attach-form" phx-change="validate">
         <label class={[
           "focus-ring flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-lead",
@@ -124,8 +139,6 @@ defmodule LoopyardWeb.AttachLive do
       <p class={["px-3 pt-3 text-meta", quiet_class()]}>
         They go with your next message. You can also paste them into the message box.
       </p>
-      <%!-- Done with: closes the sheet in the app; in a browser, back to the chat. --%>
-      <a href={~p"/agents/#{@id}"} data-shell="dismiss" data-dismiss class="sr-only">Back to the chat</a>
     </div>
     """
   end
