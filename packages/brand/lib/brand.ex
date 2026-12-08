@@ -21,14 +21,39 @@ defmodule Brand do
   @doc """
   The trefoil mark. `class` sizes it (default 1.5rem square). Inherits color.
 
-  `animated` renders the THINKING variant — the knot comes undone like a string
-  and loops back up while slowly swirling (see `.loop-thinking` in app.css).
-  Pure CSS on a single svg (no JS, no DOM churn); `pathLength="100"` normalizes
-  the dash math. This is the sanctioned exception to "do not rotate the mark" —
-  motion here MEANS "working".
+  `animated` renders the THINKING variant: the knot turns slowly and breathes
+  (see `.loop-thinking` in brand.css), on a box around the svg so only the
+  compositor moves it. This is the sanctioned exception to "do not rotate the
+  mark": motion here MEANS "working".
   """
   attr :class, :string, default: "w-6 h-6"
   attr :animated, :boolean, default: false
+
+  def mark(%{animated: true} = assigns) do
+    assigns = assign(assigns, :d, @mark_path)
+
+    # Thinking, the knot turns and breathes on a plain box around the svg:
+    # the phone's compositor moves a box without the page doing anything a
+    # frame. Animated on the svg (and its dash), every frame of every
+    # thinking mark was restyled and repainted for as long as an agent
+    # worked, and a phone stayed busy and warm.
+    ~H"""
+    <span class={["loop-thinking", @class]} role="img" aria-label="Loopyard">
+      <svg
+        viewBox="-3.5 -3.5 7 7"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="0.4"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        class="block h-full w-full"
+        aria-hidden="true"
+      >
+        <path d={@d} />
+      </svg>
+    </span>
+    """
+  end
 
   def mark(assigns) do
     assigns = assign(assigns, :d, @mark_path)
@@ -41,11 +66,11 @@ defmodule Brand do
       stroke-width="0.4"
       stroke-linecap="round"
       stroke-linejoin="round"
-      class={[@animated && "loop-thinking", @class]}
+      class={@class}
       role="img"
       aria-label="Loopyard"
     >
-      <path d={@d} pathLength={@animated && "100"} />
+      <path d={@d} />
     </svg>
     """
   end
