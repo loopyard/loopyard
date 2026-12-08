@@ -645,7 +645,8 @@ defmodule LoopyardWeb.UI.Display do
   attr :parts, :list, required: true, doc: "from `pool_parts/1`"
 
   # What is left of the week, and a bar with one stretch per account filled
-  # as far as that account is used.
+  # as far as that account has left, as a battery is (and as every other
+  # reading of the week is).
   defp pool_bar(assigns) do
     known = Enum.filter(assigns.parts, & &1.used)
     left = known != [] && 1 - Enum.sum(Enum.map(known, & &1.used)) / length(known)
@@ -677,7 +678,7 @@ defmodule LoopyardWeb.UI.Display do
         <div
           :if={part.used}
           class={["h-full", lamp_class(part.tone)]}
-          style={"width: #{percent(part.used)}%"}
+          style={"width: #{percent(1 - part.used)}%"}
         >
         </div>
       </div>
@@ -704,7 +705,7 @@ defmodule LoopyardWeb.UI.Display do
 
   @doc """
   The accounts as one pool: how much of the week is left across them, a bar
-  with one stretch per account filled as far as that account is used, and
+  with one stretch per account filled as far as that account has left, and
   each account as a row that leads to its page.
   """
   def pool(assigns) do
