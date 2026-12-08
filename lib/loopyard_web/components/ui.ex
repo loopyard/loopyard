@@ -53,9 +53,9 @@ defmodule LoopyardWeb.UI do
   slot :side, doc: "beside the page on a wide screen, under it otherwise: what is added here"
 
   @doc """
-  A page of places: the control plane. It has the whole window, with no
-  column of agents: that column is for the work, beside an agent (`focus`).
-  On a wide screen there is an optional column on the right. A phone's home
+  A page of places: the control plane. From a tablet's width up the column
+  of agents is beside it, as beside an agent (`focus`), with the week's ring
+  at its foot; on a wide screen there is an optional column on the right. A phone's home
   page leads to the places through its settings, and every other page has
   the way back to it across the top. The page's way back and its title are
   the frame's; what follows is the page's own.
@@ -63,6 +63,11 @@ defmodule LoopyardWeb.UI do
   def shell(assigns) do
     ~H"""
     <div class="flex h-page" data-shell-present={@present}>
+      <%!-- The agents, and the week's ring at the foot, on these pages too
+      (from a tablet's width up): without them Home seemed to be a dead end
+      in the app, with no way back to an agent and no usage. A sheet has
+      none. --%>
+      <.rail :if={@present != "sheet"} socket={@socket} me={@me} active={@active} />
       <div class="relative flex min-w-0 flex-1 flex-col">
         <%!-- A phone's bar: Loopyard's name on the home page, with the way
         to the settings (the places are there); the way home everywhere

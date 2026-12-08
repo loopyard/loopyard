@@ -200,10 +200,10 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(settings, ~s|main a[href="/fleet"]|, "All quiet")
 
-    # A page of places is titled as the page is, and has the whole window:
-    # the column of agents is beside an agent alone.
+    # A page of places is titled as the page is, with the column of agents
+    # beside it as beside an agent: without it Home was a dead end.
     assert has_element?(fleet, ~s|header[data-shell-title="Fleet"]|)
-    refute has_element?(fleet, "aside[data-shell-sidebar]")
+    assert has_element?(fleet, "aside[data-shell-sidebar]")
     # Home's places are tabs across the page, the one in force marked.
     assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/fleet"][aria-current="page"]|)
     assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/accounts"]|)
