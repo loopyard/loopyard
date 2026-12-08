@@ -34,7 +34,7 @@ defmodule LoopyardWeb.SheetsTest do
     agent = agent(ctx)
     {:ok, chat, _html} = live(conn, ~p"/agents/#{agent.id}")
     {:ok, sheet, html} = live(conn, ~p"/agents/#{agent.id}/attach")
-    assert html =~ ~s(<meta name="shell:sheet" content="fit")
+    refute html =~ "shell:sheet"
 
     file =
       file_input(sheet, "#attach-form", :files, [
@@ -63,7 +63,7 @@ defmodule LoopyardWeb.SheetsTest do
   test "the Model sheet ticks the model in force and changes it at once", %{conn: conn} = ctx do
     agent = agent(ctx)
     {:ok, sheet, html} = live(conn, ~p"/agents/#{agent.id}/model")
-    assert html =~ ~s(<meta name="shell:sheet" content="fit")
+    refute html =~ "shell:sheet"
     assert html =~ "Effort"
 
     sheet |> element(~s(button[phx-value-effort], button), "Extra high") |> render_click()

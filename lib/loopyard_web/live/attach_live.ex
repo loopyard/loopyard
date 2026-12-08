@@ -70,7 +70,9 @@ defmodule LoopyardWeb.AttachLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <meta name="shell:sheet" content="fit" />
+    <%!-- Not `shell:sheet` `fit` yet: Hyperkit 0.15.0 drew the page outside
+    a fit sheet on a phone (the page at the top of the screen, the sheet
+    empty below). A full sheet until that is fixed. --%>
     <div id="attach-sheet" phx-hook="Dismiss" class="mx-auto max-w-md px-4 pb-6 pt-2">
       <h1 class="px-3 pb-2 pt-1 text-title font-semibold">Attach</h1>
       <form id="attach-form" phx-change="validate">
