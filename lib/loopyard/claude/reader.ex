@@ -798,12 +798,45 @@ defmodule Loopyard.Claude.Reader do
 
   # Files attached to a message that are not pictures: a PDF kept as a file
   # (it has a `sha` to open it by) or text that went inside the message.
+  # A file only saved on the machine (a video, say) is in no block: it is
+  # one of the names in the note past the pictures and documents before it.
   defp files(content) when is_list(content) do
-    for %{"type" => "document"} = block <- content,
-        do: %{name: block["title"] || "file", sha: block["source"]["sha"]}
+    docs =
+      for %{"type" => "document"} = block <- content,
+          do: %{name: block["title"] || "file", sha: block["source"]["sha"]}
+
+    docs ++ saved_only(content)
   end
 
   defp files(_), do: []
+
+  defp saved_only(content) do
+    {found, _run} =
+      Enum.reduce(content, {[], 0}, fn
+        %{"type" => "text", "text" => text}, {found, run} when is_binary(text) ->
+          if Loopyard.Uploads.note?(text) do
+            names =
+              text
+              |> String.trim_trailing("]")
+              |> String.split("\n")
+              |> tl()
+              |> Enum.drop(run)
+              |> Enum.map(&%{name: Path.basename(&1), sha: nil})
+
+            {found ++ names, 0}
+          else
+            {found, 0}
+          end
+
+        %{"type" => kind}, {found, run} when kind in ["image", "document"] ->
+          {found, run + 1}
+
+        _other, acc ->
+          acc
+      end)
+
+    found
+  end
 
   defp clip(text) when byte_size(text) > @output_limit,
     do:

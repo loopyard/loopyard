@@ -68,4 +68,44 @@ defmodule Loopyard.UploadsTest do
     assert length(Uploads.list(id)) == 2
     assert Uploads.keep(id, nil, [%{media_type: "text/plain", text: "x", name: "a"}]) == []
   end
+
+  test "a file Claude cannot take in a message is only saved, and said by its path" do
+    dir = Path.join(System.tmp_dir!(), "ly-" <> Loopyard.new_id())
+    File.mkdir_p!(dir)
+    video = Path.join(dir, "clip.mp4")
+    File.write!(video, <<0, 1, 2>> <> :binary.copy("x", 2_000_000))
+    big_text = Path.join(dir, "big.log")
+    File.write!(big_text, :binary.copy("line\n", 300_000))
+
+    assert {:ok, %{file: _, name: "clip.mp4"} = clip} =
+             Loopyard.Attachments.fit(video, "video/mp4", "clip.mp4")
+
+    assert {:ok, %{file: _}} = Loopyard.Attachments.fit(big_text, "text/plain", "big.log")
+
+    id = Loopyard.new_id()
+    shot = %{media_type: "image/png", data: Base.encode64("png"), name: "shot.png"}
+    files = [shot, clip]
+    saved = Uploads.keep(id, "/f/#{id}", files)
+    message = Claude.user("Look", files, saved)
+    content = message["message"]["content"]
+
+    # The video is in no block; only its path is said.
+    assert Enum.count(content, &(&1["type"] in ["image", "document"])) == 1
+    assert List.last(content)["text"] =~ "/f/#{id}/clip.mp4"
+
+    assert Uploads.carried(message, id) == [{"shot.png", "png"}, {"clip.mp4", clip.file}]
+
+    {_reader, items} =
+      Loopyard.Claude.Reader.read(%Loopyard.Claude.Reader{}, %{
+        "k" => "in",
+        "m" => message,
+        "n" => 1,
+        "t" => 0
+      })
+
+    assert [put: %{kind: :user, files: [%{name: "clip.mp4", sha: nil}]}, turn: :open] = items
+
+    Uploads.forget(id, "clip.mp4")
+    assert Uploads.carried(message, id) == [{"shot.png", "png"}]
+  end
 end

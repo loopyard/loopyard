@@ -126,11 +126,12 @@ defmodule Loopyard.Claude do
   gives: a picture (`%{media_type:, data:}`, base64), a PDF (the same with a
   `name`), or a file of text (`%{text:, name:}`). `saved` is where each was
   kept on the agent's machine, in the same order (`Loopyard.Uploads`), said
-  to Claude after them.
+  to Claude after them. A file that is only saved (`%{file: bytes}`) is in
+  the message by its path alone; it comes after the others.
   """
   def user(text, files \\ [], saved \\ []) do
     blocks =
-      for file <- files do
+      for file <- files, not Loopyard.Attachments.saved_only?(file) do
         case file do
           %{text: body, name: name} ->
             %{

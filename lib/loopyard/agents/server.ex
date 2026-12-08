@@ -189,7 +189,17 @@ defmodule Loopyard.Agents.Server do
       _ ->
         extra = if is_binary(by), do: %{"by" => by}, else: %{}
 
-        saved = Uploads.keep(state.id, Uploads.dir(state.agent), images)
+        # Files that are only saved come last, so the note's names after the
+        # files in the message are those saved-only ones (`Uploads.carried/2`).
+        images = Enum.sort_by(images, &Loopyard.Attachments.saved_only?/1)
+        dir = Uploads.dir(state.agent)
+
+        # With no folder on its machine, a file Claude cannot take inline has
+        # nowhere to go.
+        images =
+          if dir, do: images, else: Enum.reject(images, &Loopyard.Attachments.saved_only?/1)
+
+        saved = Uploads.keep(state.id, dir, images)
         message = Claude.user(text, images, saved)
         state = %{state | at: Loopyard.now()}
 
@@ -828,7 +838,7 @@ defmodule Loopyard.Agents.Server do
   # every time the message goes: a link that drops between the two sends
   # both again.
   defp send_files(state, message) do
-    for {name, bytes} <- Uploads.carried(message),
+    for {name, bytes} <- Uploads.carried(message, state.id),
         do: send_runner(state, {:file, state.id, name, bytes})
 
     state

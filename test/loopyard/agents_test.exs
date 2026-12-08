@@ -224,7 +224,7 @@ defmodule Loopyard.AgentsTest do
     assert File.read!(path) == png
   end
 
-  test "a PDF and a file of text go to Claude; a file it cannot read is turned away by name",
+  test "a PDF and a file of text go to Claude; a file it cannot read is only saved, by name",
        ctx do
     agent = agent(ctx)
     dir = Path.join(System.tmp_dir!(), "attach-#{System.unique_integer([:positive])}")
@@ -236,10 +236,10 @@ defmodule Loopyard.AgentsTest do
     {:ok, a} = Loopyard.Attachments.fit(file.("plan.pdf", pdf), "application/pdf", "plan.pdf")
     {:ok, b} = Loopyard.Attachments.fit(file.("rows.csv", "a,b\n1,2\n"), "text/csv", "rows.csv")
 
-    assert {:error, why} =
-             Loopyard.Attachments.fit(file.("x.zip", <<80, 75, 3, 4, 0, 255>>), "", "x.zip")
+    zip = <<80, 75, 3, 4, 0, 255>>
 
-    assert why =~ "x.zip"
+    assert {:ok, %{file: ^zip, name: "x.zip"}} =
+             Loopyard.Attachments.fit(file.("x.zip", zip), "", "x.zip")
 
     # The PDF is a document Claude reads, the CSV is text inside the message.
     assert [

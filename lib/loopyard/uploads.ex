@@ -64,6 +64,10 @@ defmodule Loopyard.Uploads do
           "at" => Loopyard.now()
         }
 
+        # A file that is in no message is kept here too, so it can be sent
+        # to the machine again (`carried/2`).
+        if is_map_key(file, :file), do: store(agent_id, name, bytes)
+
         {[row | Enum.reject(rows, &(&1["name"] == name))], [name | names]}
       end)
 
@@ -72,8 +76,10 @@ defmodule Loopyard.Uploads do
   end
 
   @doc "Take a file off the list. The runner is told by the caller."
-  def forget(agent_id, name),
-    do: write(agent_id, Enum.reject(list(agent_id), &(&1["name"] == name)))
+  def forget(agent_id, name) do
+    File.rm(stored(agent_id, name))
+    write(agent_id, Enum.reject(list(agent_id), &(&1["name"] == name)))
+  end
 
   @doc "The lines after a message's files that say where they were kept."
   def note([]), do: []
@@ -88,14 +94,18 @@ defmodule Loopyard.Uploads do
   The files a message carries with the names they were kept under, as
   `{name, bytes}`, read back from the message itself (its pictures and PDFs
   put back inline). A note names the files just before it, in order; a
-  file from before notes were written has no name and is left out.
+  file from before notes were written has no name and is left out. Names
+  past those files are of files only saved, read back from this agent's
+  copy of them.
   """
-  def carried(%{"message" => %{"content" => content}}) when is_list(content) do
+  def carried(message, agent_id \\ nil)
+
+  def carried(%{"message" => %{"content" => content}}, agent_id) when is_list(content) do
     {found, _run} =
       Enum.reduce(content, {[], []}, fn
         %{"type" => "text", "text" => text}, {found, run} ->
           if note?(text),
-            do: {found ++ pair(Enum.reverse(run), text), []},
+            do: {found ++ pair(Enum.reverse(run), text, agent_id), []},
             else: {found, []}
 
         %{"type" => kind} = block, {found, run} when kind in ["image", "document"] ->
@@ -108,9 +118,9 @@ defmodule Loopyard.Uploads do
     found
   end
 
-  def carried(_message), do: []
+  def carried(_message, _agent_id), do: []
 
-  defp pair(blocks, text) do
+  defp pair(blocks, text, agent_id) do
     names =
       text
       |> String.trim_trailing("]")
@@ -118,8 +128,26 @@ defmodule Loopyard.Uploads do
       |> tl()
       |> Enum.map(&Path.basename/1)
 
-    for {block, name} <- Enum.zip(blocks, names), bytes = block_bytes(block), do: {name, bytes}
+    inline =
+      for {block, name} <- Enum.zip(blocks, names), bytes = block_bytes(block), do: {name, bytes}
+
+    only_saved =
+      for name <- Enum.drop(names, length(blocks)),
+          agent_id != nil,
+          {:ok, bytes} <- [File.read(stored(agent_id, name))],
+          do: {name, bytes}
+
+    inline ++ only_saved
   end
+
+  defp store(agent_id, name, bytes) do
+    path = stored(agent_id, name)
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, bytes)
+  end
+
+  defp stored(agent_id, name),
+    do: Loopyard.path(["agents", agent_id, "files", Path.basename(name)])
 
   defp block_bytes(%{"source" => %{"type" => "base64", "data" => data}}) do
     case Base.decode64(data, ignore: :whitespace) do
@@ -131,6 +159,7 @@ defmodule Loopyard.Uploads do
   defp block_bytes(%{"source" => %{"type" => "text", "data" => text}}), do: text
   defp block_bytes(_), do: nil
 
+  defp bytes_of(%{file: bytes}), do: bytes
   defp bytes_of(%{text: text}), do: text
   defp bytes_of(%{data: data}), do: Base.decode64!(data)
 

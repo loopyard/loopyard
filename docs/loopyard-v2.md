@@ -953,12 +953,16 @@ after a machine drops, or after Loopyard starts, its agents say
 trouble chime. A restart of the server is not an alarm.
 
 **Any file may be attached; Claude gets what it can read.** Up to ten
-files of 40 MB each, by the paperclip, a drop or a paste. Claude takes three
-kinds of thing in a message, so that is what goes (`Loopyard.Attachments`):
-a picture as a picture, a PDF as it is (20 MB at most), and any other file
-as text when text is what it holds (code, CSV, a log, Markdown, JSON; 1 MB
-at most). Anything else (an archive, a Word or Excel file) is turned away
-by name with the reason, and the rest of the message still goes. A PDF is
+files of 80 MB each (under the runner link's 96 MB frame), by +, a drop or
+a paste. Claude takes three kinds of thing in a message, so that is what
+goes in it (`Loopyard.Attachments`): a picture as a picture, a PDF as it is
+(20 MB at most), and any other file as text when text is what it holds
+(code, CSV, a log, Markdown, JSON; 1 MB at most). Anything else (a video,
+an archive, a Word or Excel file, a larger PDF or log) is not in the
+message at all: it is only saved on the agent's machine (below), the
+message says where, and the chat shows it as a file. Claude opens it with
+its own tools (frames of a video with `ffmpeg`, say). It used to be turned
+away, so a screen recording could not be sent at all. A PDF is
 kept beside the agent's record like an image and opens from the message;
 text is inside the message and only named there (`UI.file_chip`). That
 Claude Code takes a PDF and text this way was read from its code, not seen

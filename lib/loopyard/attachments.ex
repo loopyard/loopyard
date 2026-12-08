@@ -4,8 +4,10 @@ defmodule Loopyard.Attachments do
   kinds of thing in a message: a picture, a PDF, and text. So a picture goes
   as a picture (`Loopyard.Images`), a PDF as it is, and any other file goes
   as text when text is what it holds (code, a CSV, a log, Markdown, JSON).
-  A file that is none of these (an archive, a Word or Excel file) is turned
-  away with the reason: Claude could do nothing with its bytes.
+  A file that is none of these (a video, an archive, a Word or Excel file),
+  or is too big to go in the message, is not put in the message at all: it
+  is only saved on the agent's machine (`Loopyard.Uploads`), and the message
+  says where, so Claude can open it with its own tools.
   """
   alias Loopyard.Images
 
@@ -25,7 +27,7 @@ defmodule Loopyard.Attachments do
         end
 
       pdf?(type, name) and size > @pdf_max ->
-        {:error, "#{name} is larger than 20 MB, the most Claude takes as a PDF."}
+        saved_only(path, type, name)
 
       pdf?(type, name) ->
         {:ok,
@@ -36,16 +38,23 @@ defmodule Loopyard.Attachments do
          }}
 
       size > @text_max ->
-        {:error, "#{name} is larger than 1 MB, the most Claude takes as text."}
+        saved_only(path, type, name)
 
       true ->
         text = File.read!(path)
 
         if String.valid?(text) and not String.contains?(text, <<0>>),
           do: {:ok, %{media_type: "text/plain", text: text, name: name}},
-          else: {:error, "#{name} is not a picture, a PDF or text, so Claude cannot read it."}
+          else: saved_only(path, type, name)
     end
   end
+
+  # Kept as a file on the agent's machine and nowhere in the message.
+  defp saved_only(path, type, name),
+    do: {:ok, %{file: File.read!(path), media_type: type, name: name}}
+
+  @doc "Whether a fitted file goes only to the agent's machine, not in the message."
+  def saved_only?(file), do: is_map_key(file, :file)
 
   defp pdf?(type, name),
     do: type == "application/pdf" or String.ends_with?(String.downcase(name || ""), ".pdf")
