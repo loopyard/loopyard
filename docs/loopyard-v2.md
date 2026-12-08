@@ -1100,6 +1100,23 @@ What the server declares, every one of it inert in a browser:
   `<html>`; under it `[data-shell-chrome]` is hidden and `pt-bar` keeps only
   the rows under the bar. A wide window (a Mac, an iPad at full width) keeps
   the page's own rail and bars.
+- **Dictation.** The message box has a microphone beside Send where
+  something can turn speech into text (`assets/js/dictation.js`). An
+  *engine* does the hearing and says what it heard with the same few events
+  (state, transcript with its `final` and `volatile` parts, level, error,
+  end), so the box never knows which one it is. Today the one engine is the
+  app's: Hyperkit's `window.shellDictation` (its protocol, "Dictation"),
+  which hears on the device with Apple's `SpeechAnalyzer` and
+  `SpeechTranscriber` (the keyboard's `DictationTranscriber` where the device
+  has no `SpeechTranscriber`). No audio reaches the server; only the words,
+  when they are sent. The words go in where the cursor was, the settled ones
+  kept and the guess after them replaced as it improves; the button fills
+  with the accent while listening and a ring behind it swells with the
+  voice. Tapping it again stops, keeping the text; typing, Send and Escape
+  stop it too. A browser has no engine yet and shows no microphone. A
+  browser's Web Speech, Android's recognizer or the server's own engine
+  would each be one more entry in `ENGINES`; the person's pick would be kept
+  under `loopyard:dictation`.
 
 The Mac app opens several windows, never tabs: ⌘N is a new window, and
 ⌘-click on a link opens it in one. Each window keeps its own place; all
