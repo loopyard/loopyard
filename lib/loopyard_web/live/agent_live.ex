@@ -38,6 +38,10 @@ defmodule LoopyardWeb.AgentLive do
             id: id,
             panel: false,
             wide_plus: LoopyardWeb.Shell.wide_items?(socket),
+            # In the native app + and the model open sheets the app draws
+            # (`AttachLive`, `ModelLive`); in a browser, menus over the box.
+            app: LoopyardWeb.Shell.app?(socket),
+            attached: Loopyard.Attached.list(id, socket.assigns[:me]),
             editing: nil,
             accounts: Accounts.list(),
             watch_url: nil,
@@ -475,6 +479,12 @@ defmodule LoopyardWeb.AgentLive do
     end
   end
 
+  # What the Attach sheet kept for this person's next message.
+  def handle_info({:attached, _id}, socket),
+    do:
+      {:noreply,
+       assign(socket, attached: Loopyard.Attached.list(socket.assigns.id, socket.assigns[:me]))}
+
   def handle_info({:ports, :changed}, socket),
     do: {:noreply, assign(socket, ports: Ports.for_agent(socket.assigns.id))}
 
@@ -577,6 +587,11 @@ defmodule LoopyardWeb.AgentLive do
       else: {:noreply, socket}
   end
 
+  def handle_event("drop_attached", %{"ref" => ref}, socket) do
+    Loopyard.Attached.drop(socket.assigns.id, socket.assigns[:me], ref)
+    {:noreply, socket}
+  end
+
   def handle_event("drop_file", %{"ref" => ref}, socket),
     do: {:noreply, cancel_upload(socket, :files, ref)}
 
@@ -584,7 +599,12 @@ defmodule LoopyardWeb.AgentLive do
     fitted =
       consume_uploaded_entries(socket, :files, fn %{path: path}, entry ->
         {:ok, Loopyard.Attachments.fit(path, entry.client_type, entry.client_name)}
-      end)
+      end) ++
+        Loopyard.Attached.take(
+          socket.assigns.id,
+          socket.assigns[:me],
+          &Loopyard.Attachments.fit/3
+        )
 
     lost = for {:error, why} <- fitted, do: why
     files = for {:ok, file} <- fitted, do: file
@@ -937,7 +957,23 @@ defmodule LoopyardWeb.AgentLive do
           class="pb-box"
         >
           <div class="relative mx-auto max-w-3xl px-4 md:px-6">
-            <div :if={@uploads.files.entries != []} class="flex flex-wrap gap-2 pt-2">
+            <div
+              :if={@uploads.files.entries != [] or @attached != []}
+              class="flex flex-wrap gap-2 pt-2"
+            >
+              <%!-- From the Attach sheet, waiting for this message. --%>
+              <div :for={file <- @attached} class="relative">
+                <.file_chip name={file.name} />
+                <button
+                  type="button"
+                  phx-click="drop_attached"
+                  phx-value-ref={file.ref}
+                  class="focus-ring tap-target absolute -right-2 -top-2 h-6 w-6 rounded-full bg-neutral-900 text-meta text-white"
+                  aria-label={"Remove " <> file.name}
+                >
+                  ×
+                </button>
+              </div>
               <div :for={entry <- @uploads.files.entries} class="relative">
                 <.live_img_preview
                   :if={String.starts_with?(entry.client_type || "", "image/")}
@@ -1130,7 +1166,18 @@ defmodule LoopyardWeb.AgentLive do
               <%!-- On a phone the box is one line until it is in use (in focus,
               or holding a draft): `data-box-tools`, app.css. --%>
               <div data-box-tools class="flex items-center justify-between">
+                <a
+                  :if={@app}
+                  href={~p"/agents/#{@id}/attach"}
+                  data-shell="sheet"
+                  class={[round_class(), quiet_class(), hover_class()]}
+                  title="Attach files"
+                >
+                  <.line_icon name={:plus} class="h-5 w-5" weight="2" />
+                  <span class="sr-only">Attach files</span>
+                </a>
                 <button
+                  :if={!@app}
                   type="button"
                   id="attach"
                   data-attach
@@ -1145,6 +1192,8 @@ defmodule LoopyardWeb.AgentLive do
                 </button>
                 <.using_menu
                   :if={@live_action != :chat}
+                  app={@app}
+                  id={@id}
                   models={@models}
                   agent={@agent}
                   model_now={@model_now}
@@ -1157,7 +1206,7 @@ defmodule LoopyardWeb.AgentLive do
                   class={[
                     round_class(),
                     "bg-brand-iris text-white hover:bg-brand-iris-deep",
-                    @uploads.files.entries == [] &&
+                    (@uploads.files.entries == [] and @attached == []) &&
                       "group-has-[textarea:placeholder-shown]:bg-transparent group-has-[textarea:placeholder-shown]:text-neutral-500 dark:group-has-[textarea:placeholder-shown]:text-neutral-400"
                   ]}
                 >
@@ -1641,8 +1690,8 @@ defmodule LoopyardWeb.AgentLive do
   defp watching([_]), do: "1 link"
   defp watching(links), do: "#{length(links)} links"
 
-  defp effort_name("xhigh"), do: "Extra high"
-  defp effort_name(effort), do: String.capitalize(effort)
+  def effort_name("xhigh"), do: "Extra high"
+  def effort_name(effort), do: String.capitalize(effort)
 
   # An account by whose it is: the Claude login noted for it (an email, as a
   # rule), else the name it was given. Claude does not say whose a token is.
@@ -1657,6 +1706,8 @@ defmodule LoopyardWeb.AgentLive do
     end
   end
 
+  attr :app, :boolean, default: false
+  attr :id, :string, default: nil
   attr :models, :list, required: true
   attr :agent, :map, required: true
   attr :model_now, :any, required: true
@@ -1673,7 +1724,26 @@ defmodule LoopyardWeb.AgentLive do
       )
 
     ~H"""
-    <div class="relative mr-auto min-w-0" phx-click-away={JS.hide(to: "#using-menu")}>
+    <%!-- In the native app, a sheet of its own (`ModelLive`). --%>
+    <a
+      :if={@app}
+      href={~p"/agents/#{@id}/model"}
+      data-shell="sheet"
+      title="Model and effort"
+      class={[
+        "focus-ring mr-auto flex min-h-11 min-w-0 items-center gap-1 rounded-full px-3 text-meta",
+        quiet_class(),
+        hover_class()
+      ]}
+    >
+      <span class="truncate">{using(@models, @agent, @model_now, @effort_now)}</span>
+      <.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
+    </a>
+    <div
+      :if={!@app}
+      class="relative mr-auto min-w-0"
+      phx-click-away={JS.hide(to: "#using-menu")}
+    >
       <button
         type="button"
         id="using"
@@ -1760,7 +1830,7 @@ defmodule LoopyardWeb.AgentLive do
   defp close_attach, do: JS.hide(to: "#attach-menu") |> JS.hide(to: "#attach-scrim")
 
   # The model and effort in force, as short as they go: "Opus 5.5 · High".
-  defp using(models, agent, model_now, effort_now) do
+  def using(models, agent, model_now, effort_now) do
     [
       model_label(models, agent.model, model_now),
       (agent.effort || effort_now) |> then(&(&1 && effort_name(&1)))
@@ -1783,7 +1853,7 @@ defmodule LoopyardWeb.AgentLive do
 
   # Which of the choices holds: the one set, else the one that is the model
   # Claude says it is using.
-  defp chosen(models, set, now) do
+  def chosen(models, set, now) do
     choices = model_choices(models, set)
 
     cond do
@@ -1795,7 +1865,7 @@ defmodule LoopyardWeb.AgentLive do
   # Claude's own list once it is running, each by name and version; before
   # that, the short list an agent is made with. The agent's own model is
   # there too if neither has it.
-  defp model_choices(models, current) do
+  def model_choices(models, current) do
     listed =
       case for(m <- models, m.value != "default", do: {listed_name(m), m.value}) do
         [] -> for(m <- LoopyardWeb.AgentsLive.models(), do: {m.title, m.value})

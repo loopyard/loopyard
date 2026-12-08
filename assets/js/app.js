@@ -163,6 +163,13 @@ addEventListener("drop", e => {
   else { carried = {agent, files}; row.click() }
 })
 
+// A sheet that is done closes itself (the server says when): its link back
+// says `data-shell="dismiss"`, which the app takes as closing the sheet, and
+// a browser as going back to the page.
+Hooks.Dismiss = {
+  mounted() { this.handleEvent("dismiss", () => this.el.querySelector("[data-dismiss]")?.click()) }
+}
+
 // The message box: grows with its text, sends on Enter where there is a real
 // keyboard, keeps an unsent draft, and never clears text it could not send.
 Hooks.Composer = {
