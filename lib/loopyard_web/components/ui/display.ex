@@ -355,6 +355,119 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
+  attr :fleet, :map, required: true, doc: "from `Loopyard.Fleet.snapshot/0`"
+  attr :id, :string, default: nil
+
+  @doc """
+  The fleet in four figures: how many agents are working, how many wait for
+  a person, what was spent in a day, and the fullest limit of any account.
+  """
+  def fleet_figures(assigns) do
+    assigns =
+      assign(assigns,
+        working: fleet_working(assigns.fleet.agents),
+        waiting: Enum.filter(assigns.fleet.agents, & &1.status.waiting),
+        up: Enum.count(assigns.fleet.agents, & &1.proc),
+        fullest: fullest(assigns.fleet.accounts)
+      )
+
+    ~H"""
+    <.figures id={@id}>
+      <.annunciator label="Working" tone={@working > 0 && :live}>
+        {@working} of {length(@fleet.agents)}
+        <:note>{@up} {if @up == 1, do: "process", else: "processes"} up</:note>
+      </.annunciator>
+      <.annunciator label="Need you" tone={@waiting != [] && :ask}>
+        {length(@waiting)}
+        <:note>
+          {if @waiting == [],
+            do: "Nothing is waiting",
+            else: Enum.map_join(@waiting, ", ", & &1.agent.name)}
+        </:note>
+      </.annunciator>
+      <.annunciator label="Spent, 24 h">
+        {money(@fleet.spent.day)}
+        <:note>{money(@fleet.spent.hour)} in the last hour</:note>
+      </.annunciator>
+      <.annunciator
+        label="Fullest limit"
+        tone={@fullest && elem(@fullest, 1).used >= Loopyard.Fleet.low() && :warn}
+      >
+        <%= if @fullest do %>
+          {percent(elem(@fullest, 1).used)}%
+        <% else %>
+          None yet
+        <% end %>
+        <:note>
+          <%= if @fullest do %>
+            {elem(@fullest, 0).account.name} · {window_name(elem(@fullest, 1).name)}
+          <% else %>
+            Shows after an agent's first turn
+          <% end %>
+        </:note>
+      </.annunciator>
+    </.figures>
+    """
+  end
+
+  attr :fleet, :map, required: true
+  attr :id, :string, default: nil
+
+  @doc "Whether another account is needed, in a sentence under the figures; nothing when not."
+  def fleet_advice(assigns) do
+    assigns = assign(assigns, advice: advice(assigns.fleet.advice))
+
+    ~H"""
+    <p
+      :if={@advice}
+      id={@id}
+      role="status"
+      class={["px-3 pt-6 text-body", tone_class(elem(@advice, 0))]}
+    >
+      {elem(@advice, 1)}
+      <%!-- Underlined in the sentence's own colour: here colour is the state. --%>
+      <.link :if={elem(@advice, 2)} navigate={~p"/accounts"} class="underline">
+        Add an account
+      </.link>
+    </p>
+    """
+  end
+
+  @doc "How many of the fleet's agents are working now."
+  def fleet_working(agents),
+    do: Enum.count(agents, &(&1.status |> status_words() |> elem(1) == :live))
+
+  # The fullest limit window of any account: `{account row, window}` or nil.
+  defp fullest(accounts) do
+    for(row <- accounts, window <- Enum.take(row.windows, 1), do: {row, window})
+    |> Enum.max_by(fn {_row, window} -> window.used end, fn -> nil end)
+  end
+
+  # Whether another account is needed, in a sentence. `{tone, text, link?}`.
+  defp advice(:none), do: nil
+  defp advice(:first), do: {:quiet, "No accounts yet. An agent runs on a Claude account.", true}
+
+  defp advice({:all_out, resets_at}) do
+    wait = if resets_at, do: " The first one resets #{until(resets_at)}.", else: ""
+    {:bad, "Every account is at its limit.#{wait} Add another to keep agents working.", true}
+  end
+
+  defp advice(:all_low) do
+    {:warn,
+     "Every account is over #{round(Loopyard.Fleet.low() * 100)}% of a limit. " <>
+       "Add another before agents have to stop.", true}
+  end
+
+  defp advice({:stranded, rows, to}) do
+    names = Enum.map_join(rows, ", ", & &1.account.name)
+    agents = rows |> Enum.map(& &1.agents) |> Enum.sum()
+    is = if length(rows) == 1, do: "is at its limit", else: "are at their limits"
+
+    {:warn,
+     "#{names} #{is} with #{if agents == 1, do: "1 agent", else: "#{agents} agents"} on it. " <>
+       "#{to.account.name} has room: move them from each agent's page.", false}
+  end
+
   attr :used, :any, required: true, doc: "how full, 0 to 1; nil leaves the track empty"
   attr :tone, :atom, default: nil, doc: "the fill's state; none, the ink of a plain amount"
   attr :label, :string, required: true, doc: "what it measures, for a reader"

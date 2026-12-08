@@ -2,7 +2,7 @@ defmodule LoopyardWeb.AgentsLive do
   @moduledoc "The agents, under the groups the owner gave them, and the form that makes one."
   use LoopyardWeb, :live_view
 
-  alias Loopyard.{Accounts, Agents, Folders, Machines}
+  alias Loopyard.{Accounts, Agents, Fleet, Folders, Machines}
 
   # The models offered when no agent on the account has yet asked Claude for
   # its own list. Named with their versions, which is what they are today:
@@ -34,7 +34,7 @@ defmodule LoopyardWeb.AgentsLive do
     {:ok,
      socket
      |> assign(
-       page_title: if(socket.assigns.live_action == :new, do: "New agent", else: "Agents"),
+       page_title: if(socket.assigns.live_action == :new, do: "New agent", else: "Home"),
        people: LoopyardWeb.Presence.people()
      )
      |> load()}
@@ -194,7 +194,9 @@ defmodule LoopyardWeb.AgentsLive do
       statuses: Map.new(agents, &{&1.id, Agents.status(&1)}),
       accounts: Accounts.list(),
       machines: Machines.list(),
-      groups: Agents.groups()
+      groups: Agents.groups(),
+      # Home is the fleet at a glance; a new agent's form has no use for it.
+      fleet: socket.assigns.live_action != :new && Fleet.snapshot()
     )
   end
 
@@ -236,8 +238,15 @@ defmodule LoopyardWeb.AgentsLive do
   end
 
   @impl true
-  def handle_info({:agent_status, id, status}, socket),
-    do: {:noreply, update(socket, :statuses, &Map.put(&1, id, status))}
+  def handle_info({:agent_status, id, status}, socket) do
+    socket = update(socket, :statuses, &Map.put(&1, id, status))
+    # The figures follow, once for changes that arrive close together.
+    unless socket.assigns[:due], do: Process.send_after(self(), :look, 250)
+    {:noreply, assign(socket, due: true)}
+  end
+
+  def handle_info(:look, socket),
+    do: {:noreply, assign(socket, due: false, fleet: socket.assigns.fleet && Fleet.snapshot())}
 
   def handle_info(%{event: "presence_diff"}, socket),
     do: {:noreply, assign(socket, people: LoopyardWeb.Presence.people())}
@@ -427,8 +436,9 @@ defmodule LoopyardWeb.AgentsLive do
       socket={@socket}
       me={assigns[:me]}
       flash={@flash}
-      title="Agents"
+      title="Home"
       home
+      tabs
       add={if @accounts == [], do: ~p"/accounts/new", else: ~p"/agents/new"}
       add_label={if @accounts == [], do: "Add an account", else: "New agent"}
     >
@@ -449,10 +459,14 @@ defmodule LoopyardWeb.AgentsLive do
       <.note :if={@accounts != [] and @agents == []} class="px-3">
         No agents yet. An agent is one conversation with Claude Code, working in a folder on one of your accounts.
       </.note>
+      <%!-- The control plane at a glance: what the agents are doing and what
+      they cost, then the agents, then what they run on. --%>
+      <.fleet_figures :if={@agents != []} id="home-figures" fleet={@fleet} />
+      <.fleet_advice :if={@agents != []} id="home-advice" fleet={@fleet} />
       <.section
         :for={{group, agents} <- by_group(@agents)}
         id={"group-" <> if(group == "", do: "none", else: group)}
-        label={if group != "", do: group}
+        label={if group != "", do: group, else: "Agents"}
       >
         <.tiles>
           <.agent_tile
@@ -462,6 +476,26 @@ defmodule LoopyardWeb.AgentsLive do
             status={@statuses[agent.id]}
             folder={short_folder(agent.folder)}
             account={account_name(@accounts, agent.account_id)}
+          />
+        </.tiles>
+      </.section>
+      <.section :if={@fleet && @fleet.accounts != []} id="home-accounts" label="Accounts">
+        <.tiles>
+          <.account_tile
+            :for={row <- @fleet.accounts}
+            id={"home-account-" <> row.account.id}
+            row={row}
+            agents={@fleet.agents}
+          />
+        </.tiles>
+      </.section>
+      <.section :if={@fleet && @fleet.machines != []} id="home-machines" label="Machines">
+        <.tiles>
+          <.machine_tile
+            :for={m <- @fleet.machines}
+            id={"home-machine-" <> m.machine.id}
+            m={m}
+            fleet={@fleet}
           />
         </.tiles>
       </.section>

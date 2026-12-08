@@ -36,6 +36,10 @@ defmodule LoopyardWeb.UI do
 
   attr :home, :boolean, default: false, doc: "this page is where a phone starts from"
 
+  attr :tabs, :boolean,
+    default: false,
+    doc: "one of Home's own pages: the tabs lead it, and the tab in force is its title"
+
   attr :add, :string,
     default: nil,
     doc:
@@ -57,8 +61,6 @@ defmodule LoopyardWeb.UI do
   the frame's; what follows is the page's own.
   """
   def shell(assigns) do
-    assigns = assign(assigns, tabbed: [:agents, :fleet, :machines, :ports])
-
     ~H"""
     <div class="flex h-page" data-shell-present={@present}>
       <.rail socket={@socket} me={@me} active={@active} />
@@ -136,12 +138,14 @@ defmodule LoopyardWeb.UI do
               </p>
               <%!-- In the app's wide window (a Mac's) the toolbar says the
               title, so the page does not say it again (`page-head`, app.css). --%>
-              <.place_tabs :if={@active in @tabbed} active={@active} />
+              <.place_tabs :if={@tabs} active={@active}>
+                {render_slot(@action)}
+              </.place_tabs>
               <header
                 :if={@title}
                 class={[
                   "page-head mb-6 px-3",
-                  @active in @tabbed && @action == [] && @sub == [] && "md:mb-0"
+                  @tabs && @sub == [] && "md:mb-0"
                 ]}
               >
                 <%!-- The title takes the room it needs; what can be done sits at the
@@ -152,12 +156,18 @@ defmodule LoopyardWeb.UI do
                     class={[
                       "min-w-0 grow basis-1/2 break-words font-semibold",
                       if(@hero, do: "text-hero", else: "text-title"),
-                      @active in @tabbed && "md:hidden"
+                      @tabs && "md:hidden"
                     ]}
                   >
                     {@title}
                   </h1>
-                  <div :if={@action != []} class="flex shrink-0 gap-2 whitespace-nowrap">
+                  <div
+                    :if={@action != []}
+                    class={[
+                      "flex shrink-0 gap-2 whitespace-nowrap",
+                      @tabs && "md:hidden"
+                    ]}
+                  >
                     {render_slot(@action)}
                   </div>
                 </div>
@@ -182,6 +192,7 @@ defmodule LoopyardWeb.UI do
   end
 
   attr :active, :atom, required: true
+  slot :inner_block, doc: "at the end of the tabs' line: what the page can do"
 
   @doc """
   Home's tabs, from a tablet's width up: the agents at a glance, the fleet,
@@ -193,7 +204,7 @@ defmodule LoopyardWeb.UI do
     ~H"""
     <nav
       aria-label="Home"
-      class="mx-3 mb-6 hidden gap-5 border-b border-black/10 md:flex dark:border-white/10"
+      class="mx-3 mb-6 hidden items-end gap-5 border-b border-black/10 md:flex dark:border-white/10"
     >
       <.link
         :for={{key, label, to, _} <- places()}
@@ -214,6 +225,7 @@ defmodule LoopyardWeb.UI do
       >
         {label}
       </.link>
+      <span class="ml-auto flex gap-2 pb-2">{render_slot(@inner_block)}</span>
     </nav>
     """
   end
@@ -243,7 +255,7 @@ defmodule LoopyardWeb.UI do
 
   # Each place: its key, its name, where it is, and its drawing (20 by 20).
   @places [
-    {"agents", "Overview", "/",
+    {"agents", "Home", "/",
      "M3 4.5A1.5 1.5 0 0 1 4.5 3h3A1.5 1.5 0 0 1 9 4.5v3A1.5 1.5 0 0 1 7.5 9h-3A1.5 1.5 0 0 1 3 7.5v-3Zm8 0A1.5 1.5 0 0 1 12.5 3h3A1.5 1.5 0 0 1 17 4.5v3A1.5 1.5 0 0 1 15.5 9h-3A1.5 1.5 0 0 1 11 7.5v-3Zm-8 8A1.5 1.5 0 0 1 4.5 11h3A1.5 1.5 0 0 1 9 12.5v3A1.5 1.5 0 0 1 7.5 17h-3A1.5 1.5 0 0 1 3 15.5v-3Zm8 0a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-3Z"},
     {"fleet", "Fleet", "/fleet",
      "M3 11a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5Zm5.5-4a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1V7ZM14 4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2Z"},

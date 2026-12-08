@@ -179,7 +179,7 @@ defmodule LoopyardWeb.PagesTest do
 
     # Home's bar is the app's: its title, a plus that makes an agent (in a
     # wide window's toolbar too), and no copy of it in the page there.
-    assert has_element?(home, ~s|header[data-shell-chrome="header"][data-shell-title="Agents"]|)
+    assert has_element?(home, ~s|header[data-shell-chrome="header"][data-shell-title="Home"]|)
 
     assert has_element?(
              home,
