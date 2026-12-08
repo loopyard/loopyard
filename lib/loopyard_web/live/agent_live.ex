@@ -1138,6 +1138,9 @@ defmodule LoopyardWeb.AgentLive do
                 <p data-owed hidden class={["px-2.5 pb-1 text-meta", tone_class(:warn)]}>
                   Not connected. This sends itself when the page is back; type to take it back.
                 </p>
+                <%!-- What dictation has to say when it cannot hear (Composer hook). --%>
+                <p data-dictation-said hidden role="status" class={["px-2.5 pb-1 text-meta", tone_class(:warn)]}>
+                </p>
               </div>
               <%!-- Back to the latest, inside the box while it is one line on a
               phone and the reader is away from the end (app.css; the Scroll
@@ -1205,6 +1208,38 @@ defmodule LoopyardWeb.AgentLive do
                   model_now={@model_now}
                   effort_now={@effort_now}
                 />
+                <div class="ml-auto flex items-center gap-1">
+                <%!-- Speech to text, shown by the Composer hook where an engine
+                can hear (dictation.js: today the app's, on the device). The hook
+                keeps its state on it, so LiveView leaves it alone. --%>
+                <span id="mic-slot" phx-update="ignore" class="contents">
+                  <button
+                    type="button"
+                    data-mic
+                    data-state="idle"
+                    data-label-start="Dictate"
+                    data-label-stop="Stop dictating"
+                    aria-label="Dictate"
+                    aria-pressed="false"
+                    hidden
+                    class={[round_class(), "mic relative", quiet_class(), hover_class()]}
+                  >
+                    <span data-mic-ring aria-hidden="true"></span>
+                    <svg
+                      class="relative h-5 w-5"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <rect x="9" y="3" width="6" height="11" rx="3" />
+                      <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+                    </svg>
+                  </button>
+                </span>
                 <button
                   type="submit"
                   aria-label="Send"
@@ -1229,6 +1264,7 @@ defmodule LoopyardWeb.AgentLive do
                     <path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
                   </svg>
                 </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1354,13 +1390,10 @@ defmodule LoopyardWeb.AgentLive do
         account: account,
         groups: Agents.groups(),
         windows: if(account, do: Accounts.windows(account), else: []),
-        used:
-          [
-            usd > 0 && "#{money(usd)} and #{count(tokens)} tokens here in 24 h",
-            account && account.limits_at && "read #{ago(account.limits_at)}"
-          ]
-          |> Enum.filter(& &1)
-          |> Enum.join(" · ")
+        # This agent's own spend, said as such (the bars above are the
+        # account's), and when the account's figures were last read.
+        used: usd > 0 && "This agent, last 24 hours: #{money(usd)} · #{count(tokens)} tokens",
+        read: account && account.limits_at && "Updated #{ago(account.limits_at)}"
       )
 
     ~H"""
@@ -1412,12 +1445,13 @@ defmodule LoopyardWeb.AgentLive do
       </.section>
 
       <.section
-        :if={@windows != [] or @used != ""}
+        :if={@windows != [] or @used}
         label={if @account && length(@accounts) > 1, do: "Usage on " <> @account.name, else: "Usage"}
         gutter
       >
         <.meter :for={window <- @windows} window={window} />
-        <.note :if={@used != ""} small quiet>{@used}</.note>
+        <.note :if={@used} small>{@used}</.note>
+        <.note :if={@read} small quiet>{@read}</.note>
       </.section>
 
       <%!-- Beside the conversation the column is for watching; one way to
@@ -1647,30 +1681,35 @@ defmodule LoopyardWeb.AgentLive do
         id={@ports != [] && @at <> "-ports"}
         label="Running now"
       >
+        <%!-- Counted by kind, each named by what the agent said it was for;
+        a long list shows five and folds the rest. --%>
+        <div :for={{label, tasks} <- going_groups(@going)} class="mb-3" data-going-group>
+          <p class="placard pb-1">{label} ({length(tasks)})</p>
+          <.rows>
+            <.going_row
+              :for={task <- Enum.take(tasks, 5)}
+              task={task}
+              id={@id}
+              links={@links}
+              origin={@origin}
+            />
+          </.rows>
+          <details :if={length(tasks) > 5} class="group/more">
+            <summary class={["focus-ring cursor-pointer list-none py-2 text-meta", tone_class(:link)]}>
+              Show {length(tasks) - 5} more
+            </summary>
+            <.rows>
+              <.going_row
+                :for={task <- Enum.drop(tasks, 5)}
+                task={task}
+                id={@id}
+                links={@links}
+                origin={@origin}
+              />
+            </.rows>
+          </details>
+        </div>
         <.rows>
-          <%= for task <- @going do %>
-            <.row
-              navigate={~p"/agents/#{@id}/tasks/#{task.tool}"}
-              data-shell="sheet"
-              data-going
-              chevron
-            >
-              <span class="block truncate">{task.description}</span>
-              <span class={["block truncate text-meta", quiet_class()]}>{task_kind(task)}</span>
-            </.row>
-            <.row
-              :if={@links[task.tool]}
-              href={link_to(@origin, @links[task.tool])}
-              target="_blank"
-              rel="noopener"
-              data-shell="external"
-              tone={:link}
-              small
-            >
-              <span class="literal">{link_to(@origin, @links[task.tool])}</span>
-              <:trail><span aria-hidden="true">↗</span></:trail>
-            </.row>
-          <% end %>
           <.row
             :for={port <- @ports}
             href={"http://#{LoopyardWeb.PortsLive.host(@origin)}:#{port.listen}/"}
@@ -1689,6 +1728,39 @@ defmodule LoopyardWeb.AgentLive do
         </.rows>
       </.section>
     </div>
+    """
+  end
+
+  # Sub-agents first, then background commands: each kind with its count.
+  defp going_groups(going) do
+    {agents, commands} = Enum.split_with(going, & &1.agent)
+
+    [{"Sub-agents", agents}, {"Background commands", commands}]
+    |> Enum.reject(fn {_label, tasks} -> tasks == [] end)
+  end
+
+  attr :task, :map, required: true
+  attr :id, :string, required: true
+  attr :links, :map, required: true
+  attr :origin, :string, required: true
+
+  defp going_row(assigns) do
+    ~H"""
+    <.row navigate={~p"/agents/#{@id}/tasks/#{@task.tool}"} data-shell="sheet" data-going chevron>
+      <span class="block truncate">{@task.description}</span>
+    </.row>
+    <.row
+      :if={@links[@task.tool]}
+      href={link_to(@origin, @links[@task.tool])}
+      target="_blank"
+      rel="noopener"
+      data-shell="external"
+      tone={:link}
+      small
+    >
+      <span class="literal">{link_to(@origin, @links[@task.tool])}</span>
+      <:trail><span aria-hidden="true">↗</span></:trail>
+    </.row>
     """
   end
 

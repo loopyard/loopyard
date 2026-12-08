@@ -161,14 +161,38 @@ defmodule LoopyardWeb.UI.Look do
   def status_words(%{online: false}, _), do: {"Machine offline", :bad}
   def status_words(%{moving: to}, _) when is_binary(to), do: {"Moving account", :warn}
   def status_words(%{waiting: true}, _), do: {"Needs you", :ask}
-  def status_words(%{phase: :working}, _), do: {"Working", :live}
+
+  def status_words(%{phase: :working} = status, _),
+    do: {join_going("Working", going_words(status)), :live}
+
   def status_words(%{phase: :starting}, _), do: {"Starting", :live}
   def status_words(%{phase: :stopping}, _), do: {"Stopping", :warn}
 
-  def status_words(%{phase: :ready, background: n}, _) when n > 0,
-    do: {"In the background", :live}
+  # Left running after its turn: what, counted ("2 sub-agents · 5 commands").
+  def status_words(%{phase: :ready, background: n} = status, _) when n > 0,
+    do: {going_words(status) || "In the background", :live}
 
   def status_words(%{phase: :ready}, _), do: {"Ready", :good}
   def status_words(%{queued: n}, _) when n > 0, do: {"Waiting to start", :warn}
   def status_words(_, _), do: {"Idle", :quiet}
+
+  @doc "Sub-agents and background commands going now, counted; nil when none."
+  def going_words(status) do
+    [
+      plural(status[:agents] || 0, "sub-agent"),
+      plural(status[:commands] || 0, "command")
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> case do
+      [] -> nil
+      parts -> Enum.join(parts, " · ")
+    end
+  end
+
+  defp plural(0, _word), do: nil
+  defp plural(1, word), do: "1 " <> word
+  defp plural(n, word), do: "#{n} #{word}s"
+
+  defp join_going(word, nil), do: word
+  defp join_going(word, going), do: word <> " · " <> going
 end

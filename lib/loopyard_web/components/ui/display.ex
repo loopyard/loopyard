@@ -523,13 +523,17 @@ defmodule LoopyardWeb.UI.Display do
 
   attr :window, :map, required: true
 
-  @doc "One limit window of an account: how full, and when it starts again."
+  @doc """
+  One limit window of an account: what is left of it, as a battery is read
+  (the bar is filled as far as is left), and when it starts again. The rail's
+  foot says the week the same way.
+  """
   def meter(assigns) do
     ~H"""
     <.reading
       label={String.capitalize(window_name(@window.name))}
-      value={"#{percent(@window.used)}%" <> if(until(@window.resets_at), do: " · resets " <> until(@window.resets_at), else: "")}
-      used={@window.used}
+      value={"#{percent(1 - @window.used)}% left" <> if(until(@window.resets_at), do: " · resets " <> until(@window.resets_at), else: "")}
+      used={1 - @window.used}
       tone={window_tone(@window)}
     />
     """
@@ -556,6 +560,12 @@ defmodule LoopyardWeb.UI.Display do
       <.pool_bar parts={@parts} />
     </.link>
     """
+  end
+
+  @doc "How much of the week is left across the accounts, 0 to 1, or nil before any is read."
+  def week_left_share(accounts) do
+    known = accounts |> pool_parts() |> Enum.filter(& &1.used)
+    if known != [], do: 1 - Enum.sum(Enum.map(known, & &1.used)) / length(known)
   end
 
   @doc "How much of the week is left across the accounts, in words, or nil before any is read."

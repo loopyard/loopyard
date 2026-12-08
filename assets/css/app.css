@@ -448,3 +448,40 @@ html.rail-folded [data-shell-sidebar] {
   /* The message box on a wide screen: a phone's is as round as the phone. */
   :root { --box-corner: 1rem; }
 }
+
+/* The newest minute of an agent's activity bars breathes while it works:
+ * opacity only, which the compositor runs without the page (rail.ex). */
+@keyframes activity-now { 50% { opacity: 0.4; } }
+.activity-now { animation: activity-now 2.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .activity-now { animation: none; } }
+
+/* The microphone beside Send (dictation.js). Hidden until an engine can
+ * hear: `round_class`'s inline-flex would otherwise beat `[hidden]`. While it
+ * listens it takes the accent, and a ring behind it swells with the voice
+ * (`--level`, 0 to 1, about twenty times a second): a transform and an
+ * opacity, which the compositor runs without the page. */
+.mic[hidden] { display: none; }
+.mic [data-mic-ring] {
+  @apply absolute inset-0 rounded-full bg-brand-iris/30 dark:bg-brand-iris-bright/35;
+  opacity: 0;
+  transform: scale(calc(1 + var(--level, 0) * 0.6));
+  transition: transform 90ms linear, opacity 200ms ease-out;
+}
+.mic[data-state="listening"], .mic[data-state="stopping"] {
+  @apply bg-brand-iris text-white hover:bg-brand-iris-deep;
+}
+.mic[data-state="listening"] [data-mic-ring] { opacity: 1; }
+@keyframes mic-wait { 50% { opacity: 0.45; } }
+.mic[data-state="preparing"], .mic[data-state="downloading"] {
+  @apply text-brand-iris dark:text-brand-iris-bright;
+  animation: mic-wait 1.1s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mic [data-mic-ring] { transition: none; transform: none; }
+  .mic[data-state="preparing"], .mic[data-state="downloading"] { animation: none; }
+}
+/* On a phone the row with the microphone stays open while it listens, the
+ * keys up or not. */
+@media (max-width: 767px) {
+  [data-dropbox][data-dictating] [data-box-tools] { display: flex !important; }
+}

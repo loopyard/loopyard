@@ -4,6 +4,7 @@
 import "phoenix_html"
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
+import {dictate} from "./dictation"
 
 const Hooks = {}
 
@@ -402,7 +403,22 @@ Hooks.Composer = {
     // Typing again takes back a send that was waiting for the connection.
     box.addEventListener("input", () => this.owe(false))
 
+    // The microphone beside Send, where an engine can hear (dictation.js).
+    this.dictation = dictate({
+      box,
+      mic: form.querySelector("[data-mic]"),
+      dropbox,
+      said: form.querySelector("[data-dictation-said]"),
+      changed: () => {
+        size()
+        this.owe(false)
+        try { localStorage.setItem(key, box.value) } catch (_) {}
+      }
+    })
+
     form.addEventListener("submit", (e) => {
+      // What the box shows is what is sent; listening ends with it.
+      this.dictation?.end()
       // Offline: the text stays where it is and is sent when the page is back.
       if (!window.liveSocket.isConnected()) {
         e.preventDefault()
@@ -424,6 +440,7 @@ Hooks.Composer = {
     removeEventListener("touchstart", this.touchStart)
     removeEventListener("touchmove", this.touchMove)
     this.boxSized?.disconnect()
+    this.dictation?.destroy()
   },
   owe(on) {
     this.owed = on

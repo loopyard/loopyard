@@ -105,9 +105,15 @@ defmodule Loopyard.Agents.Server do
       stopping: nil,
       status: nil,
       # The sub-agents and background commands the screens were last told of.
-      going: nil
+      going: nil,
+      # Steps a minute (minute => count), and the last ten minutes as the
+      # screens were last told, oldest first: told once a minute, however
+      # busy the agent is, so a row's bars cost one update a minute.
+      steps: %{},
+      activity: List.duplicate(0, 10)
     }
 
+    schedule_minute()
     {:noreply, state |> away() |> reconcile() |> publish()}
   end
 
@@ -502,6 +508,15 @@ defmodule Loopyard.Agents.Server do
   @impl true
   def handle_info(:settled, state), do: {:noreply, publish(state)}
 
+  # Once a minute the screens hear the last ten minutes of steps (and only
+  # then): the bars move a minute at a time.
+  def handle_info(:minute, state) do
+    schedule_minute()
+    cutoff = minute() - 11
+    steps = Map.reject(state.steps, fn {m, _} -> m < cutoff end)
+    {:noreply, publish(%{state | steps: steps, activity: activity(steps)})}
+  end
+
   def handle_info(:flush, state) do
     items =
       state.dirty
@@ -544,7 +559,26 @@ defmodule Loopyard.Agents.Server do
 
   defp fold(state, entry) do
     {reader, ops} = Reader.read(state.reader, entry)
-    Enum.reduce(ops, %{state | reader: reader}, &apply_op/2)
+    state = Enum.reduce(ops, %{state | reader: reader}, &apply_op/2)
+
+    # Each new item (a step, a reply, a message) counts for its minute.
+    case Enum.count(ops, &match?({:put, _}, &1)) do
+      0 -> state
+      n -> %{state | steps: Map.update(state.steps, minute(), n, &(&1 + n))}
+    end
+  end
+
+  defp minute, do: div(System.system_time(:second), 60)
+
+  defp schedule_minute do
+    ms = 60_000 - rem(System.system_time(:millisecond), 60_000) + 50
+    Process.send_after(self(), :minute, ms)
+  end
+
+  # The last ten minutes, oldest first, the one just ended last.
+  defp activity(steps) do
+    now = minute()
+    for m <- (now - 10)..(now - 1)//1, do: Map.get(steps, m, 0)
   end
 
   defp note(event, fields), do: Map.merge(%{"k" => "note", "e" => event}, fields)
@@ -1075,7 +1109,11 @@ defmodule Loopyard.Agents.Server do
       at: state.at,
       queued: map_size(state.reader.pending),
       # Commands Claude left running after its turn ended.
-      background: length(Reader.background(state.reader))
+      background: length(Reader.background(state.reader)),
+      # What is going on now, counted: sub-agents and background commands.
+      agents: Enum.count(Reader.going(state.reader), & &1.agent),
+      commands: Enum.count(Reader.going(state.reader), &(not &1.agent)),
+      activity: state.activity
     }
   end
 

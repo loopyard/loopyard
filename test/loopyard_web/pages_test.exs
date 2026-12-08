@@ -302,7 +302,7 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(beside, ~s|a[href="/agents/#{other.id}"]|)
     assert has_element?(beside, ~s|a[href="/"][aria-label="Home"]|)
     refute has_element?(beside, ~s|a[href="/fleet"]|)
-    assert has_element?(beside, ~s|a[href="/accounts"] svg[data-week]|)
+    assert has_element?(beside, ~s|a[href="/accounts"] [role=meter]|)
     assert has_element?(beside, ~s|a#rail-new-agent[href="/agents/new"][data-shell="sheet"]|)
 
     # Listed by who needs a person first, unless the reader would rather have
@@ -586,9 +586,9 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "echo: token tok-a-")
     shows(view, ctx.a.name)
 
-    # A command left running after the turn is not "Ready".
+    # A command left running after the turn is not "Ready": it is counted.
     say(view, "bg build")
-    shows(view, "In the background")
+    shows(view, "1 command")
     # What the account has left shows in the bar once Claude has reported it.
     shows(view, "50%")
   end

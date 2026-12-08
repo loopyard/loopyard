@@ -8,7 +8,7 @@ defmodule LoopyardWeb.UI.Rail do
   use Phoenix.Component
 
   import LoopyardWeb.UI, only: [icon_link: 1, you: 1]
-  import LoopyardWeb.UI.Display, only: [gear_icon: 1, week_ring: 1, week_left: 1]
+  import LoopyardWeb.UI.Display, only: [gear_icon: 1, gauge: 1, week_left: 1, week_left_share: 1]
   import LoopyardWeb.UI.Look
 
   alias LoopyardWeb.Presence
@@ -92,7 +92,14 @@ defmodule LoopyardWeb.UI.Rail do
           aria-current={@active == "accounts" && "page"}
           class={[row_class(@active == "accounts"), "min-w-0 flex-1 gap-3"]}
         >
-          <.week_ring accounts={@accounts} />
+          <%!-- What is left of the week, filled as a battery is: the same
+          bar, read the same way, as each account's on its page. --%>
+          <.gauge
+            used={week_left_share(@accounts)}
+            tone={:good}
+            label="The week left across accounts"
+            class="w-12 flex-none"
+          />
           <span class={["truncate text-meta", quiet_class()]}>
             {week_left(@accounts) || "Accounts"}
           </span>
@@ -246,7 +253,42 @@ defmodule LoopyardWeb.UI.Rail do
           {doing}
         </span>
       </span>
+      <.activity steps={@status[:activity] || []} live={tone == :live} />
     </.link>
+    """
+  end
+
+  attr :steps, :list, required: true, doc: "steps a minute, the last ten, oldest first"
+  attr :live, :boolean, default: false
+
+  # The last ten minutes of an agent's steps as ten bars, one a minute,
+  # redrawn once a minute (the agent tells the screens no more often). While
+  # it works the newest bar breathes, by opacity alone: the compositor's
+  # work, not the page's. Nothing is drawn for an agent quiet all ten.
+  defp activity(assigns) do
+    top = max(Enum.max(assigns.steps, fn -> 0 end), 6)
+    assigns = assign(assigns, top: top, count: length(assigns.steps))
+
+    ~H"""
+    <span
+      :if={Enum.any?(@steps, &(&1 > 0))}
+      class="flex h-5 w-8 flex-none items-end gap-px"
+      role="img"
+      aria-label={"#{Enum.sum(@steps)} steps in the last ten minutes"}
+    >
+      <span
+        :for={{n, i} <- Enum.with_index(@steps)}
+        class={[
+          "w-0.5 flex-1 rounded-sm",
+          if(n > 0,
+            do: "bg-brand-iris/70 dark:bg-brand-iris-bright/70",
+            else: "bg-black/10 dark:bg-white/10"
+          ),
+          (@live and i == @count - 1 and n > 0) && "activity-now"
+        ]}
+        style={"height: #{max(2, round(min(n, @top) / @top * 20))}px"}
+      ></span>
+    </span>
     """
   end
 
