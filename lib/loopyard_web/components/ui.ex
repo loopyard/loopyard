@@ -57,6 +57,8 @@ defmodule LoopyardWeb.UI do
   the frame's; what follows is the page's own.
   """
   def shell(assigns) do
+    assigns = assign(assigns, tabbed: [:agents, :fleet, :machines, :ports])
+
     ~H"""
     <div class="flex h-page" data-shell-present={@present}>
       <.rail socket={@socket} me={@me} active={@active} />
@@ -134,7 +136,14 @@ defmodule LoopyardWeb.UI do
               </p>
               <%!-- In the app's wide window (a Mac's) the toolbar says the
               title, so the page does not say it again (`page-head`, app.css). --%>
-              <header :if={@title} class="page-head mb-6 px-3">
+              <.place_tabs :if={@active in @tabbed} active={@active} />
+              <header
+                :if={@title}
+                class={[
+                  "page-head mb-6 px-3",
+                  @active in @tabbed && @action == [] && @sub == [] && "md:mb-0"
+                ]}
+              >
                 <%!-- The title takes the room it needs; what can be done sits at the
                      end of its line, or on a line of its own when there is no room. --%>
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -142,7 +151,8 @@ defmodule LoopyardWeb.UI do
                     data-shell-heading
                     class={[
                       "min-w-0 grow basis-1/2 break-words font-semibold",
-                      if(@hero, do: "text-hero", else: "text-title")
+                      if(@hero, do: "text-hero", else: "text-title"),
+                      @active in @tabbed && "md:hidden"
                     ]}
                   >
                     {@title}
@@ -168,6 +178,43 @@ defmodule LoopyardWeb.UI do
         <.drawer_tab />
       </div>
     </div>
+    """
+  end
+
+  attr :active, :atom, required: true
+
+  @doc """
+  Home's tabs, from a tablet's width up: the agents at a glance, the fleet,
+  the machines and the ports are one place seen four ways, so they are
+  tabs across its top and the tab in force is the page's title. A phone
+  has the settings for this. Drawn as `segmented` is.
+  """
+  def place_tabs(assigns) do
+    ~H"""
+    <nav
+      aria-label="Home"
+      class="mx-3 mb-6 hidden gap-5 border-b border-black/10 md:flex dark:border-white/10"
+    >
+      <.link
+        :for={{key, label, to, _} <- places()}
+        :if={key != "accounts"}
+        navigate={to}
+        aria-current={to_string(@active) == key && "page"}
+        class={[
+          "focus-ring -mb-px inline-flex min-h-9 items-center border-b-2 text-meta font-semibold",
+          if(to_string(@active) == key,
+            do: "border-neutral-900 dark:border-neutral-100",
+            else: [
+              "border-transparent",
+              quiet_class(),
+              "hover:text-neutral-900 dark:hover:text-neutral-100"
+            ]
+          )
+        ]}
+      >
+        {label}
+      </.link>
+    </nav>
     """
   end
 

@@ -445,6 +445,14 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
+  @doc "How much of the week is left across the accounts, in words, or nil before any is read."
+  def week_left(accounts) do
+    known = accounts |> pool_parts() |> Enum.filter(& &1.used)
+
+    if known != [],
+      do: "#{percent(1 - Enum.sum(Enum.map(known, & &1.used)) / length(known))}% left"
+  end
+
   attr :accounts, :list, required: true, doc: "every account there is"
   attr :class, :any, default: "h-5 w-5"
 

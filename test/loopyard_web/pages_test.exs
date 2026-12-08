@@ -207,6 +207,10 @@ defmodule LoopyardWeb.PagesTest do
     # Away from an agent a row in the column is pushed.
     rail = find_live_child(fleet, "rail")
     assert has_element?(rail, ~s|a[href="/agents/#{agent.id}"][data-shell="push"]|)
+    # Home's places are tabs across the page, the one in force marked.
+    assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/fleet"][aria-current="page"]|)
+    assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/ports"]|)
+    assert has_element?(rail, ~s|a[href="/"][aria-current="page"]|, "Home")
 
     # An agent's bar: its name and facts as the marked words, the way back
     # and the settings as the app's own buttons.
@@ -297,11 +301,11 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(column, ~s|nav[aria-label=Agents] a[href="/fleet"]|)
 
     # Beside an agent the column is what it is everywhere: the agents, and
-    # at its foot the places as icons, the week as the way to the accounts.
+    # the way home up top, and at its foot the week as the way to the accounts.
     beside = find_live_child(view, "rail")
     assert has_element?(beside, ~s|a[href="/agents/#{other.id}"]|)
-    assert has_element?(beside, ~s|a[href="/"][aria-label="Overview"]|)
-    assert has_element?(beside, ~s|a[href="/fleet"][aria-label="Fleet"]|)
+    assert has_element?(beside, ~s|a[href="/"]|, "Home")
+    refute has_element?(beside, ~s|a[href="/fleet"]|)
     assert has_element?(beside, ~s|a[href="/accounts"] svg[data-week]|)
     assert has_element?(beside, ~s|a#rail-new-agent[href="/agents/new"][data-shell="sheet"]|)
 

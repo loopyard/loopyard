@@ -8,7 +8,7 @@ defmodule LoopyardWeb.UI.Rail do
   use Phoenix.Component
 
   import LoopyardWeb.UI, only: [places: 0, icon_link: 1, aural_link: 1]
-  import LoopyardWeb.UI.Display, only: [gear_icon: 1, week_ring: 1]
+  import LoopyardWeb.UI.Display, only: [gear_icon: 1, week_ring: 1, week_left: 1]
   import LoopyardWeb.UI.Look
 
   alias LoopyardWeb.Presence
@@ -61,21 +61,20 @@ defmodule LoopyardWeb.UI.Rail do
   attr :me, :any, default: nil, doc: "the name this browser goes by"
   attr :people, :list, required: true, doc: "who has Loopyard open, and the agents each is on"
   attr :agents, :list, required: true
-  attr :active, :atom, default: nil, doc: "the place the page is in"
+  attr :active, :string, default: nil, doc: "the place the page is in"
   attr :accounts, :list, required: true, doc: "every account: the week's ring is the way to them"
 
   @doc """
-  The column's foot, the same on every page and held to the bottom: anyone
-  else here, then one row with the places as icons, sound and you. The way
-  to the accounts is the week as a ring: how much is used, at a glance.
-  The column above it is the agents alone, so it does not change from page
-  to page.
+  The column's foot, the same on every page and held to the bottom: what
+  is true everywhere, and nothing that is a place. Anyone else here, then
+  one row: the week as a ring with what is left of it (the way to the
+  accounts), sound and you.
   """
   def rail_foot(assigns) do
     ~H"""
     <div class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-2 pt-4 dark:bg-brand-ink-raised">
       <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
-      <p id="people" class="flex flex-wrap gap-1 px-3 empty:hidden">
+      <p id="people" class="flex flex-wrap gap-1 px-3 pb-1 empty:hidden">
         <span
           :for={{name, ids} <- @people}
           :if={not Presence.same?(name, @me)}
@@ -86,32 +85,17 @@ defmodule LoopyardWeb.UI.Rail do
           <span class="sr-only">, {looking_at(ids, @agents)}</span>
         </span>
       </p>
-      <div class="flex items-center justify-between px-1">
+      <div class="flex items-center gap-1 pr-1">
         <.link
-          :for={{key, label, to, drawing} <- places()}
-          navigate={to}
-          title={label}
-          aria-label={label}
-          aria-current={@active == key && "page"}
-          class={[
-            "focus-ring tap-target inline-flex h-8 w-8 flex-none items-center justify-center rounded-lg",
-            if(@active == key,
-              do: "bg-black/10 dark:bg-white/15",
-              else: [quiet_class(), hover_class()]
-            )
-          ]}
+          navigate="/accounts"
+          title="Accounts, and how much of the week each has left"
+          aria-current={@active == "accounts" && "page"}
+          class={[row_class(@active == "accounts"), "min-w-0 flex-1 gap-3"]}
         >
-          <.week_ring :if={key == "accounts"} accounts={@accounts} />
-          <svg
-            :if={key != "accounts"}
-            class="h-4 w-4"
-            viewBox="0 0 20 20"
-            fill="currentColor"
-            fill-rule="evenodd"
-            aria-hidden="true"
-          >
-            <path d={drawing} />
-          </svg>
+          <.week_ring accounts={@accounts} />
+          <span class={["truncate text-meta", quiet_class()]}>
+            {week_left(@accounts) || "Accounts"}
+          </span>
         </.link>
         <.aural_link class="h-8 w-8" />
         <button
@@ -155,6 +139,34 @@ defmodule LoopyardWeb.UI.Rail do
       <span aria-hidden="true">{String.first(@me)}</span>
       <span class="sr-only">You are {@me}. Change your name</span>
     </a>
+    """
+  end
+
+  attr :active, :string, default: nil, doc: "the place the page is in"
+
+  @doc """
+  The way home, first in the column on every page: home is the agents at a
+  glance, and the other places (the fleet, the machines, the ports) are
+  tabs across its top.
+  """
+  def home_row(assigns) do
+    assigns = assign(assigns, on: assigns.active in ~w(agents fleet machines ports))
+    {_, _, _, drawing} = hd(places())
+    assigns = assign(assigns, drawing: drawing)
+
+    ~H"""
+    <.link navigate="/" aria-current={@on && "page"} class={[row_class(@on), "gap-3"]}>
+      <svg
+        class={["h-5 w-5 flex-none p-0.5", quiet_class()]}
+        viewBox="0 0 20 20"
+        fill="currentColor"
+        fill-rule="evenodd"
+        aria-hidden="true"
+      >
+        <path d={@drawing} />
+      </svg>
+      Home
+    </.link>
     """
   end
 
