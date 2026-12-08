@@ -83,7 +83,7 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
   let lastFinal = "", lastVolatile = "", skipFinal = 0, skipWords = 0
   // The words heard, as the pieces they came in: each its text and when it
   // came, so a piece keeps fading in across the next redraw.
-  let pieces = [], words = "", settledTo = 0
+  let pieces = [], words = "", settledTo = 0, listening = false
 
   // The drawing over the box, made once, inside the part LiveView leaves
   // alone (`#composer-box`).
@@ -123,6 +123,8 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
   edges()
 
   const show = state => {
+    const was = listening
+    listening = state === "listening"
     mic.dataset.state = state
     const on = state !== "idle"
     mic.setAttribute("aria-pressed", on ? "true" : "false")
@@ -132,6 +134,8 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
     if (on) dropbox?.setAttribute("data-dictating", "")
     else dropbox?.removeAttribute("data-dictating")
     if (!on) mic.style.setProperty("--level", "0")
+    // The dots after the words come and go with listening.
+    if (session && was !== listening) render()
   }
 
   const tell = message => {
@@ -142,15 +146,35 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
     if (message) quietTimer = setTimeout(() => { said.hidden = true }, 6000)
   }
 
-  const FADE = 420
+  const DROP = 280, STAGGER = 40
+  // A piece of the heard words: plain once it has landed; while new, each
+  // word its own element dropping in after the one before it.
   const span = (text, guess, age) => {
-    const el = document.createElement("span")
-    el.textContent = text
-    if (guess) el.className = "guess"
-    if (age < FADE) {
-      el.classList.add("in")
-      el.style.animationDelay = -age + "ms"
+    const wrap = document.createElement("span")
+    if (guess) wrap.className = "guess"
+    if (age >= DROP + STAGGER * 12) { wrap.textContent = text; return wrap }
+    let i = 0
+    for (const part of text.split(/(\s+)/)) {
+      if (!part) continue
+      if (/^\s/.test(part)) { wrap.append(part); continue }
+      const word = document.createElement("span")
+      word.className = "word"
+      word.textContent = part
+      const into = age - STAGGER * i++
+      if (into < DROP) {
+        word.classList.add("in")
+        word.style.animationDelay = -into + "ms"
+      }
+      wrap.append(word)
     }
+    return wrap
+  }
+
+  // Three dots after the last word: more is coming.
+  const coming = () => {
+    const el = document.createElement("span")
+    el.className = "coming"
+    el.append(document.createElement("i"), document.createElement("i"), document.createElement("i"))
     return el
   }
 
@@ -167,6 +191,7 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
       if (end > cut) parts.push(span(piece.text.slice(cut - at), true, now - piece.at))
       at = end
     }
+    if (listening) parts.push(coming())
     // A text ending in a new line needs something after it to be a line.
     parts.push(document.createTextNode(tail + after + "​"))
     layer.replaceChildren(...parts)
