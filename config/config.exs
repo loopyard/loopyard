@@ -10,6 +10,9 @@ config :loopyard, LoopyardWeb.Endpoint,
 # The program an agent runs. Tests point this at a stand-in.
 config :loopyard, claude_cmd: "claude", local_runner: true
 
+# The native app names itself `LoopyardShell/<build>` in the user agent.
+config :hyperkit, product: "LoopyardShell"
+
 config :esbuild,
   version: "0.17.11",
   loopyard: [

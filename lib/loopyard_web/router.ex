@@ -17,7 +17,8 @@ defmodule LoopyardWeb.Router do
   end
 
   # What the native app's probe sends: a session and the owner's door, but
-  # no forgery check, since `sendBeacon` cannot send a token (`ProbeController`).
+  # no forgery check, since `sendBeacon` cannot send a token
+  # (`Hyperkit.Probe.Plug`).
   pipeline :report do
     plug :accepts, ["json"]
     plug :fetch_session
@@ -85,11 +86,12 @@ defmodule LoopyardWeb.Router do
     get "/agents/:id/items/:item/raw", ItemController, :raw
   end
 
-  scope "/", LoopyardWeb do
+  scope "/" do
     pipe_through [:report, :owner]
 
-    post "/probe", ProbeController, :create
-    get "/probe", ProbeController, :index
+    forward "/probe", Hyperkit.Probe.Plug,
+      store: Loopyard.Probes,
+      who: &LoopyardWeb.Shell.who/1
   end
 
   # A sound to work to (packages/aural), behind the same door as the pages.

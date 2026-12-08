@@ -46,15 +46,9 @@ defmodule Loopyard.Artifacts do
   """
   def sized(agent_id, sha, side) when side in @sides do
     with {:ok, path, type} <- find(agent_id, sha) do
-      ext = Path.extname(path)
-      small = Path.rootname(path) <> ".#{side}" <> ext
-
-      cond do
-        type not in ["image/png", "image/jpeg"] -> {:ok, path, type}
-        File.regular?(small) -> {:ok, small, type}
-        Loopyard.Images.smaller(path, side, small) -> {:ok, small, type}
-        true -> {:ok, path, type}
-      end
+      if type in ["image/png", "image/jpeg"],
+        do: {:ok, Hyperkit.Images.sized(path, side), type},
+        else: {:ok, path, type}
     end
   end
 

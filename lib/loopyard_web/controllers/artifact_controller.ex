@@ -16,14 +16,7 @@ defmodule LoopyardWeb.ArtifactController do
     end
   end
 
-  defp side(s) when is_binary(s) do
-    case Integer.parse(s) do
-      {n, ""} -> n
-      _ -> nil
-    end
-  end
-
-  defp side(_), do: nil
+  defp side(s), do: Hyperkit.Images.side(s, Loopyard.Artifacts.sides())
 
   # What the file is called once it is saved or shared: short, and with the
   # ending its kind has, so whatever takes it knows what it is.

@@ -364,7 +364,7 @@ defmodule LoopyardWeb.Chat do
       >
         <img
           src={"#{@base}/artifacts/#{image.sha}?s=960"}
-          srcset={"#{@base}/artifacts/#{image.sha}?s=480 480w, #{@base}/artifacts/#{image.sha}?s=960 960w"}
+          srcset={Hyperkit.Images.srcset("#{@base}/artifacts/#{image.sha}")}
           sizes={if @grid, do: "8rem", else: "(max-width: 767px) 100vw, 28rem"}
           alt="Image from the conversation"
           loading="lazy"
