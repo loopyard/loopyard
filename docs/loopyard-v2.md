@@ -805,6 +805,26 @@ items and the count of the rest; scrolling to the top, or the button there,
 brings the 60 before, keeping the reader's place. A page that drew a whole
 long conversation took seconds; the same one now arrives in about 125 ms.
 
+**The page is a window on the conversation, never more than 120 items.**
+Scrolling back used to keep every item it passed, so a long read back left
+hundreds of heavy items in the page and an iPhone dropped frames and grew hot
+(Brad, 2026-12-08: "treat DOM as a very scarce resource... render what's
+coming and remove what's gone"). Now a piece brought in at one end takes as
+many off the other (`@window` in `AgentLive`; a stack counts as one): back
+up, the newest go from the bottom and a "Show later" button stands there;
+scrolling down to it brings the next 60 and lets the oldest go. While the
+page stops short of the newest item, what the agent adds is not drawn after
+the gap, only counted under it; the arrow to the latest, or sending a
+message, draws the page again on the end and follows it. At the end, new
+output joins the page and the oldest item leaves it once there are 120. The
+server knows what is on the page (`page`) and holds the rest (`held`), so a
+late change to an item off the page is not put in the wrong place. The
+`Scroll` hook keeps the reader's place through all of it: it notes the item
+at the top of what is seen and how far down the conversation it stands, and
+after any change moves the scroll by as much as that item moved, whatever
+was added or taken away above it. It does what a browser's scroll anchoring
+would, which Safari does not have, so the browser's own is turned off.
+
 **One thing has a page of its own.** Every message and tool call has an
 address, `/agents/:id/items/:item`, opened in a new window from its card,
 where a running command keeps filling in and nothing is cut short. Copy

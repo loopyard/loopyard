@@ -819,7 +819,7 @@ defmodule LoopyardWeb.UI do
 
   attr :rest, :global,
     include:
-      ~w(id disabled name value form data-earlier data-url phx-hook phx-click phx-value-id phx-value-n phx-value-to phx-value-mode phx-value-answer phx-value-name data-confirm)
+      ~w(id disabled name value form data-earlier data-later data-url phx-hook phx-click phx-value-id phx-value-n phx-value-to phx-value-mode phx-value-answer phx-value-name data-confirm)
 
   slot :inner_block, required: true
 

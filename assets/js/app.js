@@ -8,33 +8,66 @@ import {LiveSocket} from "phoenix_live_view"
 const Hooks = {}
 
 // Keeps the conversation at the bottom while new output arrives, unless the
-// reader has scrolled up to look at something.
+// reader has scrolled up to look at something; then it keeps what is being
+// read where it is, whatever is put in or taken out above it.
 Hooks.Scroll = {
   mounted() {
     const el = this.el
+    // Its own keeping (below) does what a browser's scroll anchoring would,
+    // which Safari does not have; app.css turns the browser's off.
     // The box's shape as last dealt with: what a scroll is told apart by.
     const seen = () => { this.shape = el.clientHeight + "/" + el.scrollHeight }
     const bottom = () => { el.scrollTop = el.scrollHeight; seen() }
     this.pinned = true
-    // What came before is asked for on reaching the top, and when it arrives
-    // the page stays on what was being read: it is put above, so the scroll
-    // is moved down by as much as was added.
-    const earlier = () => {
-      const more = el.querySelector("[data-earlier]")
-      if (!more || this.before != null) return
-      this.before = el.scrollHeight - el.scrollTop
-      more.click()
+    // A change to the page waiting for the next frame to be dealt with.
+    let queued = false
+    // The page holds a window of the conversation (AgentLive `@window`):
+    // pieces are asked for on nearing either end of it, and while it stops
+    // short of the newest item it ends in `[data-later]`, and is not the end.
+    const short = () => el.querySelector("[data-later]")
+    // The item at the top of what is seen, and how far down the
+    // conversation it stands: after a change, the scroll is moved by as much
+    // as it moved, so it stays in its place on the screen. Found by halves,
+    // as it is looked for on every scroll.
+    const list = () => el.querySelector("[phx-update=stream]")?.children || []
+    const offset = (item) =>
+      item.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop
+    const note = () => {
+      const items = list(), top = el.scrollTop
+      let lo = 0, hi = items.length - 1, found = null
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1
+        let i = mid
+        while (i <= hi && items[i].offsetParent === null) i++ // hidden
+        if (i > hi) { hi = mid - 1; continue }
+        const at = offset(items[i])
+        if (at + items[i].offsetHeight > top) { found = [items[i], at]; hi = mid - 1 } else lo = i + 1
+      }
+      this.anchor = found
     }
-    el.addEventListener("click", (e) => {
-      if (e.target.closest("[data-earlier]") && this.before == null) this.before = el.scrollHeight - el.scrollTop
-    }, true)
-    // Away from the end, an arrow over the message box leads back to it.
+    const keep = () => {
+      const [item, was] = this.anchor || []
+      if (!item?.isConnected) return
+      const moved = offset(item) - was
+      if (moved) el.scrollTop += moved
+    }
+    // A piece is asked for once at a time; its answer is the page changed.
+    const ask = (event) => {
+      if (this.asking) return
+      this.asking = true
+      clearTimeout(this.giveUp)
+      this.giveUp = setTimeout(() => { this.asking = false }, 5000)
+      this.pushEvent(event, {}, () => { clearTimeout(this.giveUp); this.asking = false })
+    }
+    // Away from the end, an arrow over the message box leads back to it; a
+    // page that stops short of the end is drawn again on it first.
     this.mark = () => el.toggleAttribute("data-away", !this.pinned)
     el.addEventListener("click", (e) => {
       if (!e.target.closest("[data-bottom]")) return
       this.pinned = true
       this.mark()
-      el.scrollTo({top: el.scrollHeight, behavior: "smooth"})
+      if (short()) this.pushEvent("latest", {}, () => { this.pinned = true; this.mark(); bottom() })
+      else el.scrollTo({top: el.scrollHeight, behavior: "smooth"})
     })
     // A hand leaves the end, not the page changing shape under it (a window
     // resized, a bar's height, a view put in another's place): a scroll that
@@ -44,29 +77,34 @@ Hooks.Scroll = {
       const was = this.shape
       seen()
       if (was !== this.shape && this.pinned) return bottom()
-      this.pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+      const left = el.scrollHeight - el.scrollTop - el.clientHeight
+      this.pinned = left < 120 && !short()
       this.mark()
-      if (el.scrollTop < 400 && !this.pinned) earlier()
+      // Measured after a change and before it is kept, the item would be
+      // where the change left it: it is noted again once that is done.
+      if (!queued) note()
+      if (el.scrollTop < 400 && !this.pinned && el.querySelector("[data-earlier]")) ask("earlier")
+      else if (left < 400 && short()) ask("later")
     }, {passive: true})
     // Once a frame at most: output arrives a few words at a time, and
     // measuring the page for each change kept a phone busy (and hot) while
     // an agent wrote.
-    let queued = false
     const follow = () => {
       queued = false
-      if (this.before != null) {
-        el.scrollTop = el.scrollHeight - this.before
-        clearTimeout(this.settle)
-        this.settle = setTimeout(() => { this.before = null }, 150)
-      } else if (this.pinned) bottom()
+      if (this.pinned) bottom()
+      else keep()
       seen()
+      note()
     }
     this.observer = new MutationObserver(() => {
       if (!queued) { queued = true; requestAnimationFrame(follow) }
     })
     this.observer.observe(el, {childList: true, subtree: true, characterData: true})
     // An image that finishes loading makes the page taller.
-    el.addEventListener("load", () => { if (this.pinned) bottom() }, true)
+    el.addEventListener("load", () => {
+      if (this.pinned) bottom()
+      else { keep(); note() }
+    }, true)
     // A keyboard coming up, or a window resized, makes the page shorter.
     this.sized = new ResizeObserver(() => { if (this.pinned) bottom(); seen() })
     this.sized.observe(el)
@@ -74,13 +112,13 @@ Hooks.Scroll = {
     // Opened at one message's own address: show that one, not the newest.
     this.handleEvent("at", ({id}) => {
       const item = document.getElementById(id)
-      if (item) { this.pinned = false; this.mark(); item.scrollIntoView({block: "nearest"}) }
+      if (item) { this.pinned = false; this.mark(); item.scrollIntoView({block: "nearest"}); note() }
     })
     bottom()
   },
   // An update from the server rewrites the element's attributes.
   updated() { this.mark() },
-  destroyed() { this.observer.disconnect(); this.sized.disconnect() }
+  destroyed() { this.observer.disconnect(); this.sized.disconnect(); clearTimeout(this.giveUp) }
 }
 
 // NOTHING ON THE PAGE IS DRAGGED INTO THE PAGE. Under a finger a held

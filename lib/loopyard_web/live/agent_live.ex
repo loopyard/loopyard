@@ -17,7 +17,7 @@ defmodule LoopyardWeb.AgentLive do
   alias LoopyardWeb.Chat.Stack
 
   @impl true
-  def mount(%{"id" => id}, _session, socket) do
+  def mount(%{"id" => id} = params, _session, socket) do
     case Loopyard.id?(id) && Agents.get(id) do
       %{archived: false} ->
         if connected?(socket) do
@@ -56,7 +56,10 @@ defmodule LoopyardWeb.AgentLive do
 
             socket
             |> assign(alone: alone)
-            |> tail(view.items, if(alone, do: length(view.items)))
+            |> tail(
+              view.items,
+              if(alone, do: length(view.items), else: opening(view.items, at(params)))
+            )
           end)
           |> allow_upload(:files,
             # Any file. What Claude can take of it is settled when it is
@@ -83,33 +86,28 @@ defmodule LoopyardWeb.AgentLive do
   def handle_params(params, uri, socket) do
     %URI{scheme: scheme, authority: authority} = URI.parse(uri)
 
-    # Come from one message's or command's own page (`ItemLive`, "View in
-    # chat"): the conversation opens on it and marks it for a moment. Only what an item's id in the page can be made of is let
-    # through, since it is written into a style rule.
-    at =
-      case params["at"] do
-        item when is_binary(item) -> if item =~ ~r/\A[A-Za-z0-9_-]+\z/, do: "i-" <> item
-        _ -> nil
-      end
-
+    at = at(params)
     socket = assign(socket, origin: "#{scheme}://#{authority}", at: at)
 
     # Led from a sheet's page to the conversation itself: it is drawn now.
+    # Or led to an address that is not on the page, before it or after it:
+    # the page is drawn again around it. (The page is drawn once in a
+    # render: a stream drawn again keeps what was put in it before.)
     socket =
-      if socket.assigns.alone and socket.assigns.live_action not in [:turn, :picture],
-        do: socket |> assign(alone: false) |> tail(Agents.view(socket.assigns.id).items),
-        else: socket
+      cond do
+        socket.assigns.alone and socket.assigns.live_action not in [:turn, :picture] ->
+          items = Agents.view(socket.assigns.id).items
+          socket |> assign(alone: false) |> tail(items, opening(items, at))
 
-    # An address further back than what is on the page: the page is drawn
-    # again from just before it.
-    socket =
-      with true <- is_binary(at),
-           items = Agents.view(socket.assigns.id).items,
-           index when is_integer(index) <- Enum.find_index(items, &(dom_id(&1) == at)),
-           true <- index < socket.assigns.earlier do
-        tail(socket, items, max(index - 3, 0))
-      else
-        _ -> socket
+        is_binary(at) ->
+          items = Agents.view(socket.assigns.id).items
+
+          if Enum.any?(said(items), &(dom_id(&1) == at and &1.id in socket.assigns.held)),
+            do: tail(socket, items, opening(items, at)),
+            else: socket
+
+        true ->
+          socket
       end
 
     # A turn or a picture opened at its own address (`/agents/:id/turns/:item`,
@@ -199,28 +197,137 @@ defmodule LoopyardWeb.AgentLive do
   defp look_changed(socket), do: socket
 
   # A conversation opens on its end: only the latest items are drawn, which
-  # is what is looked at and is quick however long the conversation is. What
-  # came before is drawn a piece at a time when it is scrolled up to
-  # (`earlier`). `held` is what is not on the page, so a late change to one
-  # of those is not mistaken for something new.
+  # is what is looked at and is quick however long the conversation is.
+  # Scrolled up to, the piece before is drawn (`earlier`); scrolled back down
+  # to, the piece after (`later`), `@tail` items at a time. The page is a
+  # window that never holds more than `@window` items (a stack is one), so
+  # what a piece adds at one end comes off the other: a phone kept every
+  # item it had been scrolled past, and on a long conversation dropped
+  # frames and grew hot (Brad, 2026-12-08: "treat DOM as a very scarce
+  # resource... render what's coming and remove what's gone").
+  #
+  # `page` is what is on the page, top to bottom: the ids of its items and
+  # stacks. `held` is every item that is not, above it or below it, so a
+  # late change to one of those is not mistaken for something new; `earlier`
+  # and `later` count them. While `later` is not 0 the page does not reach
+  # the newest item, and what arrives is held too, not drawn after a gap.
   @tail 60
+  @window 120
 
-  defp tail(socket, items, from \\ nil) do
-    from = from || max(length(items) - @tail, 0)
-    {held, shown} = Enum.split(items, from)
+  defp tail(socket, items, from \\ nil, to \\ nil) do
+    said = said(items)
+    total = length(said)
+    to = min(to || if(from, do: from + @tail, else: total), total)
+    # Never more than the window, even where every step is drawn.
+    from = (from || to - @tail) |> max(to - @window) |> max(0) |> min(to)
+    {before, rest} = Enum.split(said, from)
+    {shown, beyond} = Enum.split(rest, to - from)
 
-    {shown, stacks, in_stack, last} = shown |> Enum.reject(& &1[:waiting]) |> stacked(socket)
+    {shown, stacks, in_stack, last} = stacked(shown, socket)
 
     socket
     |> assign(
       earlier: from,
-      held: MapSet.new(held, & &1.id),
+      later: length(beyond),
+      held: MapSet.new(before ++ beyond, & &1.id),
       queued: Enum.filter(items, & &1[:waiting]),
+      page: Enum.map(shown, & &1.id),
       stacks: stacks,
       in_stack: in_stack,
-      last: last
+      last: if(beyond == [], do: last)
     )
     |> stream(:items, shown, reset: true)
+  end
+
+  # The conversation, without the messages still waiting to be sent.
+  defp said(items), do: Enum.reject(items, & &1[:waiting])
+
+  # Come from one message's or command's own page (`ItemLive`, "View in
+  # chat"): the conversation opens on it and marks it for a moment. Only
+  # what an item's id in the page can be made of is let through, since it is
+  # written into a style rule.
+  defp at(%{"at" => item}) when is_binary(item),
+    do: if(item =~ ~r/\A[A-Za-z0-9_-]+\z/, do: "i-" <> item)
+
+  defp at(_params), do: nil
+
+  # Where the page starts to show the item at an address: just before it,
+  # unless the conversation's end already shows it.
+  defp opening(_items, nil), do: nil
+
+  defp opening(items, at) do
+    said = said(items)
+
+    case Enum.find_index(said, &(dom_id(&1) == at)) do
+      index when is_integer(index) and index < length(said) - @tail -> max(index - 3, 0)
+      _ -> nil
+    end
+  end
+
+  # Where the page lies in the conversation: the index of its first item and
+  # one past its last. Found by id, since the conversation the agent gives
+  # is its latest few hundred items, which move on as it grows.
+  defp bounds(%{assigns: %{page: []}} = socket, said) do
+    at = min(socket.assigns.earlier, length(said))
+    {at, at}
+  end
+
+  defp bounds(%{assigns: %{page: page, stacks: stacks}}, said) do
+    first = page |> hd() |> sources(stacks) |> hd()
+    last = page |> List.last() |> sources(stacks) |> List.last()
+    from = Enum.find_index(said, &(&1.id == first)) || 0
+    {from, (Enum.find_index(said, &(&1.id == last)) || length(said) - 1) + 1}
+  end
+
+  # The items one thing on the page stands for: a stack's steps, or itself.
+  defp sources(id, stacks) do
+    case stacks do
+      %{^id => stack} -> Enum.map(stack.steps, & &1.id)
+      _ -> [id]
+    end
+  end
+
+  defp on_page?(socket, id),
+    do: Map.has_key?(socket.assigns.in_stack, id) or id in socket.assigns.page
+
+  # The stack the page ends on, if it does: where the next step goes.
+  defp ending(page, stacks) do
+    last = List.last(page)
+    if is_map_key(stacks, last), do: last
+  end
+
+  # Over the window, things come off the page at one end, whole (a stack
+  # with all its steps), and are held, counted on that side.
+  defp trim(socket, side) do
+    %{page: page, stacks: stacks, in_stack: in_stack, held: held} = socket.assigns
+    over = length(page) - @window
+
+    if over <= 0 do
+      socket
+    else
+      {gone, kept} =
+        case side do
+          :top -> Enum.split(page, over)
+          :bottom -> page |> Enum.split(-over) |> then(fn {kept, gone} -> {gone, kept} end)
+        end
+
+      ids = Enum.flat_map(gone, &sources(&1, stacks))
+
+      gone
+      |> Enum.reduce(socket, &stream_delete_by_dom_id(&2, :items, dom_id(%{id: &1})))
+      |> assign(
+        page: kept,
+        stacks: Map.drop(stacks, gone),
+        in_stack: Map.drop(in_stack, ids),
+        held: MapSet.union(held, MapSet.new(ids))
+      )
+      |> then(fn socket ->
+        case side do
+          :top -> update(socket, :earlier, &(&1 + length(ids)))
+          :bottom -> socket |> update(:later, &(&1 + length(ids))) |> assign(last: nil)
+        end
+      end)
+    end
   end
 
   # Runs of steps are stacks (`Chat.Stack`), unless the owner chose to see
@@ -237,7 +344,7 @@ defmodule LoopyardWeb.AgentLive do
 
     cond do
       open or not Stack.stackable?(item) ->
-        socket |> assign(last: nil) |> stream_insert(:items, item, opts)
+        socket |> assign(last: nil) |> stream_insert(:items, item, opts) |> drawn(item.id)
 
       id = in_stack[item.id] || last ->
         stack = Stack.put(stacks[id], item)
@@ -256,7 +363,15 @@ defmodule LoopyardWeb.AgentLive do
           last: stack.id
         )
         |> stream_insert(:items, stack, at: -1)
+        |> drawn(stack.id)
     end
+  end
+
+  # Something new at the end of the page: the oldest goes once it is over.
+  defp drawn(socket, id) do
+    if id in socket.assigns.page,
+      do: socket,
+      else: socket |> update(:page, &(&1 ++ [id])) |> trim(:top)
   end
 
   # A message that is waiting is not in the conversation yet: it is held over
@@ -266,11 +381,20 @@ defmodule LoopyardWeb.AgentLive do
     was? = length(queued) != length(socket.assigns.queued)
 
     cond do
+      MapSet.member?(socket.assigns.held, item.id) ->
+        socket
+
       item[:waiting] ->
         assign(socket, queued: Enum.sort_by([item | queued], & &1.n))
 
       item[:gone] ->
         assign(socket, queued: queued)
+
+      # The page stops short of the end: what is new there is held below it.
+      socket.assigns.later > 0 and (was? or not on_page?(socket, item.id)) ->
+        socket
+        |> assign(queued: queued, held: MapSet.put(socket.assigns.held, item.id))
+        |> update(:later, &(&1 + 1))
 
       was? ->
         socket |> assign(queued: queued) |> show(item, at: -1)
@@ -341,15 +465,8 @@ defmodule LoopyardWeb.AgentLive do
   # --- from the agent ---
 
   @impl true
-  def handle_info({:agent_items, _id, items}, socket) do
-    held = socket.assigns.held
-
-    {:noreply,
-     items
-     |> Enum.reject(&MapSet.member?(held, &1.id))
-     |> Enum.reduce(socket, &arrive/2)
-     |> look_changed()}
-  end
+  def handle_info({:agent_items, _id, items}, socket),
+    do: {:noreply, items |> Enum.reduce(socket, &arrive/2) |> look_changed()}
 
   def handle_info({:agent_view, id}, socket) do
     case Agents.summary(id) do
@@ -396,33 +513,68 @@ defmodule LoopyardWeb.AgentLive do
     open = open == "true"
     Loopyard.Settings.put("open_tools", open)
 
-    {:noreply,
-     socket
-     |> assign(open: open)
-     |> tail(Agents.view(socket.assigns.id).items, socket.assigns.earlier)}
+    items = Agents.view(socket.assigns.id).items
+    {from, to} = bounds(socket, said(items))
+
+    {:noreply, socket |> assign(open: open) |> tail(items, from, to)}
   end
 
-  # The piece before what is on the page, put above it.
+  # The piece before what is on the page, put above it; as much comes off
+  # the bottom as the page is then over the window.
   def handle_event("earlier", _params, socket) do
-    {before, _shown} = Enum.split(Agents.view(socket.assigns.id).items, socket.assigns.earlier)
-    piece = Enum.take(before, -@tail)
-
+    said = said(Agents.view(socket.assigns.id).items)
+    {from, _to} = bounds(socket, said)
+    piece = Enum.slice(said, max(from - @tail, 0), min(from, @tail))
     {shown, stacks, in_stack, _last} = stacked(piece, socket)
 
     socket =
       shown
       |> Enum.reverse()
       |> Enum.reduce(socket, &stream_insert(&2, :items, &1, at: 0))
-      |> assign(
-        stacks: Map.merge(socket.assigns.stacks, stacks),
-        in_stack: Map.merge(socket.assigns.in_stack, in_stack)
-      )
 
     {:noreply,
-     assign(socket,
-       earlier: socket.assigns.earlier - length(piece),
-       held: Enum.reduce(piece, socket.assigns.held, &MapSet.delete(&2, &1.id))
-     )}
+     socket
+     |> assign(
+       earlier: from - length(piece),
+       page: Enum.map(shown, & &1.id) ++ socket.assigns.page,
+       held: Enum.reduce(piece, socket.assigns.held, &MapSet.delete(&2, &1.id)),
+       stacks: Map.merge(socket.assigns.stacks, stacks),
+       in_stack: Map.merge(socket.assigns.in_stack, in_stack)
+     )
+     |> trim(:bottom)}
+  end
+
+  # The piece after what is on the page, put below it, and as much off the
+  # top. Once the page reaches the end it follows what arrives again.
+  def handle_event("later", _params, socket) do
+    said = said(Agents.view(socket.assigns.id).items)
+    {_from, to} = bounds(socket, said)
+    piece = Enum.slice(said, to, @tail)
+    rest = max(length(said) - to - length(piece), 0)
+    {shown, stacks, in_stack, _last} = stacked(piece, socket)
+    socket = Enum.reduce(shown, socket, &stream_insert(&2, :items, &1, at: -1))
+    page = socket.assigns.page ++ Enum.map(shown, & &1.id)
+    stacks = Map.merge(socket.assigns.stacks, stacks)
+
+    {:noreply,
+     socket
+     |> assign(
+       later: rest,
+       page: page,
+       held: Enum.reduce(piece, socket.assigns.held, &MapSet.delete(&2, &1.id)),
+       stacks: stacks,
+       in_stack: Map.merge(socket.assigns.in_stack, in_stack),
+       last: if(rest == 0, do: ending(page, stacks))
+     )
+     |> trim(:top)}
+  end
+
+  # The arrow to the latest, from a page that stops short of it: the page is
+  # drawn again on the conversation's end.
+  def handle_event("latest", _params, socket) do
+    if socket.assigns.later > 0,
+      do: {:noreply, tail(socket, Agents.view(socket.assigns.id).items)},
+      else: {:noreply, socket}
   end
 
   def handle_event("drop_file", %{"ref" => ref}, socket),
@@ -444,6 +596,13 @@ defmodule LoopyardWeb.AgentLive do
     if text == "" and files == [] do
       {:noreply, socket}
     else
+      # What is sent is seen arrive: a page that stops short of the end is
+      # drawn on it first.
+      socket =
+        if socket.assigns.later > 0,
+          do: tail(socket, Agents.view(socket.assigns.id).items),
+          else: socket
+
       Agents.send_message(socket.assigns.id, text, files, socket.assigns.me)
       {:noreply, push_event(socket, "sent", %{})}
     end
@@ -755,6 +914,14 @@ defmodule LoopyardWeb.AgentLive do
         Nothing yet. Claude starts in <span class="literal">{Agents.full_folder(@agent)}</span>
         when you send the first message.
       </.items>
+      <%!-- The page stops short of the end: reaching the bottom asks for the
+      piece after (the Scroll hook presses this); the arrow to the latest
+      goes to the end itself. --%>
+      <div :if={@later > 0 and not @alone} class="flex justify-center pt-4">
+        <.button id="later" phx-click="later" data-later>
+          Show later ({@later} more)
+        </.button>
+      </div>
       <.waiting
         :if={@queued != [] or @status.phase == :working}
         queued={@queued}

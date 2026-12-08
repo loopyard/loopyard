@@ -357,6 +357,10 @@ html.rail-folded [data-shell-sidebar] {
   .markdown-body a { color: #a78bfa; }
 }
 
+/* The conversation keeps the reader's place itself (the Scroll hook), as
+ * Safari has no scroll anchoring: a browser's own, on top, moved it twice. */
+[phx-hook="Scroll"] { overflow-anchor: none; }
+
 /* The arrow back to the latest shows only while the reader is away from it. */
 [data-away] [data-bottom]:not([data-box-bottom]) { display: inline-flex; }
 

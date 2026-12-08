@@ -869,6 +869,125 @@ defmodule LoopyardWeb.PagesTest do
     assert row.() =~ "headless browser"
   end
 
+  # An agent whose record already holds `n` messages, opened.
+  defp long_agent(conn, ctx, n) do
+    agent = agent(ctx)
+    file = Loopyard.Agents.Log.file(agent.id)
+    File.mkdir_p!(Path.dirname(file))
+
+    File.write!(
+      file,
+      for i <- 1..n do
+        [Jason.encode!(%{"k" => "in", "n" => i, "t" => Loopyard.now(), "m" => message(i)}), ?\n]
+      end
+    )
+
+    {:ok, view, _html} = live(conn, ~p"/agents/#{agent.id}")
+    {agent, view}
+  end
+
+  defp message(i),
+    do: %{
+      "type" => "user",
+      "message" => %{"role" => "user", "content" => [%{"type" => "text", "text" => "note #{i}."}]}
+    }
+
+  # The ids of what is on the page, top to bottom.
+  defp on_page(view) do
+    view
+    |> element("#items")
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#items > [data-kind]")
+    |> LazyHTML.attribute("id")
+  end
+
+  defp numbers(view),
+    do: Enum.map(on_page(view), &(&1 |> String.trim_leading("i-u-") |> String.to_integer()))
+
+  test "a long conversation is a window on the page: a piece added at one end comes off the other",
+       %{conn: conn} = ctx do
+    {agent, view} = long_agent(conn, ctx, 300)
+    assert numbers(view) == Enum.to_list(241..300)
+    refute has_element?(view, "#later")
+
+    # Opened at an item's own address, the page starts just before it.
+    {:ok, at, _html} = live(conn, ~p"/agents/#{agent.id}?at=u-100")
+    assert numbers(at) == Enum.to_list(97..156)
+    assert has_element?(at, "#later", "Show later (144 more)")
+
+    # Back up the conversation the page never holds more than 120: once it
+    # is full, what comes above goes from below, and the page says so.
+    for _ <- 1..4 do
+      view |> element("#earlier") |> render_click()
+      assert length(on_page(view)) <= 120
+    end
+
+    assert numbers(view) == Enum.to_list(1..120)
+    refute has_element?(view, "#earlier")
+    assert has_element?(view, "#later", "Show later (180 more)")
+
+    # Back down, the same: what comes below goes from above.
+    view |> element("#later") |> render_click()
+    assert numbers(view) == Enum.to_list(61..180)
+    assert has_element?(view, "#earlier", "Show earlier (60 more)")
+    assert has_element?(view, "#later", "Show later (120 more)")
+
+    view |> element("#later") |> render_click()
+    view |> element("#later") |> render_click()
+    assert numbers(view) == Enum.to_list(181..300)
+    refute has_element?(view, "#later")
+    assert has_element?(view, "#earlier", "Show earlier (180 more)")
+  end
+
+  test "at the end the page follows what arrives and lets the oldest go; away from it, it holds it",
+       %{conn: conn} = ctx do
+    {agent, view} = long_agent(conn, ctx, 300)
+
+    # At the end, new items join it, and the page stays within its window.
+    arrived =
+      for i <- 301..380,
+          do: %{id: "u:#{i}", kind: :user, text: "note #{i}.", images: [], files: [], n: i}
+
+    send(view.pid, {:agent_items, agent.id, arrived})
+    assert numbers(view) == Enum.to_list(261..380)
+    assert has_element?(view, "#earlier", "Show earlier (260 more)")
+
+    # Away from the end, what arrives is not drawn after the gap; it is held,
+    # and counted below.
+    {agent, view} = long_agent(conn, ctx, 300)
+    view |> element("#earlier") |> render_click()
+    view |> element("#earlier") |> render_click()
+    assert numbers(view) == Enum.to_list(121..240)
+
+    {:ok, other, _html} = live(conn, ~p"/agents/#{agent.id}")
+    say(other, "said while away")
+    shows(other, "echo: ")
+
+    eventually(fn ->
+      [_, n] = Regex.run(~r/Show later \((\d+) more\)/, render(view))
+      String.to_integer(n) > 60
+    end)
+
+    refute has_element?(view, "#items", "said while away")
+    assert numbers(view) == Enum.to_list(121..240)
+
+    # The arrow to the latest draws the page again on the end.
+    render_hook(view, "latest", %{})
+    refute has_element?(view, "#later")
+    assert has_element?(view, "#items", "said while away")
+    assert has_element?(view, "#items", "echo: ")
+    assert length(on_page(view)) <= 120
+
+    # So does sending from a page that stops short of it.
+    view |> element("#earlier") |> render_click()
+    view |> element("#earlier") |> render_click()
+    assert has_element?(view, "#later")
+    say(view, "sent from back up")
+    refute has_element?(view, "#later")
+    shows(view, "sent from back up")
+  end
+
   test "two windows open on one agent both follow it", %{conn: conn} = ctx do
     {agent, first, _html} = open_agent(conn, ctx, %{"name" => "watched"})
     {:ok, second, _html} = live(conn, ~p"/agents/#{agent.id}")
