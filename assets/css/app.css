@@ -201,7 +201,12 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
  * use, which is while it has the focus or holds a draft. Then it shows what
  * goes with a message (files, the model, send). */
 @media (max-width: 767px) {
-  [data-dropbox]:not(:focus-within):not(:has(textarea:not(:placeholder-shown))) [data-box-tools] { display: none; }
+  [data-dropbox]:not(:focus-within):not([data-open]):not(:has(textarea:not(:placeholder-shown))) [data-box-tools] { display: none; }
+}
+
+/* What only a touch screen can do (a camera from the + menu). */
+@media (pointer: fine) {
+  [data-touch-only] { display: none !important; }
 }
 
 /* THE NATIVE APP (Hyperkit; "The native app" in docs/loopyard-v2.md). In a
@@ -353,7 +358,15 @@ html.rail-folded [data-shell-sidebar] {
 }
 
 /* The arrow back to the latest shows only while the reader is away from it. */
-[data-away] [data-bottom] { display: inline-flex; }
+[data-away] [data-bottom]:not([data-box-bottom]) { display: inline-flex; }
+
+/* On a phone the arrow is never over the message box: it is inside it at the
+ * right while the box is one line, and not there while the box is open. */
+@media (max-width: 767px) {
+  [data-away] [data-dropbox]:not(:focus-within):not([data-open]):not(:has(textarea:not(:placeholder-shown))) [data-box-bottom] { display: inline-flex; }
+  [data-away] [data-bottom]:not([data-box-bottom]) { display: none; }
+  [data-away] [data-dropbox]:not(:focus-within):not([data-open]):not(:has(textarea:not(:placeholder-shown))) textarea { padding-right: 3rem; }
+}
 
 /* A file held over the conversation: LiveView marks the drop target (the
  * whole middle column) while a drag hovers it. Only the message box answers,

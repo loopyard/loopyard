@@ -48,13 +48,21 @@ Hooks.Scroll = {
       this.mark()
       if (el.scrollTop < 400 && !this.pinned) earlier()
     }, {passive: true})
-    this.observer = new MutationObserver(() => {
+    // Once a frame at most: output arrives a few words at a time, and
+    // measuring the page for each change kept a phone busy (and hot) while
+    // an agent wrote.
+    let queued = false
+    const follow = () => {
+      queued = false
       if (this.before != null) {
         el.scrollTop = el.scrollHeight - this.before
         clearTimeout(this.settle)
         this.settle = setTimeout(() => { this.before = null }, 150)
       } else if (this.pinned) bottom()
       seen()
+    }
+    this.observer = new MutationObserver(() => {
+      if (!queued) { queued = true; requestAnimationFrame(follow) }
     })
     this.observer.observe(el, {childList: true, subtree: true, characterData: true})
     // An image that finishes loading makes the page taller.
@@ -124,10 +132,20 @@ Hooks.Composer = {
     const form = this.el
     const box = form.querySelector("textarea")
     const key = "draft:" + form.dataset.agent
+    // An empty box is one line, by its own CSS, and is not measured: iOS
+    // counts the placeholder in what it measures, and a box measured while
+    // the page was moving (the keys going) was left several lines tall.
     const size = () => {
+      if (box.value === "") { box.style.height = ""; return }
       box.style.height = "auto"
       box.style.height = Math.min(box.scrollHeight, 240) + "px"
     }
+    // A box that changes width wraps its text again.
+    let width = box.clientWidth
+    this.boxSized = new ResizeObserver(() => {
+      if (box.clientWidth !== width) { width = box.clientWidth; size() }
+    })
+    this.boxSized.observe(box)
     try { box.value = localStorage.getItem(key) || "" } catch (_) {}
     size()
 
@@ -162,8 +180,8 @@ Hooks.Composer = {
     if (carried?.agent === form.dataset.agent) { take(carried.files); carried = null }
 
     // A tap anywhere else puts the keys away, as a click elsewhere does
-    // with a mouse (a touch screen leaves the box in focus). A tap, not a
-    // drag: the conversation can be scrolled with the keys up.
+    // with a mouse (a touch screen leaves the box in focus). A tap here; a
+    // drag only when it reads back (below).
     let from = null
     this.down = e => { from = [e.clientX, e.clientY] }
     this.up = e => {
@@ -173,6 +191,113 @@ Hooks.Composer = {
     }
     addEventListener("pointerdown", this.down, {passive: true})
     addEventListener("pointerup", this.up, {passive: true})
+
+    // Scrolling back to read what came before puts the keys away too, and
+    // the box goes back to one line; a tap on it brings both back. A finger
+    // moving down the screen is reading back; moving up is not.
+    let touchY = null
+    this.touchStart = e => { touchY = e.touches[0]?.clientY ?? null }
+    // Pulled up past the end of the conversation, the box opens to its two
+    // lines (+, the model, Send) without the keys; reading back shuts it.
+    const dropbox = form.querySelector("[data-dropbox]")
+    const conversation = document.getElementById("conversation")
+    const atEnd = () => conversation && conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 4
+    this.touchMove = e => {
+      const y = e.touches[0]?.clientY
+      if (touchY == null || y == null || form.contains(e.target)) return
+      if (touchY - y > 24 && atEnd()) { touchY = null; dropbox?.setAttribute("data-open", ""); return }
+      if (y - touchY < 12) return
+      touchY = null
+      dropbox?.removeAttribute("data-open")
+      if (document.activeElement === box) box.blur()
+    }
+    addEventListener("touchstart", this.touchStart, {passive: true})
+    addEventListener("touchmove", this.touchMove, {passive: true})
+
+    // A press on the paperclip, the model or Send leaves the box in focus.
+    // Taking the focus put the keys away, so on a phone the row moved down
+    // (or, with no draft, was hidden: app.css) before the press ended: the
+    // tap missed the paperclip, or its menu opened where it used to be.
+    // The arrow back to the latest is inside the box while it is one line;
+    // a press that gave it the focus would open the box, which hides it.
+    form.querySelector("[data-box-bottom]")?.addEventListener("mousedown", e => e.preventDefault())
+
+    const tools = form.querySelector("[data-box-tools]")
+    tools?.addEventListener("mousedown", e => {
+      if (document.activeElement === box) e.preventDefault()
+    })
+
+    // + on a phone: the keys go and its sheet takes their place (as in
+    // iMessage), with the place in the text kept. Leaving the sheet without
+    // a file (Cancel, or a tap above it) brings the keys back there; after a
+    // file is chosen the text is in focus there again.
+    const menu = form.querySelector("#attach-menu")
+    const close = () => menu && this.liveSocket.execJS(menu, '[["hide",{"to":"#attach-menu"}],["hide",{"to":"#attach-scrim"}]]')
+    let spot = null
+    const back = () => {
+      if (!spot) return
+      const [start, end] = spot
+      spot = null
+      box.focus({preventScroll: true})
+      box.setSelectionRange(start, end)
+    }
+    // With a mouse there is no menu: + opens the system's own file panel,
+    // and files can be dropped or pasted as well.
+    form.querySelector("[data-attach]")?.addEventListener("click", e => {
+      if (window.matchMedia("(pointer: coarse)").matches) return
+      e.stopPropagation()
+      menu?.querySelector("[data-choose] input[type=file]")?.click()
+    })
+    form.querySelector("[data-attach]")?.addEventListener("click", () => {
+      if (document.activeElement !== box) return
+      spot = [box.selectionStart, box.selectionEnd]
+      if (window.matchMedia("(pointer: coarse)").matches) box.blur()
+    })
+    form.querySelector("#attach-scrim")?.addEventListener("click", back)
+    form.querySelector("[data-attach-cancel]")?.addEventListener("click", back)
+    // The sheet opens half way up the screen. Pulled up it goes all the way
+    // (for more in it); pulled or flicked down it goes away, as Cancel.
+    // Only on a phone: on a wide screen it is a menu.
+    const phone = () => window.matchMedia("(max-width: 767px)").matches
+    const half = () => Math.round(innerHeight * 0.5)
+    const full = () => Math.round(innerHeight * 0.9)
+    let drag = null
+    menu?.addEventListener("touchstart", e => {
+      if (!phone() || menu.scrollTop > 0) return
+      drag = {y: e.touches[0].clientY, t: e.timeStamp, h: menu.offsetHeight, dy: 0}
+      menu.style.transition = "none"
+    }, {passive: true})
+    menu?.addEventListener("touchmove", e => {
+      if (!drag) return
+      drag.dy = e.touches[0].clientY - drag.y
+      if (drag.dy > 0) menu.style.transform = `translateY(${drag.dy}px)`
+      else { menu.style.transform = ""; menu.style.height = Math.min(full(), drag.h - drag.dy) + "px" }
+    }, {passive: true})
+    menu?.addEventListener("touchend", e => {
+      if (!drag) return
+      const {dy, t, h} = drag
+      drag = null
+      const fast = dy / Math.max(1, e.timeStamp - t) > 0.5
+      menu.style.transition = "transform 200ms ease-out, height 200ms ease-out"
+      if (dy > 80 || (dy > 20 && fast)) {
+        menu.style.transform = "translateY(100%)"
+        setTimeout(() => { close(); back(); menu.style.transform = ""; menu.style.height = half() + "px" }, 200)
+      } else {
+        menu.style.transform = ""
+        menu.style.height = (dy < -40 || h > half() + 40 ? full() : half()) + "px"
+      }
+    })
+    form.querySelector("[data-attach]")?.addEventListener("click", () => {
+      if (phone()) { menu.style.transform = ""; menu.style.height = half() + "px" }
+      else menu.style.height = ""
+    })
+
+    menu?.addEventListener("change", e => {
+      const camera = e.target.closest("[data-camera]")
+      if (camera?.files.length) { this.upload("files", [...camera.files]); camera.value = "" }
+      close()
+      back()
+    })
 
     // Typing again takes back a send that was waiting for the connection.
     box.addEventListener("input", () => this.owe(false))
@@ -196,6 +321,9 @@ Hooks.Composer = {
   destroyed() {
     removeEventListener("pointerdown", this.down)
     removeEventListener("pointerup", this.up)
+    removeEventListener("touchstart", this.touchStart)
+    removeEventListener("touchmove", this.touchMove)
+    this.boxSized?.disconnect()
   },
   owe(on) {
     this.owed = on
