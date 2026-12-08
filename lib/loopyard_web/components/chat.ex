@@ -337,6 +337,10 @@ defmodule LoopyardWeb.Chat do
   attr :images, :list, required: true
   attr :base, :string, required: true
 
+  # A picture is drawn from a copy the size the screen needs (`srcset`: the
+  # browser asks, `ArtifactController` makes it once), never the original,
+  # which only opening it shows: a phone decoding full-size screenshots by
+  # the dozen drops frames.
   # Pictures stand as they are, with no frame: a screenshot brings its own
   # edge. One is shown whole, no taller than a few lines of the conversation.
   # Several are packed into a grid of equal squares, each cut to fill its
@@ -359,9 +363,12 @@ defmodule LoopyardWeb.Chat do
         class={["focus-ring block rounded-lg", @grid && "aspect-square"]}
       >
         <img
-          src={"#{@base}/artifacts/#{image.sha}"}
+          src={"#{@base}/artifacts/#{image.sha}?s=960"}
+          srcset={"#{@base}/artifacts/#{image.sha}?s=480 480w, #{@base}/artifacts/#{image.sha}?s=960 960w"}
+          sizes={if @grid, do: "8rem", else: "(max-width: 767px) 100vw, 28rem"}
           alt="Image from the conversation"
           loading="lazy"
+          decoding="async"
           class={
             [
               # The picture is the link: held, it previews where it opens, and

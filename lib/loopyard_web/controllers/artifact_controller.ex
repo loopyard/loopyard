@@ -16,6 +16,15 @@ defmodule LoopyardWeb.ArtifactController do
     end
   end
 
+  defp side(s) when is_binary(s) do
+    case Integer.parse(s) do
+      {n, ""} -> n
+      _ -> nil
+    end
+  end
+
+  defp side(_), do: nil
+
   # What the file is called once it is saved or shared: short, and with the
   # ending its kind has, so whatever takes it knows what it is.
   defp name(sha, type) do
@@ -25,8 +34,10 @@ defmodule LoopyardWeb.ArtifactController do
     end
   end
 
+  # `?s=960` asks for a copy at most that many pixels a side, for drawing in
+  # the page (`Loopyard.Artifacts.sized/3`); with none, the picture itself.
   defp image(conn, id, sha) do
-    case Loopyard.Artifacts.find(id, sha) do
+    case Loopyard.Artifacts.sized(id, sha, side(conn.params["s"])) do
       {:ok, path, type} ->
         conn
         |> put_resp_content_type(type, nil)

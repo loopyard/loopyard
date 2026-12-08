@@ -32,6 +32,34 @@ defmodule Loopyard.Artifacts do
     %{"type" => "artifact", "sha" => sha, "media_type" => media_type, "bytes" => byte_size(bytes)}
   end
 
+  # The sizes the page asks a picture for (`?s=`): a chat picture, a square
+  # in a grid of them, a row's icon. Any other is the picture itself.
+  @sides [160, 480, 960]
+
+  @doc "The sizes a picture may be asked for."
+  def sides, do: @sides
+
+  @doc """
+  The file for a hash made at most `side` pixels on its longer side, kept
+  beside the picture once made (`<sha>.<side>.<ext>`). The picture itself
+  when it is not a PNG or JPEG, is no bigger than that, or cannot be resized.
+  """
+  def sized(agent_id, sha, side) when side in @sides do
+    with {:ok, path, type} <- find(agent_id, sha) do
+      ext = Path.extname(path)
+      small = Path.rootname(path) <> ".#{side}" <> ext
+
+      cond do
+        type not in ["image/png", "image/jpeg"] -> {:ok, path, type}
+        File.regular?(small) -> {:ok, small, type}
+        Loopyard.Images.smaller(path, side, small) -> {:ok, small, type}
+        true -> {:ok, path, type}
+      end
+    end
+  end
+
+  def sized(agent_id, sha, _side), do: find(agent_id, sha)
+
   @doc "The file and media type for a hash, if this agent has it."
   def find(agent_id, sha) do
     with true <- Loopyard.id?(agent_id) and Regex.match?(~r/\A[0-9a-f]{64}\z/, sha || ""),

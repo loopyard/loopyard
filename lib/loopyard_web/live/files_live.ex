@@ -107,9 +107,10 @@ defmodule LoopyardWeb.FilesLive do
             <:icon>
               <img
                 :if={picture?(file)}
-                src={~p"/agents/#{@id}/artifacts/#{file["sha"]}"}
+                src={~p"/agents/#{@id}/artifacts/#{file["sha"]}?s=160"}
                 alt=""
                 loading="lazy"
+                decoding="async"
                 class="size-9 rounded object-cover"
               />
               <span :if={!picture?(file)} class={["grid size-9 place-items-center", quiet_class()]}>

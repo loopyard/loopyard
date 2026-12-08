@@ -740,7 +740,10 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "here is the screenshot")
 
     assert [_, path] =
-             Regex.run(~r|<img src="(/agents/#{agent.id}/artifacts/[0-9a-f]{64})"|, render(view))
+             Regex.run(
+               ~r|<img src="(/agents/#{agent.id}/artifacts/[0-9a-f]{64})\?s=960"|,
+               render(view)
+             )
 
     image = get(conn, path)
     assert image.status == 200
