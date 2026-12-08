@@ -369,7 +369,7 @@ html.rail-folded [data-shell-sidebar] {
 @media (max-width: 767px) {
   [data-away] [data-dropbox]:not(:focus-within):not([data-open]):not(:has(textarea:not(:placeholder-shown))) [data-box-bottom] { display: inline-flex; }
   [data-away] [data-bottom]:not([data-box-bottom]) { display: none; }
-  [data-away] [data-dropbox]:not(:focus-within):not([data-open]):not(:has(textarea:not(:placeholder-shown))) textarea { padding-right: calc(66.667% + 0.5rem); }
+  [data-away] [data-dropbox]:not(:focus-within):not([data-open]):not(:has(textarea:not(:placeholder-shown))) textarea { padding-right: calc(33.333% + 0.75rem); }
 }
 
 /* A file held over the conversation: LiveView marks the drop target (the
