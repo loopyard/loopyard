@@ -286,19 +286,48 @@ Hooks.Composer = {
       e.stopPropagation()
       menu?.querySelector("[data-choose] input[type=file]")?.click()
     })
-    // On a touch screen + puts the keys away first and, once the page has
-    // stopped moving, slides the sheet up from the bottom. Shown at once, it
-    // rode down with the page as the keys went, and was left short.
-    const open = () => this.liveSocket.execJS(menu, JSON.stringify([
-      ["show", {to: "#attach-scrim"}],
-      ["show", {to: "#attach-menu", time: 200,
-        transition: [["transition-transform", "duration-200", "ease-out"], ["translate-y-full"], ["translate-y-0"]]}]
-    ]))
+    // The sheet moves as an iOS sheet does: up on the curve iOS sheets use,
+    // after the finger 1:1 going down and grudgingly going up, and away at
+    // the speed it was flicked, or back on the same curve. Only its position
+    // and the shade's opacity change, which the phone's compositor does
+    // without drawing the page again; nothing is laid out while it moves.
+    const scrim = form.querySelector("#attach-scrim")
+    const curve = "cubic-bezier(0.32, 0.72, 0, 1)"
+    const phone = () => window.matchMedia("(max-width: 767px)").matches
+    const place = (y, ms, ease = curve) => {
+      menu.style.transition = ms ? `transform ${ms}ms ${ease}` : "none"
+      scrim.style.transition = ms ? `opacity ${ms}ms ${ease}` : "none"
+      menu.style.transform = y ? `translate3d(0, ${y}px, 0)` : ""
+      scrim.style.opacity = String(Math.max(0, 1 - Math.max(0, y) / Math.max(1, menu.offsetHeight)))
+    }
+    const open = () => {
+      this.liveSocket.execJS(menu, '[["show",{"to":"#attach-scrim"}],["show",{"to":"#attach-menu"}]]')
+      if (!phone()) return
+      menu.style.willChange = "transform"
+      place(menu.offsetHeight || 300, 0)
+      menu.getBoundingClientRect() // from below the screen
+      requestAnimationFrame(() => place(0, 480))
+    }
+    // Away, at `speed` (px/ms) when flicked, then hidden; the keys come back
+    // where the text was unless a file is being chosen.
+    const dismiss = (speed = 0, keys = true) => {
+      if (!phone()) { close(); if (keys) back(); return }
+      const left = menu.offsetHeight - (parseFloat(menu.style.transform.split(",")[1]) || 0)
+      const ms = speed > 0.3 ? Math.max(120, Math.min(320, left / speed)) : 320
+      place(menu.offsetHeight, ms, speed > 0.3 ? "cubic-bezier(0.2, 0.6, 0.4, 1)" : curve)
+      setTimeout(() => {
+        close()
+        menu.style.transform = menu.style.transition = menu.style.willChange = ""
+        scrim.style.opacity = scrim.style.transition = ""
+        if (keys) back()
+      }, ms)
+    }
     form.querySelector("[data-attach]")?.addEventListener("click", e => {
       if (!window.matchMedia("(pointer: coarse)").matches) return
       e.stopPropagation()
-      if (getComputedStyle(menu).display !== "none") { close(); return }
+      if (getComputedStyle(menu).display !== "none") { dismiss(); return }
       if (document.activeElement !== box) { open(); return }
+      // The keys go first; the sheet comes up once the page has settled.
       spot = [box.selectionStart, box.selectionEnd]
       box.blur()
       const view = window.visualViewport
@@ -314,34 +343,36 @@ Hooks.Composer = {
       quiet = setTimeout(go, 250)
       setTimeout(go, 600)
     })
-    form.querySelector("#attach-scrim")?.addEventListener("click", back)
-    form.querySelector("[data-attach-cancel]")?.addEventListener("click", back)
-    // Pulled or flicked down, the sheet goes away, as Cancel. Only on a
-    // phone: on a wide screen it is a menu.
-    const phone = () => window.matchMedia("(max-width: 767px)").matches
+    // The shade and Cancel take it away; capture comes before LiveView's own
+    // click, which would hide it at once.
+    for (const el of [scrim, form.querySelector("[data-attach-cancel]")]) {
+      el?.addEventListener("click", e => { e.stopPropagation(); dismiss() }, true)
+    }
     let drag = null
     menu?.addEventListener("touchstart", e => {
       if (!phone()) return
-      drag = {y: e.touches[0].clientY, t: e.timeStamp, dy: 0}
-      menu.style.transition = "none"
+      const y = e.touches[0].clientY
+      drag = {y, dy: 0, samples: [[e.timeStamp, y]]}
+      place(0, 0)
     }, {passive: true})
     menu?.addEventListener("touchmove", e => {
       if (!drag) return
-      drag.dy = Math.max(0, e.touches[0].clientY - drag.y)
-      menu.style.transform = drag.dy ? `translateY(${drag.dy}px)` : ""
+      const y = e.touches[0].clientY
+      drag.samples.push([e.timeStamp, y])
+      if (drag.samples.length > 5) drag.samples.shift()
+      const raw = y - drag.y
+      // Down it follows the finger; up it gives way less the further it goes.
+      drag.dy = raw >= 0 ? raw : -8 * Math.log1p(-raw / 8)
+      place(drag.dy, 0)
     }, {passive: true})
-    menu?.addEventListener("touchend", e => {
+    menu?.addEventListener("touchend", () => {
       if (!drag) return
-      const {dy, t} = drag
+      const {dy, samples} = drag
       drag = null
-      const fast = dy / Math.max(1, e.timeStamp - t) > 0.5
-      menu.style.transition = "transform 200ms ease-out"
-      if (dy > 80 || (dy > 20 && fast)) {
-        menu.style.transform = "translateY(100%)"
-        setTimeout(() => { close(); back(); menu.style.transform = ""; menu.style.transition = "" }, 200)
-      } else {
-        menu.style.transform = ""
-      }
+      const [[t0, y0], [t1, y1]] = [samples[0], samples[samples.length - 1]]
+      const speed = (y1 - y0) / Math.max(1, t1 - t0)
+      if (dy > menu.offsetHeight / 3 || (dy > 10 && speed > 0.5)) dismiss(speed)
+      else place(0, 420)
     })
 
     menu?.addEventListener("change", e => {

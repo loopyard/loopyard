@@ -994,7 +994,7 @@ defmodule LoopyardWeb.AgentLive do
             <div
               id="attach-scrim"
               phx-click={close_attach()}
-              class="fixed inset-0 z-40 hidden bg-black/50 md:!hidden"
+              class="fixed inset-0 z-40 hidden bg-black/30 md:!hidden"
               aria-hidden="true"
             >
             </div>
