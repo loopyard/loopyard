@@ -246,12 +246,24 @@ defmodule LoopyardRunner.ProcTest do
     Proc.input(id, 1, "x")
     assert_receive {:output, ^id, 1, "x"}, 2_000
 
-    report = LoopyardRunner.Vitals.report()
+    {first, look} = LoopyardRunner.Vitals.report()
 
-    assert %{"id" => ^id, "seq" => 1, "exited" => false, "rss_kb" => rss} =
-             Enum.find(report["procs"], &(&1["os_pid"] == os_pid))
+    assert %{"id" => ^id, "seq" => 1, "exited" => false, "rss_kb" => rss, "tree_cpu" => nil} =
+             Enum.find(first["procs"], &(&1["os_pid"] == os_pid))
 
     assert is_integer(rss)
+    assert is_integer(first["cpus"]) and first["cpus"] > 0
+    refute Map.has_key?(first, "cpu")
+
+    # Measured against the look before it, the next report has CPU figures.
+    Process.sleep(50)
+    {report, _look} = LoopyardRunner.Vitals.report(look)
+
+    assert %{"tree_cpu" => cpu, "tree_procs" => 1} =
+             Enum.find(report["procs"], &(&1["os_pid"] == os_pid))
+
+    assert is_float(cpu) and cpu >= 0
+    assert is_float(report["cpu"])
 
     assert {:ok, {:vitals, ^report}} =
              Loopyard.Wire.decode_from_runner(Loopyard.Wire.encode({:vitals, report}))

@@ -91,6 +91,7 @@ defmodule Loopyard.Machines do
 
   def remove(id) do
     GenServer.call(__MODULE__, {:drop, id})
+    Loopyard.Vitals.forget(id)
     Store.delete(Machine, id)
     Loopyard.broadcast(@topic, {:machines, :changed})
     :ok
@@ -164,7 +165,11 @@ defmodule Loopyard.Machines do
   def attach(id, pid, facts, procs),
     do: GenServer.call(__MODULE__, {:attach, id, pid, facts, procs})
 
-  def vitals(id, report), do: GenServer.cast(__MODULE__, {:vitals, id, report})
+  def vitals(id, report) do
+    # The history of what it takes is kept apart (`Loopyard.Vitals`).
+    Loopyard.Vitals.record(id, report)
+    GenServer.cast(__MODULE__, {:vitals, id, report})
+  end
 
   @doc "A runner for `id` spoke vocabulary version `wire`, not ours, and was refused."
   def turned_away(id, wire), do: GenServer.cast(__MODULE__, {:turned_away, id, wire})

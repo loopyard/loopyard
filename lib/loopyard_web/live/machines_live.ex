@@ -6,7 +6,7 @@ defmodule LoopyardWeb.MachinesLive do
   """
   use LoopyardWeb, :live_view
 
-  alias Loopyard.{Agents, Fleet, Machines}
+  alias Loopyard.{Agents, Fleet, Machines, Vitals}
 
   # Changes that arrive close together are read once.
   @settle 250
@@ -87,6 +87,15 @@ defmodule LoopyardWeb.MachinesLive do
     {:noreply, assign(socket, due: true)}
   end
 
+  # The agents on a machine with what they took here in the last half hour,
+  # as the machine's page lists them (the most memory first).
+  defp vitals_agents(use, m) do
+    for row <- use.agents,
+        %{machine: machine} = vitals <- [Vitals.agent(row.agent.id)],
+        machine == m.machine.id,
+        do: {row.agent.name, ~p"/agents/#{row.agent.id}/process", vitals}
+  end
+
   defp installed(facts) do
     [{"Claude Code", facts["claude"]}, {"Codex", facts["codex"]}, {"Xcode", facts["xcode"]}]
     |> Enum.filter(fn {_name, version} -> is_binary(version) end)
@@ -123,7 +132,8 @@ defmodule LoopyardWeb.MachinesLive do
   @impl true
   def render(%{live_action: :show} = assigns) do
     m = Enum.find(assigns.machines, &(&1.machine.id == assigns.id))
-    assigns = assign(assigns, m: m, use: m && Fleet.machine(assigns.fleet, m))
+    use = m && Fleet.machine(assigns.fleet, m)
+    assigns = assign(assigns, m: m, use: use, vitals: m && Vitals.machine(m.machine.id))
 
     ~H"""
     <.shell
@@ -198,6 +208,14 @@ defmodule LoopyardWeb.MachinesLive do
           <.memory_reading use={@use} />
         </div>
         <.note :if={@use.up == 0} quiet class="px-3 pt-3">No agent has a process up here.</.note>
+      </.section>
+
+      <.section
+        :if={@m && @m.attached && @vitals}
+        id="machine-vitals"
+        label="CPU and memory, last 30 minutes"
+      >
+        <LoopyardWeb.UI.Vitals.machine_vitals vitals={@vitals} agents={vitals_agents(@use, @m)} />
       </.section>
 
       <.section :if={@m} label={"Agents on " <> @m.machine.name}>

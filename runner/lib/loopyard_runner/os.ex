@@ -234,69 +234,20 @@ defmodule LoopyardRunner.OS do
     _ -> nil
   end
 
-  @doc "Load averages and the runner's own memory, for vitals. String keys only."
+  @doc "Load averages, logical CPUs and the runner's own memory, for vitals. String keys only."
   def load do
-    %{"load" => loadavg(), "runner_memory" => :erlang.memory(:total)}
+    %{
+      "load" => loadavg(),
+      "cpus" => cores(:erlang.system_info(:logical_processors_available)),
+      "runner_memory" => :erlang.memory(:total)
+    }
   end
 
   @doc """
-  What each process tree under `roots` takes now, from one `ps`: by root pid,
-  `rss_kb` (the root alone), `tree_rss_kb` and `tree_cpu` (the root and every
-  descendant, summed) and `tree_procs` (how many processes that is). Memory
-  shared between processes is counted in each, so a sum can run high. CPU is
-  what `ps` says: a recent average on macOS, the average since the process
-  started on Linux. A root that is not running is left out.
-  """
-  def usage([]), do: %{}
-
-  def usage(roots) do
-    rows = usage_table()
-    own = Map.new(rows, fn {pid, _ppid, rss, cpu} -> {pid, {rss, cpu}} end)
-    children = Enum.group_by(rows, &elem(&1, 1), &elem(&1, 0))
-
-    for root <- roots, is_integer(root), root > 1, Map.has_key?(own, root), into: %{} do
-      tree = [root | walk([root], children, [])]
-
-      {rss, cpu} =
-        Enum.reduce(tree, {0, 0.0}, fn pid, {rss, cpu} ->
-          {r, c} = Map.get(own, pid, {0, 0.0})
-          {rss + r, cpu + c}
-        end)
-
-      {root,
-       %{
-         "rss_kb" => elem(own[root], 0),
-         "tree_rss_kb" => rss,
-         "tree_cpu" => Float.round(cpu, 1),
-         "tree_procs" => length(tree)
-       }}
-    end
-  end
-
-  # `{pid, parent, rss in kB, cpu %}` for every process still running.
-  defp usage_table do
-    args = ["-axo", "pid=,ppid=,rss=,pcpu=,stat="]
-
-    case System.cmd("ps", args, stderr_to_stdout: true, env: [{"LC_ALL", "C"}]) do
-      {out, 0} ->
-        for line <- String.split(out, "\n", trim: true),
-            [pid, ppid, rss, cpu, stat | _] <- [String.split(line, " ", trim: true)],
-            not String.starts_with?(stat, "Z"),
-            {pid, ""} <- [Integer.parse(pid)],
-            {ppid, ""} <- [Integer.parse(ppid)],
-            {rss, ""} <- [Integer.parse(rss)],
-            do: {pid, ppid, rss, to_float(cpu)}
-
-      _ ->
-        []
-    end
-  rescue
-    _ -> []
-  end
-
-  @doc """
-  The machine's memory: `mem_total_kb` and `mem_used_kb`, or nothing when the
-  system will not say. Used is what programs hold and cannot give back at
+  The machine's memory: `mem_total_kb`, `mem_used_kb` and
+  `mem_available_kb` (what could be given to a new program without
+  swapping: on Linux the kernel's own estimate, on macOS what is not used),
+  or nothing when the system will not say. Used is what programs hold and cannot give back at
   once: on Linux all but what is available, on macOS app memory, wired and
   compressed, as Activity Monitor counts it.
   """
@@ -309,7 +260,8 @@ defmodule LoopyardRunner.OS do
     _ -> %{}
   end
 
-  defp meminfo(text) do
+  @doc "Memory from the text of `/proc/meminfo`."
+  def meminfo(text) do
     kb =
       for line <- String.split(text, "\n", trim: true),
           [key, value | _] <- [String.split(line, [":", " "], trim: true)],
@@ -319,7 +271,7 @@ defmodule LoopyardRunner.OS do
 
     case kb do
       %{"MemTotal" => total, "MemAvailable" => free} ->
-        %{"mem_total_kb" => total, "mem_used_kb" => total - free}
+        %{"mem_total_kb" => total, "mem_used_kb" => total - free, "mem_available_kb" => free}
 
       _ ->
         %{}
@@ -347,9 +299,13 @@ defmodule LoopyardRunner.OS do
         app + Map.get(pages, "Pages wired down", 0) +
           Map.get(pages, "Pages occupied by compressor", 0)
 
+      total_kb = div(total, 1024)
+      used_kb = div(used * String.to_integer(size), 1024)
+
       %{
-        "mem_total_kb" => div(total, 1024),
-        "mem_used_kb" => div(used * String.to_integer(size), 1024)
+        "mem_total_kb" => total_kb,
+        "mem_used_kb" => used_kb,
+        "mem_available_kb" => max(total_kb - used_kb, 0)
       }
     else
       _ -> %{}

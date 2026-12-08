@@ -196,6 +196,7 @@ defmodule Loopyard.Application do
           {Single, path: server_socket(), name: Loopyard.Single},
           {Phoenix.PubSub, name: Loopyard.PubSub},
           Loopyard.Store,
+          Loopyard.Vitals,
           Loopyard.Machines,
           {Registry, keys: :unique, name: Loopyard.Agents.Registry},
           {DynamicSupervisor, name: Loopyard.Agents.Supervisor, strategy: :one_for_one},

@@ -898,6 +898,7 @@ defmodule LoopyardWeb.AgentLive do
       <:side :if={@live_action != :chat}>
         <.about
           at="side"
+          socket={@socket}
           id={@id}
           agent={@agent}
           accounts={@accounts}
@@ -1371,6 +1372,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :watch_url, :string, default: nil
   attr :open, :boolean, default: false
   attr :editing, :string, default: nil
+  attr :socket, :any, default: nil, doc: "for the line of what it takes, beside the conversation"
 
   # About the agent and what can be done to it. The same parts are the panel
   # under the bar on a small screen and the right column on a wide one, in
@@ -1421,6 +1423,13 @@ defmodule LoopyardWeb.AgentLive do
               · {effort_label(@agent.effort, @effort_now)} effort
             </span>
           </p>
+          <%!-- What its process takes now, redrawn on its own (AgentVitalsLive). --%>
+          {@socket && @at != "panel" &&
+            live_render(@socket, LoopyardWeb.AgentVitalsLive,
+              id: "agent-vitals-" <> @id,
+              session: %{"id" => @id},
+              container: {:p, class: "text-meta " <> quiet_class()}
+            )}
         </div>
       </.section>
 
