@@ -7,7 +7,7 @@ defmodule LoopyardWeb.UI.Rail do
   """
   use Phoenix.Component
 
-  import LoopyardWeb.UI, only: [icon_link: 1, aural_link: 1, you: 1]
+  import LoopyardWeb.UI, only: [icon_link: 1, you: 1]
   import LoopyardWeb.UI.Display, only: [gear_icon: 1, week_ring: 1, week_left: 1]
   import LoopyardWeb.UI.Look
 
@@ -97,7 +97,7 @@ defmodule LoopyardWeb.UI.Rail do
             {week_left(@accounts) || "Accounts"}
           </span>
         </.link>
-        <.aural_link class="h-8 w-8" />
+        <%!-- Aural is hidden while it is not ready; its page is still at /aural. --%>
         <button
           type="button"
           id="sound"

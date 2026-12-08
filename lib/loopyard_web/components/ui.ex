@@ -124,7 +124,6 @@ defmodule LoopyardWeb.UI do
             >
               <.gear_icon class="h-6 w-6" />
             </.link>
-            <.aural_link class="-mr-3 h-11 w-11" />
           </div>
         </header>
         <div class="pt-bar wide-pt-safe min-h-0 flex-1 overflow-y-auto overscroll-contain pb-bar xl:flex xl:overflow-hidden">

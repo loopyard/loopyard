@@ -517,8 +517,21 @@ let audio = null, rest = null
 // silent, it holds the machine's speakers open, which can be heard on some.
 const quiet = () => { clearTimeout(rest); rest = setTimeout(() => { if (audio) audio.suspend() }, 1500) }
 const soundOn = () => { try { return localStorage.getItem("loopyard:sound") == "on" } catch (_e) { return false } }
+// Only for someone who is here. Displays asleep or the screen locked, the
+// page is hidden; a page nobody has touched in a while is a machine left
+// running. So: a page that is seen and was used in the last half hour, or one
+// out of sight (another app in front) used in the last ten minutes, as a
+// person waiting on an agent would.
+let lastUsed = Date.now()
+for (const event of ["pointerdown", "keydown", "wheel", "touchstart", "focus"]) {
+  addEventListener(event, () => { lastUsed = Date.now() }, {passive: true, capture: true})
+}
+const someoneHere = () => {
+  const idle = Date.now() - lastUsed
+  return document.visibilityState === "visible" ? idle < 30 * 60_000 : idle < 10 * 60_000
+}
 const play = kind => {
-  if (!audio || !soundOn() || !TONES[kind]) return
+  if (!audio || !soundOn() || !TONES[kind] || !someoneHere()) return
   if (audio.state == "suspended") audio.resume()
   quiet()
   TONES[kind].forEach(([hz, after]) => {
