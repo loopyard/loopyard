@@ -62,15 +62,65 @@ const VOCABULARY = ["Loopyard", "Claude", "Codex", "LiveView", "Phoenix", "Elixi
 
 // Wires the microphone button to the message box. The words go in where the
 // cursor was, the settled ones kept and the guess after them replaced as it
-// improves; typing takes the box back. Returns what the box needs to know:
-// `end()`, before it sends, and `destroy()`.
+// improves. While it listens the words are drawn over the box, which holds
+// the same text unseen: each new piece fades in from the accent, and the
+// guess not yet settled shows lighter, so what is being heard reads as
+// heard. The box keeps its end in view. Typing takes the box back. A send
+// keeps listening: what was sent leaves the box and what is said next
+// starts the next message. Returns `sent()`, for the box to call as it
+// sends, and `destroy()`.
 export const dictate = ({box, mic, dropbox, said, changed}) => {
   const using = engine()
-  if (!mic || !using) return {end() {}, destroy() {}}
+  if (!mic || !using) return {sent() {}, destroy() {}}
   mic.hidden = false
   mic.title = mic.dataset.labelStart
 
   let session = null, before = "", after = "", gap = "", quietTimer = null
+  // What the engine has said this session, and how much of it was sent
+  // already: the settled text up to `skipFinal`, and `skipWords` words of
+  // the guess that came after it, which the engine settles on later
+  // (perhaps a little differently, so they are counted, not matched).
+  let lastFinal = "", lastVolatile = "", skipFinal = 0, skipWords = 0
+  // The words heard, as the pieces they came in: each its text and when it
+  // came, so a piece keeps fading in across the next redraw.
+  let pieces = [], words = "", settledTo = 0
+
+  // The drawing over the box, made once, inside the part LiveView leaves
+  // alone (`#composer-box`).
+  const layer = document.createElement("div")
+  layer.setAttribute("data-box-mirror", "")
+  layer.setAttribute("aria-hidden", "true")
+  layer.hidden = true
+  box.parentElement.style.position = "relative"
+  box.after(layer)
+  const COPIED = ["fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "wordSpacing", "lineHeight",
+    "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderLeftWidth", "textAlign", "textIndent", "tabSize"]
+  const fit = () => {
+    const style = getComputedStyle(box)
+    for (const key of COPIED) layer.style[key] = style[key]
+    layer.style.top = box.offsetTop + "px"
+    layer.style.left = box.offsetLeft + "px"
+    layer.style.width = box.clientWidth + "px"
+    layer.style.height = box.clientHeight + "px"
+    layer.scrollTop = box.scrollTop
+  }
+
+  // The box's ends fade when there is more past them, so a line is never
+  // seen cut in half at the edge.
+  const edges = () => {
+    const more = box.scrollHeight - box.clientHeight > 1
+    const top = more && box.scrollTop > 1
+    const bottom = more && box.scrollHeight - box.clientHeight - box.scrollTop > 1
+    const clip = [top && "top", bottom && "bottom"].filter(Boolean).join(" ")
+    for (const el of [box, layer]) {
+      if (clip) el.setAttribute("data-clip", clip)
+      else el.removeAttribute("data-clip")
+    }
+    layer.scrollTop = box.scrollTop
+  }
+  box.addEventListener("scroll", edges, {passive: true})
+  box.addEventListener("input", edges)
+  edges()
 
   const show = state => {
     mic.dataset.state = state
@@ -92,18 +142,105 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
     if (message) quietTimer = setTimeout(() => { said.hidden = true }, 6000)
   }
 
-  const write = (final, volatile) => {
-    const words = (final + volatile).replace(/^\s+/, "")
+  const FADE = 420
+  const span = (text, guess, age) => {
+    const el = document.createElement("span")
+    el.textContent = text
+    if (guess) el.className = "guess"
+    if (age < FADE) {
+      el.classList.add("in")
+      el.style.animationDelay = -age + "ms"
+    }
+    return el
+  }
+
+  // The heard words, in pieces, drawn over the box.
+  const draw = tail => {
+    const now = performance.now()
+    const parts = [document.createTextNode(before + (words ? gap : ""))]
+    let at = 0
+    for (const piece of pieces) {
+      const end = at + piece.text.length
+      // A piece split where the settled words end and the guess begins.
+      const cut = Math.min(Math.max(settledTo, at), end)
+      if (cut > at) parts.push(span(piece.text.slice(0, cut - at), false, now - piece.at))
+      if (end > cut) parts.push(span(piece.text.slice(cut - at), true, now - piece.at))
+      at = end
+    }
+    // A text ending in a new line needs something after it to be a line.
+    parts.push(document.createTextNode(tail + after + "​"))
+    layer.replaceChildren(...parts)
+  }
+
+  const render = () => {
     const tail = words && after && !/^[\s.,;:!?)]/.test(after) ? " " : ""
     box.value = before + (words ? gap + words + tail : "") + after
     const at = (before + (words ? gap + words : "")).length
     box.setSelectionRange(at, at)
     changed()
+    // Follows the words: the end of what is heard stays in view.
+    box.scrollTop = box.scrollHeight
+    if (session) {
+      fit()
+      draw(tail)
+    }
+    edges()
+  }
+
+  // `settled` of `text` is what the engine will not take back.
+  const aim = (text, settled) => {
+    const lead = text.length - text.replace(/^\s+/, "").length
+    text = text.slice(lead)
+    settledTo = Math.max(0, settled - lead)
+    // What stayed the same keeps its pieces (and their fading); what
+    // changed or came is one new piece.
+    let same = 0
+    while (same < words.length && same < text.length && words[same] === text[same]) same++
+    const kept = []
+    let at = 0
+    for (const piece of pieces) {
+      if (at >= same) break
+      const take = Math.min(piece.text.length, same - at)
+      kept.push(take === piece.text.length ? piece : {text: piece.text.slice(0, take), at: piece.at})
+      at += take
+    }
+    if (text.length > same) kept.push({text: text.slice(same), at: performance.now()})
+    pieces = kept
+    words = text
+    render()
+  }
+
+  // The first `n` words of `text` gone, and where the rest begins.
+  const past = (text, n) => {
+    const re = /\S+/g
+    let m, end = 0
+    for (let i = 0; i < n && (m = re.exec(text)); i++) end = re.lastIndex
+    return text.slice(end)
+  }
+  const count = text => (text.match(/\S+/g) || []).length
+
+  const heard = (final, volatile) => {
+    lastFinal = final
+    lastVolatile = volatile
+    let settled = final.slice(skipFinal)
+    // Once the words sent from the guess have settled, they are part of
+    // what was sent for good.
+    if (skipWords && count(settled) >= skipWords) {
+      skipFinal = final.length - past(settled, skipWords).length
+      skipWords = 0
+      settled = final.slice(skipFinal)
+    }
+    const text = skipWords ? past(settled + volatile, skipWords) : settled + volatile
+    const dropped = settled.length + volatile.length - text.length
+    aim(text, Math.max(0, settled.length - dropped))
   }
 
   const finish = () => {
     session?.detach()
     session = null
+    layer.hidden = true
+    layer.replaceChildren()
+    box.removeAttribute("data-heard")
     show("idle")
   }
 
@@ -114,28 +251,36 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
     before = value.slice(0, from)
     after = value.slice(to)
     gap = before && !/\s$/.test(before) ? " " : ""
+    lastFinal = lastVolatile = words = ""
+    pieces = []
+    skipFinal = skipWords = settledTo = 0
+    layer.hidden = false
+    box.setAttribute("data-heard", "")
     show("preparing")
     session = using.start({vocabulary: VOCABULARY}, e => {
       if (!session) return
       if (e.type === "state") show(e.state === "idle" ? "idle" : e.state)
-      else if (e.type === "transcript") write(e.final || "", e.volatile || "")
+      else if (e.type === "transcript") heard(e.final || "", e.volatile || "")
       else if (e.type === "level") mic.style.setProperty("--level", String(e.level))
       else if (e.type === "error") tell(e.message || "Dictation stopped.")
       else if (e.type === "end") {
         // A session that ended on its own keeps what it settled on.
-        if (e.reason !== "cancelled" && e.text != null) write(e.text, "")
+        if (e.reason !== "cancelled" && e.text != null) heard(e.text, "")
         finish()
       }
     })
   }
 
-  // Ends now, for a send: the box keeps what it shows, and nothing the
-  // engine says after this is written.
-  const end = () => {
+  // The box is being sent: everything heard so far is in it, and goes with
+  // it. Listening goes on, into an empty box.
+  const sent = () => {
     if (!session) return
-    const s = session
-    finish()
-    s.cancel()
+    skipFinal = lastFinal.length
+    skipWords = count(lastVolatile)
+    before = after = gap = words = ""
+    pieces = []
+    settledTo = 0
+    layer.replaceChildren()
   }
 
   const press = () => {
@@ -149,13 +294,16 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
   box.addEventListener("keydown", key)
 
   return {
-    end,
+    sent,
     destroy() {
-      end()
+      if (session) { const s = session; finish(); s.cancel() }
       clearTimeout(quietTimer)
       mic.removeEventListener("click", press)
       box.removeEventListener("input", typed)
       box.removeEventListener("keydown", key)
+      box.removeEventListener("scroll", edges)
+      box.removeEventListener("input", edges)
+      layer.remove()
     }
   }
 }

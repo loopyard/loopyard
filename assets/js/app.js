@@ -417,8 +417,6 @@ Hooks.Composer = {
     })
 
     form.addEventListener("submit", (e) => {
-      // What the box shows is what is sent; listening ends with it.
-      this.dictation?.end()
       // Offline: the text stays where it is and is sent when the page is back.
       if (!window.liveSocket.isConnected()) {
         e.preventDefault()
@@ -427,6 +425,8 @@ Hooks.Composer = {
         return
       }
       this.owe(false)
+      // Everything heard so far goes with this message; listening goes on.
+      this.dictation?.sent()
       setTimeout(() => {
         box.value = ""
         size()

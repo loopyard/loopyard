@@ -480,6 +480,46 @@ html.rail-folded [data-shell-sidebar] {
   .mic [data-mic-ring] { transition: none; transform: none; }
   .mic[data-state="preparing"], .mic[data-state="downloading"] { animation: none; }
 }
+/* The message box's ends fade where there is more past them (dictation.js
+ * marks which), so a line is never seen cut in half at the edge. */
+#composer-box [data-clip] {
+  --clip-top: 0px;
+  --clip-bottom: 0px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--clip-top), #000 calc(100% - var(--clip-bottom)), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--clip-top), #000 calc(100% - var(--clip-bottom)), transparent);
+}
+#composer-box [data-clip~="top"] { --clip-top: 1.75rem; }
+#composer-box [data-clip~="bottom"] { --clip-bottom: 1.75rem; }
+
+/* While dictation listens, the words are drawn over the box (which holds
+ * the same text, unseen): a new piece fades in from the accent, and the
+ * guess the engine has not settled on stays lighter until it does. */
+[data-box-mirror] {
+  position: absolute;
+  pointer-events: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  border: 0 solid transparent;
+}
+[data-box-mirror][hidden] { display: none; }
+#composer-box textarea[data-heard] { color: transparent; caret-color: transparent; }
+[data-box-mirror] .guess { opacity: 0.5; }
+@keyframes heard-in { from { opacity: 0; color: #7c3aed; } 40% { color: #7c3aed; } }
+[data-box-mirror] .in { animation: heard-in 420ms ease-out both; }
+@media (prefers-color-scheme: dark) {
+  @keyframes heard-in-dark { from { opacity: 0; color: #a78bfa; } 40% { color: #a78bfa; } }
+  [data-box-mirror] .in { animation-name: heard-in-dark; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-box-mirror] .in { animation: none; }
+}
+
+/* While it listens, Send steps back so the microphone is the one thing in
+ * the accent; it still sends, and listening goes on. */
+[data-dropbox][data-dictating] button[type="submit"] {
+  @apply bg-transparent text-neutral-500 ring-1 ring-inset ring-black/10 hover:bg-black/5 dark:text-neutral-400 dark:ring-white/15 dark:hover:bg-white/10;
+}
 /* On a phone the row with the microphone stays open while it listens, the
  * keys up or not. */
 @media (max-width: 767px) {

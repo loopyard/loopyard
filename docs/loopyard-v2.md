@@ -1110,10 +1110,16 @@ What the server declares, every one of it inert in a browser:
   `SpeechTranscriber` (the keyboard's `DictationTranscriber` where the device
   has no `SpeechTranscriber`). No audio reaches the server; only the words,
   when they are sent. The words go in where the cursor was, the settled ones
-  kept and the guess after them replaced as it improves; the button fills
-  with the accent while listening and a ring behind it swells with the
-  voice. Tapping it again stops, keeping the text; typing, Send and Escape
-  stop it too. A browser has no engine yet and shows no microphone. A
+  kept and the guess after them replaced as it improves. While it listens
+  the words are drawn over the box (which holds the same text, unseen): a
+  new piece fades in from the accent and the unsettled guess is lighter,
+  and the box keeps its end in view, its edges fading where there is more.
+  The button fills with the accent and a ring behind it swells with the
+  voice; Send steps back to an outline. Send sends what is in the box and
+  keeps listening, into the next message. Tapping the microphone stops,
+  keeping the text; typing and Escape stop it too, and so does leaving the
+  agent. Switching to another app does not (Hyperkit 0.18.1 and the app's
+  `audio` background mode): the words are there on return. A browser has no engine yet and shows no microphone. A
   browser's Web Speech, Android's recognizer or the server's own engine
   would each be one more entry in `ENGINES`; the person's pick would be kept
   under `loopyard:dictation`.
