@@ -1101,7 +1101,8 @@ defmodule LoopyardWeb.AgentLive do
               </div>
               <%!-- Back to the latest, inside the box while it is one line on a
               phone and the reader is away from the end (app.css; the Scroll
-              hook takes the press). Open, the box has Send's arrow and no
+              hook takes the press). Two thirds of the box, labelled: a round
+              arrow in the corner was missed with the phone held low. Open, the box has Send's arrow and no
               other. --%>
               <button
                 type="button"
@@ -1109,7 +1110,7 @@ defmodule LoopyardWeb.AgentLive do
                 data-box-bottom
                 aria-label="Go to the latest"
                 class={[
-                  "focus-ring absolute right-2.5 top-1/2 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full",
+                  "focus-ring absolute inset-y-2 right-2 hidden w-2/3 items-center justify-center gap-2 rounded-full text-body font-semibold",
                   "bg-brand-iris/15 text-brand-iris ring-1 ring-brand-iris/30 hover:bg-brand-iris/25 dark:bg-brand-iris/30 dark:text-white dark:ring-brand-iris-bright/40"
                 ]}
               >
@@ -1125,6 +1126,7 @@ defmodule LoopyardWeb.AgentLive do
                 >
                   <path d="M10 4v12M5 11l5 5 5-5" />
                 </svg>
+                Latest
               </button>
               <%!-- On a phone the box is one line until it is in use (in focus,
               or holding a draft): `data-box-tools`, app.css. --%>
