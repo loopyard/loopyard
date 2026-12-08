@@ -272,12 +272,8 @@ Hooks.Composer = {
 
     // A press on the paperclip, the model or Send leaves the box in focus.
     // Taking the focus put the keys away, so on a phone the row moved down
-    // (or, with no draft, was hidden: app.css) before the press ended: the
-    // tap missed the paperclip, or its menu opened where it used to be.
-    // The arrow back to the latest is inside the box while it is one line;
-    // a press that gave it the focus would open the box, which hides it.
-    form.querySelector("[data-box-bottom]")?.addEventListener("mousedown", e => e.preventDefault())
-
+    // before the press ended: the tap missed the paperclip, or its menu
+    // opened where it used to be.
     const tools = form.querySelector("[data-box-tools]")
     tools?.addEventListener("mousedown", e => {
       if (document.activeElement === box) e.preventDefault()

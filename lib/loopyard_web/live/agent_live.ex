@@ -1147,36 +1147,8 @@ defmodule LoopyardWeb.AgentLive do
                 >
                 </p>
               </div>
-              <%!-- Back to the latest, inside the box while it is one line on a
-              phone and the reader is away from the end (app.css; the Scroll
-              hook takes the press). A third of the box, an arrow alone: a round
-              arrow in the corner was missed with the phone held low. Open, the box has Send's arrow and no
-              other. --%>
-              <button
-                type="button"
-                data-bottom
-                data-box-bottom
-                aria-label="Go to the latest"
-                class={[
-                  "focus-ring absolute inset-y-2 right-2 hidden w-1/3 items-center justify-center rounded-full",
-                  "bg-brand-iris/15 text-brand-iris ring-1 ring-brand-iris/30 hover:bg-brand-iris/25 dark:bg-brand-iris/30 dark:text-white dark:ring-brand-iris-bright/40"
-                ]}
-              >
-                <svg
-                  class="h-6 w-6"
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M10 4v12M5 11l5 5 5-5" />
-                </svg>
-              </button>
-              <%!-- On a phone the box is one line until it is in use (in focus,
-              or holding a draft): `data-box-tools`, app.css. --%>
+              <%!-- Files, the model, the microphone and Send: shown on a
+              phone too, used or not (app.css). --%>
               <div data-box-tools class="flex items-center justify-between">
                 <%!-- A native sheet in a phone-width window; in a wide one (a
                 Mac, an iPad) the menu over the box and the system's file

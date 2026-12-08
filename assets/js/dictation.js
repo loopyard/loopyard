@@ -27,7 +27,8 @@ const device = {
   id: "device",
   label: "On this device",
   available: () => !!window.shellDictation,
-  start(opts, emit) {
+  // Hears what a session says, whoever started it.
+  attach(emit) {
     const heard = e => {
       const d = e.detail
       if (d.type === "status") return
@@ -36,13 +37,20 @@ const device = {
     }
     const detach = () => removeEventListener("shell:dictation", heard)
     addEventListener("shell:dictation", heard)
-    window.shellDictation.start(opts)
     return {
       stop: () => window.shellDictation.stop(),
       cancel: () => window.shellDictation.cancel(),
       detach
     }
-  }
+  },
+  start(opts, emit) {
+    const session = this.attach(emit)
+    window.shellDictation.start(opts)
+    return session
+  },
+  // Whether a session is going on that this page did not start: one begun
+  // before the page was loaded again (the phone dropped it while asleep).
+  running: () => window.shellDictation.status().then(s => s.state === "listening")
 }
 
 export const ENGINES = [device]
@@ -146,21 +154,26 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
     if (message) quietTimer = setTimeout(() => { said.hidden = true }, 6000)
   }
 
-  const DROP = 280, STAGGER = 40
+  const DROP = 280
   // A piece of the heard words: plain once it has landed; while new, each
   // word its own element dropping in after the one before it.
   const span = (text, guess, age) => {
     const wrap = document.createElement("span")
     if (guess) wrap.className = "guess"
-    if (age >= DROP + STAGGER * 12) { wrap.textContent = text; return wrap }
+    const parts = text.split(/(\s+)/)
+    // One word at a time, about as fast as speech; a long burst faster, so
+    // the last of it lands within half a second.
+    const many = parts.filter(p => p && !/^\s/.test(p)).length
+    const stagger = Math.min(70, 450 / Math.max(1, many))
+    if (age >= DROP + stagger * many) { wrap.textContent = text; return wrap }
     let i = 0
-    for (const part of text.split(/(\s+)/)) {
+    for (const part of parts) {
       if (!part) continue
       if (/^\s/.test(part)) { wrap.append(part); continue }
       const word = document.createElement("span")
       word.className = "word"
       word.textContent = part
-      const into = age - STAGGER * i++
+      const into = age - stagger * i++
       if (into < DROP) {
         word.classList.add("in")
         word.style.animationDelay = -into + "ms"
@@ -282,19 +295,51 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
     layer.hidden = false
     box.setAttribute("data-heard", "")
     show("preparing")
-    session = using.start({vocabulary: VOCABULARY}, e => {
-      if (!session) return
-      if (e.type === "state") show(e.state === "idle" ? "idle" : e.state)
-      else if (e.type === "transcript") heard(e.final || "", e.volatile || "")
-      else if (e.type === "level") mic.style.setProperty("--level", String(e.level))
-      else if (e.type === "error") tell(e.message || "Dictation stopped.")
-      else if (e.type === "end") {
-        // A session that ended on its own keeps what it settled on.
-        if (e.reason !== "cancelled" && e.text != null) heard(e.text, "")
-        finish()
-      }
-    })
+    session = using.start({vocabulary: VOCABULARY}, hear)
   }
+
+  const hear = e => {
+    if (!session) return
+    if (e.type === "state") show(e.state === "idle" ? "idle" : e.state)
+    else if (e.type === "transcript") {
+      // Picked up mid-session: what was heard before is in the draft.
+      if (adopted) { adopted = false; skipFinal = (e.final || "").length }
+      heard(e.final || "", e.volatile || "")
+    }
+    else if (e.type === "level") mic.style.setProperty("--level", String(e.level))
+    else if (e.type === "error") tell(e.message || "Dictation stopped.")
+    else if (e.type === "end") {
+      // A session that ended on its own keeps what it settled on.
+      if (e.reason !== "cancelled" && e.text != null) heard(e.text, "")
+      finish()
+    }
+  }
+
+  // A page loaded again while a session went on (a phone asleep can drop
+  // the page and load it afresh): it takes the session up where it is,
+  // after the draft it kept, rather than leave it talking to nobody.
+  let adopted = false
+  const adopt = () => {
+    if (session) return
+    before = box.value
+    after = ""
+    gap = before && !/\s$/.test(before) ? " " : ""
+    lastFinal = lastVolatile = words = ""
+    pieces = []
+    skipFinal = skipWords = settledTo = 0
+    adopted = true
+    layer.hidden = false
+    box.setAttribute("data-heard", "")
+    session = using.attach(hear)
+    show("listening")
+  }
+  using.running?.().then(on => { if (on) adopt() }).catch(() => {})
+
+  // Back from the background or a locked screen: drawn again, in case the
+  // page was not while it was away.
+  const back = () => { if (document.visibilityState === "visible" && session) render() }
+  document.addEventListener("visibilitychange", back)
+  addEventListener("pageshow", back)
 
   // The box is being sent: everything heard so far is in it, and goes with
   // it. Listening goes on, into an empty box.
@@ -328,6 +373,8 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
       box.removeEventListener("keydown", key)
       box.removeEventListener("scroll", edges)
       box.removeEventListener("input", edges)
+      document.removeEventListener("visibilitychange", back)
+      removeEventListener("pageshow", back)
       layer.remove()
     }
   }

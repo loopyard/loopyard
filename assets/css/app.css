@@ -197,12 +197,10 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
   .pb-box { padding-bottom: max(1rem, var(--safe-bottom), var(--bar)); }
 }
 
-/* The message box stays out of the way on a phone: one line until it is in
- * use, which is while it has the focus or holds a draft. Then it shows what
- * goes with a message (files, the model, send). */
-@media (max-width: 767px) {
-  [data-dropbox]:not(:focus-within):not([data-open]):not(:has(textarea:not(:placeholder-shown))) [data-box-tools] { display: none; }
-}
+/* The message box on a phone shows its row (files, the model, the
+ * microphone, send) whether or not it is in use, so each is one tap away;
+ * the box grows with what is typed or said. (It was one line until in use,
+ * with the arrow back to the latest inside it: Brad, 2026-12-08.) */
 
 /* What only a touch screen can do (a camera from the + menu). */
 @media (pointer: fine) {
@@ -362,15 +360,8 @@ html.rail-folded [data-shell-sidebar] {
 [phx-hook="Scroll"] { overflow-anchor: none; }
 
 /* The arrow back to the latest shows only while the reader is away from it. */
-[data-away] [data-bottom]:not([data-box-bottom]) { display: inline-flex; }
+[data-away] [data-bottom] { display: inline-flex; }
 
-/* On a phone the arrow is never over the message box: it is inside it at the
- * right while the box is one line, and not there while the box is open. */
-@media (max-width: 767px) {
-  [data-away] [data-dropbox]:not(:focus-within):not([data-open]):not(:has(textarea:not(:placeholder-shown))) [data-box-bottom] { display: inline-flex; }
-  [data-away] [data-bottom]:not([data-box-bottom]) { display: none; }
-  [data-away] [data-dropbox]:not(:focus-within):not([data-open]):not(:has(textarea:not(:placeholder-shown))) textarea { padding-right: calc(33.333% + 0.75rem); }
-}
 
 /* A file held over the conversation: LiveView marks the drop target (the
  * whole middle column) while a drag hovers it. Only the message box answers,
@@ -457,15 +448,20 @@ html.rail-folded [data-shell-sidebar] {
 
 /* The microphone beside Send (dictation.js). Hidden until an engine can
  * hear: `round_class`'s inline-flex would otherwise beat `[hidden]`. While it
- * listens it takes the accent and the glyph inside bounces with the voice
- * (`--level`, 0 to 1, about twenty times a second): a transform, which the
- * compositor runs without the page, and inside the button, never over Send. */
+ * listens it is a light tint of the accent, and a disc inside it swells with
+ * the voice (`--level`, 0 to 1, about twenty times a second), held inside
+ * the circle: a transform, which the compositor runs without the page. */
 .mic[hidden] { display: none; }
-.mic [data-mic-ring] { display: none; }
-.mic svg { transition: transform 90ms linear; }
-.mic[data-state="listening"] svg { transform: scale(calc(1 + var(--level, 0) * 0.4)); }
+.mic { overflow: hidden; isolation: isolate; }
+.mic [data-mic-ring] {
+  @apply absolute inset-0 -z-10 rounded-full bg-brand-iris/25 dark:bg-brand-iris-bright/35;
+  opacity: 0;
+  transform: scale(calc(0.45 + var(--level, 0) * 0.55));
+  transition: transform 90ms linear, opacity 200ms ease-out;
+}
+.mic[data-state="listening"] [data-mic-ring] { opacity: 1; }
 .mic[data-state="listening"], .mic[data-state="stopping"] {
-  @apply bg-brand-iris text-white hover:bg-brand-iris-deep;
+  @apply bg-brand-iris/10 text-brand-iris hover:bg-brand-iris/15 dark:bg-brand-iris-bright/15 dark:text-brand-iris-bright;
 }
 @keyframes mic-wait { 50% { opacity: 0.45; } }
 .mic[data-state="preparing"], .mic[data-state="downloading"] {
@@ -473,14 +469,8 @@ html.rail-folded [data-shell-sidebar] {
   animation: mic-wait 1.1s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .mic svg { transition: none; }
-  .mic[data-state="listening"] svg { transform: none; }
+  .mic [data-mic-ring] { transition: none; transform: none; }
   .mic[data-state="preparing"], .mic[data-state="downloading"] { animation: none; }
-}
-/* On a phone the row with the microphone stays open while it listens, the
- * keys up or not. */
-@media (max-width: 767px) {
-  [data-dropbox][data-dictating] [data-box-tools] { display: flex !important; }
 }
 
 /* The message box's ends fade where there is more past them (dictation.js
