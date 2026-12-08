@@ -738,6 +738,10 @@ defmodule LoopyardWeb.AgentLive do
   @impl true
   def render(assigns) do
     ~H"""
+    <%!-- The native app's bar says the agent's name alone; its state is in
+    the column of agents and the right column. The window's title (a
+    browser tab's) keeps both. --%>
+    <meta name="shell:title" content={@agent.name} />
     <.focus
       socket={@live_action != :chat && @socket}
       me={assigns[:me]}
@@ -1140,7 +1144,12 @@ defmodule LoopyardWeb.AgentLive do
                   Not connected. This sends itself when the page is back; type to take it back.
                 </p>
                 <%!-- What dictation has to say when it cannot hear (Composer hook). --%>
-                <p data-dictation-said hidden role="status" class={["px-2.5 pb-1 text-meta", tone_class(:warn)]}>
+                <p
+                  data-dictation-said
+                  hidden
+                  role="status"
+                  class={["px-2.5 pb-1 text-meta", tone_class(:warn)]}
+                >
                 </p>
               </div>
               <%!-- Back to the latest, inside the box while it is one line on a
@@ -1210,61 +1219,61 @@ defmodule LoopyardWeb.AgentLive do
                   effort_now={@effort_now}
                 />
                 <div class="ml-auto flex items-center gap-1">
-                <%!-- Speech to text, shown by the Composer hook where an engine
+                  <%!-- Speech to text, shown by the Composer hook where an engine
                 can hear (dictation.js: today the app's, on the device). The hook
                 keeps its state on it, so LiveView leaves it alone. --%>
-                <span id="mic-slot" phx-update="ignore" class="contents">
+                  <span id="mic-slot" phx-update="ignore" class="contents">
+                    <button
+                      type="button"
+                      data-mic
+                      data-state="idle"
+                      data-label-start="Dictate"
+                      data-label-stop="Stop dictating"
+                      aria-label="Dictate"
+                      aria-pressed="false"
+                      hidden
+                      class={[round_class(), "mic relative", quiet_class(), hover_class()]}
+                    >
+                      <span data-mic-ring aria-hidden="true"></span>
+                      <svg
+                        class="relative h-5 w-5"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <rect x="9" y="3" width="6" height="11" rx="3" />
+                        <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+                      </svg>
+                    </button>
+                  </span>
                   <button
-                    type="button"
-                    data-mic
-                    data-state="idle"
-                    data-label-start="Dictate"
-                    data-label-stop="Stop dictating"
-                    aria-label="Dictate"
-                    aria-pressed="false"
-                    hidden
-                    class={[round_class(), "mic relative", quiet_class(), hover_class()]}
+                    type="submit"
+                    aria-label="Send"
+                    title="Send (Enter)"
+                    class={[
+                      round_class(),
+                      "bg-brand-iris text-white hover:bg-brand-iris-deep",
+                      (@uploads.files.entries == [] and @attached == []) &&
+                        "group-has-[textarea:placeholder-shown]:bg-transparent group-has-[textarea:placeholder-shown]:text-neutral-500 dark:group-has-[textarea:placeholder-shown]:text-neutral-400"
+                    ]}
                   >
-                    <span data-mic-ring aria-hidden="true"></span>
                     <svg
-                      class="relative h-5 w-5"
+                      class="h-5 w-5"
                       viewBox="0 0 24 24"
                       fill="none"
                       stroke="currentColor"
-                      stroke-width="2"
+                      stroke-width="2.4"
                       stroke-linecap="round"
                       stroke-linejoin="round"
                       aria-hidden="true"
                     >
-                      <rect x="9" y="3" width="6" height="11" rx="3" />
-                      <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+                      <path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
                     </svg>
                   </button>
-                </span>
-                <button
-                  type="submit"
-                  aria-label="Send"
-                  title="Send (Enter)"
-                  class={[
-                    round_class(),
-                    "bg-brand-iris text-white hover:bg-brand-iris-deep",
-                    (@uploads.files.entries == [] and @attached == []) &&
-                      "group-has-[textarea:placeholder-shown]:bg-transparent group-has-[textarea:placeholder-shown]:text-neutral-500 dark:group-has-[textarea:placeholder-shown]:text-neutral-400"
-                  ]}
-                >
-                  <svg
-                    class="h-5 w-5"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.4"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
-                  </svg>
-                </button>
                 </div>
               </div>
             </div>

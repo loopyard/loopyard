@@ -110,6 +110,29 @@ defmodule LoopyardWeb.AccountsLive do
      |> push_navigate(to: ~p"/accounts/#{id}")}
   end
 
+  # A new account signed in: back to the accounts (the app's sheet closes on it).
+  def handle_info({:sign_in, %{phase: :done, target: {:new, name}}}, socket) do
+    SignIn.cancel()
+
+    {:noreply,
+     socket
+     |> put_flash(:info, "Signed in to #{name}.")
+     |> push_navigate(to: ~p"/accounts")}
+  end
+
+  # The sign-in address, the moment Claude gives it: opened at once in the
+  # browser (in the app, Safari), so there is no link to find. The button
+  # stays for when it did not open.
+  def handle_info({:sign_in, %{phase: :awaiting_code, url: url} = state}, socket)
+      when is_binary(url) do
+    socket =
+      if socket.assigns.sign_in.url != url and socket.assigns.live_action == :new,
+        do: push_event(socket, "open_url", %{url: url}),
+        else: socket
+
+    {:noreply, assign(socket, sign_in: state)}
+  end
+
   def handle_info({:sign_in, state}, socket), do: {:noreply, assign(socket, sign_in: state)}
   def handle_info(:look, socket), do: {:noreply, load(socket)}
   def handle_info(_changed, %{assigns: %{due: true}} = socket), do: {:noreply, socket}
@@ -223,20 +246,25 @@ defmodule LoopyardWeb.AccountsLive do
       <.note :if={@fleet.accounts == []} class="px-3 pb-6">
         No accounts yet. Add each Claude subscription once; agents can then run on any of them, and move between them.
       </.note>
-      <.tiles>
-        <.account_tile
+      <ul class="grid gap-3 px-3 md:grid-cols-2 2xl:grid-cols-3">
+        <.account_card
           :for={row <- @fleet.accounts}
           id={"account-" <> row.account.id}
           row={row}
           agents={@fleet.agents}
         />
-      </.tiles>
+      </ul>
 
-      <.section :if={@importable != []} label="Already signed in with Loopyard 1">
+      <.section :if={@importable != []} label="From Loopyard 1">
         <.rows>
           <.row :for={name <- @importable}>
-            {name}
-            <:trail><.button phx-click="import" phx-value-name={name}>Import</.button></:trail>
+            <span class="block">Loopyard 1 is signed in as {name}</span>
+            <span class={["block text-meta", quiet_class()]}>
+              Add that sign-in here as an account, without signing in again.
+            </span>
+            <:trail>
+              <.button phx-click="import" phx-value-name={name}>Use this sign-in</.button>
+            </:trail>
           </.row>
         </.rows>
       </.section>

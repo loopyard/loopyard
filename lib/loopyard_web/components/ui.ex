@@ -1100,7 +1100,8 @@ defmodule LoopyardWeb.UI do
         <ol class="space-y-4 text-body">
           <li>
             <p class="pb-2">
-              <span class="font-semibold">1.</span> Sign in with Claude. It opens in a new tab.
+              <span class="font-semibold">1.</span>
+              Sign in with Claude in the browser that just opened. If none did, open it here.
             </p>
             <a
               href={@state.url}
@@ -1115,7 +1116,7 @@ defmodule LoopyardWeb.UI do
           <li>
             <p class="pb-2">
               <span class="font-semibold">2.</span>
-              Claude shows a code at the end. Paste it here. If it ends on a page that will not open instead, paste that page's address.
+              If Claude shows a code at the end, paste it here (or, if it ends on a page that will not open, that page's address). If it finishes by itself, this page moves on.
             </p>
             <form id="sign-in-code" phx-submit="sign_in_code" class="flex gap-2">
               <.input

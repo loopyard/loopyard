@@ -1026,6 +1026,115 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
+  attr :id, :string, default: nil
+  attr :row, :map, required: true, doc: "an account's line of `Loopyard.Fleet`"
+  attr :agents, :list, required: true, doc: "every agent's line of `Loopyard.Fleet`"
+
+  @doc """
+  An account as the Accounts page shows it: what is left of its week, big,
+  as a battery is read, then its usage credit, what is running on it and
+  what it has cost. One card per account; a phone has them one above another.
+  """
+  def account_card(assigns) do
+    {word, tone} = account_state(assigns.row.state)
+    mine = Enum.filter(assigns.agents, &(&1.agent.account_id == assigns.row.account.id))
+    week = Enum.find(assigns.row.windows, &(&1.name == "seven_day"))
+    credit = Enum.find(assigns.row.windows, &(&1.name == "seven_day_overage_included"))
+    left = week && 1 - week.used
+    statuses = Enum.map(mine, & &1.status)
+
+    assigns =
+      assign(assigns,
+        word: word,
+        tone: tone,
+        mine: mine,
+        left: left,
+        week: week,
+        credit: credit,
+        week_tone: if(week, do: window_tone(week)),
+        running:
+          [
+            agents(assigns.row.agents),
+            assigns.row.agents > 0 && "#{assigns.row.working} working",
+            count_of(statuses, :agents, "sub-agent"),
+            count_of(statuses, :commands, "command")
+          ]
+          |> Enum.filter(& &1)
+          |> Enum.join(" · ")
+      )
+
+    ~H"""
+    <li id={@id} class={["relative flex min-w-0 flex-col rounded-lg px-4 py-4", surface_link_class()]}>
+      <.link
+        navigate={"/accounts/" <> @row.account.id}
+        class="focus-ring absolute inset-0 rounded-lg"
+        aria-label={@row.account.name}
+      ></.link>
+      <div class="flex items-start gap-3">
+        <div class="min-w-0 flex-1">
+          <p class="truncate text-lead font-semibold">{@row.account.name}</p>
+          <p :if={@row.account.login not in [nil, ""]} class={["truncate text-meta", quiet_class()]}>
+            {@row.account.login}
+          </p>
+        </div>
+        <.state label={@word} tone={@tone} />
+      </div>
+
+      <div :if={@left} class="mt-4">
+        <p class="flex items-baseline gap-2">
+          <span class={["text-hero font-semibold tabular-nums leading-none", tone_class(@week_tone)]}>
+            {percent(@left)}%
+          </span>
+          <span class={["text-meta", quiet_class()]}>
+            left this week{if until(@week.resets_at), do: " · resets " <> until(@week.resets_at)}
+          </span>
+        </p>
+        <div
+          class="mt-3 flex h-3 gap-1"
+          role="meter"
+          aria-label="The week left"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow={percent(@left)}
+        >
+          <span
+            :for={i <- 1..10}
+            class={[
+              "flex-1 rounded-sm",
+              if(i <= round(@left * 10),
+                do: lamp_class(@week_tone || :good),
+                else: "bg-black/10 dark:bg-white/15"
+              )
+            ]}
+          ></span>
+        </div>
+      </div>
+      <p :if={!@left} class={["mt-4 text-body", quiet_class()]}>
+        No usage reported yet. It shows after an agent's first turn on this account.
+      </p>
+      <p :if={@credit} class="mt-3 text-meta">
+        Usage credit · {percent(1 - @credit.used)}% left
+      </p>
+
+      <p class="mt-4 text-body">{@running}</p>
+      <p class={["text-meta", quiet_class()]}>
+        {money(@row.spent.day)} today · {money(@row.spent.week)} this week
+      </p>
+      <p :if={@mine != []} class={["mt-2 truncate text-meta", quiet_class()]}>
+        {@mine |> Enum.map(& &1.agent.name) |> Enum.join(", ")}
+      </p>
+    </li>
+    """
+  end
+
+  defp count_of(statuses, key, word) do
+    case statuses |> Enum.map(&(&1[key] || 0)) |> Enum.sum() do
+      0 -> nil
+      1 -> "1 " <> word
+      n -> "#{n} #{word}s"
+    end
+  end
+
   attr :row, :map, required: true
 
   defp agent_chip(assigns) do

@@ -38,6 +38,9 @@ defmodule LoopyardWeb.UI.Words do
   def window_name("five_hour"), do: "5 hours"
   def window_name("seven_day_opus"), do: "the week (Opus)"
   def window_name("seven_day_sonnet"), do: "the week (Sonnet)"
+  # The usage credit an account may spend past its plan (billed in dollars;
+  # Claude reports only how much of it is used).
+  def window_name("seven_day_overage_included"), do: "usage credit"
   def window_name(other), do: String.replace(other, "_", " ")
 
   @doc "When a limit window resets, as `in 3 h` or `in 2 d`."

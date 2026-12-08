@@ -582,6 +582,18 @@ Hooks.Sound = {
   }
 }
 
+// The server asks for a page to be opened outside (a sign-in address): a
+// link that says so is clicked, which the app takes to the system's browser
+// and a browser to a new tab.
+window.addEventListener("phx:open_url", ({detail}) => {
+  if (!/^https:\/\//.test(detail?.url || "")) return
+  const a = document.createElement("a")
+  a.href = detail.url; a.target = "_blank"; a.rel = "noopener"
+  a.setAttribute("data-shell", "external")
+  a.hidden = true
+  document.body.appendChild(a); a.click(); a.remove()
+})
+
 const liveSocket = new LiveSocket("/live", Socket, {params: {_csrf_token: csrfToken}, hooks: Hooks})
 
 // A tab left in the background says what its agent is doing ("shop · Needs
