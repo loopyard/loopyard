@@ -286,48 +286,62 @@ Hooks.Composer = {
       e.stopPropagation()
       menu?.querySelector("[data-choose] input[type=file]")?.click()
     })
-    form.querySelector("[data-attach]")?.addEventListener("click", () => {
-      if (document.activeElement !== box) return
+    // On a touch screen + puts the keys away first and, once the page has
+    // stopped moving, slides the sheet up from the bottom. Shown at once, it
+    // rode down with the page as the keys went, and was left short.
+    const open = () => this.liveSocket.execJS(menu, JSON.stringify([
+      ["show", {to: "#attach-scrim"}],
+      ["show", {to: "#attach-menu", time: 200,
+        transition: [["transition-transform", "duration-200", "ease-out"], ["translate-y-full"], ["translate-y-0"]]}]
+    ]))
+    form.querySelector("[data-attach]")?.addEventListener("click", e => {
+      if (!window.matchMedia("(pointer: coarse)").matches) return
+      e.stopPropagation()
+      if (getComputedStyle(menu).display !== "none") { close(); return }
+      if (document.activeElement !== box) { open(); return }
       spot = [box.selectionStart, box.selectionEnd]
-      if (window.matchMedia("(pointer: coarse)").matches) box.blur()
+      box.blur()
+      const view = window.visualViewport
+      let quiet, done = false
+      const go = () => {
+        if (done) return
+        done = true
+        view?.removeEventListener("resize", wait)
+        open()
+      }
+      const wait = () => { clearTimeout(quiet); quiet = setTimeout(go, 60) }
+      view?.addEventListener("resize", wait)
+      quiet = setTimeout(go, 250)
+      setTimeout(go, 600)
     })
     form.querySelector("#attach-scrim")?.addEventListener("click", back)
     form.querySelector("[data-attach-cancel]")?.addEventListener("click", back)
-    // The sheet opens half way up the screen. Pulled up it goes all the way
-    // (for more in it); pulled or flicked down it goes away, as Cancel.
-    // Only on a phone: on a wide screen it is a menu.
+    // Pulled or flicked down, the sheet goes away, as Cancel. Only on a
+    // phone: on a wide screen it is a menu.
     const phone = () => window.matchMedia("(max-width: 767px)").matches
-    const half = () => Math.round(innerHeight * 0.5)
-    const full = () => Math.round(innerHeight * 0.9)
     let drag = null
     menu?.addEventListener("touchstart", e => {
-      if (!phone() || menu.scrollTop > 0) return
-      drag = {y: e.touches[0].clientY, t: e.timeStamp, h: menu.offsetHeight, dy: 0}
+      if (!phone()) return
+      drag = {y: e.touches[0].clientY, t: e.timeStamp, dy: 0}
       menu.style.transition = "none"
     }, {passive: true})
     menu?.addEventListener("touchmove", e => {
       if (!drag) return
-      drag.dy = e.touches[0].clientY - drag.y
-      if (drag.dy > 0) menu.style.transform = `translateY(${drag.dy}px)`
-      else { menu.style.transform = ""; menu.style.height = Math.min(full(), drag.h - drag.dy) + "px" }
+      drag.dy = Math.max(0, e.touches[0].clientY - drag.y)
+      menu.style.transform = drag.dy ? `translateY(${drag.dy}px)` : ""
     }, {passive: true})
     menu?.addEventListener("touchend", e => {
       if (!drag) return
-      const {dy, t, h} = drag
+      const {dy, t} = drag
       drag = null
       const fast = dy / Math.max(1, e.timeStamp - t) > 0.5
-      menu.style.transition = "transform 200ms ease-out, height 200ms ease-out"
+      menu.style.transition = "transform 200ms ease-out"
       if (dy > 80 || (dy > 20 && fast)) {
         menu.style.transform = "translateY(100%)"
-        setTimeout(() => { close(); back(); menu.style.transform = ""; menu.style.height = half() + "px" }, 200)
+        setTimeout(() => { close(); back(); menu.style.transform = ""; menu.style.transition = "" }, 200)
       } else {
         menu.style.transform = ""
-        menu.style.height = (dy < -40 || h > half() + 40 ? full() : half()) + "px"
       }
-    })
-    form.querySelector("[data-attach]")?.addEventListener("click", () => {
-      if (phone()) { menu.style.transform = ""; menu.style.height = half() + "px" }
-      else menu.style.height = ""
     })
 
     menu?.addEventListener("change", e => {
