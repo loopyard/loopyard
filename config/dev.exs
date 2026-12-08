@@ -20,3 +20,7 @@ config :logger, level: :info
 
 config :phoenix, :plug_init_mode, :runtime
 config :phoenix_live_view, debug_heex_annotations: false
+
+# The native app's performance probe (Hyperkit): on while developing, off in
+# a packaged server unless settings.json says "probe": true.
+config :loopyard, probe: true

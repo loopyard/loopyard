@@ -1117,16 +1117,19 @@ holds the declarations. Not yet checked by hand: the password prompt, and two
 windows on a Mac.
 
 
-**How the app's screens perform is measured and kept for agents.** Every
-page says `<meta name="shell:probe" content="/probe">` (the root layout), so
+**How the app's screens perform is measured and kept for agents, while
+developing.** In development (and on a packaged server whose `settings.json`
+says `"probe": true`) every page says `<meta name="shell:probe"
+content="/probe">` (the root layout), so
 the native app, from Hyperkit's probe on, sends a report about each screen it
 shows every ten seconds: its frames (fps, hitches, hitch time a second), the
 phone's thermal state, the page's nodes, decoded picture pixels, layers, DOM
 changes a second, and its costliest parts (Hyperkit's protocol, "How a screen
 performs"). `POST /probe` keeps them in `probes/reports.jsonl` (`Loopyard.Probes`,
 5 MB, then started again); `GET /probe` is the newest report for each page, for
-an agent to read with the owner's session. `"probe": false` in
-`settings.json` turns it off; `"probe_heat": true` draws the hotspots over
+an agent to read with the owner's session. A packaged server sends no meta
+by default, and a release build of the app runs no probe at all (Hyperkit
+turns probes on only in Debug builds); `"probe_heat": true` draws the hotspots over
 the page on the phone. A browser sends nothing.
 
 ## Evals

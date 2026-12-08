@@ -24,9 +24,18 @@ defmodule LoopyardWeb.ProbeTest do
     assert hd(latest)["by"] == "Pat"
   end
 
-  test "a page tells the app where to send them", %{conn: conn} do
+  test "a page tells the app where to send them only while developing", %{conn: conn} do
+    was = Application.get_env(:loopyard, :probe)
+    on_exit(fn -> Application.put_env(:loopyard, :probe, was) end)
+
+    Application.put_env(:loopyard, :probe, true)
+
     assert html_response(get(conn, "/settings"), 200) =~
              ~s(<meta name="shell:probe" content="/probe">)
+
+    # A packaged server (prod config) says nothing unless settings.json asks.
+    Application.put_env(:loopyard, :probe, false)
+    refute html_response(get(conn, "/settings"), 200) =~ "shell:probe"
   end
 
   test "someone the door has not let in sends nothing" do

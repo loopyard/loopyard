@@ -10,12 +10,12 @@ browser bar to clear, and its page is pinned to the web view's own edges
       content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
     />
     <meta name="csrf-token" content={get_csrf_token()} />
-    <%!-- The native app measures how each screen performs and sends it
-    here (`Hyperkit.Probe.Plug`); a browser does nothing with it. Off with
-    "probe": false in settings.json; "probe_heat": true draws the hotspots
-    over the page. --%>
+    <%!-- In development the native app measures how each screen performs
+    and sends it here (`Hyperkit.Probe.Plug`); a browser does nothing with
+    it. A packaged server sends none unless settings.json says
+    "probe": true; "probe_heat": true draws the hotspots over the page. --%>
     <Hyperkit.Components.probe
-      :if={Loopyard.Settings.get("probe", true)}
+      :if={Loopyard.Settings.get("probe", Application.get_env(:loopyard, :probe, false))}
       path="/probe"
       heat={Loopyard.Settings.get("probe_heat", false)}
     />
