@@ -858,8 +858,9 @@ defmodule LoopyardWeb.AgentLive do
                   <.live_file_input upload={@uploads.files} class="sr-only" />
                 </label>
                 <%!-- What will answer: the model and its effort. Pressing it
-                opens the settings at the model, with effort under it. Not on
-                a wide screen, where the right column already says both. --%>
+                opens the settings at the model, with effort under it. At
+                every width: it is where the message is written that what
+                answers it matters. --%>
                 <button
                   :if={@live_action != :chat}
                   type="button"
@@ -868,7 +869,7 @@ defmodule LoopyardWeb.AgentLive do
                   phx-value-row="model"
                   title="Model and effort"
                   class={[
-                    "focus-ring mr-auto flex min-h-11 min-w-0 items-center gap-1 rounded-full px-3 text-meta xl:hidden",
+                    "focus-ring mr-auto flex min-h-11 min-w-0 items-center gap-1 rounded-full px-3 text-meta",
                     quiet_class(),
                     hover_class()
                   ]}

@@ -7,7 +7,7 @@ defmodule LoopyardWeb.UI.Rail do
   """
   use Phoenix.Component
 
-  import LoopyardWeb.UI, only: [places: 0, icon_link: 1, aural_link: 1]
+  import LoopyardWeb.UI, only: [icon_link: 1, aural_link: 1, you: 1]
   import LoopyardWeb.UI.Display, only: [gear_icon: 1, week_ring: 1, week_left: 1]
   import LoopyardWeb.UI.Look
 
@@ -122,51 +122,35 @@ defmodule LoopyardWeb.UI.Rail do
     """
   end
 
-  attr :me, :any, default: nil
-
-  # You, as your initial. Over the page, not in place of it: the native app
-  # shows it as a sheet (in the drawer a plain link would load inside the
-  # drawer; a popover hung off a Mac's toolbar title, far from this).
-  defp you(assigns) do
-    ~H"""
-    <a
-      :if={@me}
-      href="/hello"
-      data-shell="sheet"
-      title={"You are " <> @me <> ". Change your name"}
-      class={[face_class(), "focus-ring tap-target", tone_class(:live)]}
-    >
-      <span aria-hidden="true">{String.first(@me)}</span>
-      <span class="sr-only">You are {@me}. Change your name</span>
-    </a>
-    """
-  end
-
-  attr :active, :string, default: nil, doc: "the place the page is in"
-
   @doc """
-  The way home, first in the column on every page: home is the agents at a
-  glance, and the other places (the fleet, the machines, the ports) are
-  tabs across its top.
+  The top of the column beside an agent: Loopyard's mark, which leads home
+  (the control plane, a page without this column), and a new agent.
   """
-  def home_row(assigns) do
-    assigns = assign(assigns, on: assigns.active in ~w(agents fleet machines ports))
-    {_, _, _, drawing} = hd(places())
-    assigns = assign(assigns, drawing: drawing)
-
+  def rail_head(assigns) do
     ~H"""
-    <.link navigate="/" aria-current={@on && "page"} class={[row_class(@on), "gap-3"]}>
-      <svg
-        class={["h-5 w-5 flex-none p-0.5", quiet_class()]}
-        viewBox="0 0 20 20"
-        fill="currentColor"
-        fill-rule="evenodd"
-        aria-hidden="true"
+    <div class="flex h-12 flex-none items-center pl-1 pr-1">
+      <.link
+        navigate="/"
+        title="Home"
+        aria-label="Home"
+        class={[
+          "focus-ring tap-target inline-flex h-8 w-8 items-center justify-center rounded-lg",
+          hover_class()
+        ]}
       >
-        <path d={@drawing} />
-      </svg>
-      Home
-    </.link>
+        <Brand.mark class="h-5 w-5" />
+      </.link>
+      <span class="ml-auto" />
+      <.icon_link
+        id="rail-new-agent"
+        to="/agents/new"
+        label="New agent"
+        icon={:plus}
+        small
+        data-shell="sheet"
+        data-shell-toolbar
+      />
+    </div>
     """
   end
 
@@ -272,14 +256,6 @@ defmodule LoopyardWeb.UI.Rail do
       "" -> "Looking around"
       names -> "On " <> names
     end
-  end
-
-  # A person as a round tile with their initial.
-  defp face_class do
-    [
-      "inline-flex h-7 w-7 flex-none items-center justify-center rounded-full text-meta font-semibold uppercase ring-2 ring-brand-paper-shade dark:ring-brand-ink-raised",
-      inset_class()
-    ]
   end
 
   attr :tone, :atom, required: true

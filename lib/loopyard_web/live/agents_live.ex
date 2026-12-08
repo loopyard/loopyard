@@ -499,14 +499,13 @@ defmodule LoopyardWeb.AgentsLive do
           />
         </.tiles>
       </.section>
-      <%!-- A phone has no left column, where this otherwise lives. --%>
+      <%!-- Home has no column of agents, where this otherwise lives. --%>
       <.section
         :if={
           Enum.any?(@people, fn {name, _} -> not LoopyardWeb.Presence.same?(name, assigns[:me]) end)
         }
         id="people-here"
         label="People here"
-        class="md:hidden"
       >
         <.rows>
           <.row

@@ -53,17 +53,16 @@ defmodule LoopyardWeb.UI do
   slot :side, doc: "beside the page on a wide screen, under it otherwise: what is added here"
 
   @doc """
-  A page of places. The same frame as `focus`: the rail on the left from a
-  tablet's width up, the page in the middle filling what is left, and on a
-  wide screen an optional column on the right. A phone has no rail: its home
-  page opens with the places as large buttons, and every other page has the
-  way back to it across the top. The page's way back and its title are
+  A page of places: the control plane. It has the whole window, with no
+  column of agents: that column is for the work, beside an agent (`focus`).
+  On a wide screen there is an optional column on the right. A phone's home
+  page leads to the places through its settings, and every other page has
+  the way back to it across the top. The page's way back and its title are
   the frame's; what follows is the page's own.
   """
   def shell(assigns) do
     ~H"""
     <div class="flex h-page" data-shell-present={@present}>
-      <.rail socket={@socket} me={@me} active={@active} />
       <div class="relative flex min-w-0 flex-1 flex-col">
         <%!-- A phone's bar: Loopyard's name on the home page, with the way
         to the settings (the places are there); the way home everywhere
@@ -138,7 +137,7 @@ defmodule LoopyardWeb.UI do
               </p>
               <%!-- In the app's wide window (a Mac's) the toolbar says the
               title, so the page does not say it again (`page-head`, app.css). --%>
-              <.place_tabs :if={@tabs} active={@active}>
+              <.place_tabs :if={@tabs} active={@active} me={@me}>
                 {render_slot(@action)}
               </.place_tabs>
               <header
@@ -191,7 +190,38 @@ defmodule LoopyardWeb.UI do
     """
   end
 
+  attr :me, :any, default: nil
+
+  @doc """
+  You, as your initial. Over the page, not in place of it: the native app
+  shows it as a sheet (in the drawer a plain link would load inside the
+  drawer; a popover hung off a Mac's toolbar title, far from this).
+  """
+  def you(assigns) do
+    ~H"""
+    <a
+      :if={@me}
+      href="/hello"
+      data-shell="sheet"
+      title={"You are " <> @me <> ". Change your name"}
+      class={[face_class(), "focus-ring tap-target", tone_class(:live)]}
+    >
+      <span aria-hidden="true">{String.first(@me)}</span>
+      <span class="sr-only">You are {@me}. Change your name</span>
+    </a>
+    """
+  end
+
+  # A person as a round tile with their initial.
+  defp face_class do
+    [
+      "inline-flex h-7 w-7 flex-none items-center justify-center rounded-full text-meta font-semibold uppercase ring-2 ring-brand-paper-shade dark:ring-brand-ink-raised",
+      inset_class()
+    ]
+  end
+
   attr :active, :atom, required: true
+  attr :me, :any, default: nil
   slot :inner_block, doc: "at the end of the tabs' line: what the page can do"
 
   @doc """
@@ -204,11 +234,10 @@ defmodule LoopyardWeb.UI do
     ~H"""
     <nav
       aria-label="Home"
-      class="mx-3 mb-6 hidden items-end gap-5 border-b border-black/10 md:flex dark:border-white/10"
+      class="mx-3 mb-6 hidden h-12 items-end gap-5 border-b border-black/10 md:flex dark:border-white/10"
     >
       <.link
         :for={{key, label, to, _} <- places()}
-        :if={key != "accounts"}
         navigate={to}
         aria-current={to_string(@active) == key && "page"}
         class={[
@@ -225,7 +254,12 @@ defmodule LoopyardWeb.UI do
       >
         {label}
       </.link>
-      <span class="ml-auto flex gap-2 pb-2">{render_slot(@inner_block)}</span>
+      <%!-- The line is one height with or without something at its end, so
+      the tabs stand still from one page to the next. --%>
+      <span class="ml-auto flex items-center gap-3 self-center">
+        {render_slot(@inner_block)}
+        <.you me={@me} />
+      </span>
     </nav>
     """
   end
@@ -449,6 +483,18 @@ defmodule LoopyardWeb.UI do
               <%!-- For the app's wide window alone, whose toolbar has the
               plus at its end (`only`: a phone's bar leaves it out) and the
               right column's show and hide after it (`inspector`). --%>
+              <%!-- The way home from the work, in the app's wide window: a
+              house in its toolbar. Home has no column of agents, so this
+              and the toolbar's way back are how the two are moved between. --%>
+              <a
+                :if={@wide_add}
+                hidden
+                href="/"
+                data-shell-item="home"
+                data-shell-icon="house"
+                data-shell-label="Home"
+                data-shell-toolbar="only"
+              ></a>
               <a
                 :if={@wide_add}
                 hidden

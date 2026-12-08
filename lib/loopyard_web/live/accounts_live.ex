@@ -205,6 +205,7 @@ defmodule LoopyardWeb.AccountsLive do
       me={assigns[:me]}
       flash={@flash}
       title="Accounts"
+      tabs
       add={~p"/accounts/new"}
       add_label="Add an account"
     >

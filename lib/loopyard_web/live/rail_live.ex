@@ -96,29 +96,15 @@ defmodule LoopyardWeb.RailLive do
       <.week :if={@switcher} accounts={@accounts} data-shell="push" />
       <%!-- Two ways to list the agents: whoever needs a person first, or under
       the groups they were filed in. --%>
-      <div :if={!@switcher} class="pt-3">
-        <.home_row active={@active} />
-      </div>
-      <div class={["flex items-center pr-1", !@switcher && "pt-4"]}>
-        <.segmented
-          label="List agents by"
-          event="order"
-          name="by"
-          value={@order}
-          options={[{"attention", "Attention"}, {"groups", "Group"}]}
-          class="ml-3 flex-1"
-        />
-        <.icon_link
-          :if={!@switcher}
-          id="rail-new-agent"
-          to="/agents/new"
-          label="New agent"
-          icon={:plus}
-          small
-          data-shell="sheet"
-          data-shell-toolbar
-        />
-      </div>
+      <.rail_head :if={!@switcher} />
+      <.segmented
+        label="List agents by"
+        event="order"
+        name="by"
+        value={@order}
+        options={[{"attention", "Attention"}, {"groups", "Group"}]}
+        class="mx-3"
+      />
       <.agent_list
         sections={listed(@order, @agents, @statuses)}
         statuses={@statuses}

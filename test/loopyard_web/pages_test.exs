@@ -75,9 +75,9 @@ defmodule LoopyardWeb.PagesTest do
     agent = agent(ctx, %{"name" => "billing"})
     {:ok, view, _html} = live(conn, "/agents/#{agent.id}")
     ana = Plug.Test.init_test_session(build_conn(), %{"name" => "Ana"})
-    {:ok, other, _html} = live(ana, "/fleet")
-    eventually(fn -> other |> element("#people") |> render() =~ "billing" end)
-    assert other |> element("#people") |> render() =~ "Pat"
+    {:ok, other, _html} = live(ana, "/")
+    eventually(fn -> other |> element("#people-here") |> render() =~ "billing" end)
+    assert other |> element("#people-here") |> render() =~ "Pat"
     {:ok, _overview, html} = live(ana, "/")
     assert html =~ "people-here"
 
@@ -200,17 +200,13 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(settings, ~s|main a[href="/fleet"]|, "All quiet")
 
-    # A page of places is titled as the page is, and its left column is a
-    # wide window's sidebar.
+    # A page of places is titled as the page is, and has the whole window:
+    # the column of agents is beside an agent alone.
     assert has_element?(fleet, ~s|header[data-shell-title="Fleet"]|)
-    assert has_element?(fleet, "aside[data-shell-sidebar]")
-    # Away from an agent a row in the column is pushed.
-    rail = find_live_child(fleet, "rail")
-    assert has_element?(rail, ~s|a[href="/agents/#{agent.id}"][data-shell="push"]|)
+    refute has_element?(fleet, "aside[data-shell-sidebar]")
     # Home's places are tabs across the page, the one in force marked.
     assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/fleet"][aria-current="page"]|)
-    assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/ports"]|)
-    assert has_element?(rail, ~s|a[href="/"][aria-current="page"]|, "Home")
+    assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/accounts"]|)
 
     # An agent's bar: its name and facts as the marked words, the way back
     # and the settings as the app's own buttons.
@@ -304,7 +300,7 @@ defmodule LoopyardWeb.PagesTest do
     # the way home up top, and at its foot the week as the way to the accounts.
     beside = find_live_child(view, "rail")
     assert has_element?(beside, ~s|a[href="/agents/#{other.id}"]|)
-    assert has_element?(beside, ~s|a[href="/"]|, "Home")
+    assert has_element?(beside, ~s|a[href="/"][aria-label="Home"]|)
     refute has_element?(beside, ~s|a[href="/fleet"]|)
     assert has_element?(beside, ~s|a[href="/accounts"] svg[data-week]|)
     assert has_element?(beside, ~s|a#rail-new-agent[href="/agents/new"][data-shell="sheet"]|)
