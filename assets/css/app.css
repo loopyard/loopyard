@@ -649,7 +649,11 @@ html:not([data-hearing]) .dictation-mark {
  * head and the chevron at its tail. With nothing to choose, the pill is not
  * drawn and the microphone is its plain circle. */
 .mic-combo { display: inline-flex; align-items: center; border-radius: 9999px; transition: background-color 200ms; }
-.mic-combo:has(> .mic-pick:not([hidden])) { @apply bg-black/5 dark:bg-white/10; }
+/* At rest it is as quiet as the plus and the model beside it: no shape until
+ * the pointer is on it (or its menu is open, or it is listening). */
+.mic-combo:has(> .mic-pick:not([hidden])):hover,
+.mic-combo:has(> .mic-pick[aria-expanded="true"]) { @apply bg-black/5 dark:bg-white/10; }
+.mic-combo:has(> .mic-pick:not([hidden])) > .mic:hover { background-color: transparent; }
 .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="listening"],
 .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="stopping"] { @apply bg-black/5 dark:bg-white/10; }
 /* A split button: the chevron's end of the pill a shade deeper than the
@@ -658,10 +662,13 @@ html:not([data-hearing]) .dictation-mark {
   display: inline-flex; align-items: center; justify-content: center;
   height: 2.75rem; width: 1.875rem; padding-right: 0.25rem;
   border-radius: 0 9999px 9999px 0;
-  background-color: rgb(0 0 0 / 0.05);
+  background-color: transparent;
   transition: color 150ms, background-color 200ms;
 }
-@media (prefers-color-scheme: dark) { .mic-pick { background-color: rgb(255 255 255 / 0.06); } }
+.mic-combo:hover > .mic-pick, .mic-pick[aria-expanded="true"] { background-color: rgb(0 0 0 / 0.05); }
+@media (prefers-color-scheme: dark) {
+  .mic-combo:hover > .mic-pick, .mic-pick[aria-expanded="true"] { background-color: rgb(255 255 255 / 0.06); }
+}
 .mic-pick:hover, .mic-pick[aria-expanded="true"] { @apply text-neutral-900 dark:text-neutral-100; }
 .mic-pick[hidden] { display: none; }
 /* A microphone being opened (picked, or the system's moved): it waits, as it
