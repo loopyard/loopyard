@@ -481,7 +481,9 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
     aim(text, Math.max(0, settled.length - dropped))
   }
 
+  let stopTimer = null
   const finish = () => {
+    clearTimeout(stopTimer)
     if (session) chime("off")
     if (session) markHere(null)
     session?.detach()
@@ -613,7 +615,17 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
 
   const press = () => {
     prime()
-    if (session) { session.stop(); show("stopping"); return }
+    if (session) {
+      session.stop()
+      show("stopping")
+      // The end may never come here: the session's words (and so its end)
+      // may have gone to another page, or the app may have let it go. A
+      // stop with no answer lets go here, as typing in the box always has,
+      // so the microphone is never left dead.
+      clearTimeout(stopTimer)
+      stopTimer = setTimeout(() => { if (session && mic.dataset.state === "stopping") finish() }, 2500)
+      return
+    }
     // Listening already for another agent's page: the press brings it here.
     if (!using.running) return start()
     using.running(true).then(on => {
