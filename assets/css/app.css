@@ -360,16 +360,17 @@ html.rail-folded [data-shell-sidebar] {
 [phx-hook="Scroll"] { overflow-anchor: none; }
 
 /* The arrow back to the latest shows only while the reader is away from it. */
-[data-away] [data-bottom] { display: inline-flex; }
+[data-away] [data-bottom]:not([data-box-down]) { display: inline-flex; }
 
 /* Beside the message box the way back is in the box's own row, in Send's
- * place, while the reader is away from the end and the box is not in use
- * (not in focus, not dictating); the arrow floating over the box is not
- * shown then. Using the box brings Send back. */
+ * place, while the reader is away from the end and the box is not in use:
+ * not in focus, not dictating and holding no draft. The arrow floating over
+ * the box is never shown then. One arrow at a time: a box in use has Send
+ * (up) and no way down beside it. */
 [data-box-down] { display: none; }
 [data-away]:has([data-box-down]) [data-bottom]:not([data-box-down]) { display: none; }
-[data-away] [data-dropbox]:not(:focus-within):not([data-dictating]) [data-box-down] { display: inline-flex; }
-[data-away] [data-dropbox]:not(:focus-within):not([data-dictating]) button[type="submit"] { display: none; }
+[data-away] [data-dropbox]:not(:focus-within):not([data-dictating]):not(:has(textarea:not(:placeholder-shown))) [data-box-down] { display: inline-flex; }
+[data-away] [data-dropbox]:not(:focus-within):not([data-dictating]):not(:has(textarea:not(:placeholder-shown))) button[type="submit"] { display: none; }
 
 
 /* A file held over the conversation: LiveView marks the drop target (the
