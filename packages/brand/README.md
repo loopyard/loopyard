@@ -30,6 +30,7 @@ listed here, you probably want a neutral.
 | `brand-moss` | `#059669` | Done / healthy / running. A receipt color — confirms, never demands. |
 | `brand-amber` | `#b45309` | Transitional caution (context filling, sync paused). NOT needs-you — that's flame. |
 | `brand-rose` | `#e11d48` | Broken / destructive. Only for real failure and irreversible actions. |
+| `brand-voice` | `#0891b2` | Speech being heard: the microphone while dictation listens, and the cursor that moves with the voice. Cyan beside the violet, so it is never taken for Send (iris). `voice-bright` (#22d3ee) on ink. Only while listening. |
 
 The split that matters: **flame asks, iris is you, moss confirms, rose
 alarms** — and none of them decorates. Surfaces are paper/ink; hierarchy

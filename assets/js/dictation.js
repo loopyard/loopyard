@@ -222,12 +222,12 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
     return wrap
   }
 
-  // Three bars after the last word that rise and fall with the voice: it is
-  // listening, and more is coming.
+  // A cursor after the last word that stretches and glows with the voice:
+  // it is listening, and more is coming.
   const coming = () => {
     const el = document.createElement("span")
     el.className = "coming"
-    el.append(document.createElement("i"), document.createElement("i"), document.createElement("i"))
+    el.append(document.createElement("i"))
     return el
   }
 

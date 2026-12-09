@@ -9,6 +9,7 @@
 //   iris   — the interactive accent (the app's violet: links, "you", live)
 //   moss   — done / healthy       amber  — needs-you / attention
 //   rose   — broken / destructive
+//   voice  — speech being heard (dictation listening): cyan beside the violet
 module.exports = {
   theme: {
     extend: {
@@ -40,6 +41,7 @@ module.exports = {
           moss: { DEFAULT: "#059669", bright: "#34d399" }, // done/healthy
           amber: { DEFAULT: "#b45309", bright: "#fbbf24" }, // transitional caution
           rose: { DEFAULT: "#e11d48", bright: "#fb7185" }, // broken/destructive
+          voice: { DEFAULT: "#0891b2", bright: "#22d3ee" }, // speech being heard (cyan-600 / cyan-400)
           "flame-bright": "#fb923c" // flame on ink (orange-400)
         }
       }
