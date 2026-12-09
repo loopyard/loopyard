@@ -62,7 +62,15 @@ Hooks.Scroll = {
     }
     // Away from the end, an arrow over the message box leads back to it; a
     // page that stops short of the end is drawn again on it first.
-    this.mark = () => el.toggleAttribute("data-away", !this.pinned)
+    // `data-fresh`: something came in below while the reader was away (not
+    // a piece they asked for by scrolling), cleared on reaching the end.
+    this.fresh = false
+    this.mark = () => {
+      if (this.pinned) this.fresh = false
+      el.toggleAttribute("data-away", !this.pinned)
+      el.toggleAttribute("data-fresh", this.fresh)
+    }
+    const below = () => el.scrollHeight - el.scrollTop - el.clientHeight
     el.addEventListener("click", (e) => {
       if (!e.target.closest("[data-bottom]")) return
       this.pinned = true
@@ -85,7 +93,8 @@ Hooks.Scroll = {
       const was = this.shape
       seen()
       if (was !== this.shape && this.pinned) return bottom()
-      const left = el.scrollHeight - el.scrollTop - el.clientHeight
+      const left = below()
+      this.below = left
       this.pinned = left < 120 && !short()
       this.mark()
       // Measured after a change and before it is kept, the item would be
@@ -103,7 +112,12 @@ Hooks.Scroll = {
     const follow = () => {
       queued = false
       if (this.pinned) bottom()
-      else keep()
+      else {
+        const was = this.below ?? below()
+        keep()
+        if (!this.asking && !this.fresh && below() > was + 8) { this.fresh = true; this.mark() }
+      }
+      this.below = below()
       seen()
       note()
     }
@@ -119,7 +133,7 @@ Hooks.Scroll = {
     // A keyboard coming up, or a window resized, makes the page shorter.
     this.sized = new ResizeObserver(() => { if (this.pinned) bottom(); seen() })
     this.sized.observe(el)
-    this.handleEvent("sent", () => { this.pinned = true; bottom() })
+    this.handleEvent("sent", () => { if (this.pinned) bottom() })
     // Opened at one message's own address: show that one, not the newest.
     this.handleEvent("at", ({id}) => {
       const item = document.getElementById(id)

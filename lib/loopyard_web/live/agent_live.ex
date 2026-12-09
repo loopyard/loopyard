@@ -1128,6 +1128,7 @@ defmodule LoopyardWeb.AgentLive do
             </div>
             <div
               data-dropbox
+              data-files={@uploads.files.entries != [] or @attached != []}
               class="group relative my-2 rounded-4xl bg-white md:-mx-4 md:bg-white/85 p-2.5 shadow-lg shadow-black/10 ring-1 ring-black/10 md:backdrop-blur-md focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised md:dark:bg-brand-ink-raised/85 dark:shadow-black/40 dark:ring-white/10"
             >
               <div id="composer-box" phx-update="ignore">
@@ -1257,9 +1258,12 @@ defmodule LoopyardWeb.AgentLive do
                     title="Go to the latest"
                     class={[
                       round_class(),
-                      "bg-brand-slate text-white hover:bg-brand-slate/90 dark:bg-white/15 dark:hover:bg-white/25"
+                      "gap-1.5 bg-brand-slate text-white hover:bg-brand-slate/90 dark:bg-white/15 dark:hover:bg-white/25"
                     ]}
                   >
+                    <%!-- Something new came in below while the reader was away
+                    (the Scroll hook marks it): the button says so. --%>
+                    <span data-fresh-label class="text-meta font-semibold">New</span>
                     <svg
                       class="h-5 w-5"
                       viewBox="0 0 24 24"

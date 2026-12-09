@@ -224,6 +224,12 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
     layer.style.height = box.clientHeight + "px"
     layer.scrollTop = box.scrollTop
   }
+  // The drawing is sized to the box whenever the box changes size, not only
+  // when words come: a box measured before the page had laid out (a page
+  // picking up a session as it loads) would otherwise keep a drawing a
+  // letter wide, one letter to a line, spilling out under the box.
+  const sized = typeof ResizeObserver === "function" ? new ResizeObserver(() => { if (!layer.hidden) fit() }) : null
+  sized?.observe(box)
 
   // The box's ends fade when there is more past them, so a line is never
   // seen cut in half at the edge.
@@ -426,6 +432,7 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
     pieces = []
     skipFinal = skipWords = settledTo = 0
     layer.hidden = false
+    fit()
     box.setAttribute("data-heard", "")
     show("preparing")
     session = using.start({vocabulary: VOCABULARY}, hear)
@@ -473,6 +480,7 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
     skipFinal = skipWords = settledTo = 0
     adopted = true
     layer.hidden = false
+    fit()
     box.setAttribute("data-heard", "")
     session = using.attach(hear)
     show("listening")
@@ -544,6 +552,7 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
       box.removeEventListener("input", edges)
       document.removeEventListener("visibilitychange", back)
       removeEventListener("pageshow", back)
+      sized?.disconnect()
       layer.remove()
     }
   }

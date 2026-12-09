@@ -363,14 +363,20 @@ html.rail-folded [data-shell-sidebar] {
 [data-away] [data-bottom]:not([data-box-down]) { display: inline-flex; }
 
 /* Beside the message box the way back is in the box's own row, in Send's
- * place, while the reader is away from the end and the box is not in use:
- * not in focus, not dictating and holding no draft. The arrow floating over
- * the box is never shown then. One arrow at a time: a box in use has Send
- * (up) and no way down beside it. */
+ * place, while the reader is away from the end and there is nothing to send:
+ * no words, no files, not dictating. One arrow at a time: a box with a draft
+ * has Send (up) and no way down beside it; an empty one, focused or not, has
+ * the way down, as Send would do nothing. The arrow floating over the box is
+ * never shown. When something new arrived below while away, the button
+ * widens to say so. */
 [data-box-down] { display: none; }
 [data-away]:has([data-box-down]) [data-bottom]:not([data-box-down]) { display: none; }
-[data-away] [data-dropbox]:not(:focus-within):not([data-dictating]):not(:has(textarea:not(:placeholder-shown))) [data-box-down] { display: inline-flex; }
-[data-away] [data-dropbox]:not(:focus-within):not([data-dictating]):not(:has(textarea:not(:placeholder-shown))) button[type="submit"] { display: none; }
+[data-away] [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) [data-box-down] { display: inline-flex; }
+[data-away] [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) button[type="submit"] { display: none; }
+[data-fresh-label] { display: none; }
+[data-away][data-fresh] [data-box-down] { width: auto; padding-inline: 0.85rem 0.95rem; background-color: theme('colors.brand.iris.DEFAULT'); color: #fff; }
+[data-away][data-fresh] [data-box-down] [data-fresh-label] { display: inline; }
+[data-away][data-fresh] [data-box-down] svg { order: -1; }
 
 
 /* A file held over the conversation: LiveView marks the drop target (the
