@@ -10,7 +10,7 @@ defmodule LoopyardWeb.UI.Rail do
   import LoopyardWeb.UI, only: [icon_link: 1, you: 1]
 
   import LoopyardWeb.UI.Display,
-    only: [gear_icon: 1, gauge: 1, week_used: 1, week_used_share: 1, used_tone: 1]
+    only: [gear_icon: 1, gauge: 1, week_used: 1, week_stack: 1, used_tone: 1]
 
   import LoopyardWeb.UI.Look
 
@@ -140,14 +140,9 @@ defmodule LoopyardWeb.UI.Rail do
           aria-current={@active == "accounts" && "page"}
           class={[row_class(@active == "accounts"), "min-w-0 flex-1 gap-3"]}
         >
-          <%!-- What is left of the week, filled as a battery is: the same
-          bar, read the same way, as each account's on its page. --%>
-          <.gauge
-            used={week_used_share(@accounts)}
-            tone={used_tone(week_used_share(@accounts)) || :good}
-            label="The week used across accounts"
-            class="w-12 flex-none"
-          />
+          <%!-- The week across the accounts, calm: used, then left, a box
+          an account in each. --%>
+          <.week_stack accounts={@accounts} class="w-20 flex-none" />
           <span class={["truncate text-meta", quiet_class()]}>
             {week_used(@accounts) || "Accounts"}
           </span>

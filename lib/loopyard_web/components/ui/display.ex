@@ -583,6 +583,70 @@ defmodule LoopyardWeb.UI.Display do
   def used_tone(_used), do: :good
 
   attr :accounts, :list, required: true, doc: "every account there is"
+  attr :class, :any, default: nil
+
+  @doc """
+  The week across the accounts as one calm bar: what is used, then what is
+  left, each split into one box per account (`Personal: 77% used`). Used is
+  the stronger shade, left the lighter one; no warning colours, the figure
+  beside it says how far along it is.
+  """
+  def week_stack(assigns) do
+    parts = pool_parts(assigns.accounts)
+    count = max(length(parts), 1)
+    name = fn part -> part.account.name end
+
+    used =
+      for part <- parts,
+          (part.used || 0) > 0,
+          do: %{
+            width: part.used / count * 100,
+            title: "#{name.(part)}: #{percent(part.used)}% of its week used"
+          }
+
+    left =
+      for part <- parts,
+          (part.used || 0) < 1,
+          do: %{
+            width: (1 - (part.used || 0)) / count * 100,
+            title:
+              if(part.used,
+                do: "#{name.(part)}: #{100 - percent(part.used)}% of its week left",
+                else: "#{name.(part)}: not read yet"
+              )
+          }
+
+    share = week_used_share(assigns.accounts)
+    assigns = assign(assigns, used: used, left: left, share: share && percent(share))
+
+    ~H"""
+    <div
+      class={["flex h-1.5 gap-px overflow-hidden", @class]}
+      role="meter"
+      aria-valuemin="0"
+      aria-valuemax="100"
+      aria-valuenow={@share}
+      aria-label={"The week used across accounts: " <> Enum.map_join(@used ++ @left, ", ", & &1.title)}
+    >
+      <div
+        :for={box <- @used}
+        title={box.title}
+        class="h-full bg-neutral-500 dark:bg-neutral-400"
+        style={"flex: 0 0 calc(#{Float.round(box.width * 1.0, 2)}% - 1px)"}
+      >
+      </div>
+      <div
+        :for={box <- @left}
+        title={box.title}
+        class="h-full bg-black/10 dark:bg-white/15"
+        style={"flex: 0 0 calc(#{Float.round(box.width * 1.0, 2)}% - 1px)"}
+      >
+      </div>
+    </div>
+    """
+  end
+
+  attr :accounts, :list, required: true, doc: "every account there is"
   attr :class, :any, default: "h-5 w-5"
 
   @doc """
