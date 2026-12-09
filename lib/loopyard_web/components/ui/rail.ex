@@ -127,8 +127,8 @@ defmodule LoopyardWeb.UI.Rail do
       </p>
       <.link
         :if={@machine}
-        navigate="/machines"
-        title="What the machine has left: CPU, memory and disk"
+        navigate={"/machines/" <> @machine.id}
+        title="This machine: its CPU, memory and disk over the last half hour"
         class={[row_class(@active == "machines"), "mb-1 grid grid-cols-3 gap-3"]}
       >
         <.machine_meter :for={{label, used} <- machine_meters(@machine)} label={label} used={used} />

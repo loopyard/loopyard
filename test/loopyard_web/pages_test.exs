@@ -1299,18 +1299,20 @@ defmodule LoopyardWeb.PagesTest do
     eventually(fn -> row.() =~ "400 MB" end, "the tree's memory")
     assert row.() =~ "12% CPU"
 
-    # The machine's page splits its memory by agent, each linked to its process.
-    {:ok, page, html} = live(conn, "/machines/#{ctx.machine.id}")
-    assert html =~ "8.0 GB of 16.0 GB"
+    # The machine's page: its memory over the half hour, and what is using
+    # it, each agent linked to its process.
+    {:ok, page, _html} = live(conn, "/machines/#{ctx.machine.id}")
     memory = page |> element("#machine-memory") |> render()
-    assert memory =~ "watched"
-    assert memory =~ "400 MB"
-    assert memory =~ "1 child process · 12% CPU"
-    assert has_element?(page, ~s|#machine-memory a[href="/agents/#{agent.id}/process"]|)
+    assert memory =~ "8.0 GB"
+    assert memory =~ "of 16 GB"
+    users = page |> element("#users-memory") |> render()
+    assert users =~ "watched"
+    assert users =~ "400 MB"
+    assert users =~ "3 processes"
+    assert has_element?(page, ~s|#users-memory a[href="/agents/#{agent.id}/process"]|)
     assert has_element?(page, ~s|#machine-agent-#{agent.id} a[href="/accounts/#{ctx.a.id}"]|)
-    figures = page |> element("#machine-figures") |> render()
-    assert figures =~ "50 MB"
-    assert figures =~ "3 processes under them"
+    assert page |> element("#machine-portrait") |> render() =~ "3 processes under them"
+    assert render(page) =~ "50 MB, Loopyard&#39;s own process"
 
     # The account's page lists its agents with what each spent.
     {:ok, account, _html} = live(conn, "/accounts/#{ctx.a.id}")

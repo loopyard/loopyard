@@ -7,6 +7,10 @@ defmodule LoopyardWeb.MachinesLive do
   use LoopyardWeb, :live_view
 
   alias Loopyard.{Agents, Fleet, Machines, Vitals}
+  alias LoopyardWeb.UI.Vitals, as: UIVitals
+
+  import LoopyardWeb.UI.Vitals,
+    only: [portrait: 1, chart: 1, users: 1, machine_share: 2, storage: 1, round_memory: 1]
 
   # Changes that arrive close together are read once.
   @settle 250
@@ -16,6 +20,7 @@ defmodule LoopyardWeb.MachinesLive do
     if connected?(socket) do
       Machines.subscribe()
       Agents.subscribe()
+      Vitals.subscribe()
     end
 
     {:ok,
@@ -96,6 +101,73 @@ defmodule LoopyardWeb.MachinesLive do
         do: {row.agent.name, ~p"/agents/#{row.agent.id}/process", vitals}
   end
 
+  # A machine's figures, its cores from its runner's facts when its reports
+  # do not say them (a runner from before they did).
+  defp machine_vitals(m) do
+    case Vitals.machine(m.machine.id) do
+      %{cpus: nil} = vitals -> %{vitals | cpus: m.facts["cores"]}
+      vitals -> vitals
+    end
+  end
+
+  defp cpu_figure(%{cpu: cpu, cpus: cpus}) when is_number(cpu), do: machine_share(cpu, cpus)
+
+  defp cpu_figure(%{load: load, cpus: cpus}) when is_number(load) and is_integer(cpus),
+    do: "#{round(load / cpus * 100)}%"
+
+  defp cpu_figure(_), do: nil
+
+  defp cpu_tone(%{cpu: cpu, cpus: cpus}) when is_number(cpu) and is_integer(cpus),
+    do: share_tone(cpu, cpus * 100)
+
+  defp cpu_tone(%{load: load, cpus: cpus}) when is_number(load) and is_integer(cpus),
+    do: share_tone(load, cpus)
+
+  defp cpu_tone(_), do: nil
+
+  # Colour only when it says something: a warning or trouble.
+  defp share_tone(used, total) when is_number(used) and is_number(total) and total > 0 do
+    case busy_tone(used / total) do
+      :good -> nil
+      tone -> tone
+    end
+  end
+
+  defp share_tone(_, _), do: nil
+
+  defp now_sum(agents, key),
+    do: Enum.sum(for {_, _, %{now: true} = a} <- agents, is_number(a[key]), do: a[key])
+
+  defp cpu_legend(%{cpu: cpu, cpus: cpus} = vitals, %{cpu_by: :cpu}, agents)
+       when is_number(cpu) do
+    mine = min(now_sum(agents, :cpu), cpu)
+
+    [
+      {:part, "Agents", machine_share(mine, cpus)},
+      {:whole, "Everything else", machine_share(cpu - mine, cpus)},
+      is_integer(cpus) && {:free, "Idle", machine_share(max(cpus * 100 - cpu, 0), cpus)},
+      vitals.load && {nil, "Load", load_average(vitals.load)}
+    ]
+    |> Enum.filter(& &1)
+  end
+
+  defp cpu_legend(vitals, _series, _agents) do
+    if vitals.load, do: [{:whole, "Load", load_average(vitals.load)}], else: []
+  end
+
+  defp memory_legend(%{mem_used_kb: used} = vitals, agents) when is_integer(used) do
+    mine = min(now_sum(agents, :rss_kb), used)
+
+    [
+      mine > 0 && {:part, "Agents", memory(mine)},
+      {:whole, "Everything else", memory(used - mine)},
+      vitals.mem_available_kb && {:free, "Free", memory(vitals.mem_available_kb)}
+    ]
+    |> Enum.filter(&(&1 && elem(&1, 2)))
+  end
+
+  defp memory_legend(_vitals, _agents), do: []
+
   defp installed(facts) do
     [{"Claude Code", facts["claude"]}, {"Codex", facts["codex"]}, {"Xcode", facts["xcode"]}]
     |> Enum.filter(fn {_name, version} -> is_binary(version) end)
@@ -133,7 +205,17 @@ defmodule LoopyardWeb.MachinesLive do
   def render(%{live_action: :show} = assigns) do
     m = Enum.find(assigns.machines, &(&1.machine.id == assigns.id))
     use = m && Fleet.machine(assigns.fleet, m)
-    assigns = assign(assigns, m: m, use: use, vitals: m && Vitals.machine(m.machine.id))
+    vitals = m && machine_vitals(m)
+    agent_vitals = if vitals, do: vitals_agents(use, m), else: []
+
+    assigns =
+      assign(assigns,
+        m: m,
+        use: use,
+        vitals: vitals,
+        agent_vitals: agent_vitals,
+        series: vitals && UIVitals.series(vitals, Enum.map(agent_vitals, &elem(&1, 2)))
+      )
 
     ~H"""
     <.shell
@@ -147,15 +229,8 @@ defmodule LoopyardWeb.MachinesLive do
       back_label="Machines"
     >
       <:action :if={@m}><.attached m={@m} /></:action>
-      <:sub :if={@m}>
-        <.note class="pt-1">
-          {[
-            @m.machine.local && "The machine Loopyard itself runs on",
-            @m.attached && machine_kind(@m.facts)
-          ]
-          |> Enum.filter(& &1)
-          |> Enum.join(" · ")}
-        </.note>
+      <:sub :if={@m && @m.machine.local}>
+        <.note class="pt-1">The machine Loopyard itself runs on</.note>
       </:sub>
       <p :if={!@m} class="px-3 text-body">There is no such machine.</p>
       <div :if={@m && !@m.attached} class="max-w-2xl space-y-2 px-3">
@@ -165,57 +240,79 @@ defmodule LoopyardWeb.MachinesLive do
         <.note :if={!@m.outdated}>No runner is attached. Agents here wait until one is.</.note>
       </div>
 
-      <.figures :if={@m && @m.attached && @m.vitals} id="machine-figures">
-        <.annunciator label="Load" tone={@use.load && @use.cores && busy_tone(@use.load / @use.cores)}>
-          {load_average(@use.load) || "–"}
-          <:note>{if @use.cores, do: "on #{@use.cores} cores", else: "cores not reported"}</:note>
-          <:foot :if={@use.load && @use.cores}>
-            <.gauge
-              used={min(@use.load / @use.cores, 1.0)}
-              tone={busy_tone(@use.load / @use.cores)}
-              label="Load"
-            />
-          </:foot>
-        </.annunciator>
-        <.annunciator
+      <.portrait
+        :if={@m && @m.attached}
+        m={@m}
+        vitals={@vitals}
+        up={@use.up}
+        processes={@use.processes}
+      />
+
+      <div :if={@m && @m.attached && @vitals} id="machine-vitals" class="pt-8">
+        <.chart
+          id="machine-cpu"
+          label={if @series.cpu_by == :cpu, do: "CPU", else: "CPU, by the load"}
+          figure={cpu_figure(@vitals)}
+          of={@vitals.cpus && "of #{@vitals.cpus} cores"}
+          tone={cpu_tone(@vitals)}
+          end_at={@vitals.at}
+          top={@vitals.cpus && @vitals.cpus * 100}
+          whole={@series.cpu}
+          part={@series.cpu_agents}
+          ticks={[{0.5, "50%"}, {1.0, "100%"}]}
+          say={&machine_share(&1, @vitals.cpus)}
+          legend={cpu_legend(@vitals, @series, @agent_vitals)}
+        />
+        <.chart
+          id="machine-memory"
           label="Memory"
-          tone={@use.total_kb && @use.used_kb && busy_tone(@use.used_kb / @use.total_kb)}
-        >
-          {memory(@use.used_kb || @use.agents_kb) || "–"}
-          <:note>
-            {if @use.total_kb, do: "of #{memory(@use.total_kb)}", else: "for agents"}
-          </:note>
-          <:foot :if={@use.total_kb && @use.used_kb}>
-            <.gauge
-              used={@use.used_kb / @use.total_kb}
-              tone={busy_tone(@use.used_kb / @use.total_kb)}
-              label="Memory"
-            />
-          </:foot>
-        </.annunciator>
-        <.annunciator label="Agents up" tone={@use.up > 0 && :good}>
-          {@use.up}
-          <:note>{processes(@use.processes)} under them</:note>
-        </.annunciator>
-        <.annunciator label="Runner">
-          {memory(@use.runner_kb) || "–"}
-          <:note>Loopyard's own process</:note>
-        </.annunciator>
-      </.figures>
+          figure={memory(@vitals.mem_used_kb)}
+          of={@vitals.mem_total_kb && "of #{round_memory(@vitals.mem_total_kb)}"}
+          tone={share_tone(@vitals.mem_used_kb, @vitals.mem_total_kb)}
+          end_at={@vitals.at}
+          top={@vitals.mem_total_kb}
+          whole={@series.mem}
+          part={@series.mem_agents}
+          ticks={
+            if @vitals.mem_total_kb,
+              do: [
+                {0.5, round_memory(div(@vitals.mem_total_kb, 2))},
+                {1.0, round_memory(@vitals.mem_total_kb)}
+              ],
+              else: []
+          }
+          say={&memory/1}
+          legend={memory_legend(@vitals, @agent_vitals)}
+        />
+        <.chart
+          :if={@vitals.disk_total_kb}
+          id="machine-disk"
+          label="Disk"
+          figure={@vitals.disk_free_kb && storage(@vitals.disk_total_kb - @vitals.disk_free_kb)}
+          of={"of #{storage(@vitals.disk_total_kb)}"}
+          tone={
+            @vitals.disk_free_kb &&
+              share_tone(@vitals.disk_total_kb - @vitals.disk_free_kb, @vitals.disk_total_kb)
+          }
+          end_at={@vitals.at}
+          top={@vitals.disk_total_kb}
+          whole={@series.disk}
+          ticks={[{0.5, "50%"}, {1.0, "100%"}]}
+          say={&storage/1}
+          legend={
+            [
+              @vitals.disk_free_kb &&
+                {:whole, "Used", storage(@vitals.disk_total_kb - @vitals.disk_free_kb)},
+              @vitals.disk_free_kb && {:free, "Free", storage(@vitals.disk_free_kb)},
+              {nil, "Capacity", storage(@vitals.disk_total_kb)}
+            ]
+            |> Enum.filter(& &1)
+          }
+        />
+      </div>
 
-      <.section :if={@m && @m.attached && @m.vitals} id="machine-memory" label="Memory by agent">
-        <div class="max-w-3xl">
-          <.memory_reading use={@use} />
-        </div>
-        <.note :if={@use.up == 0} quiet class="px-3 pt-3">No agent has a process up here.</.note>
-      </.section>
-
-      <.section
-        :if={@m && @m.attached && @vitals}
-        id="machine-vitals"
-        label="CPU and memory, last 30 minutes"
-      >
-        <LoopyardWeb.UI.Vitals.machine_vitals vitals={@vitals} agents={vitals_agents(@use, @m)} />
+      <.section :if={@m && @m.attached && @vitals} id="machine-users" label="What is using it">
+        <.users machine={@vitals} agents={@agent_vitals} series={@series} />
       </.section>
 
       <.section :if={@m} label={"Agents on " <> @m.machine.name}>
@@ -250,7 +347,7 @@ defmodule LoopyardWeb.MachinesLive do
           <.facts facts={[
             {"System", machine_kind(@m.facts)},
             {"Installed", installed(@m.facts)},
-            {"Now", @m.vitals && vitals(@m.vitals, @m.facts)}
+            {"Runner", @use.runner_kb && "#{memory(@use.runner_kb)}, Loopyard's own process"}
           ]} />
           <.note :if={screen_capture(@m.facts)} small class="px-3">
             {screen_capture(@m.facts)}

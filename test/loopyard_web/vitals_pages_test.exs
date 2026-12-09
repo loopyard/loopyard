@@ -36,6 +36,8 @@ defmodule LoopyardWeb.VitalsPagesTest do
       "mem_total_kb" => 16_777_216,
       "mem_used_kb" => 8_388_608,
       "mem_available_kb" => 8_388_608,
+      "disk_total_kb" => 976_562_500,
+      "disk_free_kb" => 390_625_000,
       "procs" => [proc]
     })
   end
@@ -48,20 +50,64 @@ defmodule LoopyardWeb.VitalsPagesTest do
     report(ctx, agent, %{"tree_cpu" => 30.0})
     report(ctx, agent, %{})
 
-    eventually(fn -> has_element?(page, "#machine-vitals #vitals-#{agent.id}") end, "the section")
-    section = page |> element("#machine-vitals") |> render()
-    assert section =~ "15% of 10 cores"
-    assert section =~ "8.5 cores free"
-    assert section =~ "8.0 GB of 16.0 GB"
-    assert section =~ "8.0 GB available"
-    assert section =~ "crunch"
-    assert section =~ "12%"
-    assert section =~ "480 MB"
-    assert section =~ "4 processes"
-    # A line per series, its highest and latest figure in its title.
-    assert section =~ "Highest 30% · latest 12%"
-    assert section =~ "<polyline"
-    assert has_element?(page, ~s|#vitals-#{agent.id} a[href="/agents/#{agent.id}/process"]|)
+    eventually(
+      fn -> has_element?(page, ~s|#users-cpu a[href="/agents/#{agent.id}/process"]|) end,
+      "the agents"
+    )
+
+    # CPU over the half hour, as a share of the whole machine: the agents'
+    # part of it, and the rest.
+    cpu = page |> element("#machine-cpu") |> render()
+    assert cpu =~ "15%"
+    assert cpu =~ "of 10 cores"
+    assert cpu =~ "Agents"
+    assert cpu =~ "1.2%"
+    assert cpu =~ "Idle"
+    assert cpu =~ "highest 15%, latest 15%"
+    # Paths, however many reports: one for the line and one for the area a run.
+    assert cpu =~ "<path"
+
+    memory = page |> element("#machine-memory") |> render()
+    assert memory =~ "8.0 GB"
+    assert memory =~ "of 16 GB"
+    assert memory =~ "480 MB"
+    assert memory =~ "Free"
+
+    disk = page |> element("#machine-disk") |> render()
+    assert disk =~ "600 GB"
+    assert disk =~ "of 1 TB"
+    assert disk =~ "400 GB"
+    assert disk =~ "Capacity"
+
+    # What is using it, by CPU and by memory, each agent with its half hour.
+    by_cpu = page |> element("#users-cpu") |> render()
+    assert by_cpu =~ "crunch"
+    assert by_cpu =~ "12% of a core"
+    assert by_cpu =~ "Everything else"
+    assert by_cpu =~ "<polyline"
+    by_memory = page |> element("#users-memory") |> render()
+    assert by_memory =~ "480 MB"
+    assert by_memory =~ "4 processes"
+    assert has_element?(page, ~s|#users-memory a[href="/agents/#{agent.id}/process"]|)
+
+    # The machine itself, as its runner said it.
+    portrait = fn -> page |> element("#machine-portrait") |> render() end
+    eventually(fn -> portrait.() =~ "1 running" end, "the agent running")
+    assert portrait.() =~ "4 processes under them"
+    assert portrait.() =~ "16 GB"
+    assert portrait.() =~ "1 TB"
+  end
+
+  test "a machine's words" do
+    alias LoopyardWeb.UI.Vitals
+    assert Vitals.storage(976_562_500) == "1 TB"
+    assert Vitals.storage(390_625_000) == "400 GB"
+    assert Vitals.machine_share(150.0, 10) == "15%"
+    assert Vitals.machine_share(12.0, 10) == "1.2%"
+    assert Vitals.machine_share(0.0, 10) == "0%"
+    assert Vitals.machine_share(0.2, 10) == "0%"
+    assert Vitals.uptime(90_000) == "25 h"
+    assert Vitals.uptime(400_000) == "4 days"
   end
 
   test "beside an agent, one line says what it takes and where", %{conn: conn} = ctx do

@@ -35,6 +35,8 @@ defmodule Loopyard.VitalsTest do
         "mem_total_kb" => 16_000_000,
         "mem_used_kb" => 10_000_000,
         "mem_available_kb" => 6_000_000,
+        "disk_total_kb" => 1_000_000_000,
+        "disk_free_kb" => 400_000_000,
         "procs" => procs
       },
       fields
@@ -60,7 +62,17 @@ defmodule Loopyard.VitalsTest do
              mem_available_kb: 6_000_000,
              headroom: %{cpus: 8.5, mem_kb: 6_000_000},
              agents: [a],
-             history: [%{at: 1_000, cpu: 150.0, mem_used_kb: 10_000_000}]
+             disk_total_kb: 1_000_000_000,
+             disk_free_kb: 400_000_000,
+             history: [
+               %{
+                 at: 1_000,
+                 cpu: 150.0,
+                 load: 2.0,
+                 mem_used_kb: 10_000_000,
+                 disk_used_kb: 600_000_000
+               }
+             ]
            } = Vitals.machine(ctx.m)
 
     assert m == ctx.m and a == ctx.a

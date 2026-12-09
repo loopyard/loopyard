@@ -98,6 +98,129 @@ defmodule LoopyardRunner.OS do
       "xcode" => version("xcodebuild", ["-version"])
     }
     |> Map.merge(screen())
+    |> Map.merge(hardware())
+  end
+
+  @doc """
+  What the machine is, as its maker names it, for its page: `model` (`Mac
+  Studio`), `chip` (`Apple M1 Max`), `performance_cores` and
+  `efficiency_cores` where the chip has both, `system` (`macOS 27.2`) and
+  `booted_at` (unix seconds). Each only when the system says it.
+  """
+  def hardware do
+    case :os.type() do
+      {:unix, :darwin} -> darwin_hardware()
+      {:unix, :linux} -> linux_hardware()
+      _ -> %{}
+    end
+    |> Enum.reject(fn {_key, value} -> value in [nil, ""] end)
+    |> Map.new()
+  rescue
+    _ -> %{}
+  end
+
+  defp darwin_hardware do
+    %{
+      "model" => profiled_model() || sysctl("hw.model"),
+      "chip" => sysctl("machdep.cpu.brand_string"),
+      "performance_cores" => int(sysctl("hw.perflevel0.logicalcpu")),
+      "efficiency_cores" => int(sysctl("hw.perflevel1.logicalcpu")),
+      "system" => darwin_system(),
+      "booted_at" => boottime(sysctl("kern.boottime"))
+    }
+  end
+
+  # The name on the box ("Mac Studio"), which only System Profiler knows.
+  defp profiled_model do
+    with {:ok, {out, 0}} <-
+           within(5_000, "/usr/sbin/system_profiler", [
+             "SPHardwareDataType",
+             "-detailLevel",
+             "mini"
+           ]),
+         [_, name] <- Regex.run(~r/Model Name:\s*(.+)/, out) do
+      String.trim(name)
+    else
+      _ -> nil
+    end
+  end
+
+  defp darwin_system do
+    with {:ok, {out, 0}} <- within(3_000, "/usr/bin/sw_vers", ["-productVersion"]) do
+      "macOS " <> String.trim(out)
+    else
+      _ -> nil
+    end
+  end
+
+  defp sysctl(key) do
+    case within(3_000, "/usr/sbin/sysctl", ["-n", key]) do
+      {:ok, {out, 0}} -> String.trim(out)
+      _ -> nil
+    end
+  end
+
+  @doc false
+  def boottime(text) when is_binary(text) do
+    case Regex.run(~r/sec = (\d+)/, text) do
+      [_, sec] -> String.to_integer(sec)
+      _ -> nil
+    end
+  end
+
+  def boottime(_), do: nil
+
+  defp linux_hardware do
+    %{
+      "model" => read_trim("/sys/devices/virtual/dmi/id/product_name"),
+      "chip" => cpuinfo_model(read_trim("/proc/cpuinfo")),
+      "system" => os_release(read_trim("/etc/os-release")),
+      "booted_at" =>
+        case read_trim("/proc/uptime") do
+          nil ->
+            nil
+
+          text ->
+            {up, _} = Float.parse(text)
+            System.system_time(:second) - trunc(up)
+        end
+    }
+  end
+
+  @doc false
+  def cpuinfo_model(nil), do: nil
+
+  def cpuinfo_model(text) do
+    case Regex.run(~r/^model name\s*:\s*(.+)$/m, text) do
+      [_, name] -> String.trim(name)
+      _ -> nil
+    end
+  end
+
+  @doc false
+  def os_release(nil), do: nil
+
+  def os_release(text) do
+    case Regex.run(~r/^PRETTY_NAME="?([^"\n]+)"?$/m, text) do
+      [_, name] -> name
+      _ -> nil
+    end
+  end
+
+  defp read_trim(path) do
+    case File.read(path) do
+      {:ok, text} -> String.trim(text)
+      _ -> nil
+    end
+  end
+
+  defp int(nil), do: nil
+
+  defp int(text) do
+    case Integer.parse(text) do
+      {n, ""} -> n
+      _ -> nil
+    end
   end
 
   # macOS lets a process look at the screen only if the app held responsible

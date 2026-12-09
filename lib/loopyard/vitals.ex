@@ -16,9 +16,11 @@ defmodule Loopyard.Vitals do
         load: 2.4,                      # one-minute load average
         cpu: 145.0,                     # every process, % of one core
         mem_total_kb: ..., mem_used_kb: ..., mem_available_kb: ...,
+        disk_total_kb: ..., disk_free_kb: ...,   # the disk agents work on
         headroom: %{cpus: 8.6, mem_kb: ...},   # what a new agent could have
         agents: ["agent id", ...],      # agents in its last report
-        history: [%{at: ms, cpu: 145.0, mem_used_kb: ...}, ...]   # oldest first
+        history: [%{at: ms, cpu: 145.0, load: 2.4, mem_used_kb: ..., disk_used_kb: ...}, ...]
+                                        # oldest first
       }
 
   An agent (its Claude Code process and everything under it):
@@ -143,7 +145,11 @@ defmodule Loopyard.Vitals do
         _ -> nil
       end
 
-    point = %{at: now, cpu: cpu, mem_used_kb: used}
+    disk_total = int(report["disk_total_kb"])
+    disk_free = int(report["disk_free_kb"])
+    disk_used = if disk_total && disk_free, do: max(disk_total - disk_free, 0)
+
+    point = %{at: now, cpu: cpu, load: load, mem_used_kb: used, disk_used_kb: disk_used}
 
     %{
       id: id,
@@ -154,8 +160,8 @@ defmodule Loopyard.Vitals do
       mem_total_kb: total,
       mem_used_kb: used,
       mem_available_kb: available,
-      disk_total_kb: int(report["disk_total_kb"]),
-      disk_free_kb: int(report["disk_free_kb"]),
+      disk_total_kb: disk_total,
+      disk_free_kb: disk_free,
       headroom: %{
         cpus:
           cond do
