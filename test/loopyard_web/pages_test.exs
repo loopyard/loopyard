@@ -1083,8 +1083,9 @@ defmodule LoopyardWeb.PagesTest do
 
     # What is set is behind its gear.
     chat |> element("header button[phx-click=panel]") |> render_click()
-    assert has_element?(chat, "#panel button[phx-value-row=name]")
-    refute has_element?(chat, "#panel #rename-panel")
+    assert has_element?(chat, "#panel button[phx-value-row=group]")
+    assert has_element?(chat, "#panel #rename-panel input[name=name]")
+    refute has_element?(chat, "#panel #rename-panel button")
 
     say(chat, "sent from the window")
     shows(chat, "sent from the window")
@@ -1324,12 +1325,16 @@ defmodule LoopyardWeb.PagesTest do
              ~s|#account-agent-#{agent.id} a[href="/machines/#{ctx.machine.id}"]|
            )
 
-    # Beside the agent the accounts are one pool: what is left of the week
-    # across them, and each a way to its own page. No list of what it runs as.
+    # Beside the agent: the account it is on and a way to its page, then one
+    # way to all of them with the week across them. No list of what it runs as.
     {:ok, beside, html} = live(conn, "/agents/#{agent.id}")
-    assert has_element?(beside, ~s|[data-pool] a[href="/accounts/#{ctx.b.id}"]|)
-    assert html =~ "50% used"
-    assert html =~ "in use here"
+
+    assert has_element?(
+             beside,
+             ~s|#inference-side [data-pool] a[href="/accounts/#{agent.account_id}"]|
+           )
+
+    assert has_element?(beside, ~s|#inference-side a[href="/accounts"] [role=meter]|)
     refute html =~ "Running as"
   end
 

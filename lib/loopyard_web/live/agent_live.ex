@@ -808,6 +808,7 @@ defmodule LoopyardWeb.AgentLive do
           </div>
           <.about
             at="panel"
+            lone={@live_action == :chat}
             id={@id}
             agent={@agent}
             accounts={@accounts}
@@ -1407,6 +1408,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :watch_url, :string, default: nil
   attr :open, :boolean, default: false
   attr :editing, :string, default: nil
+  attr :lone, :boolean, default: false, doc: "the chat alone: no right column beside the panel"
   attr :socket, :any, default: nil, doc: "for the line of what it takes, beside the conversation"
 
   # About the agent and what can be done to it. The same parts are the panel
@@ -1429,8 +1431,7 @@ defmodule LoopyardWeb.AgentLive do
         windows: if(account, do: Accounts.windows(account), else: []),
         # This agent's own spend, said as such (the bars above are the
         # account's), and when the account's figures were last read.
-        used: usd > 0 && "This agent, last 24 hours: #{money(usd)} · #{count(tokens)} tokens",
-        read: account && account.limits_at && "Updated #{ago(account.limits_at)}"
+        used: usd > 0 && "This agent, last 24 hours: #{money(usd)} · #{count(tokens)} tokens"
       )
 
     ~H"""
@@ -1468,34 +1469,45 @@ defmodule LoopyardWeb.AgentLive do
         </div>
       </.section>
 
-      <%!-- Whose plan the agent draws on, by name and by the login noted for
-      it, and a way to that account's own page. --%>
-      <.section :if={length(@accounts) > 1} label="Accounts">
-        <.pool accounts={@accounts} current={@account && @account.id} />
-      </.section>
-
-      <.section :if={@account && length(@accounts) < 2} label="Account">
-        <.rows>
-          <.row navigate={~p"/accounts/#{@account.id}"} chevron>
-            <span class="block truncate capitalize">{@account.name}</span>
-            <span
-              :if={@account.login not in [nil, ""]}
-              class={["literal block truncate text-meta", quiet_class()]}
-            >
-              {@account.login}
-            </span>
-          </.row>
-        </.rows>
-      </.section>
-
+      <%!-- What the agent draws on: the account it is on, what is used of
+      each of that account's windows, and one way to the others. Beside the
+      conversation on a wide screen; in the panel only where there is no
+      right column, so it is never on the screen twice. --%>
       <.section
-        :if={@windows != [] or @used}
-        label={if @account && length(@accounts) > 1, do: "Usage on " <> @account.name, else: "Usage"}
-        gutter
+        :if={@account}
+        id={"inference-" <> @at}
+        label="Inference"
+        class={@at == "panel" && !@lone && "xl:hidden"}
       >
-        <.meter :for={window <- @windows} window={window} />
-        <.note :if={@used} small>{@used}</.note>
-        <.note :if={@read} small quiet>{@read}</.note>
+        <div data-pool>
+          <.rows>
+            <.row navigate={~p"/accounts/#{@account.id}"} chevron>
+              <span class="block truncate capitalize">{@account.name}</span>
+              <:trail>
+                <span :if={Accounts.out?(@account)} class="whitespace-nowrap text-meta">Out</span>
+              </:trail>
+            </.row>
+          </.rows>
+          <div :if={@windows != []} class="space-y-3 px-3 pt-3">
+            <.meter :for={window <- windows_in_order(@windows)} window={window} />
+          </div>
+          <.note :if={@used} small quiet class="px-3 pt-3">{@used}</.note>
+          <.link
+            :if={length(@accounts) > 1}
+            navigate={~p"/accounts"}
+            title="Every account, and what each has used of its week"
+            class={[
+              "focus-ring mt-3 flex min-h-11 items-center gap-3 rounded-lg px-3 text-meta",
+              hover_class()
+            ]}
+          >
+            <span class={["flex-none", quiet_class()]}>All {length(@accounts)} accounts</span>
+            <.week_stack accounts={@accounts} class="min-w-0 flex-1" />
+            <span class="w-10 flex-none text-right tabular-nums">
+              {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
+            </span>
+          </.link>
+        </div>
       </.section>
 
       <%!-- Beside the conversation the column is for watching; one way to
@@ -1509,19 +1521,27 @@ defmodule LoopyardWeb.AgentLive do
 
       <.section :if={@at == "panel"} label="Settings">
         <div class={box_class()}>
-          <.setting row="name" label="Name" value={@agent.name} editing={@editing} at={@at}>
-            <form id={"rename-" <> @at} phx-submit="rename" class="flex gap-2">
-              <input type="hidden" name="group" value={@agent.group} />
-              <.input
-                id={"name-" <> @at}
-                name="name"
-                value={@agent.name}
-                aria-label="Name"
-                autocomplete="off"
-              />
-              <.button type="submit" kind={:primary}>Rename</.button>
-            </form>
-          </.setting>
+          <%!-- The name is changed where it stands: typed over, kept on
+          Enter or on leaving the field. No button beside it. --%>
+          <form
+            id={"rename-" <> @at}
+            phx-submit="rename"
+            phx-change="rename"
+            class="flex min-h-11 w-full items-center gap-3 px-3 py-1 text-body"
+          >
+            <input type="hidden" name="group" value={@agent.group} />
+            <label for={"name-" <> @at} class={["flex-none", quiet_class()]}>Name</label>
+            <input
+              id={"name-" <> @at}
+              name="name"
+              value={@agent.name}
+              phx-debounce="blur"
+              autocomplete="off"
+              required
+              class="focus-ring min-w-0 flex-1 rounded-sm bg-transparent px-1 py-1 text-right"
+            />
+            <span aria-hidden="true" class="w-3 flex-none"></span>
+          </form>
           <.setting
             row="group"
             label="Group"

@@ -524,19 +524,49 @@ defmodule LoopyardWeb.UI.Display do
   attr :window, :map, required: true
 
   @doc """
-  One limit window of an account: what is left of it, as a battery is read
-  (the bar is filled as far as is used), and when it starts again. The rail's
-  foot says the week the same way.
+  One limit window of an account, to take in at a glance: its name, how
+  much of it is used, when it starts again, and a calm bar filled as far as
+  is used. The same wherever a window is shown; no warning colours.
   """
   def meter(assigns) do
     ~H"""
-    <.reading
-      label={String.capitalize(window_name(@window.name))}
-      value={"#{percent(@window.used)}% used" <> if(until(@window.resets_at), do: " · resets " <> until(@window.resets_at), else: "")}
-      used={@window.used}
-      tone={window_tone(@window)}
-    />
+    <div class="min-w-0" data-window={@window.name}>
+      <p class="flex items-baseline gap-2 text-meta">
+        <span class="min-w-0 flex-1 truncate">{String.capitalize(window_name(@window.name))}</span>
+        <span :if={until(@window.resets_at)} class={["whitespace-nowrap", quiet_class()]}>
+          resets {until(@window.resets_at)}
+        </span>
+        <span class="w-10 flex-none whitespace-nowrap text-right tabular-nums">
+          {percent(@window.used)}%
+        </span>
+      </p>
+      <div
+        class="mt-1.5 h-1.5 overflow-hidden bg-black/10 dark:bg-white/15"
+        role="meter"
+        aria-label={window_name(@window.name) <> " used"}
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow={percent(@window.used)}
+      >
+        <div
+          class="h-full bg-neutral-500 dark:bg-neutral-400"
+          style={"width: #{min(percent(@window.used), 100)}%"}
+        >
+        </div>
+      </div>
+    </div>
     """
+  end
+
+  @doc "An account's windows in the order they are read: the short one, the week, then any other."
+  def windows_in_order(windows) do
+    Enum.sort_by(windows, fn w ->
+      case w.name do
+        "five_hour" -> {0, w.name}
+        "seven_day" -> {1, w.name}
+        name -> {2, name}
+      end
+    end)
   end
 
   attr :accounts, :list, required: true, doc: "every account there is"
