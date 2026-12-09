@@ -53,8 +53,8 @@ defmodule LoopyardWeb.RailLive do
 
     # A runner from before its reports said its cores said them when it came.
     cores =
-      case Loopyard.Machines.get(id) do
-        %{facts: %{"cores" => n}} when is_integer(n) -> n
+      case Loopyard.Machines.facts(id) do
+        %{"cores" => n} when is_integer(n) -> n
         _ -> nil
       end
 
