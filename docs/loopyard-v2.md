@@ -1124,7 +1124,9 @@ What the server declares, every one of it inert in a browser:
   or by dropping a file on one) does not stop it. The words said so far
   stay in the first agent's draft and the next words go to the box in
   front; the left column shows a microphone on the agent being spoken to,
-  and a press on it stops listening (Hyperkit 0.19.0 makes the app's one
+  and a press on it stops listening, and a dot in the voice colour on every
+  agent with words in its box not yet sent (a draft, kept on the device),
+  gone once it is sent or the box is empty (Hyperkit 0.19.0 makes the app's one
   session follow the person from screen to screen). Switching to another
   app does not stop it either (Hyperkit 0.18.1 and the app's `audio`
   background mode): the words are there on return. A browser has no engine yet and shows no microphone. A

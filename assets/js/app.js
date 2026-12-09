@@ -4,7 +4,7 @@
 import "phoenix_html"
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
-import {dictate} from "./dictation"
+import {dictate, draftsChanged} from "./dictation"
 
 const Hooks = {}
 
@@ -208,6 +208,7 @@ Hooks.Composer = {
     box.addEventListener("input", () => {
       size()
       try { localStorage.setItem(key, box.value) } catch (_) {}
+      draftsChanged()
     })
 
     box.addEventListener("keydown", (e) => {
@@ -410,6 +411,7 @@ Hooks.Composer = {
         size()
         this.owe(false)
         try { localStorage.setItem(key, box.value) } catch (_) {}
+        draftsChanged()
       }
     })
 
@@ -428,6 +430,7 @@ Hooks.Composer = {
         box.value = ""
         size()
         try { localStorage.removeItem(key) } catch (_) {}
+        draftsChanged()
       }, 0)
     }, true)
   },

@@ -83,13 +83,35 @@ export const engine = () => {
 // a page of its own), and drawn by a rule naming its row.
 const HERE = "loopyard:dictating"
 let hereRule = null
+// Agents with words in their box not yet sent: each draft is kept under
+// `draft:<agent>` (app.js), and the left column marks them, so a person who
+// talked into one and moved on can see where they left words.
+const drafted = () => {
+  const ids = []
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (key?.startsWith("draft:") && (localStorage.getItem(key) || "").trim()) ids.push(key.slice(6))
+    }
+  } catch (_e) {}
+  return ids
+}
+let hereNow = null
 const drawHere = agent => {
+  hereNow = agent
   if (!hereRule) {
     hereRule = document.createElement("style")
     document.head.append(hereRule)
   }
-  hereRule.textContent = agent ? `[data-dictation-mark="${CSS.escape(agent)}"] { display: inline-flex !important; }` : ""
+  const rules = drafted().map(id => `[data-draft-mark="${CSS.escape(id)}"] { display: inline-flex !important; }`)
+  // The agent being spoken to shows the microphone instead.
+  if (agent) rules.push(
+    `[data-dictation-mark="${CSS.escape(agent)}"] { display: inline-flex !important; }`,
+    `[data-draft-mark="${CSS.escape(agent)}"] { display: none !important; }`)
+  hereRule.textContent = rules.join("\n")
 }
+// A draft written or cleared (app.js): the marks drawn again.
+export const draftsChanged = () => drawHere(hereNow)
 const markHere = agent => {
   try { agent ? localStorage.setItem(HERE, agent) : localStorage.removeItem(HERE) } catch (_e) {}
   drawHere(agent)
@@ -98,7 +120,10 @@ const storedHere = () => { try { return localStorage.getItem(HERE) } catch (_e) 
 if (typeof window !== "undefined" && typeof document !== "undefined") {
   drawHere(storedHere())
   // Another page (another screen of the app) changed it.
-  addEventListener("storage", e => { if (e.key === HERE) drawHere(e.newValue) })
+  addEventListener("storage", e => {
+    if (e.key === HERE) drawHere(e.newValue)
+    else if (e.key?.startsWith("draft:")) drawHere(hereNow)
+  })
   // Back in view: drawn again, and cleared if nothing is listening.
   addEventListener("shell:dictation", e => {
     if (e.detail.type !== "shown") return

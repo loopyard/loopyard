@@ -301,6 +301,17 @@ defmodule LoopyardWeb.UI.Rail do
           {doing}
         </span>
       </span>
+      <%!-- Words in this agent's box not yet sent (a draft): a small dot in the
+      voice colour, drawn by dictation.js from the drafts kept on this device. --%>
+      <span
+        data-draft-mark={@agent.id}
+        role="img"
+        aria-label="Draft not sent"
+        title="Draft not sent"
+        class="hidden h-6 w-6 flex-none items-center justify-center"
+      >
+        <span class="h-2 w-2 rounded-full bg-brand-voice dark:bg-brand-voice-bright"></span>
+      </span>
       <%!-- The agent being spoken to: dictation follows the person from
       agent to agent, and this says whose box the words go to. A press on it
       stops listening (dictation.js shows it and takes the press). --%>
