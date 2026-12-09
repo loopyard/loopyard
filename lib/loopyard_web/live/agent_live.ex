@@ -1222,6 +1222,20 @@ defmodule LoopyardWeb.AgentLive do
                         <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
                       </svg>
                     </button>
+                    <%!-- Which microphone hears (mic_picker.js): shown where the
+                  app can say, and there is more than one to choose from. --%>
+                    <button
+                      type="button"
+                      data-mic-pick
+                      aria-label="Choose microphone"
+                      aria-haspopup="menu"
+                      aria-expanded="false"
+                      title="Choose microphone"
+                      hidden
+                      class={["mic-pick -ml-1.5 min-h-11 w-6 rounded-full", quiet_class(), hover_class()]}
+                    >
+                      <.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
+                    </button>
                   </span>
                   <button
                     type="submit"

@@ -23,6 +23,8 @@
 // Speech, Android's recognizer, or a server engine is one more entry in
 // ENGINES; the person's pick is kept under PICKED.
 
+import {micPicker} from "./mic_picker"
+
 const device = {
   id: "device",
   label: "On this device",
@@ -236,6 +238,9 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
   if (!mic || !using) return {sent() {}, destroy() {}}
   mic.hidden = false
   mic.title = mic.dataset.labelStart
+  const picker = using.id === "device"
+    ? micPicker({mic, pick: mic.parentElement?.querySelector("[data-mic-pick]")})
+    : null
 
   let session = null, before = "", after = "", gap = "", quietTimer = null
   // What the engine has said this session, and how much of it was sent
@@ -295,15 +300,7 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
     listening = state === "listening"
     if (listening && !was) {
       chime("on")
-      // Nothing heard at all a few seconds in: the microphone is muted, or
-      // not the one the person is speaking into.
-      heardAny = false
-      clearTimeout(deafTimer)
-      deafTimer = setTimeout(() => {
-        if (listening && !heardAny) tell("Not hearing anything. Is the microphone muted or the wrong one selected?")
-      }, 5000)
     }
-    if (!listening) clearTimeout(deafTimer)
     mic.dataset.state = state
     const on = state !== "idle"
     mic.setAttribute("aria-pressed", on ? "true" : "false")
@@ -323,11 +320,12 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
   // it is lifted on a curve: talking moves things, and silence is still.
   // Eased toward each new reading, quickly up and slowly down, so it
   // breathes rather than flickers.
-  let shown = 0, hushTimer = null, heardAny = false, deafTimer = null
-  // Hearing a voice, or not: in silence (or with no microphone, or a muted
-  // one) nothing moves, so movement means sound.
+  let shown = 0, hushTimer = null
+  // Hearing a voice, or not. In silence (a pause to think, or a muted
+  // microphone) everything settles and dims, still there, dozing; a voice
+  // wakes it. Nothing is said in words: a pause is not a fault.
   const hearing = on => {
-    for (const el of [mic, dropbox]) {
+    for (const el of [mic, dropbox, document.documentElement]) {
       if (!el) continue
       if (on) el.setAttribute("data-hearing", "")
       else el.removeAttribute("data-hearing")
@@ -337,7 +335,6 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
     // A voice is heard while loud readings keep coming; silence is their
     // stopping, whether quiet readings come instead or none at all.
     if (raw > 0.02) {
-      heardAny = true
       hearing(true)
       clearTimeout(hushTimer)
       hushTimer = setTimeout(() => hearing(false), 700)
@@ -647,6 +644,7 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
       // Going to another agent: listening goes on, for that agent's box.
       letGo()
       unwatch?.()
+      picker?.destroy()
       clearTimeout(quietTimer)
       mic.removeEventListener("click", press)
       box.removeEventListener("input", typed)

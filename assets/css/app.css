@@ -521,12 +521,27 @@ html.rail-folded [data-shell-sidebar] {
   opacity: calc(0.55 + var(--level, 0) * 0.45);
   animation: listen-turn 6s linear infinite;
 }
-/* In silence (or with no microphone) nothing moves: the edge holds still
- * and the swirl in the microphone goes; movement means sound. */
+/* In silence (a pause to think, a muted microphone) it dozes: the edge
+ * stops turning and fades low, the microphone's glow sinks to an ember, and
+ * the row's microphone in the left column dims. Still there, not alert. It
+ * settles slowly and wakes at once with a voice; nothing is said in words. */
+[data-dropbox][data-dictating]::before,
+[data-dropbox][data-dictating]::after { transition: opacity 120ms ease-out; }
 [data-dropbox][data-dictating]:not([data-hearing])::before,
-[data-dropbox][data-dictating]:not([data-hearing])::after { animation-play-state: paused; }
+[data-dropbox][data-dictating]:not([data-hearing])::after {
+  animation-play-state: paused;
+  transition: opacity 1.4s ease-in-out;
+}
+[data-dropbox][data-dictating]:not([data-hearing])::before { opacity: 0.3; }
+[data-dropbox][data-dictating]:not([data-hearing])::after { opacity: 0; }
 .mic:not([data-hearing]) [data-mic-ring] { animation-play-state: paused; opacity: 0 !important; }
-.mic[data-state="listening"]:not([data-hearing]) svg { animation: none; }
+.mic[data-state="listening"] svg { transition: filter 120ms ease-out, opacity 120ms ease-out, color 200ms; }
+.mic[data-state="listening"]:not([data-hearing]) svg {
+  animation: none;
+  opacity: 0.6;
+  filter: drop-shadow(0 0 2px rgb(34 211 238 / 0.35));
+  transition: filter 1.4s ease-in-out, opacity 1.4s ease-in-out, color 200ms;
+}
 [data-dropbox][data-dictating]::after {
   inset: -6px;
   padding: 6px;
@@ -548,7 +563,30 @@ html.rail-folded [data-shell-sidebar] {
   box-shadow: 0 0 calc(var(--voice-level, 0) * 10px) rgb(8 145 178 / 0.6);
   transition: transform 90ms linear, box-shadow 90ms linear;
 }
+html:not([data-hearing]) .dictation-mark {
+  opacity: 0.5;
+  transition: opacity 1.4s ease-in-out, transform 90ms linear, box-shadow 90ms linear;
+}
 @media (prefers-reduced-motion: reduce) { .dictation-mark { transform: none; transition: none; } }
+
+/* The chevron beside the microphone that opens the choice of microphones
+ * (mic_picker.js); hidden until there is more than one. */
+.mic-pick { display: inline-flex; align-items: center; justify-content: center; }
+.mic-pick[hidden] { display: none; }
+.mic-choice:hover { @apply bg-black/5 dark:bg-white/10; }
+/* Each microphone's level, while the menu is open: a short bar that fills
+ * with what it hears, in the voice colour. Still in silence. */
+.mic-meter {
+  position: relative; flex: none; width: 2.5rem; height: 4px; border-radius: 9999px; overflow: hidden;
+  @apply bg-black/10 dark:bg-white/15;
+}
+.mic-meter b {
+  position: absolute; inset: 0; transform-origin: left center;
+  transform: scaleX(var(--m, 0));
+  transition: transform 80ms linear;
+  @apply bg-brand-voice dark:bg-brand-voice-bright;
+}
+.mic-meter[data-live] b { box-shadow: 0 0 6px rgb(34 211 238 / 0.7); }
 @keyframes mic-wait { 50% { opacity: 0.45; } }
 .mic[data-state="preparing"], .mic[data-state="downloading"] {
   @apply text-brand-voice dark:text-brand-voice-bright;
