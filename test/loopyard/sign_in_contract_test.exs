@@ -43,7 +43,13 @@ defmodule Loopyard.SignInContractTest do
     assert state.phase == :awaiting_code, inspect(Map.take(state, [:phase, :error]))
     assert state.url =~ ~r{^https://claude\.(ai|com)/oauth/authorize\?}
 
-    assert :ok = SignIn.code("madeUpCode123#madeUpState456")
+    # As long as a real one: a long code arrives as a paste, and Enter must
+    # come apart from it to be pressed.
+    assert :ok =
+             SignIn.code(
+               String.duplicate("madeUpCode", 5) <> "#" <> String.duplicate("madeUpState", 4)
+             )
+
     state = wait(&(&1.phase in [:failed, :done]), 60_000)
     assert state.phase == :failed
     assert state.error =~ "did not accept"

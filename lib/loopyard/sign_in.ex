@@ -130,8 +130,12 @@ defmodule Loopyard.SignIn do
 
   defp typed(code, state) do
     if code != "" and byte_size(code) <= 2048 and code =~ ~r/\A[\x21-\x7E]+\z/ do
-      # The command is a full-screen program reading keys: Enter is a carriage return.
-      Port.command(state.port, code <> "\r")
+      # The command is a full-screen program reading keys. A long code
+      # arrives as a paste, and an Enter inside the paste is part of it: Enter
+      # (a carriage return) is pressed apart, a moment later.
+      Logger.info("sign-in: typed a code of #{byte_size(code)} characters")
+      Port.command(state.port, code)
+      Process.send_after(self(), :enter, 700)
       {:reply, :ok, %{state | phase: :exchanging, buffer: ""} |> timer(@exchange_ms) |> tell()}
     else
       {:reply, {:error, "That does not look like the code Claude shows."}, state}
@@ -140,6 +144,13 @@ defmodule Loopyard.SignIn do
 
   @impl true
   def handle_info({port, {:data, data}}, %{port: port} = state) do
+    # Everything Claude Code prints while signing in, secrets blanked, so a
+    # sign-in that goes wrong can be followed.
+    case data |> clean() |> blank() |> String.trim() do
+      "" -> :ok
+      text -> Logger.info("sign-in #{state.phase}: " <> String.slice(text, 0, 600))
+    end
+
     buffer = state.buffer <> data
     buffer = binary_part(buffer, max(byte_size(buffer) - @keep, 0), min(byte_size(buffer), @keep))
     {:noreply, read(%{state | buffer: buffer})}
@@ -166,6 +177,11 @@ defmodule Loopyard.SignIn do
 
   def handle_info(:late, %{phase: :exchanging} = state),
     do: {:noreply, fail(state, "Claude did not answer that code. Start again.")}
+
+  def handle_info(:enter, %{phase: :exchanging, port: port} = state) when not is_nil(port) do
+    Port.command(port, "\r")
+    {:noreply, state}
+  end
 
   def handle_info(_other, state), do: {:noreply, state}
 
@@ -238,17 +254,19 @@ defmodule Loopyard.SignIn do
     end
   end
 
+  defp blank(text) do
+    text
+    |> String.replace(~r/sk-ant-[A-Za-z0-9_-]+/, "sk-ant-…")
+    |> String.replace(~r/[A-Za-z0-9_-]{20,}#[A-Za-z0-9_-]+/, "…#…")
+    |> String.replace(~r/(authorize\?)[^\s]+/, "\\1…")
+    |> String.replace(~r/[✻✶✳✢·✽*]\s*/u, "")
+    |> String.replace(~r/\n\s*\n+/, "\n")
+  end
+
   defp fail(state, text) do
     # What the command last said, for finding out why: tokens, codes and
     # addresses with secrets in them blanked out.
-    said =
-      state.buffer
-      |> clean()
-      |> String.replace(~r/sk-ant-[A-Za-z0-9_-]+/, "sk-ant-…")
-      |> String.replace(~r/[A-Za-z0-9_-]{20,}#[A-Za-z0-9_-]+/, "…#…")
-      |> String.replace(~r/(code|state|code_challenge)=[^&\s]+/, "\\1=…")
-      |> String.replace(~r/\n\s*\n+/, "\n")
-      |> String.slice(-1500, 1500)
+    said = state.buffer |> clean() |> blank() |> String.slice(-1500, 1500)
 
     Logger.warning("sign-in failed in #{state.phase}: #{text}\n--- Claude Code said:\n#{said}")
     tell(%{stop(state, false) | phase: :failed, error: text})
