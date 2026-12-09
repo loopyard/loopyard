@@ -448,25 +448,32 @@ html.rail-folded [data-shell-sidebar] {
 
 /* The microphone beside Send (dictation.js). Hidden until an engine can
  * hear: `round_class`'s inline-flex would otherwise beat `[hidden]`. While it
- * listens it is a quiet grey, never the accent (Send is the accent, and the
- * two were mistaken for each other), with a disc inside it swelling with the
- * voice (`--level`, 0 to 1, about twenty times a second), held inside the
- * circle: a transform, which the compositor runs without the page. */
+ * listens it is a soft tint of the accent with a gentle glow (Send is the
+ * solid accent; the two must not be mistaken for each other), and a disc
+ * inside it swells with the voice (`--level`, 0 to 1, about twenty times a
+ * second), held inside the circle: transforms, which the compositor runs
+ * without the page. */
 .mic[hidden] { display: none; }
-.mic { overflow: hidden; isolation: isolate; }
+.mic { overflow: hidden; isolation: isolate; transition: box-shadow 300ms ease-out, background-color 200ms; }
 .mic [data-mic-ring] {
-  @apply absolute inset-0 -z-10 rounded-full bg-black/15 dark:bg-white/20;
+  @apply absolute inset-0 -z-10 rounded-full bg-brand-iris/25 dark:bg-brand-iris-bright/30;
   opacity: 0;
   transform: scale(calc(0.45 + var(--level, 0) * 0.55));
   transition: transform 90ms linear, opacity 200ms ease-out;
 }
 .mic[data-state="listening"] [data-mic-ring] { opacity: 1; }
 .mic[data-state="listening"], .mic[data-state="stopping"] {
-  @apply bg-black/5 text-neutral-800 hover:bg-black/10 dark:bg-white/10 dark:text-neutral-100 dark:hover:bg-white/15;
+  @apply bg-brand-iris/10 text-brand-iris hover:bg-brand-iris/15 dark:bg-brand-iris-bright/15 dark:text-brand-iris-bright;
+  box-shadow: 0 0 0 1px rgb(124 58 237 / 0.35), 0 0 12px rgb(124 58 237 / 0.35);
+}
+@media (prefers-color-scheme: dark) {
+  .mic[data-state="listening"], .mic[data-state="stopping"] {
+    box-shadow: 0 0 0 1px rgb(167 139 250 / 0.4), 0 0 14px rgb(167 139 250 / 0.35);
+  }
 }
 @keyframes mic-wait { 50% { opacity: 0.45; } }
 .mic[data-state="preparing"], .mic[data-state="downloading"] {
-  @apply text-neutral-800 dark:text-neutral-100;
+  @apply text-brand-iris dark:text-brand-iris-bright;
   animation: mic-wait 1.1s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -509,19 +516,23 @@ html.rail-folded [data-shell-sidebar] {
   @keyframes heard-in-dark { from { opacity: 0; transform: translateY(-0.45em); color: #a78bfa; } 60% { color: #a78bfa; } }
   [data-box-mirror] .in { animation-name: heard-in-dark; }
 }
-/* More is coming: three dots after the last word while it listens. They
- * take no room, so the drawing breaks its lines where the box does. */
+/* After the last word while it listens: three bars that rise and fall
+ * with the voice (`--level`, set on the drawing), each by its own share so
+ * they move as a meter does. They take no room, so the drawing breaks its
+ * lines where the box does. */
 [data-box-mirror] .coming { display: inline-block; width: 0; white-space: nowrap; }
 [data-box-mirror] .coming i {
   @apply inline-block rounded-full bg-brand-iris dark:bg-brand-iris-bright;
-  width: 0.3em; height: 0.3em; margin-left: 0.2em; vertical-align: middle;
-  animation: coming 1s ease-in-out infinite;
+  width: 0.22em; height: 0.9em; margin-left: 0.18em; vertical-align: middle;
+  transform-origin: center;
+  transform: scaleY(calc(0.25 + var(--level, 0) * 0.75));
+  transition: transform 90ms linear;
 }
-[data-box-mirror] .coming i:nth-child(2) { animation-delay: 0.15s; }
-[data-box-mirror] .coming i:nth-child(3) { animation-delay: 0.3s; }
-@keyframes coming { 0%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-0.2em); } }
+[data-box-mirror] .coming i:first-child { margin-left: 0.3em; transform: scaleY(calc(0.25 + var(--level, 0) * 0.45)); }
+[data-box-mirror] .coming i:last-child { transform: scaleY(calc(0.25 + var(--level, 0) * 0.6)); }
 @media (prefers-reduced-motion: reduce) {
-  [data-box-mirror] .in, [data-box-mirror] .coming i { animation: none; }
+  [data-box-mirror] .in { animation: none; }
+  [data-box-mirror] .coming i { transition: none; }
 }
 
 

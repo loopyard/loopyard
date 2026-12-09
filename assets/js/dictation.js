@@ -174,9 +174,15 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
     // Keeps the row with the button open while listening, keys or none.
     if (on) dropbox?.setAttribute("data-dictating", "")
     else dropbox?.removeAttribute("data-dictating")
-    if (!on) mic.style.setProperty("--level", "0")
+    if (!on) loud(0)
     // The dots after the words come and go with listening.
     if (session && was !== listening) render()
+  }
+
+  // How loud the voice is, for the microphone and the meter after the words.
+  const loud = level => {
+    mic.style.setProperty("--level", String(level))
+    layer.style.setProperty("--level", String(level))
   }
 
   const tell = message => {
@@ -216,7 +222,8 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
     return wrap
   }
 
-  // Three dots after the last word: more is coming.
+  // Three bars after the last word that rise and fall with the voice: it is
+  // listening, and more is coming.
   const coming = () => {
     const el = document.createElement("span")
     el.className = "coming"
@@ -340,7 +347,7 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
       if (adopted) { adopted = false; skipFinal = (e.final || "").length }
       heard(e.final || "", e.volatile || "")
     }
-    else if (e.type === "level") mic.style.setProperty("--level", String(e.level))
+    else if (e.type === "level") loud(e.level)
     else if (e.type === "error") tell(e.message || "Dictation stopped.")
     else if (e.type === "end") {
       // A session that ended on its own keeps what it settled on.
