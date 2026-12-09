@@ -60,8 +60,18 @@ const device = {
   },
   // Whether a session is going on that this page did not start: one begun
   // before the page was loaded again (the phone dropped it while asleep).
-  running: () => window.shellDictation.status().then(s => s.state === "listening")
+  // Asking costs the app a look at the device's speech models, so pages
+  // share one answer for a few seconds; a press asks afresh.
+  running(fresh = false) {
+    const now = Date.now()
+    if (!fresh && asked && now - askedAt < 5000) return asked
+    askedAt = now
+    asked = window.shellDictation.status().then(s => s.state === "listening")
+    asked.catch(() => { asked = null })
+    return asked
+  }
 }
+let asked = null, askedAt = 0
 
 export const ENGINES = [device]
 const PICKED = "loopyard:dictation"
@@ -152,7 +162,9 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
   const using = engine()
   // The mark is cleared by the page a session ends on, which may not be
   // this one (or may be gone): every page checks it against the app's own
-  // word whenever it could be stale, and every few seconds while one shows.
+  // word whenever it could be stale (never on a clock: each question costs
+  // the app a look at its speech models, and a poll from every page of a
+  // Mac app's windows piled up until it froze).
   const reconcile = () => {
     if (!storedHere() || !using?.running) return
     using.running().then(on => { if (!on) markHere(null) }).catch(() => {})
@@ -162,7 +174,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
   addEventListener("pageshow", reconcile)
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reconcile() })
   addEventListener("phx:page-loading-stop", reconcile)
-  setInterval(reconcile, 4000)
+
   // A press on the microphone in the left column stops listening, and does
   // not open the row it is in. Taken before anything else sees the press.
   addEventListener("click", e => {
@@ -577,7 +589,7 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
     if (session) { session.stop(); show("stopping"); return }
     // Listening already for another agent's page: the press brings it here.
     if (!using.running) return start()
-    using.running().then(on => {
+    using.running(true).then(on => {
       if (session) return
       if (on) adopt()
       else start()
