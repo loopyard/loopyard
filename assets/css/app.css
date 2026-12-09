@@ -458,10 +458,7 @@ html.rail-folded [data-shell-sidebar] {
 /* The microphone beside Send (dictation.js). Hidden until an engine can
  * hear: `round_class`'s inline-flex would otherwise beat `[hidden]`. It
  * stays the quiet round button, never a solid fill and nothing outside its
- * circle. Listening, everything happens inside it: a blurred gradient of
- * the voice colour alone (cyan into teal: you speaking) swirls in the circle, brighter and fuller as the voice is
- * louder (`--level`, 0 to 1), and the glyph itself glows in the voice
- * colour. */
+ * circle. Listening, the glyph inside it is lit as neon (below). */
 .mic[hidden] { display: none; }
 .mic { overflow: hidden; isolation: isolate; }
 .mic svg { position: relative; transition: filter 80ms linear, color 200ms; }
@@ -474,16 +471,27 @@ html.rail-folded [data-shell-sidebar] {
   transition: opacity 200ms ease-out, transform 90ms linear;
   animation: listen-turn 3s linear infinite;
 }
-.mic[data-state="listening"] [data-mic-ring] { opacity: calc(0.25 + var(--level, 0) * 0.5); }
+/* Listening, the glyph is neon: solid cyan with a cyan glow that swells
+ * with the voice (`--level`) and breathes on its own in a silence. No
+ * gradient behind it. */
+.mic[data-state="listening"] [data-mic-ring] { opacity: 0; }
 .mic[data-state="listening"], .mic[data-state="stopping"] {
   @apply bg-black/5 text-brand-voice dark:bg-white/10 dark:text-brand-voice-bright;
 }
+@keyframes neon-breathe { 50% { opacity: 0.75; } }
 .mic[data-state="listening"] svg {
-  @apply text-white;
-  filter: drop-shadow(0 0 calc(1px + var(--level, 0) * 6px) #22d3ee) drop-shadow(0 0 calc(var(--level, 0) * 3px) #2dd4bf);
+  color: #67e8f9;
+  filter:
+    drop-shadow(0 0 calc(1px + var(--level, 0) * 2px) #22d3ee)
+    drop-shadow(0 0 calc(3px + var(--level, 0) * 5px) #22d3ee)
+    drop-shadow(0 0 calc(6px + var(--level, 0) * 10px) rgb(34 211 238 / 0.7));
+  animation: neon-breathe 2.4s ease-in-out infinite;
 }
 @media (prefers-color-scheme: light) {
-  .mic[data-state="listening"] svg { @apply text-brand-slate; }
+  .mic[data-state="listening"] svg { color: #0891b2; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mic[data-state="listening"] svg { animation: none; }
 }
 /* The whole box listens: its edge becomes a gradient between the voice
  * (cyan, you) and the agent (violet), turning slowly, and it pulses with the voice: brighter and
