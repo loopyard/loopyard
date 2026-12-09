@@ -493,7 +493,17 @@ defmodule LoopyardWeb.PagesTest do
     assert conn |> get("/download/loopyard-linux-x86_64") |> response(200) == "a build"
   end
 
-  test "an account's token is replaced by pasting one; a sign-in code is refused", %{conn: conn} do
+  test "signing an account in again takes a token in its one box; removing asks twice", %{
+    conn: conn
+  } do
+    line = ~S(printf 'Open https://claude.test/oauth/authorize?x=1 \n'; sleep 30)
+    Application.put_env(:loopyard, :sign_in_command, ["/bin/bash", "-c", line])
+
+    on_exit(fn ->
+      Application.delete_env(:loopyard, :sign_in_command)
+      Loopyard.SignIn.cancel()
+    end)
+
     {:ok, account} =
       Accounts.add(
         "renew-#{System.unique_integer([:positive])}",
@@ -501,17 +511,16 @@ defmodule LoopyardWeb.PagesTest do
       )
 
     on_exit(fn -> Accounts.remove(account.id) end)
-    {:ok, view, _html} = live(conn, "/accounts/#{account.id}")
-    view |> element("#setting-sign_in-page") |> render_click()
-
-    html = view |> form("#account-token", %{token: "Tc6InijAOAMDSR#state"}) |> render_submit()
-    assert html =~ "not a token"
-    assert {:ok, "sk-ant-oat01-" <> _} = Accounts.token(account.id)
+    {:ok, view, html} = live(conn, "/accounts/#{account.id}")
+    # One box, and only the sign-in's.
+    refute html =~ "account-token"
+    view |> element("button[phx-click=sign_in]") |> render_click()
+    shows(view, "Open Claude sign-in")
 
     fresh = "sk-ant-oat01-" <> String.duplicate("b", 40)
-    html = view |> form("#account-token", %{token: fresh}) |> render_submit()
-    assert html =~ "Token saved"
-    refute html =~ fresh
+    view |> form("#sign-in-code", %{code: fresh}) |> render_submit()
+    shows(view, "Signed in again")
+    refute render(view) =~ fresh
     assert {:ok, ^fresh} = Accounts.token(account.id)
 
     # Removed with two presses, in the page: the app shows no browser confirm.
@@ -521,32 +530,6 @@ defmodule LoopyardWeb.PagesTest do
     view |> element("button[phx-click=remove]") |> render_click()
     assert_redirect(view, "/accounts")
     refute Accounts.get(account.id)
-  end
-
-  test "an account is added by pasting its token, which is never shown back", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/accounts/new")
-    view |> element("button[phx-click=by_token]") |> render_click()
-    name = "pasted-#{System.unique_integer([:positive])}"
-    token = "sk-ant-oat01-pasted-" <> String.duplicate("z", 40)
-
-    html = view |> form("#add-account", %{name: name, token: "short"}) |> render_submit()
-    assert html =~ "role=\"alert\""
-    refute html =~ "short\""
-    view |> form("#add-account", %{name: name, token: token}) |> render_submit()
-    # Added, it goes back to the accounts; the token is on no page.
-    assert_redirect(view, "/accounts")
-    {:ok, _view, html} = live(conn, "/accounts")
-    assert html =~ name
-    refute html =~ token
-
-    account = Enum.find(Accounts.list(), &(&1.name == name))
-    assert {:ok, ^token} = Accounts.token(account.id)
-    # Owner-only on disk.
-    assert %File.Stat{mode: mode} =
-             File.stat!(Loopyard.path(["accounts", account.id <> ".token"]))
-
-    assert Bitwise.band(mode, 0o077) == 0
-    Accounts.remove(account.id)
   end
 
   test "an agent is made from the form and answers in its chat", %{conn: conn} = ctx do

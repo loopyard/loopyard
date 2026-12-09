@@ -82,6 +82,18 @@ defmodule Loopyard.SignIn do
   def handle_call({:code, code}, _from, %{phase: :awaiting_code} = state) do
     code = String.trim(code)
 
+    # What Claude gave may be the token itself: kept, nothing to exchange.
+    if String.starts_with?(code, "sk-ant-") and code =~ ~r/\A[A-Za-z0-9_-]{40,}\z/,
+      do: {:reply, :ok, store(state, code)},
+      else: exchange(code, state)
+  end
+
+  def handle_call({:code, _code}, _from, state),
+    do: {:reply, {:error, "There is no sign-in waiting for a code."}, state}
+
+  def handle_call(:cancel, _from, state), do: {:reply, :ok, tell(stop(state))}
+
+  defp exchange(code, state) do
     with [_, port, rest] <-
            Regex.run(
              ~r"\Ahttps?://(?:localhost|127\.0\.0\.1):(\d{2,5})(/callback\?[\x21-\x7E]+)\z",
@@ -94,11 +106,6 @@ defmodule Loopyard.SignIn do
       _ -> typed(code, state)
     end
   end
-
-  def handle_call({:code, _code}, _from, state),
-    do: {:reply, {:error, "There is no sign-in waiting for a code."}, state}
-
-  def handle_call(:cancel, _from, state), do: {:reply, :ok, tell(stop(state))}
 
   # Signing in on another device can end on an address of that device's own
   # (`localhost:PORT/callback?…`) that nothing there answers: the one waiting

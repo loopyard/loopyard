@@ -25,7 +25,6 @@ defmodule LoopyardWeb.AccountsLive do
        error: nil,
        name: "",
        added: 0,
-       by_token: false,
        due: false
      )
      |> assign(sign_in: SignIn.state())
@@ -42,16 +41,6 @@ defmodule LoopyardWeb.AccountsLive do
   end
 
   @impl true
-  # The code Claude shows at the end of signing in, pasted where a token goes:
-  # it finishes the sign-in that is waiting for it, rather than being kept
-  # as a token that cannot work.
-  def handle_event("add", %{"name" => name, "token" => token}, socket)
-      when is_binary(token) do
-    if String.trim(token) == "" or String.starts_with?(String.trim(token), "sk-ant-"),
-      do: add(name, token, socket),
-      else: code_as_token(name, token, socket)
-  end
-
   def handle_event("sign_in", %{"name" => name}, socket) do
     case SignIn.start({:new, name}) do
       :ok -> {:noreply, assign(socket, error: nil, name: name)}
@@ -71,9 +60,6 @@ defmodule LoopyardWeb.AccountsLive do
     {:noreply, assign(socket, error: nil)}
   end
 
-  def handle_event("by_token", _params, socket),
-    do: {:noreply, update(socket, :by_token, &(not &1))}
-
   def handle_event("remove", %{"id" => id}, socket) do
     if Enum.any?(Agents.list(), &(&1.account_id == id)) do
       {:noreply,
@@ -81,40 +67,6 @@ defmodule LoopyardWeb.AccountsLive do
     else
       Accounts.remove(id)
       {:noreply, load(socket)}
-    end
-  end
-
-  defp code_as_token(name, token, socket) do
-    case SignIn.state() do
-      %{phase: :awaiting_code} ->
-        case SignIn.code(String.trim(token)) do
-          :ok -> {:noreply, assign(socket, error: nil, by_token: false)}
-          {:error, text} -> {:noreply, assign(socket, error: text, name: name)}
-        end
-
-      _ ->
-        {:noreply,
-         assign(socket,
-           name: name,
-           error:
-             "That is the code from Claude's sign-in, not a token, and it only works while that sign-in waits. Press Sign in with Claude again and paste the new code in the box it shows."
-         )}
-    end
-  end
-
-  defp add(name, token, socket) do
-    case Accounts.add(name, token) do
-      {:ok, _account} ->
-        {:noreply,
-         socket
-         # A new pair of boxes: the browser would otherwise keep the pasted
-         # token sitting in the old one.
-         |> assign(error: nil, name: "", added: socket.assigns.added + 1)
-         |> put_flash(:info, "Added #{String.trim(name)}.")
-         |> push_navigate(to: ~p"/accounts")}
-
-      {:error, text} ->
-        {:noreply, assign(socket, error: text, name: name)}
     end
   end
 
@@ -198,42 +150,6 @@ defmodule LoopyardWeb.AccountsLive do
           <.button type="submit" kind={:primary}>Sign in with Claude</.button>
         </form>
         <.sign_in_steps :if={match?({:new, _}, @sign_in.target)} state={@sign_in} />
-
-        <div class="pt-6">
-          <button
-            type="button"
-            phx-click="by_token"
-            aria-expanded={to_string(@by_token)}
-            class={[
-              "focus-ring flex min-h-11 w-full items-center gap-3 text-left text-body md:min-h-9",
-              soft_class()
-            ]}
-          >
-            <span class="flex-1">Paste a token instead</span>
-            <span aria-hidden="true">{if @by_token, do: "⌄", else: "›"}</span>
-          </button>
-          <form :if={@by_token} id="add-account" phx-submit="add" class="space-y-4 pt-2">
-            <.note small>
-              In a terminal signed in to that account, run
-              <code class="literal">claude setup-token</code>
-              and paste what it prints. It stays on this machine, in a file only you can read.
-            </.note>
-            <.field label="Name">
-              <.input id={"account-name-#{@added}"} name="name" value={@name} autocomplete="off" />
-            </.field>
-            <.field label="Token">
-              <.input
-                id={"account-token-#{@added}"}
-                type="password"
-                name="token"
-                value=""
-                literal
-                autocomplete="off"
-              />
-            </.field>
-            <.button type="submit">Add account</.button>
-          </form>
-        </div>
       </div>
     </.shell>
     """

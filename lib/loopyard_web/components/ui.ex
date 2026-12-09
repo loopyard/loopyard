@@ -1116,13 +1116,13 @@ defmodule LoopyardWeb.UI do
           <li>
             <p class="pb-2">
               <span class="font-semibold">2.</span>
-              If Claude shows a code at the end, paste it here (or, if it ends on a page that will not open, that page's address). If it finishes by itself, this page moves on.
+              Copy what Claude shows at the end and paste it here. If its last page will not open, copy that page's address instead.
             </p>
             <form id="sign-in-code" phx-submit="sign_in_code" class="flex gap-2">
               <.input
                 name="code"
                 literal
-                aria-label="Code"
+                aria-label="What Claude showed"
                 autocomplete="off"
                 autocapitalize="off"
                 spellcheck="false"
