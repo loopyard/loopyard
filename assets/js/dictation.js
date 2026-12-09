@@ -643,11 +643,28 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
     }).catch(() => { if (!session) start() })
   }
   mic.addEventListener("click", press)
+  // With a keyboard, the box keeps the focus while listening, so Enter
+  // sends and Escape stops. Not on a touch screen: the keys would come up.
+  const refocus = () => {
+    if (!window.matchMedia("(pointer: coarse)").matches) box.focus({preventScroll: true})
+  }
+  mic.addEventListener("click", refocus)
   // Typing takes the box back: what was heard stays.
   const typed = () => { if (session) { const s = session; finish(); s.stop() } }
   box.addEventListener("input", typed)
   const key = e => { if (e.key === "Escape" && session) { e.preventDefault(); press() } }
   box.addEventListener("keydown", key)
+  // Talking with hands on the keys, Enter sends, wherever the focus went
+  // (a click on the microphone takes it off the box): the box's own Enter
+  // where it is in the box, this one anywhere else but another field.
+  const enter = e => {
+    if (!session || e.key !== "Enter" || e.shiftKey || e.altKey || e.isComposing || e.defaultPrevented) return
+    if (e.target === box) return
+    if (e.target !== mic && e.target.closest?.("input, textarea, select, [contenteditable], button, a, [role=menu]")) return
+    e.preventDefault()
+    box.form?.requestSubmit()
+  }
+  addEventListener("keydown", enter)
 
   return {
     sent,
@@ -658,6 +675,8 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
       picker?.destroy()
       clearTimeout(quietTimer)
       mic.removeEventListener("click", press)
+      mic.removeEventListener("click", refocus)
+      removeEventListener("keydown", enter)
       box.removeEventListener("input", typed)
       box.removeEventListener("keydown", key)
       box.removeEventListener("scroll", edges)
