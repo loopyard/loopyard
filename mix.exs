@@ -33,7 +33,7 @@ defmodule Loopyard.MixProject do
       # The server's side of the native app (Hyperkit): telling the app from
       # a browser, its screens' performance reports, pictures at the size
       # the screen needs.
-      {:hyperkit, github: "gbrainio/hyperkit", sparse: "elixir", tag: "0.22.0"},
+      {:hyperkit, github: "gbrainio/hyperkit", sparse: "elixir", tag: "0.22.1"},
       {:phoenix_live_reload, "~> 1.5", only: :dev},
       {:bandit, "~> 1.6"},
       {:jason, "~> 1.4"},
