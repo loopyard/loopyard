@@ -456,6 +456,23 @@ html.rail-folded [data-shell-sidebar] {
   :root { --box-corner: 1rem; }
 }
 
+/* On a phone the message box sits in the screen's bottom corners, the same
+ * gap (1rem) from the left, right and bottom edges, so its corners are the
+ * screen's own less that gap: the two curves run side by side. A screen's
+ * corner radius is known by its size, in points (Apple's display corners). */
+@media (max-width: 767px) and (pointer: coarse) {
+  :root { --screen-corner: 55px; --box-corner: calc(var(--screen-corner) - 1rem); }
+}
+@media (max-width: 767px) and (pointer: coarse) and (device-width: 375px) { :root { --screen-corner: 44px; } }
+@media (max-width: 767px) and (pointer: coarse) and (device-width: 390px) { :root { --screen-corner: 47.33px; } }
+@media (max-width: 767px) and (pointer: coarse) and (device-width: 414px) { :root { --screen-corner: 41.5px; } }
+@media (max-width: 767px) and (pointer: coarse) and (device-width: 428px) { :root { --screen-corner: 53.33px; } }
+@media (max-width: 767px) and (pointer: coarse) and (device-width: 393px),
+       (max-width: 767px) and (pointer: coarse) and (device-width: 430px) { :root { --screen-corner: 55px; } }
+@media (max-width: 767px) and (pointer: coarse) and (device-width: 402px),
+       (max-width: 767px) and (pointer: coarse) and (device-width: 420px),
+       (max-width: 767px) and (pointer: coarse) and (device-width: 440px) { :root { --screen-corner: 62px; } }
+
 /* The newest minute of an agent's activity bars breathes while it works:
  * opacity only, which the compositor runs without the page (rail.ex). */
 @keyframes activity-now { 50% { opacity: 0.4; } }
