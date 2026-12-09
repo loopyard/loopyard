@@ -1114,13 +1114,20 @@ What the server declares, every one of it inert in a browser:
   the words are drawn over the box (which holds the same text, unseen): a
   new piece fades in from the accent and the unsettled guess is lighter,
   and the box keeps its end in view, its edges fading where there is more.
-  The button turns a quiet grey (never the accent, which is Send's) with a
-  disc inside it swelling with the voice, and a chime rises as it starts
-  listening and falls as it stops. Send sends what is in the box and
-  keeps listening, into the next message. Tapping the microphone stops,
-  keeping the text; typing and Escape stop it too, and so does leaving the
-  agent. Switching to another app does not (Hyperkit 0.18.1 and the app's
-  `audio` background mode): the words are there on return. A browser has no engine yet and shows no microphone. A
+  The button stays a quiet circle (never the accent, which is Send's) with
+  a violet-into-voice swirl inside it and the glyph glowing with the voice;
+  the box's edge turns the same gradient and pulses with it; a chime rises
+  as it starts listening and falls as it stops. Send sends what is in the
+  box and keeps listening, into the next message. Tapping the microphone
+  stops, keeping the text; typing and Escape stop it too. Dictation is the
+  person's, not one agent's: going to another agent (from the left column,
+  or by dropping a file on one) does not stop it. The words said so far
+  stay in the first agent's draft and the next words go to the box in
+  front; the left column shows a microphone on the agent being spoken to,
+  and a press on it stops listening (Hyperkit 0.19.0 makes the app's one
+  session follow the person from screen to screen). Switching to another
+  app does not stop it either (Hyperkit 0.18.1 and the app's `audio`
+  background mode): the words are there on return. A browser has no engine yet and shows no microphone. A
   browser's Web Speech, Android's recognizer or the server's own engine
   would each be one more entry in `ENGINES`; the person's pick would be kept
   under `loopyard:dictation`.

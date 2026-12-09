@@ -512,6 +512,14 @@ html.rail-folded [data-shell-sidebar] {
   filter: blur(calc(4px + var(--level, 0) * 14px));
   opacity: calc(0.15 + var(--level, 0) * 0.85);
 }
+/* In the left column, the agent being spoken to (dictation.js shows it):
+ * the voice colour, breathing slowly so it reads as live. */
+.dictation-mark {
+  @apply bg-brand-voice/15 text-brand-voice dark:bg-brand-voice-bright/20 dark:text-brand-voice-bright;
+  animation: dictation-mark 1.8s ease-in-out infinite;
+}
+@keyframes dictation-mark { 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { .dictation-mark { animation: none; } }
 @keyframes mic-wait { 50% { opacity: 0.45; } }
 .mic[data-state="preparing"], .mic[data-state="downloading"] {
   @apply text-brand-voice dark:text-brand-voice-bright;

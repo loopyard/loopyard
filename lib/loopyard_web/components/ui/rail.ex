@@ -301,6 +301,30 @@ defmodule LoopyardWeb.UI.Rail do
           {doing}
         </span>
       </span>
+      <%!-- The agent being spoken to: dictation follows the person from
+      agent to agent, and this says whose box the words go to. A press on it
+      stops listening (dictation.js shows it and takes the press). --%>
+      <span
+        data-dictation-mark={@agent.id}
+        role="button"
+        aria-label="Stop dictation"
+        title="Stop dictation"
+        class="dictation-mark hidden h-6 w-6 flex-none items-center justify-center rounded-full"
+      >
+        <svg
+          class="h-3.5 w-3.5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="9" y="3" width="6" height="11" rx="3" />
+          <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+        </svg>
+      </span>
       <.activity steps={@status[:activity] || []} live={tone == :live} />
     </.link>
     """

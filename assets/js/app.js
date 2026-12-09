@@ -405,6 +405,7 @@ Hooks.Composer = {
       mic: form.querySelector("[data-mic]"),
       dropbox,
       said: form.querySelector("[data-dictation-said]"),
+      agent: form.dataset.agent,
       changed: () => {
         size()
         this.owe(false)

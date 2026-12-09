@@ -48,6 +48,16 @@ const device = {
     window.shellDictation.start(opts)
     return session
   },
+  // Takes a session another page has, so its words come here (the app's
+  // own: one session follows the person from screen to screen).
+  claim: () => window.shellDictation.claim?.(),
+  // What is said to this page while it has no session: its screen is back
+  // in view (`shown`), with whether one is running anywhere.
+  watch(fn) {
+    const told = e => { if (e.detail.type === "shown") fn(e.detail) }
+    addEventListener("shell:dictation", told)
+    return () => removeEventListener("shell:dictation", told)
+  },
   // Whether a session is going on that this page did not start: one begun
   // before the page was loaded again (the phone dropped it while asleep).
   running: () => window.shellDictation.status().then(s => s.state === "listening")
@@ -63,6 +73,51 @@ export const engine = () => {
   try { wanted = localStorage.getItem(PICKED) } catch (_e) {}
   const here = ENGINES.filter(e => e.available())
   return here.find(e => e.id === wanted) || here[0] || null
+}
+
+// DICTATION IS THE PERSON'S, NOT ONE CONVERSATION'S: it goes on as they move
+// from one agent to another, and the words go to whichever message box is in
+// front of them. In the left column, the agent being spoken to shows a
+// microphone; a press on it stops listening. Which agent that is is kept
+// where every page of the app can read it (each screen of the phone app is
+// a page of its own), and drawn by a rule naming its row.
+const HERE = "loopyard:dictating"
+let hereRule = null
+const drawHere = agent => {
+  if (!hereRule) {
+    hereRule = document.createElement("style")
+    document.head.append(hereRule)
+  }
+  hereRule.textContent = agent ? `[data-dictation-mark="${CSS.escape(agent)}"] { display: inline-flex !important; }` : ""
+}
+const markHere = agent => {
+  try { agent ? localStorage.setItem(HERE, agent) : localStorage.removeItem(HERE) } catch (_e) {}
+  drawHere(agent)
+}
+const storedHere = () => { try { return localStorage.getItem(HERE) } catch (_e) { return null } }
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+  drawHere(storedHere())
+  // Another page (another screen of the app) changed it.
+  addEventListener("storage", e => { if (e.key === HERE) drawHere(e.newValue) })
+  // Back in view: drawn again, and cleared if nothing is listening.
+  addEventListener("shell:dictation", e => {
+    if (e.detail.type !== "shown") return
+    if (e.detail.state === "idle") markHere(null)
+    else drawHere(storedHere())
+  })
+  // A mark left by a session that is over (the app was closed mid-way).
+  const using = engine()
+  if (storedHere() && using?.running) using.running().then(on => { if (!on) markHere(null) }).catch(() => {})
+  // A press on the microphone in the left column stops listening, and does
+  // not open the row it is in. Taken before anything else sees the press.
+  addEventListener("click", e => {
+    const mark = e.target.closest?.("[data-dictation-mark]")
+    if (!mark) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    window.shellDictation?.stop()
+    markHere(null)
+  }, true)
 }
 
 // A short chime as listening starts (rising) and stops (falling), so it can
@@ -109,7 +164,7 @@ const VOCABULARY = ["Loopyard", "Claude", "Codex", "LiveView", "Phoenix", "Elixi
 // keeps listening: what was sent leaves the box and what is said next
 // starts the next message. Returns `sent()`, for the box to call as it
 // sends, and `destroy()`.
-export const dictate = ({box, mic, dropbox, said, changed}) => {
+export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
   const using = engine()
   if (!mic || !using) return {sent() {}, destroy() {}}
   mic.hidden = false
@@ -171,6 +226,7 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
     mic.setAttribute("aria-pressed", on ? "true" : "false")
     mic.setAttribute("aria-label", on ? mic.dataset.labelStop : mic.dataset.labelStart)
     mic.title = on ? mic.dataset.labelStop : mic.dataset.labelStart
+    if (on && agent) markHere(agent)
     // Keeps the row with the button open while listening, keys or none.
     if (on) dropbox?.setAttribute("data-dictating", "")
     else dropbox?.removeAttribute("data-dictating")
@@ -325,6 +381,7 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
 
   const finish = () => {
     if (session) chime("off")
+    if (session) markHere(null)
     session?.detach()
     session = null
     layer.hidden = true
@@ -351,6 +408,17 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
 
   const hear = e => {
     if (!session) return
+    if (e.type === "handoff") return letGo()
+    if (e.type === "claimed") {
+      // What was heard before this page took it was another page's.
+      adopted = false
+      skipFinal = (e.final || "").length
+      skipWords = count(e.volatile || "")
+      lastFinal = e.final || ""
+      lastVolatile = e.volatile || ""
+      show(e.state === "idle" ? "idle" : e.state)
+      return
+    }
     if (e.type === "state") show(e.state === "idle" ? "idle" : e.state)
     else if (e.type === "transcript") {
       // Picked up mid-session: what was heard before is in the draft.
@@ -383,8 +451,30 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
     box.setAttribute("data-heard", "")
     session = using.attach(hear)
     show("listening")
+    using.claim?.()
   }
   using.running?.().then(on => { if (on) adopt() }).catch(() => {})
+  // This page's screen back in view while a session runs elsewhere: it is
+  // the one in front now, so the words come here.
+  const unwatch = using.watch?.(d => { if (!session && d.state === "listening") adopt() })
+
+  // Another page has the session now (or this one is going): it lets go
+  // without stopping it, and keeps what it heard, which is in its draft.
+  const letGo = () => {
+    if (!session) return
+    session.detach()
+    session = null
+    layer.hidden = true
+    layer.replaceChildren()
+    box.removeAttribute("data-heard")
+    listening = false
+    mic.dataset.state = "idle"
+    mic.setAttribute("aria-pressed", "false")
+    mic.setAttribute("aria-label", mic.dataset.labelStart)
+    mic.title = mic.dataset.labelStart
+    dropbox?.removeAttribute("data-dictating")
+    loud(0)
+  }
 
   // Back from the background or a locked screen: drawn again, in case the
   // page was not while it was away.
@@ -418,7 +508,9 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
   return {
     sent,
     destroy() {
-      if (session) { const s = session; finish(); s.cancel() }
+      // Going to another agent: listening goes on, for that agent's box.
+      letGo()
+      unwatch?.()
       clearTimeout(quietTimer)
       mic.removeEventListener("click", press)
       box.removeEventListener("input", typed)
