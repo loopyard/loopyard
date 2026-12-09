@@ -65,6 +65,38 @@ export const engine = () => {
   return here.find(e => e.id === wanted) || here[0] || null
 }
 
+// A short chime as listening starts (rising) and stops (falling), so it can
+// be heard without looking. The sound output is opened by the press on the
+// microphone (a browser allows sound only after one), and suspended again
+// once the chime has played: left running it holds the speakers open.
+let ears = null, hush = null
+const prime = () => {
+  try {
+    ears = ears || new (window.AudioContext || window.webkitAudioContext)()
+    if (ears.state === "suspended") ears.resume()
+  } catch (_e) { ears = null }
+}
+const CHIMES = {on: [[659.25, 0], [987.77, 0.09]], off: [[987.77, 0], [659.25, 0.09]]}
+const chime = kind => {
+  if (!ears) return
+  if (ears.state === "suspended") ears.resume()
+  clearTimeout(hush)
+  const now = ears.currentTime + 0.01
+  for (const [freq, at] of CHIMES[kind]) {
+    const tone = ears.createOscillator(), gain = ears.createGain()
+    tone.type = "sine"
+    tone.frequency.value = freq
+    // Up in 10 ms and down to silence before it stops, so nothing clicks.
+    gain.gain.setValueAtTime(0, now + at)
+    gain.gain.linearRampToValueAtTime(0.12, now + at + 0.01)
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + at + 0.16)
+    tone.connect(gain).connect(ears.destination)
+    tone.start(now + at)
+    tone.stop(now + at + 0.18)
+  }
+  hush = setTimeout(() => ears?.suspend(), 1500)
+}
+
 // Words a model may not know, which the person is likely to say here.
 const VOCABULARY = ["Loopyard", "Claude", "Codex", "LiveView", "Phoenix", "Elixir", "Hyperkit", "Tailwind", "SwiftUI", "Xcode", "TestFlight", "GitHub", "Docker", "repo", "PR"]
 
@@ -133,6 +165,7 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
   const show = state => {
     const was = listening
     listening = state === "listening"
+    if (listening && !was) chime("on")
     mic.dataset.state = state
     const on = state !== "idle"
     mic.setAttribute("aria-pressed", on ? "true" : "false")
@@ -274,6 +307,7 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
   }
 
   const finish = () => {
+    if (session) chime("off")
     session?.detach()
     session = null
     layer.hidden = true
@@ -354,6 +388,7 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
   }
 
   const press = () => {
+    prime()
     if (session) { session.stop(); show("stopping") } else start()
   }
   mic.addEventListener("click", press)

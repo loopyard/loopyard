@@ -448,24 +448,25 @@ html.rail-folded [data-shell-sidebar] {
 
 /* The microphone beside Send (dictation.js). Hidden until an engine can
  * hear: `round_class`'s inline-flex would otherwise beat `[hidden]`. While it
- * listens it is a light tint of the accent, and a disc inside it swells with
- * the voice (`--level`, 0 to 1, about twenty times a second), held inside
- * the circle: a transform, which the compositor runs without the page. */
+ * listens it is a quiet grey, never the accent (Send is the accent, and the
+ * two were mistaken for each other), with a disc inside it swelling with the
+ * voice (`--level`, 0 to 1, about twenty times a second), held inside the
+ * circle: a transform, which the compositor runs without the page. */
 .mic[hidden] { display: none; }
 .mic { overflow: hidden; isolation: isolate; }
 .mic [data-mic-ring] {
-  @apply absolute inset-0 -z-10 rounded-full bg-brand-iris/25 dark:bg-brand-iris-bright/35;
+  @apply absolute inset-0 -z-10 rounded-full bg-black/15 dark:bg-white/20;
   opacity: 0;
   transform: scale(calc(0.45 + var(--level, 0) * 0.55));
   transition: transform 90ms linear, opacity 200ms ease-out;
 }
 .mic[data-state="listening"] [data-mic-ring] { opacity: 1; }
 .mic[data-state="listening"], .mic[data-state="stopping"] {
-  @apply bg-brand-iris/10 text-brand-iris hover:bg-brand-iris/15 dark:bg-brand-iris-bright/15 dark:text-brand-iris-bright;
+  @apply bg-black/5 text-neutral-800 hover:bg-black/10 dark:bg-white/10 dark:text-neutral-100 dark:hover:bg-white/15;
 }
 @keyframes mic-wait { 50% { opacity: 0.45; } }
 .mic[data-state="preparing"], .mic[data-state="downloading"] {
-  @apply text-brand-iris dark:text-brand-iris-bright;
+  @apply text-neutral-800 dark:text-neutral-100;
   animation: mic-wait 1.1s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -523,9 +524,4 @@ html.rail-folded [data-shell-sidebar] {
   [data-box-mirror] .in, [data-box-mirror] .coming i { animation: none; }
 }
 
-/* While it listens, Send steps back so the microphone is the one thing in
- * the accent; it still sends, and listening goes on. */
-[data-dropbox][data-dictating] button[type="submit"] {
-  @apply bg-transparent text-neutral-500 ring-1 ring-inset ring-black/10 hover:bg-black/5 dark:text-neutral-400 dark:ring-white/15 dark:hover:bg-white/10;
-}
 

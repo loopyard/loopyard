@@ -1114,8 +1114,9 @@ What the server declares, every one of it inert in a browser:
   the words are drawn over the box (which holds the same text, unseen): a
   new piece fades in from the accent and the unsettled guess is lighter,
   and the box keeps its end in view, its edges fading where there is more.
-  The button fills with the accent and a ring behind it swells with the
-  voice; Send steps back to an outline. Send sends what is in the box and
+  The button turns a quiet grey (never the accent, which is Send's) with a
+  disc inside it swelling with the voice, and a chime rises as it starts
+  listening and falls as it stops. Send sends what is in the box and
   keeps listening, into the next message. Tapping the microphone stops,
   keeping the text; typing and Escape stop it too, and so does leaving the
   agent. Switching to another app does not (Hyperkit 0.18.1 and the app's
