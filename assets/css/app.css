@@ -456,26 +456,34 @@ html.rail-folded [data-shell-sidebar] {
 @media (prefers-reduced-motion: reduce) { .activity-now { animation: none; } }
 
 /* The microphone beside Send (dictation.js). Hidden until an engine can
- * hear: `round_class`'s inline-flex would otherwise beat `[hidden]`. At rest
- * it is quiet, as Send is with nothing to send. Listening it fills with a
- * gradient from the brand's violet into the voice colour and glows, the
- * glow breathing with the voice (`--level`, 0 to 1) and settling to a soft
- * halo in silence. */
+ * hear: `round_class`'s inline-flex would otherwise beat `[hidden]`. It
+ * stays the quiet round button, never a solid fill and nothing outside its
+ * circle. Listening, everything happens inside it: a blurred violet-into-
+ * voice gradient swirls in the circle, brighter and fuller as the voice is
+ * louder (`--level`, 0 to 1), and the glyph itself glows in the voice
+ * colour. */
 .mic[hidden] { display: none; }
-.mic { isolation: isolate; transition: color 200ms; }
+.mic { overflow: hidden; isolation: isolate; }
+.mic svg { position: relative; transition: filter 80ms linear, color 200ms; }
 .mic [data-mic-ring] {
-  @apply absolute inset-0 -z-10 rounded-full;
-  background: linear-gradient(135deg, #7c3aed, #0891b2);
+  position: absolute; inset: 12%; z-index: -1; border-radius: 9999px;
+  background: conic-gradient(from var(--listen-turn), #7c3aed, #22d3ee, #0891b2, #a78bfa, #7c3aed);
+  filter: blur(7px);
   opacity: 0;
-  transition: opacity 200ms ease-out;
+  transform: scale(calc(0.5 + var(--level, 0) * 0.7));
+  transition: opacity 200ms ease-out, transform 90ms linear;
+  animation: listen-turn 3s linear infinite;
 }
-.mic[data-state="listening"] [data-mic-ring], .mic[data-state="stopping"] [data-mic-ring] { opacity: 1; }
+.mic[data-state="listening"] [data-mic-ring] { opacity: calc(0.25 + var(--level, 0) * 0.5); }
 .mic[data-state="listening"], .mic[data-state="stopping"] {
-  @apply text-white hover:bg-transparent;
-  box-shadow:
-    0 0 calc(6px + var(--level, 0) * 22px) calc(var(--level, 0) * 4px) rgb(124 58 237 / calc(0.35 + var(--level, 0) * 0.35)),
-    0 0 calc(3px + var(--level, 0) * 12px) rgb(34 211 238 / calc(0.3 + var(--level, 0) * 0.4));
-  transition: box-shadow 80ms linear;
+  @apply bg-black/5 text-brand-voice dark:bg-white/10 dark:text-brand-voice-bright;
+}
+.mic[data-state="listening"] svg {
+  @apply text-white;
+  filter: drop-shadow(0 0 calc(1px + var(--level, 0) * 6px) #22d3ee) drop-shadow(0 0 calc(var(--level, 0) * 3px) #a78bfa);
+}
+@media (prefers-color-scheme: light) {
+  .mic[data-state="listening"] svg { @apply text-brand-slate; }
 }
 /* The whole box listens: its edge becomes the same violet-into-voice
  * gradient, turning slowly, and it pulses with the voice: brighter and
@@ -512,7 +520,7 @@ html.rail-folded [data-shell-sidebar] {
 @media (prefers-reduced-motion: reduce) {
   .mic [data-mic-ring] { transition: none; transform: none; }
   [data-dropbox][data-dictating]::before, [data-dropbox][data-dictating]::after { animation: none; }
-  .mic[data-state="listening"] { transition: none; }
+  .mic [data-mic-ring] { animation: none; transition: none; }
   .mic[data-state="preparing"], .mic[data-state="downloading"] { animation: none; }
 }
 
