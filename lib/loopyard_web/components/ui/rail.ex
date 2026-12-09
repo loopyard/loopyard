@@ -120,6 +120,7 @@ defmodule LoopyardWeb.UI.Rail do
       <.link
         id="usage-inference"
         navigate="/accounts"
+        data-shell="push"
         title={"Inference this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
         aria-current={@active == "accounts" && "page"}
         class={[row_class(@active == "accounts"), "gap-2"]}
@@ -135,6 +136,7 @@ defmodule LoopyardWeb.UI.Rail do
         :if={@machine}
         id="usage-machine"
         navigate={"/machines/" <> @machine.id}
+        data-shell="push"
         title="This machine: its CPU, memory and disk over the last half hour"
         aria-current={@active == "machines" && "page"}
         class={[row_class(@active == "machines"), "justify-between gap-2"]}

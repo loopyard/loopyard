@@ -1481,7 +1481,7 @@ defmodule LoopyardWeb.AgentLive do
       >
         <div data-pool>
           <.rows>
-            <.row navigate={~p"/accounts/#{@account.id}"} chevron>
+            <.row navigate={~p"/accounts/#{@account.id}"} data-shell="push" chevron>
               <span class="block truncate capitalize">{@account.name}</span>
               <:trail>
                 <span :if={Accounts.out?(@account)} class="whitespace-nowrap text-meta">Out</span>
@@ -1495,6 +1495,7 @@ defmodule LoopyardWeb.AgentLive do
           <.link
             :if={length(@accounts) > 1}
             navigate={~p"/accounts"}
+            data-shell="push"
             title="Every account, and what each has used of its week"
             class={[
               "focus-ring mt-1 flex min-h-11 items-center gap-3 rounded-lg px-3 text-meta",
@@ -1515,7 +1516,9 @@ defmodule LoopyardWeb.AgentLive do
       <.section :if={@at != "panel"} gutter>
         <.actions>
           <.button id="settings-open" phx-click="panel">Settings</.button>
-          <.link navigate={~p"/agents/#{@id}/process"} class={button_class()}>Process</.link>
+          <.link navigate={~p"/agents/#{@id}/process"} data-shell="push" class={button_class()}>
+            Process
+          </.link>
         </.actions>
       </.section>
 
