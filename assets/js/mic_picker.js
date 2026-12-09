@@ -31,7 +31,7 @@ export const micPicker = ({mic, pick}) => {
   const api = window.shellDictation
   if (!pick || !api?.inputs) return {destroy() {}}
 
-  let info = null, menu = null, renew = null, shown = {}
+  let info = null, menu = null, renew = null, shown = {}, pending = null, closing = null
   const open = () => !!menu
 
   // Worth showing where there is a choice: more than one microphone, or a
@@ -40,15 +40,22 @@ export const micPicker = ({mic, pick}) => {
     pick.hidden = !info || !(info.inputs.length > 1 || info.missing)
   }
 
-  const row = ({id, name, note, kind, on, level}) => `
+  // Which input is being opened: from the pick until it hears (an iPhone
+  // over Continuity takes seconds). Shown on its row and on the microphone.
+  const connecting = () => info?.connecting ?? pending
+  const listening = () => mic.dataset.state === "listening"
+  const mark = () => mic.toggleAttribute("data-connecting", !!(info?.connecting || (pending && listening())))
+
+  const row = ({id, name, note, kind, on, level, wait}) => `
     <button type="button" role="menuitemradio" aria-checked="${on}" data-input="${esc(id ?? "")}"
       class="mic-choice focus-ring flex min-h-14 w-full items-center gap-3 rounded-lg px-3 text-left text-body md:min-h-11 ${on ? "font-semibold" : ""}">
       ${icon(kind)}
       <span class="flex min-w-0 flex-1 flex-col">
         <span class="truncate">${esc(name)}</span>
-        ${note ? `<span class="truncate text-meta font-normal text-neutral-500 dark:text-neutral-400">${esc(note)}</span>` : ""}
+        ${wait ? `<span class="mic-connecting truncate text-meta font-normal">Connecting…</span>`
+          : note ? `<span class="truncate text-meta font-normal text-neutral-500 dark:text-neutral-400">${esc(note)}</span>` : ""}
       </span>
-      ${level === undefined ? "" : `<i class="mic-meter" data-meter="${esc(level)}" aria-hidden="true"><b></b></i>`}
+      ${level === undefined || wait ? "" : `<i class="mic-meter" data-meter="${esc(level)}" aria-hidden="true"><b></b></i>`}
       <span class="w-4 flex-none text-center" aria-hidden="true">${on ? "✓" : ""}</span>
     </button>`
 
@@ -56,8 +63,10 @@ export const micPicker = ({mic, pick}) => {
     if (!menu || !info) return
     const fallback = info.inputs.find(i => i.default)
     const quiet = i => !info.meters || i.kind === "bluetooth" || i.kind === "phone"
+    const opening = listening() || info.connecting ? connecting() : null
     const rows = [row({
       id: "", kind: fallback?.kind || "other", on: !info.selected,
+      wait: !!opening && !info.selected && opening === fallback?.id,
       name: "System default",
       note: fallback ? fallback.name : null,
       level: fallback && !quiet(fallback) ? fallback.id : undefined
@@ -65,6 +74,7 @@ export const micPicker = ({mic, pick}) => {
     for (const input of info.inputs) {
       rows.push(row({
         id: input.id, kind: input.kind, on: info.selected === input.id, name: input.name,
+        wait: !!opening && info.selected === input.id && opening === input.id,
         // The ones not measured until they hear (a Mac does not open
         // AirPods' microphone only to measure it).
         note: info.meters && quiet(input) ? "Moves while dictating" : null,
@@ -127,6 +137,7 @@ export const micPicker = ({mic, pick}) => {
   }
 
   const hide = () => {
+    clearTimeout(closing)
     if (!menu) return
     clearInterval(renew)
     api.meter?.(false)
@@ -145,18 +156,36 @@ export const micPicker = ({mic, pick}) => {
     const choice = e.target.closest("[data-input]")
     if (!choice) return
     const id = choice.dataset.input || null
+    if (id === (info.selected || null)) return hide()
     api.select(id)
-    // Ticked at once; the app's `inputs` confirms it.
+    // Ticked at once; the app's `inputs` confirms it. Listening, the new
+    // microphone is opened, and the menu stays until it hears.
     info = {...info, selected: id, missing: null}
+    pending = listening() ? (id || info.inputs.find(i => i.default)?.id || null) : null
+    mark()
     draw()
-    setTimeout(hide, 220)
+    clearTimeout(closing)
+    // Not listening, nothing to open: the tick is the answer. Listening, it
+    // waits for the app, and stops saying "Connecting" if it never answers.
+    closing = pending
+      ? setTimeout(() => { pending = null; mark(); draw() }, 10000)
+      : setTimeout(hide, 220)
+  }
+  // The app says the input is open (or another): connecting is over.
+  const settled = () => {
+    if (!pending || info?.connecting) return
+    pending = null
+    mark()
+    draw()
+    clearTimeout(closing)
+    closing = setTimeout(hide, 500)
   }
 
   const refresh = () => api.inputs().then(got => { info = got; offer(); draw() }).catch(() => {})
 
   const heard = e => {
     const d = e.detail
-    if (d.type === "inputs") { info = d; offer(); draw() }
+    if (d.type === "inputs") { info = d; offer(); mark(); draw(); settled() }
     else if (d.type === "meters") { levels = d.levels || {}; paint() }
     else if (d.type === "level" && info?.using) {
       // The session's own level, for the input it hears through, where the

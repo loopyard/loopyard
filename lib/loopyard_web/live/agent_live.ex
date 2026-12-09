@@ -1195,7 +1195,7 @@ defmodule LoopyardWeb.AgentLive do
                   <%!-- Speech to text, shown by the Composer hook where an engine
                 can hear (dictation.js: today the app's, on the device). The hook
                 keeps its state on it, so LiveView leaves it alone. --%>
-                  <span id="mic-slot" phx-update="ignore" class="contents">
+                  <span id="mic-slot" phx-update="ignore" class="mic-combo">
                     <button
                       type="button"
                       data-mic
@@ -1223,7 +1223,9 @@ defmodule LoopyardWeb.AgentLive do
                       </svg>
                     </button>
                     <%!-- Which microphone hears (mic_picker.js): shown where the
-                  app can say, and there is more than one to choose from. --%>
+                  app can say, and there is more than one to choose from. Then
+                  the two are one control, a pill: the microphone at its head,
+                  the choice at its tail (`.mic-combo`). --%>
                     <button
                       type="button"
                       data-mic-pick
@@ -1232,7 +1234,7 @@ defmodule LoopyardWeb.AgentLive do
                       aria-expanded="false"
                       title="Choose microphone"
                       hidden
-                      class={["mic-pick -ml-1.5 min-h-11 w-6 rounded-full", quiet_class(), hover_class()]}
+                      class={["mic-pick", quiet_class()]}
                     >
                       <.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
                     </button>

@@ -189,8 +189,10 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
   }, true)
 }
 
-// A short chime as listening starts (rising) and stops (falling), so it can
-// be heard without looking. The sound output is opened by the press on the
+// A short chime, so where listening stands can be heard without looking:
+// rising as it starts; one light tick as it follows the person to another
+// agent (still listening, now here); falling and ringing out as it stops,
+// an end. The sound output is opened by the press on the
 // microphone (a browser allows sound only after one), and suspended again
 // once the chime has played: left running it holds the speakers open.
 let ears = null, hush = null
@@ -200,23 +202,28 @@ const prime = () => {
     if (ears.state === "suspended") ears.resume()
   } catch (_e) { ears = null }
 }
-const CHIMES = {on: [[659.25, 0], [987.77, 0.09]], off: [[987.77, 0], [659.25, 0.09]]}
+// Each note: frequency, when (s), loudness, how long it rings (s).
+const CHIMES = {
+  on: [[659.25, 0, 0.12, 0.16], [987.77, 0.09, 0.12, 0.16]],
+  switch: [[1318.51, 0, 0.05, 0.09]],
+  off: [[987.77, 0, 0.11, 0.14], [659.25, 0.08, 0.11, 0.14], [493.88, 0.16, 0.12, 0.42]]
+}
 const chime = kind => {
   if (!ears) return
   if (ears.state === "suspended") ears.resume()
   clearTimeout(hush)
   const now = ears.currentTime + 0.01
-  for (const [freq, at] of CHIMES[kind]) {
+  for (const [freq, at, loud, ring] of CHIMES[kind]) {
     const tone = ears.createOscillator(), gain = ears.createGain()
     tone.type = "sine"
     tone.frequency.value = freq
     // Up in 10 ms and down to silence before it stops, so nothing clicks.
     gain.gain.setValueAtTime(0, now + at)
-    gain.gain.linearRampToValueAtTime(0.12, now + at + 0.01)
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + at + 0.16)
+    gain.gain.linearRampToValueAtTime(loud, now + at + 0.01)
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + at + ring)
     tone.connect(gain).connect(ears.destination)
     tone.start(now + at)
-    tone.stop(now + at + 0.18)
+    tone.stop(now + at + ring + 0.02)
   }
   hush = setTimeout(() => ears?.suspend(), 1500)
 }
@@ -299,7 +306,10 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
     const was = listening
     listening = state === "listening"
     if (listening && !was) {
-      chime("on")
+      // Picked up from another agent's box: it never stopped, so the
+      // lighter tick, not the start.
+      chime(arriving ? "switch" : "on")
+      arriving = false
     }
     mic.dataset.state = state
     const on = state !== "idle"
@@ -543,7 +553,7 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
   // A page loaded again while a session went on (a phone asleep can drop
   // the page and load it afresh): it takes the session up where it is,
   // after the draft it kept, rather than leave it talking to nobody.
-  let adopted = false
+  let adopted = false, arriving = false
   const adopt = () => {
     if (session) return
     before = box.value
@@ -553,6 +563,7 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
     pieces = []
     skipFinal = skipWords = settledTo = 0
     adopted = true
+    arriving = true
     layer.hidden = false
     fit()
     box.setAttribute("data-heard", "")

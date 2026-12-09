@@ -569,10 +569,29 @@ html:not([data-hearing]) .dictation-mark {
 }
 @media (prefers-reduced-motion: reduce) { .dictation-mark { transform: none; transition: none; } }
 
-/* The chevron beside the microphone that opens the choice of microphones
- * (mic_picker.js); hidden until there is more than one. */
-.mic-pick { display: inline-flex; align-items: center; justify-content: center; }
+/* The microphone and the choice of microphones (mic_picker.js) are one
+ * control where there is a choice: a pill, the microphone glowing at its
+ * head and the chevron at its tail. With nothing to choose, the pill is not
+ * drawn and the microphone is its plain circle. */
+.mic-combo { display: inline-flex; align-items: center; border-radius: 9999px; transition: background-color 200ms; }
+.mic-combo:has(> .mic-pick:not([hidden])) { @apply bg-black/5 dark:bg-white/10; }
+.mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="listening"],
+.mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="stopping"] { @apply bg-black/5 dark:bg-white/10; }
+.mic-pick {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 2.75rem; width: 1.75rem; margin-left: -0.375rem; padding-right: 0.25rem;
+  border-radius: 0 9999px 9999px 0;
+  transition: color 150ms;
+}
+.mic-pick:hover, .mic-pick[aria-expanded="true"] { @apply text-neutral-900 dark:text-neutral-100; }
 .mic-pick[hidden] { display: none; }
+/* A microphone being opened (picked, or the system's moved): it waits, as it
+ * does while dictation prepares, until the new one hears. */
+.mic[data-connecting] svg { animation: mic-wait 1.1s ease-in-out infinite !important; filter: none !important; }
+.mic-connecting { @apply text-brand-voice dark:text-brand-voice-bright; animation: mic-wait 1.1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .mic[data-connecting] svg, .mic-connecting { animation: none !important; }
+}
 .mic-choice:hover { @apply bg-black/5 dark:bg-white/10; }
 /* Each microphone's level, while the menu is open: a short bar that fills
  * with what it hears, in the voice colour. Still in silence. */
