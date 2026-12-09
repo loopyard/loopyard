@@ -136,19 +136,20 @@ defmodule LoopyardWeb.AccountsLive do
           phx-submit="sign_in"
           class="space-y-4"
         >
-          <.note>
-            Name it, then sign in with Claude in your browser. Nothing to install and no terminal.
-          </.note>
+          <p class={["text-body", quiet_class()]}>
+            You sign in on Claude's site, then paste the code it gives you here.
+          </p>
           <.field label="Name">
             <.input
               id={"sign-in-name-#{@added}"}
               name="name"
               value={@name}
               autocomplete="off"
-              placeholder="personal, work, …"
+              placeholder="Personal, Work…"
+              class="h-12 w-full"
             />
           </.field>
-          <.button type="submit" kind={:primary}>Sign in with Claude</.button>
+          <.button type="submit" kind={:primary} class="w-full">Sign in with Claude</.button>
         </form>
         <.sign_in_steps :if={match?({:new, _}, @sign_in.target)} state={@sign_in} />
       </div>

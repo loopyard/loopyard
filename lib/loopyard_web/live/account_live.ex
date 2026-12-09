@@ -154,6 +154,24 @@ defmodule LoopyardWeb.AccountLive do
         </p>
       </:sub>
 
+      <div
+        :if={Accounts.refused?(@account) or mine?(@sign_in, @id)}
+        id="account-sign-in"
+        class="space-y-3 px-3 pb-6"
+      >
+        <div
+          :if={Accounts.refused?(@account) and not mine?(@sign_in, @id)}
+          class="space-y-3 rounded-xl bg-brand-rose/10 p-4"
+        >
+          <p class="text-body font-semibold text-brand-rose dark:text-brand-rose-bright">
+            This account can't run agents
+          </p>
+          <p class="text-body">{@account.check["error"]}</p>
+          <.button kind={:primary} phx-click="sign_in" class="w-full">Sign in again</.button>
+        </div>
+        <.sign_in_steps :if={mine?(@sign_in, @id)} state={@sign_in} />
+      </div>
+
       <.section label="Usage">
         <.note :if={Accounts.windows(@account) == []} quiet class="px-3 pb-3">
           Nothing reported yet. It shows after an agent's first turn on this account.
@@ -217,15 +235,14 @@ defmodule LoopyardWeb.AccountLive do
               row="sign_in"
               label="Sign-in"
               value={signed(@account)}
-              editing="sign_in"
+              editing={@editing}
             >
               <.note small class="pb-3">
                 A sign-in lasts about a year. If Claude says it has expired, sign in again; the agents and the name stay.
               </.note>
-              <.button :if={!mine?(@sign_in, @id) or @sign_in.phase == :failed} phx-click="sign_in">
+              <.button :if={!mine?(@sign_in, @id)} phx-click="sign_in">
                 Sign in again
               </.button>
-              <.sign_in_steps :if={mine?(@sign_in, @id)} state={@sign_in} />
             </.setting>
           </div>
           <.button
