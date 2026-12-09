@@ -480,7 +480,10 @@ Hooks.Copy = {
     this.el.addEventListener("click", async () => {
       const url = this.el.dataset.url, was = this.el.textContent
       try {
-        const text = fetch(url).then((r) => r.text())
+        // A link is copied as it is (`data-text`); anything else is asked of
+        // the server.
+        const literal = this.el.dataset.text
+        const text = literal != null ? Promise.resolve(literal) : fetch(url).then((r) => r.text())
         if (window.ClipboardItem && navigator.clipboard?.write) {
           await navigator.clipboard.write([new ClipboardItem({"text/plain": text.then((t) => new Blob([t], {type: "text/plain"}))})])
         } else {
@@ -489,7 +492,7 @@ Hooks.Copy = {
         this.el.textContent = "Copied"
         setTimeout(() => { this.el.textContent = was }, 1500)
       } catch (_e) {
-        window.open(url, "_blank", "noopener")
+        if (url) window.open(url, "_blank", "noopener")
       }
     })
   }
