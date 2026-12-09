@@ -544,6 +544,27 @@ html.rail-folded [data-shell-sidebar] {
     filter: drop-shadow(0 0 2px rgb(255 255 255 / 0.7));
   }
   .mic[data-state="stopping"] svg { color: #fff; }
+  /* With the choice beside it, the whole pill is the button: blue, glowing
+   * with the voice as one, the chevron white. */
+  .mic-combo:has(> .mic-pick:not([hidden])):has(> .mic[data-state="listening"], > .mic[data-state="stopping"]) {
+    background-color: #0891b2;
+    box-shadow: 0 0 calc(4px + var(--voice-level, 0) * 14px) rgb(8 145 178 / calc(0.35 + var(--voice-level, 0) * 0.4));
+  }
+  .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="listening"],
+  .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="stopping"] { box-shadow: none; }
+  .mic-combo:has(> .mic[data-state="listening"], > .mic[data-state="stopping"]) > .mic-pick { color: rgb(255 255 255 / 0.85); }
+  .mic-combo:has(> .mic[data-state="listening"], > .mic[data-state="stopping"]) > .mic-pick:hover { color: #fff; }
+}
+/* In the dark, the pill takes the voice colour too while listening, so the
+ * chevron reads as part of the lit microphone. */
+@media (prefers-color-scheme: dark) {
+  .mic-combo:has(> .mic-pick:not([hidden])):has(> .mic[data-state="listening"], > .mic[data-state="stopping"]) {
+    background-color: rgb(34 211 238 / 0.16);
+    box-shadow: 0 0 calc(var(--voice-level, 0) * 14px) rgb(34 211 238 / 0.45);
+  }
+  .mic-combo:has(> .mic[data-state="listening"], > .mic[data-state="stopping"]) > .mic-pick { color: #67e8f9; }
+  .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="listening"],
+  .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="stopping"] { background-color: transparent !important; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mic[data-state="listening"] svg { animation: none; }
