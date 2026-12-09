@@ -21,7 +21,7 @@ defmodule LoopyardWeb.RailPageLive do
       <aside class="flex w-full flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade pb-bar safe-area-top md:w-72 dark:bg-brand-ink-raised">
         {live_render(@socket, LoopyardWeb.RailLive,
           id: "rail",
-          container: {:div, class: "flex min-h-full flex-col"},
+          container: {:div, class: "flex min-h-[calc(100%_+_1px)] flex-col"},
           session: %{"active" => nil, "current" => nil, "me" => assigns[:me], "switcher" => true}
         )}
       </aside>

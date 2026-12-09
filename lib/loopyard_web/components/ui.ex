@@ -336,7 +336,7 @@ defmodule LoopyardWeb.UI do
       <div class="flex w-72 flex-none flex-col overflow-y-auto overscroll-contain safe-area-top">
         {Phoenix.Component.live_render(@socket, LoopyardWeb.RailLive,
           id: "rail",
-          container: {:div, class: "flex min-h-full flex-col"},
+          container: {:div, class: "flex min-h-[calc(100%_+_1px)] flex-col"},
           session: %{
             "active" => @active && to_string(@active),
             "current" => @current,
