@@ -532,14 +532,14 @@ html.rail-folded [data-shell-sidebar] {
   animation-play-state: paused;
   transition: opacity 1.4s ease-in-out;
 }
-[data-dropbox][data-dictating]:not([data-hearing])::before { opacity: 0.3; }
-[data-dropbox][data-dictating]:not([data-hearing])::after { opacity: 0; }
+[data-dropbox][data-dictating]:not([data-hearing])::before { opacity: 0.7; }
+[data-dropbox][data-dictating]:not([data-hearing])::after { opacity: 0.2; }
 .mic:not([data-hearing]) [data-mic-ring] { animation-play-state: paused; opacity: 0 !important; }
 .mic[data-state="listening"] svg { transition: filter 120ms ease-out, opacity 120ms ease-out, color 200ms; }
 .mic[data-state="listening"]:not([data-hearing]) svg {
   animation: none;
-  opacity: 0.6;
-  filter: drop-shadow(0 0 2px rgb(34 211 238 / 0.35));
+  opacity: 0.9;
+  filter: drop-shadow(0 0 2px #22d3ee) drop-shadow(0 0 5px rgb(34 211 238 / 0.55));
   transition: filter 1.4s ease-in-out, opacity 1.4s ease-in-out, color 200ms;
 }
 [data-dropbox][data-dictating]::after {
@@ -564,7 +564,7 @@ html.rail-folded [data-shell-sidebar] {
   transition: transform 90ms linear, box-shadow 90ms linear;
 }
 html:not([data-hearing]) .dictation-mark {
-  opacity: 0.5;
+  opacity: 0.85;
   transition: opacity 1.4s ease-in-out, transform 90ms linear, box-shadow 90ms linear;
 }
 @media (prefers-reduced-motion: reduce) { .dictation-mark { transform: none; transition: none; } }
