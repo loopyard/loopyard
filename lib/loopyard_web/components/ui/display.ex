@@ -1109,8 +1109,11 @@ defmodule LoopyardWeb.UI.Display do
           ></span>
         </div>
       </div>
-      <p :if={!@left} class={["mt-4 text-body", quiet_class()]}>
-        No usage reported yet. It shows after an agent's first turn on this account.
+      <p :if={@row.state == :refused} class="mt-4 text-body text-red-600 dark:text-red-400">
+        {@row.account.check["error"]}
+      </p>
+      <p :if={!@left and @row.state != :refused} class={["mt-4 text-body", quiet_class()]}>
+        Asking Claude what it has left…
       </p>
       <p :if={@credit} class="mt-3 text-meta">
         Usage credit · {percent(1 - @credit.used)}% left

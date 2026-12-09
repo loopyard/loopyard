@@ -129,7 +129,7 @@ defmodule Loopyard.Accounts do
       {result, info} =
         case token(id) do
           {:ok, "sk-ant-" <> _ = token} -> ask(token)
-          _ -> {{:error, "There is no working sign-in."}, nil}
+          _ -> {{:refused, "It has no working sign-in. Sign in again."}, nil}
         end
 
       account = if info, do: %{account | limits: info, limits_at: Loopyard.now()}, else: account
