@@ -105,9 +105,12 @@ const drawHere = agent => {
   }
   const rules = drafted().map(id => `[data-draft-mark="${CSS.escape(id)}"] { display: inline-flex !important; }`)
   // The agent being spoken to shows the microphone instead.
+  // Its whole row is lit in the voice colour (the `listening-row` rule in
+  // app.css), so the one hearing the person is plain at a glance.
   if (agent) rules.push(
     `[data-dictation-mark="${CSS.escape(agent)}"] { display: inline-flex !important; }`,
-    `[data-draft-mark="${CSS.escape(agent)}"] { display: none !important; }`)
+    `[data-draft-mark="${CSS.escape(agent)}"] { display: none !important; }`,
+    `[data-drop-agent="${CSS.escape(agent)}"] { background-color: var(--listening-row) !important; box-shadow: inset 3px 0 0 var(--listening-edge); }`)
   const text = rules.join("\n")
   if (hereRule.textContent !== text) hereRule.textContent = text
 }
@@ -147,7 +150,19 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
   setInterval(() => { if (!document.hidden) fresh() }, 3000)
   // A mark left by a session that is over (the app was closed mid-way).
   const using = engine()
-  if (storedHere() && using?.running) using.running().then(on => { if (!on) markHere(null) }).catch(() => {})
+  // The mark is cleared by the page a session ends on, which may not be
+  // this one (or may be gone): every page checks it against the app's own
+  // word whenever it could be stale, and every few seconds while one shows.
+  const reconcile = () => {
+    if (!storedHere() || !using?.running) return
+    using.running().then(on => { if (!on) markHere(null) }).catch(() => {})
+  }
+  reconcile()
+  addEventListener("focus", reconcile)
+  addEventListener("pageshow", reconcile)
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reconcile() })
+  addEventListener("phx:page-loading-stop", reconcile)
+  setInterval(reconcile, 4000)
   // A press on the microphone in the left column stops listening, and does
   // not open the row it is in. Taken before anything else sees the press.
   addEventListener("click", e => {
@@ -295,6 +310,8 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
     mic.style.setProperty("--level", String(level))
     layer.style.setProperty("--level", String(level))
     dropbox?.style.setProperty("--level", String(level))
+    // The microphone in the left column, where it is on this page.
+    document.documentElement.style.setProperty("--voice-level", String(level))
   }
 
   const tell = message => {

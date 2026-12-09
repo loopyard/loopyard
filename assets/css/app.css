@@ -529,12 +529,20 @@ html.rail-folded [data-shell-sidebar] {
 }
 /* In the left column, the agent being spoken to (dictation.js shows it):
  * the voice colour, breathing slowly so it reads as live. */
-.dictation-mark {
-  @apply bg-brand-voice/15 text-brand-voice dark:bg-brand-voice-bright/20 dark:text-brand-voice-bright;
-  animation: dictation-mark 1.8s ease-in-out infinite;
+:root { --listening-row: rgb(8 145 178 / 0.12); --listening-edge: #0891b2; }
+@media (prefers-color-scheme: dark) {
+  :root { --listening-row: rgb(34 211 238 / 0.14); --listening-edge: #22d3ee; }
 }
-@keyframes dictation-mark { 50% { opacity: 0.55; } }
-@media (prefers-reduced-motion: reduce) { .dictation-mark { animation: none; } }
+/* The microphone on that row swells and glows with the voice where the
+ * page hears it (`--voice-level`, set on the root by dictation.js), and
+ * breathes slowly where it does not (another screen of the phone app). */
+.dictation-mark {
+  @apply bg-brand-voice/20 text-brand-voice dark:bg-brand-voice-bright/25 dark:text-brand-voice-bright;
+  transform: scale(calc(1 + var(--voice-level, 0) * 0.3));
+  box-shadow: 0 0 calc(var(--voice-level, 0) * 10px) rgb(8 145 178 / 0.6);
+  transition: transform 90ms linear, box-shadow 90ms linear;
+}
+@media (prefers-reduced-motion: reduce) { .dictation-mark { transform: none; transition: none; } }
 @keyframes mic-wait { 50% { opacity: 0.45; } }
 .mic[data-state="preparing"], .mic[data-state="downloading"] {
   @apply text-brand-voice dark:text-brand-voice-bright;
