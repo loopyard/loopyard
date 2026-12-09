@@ -15,7 +15,11 @@ defmodule LoopyardWeb.HelloHTML do
       data-shell-present={@changing && "sheet"}
     >
       <Brand.mark :if={!@changing} class="h-8 w-8" />
-      <h1 class={["text-title font-semibold", !@changing && "pt-6"]}>
+      <%!-- Changing it in the app, the sheet's bar already says "Your name". --%>
+      <h1
+        class={["text-title font-semibold", !@changing && "pt-6"]}
+        data-shell-chrome={@changing && "title"}
+      >
         {if @changing, do: "Your name", else: "What should we call you?"}
       </h1>
       <.note class="pt-2">
