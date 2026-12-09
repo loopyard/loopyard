@@ -529,9 +529,9 @@ html.rail-folded [data-shell-sidebar] {
 }
 /* In the left column, the agent being spoken to (dictation.js shows it):
  * the voice colour, breathing slowly so it reads as live. */
-:root { --listening-row: rgb(8 145 178 / 0.12); --listening-edge: #0891b2; }
+:root { --listening-row: rgb(8 145 178 / 0.12); }
 @media (prefers-color-scheme: dark) {
-  :root { --listening-row: rgb(34 211 238 / 0.14); --listening-edge: #22d3ee; }
+  :root { --listening-row: rgb(34 211 238 / 0.14); }
 }
 /* The microphone on that row swells and glows with the voice where the
  * page hears it (`--voice-level`, set on the root by dictation.js), and

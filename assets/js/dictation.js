@@ -105,12 +105,12 @@ const drawHere = agent => {
   }
   const rules = drafted().map(id => `[data-draft-mark="${CSS.escape(id)}"] { display: inline-flex !important; }`)
   // The agent being spoken to shows the microphone instead.
-  // Its whole row is lit in the voice colour (the `listening-row` rule in
+  // Its whole row is tinted in the voice colour (`--listening-row` in
   // app.css), so the one hearing the person is plain at a glance.
   if (agent) rules.push(
     `[data-dictation-mark="${CSS.escape(agent)}"] { display: inline-flex !important; }`,
     `[data-draft-mark="${CSS.escape(agent)}"] { display: none !important; }`,
-    `[data-drop-agent="${CSS.escape(agent)}"] { background-color: var(--listening-row) !important; box-shadow: inset 3px 0 0 var(--listening-edge); }`)
+    `[data-drop-agent="${CSS.escape(agent)}"] { background-color: var(--listening-row) !important; }`)
   const text = rules.join("\n")
   if (hereRule.textContent !== text) hereRule.textContent = text
 }
