@@ -714,43 +714,19 @@ defmodule LoopyardWeb.UI.Display do
 
   attr :parts, :list, required: true, doc: "from `pool_parts/1`"
 
-  # How much of the week is used, and a bar with one stretch per account
-  # filled as far as that account is used, as every bar is.
+  # How much of the week is used across the accounts: the calm bar (used,
+  # then left, a box an account in each) and the figure beside it.
   defp pool_bar(assigns) do
     known = Enum.filter(assigns.parts, & &1.used)
     used = known != [] && Enum.sum(Enum.map(known, & &1.used)) / length(known)
-    assigns = assign(assigns, used: used, known: length(known))
+    assigns = assign(assigns, used: used, accounts: Enum.map(assigns.parts, & &1.account))
 
     ~H"""
-    <p class="flex items-baseline gap-3 px-3">
-      <span class="placard min-w-0 flex-1 truncate">
-        The week, {length(@parts)} {if length(@parts) == 1, do: "account", else: "accounts"}
-      </span>
-      <span class="whitespace-nowrap text-meta">
+    <div class="flex items-center gap-3 px-3">
+      <.week_stack accounts={@accounts} class="min-w-0 flex-1" />
+      <span class={["whitespace-nowrap text-meta", quiet_class()]}>
         {if @used, do: "#{percent(@used)}% used", else: "–"}
       </span>
-    </p>
-    <div
-      class="mx-3 mt-1.5 flex h-1.5 gap-0.5"
-      role="img"
-      aria-label={
-        if @used,
-          do: "#{percent(@used)}% of the week used across #{@known} accounts",
-          else: "Not read yet"
-      }
-    >
-      <div
-        :for={part <- @parts}
-        class="gauge h-full flex-1 overflow-hidden bg-black/10 dark:bg-white/15"
-        title={part.account.name}
-      >
-        <div
-          :if={part.used}
-          class={["h-full", lamp_class(part.tone)]}
-          style={"width: #{percent(part.used)}%"}
-        >
-        </div>
-      </div>
     </div>
     """
   end
