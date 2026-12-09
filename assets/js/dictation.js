@@ -583,6 +583,12 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
     session = using.attach(hear)
     show("listening")
     using.claim?.()
+    // Arrived at this agent while talking: its box takes the keys, so an
+    // edit lands here (and Backspace is not the app's "back").
+    if (!window.matchMedia("(pointer: coarse)").matches && !document.activeElement?.closest?.("input, textarea, select, [contenteditable]")) {
+      box.focus({preventScroll: true})
+      box.setSelectionRange(box.value.length, box.value.length)
+    }
   }
   using.running?.().then(on => { if (on) adopt() }).catch(() => {})
   // This page's screen back in view while a session runs elsewhere: it is
@@ -711,11 +717,23 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
   // (a click on the microphone takes it off the box): the box's own Enter
   // where it is in the box, this one anywhere else but another field.
   const enter = e => {
-    if (!session || e.key !== "Enter" || e.shiftKey || e.altKey || e.isComposing || e.defaultPrevented) return
-    if (e.target === box) return
+    if (!session || e.isComposing || e.defaultPrevented || e.target === box) return
     if (e.target !== mic && e.target.closest?.("input, textarea, select, [contenteditable], button, a, [role=menu]")) return
-    e.preventDefault()
-    box.form?.requestSubmit()
+    if (e.key === "Enter" && !e.shiftKey && !e.altKey) {
+      e.preventDefault()
+      box.form?.requestSubmit()
+      return
+    }
+    // Keys meant for the box while the focus is elsewhere (a click on the
+    // page): it takes them. A letter goes on into it; Backspace only brings
+    // the focus, never the app's "back".
+    if (e.metaKey || e.ctrlKey) return
+    if (e.key === "Backspace" || e.key === "Delete") {
+      e.preventDefault()
+      box.focus({preventScroll: true})
+    } else if (e.key.length === 1) {
+      box.focus({preventScroll: true})
+    }
   }
   addEventListener("keydown", enter)
 
