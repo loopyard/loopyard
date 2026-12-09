@@ -236,11 +236,12 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, switcher, _html} = live(conn, "/agents")
     refute has_element?(switcher, "[data-shell-present]")
     rail = find_live_child(switcher, "rail")
-    # Its top: the mark leads home, a new agent opens as a sheet, and the
-    # gear leads to the settings. The sound is the page's beneath.
+    # Its top: the mark leads home, a new agent opens as a sheet. Its foot,
+    # as on a wide screen: the week, the machine, you, the settings.
     assert has_element?(rail, ~s|a#settings[href="/settings"][data-shell="push"]|)
     assert has_element?(rail, ~s|a[href="/"][aria-label="Loopyard"][data-shell="push"]|)
     assert has_element?(rail, ~s|a#new-agent[href="/agents/new"][data-shell="sheet"]|)
+    assert has_element?(rail, ~s|a[href="/accounts"] [role=meter]|)
     refute has_element?(rail, "#sound")
     refute has_element?(rail, ~s|a[href="/fleet"]|)
 
@@ -300,7 +301,7 @@ defmodule LoopyardWeb.PagesTest do
     # the way home up top, and at its foot the week as the way to the accounts.
     beside = find_live_child(view, "rail")
     assert has_element?(beside, ~s|a[href="/agents/#{other.id}"]|)
-    assert has_element?(beside, ~s|a[href="/"][aria-label="Home"]|)
+    assert has_element?(beside, ~s|a[href="/"][aria-label="Loopyard"]|)
     refute has_element?(beside, ~s|a[href="/fleet"]|)
     assert has_element?(beside, ~s|a[href="/accounts"] [role=meter]|)
     assert has_element?(beside, ~s|a#rail-new-agent[href="/agents/new"][data-shell="sheet"]|)

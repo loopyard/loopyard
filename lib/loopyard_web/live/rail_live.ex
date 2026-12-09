@@ -120,19 +120,17 @@ defmodule LoopyardWeb.RailLive do
       top, and at the foot what is true everywhere (the week, the places,
       sound, you). A phone's switcher is the same list under its own top:
       its places are the settings'. --%>
-      <.rail_top :if={@switcher} me={@me} />
-      <.week :if={@switcher} accounts={@accounts} data-shell="push" />
       <%!-- Two ways to list the agents: whoever needs a person first, or under
       the groups they were filed in. --%>
-      <.rail_head :if={!@switcher} />
-      <.segmented
-        label="List agents by"
-        event="order"
-        name="by"
-        value={@order}
-        options={[{"attention", "Attention"}, {"groups", "Group"}]}
-        class="mx-3"
-      />
+      <.rail_head switcher={@switcher}>
+        <.segmented
+          label="List agents by"
+          event="order"
+          name="by"
+          value={@order}
+          options={[{"attention", "Attention"}, {"groups", "Group"}]}
+        />
+      </.rail_head>
       <.agent_list
         sections={listed(@order, @agents, @statuses)}
         statuses={@statuses}
@@ -141,15 +139,14 @@ defmodule LoopyardWeb.RailLive do
         add={@order == "groups"}
       />
       <.rail_foot
-        :if={!@switcher}
         me={@me}
+        sound_id={if @switcher, do: "switcher-sound", else: "sound"}
         people={@people}
         agents={@agents}
         accounts={@accounts}
         machine={@machine}
         active={@active}
       />
-      <div :if={@switcher} class="pb-4"></div>
     </nav>
     """
   end

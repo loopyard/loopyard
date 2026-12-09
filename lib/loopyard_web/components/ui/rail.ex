@@ -7,78 +7,65 @@ defmodule LoopyardWeb.UI.Rail do
   """
   use Phoenix.Component
 
-  import LoopyardWeb.UI, only: [icon_link: 1, you: 1]
+  import LoopyardWeb.UI, only: [icon_link: 1]
 
   import LoopyardWeb.UI.Display,
-    only: [gear_icon: 1, gauge: 1, week_used: 1, week_stack: 1, used_tone: 1]
+    only: [gear_icon: 1, week_used: 1, week_used_share: 1, week_stack: 1, ring: 1]
 
   import LoopyardWeb.UI.Look
 
   alias LoopyardWeb.Presence
 
-  attr :me, :any, default: nil, doc: "the name this browser goes by"
+  attr :label, :string, required: true
+  attr :used, :any, required: true, doc: "a share, 0 to 1, or nil when not read"
 
-  @doc """
-  The top of a phone's switcher: the way home, a new agent, the settings
-  (a phone's way to the places) and you.
-  """
-  def rail_top(assigns) do
+  # One of the machine's dials: what it is drawn in its middle, how full
+  # beneath.
+  defp dial(assigns) do
     ~H"""
-    <div class="flex h-14 flex-none items-center gap-1">
-      <.link
-        navigate="/"
-        data-shell="push"
-        class="focus-ring inline-flex min-h-11 min-w-11 items-center justify-center"
-        aria-label="Loopyard"
-      >
-        <Brand.mark class="h-6 w-6" />
-      </.link>
-      <div class="ml-auto flex items-center gap-1">
-        <.icon_link
-          id="new-agent"
-          to="/agents/new"
-          label="New agent"
-          icon={:plus}
-          data-shell="sheet"
-          data-shell-toolbar
-        />
-        <.link
-          id="settings"
-          navigate="/settings"
-          data-shell="push"
-          title="Settings"
-          aria-label="Settings"
-          class={[
-            "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg",
-            hover_class()
-          ]}
-        >
-          <.gear_icon class="h-6 w-6" />
-        </.link>
-        <.you me={@me} />
-      </div>
-    </div>
+    <span class="flex items-center gap-2" title={@label}>
+      <.ring parts={[@used]} label={@label} class="w-8 flex-none">
+        <.usage_icon kind={@label} />
+      </.ring>
+      <span class="text-meta tabular-nums">
+        <span class="sr-only">{@label}</span>
+        {if @used, do: "#{round(@used * 100)}%", else: "–"}
+      </span>
+    </span>
     """
   end
 
-  attr :label, :string, required: true
-  attr :used, :any, required: true, doc: "a share, 0 to 1, or nil when not known"
+  attr :kind, :string, required: true
 
-  defp machine_meter(assigns) do
-    tone = used_tone(assigns.used) || :quiet
-
-    assigns = assign(assigns, tone: tone)
-
+  # What each ring is of, drawn rather than spelled: a spark for inference,
+  # a chip, a memory stick, a drive.
+  defp usage_icon(assigns) do
     ~H"""
-    <span class="min-w-0">
-      <span class="flex items-baseline justify-between gap-1 text-meta">
-        <span class={quiet_class()}>{@label}</span>
-        <span class={["tabular-nums", @tone in [:bad, :warn] && tone_class(@tone)]}>
-          {if @used, do: "#{round(@used * 100)}%", else: "–"}
-        </span>
-      </span>
-      <.gauge used={@used || 0} tone={@tone} label={@label} class="mt-1 w-full" />
-    </span>
+    <svg
+      class={["h-4 w-4", quiet_class()]}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <%= case @kind do %>
+        <% "Inference" -> %>
+          <path d="M12 3.5l1.9 5.1a2 2 0 0 0 1.2 1.2l5.1 1.9-5.1 1.9a2 2 0 0 0-1.2 1.2L12 20l-1.9-5.2a2 2 0 0 0-1.2-1.2L3.8 11.7l5.1-1.9a2 2 0 0 0 1.2-1.2z" />
+        <% "CPU" -> %>
+          <rect x="6.5" y="6.5" width="11" height="11" rx="1.5" />
+          <path d="M10 3.5v3M14 3.5v3M10 17.5v3M14 17.5v3M3.5 10h3M3.5 14h3M17.5 10h3M17.5 14h3" />
+        <% "Memory" -> %>
+          <rect x="3.5" y="7" width="17" height="9" rx="1.5" />
+          <path d="M7.5 16v2.5M11 16v2.5M14.5 16v2.5M18 16v2.5M7.5 10.5v2M11 10.5v2M14.5 10.5v2" />
+        <% _disk -> %>
+          <rect x="3.5" y="13" width="17" height="6.5" rx="1.5" />
+          <path d="M5.5 13l2.2-7a1.5 1.5 0 0 1 1.4-1h5.8a1.5 1.5 0 0 1 1.4 1l2.2 7" />
+          <path d="M16.5 16.25h.01" />
+      <% end %>
+    </svg>
     """
   end
 
@@ -103,6 +90,7 @@ defmodule LoopyardWeb.UI.Rail do
   attr :active, :string, default: nil, doc: "the place the page is in"
   attr :accounts, :list, required: true, doc: "every account: the week's ring is the way to them"
   attr :machine, :map, default: nil, doc: "`Loopyard.Vitals.machine/1` of the machine in view"
+  attr :sound_id, :string, default: "sound", doc: "the sound button's id (one per page)"
 
   @doc """
   The column's foot, the same on every page and held to the bottom: what
@@ -125,38 +113,70 @@ defmodule LoopyardWeb.UI.Rail do
           <span class="sr-only">, {looking_at(ids, @agents)}</span>
         </span>
       </p>
+      <%!-- What is being used, at a glance, the same on every screen. The
+      week of inference is a bar (it runs down and does not come back till
+      the week turns): a box per account, the figure beside it. The machine
+      is three dials (they rise and fall): one way in to its page. --%>
+      <.link
+        id="usage-inference"
+        navigate="/accounts"
+        title={"Inference this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
+        aria-current={@active == "accounts" && "page"}
+        class={[row_class(@active == "accounts"), "gap-2"]}
+      >
+        <.usage_icon kind="Inference" />
+        <span class="sr-only">Inference this week</span>
+        <.week_stack accounts={@accounts} class="min-w-0 flex-1" />
+        <span class="w-9 flex-none text-right text-meta tabular-nums">
+          {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
+        </span>
+      </.link>
       <.link
         :if={@machine}
+        id="usage-machine"
         navigate={"/machines/" <> @machine.id}
         title="This machine: its CPU, memory and disk over the last half hour"
-        class={[row_class(@active == "machines"), "mb-1 grid grid-cols-3 gap-3"]}
+        aria-current={@active == "machines" && "page"}
+        class={[row_class(@active == "machines"), "justify-between gap-2"]}
       >
-        <.machine_meter :for={{label, used} <- machine_meters(@machine)} label={label} used={used} />
+        <.dial :for={{label, used} <- machine_meters(@machine)} label={label} used={used} />
       </.link>
-      <div class="flex items-center gap-1 pr-1">
-        <.link
-          navigate="/accounts"
-          title="Accounts, and how much of the week each has left"
-          aria-current={@active == "accounts" && "page"}
-          class={[row_class(@active == "accounts"), "min-w-0 flex-1 gap-3"]}
+      <%!-- You, then what is yours to set: sound on this device, settings. --%>
+      <div class="mt-2 flex items-center gap-1 border-t border-black/5 px-1 pt-2 dark:border-white/10">
+        <a
+          :if={@me}
+          href="/hello"
+          data-shell="sheet"
+          title={"You are " <> @me <> ". Change your name"}
+          class={[row_class(false), "min-w-0 flex-1 gap-2 !px-2"]}
         >
-          <%!-- The week across the accounts, calm: used, then left, a box
-          an account in each. --%>
-          <.week_stack accounts={@accounts} class="w-20 flex-none" />
-          <span class={["truncate text-meta", quiet_class()]}>
-            {week_used(@accounts) || "Accounts"}
-          </span>
+          <.you_face me={@me} />
+          <span class="truncate text-meta">{@me}</span>
+        </a>
+        <span :if={!@me} class="flex-1" />
+        <.link
+          navigate="/"
+          data-shell="push"
+          title="Home: everything that is not an agent"
+          aria-label="Loopyard"
+          aria-current={@active == "home" && "page"}
+          class={[
+            "focus-ring tap-target inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg md:h-8 md:w-8",
+            hover_class()
+          ]}
+        >
+          <Brand.mark class="h-5 w-5" />
         </.link>
         <%!-- Aural is hidden while it is not ready; its page is still at /aural. --%>
         <button
           type="button"
-          id="sound"
+          id={@sound_id}
           phx-hook="Sound"
           phx-update="ignore"
           aria-pressed="false"
           title="Sound: a chime when an agent finishes, needs you or is in trouble"
           class={[
-            "focus-ring tap-target inline-flex h-8 w-8 items-center justify-center rounded-lg aria-pressed:text-brand-iris dark:aria-pressed:text-brand-iris-bright",
+            "focus-ring tap-target inline-flex h-11 w-11 items-center justify-center rounded-lg md:h-8 md:w-8 aria-pressed:text-brand-iris dark:aria-pressed:text-brand-iris-bright",
             quiet_class(),
             hover_class()
           ]}
@@ -166,37 +186,66 @@ defmodule LoopyardWeb.UI.Rail do
           </svg>
           <span data-word class="sr-only">Sound off</span>
         </button>
-        <.you me={@me} />
+        <.link
+          id="settings"
+          navigate="/settings"
+          data-shell="push"
+          title="Settings"
+          aria-label="Settings"
+          class={[
+            "focus-ring tap-target inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg md:h-8 md:w-8",
+            quiet_class(),
+            hover_class()
+          ]}
+        >
+          <.gear_icon class="h-5 w-5" />
+        </.link>
       </div>
     </div>
     """
   end
 
+  attr :me, :string, required: true
+
+  defp you_face(assigns) do
+    ~H"""
+    <span
+      aria-hidden="true"
+      class={[
+        "inline-flex h-7 w-7 flex-none items-center justify-center rounded-full text-meta font-semibold uppercase",
+        inset_class(),
+        tone_class(:live)
+      ]}
+    >
+      {String.first(@me)}
+    </span>
+    """
+  end
+
+  attr :switcher, :boolean,
+    default: false,
+    doc: "a phone's page of agents: targets sized for a finger"
+
+  slot :inner_block, required: true, doc: "how the agents are listed"
+
   @doc """
-  The top of the column beside an agent: Loopyard's mark, which leads home
-  (the control plane, a page without this column), and a new agent.
+  The top of the column, the same on every screen: how the agents are
+  listed, and a new one. Nothing else: the way home and everything that is
+  not an agent is at the foot.
   """
   def rail_head(assigns) do
     ~H"""
-    <div class="flex h-12 flex-none items-center pl-1 pr-1">
-      <.link
-        navigate="/"
-        title="Home"
-        aria-label="Home"
-        class={[
-          "focus-ring tap-target inline-flex h-8 w-8 items-center justify-center rounded-lg",
-          hover_class()
-        ]}
-      >
-        <Brand.mark class="h-5 w-5" />
-      </.link>
-      <span class="ml-auto" />
+    <div class={[
+      "flex flex-none items-center gap-2 pl-3 pr-1",
+      if(@switcher, do: "h-14", else: "h-12")
+    ]}>
+      <div class="min-w-0 flex-1">{render_slot(@inner_block)}</div>
       <.icon_link
-        id="rail-new-agent"
+        id={if @switcher, do: "new-agent", else: "rail-new-agent"}
         to="/agents/new"
         label="New agent"
         icon={:plus}
-        small
+        small={!@switcher}
         data-shell="sheet"
         data-shell-toolbar
       />

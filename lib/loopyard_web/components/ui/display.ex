@@ -582,6 +582,84 @@ defmodule LoopyardWeb.UI.Display do
   def used_tone(used) when used >= 0.75, do: :warn
   def used_tone(_used), do: :good
 
+  attr :parts, :list,
+    required: true,
+    doc: "one share (0 to 1, or nil when not read) per part of the whole"
+
+  attr :label, :string, required: true
+  attr :title, :string, default: nil
+  attr :class, :any, default: nil
+  slot :inner_block, doc: "what sits in its middle (an icon); the figure when empty"
+
+  @doc """
+  A ring to take in at a glance: what is used of a whole, in the stronger
+  shade on a lighter track, the figure in its middle. A whole made of parts
+  (the week across three accounts) is a ring of that many arcs, each filled
+  as far as its own part is used. Calm: no warning colours, and it moves
+  only when the figure does.
+  """
+  def ring(assigns) do
+    parts = assigns.parts
+    n = max(length(parts), 1)
+    gap = if n > 1, do: 3.0, else: 0.0
+    span = 100 / n
+
+    arcs =
+      for {used, i} <- Enum.with_index(parts) do
+        len = span - gap
+        %{start: i * span + gap / 2, len: len, fill: len * min(used || 0, 1)}
+      end
+
+    known = Enum.reject(parts, &is_nil/1)
+    share = if known != [], do: Enum.sum(known) / length(known)
+    assigns = assign(assigns, arcs: arcs, share: share && percent(share))
+
+    ~H"""
+    <span
+      class={["relative inline-flex aspect-square items-center justify-center", @class]}
+      role="meter"
+      aria-label={@title || @label}
+      aria-valuemin="0"
+      aria-valuemax="100"
+      aria-valuenow={@share}
+    >
+      <svg class="absolute inset-0 h-full w-full -rotate-90" viewBox="0 0 36 36" aria-hidden="true">
+        <circle
+          :for={arc <- @arcs}
+          cx="18"
+          cy="18"
+          r="15.5"
+          fill="none"
+          stroke-width="3.5"
+          pathLength="100"
+          class="stroke-black/10 dark:stroke-white/15"
+          stroke-dasharray={"#{fmt(arc.len)} #{fmt(100 - arc.len)}"}
+          stroke-dashoffset={fmt(-arc.start)}
+        />
+        <circle
+          :for={arc <- @arcs}
+          :if={arc.fill > 0}
+          cx="18"
+          cy="18"
+          r="15.5"
+          fill="none"
+          stroke-width="3.5"
+          pathLength="100"
+          class="stroke-neutral-500 transition-[stroke-dasharray] duration-700 dark:stroke-neutral-300"
+          stroke-dasharray={"#{fmt(arc.fill)} #{fmt(100 - arc.fill)}"}
+          stroke-dashoffset={fmt(-arc.start)}
+        />
+      </svg>
+      <span :if={@inner_block != []} class="relative">{render_slot(@inner_block)}</span>
+      <span :if={@inner_block == []} class="relative text-meta tabular-nums leading-none">
+        {if @share, do: @share, else: "–"}
+      </span>
+    </span>
+    """
+  end
+
+  defp fmt(x), do: :erlang.float_to_binary(x * 1.0, decimals: 2)
+
   attr :accounts, :list, required: true, doc: "every account there is"
   attr :class, :any, default: nil
 
