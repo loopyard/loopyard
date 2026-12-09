@@ -541,7 +541,7 @@ defmodule LoopyardWeb.UI.Display do
         </span>
       </p>
       <div
-        class="mt-1.5 h-1.5 overflow-hidden bg-black/10 dark:bg-white/15"
+        class="mt-1 h-1.5 overflow-hidden bg-black/10 dark:bg-white/15"
         role="meter"
         aria-label={window_name(@window.name) <> " used"}
         aria-valuemin="0"

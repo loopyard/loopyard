@@ -1488,16 +1488,16 @@ defmodule LoopyardWeb.AgentLive do
               </:trail>
             </.row>
           </.rows>
-          <div :if={@windows != []} class="space-y-3 px-3 pt-3">
+          <div :if={@windows != []} class="space-y-2 px-3 pt-2">
             <.meter :for={window <- windows_in_order(@windows)} window={window} />
           </div>
-          <.note :if={@used} small quiet class="px-3 pt-3">{@used}</.note>
+          <.note :if={@used} small quiet class="px-3 pt-2">{@used}</.note>
           <.link
             :if={length(@accounts) > 1}
             navigate={~p"/accounts"}
             title="Every account, and what each has used of its week"
             class={[
-              "focus-ring mt-3 flex min-h-11 items-center gap-3 rounded-lg px-3 text-meta",
+              "focus-ring mt-1 flex min-h-11 items-center gap-3 rounded-lg px-3 text-meta",
               hover_class()
             ]}
           >
