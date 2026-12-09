@@ -234,7 +234,9 @@ defmodule LoopyardWeb.UI.Rail do
   def list_head(assigns) do
     ~H"""
     <div class="box-content flex h-6 items-center pb-0.5 pl-3 pr-1">
-      <h2 class="placard min-w-0 flex-1 truncate">{@label}</h2>
+      <%!-- A group's name as it was typed, not in capitals: set apart by its
+      weight and its quieter ink, as a system sidebar's headings are. --%>
+      <h2 class={["min-w-0 flex-1 truncate text-meta font-semibold", quiet_class()]}>{@label}</h2>
       {render_slot(@action)}
     </div>
     """

@@ -29,6 +29,12 @@
     --t-hero: 24px;
   }
 }
+/* The column of agents, beside a page: its words a touch larger than a
+ * label's elsewhere (13 read as too small for names one scans all day), in
+ * one place so the whole column moves together. */
+@media (min-width: 768px) {
+  nav[aria-label="Agents"] { --t-meta: 14px; }
+}
 
 /* Inheritance lands on the scale, and every figure on the page takes one
  * width per digit, so numbers line up without a class of their own. */
