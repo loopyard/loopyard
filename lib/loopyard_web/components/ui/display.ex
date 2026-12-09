@@ -612,6 +612,33 @@ defmodule LoopyardWeb.UI.Display do
   def used_tone(used) when used >= 0.75, do: :warn
   def used_tone(_used), do: :good
 
+  attr :id, :string, default: nil
+  attr :title, :string, required: true, doc: "what is not here yet, plainly"
+  slot :inner_block, required: true, doc: "what this place is for, in a sentence or two"
+  slot :try, doc: "words to say to an agent that would put something here"
+  slot :action, doc: "the one next step, as a button or link"
+
+  @doc """
+  A place with nothing in it yet. It never just says so: it says what the
+  place is for, and gives the one thing to do next (words to say to an
+  agent, or a button), so nobody is left standing. The same on every page.
+  """
+  def empty(assigns) do
+    ~H"""
+    <div id={@id} data-empty class="max-w-xl px-3 py-6">
+      <h2 class="text-lead font-semibold">{@title}</h2>
+      <div class={["pt-2 text-body", quiet_class()]}>{render_slot(@inner_block)}</div>
+      <div :if={@try != []} class="pt-5">
+        <p class="placard">Try saying to an agent</p>
+        <p class={["mt-2 rounded-lg px-4 py-3 text-body", inset_class()]}>
+          {render_slot(@try)}
+        </p>
+      </div>
+      <div :if={@action != []} class="flex flex-wrap gap-2 pt-5">{render_slot(@action)}</div>
+    </div>
+    """
+  end
+
   attr :parts, :list,
     required: true,
     doc: "one share (0 to 1, or nil when not read) per part of the whole"

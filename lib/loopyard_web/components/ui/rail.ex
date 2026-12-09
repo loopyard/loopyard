@@ -10,30 +10,11 @@ defmodule LoopyardWeb.UI.Rail do
   import LoopyardWeb.UI, only: [icon_link: 1]
 
   import LoopyardWeb.UI.Display,
-    only: [gear_icon: 1, week_used: 1, week_used_share: 1, week_stack: 1, ring: 1]
+    only: [gear_icon: 1, week_used: 1, week_used_share: 1, week_stack: 1]
 
   import LoopyardWeb.UI.Look
 
   alias LoopyardWeb.Presence
-
-  attr :label, :string, required: true
-  attr :used, :any, required: true, doc: "a share, 0 to 1, or nil when not read"
-
-  # One of the machine's dials: what it is drawn in its middle, how full
-  # beneath.
-  defp dial(assigns) do
-    ~H"""
-    <span class="flex items-center gap-2" title={@label}>
-      <.ring parts={[@used]} label={@label} class="w-8 flex-none">
-        <.usage_icon kind={@label} />
-      </.ring>
-      <span class="text-meta tabular-nums">
-        <span class="sr-only">{@label}</span>
-        {if @used, do: "#{round(@used * 100)}%", else: "–"}
-      </span>
-    </span>
-    """
-  end
 
   attr :kind, :string, required: true
 
@@ -69,21 +50,6 @@ defmodule LoopyardWeb.UI.Rail do
     """
   end
 
-  # How full the machine is, each a share: CPU from what its processes take
-  # (else its load) over its cores, memory held, disk written.
-  defp machine_meters(m) do
-    cpu =
-      cond do
-        m.cpus && m.cpu -> min(m.cpu / 100 / m.cpus, 1.0)
-        m.cpus && m.load -> min(m.load / m.cpus, 1.0)
-        true -> nil
-      end
-
-    mem = m.mem_total_kb && m.mem_used_kb && m.mem_used_kb / m.mem_total_kb
-    disk = m.disk_total_kb && m.disk_free_kb && 1 - m.disk_free_kb / m.disk_total_kb
-    [{"CPU", cpu}, {"Memory", mem}, {"Disk", disk}]
-  end
-
   attr :me, :any, default: nil, doc: "the name this browser goes by"
   attr :people, :list, required: true, doc: "who has Loopyard open, and the agents each is on"
   attr :agents, :list, required: true
@@ -113,87 +79,33 @@ defmodule LoopyardWeb.UI.Rail do
           <span class="sr-only">, {looking_at(ids, @agents)}</span>
         </span>
       </p>
-      <%!-- What is being used, at a glance, the same on every screen. The
-      week of inference is a bar (it runs down and does not come back till
-      the week turns): a box per account, the figure beside it. The machine
-      is three dials (they rise and fall): one way in to its page. --%>
-      <.link
-        id="usage-inference"
-        navigate="/accounts"
-        data-shell="push"
-        title={"Inference this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
-        aria-current={@active == "accounts" && "page"}
-        class={[row_class(@active == "accounts"), "gap-2"]}
-      >
-        <.usage_icon kind="Inference" />
-        <span class="sr-only">Inference this week</span>
-        <.week_stack accounts={@accounts} class="min-w-0 flex-1" />
-        <span class="w-9 flex-none text-right text-meta tabular-nums">
-          {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
-        </span>
-      </.link>
-      <.link
-        :if={@machine}
-        id="usage-machine"
-        navigate={"/machines/" <> @machine.id}
-        data-shell="push"
-        title="This machine: its CPU, memory and disk over the last half hour"
-        aria-current={@active == "machines" && "page"}
-        class={[row_class(@active == "machines"), "justify-between gap-2"]}
-      >
-        <.dial :for={{label, used} <- machine_meters(@machine)} label={label} used={used} />
-      </.link>
-      <%!-- You, then what is yours to set: sound on this device, settings. --%>
-      <div class="mt-2 flex items-center gap-1 border-t border-black/5 px-1 pt-2 dark:border-white/10">
-        <a
-          :if={@me}
-          href="/hello"
-          data-shell="sheet"
-          title={"You are " <> @me <> ". Change your name"}
-          class={[row_class(false), "min-w-0 flex-1 gap-2 !px-2"]}
-        >
-          <.you_face me={@me} />
-          <span class="truncate text-meta">{@me}</span>
-        </a>
-        <span :if={!@me} class="flex-1" />
+      <%!-- One line, the same on every screen: the week of inference across
+      the accounts (a box per account, the figure beside it), and one door
+      to everything that is not an agent: accounts, machines, ports, sound,
+      your name. A foot with dials, a name and three icons was read as noise. --%>
+      <div class="flex items-center gap-1">
         <.link
-          navigate="/"
+          id="usage-inference"
+          navigate="/accounts"
           data-shell="push"
-          title="Home: everything that is not an agent"
-          aria-label="Loopyard"
-          aria-current={@active == "home" && "page"}
-          class={[
-            "focus-ring tap-target inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg md:h-8 md:w-8",
-            hover_class()
-          ]}
+          title={"Inference this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
+          aria-current={@active == "accounts" && "page"}
+          class={[row_class(@active == "accounts"), "min-w-0 flex-1 gap-2"]}
         >
-          <Brand.mark class="h-5 w-5" />
+          <.usage_icon kind="Inference" />
+          <span class="sr-only">Inference this week</span>
+          <.week_stack accounts={@accounts} class="min-w-0 flex-1" />
+          <span class="w-9 flex-none text-right text-meta tabular-nums">
+            {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
+          </span>
         </.link>
-        <%!-- Aural is hidden while it is not ready; its page is still at /aural. --%>
-        <button
-          type="button"
-          id={@sound_id}
-          phx-hook="Sound"
-          phx-update="ignore"
-          aria-pressed="false"
-          title="Sound: a chime when an agent finishes, needs you or is in trouble"
-          class={[
-            "focus-ring tap-target inline-flex h-11 w-11 items-center justify-center rounded-lg md:h-8 md:w-8 aria-pressed:text-brand-iris dark:aria-pressed:text-brand-iris-bright",
-            quiet_class(),
-            hover_class()
-          ]}
-        >
-          <svg class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-            <path d="M9.4 3.3a.75.75 0 0 1 1.1.7v12a.75.75 0 0 1-1.2.6L5.4 13.5H3.5A1.5 1.5 0 0 1 2 12V8a1.5 1.5 0 0 1 1.5-1.5h1.9l4-3.2Zm3.9 3.4a.75.75 0 0 1 1 0 4.6 4.6 0 0 1 0 6.6.75.75 0 1 1-1-1.1 3.1 3.1 0 0 0 0-4.4.75.75 0 0 1 0-1.1Z" />
-          </svg>
-          <span data-word class="sr-only">Sound off</span>
-        </button>
         <.link
           id="settings"
           navigate="/settings"
           data-shell="push"
-          title="Settings"
+          title="Settings: accounts, machines, ports, sound, your name"
           aria-label="Settings"
+          aria-current={@active == "settings" && "page"}
           class={[
             "focus-ring tap-target inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg md:h-8 md:w-8",
             quiet_class(),
@@ -207,20 +119,32 @@ defmodule LoopyardWeb.UI.Rail do
     """
   end
 
-  attr :me, :string, required: true
+  attr :id, :string, default: "sound"
 
-  defp you_face(assigns) do
+  @doc """
+  Sound on this device: a chime when an agent finishes, needs you or is in
+  trouble. The Sound hook keeps its state on the button.
+  """
+  def sound_toggle(assigns) do
     ~H"""
-    <span
-      aria-hidden="true"
+    <button
+      type="button"
+      id={@id}
+      phx-hook="Sound"
+      phx-update="ignore"
+      aria-pressed="false"
+      title="Sound: a chime when an agent finishes, needs you or is in trouble"
       class={[
-        "inline-flex h-7 w-7 flex-none items-center justify-center rounded-full text-meta font-semibold uppercase",
-        inset_class(),
-        tone_class(:live)
+        "focus-ring tap-target inline-flex h-11 items-center gap-2 rounded-lg px-3 text-meta aria-pressed:text-brand-iris dark:aria-pressed:text-brand-iris-bright",
+        quiet_class(),
+        hover_class()
       ]}
     >
-      {String.first(@me)}
-    </span>
+      <svg class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+        <path d="M9.4 3.3a.75.75 0 0 1 1.1.7v12a.75.75 0 0 1-1.2.6L5.4 13.5H3.5A1.5 1.5 0 0 1 2 12V8a1.5 1.5 0 0 1 1.5-1.5h1.9l4-3.2Zm3.9 3.4a.75.75 0 0 1 1 0 4.6 4.6 0 0 1 0 6.6.75.75 0 1 1-1-1.1 3.1 3.1 0 0 0 0-4.4.75.75 0 0 1 0-1.1Z" />
+      </svg>
+      <span data-word>Sound off</span>
+    </button>
     """
   end
 
@@ -268,7 +192,9 @@ defmodule LoopyardWeb.UI.Rail do
   @doc "The agents under their headings."
   def agent_list(assigns) do
     ~H"""
-    <section :for={{group, agents} <- @sections} class="pt-4">
+    <%!-- A heading belongs to the agents under it: close to them, with more
+    room above it than between it and its first agent. --%>
+    <section :for={{group, agents} <- @sections} class="pt-6 first:pt-3">
       <.list_head label={if @add and group == "", do: "Agents", else: group}>
         <:action :if={@add}>
           <.icon_link
@@ -307,7 +233,7 @@ defmodule LoopyardWeb.UI.Rail do
   """
   def list_head(assigns) do
     ~H"""
-    <div class="box-content flex h-6 items-center pb-1.5 pl-3 pr-1">
+    <div class="box-content flex h-6 items-center pb-0.5 pl-3 pr-1">
       <h2 class="placard min-w-0 flex-1 truncate">{@label}</h2>
       {render_slot(@action)}
     </div>
@@ -333,7 +259,7 @@ defmodule LoopyardWeb.UI.Rail do
       data-drop-agent={@agent.id}
       class={[
         row_class(@on),
-        "gap-3 py-1.5 data-[over]:ring-2 data-[over]:ring-inset data-[over]:ring-brand-iris/50"
+        "gap-3 py-1.5 md:py-1 data-[over]:ring-2 data-[over]:ring-inset data-[over]:ring-brand-iris/50"
       ]}
     >
       <%!-- Files dropped on the row go to this agent's message box: the
@@ -342,7 +268,8 @@ defmodule LoopyardWeb.UI.Rail do
       <%!-- The mark holds the icons' column, so the names fall on one line down the page. --%>
       <.agent_mark tone={tone} />
       <span class="min-w-0 flex-1">
-        <span class="block truncate leading-5">{@agent.name}</span>
+        <%!-- The names are a sidebar's size, as the system's are (on a phone that size is the body's). --%>
+        <span class="block truncate text-meta leading-5">{@agent.name}</span>
         <span class={["block truncate text-meta leading-4", quiet_class()]}>
           {doing}
         </span>

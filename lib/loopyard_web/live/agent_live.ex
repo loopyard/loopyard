@@ -1259,6 +1259,7 @@ defmodule LoopyardWeb.AgentLive do
                       data-state="idle"
                       data-label-start="Dictate"
                       data-label-stop="Stop dictating"
+                      data-label-app="Dictate in the Loopyard app"
                       aria-label="Dictate"
                       aria-pressed="false"
                       hidden
@@ -1277,7 +1278,7 @@ defmodule LoopyardWeb.AgentLive do
                       >
                         <rect x="9" y="3" width="6" height="11" rx="3" />
                         <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
-                        <path class="mic-slash" d="M3.5 3.5l17 17" />
+                        <path data-mic-slash d="M3.5 3.5l17 17" />
                       </svg>
                     </button>
                     <%!-- Which microphone hears (mic_picker.js): shown where the
@@ -1530,15 +1531,22 @@ defmodule LoopyardWeb.AgentLive do
         class={@at == "panel" && !@lone && "xl:hidden"}
       >
         <div data-pool>
-          <.rows>
-            <.row navigate={~p"/accounts/#{@account.id}"} data-shell="push" chevron>
-              <span class="block truncate capitalize">{@account.name}</span>
-              <:trail>
-                <span :if={Accounts.out?(@account)} class="whitespace-nowrap text-meta">Out</span>
-              </:trail>
-            </.row>
-          </.rows>
-          <div :if={@windows != []} class="space-y-2 px-3 pt-2">
+          <%!-- Which account, said plainly on one line; it leads to that
+          account's page. Not a box of its own: the bars are the news. --%>
+          <.link
+            navigate={~p"/accounts/#{@account.id}"}
+            data-shell="push"
+            title={"The account this agent draws on: " <> @account.name}
+            class={[
+              "focus-ring -mt-1 flex min-h-9 items-center gap-2 rounded-lg px-3 text-meta",
+              hover_class()
+            ]}
+          >
+            <span class="min-w-0 flex-1 truncate capitalize">{@account.name}</span>
+            <span :if={Accounts.out?(@account)} class="whitespace-nowrap">Out</span>
+            <span aria-hidden="true" class={faint_class()}>›</span>
+          </.link>
+          <div :if={@windows != []} class="space-y-2 px-3 pt-1">
             <.meter :for={window <- windows_in_order(@windows)} window={window} />
           </div>
           <.note :if={@used} small quiet class="px-3 pt-2">{@used}</.note>

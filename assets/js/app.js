@@ -672,6 +672,23 @@ window.liveSocket = liveSocket
 
 // A row of things to swipe through (`#look`) opens on the one asked for.
 addEventListener("loopyard:show", e => e.target.scrollIntoView({inline: "center", block: "nearest"}))
+// With a pointer or keys there is no swiping: its arrows, and the arrow
+// keys, go one along; Escape closes it.
+const lookStep = step => {
+  const look = document.getElementById("look")
+  if (look) look.scrollBy({left: step * look.clientWidth, behavior: "smooth"})
+}
+addEventListener("click", e => {
+  const b = e.target.closest?.("[data-look-step]")
+  if (b) lookStep(Number(b.dataset.lookStep))
+})
+addEventListener("keydown", e => {
+  if (!document.getElementById("look") || e.target.closest?.("input, textarea, select, [contenteditable]")) return
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  if (e.key === "ArrowLeft") lookStep(-1)
+  else if (e.key === "ArrowRight") lookStep(1)
+  else if (e.key === "Escape") document.getElementById("close-turn")?.click()
+})
 
 // Share (`data-share`) sends the picture in view: the row is swiped without
 // the server hearing of it, so the link is pointed there as it is clicked.

@@ -239,7 +239,7 @@ defmodule LoopyardWeb.PagesTest do
     # Its top: the mark leads home, a new agent opens as a sheet. Its foot,
     # as on a wide screen: the week, the machine, you, the settings.
     assert has_element?(rail, ~s|a#settings[href="/settings"][data-shell="push"]|)
-    assert has_element?(rail, ~s|a[href="/"][aria-label="Loopyard"][data-shell="push"]|)
+    assert has_element?(rail, ~s|a#settings[href="/settings"][data-shell="push"]|)
     assert has_element?(rail, ~s|a#new-agent[href="/agents/new"][data-shell="sheet"]|)
     assert has_element?(rail, ~s|a[href="/accounts"] [role=meter]|)
     refute has_element?(rail, "#sound")
@@ -294,14 +294,19 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, column, _html} = live(conn, "/agents")
     assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/agents/#{other.id}"]|)
     assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/agents/#{one.id}"]|)
-    assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/"][aria-label="Loopyard"]|)
+
+    assert has_element?(
+             column,
+             ~s|nav[aria-label=Agents] a[href="/settings"][aria-label="Settings"]|
+           )
+
     refute has_element?(column, ~s|nav[aria-label=Agents] a[href="/fleet"]|)
 
     # Beside an agent the column is what it is everywhere: the agents, and
     # the way home up top, and at its foot the week as the way to the accounts.
     beside = find_live_child(view, "rail")
     assert has_element?(beside, ~s|a[href="/agents/#{other.id}"]|)
-    assert has_element?(beside, ~s|a[href="/"][aria-label="Loopyard"]|)
+    assert has_element?(beside, ~s|a[href="/settings"][aria-label="Settings"]|)
     refute has_element?(beside, ~s|a[href="/fleet"]|)
     assert has_element?(beside, ~s|a[href="/accounts"] [role=meter]|)
     assert has_element?(beside, ~s|a#rail-new-agent[href="/agents/new"][data-shell="sheet"]|)
@@ -355,7 +360,7 @@ defmodule LoopyardWeb.PagesTest do
   test "the ports page says how ports get there, then lists one that opens it; so does its agent's page",
        %{conn: conn} = ctx do
     {:ok, view, html} = live(conn, "/ports")
-    assert html =~ "An agent registers a dev server it starts"
+    assert html =~ "No ports open yet" and html =~ "Start the dev server and open a port for it."
     assert html =~ "as open as Loopyard itself"
     assert has_element?(view, ~s|a[href="/ports"]|)
 
@@ -429,7 +434,7 @@ defmodule LoopyardWeb.PagesTest do
 
     # It goes when its agent's process does.
     :ok = Agents.stop(agent.id)
-    shows(view, "An agent registers a dev server it starts")
+    shows(view, "No ports open yet")
     shows(one, "Loopyard is not serving a port here now")
     eventually(fn -> not has_element?(page, "#side-ports") end, "the agent's ports going")
   end

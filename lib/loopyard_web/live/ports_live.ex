@@ -52,18 +52,26 @@ defmodule LoopyardWeb.PortsLive do
   def render(assigns) do
     ~H"""
     <.shell active={:ports} socket={@socket} me={assigns[:me]} flash={@flash} title="Ports" tabs>
-      <:sub>
+      <:sub :if={@ports != []}>
         <.note class="pt-1">
           Each opens an agent's dev server through Loopyard, from wherever this page opens.
           They are as open as Loopyard itself: whoever can reach this page can reach them.
         </.note>
       </:sub>
-      <div :if={@ports == []} class="max-w-2xl px-3">
-        <.note>
-          An agent registers a dev server it starts, and Loopyard gives it a port of its own here.
-          Agents started by an older runner cannot, until that runner is started again.
-        </.note>
-      </div>
+      <.empty :if={@ports == []} id="ports-empty" title="No ports open yet">
+        When an agent starts a dev server (a web app, a docs site, a preview), Loopyard gives
+        it an address here. Open it from your phone or any browser that can reach Loopyard and
+        see what the agent is building while it builds it.
+        <span class="block pt-2">
+          A port is as open as Loopyard itself: whoever can reach this page can reach it.
+        </span>
+        <:try>Start the dev server and open a port for it.</:try>
+        <:action>
+          <.link navigate={~p"/agents/new"} data-shell="sheet" class={button_class()}>
+            New agent
+          </.link>
+        </:action>
+      </.empty>
       <.tiles :if={@ports != []} id="ports">
         <.port_tile
           :for={port <- @ports}

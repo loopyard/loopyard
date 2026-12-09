@@ -73,6 +73,23 @@ defmodule LoopyardWeb.SettingsLive do
           <:trail><span class={["text-meta", quiet_class()]}>{@facts[key]}</span></:trail>
         </.row>
       </.rows>
+      <%!-- What is this device's and this person's own: the chime, the name. --%>
+      <.section label="On this device">
+        <div class="flex flex-wrap items-center gap-2 px-1">
+          <LoopyardWeb.UI.Rail.sound_toggle id="sound" />
+          <a
+            :if={assigns[:me]}
+            href="/hello"
+            data-shell="sheet"
+            class={[
+              "focus-ring inline-flex h-11 items-center rounded-lg px-3 text-meta",
+              hover_class()
+            ]}
+          >
+            You are {assigns[:me]}. Change your name
+          </a>
+        </div>
+      </.section>
     </.shell>
     """
   end

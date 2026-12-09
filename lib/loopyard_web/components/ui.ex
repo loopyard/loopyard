@@ -132,13 +132,9 @@ defmodule LoopyardWeb.UI do
           ]}>
             <div class={@narrow && "max-w-2xl"}>
               <.flash_line flash={@flash} />
-              <%!-- The native app pushed this page, so its bar's ‹ is the way
-              back already (`data-shell-chrome`). --%>
-              <p :if={@back} data-shell-chrome="back" class="px-3 pb-2 text-meta">
-                <.link navigate={@back} class={[quiet_class(), "hover:underline"]}>
-                  ‹ {@back_label}
-                </.link>
-              </p>
+              <%!-- No link back drawn in the page: it named one place, and was
+              wrong whenever the reader had come from another. The browser's
+              back and the app's own ‹ go where the reader really was. --%>
               <%!-- In the app's wide window (a Mac's) the toolbar says the
               title, so the page does not say it again (`page-head`, app.css). --%>
               <.place_tabs :if={@tabs} active={@active} me={@me}>
@@ -387,8 +383,7 @@ defmodule LoopyardWeb.UI do
   slot :side, doc: "a column on the right, on a wide screen: about what is in the middle"
 
   slot :detail,
-    doc:
-      "one thing from the middle, opened: the right column on a wide screen, the whole screen on a small one"
+    doc: "one thing from the middle, opened: laid over the whole page"
 
   slot :mark,
     doc: "before the title: the thing's state as a mark, as its row in the column has it"
@@ -590,12 +585,14 @@ defmodule LoopyardWeb.UI do
         </div>
       </aside>
       <.drawer_tab :if={@present != "sheet"} />
-      <%!-- Drawn once: laid over the page on a small screen, a column of its
-      own on a wide one, in the right column's place. --%>
+      <%!-- Laid over the whole page on every screen: a thing opened to look
+      at takes all the room there is (a picture as large as the window), and
+      closing it is back where you were. It was a narrow right column on a
+      wide screen, where a picture had to be pinched to be seen. --%>
       <section
         :if={@detail != []}
         id="detail"
-        class="absolute inset-0 z-40 flex flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade pb-bar safe-area-top xl:static xl:z-auto xl:w-[32rem] xl:flex-none dark:bg-brand-ink-raised"
+        class="absolute inset-0 z-40 flex flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade pb-bar safe-area-top dark:bg-brand-ink-raised"
       >
         {render_slot(@detail)}
       </section>
