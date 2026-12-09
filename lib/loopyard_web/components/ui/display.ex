@@ -525,15 +525,15 @@ defmodule LoopyardWeb.UI.Display do
 
   @doc """
   One limit window of an account: what is left of it, as a battery is read
-  (the bar is filled as far as is left), and when it starts again. The rail's
+  (the bar is filled as far as is used), and when it starts again. The rail's
   foot says the week the same way.
   """
   def meter(assigns) do
     ~H"""
     <.reading
       label={String.capitalize(window_name(@window.name))}
-      value={"#{percent(1 - @window.used)}% left" <> if(until(@window.resets_at), do: " · resets " <> until(@window.resets_at), else: "")}
-      used={1 - @window.used}
+      value={"#{percent(@window.used)}% used" <> if(until(@window.resets_at), do: " · resets " <> until(@window.resets_at), else: "")}
+      used={@window.used}
       tone={window_tone(@window)}
     />
     """
@@ -563,18 +563,24 @@ defmodule LoopyardWeb.UI.Display do
   end
 
   @doc "How much of the week is left across the accounts, 0 to 1, or nil before any is read."
-  def week_left_share(accounts) do
+  def week_used_share(accounts) do
     known = accounts |> pool_parts() |> Enum.filter(& &1.used)
-    if known != [], do: 1 - Enum.sum(Enum.map(known, & &1.used)) / length(known)
+    if known != [], do: Enum.sum(Enum.map(known, & &1.used)) / length(known)
   end
 
-  @doc "How much of the week is left across the accounts, in words, or nil before any is read."
-  def week_left(accounts) do
-    known = accounts |> pool_parts() |> Enum.filter(& &1.used)
-
-    if known != [],
-      do: "#{percent(1 - Enum.sum(Enum.map(known, & &1.used)) / length(known))}% left"
+  @doc "How much of the week is used across the accounts, in words, or nil before any is read."
+  def week_used(accounts) do
+    if share = week_used_share(accounts), do: "#{percent(share)}% used"
   end
+
+  @doc """
+  The tone of anything filled as it is used, the same on every bar: room,
+  then getting tight from three quarters, then nearly gone from nine tenths.
+  """
+  def used_tone(nil), do: nil
+  def used_tone(used) when used >= 0.9, do: :bad
+  def used_tone(used) when used >= 0.75, do: :warn
+  def used_tone(_used), do: :good
 
   attr :accounts, :list, required: true, doc: "every account there is"
   attr :class, :any, default: "h-5 w-5"
@@ -610,7 +616,7 @@ defmodule LoopyardWeb.UI.Display do
       role="img"
       aria-label={
         if @left,
-          do: "#{percent(@left)}% of the week left across #{@known} accounts",
+          do: "#{percent(1 - @left)}% of the week used across #{@known} accounts",
           else: "Accounts"
       }
     >
@@ -644,13 +650,12 @@ defmodule LoopyardWeb.UI.Display do
 
   attr :parts, :list, required: true, doc: "from `pool_parts/1`"
 
-  # What is left of the week, and a bar with one stretch per account filled
-  # as far as that account has left, as a battery is (and as every other
-  # reading of the week is).
+  # How much of the week is used, and a bar with one stretch per account
+  # filled as far as that account is used, as every bar is.
   defp pool_bar(assigns) do
     known = Enum.filter(assigns.parts, & &1.used)
-    left = known != [] && 1 - Enum.sum(Enum.map(known, & &1.used)) / length(known)
-    assigns = assign(assigns, left: left, known: length(known))
+    used = known != [] && Enum.sum(Enum.map(known, & &1.used)) / length(known)
+    assigns = assign(assigns, used: used, known: length(known))
 
     ~H"""
     <p class="flex items-baseline gap-3 px-3">
@@ -658,15 +663,15 @@ defmodule LoopyardWeb.UI.Display do
         The week, {length(@parts)} {if length(@parts) == 1, do: "account", else: "accounts"}
       </span>
       <span class="whitespace-nowrap text-meta">
-        {if @left, do: "#{percent(@left)}% left", else: "–"}
+        {if @used, do: "#{percent(@used)}% used", else: "–"}
       </span>
     </p>
     <div
       class="mx-3 mt-1.5 flex h-1.5 gap-0.5"
       role="img"
       aria-label={
-        if @left,
-          do: "#{percent(@left)}% of the week left across #{@known} accounts",
+        if @used,
+          do: "#{percent(@used)}% of the week used across #{@known} accounts",
           else: "Not read yet"
       }
     >
@@ -678,7 +683,7 @@ defmodule LoopyardWeb.UI.Display do
         <div
           :if={part.used}
           class={["h-full", lamp_class(part.tone)]}
-          style={"width: #{percent(1 - part.used)}%"}
+          style={"width: #{percent(part.used)}%"}
         >
         </div>
       </div>
@@ -732,7 +737,7 @@ defmodule LoopyardWeb.UI.Display do
             <span class={["whitespace-nowrap text-meta", part.out && tone_class(:bad)]}>
               {cond do
                 part.out -> "Out"
-                part.used -> "#{percent(1 - part.used)}% left"
+                part.used -> "#{percent(part.used)}% used"
                 true -> "Not read"
               end}
             </span>
@@ -1040,7 +1045,7 @@ defmodule LoopyardWeb.UI.Display do
     mine = Enum.filter(assigns.agents, &(&1.agent.account_id == assigns.row.account.id))
     week = Enum.find(assigns.row.windows, &(&1.name == "seven_day"))
     credit = Enum.find(assigns.row.windows, &(&1.name == "seven_day_overage_included"))
-    left = week && 1 - week.used
+    used = week && week.used
     statuses = Enum.map(mine, & &1.status)
 
     assigns =
@@ -1048,7 +1053,7 @@ defmodule LoopyardWeb.UI.Display do
         word: word,
         tone: tone,
         mine: mine,
-        left: left,
+        used: used,
         week: week,
         credit: credit,
         week_tone: if(week, do: window_tone(week)),
@@ -1080,28 +1085,28 @@ defmodule LoopyardWeb.UI.Display do
         <.state label={@word} tone={@tone} />
       </div>
 
-      <div :if={@left} class="mt-4">
+      <div :if={@used} class="mt-4">
         <p class="flex items-baseline gap-2">
           <span class={["text-hero font-semibold tabular-nums leading-none", tone_class(@week_tone)]}>
-            {percent(@left)}%
+            {percent(@used)}%
           </span>
           <span class={["text-meta", quiet_class()]}>
-            left this week{if until(@week.resets_at), do: " · resets " <> until(@week.resets_at)}
+            used this week{if until(@week.resets_at), do: " · resets " <> until(@week.resets_at)}
           </span>
         </p>
         <div
           class="mt-3 flex h-3 gap-1"
           role="meter"
-          aria-label="The week left"
+          aria-label="The week used"
           aria-valuemin="0"
           aria-valuemax="100"
-          aria-valuenow={percent(@left)}
+          aria-valuenow={percent(@used)}
         >
           <span
             :for={i <- 1..10}
             class={[
               "flex-1 rounded-sm",
-              if(i <= round(@left * 10),
+              if(i <= round(@used * 10),
                 do: lamp_class(@week_tone || :good),
                 else: "bg-black/10 dark:bg-white/15"
               )
@@ -1112,11 +1117,11 @@ defmodule LoopyardWeb.UI.Display do
       <p :if={@row.state == :refused} class="mt-4 text-body text-red-600 dark:text-red-400">
         {@row.account.check["error"]}
       </p>
-      <p :if={!@left and @row.state != :refused} class={["mt-4 text-body", quiet_class()]}>
+      <p :if={!@used and @row.state != :refused} class={["mt-4 text-body", quiet_class()]}>
         Asking Claude what it has left…
       </p>
       <p :if={@credit} class="mt-3 text-meta">
-        Usage credit · {percent(1 - @credit.used)}% left
+        Usage credit · {percent(@credit.used)}% used
       </p>
 
       <p class="mt-4 text-body">{@running}</p>

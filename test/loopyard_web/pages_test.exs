@@ -1317,7 +1317,7 @@ defmodule LoopyardWeb.PagesTest do
     # across them, and each a way to its own page. No list of what it runs as.
     {:ok, beside, html} = live(conn, "/agents/#{agent.id}")
     assert has_element?(beside, ~s|[data-pool] a[href="/accounts/#{ctx.b.id}"]|)
-    assert html =~ "50% left"
+    assert html =~ "50% used"
     assert html =~ "in use here"
     refute html =~ "Running as"
   end

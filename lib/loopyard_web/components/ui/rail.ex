@@ -8,7 +8,10 @@ defmodule LoopyardWeb.UI.Rail do
   use Phoenix.Component
 
   import LoopyardWeb.UI, only: [icon_link: 1, you: 1]
-  import LoopyardWeb.UI.Display, only: [gear_icon: 1, gauge: 1, week_left: 1, week_left_share: 1]
+
+  import LoopyardWeb.UI.Display,
+    only: [gear_icon: 1, gauge: 1, week_used: 1, week_used_share: 1, used_tone: 1]
+
   import LoopyardWeb.UI.Look
 
   alias LoopyardWeb.Presence
@@ -62,13 +65,7 @@ defmodule LoopyardWeb.UI.Rail do
   attr :used, :any, required: true, doc: "a share, 0 to 1, or nil when not known"
 
   defp machine_meter(assigns) do
-    tone =
-      cond do
-        is_nil(assigns.used) -> :quiet
-        assigns.used >= 0.9 -> :bad
-        assigns.used >= 0.75 -> :warn
-        true -> :good
-      end
+    tone = used_tone(assigns.used) || :quiet
 
     assigns = assign(assigns, tone: tone)
 
@@ -146,13 +143,13 @@ defmodule LoopyardWeb.UI.Rail do
           <%!-- What is left of the week, filled as a battery is: the same
           bar, read the same way, as each account's on its page. --%>
           <.gauge
-            used={week_left_share(@accounts)}
-            tone={:good}
-            label="The week left across accounts"
+            used={week_used_share(@accounts)}
+            tone={used_tone(week_used_share(@accounts)) || :good}
+            label="The week used across accounts"
             class="w-12 flex-none"
           />
           <span class={["truncate text-meta", quiet_class()]}>
-            {week_left(@accounts) || "Accounts"}
+            {week_used(@accounts) || "Accounts"}
           </span>
         </.link>
         <%!-- Aural is hidden while it is not ready; its page is still at /aural. --%>
