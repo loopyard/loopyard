@@ -1489,34 +1489,39 @@ defmodule LoopyardWeb.AgentLive do
     <div class={[if(@at == "panel", do: "px-3 md:px-6", else: "px-4"), "pb-8 pt-4"]}>
       <.section gutter>
         <div>
-          <%!-- Over the conversation the bar above already says the name and the state. --%>
-          <.heading :if={@at != "panel"} name={@agent.name}>
-            <.status status={@status} />
-          </.heading>
-          <%!-- One line, cut at the front: the end of a path is what tells
-          one folder from another. The whole of it is in the title. --%>
-          <p
-            class={["flex items-center gap-2 text-meta", quiet_class()]}
-            title={Agents.full_folder(@agent)}
-          >
-            <.folder_icon class="h-4 w-4" />
-            <span class="literal min-w-0 truncate text-left [direction:rtl]">
-              <bdi>{Agents.full_folder(@agent)}</bdi>
-            </span>
-          </p>
-          <p :if={@at != "panel"} data-runs-on class={["text-meta", quiet_class()]}>
-            {model_label(@models, @agent.model, @model_now)}
-            <span :if={@agent.effort || @effort_now}>
-              · {effort_label(@agent.effort, @effort_now)} effort
-            </span>
-          </p>
-          <%!-- What its process takes now, redrawn on its own (AgentVitalsLive). --%>
-          {@socket && @at != "panel" &&
-            live_render(@socket, LoopyardWeb.AgentVitalsLive,
-              id: "agent-vitals-" <> @id,
-              session: %{"id" => @id},
-              container: {:p, class: "text-meta " <> quiet_class()}
-            )}
+          <%!-- Over the conversation the bar above already says the name and
+          the state. Beside it, the name is the column's title and the state
+          stands under it in its own colour: the two things looked for first. --%>
+          <h2 :if={@at != "panel"} class="truncate text-title font-semibold">{@agent.name}</h2>
+          <p :if={@at != "panel"} class="pt-1"><.status status={@status} /></p>
+          <%!-- What it is, as a short list one can run an eye down: a word
+          for each fact, the fact beside it. --%>
+          <dl class={["space-y-1.5 text-meta", @at != "panel" && "pt-4"]}>
+            <div class="flex items-baseline gap-3" title={Agents.full_folder(@agent)}>
+              <dt class={["w-14 flex-none", quiet_class()]}>Folder</dt>
+              <%!-- Cut at the front: the end of a path is what tells one
+              folder from another. The whole of it is in the title. --%>
+              <dd class="literal min-w-0 flex-1 truncate text-left [direction:rtl]">
+                <bdi>{Agents.full_folder(@agent)}</bdi>
+              </dd>
+            </div>
+            <div :if={@at != "panel"} class="flex items-baseline gap-3">
+              <dt class={["w-14 flex-none", quiet_class()]}>Model</dt>
+              <dd data-runs-on class="min-w-0 flex-1 truncate">
+                {model_label(@models, @agent.model, @model_now)}
+                <span :if={@agent.effort || @effort_now}>
+                  · {effort_label(@agent.effort, @effort_now)} effort
+                </span>
+              </dd>
+            </div>
+            <%!-- What its process takes now, redrawn on its own (AgentVitalsLive). --%>
+            {@socket && @at != "panel" &&
+              live_render(@socket, LoopyardWeb.AgentVitalsLive,
+                id: "agent-vitals-" <> @id,
+                session: %{"id" => @id},
+                container: {:div, class: "empty:hidden"}
+              )}
+          </dl>
         </div>
       </.section>
 
@@ -1809,29 +1814,31 @@ defmodule LoopyardWeb.AgentLive do
         <%!-- Counted by kind, each named by what the agent said it was for;
         a long list shows five and folds the rest. --%>
         <div :for={{label, tasks} <- going_groups(@going)} class="mb-3" data-going-group>
-          <p class="placard pb-1">{label} ({length(tasks)})</p>
-          <.rows>
+          <p class="px-3 pb-1 text-meta">
+            <span class="font-semibold">{label}</span>
+            <span class={quiet_class()}>&nbsp;{length(tasks)}</span>
+          </p>
+          <.going_row
+            :for={task <- Enum.take(tasks, 5)}
+            task={task}
+            id={@id}
+            links={@links}
+            origin={@origin}
+          />
+          <details :if={length(tasks) > 5} class="group/more">
+            <summary class={[
+              "focus-ring cursor-pointer list-none px-3 py-2 text-meta",
+              tone_class(:link)
+            ]}>
+              Show {length(tasks) - 5} more
+            </summary>
             <.going_row
-              :for={task <- Enum.take(tasks, 5)}
+              :for={task <- Enum.drop(tasks, 5)}
               task={task}
               id={@id}
               links={@links}
               origin={@origin}
             />
-          </.rows>
-          <details :if={length(tasks) > 5} class="group/more">
-            <summary class={["focus-ring cursor-pointer list-none py-2 text-meta", tone_class(:link)]}>
-              Show {length(tasks) - 5} more
-            </summary>
-            <.rows>
-              <.going_row
-                :for={task <- Enum.drop(tasks, 5)}
-                task={task}
-                id={@id}
-                links={@links}
-                origin={@origin}
-              />
-            </.rows>
           </details>
         </div>
         <.rows>
@@ -1869,23 +1876,51 @@ defmodule LoopyardWeb.AgentLive do
   attr :links, :map, required: true
   attr :origin, :string, required: true
 
+  # One thing running now, as a line: what kind it is drawn at its head (a
+  # sub-agent as the mark, a command as a prompt), what the agent said it
+  # was for, and the way in to watch it. Under it, the address it serves.
   defp going_row(assigns) do
     ~H"""
-    <.row navigate={~p"/agents/#{@id}/tasks/#{@task.tool}"} data-shell="sheet" data-going chevron>
-      <span class="block truncate">{@task.description}</span>
-    </.row>
-    <.row
+    <.link
+      navigate={~p"/agents/#{@id}/tasks/#{@task.tool}"}
+      data-shell="sheet"
+      data-going
+      class={["focus-ring flex min-h-9 items-center gap-2 rounded-lg px-3 text-meta", hover_class()]}
+    >
+      <span :if={@task.agent} class={["flex-none", tone_class(:live)]}>
+        <Brand.mark class="h-4 w-4" />
+      </span>
+      <svg
+        :if={!@task.agent}
+        class={["h-4 w-4 flex-none", quiet_class()]}
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M4.5 6.5 8 10l-3.5 3.5M10.5 14h5" />
+      </svg>
+      <span class="min-w-0 flex-1 truncate">{@task.description}</span>
+      <span aria-hidden="true" class={faint_class()}>›</span>
+    </.link>
+    <a
       :if={@links[@task.tool]}
       href={link_to(@origin, @links[@task.tool])}
       target="_blank"
       rel="noopener"
       data-shell="external"
-      tone={:link}
-      small
+      class={[
+        "focus-ring flex min-h-8 items-center gap-2 rounded-lg pl-9 pr-3 text-meta",
+        tone_class(:link),
+        hover_class()
+      ]}
     >
-      <span class="literal">{link_to(@origin, @links[@task.tool])}</span>
-      <:trail><span aria-hidden="true">↗</span></:trail>
-    </.row>
+      <span class="literal min-w-0 flex-1 truncate">{link_to(@origin, @links[@task.tool])}</span>
+      <span aria-hidden="true">↗</span>
+    </a>
     """
   end
 

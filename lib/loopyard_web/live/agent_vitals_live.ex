@@ -36,7 +36,10 @@ defmodule LoopyardWeb.AgentVitalsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <span :if={@line} data-agent-vitals>{@line}</span>
+    <div :if={@line} class="flex items-baseline gap-3">
+      <dt class={["w-14 flex-none", quiet_class()]}>Process</dt>
+      <dd data-agent-vitals class="min-w-0 flex-1">{@line}</dd>
+    </div>
     """
   end
 end
