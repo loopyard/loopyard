@@ -236,7 +236,8 @@ const VOCABULARY = ["Loopyard", "Claude", "Codex", "LiveView", "Phoenix", "Elixi
 // improves. While it listens the words are drawn over the box, which holds
 // the same text unseen: each new piece fades in from the accent, and the
 // guess not yet settled shows lighter, so what is being heard reads as
-// heard. The box keeps its end in view. Typing takes the box back. A send
+// heard. The box keeps its end in view. Editing it keeps listening: the
+// next words go where the cursor is. A send
 // keeps listening: what was sent leaves the box and what is said next
 // starts the next message. Returns `sent()`, for the box to call as it
 // sends, and `destroy()`.
@@ -430,6 +431,11 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
   }
 
   const render = () => {
+    // New words while the person was editing: the drawing comes back.
+    if (session && words && layer.hidden) {
+      layer.hidden = false
+      box.setAttribute("data-heard", "")
+    }
     const tail = words && after && !/^[\s.,;:!?)]/.test(after) ? " " : ""
     box.value = before + (words ? gap + words + tail : "") + after
     const at = (before + (words ? gap + words : "")).length
@@ -461,6 +467,9 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
       kept.push(take === piece.text.length ? piece : {text: piece.text.slice(0, take), at: piece.at})
       at += take
     }
+    // Nothing new (the engine said again what it had): the box, and any
+    // selection the person is making in it, is left alone.
+    if (text === words && same === words.length) return
     if (text.length > same) kept.push({text: text.slice(same), at: performance.now()})
     pieces = kept
     words = text
@@ -653,9 +662,49 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
     if (!window.matchMedia("(pointer: coarse)").matches) box.focus({preventScroll: true})
   }
   mic.addEventListener("click", refocus)
-  // Typing takes the box back: what was heard stays.
-  const typed = () => { if (session) { const s = session; finish(); s.stop() } }
+  // The person edits while it listens (selects a word, deletes, types):
+  // listening goes on. The box shows its own text and cursor while they do,
+  // what they did stands, and the next words go where the cursor is then.
+  // What was heard up to now is in the box and is not said again.
+  const editing = () => {
+    if (!session || layer.hidden) return
+    layer.hidden = true
+    box.removeAttribute("data-heard")
+  }
+  const typed = () => {
+    if (!session) return
+    editing()
+    skipFinal = lastFinal.length
+    skipWords = count(lastVolatile)
+    rebase()
+  }
+  // Where the next words go: the cursor, or over what is selected.
+  const rebase = () => {
+    const value = box.value
+    const from = box.selectionStart ?? value.length, to = box.selectionEnd ?? value.length
+    before = value.slice(0, from)
+    after = value.slice(to)
+    gap = before && !/\s$/.test(before) ? " " : ""
+    words = ""
+    pieces = []
+    settledTo = 0
+  }
+  const pointing = () => editing()
+  const keyed = e => {
+    if (["Enter", "Escape", "Shift", "Meta", "Control", "Alt"].includes(e.key)) return
+    editing()
+  }
+  // A cursor moved (an arrow, a click) without an edit: the next words go there.
+  const moved = () => {
+    if (!session || !layer.hidden || document.activeElement !== box) return
+    skipFinal = lastFinal.length
+    skipWords = count(lastVolatile)
+    rebase()
+  }
   box.addEventListener("input", typed)
+  box.addEventListener("pointerdown", pointing)
+  box.addEventListener("keydown", keyed)
+  document.addEventListener("selectionchange", moved)
   const key = e => { if (e.key === "Escape" && session) { e.preventDefault(); press() } }
   box.addEventListener("keydown", key)
   // Talking with hands on the keys, Enter sends, wherever the focus went
@@ -682,6 +731,9 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
       mic.removeEventListener("click", refocus)
       removeEventListener("keydown", enter)
       box.removeEventListener("input", typed)
+      box.removeEventListener("pointerdown", pointing)
+      box.removeEventListener("keydown", keyed)
+      document.removeEventListener("selectionchange", moved)
       box.removeEventListener("keydown", key)
       box.removeEventListener("scroll", edges)
       box.removeEventListener("input", edges)
