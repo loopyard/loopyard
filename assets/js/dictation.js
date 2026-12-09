@@ -308,7 +308,11 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
     if (listening && !was) {
       // Picked up from another agent's box: it never stopped, so the
       // lighter tick, not the start.
-      chime(arriving ? "switch" : "on")
+      // On a phone, no tick: there the page's sound shares the app's audio
+      // session with the microphone, and a sound played mid-session can
+      // move the session to playing only, which stops what it hears.
+      if (!arriving) chime("on")
+      else if (!window.matchMedia("(pointer: coarse)").matches) chime("switch")
       arriving = false
     }
     mic.dataset.state = state
