@@ -1202,9 +1202,6 @@ defmodule LoopyardWeb.AgentLive do
                       class={[round_class(), "mic relative", quiet_class(), hover_class()]}
                     >
                       <span data-mic-ring aria-hidden="true"></span>
-                      <%!-- While it listens: bars that move with the voice, in the
-                      glyph's place (dictation.js sets their heights). --%>
-                      <span data-mic-bars aria-hidden="true"><i></i><i></i><i></i><i></i></span>
                       <svg
                         class="relative h-5 w-5"
                         viewBox="0 0 24 24"

@@ -457,37 +457,29 @@ html.rail-folded [data-shell-sidebar] {
 
 /* The microphone beside Send (dictation.js). Hidden until an engine can
  * hear: `round_class`'s inline-flex would otherwise beat `[hidden]`. At rest
- * it is quiet, as Send is with nothing to send. Listening it turns into the
- * voice: a gradient from the brand's violet into the voice colour, and in
- * the glyph's place four bars that move with the voice (`--bar0`..`--bar3`,
- * 0 to 1, about twenty times a second), glowing as it is louder. */
+ * it is quiet, as Send is with nothing to send. Listening it fills with a
+ * gradient from the brand's violet into the voice colour and glows, the
+ * glow breathing with the voice (`--level`, 0 to 1) and settling to a soft
+ * halo in silence. */
 .mic[hidden] { display: none; }
-.mic { overflow: hidden; isolation: isolate; transition: color 200ms; }
+.mic { isolation: isolate; transition: color 200ms; }
 .mic [data-mic-ring] {
   @apply absolute inset-0 -z-10 rounded-full;
   background: linear-gradient(135deg, #7c3aed, #0891b2);
   opacity: 0;
   transition: opacity 200ms ease-out;
 }
-.mic [data-mic-bars] { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; gap: 3px; }
-.mic [data-mic-bars] i {
-  display: block; width: 3px; height: 20px; border-radius: 9999px; background: #fff;
-  transform: scaleY(0.18);
-  transition: transform 80ms linear;
-}
-.mic [data-mic-bars] i:nth-child(1) { transform: scaleY(var(--bar0, 0.18)); }
-.mic [data-mic-bars] i:nth-child(2) { transform: scaleY(var(--bar1, 0.18)); }
-.mic [data-mic-bars] i:nth-child(3) { transform: scaleY(var(--bar2, 0.18)); }
-.mic [data-mic-bars] i:nth-child(4) { transform: scaleY(var(--bar3, 0.18)); }
 .mic[data-state="listening"] [data-mic-ring], .mic[data-state="stopping"] [data-mic-ring] { opacity: 1; }
-.mic[data-state="listening"] [data-mic-bars] { display: flex; }
-.mic[data-state="listening"] svg { opacity: 0; }
 .mic[data-state="listening"], .mic[data-state="stopping"] {
-  @apply text-white;
-  box-shadow: 0 0 calc(4px + var(--level, 0) * 18px) rgb(124 58 237 / 0.45), 0 0 calc(2px + var(--level, 0) * 10px) rgb(8 145 178 / 0.5);
+  @apply text-white hover:bg-transparent;
+  box-shadow:
+    0 0 calc(6px + var(--level, 0) * 22px) calc(var(--level, 0) * 4px) rgb(124 58 237 / calc(0.35 + var(--level, 0) * 0.35)),
+    0 0 calc(3px + var(--level, 0) * 12px) rgb(34 211 238 / calc(0.3 + var(--level, 0) * 0.4));
+  transition: box-shadow 80ms linear;
 }
 /* The whole box listens: its edge becomes the same violet-into-voice
- * gradient, turning slowly, with a glow that grows with the voice. */
+ * gradient, turning slowly, and it pulses with the voice: brighter and
+ * thicker, with a glow that swells, settling back in silence. */
 @property --listen-turn { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
 @keyframes listen-turn { to { --listen-turn: 360deg; } }
 [data-dropbox][data-dictating] { box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1); }
@@ -495,22 +487,22 @@ html.rail-folded [data-shell-sidebar] {
 [data-dropbox][data-dictating]::after {
   content: "";
   position: absolute;
-  inset: -1.5px;
+  inset: calc(-1px - var(--level, 0) * 1.5px);
   border-radius: inherit;
-  padding: 1.5px;
+  padding: calc(1px + var(--level, 0) * 1.5px);
   pointer-events: none;
   background: conic-gradient(from var(--listen-turn), #7c3aed, #0891b2, #22d3ee, #a78bfa, #7c3aed);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: calc(0.55 + var(--level, 0) * 0.45);
   animation: listen-turn 6s linear infinite;
 }
 [data-dropbox][data-dictating]::after {
-  inset: -4px;
-  padding: 4px;
-  filter: blur(calc(6px + var(--level, 0) * 10px));
-  opacity: calc(0.35 + var(--level, 0) * 0.65);
-  transition: opacity 90ms linear;
+  inset: -6px;
+  padding: 6px;
+  filter: blur(calc(4px + var(--level, 0) * 14px));
+  opacity: calc(0.15 + var(--level, 0) * 0.85);
 }
 @keyframes mic-wait { 50% { opacity: 0.45; } }
 .mic[data-state="preparing"], .mic[data-state="downloading"] {
@@ -520,7 +512,7 @@ html.rail-folded [data-shell-sidebar] {
 @media (prefers-reduced-motion: reduce) {
   .mic [data-mic-ring] { transition: none; transform: none; }
   [data-dropbox][data-dictating]::before, [data-dropbox][data-dictating]::after { animation: none; }
-  .mic [data-mic-bars] i { transition: none; }
+  .mic[data-state="listening"] { transition: none; }
   .mic[data-state="preparing"], .mic[data-state="downloading"] { animation: none; }
 }
 
