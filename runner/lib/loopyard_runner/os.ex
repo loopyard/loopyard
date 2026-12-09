@@ -244,6 +244,32 @@ defmodule LoopyardRunner.OS do
   end
 
   @doc """
+  The disk agents work on (the home folder's): `disk_total_kb` and
+  `disk_free_kb`, what a program may still write. One `df`, which reads the
+  file system's own count and walks nothing; nothing when it will not say.
+  """
+  def disk(path \\ System.user_home() || "/") do
+    case System.cmd("df", ["-kP", path], stderr_to_stdout: true) do
+      {text, 0} -> df(text)
+      _ -> %{}
+    end
+  rescue
+    _ -> %{}
+  end
+
+  @doc false
+  def df(text) do
+    with [_header, line | _] <- String.split(text, "\n", trim: true),
+         [_fs, total, _used, free | _] <- String.split(line),
+         {total, ""} <- Integer.parse(total),
+         {free, ""} <- Integer.parse(free) do
+      %{"disk_total_kb" => total, "disk_free_kb" => free}
+    else
+      _ -> %{}
+    end
+  end
+
+  @doc """
   The machine's memory: `mem_total_kb`, `mem_used_kb` and
   `mem_available_kb` (what could be given to a new program without
   swapping: on Linux the kernel's own estimate, on macOS what is not used),

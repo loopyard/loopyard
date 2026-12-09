@@ -58,11 +58,54 @@ defmodule LoopyardWeb.UI.Rail do
     """
   end
 
+  attr :label, :string, required: true
+  attr :used, :any, required: true, doc: "a share, 0 to 1, or nil when not known"
+
+  defp machine_meter(assigns) do
+    tone =
+      cond do
+        is_nil(assigns.used) -> :quiet
+        assigns.used >= 0.9 -> :bad
+        assigns.used >= 0.75 -> :warn
+        true -> :good
+      end
+
+    assigns = assign(assigns, tone: tone)
+
+    ~H"""
+    <span class="min-w-0">
+      <span class="flex items-baseline justify-between gap-1 text-meta">
+        <span class={quiet_class()}>{@label}</span>
+        <span class={["tabular-nums", @tone in [:bad, :warn] && tone_class(@tone)]}>
+          {if @used, do: "#{round(@used * 100)}%", else: "–"}
+        </span>
+      </span>
+      <.gauge used={@used || 0} tone={@tone} label={@label} class="mt-1 w-full" />
+    </span>
+    """
+  end
+
+  # How full the machine is, each a share: CPU from what its processes take
+  # (else its load) over its cores, memory held, disk written.
+  defp machine_meters(m) do
+    cpu =
+      cond do
+        m.cpus && m.cpu -> min(m.cpu / 100 / m.cpus, 1.0)
+        m.cpus && m.load -> min(m.load / m.cpus, 1.0)
+        true -> nil
+      end
+
+    mem = m.mem_total_kb && m.mem_used_kb && m.mem_used_kb / m.mem_total_kb
+    disk = m.disk_total_kb && m.disk_free_kb && 1 - m.disk_free_kb / m.disk_total_kb
+    [{"CPU", cpu}, {"Memory", mem}, {"Disk", disk}]
+  end
+
   attr :me, :any, default: nil, doc: "the name this browser goes by"
   attr :people, :list, required: true, doc: "who has Loopyard open, and the agents each is on"
   attr :agents, :list, required: true
   attr :active, :string, default: nil, doc: "the place the page is in"
   attr :accounts, :list, required: true, doc: "every account: the week's ring is the way to them"
+  attr :machine, :map, default: nil, doc: "`Loopyard.Vitals.machine/1` of the machine in view"
 
   @doc """
   The column's foot, the same on every page and held to the bottom: what
@@ -85,6 +128,14 @@ defmodule LoopyardWeb.UI.Rail do
           <span class="sr-only">, {looking_at(ids, @agents)}</span>
         </span>
       </p>
+      <.link
+        :if={@machine}
+        navigate="/machines"
+        title="What the machine has left: CPU, memory and disk"
+        class={[row_class(@active == "machines"), "mb-1 grid grid-cols-3 gap-3"]}
+      >
+        <.machine_meter :for={{label, used} <- machine_meters(@machine)} label={label} used={used} />
+      </.link>
       <div class="flex items-center gap-1 pr-1">
         <.link
           navigate="/accounts"

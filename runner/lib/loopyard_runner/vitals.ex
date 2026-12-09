@@ -47,6 +47,7 @@ defmodule LoopyardRunner.Vitals do
     report =
       OS.load()
       |> Map.merge(OS.memory())
+      |> Map.merge(OS.disk())
       |> Map.merge(%{
         "at" => System.system_time(:second),
         "every" => div(@every, 1000),

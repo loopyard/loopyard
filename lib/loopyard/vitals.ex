@@ -154,6 +154,8 @@ defmodule Loopyard.Vitals do
       mem_total_kb: total,
       mem_used_kb: used,
       mem_available_kb: available,
+      disk_total_kb: int(report["disk_total_kb"]),
+      disk_free_kb: int(report["disk_free_kb"]),
       headroom: %{
         cpus:
           cond do
