@@ -514,6 +514,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, view, html} = live(conn, "/accounts/#{account.id}")
     # One box, and only the sign-in's.
     refute html =~ "account-token"
+    view |> element("#setting-sign_in-page") |> render_click()
     view |> element("button[phx-click=sign_in]") |> render_click()
     shows(view, "Open Claude sign-in")
 
