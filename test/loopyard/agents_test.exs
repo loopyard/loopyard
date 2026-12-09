@@ -25,7 +25,7 @@ defmodule Loopyard.AgentsTest do
     ready(agent.id)
 
     assert [text] = answers(agent.id, "echo:")
-    assert text =~ "token tok-a-" and text =~ "turn 1"
+    assert text =~ "token sk-ant-tok-a-" and text =~ "turn 1"
     assert "sess-" <> _ = session(agent.id)
     assert text =~ "session " <> session(agent.id)
 
@@ -491,11 +491,11 @@ defmodule Loopyard.AgentsTest do
       :ok = Agents.send_message(agent.id, "hi again")
 
       eventually(
-        fn -> answers(agent.id, "token tok-b-") != [] end,
+        fn -> answers(agent.id, "token sk-ant-tok-b-") != [] end,
         "an answer from the other account"
       )
 
-      assert hd(answers(agent.id, "token tok-b-")) =~ "session " <> first
+      assert hd(answers(agent.id, "token sk-ant-tok-b-")) =~ "session " <> first
 
       assert Enum.any?(
                notes(agent.id),
@@ -533,7 +533,7 @@ defmodule Loopyard.AgentsTest do
       :ok = Agents.move(agent.id, ctx.b.id)
 
       eventually(
-        fn -> answers(agent.id, "echo: token tok-b-") != [] end,
+        fn -> answers(agent.id, "echo: token sk-ant-tok-b-") != [] end,
         "Claude continuing on the other account"
       )
 
@@ -571,7 +571,7 @@ defmodule Loopyard.AgentsTest do
       assert {:error, _} = Agents.move(agent.id, ctx.b.id, :now)
 
       eventually(
-        fn -> answers(agent.id, "token tok-b-") != [] end,
+        fn -> answers(agent.id, "token sk-ant-tok-b-") != [] end,
         "Claude continuing on the other account"
       )
 
@@ -579,8 +579,8 @@ defmodule Loopyard.AgentsTest do
 
       # The note was written on the old account, the continuation on the new,
       # both in the same session.
-      assert [note] = answers(agent.id, "token tok-a-")
-      assert [continued] = answers(agent.id, "token tok-b-")
+      assert [note] = answers(agent.id, "token sk-ant-tok-a-")
+      assert [continued] = answers(agent.id, "token sk-ant-tok-b-")
       assert note =~ "session " <> first and continued =~ "session " <> first
       assert Agents.get(agent.id).account_id == ctx.b.id
       assert Agents.get(agent.id).incarnation == 2
@@ -606,11 +606,11 @@ defmodule Loopyard.AgentsTest do
       :ok = Agents.move(agent.id, ctx.b.id, :now)
 
       eventually(
-        fn -> answers(agent.id, "token tok-b-") != [] end,
+        fn -> answers(agent.id, "token sk-ant-tok-b-") != [] end,
         "Claude continuing on the other account"
       )
 
-      assert answers(agent.id, "token tok-a-") == []
+      assert answers(agent.id, "token sk-ant-tok-a-") == []
       assert [%{status: :interrupted}] = items(agent.id, :tool)
 
       assert Enum.any?(
@@ -623,7 +623,7 @@ defmodule Loopyard.AgentsTest do
       {:ok, out} =
         Accounts.add(
           "out-#{System.unique_integer([:positive])}",
-          "tok-out-" <> String.duplicate("x", 20)
+          "sk-ant-tok-out-" <> String.duplicate("x", 40)
         )
 
       agent = agent(ctx, %{"account_id" => out.id})
@@ -639,7 +639,7 @@ defmodule Loopyard.AgentsTest do
       :ok = Agents.move(agent.id, ctx.b.id, :drain)
 
       eventually(
-        fn -> answers(agent.id, "token tok-b-") != [] end,
+        fn -> answers(agent.id, "token sk-ant-tok-b-") != [] end,
         "Claude continuing on the other account"
       )
 

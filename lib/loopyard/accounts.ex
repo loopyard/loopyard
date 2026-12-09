@@ -36,7 +36,8 @@ defmodule Loopyard.Accounts do
       name == "" ->
         {:error, "Give the account a name."}
 
-      String.length(token) < 20 or token =~ ~r/\s/ ->
+      not String.starts_with?(token, "sk-ant-") or String.length(token) < 40 or
+          token =~ ~r/\s/ ->
         {:error, "That does not look like a token from `claude setup-token`."}
 
       true ->

@@ -42,20 +42,14 @@ defmodule LoopyardWeb.AccountsLive do
   end
 
   @impl true
-  def handle_event("add", %{"name" => name, "token" => token}, socket) do
-    case Accounts.add(name, token) do
-      {:ok, _account} ->
-        {:noreply,
-         socket
-         # A new pair of boxes: the browser would otherwise keep the pasted
-         # token sitting in the old one.
-         |> assign(error: nil, name: "", added: socket.assigns.added + 1)
-         |> put_flash(:info, "Added #{String.trim(name)}.")
-         |> push_navigate(to: ~p"/accounts")}
-
-      {:error, text} ->
-        {:noreply, assign(socket, error: text, name: name)}
-    end
+  # The code Claude shows at the end of signing in, pasted where a token goes:
+  # it finishes the sign-in that is waiting for it, rather than being kept
+  # as a token that cannot work.
+  def handle_event("add", %{"name" => name, "token" => token}, socket)
+      when is_binary(token) do
+    if String.trim(token) == "" or String.starts_with?(String.trim(token), "sk-ant-"),
+      do: add(name, token, socket),
+      else: code_as_token(name, token, socket)
   end
 
   def handle_event("sign_in", %{"name" => name}, socket) do
@@ -87,6 +81,40 @@ defmodule LoopyardWeb.AccountsLive do
     else
       Accounts.remove(id)
       {:noreply, load(socket)}
+    end
+  end
+
+  defp code_as_token(name, token, socket) do
+    case SignIn.state() do
+      %{phase: :awaiting_code} ->
+        case SignIn.code(String.trim(token)) do
+          :ok -> {:noreply, assign(socket, error: nil, by_token: false)}
+          {:error, text} -> {:noreply, assign(socket, error: text, name: name)}
+        end
+
+      _ ->
+        {:noreply,
+         assign(socket,
+           name: name,
+           error:
+             "That is the code from Claude's sign-in, not a token, and it only works while that sign-in waits. Press Sign in with Claude again and paste the new code in the box it shows."
+         )}
+    end
+  end
+
+  defp add(name, token, socket) do
+    case Accounts.add(name, token) do
+      {:ok, _account} ->
+        {:noreply,
+         socket
+         # A new pair of boxes: the browser would otherwise keep the pasted
+         # token sitting in the old one.
+         |> assign(error: nil, name: "", added: socket.assigns.added + 1)
+         |> put_flash(:info, "Added #{String.trim(name)}.")
+         |> push_navigate(to: ~p"/accounts")}
+
+      {:error, text} ->
+        {:noreply, assign(socket, error: text, name: name)}
     end
   end
 

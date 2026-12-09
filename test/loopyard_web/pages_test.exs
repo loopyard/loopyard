@@ -497,7 +497,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, view, _html} = live(conn, "/accounts/new")
     view |> element("button[phx-click=by_token]") |> render_click()
     name = "pasted-#{System.unique_integer([:positive])}"
-    token = "tok-pasted-" <> String.duplicate("z", 30)
+    token = "sk-ant-oat01-pasted-" <> String.duplicate("z", 40)
 
     html = view |> form("#add-account", %{name: name, token: "short"}) |> render_submit()
     assert html =~ "role=\"alert\""
@@ -583,7 +583,7 @@ defmodule LoopyardWeb.PagesTest do
     view |> form("#open-tools-panel", %{open: "true"}) |> render_change()
     assert Loopyard.Settings.get("open_tools") == true
     on_exit(fn -> Loopyard.Settings.put("open_tools", false) end)
-    shows(view, "echo: token tok-a-")
+    shows(view, "echo: token sk-ant-tok-a-")
     shows(view, ctx.a.name)
 
     # A command left running after the turn is not "Ready": it is counted.
@@ -809,7 +809,7 @@ defmodule LoopyardWeb.PagesTest do
     |> render_click()
 
     shows(view, "Moved from #{ctx.a.name} to #{ctx.b.name}.")
-    shows(view, "token tok-b-")
+    shows(view, "token sk-ant-tok-b-")
     assert Agents.get(agent.id).account_id == ctx.b.id
     refute has_element?(view, "#panel")
   end
@@ -994,7 +994,7 @@ defmodule LoopyardWeb.PagesTest do
 
     say(first, "typed in the first window")
     shows(second, "typed in the first window")
-    shows(second, "echo: token tok-a-")
+    shows(second, "echo: token sk-ant-tok-a-")
     # The tab of a window left open says what its agent is doing.
     eventually(fn -> page_title(second) =~ "watched · Ready" end, "the tab's title")
   end

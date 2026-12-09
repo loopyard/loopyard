@@ -27,7 +27,7 @@ fi
 
 tok="$CLAUDE_CODE_OAUTH_TOKEN"
 limit="allowed"
-case "$tok" in tok-out*) limit="rejected" ;; esac
+case "$tok" in sk-ant-tok-out*) limit="rejected" ;; esac
 turn=0
 busy=0
 png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
