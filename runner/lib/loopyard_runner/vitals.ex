@@ -1,31 +1,60 @@
 defmodule LoopyardRunner.Vitals do
   @moduledoc """
-  A short health report to the mothership every few seconds: each process's
-  pid, memory, line count and when it last printed, what its whole process
-  tree takes (`tree_rss_kb`, `tree_cpu`, `tree_procs`), plus the machine's
-  load and memory (`mem_total_kb`, `mem_used_kb`). Numbers only; the
-  mothership decides what any of it means. A mothership reads every key as
-  optional: a runner built before one was added does not send it.
+  A short health report to the mothership every ten seconds.
+
+  About the machine: its load, logical CPUs (`cpus`), memory
+  (`mem_total_kb`, `mem_used_kb`, `mem_available_kb`) and the runner's own
+  memory. About each process: its pid, line count and when it last printed,
+  and what its whole process tree takes (`tree_rss_kb`, `tree_cpu`,
+  `tree_procs`, `rss_kb` for the root alone).
+
+  The process table is read only while there are processes
+  (`LoopyardRunner.Usage`), and CPU is measured between two reads: the first
+  report after the processes appear has no CPU figures yet. With it comes
+  `cpu`, every process on the machine together. Both are percent of one
+  core.
+
+  Numbers only; the mothership decides what any of it means. A mothership
+  reads every key as optional: a runner built before one was added does not
+  send it.
   """
   use GenServer
 
-  alias LoopyardRunner.{Link, OS, Procs}
+  alias LoopyardRunner.{Link, OS, Procs, Usage}
 
-  @every 5_000
+  @every 10_000
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
-  @doc "The report as it would be sent now."
-  def report do
+  @doc """
+  The report, and the look at the process table to measure the next one
+  against (nil when there are no processes and none was taken).
+  """
+  def report(before \\ nil) do
     rows = Procs.vitals()
-    usage = OS.usage(Enum.map(rows, & &1["os_pid"]))
 
-    OS.load()
-    |> Map.merge(OS.memory())
-    |> Map.merge(%{
-      "at" => System.system_time(:second),
-      "procs" => Enum.map(rows, &Map.merge(&1, usage_of(usage, &1["os_pid"])))
-    })
+    {usage, cpu, look} =
+      case Enum.filter(rows, &(&1["exited"] == false)) do
+        [] ->
+          {%{}, nil, nil}
+
+        _running ->
+          look = Usage.look()
+          roots = Enum.map(rows, & &1["os_pid"])
+          {Usage.trees(roots, look, before), Usage.machine_cpu(look, before), look}
+      end
+
+    report =
+      OS.load()
+      |> Map.merge(OS.memory())
+      |> Map.merge(OS.disk())
+      |> Map.merge(%{
+        "at" => System.system_time(:second),
+        "every" => div(@every, 1000),
+        "procs" => Enum.map(rows, &Map.merge(&1, usage_of(usage, &1["os_pid"])))
+      })
+
+    {if(cpu, do: Map.put(report, "cpu", cpu), else: report), look}
   end
 
   # A process `ps` no longer lists still says it has no memory figure.
@@ -38,9 +67,10 @@ defmodule LoopyardRunner.Vitals do
   end
 
   @impl true
-  def handle_info(:tick, state) do
+  def handle_info(:tick, before) do
     Process.send_after(self(), :tick, @every)
-    Link.push({:vitals, report()})
-    {:noreply, state}
+    {report, look} = report(before)
+    Link.push({:vitals, report})
+    {:noreply, look}
   end
 end

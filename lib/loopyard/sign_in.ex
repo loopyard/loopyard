@@ -14,6 +14,7 @@ defmodule Loopyard.SignIn do
   step (`subscribe/0`), so the page can be left for the sign-in and come back to.
   """
   use GenServer
+  require Logger
 
   alias Loopyard.Accounts
 
@@ -82,6 +83,18 @@ defmodule Loopyard.SignIn do
   def handle_call({:code, code}, _from, %{phase: :awaiting_code} = state) do
     code = String.trim(code)
 
+    # What Claude gave may be the token itself: kept, nothing to exchange.
+    if String.starts_with?(code, "sk-ant-") and code =~ ~r/\A[A-Za-z0-9_-]{40,}\z/,
+      do: {:reply, :ok, store(state, code)},
+      else: exchange(code, state)
+  end
+
+  def handle_call({:code, _code}, _from, state),
+    do: {:reply, {:error, "There is no sign-in waiting for a code."}, state}
+
+  def handle_call(:cancel, _from, state), do: {:reply, :ok, tell(stop(state))}
+
+  defp exchange(code, state) do
     with [_, port, rest] <-
            Regex.run(
              ~r"\Ahttps?://(?:localhost|127\.0\.0\.1):(\d{2,5})(/callback\?[\x21-\x7E]+)\z",
@@ -94,11 +107,6 @@ defmodule Loopyard.SignIn do
       _ -> typed(code, state)
     end
   end
-
-  def handle_call({:code, _code}, _from, state),
-    do: {:reply, {:error, "There is no sign-in waiting for a code."}, state}
-
-  def handle_call(:cancel, _from, state), do: {:reply, :ok, tell(stop(state))}
 
   # Signing in on another device can end on an address of that device's own
   # (`localhost:PORT/callback?…`) that nothing there answers: the one waiting
@@ -122,8 +130,12 @@ defmodule Loopyard.SignIn do
 
   defp typed(code, state) do
     if code != "" and byte_size(code) <= 2048 and code =~ ~r/\A[\x21-\x7E]+\z/ do
-      # The command is a full-screen program reading keys: Enter is a carriage return.
-      Port.command(state.port, code <> "\r")
+      # The command is a full-screen program reading keys. A long code
+      # arrives as a paste, and an Enter inside the paste is part of it: Enter
+      # (a carriage return) is pressed apart, a moment later.
+      Logger.info("sign-in: typed a code of #{byte_size(code)} characters")
+      Port.command(state.port, code)
+      Process.send_after(self(), :enter, 700)
       {:reply, :ok, %{state | phase: :exchanging, buffer: ""} |> timer(@exchange_ms) |> tell()}
     else
       {:reply, {:error, "That does not look like the code Claude shows."}, state}
@@ -132,6 +144,13 @@ defmodule Loopyard.SignIn do
 
   @impl true
   def handle_info({port, {:data, data}}, %{port: port} = state) do
+    # Everything Claude Code prints while signing in, secrets blanked, so a
+    # sign-in that goes wrong can be followed.
+    case data |> clean() |> blank() |> String.trim() do
+      "" -> :ok
+      text -> Logger.info("sign-in #{state.phase}: " <> String.slice(text, 0, 600))
+    end
+
     buffer = state.buffer <> data
     buffer = binary_part(buffer, max(byte_size(buffer) - @keep, 0), min(byte_size(buffer), @keep))
     {:noreply, read(%{state | buffer: buffer})}
@@ -158,6 +177,11 @@ defmodule Loopyard.SignIn do
 
   def handle_info(:late, %{phase: :exchanging} = state),
     do: {:noreply, fail(state, "Claude did not answer that code. Start again.")}
+
+  def handle_info(:enter, %{phase: :exchanging, port: port} = state) when not is_nil(port) do
+    Port.command(port, "\r")
+    {:noreply, state}
+  end
 
   def handle_info(_other, state), do: {:noreply, state}
 
@@ -220,12 +244,33 @@ defmodule Loopyard.SignIn do
     state = stop(state, false)
 
     case result do
-      {:ok, account} -> tell(%{state | phase: :done, target: {:account, account.id}})
-      _ -> tell(%{state | phase: :failed, error: "Signed in, but the token could not be saved."})
+      {:ok, account} ->
+        # Proved at once: the token is tried and what the account has left read.
+        Accounts.check_soon(account.id, true)
+        tell(%{state | phase: :done, target: {:account, account.id}})
+
+      _ ->
+        tell(%{state | phase: :failed, error: "Signed in, but the token could not be saved."})
     end
   end
 
-  defp fail(state, text), do: tell(%{stop(state, false) | phase: :failed, error: text})
+  defp blank(text) do
+    text
+    |> String.replace(~r/sk-ant-[A-Za-z0-9_-]+/, "sk-ant-…")
+    |> String.replace(~r/[A-Za-z0-9_-]{20,}#[A-Za-z0-9_-]+/, "…#…")
+    |> String.replace(~r/(authorize\?)[^\s]+/, "\\1…")
+    |> String.replace(~r/[✻✶✳✢·✽*]\s*/u, "")
+    |> String.replace(~r/\n\s*\n+/, "\n")
+  end
+
+  defp fail(state, text) do
+    # What the command last said, for finding out why: tokens, codes and
+    # addresses with secrets in them blanked out.
+    said = state.buffer |> clean() |> blank() |> String.slice(-1500, 1500)
+
+    Logger.warning("sign-in failed in #{state.phase}: #{text}\n--- Claude Code said:\n#{said}")
+    tell(%{stop(state, false) | phase: :failed, error: text})
+  end
 
   # --- the command ---
 

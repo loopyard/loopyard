@@ -4,9 +4,8 @@
    pathLength="100" on its path), so brand assets consolidate down the road the
    same way :aural did.
 
-   The thinking mark: the trefoil turns slowly and breathes. Two eased
-   animations at different durations (breath 3.4s, turn 11s) drift in phase,
-   so the motion never ticks.
+   The thinking mark: the trefoil breathes (it used to turn as well, which
+   read as a spinner, not a state).
 
    Both are on a plain box around the svg (`.loop-thinking` is a span), and
    both are transform and opacity: the compositor runs them with no style,
@@ -19,7 +18,7 @@
 .loop-thinking {
   display: inline-block;
   transform-origin: 50% 50%;
-  animation: loop-swirl 11s ease-in-out infinite, loop-breathe 3.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  animation: loop-breathe 3.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
   will-change: transform, opacity;
 }
 @keyframes loop-swirl {

@@ -21,6 +21,7 @@ defmodule LoopyardWeb.RailLive do
       Agents.subscribe()
       Loopyard.Accounts.subscribe()
       Presence.subscribe()
+      Loopyard.Vitals.subscribe()
       if me, do: Presence.here(me, session["current"])
     end
 
@@ -38,6 +39,32 @@ defmodule LoopyardWeb.RailLive do
     socket
     |> assign(agents: agents, statuses: Map.new(agents, &{&1.id, Agents.status(&1)}))
     |> assign(accounts: Loopyard.Accounts.list())
+    |> machine()
+  end
+
+  # The machine the open agent is on, else this one: what it has left.
+  defp machine(socket) do
+    id =
+      case socket.assigns[:current] &&
+             Enum.find(socket.assigns.agents, &(&1.id == socket.assigns.current)) do
+        %{machine_id: id} when is_binary(id) -> id
+        _ -> "local"
+      end
+
+    # A runner from before its reports said its cores said them when it came.
+    cores =
+      case Loopyard.Machines.facts(id) do
+        %{"cores" => n} when is_integer(n) -> n
+        _ -> nil
+      end
+
+    machine =
+      case Loopyard.Vitals.machine(id) do
+        %{cpus: nil} = m -> %{m | cpus: cores}
+        m -> m
+      end
+
+    assign(socket, machine: machine)
   end
 
   # A change worth hearing is sent to the browser, which plays it if sound is
@@ -74,6 +101,7 @@ defmodule LoopyardWeb.RailLive do
   def handle_info(%{event: "presence_diff"}, socket),
     do: {:noreply, assign(socket, people: Presence.people())}
 
+  def handle_info({:vitals, _id}, socket), do: {:noreply, machine(socket)}
   def handle_info(_changed, socket), do: {:noreply, refresh(socket)}
 
   defp chime(nil, _now), do: nil
@@ -118,6 +146,7 @@ defmodule LoopyardWeb.RailLive do
         people={@people}
         agents={@agents}
         accounts={@accounts}
+        machine={@machine}
         active={@active}
       />
       <div :if={@switcher} class="pb-4"></div>

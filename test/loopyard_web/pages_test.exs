@@ -493,30 +493,44 @@ defmodule LoopyardWeb.PagesTest do
     assert conn |> get("/download/loopyard-linux-x86_64") |> response(200) == "a build"
   end
 
-  test "an account is added by pasting its token, which is never shown back", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/accounts/new")
-    view |> element("button[phx-click=by_token]") |> render_click()
-    name = "pasted-#{System.unique_integer([:positive])}"
-    token = "tok-pasted-" <> String.duplicate("z", 30)
+  test "signing an account in again takes a token in its one box; removing asks twice", %{
+    conn: conn
+  } do
+    line = ~S(printf 'Open https://claude.test/oauth/authorize?x=1 \n'; sleep 30)
+    Application.put_env(:loopyard, :sign_in_command, ["/bin/bash", "-c", line])
 
-    html = view |> form("#add-account", %{name: name, token: "short"}) |> render_submit()
-    assert html =~ "role=\"alert\""
-    refute html =~ "short\""
-    view |> form("#add-account", %{name: name, token: token}) |> render_submit()
-    # Added, it goes back to the accounts; the token is on no page.
+    on_exit(fn ->
+      Application.delete_env(:loopyard, :sign_in_command)
+      Loopyard.SignIn.cancel()
+    end)
+
+    {:ok, account} =
+      Accounts.add(
+        "renew-#{System.unique_integer([:positive])}",
+        "sk-ant-oat01-" <> String.duplicate("a", 40)
+      )
+
+    on_exit(fn -> Accounts.remove(account.id) end)
+    {:ok, view, html} = live(conn, "/accounts/#{account.id}")
+    # One box, and only the sign-in's.
+    refute html =~ "account-token"
+    view |> element("#setting-sign_in-page") |> render_click()
+    view |> element("button[phx-click=sign_in]") |> render_click()
+    shows(view, "Open Claude sign-in")
+
+    fresh = "sk-ant-oat01-" <> String.duplicate("b", 40)
+    view |> form("#sign-in-code", %{code: fresh}) |> render_submit()
+    shows(view, "Signed in again")
+    refute render(view) =~ fresh
+    assert {:ok, ^fresh} = Accounts.token(account.id)
+
+    # Removed with two presses, in the page: the app shows no browser confirm.
+    html = view |> element("button[phx-click=remove]") |> render_click()
+    assert html =~ "Press again to remove"
+    assert Accounts.get(account.id)
+    view |> element("button[phx-click=remove]") |> render_click()
     assert_redirect(view, "/accounts")
-    {:ok, _view, html} = live(conn, "/accounts")
-    assert html =~ name
-    refute html =~ token
-
-    account = Enum.find(Accounts.list(), &(&1.name == name))
-    assert {:ok, ^token} = Accounts.token(account.id)
-    # Owner-only on disk.
-    assert %File.Stat{mode: mode} =
-             File.stat!(Loopyard.path(["accounts", account.id <> ".token"]))
-
-    assert Bitwise.band(mode, 0o077) == 0
-    Accounts.remove(account.id)
+    refute Accounts.get(account.id)
   end
 
   test "an agent is made from the form and answers in its chat", %{conn: conn} = ctx do
@@ -583,7 +597,7 @@ defmodule LoopyardWeb.PagesTest do
     view |> form("#open-tools-panel", %{open: "true"}) |> render_change()
     assert Loopyard.Settings.get("open_tools") == true
     on_exit(fn -> Loopyard.Settings.put("open_tools", false) end)
-    shows(view, "echo: token tok-a-")
+    shows(view, "echo: token sk-ant-tok-a-")
     shows(view, ctx.a.name)
 
     # A command left running after the turn is not "Ready": it is counted.
@@ -809,7 +823,7 @@ defmodule LoopyardWeb.PagesTest do
     |> render_click()
 
     shows(view, "Moved from #{ctx.a.name} to #{ctx.b.name}.")
-    shows(view, "token tok-b-")
+    shows(view, "token sk-ant-tok-b-")
     assert Agents.get(agent.id).account_id == ctx.b.id
     refute has_element?(view, "#panel")
   end
@@ -994,7 +1008,7 @@ defmodule LoopyardWeb.PagesTest do
 
     say(first, "typed in the first window")
     shows(second, "typed in the first window")
-    shows(second, "echo: token tok-a-")
+    shows(second, "echo: token sk-ant-tok-a-")
     # The tab of a window left open says what its agent is doing.
     eventually(fn -> page_title(second) =~ "watched · Ready" end, "the tab's title")
   end
@@ -1303,7 +1317,7 @@ defmodule LoopyardWeb.PagesTest do
     # across them, and each a way to its own page. No list of what it runs as.
     {:ok, beside, html} = live(conn, "/agents/#{agent.id}")
     assert has_element?(beside, ~s|[data-pool] a[href="/accounts/#{ctx.b.id}"]|)
-    assert html =~ "50% left"
+    assert html =~ "50% used"
     assert html =~ "in use here"
     refute html =~ "Running as"
   end

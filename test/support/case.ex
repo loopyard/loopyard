@@ -30,13 +30,13 @@ defmodule Loopyard.Case do
     {:ok, a} =
       Accounts.add(
         "a-#{System.unique_integer([:positive])}",
-        "tok-a-" <> String.duplicate("x", 20)
+        "sk-ant-tok-a-" <> String.duplicate("x", 40)
       )
 
     {:ok, b} =
       Accounts.add(
         "b-#{System.unique_integer([:positive])}",
-        "tok-b-" <> String.duplicate("x", 20)
+        "sk-ant-tok-b-" <> String.duplicate("x", 40)
       )
 
     {:ok, machine: machine, link: link, a: a, b: b}

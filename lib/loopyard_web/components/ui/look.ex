@@ -144,7 +144,7 @@ defmodule LoopyardWeb.UI.Look do
     <span
       title={@lamp && @label}
       class={[
-        "placard inline-flex items-center gap-1.5 whitespace-nowrap",
+        "inline-flex min-w-0 items-center gap-1.5 text-meta",
         tone_class(@tone)
       ]}
     >

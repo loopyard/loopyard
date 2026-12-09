@@ -8,7 +8,9 @@ config :loopyard,
   local_runner: false,
   # Not the range a server running on this machine uses.
   ports: 4960..4979,
-  claude_cmd: Path.expand("../test/support/fake_claude", __DIR__)
+  claude_cmd: Path.expand("../test/support/fake_claude", __DIR__),
+  # Tests do not ask Claude whether their made-up tokens work.
+  check_accounts: false
 
 config :logger, level: :warning
 config :phoenix, :plug_init_mode, :runtime

@@ -136,7 +136,7 @@ the connection is refused before a frame is read.
 | to mothership | `taken` | "I have written input up to line N" |
 | to mothership | `gone` | the answer to anything about a process the runner does not have |
 | to mothership | `peeked` | the answer to `peek`: the file's last 32 kB as text, or nothing |
-| to mothership | `vitals` | every five seconds: each process's memory and children, and the machine's load |
+| to mothership | `vitals` | every ten seconds: each process tree's CPU and memory, and the machine's load, CPUs and memory |
 | to mothership | `ports` | every port its processes have registered, said once after every `hello` |
 | to mothership | `port_opened` / `port_closed` | a process registered a port it serves (with a name, and the pid and program name of what listens there if `lsof` can tell), or no longer does |
 | both ways | `tcp_data` / `tcp_ack` / `tcp_close` | bytes of connection N; "I wrote one piece of yours"; "this end closed or could not connect" |
@@ -1258,6 +1258,25 @@ and memory split by agent (`breakdown`). The runner reports each agent's
 whole process tree (memory, CPU, process count) and the machine's memory in
 one `ps` call; a runner started before this reports less and the pages say
 only what they were told.
+
+**What each agent takes is measured, and kept for half an hour.** Every ten
+seconds, and only while it has processes up, the runner reads the whole
+process table once (`LoopyardRunner.Usage`: one `ps -axo
+pid,ppid,rss,time,stat` on macOS, about 60 ms for 2,000 processes;
+`/proc/<pid>/stat` on Linux, where `ps` gives CPU time in whole seconds and
+its `%cpu` is the average since the process started). CPU is the CPU time a
+tree used between two reads over the time between, in percent of one core,
+as `top` says it; the machine's is every process together. The machine's
+load, CPUs and memory (total, used, available) come every time, processes
+or not. All of it rides in the `vitals` report as new keys, so the
+vocabulary did not move: an older mothership ignores them and a newer one
+reads each as optional. The mothership keeps the last 30 minutes in memory
+(`Loopyard.Vitals`: `machine/1`, `machines/0`, `agent/1`, with each
+machine's headroom, the cores not busy and the memory available), nothing
+on disk, and says each report once. A machine's page draws the half hour
+for it and each agent on it; beside an agent, one line says what it takes
+now and where (`AgentVitalsLive`, its own LiveView, so a report redraws that
+line alone). Nothing schedules from it yet.
 
 **Beside an agent the left column is the agents alone.** Fleet, Accounts,
 Machines and Ports are left out there, as they are from a phone's

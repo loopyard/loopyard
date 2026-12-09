@@ -38,6 +38,9 @@ defmodule LoopyardWeb.UI.Words do
   def window_name("five_hour"), do: "5 hours"
   def window_name("seven_day_opus"), do: "the week (Opus)"
   def window_name("seven_day_sonnet"), do: "the week (Sonnet)"
+  # The usage credit an account may spend past its plan (billed in dollars;
+  # Claude reports only how much of it is used).
+  def window_name("seven_day_overage_included"), do: "usage credit"
   def window_name(other), do: String.replace(other, "_", " ")
 
   @doc "When a limit window resets, as `in 3 h` or `in 2 d`."
@@ -248,7 +251,8 @@ defmodule LoopyardWeb.UI.Words do
   def account_state(:out), do: {"At its limit", :bad}
   def account_state(:low), do: {"Running low", :warn}
   def account_state(:ok), do: {"Has room", :good}
-  def account_state(_unknown), do: {"Not used yet", :quiet}
+  def account_state(:refused), do: {"Sign-in refused", :bad}
+  def account_state(_unknown), do: {"Checking…", :quiet}
 
   @doc "A load average, as `3` or `0.4`: a tenth only where a whole number would say nothing."
   def load_average(load) when is_number(load) and load < 10, do: "#{Float.round(load / 1, 1)}"

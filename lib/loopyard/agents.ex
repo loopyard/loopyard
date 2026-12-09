@@ -235,8 +235,20 @@ defmodule Loopyard.Agents do
   where it is (skipped when the account is out of quota or nothing is
   running); `:now` stops it as it is.
   """
-  def move(id, account_id, mode \\ :drain) when mode in [:drain, :now],
-    do: call(id, {:move, account_id, mode})
+  def move(id, account_id, mode \\ :drain) when mode in [:drain, :now] do
+    # An account whose token cannot be one (a sign-in code kept by mistake)
+    # would only answer every turn with a refusal.
+    account = Loopyard.Accounts.get(account_id)
+
+    case account && !Loopyard.Accounts.refused?(account) && Loopyard.Accounts.token(account_id) do
+      {:ok, "sk-ant-" <> _} ->
+        call(id, {:move, account_id, mode})
+
+      _ ->
+        {:error,
+         "That account has no working sign-in. Sign in again or paste a token on its page first."}
+    end
+  end
 
   def set_model(id, model), do: call(id, {:model, clean(model)})
 

@@ -1094,52 +1094,83 @@ defmodule LoopyardWeb.UI do
   """
   def sign_in_steps(assigns) do
     ~H"""
-    <div id="sign-in" class="space-y-4">
-      <.note :if={@state.phase == :starting}>Asking Claude for a sign-in address…</.note>
-      <div :if={@state.phase == :awaiting_code} class="space-y-4">
-        <ol class="space-y-4 text-body">
-          <li>
-            <p class="pb-2">
-              <span class="font-semibold">1.</span> Sign in with Claude. It opens in a new tab.
-            </p>
-            <a
-              href={@state.url}
-              target="_blank"
-              rel="noopener"
-              data-shell="external"
-              class={button_class(:primary)}
-            >
-              Open Claude sign-in ↗
-            </a>
-          </li>
-          <li>
-            <p class="pb-2">
-              <span class="font-semibold">2.</span>
-              Claude shows a code at the end. Paste it here. If it ends on a page that will not open instead, paste that page's address.
-            </p>
-            <form id="sign-in-code" phx-submit="sign_in_code" class="flex gap-2">
-              <.input
-                name="code"
-                literal
-                aria-label="Code"
-                autocomplete="off"
-                autocapitalize="off"
-                spellcheck="false"
-              />
-              <.button type="submit" kind={:primary}>Finish</.button>
-            </form>
-          </li>
-        </ol>
-      </div>
-      <.note :if={@state.phase == :exchanging}>Checking the code with Claude…</.note>
-      <.alert :if={@state.phase == :failed}>{@state.error}</.alert>
-      <.button
-        :if={@state.phase in [:starting, :awaiting_code, :exchanging]}
-        kind={:quiet}
-        phx-click="sign_in_cancel"
+    <div id="sign-in" class="space-y-3">
+      <div
+        :if={@state.phase in [:starting, :exchanging]}
+        class={["flex items-center gap-3 rounded-xl p-4 text-body", surface_class()]}
       >
-        Cancel
-      </.button>
+        <span
+          class="size-4 flex-none animate-spin rounded-full border-2 border-current border-t-transparent opacity-60"
+          aria-hidden="true"
+        ></span>
+        {if @state.phase == :starting, do: "Opening Claude sign-in…", else: "Checking with Claude…"}
+      </div>
+
+      <div :if={@state.phase == :awaiting_code} class="space-y-3">
+        <section class={["rounded-xl p-4", surface_class()]}>
+          <.sign_in_step n="1" title="Sign in to Claude">
+            Sign in on Claude's page with the account to add.
+          </.sign_in_step>
+          <a
+            href={@state.url}
+            target="_blank"
+            rel="noopener"
+            data-shell="external"
+            class={[button_class(:plain), "mt-3 w-full"]}
+          >
+            Open Claude sign-in ↗
+          </a>
+        </section>
+
+        <section class={["rounded-xl p-4", surface_class()]}>
+          <.sign_in_step n="2" title="Paste the code">
+            When you are signed in, Claude shows a code. Copy it and paste it here.
+          </.sign_in_step>
+          <form id="sign-in-code" phx-submit="sign_in_code" class="mt-3 space-y-2">
+            <.input
+              name="code"
+              literal
+              class="h-12 w-full"
+              aria-label="The code from Claude"
+              placeholder="Paste the code"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+            />
+            <.button type="submit" kind={:primary} class="w-full">Finish</.button>
+          </form>
+        </section>
+      </div>
+
+      <div
+        :if={@state.phase == :failed}
+        role="alert"
+        class="rounded-xl bg-brand-rose/10 p-4 text-body text-brand-rose dark:text-brand-rose-bright"
+      >
+        {@state.error}
+      </div>
+
+      <div :if={@state.phase in [:starting, :awaiting_code, :exchanging]} class="text-center">
+        <.button kind={:quiet} phx-click="sign_in_cancel">Cancel</.button>
+      </div>
+    </div>
+    """
+  end
+
+  attr :n, :string, required: true
+  attr :title, :string, required: true
+  slot :inner_block
+
+  defp sign_in_step(assigns) do
+    ~H"""
+    <div class="flex gap-3">
+      <span class="flex size-7 flex-none items-center justify-center rounded-full bg-brand-iris text-meta font-semibold text-white">
+        {@n}
+      </span>
+      <div class="min-w-0">
+        <p class="text-body font-semibold">{@title}</p>
+        <p class={["text-meta", quiet_class()]}>{render_slot(@inner_block)}</p>
+      </div>
     </div>
     """
   end

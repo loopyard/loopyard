@@ -738,6 +738,10 @@ defmodule LoopyardWeb.AgentLive do
   @impl true
   def render(assigns) do
     ~H"""
+    <%!-- The native app's bar says the agent's name alone; its state is in
+    the column of agents and the right column. The window's title (a
+    browser tab's) keeps both. --%>
+    <meta name="shell:title" content={@agent.name} />
     <.focus
       socket={@live_action != :chat && @socket}
       me={assigns[:me]}
@@ -898,6 +902,7 @@ defmodule LoopyardWeb.AgentLive do
       <:side :if={@live_action != :chat}>
         <.about
           at="side"
+          socket={@socket}
           id={@id}
           agent={@agent}
           accounts={@accounts}
@@ -1375,6 +1380,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :watch_url, :string, default: nil
   attr :open, :boolean, default: false
   attr :editing, :string, default: nil
+  attr :socket, :any, default: nil, doc: "for the line of what it takes, beside the conversation"
 
   # About the agent and what can be done to it. The same parts are the panel
   # under the bar on a small screen and the right column on a wide one, in
@@ -1425,6 +1431,13 @@ defmodule LoopyardWeb.AgentLive do
               · {effort_label(@agent.effort, @effort_now)} effort
             </span>
           </p>
+          <%!-- What its process takes now, redrawn on its own (AgentVitalsLive). --%>
+          {@socket && @at != "panel" &&
+            live_render(@socket, LoopyardWeb.AgentVitalsLive,
+              id: "agent-vitals-" <> @id,
+              session: %{"id" => @id},
+              container: {:p, class: "text-meta " <> quiet_class()}
+            )}
         </div>
       </.section>
 
