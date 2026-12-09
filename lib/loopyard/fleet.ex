@@ -145,6 +145,7 @@ defmodule Loopyard.Fleet do
       windows: windows,
       state:
         cond do
+          Accounts.refused?(account) -> :refused
           Accounts.out?(account) -> :out
           Enum.any?(windows, &(&1.used >= @low)) -> :low
           windows == [] -> :unknown

@@ -251,7 +251,8 @@ defmodule LoopyardWeb.UI.Words do
   def account_state(:out), do: {"At its limit", :bad}
   def account_state(:low), do: {"Running low", :warn}
   def account_state(:ok), do: {"Has room", :good}
-  def account_state(_unknown), do: {"Not used yet", :quiet}
+  def account_state(:refused), do: {"Sign-in refused", :bad}
+  def account_state(_unknown), do: {"Checking…", :quiet}
 
   @doc "A load average, as `3` or `0.4`: a tenth only where a whole number would say nothing."
   def load_average(load) when is_number(load) and load < 10, do: "#{Float.round(load / 1, 1)}"

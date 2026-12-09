@@ -13,6 +13,7 @@ defmodule LoopyardWeb.AccountsLive do
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket) do
+      Enum.each(Accounts.list(), &Accounts.check_soon(&1.id))
       Accounts.subscribe()
       Agents.subscribe()
       SignIn.subscribe()

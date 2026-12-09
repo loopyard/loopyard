@@ -6,7 +6,9 @@ defmodule Loopyard.Account do
   @derive Jason.Encoder
   # `login` is the owner's own note of which Claude login this is (Claude does
   # not say whose a long-lived token is); `signed_at` is when its token came.
-  defstruct [:id, :name, :created_at, :limits, :limits_at, :login, :signed_at]
+  # `check` is how Claude last answered a test of the token:
+  # `%{"ok" => bool, "at" => ms, "error" => text}`.
+  defstruct [:id, :name, :created_at, :limits, :limits_at, :login, :signed_at, :check]
 end
 
 defmodule Loopyard.Accounts do
@@ -116,7 +118,163 @@ defmodule Loopyard.Accounts do
     end
   end
 
-  @doc "Whether Claude last said this account may not be used right now."
+  @doc """
+  Ask Claude whether the account's token works and what it has left: the
+  smallest message there is (one token out, from the smallest model), whose
+  answer carries the account's limits. A sign-in token may read nothing
+  else. Recorded on the account; answers `:ok` or `{:error, text}`.
+  """
+  def check(id) do
+    with %Account{} = account <- get(id) do
+      {result, info} =
+        case token(id) do
+          {:ok, "sk-ant-" <> _ = token} -> ask(token)
+          _ -> {{:error, "There is no working sign-in."}, nil}
+        end
+
+      account = if info, do: %{account | limits: info, limits_at: Loopyard.now()}, else: account
+
+      check =
+        case result do
+          :ok -> %{"ok" => true, "at" => Loopyard.now()}
+          {:refused, text} -> %{"ok" => false, "at" => Loopyard.now(), "error" => text}
+          {:error, text} -> %{"ok" => nil, "at" => Loopyard.now(), "error" => text}
+        end
+
+      changed(Store.put(%{account | check: check}))
+      if check["ok"], do: :ok, else: {:error, check["error"]}
+    else
+      nil -> {:error, "No such account."}
+    end
+  end
+
+  # The limits Claude sends with every answer, as headers, in the shape of
+  # the `rate_limit_info` Claude Code reports.
+  @windows %{
+    "5h" => "five_hour",
+    "7d" => "seven_day",
+    "7d_sonnet" => "seven_day_sonnet",
+    "7d_opus" => "seven_day_opus",
+    "overage" => "seven_day_overage_included"
+  }
+
+  defp limits(headers) do
+    h = Map.new(headers, fn {k, v} -> {String.downcase(to_string(k)), to_string(v)} end)
+    get = &h["anthropic-ratelimit-unified-" <> &1]
+
+    windows =
+      for {short, name} <- @windows, used = number(get.(short <> "-utilization")), into: %{} do
+        {name,
+         %{
+           "utilization" => used,
+           "resetsAt" => integer(get.(short <> "-reset")),
+           "status" => get.(short <> "-status")
+         }}
+      end
+
+    if get.("status") do
+      claim = get.("representative-claim")
+
+      %{
+        "status" => get.("status"),
+        "resetsAt" => integer(get.("reset")),
+        "rateLimitType" => claim,
+        "utilization" => get_in(windows, [claim, "utilization"]),
+        "overageStatus" => get.("overage-status"),
+        "overageDisabledReason" => get.("overage-disabled-reason"),
+        "unifiedWindows" => windows
+      }
+      |> Map.reject(fn {_, v} -> is_nil(v) end)
+    end
+  end
+
+  defp number(nil), do: nil
+
+  defp number(text) do
+    case Float.parse(text) do
+      {n, ""} -> n
+      _ -> nil
+    end
+  end
+
+  defp integer(nil), do: nil
+
+  defp integer(text) do
+    case Integer.parse(text) do
+      {n, ""} -> n
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Check the account in the background (`check/1`), unless it was checked in
+  the last few minutes; `force` checks it regardless, as after a sign-in.
+  """
+  @recheck_ms 5 * 60_000
+
+  def check_soon(id, force \\ false) do
+    case Application.get_env(:loopyard, :check_accounts, true) && get(id) do
+      %Account{check: %{"at" => at}} when not force and is_integer(at) ->
+        if Loopyard.now() - at > @recheck_ms, do: Task.start(fn -> check(id) end)
+
+      %Account{} ->
+        Task.start(fn -> check(id) end)
+
+      _none ->
+        :ok
+    end
+
+    :ok
+  end
+
+  @doc "Whether Claude refused the account's token when last asked."
+  def refused?(%Account{check: %{"ok" => false}}), do: true
+  def refused?(_), do: false
+
+  @check_url ~c"https://api.anthropic.com/v1/messages"
+
+  defp ask(token) do
+    body =
+      Jason.encode!(%{
+        model: "claude-haiku-5-5",
+        max_tokens: 1,
+        system: "You are Claude Code, Anthropic's official CLI for Claude.",
+        messages: [%{role: "user", content: "hi"}]
+      })
+
+    headers = [
+      {~c"authorization", ~c"Bearer " ++ String.to_charlist(token)},
+      {~c"anthropic-version", ~c"2023-06-01"},
+      {~c"anthropic-beta", ~c"oauth-2025-04-20"}
+    ]
+
+    ssl = [
+      verify: :verify_peer,
+      cacerts: :public_key.cacerts_get(),
+      customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]
+    ]
+
+    case :httpc.request(
+           :post,
+           {@check_url, headers, ~c"application/json", body},
+           [timeout: 30_000, connect_timeout: 10_000, ssl: ssl],
+           body_format: :binary
+         ) do
+      # At its limit (429), the token still works: the limits say the rest.
+      {:ok, {{_, status, _}, headers, _body}} when status in 200..299 or status == 429 ->
+        {:ok, limits(headers)}
+
+      {:ok, {{_, status, _}, _, _}} when status in [401, 403] ->
+        {{:refused, "Claude refused this sign-in. Sign in again."}, nil}
+
+      {:ok, {{_, status, _}, headers, _}} ->
+        {{:error, "Claude answered #{status}."}, limits(headers)}
+
+      {:error, _} ->
+        {{:error, "Could not reach Claude to check."}, nil}
+    end
+  end
+
   def out?(%Account{limits: %{"status" => "rejected"} = info}), do: not reset_passed?(info)
   def out?(_), do: false
 

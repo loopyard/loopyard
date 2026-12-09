@@ -19,6 +19,7 @@ defmodule LoopyardWeb.AccountLive do
           Agents.subscribe()
           Machines.subscribe()
           SignIn.subscribe()
+          Accounts.check_soon(id)
         end
 
         {:ok,

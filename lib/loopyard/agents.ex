@@ -238,7 +238,9 @@ defmodule Loopyard.Agents do
   def move(id, account_id, mode \\ :drain) when mode in [:drain, :now] do
     # An account whose token cannot be one (a sign-in code kept by mistake)
     # would only answer every turn with a refusal.
-    case Loopyard.Accounts.token(account_id) do
+    account = Loopyard.Accounts.get(account_id)
+
+    case account && !Loopyard.Accounts.refused?(account) && Loopyard.Accounts.token(account_id) do
       {:ok, "sk-ant-" <> _} ->
         call(id, {:move, account_id, mode})
 

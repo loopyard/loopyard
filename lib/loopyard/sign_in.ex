@@ -227,8 +227,13 @@ defmodule Loopyard.SignIn do
     state = stop(state, false)
 
     case result do
-      {:ok, account} -> tell(%{state | phase: :done, target: {:account, account.id}})
-      _ -> tell(%{state | phase: :failed, error: "Signed in, but the token could not be saved."})
+      {:ok, account} ->
+        # Proved at once: the token is tried and what the account has left read.
+        Accounts.check_soon(account.id, true)
+        tell(%{state | phase: :done, target: {:account, account.id}})
+
+      _ ->
+        tell(%{state | phase: :failed, error: "Signed in, but the token could not be saved."})
     end
   end
 
