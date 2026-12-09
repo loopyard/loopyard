@@ -183,6 +183,7 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
   const loud = level => {
     mic.style.setProperty("--level", String(level))
     layer.style.setProperty("--level", String(level))
+    dropbox?.style.setProperty("--level", String(level))
   }
 
   const tell = message => {

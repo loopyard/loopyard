@@ -448,26 +448,38 @@ html.rail-folded [data-shell-sidebar] {
 
 /* The microphone beside Send (dictation.js). Hidden until an engine can
  * hear: `round_class`'s inline-flex would otherwise beat `[hidden]`. At rest
- * it is quiet, as Send is with nothing to send. Listening it takes the voice
- * colour (brand `voice`, cyan beside the violet: never Send's accent) and
- * glows, the glow and a disc inside it breathing with the voice (`--level`,
- * 0 to 1, about twenty times a second). */
+ * it is quiet, as Send is with nothing to send. Listening it is solid in the
+ * voice colour (brand `voice`, cyan beside the violet: never Send's accent)
+ * and glows, the glow and a disc inside it breathing with the voice
+ * (`--level`, 0 to 1, about twenty times a second). */
 .mic[hidden] { display: none; }
-.mic { overflow: hidden; isolation: isolate; transition: background-color 200ms; }
+.mic { overflow: hidden; isolation: isolate; transition: background-color 200ms, color 200ms; }
 .mic [data-mic-ring] {
-  @apply absolute inset-0 -z-10 rounded-full bg-brand-voice/25 dark:bg-brand-voice-bright/30;
+  @apply absolute inset-0 -z-10 rounded-full bg-white/30;
   opacity: 0;
-  transform: scale(calc(0.45 + var(--level, 0) * 0.55));
+  transform: scale(calc(0.4 + var(--level, 0) * 0.6));
   transition: transform 90ms linear, opacity 200ms ease-out;
 }
 .mic[data-state="listening"] [data-mic-ring] { opacity: 1; }
 .mic[data-state="listening"], .mic[data-state="stopping"] {
-  @apply bg-brand-voice/10 text-brand-voice hover:bg-brand-voice/15 dark:bg-brand-voice-bright/15 dark:text-brand-voice-bright;
-  box-shadow: 0 0 0 1px rgb(8 145 178 / 0.45), 0 0 calc(4px + var(--level, 0) * 16px) rgb(8 145 178 / 0.55);
+  @apply bg-brand-voice text-white hover:bg-brand-voice dark:bg-brand-voice-bright dark:text-brand-ink;
+  box-shadow: 0 0 calc(4px + var(--level, 0) * 18px) rgb(8 145 178 / 0.6);
 }
 @media (prefers-color-scheme: dark) {
+  .mic [data-mic-ring] { @apply bg-white/45; }
   .mic[data-state="listening"], .mic[data-state="stopping"] {
-    box-shadow: 0 0 0 1px rgb(34 211 238 / 0.5), 0 0 calc(4px + var(--level, 0) * 18px) rgb(34 211 238 / 0.5);
+    box-shadow: 0 0 calc(4px + var(--level, 0) * 20px) rgb(34 211 238 / 0.55);
+  }
+}
+/* The whole box glows in the voice colour while it listens, more as the
+ * voice is louder. */
+[data-dropbox][data-dictating] {
+  box-shadow: 0 0 0 1px rgb(8 145 178 / 0.55), 0 0 calc(6px + var(--level, 0) * 28px) rgb(8 145 178 / 0.3), 0 10px 15px -3px rgb(0 0 0 / 0.1);
+  transition: box-shadow 90ms linear;
+}
+@media (prefers-color-scheme: dark) {
+  [data-dropbox][data-dictating] {
+    box-shadow: 0 0 0 1px rgb(34 211 238 / 0.5), 0 0 calc(6px + var(--level, 0) * 30px) rgb(34 211 238 / 0.25), 0 10px 15px -3px rgb(0 0 0 / 0.4);
   }
 }
 @keyframes mic-wait { 50% { opacity: 0.45; } }
@@ -477,6 +489,7 @@ html.rail-folded [data-shell-sidebar] {
 }
 @media (prefers-reduced-motion: reduce) {
   .mic [data-mic-ring] { transition: none; transform: none; }
+  [data-dropbox][data-dictating] { transition: none; }
   .mic[data-state="preparing"], .mic[data-state="downloading"] { animation: none; }
 }
 
@@ -509,10 +522,10 @@ html.rail-folded [data-shell-sidebar] {
  * word is its own inline block so it can move; the spaces between stay
  * text, so the lines break where the box's do. */
 [data-box-mirror] .word { display: inline-block; }
-@keyframes heard-in { from { opacity: 0; transform: translateY(-0.45em); color: #7c3aed; } 60% { color: #7c3aed; } }
+@keyframes heard-in { from { opacity: 0; transform: translateY(-0.45em); filter: blur(4px); color: #7c3aed; } 60% { color: #7c3aed; } }
 [data-box-mirror] .in { animation: heard-in 280ms cubic-bezier(0.2, 0.8, 0.3, 1) both; }
 @media (prefers-color-scheme: dark) {
-  @keyframes heard-in-dark { from { opacity: 0; transform: translateY(-0.45em); color: #a78bfa; } 60% { color: #a78bfa; } }
+  @keyframes heard-in-dark { from { opacity: 0; transform: translateY(-0.45em); filter: blur(4px); color: #a78bfa; } 60% { color: #a78bfa; } }
   [data-box-mirror] .in { animation-name: heard-in-dark; }
 }
 /* After the last word while it listens: a cursor in the voice colour that
