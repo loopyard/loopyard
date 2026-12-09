@@ -34,11 +34,9 @@ defmodule LoopyardWeb.AccountsLive do
 
   defp load(socket) do
     fleet = Fleet.snapshot()
-    names = MapSet.new(fleet.accounts, & &1.account.name)
 
     assign(socket,
       fleet: fleet,
-      importable: Enum.reject(Accounts.importable(), &(&1 in names)),
       due: false
     )
   end
@@ -81,13 +79,6 @@ defmodule LoopyardWeb.AccountsLive do
 
   def handle_event("by_token", _params, socket),
     do: {:noreply, update(socket, :by_token, &(not &1))}
-
-  def handle_event("import", %{"name" => name}, socket) do
-    case Accounts.import_v1(name) do
-      {:ok, _account} -> {:noreply, socket |> put_flash(:info, "Imported #{name}.") |> load()}
-      {:error, text} -> {:noreply, put_flash(socket, :error, text)}
-    end
-  end
 
   def handle_event("remove", %{"id" => id}, socket) do
     if Enum.any?(Agents.list(), &(&1.account_id == id)) do
@@ -254,20 +245,6 @@ defmodule LoopyardWeb.AccountsLive do
           agents={@fleet.agents}
         />
       </ul>
-
-      <.section :if={@importable != []} label="From Loopyard 1">
-        <.rows>
-          <.row :for={name <- @importable}>
-            <span class="block">Loopyard 1 is signed in as {name}</span>
-            <span class={["block text-meta", quiet_class()]}>
-              Add that sign-in here as an account, without signing in again.
-            </span>
-            <:trail>
-              <.button phx-click="import" phx-value-name={name}>Use this sign-in</.button>
-            </:trail>
-          </.row>
-        </.rows>
-      </.section>
     </.shell>
     """
   end
