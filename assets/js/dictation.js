@@ -108,7 +108,8 @@ const drawHere = agent => {
   if (agent) rules.push(
     `[data-dictation-mark="${CSS.escape(agent)}"] { display: inline-flex !important; }`,
     `[data-draft-mark="${CSS.escape(agent)}"] { display: none !important; }`)
-  hereRule.textContent = rules.join("\n")
+  const text = rules.join("\n")
+  if (hereRule.textContent !== text) hereRule.textContent = text
 }
 // A draft written or cleared (app.js): the marks drawn again.
 export const draftsChanged = () => drawHere(hereNow)
@@ -130,6 +131,20 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
     if (e.detail.state === "idle") markHere(null)
     else drawHere(storedHere())
   })
+  // Each screen of the phone app is a page of its own, kept alive while
+  // another is in front, and a draft sent or cleared on one is not always
+  // told to the others (a storage event does not reliably cross from one web
+  // view to another). So the marks are read again from what is kept whenever
+  // this page is looked at or touched, and every few seconds while it is in
+  // view: a left column kept from before showed dots for drafts long sent.
+  // Reading a handful of keys is cheap, and the rule is only rewritten when
+  // it changes.
+  const fresh = () => drawHere(hereNow)
+  addEventListener("pageshow", fresh)
+  addEventListener("focus", fresh)
+  addEventListener("pointerdown", fresh, {capture: true, passive: true})
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) fresh() })
+  setInterval(() => { if (!document.hidden) fresh() }, 3000)
   // A mark left by a session that is over (the app was closed mid-way).
   const using = engine()
   if (storedHere() && using?.running) using.running().then(on => { if (!on) markHere(null) }).catch(() => {})

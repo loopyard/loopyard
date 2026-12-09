@@ -422,6 +422,10 @@ Hooks.Composer = {
       said: form.querySelector("[data-dictation-said]"),
       agent: form.dataset.agent,
       changed: () => {
+        // Words still arriving for a box whose agent was left: its page is
+        // gone, and they are not this agent's draft (they were said to the
+        // next one, which has them).
+        if (this.gone) return
         size()
         this.owe(false)
         try { localStorage.setItem(key, box.value) } catch (_) {}
@@ -449,6 +453,7 @@ Hooks.Composer = {
     }, true)
   },
   destroyed() {
+    this.gone = true
     removeEventListener("pointerdown", this.down)
     removeEventListener("pointerup", this.up)
     removeEventListener("touchstart", this.touchStart)
