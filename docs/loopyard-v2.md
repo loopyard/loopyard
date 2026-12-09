@@ -1129,7 +1129,16 @@ What the server declares, every one of it inert in a browser:
   gone once it is sent or the box is empty (Hyperkit 0.19.0 makes the app's one
   session follow the person from screen to screen). Switching to another
   app does not stop it either (Hyperkit 0.18.1 and the app's `audio`
-  background mode): the words are there on return. A browser has no engine yet and shows no microphone. A
+  background mode): the words are there on return. In a silence (a pause
+  to think, a muted microphone) it dozes: the edge stops turning and fades
+  low, the glyph's glow sinks, the left column's microphone dims, and a
+  voice wakes it. Nothing is said in words; a pause is not a fault. A
+  chevron beside the microphone (`assets/js/mic_picker.js`, Hyperkit
+  0.20.0's `inputs()`/`select()`/`meter()`) chooses which microphone
+  hears: the system's by default, or one pinned, which the app keeps and
+  hears through whenever it is connected. While the menu is open, each
+  input's level moves with what it hears (on a Mac all of them, except
+  Bluetooth and an iPhone, which are opened only to dictate). A browser has no engine yet and shows no microphone. A
   browser's Web Speech, Android's recognizer or the server's own engine
   would each be one more entry in `ENGINES`; the person's pick would be kept
   under `loopyard:dictation`.
