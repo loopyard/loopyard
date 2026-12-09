@@ -293,7 +293,17 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
   const show = state => {
     const was = listening
     listening = state === "listening"
-    if (listening && !was) chime("on")
+    if (listening && !was) {
+      chime("on")
+      // Nothing heard at all a few seconds in: the microphone is muted, or
+      // not the one the person is speaking into.
+      heardAny = false
+      clearTimeout(deafTimer)
+      deafTimer = setTimeout(() => {
+        if (listening && !heardAny) tell("Not hearing anything. Is the microphone muted or the wrong one selected?")
+      }, 5000)
+    }
+    if (!listening) clearTimeout(deafTimer)
     mic.dataset.state = state
     const on = state !== "idle"
     mic.setAttribute("aria-pressed", on ? "true" : "false")
@@ -313,8 +323,25 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
   // it is lifted on a curve: talking moves things, and silence is still.
   // Eased toward each new reading, quickly up and slowly down, so it
   // breathes rather than flickers.
-  let shown = 0
+  let shown = 0, hushTimer = null, heardAny = false, deafTimer = null
+  // Hearing a voice, or not: in silence (or with no microphone, or a muted
+  // one) nothing moves, so movement means sound.
+  const hearing = on => {
+    for (const el of [mic, dropbox]) {
+      if (!el) continue
+      if (on) el.setAttribute("data-hearing", "")
+      else el.removeAttribute("data-hearing")
+    }
+  }
   const loud = raw => {
+    // A voice is heard while loud readings keep coming; silence is their
+    // stopping, whether quiet readings come instead or none at all.
+    if (raw > 0.02) {
+      heardAny = true
+      hearing(true)
+      clearTimeout(hushTimer)
+      hushTimer = setTimeout(() => hearing(false), 700)
+    }
     const target = raw <= 0 ? 0 : Math.min(1, Math.sqrt(raw) * 2.2)
     shown += (target - shown) * (target > shown ? 0.6 : 0.25)
     if (raw <= 0) shown = 0

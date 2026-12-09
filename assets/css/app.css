@@ -521,6 +521,12 @@ html.rail-folded [data-shell-sidebar] {
   opacity: calc(0.55 + var(--level, 0) * 0.45);
   animation: listen-turn 6s linear infinite;
 }
+/* In silence (or with no microphone) nothing moves: the edge holds still
+ * and the swirl in the microphone goes; movement means sound. */
+[data-dropbox][data-dictating]:not([data-hearing])::before,
+[data-dropbox][data-dictating]:not([data-hearing])::after { animation-play-state: paused; }
+.mic:not([data-hearing]) [data-mic-ring] { animation-play-state: paused; opacity: 0 !important; }
+.mic[data-state="listening"]:not([data-hearing]) svg { animation: none; }
 [data-dropbox][data-dictating]::after {
   inset: -6px;
   padding: 6px;
