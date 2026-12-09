@@ -109,6 +109,13 @@ Hooks.Scroll = {
     // Once a frame at most: output arrives a few words at a time, and
     // measuring the page for each change kept a phone busy (and hot) while
     // an agent wrote.
+    // A page whose top is near (or in) view while there is more above is
+    // filled from above by itself: sixty items can fold into a few lines
+    // ("Ran 21 commands…"), too short to scroll, and the piece before was
+    // only asked for on a scroll, so the page stood on "Show earlier".
+    const fill = () => {
+      if (el.scrollTop < 1500 && el.querySelector("[data-earlier]")) ask("earlier")
+    }
     const follow = () => {
       queued = false
       if (this.pinned) bottom()
@@ -122,7 +129,7 @@ Hooks.Scroll = {
       note()
     }
     this.observer = new MutationObserver(() => {
-      if (!queued) { queued = true; requestAnimationFrame(follow) }
+      if (!queued) { queued = true; requestAnimationFrame(() => { follow(); fill() }) }
     })
     this.observer.observe(el, {childList: true, subtree: true, characterData: true})
     // An image that finishes loading makes the page taller.
@@ -140,6 +147,7 @@ Hooks.Scroll = {
       if (item) { this.pinned = false; this.mark(); item.scrollIntoView({block: "nearest"}); note() }
     })
     bottom()
+    fill()
   },
   // An update from the server rewrites the element's attributes.
   updated() { this.mark() },
