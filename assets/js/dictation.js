@@ -180,7 +180,15 @@ export const dictate = ({box, mic, dropbox, said, changed}) => {
   }
 
   // How loud the voice is, for the microphone and the meter after the words.
+  // The microphone's bars each take their own share of it, wobbling a little
+  // so they read as a voice and not a gauge.
+  const SHARES = [0.55, 1, 0.8, 0.45]
   const loud = level => {
+    SHARES.forEach((share, i) => {
+      const wobble = level > 0.05 ? (Math.random() - 0.5) * 0.35 : 0
+      const h = Math.min(1, Math.max(0.18, level * share * 1.3 + wobble * level))
+      mic.style.setProperty(`--bar${i}`, h.toFixed(2))
+    })
     mic.style.setProperty("--level", String(level))
     layer.style.setProperty("--level", String(level))
     dropbox?.style.setProperty("--level", String(level))

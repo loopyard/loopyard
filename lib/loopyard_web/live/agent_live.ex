@@ -1202,6 +1202,9 @@ defmodule LoopyardWeb.AgentLive do
                       class={[round_class(), "mic relative", quiet_class(), hover_class()]}
                     >
                       <span data-mic-ring aria-hidden="true"></span>
+                      <%!-- While it listens: bars that move with the voice, in the
+                      glyph's place (dictation.js sets their heights). --%>
+                      <span data-mic-bars aria-hidden="true"><i></i><i></i><i></i><i></i></span>
                       <svg
                         class="relative h-5 w-5"
                         viewBox="0 0 24 24"
@@ -1239,6 +1242,33 @@ defmodule LoopyardWeb.AgentLive do
                       aria-hidden="true"
                     >
                       <path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
+                    </svg>
+                  </button>
+                  <%!-- Away from the end with the box not in use, Send's place is
+                  the way back to the latest (app.css; the Scroll hook takes the
+                  press). The microphone stays, so dictation starts from anywhere. --%>
+                  <button
+                    type="button"
+                    data-bottom
+                    data-box-down
+                    aria-label="Go to the latest"
+                    title="Go to the latest"
+                    class={[
+                      round_class(),
+                      "bg-brand-slate text-white hover:bg-brand-slate/90 dark:bg-white/15 dark:hover:bg-white/25"
+                    ]}
+                  >
+                    <svg
+                      class="h-5 w-5"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2.4"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 5v14M5.5 12.5 12 19l6.5-6.5" />
                     </svg>
                   </button>
                 </div>

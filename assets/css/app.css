@@ -362,6 +362,15 @@ html.rail-folded [data-shell-sidebar] {
 /* The arrow back to the latest shows only while the reader is away from it. */
 [data-away] [data-bottom] { display: inline-flex; }
 
+/* Beside the message box the way back is in the box's own row, in Send's
+ * place, while the reader is away from the end and the box is not in use
+ * (not in focus, not dictating); the arrow floating over the box is not
+ * shown then. Using the box brings Send back. */
+[data-box-down] { display: none; }
+[data-away]:has([data-box-down]) [data-bottom]:not([data-box-down]) { display: none; }
+[data-away] [data-dropbox]:not(:focus-within):not([data-dictating]) [data-box-down] { display: inline-flex; }
+[data-away] [data-dropbox]:not(:focus-within):not([data-dictating]) button[type="submit"] { display: none; }
+
 
 /* A file held over the conversation: LiveView marks the drop target (the
  * whole middle column) while a drag hovers it. Only the message box answers,
@@ -448,39 +457,60 @@ html.rail-folded [data-shell-sidebar] {
 
 /* The microphone beside Send (dictation.js). Hidden until an engine can
  * hear: `round_class`'s inline-flex would otherwise beat `[hidden]`. At rest
- * it is quiet, as Send is with nothing to send. Listening it is solid in the
- * voice colour (brand `voice`, cyan beside the violet: never Send's accent)
- * and glows, the glow and a disc inside it breathing with the voice
- * (`--level`, 0 to 1, about twenty times a second). */
+ * it is quiet, as Send is with nothing to send. Listening it turns into the
+ * voice: a gradient from the brand's violet into the voice colour, and in
+ * the glyph's place four bars that move with the voice (`--bar0`..`--bar3`,
+ * 0 to 1, about twenty times a second), glowing as it is louder. */
 .mic[hidden] { display: none; }
-.mic { overflow: hidden; isolation: isolate; transition: background-color 200ms, color 200ms; }
+.mic { overflow: hidden; isolation: isolate; transition: color 200ms; }
 .mic [data-mic-ring] {
-  @apply absolute inset-0 -z-10 rounded-full bg-white/30;
+  @apply absolute inset-0 -z-10 rounded-full;
+  background: linear-gradient(135deg, #7c3aed, #0891b2);
   opacity: 0;
-  transform: scale(calc(0.4 + var(--level, 0) * 0.6));
-  transition: transform 90ms linear, opacity 200ms ease-out;
+  transition: opacity 200ms ease-out;
 }
-.mic[data-state="listening"] [data-mic-ring] { opacity: 1; }
+.mic [data-mic-bars] { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; gap: 3px; }
+.mic [data-mic-bars] i {
+  display: block; width: 3px; height: 20px; border-radius: 9999px; background: #fff;
+  transform: scaleY(0.18);
+  transition: transform 80ms linear;
+}
+.mic [data-mic-bars] i:nth-child(1) { transform: scaleY(var(--bar0, 0.18)); }
+.mic [data-mic-bars] i:nth-child(2) { transform: scaleY(var(--bar1, 0.18)); }
+.mic [data-mic-bars] i:nth-child(3) { transform: scaleY(var(--bar2, 0.18)); }
+.mic [data-mic-bars] i:nth-child(4) { transform: scaleY(var(--bar3, 0.18)); }
+.mic[data-state="listening"] [data-mic-ring], .mic[data-state="stopping"] [data-mic-ring] { opacity: 1; }
+.mic[data-state="listening"] [data-mic-bars] { display: flex; }
+.mic[data-state="listening"] svg { opacity: 0; }
 .mic[data-state="listening"], .mic[data-state="stopping"] {
-  @apply bg-brand-voice text-white hover:bg-brand-voice dark:bg-brand-voice-bright dark:text-brand-ink;
-  box-shadow: 0 0 calc(4px + var(--level, 0) * 18px) rgb(8 145 178 / 0.6);
+  @apply text-white;
+  box-shadow: 0 0 calc(4px + var(--level, 0) * 18px) rgb(124 58 237 / 0.45), 0 0 calc(2px + var(--level, 0) * 10px) rgb(8 145 178 / 0.5);
 }
-@media (prefers-color-scheme: dark) {
-  .mic [data-mic-ring] { @apply bg-white/45; }
-  .mic[data-state="listening"], .mic[data-state="stopping"] {
-    box-shadow: 0 0 calc(4px + var(--level, 0) * 20px) rgb(34 211 238 / 0.55);
-  }
+/* The whole box listens: its edge becomes the same violet-into-voice
+ * gradient, turning slowly, with a glow that grows with the voice. */
+@property --listen-turn { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@keyframes listen-turn { to { --listen-turn: 360deg; } }
+[data-dropbox][data-dictating] { box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1); }
+[data-dropbox][data-dictating]::before,
+[data-dropbox][data-dictating]::after {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  background: conic-gradient(from var(--listen-turn), #7c3aed, #0891b2, #22d3ee, #a78bfa, #7c3aed);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: listen-turn 6s linear infinite;
 }
-/* The whole box glows in the voice colour while it listens, more as the
- * voice is louder. */
-[data-dropbox][data-dictating] {
-  box-shadow: 0 0 0 1px rgb(8 145 178 / 0.55), 0 0 calc(6px + var(--level, 0) * 28px) rgb(8 145 178 / 0.3), 0 10px 15px -3px rgb(0 0 0 / 0.1);
-  transition: box-shadow 90ms linear;
-}
-@media (prefers-color-scheme: dark) {
-  [data-dropbox][data-dictating] {
-    box-shadow: 0 0 0 1px rgb(34 211 238 / 0.5), 0 0 calc(6px + var(--level, 0) * 30px) rgb(34 211 238 / 0.25), 0 10px 15px -3px rgb(0 0 0 / 0.4);
-  }
+[data-dropbox][data-dictating]::after {
+  inset: -4px;
+  padding: 4px;
+  filter: blur(calc(6px + var(--level, 0) * 10px));
+  opacity: calc(0.35 + var(--level, 0) * 0.65);
+  transition: opacity 90ms linear;
 }
 @keyframes mic-wait { 50% { opacity: 0.45; } }
 .mic[data-state="preparing"], .mic[data-state="downloading"] {
@@ -489,7 +519,8 @@ html.rail-folded [data-shell-sidebar] {
 }
 @media (prefers-reduced-motion: reduce) {
   .mic [data-mic-ring] { transition: none; transform: none; }
-  [data-dropbox][data-dictating] { transition: none; }
+  [data-dropbox][data-dictating]::before, [data-dropbox][data-dictating]::after { animation: none; }
+  .mic [data-mic-bars] i { transition: none; }
   .mic[data-state="preparing"], .mic[data-state="downloading"] { animation: none; }
 }
 
@@ -533,7 +564,8 @@ html.rail-folded [data-shell-sidebar] {
  * takes no room, so the drawing breaks its lines where the box does. */
 [data-box-mirror] .coming { display: inline-block; width: 0; white-space: nowrap; }
 [data-box-mirror] .coming i {
-  @apply inline-block rounded-full bg-brand-voice dark:bg-brand-voice-bright;
+  @apply inline-block rounded-full;
+  background: linear-gradient(#a78bfa, #22d3ee);
   width: 0.14em; height: 1.2em; margin-left: 0.12em; vertical-align: middle;
   transform-origin: center;
   transform: scaleY(calc(0.6 + var(--level, 0) * 0.5));
