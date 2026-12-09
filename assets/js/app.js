@@ -591,7 +591,20 @@ window.addEventListener("phx:open_url", ({detail}) => {
   document.body.appendChild(a); a.click(); a.remove()
 })
 
-const liveSocket = new LiveSocket("/live", Socket, {params: {_csrf_token: csrfToken}, hooks: Hooks})
+// What the page itself marks while dictation listens (dictation.js): the box
+// listening and how loud the voice is. The server knows neither, so a change
+// it sends to the box would take them away, and the box's glow with them.
+const keepOnPatch = (from, to) => {
+  if (from.hasAttribute?.("data-dictating")) to.setAttribute("data-dictating", "")
+  const level = from.style?.getPropertyValue("--level")
+  if (level) to.style.setProperty("--level", level)
+}
+
+const liveSocket = new LiveSocket("/live", Socket, {
+  params: {_csrf_token: csrfToken},
+  hooks: Hooks,
+  dom: {onBeforeElUpdated: (from, to) => { keepOnPatch(from, to); return true }}
+})
 
 // A tab left in the background says what its agent is doing ("shop · Needs
 // you"). LiveView puts a changed title on the next animation frame, and a tab
