@@ -51,7 +51,20 @@ defmodule LoopyardWeb.RailLive do
         _ -> "local"
       end
 
-    assign(socket, machine: Loopyard.Vitals.machine(id))
+    # A runner from before its reports said its cores said them when it came.
+    cores =
+      case Loopyard.Machines.get(id) do
+        %{facts: %{"cores" => n}} when is_integer(n) -> n
+        _ -> nil
+      end
+
+    machine =
+      case Loopyard.Vitals.machine(id) do
+        %{cpus: nil} = m -> %{m | cpus: cores}
+        m -> m
+      end
+
+    assign(socket, machine: machine)
   end
 
   # A change worth hearing is sent to the browser, which plays it if sound is
