@@ -465,14 +465,19 @@ html.rail-folded [data-shell-sidebar] {
 /* On a phone the message box has one roundness, keys up or down: moderately
  * round. It followed the screen's corners, and changed with the keyboard,
  * and both read as fussy; a perfect fit to the screen's corner would need a
- * one-line box exactly as tall as twice that radius. The conversation stops
- * at a plain ground behind the box, so no line of it runs under its glow. */
+ * one-line box exactly as tall as twice that radius. */
 @media (max-width: 767px) and (pointer: coarse) {
   :root { --box-corner: 1.5rem; }
-  #composer { background-color: theme('colors.brand.paper'); padding-top: 0.5rem; }
+  /* Not a hard-edged block (it cut a line of text in half above the box):
+   * the ground comes in over a short stretch above the box, so the last
+   * line fades out, and is whole behind the box itself. */
+  #composer {
+    padding-top: 1.5rem;
+    background-image: linear-gradient(to bottom, transparent, theme('colors.brand.paper') 1.5rem);
+  }
 }
 @media (max-width: 767px) and (pointer: coarse) and (prefers-color-scheme: dark) {
-  #composer { background-color: theme('colors.brand.ink'); }
+  #composer { background-image: linear-gradient(to bottom, transparent, theme('colors.brand.ink') 1.5rem); }
 }
 
 /* The newest minute of an agent's activity bars breathes while it works:
