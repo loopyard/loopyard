@@ -35,6 +35,8 @@ const device = {
       const d = e.detail
       if (d.type === "status") return
       emit(d.type === "transcript" ? {type: "transcript", final: d.final, volatile: d.volatile} : d)
+      // The answer `running` keeps for a few seconds is stale now.
+      if (d.type === "end" || (d.type === "state" && d.state === "listening")) asked = null
       if (d.type === "end") detach()
     }
     const detach = () => removeEventListener("shell:dictation", heard)
@@ -46,6 +48,10 @@ const device = {
     }
   },
   start(opts, emit) {
+    // A start makes any kept answer to "is one running?" stale: leaving the
+    // page within a few seconds read "no", cleared the mark and left the
+    // session with no page.
+    asked = null
     const session = this.attach(emit)
     window.shellDictation.start(opts)
     return session
@@ -241,7 +247,57 @@ const VOCABULARY = ["Loopyard", "Claude", "Codex", "LiveView", "Phoenix", "Elixi
 // keeps listening: what was sent leaves the box and what is said next
 // starts the next message. Returns `sent()`, for the box to call as it
 // sends, and `destroy()`.
+// Words said while the page shows no message box (a machine's page, the
+// settings) go on into the draft of the agent they were being said to,
+// the last page that could take them, until a page that can (one with a
+// box) takes the session. A page without a box never takes it, and never
+// ends it: the microphone is not switched off by looking at something.
+let keeping = null
+// Which box holds the session on this page, if any (one at a time).
+let holder = null
+const stopKeeping = () => { keeping?.session.detach(); keeping = null }
+const keepFor = ({agent, base, lastFinal, lastVolatile}) => {
+  stopKeeping()
+  const using = engine()
+  if (!agent || !using?.attach) return
+  const count = text => (text.match(/\S+/g) || []).length
+  const past = (text, n) => {
+    const re = /\S+/g
+    let m, end = 0
+    for (let i = 0; i < n && (m = re.exec(text)); i++) end = re.lastIndex
+    return text.slice(end)
+  }
+  // What the box already holds is not said again: the settled words, and
+  // the guess shown at the time, once it settles.
+  let skipFinal = lastFinal.length, skipWords = count(lastVolatile)
+  const write = (final, volatile) => {
+    let settled = final.slice(skipFinal)
+    if (skipWords && count(settled) >= skipWords) {
+      skipFinal = final.length - past(settled, skipWords).length
+      skipWords = 0
+      settled = final.slice(skipFinal)
+    }
+    const text = (skipWords ? past(settled + volatile, skipWords) : settled + volatile).trim()
+    const gap = base && text && !/\s$/.test(base) ? " " : ""
+    try { localStorage.setItem("draft:" + agent, base + gap + text) } catch (_e) {}
+    drawHere(hereNow)
+  }
+  const me = {agent}
+  me.session = using.attach(e => {
+    if (keeping !== me) return
+    if (e.type === "transcript") write(e.final || "", e.volatile || "")
+    else if (e.type === "handoff") stopKeeping()
+    else if (e.type === "end") {
+      if (e.reason !== "cancelled" && e.text != null) write(e.text, "")
+      stopKeeping()
+      markHere(null)
+    }
+  })
+  keeping = me
+}
+
 export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
+  const me = {}
   const using = engine()
   if (!mic || !using) return {sent() {}, destroy() {}}
   mic.hidden = false
@@ -504,6 +560,7 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
   let stopTimer = null
   const finish = () => {
     clearTimeout(stopTimer)
+    if (holder === me) holder = null
     if (session) chime("off")
     if (session) markHere(null)
     session?.detach()
@@ -515,6 +572,8 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
   }
 
   const start = () => {
+    stopKeeping()
+    holder = me
     tell("")
     const value = box.value
     const from = box.selectionStart ?? value.length, to = box.selectionEnd ?? value.length
@@ -569,6 +628,16 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
   let adopted = false, arriving = false
   const adopt = () => {
     if (session) return
+    // Back at the agent whose draft kept the words said elsewhere: the box
+    // shows them before it takes the session.
+    if (keeping) {
+      if (keeping.agent === agent) {
+        try { box.value = localStorage.getItem("draft:" + agent) || box.value } catch (_e) {}
+        changed()
+      }
+      stopKeeping()
+    }
+    holder = me
     before = box.value
     after = ""
     gap = before && !/\s$/.test(before) ? " " : ""
@@ -599,6 +668,7 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
   // without stopping it, and keeps what it heard, which is in its draft.
   const letGo = () => {
     if (!session) return
+    if (holder === me) holder = null
     session.detach()
     session = null
     layer.hidden = true
@@ -740,7 +810,9 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
   return {
     sent,
     destroy() {
-      // Going to another agent: listening goes on, for that agent's box.
+      // Going to another page: listening goes on. Its words keep coming to
+      // this agent's draft until a page with a box takes them.
+      if (session && listening && holder === me) keepFor({agent, base: box.value, lastFinal, lastVolatile})
       letGo()
       unwatch?.()
       picker?.destroy()
