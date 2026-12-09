@@ -864,12 +864,12 @@ defmodule LoopyardWeb.AgentLive do
             phx-mounted={slide.id == @look.here && JS.dispatch("loopyard:show")}
             class="w-full flex-none snap-center overflow-y-auto overscroll-y-contain"
           >
-            <%!-- This is a page of its own, at an address that stays: it can
-            be handed to anyone who can sign in here. --%>
+            <%!-- A page of its own, at an address that stays: shared as a
+            link, or opened in the browser. --%>
             <.link_to_share
               id={"share-" <> slide.id}
               url={@origin <> slide_path(@id, slide)}
-              what={if slide.kind == :picture, do: "picture", else: "turn"}
+              app={@alone}
             />
             <%!-- A picture alone, to look at: pinched larger and dragged about
             (`data-zoom`). Its size is its layout, so moving over it is the
@@ -2046,17 +2046,43 @@ defmodule LoopyardWeb.AgentLive do
 
   attr :id, :string, required: true
   attr :url, :string, required: true
-  attr :what, :string, required: true
+  attr :app, :boolean, default: false
 
-  # A turn or a picture at its own address: the address, to copy and hand on,
-  # and who it opens for.
+  # A turn or a picture at its own address: the link, to the system's share
+  # sheet, and in the app the way to the browser.
   defp link_to_share(assigns) do
     ~H"""
-    <div class="mx-5 mb-3 mt-1 flex items-center gap-3 rounded-xl bg-black/[0.03] py-2 pl-4 pr-2 dark:bg-white/[0.05]">
-      <p class={["min-w-0 flex-1 text-meta", quiet_class()]}>
-        This {@what} has its own link. Anyone who can sign in to this Loopyard can open it.
-      </p>
-      <.button id={@id} phx-hook="Copy" data-text={@url} class="flex-none">Copy link</.button>
+    <div class="flex justify-end gap-1 px-3 pb-1">
+      <button
+        id={@id}
+        type="button"
+        phx-hook="ShareLink"
+        data-url={@url}
+        aria-label="Share link"
+        title="Share link"
+        class={[
+          "focus-ring inline-flex h-11 w-11 items-center justify-center rounded-lg",
+          hover_class()
+        ]}
+      >
+        <.line_icon name={:share} class="h-6 w-6" weight="1.7" />
+      </button>
+      <a
+        :if={@app}
+        id={@id <> "-browser"}
+        href={@url}
+        target="_blank"
+        rel="noopener"
+        data-shell="external"
+        aria-label="Open in browser"
+        title="Open in browser"
+        class={[
+          "focus-ring inline-flex h-11 w-11 items-center justify-center rounded-lg",
+          hover_class()
+        ]}
+      >
+        <.line_icon name={:browser} class="h-6 w-6" weight="1.7" />
+      </a>
     </div>
     """
   end

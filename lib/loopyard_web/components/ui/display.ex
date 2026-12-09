@@ -1338,7 +1338,7 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
-  attr :name, :atom, required: true, values: [:back, :down, :cross, :plus, :share]
+  attr :name, :atom, required: true, values: [:back, :down, :cross, :plus, :share, :browser]
   attr :class, :any, default: "h-6 w-6"
   attr :weight, :string, default: "1.7", doc: "the line's width, in a 24-unit square"
 
@@ -1364,6 +1364,9 @@ defmodule LoopyardWeb.UI.Display do
   defp line(:down), do: "m6 9 6 6 6-6"
   defp line(:cross), do: "M6 6l12 12M18 6 6 18"
   defp line(:plus), do: "M12 4.5v15M4.5 12h15"
+  # A compass, as a browser is drawn.
+  defp line(:browser),
+    do: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.6-12.6-2.1 5.1-5.1 2.1 2.1-5.1 5.1-2.1Z"
 
   defp line(:share),
     do: "M12 15V3.5m0 0L8 7.5m4-4 4 4M6 11.5v7a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-7"

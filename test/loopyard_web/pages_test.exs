@@ -623,15 +623,14 @@ defmodule LoopyardWeb.PagesTest do
     [path] = Regex.run(~r|/agents/#{agent.id}/turns/[A-Za-z0-9_-]+|, html)
     # In the app it opens as a sheet, whose bar says what the row is and closes it.
     assert has_element?(view, ~s(#items a[href="#{path}"][data-shell="window"]))
-    # On its own page it says it has a link of its own, and copies it whole.
+    # On its own page its link goes to the system's share sheet.
     {:ok, turn, _html} = live(conn, path)
 
     assert has_element?(
              turn,
-             ~s(button[phx-hook="Copy"][data-text^="http://www.example.com/agents/#{agent.id}/turns/"])
+             ~s(button[phx-hook="ShareLink"][data-url^="http://www.example.com/agents/#{agent.id}/turns/"])
            )
 
-    assert render(turn) =~ "Anyone who can sign in to this Loopyard can open it."
     view |> element(~s(#items a[href="#{path}"])) |> render_click()
     assert_patch(view, path)
 

@@ -498,6 +498,25 @@ Hooks.Copy = {
   }
 }
 
+// SHARE A LINK. The system's share sheet with the page's address (Messages,
+// Mail, AirDrop, Copy); where there is none, the address is copied.
+Hooks.ShareLink = {
+  mounted() {
+    this.el.addEventListener("click", async () => {
+      const url = this.el.dataset.url
+      if (navigator.share) {
+        try { await navigator.share({url}) } catch (_e) {}
+        return
+      }
+      try {
+        await navigator.clipboard.writeText(url)
+        this.el.title = "Link copied"
+        setTimeout(() => { this.el.title = "Share link" }, 1500)
+      } catch (_e) { window.prompt("Link", url) }
+    })
+  }
+}
+
 // The folder search: the arrow keys move between the box and what was found,
 // and choosing something puts the cursor back in the box. Only the focus is
 // moved here; what is found and what a choice does are the server's.
