@@ -473,7 +473,11 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
       heard(e.final || "", e.volatile || "")
     }
     else if (e.type === "level") loud(e.level)
-    else if (e.type === "error") tell(e.message || "Dictation stopped.")
+    else if (e.type === "error") {
+      // Listening already, for another page: this page takes it instead.
+      if (e.code === "busy") { session.detach(); session = null; adopt(); return }
+      tell(e.message || "Dictation stopped.")
+    }
     else if (e.type === "end") {
       // A session that ended on its own keeps what it settled on.
       if (e.reason !== "cancelled" && e.text != null) heard(e.text, "")
@@ -526,7 +530,16 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
 
   // Back from the background or a locked screen: drawn again, in case the
   // page was not while it was away.
-  const back = () => { if (document.visibilityState === "visible" && session) render() }
+  const back = () => {
+    if (document.visibilityState !== "visible") return
+    if (session) render()
+    else catchUp()
+  }
+  // Whether a session is running somewhere, and if so, it comes here: this
+  // page is the one in front. Asked when the page comes back into view and
+  // when the microphone is pressed, not left to the app to say.
+  const catchUp = () => using.running?.().then(on => { if (on && !session) adopt() }).catch(() => {})
+  addEventListener("focus", back)
   document.addEventListener("visibilitychange", back)
   addEventListener("pageshow", back)
 
@@ -544,7 +557,14 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
 
   const press = () => {
     prime()
-    if (session) { session.stop(); show("stopping") } else start()
+    if (session) { session.stop(); show("stopping"); return }
+    // Listening already for another agent's page: the press brings it here.
+    if (!using.running) return start()
+    using.running().then(on => {
+      if (session) return
+      if (on) adopt()
+      else start()
+    }).catch(() => { if (!session) start() })
   }
   mic.addEventListener("click", press)
   // Typing takes the box back: what was heard stays.
@@ -567,6 +587,7 @@ export const dictate = ({box, mic, dropbox, said, changed, agent}) => {
       box.removeEventListener("input", edges)
       document.removeEventListener("visibilitychange", back)
       removeEventListener("pageshow", back)
+      removeEventListener("focus", back)
       sized?.disconnect()
       layer.remove()
     }
