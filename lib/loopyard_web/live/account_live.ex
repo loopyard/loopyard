@@ -22,7 +22,9 @@ defmodule LoopyardWeb.AccountLive do
         end
 
         {:ok,
-         socket |> assign(id: id, editing: nil, sign_in: SignIn.state(), due: false) |> load()}
+         socket
+         |> assign(id: id, editing: nil, removing: false, sign_in: SignIn.state(), due: false)
+         |> load()}
 
       _ ->
         {:ok, push_navigate(socket, to: ~p"/accounts")}
@@ -78,10 +80,46 @@ defmodule LoopyardWeb.AccountLive do
     end
   end
 
+  # A token from `claude setup-token`, pasted: the plainest way in. The code
+  # from a sign-in pasted here instead finishes that sign-in.
+  def handle_event("token", %{"token" => token}, socket) do
+    token = String.trim(token)
+
+    cond do
+      String.starts_with?(token, "sk-ant-") ->
+        case Accounts.renew(socket.assigns.id, token) do
+          {:ok, _} ->
+            {:noreply,
+             socket
+             |> put_flash(:info, "Token saved. Agents use it from their next start.")
+             |> load()}
+
+          :error ->
+            {:noreply, put_flash(socket, :error, "That token is cut short. Copy all of it.")}
+        end
+
+      mine?(SignIn.state(), socket.assigns.id) and SignIn.state().phase == :awaiting_code ->
+        handle_event("sign_in_code", %{"code" => token}, socket)
+
+      true ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "That is not a token: a token starts with sk-ant-. A code from Claude's sign-in only works while that sign-in waits; press Sign in again and paste the new code there."
+         )}
+    end
+  end
+
   def handle_event("sign_in_cancel", _params, socket) do
     SignIn.cancel()
     {:noreply, socket}
   end
+
+  # Asked twice, in the page: the app shows no browser confirm.
+  def handle_event("remove", _params, %{assigns: %{removing: false}} = socket)
+      when socket.assigns.agents == [],
+      do: {:noreply, assign(socket, removing: true)}
 
   def handle_event("remove", _params, socket) do
     if socket.assigns.agents != [] do
@@ -209,7 +247,7 @@ defmodule LoopyardWeb.AccountLive do
               row="sign_in"
               label="Sign-in"
               value={signed(@account)}
-              editing={if mine?(@sign_in, @id), do: "sign_in", else: @editing}
+              editing="sign_in"
             >
               <.note small class="pb-3">
                 A sign-in lasts about a year. If Claude says it has expired, sign in again; the agents and the name stay.
@@ -218,14 +256,32 @@ defmodule LoopyardWeb.AccountLive do
                 Sign in again
               </.button>
               <.sign_in_steps :if={mine?(@sign_in, @id)} state={@sign_in} />
+              <form id="account-token" phx-submit="token" class="space-y-2 pt-6">
+                <.note small>
+                  Or paste a token: in a terminal, run <code class="literal">claude setup-token</code>, sign in, and copy the line it prints that starts with <code class="literal">sk-ant-</code>.
+                </.note>
+                <div class="flex gap-2">
+                  <.input
+                    type="password"
+                    name="token"
+                    value=""
+                    literal
+                    aria-label="Token"
+                    placeholder="sk-ant-…"
+                    autocomplete="off"
+                  />
+                  <.button type="submit">Save</.button>
+                </div>
+              </form>
             </.setting>
           </div>
           <.button
             kind={:danger}
             phx-click="remove"
-            data-confirm={"Remove #{@account.name}? Its token is deleted from this machine."}
           >
-            Remove account
+            {if @removing,
+              do: "Press again to remove #{@account.name} and delete its token",
+              else: "Remove account"}
           </.button>
         </.section>
       </:side>

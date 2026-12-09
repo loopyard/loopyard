@@ -493,6 +493,36 @@ defmodule LoopyardWeb.PagesTest do
     assert conn |> get("/download/loopyard-linux-x86_64") |> response(200) == "a build"
   end
 
+  test "an account's token is replaced by pasting one; a sign-in code is refused", %{conn: conn} do
+    {:ok, account} =
+      Accounts.add(
+        "renew-#{System.unique_integer([:positive])}",
+        "sk-ant-oat01-" <> String.duplicate("a", 40)
+      )
+
+    on_exit(fn -> Accounts.remove(account.id) end)
+    {:ok, view, _html} = live(conn, "/accounts/#{account.id}")
+    view |> element("#setting-sign_in-page") |> render_click()
+
+    html = view |> form("#account-token", %{token: "Tc6InijAOAMDSR#state"}) |> render_submit()
+    assert html =~ "not a token"
+    assert {:ok, "sk-ant-oat01-" <> _} = Accounts.token(account.id)
+
+    fresh = "sk-ant-oat01-" <> String.duplicate("b", 40)
+    html = view |> form("#account-token", %{token: fresh}) |> render_submit()
+    assert html =~ "Token saved"
+    refute html =~ fresh
+    assert {:ok, ^fresh} = Accounts.token(account.id)
+
+    # Removed with two presses, in the page: the app shows no browser confirm.
+    html = view |> element("button[phx-click=remove]") |> render_click()
+    assert html =~ "Press again to remove"
+    assert Accounts.get(account.id)
+    view |> element("button[phx-click=remove]") |> render_click()
+    assert_redirect(view, "/accounts")
+    refute Accounts.get(account.id)
+  end
+
   test "an account is added by pasting its token, which is never shown back", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/accounts/new")
     view |> element("button[phx-click=by_token]") |> render_click()
