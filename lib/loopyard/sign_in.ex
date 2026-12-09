@@ -14,6 +14,7 @@ defmodule Loopyard.SignIn do
   step (`subscribe/0`), so the page can be left for the sign-in and come back to.
   """
   use GenServer
+  require Logger
 
   alias Loopyard.Accounts
 
@@ -237,7 +238,21 @@ defmodule Loopyard.SignIn do
     end
   end
 
-  defp fail(state, text), do: tell(%{stop(state, false) | phase: :failed, error: text})
+  defp fail(state, text) do
+    # What the command last said, for finding out why: tokens, codes and
+    # addresses with secrets in them blanked out.
+    said =
+      state.buffer
+      |> clean()
+      |> String.replace(~r/sk-ant-[A-Za-z0-9_-]+/, "sk-ant-…")
+      |> String.replace(~r/[A-Za-z0-9_-]{20,}#[A-Za-z0-9_-]+/, "…#…")
+      |> String.replace(~r/(code|state|code_challenge)=[^&\s]+/, "\\1=…")
+      |> String.replace(~r/\n\s*\n+/, "\n")
+      |> String.slice(-1500, 1500)
+
+    Logger.warning("sign-in failed in #{state.phase}: #{text}\n--- Claude Code said:\n#{said}")
+    tell(%{stop(state, false) | phase: :failed, error: text})
+  end
 
   # --- the command ---
 
