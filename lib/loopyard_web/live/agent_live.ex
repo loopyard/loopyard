@@ -837,6 +837,38 @@ defmodule LoopyardWeb.AgentLive do
             agent={@id}
             sha={elem(@look.at, 1)}
           />
+          <%!-- With a pointer there is no swiping: one step either way (the
+          arrow keys do the same; app.js). --%>
+          <button
+            :for={
+              {step, label, d} <- [
+                {"-1", "Earlier", "M12.5 4.5 7 10l5.5 5.5"},
+                {"1", "Later", "M7.5 4.5 13 10l-5.5 5.5"}
+              ]
+            }
+            type="button"
+            data-look-step={step}
+            aria-label={label}
+            title={label}
+            class={[
+              "focus-ring hidden h-11 w-11 flex-none items-center justify-center rounded-lg md:inline-flex",
+              quiet_class(),
+              hover_class()
+            ]}
+          >
+            <svg
+              class="h-5 w-5"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d={d} />
+            </svg>
+          </button>
           <.link
             id="close-turn"
             patch={~p"/agents/#{@id}"}
@@ -891,7 +923,7 @@ defmodule LoopyardWeb.AgentLive do
             <div
               :if={slide.kind == :turn}
               id={slide.id == @look.here && "turn"}
-              class="space-y-4 px-5 pb-6 pt-1"
+              class="mx-auto w-full max-w-3xl space-y-4 px-5 pb-6 pt-1"
             >
               <div :for={item <- slide.items} id={"turn-" <> dom_id(item)} data-kind={item.kind}>
                 <.item
@@ -1160,6 +1192,23 @@ defmodule LoopyardWeb.AgentLive do
                   class={["px-2.5 pb-1 text-meta", tone_class(:warn)]}
                 >
                 </p>
+                <%!-- In a browser on a Mac, an iPhone or an iPad: dictation is the
+                app's, and the crossed-out microphone opens this page there
+                (dictation.js). This line is where to get it, should nothing open. --%>
+                <p
+                  data-dictation-app
+                  hidden
+                  role="status"
+                  class="px-2.5 pb-1 text-meta text-neutral-500 dark:text-neutral-400"
+                >
+                  Opening the Loopyard app, where you can dictate.
+                  <a
+                    href="https://loopyard.ai/features/dictation"
+                    target="_blank"
+                    rel="noopener"
+                    class="underline underline-offset-2 hover:text-neutral-900 dark:hover:text-neutral-100"
+                  >Don't have it? Get the app</a>
+                </p>
               </div>
               <%!-- Files, the model, the microphone and Send: shown on a
               phone too, used or not (app.css). --%>
@@ -1228,6 +1277,7 @@ defmodule LoopyardWeb.AgentLive do
                       >
                         <rect x="9" y="3" width="6" height="11" rx="3" />
                         <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+                        <path class="mic-slash" d="M3.5 3.5l17 17" />
                       </svg>
                     </button>
                     <%!-- Which microphone hears (mic_picker.js): shown where the

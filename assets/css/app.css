@@ -496,6 +496,9 @@ html.rail-folded [data-shell-sidebar] {
  * stays the quiet round button, never a solid fill and nothing outside its
  * circle. Listening, the glyph inside it is lit as neon (below). */
 .mic[hidden] { display: none; }
+/* In a browser: the microphone is the app's (dictation.js), crossed out. */
+.mic .mic-slash { display: none; }
+.mic[data-elsewhere] .mic-slash { display: inline; }
 .mic { overflow: hidden; isolation: isolate; }
 .mic svg { position: relative; transition: filter 80ms linear, color 200ms; }
 .mic [data-mic-ring] {

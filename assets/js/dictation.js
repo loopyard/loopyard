@@ -176,9 +176,36 @@ const PICKER_CLASSES = {
   tick: "w-4 flex-none text-center"
 }
 
+// Where there is no engine (a browser) on a device the app runs on, the
+// microphone shows crossed out, and a press on it opens this page in the
+// app (loopyard://open?url=…), where dictation is. Nothing a page can do
+// tells whether the app opened, so there is no guessing and no redirect:
+// a line under the box names where to get it, should nothing happen.
+const APPLE = /iPhone|iPad|Macintosh/.test(navigator.userAgent)
+const elsewhere = ({mic, box}) => {
+  const none = {sent() {}, destroy() {}}
+  if (!mic || !APPLE || /LoopyardShell/.test(navigator.userAgent)) return none
+  const note = box?.form?.querySelector("[data-dictation-app]")
+  const label = "Dictate in the Loopyard app"
+  mic.hidden = false
+  mic.dataset.elsewhere = ""
+  mic.title = label
+  mic.setAttribute("aria-label", label)
+  let hide = null
+  const open = () => {
+    location.href = "loopyard://open?url=" + encodeURIComponent(location.href)
+    if (!note) return
+    note.hidden = false
+    clearTimeout(hide)
+    hide = setTimeout(() => { note.hidden = true }, 12000)
+  }
+  mic.addEventListener("click", open)
+  return {sent() {}, destroy() { mic.removeEventListener("click", open); clearTimeout(hide) }}
+}
+
 // The message box of one agent: the extension's box, with this app's marks
 // and drafts.
-export const dictate = ({agent, ...opts}) => hyperkitDictate({
+export const dictate = ({agent, ...opts}) => !engine() ? elsewhere(opts) : hyperkitDictate({
   ...opts,
   vocabulary: VOCABULARY,
   pickerClasses: PICKER_CLASSES,
