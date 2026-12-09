@@ -552,7 +552,10 @@ html.rail-folded [data-shell-sidebar] {
   }
   .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="listening"],
   .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="stopping"] { box-shadow: none; }
-  .mic-combo:has(> .mic[data-state="listening"], > .mic[data-state="stopping"]) > .mic-pick { color: rgb(255 255 255 / 0.85); }
+  .mic-combo:has(> .mic[data-state="listening"], > .mic[data-state="stopping"]) > .mic-pick {
+    color: rgb(255 255 255 / 0.9);
+    background-color: rgb(8 51 68 / 0.22);
+  }
   .mic-combo:has(> .mic[data-state="listening"], > .mic[data-state="stopping"]) > .mic-pick:hover { color: #fff; }
 }
 /* In the dark, the pill takes the voice colour too while listening, so the
@@ -562,7 +565,10 @@ html.rail-folded [data-shell-sidebar] {
     background-color: rgb(34 211 238 / 0.16);
     box-shadow: 0 0 calc(var(--voice-level, 0) * 14px) rgb(34 211 238 / 0.45);
   }
-  .mic-combo:has(> .mic[data-state="listening"], > .mic[data-state="stopping"]) > .mic-pick { color: #67e8f9; }
+  .mic-combo:has(> .mic[data-state="listening"], > .mic[data-state="stopping"]) > .mic-pick {
+    color: #67e8f9;
+    background-color: rgb(34 211 238 / 0.1);
+  }
   .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="listening"],
   .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="stopping"] { background-color: transparent !important; }
 }
@@ -646,12 +652,16 @@ html:not([data-hearing]) .dictation-mark {
 .mic-combo:has(> .mic-pick:not([hidden])) { @apply bg-black/5 dark:bg-white/10; }
 .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="listening"],
 .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="stopping"] { @apply bg-black/5 dark:bg-white/10; }
+/* A split button: the chevron's end of the pill a shade deeper than the
+ * microphone's, meeting it at a straight seam. */
 .mic-pick {
   display: inline-flex; align-items: center; justify-content: center;
-  height: 2.75rem; width: 1.75rem; margin-left: -0.375rem; padding-right: 0.25rem;
+  height: 2.75rem; width: 1.875rem; padding-right: 0.25rem;
   border-radius: 0 9999px 9999px 0;
-  transition: color 150ms;
+  background-color: rgb(0 0 0 / 0.05);
+  transition: color 150ms, background-color 200ms;
 }
+@media (prefers-color-scheme: dark) { .mic-pick { background-color: rgb(255 255 255 / 0.06); } }
 .mic-pick:hover, .mic-pick[aria-expanded="true"] { @apply text-neutral-900 dark:text-neutral-100; }
 .mic-pick[hidden] { display: none; }
 /* A microphone being opened (picked, or the system's moved): it waits, as it
