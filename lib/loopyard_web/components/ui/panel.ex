@@ -162,22 +162,19 @@ defmodule LoopyardWeb.UI.Panel do
     <.row title={@title} {@rest}>
       <dt class={["truncate", quiet_class()]}>{@label}</dt>
       <dd class="min-w-0">
-        <svg
+        <%!-- Bars side by side, a hair apart, filling the width whatever it
+        is, as the rail's activity is drawn. --%>
+        <span
           :if={@bars}
-          viewBox="0 0 100 20"
-          preserveAspectRatio="none"
-          class={["block h-4 w-full", faint_class()]}
+          class={["flex h-4 w-full items-end gap-px", faint_class()]}
           aria-hidden="true"
         >
-          <rect
-            :for={bar <- @bars}
-            x={bar.x}
-            y={20 - bar.h}
-            width={bar.w}
-            height={bar.h}
-            fill="currentColor"
-          />
-        </svg>
+          <span
+            :for={h <- @bars}
+            class="min-w-0 flex-1 rounded-[1px] bg-current"
+            style={"height: max(1px, #{Float.round(h * 100, 1)}%)"}
+          ></span>
+        </span>
         <span
           :if={is_number(@used)}
           class="block h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/15"
@@ -232,91 +229,152 @@ defmodule LoopyardWeb.UI.Panel do
     """
   end
 
+  attr :label, :string, default: nil, doc: "what the choices are of (a heading over them)"
+  attr :class, :any, default: nil
+  slot :inner_block, required: true
+
+  @doc """
+  A group of choices in a menu, under its heading. Choices are rows of one
+  weight with a hairline between them, as a system's menus are: what reads as
+  a list of things to tap, not a page of text with one line in bold.
+  """
+  def menu_group(assigns) do
+    ~H"""
+    <div
+      role="group"
+      aria-label={@label}
+      class={[
+        "[&+&]:mt-1 [&+&]:border-t [&+&]:border-black/10 [&+&]:pt-1 dark:[&+&]:border-white/10",
+        @class
+      ]}
+    >
+      <p :if={@label} class={["px-3 pb-1 pt-2 text-meta font-medium", quiet_class()]}>{@label}</p>
+      <div class="[&>*+*]:border-t [&>*+*]:border-black/5 dark:[&>*+*]:border-white/5">
+        {render_slot(@inner_block)}
+      </div>
+    </div>
+    """
+  end
+
+  attr :on, :boolean, default: false, doc: "the choice in force: ticked"
+  attr :sub, :string, default: nil, doc: "a line under it"
+  attr :disabled, :boolean, default: false
+  attr :size, :string, default: "text-body"
+  attr :rest, :global, include: ~w(popovertarget popovertargetaction)
+  slot :inner_block, required: true
+
+  @doc """
+  One choice in a menu: a tick column at the leading edge (empty but for the
+  one in force), the choice in plain weight, and a line under it if it has
+  one. The row lights on hover where there is hover, and as it is pressed.
+  """
+  def menu_choice(assigns) do
+    ~H"""
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={to_string(@on)}
+      disabled={@disabled}
+      class={[
+        "focus-ring flex min-h-11 w-full items-center gap-1.5 rounded-md py-1.5 pl-1.5 pr-3 text-left md:min-h-9",
+        !@disabled &&
+          "[@media(hover:hover)]:hover:bg-black/5 active:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10 dark:active:bg-white/15",
+        @disabled && !@on && "opacity-60",
+        @size
+      ]}
+      {@rest}
+    >
+      <span
+        class="flex w-5 flex-none justify-center text-brand-iris dark:text-brand-iris-bright"
+        aria-hidden="true"
+      >
+        <svg
+          :if={@on}
+          class="h-3.5 w-3.5"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M3 8.5l3.2 3.2L13 4.8" />
+        </svg>
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="block truncate">{render_slot(@inner_block)}</span>
+        <span :if={@sub} class={["block truncate text-meta", quiet_class()]}>{@sub}</span>
+      </span>
+    </button>
+    """
+  end
+
   attr :rows, :list, required: true, doc: "as `LoopyardWeb.AgentAccountLive.choices/0` gives them"
   attr :current, :string, required: true, doc: "the id of the account in use"
   attr :moving, :string, default: nil, doc: "the id of the account a move is going to"
   attr :popover, :string, default: nil, doc: "the popover it is in, closed by a choice"
+  attr :label, :string, default: nil
 
   @doc """
-  Every account on one calm row: its name, how much of its week is used, a
-  tick beside the one in use. Any other is a tap that moves the agent there
-  (`move`, after its turn); while a move is under way the row it goes to
-  says so and nothing can be tapped.
+  Every account as a choice in a menu: its name, and under it how it stands
+  ("3% used", "Used up"); the one in use ticked. Any other is a tap that
+  moves the agent there (`move`, after its turn); while a move is under way
+  the one it goes to says so and nothing can be tapped.
   """
   def account_choices(assigns) do
     ~H"""
     <div role="menu" data-account-choices>
-      <button
-        :for={row <- @rows}
-        type="button"
-        role="menuitemradio"
-        aria-checked={to_string(row.account.id == @current)}
-        disabled={@moving != nil or row.account.id == @current}
-        phx-click="move"
-        phx-value-to={row.account.id}
-        phx-value-mode="drain"
-        popovertarget={@popover}
-        popovertargetaction={@popover && "hide"}
-        data-account-choice={row.account.id}
-        class={[
-          "focus-ring flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left",
-          @moving == nil && row.account.id != @current && hover_class()
-        ]}
-      >
-        <span class="min-w-0 flex-1">
-          <span class={[
-            "block truncate text-body capitalize",
-            row.account.id == @current && "font-semibold"
-          ]}>
-            {row.account.name}
-          </span>
-          <span class={["block text-meta", quiet_class()]}>
-            {if @moving == row.account.id, do: "Moving…", else: row.word || "Not read yet"}
-          </span>
-        </span>
-        <span class="h-1 w-14 flex-none overflow-hidden rounded-full bg-black/10 dark:bg-white/15">
-          <span
-            class="block h-full bg-neutral-400 dark:bg-neutral-500"
-            style={"width: #{round((row.used || 0) * 100)}%"}
-          ></span>
-        </span>
-        <span class="w-4 flex-none text-brand-iris dark:text-brand-iris-bright" aria-hidden="true">
-          {if row.account.id == @current, do: "✓"}
-        </span>
-      </button>
+      <.menu_group label={@label}>
+        <.menu_choice
+          :for={row <- @rows}
+          on={row.account.id == @current}
+          sub={if @moving == row.account.id, do: "Moving…", else: row.word || "Not read yet"}
+          disabled={@moving != nil or row.account.id == @current}
+          phx-click="move"
+          phx-value-to={row.account.id}
+          phx-value-mode="drain"
+          popovertarget={@popover}
+          popovertargetaction={@popover && "hide"}
+          data-account-choice={row.account.id}
+        >
+          <span class="capitalize">{row.account.name}</span>
+        </.menu_choice>
+      </.menu_group>
     </div>
     """
   end
 
   @doc """
-  Readings over time as bars in a 100 by 20 box: the span from the first
-  reading to the last cut into `count` equal stretches, each a bar as high
-  as the highest reading in it, against `floor` or the highest reading if
-  more, from zero. Bars, not a line: a line is how usage reads elsewhere in
-  the column. A stretch with no reading has no bar; nil with fewer than two
-  readings. `points` are `{at, value}`, oldest first.
+  Readings over time as bar heights, 0 to 1: the span from the first
+  reading to the last cut into `count` equal stretches, each as high as the
+  highest reading in it, against `floor` or the highest reading if more,
+  from zero. A stretch with no reading holds the last one. nil with fewer
+  than two readings. `points` are `{at, value}`, oldest first.
   """
-  def bars(points, floor, count \\ 30) do
+  def bars(points, floor, count \\ 48) do
     case points do
       [_, _ | _] ->
         {first, _} = hd(points)
         {last, _} = List.last(points)
         span = max(last - first, 1)
         top = points |> Enum.map(&elem(&1, 1)) |> Enum.max() |> max(floor)
-        step = 100 / count
 
-        points
-        |> Enum.group_by(fn {at, _} -> min(trunc((at - first) / span * count), count - 1) end)
-        |> Enum.map(fn {i, readings} ->
-          v = readings |> Enum.map(&elem(&1, 1)) |> Enum.max()
-          h = if v > 0, do: max(v / top * 20, 0.8), else: 0.4
+        highest =
+          points
+          |> Enum.group_by(fn {at, _} -> min(trunc((at - first) / span * count), count - 1) end)
+          |> Map.new(fn {i, readings} ->
+            {i, readings |> Enum.map(&elem(&1, 1)) |> Enum.max()}
+          end)
 
-          %{
-            x: Float.round(i * step + step * 0.15, 2),
-            w: Float.round(step * 0.7, 2),
-            h: Float.round(h, 2)
-          }
-        end)
+        # A stretch with no reading of its own holds the one before it: the
+        # readings come when they come, and a gap is not a zero.
+        {heights, _} =
+          Enum.map_reduce(0..(count - 1), 0, fn i, held ->
+            v = Map.get(highest, i, held)
+            {Float.round(min(v / top, 1.0), 3), v}
+          end)
+
+        heights
 
       _ ->
         nil

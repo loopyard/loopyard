@@ -260,7 +260,7 @@ defmodule LoopyardWeb.UI.Rail do
       data-shell={if @beside, do: "inline", else: "push"}
       data-drop-agent={@agent.id}
       class={[
-        row_class(@on),
+        row_class(@on, false),
         "gap-3 py-1.5 md:py-1 data-[over]:ring-2 data-[over]:ring-inset data-[over]:ring-brand-iris/50"
       ]}
     >
@@ -271,9 +271,13 @@ defmodule LoopyardWeb.UI.Rail do
       <.agent_mark tone={tone} />
       <span class="min-w-0 flex-1">
         <%!-- The names are a sidebar's size, as the system's are (on a phone that size is the body's). --%>
-        <span class={["block truncate text-meta leading-5", if(@on, do: "font-semibold", else: "font-medium")]}>{@agent.name}</span>
-        <span class={["block truncate text-meta font-normal leading-4", quiet_class()]}>
-          {(tone == :live && @status[:doing] && going_words(@status) == nil && @status[:doing]) || doing}
+        <span class={[
+          "block truncate text-meta leading-5",
+          if(@on, do: "font-semibold", else: "font-medium")
+        ]}>{@agent.name}</span>
+        <span class={["block truncate text-meta leading-4", quiet_class()]}>
+          {(tone == :live && @status[:doing] && going_words(@status) == nil && @status[:doing]) ||
+            doing}
         </span>
       </span>
       <%!-- Words in this agent's box not yet sent (a draft): a small dot in the
@@ -411,11 +415,13 @@ defmodule LoopyardWeb.UI.Rail do
   defp sign(:quiet), do: "M4.2 3.5v5M7.8 3.5v5"
   defp sign(_), do: "M6 2.5v4.5M6 9.8v.1"
 
-  defp row_class(on) do
+  # A chosen row is shaded, and its words are semibold unless the row sets
+  # its own weights (an agent's: the name heavier, the line under it never).
+  defp row_class(on, weighted \\ true) do
     [
       "focus-ring flex min-h-11 items-center rounded-lg px-3 py-1 text-left text-body md:min-h-8",
       if(on,
-        do: "bg-black/10 font-semibold dark:bg-white/15",
+        do: ["bg-black/10 dark:bg-white/15", weighted && "font-semibold"],
         else: hover_class()
       )
     ]

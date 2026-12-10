@@ -1,14 +1,16 @@
 defmodule LoopyardWeb.DesignSystemTest do
   # The rules of the type, held by the build rather than by review (see
-  # .claude/skills/ui-build): five sizes, two weights, one breakpoint, and
+  # .claude/skills/ui-build): five sizes, three weights, one breakpoint, and
   # mono only through `.literal`, the voice of machine text.
   use ExUnit.Case, async: true
 
   @sources Path.wildcard("lib/loopyard_web/**/*.{ex,heex}")
 
   @rules [
-    {~r/\bfont-(thin|extralight|light|normal|medium|bold|extrabold|black)\b/,
-     "two weights only: regular (no class) and font-semibold"},
+    # Medium is for a name in a list, a tad heavier than the line under it
+    # (Brad, 2026-12-10); semibold for what is chosen or a heading.
+    {~r/\bfont-(thin|extralight|light|normal|bold|extrabold|black)\b/,
+     "three weights only: regular (no class), font-medium and font-semibold"},
     {~r/\btext-(xs|sm|base|lg|[2-9]?xl)\b/,
      "a raw size: use text-meta, text-body, text-lead, text-title or text-hero"},
     {~r/\btext-\[[\d.]+(px|rem|em)\]/, "a raw size in brackets: use one of the five tokens"},

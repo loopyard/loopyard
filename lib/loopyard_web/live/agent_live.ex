@@ -1469,8 +1469,7 @@ defmodule LoopyardWeb.AgentLive do
           phx-hook="Elapsed"
           data-since={@since}
           class={["flex-none text-meta tabular-nums", faint_class()]}
-        >
-        </span>
+        ></span>
         <button
           type="button"
           phx-click="interrupt"
@@ -1632,10 +1631,8 @@ defmodule LoopyardWeb.AgentLive do
         class={@at == "panel" && !@lone && "xl:hidden"}
       >
         <:popover>
-          <p class={["px-3 pb-1 pt-2 text-meta font-semibold", quiet_class()]}>
-            Move this agent to
-          </p>
           <.account_choices
+            label="Move this agent to"
             rows={@choices}
             current={@account.id}
             moving={@status[:moving]}
@@ -2120,54 +2117,26 @@ defmodule LoopyardWeb.AgentLive do
           menu_surface_class()
         ]}
       >
-        <p class="placard px-3 pb-1 pt-2">Model</p>
-        <.using_choice
-          :for={{name, value} <- model_choices(@models, @agent.model)}
-          event="model"
-          key="model"
-          value={value}
-          on={value == @model}
-        >
-          {name}
-        </.using_choice>
-        <p class="placard px-3 pb-1 pt-4">Effort</p>
-        <.using_choice
-          :for={effort <- Agents.efforts()}
-          event="effort"
-          key="effort"
-          value={effort}
-          on={effort == @effort}
-        >
-          {effort_name(effort)}
-        </.using_choice>
+        <.menu_group label="Model">
+          <.menu_choice
+            :for={{name, value} <- model_choices(@models, @agent.model)}
+            on={value == @model}
+            phx-click={JS.push("model", value: %{"model" => value}) |> JS.hide(to: "#using-menu")}
+          >
+            {name}
+          </.menu_choice>
+        </.menu_group>
+        <.menu_group label="Effort">
+          <.menu_choice
+            :for={effort <- Agents.efforts()}
+            on={effort == @effort}
+            phx-click={JS.push("effort", value: %{"effort" => effort}) |> JS.hide(to: "#using-menu")}
+          >
+            {effort_name(effort)}
+          </.menu_choice>
+        </.menu_group>
       </div>
     </div>
-    """
-  end
-
-  attr :event, :string, required: true
-  attr :key, :string, required: true
-  attr :value, :string, required: true
-  attr :on, :boolean, required: true
-  slot :inner_block, required: true
-
-  # One choice in the menu: the one in force is ticked.
-  defp using_choice(assigns) do
-    ~H"""
-    <button
-      type="button"
-      role="menuitemradio"
-      aria-checked={to_string(@on)}
-      phx-click={JS.push(@event, value: %{@key => @value}) |> JS.hide(to: "#using-menu")}
-      class={[
-        "focus-ring flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-body md:min-h-8",
-        hover_class(),
-        @on && "font-semibold"
-      ]}
-    >
-      <span class="min-w-0 flex-1 truncate">{render_slot(@inner_block)}</span>
-      <span :if={@on} aria-hidden="true">✓</span>
-    </button>
     """
   end
 

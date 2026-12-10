@@ -58,51 +58,27 @@ defmodule LoopyardWeb.ModelLive do
     <div id="model-sheet" data-shell-present="sheet" class="mx-auto max-w-md px-4 pb-6 pt-2">
       <%!-- The app draws the sheet's title and its close: nothing here
       repeats them. --%>
-      <.sheet_choice
-        :for={{name, value} <- AgentLive.model_choices(@models, @agent.model)}
-        event="model"
-        key="model"
-        value={value}
-        on={value == @model}
-      >
-        {name}
-      </.sheet_choice>
-      <h2 class="placard px-3 pb-1 pt-5">Effort</h2>
-      <.sheet_choice
-        :for={effort <- Agents.efforts()}
-        event="effort"
-        key="effort"
-        value={effort}
-        on={effort == @effort}
-      >
-        {AgentLive.effort_name(effort)}
-      </.sheet_choice>
+      <.menu_group>
+        <.menu_choice
+          :for={{name, value} <- AgentLive.model_choices(@models, @agent.model)}
+          on={value == @model}
+          size="text-lead"
+          phx-click={JS.push("model", value: %{"model" => value})}
+        >
+          {name}
+        </.menu_choice>
+      </.menu_group>
+      <.menu_group label="Effort" class="mt-4">
+        <.menu_choice
+          :for={effort <- Agents.efforts()}
+          on={effort == @effort}
+          size="text-lead"
+          phx-click={JS.push("effort", value: %{"effort" => effort})}
+        >
+          {AgentLive.effort_name(effort)}
+        </.menu_choice>
+      </.menu_group>
     </div>
-    """
-  end
-
-  attr :event, :string, required: true
-  attr :key, :string, required: true
-  attr :value, :string, required: true
-  attr :on, :boolean, required: true
-  slot :inner_block, required: true
-
-  defp sheet_choice(assigns) do
-    ~H"""
-    <button
-      type="button"
-      role="menuitemradio"
-      aria-checked={to_string(@on)}
-      phx-click={JS.push(@event, value: %{@key => @value})}
-      class={[
-        "focus-ring flex min-h-12 w-full items-center gap-2 rounded-xl px-3 text-left text-lead",
-        hover_class(),
-        @on && "font-semibold"
-      ]}
-    >
-      <span class="min-w-0 flex-1 truncate">{render_slot(@inner_block)}</span>
-      <span :if={@on} class="text-brand-iris dark:text-brand-iris-bright" aria-hidden="true">✓</span>
-    </button>
     """
   end
 end

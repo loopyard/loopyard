@@ -75,6 +75,6 @@ defmodule LoopyardWeb.SheetsTest do
 
     sheet |> element(~s(button[phx-value-effort], button), "Extra high") |> render_click()
     eventually(fn -> Agents.get(agent.id).effort == "xhigh" end, "the effort set")
-    assert render(sheet) =~ ~r/aria-checked="true"[^>]*>\s*<span[^>]*>\s*Extra high/
+    assert render(sheet) =~ ~r/aria-checked="true"[^>]*>(?:(?!<\/button>).)*Extra high/s
   end
 end
