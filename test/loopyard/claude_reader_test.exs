@@ -274,4 +274,55 @@ defmodule Loopyard.Claude.ReaderTest do
     assert Enum.any?(ops, &match?({:put, %{kind: :note, tone: :error, detail: "boom"}}, &1))
     assert reader.proc == :none and reader.running == %{} and MapSet.size(reader.asks) == 0
   end
+
+  test "a plan's limit is said once, its sub-agents' copies are not, and the agent is limited until a reply comes" do
+    said =
+      "You've hit your Fable limit · resets Dec 12 at 6am (America/Los_Angeles). Switch to " <>
+        "another model, or manage usage credits at https://claude.ai/settings/usage, to continue."
+
+    refusal = fn id, parent ->
+      %{
+        "type" => "assistant",
+        "error" => "rate_limit",
+        "is_api_error_message" => true,
+        "parent_tool_use_id" => parent,
+        "api_error_params" => %{"rate_limit_info" => %{"resetsAt" => 1_797_084_000}},
+        "message" => %{"id" => id, "content" => [%{"type" => "text", "text" => said}]}
+      }
+    end
+
+    result = %{
+      "type" => "result",
+      "is_error" => true,
+      "result" => said,
+      "api_error" => "usage_limit_reached",
+      "api_error_type" => "rate_limit_error",
+      "queued_turn_count" => 0,
+      "uuid" => "r1"
+    }
+
+    reply = %{
+      "type" => "assistant",
+      "message" => %{"id" => "m2", "content" => [%{"type" => "text", "text" => "On Opus now."}]}
+    }
+
+    {reader, transcript} =
+      [refusal.("sub", "toolu_1"), refusal.("m1", nil), refusal.("sub2", "toolu_2"), result]
+      |> Enum.with_index(1)
+      |> Enum.reduce({%Reader{}, Transcript.new()}, fn {m, n}, {reader, transcript} ->
+        {reader, ops} = Reader.read(reader, %{"k" => "out", "n" => n, "t" => n, "m" => m})
+        {reader, Enum.reduce(ops, transcript, &Transcript.change(&2, &1))}
+      end)
+
+    items = Transcript.list(transcript)
+    assert [%{kind: :note, tone: :error, text: text}] = items
+
+    assert text ==
+             "You've hit your Fable limit · resets Dec 12 at 6am. Pick another model or account to go on now."
+
+    assert %{resets: 1_797_084_000_000} = reader.limited
+
+    {reader, _ops} = Reader.read(reader, %{"k" => "out", "n" => 5, "t" => 5, "m" => reply})
+    assert reader.limited == nil
+  end
 end

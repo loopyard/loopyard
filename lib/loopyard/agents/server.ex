@@ -1103,6 +1103,8 @@ defmodule Loopyard.Agents.Server do
     %{
       phase: state.phase,
       waiting: MapSet.size(state.reader.asks) > 0,
+      # Refused for a plan's limit and not past its reset.
+      limited: limited(state.reader.limited),
       online: state.online,
       settling: settling?(state),
       moving: state.move && state.move.to,
@@ -1116,6 +1118,11 @@ defmodule Loopyard.Agents.Server do
       activity: state.activity
     }
   end
+
+  defp limited(%{resets: resets} = limit) when is_integer(resets),
+    do: if(resets > Loopyard.now(), do: limit)
+
+  defp limited(limit), do: limit
 
   defp publish(state, force \\ false) do
     status = status(state)

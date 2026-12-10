@@ -52,7 +52,12 @@ defmodule Loopyard.Claude.Reader do
             account: nil,
             session: nil,
             cost: 0,
-            spent: []
+            spent: [],
+            # Refused for a plan's limit, until a reply comes through again:
+            # `%{text: what Claude said, short; resets: ms or nil}`.
+            limited: nil,
+            # The turn being read has said so in the conversation already.
+            limit_said: false
 
   @output_limit 30_000
 
@@ -378,12 +383,44 @@ defmodule Loopyard.Claude.Reader do
     end
   end
 
+  # A limit's refusal comes as a message of Claude's, from the agent and again
+  # from each of its sub-agents, and once more as the turn's result. It is
+  # said once a turn, as a line of its own; the agent is limited until a
+  # reply comes through again (`limited`), which its state shows.
+  defp out(
+         r,
+         %{"type" => "assistant", "is_api_error_message" => true, "error" => "rate_limit"} = m
+       ) do
+    cond do
+      # A sub-agent's: its own card says it stopped.
+      m["parent_tool_use_id"] || m["agent_id"] ->
+        {r, []}
+
+      true ->
+        said? = r.limit_said
+        text = m |> get_in(["message", "content"]) |> text() |> limit_text()
+        resets = get_in(m, ["api_error_params", "rate_limit_info", "resetsAt"])
+
+        r = %{
+          r
+          | limited: %{text: text, resets: if(is_integer(resets), do: resets * 1_000)},
+            limit_said: true
+        }
+
+        id = "limit:" <> (get_in(m, ["message", "id"]) || "#{r.at}")
+        said = if said?, do: [], else: [{:put, note_item(id, :error, text, nil, %{"t" => r.at})}]
+        {r, said ++ api_error(m["error"])}
+    end
+  end
+
   defp out(
          r,
          %{"type" => "assistant", "message" => %{"id" => mid, "content" => content} = message} = m
        )
        when is_list(content) do
     parent = m["parent_tool_use_id"]
+    # A reply of the agent's own: whatever limit it was at is behind it.
+    r = if parent == nil and m["error"] == nil, do: %{r | limited: nil}, else: r
 
     {r, ops} =
       Enum.reduce(content, {r, []}, fn block, {r, ops} ->
@@ -429,6 +466,13 @@ defmodule Loopyard.Claude.Reader do
         is_binary(m["terminal_reason"]) and String.starts_with?(m["terminal_reason"], "aborted") ->
           [{:put, note_item("r:#{m["uuid"]}", :info, "Interrupted.", nil, %{})}]
 
+        # Said already, when the limit's message came.
+        m["is_error"] == true and r.limit_said and limit?(m) ->
+          []
+
+        m["is_error"] == true and limit?(m) ->
+          [{:put, note_item("r:#{m["uuid"]}", :error, limit_text(error_text(m)), nil, %{})}]
+
         m["is_error"] == true ->
           [{:put, note_item("r:#{m["uuid"]}", :error, error_text(m), nil, %{})}]
 
@@ -440,7 +484,7 @@ defmodule Loopyard.Claude.Reader do
     settle =
       for {{mid, index}, _text} <- r.live, do: {:patch, "m:#{mid}:#{index}", %{streaming: false}}
 
-    r = %{r | turn_open: not closed?, live: %{}}
+    r = %{r | turn_open: not closed?, live: %{}, limit_said: false}
     {r, settle ++ note ++ meter(m) ++ if(closed?, do: [{:turn, :closed}], else: [])}
   end
 
@@ -639,6 +683,24 @@ defmodule Loopyard.Claude.Reader do
     fields = Map.reject(%{window: window, cost: m["total_cost_usd"]}, fn {_k, v} -> is_nil(v) end)
     if fields == %{}, do: [], else: [{:meter, fields}]
   end
+
+  defp limit?(m),
+    do: m["api_error_type"] == "rate_limit_error" or m["api_error"] == "usage_limit_reached"
+
+  # Claude's words for a limit, without the way to buy more or the time zone:
+  # "You've hit your Fable limit · resets Dec 12 at 6am." and what to do here.
+  defp limit_text(text) when is_binary(text) do
+    said =
+      text
+      |> String.split(~r/\.\s+(Switch|Upgrade|Manage|Wait|Try)\b/, parts: 2)
+      |> hd()
+      |> String.replace(~r/\s*\([A-Za-z_]+\/[A-Za-z_\/]+\)/, "")
+      |> String.trim_trailing(".")
+
+    said <> ". Pick another model or account to go on now."
+  end
+
+  defp limit_text(_), do: "Claude's limit is reached. Pick another model or account to go on now."
 
   defp error_text(m) do
     case m["result"] do
