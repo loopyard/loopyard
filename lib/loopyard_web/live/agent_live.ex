@@ -1371,12 +1371,15 @@ defmodule LoopyardWeb.AgentLive do
         class="rounded-xl bg-brand-paper shadow-md dark:bg-brand-ink"
       >
         <div class={[ask_class(), "flex flex-wrap items-center gap-x-3 gap-y-2 !px-4 !py-3"]}>
-          <p class="min-w-0 flex-1 basis-48 text-meta">
+          <%!-- On a phone the words have a line of their own and what to
+          press stands under them, in one row. --%>
+          <p class="min-w-0 flex-1 basis-full text-meta sm:basis-48">
             <span class={["block font-semibold", tone_class(:ask)]}>Waiting on you</span>
             <span class="line-clamp-2">{ask_line(ask)}</span>
           </p>
-          <span :if={ask.kind == :permission} class="flex flex-none gap-2">
+          <span class="flex flex-none gap-2">
             <.button
+              :if={ask.kind == :permission}
               kind={:primary}
               phx-click="answer"
               phx-value-id={ask.request_id}
@@ -1384,13 +1387,20 @@ defmodule LoopyardWeb.AgentLive do
             >
               Allow
             </.button>
-            <.button phx-click="answer" phx-value-id={ask.request_id} phx-value-answer="deny">
+            <.button
+              :if={ask.kind == :permission}
+              phx-click="answer"
+              phx-value-id={ask.request_id}
+              phx-value-answer="deny"
+            >
               Deny
             </.button>
+            <%!-- To its card in the conversation (`?at=` takes the item's
+            key, without the page's `i-`). --%>
+            <.link patch={~p"/agents/#{@id}?at=#{key(ask)}"} class={button_class()}>
+              {if ask.kind == :question, do: "Answer", else: "Show"}
+            </.link>
           </span>
-          <.link patch={~p"/agents/#{@id}?at=#{dom_id(ask)}"} class={[button_class(), "flex-none"]}>
-            {if ask.kind == :question, do: "Answer", else: "Show"}
-          </.link>
         </div>
       </div>
     </section>

@@ -856,7 +856,11 @@ defmodule LoopyardWeb.PagesTest do
 
     # Held over the message box too, however far the conversation moves on.
     assert has_element?(view, "#asks", "Which color?")
-    assert has_element?(view, "#asks a", "Answer")
+    assert has_element?(view, ~s|#asks a[href$="?at=ask-#{request}"]|, "Answer")
+    # The way to its card leads to the card: the page marks it.
+    view |> element("#asks a") |> render_click()
+    assert has_element?(view, "#i-ask-#{request}")
+    assert render(view) =~ "#i-ask-#{request} {"
 
     view
     |> form("#form-" <> request, %{"choice" => %{"0" => ["Blue"]}})
