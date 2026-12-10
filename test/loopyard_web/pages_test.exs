@@ -806,6 +806,10 @@ defmodule LoopyardWeb.PagesTest do
       |> then(&Regex.run(~r/value="([^"]+)"/, &1))
       |> List.last()
 
+    # Held over the message box too, however far the conversation moves on.
+    assert has_element?(view, "#asks", "Which color?")
+    assert has_element?(view, "#asks a", "Answer")
+
     view
     |> form("#form-" <> request, %{"choice" => %{"0" => ["Blue"]}})
     |> render_submit()
@@ -813,12 +817,15 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "you answered")
     assert render(view) =~ "Blue"
     refute has_element?(view, "form[phx-submit=answer_question]")
+    refute has_element?(view, "#asks")
 
     say(view, "permit this")
     shows(view, "Claude wants to use Bash")
-    view |> element("button[phx-value-answer=deny]") |> render_click()
+    assert has_element?(view, "#asks button[phx-value-answer=allow]")
+    view |> element("#asks button[phx-value-answer=deny]") |> render_click()
     shows(view, "you said no")
     assert render(view) =~ "Denied."
+    refute has_element?(view, "#asks")
   end
 
   test "the agent is moved to another account from its panel", %{conn: conn} = ctx do

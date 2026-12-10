@@ -610,6 +610,33 @@ const play = kind => {
     osc.start(at); osc.stop(at + 1)
   })
 }
+// What Claude is waiting on is held over the message box only while its own
+// card is out of sight: with the card on screen the pin would say it twice.
+Hooks.Asks = {
+  mounted() {
+    this.seen = new Set()
+    this.watcher = new IntersectionObserver(entries => {
+      entries.forEach(entry => entry.isIntersecting ? this.seen.add(entry.target.id) : this.seen.delete(entry.target.id))
+      this.show()
+    }, {threshold: 0.25})
+    this.updated()
+  },
+  updated() {
+    this.watcher.disconnect()
+    const here = new Set()
+    this.el.querySelectorAll("[data-ask]").forEach(pin => {
+      const card = document.getElementById(pin.dataset.ask)
+      if (card) { here.add(card.id); this.watcher.observe(card) }
+    })
+    this.seen.forEach(id => here.has(id) || this.seen.delete(id))
+    this.show()
+  },
+  show() {
+    this.el.querySelectorAll("[data-ask]").forEach(pin => { pin.hidden = this.seen.has(pin.dataset.ask) })
+  },
+  destroyed() { this.watcher.disconnect() },
+}
+
 Hooks.Sound = {
   mounted() {
     const word = () => {

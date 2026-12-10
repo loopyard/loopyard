@@ -239,6 +239,7 @@ defmodule LoopyardWeb.AgentLive do
       later: length(beyond),
       held: MapSet.new(before ++ beyond, & &1.id),
       queued: Enum.filter(items, & &1[:waiting]),
+      asks: Enum.filter(items, &open_ask?/1),
       page: Enum.map(shown, & &1.id),
       stacks: stacks,
       in_stack: in_stack,
@@ -474,7 +475,7 @@ defmodule LoopyardWeb.AgentLive do
 
   @impl true
   def handle_info({:agent_items, _id, items}, socket),
-    do: {:noreply, items |> Enum.reduce(socket, &arrive/2) |> look_changed()}
+    do: {:noreply, items |> Enum.reduce(socket, &arrive/2) |> asked(items) |> look_changed()}
 
   def handle_info({:agent_view, id}, socket) do
     case Agents.summary(id) do
@@ -997,6 +998,7 @@ defmodule LoopyardWeb.AgentLive do
         working={@status.phase == :working}
       />
       <:foot>
+        <.asks :if={assigns[:asks] not in [nil, []] and not @alone} asks={@asks} id={@id} />
         <form
           id="composer"
           phx-hook="Composer"
@@ -1361,6 +1363,80 @@ defmodule LoopyardWeb.AgentLive do
     </.focus>
     """
   end
+
+  # What Claude is waiting on a person for, kept apart from where it stands
+  # in the conversation: the work of sub-agents and background commands goes
+  # on under an open question and carries it up out of sight, so each is
+  # also held over the message box until it is answered.
+  defp open_ask?(item), do: item[:kind] in [:question, :permission] and item[:status] == :open
+
+  defp asked(socket, items) do
+    Enum.reduce(items, socket, fn
+      %{kind: kind, id: id} = item, socket when kind in [:question, :permission] ->
+        rest = Enum.reject(socket.assigns[:asks] || [], &(&1.id == id))
+        assign(socket, asks: if(open_ask?(item), do: rest ++ [item], else: rest))
+
+      _other, socket ->
+        socket
+    end)
+  end
+
+  attr :asks, :list, required: true
+  attr :id, :string, required: true
+
+  # What Claude is waiting on a person for, held over the message box however
+  # far the conversation has moved on: a permission is answered here; a
+  # question leads to its card, where its choices are.
+  defp asks(assigns) do
+    ~H"""
+    <section
+      id="asks"
+      phx-hook="Asks"
+      aria-label="Waiting on you"
+      class="mx-auto w-full max-w-3xl space-y-2 px-4 pb-2 md:px-6"
+    >
+      <div
+        :for={ask <- @asks}
+        id={"pin-" <> dom_id(ask)}
+        data-ask={dom_id(ask)}
+        class="rounded-xl bg-brand-paper shadow-md dark:bg-brand-ink"
+      >
+        <div class={[ask_class(), "flex flex-wrap items-center gap-x-3 gap-y-2 !px-4 !py-3"]}>
+          <p class="min-w-0 flex-1 basis-48 text-meta">
+            <span class={["block font-semibold", tone_class(:ask)]}>Waiting on you</span>
+            <span class="line-clamp-2">{ask_line(ask)}</span>
+          </p>
+          <span :if={ask.kind == :permission} class="flex flex-none gap-2">
+            <.button
+              kind={:primary}
+              phx-click="answer"
+              phx-value-id={ask.request_id}
+              phx-value-answer="allow"
+            >
+              Allow
+            </.button>
+            <.button phx-click="answer" phx-value-id={ask.request_id} phx-value-answer="deny">
+              Deny
+            </.button>
+          </span>
+          <.link patch={~p"/agents/#{@id}?at=#{dom_id(ask)}"} class={[button_class(), "flex-none"]}>
+            {if ask.kind == :question, do: "Answer", else: "Show"}
+          </.link>
+        </div>
+      </div>
+    </section>
+    """
+  end
+
+  defp ask_line(%{kind: :permission} = ask),
+    do:
+      "Claude wants to use #{ask.tool}" <>
+        if(ask[:description], do: ": #{ask.description}", else: "")
+
+  defp ask_line(%{questions: [%{"question" => text} | rest]}),
+    do: text <> if(rest != [], do: " (and #{length(rest)} more)", else: "")
+
+  defp ask_line(_ask), do: "Claude has a question"
 
   attr :queued, :list, required: true
   attr :working, :boolean, required: true
