@@ -105,7 +105,9 @@ defmodule LoopyardWeb.PagesTest do
     agent = agent(ctx, %{"name" => "billing"})
     {:ok, view, html} = live(conn, "/agents/#{agent.id}")
     refute html =~ "Stop the process"
-    assert has_element?(view, ~s|a[href="/agents/#{agent.id}/process"]|)
+    # With no process up, the way there is in its settings.
+    view |> element("header button[phx-click=panel]") |> render_click()
+    assert has_element?(view, ~s|#panel a[href="/agents/#{agent.id}/process"]|)
 
     {:ok, process, html} = live(conn, "/agents/#{agent.id}/process")
     assert html =~ "Stop the process"
@@ -327,7 +329,7 @@ defmodule LoopyardWeb.PagesTest do
     rail = find_live_child(column, "rail")
 
     assert render(rail) =~ "Idle" and
-             has_element?(rail, ~s|button[aria-pressed="true"]|, "Attention")
+             has_element?(rail, ~s|button[aria-pressed="true"]|, "Status")
 
     # A row says whose it is, for files dropped on it (app.js takes them there).
     assert has_element?(rail, ~s|a[href="/agents/#{other.id}"][data-drop-agent="#{other.id}"]|)
@@ -906,7 +908,9 @@ defmodule LoopyardWeb.PagesTest do
     assert render(view) =~ "Move now"
 
     view
-    |> element("#panel button[phx-value-to='#{ctx.b.id}'][phx-value-mode=drain]")
+    |> element(
+      "#panel button[phx-value-to='#{ctx.b.id}'][phx-value-mode=drain]:not([data-account-row])"
+    )
     |> render_click()
 
     shows(view, "Moved from #{ctx.a.name} to #{ctx.b.name}.")
@@ -1403,8 +1407,9 @@ defmodule LoopyardWeb.PagesTest do
              ~s|#account-agent-#{agent.id} a[href="/machines/#{ctx.machine.id}"]|
            )
 
-    # Beside the agent: the account it is on and a way to its page, then one
-    # way to all of them with the week across them. No list of what it runs as.
+    # Beside the agent: the account it is on and a way to its page, then
+    # every account as a row, the one it is on marked and any other a move.
+    # No list of what it runs as.
     {:ok, beside, html} = live(conn, "/agents/#{agent.id}")
 
     assert has_element?(
@@ -1412,7 +1417,22 @@ defmodule LoopyardWeb.PagesTest do
              ~s|#inference-side [data-pool] a[href="/accounts/#{agent.account_id}"]|
            )
 
-    assert has_element?(beside, ~s|#inference-side a[href="/accounts"] [role=meter]|)
+    rows = Accounts.list()
+
+    if length(rows) > 1 do
+      assert has_element?(
+               beside,
+               ~s|#inference-side [data-account-row="#{agent.account_id}"][disabled]|
+             )
+
+      for other <- rows, other.id != agent.account_id do
+        assert has_element?(
+                 beside,
+                 ~s|#inference-side [data-account-row="#{other.id}"][phx-click="move"]|
+               )
+      end
+    end
+
     refute html =~ "Running as"
   end
 

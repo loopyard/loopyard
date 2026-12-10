@@ -110,8 +110,21 @@ defmodule LoopyardWeb.UI.Words do
       usd <= 0 -> "$0.00"
       usd < 0.005 -> "under $0.01"
       usd < 100 -> "$" <> :erlang.float_to_binary(usd / 1, decimals: 2)
-      true -> "$#{round(usd)}"
+      true -> "$" <> thousands(round(usd))
     end
+  end
+
+  @doc "A whole number with its thousands marked: `2,218`, `1,204,000`."
+  def thousands(n) when is_integer(n) and n < 0, do: "-" <> thousands(-n)
+
+  def thousands(n) when is_integer(n) do
+    n
+    |> Integer.to_string()
+    |> String.reverse()
+    |> String.graphemes()
+    |> Enum.chunk_every(3)
+    |> Enum.join(",")
+    |> String.reverse()
   end
 
   @doc "A large count, as `840`, `12k` or `1.2M`."

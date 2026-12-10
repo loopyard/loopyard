@@ -189,6 +189,40 @@ defmodule LoopyardWeb.AccountsLive do
           </.link>
         </:action>
       </.empty>
+      <%!-- The whole of it first: what every account together has cost,
+      today and over the week, with the week drawn; what is running; how many
+      accounts still have room. --%>
+      <section
+        :if={@fleet.accounts != []}
+        id="accounts-total"
+        aria-label="Across every account"
+        class="mx-3 mb-3 grid gap-x-6 gap-y-4 rounded-lg bg-black/[0.03] px-4 py-4 dark:bg-white/[0.04] sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]"
+      >
+        <dl class="grid min-w-0 grid-cols-2 gap-x-6">
+          <.figure label="Today" value={money(@fleet.spent.day)} />
+          <.figure label="This week" value={money(@fleet.spent.week)} />
+          <div :if={@fleet.spent.week > 0} class="col-span-2 pt-2">
+            <.spend_bars points={@fleet.trend} />
+            <p class={["flex justify-between pt-1 text-meta", quiet_class()]}>
+              <span>7 days ago</span><span>Now</span>
+            </p>
+          </div>
+        </dl>
+        <dl class="min-w-0">
+          <.figure
+            label="Agents"
+            value={thousands(length(@fleet.agents))}
+            note={"#{working(@fleet.agents)} working"}
+          />
+        </dl>
+        <dl class="min-w-0">
+          <.figure
+            label="Accounts with room"
+            value={"#{roomy(@fleet.accounts)} of #{length(@fleet.accounts)}"}
+            tone={if roomy(@fleet.accounts) == 0, do: :bad}
+          />
+        </dl>
+      </section>
       <ul class="grid gap-3 px-3 md:grid-cols-2 2xl:grid-cols-3">
         <.account_card
           :for={row <- @fleet.accounts}
@@ -200,4 +234,10 @@ defmodule LoopyardWeb.AccountsLive do
     </.shell>
     """
   end
+
+  defp working(agents), do: Enum.count(agents, &(&1.status.phase in [:working, :starting]))
+
+  # An account has room when it is neither out nor running low, and its plan
+  # was read.
+  defp roomy(accounts), do: Enum.count(accounts, &(&1.state == :ok))
 end

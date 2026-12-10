@@ -864,7 +864,9 @@ defmodule LoopyardWeb.AgentLive do
             id={slide.id}
             data-slide={slide.kind}
             phx-hook={slide.kind == :turn && "Tail"}
-            data-live={slide.kind == :turn && slide.newest && @status[:phase] in [:working, :starting]}
+            data-live={
+              slide.kind == :turn && slide.newest && @status[:phase] in [:working, :starting]
+            }
             class="min-h-0 w-full flex-1 overflow-y-auto overscroll-y-contain"
           >
             <%!-- A page of its own, at an address that stays: shared as a
@@ -1546,8 +1548,11 @@ defmodule LoopyardWeb.AgentLive do
         groups: Agents.groups(),
         windows: if(account, do: Accounts.windows(account), else: []),
         # This agent's own spend, said as such (the bars above are the
-        # account's), and when the account's figures were last read.
-        used: usd > 0 && "This agent, last 24 hours: #{money(usd)} · #{count(tokens)} tokens"
+        # account's).
+        used: usd > 0 && %{usd: usd, tokens: tokens},
+        parts: account_parts(assigns.accounts),
+        account_state: account && account_word(account),
+        low: account && running_low(account, assigns.accounts)
       )
 
     ~H"""
@@ -1579,14 +1584,14 @@ defmodule LoopyardWeb.AgentLive do
                 </span>
               </dd>
             </div>
-            <%!-- What its process takes now, redrawn on its own (AgentVitalsLive). --%>
-            {@socket && @at != "panel" &&
-              live_render(@socket, LoopyardWeb.AgentVitalsLive,
-                id: "agent-vitals-" <> @id,
-                session: %{"id" => @id},
-                container: {:div, class: "empty:hidden"}
-              )}
           </dl>
+          <%!-- What its process takes now, redrawn on its own (AgentVitalsLive). --%>
+          {@socket && @at != "panel" &&
+            live_render(@socket, LoopyardWeb.AgentVitalsLive,
+              id: "agent-vitals-" <> @id,
+              session: %{"id" => @id},
+              container: {:div, class: "empty:hidden pt-3"}
+            )}
         </div>
       </.section>
 
@@ -1601,43 +1606,64 @@ defmodule LoopyardWeb.AgentLive do
         class={@at == "panel" && !@lone && "xl:hidden"}
       >
         <div data-pool>
-          <%!-- Which account, said plainly on one line; it leads to that
-          account's page. Not a box of its own: the bars are the news. --%>
+          <%!-- The account it draws on leads, with its own windows: the
+          bars that decide when it stops. --%>
           <.link
             navigate={~p"/accounts/#{@account.id}"}
             data-shell="push"
             title={"The account this agent draws on: " <> @account.name}
             class={[
-              "focus-ring -mt-1 flex min-h-9 items-center gap-2 rounded-lg px-3 text-meta",
+              "focus-ring -mt-1 flex min-h-9 items-center gap-2 rounded-lg px-3",
               hover_class()
             ]}
           >
-            <span class="min-w-0 flex-1 truncate capitalize">{@account.name}</span>
-            <span :if={Accounts.out?(@account)} class={["whitespace-nowrap", quiet_class()]}>
-              {if Accounts.credit?(@account), do: "On usage credit", else: "Plan used up"}
+            <span class="min-w-0 flex-1 truncate text-body font-semibold capitalize">
+              {@account.name}
             </span>
+            <.state
+              :if={@account_state}
+              label={elem(@account_state, 0)}
+              tone={elem(@account_state, 1)}
+            />
             <span aria-hidden="true" class={faint_class()}>›</span>
           </.link>
           <div :if={@windows != []} class="space-y-2 px-3 pt-1">
             <.meter :for={window <- windows_in_order(@windows)} window={window} />
           </div>
-          <.note :if={@used} small quiet class="px-3 pt-2">{@used}</.note>
-          <.link
-            :if={length(@accounts) > 1}
-            navigate={~p"/accounts"}
-            data-shell="push"
-            title="Every account, and what each has used of its week"
-            class={[
-              "focus-ring mt-1 flex min-h-11 items-center gap-3 rounded-lg px-3 text-meta",
-              hover_class()
-            ]}
+          <%!-- Getting tight: said before it stops, with where to go. --%>
+          <div
+            :if={@low}
+            data-running-low
+            class="mx-3 mt-3 flex items-center gap-3 rounded-lg bg-black/[0.03] px-3 py-2 dark:bg-white/[0.05]"
           >
-            <span class={["flex-none", quiet_class()]}>All {length(@accounts)} accounts</span>
-            <.week_stack accounts={@accounts} class="min-w-0 flex-1" />
-            <span class="w-10 flex-none text-right tabular-nums">
-              {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
-            </span>
-          </.link>
+            <p class={["min-w-0 flex-1 text-meta", tone_class(@low.tone)]}>
+              {@low.text}
+            </p>
+            <.button
+              :if={@low.to}
+              phx-click="move"
+              phx-value-to={@low.to.account.id}
+              phx-value-mode="drain"
+              class="flex-none"
+            >
+              Move to {@low.to.account.name}
+            </.button>
+          </div>
+          <%!-- What this agent itself spent, as figures. --%>
+          <dl :if={@used} class="grid grid-cols-2 gap-x-4 px-3 pt-3">
+            <.figure label="This agent, 24 h" value={money(@used.usd)} />
+            <.figure label="Tokens, 24 h" value={count(@used.tokens)} />
+          </dl>
+          <%!-- Every account, each a row: its week's bar and what is used of
+          it, the one in use here marked. --%>
+          <%!-- Every account, each a row: its week's bar and what is used of
+          it. The one in use here is marked; any other moves the agent onto
+          it where it stands (after its turn, if one is going). --%>
+          <ul :if={length(@accounts) > 1} class="mt-3 space-y-0.5" data-accounts>
+            <li :for={part <- @parts}>
+              <.account_row part={part} current={part.account.id == @account.id} />
+            </li>
+          </ul>
         </div>
       </.section>
 
@@ -1646,9 +1672,6 @@ defmodule LoopyardWeb.AgentLive do
       <.section :if={@at != "panel"} gutter>
         <.actions>
           <.button id="settings-open" phx-click="panel">Settings</.button>
-          <.link navigate={~p"/agents/#{@id}/process"} data-shell="push" class={button_class()}>
-            Process
-          </.link>
         </.actions>
       </.section>
 
@@ -1880,33 +1903,41 @@ defmodule LoopyardWeb.AgentLive do
       >
         <%!-- Counted by kind, each named by what the agent said it was for;
         a long list shows five and folds the rest. --%>
-        <div :for={{label, tasks} <- going_groups(@going)} class="mb-3" data-going-group>
-          <p class="px-3 pb-1 text-meta">
+        <div :for={{label, tasks} <- going_groups(@going)} class="mb-4" data-going-group>
+          <p class="flex items-baseline gap-2 px-3 pb-1.5 text-meta">
             <span class="font-semibold">{label}</span>
-            <span class={quiet_class()}>&nbsp;{length(tasks)}</span>
-          </p>
-          <.going_row
-            :for={task <- Enum.take(tasks, 5)}
-            task={task}
-            id={@id}
-            links={@links}
-            origin={@origin}
-          />
-          <details :if={length(tasks) > 5} class="group/more">
-            <summary class={[
-              "focus-ring cursor-pointer list-none px-3 py-2 text-meta",
-              tone_class(:link)
+            <span class={[
+              "rounded-full px-1.5 text-meta tabular-nums",
+              tone_class(:live),
+              "bg-brand-iris/10 dark:bg-brand-iris-bright/15"
             ]}>
-              Show {length(tasks) - 5} more
-            </summary>
+              {length(tasks)}
+            </span>
+          </p>
+          <div class={[box_class(), "divide-y divide-black/5 dark:divide-white/10"]}>
             <.going_row
-              :for={task <- Enum.drop(tasks, 5)}
+              :for={task <- Enum.take(tasks, 5)}
               task={task}
               id={@id}
               links={@links}
               origin={@origin}
             />
-          </details>
+            <details :if={length(tasks) > 5} class="group/more">
+              <summary class={[
+                "focus-ring cursor-pointer list-none px-3 py-2 text-meta",
+                tone_class(:link)
+              ]}>
+                Show {length(tasks) - 5} more
+              </summary>
+              <.going_row
+                :for={task <- Enum.drop(tasks, 5)}
+                task={task}
+                id={@id}
+                links={@links}
+                origin={@origin}
+              />
+            </details>
+          </div>
         </div>
         <.rows>
           <.row
@@ -1952,24 +1983,36 @@ defmodule LoopyardWeb.AgentLive do
       navigate={~p"/agents/#{@id}/tasks/#{@task.tool}"}
       data-shell="sheet"
       data-going
-      class={["focus-ring flex min-h-9 items-center gap-2 rounded-lg px-3 text-meta", hover_class()]}
+      class={["focus-ring flex min-h-12 items-center gap-3 px-3 py-2 text-body", hover_class()]}
     >
-      <span :if={@task.agent} class={["flex-none", tone_class(:live)]}>
+      <%!-- Its kind in a small tile at its head: what can be opened looks
+      like something, not a line of the column. --%>
+      <span
+        :if={@task.agent}
+        class={[
+          "grid size-7 flex-none place-items-center rounded-md bg-brand-iris/10 dark:bg-brand-iris-bright/15",
+          tone_class(:live)
+        ]}
+      >
         <Brand.mark class="h-4 w-4" />
       </span>
-      <svg
+      <span
         :if={!@task.agent}
-        class={["h-4 w-4 flex-none", quiet_class()]}
-        viewBox="0 0 20 20"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.8"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
+        class="grid size-7 flex-none place-items-center rounded-md bg-black/[.06] dark:bg-white/10"
       >
-        <path d="M4.5 6.5 8 10l-3.5 3.5M10.5 14h5" />
-      </svg>
+        <svg
+          class={["h-4 w-4 flex-none", quiet_class()]}
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M4.5 6.5 8 10l-3.5 3.5M10.5 14h5" />
+        </svg>
+      </span>
       <span class="min-w-0 flex-1 truncate">{@task.description}</span>
       <span aria-hidden="true" class={faint_class()}>›</span>
     </.link>
@@ -2279,5 +2322,119 @@ defmodule LoopyardWeb.AgentLive do
       </a>
     </div>
     """
+  end
+
+  attr :part, :map, required: true
+  attr :current, :boolean, default: false
+
+  defp account_row(assigns) do
+    ~H"""
+    <button
+      type="button"
+      disabled={@current}
+      phx-click={!@current && "move"}
+      phx-value-to={@part.account.id}
+      phx-value-mode="drain"
+      data-confirm={
+        !@current &&
+          "Move this agent to #{@part.account.name}? It finishes what it is doing first, then carries on there."
+      }
+      title={
+        if @current,
+          do: "This agent is on " <> @part.account.name,
+          else: "Move this agent to " <> @part.account.name
+      }
+      data-account-row={@part.account.id}
+      class={[
+        "group focus-ring flex min-h-9 w-full items-center gap-3 rounded-lg px-3 text-left text-meta",
+        !@current && hover_class()
+      ]}
+    >
+      <span class={[
+        "size-1.5 flex-none rounded-full",
+        if(@current, do: lamp_class(:live), else: "bg-transparent")
+      ]}></span>
+      <span class={["w-24 flex-none truncate capitalize", @current && "font-semibold"]}>
+        {@part.account.name}
+      </span>
+      <span class="h-1.5 min-w-0 flex-1 overflow-hidden bg-black/10 dark:bg-white/15">
+        <span
+          class={["block h-full", bar_class(@part)]}
+          style={"width: #{round((@part.used || 0) * 100)}%"}
+        ></span>
+      </span>
+      <span class={[
+        "w-12 flex-none text-right tabular-nums",
+        @part.tone in [:warn, :bad] && tone_class(@part.tone)
+      ]}>
+        <span class={!@current && "group-hover:hidden"}>
+          {cond do
+            @part.out -> "Out"
+            @part.used -> "#{round(@part.used * 100)}%"
+            true -> "–"
+          end}
+        </span>
+        <span :if={!@current} class={["hidden group-hover:inline", tone_class(:live)]}>Move</span>
+      </span>
+    </button>
+    """
+  end
+
+  # Each account's week, for the rows under the agent's own: how full, out,
+  # and its tone.
+  defp account_parts(accounts) do
+    Enum.map(accounts, fn account ->
+      week = Enum.find(Accounts.windows(account), &(&1.name == "seven_day"))
+      out = Accounts.out?(account)
+
+      %{
+        account: account,
+        used: if(out, do: 1.0, else: week && min(max(week.used, 0.0), 1.0)),
+        out: out,
+        tone: if(out, do: :bad, else: week && used_tone(week.used))
+      }
+    end)
+  end
+
+  defp bar_class(%{tone: :bad}), do: lamp_class(:bad)
+  defp bar_class(%{tone: :warn}), do: lamp_class(:warn)
+  defp bar_class(_), do: "bg-neutral-500 dark:bg-neutral-400"
+
+  defp account_word(account) do
+    cond do
+      Accounts.out?(account) and Accounts.credit?(account) -> {"On usage credit", :warn}
+      Accounts.out?(account) -> {"Plan used up", :bad}
+      true -> nil
+    end
+  end
+
+  # Said when the agent's account has a quarter or less of its week left,
+  # or none: how full, and the account with the most room, if any has.
+  defp running_low(account, accounts) do
+    parts = account_parts(accounts)
+    mine = Enum.find(parts, &(&1.account.id == account.id))
+
+    if mine && mine.tone in [:warn, :bad] do
+      to =
+        parts
+        |> Enum.reject(&(&1.account.id == account.id or &1.out or is_nil(&1.used)))
+        |> Enum.filter(&(&1.used < mine.used))
+        |> Enum.min_by(& &1.used, fn -> nil end)
+
+      head =
+        if mine.out,
+          do: "#{account.name} is out for the week.",
+          else: "#{account.name} has #{100 - round(mine.used * 100)}% of its week left."
+
+      %{
+        tone: mine.tone,
+        to: to,
+        text:
+          if(to,
+            do: head <> " #{to.account.name} has #{100 - round(to.used * 100)}% left.",
+            else: head
+          )
+      }
+    end
   end
 end

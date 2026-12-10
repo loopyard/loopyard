@@ -128,7 +128,7 @@ defmodule LoopyardWeb.RailLive do
           event="order"
           name="by"
           value={@order}
-          options={[{"attention", "Attention"}, {"groups", "Group"}]}
+          options={[{"attention", "Status"}, {"groups", "Group"}]}
         />
       </.rail_head>
       <.agent_list

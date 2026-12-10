@@ -521,6 +521,104 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
+  attr :points, :list,
+    required: true,
+    doc: "`[%{at, usd}]`, oldest first, as `Loopyard.Fleet.trend/2`"
+
+  attr :label, :string, default: "Spent over the last 7 days"
+  attr :class, :any, default: nil
+
+  @doc """
+  What was spent over the week, as a row of thin bars, one per six hours,
+  each rising from one baseline as far as that stretch cost. Each bar says
+  its stretch and figure to a pointer resting on it. A week of nothing is
+  the baseline alone.
+  """
+  def spend_bars(assigns) do
+    points = assigns.points
+    top = points |> Enum.map(& &1.usd) |> Enum.max(fn -> 0 end)
+    n = max(length(points), 1)
+    step = 100 / n
+    end_at = if points != [], do: List.last(points).at + 6 * 3_600_000, else: 0
+
+    bars =
+      points
+      |> Enum.with_index()
+      |> Enum.map(fn {p, i} ->
+        h = if top > 0 and p.usd > 0, do: max(p.usd / top * 30, 1.5), else: 0
+
+        %{
+          x: i * step + step * 0.15,
+          w: step * 0.7,
+          h: h,
+          title: "#{stretch_name(p.at, end_at)}: #{money(p.usd)}"
+        }
+      end)
+
+    assigns = assign(assigns, bars: bars)
+
+    ~H"""
+    <svg
+      viewBox="0 0 100 32"
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={@label}
+      class={["block h-8 w-full overflow-visible", tone_class(:live), @class]}
+      data-spend-bars
+    >
+      <line
+        x1="0"
+        y1="31.5"
+        x2="100"
+        y2="31.5"
+        class="stroke-black/10 dark:stroke-white/15"
+        stroke-width="1"
+        vector-effect="non-scaling-stroke"
+      />
+      <rect
+        :for={bar <- @bars}
+        :if={bar.h > 0}
+        x={bar.x}
+        y={32 - bar.h}
+        width={bar.w}
+        height={bar.h}
+        fill="currentColor"
+      >
+        <title>{bar.title}</title>
+      </rect>
+    </svg>
+    """
+  end
+
+  # Where a stretch sits, counted back from the end of the newest one (now).
+  defp stretch_name(at, end_at) do
+    case div(end_at - at, 3_600_000) do
+      6 -> "Last 6 h"
+      from -> "#{from}–#{from - 6} h ago"
+    end
+  end
+
+  attr :label, :string, required: true
+  attr :value, :string, required: true
+  attr :note, :string, default: nil
+  attr :tone, :atom, default: nil
+  attr :class, :any, default: nil
+  slot :inner_block, doc: "a small picture of it under the figure"
+
+  @doc "One figure to read at a glance: what it is, small, over the number, big."
+  def figure(assigns) do
+    ~H"""
+    <div class={["min-w-0", @class]}>
+      <dt class={["truncate text-meta", quiet_class()]}>{@label}</dt>
+      <dd class={["truncate text-title font-semibold tabular-nums", @tone && tone_class(@tone)]}>
+        {@value}
+      </dd>
+      <dd :if={@note} class={["truncate text-meta", quiet_class()]}>{@note}</dd>
+      <dd :if={@inner_block != []} class="pt-1.5">{render_slot(@inner_block)}</dd>
+    </div>
+    """
+  end
+
   attr :window, :map, required: true
 
   @doc """
@@ -1240,7 +1338,6 @@ defmodule LoopyardWeb.UI.Display do
         used: used,
         running:
           [
-            agents(assigns.row.agents),
             assigns.row.agents > 0 && "#{assigns.row.working} working",
             count_of(statuses, :agents, "sub-agent"),
             count_of(statuses, :commands, "command")
@@ -1282,11 +1379,20 @@ defmodule LoopyardWeb.UI.Display do
       <p :if={!@used and @row.state != :refused} class={["mt-4 text-body", quiet_class()]}>
         Asking Claude what it has left…
       </p>
-      <p class="mt-4 text-body">{@running}</p>
-      <p class={["text-meta", quiet_class()]}>
-        {money(@row.spent.day)} today · {money(@row.spent.week)} this week
-      </p>
-      <p :if={@mine != []} class={["mt-2 truncate text-meta", quiet_class()]}>
+      <%!-- What it has cost and what runs on it, as figures in a row, then
+      the week's spend drawn under them. --%>
+      <dl class="mt-5 grid grid-cols-3 gap-x-4 border-t border-black/5 pt-4 dark:border-white/10">
+        <.figure label="Today" value={money(@row.spent.day)} />
+        <.figure label="This week" value={money(@row.spent.week)} />
+        <.figure label="Agents" value={thousands(@row.agents)} note={@running} />
+      </dl>
+      <.spend_bars
+        :if={@row.spent.week > 0}
+        points={@row.trend}
+        class="mt-3"
+        label={"Spent on #{@row.account.name} over the last 7 days"}
+      />
+      <p :if={@mine != []} class={["mt-3 truncate text-meta", quiet_class()]}>
         {@mine |> Enum.map(& &1.agent.name) |> Enum.join(", ")}
       </p>
     </li>

@@ -110,7 +110,7 @@ defmodule LoopyardWeb.VitalsPagesTest do
     assert Vitals.uptime(400_000) == "4 days"
   end
 
-  test "beside an agent, one line says what it takes and where", %{conn: conn} = ctx do
+  test "beside an agent, rows say what it takes and where", %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "crunch"})
     {:ok, view, _html} = live(conn, ~p"/agents/#{agent.id}")
     line = find_live_child(view, "agent-vitals-" <> agent.id)
@@ -120,8 +120,13 @@ defmodule LoopyardWeb.VitalsPagesTest do
     report(ctx, agent, %{})
 
     eventually(
-      fn -> render(line) =~ "CPU 12% · RAM 480 MB on #{ctx.machine.name}" end,
-      "the agent's line"
+      fn ->
+        html = render(line)
+
+        html =~ ctx.machine.name and html =~ "12%" and html =~ "480 MB" and
+          html =~ ~s|href="/agents/#{agent.id}/process"|
+      end,
+      "the agent's rows"
     )
 
     # Its process ends: the line goes.
@@ -136,5 +141,9 @@ defmodule LoopyardWeb.VitalsPagesTest do
     assert Vitals.agent_line(%{now | cpu: nil}, "studio") == "RAM 480 MB on studio"
     assert Vitals.agent_line(%{now | now: false}, "studio") == nil
     assert Vitals.agent_line(nil, "studio") == nil
+    # Dollars carry their thousands.
+    assert LoopyardWeb.UI.Words.money(2218.4) == "$2,218"
+    assert LoopyardWeb.UI.Words.money(1_204_000) == "$1,204,000"
+    assert LoopyardWeb.UI.Words.money(84.66) == "$84.66"
   end
 end

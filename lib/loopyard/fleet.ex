@@ -37,7 +37,10 @@ defmodule Loopyard.Fleet do
       `state` is `:out`, `:low`, `:ok` or `:unknown` and `spent` is
       `%{day, week}`
     * `machines` — as `Loopyard.Machines.list/0`
-    * `spent` — `%{hour, day}` across everything
+    * `spent` — `%{hour, day, week}` across everything
+    * `trend` — what was spent across the last seven days, in six-hour
+      stretches, oldest first: `[%{at, usd}]`, `at` where each stretch starts
+      (account rows carry their own `trend` too)
     * `advice` — whether another account is needed: `:none`, `:first`,
       `{:all_out, resets_at}`, `:all_low` or `{:stranded, [row], row}` (agents
       sitting on accounts that are out, and an account with room)
@@ -55,7 +58,12 @@ defmodule Loopyard.Fleet do
       agents: Enum.sort_by(agents, &{rank(&1), String.downcase(&1.agent.name)}),
       accounts: accounts,
       machines: machines,
-      spent: %{hour: since(turns, now - @hour), day: since(turns, now - @day)},
+      spent: %{
+        hour: since(turns, now - @hour),
+        day: since(turns, now - @day),
+        week: since(turns, now - @week)
+      },
+      trend: trend(turns, now),
       advice: advice(accounts)
     }
   end
@@ -153,7 +161,8 @@ defmodule Loopyard.Fleet do
         end,
       agents: length(mine),
       working: Enum.count(mine, &(&1.status.phase in [:working, :starting])),
-      spent: %{day: since(spent, now - @day), week: since(spent, now - @week)}
+      spent: %{day: since(spent, now - @day), week: since(spent, now - @week)},
+      trend: trend(spent, now)
     }
   end
 
@@ -230,6 +239,22 @@ defmodule Loopyard.Fleet do
 
   defp resets(%{account: %{limits: %{"resetsAt" => at}}}) when is_integer(at), do: at
   defp resets(_), do: nil
+
+  @stretch 6 * @hour
+
+  @doc "Turns' spend over the last week in six-hour stretches, oldest first: `[%{at, usd}]`."
+  def trend(turns, now) do
+    start = now - @week
+
+    sums =
+      turns
+      |> Enum.filter(&(is_integer(&1.at) and &1.at >= start and &1.at <= now))
+      |> Enum.group_by(&min(div(&1.at - start, @stretch), div(@week, @stretch) - 1), & &1.usd)
+
+    for i <- 0..(div(@week, @stretch) - 1) do
+      %{at: start + i * @stretch, usd: sums |> Map.get(i, []) |> Enum.sum()}
+    end
+  end
 
   # What the turns since `from` add up to.
   defp since(turns, from, what \\ :usd) do
