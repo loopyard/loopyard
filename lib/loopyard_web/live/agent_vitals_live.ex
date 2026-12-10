@@ -28,14 +28,18 @@ defmodule LoopyardWeb.AgentVitalsLive do
       machine_name: machine && machine.name,
       cpu: up && UI.Vitals.core_share(agent.cpu),
       memory: up && UI.Words.memory(agent.rss_kb),
-      cpu_line: line(history, :cpu),
-      memory_line: line(history, :rss_kb)
+      # On a scale that starts at nothing, so a flat 20% stands clear of a
+      # flat 0: CPU against one whole core at least, memory against 2 GB at
+      # least.
+      cpu_line: line(history, :cpu, 100),
+      memory_line: line(history, :rss_kb, 2_097_152)
     )
   end
 
-  # The last half hour of one figure as a polyline across a 100 by 20 box,
-  # its highest at the top; nil with fewer than two readings.
-  defp line(history, key) do
+  # The last half hour of one figure as an area over a 100 by 20 box, from
+  # the zero line up to each reading, against `floor` or the highest reading
+  # if that is more; nil with fewer than two readings.
+  defp line(history, key, floor) do
     points = for %{at: at} = p <- history, is_number(p[key]), do: {at, p[key]}
 
     case points do
@@ -43,13 +47,14 @@ defmodule LoopyardWeb.AgentVitalsLive do
         {first, _} = hd(points)
         {last, _} = List.last(points)
         span = max(last - first, 1)
-        top = points |> Enum.map(&elem(&1, 1)) |> Enum.max() |> max(1)
+        top = points |> Enum.map(&elem(&1, 1)) |> Enum.max() |> max(floor)
 
-        Enum.map_join(points, " ", fn {at, v} ->
-          x = Float.round((at - first) / span * 100, 2)
-          y = Float.round(19 - v / top * 18, 2)
-          "#{x},#{y}"
-        end)
+        tops =
+          Enum.map_join(points, " L", fn {at, v} ->
+            "#{Float.round((at - first) / span * 100, 2)},#{Float.round(20 - v / top * 19, 2)}"
+          end)
+
+        "M0,20 L" <> tops <> " L100,20 Z"
 
       _ ->
         nil
@@ -103,17 +108,18 @@ defmodule LoopyardWeb.AgentVitalsLive do
           :if={@line}
           viewBox="0 0 100 20"
           preserveAspectRatio="none"
-          class={["block h-3.5 w-full overflow-visible", faint_class()]}
+          class={["block h-4 w-full overflow-visible", faint_class()]}
           role="img"
           aria-label={@label <> " over the last 30 minutes"}
         >
-          <polyline
-            points={@line}
-            fill="none"
+          <path d={@line} fill="currentColor" fill-opacity="0.35" />
+          <line
+            x1="0"
+            y1="20"
+            x2="100"
+            y2="20"
             stroke="currentColor"
             stroke-width="1"
-            stroke-linejoin="round"
-            stroke-linecap="round"
             vector-effect="non-scaling-stroke"
           />
         </svg>
