@@ -1428,7 +1428,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(
              beside,
-             ~s|#inference-side a[data-pool][href="/agents/#{agent.id}/account"][data-shell=sheet]|
+             ~s|#inference-side a[data-panel-head][href="/agents/#{agent.id}/account"][data-shell=sheet]|
            )
 
     {:ok, sheet, _html} = live(conn, "/agents/#{agent.id}/account")

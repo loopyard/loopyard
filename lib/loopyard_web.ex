@@ -43,6 +43,7 @@ defmodule LoopyardWeb do
       import LoopyardWeb.UI.Display
       import LoopyardWeb.UI.Rail
       import LoopyardWeb.UI.Words
+      import LoopyardWeb.UI.Panel
       alias Phoenix.LiveView.JS
       unquote(verified_routes())
     end

@@ -1,0 +1,225 @@
+defmodule LoopyardWeb.UI.Panel do
+  @moduledoc """
+  The column beside an agent, drawn from one small set of parts so every
+  group in it reads the same way:
+
+    * `panel_group/1` — a group: its name, and on the same line WHAT it is
+      (the machine's name, the account's name) with a way in. Tapping the
+      line opens it.
+    * `panel_fact/1` — a word and its value, for what is so (folder, model).
+    * `panel_stat/1` — a measure: its word, a small picture, its figure. The
+      picture is an area filled up from zero for a measure over time
+      (`area`), a bar for how much of something is used (`used`), or none.
+
+  Every row sits on one grid: word | picture | figure. The figure is always
+  at the right edge, in tabular numbers; words are in the label ink, values
+  and figures in the body ink. Pictures are grey: the column is for
+  watching, and colour there is kept for a state that needs a person. Where a
+  pointer can hover, even that colour is muted until the group is hovered.
+  """
+  use Phoenix.Component
+
+  import LoopyardWeb.UI.Look
+
+  # word | picture | figure
+  @grid "grid grid-cols-[4.5rem_minmax(0,1fr)_4.75rem] items-center gap-x-3"
+
+  attr :label, :string, default: nil
+  attr :identity, :string, default: nil, doc: "what this group is: a machine's or account's name"
+  attr :navigate, :string, default: nil
+  attr :shell, :string, default: "push", doc: "how the app opens it: `push` or `sheet`"
+  attr :title, :string, default: nil
+  attr :id, :string, default: nil
+  attr :class, :any, default: nil
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  def panel_group(assigns) do
+    ~H"""
+    <%!-- Where a pointer can rest, colour sits muted until it does: the
+    column stays calm to glance at and comes up to full when looked into. A
+    phone has no hover, so its colours are as they are. --%>
+    <section
+      id={@id}
+      class={[
+        "pt-6 first:pt-0 transition-[filter] duration-200",
+        "[@media(hover:hover)]:saturate-[.4] [@media(hover:hover)]:hover:saturate-100",
+        @class
+      ]}
+      {@rest}
+    >
+      <.link
+        :if={@navigate}
+        navigate={@navigate}
+        data-shell={@shell}
+        title={@title}
+        data-panel-head
+        class={["focus-ring flex min-h-9 items-center gap-2 rounded-lg px-3", hover_class()]}
+      >
+        <.head label={@label} identity={@identity} />
+        <span aria-hidden="true" class={faint_class()}>›</span>
+      </.link>
+      <div :if={!@navigate and @label} data-panel-head class="flex min-h-9 items-center gap-2 px-3">
+        <.head label={@label} identity={@identity} />
+      </div>
+      <dl class={[grid(), "gap-y-0.5 px-3 pt-0.5 text-meta"]}>
+        {render_slot(@inner_block)}
+      </dl>
+    </section>
+    """
+  end
+
+  defp head(assigns) do
+    ~H"""
+    <h2 class={["flex-none text-meta font-semibold", quiet_class()]}>{@label}</h2>
+    <span :if={@identity} class="min-w-0 flex-1 truncate text-right text-meta capitalize">
+      {@identity}
+    </span>
+    <span :if={!@identity} class="flex-1"></span>
+    """
+  end
+
+  attr :label, :string, required: true
+  attr :title, :string, default: nil
+  attr :mono, :boolean, default: false, doc: "a path: cut at the front, where paths differ"
+  attr :navigate, :string, default: nil, doc: "where it is changed; the row is then tappable"
+  attr :shell, :string, default: "sheet"
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  @doc "A word and its value; tappable, with a ›, when it can be changed."
+  def panel_fact(assigns) do
+    ~H"""
+    <.row navigate={@navigate} shell={@shell} title={@title} {@rest}>
+      <dt class={["truncate", quiet_class()]}>{@label}</dt>
+      <dd class={[
+        "col-span-2 flex min-w-0 items-center gap-2",
+        @mono && "literal"
+      ]}>
+        <span
+          :if={@mono}
+          class="min-w-0 flex-1 truncate text-left [direction:rtl]"
+        ><bdi>{render_slot(@inner_block)}</bdi></span>
+        <span :if={!@mono} class="min-w-0 flex-1 truncate">{render_slot(@inner_block)}</span>
+        <span :if={@navigate} aria-hidden="true" class={["flex-none", faint_class()]}>›</span>
+      </dd>
+    </.row>
+    """
+  end
+
+  attr :label, :string, required: true
+  attr :figure, :string, default: nil
+  attr :area, :string, default: nil, doc: "a path in a 100×20 box, as `area_path/2` draws it"
+  attr :used, :any, default: nil, doc: "0 to 1: how much is used, as a bar"
+  attr :tone, :atom, default: nil, doc: "only when it is exceptional: `:warn` or `:bad`"
+  attr :title, :string, default: nil, doc: "more about it, for a pointer resting on it"
+  attr :rest, :global
+
+  @doc """
+  A measure: word | picture | figure. Grey and quiet unless `tone` says it
+  is exceptional, when the figure and the bar take that colour.
+  """
+  def panel_stat(assigns) do
+    ~H"""
+    <.row title={@title} {@rest}>
+      <dt class={["truncate", quiet_class()]}>{@label}</dt>
+      <dd class="min-w-0">
+        <svg
+          :if={@area}
+          viewBox="0 0 100 20"
+          preserveAspectRatio="none"
+          class={["block h-4 w-full overflow-visible", faint_class()]}
+          aria-hidden="true"
+        >
+          <path d={@area} fill="currentColor" fill-opacity="0.35" />
+          <line
+            x1="0"
+            y1="20"
+            x2="100"
+            y2="20"
+            stroke="currentColor"
+            stroke-width="1"
+            vector-effect="non-scaling-stroke"
+          />
+        </svg>
+        <span
+          :if={is_number(@used)}
+          class="block h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/15"
+          role="meter"
+          aria-label={@label}
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow={round(@used * 100)}
+        >
+          <span
+            class={[
+              "block h-full rounded-full",
+              if(@tone, do: lamp_class(@tone), else: "bg-neutral-400 dark:bg-neutral-500")
+            ]}
+            style={"width: #{min(max(round(@used * 100), 0), 100)}%"}
+          ></span>
+        </span>
+      </dd>
+      <dd class={["truncate text-right tabular-nums", @tone && tone_class(@tone)]}>
+        {@figure || "–"}
+      </dd>
+    </.row>
+    """
+  end
+
+  attr :navigate, :string, default: nil
+  attr :shell, :string, default: "sheet"
+  attr :title, :string, default: nil
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  # One row of the grid, spanning it and sharing its columns; a link when it
+  # leads to where its value is changed.
+  defp row(assigns) do
+    ~H"""
+    <div class="col-span-3 grid grid-cols-subgrid items-center" title={@title} {@rest}>
+      <.link
+        :if={@navigate}
+        navigate={@navigate}
+        data-shell={@shell}
+        class={[
+          "focus-ring col-span-3 -mx-3 grid min-h-7 grid-cols-subgrid items-center rounded-lg px-3",
+          hover_class()
+        ]}
+      >
+        {render_slot(@inner_block)}
+      </.link>
+      <div :if={!@navigate} class="col-span-3 grid min-h-7 grid-cols-subgrid items-center">
+        {render_slot(@inner_block)}
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  Readings over time as an area over a 100 by 20 box, from the zero line up
+  to each, against `floor` or the highest reading if more; nil with fewer
+  than two. `points` are `{at, value}`, oldest first.
+  """
+  def area_path(points, floor) do
+    case points do
+      [_, _ | _] ->
+        {first, _} = hd(points)
+        {last, _} = List.last(points)
+        span = max(last - first, 1)
+        top = points |> Enum.map(&elem(&1, 1)) |> Enum.max() |> max(floor)
+
+        tops =
+          Enum.map_join(points, " L", fn {at, v} ->
+            "#{Float.round((at - first) / span * 100, 2)},#{Float.round(20 - v / top * 19, 2)}"
+          end)
+
+        "M0,20 L" <> tops <> " L100,20 Z"
+
+      _ ->
+        nil
+    end
+  end
+
+  defp grid, do: @grid
+end

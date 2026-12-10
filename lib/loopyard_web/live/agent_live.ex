@@ -1555,80 +1555,81 @@ defmodule LoopyardWeb.AgentLive do
 
     ~H"""
     <div class={[if(@at == "panel", do: "px-3 md:px-6", else: "px-4"), "pb-8 pt-4"]}>
-      <.section gutter>
-        <div>
-          <%!-- Over the conversation the bar above already says the name and
-          the state. Beside it, the name is the column's title and the state
-          stands under it in its own colour: the two things looked for first. --%>
-          <h2 :if={@at != "panel"} class="truncate text-title font-semibold">{@agent.name}</h2>
-          <p :if={@at != "panel"} class="pt-1"><.status status={@status} /></p>
-          <%!-- What it is, as a short list one can run an eye down: a word
-          for each fact, the fact beside it. --%>
-          <dl class={["space-y-1.5 text-meta", @at != "panel" && "pt-4"]}>
-            <div class="flex items-baseline gap-3" title={Agents.full_folder(@agent)}>
-              <dt class={["w-14 flex-none", quiet_class()]}>Folder</dt>
-              <%!-- Cut at the front: the end of a path is what tells one
-              folder from another. The whole of it is in the title. --%>
-              <dd class="literal min-w-0 flex-1 truncate text-left [direction:rtl]">
-                <bdi>{Agents.full_folder(@agent)}</bdi>
-              </dd>
-            </div>
-            <div :if={@at != "panel"} class="flex items-baseline gap-3">
-              <dt class={["w-14 flex-none", quiet_class()]}>Model</dt>
-              <dd data-runs-on class="min-w-0 flex-1 truncate">
-                {model_label(@models, @agent.model, @model_now)}
-                <span :if={@agent.effort || @effort_now}>
-                  · {effort_label(@agent.effort, @effort_now)} effort
-                </span>
-              </dd>
-            </div>
-          </dl>
-          <%!-- What its process takes now, redrawn on its own (AgentVitalsLive). --%>
-          {@socket && @at != "panel" &&
-            live_render(@socket, LoopyardWeb.AgentVitalsLive,
-              id: "agent-vitals-" <> @id,
-              session: %{"id" => @id},
-              container: {:div, class: "empty:hidden pt-3"}
-            )}
-        </div>
-      </.section>
-
-      <%!-- What the agent draws on: the account it is on, what is used of
-      each of that account's windows, and one way to the others. Beside the
-      conversation on a wide screen; in the panel only where there is no
-      right column, so it is never on the screen twice. --%>
-      <.section
+      <%!-- The column is one set of parts (`LoopyardWeb.UI.Panel`): groups
+      that say what they are on their first line, rows of word | picture |
+      figure, grey and calm unless something needs a person, and every
+      value that can be changed a tap that opens where it is changed. --%>
+      <div :if={@at != "panel"} class="px-3 pb-3">
+        <%!-- The name is the column's title and the state stands under it in
+        its own colour: the two things looked for first. Over the
+        conversation the bar above already says both. --%>
+        <h2 class="truncate text-title font-semibold">{@agent.name}</h2>
+        <p class="pt-1"><.status status={@status} /></p>
+      </div>
+      <.panel_group class="!pt-0">
+        <.panel_fact label="Folder" mono title={Agents.full_folder(@agent)}>
+          {Agents.full_folder(@agent)}
+        </.panel_fact>
+        <.panel_fact
+          :if={@at != "panel"}
+          label="Model"
+          navigate={~p"/agents/#{@id}/model"}
+          data-runs-on
+        >
+          {model_label(@models, @agent.model, @model_now)}<span :if={@agent.effort || @effort_now}> · {effort_label(
+            @agent.effort,
+            @effort_now
+          )}</span>
+        </.panel_fact>
+      </.panel_group>
+      <%!-- What its process takes now, redrawn on its own (AgentVitalsLive). --%>
+      {@socket && @at != "panel" &&
+        live_render(@socket, LoopyardWeb.AgentVitalsLive,
+          id: "agent-vitals-" <> @id,
+          session: %{"id" => @id},
+          container: {:div, class: "empty:hidden"}
+        )}
+      <%!-- What it draws on: the account, named on the group's line, opens
+      every account, where the agent is moved. Beside the conversation on a
+      wide screen; in the panel only where there is no right column. --%>
+      <.panel_group
         :if={@account}
         id={"inference-" <> @at}
         label="Inference"
+        identity={@account.name}
+        navigate={~p"/agents/#{@id}/account"}
+        shell="sheet"
+        title="Every account, and moving this agent"
         class={@at == "panel" && !@lone && "xl:hidden"}
       >
-        <%!-- The account it draws on and what is used of it, as one thing
-        to tap: it opens every account, where the agent is moved. --%>
-        <.link
-          navigate={~p"/agents/#{@id}/account"}
-          data-shell="sheet"
-          data-pool
-          title="Accounts: see each one and move this agent"
-          class={["focus-ring -mt-1 block rounded-lg px-3 py-2", hover_class()]}
-        >
-          <span class="flex items-center gap-2 text-meta">
-            <span class="min-w-0 flex-1 truncate capitalize">{@account.name}</span>
-            <.state
-              :if={@account_state}
-              label={elem(@account_state, 0)}
-              tone={elem(@account_state, 1)}
-            />
-            <span aria-hidden="true" class={faint_class()}>›</span>
-          </span>
-          <span :if={@windows != []} class="block space-y-2 pt-1.5">
-            <.meter :for={window <- windows_in_order(@windows)} window={window} />
-          </span>
-        </.link>
-        <p :if={@used} class={["px-3 pt-1 text-meta tabular-nums", quiet_class()]}>
-          This agent, 24 h: {money(@used.usd)} · {count(@used.tokens)} tokens
-        </p>
-      </.section>
+        <.panel_stat
+          :for={window <- windows_in_order(@windows)}
+          label={first_up(window_name(window.name))}
+          used={if Accounts.out?(@account), do: 1.0, else: window.used}
+          figure={"#{percent(window.used)}%"}
+          tone={window_alarm(window)}
+          title={until(window.resets_at) && "Resets " <> until(window.resets_at)}
+          data-window={window.name}
+        />
+        <.panel_stat
+          :if={@account_state}
+          label="Plan"
+          figure={elem(@account_state, 0)}
+          tone={elem(@account_state, 1)}
+        />
+        <.panel_stat
+          :if={@used}
+          label="Tokens"
+          figure={count(@used.tokens)}
+          title="This agent, last 24 hours"
+        />
+        <.panel_stat
+          :if={@used}
+          label="Cost"
+          figure={money(@used.usd)}
+          title="This agent, last 24 hours, at API prices"
+        />
+      </.panel_group>
 
       <%!-- Beside the conversation the column is for watching; one way to
       where any of it is changed. --%>
@@ -2282,6 +2283,19 @@ defmodule LoopyardWeb.AgentLive do
     </div>
     """
   end
+
+  # A window is quiet until it is nearly gone: then, and only then, its
+  # figure and bar take a colour.
+  defp window_alarm(window) do
+    cond do
+      window[:status] == "rejected" or window.used >= 1 -> :bad
+      window.used >= 0.9 -> :warn
+      true -> nil
+    end
+  end
+
+  defp first_up(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
+  defp first_up(other), do: other
 
   defp account_word(account) do
     cond do
