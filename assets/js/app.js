@@ -708,7 +708,48 @@ const lookStep = step => {
 addEventListener("click", e => {
   const b = e.target.closest?.("[data-look-step]")
   if (b) lookStep(Number(b.dataset.lookStep))
+  const dot = e.target.closest?.("[data-look-to]")
+  if (dot) document.getElementById(dot.dataset.lookTo)?.scrollIntoView({inline: "center", block: "nearest", behavior: "smooth"})
 })
+// Where the row is: its arrows go at the end they lead to, and the dot of
+// the slide in view is lit.
+const lookMark = () => {
+  const look = document.getElementById("look")
+  if (!look) return
+  const end = look.scrollWidth - look.clientWidth
+  document.querySelectorAll("[data-look-step]").forEach(b => {
+    b.disabled = Number(b.dataset.lookStep) < 0 ? look.scrollLeft < 8 : look.scrollLeft > end - 8
+  })
+  const mid = look.getBoundingClientRect().left + look.clientWidth / 2
+  document.querySelectorAll("[data-look-to]").forEach(dot => {
+    const r = document.getElementById(dot.dataset.lookTo)?.getBoundingClientRect()
+    dot.setAttribute("aria-current", !!r && r.left <= mid && mid < r.right)
+  })
+}
+addEventListener("scroll", e => { if (e.target.id === "look") lookMark() }, true)
+addEventListener("loopyard:show", () => requestAnimationFrame(lookMark))
+addEventListener("resize", lookMark)
+addEventListener("phx:page-loading-stop", () => requestAnimationFrame(lookMark))
+// At either end the row gives under a trackpad's push and comes back, where
+// the browser does not do it itself: it follows the fingers, less and less.
+let lookPull = 0, lookRest = null
+addEventListener("wheel", e => {
+  const look = e.target.closest?.("#look")
+  if (!look || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return
+  const end = look.scrollWidth - look.clientWidth
+  const past = (look.scrollLeft <= 0 && e.deltaX < 0) || (look.scrollLeft >= end - 1 && e.deltaX > 0)
+  if (!past && !lookPull) return
+  lookPull = past ? lookPull + e.deltaX : 0
+  const give = Math.sign(lookPull) * 72 * (1 - Math.exp(-Math.abs(lookPull) / 260))
+  look.style.transition = "none"
+  look.style.transform = give ? `translateX(${-give}px)` : ""
+  clearTimeout(lookRest)
+  lookRest = setTimeout(() => {
+    lookPull = 0
+    look.style.transition = "transform 320ms cubic-bezier(.2,.8,.2,1)"
+    look.style.transform = ""
+  }, 90)
+}, {passive: true})
 addEventListener("keydown", e => {
   if (!document.getElementById("look") || e.target.closest?.("input, textarea, select, [contenteditable]")) return
   if (e.metaKey || e.ctrlKey || e.altKey) return

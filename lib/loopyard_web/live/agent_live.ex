@@ -768,24 +768,7 @@ defmodule LoopyardWeb.AgentLive do
         the picture; this one is the app's. --%>
         <%!-- The app's window for a turn or a picture has no buttons in the
         page: these are its toolbar's, and a press on one clicks it here.
-        One step either way (a wide window's alone: a phone swipes), share
-        what is in view, and open it in the browser (app.js). --%>
-        <button
-          :for={
-            {step, id, label, icon} <- [
-              {"-1", "earlier", "Earlier", "chevron.left"},
-              {"1", "later", "Later", "chevron.right"}
-            ]
-          }
-          :if={@alone and @wide_plus}
-          type="button"
-          hidden
-          data-look-step={step}
-          data-shell-item={id}
-          data-shell-icon={icon}
-          data-shell-label={label}
-          data-shell-toolbar="only"
-        ></button>
+        Share what is in view, and open it in the browser (app.js). --%>
         <button
           :if={@alone}
           type="button"
@@ -872,38 +855,6 @@ defmodule LoopyardWeb.AgentLive do
             agent={@id}
             sha={elem(@look.at, 1)}
           />
-          <%!-- With a pointer there is no swiping: one step either way (the
-          arrow keys do the same; app.js). --%>
-          <button
-            :for={
-              {step, label, d} <- [
-                {"-1", "Earlier", "M12.5 4.5 7 10l5.5 5.5"},
-                {"1", "Later", "M7.5 4.5 13 10l-5.5 5.5"}
-              ]
-            }
-            type="button"
-            data-look-step={step}
-            aria-label={label}
-            title={label}
-            class={[
-              "focus-ring hidden h-11 w-11 flex-none items-center justify-center rounded-lg md:inline-flex",
-              quiet_class(),
-              hover_class()
-            ]}
-          >
-            <svg
-              class="h-5 w-5"
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d={d} />
-            </svg>
-          </button>
           <.link
             id="close-turn"
             patch={~p"/agents/#{@id}"}
@@ -920,62 +871,116 @@ defmodule LoopyardWeb.AgentLive do
         </div>
         <%!-- A row to swipe through: the one opened first, its neighbours to
         either side. The browser's own scroll snapping does the swiping. --%>
-        <div
-          id="look"
-          class="strip flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overscroll-x-contain"
-        >
-          <.strip_end :if={@look.earlier} to={slide_path(@id, @look.earlier)} label="Earlier" />
-          <section
-            :for={slide <- @look.slides}
-            id={slide.id}
-            data-slide={slide.kind}
-            phx-mounted={slide.id == @look.here && JS.dispatch("loopyard:show")}
-            class="w-full flex-none snap-center snap-always overflow-y-auto overscroll-y-contain"
+        <div class="relative flex min-h-0 flex-1">
+          <div
+            id="look"
+            class="strip flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overscroll-x-contain"
           >
-            <%!-- A page of its own, at an address that stays: shared as a
+            <.strip_end :if={@look.earlier} to={slide_path(@id, @look.earlier)} label="Earlier" />
+            <section
+              :for={slide <- @look.slides}
+              id={slide.id}
+              data-slide={slide.kind}
+              phx-mounted={slide.id == @look.here && JS.dispatch("loopyard:show")}
+              class="w-full flex-none snap-center snap-always overflow-y-auto overscroll-y-contain"
+            >
+              <%!-- A page of its own, at an address that stays: shared as a
             link, or opened in the browser. --%>
-            <.link_to_share
-              id={"share-" <> slide.id}
-              url={@origin <> slide_path(@id, slide)}
-              app={@alone}
-              picture={slide.kind == :picture && ~p"/agents/#{@id}/artifacts/#{slide.sha}"}
-            />
-            <%!-- A picture alone, to look at: pinched larger and dragged about
+              <.link_to_share
+                id={"share-" <> slide.id}
+                url={@origin <> slide_path(@id, slide)}
+                app={@alone}
+                picture={slide.kind == :picture && ~p"/agents/#{@id}/artifacts/#{slide.sha}"}
+              />
+              <%!-- A picture alone, to look at: pinched larger and dragged about
             (`data-zoom`). Its size is its layout, so moving over it is the
             browser's own scrolling. --%>
-            <div
-              :if={slide.kind == :picture}
-              data-zoom
-              class="flex h-full touch-pan-x touch-pan-y overflow-auto p-3"
-            >
-              <img
-                src={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
-                alt="Image from the conversation"
-                class="m-auto max-h-full max-w-full rounded-lg object-contain ring-1 ring-black/10 dark:ring-white/10"
-              />
-            </div>
-            <%!-- Every step, drawn as itself. Ids differ from the conversation's,
-            which holds the same items stacked. --%>
-            <div
-              :if={slide.kind == :turn}
-              id={slide.id == @look.here && "turn"}
-              class={[
-                "mx-auto w-full max-w-3xl space-y-4 px-5 pb-6",
-                if(@alone, do: "pt-4", else: "pt-1")
-              ]}
-            >
-              <div :for={item <- slide.items} id={"turn-" <> dom_id(item)} data-kind={item.kind}>
-                <.item
-                  item={item}
-                  base={~p"/agents/#{@id}"}
-                  accounts={@accounts}
-                  there={there(@origin, @ports)}
-                  at={~p"/agents/#{@id}/items/#{key(item)}"}
+              <div
+                :if={slide.kind == :picture}
+                data-zoom
+                class="flex h-full touch-pan-x touch-pan-y overflow-auto p-3"
+              >
+                <img
+                  src={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
+                  alt="Image from the conversation"
+                  class="m-auto max-h-full max-w-full rounded-lg object-contain ring-1 ring-black/10 dark:ring-white/10"
                 />
               </div>
-            </div>
-          </section>
-          <.strip_end :if={@look.later} to={slide_path(@id, @look.later)} label="Later" />
+              <%!-- Every step, drawn as itself. Ids differ from the conversation's,
+            which holds the same items stacked. --%>
+              <div
+                :if={slide.kind == :turn}
+                id={slide.id == @look.here && "turn"}
+                class={[
+                  "mx-auto w-full max-w-3xl space-y-4 px-5 pb-6",
+                  if(@alone, do: "pt-4", else: "pt-1")
+                ]}
+              >
+                <div :for={item <- slide.items} id={"turn-" <> dom_id(item)} data-kind={item.kind}>
+                  <.item
+                    item={item}
+                    base={~p"/agents/#{@id}"}
+                    accounts={@accounts}
+                    there={there(@origin, @ports)}
+                    at={~p"/agents/#{@id}/items/#{key(item)}"}
+                  />
+                </div>
+              </div>
+            </section>
+            <.strip_end :if={@look.later} to={slide_path(@id, @look.later)} label="Later" />
+          </div>
+          <%!-- It is a row of things to move along, and says so: with a pointer
+        an arrow at either side (gone at that end; the arrow keys do the
+        same), and under it a dot for each, the one in view lit. Both follow
+        where the row is scrolled to (app.js). --%>
+          <button
+            :for={
+              {step, label, side, d} <- [
+                {"-1", "Earlier", "left-3", "M12.5 4.5 7 10l5.5 5.5"},
+                {"1", "Later", "right-3", "M7.5 4.5 13 10l-5.5 5.5"}
+              ]
+            }
+            type="button"
+            data-look-step={step}
+            aria-label={label}
+            title={label}
+            class={[
+              "focus-ring absolute top-1/2 z-10 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full shadow-md ring-1 ring-black/10 transition-opacity disabled:pointer-events-none disabled:opacity-0 md:flex dark:ring-white/10",
+              side,
+              glass_class()
+            ]}
+          >
+            <svg
+              class="h-5 w-5"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d={d} />
+            </svg>
+          </button>
+          <nav
+            :if={length(@look.slides) in 2..15}
+            aria-label="Along the row"
+            class={[
+              "absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-full px-2 shadow-md ring-1 ring-black/10 dark:ring-white/10",
+              glass_class()
+            ]}
+          >
+            <button
+              :for={{slide, index} <- Enum.with_index(@look.slides, 1)}
+              type="button"
+              data-look-to={slide.id}
+              aria-label={"#{index} of #{length(@look.slides)}"}
+              class="group flex h-6 w-4 items-center justify-center"
+            >
+              <span class="h-1.5 w-1.5 rounded-full bg-current opacity-25 transition-opacity group-aria-[current=true]:opacity-100"></span>
+            </button>
+          </nav>
         </div>
       </:detail>
       <:side :if={@live_action != :chat and not @alone}>

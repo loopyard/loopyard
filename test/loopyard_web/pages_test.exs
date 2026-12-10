@@ -709,7 +709,7 @@ defmodule LoopyardWeb.PagesTest do
     refute conn |> get(picture) |> html_response(200) =~ ~s(class="app")
 
     # The app's window for it shows only it: no columns, no box to write in
-    # and no buttons in the page. Its toolbar has one step either way, Share
+    # and no bar of buttons in the page. Its toolbar has Share
     # and the way to the browser, each clicking what the page marks for it.
     {:ok, window, _html} =
       live(put_req_header(app, "user-agent", "Mozilla/5.0 LoopyardShell/25"), picture)
@@ -720,12 +720,10 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(window, ~s([data-shell-item="sidebar"]))
     refute has_element?(window, ~s([data-shell-item="inspector"]))
 
-    for item <- ["earlier", "later"] do
-      assert has_element?(
-               window,
-               ~s([data-shell-chrome="header"] button[hidden][data-shell-item="#{item}"][data-look-step][data-shell-toolbar="only"])
-             )
-    end
+    # It is a row to move along, not a browser: no steps in the toolbar.
+    refute has_element?(window, ~s([data-shell-item="earlier"]))
+    assert has_element?(window, ~s(button[data-look-step="1"]))
+    assert has_element?(window, ~s(nav button[data-look-to="p-#{sha}"]))
 
     for item <- ["share", "browser"] do
       assert has_element?(
@@ -762,9 +760,6 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(sheet, ~s(#items [id^="i-"]))
     refute has_element?(sheet, "#earlier")
 
-    # An app that draws a wide window's items on a phone's bar too is not
-    # given the steps: a phone swipes.
-    refute has_element?(sheet, "[data-look-step]")
     assert has_element?(sheet, ~s([data-shell-item="share"]))
 
     render_patch(sheet, ~p"/agents/#{agent.id}")
