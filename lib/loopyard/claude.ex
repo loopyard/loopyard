@@ -171,6 +171,46 @@ defmodule Loopyard.Claude do
     }
   end
 
+  @doc """
+  What Claude is told, with the next message, after a rewind (`scope` as
+  `Agents.rewind_scope/2` gives it): what was taken back, and what was done
+  after it that is still so, so it does not take the code to be as it last
+  saw it.
+  """
+  def rewind_note(nil), do: nil
+
+  def rewind_note(scope) do
+    said = scope.text |> String.trim() |> String.slice(0, 120)
+
+    files =
+      case scope.files do
+        [] ->
+          ""
+
+        files ->
+          shown = Enum.take(files, 25)
+          more = length(files) - length(shown)
+
+          " These files were edited after that point and the edits are still on disk, so they may not be as you remember them: " <>
+            Enum.join(shown, ", ") <> if(more > 0, do: " (and #{more} more).", else: ".")
+      end
+
+    commands =
+      if scope.commands > 0,
+        do:
+          " #{scope.commands} command#{if scope.commands == 1, do: "", else: "s"} were run after it too, and what they did was not undone.",
+        else: ""
+
+    check =
+      if files != "" or commands != "",
+        do: " Check the current state of anything you rely on before you go on.",
+        else: ""
+
+    "Loopyard: the person rewound this conversation to just before their message \"#{said}\". " <>
+      "That message and everything after it were removed, and you are continuing from here." <>
+      files <> commands <> check
+  end
+
   @doc "A request to the CLI itself (`initialize`, `interrupt`, `set_model`, `get_context_usage`)."
   def request(subtype, fields \\ %{}) do
     id = "ly_" <> Loopyard.new_id()

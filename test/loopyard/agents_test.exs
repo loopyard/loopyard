@@ -312,6 +312,29 @@ defmodule Loopyard.AgentsTest do
     assert Agents.get(agent.id).incarnation == 1
   end
 
+  test "a message sent again with its stamp goes once, also after the server restarts", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "only once", [], "Pat", "stamp-1")
+    ready(agent.id)
+    :ok = Agents.send_message(agent.id, "only once", [], "Pat", "stamp-1")
+
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    Process.exit(pid, :kill)
+
+    eventually(
+      fn ->
+        match?([{new, _}] when new != pid, Registry.lookup(Loopyard.Agents.Registry, agent.id))
+      end,
+      "a new server"
+    )
+
+    :ok = Agents.send_message(agent.id, "only once", [], "Pat", "stamp-1")
+    :ok = Agents.send_message(agent.id, "only once", [], "Pat", "stamp-2")
+    ready(agent.id)
+
+    assert [_, _] = Enum.filter(items(agent.id, :user), &(&1.text == "only once"))
+  end
+
   test "the agent's server can die mid-turn and pick the same process back up", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "slow build")

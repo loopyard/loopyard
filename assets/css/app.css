@@ -383,6 +383,17 @@ html.rail-folded [data-shell-sidebar] {
  * Safari has no scroll anchoring: a browser's own, on top, moved it twice. */
 [phx-hook="Scroll"] { overflow-anchor: none; }
 
+/* What comes into the conversation eases in rather than landing in one
+ * frame: the page still follows it to the end at once, but the new item
+ * rises and fades up from just below, so arrivals read as a flow. CSS only;
+ * an item changed in place keeps its element and does not replay it. */
+@media (prefers-reduced-motion: no-preference) {
+  #items > * {
+    transition: opacity 220ms ease-out, translate 220ms ease-out;
+    @starting-style { opacity: 0; translate: 0 8px; }
+  }
+}
+
 /* The arrow back to the latest shows only while the reader is away from it. */
 [data-away] [data-bottom]:not([data-box-down]) { display: inline-flex; }
 
@@ -804,18 +815,11 @@ html:not([data-hearing]) .dictation-mark {
   }
 }
 
-/* A rewind being looked at (agent_live `rewind_bar`): the message it goes
- * back to before, and everything after it, grey where they stand, under a
- * line that says where it starts. */
-#items > [data-rewind-start] { position: relative; margin-top: 3rem; }
-#items > [data-rewind-start] > *,
-#items > [data-rewind-start] ~ * { opacity: 0.35; filter: grayscale(1); transition: opacity 200ms ease; }
-#items > [data-rewind-start]::before {
-  content: "Rewinds to here: all of this goes";
-  position: absolute;
-  inset: -2rem 0 auto 0;
-  padding-top: 0.375rem;
-  border-top: 1.5px dashed currentColor;
-  @apply text-meta text-brand-iris dark:text-brand-iris-bright;
+/* A rewind being looked at (`Chat.rewind_here`): the message it goes back
+ * to before, and everything after it, grey where they stand under the
+ * question, which is not. */
+#items > [data-rewind-start] > :not(.rewind-here) {
+  filter: grayscale(1);
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.7), rgb(0 0 0 / 0.3) 5rem);
 }
-
+#items > [data-rewind-start] ~ * { opacity: 0.3; filter: grayscale(1); transition: opacity 200ms ease; }

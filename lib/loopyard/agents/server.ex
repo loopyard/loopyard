@@ -68,6 +68,9 @@ defmodule Loopyard.Agents.Server do
 
     state = %{
       id: id,
+      # The stamps of the messages sent from a page, so one sent again after
+      # a reload goes once (`{:send, …, stamp}`).
+      stamps: Map.new(for(%{"stamp" => stamp} <- entries, do: {stamp, true})),
       agent: agent,
       log: Log.open(id),
       n: entries |> Enum.map(&(&1["n"] || 0)) |> Enum.max(fn -> 0 end),
@@ -191,6 +194,27 @@ defmodule Loopyard.Agents.Server do
   # While Claude is waiting on a question, what is typed is the answer to it:
   # Claude reads nothing else until the question is answered, so a message
   # sent then would sit behind it, looking sent and doing nothing.
+  # The same message sent again with the stamp it was sent with (a page
+  # that reloaded before it heard it went): it went once, it is not sent
+  # again, and the page is told it went.
+  def handle_call({:send, _text, _images, _by, stamp}, _from, state)
+      when is_binary(stamp) and is_map_key(state.stamps, stamp),
+      do: {:reply, :ok, state}
+
+  def handle_call({:send, text, images, by, stamp}, from, state) when is_binary(stamp) do
+    state = %{state | stamps: Map.put(state.stamps, stamp, true)}
+    handle_call({:send, text, images, Map.put(by_extra(by), "stamp", stamp)}, from, state)
+  end
+
+  def handle_call({:send, text, images, by, nil}, from, state),
+    do: handle_call({:send, text, images, by}, from, state)
+
+  def handle_call({:send, text, images, by}, from, %{agent: %{rewind_note: note}} = state)
+      when is_binary(note) do
+    state = say(state, Claude.user(note), %{"ly" => "rewound"})
+    handle_call({:send, text, images, by}, from, save(state, %{state.agent | rewind_note: nil}))
+  end
+
   def handle_call({:send, text, images, by}, from, state) do
     case images == [] and text != "" and alive?(state) and open_question(state) do
       {request_id, questions} ->
@@ -198,7 +222,7 @@ defmodule Loopyard.Agents.Server do
         handle_call({:answer, request_id, {:answers, answers}}, from, state)
 
       _ ->
-        extra = if is_binary(by), do: %{"by" => by}, else: %{}
+        extra = by_extra(by)
 
         # Files that are only saved come last, so the note's names after the
         # files in the message are those saved-only ones (`Uploads.carried/2`).
@@ -247,19 +271,24 @@ defmodule Loopyard.Agents.Server do
   def handle_call(:interrupt, _from, state),
     do: {:reply, :ok, state |> ask("interrupt", %{}, :interrupt) |> publish()}
 
+  def handle_call({:rewind_scope, n}, _from, state), do: {:reply, rewind_scope(state, n), state}
+
+  # Working or not: a rewind stops the process first (below), and what it
+  # was in the middle of stops where it is. Claude is told, with the next
+  # message, what was taken back and which files changed after it.
   def handle_call({:rewind, n}, _from, state) do
     case Transcript.get(state.transcript, "u:#{n}") do
-      _ when state.phase in [:working, :starting] ->
-        {:reply, {:error, "It is working. Stop it first, then rewind."}, state}
-
       %{kind: :user, before: %{} = before} ->
+        scope = rewind_scope(state, n)
+        state = save(state, %{state.agent | rewind_note: Claude.rewind_note(scope)})
+
         # The process holds the old context: it ends, and the next message
         # starts one from the point before this message.
         state =
           if state.proc do
             send_runner(state, {:stop, state.proc})
             Process.send_after(self(), {:stop_timeout, state.proc}, @stop_ms)
-            %{state | phase: :stopping, stopping: :user}
+            %{state | phase: :stopping, stopping: :rewind}
           else
             state
           end
@@ -430,6 +459,15 @@ defmodule Loopyard.Agents.Server do
 
     {:noreply, publish(state)}
   end
+
+  # Rewound while it was working: what it still says on its way out belongs
+  # to the part that was taken back, so none of it is kept.
+  def handle_cast(
+        {:runner, {:output, proc, seq, _line}},
+        %{proc: proc, stopping: :rewind} = state
+      )
+      when seq > state.seq,
+      do: {:noreply, schedule_ack(%{state | seq: seq})}
 
   def handle_cast({:runner, {:output, proc, seq, line}}, %{proc: proc} = state)
       when seq > state.seq do
@@ -630,6 +668,7 @@ defmodule Loopyard.Agents.Server do
 
   defp apply_op({:put, item} = op, state),
     do: state |> Map.put(:doing, doing(item) || state.doing) |> changed(op, item.id)
+
   defp apply_op({:patch, id, _fields} = op, state), do: changed(state, op, id)
   defp apply_op({:merge, id, _key, _fields} = op, state), do: changed(state, op, id)
   defp apply_op({:move, id} = op, state), do: changed(state, op, id)
@@ -770,6 +809,40 @@ defmodule Loopyard.Agents.Server do
       do: state |> send_files(message) |> write(Map.put(stored, "d", true), Claude.line(message)),
       else: state |> record(Map.put(stored, "d", false)) |> maybe_start()
   end
+
+  # What a rewind to before message `n` takes back, for the page to show and
+  # for Claude to be told.
+  defp rewind_scope(state, n) do
+    case Transcript.from(state.transcript, "u:#{n}") do
+      [] ->
+        nil
+
+      [start | _] = gone ->
+        gone = Enum.reject(gone, & &1[:gone])
+        tools = Enum.filter(gone, &(&1.kind == :tool))
+
+        files =
+          for %{name: name, input: %{"file_path" => path}} <- tools,
+              name in ~w(Edit Write MultiEdit NotebookEdit),
+              uniq: true,
+              do: path
+
+        %{
+          text: start.text,
+          since: start[:at],
+          yours: Enum.count(gone, &(&1.kind == :user)),
+          theirs: Enum.count(gone, &(&1.kind != :user)),
+          steps: length(tools),
+          commands: Enum.count(tools, &(&1.name == "Bash")),
+          files: files
+        }
+    end
+  end
+
+  # Who sent it, and the stamp it was sent with, as the entry keeps them.
+  defp by_extra(%{} = extra), do: extra
+  defp by_extra(by) when is_binary(by), do: %{"by" => by}
+  defp by_extra(_by), do: %{}
 
   defp stored(state, message, extra),
     do: Map.merge(%{"k" => "in", "m" => Artifacts.externalize(state.id, message)}, extra)
@@ -934,7 +1007,7 @@ defmodule Loopyard.Agents.Server do
     why =
       cond do
         match?(%{stage: :stopping}, state.move) -> "move"
-        state.stopping == :user -> "stop"
+        state.stopping in [:user, :rewind] -> "stop"
         true -> "unexpected"
       end
 
@@ -1182,7 +1255,10 @@ defmodule Loopyard.Agents.Server do
   defp doing(%{kind: :tool, parent: nil, name: name, input: input}), do: step_words(name, input)
 
   defp doing(%{kind: :text, parent: nil, text: text}) when is_binary(text) do
-    case text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) do
+    case text
+         |> String.split("\n", trim: true)
+         |> Enum.map(&String.trim/1)
+         |> Enum.reject(&(&1 == "")) do
       [] -> nil
       lines -> lines |> List.last() |> String.trim_leading("#") |> String.trim() |> clip()
     end
@@ -1192,15 +1268,19 @@ defmodule Loopyard.Agents.Server do
 
   defp step_words("Bash", %{"description" => text}) when is_binary(text), do: clip(text)
   defp step_words("Bash", %{"command" => text}) when is_binary(text), do: clip("Running " <> text)
-  defp step_words("Read", %{"file_path" => path}) when is_binary(path), do: "Reading " <> Path.basename(path)
 
-  defp step_words(tool, %{"file_path" => path}) when tool in ~w(Edit Write MultiEdit) and is_binary(path),
-    do: "Editing " <> Path.basename(path)
+  defp step_words("Read", %{"file_path" => path}) when is_binary(path),
+    do: "Reading " <> Path.basename(path)
+
+  defp step_words(tool, %{"file_path" => path})
+       when tool in ~w(Edit Write MultiEdit) and is_binary(path),
+       do: "Editing " <> Path.basename(path)
 
   defp step_words(tool, %{"pattern" => text}) when tool in ~w(Grep Glob) and is_binary(text),
     do: clip("Searching for " <> text)
 
-  defp step_words("WebSearch", %{"query" => text}) when is_binary(text), do: clip("Searching the web for " <> text)
+  defp step_words("WebSearch", %{"query" => text}) when is_binary(text),
+    do: clip("Searching the web for " <> text)
 
   defp step_words("WebFetch", %{"url" => url}) when is_binary(url),
     do: "Reading " <> (URI.parse(url).host || "a web page")
@@ -1209,7 +1289,10 @@ defmodule Loopyard.Agents.Server do
     do: clip("Sub-agent: " <> text)
 
   defp step_words("TodoWrite", _input), do: "Planning"
-  defp step_words("mcp__" <> rest, _input), do: "Using " <> (rest |> String.split("__") |> List.last())
+
+  defp step_words("mcp__" <> rest, _input),
+    do: "Using " <> (rest |> String.split("__") |> List.last())
+
   defp step_words(tool, _input) when is_binary(tool), do: "Using " <> tool
   defp step_words(_tool, _input), do: nil
 

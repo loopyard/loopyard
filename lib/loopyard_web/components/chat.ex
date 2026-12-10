@@ -41,7 +41,14 @@ defmodule LoopyardWeb.Chat do
       </p>
       <%!-- A message taken back before it was sent keeps its place, unseen. --%>
       <%!-- `data-kind` lets the stylesheet join a run of tool calls into one block. --%>
-      <div :for={{dom_id, item} <- @items} id={dom_id} hidden={item[:gone]} data-kind={item.kind}>
+      <div
+        :for={{dom_id, item} <- @items}
+        id={dom_id}
+        hidden={item[:gone]}
+        data-kind={item.kind}
+        data-rewind-start={item[:rewind_ask] && ""}
+      >
+        <.rewind_here :if={item[:rewind_ask]} item={item} />
         <.item
           item={item}
           base={@base}
@@ -56,6 +63,111 @@ defmodule LoopyardWeb.Chat do
       </div>
     </div>
     """
+  end
+
+  attr :item, :map, required: true
+
+  # A rewind being looked at, in the conversation at the point it goes back
+  # to: the page opens there, above the message, and says what happens;
+  # what would go is grey under it (app.css), to scroll through.
+  defp rewind_here(assigns) do
+    ~H"""
+    <section
+      id="rewind-here"
+      class="rewind-here pb-4"
+      aria-label="Rewind"
+      phx-window-keydown="rewind_cancel"
+      phx-key="escape"
+    >
+      <p class={["text-body font-semibold", tone_class(:bad)]}>
+        Rewind to before this message
+      </p>
+      <p class={["max-w-prose pt-1 text-body", quiet_class()]}>
+        {rewind_count(@item.rewind_ask)} leave the conversation, and Claude carries on
+        from here. Files it changed stay changed; it is told which with your next message.
+      </p>
+      <p :if={@item.rewind_ask.working} class={["max-w-prose pt-2 text-body", tone_class(:warn)]}>
+        Claude is working: rewinding stops it first, wherever it is.
+      </p>
+      <p
+        :if={big = rewind_big(@item.rewind_ask)}
+        class={["max-w-prose pt-2 text-body", tone_class(:warn)]}
+      >
+        <span class="font-semibold">That is a lot to take back:</span>
+        {big}
+        <span :if={@item.rewind_ask.files != []}>
+          Edited since: {rewind_files(@item.rewind_ask.files)}.
+        </span>
+        Claude would carry on from an older conversation against newer files.
+      </p>
+      <div class="flex gap-2 pt-3">
+        <button
+          type="button"
+          phx-click="rewind"
+          phx-value-n={@item.n}
+          data-rewind-confirm={@item.n}
+          class={button_class(:danger)}
+        >
+          {if @item.rewind_ask.working, do: "Stop and rewind", else: "Rewind"}
+        </button>
+        <button type="button" phx-click="rewind_cancel" class={button_class(:quiet)}>
+          Cancel
+        </button>
+      </div>
+    </section>
+    """
+  end
+
+  defp rewind_count(%{yours: yours, theirs: theirs}) do
+    mine = if yours <= 1, do: "This message", else: "This message and your #{yours - 1} after it"
+    if theirs == 0, do: mine, else: mine <> ", and all Claude did since,"
+  end
+
+  # Past any of these, a rewind is big enough to say so: the conversation
+  # left behind and the files on disk have drifted apart.
+  @big_yours 5
+  @big_steps 30
+  @big_files 10
+  @big_age_s 30 * 60
+
+  # What makes this rewind a big one, said plainly; nil when it is not.
+  defp rewind_big(scope) do
+    age = scope[:since] && rewind_age(scope.since)
+
+    if scope.yours >= @big_yours or scope.steps >= @big_steps or
+         length(scope.files) >= @big_files or (age && age >= @big_age_s) do
+      [
+        "#{scope.yours} of your messages",
+        scope.steps > 0 && "#{scope.steps} steps Claude took",
+        scope.files != [] && "#{length(scope.files)} files it edited",
+        age && age >= 60 && "#{rewind_span(age)} of work"
+      ]
+      |> Enum.filter(& &1)
+      |> Enum.join(", ")
+      |> Kernel.<>(".")
+    end
+  end
+
+  defp rewind_age(at) when is_binary(at) do
+    case DateTime.from_iso8601(at) do
+      {:ok, t, _} -> DateTime.diff(DateTime.utc_now(), t)
+      _ -> nil
+    end
+  end
+
+  defp rewind_age(ms) when is_integer(ms), do: div(Loopyard.now() - ms, 1000)
+  defp rewind_age(%DateTime{} = t), do: DateTime.diff(DateTime.utc_now(), t)
+  defp rewind_age(_), do: nil
+
+  defp rewind_span(s) when s < 3600, do: "#{div(s, 60)} minutes"
+  defp rewind_span(s) when s < 7200, do: "over an hour"
+  defp rewind_span(s) when s < 86_400, do: "#{div(s, 3600)} hours"
+  defp rewind_span(s), do: "#{div(s, 86_400)} days"
+
+  defp rewind_files(files) do
+    names = files |> Enum.take(6) |> Enum.map(&Path.basename/1)
+    more = length(files) - length(names)
+    Enum.join(names, ", ") <> if(more > 0, do: " and #{more} more", else: "")
   end
 
   @doc "The id an item takes in the page."
@@ -80,20 +192,14 @@ defmodule LoopyardWeb.Chat do
       <div :if={@at} class="float-right -mr-2 -mt-1 ml-2 flex">
         <%!-- Take this message back, and all after it: for a message sent
         to the wrong agent, or a turn that went wrong. Quiet until wanted. --%>
-        <%!-- Pressed, this message and everything after it go grey where
-        they stand, and the message box's place says what a rewind does, with
-        Rewind and Cancel (`rewind_bar`). Nothing is asked in a window: the
-        reader scrolls through what would go. --%>
+        <%!-- Pressed, the conversation opens above this message to say what
+        a rewind does, with Cancel and Rewind, and this message and
+        everything after it go grey where they stand (`rewind_here`). --%>
         <button
           :if={@item[:before] && !@item[:waiting]}
           type="button"
-          phx-click={
-            Phoenix.LiveView.JS.remove_attribute("data-rewind-start", to: "[data-rewind-start]")
-            |> Phoenix.LiveView.JS.set_attribute({"data-rewind-start", ""},
-              to: "#items > #" <> dom_id(@item)
-            )
-            |> Phoenix.LiveView.JS.push("rewind_ask", value: %{n: @item.n})
-          }
+          phx-click="rewind_ask"
+          phx-value-n={@item.n}
           aria-label="Rewind to before this message"
           title="Rewind to before this message"
           data-rewind={@item.n}

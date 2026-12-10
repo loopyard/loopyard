@@ -282,6 +282,7 @@ defmodule Loopyard.Claude.Reader do
   defp ly("drain"), do: "Asked Claude for a note of where it is, before moving."
   defp ly("continue"), do: "Asked Claude to continue."
   defp ly("rebuild"), do: "Gave Claude the record of this conversation to continue from."
+  defp ly("rewound"), do: "Told Claude about the rewind, and what was changed after it."
   defp ly(_), do: "Loopyard sent a message."
 
   # --- what Claude printed ---

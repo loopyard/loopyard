@@ -23,6 +23,9 @@ defmodule Loopyard.Agent do
     # a fork of `session_id` (the session itself is left as it was).
     # Cleared once the forked session has started.
     :resume_at,
+    # Set by a rewind: what Claude is told with the next message (what was
+    # taken back, and the files changed after it). Cleared once said.
+    :rewind_note,
     :created_at,
     incarnation: 0,
     archived: false,
@@ -213,8 +216,15 @@ defmodule Loopyard.Agents do
     :ok
   end
 
+  @doc """
+  What a rewind to before message `n` would take back: `%{yours:, theirs:,
+  steps:, commands:, files:, since:, text:}`, or nil.
+  """
+  def rewind_scope(id, n), do: call(id, {:rewind_scope, n})
+
   @doc "Say something to an agent. `images` are what `Loopyard.Attachments.fit/3` gives."
-  def send_message(id, text, images \\ [], by \\ nil), do: call(id, {:send, text, images, by})
+  def send_message(id, text, images \\ [], by \\ nil, stamp \\ nil),
+    do: call(id, {:send, text, images, by, stamp})
 
   @doc "Remove a file the person attached from the agent's machine (`Loopyard.Uploads`)."
   def unfile(id, name) when is_binary(name), do: call(id, {:unfile, name})

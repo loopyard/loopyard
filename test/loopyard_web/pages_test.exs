@@ -954,20 +954,26 @@ defmodule LoopyardWeb.PagesTest do
 
     # Asked where the message box is, not in a window: what goes, what Claude
     # keeps, what stays.
-    refute has_element?(view, "#rewind-bar")
+    refute has_element?(view, "#rewind-here")
     view |> element(~s|#items button[data-rewind="#{wrong.n}"]|) |> render_click()
-    assert has_element?(view, "#rewind-bar", "Rewind to before “meant for another agent”")
-    assert has_element?(view, "#rewind-bar", "your message and everything Claude did after")
-    assert has_element?(view, "#rewind-bar", "Files it changed and commands it ran stay")
+
+    assert has_element?(
+             view,
+             ~s|#items > [data-rewind-start] #rewind-here|,
+             "Rewind to before this message"
+           )
+
+    assert has_element?(view, "#rewind-here", "This message, and all Claude did since")
+    assert has_element?(view, "#rewind-here", "Files it changed stay changed")
 
     # Cancel leaves everything as it was.
-    view |> element("#rewind-bar button", "Cancel") |> render_click()
-    refute has_element?(view, "#rewind-bar")
+    view |> element("#rewind-here button", "Cancel") |> render_click()
+    refute has_element?(view, "#rewind-here")
+    refute has_element?(view, "[data-rewind-start]")
     assert render(view) =~ "meant for another agent"
 
     view |> element(~s|#items button[data-rewind="#{wrong.n}"]|) |> render_click()
     view |> element(~s|button[data-rewind-confirm="#{wrong.n}"]|) |> render_click()
-    refute has_element?(view, "#rewind-bar")
 
     eventually(fn -> not (render(view) =~ "meant for another agent") end, "the message leaving")
     assert render(view) =~ "first thing"
@@ -980,9 +986,42 @@ defmodule LoopyardWeb.PagesTest do
     say(view, "carry on")
     shows(view, "session fork-of-#{rewound.session_id}-at-#{rewound.resume_at}")
 
+    # Claude is told, with that message, that the conversation was rewound.
+    shows(view, "Told Claude about the rewind")
+
     # Once the fork has started it is the session, resumed from its end.
     eventually(fn -> Agents.get(agent.id).resume_at == nil end, "the fork taking over")
     assert Agents.get(agent.id).session_id =~ "fork-of-"
+  end
+
+  test "a rewind while Claude is working stops it, in one step", %{conn: conn} = ctx do
+    {agent, view, _html} = open_agent(conn, ctx)
+    say(view, "first thing")
+    shows(view, "turn 1")
+    say(view, "slow build")
+    eventually(fn -> Agents.status(Agents.get(agent.id)).phase == :working end, "working")
+    shows(view, "A long build")
+
+    slow =
+      Agents.view(agent.id).items
+      |> Enum.find(&(&1.kind == :user and &1.text == "slow build"))
+
+    eventually(fn -> has_element?(view, ~s|#items button[data-rewind="#{slow.n}"]|) end, "its ↶")
+    view |> element(~s|#items button[data-rewind="#{slow.n}"]|) |> render_click()
+    assert has_element?(view, "#rewind-here", "rewinding stops it first")
+
+    view
+    |> element(~s|button[data-rewind-confirm="#{slow.n}"]|, "Stop and rewind")
+    |> render_click()
+
+    eventually(fn -> not (render(view) =~ "slow build") end, "the message leaving")
+
+    eventually(
+      fn -> Agents.status(Agents.get(agent.id)).phase not in [:working, :stopping] end,
+      "stopped"
+    )
+
+    assert is_binary(Agents.get(agent.id).rewind_note)
   end
 
   test "an agent that does not exist sends you back to the list", %{conn: conn} do

@@ -91,6 +91,14 @@ defmodule Loopyard.Transcript do
   @doc "The items in the order they first appeared."
   def list(%__MODULE__{items: items}), do: items |> Map.values() |> Enum.sort_by(& &1.pos)
 
+  @doc "The item `id` and every item after it, in order; [] when there is no such item."
+  def from(%__MODULE__{} = t, id) do
+    case t.items do
+      %{^id => %{pos: pos}} -> t |> list() |> Enum.filter(&(&1.pos >= pos))
+      _ -> []
+    end
+  end
+
   @doc "The last `count` items."
   def tail(%__MODULE__{} = t, count), do: t |> list() |> Enum.take(-count)
 

@@ -343,22 +343,40 @@ Hooks.Composer = {
     // The server's page process is new (this page's first, or one after a
     // restart) and holds no files: give it every file held here, or kept
     // from a page before this one, and send what was owed.
-    this.handleEvent("fresh", async () => {
+    // A server running other code than this page (it was updated): the page
+    // loads again, whole, rather than run old scripts against new pages.
+    // Nothing is lost: the words are the draft, the files are in the tray,
+    // and a message on its way is kept with its stamp (below).
+    this.handleEvent("fresh", async ({build}) => {
+      const mine = document.querySelector("script[phx-track-static]")?.getAttribute("src")
+      if (build && mine && build !== mine) { location.reload(); return }
       if (!this.held.length) this.held = await tray.get(form.dataset.agent)
       // Copies: LiveView skips a file it already took on this input, though
       // the process that took it is gone.
       this.held = this.held.map(f => new File([f], f.name, {type: f.type, lastModified: f.lastModified}))
       if (this.held.length) { this.upload("files", this.held); tray.put(form.dataset.agent, this.held) }
-      if (this.owed) setTimeout(() => form.requestSubmit(), 300)
+      // A message that was on its way when the page or the link went: sent
+      // again with its stamp. If it went, the server says so and that is all.
+      let pending = null
+      try { pending = JSON.parse(localStorage.getItem("sending:" + form.dataset.agent) || "null") } catch (_) {}
+      if (pending?.stamp && box.value.trim() === "") { box.value = pending.text; size() }
+      if (pending?.stamp || this.owed) setTimeout(() => form.requestSubmit(), 300)
     })
 
     // Sent is when the server says so, not when Send is pressed: until then
     // the words and files stay, and go again if the link went first.
-    this.handleEvent("sent", () => {
+    // Only the files the message took are let go: one given while it was
+    // on its way, or not yet up when it went, stays for the next.
+    this.handleEvent("sent", ({files} = {}) => {
       const sent = this.sending
       this.sending = null
-      this.held = []
-      tray.put(form.dataset.agent, [])
+      try { localStorage.removeItem("sending:" + form.dataset.agent) } catch (_) {}
+      form.querySelector("[data-stamp]").value = ""
+      for (const name of files || []) {
+        const i = this.held.findIndex(f => f.name === name)
+        if (i >= 0) this.held.splice(i, 1)
+      }
+      keep()
       if (sent == null) return
       const now = box.value
       box.value = now.startsWith(sent) ? now.slice(sent.length).trimStart() : (now.trim() === sent.trim() ? "" : now)
@@ -577,6 +595,16 @@ Hooks.Composer = {
       }
       this.owe(false)
       this.sending = box.value
+      // One stamp per message, kept until the server says it went: a page
+      // reloaded before then sends it again with the same one.
+      const stampField = form.querySelector("[data-stamp]")
+      let pending = null
+      try { pending = JSON.parse(localStorage.getItem("sending:" + form.dataset.agent) || "null") } catch (_) {}
+      const stamp = pending?.text === box.value && pending.stamp
+        ? pending.stamp
+        : (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random())
+      stampField.value = stamp
+      try { localStorage.setItem("sending:" + form.dataset.agent, JSON.stringify({stamp, text: box.value})) } catch (_) {}
       // Everything heard so far goes with this message; listening goes on.
       this.dictation?.sent()
     }, true)
