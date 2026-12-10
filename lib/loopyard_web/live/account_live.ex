@@ -176,17 +176,15 @@ defmodule LoopyardWeb.AccountLive do
         <.note :if={Accounts.windows(@account) == []} quiet class="px-3 pb-3">
           Nothing reported yet. It shows after an agent's first turn on this account.
         </.note>
+        <%!-- Every limit Claude reports, each as a line and a calm bar. --%>
+        <div
+          :if={Accounts.windows(@account) != []}
+          id="account-limits"
+          class="max-w-xl space-y-3 px-3 pb-6"
+        >
+          <.meter :for={window <- windows_in_order(Accounts.windows(@account))} window={window} />
+        </div>
         <.figures id="account-figures">
-          <.annunciator
-            :for={window <- Accounts.windows(@account)}
-            label={String.capitalize(window_name(window.name))}
-          >
-            {percent(window.used)}%
-            <:note :if={until(window.resets_at)}>Resets {until(window.resets_at)}</:note>
-            <:foot>
-              <.gauge used={window.used} tone={window_tone(window)} label={window_name(window.name)} />
-            </:foot>
-          </.annunciator>
           <.annunciator :if={@row} label="Spent, 24 h">
             {money(@row.spent.day)}
             <:note>{money(@row.spent.week)} in 7 days</:note>

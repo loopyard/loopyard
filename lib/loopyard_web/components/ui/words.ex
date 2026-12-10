@@ -41,6 +41,15 @@ defmodule LoopyardWeb.UI.Words do
   # The usage credit an account may spend past its plan (billed in dollars;
   # Claude reports only how much of it is used).
   def window_name("seven_day_overage_included"), do: "usage credit"
+  # A window a model has of its own, whichever model: named as the week's
+  # or the five hours' with the model beside it, so a new one reads right
+  # the day Claude starts reporting it.
+  def window_name("seven_day_" <> model),
+    do: "the week (#{model |> String.replace("_", " ") |> String.capitalize()})"
+
+  def window_name("five_hour_" <> model),
+    do: "5 hours (#{model |> String.replace("_", " ") |> String.capitalize()})"
+
   def window_name(other), do: String.replace(other, "_", " ")
 
   @doc "When a limit window resets, as `in 3 h` or `in 2 d`."

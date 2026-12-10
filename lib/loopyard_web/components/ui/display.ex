@@ -532,7 +532,7 @@ defmodule LoopyardWeb.UI.Display do
     ~H"""
     <div class="min-w-0" data-window={@window.name}>
       <p class="flex items-baseline gap-2 text-meta">
-        <span class="min-w-0 flex-1 truncate">{String.capitalize(window_name(@window.name))}</span>
+        <span class="min-w-0 flex-1 truncate first-letter:uppercase">{window_name(@window.name)}</span>
         <span :if={until(@window.resets_at)} class={["whitespace-nowrap", quiet_class()]}>
           resets {until(@window.resets_at)}
         </span>
@@ -564,6 +564,7 @@ defmodule LoopyardWeb.UI.Display do
       case w.name do
         "five_hour" -> {0, w.name}
         "seven_day" -> {1, w.name}
+        "seven_day_overage_included" -> {3, w.name}
         name -> {2, name}
       end
     end)
@@ -1219,7 +1220,6 @@ defmodule LoopyardWeb.UI.Display do
     {word, tone} = account_state(assigns.row.state)
     mine = Enum.filter(assigns.agents, &(&1.agent.account_id == assigns.row.account.id))
     week = Enum.find(assigns.row.windows, &(&1.name == "seven_day"))
-    credit = Enum.find(assigns.row.windows, &(&1.name == "seven_day_overage_included"))
     used = week && week.used
     statuses = Enum.map(mine, & &1.status)
 
@@ -1229,9 +1229,6 @@ defmodule LoopyardWeb.UI.Display do
         tone: tone,
         mine: mine,
         used: used,
-        week: week,
-        credit: credit,
-        week_tone: if(week, do: window_tone(week)),
         running:
           [
             agents(assigns.row.agents),
@@ -1260,34 +1257,12 @@ defmodule LoopyardWeb.UI.Display do
         <.state label={@word} tone={@tone} />
       </div>
 
-      <div :if={@used} class="mt-4">
-        <p class="flex items-baseline gap-2">
-          <span class={["text-hero font-semibold tabular-nums leading-none", tone_class(@week_tone)]}>
-            {percent(@used)}%
-          </span>
-          <span class={["text-meta", quiet_class()]}>
-            used this week{if until(@week.resets_at), do: " · resets " <> until(@week.resets_at)}
-          </span>
-        </p>
-        <div
-          class="mt-3 flex h-3 gap-1"
-          role="meter"
-          aria-label="The week used"
-          aria-valuemin="0"
-          aria-valuemax="100"
-          aria-valuenow={percent(@used)}
-        >
-          <span
-            :for={i <- 1..10}
-            class={[
-              "flex-1 rounded-sm",
-              if(i <= round(@used * 10),
-                do: lamp_class(@week_tone || :good),
-                else: "bg-black/10 dark:bg-white/15"
-              )
-            ]}
-          ></span>
-        </div>
+      <%!-- Every limit Claude reports for it, each one line and one calm
+      bar: the short window, the week, any a model has of its own, the usage
+      credit. None is left out: an account can be nearly out of its five
+      hours with half its week left. --%>
+      <div :if={@row.windows != []} class="mt-4 space-y-2.5" data-limits>
+        <.meter :for={window <- windows_in_order(@row.windows)} window={window} />
       </div>
       <p :if={@row.state == :refused} class="mt-4 text-body text-red-600 dark:text-red-400">
         {@row.account.check["error"]}
@@ -1295,10 +1270,6 @@ defmodule LoopyardWeb.UI.Display do
       <p :if={!@used and @row.state != :refused} class={["mt-4 text-body", quiet_class()]}>
         Asking Claude what it has left…
       </p>
-      <p :if={@credit} class="mt-3 text-meta">
-        Usage credit · {percent(@credit.used)}% used
-      </p>
-
       <p class="mt-4 text-body">{@running}</p>
       <p class={["text-meta", quiet_class()]}>
         {money(@row.spent.day)} today · {money(@row.spent.week)} this week
