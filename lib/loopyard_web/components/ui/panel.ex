@@ -73,7 +73,9 @@ defmodule LoopyardWeb.UI.Panel do
         ]}
       >
         <.head label={@label} identity={@identity} />
-        <span aria-hidden="true" class={faint_class()}>⌄</span>
+        <span aria-hidden="true" class={["flex flex-none items-center", faint_class()]}>
+          <LoopyardWeb.UI.Display.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
+        </span>
       </button>
       <div
         :if={@popover != [] && @pop}
