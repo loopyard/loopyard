@@ -80,6 +80,7 @@ defmodule LoopyardWeb.UI do
         <header
           data-shell-chrome="header"
           data-shell-title={@title || "Loopyard"}
+          data-shell-title-drawn
           class={[
             "absolute inset-x-0 top-0 z-20 safe-area-top md:hidden",
             glass_class(),
@@ -135,8 +136,8 @@ defmodule LoopyardWeb.UI do
               <%!-- No link back drawn in the page: it named one place, and was
               wrong whenever the reader had come from another. The browser's
               back and the app's own ‹ go where the reader really was. --%>
-              <%!-- In the app's wide window (a Mac's) the toolbar says the
-              title, so the page does not say it again (`page-head`, app.css). --%>
+              <%!-- The page's own title, in the app's wide window too: the
+              page draws it (`data-shell-title-drawn`), the toolbar does not. --%>
               <.place_tabs :if={@tabs} active={@active} me={@me}>
                 {render_slot(@action)}
               </.place_tabs>
@@ -428,6 +429,7 @@ defmodule LoopyardWeb.UI do
           (`data-shell-title`, `data-shell-subtitle`). --%>
           <div
             data-shell-chrome="header"
+            data-shell-title-drawn
             class="mx-auto grid min-h-14 max-w-3xl grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] items-center gap-2 px-4 md:px-6"
           >
             <div class="flex items-center justify-start">
@@ -516,6 +518,21 @@ defmodule LoopyardWeb.UI do
             </div>
           </div>
         </header>
+        <%!-- The app's wide window (a Mac's): the title and its line, drawn by
+        the page in the strip its toolbar lies over, at the start of this
+        column. The page says it draws them (`data-shell-title-drawn`) and the
+        toolbar draws none: laid out with the page, a title is where the
+        column is, with nothing to measure or to move. Not shown anywhere
+        else (`.drawn-title`, app.css). --%>
+        <div class="drawn-title" aria-hidden="true">
+          <span :if={@mark != []} class="flex-none">{render_slot(@mark)}</span>
+          <span class="min-w-0">
+            <span class="block truncate text-body font-semibold leading-5">{@title}</span>
+            <span :if={@facts} class={["block truncate text-meta leading-4", quiet_class()]}>
+              {@facts}
+            </span>
+          </span>
+        </div>
         <%!-- What covers the conversation is the whole screen under the bar,
         scrolling by itself. The conversation and the message box stay in the
         page, unseen, so what was typed and where it was scrolled to are

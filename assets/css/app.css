@@ -230,6 +230,7 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
  * makes a new one) is not drawn again in the page. */
 .shell-toolbar .in-toolbar,
 .shell-toolbar [data-shell-toolbar] { display: none; }
+.drawn-title { display: none; }
 /* A wide window of the app (a Mac's): its toolbar lies over the top of the
  * page and says what a page's bar says (the title, the plus, the columns'
  * show and hide), so the bar's words go. Its glass stays, as tall as the
@@ -237,10 +238,28 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
 @media (min-width: 768px) {
   .shell-toolbar [data-shell-chrome="header"] { display: none; }
   .shell-toolbar .bar-band { display: block; box-shadow: none; border: 0; }
-  /* A page's own title is the toolbar's there. What stands beside it (a
-   * button, a line under it) stays; a head left with nothing takes no room. */
-  .shell-toolbar .page-head [data-shell-heading] { display: none; }
-  .shell-toolbar .page-head:not(:has(> :nth-child(2))):not(:has(div > div :not(.in-toolbar))) { display: none; }
+  /* The page draws its own title there (`data-shell-title-drawn`): a
+   * page's heading stays, and an agent's name and state stand in the strip
+   * the toolbar lies over, at the start of the conversation's column, clear
+   * of the toolbar's buttons at either end. */
+  /* An app whose toolbar says the title itself (one older than Hyperkit
+   * 0.30): the page's heading would say it twice. */
+  html.shell-toolbar:not(.shell-page-title) .page-head [data-shell-heading] { display: none; }
+  html.shell-toolbar:not(.shell-page-title) .page-head:not(:has(> :nth-child(2))):not(:has(div > div :not(.in-toolbar))) { display: none; }
+  html.shell-toolbar.shell-page-title .drawn-title {
+    display: flex;
+    position: absolute;
+    inset: 0 0 auto 0;
+    z-index: 30;
+    height: var(--safe-top);
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0 10rem 0 1.25rem;
+    pointer-events: none;
+  }
+  /* The column of agents folded: the window's lights and the toolbar's
+   * first buttons stand where it was. */
+  html.rail-folded.shell-toolbar.shell-page-title .drawn-title { padding-left: 15rem; }
   .shell-toolbar .pt-bar {
     padding-top: var(--safe-top) !important;
     scroll-padding-top: var(--safe-top);
