@@ -70,6 +70,7 @@ defmodule LoopyardWeb.Chat do
   attr :there, :any, default: nil, doc: "where the agent's localhost is: see `Markdown.to_html/2`"
   attr :step, :string, default: nil, doc: "how the native app opens a step's page"
   attr :pictures, :string, default: "window", doc: "how the native app opens a picture"
+  attr :scope, :string, default: "c", doc: "where on the page it is drawn, for ids of its own"
 
   def item(%{item: %{kind: :user}} = assigns) do
     ~H"""
@@ -82,12 +83,11 @@ defmodule LoopyardWeb.Chat do
         <button
           :if={@item[:before] && !@item[:waiting]}
           type="button"
-          phx-click="rewind"
-          phx-value-n={@item.n}
-          data-confirm="Remove this message and everything after it? The agent carries on as if they were never sent. Files it changed and commands it ran stay as they are."
+          popovertarget={"rewind-#{@scope}-#{@item.n}"}
           aria-label="Rewind to before this message"
           title="Rewind to before this message"
           data-rewind={@item.n}
+          style={"anchor-name: --rewind-#{@scope}-#{@item.n}"}
           class={[
             "focus-ring tap-target inline-flex h-8 w-8 flex-none items-center justify-center",
             "text-neutral-400 hover:text-brand-iris dark:text-neutral-500 dark:hover:text-brand-iris-bright"
@@ -107,6 +107,40 @@ defmodule LoopyardWeb.Chat do
             <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
           </svg>
         </button>
+        <%!-- Asked in the page, under the button, not in a window: the web's
+        own popover, gone with a click anywhere else. --%>
+        <div
+          :if={@item[:before] && !@item[:waiting]}
+          id={"rewind-#{@scope}-#{@item.n}"}
+          popover
+          class="panel-popover"
+          style={"position-anchor: --rewind-#{@scope}-#{@item.n}"}
+        >
+          <p class="px-3 pt-2 text-body font-semibold">Rewind to before this message?</p>
+          <p class={["px-3 pt-1 text-meta", quiet_class()]}>
+            This message and everything after it are removed, and the agent carries on as if
+            they were never sent. Files it changed and commands it ran stay as they are.
+          </p>
+          <div class="flex justify-end gap-2 px-3 pb-2 pt-3">
+            <button
+              type="button"
+              popovertarget={"rewind-#{@scope}-#{@item.n}"}
+              popovertargetaction="hide"
+              class={button_class()}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              phx-click="rewind"
+              phx-value-n={@item.n}
+              data-rewind-confirm={@item.n}
+              class={button_class(:primary)}
+            >
+              Rewind
+            </button>
+          </div>
+        </div>
         <.permalink to={@at} what="message" class="h-8" />
       </div>
       <p :if={@item[:by]} class="placard pb-1">

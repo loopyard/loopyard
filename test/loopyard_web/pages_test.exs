@@ -908,7 +908,9 @@ defmodule LoopyardWeb.PagesTest do
     assert render(view) =~ "Move now"
 
     view
-    |> element("#panel button[phx-value-to='#{ctx.b.id}'][phx-value-mode=drain]")
+    |> element(
+      "#panel button[phx-value-to='#{ctx.b.id}'][phx-value-mode=drain]:not([data-account-choice])"
+    )
     |> render_click()
 
     shows(view, "Moved from #{ctx.a.name} to #{ctx.b.name}.")
@@ -923,7 +925,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, sheet, _html} = live(conn, "/agents/#{agent.id}/account")
     # It says it is a sheet: a page in a sheet that does not is taken by the
     # app as where the sheet's flow ends, and opened in the main window.
-    assert has_element?(sheet, ~s|[data-shell-present="sheet"]|)
+    assert has_element?(sheet, ~s|[data-shell-present="popover"]|)
     {:ok, model, _html} = live(conn, "/agents/#{agent.id}/model")
     assert has_element?(model, ~s|[data-shell-present="sheet"]|)
     assert has_element?(sheet, ~s|[data-account-choice="#{ctx.a.id}"][aria-checked=true]|)
@@ -950,7 +952,7 @@ defmodule LoopyardWeb.PagesTest do
       Agents.view(agent.id).items
       |> Enum.find(&(&1.kind == :user and &1.text == "meant for another agent"))
 
-    view |> element(~s|button[data-rewind="#{wrong.n}"]|) |> render_click()
+    view |> element(~s|button[data-rewind-confirm="#{wrong.n}"]|) |> render_click()
 
     eventually(fn -> not (render(view) =~ "meant for another agent") end, "the message leaving")
     assert render(view) =~ "first thing"
@@ -1463,7 +1465,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(
              beside,
-             ~s|#inference-side a[data-panel-head][href="/agents/#{agent.id}/account"][data-shell=sheet]|
+             ~s|#inference-side button[data-panel-head][data-shell-href="/agents/#{agent.id}/account"][data-shell=popover][popovertarget]|
            )
 
     {:ok, sheet, _html} = live(conn, "/agents/#{agent.id}/account")

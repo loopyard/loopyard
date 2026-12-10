@@ -1003,6 +1003,7 @@ defmodule Loopyard.Agents.Server do
       to: to,
       stage: nil,
       continue: false,
+      refused: false,
       drained: false,
       mid_turn: state.phase == :working,
       interrupted: [],
@@ -1028,8 +1029,11 @@ defmodule Loopyard.Agents.Server do
         # Between turns is not the same as nothing going on: Claude may have
         # left a command running in the background and be waiting for it. That
         # dies with the process, so Claude is told afterwards.
-        busy? = state.phase == :working or Reader.background(state.reader) != []
-        stop_for_move(%{state | move: %{move | continue: busy?}})
+        # A turn the old account refused at its limit is still owed an
+        # answer: the new account gives it, without anyone asking again.
+        refused? = state.reader.limited != nil
+        busy? = state.phase == :working or Reader.background(state.reader) != [] or refused?
+        stop_for_move(%{state | move: %{move | continue: busy?, refused: refused?}})
     end
   end
 
@@ -1110,6 +1114,7 @@ defmodule Loopyard.Agents.Server do
       cond do
         move.drained -> :drained
         move.mid_turn -> :cut
+        move.refused -> :refused
         true -> :between
       end
 

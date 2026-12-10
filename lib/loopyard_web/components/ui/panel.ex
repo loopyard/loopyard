@@ -34,7 +34,17 @@ defmodule LoopyardWeb.UI.Panel do
   attr :rest, :global
   slot :inner_block, required: true
 
+  slot :popover,
+    doc: """
+    where what the group is gets changed, in place: the line opens it as the
+    web's own popover under it (light-dismissed, no window), and the native
+    app as its own popover of the `navigate` page (`data-shell="popover"`
+    with `data-shell-href` on the button)
+    """
+
   def panel_group(assigns) do
+    assigns = assign(assigns, :pop, assigns[:id] && assigns[:id] <> "-pop")
+
     ~H"""
     <%!-- Where a pointer can rest, colour sits muted until it does: the
     column stays calm to glance at and comes up to full when looked into. A
@@ -48,8 +58,34 @@ defmodule LoopyardWeb.UI.Panel do
       ]}
       {@rest}
     >
+      <button
+        :if={@popover != [] && @pop}
+        type="button"
+        popovertarget={@pop}
+        data-shell="popover"
+        data-shell-href={@navigate}
+        title={@title}
+        data-panel-head
+        style={"anchor-name: --#{@pop}"}
+        class={[
+          "focus-ring flex min-h-9 w-full items-center gap-2 rounded-lg px-3 text-left",
+          hover_class()
+        ]}
+      >
+        <.head label={@label} identity={@identity} />
+        <span aria-hidden="true" class={faint_class()}>⌄</span>
+      </button>
+      <div
+        :if={@popover != [] && @pop}
+        id={@pop}
+        popover
+        class="panel-popover"
+        style={"position-anchor: --#{@pop}"}
+      >
+        {render_slot(@popover)}
+      </div>
       <.link
-        :if={@navigate}
+        :if={@navigate && (@popover == [] or !@pop)}
         navigate={@navigate}
         data-shell={@shell}
         title={@title}
@@ -98,9 +134,9 @@ defmodule LoopyardWeb.UI.Panel do
       ]}>
         <span
           :if={@mono}
-          class="min-w-0 flex-1 truncate text-left [direction:rtl]"
+          class="min-w-0 flex-1 truncate text-right [direction:rtl]"
         ><bdi>{render_slot(@inner_block)}</bdi></span>
-        <span :if={!@mono} class="min-w-0 flex-1 truncate">{render_slot(@inner_block)}</span>
+        <span :if={!@mono} class="min-w-0 flex-1 truncate text-right">{render_slot(@inner_block)}</span>
         <span :if={@navigate} aria-hidden="true" class={["flex-none", faint_class()]}>›</span>
       </dd>
     </.row>
@@ -190,6 +226,62 @@ defmodule LoopyardWeb.UI.Panel do
       <div :if={!@navigate} class="col-span-3 grid min-h-7 grid-cols-subgrid items-center">
         {render_slot(@inner_block)}
       </div>
+    </div>
+    """
+  end
+
+  attr :rows, :list, required: true, doc: "as `LoopyardWeb.AgentAccountLive.choices/0` gives them"
+  attr :current, :string, required: true, doc: "the id of the account in use"
+  attr :moving, :string, default: nil, doc: "the id of the account a move is going to"
+  attr :popover, :string, default: nil, doc: "the popover it is in, closed by a choice"
+
+  @doc """
+  Every account on one calm row: its name, how much of its week is used, a
+  tick beside the one in use. Any other is a tap that moves the agent there
+  (`move`, after its turn); while a move is under way the row it goes to
+  says so and nothing can be tapped.
+  """
+  def account_choices(assigns) do
+    ~H"""
+    <div role="menu" data-account-choices>
+      <button
+        :for={row <- @rows}
+        type="button"
+        role="menuitemradio"
+        aria-checked={to_string(row.account.id == @current)}
+        disabled={@moving != nil or row.account.id == @current}
+        phx-click="move"
+        phx-value-to={row.account.id}
+        phx-value-mode="drain"
+        popovertarget={@popover}
+        popovertargetaction={@popover && "hide"}
+        data-account-choice={row.account.id}
+        class={[
+          "focus-ring flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left",
+          @moving == nil && row.account.id != @current && hover_class()
+        ]}
+      >
+        <span class="min-w-0 flex-1">
+          <span class={[
+            "block truncate text-body capitalize",
+            row.account.id == @current && "font-semibold"
+          ]}>
+            {row.account.name}
+          </span>
+          <span class={["block text-meta", quiet_class()]}>
+            {if @moving == row.account.id, do: "Moving…", else: row.word || "Not read yet"}
+          </span>
+        </span>
+        <span class="h-1 w-14 flex-none overflow-hidden rounded-full bg-black/10 dark:bg-white/15">
+          <span
+            class="block h-full bg-neutral-400 dark:bg-neutral-500"
+            style={"width: #{round((row.used || 0) * 100)}%"}
+          ></span>
+        </span>
+        <span class="w-4 flex-none text-brand-iris dark:text-brand-iris-bright" aria-hidden="true">
+          {if row.account.id == @current, do: "✓"}
+        </span>
+      </button>
     </div>
     """
   end

@@ -34,9 +34,12 @@ defmodule LoopyardWeb.AgentAccountLive do
     assign(socket,
       current: agent.account_id,
       moving: moving,
-      rows: Enum.map(Accounts.list(), &account_choice/1)
+      rows: choices()
     )
   end
+
+  @doc "Every account as a row to choose from: `%{account, used, word}`."
+  def choices, do: Enum.map(Accounts.list(), &account_choice/1)
 
   defp account_choice(account) do
     week = Enum.find(Accounts.windows(account), &(&1.name == "seven_day"))
@@ -59,7 +62,7 @@ defmodule LoopyardWeb.AgentAccountLive do
   @impl true
   def handle_event("move", %{"to" => to}, socket) do
     case Agents.move(socket.assigns.id, to, :drain) do
-      :ok -> {:noreply, socket |> assign(error: nil) |> load()}
+      :ok -> {:noreply, socket |> assign(error: nil) |> load() |> push_event("dismiss", %{})}
       {:error, why} -> {:noreply, assign(socket, error: why)}
     end
   end
@@ -70,56 +73,18 @@ defmodule LoopyardWeb.AgentAccountLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="account-sheet" data-shell-present="sheet" class="mx-auto max-w-md px-4 pb-6 pt-2">
-      <div class="flex items-center gap-3 px-3 pb-2 pt-1">
-        <h1 class="min-w-0 flex-1 text-title font-semibold">Account</h1>
-        <a
-          href={~p"/agents/#{@id}"}
-          data-shell="dismiss"
-          data-dismiss
-          class={[
-            "focus-ring inline-flex min-h-11 items-center rounded-lg px-3 text-body font-semibold",
-            tone_class(:live)
-          ]}
-        >
-          Done
-        </a>
-      </div>
+    <%!-- The app draws its own title and close around it: nothing here
+    repeats them. Choosing an account closes it (`Dismiss`); in a browser
+    the same link goes back to the agent. --%>
+    <div
+      id="account-sheet"
+      data-shell-present="popover"
+      phx-hook="Dismiss"
+      class="mx-auto max-w-md px-2 pb-4 pt-2"
+    >
+      <a href={~p"/agents/#{@id}"} data-shell="dismiss" data-dismiss class="hidden" aria-hidden="true"></a>
       <p :if={@error} class={["px-3 pb-2 text-meta", tone_class(:bad)]}>{@error}</p>
-      <button
-        :for={row <- @rows}
-        type="button"
-        role="menuitemradio"
-        aria-checked={to_string(row.account.id == @current)}
-        disabled={@moving != nil or row.account.id == @current}
-        phx-click={JS.push("move", value: %{to: row.account.id})}
-        data-account-choice={row.account.id}
-        class={[
-          "focus-ring flex min-h-14 w-full items-center gap-3 rounded-xl px-3 text-left",
-          @moving == nil && row.account.id != @current && hover_class()
-        ]}
-      >
-        <span class="min-w-0 flex-1">
-          <span class={[
-            "block truncate text-lead capitalize",
-            row.account.id == @current && "font-semibold"
-          ]}>
-            {row.account.name}
-          </span>
-          <span class={["block text-meta", quiet_class()]}>
-            {if @moving == row.account.id, do: "Moving…", else: row.word || "Not read yet"}
-          </span>
-        </span>
-        <span class="h-1 w-16 flex-none overflow-hidden rounded-full bg-black/10 dark:bg-white/15">
-          <span
-            class="block h-full bg-neutral-400 dark:bg-neutral-500"
-            style={"width: #{round((row.used || 0) * 100)}%"}
-          ></span>
-        </span>
-        <span class="w-4 flex-none text-brand-iris dark:text-brand-iris-bright" aria-hidden="true">
-          {if row.account.id == @current, do: "✓"}
-        </span>
-      </button>
+      <.account_choices rows={@rows} current={@current} moving={@moving} />
       <p :if={@moving == nil} class={["px-3 pt-3 text-meta", quiet_class()]}>
         A move lets the agent finish its thought, then it carries on there.
       </p>

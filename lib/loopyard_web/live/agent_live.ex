@@ -921,6 +921,7 @@ defmodule LoopyardWeb.AgentLive do
                   there={there(@origin, @ports)}
                   pictures={@pictures}
                   at={~p"/agents/#{@id}/items/#{key(item)}"}
+                  scope="turn"
                 />
               </div>
             </div>
@@ -1562,7 +1563,8 @@ defmodule LoopyardWeb.AgentLive do
         # This agent's own spend, said as such (the bars above are the
         # account's).
         used: usd > 0 && %{usd: usd, tokens: tokens},
-        account_state: account && account_word(account)
+        account_state: account && account_word(account),
+        choices: if(account, do: LoopyardWeb.AgentAccountLive.choices(), else: [])
       )
 
     ~H"""
@@ -1599,7 +1601,7 @@ defmodule LoopyardWeb.AgentLive do
         live_render(@socket, LoopyardWeb.AgentVitalsLive,
           id: "agent-vitals-" <> @id,
           session: %{"id" => @id},
-          container: {:div, class: "empty:hidden"}
+          container: {:div, class: "pt-6 empty:hidden"}
         )}
       <%!-- What it draws on: the account, named on the group's line, opens
       every account, where the agent is moved. Beside the conversation on a
@@ -1608,12 +1610,26 @@ defmodule LoopyardWeb.AgentLive do
         :if={@account}
         id={"inference-" <> @at}
         label="Inference"
-        identity={@account.name}
+        identity={moving_words(@account, @accounts, @status[:moving])}
         navigate={~p"/agents/#{@id}/account"}
         shell="sheet"
         title="Every account, and moving this agent"
         class={@at == "panel" && !@lone && "xl:hidden"}
       >
+        <:popover>
+          <p class={["px-3 pb-1 pt-2 text-meta font-semibold", quiet_class()]}>
+            Move this agent to
+          </p>
+          <.account_choices
+            rows={@choices}
+            current={@account.id}
+            moving={@status[:moving]}
+            popover={"inference-" <> @at <> "-pop"}
+          />
+          <p class={["px-3 pb-2 pt-1 text-meta", quiet_class()]}>
+            It finishes its thought, then carries on there.
+          </p>
+        </:popover>
         <.panel_stat
           :for={window <- windows_in_order(@windows)}
           label={first_up(window_name(window.name))}
@@ -2308,6 +2324,16 @@ defmodule LoopyardWeb.AgentLive do
 
   defp first_up(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
   defp first_up(other), do: other
+
+  # The account it is on, or while it moves, from where to where.
+  defp moving_words(account, accounts, to) when is_binary(to) do
+    case Enum.find(accounts, &(&1.id == to)) do
+      %{name: name} -> "#{account.name} → #{name}"
+      _ -> account.name
+    end
+  end
+
+  defp moving_words(account, _accounts, _to), do: account.name
 
   defp account_word(account) do
     cond do

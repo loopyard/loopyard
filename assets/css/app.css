@@ -755,3 +755,23 @@ html:not([data-hearing]) .dictation-mark {
 }
 
 
+
+/* A panel group's popover (`LoopyardWeb.UI.Panel.panel_group/1`): the web's
+   own, under the line that opened it where the browser can anchor it, else
+   in the middle of the window. A card, not a window: no backdrop. */
+.panel-popover {
+  @apply rounded-xl border-0 bg-white p-1.5 text-inherit shadow-xl ring-1 ring-black/5 dark:bg-neutral-800 dark:ring-white/10;
+  width: min(22rem, calc(100vw - 2rem));
+  max-height: min(28rem, calc(100vh - 4rem));
+  overflow: auto;
+}
+.panel-popover::backdrop { background: transparent; }
+@supports (anchor-name: --a) {
+  .panel-popover {
+    margin: 0.25rem 0 0;
+    inset: auto;
+    top: anchor(bottom);
+    right: anchor(right);
+    position-try-fallbacks: flip-block;
+  }
+}

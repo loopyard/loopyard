@@ -655,6 +655,29 @@ defmodule Loopyard.AgentsTest do
     end
   end
 
+  test "a turn refused at the old account's limit is answered on the new one, unasked", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "refuse please")
+
+    eventually(
+      fn -> Enum.any?(notes(agent.id), &(&1.text =~ "weekly limit")) end,
+      "the refusal"
+    )
+
+    eventually(fn -> phase(agent.id) == :ready end, "the turn ending")
+    :ok = Agents.move(agent.id, ctx.b.id, :drain)
+
+    eventually(
+      fn -> answers(agent.id, "token sk-ant-tok-b-") != [] end,
+      "Claude answering on the new account without being asked again"
+    )
+
+    assert Enum.any?(
+             items(agent.id, :user) ++ notes(agent.id),
+             &(&1[:text] == "Asked Claude to continue.")
+           )
+  end
+
   test "a session that cannot be resumed is started over from Loopyard's own record", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "first thing")

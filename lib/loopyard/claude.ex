@@ -224,7 +224,8 @@ defmodule Loopyard.Claude do
   @doc """
   What Claude is told once it is running on the other account. `how` is how the
   move found it: `:drained` (it left a note), `:cut` (stopped mid-turn, no
-  note) or `:between` (between turns, with work still going in the background).
+  note), `:refused` (its last turn was refused at the old account's limit) or
+  `:between` (between turns, with work still going in the background).
   """
   def continue_prompt(how, interrupted, background) do
     cut =
@@ -254,6 +255,11 @@ defmodule Loopyard.Claude do
       :cut ->
         "Loopyard: this conversation was stopped part-way and is now on a different Claude account." <>
           cut <> lost <> " Check the state of the work first, then continue."
+
+      :refused ->
+        "Loopyard: your last turn was refused because the account had reached its plan limit. " <>
+          "This conversation is now on a different Claude account with room." <>
+          lost <> " Answer the last message now, as you would have."
 
       :between ->
         "Loopyard: this conversation is now on a different Claude account. It was between turns." <>
