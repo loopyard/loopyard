@@ -985,6 +985,8 @@ defmodule LoopyardWeb.AgentLive do
         :if={@queued != [] or @status.phase == :working}
         queued={@queued}
         working={@status.phase == :working}
+        doing={@status[:doing]}
+        since={@status[:since]}
       />
       <%!-- The app's window for a turn or a picture shows only that: no box to
       write in, so dictation stays with the window that has one. --%>
@@ -1444,6 +1446,8 @@ defmodule LoopyardWeb.AgentLive do
 
   attr :queued, :list, required: true
   attr :working, :boolean, required: true
+  attr :doing, :any, default: nil, doc: "Claude's latest step, in a few words"
+  attr :since, :any, default: nil, doc: "when the turn began, ms"
 
   # The end of the conversation while Claude works: a line that says so, with
   # Stop at its far end (nowhere near Send), and under it what has been typed
@@ -1454,8 +1458,19 @@ defmodule LoopyardWeb.AgentLive do
     ~H"""
     <section id="queue" class="space-y-4 pt-4" aria-label="Waiting to send">
       <div :if={@working} class="flex items-center gap-2">
-        <span class={["text-meta", quiet_class()]}>Claude is working</span>
-        <span class="flex-1"></span>
+        <%!-- What it is doing now, and for how long: something that moves
+        while it works, when nothing else on screen does. --%>
+        <span id="working-now" class={["min-w-0 flex-1 truncate text-meta", quiet_class()]}>
+          {@doing || "Claude is working"}
+        </span>
+        <span
+          :if={@since}
+          id="working-for"
+          phx-hook="Elapsed"
+          data-since={@since}
+          class={["flex-none text-meta tabular-nums", faint_class()]}
+        >
+        </span>
         <button
           type="button"
           phx-click="interrupt"

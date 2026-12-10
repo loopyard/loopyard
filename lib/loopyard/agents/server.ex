@@ -110,7 +110,12 @@ defmodule Loopyard.Agents.Server do
       # screens were last told, oldest first: told once a minute, however
       # busy the agent is, so a row's bars cost one update a minute.
       steps: %{},
-      activity: List.duplicate(0, 10)
+      activity: List.duplicate(0, 10),
+      # What Claude is doing in this turn, in a few words (its latest step or
+      # what it last wrote), and when the turn began: what says it is not
+      # stuck when nothing else on screen moves.
+      doing: nil,
+      since: nil
     }
 
     schedule_minute()
@@ -623,17 +628,21 @@ defmodule Loopyard.Agents.Server do
 
   defp note(event, fields), do: Map.merge(%{"k" => "note", "e" => event}, fields)
 
-  defp apply_op({:put, item} = op, state), do: changed(state, op, item.id)
+  defp apply_op({:put, item} = op, state),
+    do: state |> Map.put(:doing, doing(item) || state.doing) |> changed(op, item.id)
   defp apply_op({:patch, id, _fields} = op, state), do: changed(state, op, id)
   defp apply_op({:merge, id, _key, _fields} = op, state), do: changed(state, op, id)
   defp apply_op({:move, id} = op, state), do: changed(state, op, id)
   defp apply_op({:rewind, id, _note} = op, state), do: changed(state, op, id)
 
-  defp apply_op({:turn, :open}, %{phase: :ready} = state), do: %{state | phase: :working}
-  defp apply_op({:turn, :open}, state), do: state
+  defp apply_op({:turn, :open}, %{phase: :ready} = state),
+    do: %{state | phase: :working, since: state.since || Loopyard.now(), doing: nil}
+
+  defp apply_op({:turn, :open}, state), do: %{state | since: state.since || Loopyard.now()}
 
   defp apply_op({:turn, :closed}, state) do
     state = if state.phase == :working, do: %{state | phase: :ready}, else: state
+    state = %{state | doing: nil, since: nil}
     # What was typed while the turn ran goes now.
     if alive?(state),
       do: state |> Map.put(:at, Loopyard.now()) |> turn_closed() |> flush_queue(),
@@ -1163,8 +1172,50 @@ defmodule Loopyard.Agents.Server do
       # What is going on now, counted: sub-agents and background commands.
       agents: Enum.count(Reader.going(state.reader), & &1.agent),
       commands: Enum.count(Reader.going(state.reader), &(not &1.agent)),
-      activity: state.activity
+      activity: state.activity,
+      doing: state.phase == :working && state.doing,
+      since: state.phase == :working && state.since
     }
+  end
+
+  # Claude's own steps and words (not a sub-agent's), each in a few words.
+  defp doing(%{kind: :tool, parent: nil, name: name, input: input}), do: step_words(name, input)
+
+  defp doing(%{kind: :text, parent: nil, text: text}) when is_binary(text) do
+    case text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) do
+      [] -> nil
+      lines -> lines |> List.last() |> String.trim_leading("#") |> String.trim() |> clip()
+    end
+  end
+
+  defp doing(_item), do: nil
+
+  defp step_words("Bash", %{"description" => text}) when is_binary(text), do: clip(text)
+  defp step_words("Bash", %{"command" => text}) when is_binary(text), do: clip("Running " <> text)
+  defp step_words("Read", %{"file_path" => path}) when is_binary(path), do: "Reading " <> Path.basename(path)
+
+  defp step_words(tool, %{"file_path" => path}) when tool in ~w(Edit Write MultiEdit) and is_binary(path),
+    do: "Editing " <> Path.basename(path)
+
+  defp step_words(tool, %{"pattern" => text}) when tool in ~w(Grep Glob) and is_binary(text),
+    do: clip("Searching for " <> text)
+
+  defp step_words("WebSearch", %{"query" => text}) when is_binary(text), do: clip("Searching the web for " <> text)
+
+  defp step_words("WebFetch", %{"url" => url}) when is_binary(url),
+    do: "Reading " <> (URI.parse(url).host || "a web page")
+
+  defp step_words(tool, %{"description" => text}) when tool in ~w(Agent Task) and is_binary(text),
+    do: clip("Sub-agent: " <> text)
+
+  defp step_words("TodoWrite", _input), do: "Planning"
+  defp step_words("mcp__" <> rest, _input), do: "Using " <> (rest |> String.split("__") |> List.last())
+  defp step_words(tool, _input) when is_binary(tool), do: "Using " <> tool
+  defp step_words(_tool, _input), do: nil
+
+  defp clip(text) do
+    text = text |> String.split("\n") |> hd() |> String.trim()
+    if String.length(text) > 90, do: String.slice(text, 0, 89) <> "…", else: text
   end
 
   defp limited(%{resets: resets} = limit) when is_integer(resets),

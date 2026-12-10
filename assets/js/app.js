@@ -210,6 +210,20 @@ addEventListener("drop", e => {
 // its newest step and keeps to it as steps and output arrive, like a log
 // being tailed. Scrolled up, it stays where it was put; scrolled back to
 // the end, it keeps to it again. A finished turn opens at its start.
+// How long Claude has been at its turn, from when it began (data-since, ms),
+// counted up each second: "12s", "4:05", "1:02:09".
+Hooks.Elapsed = {
+  mounted() { this.tick(); this.timer = setInterval(() => this.tick(), 1000) },
+  updated() { this.tick() },
+  destroyed() { clearInterval(this.timer) },
+  tick() {
+    const s = Math.max(0, Math.floor((Date.now() - Number(this.el.dataset.since)) / 1000))
+    const pad = (n) => String(n).padStart(2, "0")
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60
+    this.el.textContent = s < 60 ? `${s}s` : h > 0 ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`
+  }
+}
+
 Hooks.Tail = {
   mounted() {
     const el = this.el

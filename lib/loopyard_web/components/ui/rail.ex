@@ -273,7 +273,7 @@ defmodule LoopyardWeb.UI.Rail do
         <%!-- The names are a sidebar's size, as the system's are (on a phone that size is the body's). --%>
         <span class="block truncate text-meta leading-5">{@agent.name}</span>
         <span class={["block truncate text-meta leading-4", quiet_class()]}>
-          {doing}
+          {(tone == :live && @status[:doing] && going_words(@status) == nil && @status[:doing]) || doing}
         </span>
       </span>
       <%!-- Words in this agent's box not yet sent (a draft): a small dot in the
