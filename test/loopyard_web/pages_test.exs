@@ -952,7 +952,22 @@ defmodule LoopyardWeb.PagesTest do
       Agents.view(agent.id).items
       |> Enum.find(&(&1.kind == :user and &1.text == "meant for another agent"))
 
+    # Asked where the message box is, not in a window: what goes, what Claude
+    # keeps, what stays.
+    refute has_element?(view, "#rewind-bar")
+    view |> element(~s|#items button[data-rewind="#{wrong.n}"]|) |> render_click()
+    assert has_element?(view, "#rewind-bar", "Rewind to before “meant for another agent”")
+    assert has_element?(view, "#rewind-bar", "your message and everything Claude did after")
+    assert has_element?(view, "#rewind-bar", "Files it changed and commands it ran stay")
+
+    # Cancel leaves everything as it was.
+    view |> element("#rewind-bar button", "Cancel") |> render_click()
+    refute has_element?(view, "#rewind-bar")
+    assert render(view) =~ "meant for another agent"
+
+    view |> element(~s|#items button[data-rewind="#{wrong.n}"]|) |> render_click()
     view |> element(~s|button[data-rewind-confirm="#{wrong.n}"]|) |> render_click()
+    refute has_element?(view, "#rewind-bar")
 
     eventually(fn -> not (render(view) =~ "meant for another agent") end, "the message leaving")
     assert render(view) =~ "first thing"

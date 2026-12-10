@@ -53,6 +53,9 @@ defmodule LoopyardWeb.AgentLive do
             # once every file is up.
             send_waiting: nil,
             editing: nil,
+            # A rewind being looked at: the message it goes back to before,
+            # and what would go, said in the message box's place.
+            rewinding: nil,
             accounts: Accounts.list(),
             watch_url: nil,
             origin: ""
@@ -476,7 +479,7 @@ defmodule LoopyardWeb.AgentLive do
   # A rewind took items away: the page is drawn again from the conversation
   # as it now is, on its end.
   def handle_info({:agent_rewound, id}, socket),
-    do: {:noreply, tail(socket, Agents.view(id).items)}
+    do: {:noreply, socket |> assign(rewinding: nil) |> tail(Agents.view(id).items)}
 
   def handle_info({:agent_view, id}, socket) do
     case Agents.summary(id) do
@@ -627,6 +630,38 @@ defmodule LoopyardWeb.AgentLive do
     rewind(socket, n)
   end
 
+  # A rewind looked at: what would go is grey in the page already (the
+  # button's own JS); here, what is said about it, and the place it starts
+  # brought into view.
+  def handle_event("rewind_ask", %{"n" => n}, socket) do
+    items = Agents.view(socket.assigns.id).items
+    id = "u:#{n}"
+
+    case Enum.find_index(items, &(&1.id == id)) do
+      nil ->
+        {:noreply, assign(socket, rewinding: nil)}
+
+      at ->
+        gone = items |> Enum.drop(at) |> Enum.reject(& &1[:gone])
+        start = Enum.at(items, at)
+
+        {:noreply,
+         socket
+         |> assign(
+           rewinding: %{
+             n: n,
+             text: start.text,
+             yours: Enum.count(gone, &(&1.kind == :user)),
+             theirs: Enum.count(gone, &(&1.kind != :user))
+           }
+         )
+         |> push_event("at", %{id: LoopyardWeb.Chat.dom_id(start)})}
+    end
+  end
+
+  def handle_event("rewind_cancel", _params, socket),
+    do: {:noreply, assign(socket, rewinding: nil)}
+
   def handle_event("interrupt", _params, socket),
     do: act(socket, Agents.interrupt(socket.assigns.id))
 
@@ -754,8 +789,8 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   defp rewind(socket, n) do
-    case Integer.parse(n) do
-      {n, ""} -> act(socket, Agents.rewind(socket.assigns.id, n))
+    case Integer.parse("#{n}") do
+      {n, ""} -> act(assign(socket, rewinding: nil), Agents.rewind(socket.assigns.id, n))
       _ -> {:noreply, socket}
     end
   end
@@ -1035,6 +1070,11 @@ defmodule LoopyardWeb.AgentLive do
       <%!-- The app's window for a turn or a picture shows only that: no box to
       write in, so dictation stays with the window that has one. --%>
       <:foot :if={not @alone}>
+        <.rewind_bar
+          :if={@rewinding}
+          rewinding={@rewinding}
+          working={@status.phase != :ready and @status.phase != :idle}
+        />
         <.asks :if={assigns[:asks] not in [nil, []] and not @alone} asks={@asks} id={@id} />
         <form
           id="composer"
@@ -2168,6 +2208,70 @@ defmodule LoopyardWeb.AgentLive do
       <.model_menu id="using-menu" up model={@model} effort={@effort} models={@models} agent={@agent} />
     </div>
     """
+  end
+
+  attr :rewinding, :map, required: true
+  attr :working, :boolean, default: false
+
+  # A rewind, said where the message box is while the part that would go is
+  # grey above it: what goes, what Claude keeps, what stays as it is, and the
+  # two ways out. Escape is Cancel.
+  defp rewind_bar(assigns) do
+    ~H"""
+    <section
+      id="rewind-bar"
+      aria-label="Rewind"
+      phx-window-keydown={cancel_rewind()}
+      phx-key="escape"
+      class="mx-auto max-w-3xl px-4 pb-3 md:px-6"
+    >
+      <div class="rounded-2xl bg-white px-4 py-3 shadow-xl ring-1 ring-black/10 dark:bg-neutral-800 dark:ring-white/15">
+        <p class="text-body font-semibold">
+          Rewind to before “{String.slice(String.trim(@rewinding.text), 0, 60)}{if String.length(
+                                                                                     String.trim(
+                                                                                       @rewinding.text
+                                                                                     )
+                                                                                   ) > 60, do: "…"}”
+        </p>
+        <ul class={["list-disc space-y-0.5 pl-5 pt-2 text-meta", quiet_class()]}>
+          <li>
+            What is greyed out comes out of the conversation: {rewind_count(@rewinding)}.
+            Scroll to see all of it.
+          </li>
+          <li>Claude carries on from just before it, as if it was never said.</li>
+          <li>Files it changed and commands it ran stay as they are.</li>
+        </ul>
+        <p :if={@working} class={["pt-2 text-meta", tone_class(:warn)]}>
+          Claude is working. Stop it first, then rewind.
+        </p>
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" phx-click={cancel_rewind()} class={button_class()}>Cancel</button>
+          <button
+            type="button"
+            disabled={@working}
+            phx-click={
+              JS.remove_attribute("data-rewind-start", to: "[data-rewind-start]")
+              |> JS.push("rewind", value: %{n: @rewinding.n})
+            }
+            data-rewind-confirm={@rewinding.n}
+            class={[button_class(:primary), "disabled:opacity-50"]}
+          >
+            Rewind
+          </button>
+        </div>
+      </div>
+    </section>
+    """
+  end
+
+  defp cancel_rewind,
+    do:
+      JS.remove_attribute("data-rewind-start", to: "[data-rewind-start]")
+      |> JS.push("rewind_cancel")
+
+  defp rewind_count(%{yours: yours, theirs: theirs}) do
+    mine = if yours <= 1, do: "your message", else: "your #{yours} messages"
+    if theirs == 0, do: mine, else: mine <> " and everything Claude did after"
   end
 
   attr :id, :string, required: true, doc: "the popover's id; its opener is anchored as `--<id>`"

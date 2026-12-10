@@ -80,14 +80,23 @@ defmodule LoopyardWeb.Chat do
       <div :if={@at} class="float-right -mr-2 -mt-1 ml-2 flex">
         <%!-- Take this message back, and all after it: for a message sent
         to the wrong agent, or a turn that went wrong. Quiet until wanted. --%>
+        <%!-- Pressed, this message and everything after it go grey where
+        they stand, and the message box's place says what a rewind does, with
+        Rewind and Cancel (`rewind_bar`). Nothing is asked in a window: the
+        reader scrolls through what would go. --%>
         <button
           :if={@item[:before] && !@item[:waiting]}
           type="button"
-          popovertarget={"rewind-#{@scope}-#{@item.n}"}
+          phx-click={
+            Phoenix.LiveView.JS.remove_attribute("data-rewind-start", to: "[data-rewind-start]")
+            |> Phoenix.LiveView.JS.set_attribute({"data-rewind-start", ""},
+              to: "#items > #" <> dom_id(@item)
+            )
+            |> Phoenix.LiveView.JS.push("rewind_ask", value: %{n: @item.n})
+          }
           aria-label="Rewind to before this message"
           title="Rewind to before this message"
           data-rewind={@item.n}
-          style={"anchor-name: --rewind-#{@scope}-#{@item.n}"}
           class={[
             "focus-ring tap-target inline-flex h-8 w-8 flex-none items-center justify-center",
             "text-neutral-400 hover:text-brand-iris dark:text-neutral-500 dark:hover:text-brand-iris-bright"
@@ -107,40 +116,6 @@ defmodule LoopyardWeb.Chat do
             <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
           </svg>
         </button>
-        <%!-- Asked in the page, under the button, not in a window: the web's
-        own popover, gone with a click anywhere else. --%>
-        <div
-          :if={@item[:before] && !@item[:waiting]}
-          id={"rewind-#{@scope}-#{@item.n}"}
-          popover
-          class="panel-popover"
-          style={"position-anchor: --rewind-#{@scope}-#{@item.n}"}
-        >
-          <p class="px-3 pt-2 text-body font-semibold">Rewind to before this message?</p>
-          <p class={["px-3 pt-1 text-meta", quiet_class()]}>
-            This message and everything after it are removed, and the agent carries on as if
-            they were never sent. Files it changed and commands it ran stay as they are.
-          </p>
-          <div class="flex justify-end gap-2 px-3 pb-2 pt-3">
-            <button
-              type="button"
-              popovertarget={"rewind-#{@scope}-#{@item.n}"}
-              popovertargetaction="hide"
-              class={button_class()}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              phx-click="rewind"
-              phx-value-n={@item.n}
-              data-rewind-confirm={@item.n}
-              class={button_class(:primary)}
-            >
-              Rewind
-            </button>
-          </div>
-        </div>
         <.permalink to={@at} what="message" class="h-8" />
       </div>
       <p :if={@item[:by]} class="placard pb-1">
