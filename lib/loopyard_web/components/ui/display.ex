@@ -532,7 +532,7 @@ defmodule LoopyardWeb.UI.Display do
     ~H"""
     <div class="min-w-0" data-window={@window.name}>
       <p class="flex items-baseline gap-2 text-meta">
-        <span class="min-w-0 flex-1 truncate first-letter:uppercase">{window_name(@window.name)}</span>
+        <span class="min-w-0 flex-1 truncate">{first_up(window_name(@window.name))}</span>
         <span :if={until(@window.resets_at)} class={["whitespace-nowrap", quiet_class()]}>
           resets {until(@window.resets_at)}
         </span>
@@ -557,6 +557,10 @@ defmodule LoopyardWeb.UI.Display do
     </div>
     """
   end
+
+  # The first letter a capital, the rest as written ("The week (Fable)").
+  defp first_up(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
+  defp first_up(other), do: other
 
   @doc "An account's windows in the order they are read: the short one, the week, then any other."
   def windows_in_order(windows) do
