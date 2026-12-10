@@ -278,6 +278,16 @@ defmodule Loopyard.Accounts do
   def out?(%Account{limits: %{"status" => "rejected"} = info}), do: not reset_passed?(info)
   def out?(_), do: false
 
+  @doc """
+  Whether an account whose plan is used up may still run, on usage credit
+  (billed past the plan): Claude says the plan's window is spent and that
+  credit is allowed. Such an account is not stopped, only paying differently.
+  """
+  def credit?(%Account{limits: %{"status" => "rejected", "overageStatus" => "allowed"}} = a),
+    do: out?(a)
+
+  def credit?(_), do: false
+
   defp reset_passed?(%{"resetsAt" => at}) when is_integer(at), do: at * 1000 < Loopyard.now()
   defp reset_passed?(_), do: false
 

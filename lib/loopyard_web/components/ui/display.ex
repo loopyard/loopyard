@@ -1221,7 +1221,11 @@ defmodule LoopyardWeb.UI.Display do
   what it has cost. One card per account; a phone has them one above another.
   """
   def account_card(assigns) do
-    {word, tone} = account_state(assigns.row.state)
+    credit = Loopyard.Accounts.credit?(assigns.row.account)
+    # Its plan spent but credit allowed is not "at its limit": it still runs.
+    {word, tone} =
+      if credit, do: {"On usage credit", :warn}, else: account_state(assigns.row.state)
+
     mine = Enum.filter(assigns.agents, &(&1.agent.account_id == assigns.row.account.id))
     week = Enum.find(assigns.row.windows, &(&1.name == "seven_day"))
     used = week && week.used
@@ -1232,6 +1236,7 @@ defmodule LoopyardWeb.UI.Display do
         word: word,
         tone: tone,
         mine: mine,
+        credit: credit,
         used: used,
         running:
           [
@@ -1268,6 +1273,9 @@ defmodule LoopyardWeb.UI.Display do
       <div :if={@row.windows != []} class="mt-4 space-y-2.5" data-limits>
         <.meter :for={window <- windows_in_order(@row.windows)} window={window} />
       </div>
+      <p :if={@credit} class={["mt-3 text-meta", quiet_class()]}>
+        Its plan is used up until it resets. It can still run, on usage credit, which is billed.
+      </p>
       <p :if={@row.state == :refused} class="mt-4 text-body text-red-600 dark:text-red-400">
         {@row.account.check["error"]}
       </p>

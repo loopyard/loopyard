@@ -1548,7 +1548,9 @@ defmodule LoopyardWeb.AgentLive do
             ]}
           >
             <span class="min-w-0 flex-1 truncate capitalize">{@account.name}</span>
-            <span :if={Accounts.out?(@account)} class="whitespace-nowrap">Out</span>
+            <span :if={Accounts.out?(@account)} class={["whitespace-nowrap", quiet_class()]}>
+              {if Accounts.credit?(@account), do: "On usage credit", else: "Plan used up"}
+            </span>
             <span aria-hidden="true" class={faint_class()}>›</span>
           </.link>
           <div :if={@windows != []} class="space-y-2 px-3 pt-1">
