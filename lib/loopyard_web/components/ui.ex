@@ -347,7 +347,7 @@ defmodule LoopyardWeb.UI do
   attr :back, :string, default: nil, doc: "where the ‹ goes; none for a page with nowhere back"
   attr :back_label, :string, default: "Back"
   attr :title, :string, required: true
-  attr :facts, :string, default: nil
+  attr :facts, :any, default: nil
 
   attr :add, :string,
     default: nil,
@@ -576,6 +576,7 @@ defmodule LoopyardWeb.UI do
       <aside
         :if={@side != [] and @detail == []}
         data-side
+        data-shell-inspector
         class="hidden w-80 flex-none bg-brand-paper-shade xl:flex dark:bg-brand-ink-raised"
       >
         <%!-- As wide as the column whatever the column is, and the part that

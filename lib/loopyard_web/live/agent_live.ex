@@ -737,6 +737,7 @@ defmodule LoopyardWeb.AgentLive do
       back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/agents"}
       back_label={if @live_action == :chat, do: "Open in Loopyard", else: "Agents"}
       title={if @live_action in [:turn, :picture], do: "What happened", else: @agent.name}
+      facts={@live_action not in [:turn, :picture] && elem(status_words(@status), 0)}
       flash={@flash}
     >
       <:mark :if={@live_action not in [:turn, :picture]}>
