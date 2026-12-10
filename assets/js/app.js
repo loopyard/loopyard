@@ -286,6 +286,40 @@ Hooks.Composer = {
       }
     })
 
+    // Every file given to this message, kept here until it is sent: the
+    // server holds a file only while this page's process lives, and a
+    // reconnect (a restart, a dropped link) lost them. Given again then.
+    this.held = []
+    this.give = files => {
+      files = [...files]
+      if (!files.length) return
+      this.held.push(...files)
+      this.upload("files", files)
+    }
+    form.addEventListener("change", e => {
+      const input = e.target
+      if (input.type === "file" && input.files?.length && !input.hasAttribute("data-camera"))
+        for (const f of input.files) if (!this.held.includes(f)) this.held.push(f)
+    }, true)
+    form.addEventListener("click", e => {
+      const name = e.target.closest("[data-drop-name]")?.dataset.dropName
+      if (name) this.held = this.held.filter(f => f.name !== name)
+    })
+
+    // Sent is when the server says so, not when Send is pressed: until then
+    // the words and files stay, and go again if the link went first.
+    this.handleEvent("sent", () => {
+      const sent = this.sending
+      this.sending = null
+      this.held = []
+      if (sent == null) return
+      const now = box.value
+      box.value = now.startsWith(sent) ? now.slice(sent.length).trimStart() : (now.trim() === sent.trim() ? "" : now)
+      size()
+      try { box.value ? localStorage.setItem(key, box.value) : localStorage.removeItem(key) } catch (_) {}
+      draftsChanged()
+    })
+
     box.addEventListener("paste", (e) => {
       // Some browsers (iOS Safari) give a pasted picture as an item, not a file.
       const data = e.clipboardData
@@ -294,12 +328,12 @@ Hooks.Composer = {
       const pasted = (files.length ? files : items).filter(Boolean)
       if (pasted.length) {
         e.preventDefault()
-        this.upload("files", pasted)
+        this.give(pasted)
       }
     })
 
     // Files dropped on this agent in the left column: now, or carried here.
-    const take = files => { this.upload("files", files); box.focus() }
+    const take = files => { this.give(files); box.focus() }
     form.addEventListener("loopyard:files", e => take(e.detail))
     if (carried?.agent === form.dataset.agent) { take(carried.files); carried = null }
 
@@ -459,7 +493,7 @@ Hooks.Composer = {
 
     menu?.addEventListener("change", e => {
       const camera = e.target.closest("[data-camera]")
-      if (camera?.files.length) { this.upload("files", [...camera.files]); camera.value = "" }
+      if (camera?.files.length) { this.give(camera.files); camera.value = "" }
       close()
       back()
     })
@@ -495,14 +529,9 @@ Hooks.Composer = {
         return
       }
       this.owe(false)
+      this.sending = box.value
       // Everything heard so far goes with this message; listening goes on.
       this.dictation?.sent()
-      setTimeout(() => {
-        box.value = ""
-        size()
-        try { localStorage.removeItem(key) } catch (_) {}
-        draftsChanged()
-      }, 0)
     }, true)
   },
   destroyed() {
@@ -519,7 +548,13 @@ Hooks.Composer = {
     const word = this.el.querySelector("[data-owed]")
     if (word) word.hidden = !on
   },
+  // The link went with a message on its way: it is owed, and sent again on
+  // the way back, with its files given again first.
+  disconnected() {
+    if (this.sending != null) { this.sending = null; this.owe(this.el.querySelector("textarea").value.trim() !== "" || this.held.length > 0) }
+  },
   reconnected() {
+    if (this.held.length && !this.el.querySelector("[data-upload-entry]")) this.upload("files", this.held)
     if (this.owed) this.el.requestSubmit()
   }
 }

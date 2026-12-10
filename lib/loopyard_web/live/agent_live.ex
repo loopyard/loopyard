@@ -49,6 +49,9 @@ defmodule LoopyardWeb.AgentLive do
             # "native_sheets": true in settings.json turns them on.
             app: LoopyardWeb.Shell.app?(socket) and Loopyard.Settings.get("native_sheets", false),
             attached: Loopyard.Attached.list(id, socket.assigns[:me]),
+            # Sent while a file was still on its way up: the words, sent
+            # once every file is up.
+            send_waiting: nil,
             editing: nil,
             accounts: Accounts.list(),
             watch_url: nil,
@@ -80,7 +83,8 @@ defmodule LoopyardWeb.AgentLive do
             accept: :any,
             max_entries: 10,
             max_file_size: 80_000_000,
-            auto_upload: true
+            auto_upload: true,
+            progress: &up/3
           )
 
         {:ok, socket}
@@ -593,36 +597,15 @@ defmodule LoopyardWeb.AgentLive do
   def handle_event("drop_file", %{"ref" => ref}, socket),
     do: {:noreply, cancel_upload(socket, :files, ref)}
 
+  # Sent with a file still on its way up (a busy machine, a slow link):
+  # the message waits for it, with its words, and goes when it is up.
+  # Consumed half up, the page fell over and took every file with it.
   def handle_event("send", %{"text" => text}, socket) do
-    fitted =
-      consume_uploaded_entries(socket, :files, fn %{path: path}, entry ->
-        {:ok, Loopyard.Attachments.fit(path, entry.client_type, entry.client_name)}
-      end) ++
-        Loopyard.Attached.take(
-          socket.assigns.id,
-          socket.assigns[:me],
-          &Loopyard.Attachments.fit/3
-        )
+    socket = drop_failed(socket)
 
-    lost = for {:error, why} <- fitted, do: why
-    files = for {:ok, file} <- fitted, do: file
-    text = String.trim(text)
-
-    # A file Claude cannot take is said, by name; the rest still goes.
-    socket = if lost == [], do: socket, else: put_flash(socket, :error, Enum.join(lost, " "))
-
-    if text == "" and files == [] do
-      {:noreply, socket}
-    else
-      # What is sent is seen arrive: a page that stops short of the end is
-      # drawn on it first.
-      socket =
-        if socket.assigns.later > 0,
-          do: tail(socket, Agents.view(socket.assigns.id).items),
-          else: socket
-
-      Agents.send_message(socket.assigns.id, text, files, socket.assigns.me)
-      {:noreply, push_event(socket, "sent", %{})}
+    case uploaded_entries(socket, :files) do
+      {_done, [_ | _]} -> {:noreply, assign(socket, send_waiting: text)}
+      _ -> send_message(socket, text)
     end
   end
 
@@ -637,10 +620,7 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   def handle_event("rewind", %{"n" => n}, socket) do
-    case Integer.parse(n) do
-      {n, ""} -> act(socket, Agents.rewind(socket.assigns.id, n))
-      _ -> {:noreply, socket}
-    end
+    rewind(socket, n)
   end
 
   def handle_event("interrupt", _params, socket),
@@ -714,6 +694,66 @@ defmodule LoopyardWeb.AgentLive do
   def handle_event("archive", _params, socket) do
     Agents.archive(socket.assigns.id)
     {:noreply, push_navigate(socket, to: ~p"/")}
+  end
+
+  defp up(:files, _entry, %{assigns: %{send_waiting: text}} = socket) when is_binary(text) do
+    socket = drop_failed(socket)
+
+    case uploaded_entries(socket, :files) do
+      {_done, []} -> send_message(assign(socket, send_waiting: nil), text)
+      _ -> {:noreply, socket}
+    end
+  end
+
+  defp up(:files, _entry, socket), do: {:noreply, socket}
+
+  # A file that could not come up (too big, the link gone) is not waited for.
+  defp drop_failed(socket) do
+    Enum.reduce(socket.assigns.uploads.files.entries, socket, fn entry, socket ->
+      if upload_errors(socket.assigns.uploads.files, entry) != [],
+        do: cancel_upload(socket, :files, entry.ref),
+        else: socket
+    end)
+  end
+
+  defp send_message(socket, text) do
+    fitted =
+      consume_uploaded_entries(socket, :files, fn %{path: path}, entry ->
+        {:ok, Loopyard.Attachments.fit(path, entry.client_type, entry.client_name)}
+      end) ++
+        Loopyard.Attached.take(
+          socket.assigns.id,
+          socket.assigns[:me],
+          &Loopyard.Attachments.fit/3
+        )
+
+    lost = for {:error, why} <- fitted, do: why
+    files = for {:ok, file} <- fitted, do: file
+    text = String.trim(text)
+
+    # A file Claude cannot take is said, by name; the rest still goes.
+    socket = if lost == [], do: socket, else: put_flash(socket, :error, Enum.join(lost, " "))
+
+    if text == "" and files == [] do
+      {:noreply, socket}
+    else
+      # What is sent is seen arrive: a page that stops short of the end is
+      # drawn on it first.
+      socket =
+        if socket.assigns.later > 0,
+          do: tail(socket, Agents.view(socket.assigns.id).items),
+          else: socket
+
+      Agents.send_message(socket.assigns.id, text, files, socket.assigns.me)
+      {:noreply, push_event(socket, "sent", %{})}
+    end
+  end
+
+  defp rewind(socket, n) do
+    case Integer.parse(n) do
+      {n, ""} -> act(socket, Agents.rewind(socket.assigns.id, n))
+      _ -> {:noreply, socket}
+    end
   end
 
   defp act(socket, :ok), do: {:noreply, socket}
@@ -1018,7 +1058,7 @@ defmodule LoopyardWeb.AgentLive do
                   ×
                 </button>
               </div>
-              <div :for={entry <- @uploads.files.entries} class="relative">
+              <div :for={entry <- @uploads.files.entries} class="relative" data-upload-entry>
                 <.live_img_preview
                   :if={String.starts_with?(entry.client_type || "", "image/")}
                   entry={entry}
@@ -1032,6 +1072,7 @@ defmodule LoopyardWeb.AgentLive do
                   type="button"
                   phx-click="drop_file"
                   phx-value-ref={entry.ref}
+                  data-drop-name={entry.client_name}
                   class="focus-ring tap-target absolute -right-2 -top-2 h-6 w-6 rounded-full bg-neutral-900 text-meta text-white"
                   aria-label={"Remove " <> entry.client_name}
                 >
