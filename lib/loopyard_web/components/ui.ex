@@ -806,7 +806,9 @@ defmodule LoopyardWeb.UI do
   @doc "The small heading over a group of rows, in the one label voice (`.placard`), on one line however long."
   def group_label(assigns) do
     ~H"""
-    <h2 class={["placard truncate pb-1.5", !@flush && "px-3"]}>
+    <%!-- A part's name as it is written, not in capitals: set apart by its
+    weight and its quieter ink, the same in both columns and on every page. --%>
+    <h2 class={["truncate pb-1 text-meta font-semibold", quiet_class(), !@flush && "px-3"]}>
       {@label}
     </h2>
     """
