@@ -372,11 +372,14 @@ html.rail-folded [data-shell-sidebar] {
  * place, while the reader is away from the end and there is nothing to send:
  * no words, no files, not dictating. One arrow at a time: a box with a draft
  * has Send (up) and no way down beside it; an empty one, focused or not, has
- * the way down, as Send would do nothing. The arrow floating over the box is
- * never shown. When something new arrived below while away, the button
- * widens to say so. */
+ * the way down, as Send would do nothing. When something new arrived below
+ * while away, the button widens to say so. */
 [data-box-down] { display: none; }
-[data-away]:has([data-box-down]) [data-bottom]:not([data-box-down]) { display: none; }
+/* The floating one above the box gives way only while the box's own is
+ * showing. With words in the box, files on it or dictation on, Send keeps its
+ * place, so the floating one is the way down (it was hidden then too, and
+ * there was no way to the latest while typing or dictating). */
+[data-away]:has([data-dropbox]:not([data-files]):not([data-dictating]) textarea:placeholder-shown) [data-bottom]:not([data-box-down]) { display: none; }
 [data-away] [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) [data-box-down] { display: inline-flex; }
 [data-away] [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) button[type="submit"] { display: none; }
 [data-fresh-label] { display: none; }
