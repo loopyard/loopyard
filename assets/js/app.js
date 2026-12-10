@@ -697,74 +697,18 @@ liveSocket.socket.onMessage(({event, payload}) => {
 liveSocket.connect()
 window.liveSocket = liveSocket
 
-// A row of things to swipe through (`#look`) opens on the one asked for.
-addEventListener("loopyard:show", e => e.target.scrollIntoView({inline: "center", block: "nearest"}))
-// With a pointer or keys there is no swiping: its arrows, and the arrow
-// keys, go one along; Escape closes it.
-const lookStep = step => {
-  const look = document.getElementById("look")
-  if (look) look.scrollBy({left: step * look.clientWidth, behavior: "smooth"})
-}
-addEventListener("click", e => {
-  const b = e.target.closest?.("[data-look-step]")
-  if (b) lookStep(Number(b.dataset.lookStep))
-  const dot = e.target.closest?.("[data-look-to]")
-  if (dot) document.getElementById(dot.dataset.lookTo)?.scrollIntoView({inline: "center", block: "nearest", behavior: "smooth"})
-})
-// Where the row is: its arrows go at the end they lead to, and the dot of
-// the slide in view is lit.
-const lookMark = () => {
-  const look = document.getElementById("look")
-  if (!look) return
-  const end = look.scrollWidth - look.clientWidth
-  document.querySelectorAll("[data-look-step]").forEach(b => {
-    b.disabled = Number(b.dataset.lookStep) < 0 ? look.scrollLeft < 8 : look.scrollLeft > end - 8
-  })
-  const mid = look.getBoundingClientRect().left + look.clientWidth / 2
-  document.querySelectorAll("[data-look-to]").forEach(dot => {
-    const r = document.getElementById(dot.dataset.lookTo)?.getBoundingClientRect()
-    dot.setAttribute("aria-current", !!r && r.left <= mid && mid < r.right)
-  })
-}
-addEventListener("scroll", e => { if (e.target.id === "look") lookMark() }, true)
-addEventListener("loopyard:show", () => requestAnimationFrame(lookMark))
-addEventListener("resize", lookMark)
-addEventListener("phx:page-loading-stop", () => requestAnimationFrame(lookMark))
+// Escape closes a turn or a picture opened over the conversation.
 addEventListener("keydown", e => {
   if (!document.getElementById("look") || e.target.closest?.("input, textarea, select, [contenteditable]")) return
-  if (e.metaKey || e.ctrlKey || e.altKey) return
-  if (e.key === "ArrowLeft") lookStep(-1)
-  else if (e.key === "ArrowRight") lookStep(1)
-  else if (e.key === "Escape") document.getElementById("close-turn")?.click()
+  if (e.key === "Escape" && !(e.metaKey || e.ctrlKey || e.altKey)) document.getElementById("close-turn")?.click()
 })
 
 // The app's window has Share and Open in browser in its toolbar: each clicks
-// the same control of the slide in view (a picture is shared as the file).
+// the page's own (a picture is shared as the file).
 addEventListener("click", e => {
-  const b = e.target.closest?.("[data-look-do]"), row = document.getElementById("look")
-  if (!b || !row) return
-  const mid = row.getBoundingClientRect().left + row.clientWidth / 2
-  const slide = [...row.querySelectorAll("[data-slide]")].find(s => {
-    const r = s.getBoundingClientRect()
-    return r.left <= mid && mid < r.right
-  })
-  slide?.querySelector(b.dataset.lookDo === "share" ? "[data-slide-share]" : "[data-slide-browser]")?.click()
+  const b = e.target.closest?.("[data-look-do]")
+  if (b) document.querySelector(b.dataset.lookDo === "share" ? "#look [data-slide-share]" : "#look [data-slide-browser]")?.click()
 })
-
-// Share (`data-share`) sends the picture in view: the row is swiped without
-// the server hearing of it, so the link is pointed there as it is clicked.
-addEventListener("click", e => {
-  const a = e.target.closest("a[data-share]"), row = document.getElementById("look")
-  if (!a || !row) return
-  const mid = row.getBoundingClientRect().left + row.clientWidth / 2
-  const slide = [...row.querySelectorAll("[data-slide]")].find(s => {
-    const r = s.getBoundingClientRect()
-    return r.left <= mid && mid < r.right
-  })
-  const img = slide && slide.querySelector("[data-zoom] img")
-  if (img) a.href = img.src
-  else e.preventDefault()
-}, true)
 
 // A picture is made larger where it stands (`data-zoom`): two fingers, a
 // trackpad's pinch, or two clicks. Its size is its layout, so moving over it

@@ -221,9 +221,6 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
  * The agents are the screen to the left there (`UI.drawer_tab`). A browser
  * sets no such class, so none of this applies there. */
 .shell-native [data-shell-chrome] { display: none; }
-/* A row swiped through shows no scrollbar under it. */
-.strip { scrollbar-width: none; }
-.strip::-webkit-scrollbar { display: none; }
 .shell-native .pt-bar {
   padding-top: var(--safe-top);
   scroll-padding-top: var(--safe-top);

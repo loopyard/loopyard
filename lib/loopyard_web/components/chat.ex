@@ -22,6 +22,11 @@ defmodule LoopyardWeb.Chat do
     doc:
       "how the native app opens a step's page (`data-shell`): `sheet` from the agent, as its Running now does; nothing from inside a step, which is a sheet already and opens the next in its place"
 
+  attr :pictures, :string,
+    default: "window",
+    doc:
+      "how the native app opens a picture (`data-shell`): `preview` where it shows files itself (Quick Look), else a window on the picture's page"
+
   slot :inner_block, doc: "what to say while there is nothing"
 
   @doc "A run of items, newest last, kept up to date in place."
@@ -45,6 +50,7 @@ defmodule LoopyardWeb.Chat do
           open={@open}
           there={@there}
           step={@step}
+          pictures={@pictures}
           at={@link && "#{@base}/items/#{String.replace_prefix(dom_id, "i-", "")}"}
         />
       </div>
@@ -63,6 +69,7 @@ defmodule LoopyardWeb.Chat do
   attr :at, :any, default: nil, doc: "this item's own address, when it is to link to itself"
   attr :there, :any, default: nil, doc: "where the agent's localhost is: see `Markdown.to_html/2`"
   attr :step, :string, default: nil, doc: "how the native app opens a step's page"
+  attr :pictures, :string, default: "window", doc: "how the native app opens a picture"
 
   def item(%{item: %{kind: :user}} = assigns) do
     ~H"""
@@ -74,7 +81,7 @@ defmodule LoopyardWeb.Chat do
         {@item.by}
       </p>
       <p :if={@item.text != ""} class="whitespace-pre-wrap break-words text-body">{@item.text}</p>
-      <.images images={@item.images} base={@base} />
+      <.images images={@item.images} base={@base} shell={@pictures} />
       <.files files={@item[:files] || []} base={@base} />
       <%!-- Not with Claude yet: it goes when the turn ends, unless taken back. --%>
       <div :if={@item[:waiting]} class="flex flex-wrap items-center gap-2 pt-2">
@@ -152,7 +159,7 @@ defmodule LoopyardWeb.Chat do
         <span class="flex-none text-brand-iris dark:text-brand-iris-bright">Open ›</span>
       </.link>
       <%!-- What the steps made, together: one grid, not a picture a step. --%>
-      <.images images={Enum.flat_map(@item.steps, & &1.images)} base={@base} />
+      <.images images={Enum.flat_map(@item.steps, & &1.images)} base={@base} shell={@pictures} />
     </div>
     """
   end
@@ -199,7 +206,7 @@ defmodule LoopyardWeb.Chat do
         </span>
         <span class="flex-none text-brand-iris dark:text-brand-iris-bright">Open ›</span>
       </.link>
-      <.images images={@item.images} base={@base} />
+      <.images images={@item.images} base={@base} shell={@pictures} />
     </div>
     """
   end
@@ -336,6 +343,7 @@ defmodule LoopyardWeb.Chat do
 
   attr :images, :list, required: true
   attr :base, :string, required: true
+  attr :shell, :string, default: "window"
 
   # A picture is drawn from a copy the size the screen needs (`srcset`: the
   # browser asks, `ArtifactController` makes it once), never the original,
@@ -344,8 +352,9 @@ defmodule LoopyardWeb.Chat do
   # Pictures stand as they are, with no frame: a screenshot brings its own
   # edge. One is shown whole, no taller than a few lines of the conversation.
   # Several are packed into a grid of equal squares, each cut to fill its
-  # own, so five of them are still one message; each opens whole, in the row
-  # of what happened (`/pictures/:sha`), where a swipe goes through them.
+  # own, so five of them are still one message; each opens whole, at a page
+  # of its own (`/pictures/:sha`). The app shows the file itself, in the
+  # system's viewer, with the page's other pictures beside it (`preview`).
   defp images(assigns) do
     assigns = assign(assigns, :grid, match?([_, _ | _], assigns.images))
 
@@ -358,7 +367,7 @@ defmodule LoopyardWeb.Chat do
       <.link
         :for={image <- @images}
         patch={"#{@base}/pictures/#{image.sha}"}
-        data-shell="window"
+        data-shell={@shell}
         data-shell-share={"#{@base}/artifacts/#{image.sha}"}
         class={["focus-ring block rounded-lg", @grid && "aspect-square"]}
       >

@@ -650,8 +650,9 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, "#turn [data-kind=user]", "shot please")
     assert has_element?(view, "#turn [data-kind=tool] details", "Read")
     assert has_element?(view, "#turn [data-kind=text]", "here is the screenshot")
-    # It is one of a row to swipe through: what happened, turn by turn.
-    assert has_element?(view, ~s(#look.snap-x section[data-slide="turn"] #turn))
+    # It is a page of that turn alone: nothing to swipe or step through.
+    assert has_element?(view, ~s(#look section[data-slide="turn"] #turn))
+    refute has_element?(view, "[data-look-step]")
 
     # Opened at its address it is the same, and it closes back to the agent.
     {:ok, direct, _html} = live(conn, path)
@@ -660,8 +661,7 @@ defmodule LoopyardWeb.PagesTest do
     assert_patch(direct, ~p"/agents/#{agent.id}")
     refute has_element?(direct, "#detail")
 
-    # A picture opens in the same row, as a sheet in the app, beside the
-    # turn that made it.
+    # A picture opens at a page of its own.
     [_, sha] = Regex.run(~r|/agents/#{agent.id}/pictures/([0-9a-f]{64})|, render(direct))
     picture = ~p"/agents/#{agent.id}/pictures/#{sha}"
 
@@ -692,7 +692,8 @@ defmodule LoopyardWeb.PagesTest do
              ~s(#share-picture[data-share][download][href="/agents/#{agent.id}/artifacts/#{sha}"])
            )
 
-    assert has_element?(direct, ~s(#look section[data-slide="turn"]))
+    # The picture alone: not the turn that made it beside it.
+    refute has_element?(direct, ~s(#look section[data-slide="turn"]))
 
     # The app opens it as a sheet, a page that shows only this: the
     # conversation under it is not drawn there, and is when the page is led to it.
@@ -720,10 +721,26 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(window, ~s([data-shell-item="sidebar"]))
     refute has_element?(window, ~s([data-shell-item="inspector"]))
 
-    # It is a row to move along, not a browser: no steps in the toolbar.
+    # Nothing to step through: one thing, in a window of its own.
     refute has_element?(window, ~s([data-shell-item="earlier"]))
-    assert has_element?(window, ~s(button[data-look-step="1"]))
-    assert has_element?(window, ~s(nav button[data-look-to="p-#{sha}"]))
+    refute has_element?(window, "[data-look-step]")
+
+    agent_page = String.replace(picture, ~r|/pictures/.*|, "")
+
+    # An app that shows files itself (Quick Look) is handed the picture's
+    # file; an older one, and a browser, the picture's page.
+    {:ok, looks, _html} =
+      live(put_req_header(app, "user-agent", "Mozilla/5.0 LoopyardShell/65"), agent_page)
+
+    assert has_element?(
+             looks,
+             ~s|#items a[href="#{picture}"][data-shell="preview"][data-shell-share="/agents/#{agent.id}/artifacts/#{sha}"]|
+           )
+
+    {:ok, before, _html} =
+      live(put_req_header(app, "user-agent", "Mozilla/5.0 LoopyardShell/64"), agent_page)
+
+    assert has_element?(before, ~s|#items a[href="#{picture}"][data-shell="window"]|)
 
     for item <- ["share", "browser"] do
       assert has_element?(
@@ -742,7 +759,6 @@ defmodule LoopyardWeb.PagesTest do
     # The app's wide window: its toolbar shows and hides the two columns and
     # makes a new agent, by clicking what the page marks for it. A build
     # that would draw the plus on a phone's bar too is not given it.
-    agent_page = String.replace(picture, ~r|/pictures/.*|, "")
     newer = put_req_header(app, "user-agent", "Mozilla/5.0 LoopyardShell/25")
     {:ok, wide, _html} = live(newer, agent_page)
 

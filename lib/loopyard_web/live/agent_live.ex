@@ -38,6 +38,9 @@ defmodule LoopyardWeb.AgentLive do
             id: id,
             panel: false,
             wide_plus: LoopyardWeb.Shell.wide_items?(socket),
+            # The app shows a picture itself (Quick Look); one that cannot
+            # yet is given the picture's page, in a window.
+            pictures: if(LoopyardWeb.Shell.previews?(socket), do: "preview", else: "window"),
             # In the native app + and the model open sheets the app draws
             # (`AttachLive`, `ModelLive`); in a browser, menus over the box.
             # Off until they are walked on a real phone and Mac: on 0.15–0.17
@@ -134,15 +137,10 @@ defmodule LoopyardWeb.AgentLive do
     {:noreply, if(at, do: push_event(socket, "at", %{id: at}), else: socket)}
   end
 
-  # What happened, as a row to swipe through: each turn (a person's message
-  # and all that followed it, up to the next) and each picture, in the order
-  # they came. A picture a person sent stands before their turn; one a step
-  # made, after it. Only the ones around the one opened are drawn, however
-  # long the conversation is; the row's ends lead on.
-  @around 6
-
+  # A turn (a person's message and all that followed it, up to the next) or
+  # a picture, at its own address: a page that shows it alone.
   defp look(id, {kind, key} = at) when is_binary(key) do
-    slides =
+    slide =
       Agents.view(id).items
       |> Enum.reject(&(&1[:waiting] || &1[:gone]))
       |> Enum.chunk_while([], &turn_chunk/2, fn
@@ -150,26 +148,12 @@ defmodule LoopyardWeb.AgentLive do
         turn -> {:cont, Enum.reverse(turn), []}
       end)
       |> Enum.flat_map(&slides/1)
-      |> Enum.uniq_by(& &1.id)
-
-    here =
-      Enum.find_index(slides, fn
+      |> Enum.find(fn
         %{kind: :turn, keys: keys} -> kind == :turn and key in keys
         %{kind: :picture, sha: sha} -> kind == :picture and sha == key
       end)
 
-    if here do
-      from = max(here - @around, 0)
-      shown = Enum.slice(slides, from, 2 * @around + 1)
-
-      %{
-        at: at,
-        here: Enum.at(slides, here).id,
-        slides: shown,
-        earlier: from > 0 && Enum.at(slides, from - 1),
-        later: Enum.at(slides, from + length(shown))
-      }
-    end
+    slide && %{at: at, here: slide.id, slides: [slide]}
   end
 
   defp look(_id, _at), do: nil
@@ -197,8 +181,7 @@ defmodule LoopyardWeb.AgentLive do
   defp slide_path(id, %{kind: :turn, keys: [key | _]}), do: ~p"/agents/#{id}/turns/#{key}"
   defp slide_path(id, %{kind: :picture, sha: sha}), do: ~p"/agents/#{id}/pictures/#{sha}"
 
-  # The conversation moved while the row is open: it is read again, at the
-  # same place.
+  # The conversation moved while it is open: it is read again.
   defp look_changed(%{assigns: %{look: %{at: at} = look}} = socket),
     do: assign(socket, look: look(socket.assigns.id, at) || look)
 
@@ -869,118 +852,57 @@ defmodule LoopyardWeb.AgentLive do
             <.line_icon name={:cross} class="h-6 w-6" weight="1.7" />
           </.link>
         </div>
-        <%!-- A row to swipe through: the one opened first, its neighbours to
-        either side. The browser's own scroll snapping does the swiping. --%>
-        <div class="relative flex min-h-0 flex-1">
-          <div
-            id="look"
-            class="strip flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overscroll-x-contain"
+        <div id="look" class="flex min-h-0 flex-1 flex-col">
+          <section
+            :for={slide <- @look.slides}
+            id={slide.id}
+            data-slide={slide.kind}
+            class="min-h-0 w-full flex-1 overflow-y-auto overscroll-y-contain"
           >
-            <.strip_end :if={@look.earlier} to={slide_path(@id, @look.earlier)} label="Earlier" />
-            <section
-              :for={slide <- @look.slides}
-              id={slide.id}
-              data-slide={slide.kind}
-              phx-mounted={slide.id == @look.here && JS.dispatch("loopyard:show")}
-              class="w-full flex-none snap-center snap-always overflow-y-auto overscroll-y-contain"
-            >
-              <%!-- A page of its own, at an address that stays: shared as a
+            <%!-- A page of its own, at an address that stays: shared as a
             link, or opened in the browser. --%>
-              <.link_to_share
-                id={"share-" <> slide.id}
-                url={@origin <> slide_path(@id, slide)}
-                app={@alone}
-                picture={slide.kind == :picture && ~p"/agents/#{@id}/artifacts/#{slide.sha}"}
-              />
-              <%!-- A picture alone, to look at: pinched larger and dragged about
+            <.link_to_share
+              id={"share-" <> slide.id}
+              url={@origin <> slide_path(@id, slide)}
+              app={@alone}
+              picture={slide.kind == :picture && ~p"/agents/#{@id}/artifacts/#{slide.sha}"}
+            />
+            <%!-- A picture alone, to look at: pinched larger and dragged about
             (`data-zoom`). Its size is its layout, so moving over it is the
             browser's own scrolling. --%>
-              <div
-                :if={slide.kind == :picture}
-                data-zoom
-                class="flex h-full touch-pan-x touch-pan-y overflow-auto p-3"
-              >
-                <img
-                  src={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
-                  alt="Image from the conversation"
-                  class="m-auto max-h-full max-w-full rounded-lg object-contain ring-1 ring-black/10 dark:ring-white/10"
+            <div
+              :if={slide.kind == :picture}
+              data-zoom
+              class="flex h-full touch-pan-x touch-pan-y overflow-auto p-3"
+            >
+              <img
+                src={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
+                alt="Image from the conversation"
+                class="m-auto max-h-full max-w-full rounded-lg object-contain ring-1 ring-black/10 dark:ring-white/10"
+              />
+            </div>
+            <%!-- Every step, drawn as itself. Ids differ from the conversation's,
+            which holds the same items stacked. --%>
+            <div
+              :if={slide.kind == :turn}
+              id={slide.id == @look.here && "turn"}
+              class={[
+                "mx-auto w-full max-w-3xl space-y-4 px-5 pb-6",
+                if(@alone, do: "pt-4", else: "pt-1")
+              ]}
+            >
+              <div :for={item <- slide.items} id={"turn-" <> dom_id(item)} data-kind={item.kind}>
+                <.item
+                  item={item}
+                  base={~p"/agents/#{@id}"}
+                  accounts={@accounts}
+                  there={there(@origin, @ports)}
+                  pictures={@pictures}
+                  at={~p"/agents/#{@id}/items/#{key(item)}"}
                 />
               </div>
-              <%!-- Every step, drawn as itself. Ids differ from the conversation's,
-            which holds the same items stacked. --%>
-              <div
-                :if={slide.kind == :turn}
-                id={slide.id == @look.here && "turn"}
-                class={[
-                  "mx-auto w-full max-w-3xl space-y-4 px-5 pb-6",
-                  if(@alone, do: "pt-4", else: "pt-1")
-                ]}
-              >
-                <div :for={item <- slide.items} id={"turn-" <> dom_id(item)} data-kind={item.kind}>
-                  <.item
-                    item={item}
-                    base={~p"/agents/#{@id}"}
-                    accounts={@accounts}
-                    there={there(@origin, @ports)}
-                    at={~p"/agents/#{@id}/items/#{key(item)}"}
-                  />
-                </div>
-              </div>
-            </section>
-            <.strip_end :if={@look.later} to={slide_path(@id, @look.later)} label="Later" />
-          </div>
-          <%!-- It is a row of things to move along, and says so: with a pointer
-        an arrow at either side (gone at that end; the arrow keys do the
-        same), and under it a dot for each, the one in view lit. Both follow
-        where the row is scrolled to (app.js). --%>
-          <button
-            :for={
-              {step, label, side, d} <- [
-                {"-1", "Earlier", "left-3", "M12.5 4.5 7 10l5.5 5.5"},
-                {"1", "Later", "right-3", "M7.5 4.5 13 10l-5.5 5.5"}
-              ]
-            }
-            type="button"
-            data-look-step={step}
-            aria-label={label}
-            title={label}
-            class={[
-              "focus-ring absolute top-1/2 z-10 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full shadow-md ring-1 ring-black/10 transition-opacity disabled:pointer-events-none disabled:opacity-0 md:flex dark:ring-white/10",
-              side,
-              glass_class()
-            ]}
-          >
-            <svg
-              class="h-5 w-5"
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d={d} />
-            </svg>
-          </button>
-          <nav
-            :if={length(@look.slides) in 2..15}
-            aria-label="Along the row"
-            class={[
-              "absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-full px-2 shadow-md ring-1 ring-black/10 dark:ring-white/10",
-              glass_class()
-            ]}
-          >
-            <button
-              :for={{slide, index} <- Enum.with_index(@look.slides, 1)}
-              type="button"
-              data-look-to={slide.id}
-              aria-label={"#{index} of #{length(@look.slides)}"}
-              class="group flex h-6 w-4 items-center justify-center"
-            >
-              <span class="h-1.5 w-1.5 rounded-full bg-current opacity-25 transition-opacity group-aria-[current=true]:opacity-100"></span>
-            </button>
-          </nav>
+            </div>
+          </section>
         </div>
       </:detail>
       <:side :if={@live_action != :chat and not @alone}>
@@ -1020,6 +942,7 @@ defmodule LoopyardWeb.AgentLive do
         base={~p"/agents/#{@id}"}
         link
         step="sheet"
+        pictures={@pictures}
         accounts={@accounts}
         open={@open}
         there={there(@origin, @ports)}
@@ -2334,24 +2257,6 @@ defmodule LoopyardWeb.AgentLive do
         <.line_icon name={:browser} class="h-6 w-6" weight="1.7" />
       </a>
     </div>
-    """
-  end
-
-  attr :to, :string, required: true
-  attr :label, :string, required: true
-
-  # Where the row goes on: a tap draws the next stretch of it.
-  defp strip_end(assigns) do
-    ~H"""
-    <.link
-      patch={@to}
-      class={[
-        "focus-ring flex w-24 flex-none snap-center items-center justify-center text-meta",
-        quiet_class()
-      ]}
-    >
-      {@label}
-    </.link>
     """
   end
 end
