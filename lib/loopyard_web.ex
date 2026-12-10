@@ -44,6 +44,7 @@ defmodule LoopyardWeb do
       import LoopyardWeb.UI.Rail
       import LoopyardWeb.UI.Words
       import LoopyardWeb.UI.Panel
+      import LoopyardWeb.UI.Graph
       alias Phoenix.LiveView.JS
       unquote(verified_routes())
     end

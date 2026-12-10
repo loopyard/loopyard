@@ -10,9 +10,10 @@ defmodule LoopyardWeb.UI.Rail do
   import LoopyardWeb.UI, only: [icon_link: 1]
 
   import LoopyardWeb.UI.Display,
-    only: [gear_icon: 1, week_used: 1, week_used_share: 1, week_stack: 1]
+    only: [gear_icon: 1, week_used: 1, week_used_share: 1, week_tone: 1]
 
   import LoopyardWeb.UI.Look
+  import LoopyardWeb.UI.Graph
 
   alias LoopyardWeb.Presence
 
@@ -94,7 +95,13 @@ defmodule LoopyardWeb.UI.Rail do
         >
           <.usage_icon kind="Inference" />
           <span class="sr-only">Inference this week</span>
-          <.week_stack accounts={@accounts} class="min-w-0 flex-1" />
+          <.fill
+            used={week_used_share(@accounts)}
+            look={:vivid}
+            tone={week_tone(@accounts)}
+            label="The week used across the accounts"
+            class="min-w-0 flex-1"
+          />
           <span class="w-9 flex-none text-right text-meta tabular-nums">
             {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
           </span>
@@ -329,28 +336,17 @@ defmodule LoopyardWeb.UI.Rail do
   # work, not the page's. Nothing is drawn for an agent quiet all ten.
   defp activity(assigns) do
     top = max(Enum.max(assigns.steps, fn -> 0 end), 6)
-    assigns = assign(assigns, top: top, count: length(assigns.steps))
+    assigns = assign(assigns, bars: Enum.map(assigns.steps, &(min(&1, top) / top)))
 
     ~H"""
-    <span
+    <.spark
       :if={Enum.any?(@steps, &(&1 > 0))}
-      class="flex h-5 w-8 flex-none items-end gap-px"
-      role="img"
-      aria-label={"#{Enum.sum(@steps)} steps in the last ten minutes"}
-    >
-      <span
-        :for={{n, i} <- Enum.with_index(@steps)}
-        class={[
-          "w-0.5 flex-1 rounded-sm",
-          if(n > 0,
-            do: "bg-brand-iris/70 dark:bg-brand-iris-bright/70",
-            else: "bg-black/10 dark:bg-white/10"
-          ),
-          (@live and i == @count - 1 and n > 0) && "activity-now"
-        ]}
-        style={"height: #{max(2, round(min(n, @top) / @top * 20))}px"}
-      ></span>
-    </span>
+      bars={@bars}
+      look={:vivid}
+      live={@live}
+      label={"#{Enum.sum(@steps)} steps in the last ten minutes"}
+      class="h-5 w-8 flex-none"
+    />
     """
   end
 

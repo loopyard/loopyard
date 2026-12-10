@@ -406,13 +406,6 @@ html.rail-folded [data-shell-sidebar] {
   .phx-drop-target-active [data-dropbox]::before { color: #a78bfa; }
 }
 
-/* A gauge: a bar marked in tenths. The marks are cut out of the bar and its
- * track alike, so they show whatever lies behind. */
-.gauge {
-  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0, #000 calc(10% - 2px), transparent calc(10% - 2px), transparent 10%);
-  mask-image: repeating-linear-gradient(90deg, #000 0, #000 calc(10% - 2px), transparent calc(10% - 2px), transparent 10%);
-}
-
 /* A command still running: a block cursor after what it has printed. */
 .terminal-cursor {
   display: inline-block;
@@ -480,6 +473,14 @@ html.rail-folded [data-shell-sidebar] {
 }
 @media (max-width: 767px) and (pointer: coarse) and (prefers-color-scheme: dark) {
   #composer { background-image: linear-gradient(to bottom, transparent, theme('colors.brand.ink') 1.5rem); }
+}
+
+/* A calm graph (ui/graph.ex) is grey, and in colour only under a pointer
+ * resting on it or on the row it is in. Where there is no pointer it stays
+ * grey: its figure says the rest. An exceptional one is never made calm. */
+.graph-calm { filter: grayscale(1); transition: filter 200ms ease; }
+@media (hover: hover) {
+  .graph-calm:hover, .graph-host:hover .graph-calm { filter: none; }
 }
 
 /* The newest minute of an agent's activity bars breathes while it works:

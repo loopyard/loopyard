@@ -10,6 +10,7 @@ defmodule LoopyardWeb.UI.Display do
 
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Words
+  import LoopyardWeb.UI.Graph
 
   # --- grids of tiles ---
 
@@ -473,25 +474,18 @@ defmodule LoopyardWeb.UI.Display do
   attr :label, :string, required: true, doc: "what it measures, for a reader"
   attr :class, :any, default: nil, doc: "where it sits: margin only"
 
-  @doc "A gauge: a bar marked in tenths, filled as far as a thing is full."
+  @doc "A gauge: how full a thing is, as the app's one fill (`LoopyardWeb.UI.Graph.fill/1`)."
   def gauge(assigns) do
     ~H"""
-    <div
-      class={["gauge h-1.5 overflow-hidden bg-black/10 dark:bg-white/15", @class]}
-      role="meter"
-      aria-label={@label}
-      aria-valuemin="0"
-      aria-valuemax="100"
-      aria-valuenow={@used && percent(@used)}
-    >
-      <div :if={@used} class={["h-full", fill_class(@tone)]} style={"width: #{percent(@used)}%"}>
-      </div>
-    </div>
+    <.fill
+      used={@used}
+      tone={@tone in [:warn, :bad] && @tone}
+      look={:vivid}
+      label={@label}
+      class={@class}
+    />
     """
   end
-
-  defp fill_class(nil), do: "bg-neutral-500 dark:bg-neutral-400"
-  defp fill_class(tone), do: lamp_class(tone)
 
   attr :label, :string, required: true
   attr :value, :string, default: nil, doc: "the figure, at the end of the line"
@@ -537,56 +531,25 @@ defmodule LoopyardWeb.UI.Display do
   def spend_bars(assigns) do
     points = assigns.points
     top = points |> Enum.map(& &1.usd) |> Enum.max(fn -> 0 end)
-    n = max(length(points), 1)
-    step = 100 / n
     end_at = if points != [], do: List.last(points).at + 6 * 3_600_000, else: 0
 
     bars =
-      points
-      |> Enum.with_index()
-      |> Enum.map(fn {p, i} ->
-        h = if top > 0 and p.usd > 0, do: max(p.usd / top * 30, 1.5), else: 0
-
-        %{
-          x: i * step + step * 0.15,
-          w: step * 0.7,
-          h: h,
-          title: "#{stretch_name(p.at, end_at)}: #{money(p.usd)}"
-        }
-      end)
+      for p <- points,
+          do: %{
+            h: if(top > 0, do: p.usd / top, else: 0),
+            title: "#{stretch_name(p.at, end_at)}: #{money(p.usd)}"
+          }
 
     assigns = assign(assigns, bars: bars)
 
     ~H"""
-    <svg
-      viewBox="0 0 100 32"
-      preserveAspectRatio="none"
-      role="img"
-      aria-label={@label}
-      class={["block h-8 w-full overflow-visible", tone_class(:live), @class]}
+    <.spark
+      bars={@bars}
+      look={:vivid}
+      label={@label}
+      class={["h-8 w-full", @class]}
       data-spend-bars
-    >
-      <line
-        x1="0"
-        y1="31.5"
-        x2="100"
-        y2="31.5"
-        class="stroke-black/10 dark:stroke-white/15"
-        stroke-width="1"
-        vector-effect="non-scaling-stroke"
-      />
-      <rect
-        :for={bar <- @bars}
-        :if={bar.h > 0}
-        x={bar.x}
-        y={32 - bar.h}
-        width={bar.w}
-        height={bar.h}
-        fill="currentColor"
-      >
-        <title>{bar.title}</title>
-      </rect>
-    </svg>
+    />
     """
   end
 
@@ -638,20 +601,13 @@ defmodule LoopyardWeb.UI.Display do
           {percent(@window.used)}%
         </span>
       </p>
-      <div
-        class="mt-1 h-1.5 overflow-hidden bg-black/10 dark:bg-white/15"
-        role="meter"
-        aria-label={window_name(@window.name) <> " used"}
-        aria-valuemin="0"
-        aria-valuemax="100"
-        aria-valuenow={percent(@window.used)}
-      >
-        <div
-          class="h-full bg-neutral-500 dark:bg-neutral-400"
-          style={"width: #{min(percent(@window.used), 100)}%"}
-        >
-        </div>
-      </div>
+      <.fill
+        used={@window.used}
+        tone={window_alarm(@window)}
+        look={:vivid}
+        label={window_name(@window.name) <> " used"}
+        class="mt-1"
+      />
     </div>
     """
   end
@@ -805,7 +761,7 @@ defmodule LoopyardWeb.UI.Display do
           fill="none"
           stroke-width="3.5"
           pathLength="100"
-          class="stroke-neutral-500 transition-[stroke-dasharray] duration-700 dark:stroke-neutral-300"
+          class="stroke-brand-iris transition-[stroke-dasharray] duration-700 dark:stroke-brand-iris-bright"
           stroke-dasharray={"#{fmt(arc.fill)} #{fmt(100 - arc.fill)}"}
           stroke-dashoffset={fmt(-arc.start)}
         />
@@ -824,64 +780,43 @@ defmodule LoopyardWeb.UI.Display do
   attr :class, :any, default: nil
 
   @doc """
-  The week across the accounts as one calm bar: what is used, then what is
-  left, each split into one box per account (`Personal: 77% used`). Used is
-  the stronger shade, left the lighter one; no warning colours, the figure
-  beside it says how far along it is.
+  The week across the accounts as one fill: how much of it is used, the
+  accounts averaged. In colour only when that is exceptional (`week_tone/1`).
   """
   def week_stack(assigns) do
-    parts = pool_parts(assigns.accounts)
-    count = max(length(parts), 1)
-    name = fn part -> part.account.name end
-
-    used =
-      for part <- parts,
-          (part.used || 0) > 0,
-          do: %{
-            width: part.used / count * 100,
-            title: "#{name.(part)}: #{percent(part.used)}% of its week used"
-          }
-
-    left =
-      for part <- parts,
-          (part.used || 0) < 1,
-          do: %{
-            width: (1 - (part.used || 0)) / count * 100,
-            title:
-              if(part.used,
-                do: "#{name.(part)}: #{100 - percent(part.used)}% of its week left",
-                else: "#{name.(part)}: not read yet"
-              )
-          }
-
-    share = week_used_share(assigns.accounts)
-    assigns = assign(assigns, used: used, left: left, share: share && percent(share))
+    assigns =
+      assign(assigns, share: week_used_share(assigns.accounts), tone: week_tone(assigns.accounts))
 
     ~H"""
-    <div
-      class={["flex h-1.5 gap-px overflow-hidden", @class]}
-      role="meter"
-      aria-valuemin="0"
-      aria-valuemax="100"
-      aria-valuenow={@share}
-      aria-label={"The week used across accounts: " <> Enum.map_join(@used ++ @left, ", ", & &1.title)}
-    >
-      <div
-        :for={box <- @used}
-        title={box.title}
-        class="h-full bg-neutral-500 dark:bg-neutral-400"
-        style={"flex: 0 0 calc(#{Float.round(box.width * 1.0, 2)}% - 1px)"}
-      >
-      </div>
-      <div
-        :for={box <- @left}
-        title={box.title}
-        class="h-full bg-black/10 dark:bg-white/15"
-        style={"flex: 0 0 calc(#{Float.round(box.width * 1.0, 2)}% - 1px)"}
-      >
-      </div>
-    </div>
+    <.fill
+      used={@share}
+      tone={@tone}
+      look={:vivid}
+      label={"The week used across accounts: " <> (week_used(@accounts) || "not read yet")}
+      class={@class}
+    />
     """
+  end
+
+  @doc "The week across the accounts, as a tone only when exceptional: every account out, or nine tenths gone."
+  def week_tone(accounts) do
+    parts = pool_parts(accounts)
+    share = week_used_share(accounts)
+
+    cond do
+      parts != [] and Enum.all?(parts, & &1.out) -> :bad
+      share && share >= 0.9 -> :warn
+      true -> nil
+    end
+  end
+
+  # A limit window's tone, only when exceptional: out, or nine tenths used.
+  defp window_alarm(%{used: used} = window) do
+    cond do
+      window[:status] == "rejected" or used >= 1 -> :bad
+      used >= 0.9 -> :warn
+      true -> nil
+    end
   end
 
   attr :accounts, :list, required: true, doc: "every account there is"
@@ -1088,7 +1023,7 @@ defmodule LoopyardWeb.UI.Display do
     <div>
       <div
         :if={@whole > 0}
-        class="flex h-3 gap-0.5 overflow-hidden rounded-sm bg-black/10 dark:bg-white/15"
+        class="flex h-2 gap-px overflow-hidden rounded-full bg-black/10 dark:bg-white/15"
         role="img"
         aria-label={@label}
       >
@@ -1101,7 +1036,7 @@ defmodule LoopyardWeb.UI.Display do
         </div>
         <div
           :if={@other > 0}
-          class={["h-full", fill_class(nil)]}
+          class={["h-full", "bg-neutral-400 dark:bg-neutral-500"]}
           style={"width: #{share(@other, @whole)}%"}
           title={"Everything else · #{memory(@other)}"}
         >
@@ -1115,7 +1050,7 @@ defmodule LoopyardWeb.UI.Display do
           <:trail>{memory(part.kb)}</:trail>
         </.row>
         <.row :if={@other > 0}>
-          <:icon><.swatch class={fill_class(nil)} /></:icon>
+          <:icon><.swatch class={"bg-neutral-400 dark:bg-neutral-500"} /></:icon>
           <span class={soft_class()}>Everything else on the machine</span>
           <:trail>{memory(@other)}</:trail>
         </.row>

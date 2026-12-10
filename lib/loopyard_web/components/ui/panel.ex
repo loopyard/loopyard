@@ -20,6 +20,7 @@ defmodule LoopyardWeb.UI.Panel do
   use Phoenix.Component
 
   import LoopyardWeb.UI.Look
+  import LoopyardWeb.UI.Graph
 
   # word | picture | figure
   @grid "grid grid-cols-[4.5rem_minmax(0,1fr)_4.75rem] items-center gap-x-3"
@@ -46,14 +47,12 @@ defmodule LoopyardWeb.UI.Panel do
     assigns = assign(assigns, :pop, assigns[:id] && assigns[:id] <> "-pop")
 
     ~H"""
-    <%!-- Where a pointer can rest, colour sits muted until it does: the
-    column stays calm to glance at and comes up to full when looked into. A
-    phone has no hover, so its colours are as they are. --%>
+    <%!-- Its graphs are calm (grey) until a pointer rests on their row
+    (`LoopyardWeb.UI.Graph`); an exceptional one is in colour always. --%>
     <section
       id={@id}
       class={[
-        "pt-6 first:pt-0 transition-[filter] duration-200",
-        "[@media(hover:hover)]:saturate-[.4] [@media(hover:hover)]:hover:saturate-100",
+        "pt-6 first:pt-0",
         @class
       ]}
       {@rest}
@@ -162,36 +161,8 @@ defmodule LoopyardWeb.UI.Panel do
     <.row title={@title} {@rest}>
       <dt class={["truncate", quiet_class()]}>{@label}</dt>
       <dd class="min-w-0">
-        <%!-- Bars side by side, a hair apart, filling the width whatever it
-        is, as the rail's activity is drawn. --%>
-        <span
-          :if={@bars}
-          class={["flex h-4 w-full items-end gap-px", faint_class()]}
-          aria-hidden="true"
-        >
-          <span
-            :for={h <- @bars}
-            class="min-w-0 flex-1 rounded-[1px] bg-current"
-            style={"height: max(1px, #{Float.round(h * 100, 1)}%)"}
-          ></span>
-        </span>
-        <span
-          :if={is_number(@used)}
-          class="block h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/15"
-          role="meter"
-          aria-label={@label}
-          aria-valuemin="0"
-          aria-valuemax="100"
-          aria-valuenow={round(@used * 100)}
-        >
-          <span
-            class={[
-              "block h-full rounded-full",
-              if(@tone, do: lamp_class(@tone), else: "bg-neutral-400 dark:bg-neutral-500")
-            ]}
-            style={"width: #{min(max(round(@used * 100), 0), 100)}%"}
-          ></span>
-        </span>
+        <.spark :if={@bars} bars={@bars} tone={@tone} />
+        <.fill :if={is_number(@used)} used={@used} tone={@tone} label={@label} />
       </dd>
       <dd class={["truncate text-right tabular-nums", @tone && tone_class(@tone)]}>
         {@figure || "–"}
@@ -210,7 +181,7 @@ defmodule LoopyardWeb.UI.Panel do
   # leads to where its value is changed.
   defp row(assigns) do
     ~H"""
-    <div class="col-span-3 grid grid-cols-subgrid items-center" title={@title} {@rest}>
+    <div class="graph-host col-span-3 grid grid-cols-subgrid items-center" title={@title} {@rest}>
       <.link
         :if={@navigate}
         navigate={@navigate}
