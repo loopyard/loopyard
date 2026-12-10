@@ -1,9 +1,9 @@
 defmodule LoopyardWeb.AgentVitalsLive do
   @moduledoc """
-  What an agent's process takes, beside it: the machine it is on, then CPU
-  and memory, each a line over the last half hour and its figure now. A LiveView of its own inside the agent's
+  The machine an agent is on, beside it: where on it (its path), then what
+  its process takes, CPU and memory, each a line over the last half hour and its figure now. A LiveView of its own inside the agent's
   page, so a runner's report every few seconds redraws these rows and nothing
-  else. Empty while the agent has no process up.
+  else. The path stays while no process is up.
   """
   use LoopyardWeb, :live_view
 
@@ -11,14 +11,18 @@ defmodule LoopyardWeb.AgentVitalsLive do
   alias LoopyardWeb.UI
 
   @impl true
-  def mount(_params, %{"id" => id}, socket) do
+  def mount(_params, %{"id" => id} = session, socket) do
     if connected?(socket), do: Vitals.subscribe()
-    {:ok, socket |> assign(id: id) |> look(), layout: false}
+
+    {:ok,
+     socket
+     |> assign(id: id, path: session["path"], home: session["machine"])
+     |> look(), layout: false}
   end
 
   defp look(socket) do
     agent = Vitals.agent(socket.assigns.id)
-    machine = agent && Machines.get(agent.machine)
+    machine = Machines.get((agent && agent.machine) || socket.assigns.home)
     up = match?(%{now: true}, agent)
     history = (agent && agent.history) || []
 
@@ -26,6 +30,7 @@ defmodule LoopyardWeb.AgentVitalsLive do
       machine: agent && agent.machine,
       up: up,
       machine_name: machine && machine.name,
+      known: agent != nil or machine != nil,
       cpu: up && UI.Vitals.core_share(agent.cpu),
       memory: up && UI.Words.memory(agent.rss_kb),
       # On a scale that starts at nothing, so a flat 20% stands clear of a
@@ -51,15 +56,24 @@ defmodule LoopyardWeb.AgentVitalsLive do
   def render(assigns) do
     ~H"""
     <.panel_group
-      :if={@up}
+      :if={@known or @path}
       label="Machine"
       identity={@machine_name}
-      navigate={~p"/agents/#{@id}/process"}
-      title="This agent's process"
+      navigate={@up && ~p"/agents/#{@id}/process"}
+      title={@up && "This agent's process"}
+      class="!pt-0"
       data-agent-vitals
     >
-      <.panel_stat label="CPU" figure={@cpu} bars={@cpu_line} title="Over the last 30 minutes" />
+      <.panel_fact :if={@path} label="Path" mono title={@path}>{@path}</.panel_fact>
       <.panel_stat
+        :if={@up}
+        label="CPU"
+        figure={@cpu}
+        bars={@cpu_line}
+        title="Over the last 30 minutes"
+      />
+      <.panel_stat
+        :if={@up}
         label="Memory"
         figure={@memory}
         bars={@memory_line}

@@ -1635,43 +1635,38 @@ defmodule LoopyardWeb.AgentLive do
         <h2 class="truncate text-title font-semibold">{@agent.name}</h2>
         <p class="pt-1"><.status status={@status} /></p>
       </div>
-      <.panel_group class="!pt-0">
-        <.panel_fact label="Folder" mono title={Agents.full_folder(@agent)}>
+      <%!-- The machine it runs on, and where on it (its path), then what its
+      process takes now: redrawn on its own (AgentVitalsLive). In the panel,
+      the path alone. --%>
+      <.panel_group :if={@at == "panel"} class="!pt-0">
+        <.panel_fact label="Path" mono title={Agents.full_folder(@agent)}>
           {Agents.full_folder(@agent)}
         </.panel_fact>
-        <.panel_fact
-          :if={@at != "panel"}
-          label="Model"
-          navigate={~p"/agents/#{@id}/model"}
-          data-runs-on
-        >
-          {model_label(@models, @agent.model, @model_now)}<span :if={@agent.effort || @effort_now}> · {effort_label(
-            @agent.effort,
-            @effort_now
-          )}</span>
-        </.panel_fact>
       </.panel_group>
-      <%!-- What its process takes now, redrawn on its own (AgentVitalsLive). --%>
       {@socket && @at != "panel" &&
         live_render(@socket, LoopyardWeb.AgentVitalsLive,
           id: "agent-vitals-" <> @id,
-          session: %{"id" => @id},
-          container: {:div, class: "pt-6 empty:hidden"}
+          session: %{
+            "id" => @id,
+            "path" => Agents.full_folder(@agent),
+            "machine" => @agent.machine_id
+          },
+          container: {:div, class: "empty:hidden"}
         )}
       <%!-- What it draws on: the account, named on the group's line, opens
       every account, where the agent is moved. Beside the conversation on a
       wide screen; in the panel only where there is no right column. --%>
       <.panel_group
-        :if={@account}
+        :if={@account || @at != "panel"}
         id={"inference-" <> @at}
         label="Inference"
-        identity={moving_words(@account, @accounts, @status[:moving])}
-        navigate={~p"/agents/#{@id}/account"}
+        identity={@account && moving_words(@account, @accounts, @status[:moving])}
+        navigate={@account && ~p"/agents/#{@id}/account"}
         shell="sheet"
         title="Every account, and moving this agent"
-        class={@at == "panel" && !@lone && "xl:hidden"}
+        class={["pt-6", @at == "panel" && !@lone && "xl:hidden"]}
       >
-        <:popover>
+        <:popover :if={@account}>
           <.account_choices
             label="Move this agent to"
             rows={@choices}
@@ -1683,6 +1678,27 @@ defmodule LoopyardWeb.AgentLive do
             It finishes its thought, then carries on there.
           </p>
         </:popover>
+        <%!-- The model it thinks with, and how hard: a menu in place, the
+        same one the message box opens. --%>
+        <.panel_fact
+          :if={@at != "panel"}
+          label="Model"
+          popover={"model-" <> @at <> "-pop"}
+          data-runs-on
+        >
+          {model_label(@models, @agent.model, @model_now)}<span :if={@agent.effort || @effort_now}> · {effort_label(
+            @agent.effort,
+            @effort_now
+          )}</span>
+        </.panel_fact>
+        <.model_menu
+          :if={@at != "panel"}
+          id={"model-" <> @at <> "-pop"}
+          models={@models}
+          agent={@agent}
+          model={chosen(@models, @agent.model, @model_now)}
+          effort={@agent.effort || @effort_now}
+        />
         <.panel_stat
           :for={window <- windows_in_order(@windows)}
           label={first_up(window_name(window.name))}
@@ -2128,16 +2144,13 @@ defmodule LoopyardWeb.AgentLive do
       <span class="truncate">{using(@models, @agent, @model_now, @effort_now)}</span>
       <.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
     </a>
-    <div
-      class={["relative mr-auto min-w-0", @app && "max-md:!hidden"]}
-      phx-click-away={JS.hide(to: "#using-menu")}
-    >
+    <div class={["mr-auto min-w-0", @app && "max-md:!hidden"]}>
       <button
         type="button"
         id="using"
         aria-haspopup="menu"
-        aria-controls="using-menu"
-        phx-click={JS.toggle(to: "#using-menu")}
+        popovertarget="using-menu"
+        style="anchor-name: --using-menu"
         title="Model and effort"
         class={[
           "focus-ring flex min-h-11 min-w-0 items-center gap-1 rounded-full px-3 text-meta",
@@ -2148,35 +2161,56 @@ defmodule LoopyardWeb.AgentLive do
         <span class="truncate">{using(@models, @agent, @model_now, @effort_now)}</span>
         <.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
       </button>
-      <div
-        id="using-menu"
-        role="menu"
-        phx-window-keydown={JS.hide(to: "#using-menu")}
-        phx-key="escape"
-        class={[
-          "absolute bottom-full left-0 z-30 mb-2 hidden max-h-[60vh] w-64 overflow-y-auto rounded-xl p-1",
-          menu_surface_class()
-        ]}
-      >
-        <.menu_group label="Model">
-          <.menu_choice
-            :for={{name, value} <- model_choices(@models, @agent.model)}
-            on={value == @model}
-            phx-click={JS.push("model", value: %{"model" => value}) |> JS.hide(to: "#using-menu")}
-          >
-            {name}
-          </.menu_choice>
-        </.menu_group>
-        <.menu_group label="Effort">
-          <.menu_choice
-            :for={effort <- Agents.efforts()}
-            on={effort == @effort}
-            phx-click={JS.push("effort", value: %{"effort" => effort}) |> JS.hide(to: "#using-menu")}
-          >
-            {effort_name(effort)}
-          </.menu_choice>
-        </.menu_group>
-      </div>
+      <.model_menu id="using-menu" up model={@model} effort={@effort} models={@models} agent={@agent} />
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true, doc: "the popover's id; its opener is anchored as `--<id>`"
+
+  attr :up, :boolean,
+    default: false,
+    doc: "opens above its opener (the message box's), else below"
+
+  attr :models, :list, required: true
+  attr :agent, :map, required: true
+  attr :model, :any, required: true, doc: "the model in force"
+  attr :effort, :any, required: true, doc: "the effort in force"
+
+  # The one menu of model and effort, wherever it is opened (the message box,
+  # the side column): a web popover under or over what opened it. A choice is
+  # made and the menu shuts. The same everywhere, so the two never differ.
+  defp model_menu(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      popover
+      role="menu"
+      class={["panel-popover", @up && "pop-up"]}
+      style={"position-anchor: --#{@id}"}
+    >
+      <.menu_group label="Model">
+        <.menu_choice
+          :for={{name, value} <- model_choices(@models, @agent.model)}
+          on={value == @model}
+          phx-click={JS.push("model", value: %{"model" => value})}
+          popovertarget={@id}
+          popovertargetaction="hide"
+        >
+          {name}
+        </.menu_choice>
+      </.menu_group>
+      <.menu_group label="Effort">
+        <.menu_choice
+          :for={effort <- Agents.efforts()}
+          on={effort == @effort}
+          phx-click={JS.push("effort", value: %{"effort" => effort})}
+          popovertarget={@id}
+          popovertargetaction="hide"
+        >
+          {effort_name(effort)}
+        </.menu_choice>
+      </.menu_group>
     </div>
     """
   end

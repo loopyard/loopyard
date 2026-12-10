@@ -121,10 +121,44 @@ defmodule LoopyardWeb.UI.Panel do
   attr :mono, :boolean, default: false, doc: "a path: cut at the front, where paths differ"
   attr :navigate, :string, default: nil, doc: "where it is changed; the row is then tappable"
   attr :shell, :string, default: "sheet"
+
+  attr :popover, :string,
+    default: nil,
+    doc: "the id of a popover it opens, under it, to change it in place"
+
   attr :rest, :global
   slot :inner_block, required: true
 
-  @doc "A word and its value; tappable, with a ›, when it can be changed."
+  @doc """
+  A word and its value; tappable when it can be changed: with a ⌄ when it
+  opens a menu in place (`popover`, its opener anchored as `--<id>`), a ›
+  when it leads to a page.
+  """
+  def panel_fact(%{popover: pop} = assigns) when is_binary(pop) do
+    ~H"""
+    <button
+      type="button"
+      popovertarget={@popover}
+      aria-haspopup="menu"
+      style={"anchor-name: --#{@popover}"}
+      title={@title}
+      class={[
+        "focus-ring graph-host col-span-3 -mx-3 grid min-h-7 grid-cols-subgrid items-center rounded-md px-3 text-left",
+        hover_class()
+      ]}
+      {@rest}
+    >
+      <span class={["truncate", quiet_class()]}>{@label}</span>
+      <span class="col-span-2 flex min-w-0 items-center justify-end gap-2">
+        <span class="min-w-0 truncate text-right">{render_slot(@inner_block)}</span>
+        <span aria-hidden="true" class={["flex flex-none items-center", faint_class()]}>
+          <LoopyardWeb.UI.Display.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
+        </span>
+      </span>
+    </button>
+    """
+  end
+
   def panel_fact(assigns) do
     ~H"""
     <.row navigate={@navigate} shell={@shell} title={@title} {@rest}>

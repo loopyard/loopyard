@@ -775,4 +775,12 @@ html:not([data-hearing]) .dictation-mark {
     right: anchor(right);
     position-try-fallbacks: flip-block;
   }
+  /* Opened from the message box: above it, from its leading edge. */
+  .panel-popover.pop-up {
+    margin: 0 0 0.5rem;
+    top: auto;
+    right: auto;
+    bottom: anchor(top);
+    left: anchor(left);
+  }
 }

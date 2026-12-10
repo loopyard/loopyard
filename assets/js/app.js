@@ -248,6 +248,37 @@ Hooks.Dismiss = {
   mounted() { this.handleEvent("dismiss", () => this.el.querySelector("[data-dismiss]")?.click()) }
 }
 
+// Files given to a message and not yet sent, kept in the browser (IndexedDB,
+// which holds File objects as they are) by agent: a page reloaded (a new
+// version of the app, a crash, a closed tab) gives them back to the box.
+const tray = {
+  db: null,
+  open() {
+    return this.db ||= new Promise((ok, no) => {
+      const r = indexedDB.open("loopyard-tray", 1)
+      r.onupgradeneeded = () => r.result.createObjectStore("files")
+      r.onsuccess = () => ok(r.result)
+      r.onerror = () => no(r.error)
+    })
+  },
+  async put(agent, files) {
+    try {
+      const store = (await this.open()).transaction("files", "readwrite").objectStore("files")
+      files.length ? store.put(files, agent) : store.delete(agent)
+    } catch (_) {}
+  },
+  async get(agent) {
+    try {
+      const db = await this.open()
+      return await new Promise(ok => {
+        const r = db.transaction("files").objectStore("files").get(agent)
+        r.onsuccess = () => ok(r.result || [])
+        r.onerror = () => ok([])
+      })
+    } catch (_) { return [] }
+  }
+}
+
 // The message box: grows with its text, sends on Enter where there is a real
 // keyboard, keeps an unsent draft, and never clears text it could not send.
 Hooks.Composer = {
@@ -290,20 +321,30 @@ Hooks.Composer = {
     // server holds a file only while this page's process lives, and a
     // reconnect (a restart, a dropped link) lost them. Given again then.
     this.held = []
+    const keep = () => tray.put(form.dataset.agent, this.held)
     this.give = files => {
       files = [...files]
       if (!files.length) return
       this.held.push(...files)
+      keep()
       this.upload("files", files)
     }
     form.addEventListener("change", e => {
       const input = e.target
-      if (input.type === "file" && input.files?.length && !input.hasAttribute("data-camera"))
+      if (input.type === "file" && input.files?.length && !input.hasAttribute("data-camera")) {
         for (const f of input.files) if (!this.held.includes(f)) this.held.push(f)
+        keep()
+      }
     }, true)
     form.addEventListener("click", e => {
       const name = e.target.closest("[data-drop-name]")?.dataset.dropName
-      if (name) this.held = this.held.filter(f => f.name !== name)
+      if (name) { this.held = this.held.filter(f => f.name !== name); keep() }
+    })
+    // What a page before this one was given and did not send: back in the box.
+    tray.get(form.dataset.agent).then(files => {
+      if (!files.length || this.held.length || form.querySelector("[data-upload-entry]")) return
+      this.held = files
+      this.upload("files", files)
     })
 
     // Sent is when the server says so, not when Send is pressed: until then
@@ -312,6 +353,7 @@ Hooks.Composer = {
       const sent = this.sending
       this.sending = null
       this.held = []
+      tray.put(form.dataset.agent, [])
       if (sent == null) return
       const now = box.value
       box.value = now.startsWith(sent) ? now.slice(sent.length).trimStart() : (now.trim() === sent.trim() ? "" : now)
