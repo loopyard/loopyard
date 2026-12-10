@@ -687,12 +687,10 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(direct, ~s(#p-#{sha} [data-zoom] img))
     refute has_element?(direct, ~s(#p-#{sha} a))
 
-    for share <- ["#share-picture", ~s(#share[data-shell-item="action"][data-shell-icon])] do
-      assert has_element?(
-               direct,
-               ~s(#{share}[data-share][download][href="/agents/#{agent.id}/artifacts/#{sha}"])
-             )
-    end
+    assert has_element?(
+             direct,
+             ~s(#share-picture[data-share][download][href="/agents/#{agent.id}/artifacts/#{sha}"])
+           )
 
     assert has_element?(direct, ~s(#look section[data-slide="turn"]))
 
@@ -709,6 +707,39 @@ defmodule LoopyardWeb.PagesTest do
 
     assert app |> get(picture) |> html_response(200) =~ ~s(<html lang="en" class="app">)
     refute conn |> get(picture) |> html_response(200) =~ ~s(class="app")
+
+    # The app's window for it shows only it: no columns, no box to write in
+    # and no buttons in the page. Its toolbar has one step either way, Share
+    # and the way to the browser, each clicking what the page marks for it.
+    {:ok, window, _html} =
+      live(put_req_header(app, "user-agent", "Mozilla/5.0 LoopyardShell/25"), picture)
+
+    assert has_element?(window, ~s(#look section#p-#{sha} img))
+    refute has_element?(window, "#composer")
+    refute has_element?(window, "#close-turn")
+    refute has_element?(window, ~s([data-shell-item="sidebar"]))
+    refute has_element?(window, ~s([data-shell-item="inspector"]))
+
+    for item <- ["earlier", "later"] do
+      assert has_element?(
+               window,
+               ~s([data-shell-chrome="header"] button[hidden][data-shell-item="#{item}"][data-look-step][data-shell-toolbar="only"])
+             )
+    end
+
+    for item <- ["share", "browser"] do
+      assert has_element?(
+               window,
+               ~s([data-shell-chrome="header"] button[hidden][data-shell-item="#{item}"][data-look-do="#{item}"][data-shell-toolbar])
+             )
+    end
+
+    assert has_element?(
+             window,
+             ~s(#p-#{sha} a[data-slide-share][download][href="/agents/#{agent.id}/artifacts/#{sha}"])
+           )
+
+    assert has_element?(window, ~s(#p-#{sha} a[data-slide-browser][data-shell="external"]))
 
     # The app's wide window: its toolbar shows and hides the two columns and
     # makes a new agent, by clicking what the page marks for it. A build
@@ -731,8 +762,14 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(sheet, ~s(#items [id^="i-"]))
     refute has_element?(sheet, "#earlier")
 
-    sheet |> element("#close-turn") |> render_click()
+    # An app that draws a wide window's items on a phone's bar too is not
+    # given the steps: a phone swipes.
+    refute has_element?(sheet, "[data-look-step]")
+    assert has_element?(sheet, ~s([data-shell-item="share"]))
+
+    render_patch(sheet, ~p"/agents/#{agent.id}")
     assert has_element?(sheet, ~s(#items [id^="i-"]))
+    assert has_element?(sheet, "#composer")
   end
 
   test "steps are counted by kind, and a stack stands as its worst step does" do

@@ -717,6 +717,19 @@ addEventListener("keydown", e => {
   else if (e.key === "Escape") document.getElementById("close-turn")?.click()
 })
 
+// The app's window has Share and Open in browser in its toolbar: each clicks
+// the same control of the slide in view (a picture is shared as the file).
+addEventListener("click", e => {
+  const b = e.target.closest?.("[data-look-do]"), row = document.getElementById("look")
+  if (!b || !row) return
+  const mid = row.getBoundingClientRect().left + row.clientWidth / 2
+  const slide = [...row.querySelectorAll("[data-slide]")].find(s => {
+    const r = s.getBoundingClientRect()
+    return r.left <= mid && mid < r.right
+  })
+  slide?.querySelector(b.dataset.lookDo === "share" ? "[data-slide-share]" : "[data-slide-browser]")?.click()
+})
+
 // Share (`data-share`) sends the picture in view: the row is swiped without
 // the server hearing of it, so the link is pointed there as it is clicked.
 addEventListener("click", e => {

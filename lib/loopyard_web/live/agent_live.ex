@@ -744,13 +744,13 @@ defmodule LoopyardWeb.AgentLive do
     browser tab's) keeps both. --%>
     <meta name="shell:title" content={@agent.name} />
     <.focus
-      socket={@live_action != :chat && @socket}
+      socket={@live_action != :chat && !@alone && @socket}
       me={assigns[:me]}
       current={@id}
       wide_add={@wide_plus && @live_action == :show && ~p"/agents/new"}
       add_label="New agent"
       present={@live_action in [:turn, :picture] && "sheet"}
-      drop={@uploads.files.ref}
+      drop={!@alone && @uploads.files.ref}
       back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/agents"}
       back_label={if @live_action == :chat, do: "Open in Loopyard", else: "Agents"}
       title={if @live_action in [:turn, :picture], do: "What happened", else: @agent.name}
@@ -766,16 +766,46 @@ defmodule LoopyardWeb.AgentLive do
         <%!-- In the native app its bar's button (`data-shell-item`): the gear, then Done. --%>
         <%!-- A picture's is to share it. The page's own stands in the bar over
         the picture; this one is the app's. --%>
-        <.share
-          :if={@live_action == :picture && @look}
-          id="share"
-          agent={@id}
-          sha={elem(@look.at, 1)}
-          data-shell-item="action"
+        <%!-- The app's window for a turn or a picture has no buttons in the
+        page: these are its toolbar's, and a press on one clicks it here.
+        One step either way (a wide window's alone: a phone swipes), share
+        what is in view, and open it in the browser (app.js). --%>
+        <button
+          :for={
+            {step, id, label, icon} <- [
+              {"-1", "earlier", "Earlier", "chevron.left"},
+              {"1", "later", "Later", "chevron.right"}
+            ]
+          }
+          :if={@alone and @wide_plus}
+          type="button"
+          hidden
+          data-look-step={step}
+          data-shell-item={id}
+          data-shell-icon={icon}
+          data-shell-label={label}
+          data-shell-toolbar="only"
+        ></button>
+        <button
+          :if={@alone}
+          type="button"
+          hidden
+          data-look-do="share"
+          data-shell-item="share"
           data-shell-icon="square.and.arrow.up"
           data-shell-label="Share"
-          class="hidden"
-        />
+          data-shell-toolbar
+        ></button>
+        <button
+          :if={@alone}
+          type="button"
+          hidden
+          data-look-do="browser"
+          data-shell-item="browser"
+          data-shell-icon="safari"
+          data-shell-label="Open in browser"
+          data-shell-toolbar
+        ></button>
         <button
           :if={@live_action not in [:turn, :picture]}
           type="button"
@@ -830,7 +860,11 @@ defmodule LoopyardWeb.AgentLive do
       </:cover>
       <:detail :if={@look}>
         <%!-- In the app this is a sheet, whose bar names it and closes it. --%>
-        <div data-shell-chrome="detail" class="flex h-14 flex-none items-center pl-5 pr-2">
+        <div
+          :if={not @alone}
+          data-shell-chrome="detail"
+          class="flex h-14 flex-none items-center pl-5 pr-2"
+        >
           <h2 class="min-w-0 flex-1 truncate text-body font-semibold">What happened</h2>
           <.share
             :if={@live_action == :picture}
@@ -896,7 +930,7 @@ defmodule LoopyardWeb.AgentLive do
             id={slide.id}
             data-slide={slide.kind}
             phx-mounted={slide.id == @look.here && JS.dispatch("loopyard:show")}
-            class="w-full flex-none snap-center overflow-y-auto overscroll-y-contain"
+            class="w-full flex-none snap-center snap-always overflow-y-auto overscroll-y-contain"
           >
             <%!-- A page of its own, at an address that stays: shared as a
             link, or opened in the browser. --%>
@@ -904,6 +938,7 @@ defmodule LoopyardWeb.AgentLive do
               id={"share-" <> slide.id}
               url={@origin <> slide_path(@id, slide)}
               app={@alone}
+              picture={slide.kind == :picture && ~p"/agents/#{@id}/artifacts/#{slide.sha}"}
             />
             <%!-- A picture alone, to look at: pinched larger and dragged about
             (`data-zoom`). Its size is its layout, so moving over it is the
@@ -924,7 +959,10 @@ defmodule LoopyardWeb.AgentLive do
             <div
               :if={slide.kind == :turn}
               id={slide.id == @look.here && "turn"}
-              class="mx-auto w-full max-w-3xl space-y-4 px-5 pb-6 pt-1"
+              class={[
+                "mx-auto w-full max-w-3xl space-y-4 px-5 pb-6",
+                if(@alone, do: "pt-4", else: "pt-1")
+              ]}
             >
               <div :for={item <- slide.items} id={"turn-" <> dom_id(item)} data-kind={item.kind}>
                 <.item
@@ -940,7 +978,7 @@ defmodule LoopyardWeb.AgentLive do
           <.strip_end :if={@look.later} to={slide_path(@id, @look.later)} label="Later" />
         </div>
       </:detail>
-      <:side :if={@live_action != :chat}>
+      <:side :if={@live_action != :chat and not @alone}>
         <.about
           at="side"
           socket={@socket}
@@ -997,7 +1035,9 @@ defmodule LoopyardWeb.AgentLive do
         queued={@queued}
         working={@status.phase == :working}
       />
-      <:foot>
+      <%!-- The app's window for a turn or a picture shows only that: no box to
+      write in, so dictation stays with the window that has one. --%>
+      <:foot :if={not @alone}>
         <.asks :if={assigns[:asks] not in [nil, []] and not @alone} asks={@asks} id={@id} />
         <form
           id="composer"
@@ -2241,16 +2281,26 @@ defmodule LoopyardWeb.AgentLive do
   attr :id, :string, required: true
   attr :url, :string, required: true
   attr :app, :boolean, default: false
+  attr :picture, :any, default: false
 
   # A turn or a picture at its own address: the link, to the system's share
-  # sheet, and in the app the way to the browser.
+  # sheet, and in the app the way to the browser. In the app these are not
+  # seen: its toolbar's Share and browser buttons click the ones of the slide
+  # in view (app.js), and a picture is shared as the file itself.
   defp link_to_share(assigns) do
     ~H"""
-    <div class="flex justify-end gap-1 px-3 pb-1">
+    <div class={["justify-end gap-1 px-3 pb-1", if(@app, do: "hidden", else: "flex")]}>
+      <a
+        :if={@app && @picture}
+        href={@picture}
+        download={"loopyard-" <> (@picture |> Path.basename() |> String.slice(0, 8))}
+        data-slide-share
+      ></a>
       <button
         id={@id}
         type="button"
         phx-hook="ShareLink"
+        data-slide-share
         data-url={@url}
         aria-label="Share link"
         title="Share link"
@@ -2264,6 +2314,7 @@ defmodule LoopyardWeb.AgentLive do
       <a
         :if={@app}
         id={@id <> "-browser"}
+        data-slide-browser
         href={@url}
         target="_blank"
         rel="noopener"
