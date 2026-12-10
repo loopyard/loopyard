@@ -55,6 +55,8 @@ const markHere = agent => {
   drawHere(agent)
 }
 const storedHere = () => { try { return localStorage.getItem(HERE) } catch (_e) { return null } }
+// Whether the app is dictating to an agent now, as far as any page has said.
+export const dictating = () => !!storedHere()
 if (typeof window !== "undefined" && typeof document !== "undefined") {
   drawHere(storedHere())
   // Another page (another screen of the app) changed it.

@@ -4,7 +4,7 @@
 import "phoenix_html"
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
-import {dictate, draftsChanged} from "./dictation"
+import {dictate, dictating, draftsChanged} from "./dictation"
 
 const Hooks = {}
 
@@ -627,8 +627,15 @@ const someoneHere = () => {
   const idle = Date.now() - lastUsed
   return document.visibilityState === "visible" ? idle < 30 * 60_000 : idle < 10 * 60_000
 }
+// In the app on a phone or a tablet, a page's sound shares the app's audio
+// session with the microphone: opening, playing or suspending it while
+// dictation listens can take the session from the microphone (Hyperkit's
+// dictation plays nothing from the page there for the same reason). So no
+// chime while the app is dictating; the app's own tones say it is listening.
+const sharesTheMicrophone = () =>
+  !!window.webkit?.messageHandlers?.shell && navigator.maxTouchPoints > 0 && dictating()
 const play = kind => {
-  if (!audio || !soundOn() || !TONES[kind] || !someoneHere()) return
+  if (!audio || !soundOn() || !TONES[kind] || !someoneHere() || sharesTheMicrophone()) return
   if (audio.state == "suspended") audio.resume()
   quiet()
   TONES[kind].forEach(([hz, after]) => {
@@ -677,14 +684,21 @@ Hooks.Sound = {
     word()
     this.el.addEventListener("click", () => {
       try { localStorage.setItem("loopyard:sound", soundOn() ? "off" : "on") } catch (_e) {}
+      word()
+      if (sharesTheMicrophone()) return
       audio = audio || new (window.AudioContext || window.webkitAudioContext)()
-      word(); play("done")
+      play("done")
     })
-    // A page opened with sound already on plays from the first press or key anywhere.
-    if (soundOn() && !audio) addEventListener("pointerdown", () => {
-      audio = audio || new (window.AudioContext || window.webkitAudioContext)()
+    // A page opened with sound already on plays from the first press or key
+    // anywhere (not one made while the app is dictating: a later one).
+    const open = () => {
+      if (audio) { removeEventListener("pointerdown", open); return }
+      if (sharesTheMicrophone()) return
+      audio = new (window.AudioContext || window.webkitAudioContext)()
       quiet()
-    }, {once: true})
+      removeEventListener("pointerdown", open)
+    }
+    if (soundOn() && !audio) addEventListener("pointerdown", open)
     this.handleEvent("chime", ({kind}) => play(kind))
   }
 }
