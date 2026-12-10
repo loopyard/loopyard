@@ -8,8 +8,8 @@ defmodule LoopyardWeb.UI.Panel do
       line opens it.
     * `panel_fact/1` — a word and its value, for what is so (folder, model).
     * `panel_stat/1` — a measure: its word, a small picture, its figure. The
-      picture is an area filled up from zero for a measure over time
-      (`area`), a bar for how much of something is used (`used`), or none.
+      picture is a row of bars rising from zero for a measure over time
+      (`bars`), a bar for how much of something is used (`used`), or none.
 
   Every row sits on one grid: word | picture | figure. The figure is always
   at the right edge, in tabular numbers; words are in the label ink, values
@@ -109,7 +109,7 @@ defmodule LoopyardWeb.UI.Panel do
 
   attr :label, :string, required: true
   attr :figure, :string, default: nil
-  attr :area, :string, default: nil, doc: "a path in a 100×20 box, as `area_path/2` draws it"
+  attr :bars, :list, default: nil, doc: "readings over time, as `bars/2` makes them"
   attr :used, :any, default: nil, doc: "0 to 1: how much is used, as a bar"
   attr :tone, :atom, default: nil, doc: "only when it is exceptional: `:warn` or `:bad`"
   attr :title, :string, default: nil, doc: "more about it, for a pointer resting on it"
@@ -125,21 +125,19 @@ defmodule LoopyardWeb.UI.Panel do
       <dt class={["truncate", quiet_class()]}>{@label}</dt>
       <dd class="min-w-0">
         <svg
-          :if={@area}
+          :if={@bars}
           viewBox="0 0 100 20"
           preserveAspectRatio="none"
-          class={["block h-4 w-full overflow-visible", faint_class()]}
+          class={["block h-4 w-full", faint_class()]}
           aria-hidden="true"
         >
-          <path d={@area} fill="currentColor" fill-opacity="0.35" />
-          <line
-            x1="0"
-            y1="20"
-            x2="100"
-            y2="20"
-            stroke="currentColor"
-            stroke-width="1"
-            vector-effect="non-scaling-stroke"
+          <rect
+            :for={bar <- @bars}
+            x={bar.x}
+            y={20 - bar.h}
+            width={bar.w}
+            height={bar.h}
+            fill="currentColor"
           />
         </svg>
         <span
@@ -197,24 +195,34 @@ defmodule LoopyardWeb.UI.Panel do
   end
 
   @doc """
-  Readings over time as an area over a 100 by 20 box, from the zero line up
-  to each, against `floor` or the highest reading if more; nil with fewer
-  than two. `points` are `{at, value}`, oldest first.
+  Readings over time as bars in a 100 by 20 box: the span from the first
+  reading to the last cut into `count` equal stretches, each a bar as high
+  as the highest reading in it, against `floor` or the highest reading if
+  more, from zero. Bars, not a line: a line is how usage reads elsewhere in
+  the column. A stretch with no reading has no bar; nil with fewer than two
+  readings. `points` are `{at, value}`, oldest first.
   """
-  def area_path(points, floor) do
+  def bars(points, floor, count \\ 30) do
     case points do
       [_, _ | _] ->
         {first, _} = hd(points)
         {last, _} = List.last(points)
         span = max(last - first, 1)
         top = points |> Enum.map(&elem(&1, 1)) |> Enum.max() |> max(floor)
+        step = 100 / count
 
-        tops =
-          Enum.map_join(points, " L", fn {at, v} ->
-            "#{Float.round((at - first) / span * 100, 2)},#{Float.round(20 - v / top * 19, 2)}"
-          end)
+        points
+        |> Enum.group_by(fn {at, _} -> min(trunc((at - first) / span * count), count - 1) end)
+        |> Enum.map(fn {i, readings} ->
+          v = readings |> Enum.map(&elem(&1, 1)) |> Enum.max()
+          h = if v > 0, do: max(v / top * 20, 0.8), else: 0.4
 
-        "M0,20 L" <> tops <> " L100,20 Z"
+          %{
+            x: Float.round(i * step + step * 0.15, 2),
+            w: Float.round(step * 0.7, 2),
+            h: Float.round(h, 2)
+          }
+        end)
 
       _ ->
         nil

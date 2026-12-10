@@ -31,8 +31,8 @@ defmodule LoopyardWeb.AgentVitalsLive do
       # On a scale that starts at nothing, so a flat 20% stands clear of a
       # flat 0: CPU against one whole core at least, memory against 2 GB at
       # least.
-      cpu_line: area_path(points(history, :cpu), 100),
-      memory_line: area_path(points(history, :rss_kb), 2_097_152)
+      cpu_line: bars(points(history, :cpu), 100),
+      memory_line: bars(points(history, :rss_kb), 2_097_152)
     )
   end
 
@@ -58,11 +58,11 @@ defmodule LoopyardWeb.AgentVitalsLive do
       title="This agent's process"
       data-agent-vitals
     >
-      <.panel_stat label="CPU" figure={@cpu} area={@cpu_line} title="Over the last 30 minutes" />
+      <.panel_stat label="CPU" figure={@cpu} bars={@cpu_line} title="Over the last 30 minutes" />
       <.panel_stat
         label="Memory"
         figure={@memory}
-        area={@memory_line}
+        bars={@memory_line}
         title="Over the last 30 minutes"
       />
     </.panel_group>
