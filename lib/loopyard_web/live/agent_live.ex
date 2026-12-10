@@ -86,6 +86,10 @@ defmodule LoopyardWeb.AgentLive do
             auto_upload: true,
             progress: &up/3
           )
+          # A page process of its own, new (a first load, or back after the
+          # server restarted): it holds no files yet. The box gives back
+          # what it is holding (`fresh`, app.js).
+          |> then(&if(connected?(&1), do: push_event(&1, "fresh", %{}), else: &1))
 
         {:ok, socket}
 

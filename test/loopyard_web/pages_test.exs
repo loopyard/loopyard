@@ -1465,7 +1465,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(
              beside,
-             ~s|#inference-side button[data-panel-head][data-shell-href="/agents/#{agent.id}/account"][data-shell=popover][popovertarget]|
+             ~s|#inference-side button[data-panel-head][popovertarget]:not([data-shell])|
            )
 
     {:ok, sheet, _html} = live(conn, "/agents/#{agent.id}/account")

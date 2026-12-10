@@ -38,9 +38,10 @@ defmodule LoopyardWeb.UI.Panel do
   slot :popover,
     doc: """
     where what the group is gets changed, in place: the line opens it as the
-    web's own popover under it (light-dismissed, no window), and the native
-    app as its own popover of the `navigate` page (`data-shell="popover"`
-    with `data-shell-href` on the button)
+    web's own popover under it (light-dismissed, no window), in the app as in
+    a browser, so it is the same as every other menu in the column (handed to
+    the app as a popover of the `navigate` page it came out a different
+    thing, with a title, somewhere else, Dec 2026)
     """
 
   def panel_group(assigns) do
@@ -61,8 +62,6 @@ defmodule LoopyardWeb.UI.Panel do
         :if={@popover != [] && @pop}
         type="button"
         popovertarget={@pop}
-        data-shell="popover"
-        data-shell-href={@navigate}
         title={@title}
         data-panel-head
         style={"anchor-name: --#{@pop}"}

@@ -340,11 +340,16 @@ Hooks.Composer = {
       const name = e.target.closest("[data-drop-name]")?.dataset.dropName
       if (name) { this.held = this.held.filter(f => f.name !== name); keep() }
     })
-    // What a page before this one was given and did not send: back in the box.
-    tray.get(form.dataset.agent).then(files => {
-      if (!files.length || this.held.length || form.querySelector("[data-upload-entry]")) return
-      this.held = files
-      this.upload("files", files)
+    // The server's page process is new (this page's first, or one after a
+    // restart) and holds no files: give it every file held here, or kept
+    // from a page before this one, and send what was owed.
+    this.handleEvent("fresh", async () => {
+      if (!this.held.length) this.held = await tray.get(form.dataset.agent)
+      // Copies: LiveView skips a file it already took on this input, though
+      // the process that took it is gone.
+      this.held = this.held.map(f => new File([f], f.name, {type: f.type, lastModified: f.lastModified}))
+      if (this.held.length) { this.upload("files", this.held); tray.put(form.dataset.agent, this.held) }
+      if (this.owed) setTimeout(() => form.requestSubmit(), 300)
     })
 
     // Sent is when the server says so, not when Send is pressed: until then
@@ -595,10 +600,9 @@ Hooks.Composer = {
   disconnected() {
     if (this.sending != null) { this.sending = null; this.owe(this.el.querySelector("textarea").value.trim() !== "" || this.held.length > 0) }
   },
-  reconnected() {
-    if (this.held.length && !this.el.querySelector("[data-upload-entry]")) this.upload("files", this.held)
-    if (this.owed) this.el.requestSubmit()
-  }
+  // Back after the link went: the server's new page process says so
+  // (`fresh`, above), and the files and an owed message go then.
+  reconnected() {}
 }
 
 // COPY. The text is asked of the server when the button is pressed (it is
