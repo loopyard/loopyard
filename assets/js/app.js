@@ -327,7 +327,7 @@ Hooks.Composer = {
       if (!files.length) return
       this.held.push(...files)
       keep()
-      this.upload("files", files)
+      try { this.upload("files", files) } catch (e) { console.error(e) }
     }
     form.addEventListener("change", e => {
       const input = e.target
@@ -351,10 +351,15 @@ Hooks.Composer = {
       const mine = document.querySelector("script[phx-track-static]")?.getAttribute("src")
       if (build && mine && build !== mine) { location.reload(); return }
       if (!this.held.length) this.held = await tray.get(form.dataset.agent)
+      for (const f of this.carried || []) if (!this.held.some(h => h.name === f.name && h.size === f.size)) this.held.push(f)
+      this.carried = null
       // Copies: LiveView skips a file it already took on this input, though
       // the process that took it is gone.
       this.held = this.held.map(f => new File([f], f.name, {type: f.type, lastModified: f.lastModified}))
-      if (this.held.length) { this.upload("files", this.held); tray.put(form.dataset.agent, this.held) }
+      if (this.held.length) {
+        tray.put(form.dataset.agent, this.held)
+        try { this.upload("files", this.held) } catch (e) { console.error(e) }
+      }
       // A message that was on its way when the page or the link went: sent
       // again with its stamp. If it went, the server says so and that is all.
       let pending = null
@@ -400,7 +405,12 @@ Hooks.Composer = {
     // Files dropped on this agent in the left column: now, or carried here.
     const take = files => { this.give(files); box.focus() }
     form.addEventListener("loopyard:files", e => take(e.detail))
-    if (carried?.agent === form.dataset.agent) { take(carried.files); carried = null }
+    // Carried here from a drop on this agent's row: held, and given to the
+    // server with the rest when it says it is ready (`fresh`, below). Given
+    // now, while the page was still being joined, the upload threw and the
+    // rest of the box was never set up (no mic, no +), and `fresh` then gave
+    // the same files a second time.
+    if (carried?.agent === form.dataset.agent) { this.carried = carried.files; carried = null }
 
     // A tap anywhere else puts the keys away, as a click elsewhere does
     // with a mouse (a touch screen leaves the box in focus). A tap here; a
