@@ -933,6 +933,36 @@ defmodule LoopyardWeb.PagesTest do
     )
   end
 
+  test "a message is rewound: it and what came after leave, and Claude carries on from before it",
+       %{conn: conn} = ctx do
+    {agent, view, _html} = open_agent(conn, ctx)
+    say(view, "first thing")
+    shows(view, "turn 1")
+    say(view, "meant for another agent")
+    shows(view, "turn 2")
+
+    wrong =
+      Agents.view(agent.id).items
+      |> Enum.find(&(&1.kind == :user and &1.text == "meant for another agent"))
+
+    view |> element(~s|button[data-rewind="#{wrong.n}"]|) |> render_click()
+
+    eventually(fn -> not (render(view) =~ "meant for another agent") end, "the message leaving")
+    assert render(view) =~ "first thing"
+    shows(view, "Rewound")
+
+    # The next start is a fork of the session, cut after Claude's first reply.
+    rewound = Agents.get(agent.id)
+    assert rewound.resume_at =~ ~r/^uu_\d+_1$/
+
+    say(view, "carry on")
+    shows(view, "session fork-of-#{rewound.session_id}-at-#{rewound.resume_at}")
+
+    # Once the fork has started it is the session, resumed from its end.
+    eventually(fn -> Agents.get(agent.id).resume_at == nil end, "the fork taking over")
+    assert Agents.get(agent.id).session_id =~ "fork-of-"
+  end
+
   test "an agent that does not exist sends you back to the list", %{conn: conn} do
     assert {:error, {:live_redirect, %{to: "/"}}} = live(conn, "/agents/nosuchagent")
     assert {:error, {:live_redirect, %{to: "/"}}} = live(conn, "/agents/..%2F..")

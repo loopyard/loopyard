@@ -38,7 +38,8 @@ defmodule Loopyard.Transcript do
   @doc """
   Apply one operation from a reader: `{:put, item}`, `{:patch, id, fields}` or
   `{:merge, id, key, fields}` (merge into a map held in an item's field), or
-  `{:move, id}` (the item goes to the end).
+  `{:move, id}` (the item goes to the end), or `{:rewind, id, note}` (the
+  item and all after it go, the note in their place).
   Anything else is not about the transcript and leaves it as it is.
   """
   def change(%__MODULE__{} = t, {:put, item}), do: put(t, item)
@@ -56,6 +57,27 @@ defmodule Loopyard.Transcript do
     case t.items do
       %{^id => item} ->
         %{t | items: Map.put(t.items, id, %{item | pos: t.next}), next: t.next + 1}
+
+      _ ->
+        t
+    end
+  end
+
+  # A rewind: the item and everything after it go, and a note of how many
+  # takes their place.
+  def change(%__MODULE__{} = t, {:rewind, id, note}) do
+    case t.items do
+      %{^id => %{pos: pos}} ->
+        {gone, kept} = Enum.split_with(t.items, fn {_id, item} -> item.pos >= pos end)
+        steps = length(gone)
+
+        text =
+          "Rewound: your message and #{steps - 1} " <>
+            if(steps - 1 == 1, do: "thing", else: "things") <>
+            " after it were removed. Claude carries on from before it. " <>
+            "Files it changed and commands it ran stay as they are."
+
+        put(%{t | items: Map.new(kept)}, %{note | text: text})
 
       _ ->
         t

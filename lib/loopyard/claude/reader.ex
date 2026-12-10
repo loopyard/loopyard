@@ -57,13 +57,30 @@ defmodule Loopyard.Claude.Reader do
             # `%{text: what Claude said, short; resets: ms or nil}`.
             limited: nil,
             # The turn being read has said so in the conversation already.
-            limit_said: false
+            limit_said: false,
+            # The last message of Claude's own (not a sub-agent's) in the
+            # session, by its id there: where a rewind to the next message
+            # of the person's resumes.
+            last_uuid: nil
 
   @output_limit 30_000
 
   @doc "Read one entry of the record."
   def read(%__MODULE__{} = r, %{"k" => "out", "m" => %{} = m} = entry),
-    do: out(%{r | at: entry["t"]} |> up() |> spend(m, entry["t"]), m)
+    do: out(%{r | at: entry["t"]} |> up() |> spend(m, entry["t"]) |> last_said(m), m)
+
+  # The person took back message `of` and all after it. The conversation goes
+  # back to before it; the session to the point recorded with it.
+  def read(%__MODULE__{} = r, %{"k" => "rewind", "of" => n} = entry) do
+    {%{
+       r
+       | last_uuid: entry["at"],
+         session: entry["session"],
+         open: %{},
+         running: %{},
+         turn_open: false
+     }, [{:rewind, "u:#{n}", note_item("rewind:#{n}", :info, nil, nil, entry)}]}
+  end
 
   def read(%__MODULE__{} = r, %{"k" => "raw"}), do: {up(r), []}
   def read(%__MODULE__{} = r, %{"k" => "in", "m" => %{} = m} = entry), do: sent(r, m, entry)
@@ -198,6 +215,11 @@ defmodule Loopyard.Claude.Reader do
 
   # --- what Loopyard wrote to Claude ---
 
+  defp last_said(r, %{"type" => "assistant", "uuid" => uuid} = m) when is_binary(uuid),
+    do: if(m["parent_tool_use_id"], do: r, else: %{r | last_uuid: uuid})
+
+  defp last_said(r, _m), do: r
+
   defp sent(r, %{"type" => "user", "message" => %{"content" => content}} = m, entry) do
     n = entry["n"]
     r = if entry["d"] == false, do: %{r | pending: Map.put(r.pending, n, m)}, else: r
@@ -215,7 +237,10 @@ defmodule Loopyard.Claude.Reader do
             by: entry["by"],
             at: entry["t"],
             n: n,
-            waiting: entry["d"] == false
+            waiting: entry["d"] == false,
+            # Where Claude's session stood just before it: a rewind to this
+            # message resumes there.
+            before: %{session: r.session, at: r.last_uuid}
           }
 
         why ->

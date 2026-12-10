@@ -242,6 +242,46 @@ defmodule Loopyard.Agents.Server do
   def handle_call(:interrupt, _from, state),
     do: {:reply, :ok, state |> ask("interrupt", %{}, :interrupt) |> publish()}
 
+  def handle_call({:rewind, n}, _from, state) do
+    case Transcript.get(state.transcript, "u:#{n}") do
+      _ when state.phase in [:working, :starting] ->
+        {:reply, {:error, "It is working. Stop it first, then rewind."}, state}
+
+      %{kind: :user, before: %{} = before} ->
+        # The process holds the old context: it ends, and the next message
+        # starts one from the point before this message.
+        state =
+          if state.proc do
+            send_runner(state, {:stop, state.proc})
+            Process.send_after(self(), {:stop_timeout, state.proc}, @stop_ms)
+            %{state | phase: :stopping, stopping: :user}
+          else
+            state
+          end
+
+        state =
+          record(state, %{
+            "k" => "rewind",
+            "of" => n,
+            "session" => before.session,
+            "at" => before.at
+          })
+
+        state =
+          if is_binary(before.session) and is_binary(before.at),
+            do: save(state, %{state.agent | session_id: before.session, resume_at: before.at}),
+            # Before Claude had said anything: a new session, given the
+            # record of what is left (`rebuild_prompt/1`).
+            else: save(state, %{state.agent | session_id: nil, resume_at: nil})
+
+        Loopyard.broadcast("agent:" <> state.id, {:agent_rewound, state.id})
+        {:reply, :ok, publish(state, true)}
+
+      _ ->
+        {:reply, {:error, "That message cannot be rewound to."}, state}
+    end
+  end
+
   def handle_call(:stop, _from, %{proc: nil} = state), do: {:reply, :ok, state}
 
   def handle_call(:stop, _from, state) do
@@ -587,6 +627,7 @@ defmodule Loopyard.Agents.Server do
   defp apply_op({:patch, id, _fields} = op, state), do: changed(state, op, id)
   defp apply_op({:merge, id, _key, _fields} = op, state), do: changed(state, op, id)
   defp apply_op({:move, id} = op, state), do: changed(state, op, id)
+  defp apply_op({:rewind, id, _note} = op, state), do: changed(state, op, id)
 
   defp apply_op({:turn, :open}, %{phase: :ready} = state), do: %{state | phase: :working}
   defp apply_op({:turn, :open}, state), do: state
@@ -599,11 +640,13 @@ defmodule Loopyard.Agents.Server do
       else: state
   end
 
+  # A forked session (after a rewind) comes with an id of its own: from
+  # then on that is the one resumed, from its end.
   defp apply_op({:session, id}, state),
     do:
-      if(state.agent.session_id == id,
+      if(state.agent.session_id == id and state.agent.resume_at == nil,
         do: state,
-        else: save(state, %{state.agent | session_id: id})
+        else: save(state, %{state.agent | session_id: id, resume_at: nil})
       )
 
   defp apply_op({:model, model}, state), do: %{state | model_now: model}

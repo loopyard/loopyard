@@ -19,6 +19,10 @@ defmodule Loopyard.Agent do
     # How hard Claude thinks: low, medium, high, xhigh or max; nil is its default.
     :effort,
     :session_id,
+    # Set by a rewind: the Claude message the next start resumes up to, in
+    # a fork of `session_id` (the session itself is left as it was).
+    # Cleared once the forked session has started.
+    :resume_at,
     :created_at,
     incarnation: 0,
     archived: false,
@@ -249,6 +253,14 @@ defmodule Loopyard.Agents do
          "That account has no working sign-in. Sign in again or paste a token on its page first."}
     end
   end
+
+  @doc """
+  Take back the person's message `n` and everything after it: they leave the
+  conversation on screen and Claude's context, and the agent carries on from
+  just before it (a fork of its session, cut there). What the removed turns
+  did (files, commands) is not undone. Not while a turn is running.
+  """
+  def rewind(id, n) when is_integer(n), do: call(id, {:rewind, n})
 
   def set_model(id, model), do: call(id, {:model, clean(model)})
 

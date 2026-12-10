@@ -76,7 +76,39 @@ defmodule LoopyardWeb.Chat do
     <%!-- Off-white with a little of the brand's violet in it: a person's
     words are set apart, not shouted. --%>
     <div class="rounded-xl bg-brand-iris-wash/50 px-4 py-3 dark:bg-brand-iris-wash-faint-dark">
-      <.permalink :if={@at} to={@at} what="message" class="float-right -mr-2 -mt-1 ml-2 h-8" />
+      <div :if={@at} class="float-right -mr-2 -mt-1 ml-2 flex">
+        <%!-- Take this message back, and all after it: for a message sent
+        to the wrong agent, or a turn that went wrong. Quiet until wanted. --%>
+        <button
+          :if={@item[:before] && !@item[:waiting]}
+          type="button"
+          phx-click="rewind"
+          phx-value-n={@item.n}
+          data-confirm="Remove this message and everything after it? The agent carries on as if they were never sent. Files it changed and commands it ran stay as they are."
+          aria-label="Rewind to before this message"
+          title="Rewind to before this message"
+          data-rewind={@item.n}
+          class={[
+            "focus-ring tap-target inline-flex h-8 w-8 flex-none items-center justify-center",
+            "text-neutral-400 hover:text-brand-iris dark:text-neutral-500 dark:hover:text-brand-iris-bright"
+          ]}
+        >
+          <svg
+            class="h-3.5 w-3.5"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.25"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M9 14 4 9l5-5" />
+            <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+          </svg>
+        </button>
+        <.permalink to={@at} what="message" class="h-8" />
+      </div>
       <p :if={@item[:by]} class="placard pb-1">
         {@item.by}
       </p>

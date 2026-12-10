@@ -107,6 +107,12 @@ defmodule Loopyard.Claude do
 
   def mcp_config(_), do: nil
 
+  # After a rewind: the session as it was up to that message, as a new
+  # session of its own (`--fork-session`), so the one it came from is kept.
+  defp resume(%Agent{session_id: id, resume_at: at})
+       when is_binary(id) and id != "" and is_binary(at) and at != "",
+       do: ["--resume", id, "--resume-session-at", at, "--fork-session"]
+
   defp resume(%Agent{session_id: id}) when is_binary(id) and id != "", do: ["--resume", id]
   defp resume(_), do: []
 

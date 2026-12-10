@@ -14,10 +14,19 @@
 #   anything else: answer at once
 
 sid=""
+at=""
+fork=0
 while [ $# -gt 0 ]; do
-  case "$1" in --resume) sid="$2"; shift ;; esac
+  case "$1" in
+    --resume) sid="$2"; shift ;;
+    --resume-session-at) at="$2"; shift ;;
+    --fork-session) fork=1 ;;
+  esac
   shift
 done
+# A fork resumed at a message is a session of its own, named for where it
+# came from, so a test can see the rewind.
+[ "$fork" = 1 ] && [ -n "$sid" ] && sid="fork-of-$sid-at-$at"
 [ -n "$sid" ] || sid="sess-$$"
 
 if [ "$sid" = "lost" ]; then
@@ -33,7 +42,7 @@ busy=0
 png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 
 rid() { printf '%s' "$1" | sed 's/.*"request_id":"\([^"]*\)".*/\1/'; }
-say() { printf '{"type":"assistant","message":{"id":"msg_%s_%s","role":"assistant","content":[{"type":"text","text":"%s"}],"usage":{"input_tokens":10,"cache_read_input_tokens":90,"cache_creation_input_tokens":0}},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$1" "$sid"; }
+say() { printf '{"type":"assistant","uuid":"uu_%s_%s","message":{"id":"msg_%s_%s","role":"assistant","content":[{"type":"text","text":"%s"}],"usage":{"input_tokens":10,"cache_read_input_tokens":90,"cache_creation_input_tokens":0}},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$1" "$sid"; }
 done_ok() { printf '{"type":"result","subtype":"success","is_error":false,"result":"ok","uuid":"res_%s_%s","session_id":"%s","total_cost_usd":0.01,"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":90,"cache_creation_input_tokens":0},"queued_turn_count":0,"terminal_reason":"completed","modelUsage":{"fake":{"contextWindow":200000}}}\n' "$$" "$turn" "$sid"; }
 
 # The effort it was started with, or its own default.

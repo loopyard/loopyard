@@ -465,6 +465,11 @@ defmodule LoopyardWeb.AgentLive do
   def handle_info({:agent_items, _id, items}, socket),
     do: {:noreply, items |> Enum.reduce(socket, &arrive/2) |> asked(items) |> look_changed()}
 
+  # A rewind took items away: the page is drawn again from the conversation
+  # as it now is, on its end.
+  def handle_info({:agent_rewound, id}, socket),
+    do: {:noreply, tail(socket, Agents.view(id).items)}
+
   def handle_info({:agent_view, id}, socket) do
     case Agents.summary(id) do
       %{agent: _} = view -> {:noreply, summary(socket, view)}
@@ -629,6 +634,13 @@ defmodule LoopyardWeb.AgentLive do
     end
 
     {:noreply, socket}
+  end
+
+  def handle_event("rewind", %{"n" => n}, socket) do
+    case Integer.parse(n) do
+      {n, ""} -> act(socket, Agents.rewind(socket.assigns.id, n))
+      _ -> {:noreply, socket}
+    end
   end
 
   def handle_event("interrupt", _params, socket),
