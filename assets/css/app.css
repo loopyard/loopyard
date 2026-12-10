@@ -704,16 +704,10 @@ html:not([data-hearing]) .dictation-mark {
   .mic[data-state="preparing"], .mic[data-state="downloading"] { animation: none; }
 }
 
-/* The message box's ends fade where there is more past them (dictation.js
- * marks which), so a line is never seen cut in half at the edge. */
-#composer-box [data-clip] {
-  --clip-top: 0px;
-  --clip-bottom: 0px;
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--clip-top), #000 calc(100% - var(--clip-bottom)), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 var(--clip-top), #000 calc(100% - var(--clip-bottom)), transparent);
-}
-#composer-box [data-clip~="top"] { --clip-top: 1.75rem; }
-#composer-box [data-clip~="bottom"] { --clip-bottom: 1.75rem; }
+/* The message box's ends do not fade. A long message scrolls up under the
+ * box's top edge, which cuts it off, and the line being typed sits on the
+ * bottom (Brad, 2026-12-10: "the purple line cuts it off up top and it
+ * just kinda goes under there. The bottom should never need a fade"). */
 
 /* While dictation listens, the words are drawn over the box (which holds
  * the same text, unseen): a new piece fades in from the accent, and the

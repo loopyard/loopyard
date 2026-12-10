@@ -668,6 +668,9 @@ defmodule LoopyardWeb.PagesTest do
     # Opened at its address it is the same, and it closes back to the agent.
     {:ok, direct, _html} = live(conn, path)
     assert has_element?(direct, "#turn [data-kind=tool] details", "Read")
+    # A finished turn is tailed only while its agent works: it opens at its start.
+    assert has_element?(direct, ~s(#look section[data-slide="turn"][phx-hook="Tail"]))
+    refute has_element?(direct, ~s(#look section[data-live]))
     direct |> element("#close-turn") |> render_click()
     assert_patch(direct, ~p"/agents/#{agent.id}")
     refute has_element?(direct, "#detail")

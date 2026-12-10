@@ -140,7 +140,7 @@ defmodule LoopyardWeb.AgentLive do
   # A turn (a person's message and all that followed it, up to the next) or
   # a picture, at its own address: a page that shows it alone.
   defp look(id, {kind, key} = at) when is_binary(key) do
-    slide =
+    slides =
       Agents.view(id).items
       |> Enum.reject(&(&1[:waiting] || &1[:gone]))
       |> Enum.chunk_while([], &turn_chunk/2, fn
@@ -148,12 +148,17 @@ defmodule LoopyardWeb.AgentLive do
         turn -> {:cont, Enum.reverse(turn), []}
       end)
       |> Enum.flat_map(&slides/1)
-      |> Enum.find(fn
+
+    # The newest turn is the one still going while the agent works.
+    newest = slides |> Enum.filter(&(&1.kind == :turn)) |> List.last()
+
+    slide =
+      Enum.find(slides, fn
         %{kind: :turn, keys: keys} -> kind == :turn and key in keys
         %{kind: :picture, sha: sha} -> kind == :picture and sha == key
       end)
 
-    slide && %{at: at, here: slide.id, slides: [slide]}
+    slide && %{at: at, here: slide.id, slides: [Map.put(slide, :newest, slide == newest)]}
   end
 
   defp look(_id, _at), do: nil
@@ -858,6 +863,8 @@ defmodule LoopyardWeb.AgentLive do
             :for={slide <- @look.slides}
             id={slide.id}
             data-slide={slide.kind}
+            phx-hook={slide.kind == :turn && "Tail"}
+            data-live={slide.kind == :turn && slide.newest && @status[:phase] in [:working, :starting]}
             class="min-h-0 w-full flex-1 overflow-y-auto overscroll-y-contain"
           >
             <%!-- A page of its own, at an address that stays: shared as a
@@ -1142,14 +1149,16 @@ defmodule LoopyardWeb.AgentLive do
               data-files={@uploads.files.entries != [] or @attached != []}
               class="group relative my-2 rounded-4xl bg-white md:-mx-4 md:bg-white/85 p-2.5 shadow-lg shadow-black/10 ring-1 ring-black/10 md:backdrop-blur-md focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised md:dark:bg-brand-ink-raised/85 dark:shadow-black/40 dark:ring-white/10"
             >
-              <div id="composer-box" phx-update="ignore">
+              <%!-- The box's top padding is the text's own, so a long message
+              scrolls up under the box's edge and is cut off by it. --%>
+              <div id="composer-box" phx-update="ignore" class="-mt-2.5">
                 <textarea
                   name="text"
                   rows="1"
                   placeholder="Message"
                   aria-label="Message"
                   enterkeyhint="send"
-                  class="block max-h-60 min-h-11 w-full resize-none border-0 bg-transparent px-2.5 py-2.5 text-lead leading-6 outline-none focus:outline-none focus:ring-0"
+                  class="block max-h-64 min-h-11 w-full resize-none rounded-t-[1.6rem] border-0 bg-transparent px-2.5 pt-5 pb-2.5 text-lead leading-6 outline-none focus:outline-none focus:ring-0"
                 ></textarea>
                 <%!-- Shown by the Composer hook while a send waits for the connection. --%>
                 <p data-owed hidden class={["px-2.5 pb-1 text-meta", tone_class(:warn)]}>
@@ -1272,6 +1281,7 @@ defmodule LoopyardWeb.AgentLive do
                   <button
                     type="submit"
                     aria-label="Send"
+                    data-shell-feedback
                     title="Send (Enter)"
                     class={[
                       round_class(),

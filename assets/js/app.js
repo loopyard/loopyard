@@ -199,6 +199,30 @@ addEventListener("drop", e => {
 // A sheet that is done closes itself (the server says when): its link back
 // says `data-shell="dismiss"`, which the app takes as closing the sheet, and
 // a browser as going back to the page.
+// A turn opened on its own while the agent is still working on it opens at
+// its newest step and keeps to it as steps and output arrive, like a log
+// being tailed. Scrolled up, it stays where it was put; scrolled back to
+// the end, it keeps to it again. A finished turn opens at its start.
+Hooks.Tail = {
+  mounted() {
+    const el = this.el
+    const live = () => el.hasAttribute("data-live")
+    this.pinned = live()
+    const end = () => { el.scrollTop = el.scrollHeight }
+    if (this.pinned) end()
+    el.addEventListener("scroll", () => {
+      this.pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+    }, {passive: true})
+    this.grew = new ResizeObserver(() => { if (this.pinned && live()) end() })
+    for (const child of el.children) this.grew.observe(child)
+  },
+  updated() {
+    for (const child of this.el.children) this.grew.observe(child)
+    if (this.pinned && this.el.hasAttribute("data-live")) this.el.scrollTop = this.el.scrollHeight
+  },
+  destroyed() { this.grew?.disconnect() }
+}
+
 Hooks.Dismiss = {
   mounted() { this.handleEvent("dismiss", () => this.el.querySelector("[data-dismiss]")?.click()) }
 }
@@ -216,7 +240,7 @@ Hooks.Composer = {
     const size = () => {
       if (box.value === "") { box.style.height = ""; return }
       box.style.height = "auto"
-      box.style.height = Math.min(box.scrollHeight, 240) + "px"
+      box.style.height = Math.min(box.scrollHeight, 256) + "px"
     }
     // A box that changes width wraps its text again.
     let width = box.clientWidth
