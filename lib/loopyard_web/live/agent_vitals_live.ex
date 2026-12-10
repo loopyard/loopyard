@@ -103,7 +103,7 @@ defmodule LoopyardWeb.AgentVitalsLive do
           :if={@line}
           viewBox="0 0 100 20"
           preserveAspectRatio="none"
-          class={["block h-5 w-full overflow-visible", tone_class(:live)]}
+          class={["block h-3.5 w-full overflow-visible", faint_class()]}
           role="img"
           aria-label={@label <> " over the last 30 minutes"}
         >
@@ -111,7 +111,7 @@ defmodule LoopyardWeb.AgentVitalsLive do
             points={@line}
             fill="none"
             stroke="currentColor"
-            stroke-width="1.5"
+            stroke-width="1"
             stroke-linejoin="round"
             stroke-linecap="round"
             vector-effect="non-scaling-stroke"

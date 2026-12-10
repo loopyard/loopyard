@@ -71,6 +71,7 @@ defmodule LoopyardWeb.Router do
       live "/agents/:id/pictures/:sha", AgentLive, :picture
       live "/agents/:id/attach", AttachLive, :show
       live "/agents/:id/model", ModelLive, :show
+      live "/agents/:id/account", AgentAccountLive, :show
       live "/agents/:id/tasks/:task", TaskLive, :show
       live "/settings", SettingsLive, :index
       live "/fleet", FleetLive, :index

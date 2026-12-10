@@ -908,15 +908,29 @@ defmodule LoopyardWeb.PagesTest do
     assert render(view) =~ "Move now"
 
     view
-    |> element(
-      "#panel button[phx-value-to='#{ctx.b.id}'][phx-value-mode=drain]:not([data-account-row])"
-    )
+    |> element("#panel button[phx-value-to='#{ctx.b.id}'][phx-value-mode=drain]")
     |> render_click()
 
     shows(view, "Moved from #{ctx.a.name} to #{ctx.b.name}.")
     shows(view, "token sk-ant-tok-b-")
     assert Agents.get(agent.id).account_id == ctx.b.id
     refute has_element?(view, "#panel")
+  end
+
+  test "the agent is moved from the account sheet, which says so until it lands",
+       %{conn: conn} = ctx do
+    {agent, _view, _html} = open_agent(conn, ctx)
+    {:ok, sheet, _html} = live(conn, "/agents/#{agent.id}/account")
+    assert has_element?(sheet, ~s|[data-account-choice="#{ctx.a.id}"][aria-checked=true]|)
+
+    sheet |> element(~s|[data-account-choice="#{ctx.b.id}"]|) |> render_click()
+
+    eventually(fn -> Agents.get(agent.id).account_id == ctx.b.id end, "the move")
+
+    eventually(
+      fn -> has_element?(sheet, ~s|[data-account-choice="#{ctx.b.id}"][aria-checked=true]|) end,
+      "the tick following"
+    )
   end
 
   test "an agent that does not exist sends you back to the list", %{conn: conn} do
@@ -1407,31 +1421,26 @@ defmodule LoopyardWeb.PagesTest do
              ~s|#account-agent-#{agent.id} a[href="/machines/#{ctx.machine.id}"]|
            )
 
-    # Beside the agent: the account it is on and a way to its page, then
-    # every account as a row, the one it is on marked and any other a move.
-    # No list of what it runs as.
+    # Beside the agent: the account it is on, one thing to tap that opens
+    # every account as a sheet, where the agent is moved. No list of what it
+    # runs as.
     {:ok, beside, html} = live(conn, "/agents/#{agent.id}")
 
     assert has_element?(
              beside,
-             ~s|#inference-side [data-pool] a[href="/accounts/#{agent.account_id}"]|
+             ~s|#inference-side a[data-pool][href="/agents/#{agent.id}/account"][data-shell=sheet]|
            )
 
-    rows = Accounts.list()
+    {:ok, sheet, _html} = live(conn, "/agents/#{agent.id}/account")
 
-    if length(rows) > 1 do
-      assert has_element?(
-               beside,
-               ~s|#inference-side [data-account-row="#{agent.account_id}"][disabled]|
-             )
-
-      for other <- rows, other.id != agent.account_id do
-        assert has_element?(
-                 beside,
-                 ~s|#inference-side [data-account-row="#{other.id}"][phx-click="move"]|
-               )
-      end
+    for account <- Accounts.list() do
+      assert has_element?(sheet, ~s|[data-account-choice="#{account.id}"]|)
     end
+
+    assert has_element?(
+             sheet,
+             ~s|[data-account-choice="#{agent.account_id}"][aria-checked=true][disabled]|
+           )
 
     refute html =~ "Running as"
   end
