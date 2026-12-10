@@ -453,12 +453,27 @@ defmodule LoopyardWeb.AgentsLive do
           {if @accounts == [], do: "Add an account", else: "New agent"}
         </.link>
       </:action>
-      <.note :if={@accounts == []} class="px-3">
-        Start by adding a Claude account. Then make an agent: one conversation with Claude Code, working in a folder on this machine.
-      </.note>
-      <.note :if={@accounts != [] and @agents == []} class="px-3">
-        No agents yet. An agent is one conversation with Claude Code, working in a folder on one of your accounts.
-      </.note>
+      <%!-- Nothing here yet: what Loopyard is for, and the one next step. --%>
+      <.empty :if={@accounts == []} id="home-empty" title="Start with a Claude account">
+        Loopyard runs Claude Code agents on this machine and lets you follow and steer them
+        from your phone or any browser. Agents run on your own Claude subscription, so the
+        first step is to add it.
+        <:action>
+          <.link navigate={~p"/accounts/new"} data-shell="sheet" class={button_class(:primary)}>
+            Add an account
+          </.link>
+        </:action>
+      </.empty>
+      <.empty :if={@accounts != [] and @agents == []} id="home-empty" title="No agents yet">
+        An agent is one conversation with Claude Code, working in a folder on this machine.
+        Give it something to do, then put the phone down: it keeps going, and asks here when
+        it needs you.
+        <:action>
+          <.link navigate={~p"/agents/new"} data-shell="sheet" class={button_class(:primary)}>
+            New agent
+          </.link>
+        </:action>
+      </.empty>
       <%!-- The control plane at a glance: what the agents are doing and what
       they cost, then the agents, then what they run on. --%>
       <.fleet_figures :if={@agents != []} id="home-figures" fleet={@fleet} />

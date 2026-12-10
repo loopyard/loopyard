@@ -72,10 +72,15 @@ defmodule LoopyardWeb.FleetLive do
       <.fleet_advice id="fleet-advice" fleet={@fleet} />
 
       <.section id="fleet-agents" label="Agents">
-        <.note :if={@fleet.agents == []} class="px-3">
-          No agents yet. <.text_link navigate={~p"/"}>Make one</.text_link>
-          and it shows here with its process and what it spends.
-        </.note>
+        <.empty :if={@fleet.agents == []} id="fleet-empty" title="Nothing running yet">
+          Every agent shows here with what its process is using on its machine and what it
+          spends of its account, so you can see at a glance what is busy and what it costs.
+          <:action :if={@fleet.accounts != []}>
+            <.link navigate={~p"/agents/new"} data-shell="sheet" class={button_class()}>
+              New agent
+            </.link>
+          </:action>
+        </.empty>
         <.board
           rows={@fleet.agents}
           prefix="fleet-agent-"
@@ -85,8 +90,7 @@ defmodule LoopyardWeb.FleetLive do
         />
       </.section>
 
-      <.section id="fleet-accounts" label="Accounts">
-        <.note :if={@fleet.accounts == []} class="px-3">No accounts yet.</.note>
+      <.section :if={@fleet.accounts != []} id="fleet-accounts" label="Accounts">
         <.tiles>
           <.account_tile
             :for={row <- @fleet.accounts}

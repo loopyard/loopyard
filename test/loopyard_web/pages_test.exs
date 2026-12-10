@@ -140,6 +140,17 @@ defmodule LoopyardWeb.PagesTest do
     assert page =~ "viewport-fit=cover"
   end
 
+  test "a page with nothing in it yet says what it is for and leads on", %{conn: conn} do
+    # An account and no agent: home and the fleet say what an agent is, and
+    # each has the way to make one.
+    {:ok, home, _html} = live(conn, "/")
+    assert has_element?(home, "#home-empty h2", "No agents yet")
+    assert has_element?(home, ~s|#home-empty a[href="/agents/new"][data-shell="sheet"]|)
+
+    {:ok, fleet, _html} = live(conn, "/fleet")
+    assert has_element?(fleet, ~s|#fleet-empty a[href="/agents/new"]|)
+  end
+
   test "every page renders", %{conn: conn} = ctx do
     agent(ctx, %{"name" => "billing", "group" => "shop"})
 

@@ -48,15 +48,16 @@ body {
  * meta (quiet), and the label below. Two weights only: regular and semibold.
  *
  * .placard  THE label voice: a section's name, a rail group's heading, a
- *           readout's name, a state's word. Sans, small capitals, quiet. In
- *           the components layer, so a state's tone colour overrides it.
+ *           readout's name, a state's word. Sans, meta, semibold, quiet, in
+ *           its own case (never capitals: they shout, and the left column's
+ *           headings are not). In the components layer, so a state's tone
+ *           colour overrides it.
  * .literal  machine text and only machine text: a path, a command, code,
  *           what a terminal printed, an address, an id. Never a number, an
  *           amount, a model or a status. */
 @layer components {
   .placard {
-    @apply text-meta font-normal uppercase text-neutral-500 dark:text-neutral-400;
-    letter-spacing: 0.06em;
+    @apply text-meta font-semibold text-neutral-500 dark:text-neutral-400;
   }
   .literal {
     @apply font-mono;

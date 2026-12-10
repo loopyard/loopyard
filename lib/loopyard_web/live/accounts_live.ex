@@ -180,9 +180,15 @@ defmodule LoopyardWeb.AccountsLive do
           Add an account
         </.link>
       </:action>
-      <.note :if={@fleet.accounts == []} class="px-3 pb-6">
-        No accounts yet. Add each Claude subscription once; agents can then run on any of them, and move between them.
-      </.note>
+      <.empty :if={@fleet.accounts == []} id="accounts-empty" title="No accounts yet">
+        Each Claude subscription you add here can run agents. Add one to start; add more and
+        an agent can move to another when one runs out for the week.
+        <:action>
+          <.link navigate={~p"/accounts/new"} data-shell="sheet" class={button_class(:primary)}>
+            Add an account
+          </.link>
+        </:action>
+      </.empty>
       <ul class="grid gap-3 px-3 md:grid-cols-2 2xl:grid-cols-3">
         <.account_card
           :for={row <- @fleet.accounts}
