@@ -70,7 +70,7 @@ defmodule LoopyardWeb.AgentAccountLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="account-sheet" class="mx-auto max-w-md px-4 pb-6 pt-2">
+    <div id="account-sheet" data-shell-present="sheet" class="mx-auto max-w-md px-4 pb-6 pt-2">
       <div class="flex items-center gap-3 px-3 pb-2 pt-1">
         <h1 class="min-w-0 flex-1 text-title font-semibold">Account</h1>
         <a
