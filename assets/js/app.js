@@ -160,14 +160,21 @@ Hooks.Scroll = {
 // carrying, so on a touch screen the page starts no drag at all. With a
 // mouse a picture can still be dragged out to the desktop, but while it is
 // over the page nothing lights up to take it, and it cannot be dropped here.
-let own = false
+//
+// The page's own drag is told by a mark it carries, not by a flag kept
+// between events: a drag whose end never came (a picture pressed open in
+// the Mac app's Quick Look mid-drag) left the flag up, and from then on
+// every file dropped from the Finder was thrown away (Brad, 2026-12-10:
+// "Drag and Drop ... now it doesn't work at all").
+const OWN = "application/x-loopyard-own"
 addEventListener("dragstart", e => {
   if (matchMedia("(pointer: coarse)").matches) e.preventDefault()
-  else own = true
+  else e.dataTransfer?.setData(OWN, "1")
 }, true)
-addEventListener("dragend", () => { own = false }, true)
 for (const kind of ["dragenter", "dragover", "drop"])
-  addEventListener(kind, e => { if (own) e.stopImmediatePropagation() }, true)
+  addEventListener(kind, e => {
+    if ([...(e.dataTransfer?.types || [])].includes(OWN)) e.stopImmediatePropagation()
+  }, true)
 
 // FILES DROPPED ON AN AGENT in the left column go to that agent: the page
 // goes there and its message box takes them. Files cannot be sent ahead of
