@@ -262,7 +262,7 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(rail, ~s|a#new-agent[href="/agents/new"][data-shell="sheet"]|)
     refute has_element?(rail, "#sound")
     refute has_element?(rail, ~s|a[href="/fleet"]|)
-    # At its foot, you (your own things) and the server's gear.
+    # At its top, you (your own things) and the server's gear.
     assert has_element?(rail, ~s|a#rail-home[href="/"][aria-label="Server"]|)
     assert has_element?(rail, ~s|a#rail-you[href="/settings"]|)
 
@@ -771,6 +771,10 @@ defmodule LoopyardWeb.PagesTest do
     # A picture opens at a page of its own.
     [_, sha] = Regex.run(~r|/agents/#{agent.id}/pictures/([0-9a-f]{64})|, render(direct))
     picture = ~p"/agents/#{agent.id}/pictures/#{sha}"
+
+    # Each picture keeps an id of its own, so the steps that follow it patch
+    # around it rather than putting a fresh one in that loads again.
+    assert has_element?(direct, ~s|[id$="-pictures"] a[id$="-#{sha}"][href="#{picture}"]|)
 
     # Held in the app, the picture's link offers its file to share.
     assert has_element?(

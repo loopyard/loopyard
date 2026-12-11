@@ -17,19 +17,40 @@ defmodule LoopyardWeb.UI.Rail do
   attr :me, :any, default: nil, doc: "the name this browser goes by"
   attr :people, :list, required: true, doc: "who has Loopyard open, and the agents each is on"
   attr :agents, :list, required: true
+
+  @doc "The column's foot, held to the bottom: anyone else here."
+  def rail_foot(assigns) do
+    ~H"""
+    <div class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-2 pt-3 empty:hidden dark:bg-brand-ink-raised">
+      <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
+      <p id="people" class="flex flex-wrap gap-1 px-3 empty:hidden">
+        <span
+          :for={{name, ids} <- @people}
+          :if={not Presence.same?(name, @me)}
+          title={name <> " · " <> looking_at(ids, @agents)}
+          class={["inline-flex h-7 max-w-24 items-center rounded-full px-2 text-meta", inset_class()]}
+        >
+          <span class="truncate">{name}</span>
+          <span class="sr-only">, {looking_at(ids, @agents)}</span>
+        </span>
+      </p>
+    </div>
+    """
+  end
+
+  attr :me, :any, default: nil, doc: "the name this browser goes by"
   attr :statuses, :map, required: true, doc: "every agent's status, by id"
   attr :on, :boolean, default: false, doc: "the page is the overview, or a page under it"
   attr :beside, :boolean, default: false, doc: "beside an agent: the server replaces it"
-  attr :rest, :global
 
   @doc """
-  The column's foot, held to the bottom: anyone else here, then you. Your
-  badge says who this is and, quietly, what is running (the Loopyard mark
-  breathing while any agent works); pressed, it opens your own things:
-  settings, devices and sound. The gear beside it is the server:
-  this Loopyard's machines, accounts and tokens, in the main screen.
+  The column's top: you, and the server. Your badge says who this is and,
+  quietly, what is running (the Loopyard mark breathing while any agent
+  works); pressed, it opens your own things: settings, devices and sound.
+  The gear beside it is the server: this Loopyard's machines, accounts and
+  what they cost, in the main screen.
   """
-  def rail_foot(assigns) do
+  def rail_badge(assigns) do
     counts =
       Enum.frequencies(Enum.map(assigns.statuses, fn {_id, st} -> elem(status_words(st), 1) end))
 
@@ -41,61 +62,47 @@ defmodule LoopyardWeb.UI.Rail do
       )
 
     ~H"""
-    <div class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-2 pt-3 dark:bg-brand-ink-raised">
-      <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
-      <p id="people" class="flex flex-wrap gap-1 px-3 pb-2 empty:hidden">
-        <span
-          :for={{name, ids} <- @people}
-          :if={not Presence.same?(name, @me)}
-          title={name <> " · " <> looking_at(ids, @agents)}
-          class={["inline-flex h-7 max-w-24 items-center rounded-full px-2 text-meta", inset_class()]}
-        >
-          <span class="truncate">{name}</span>
-          <span class="sr-only">, {looking_at(ids, @agents)}</span>
+    <div class="mt-2 flex items-center gap-1">
+      <.link
+        id="rail-you"
+        navigate="/settings"
+        data-shell={if @beside, do: "inline", else: "push"}
+        title="You: settings, devices and sound"
+        class={[
+          "focus-ring flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-1.5 text-left",
+          hover_class()
+        ]}
+      >
+        <span class="relative flex h-8 w-8 flex-none items-center justify-center rounded-full bg-black/10 text-body font-semibold dark:bg-white/15">
+          {String.first(@me || "?")}
+          <span class={[
+            "absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-brand-paper-shade dark:bg-brand-ink-raised",
+            if(@busy, do: tone_class(:live), else: quiet_class())
+          ]}>
+            <Brand.mark class="h-3 w-3" animated={@busy} />
+          </span>
         </span>
-      </p>
-      <div class="flex items-center gap-1 border-t border-black/5 pt-2 dark:border-white/10">
-        <.link
-          id="rail-you"
-          navigate="/settings"
-          data-shell={if @beside, do: "inline", else: "push"}
-          title="You: settings, devices and sound"
-          class={[
-            "focus-ring flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-1.5 text-left",
-            hover_class()
-          ]}
-        >
-          <span class="relative flex h-8 w-8 flex-none items-center justify-center rounded-full bg-black/10 text-body font-semibold dark:bg-white/15">
-            {String.first(@me || "?")}
-            <span class={[
-              "absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-brand-paper-shade dark:bg-brand-ink-raised",
-              if(@busy, do: tone_class(:live), else: quiet_class())
-            ]}>
-              <Brand.mark class="h-3 w-3" animated={@busy} />
-            </span>
+        <span class="min-w-0 flex-1">
+          <span class="block truncate text-body font-semibold">{@me || "Not named yet"}</span>
+          <span class={["block truncate text-meta", tone_class(headline_tone(@counts))]}>
+            {headline(@counts, @all)}
           </span>
-          <span class="min-w-0 flex-1">
-            <span class="block truncate text-body font-semibold">{@me || "Not named yet"}</span>
-            <span class={["block truncate text-meta", tone_class(headline_tone(@counts))]}>
-              {headline(@counts, @all)}
-            </span>
-          </span>
-        </.link>
-        <.link
-          id="rail-home"
-          navigate="/"
-          aria-current={@on && "page"}
-          aria-label="Server"
-          title="Server: machines, accounts and tokens"
-          data-shell={if @beside, do: "inline", else: "push"}
-          class={[
-            "focus-ring tap-target flex h-9 w-9 flex-none items-center justify-center rounded-lg",
-            if(@on, do: "bg-black/10 dark:bg-white/15", else: [quiet_class(), hover_class()])
-          ]}
-        >
-          <LoopyardWeb.UI.Display.line_icon name={:gear} class="h-5 w-5" />
-        </.link>
-      </div>
+        </span>
+      </.link>
+      <.link
+        id="rail-home"
+        navigate="/"
+        aria-current={@on && "page"}
+        aria-label="Server"
+        title="Server: machines, accounts and what they cost"
+        data-shell={if @beside, do: "inline", else: "push"}
+        class={[
+          "focus-ring tap-target flex h-9 w-9 flex-none items-center justify-center rounded-lg",
+          if(@on, do: "bg-black/10 dark:bg-white/15", else: [quiet_class(), hover_class()])
+        ]}
+      >
+        <LoopyardWeb.UI.Display.line_icon name={:gear} class="h-5 w-5" />
+      </.link>
     </div>
     """
   end

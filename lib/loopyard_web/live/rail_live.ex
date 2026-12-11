@@ -148,9 +148,15 @@ defmodule LoopyardWeb.RailLive do
       id={if @switcher, do: "switcher-nav"}
       phx-hook={if @switcher, do: "MainPane"}
     >
-      <%!-- The agents, always: how they are listed and a new one up top,
-      under it whoever needs a person first or the groups they were filed
-      in; at the foot, you and the server. --%>
+      <%!-- You and the server up top, then the agents, always: how they
+      are listed and a new one, then whoever needs a person first or the
+      groups they were filed in. --%>
+      <.rail_badge
+        me={@me}
+        statuses={@statuses}
+        on={@current == nil and @active not in [nil, "new"]}
+        beside={@current != nil and not @pane}
+      />
       <.rail_head switcher={@switcher}>
         <.segmented
           label="List agents by"
@@ -167,14 +173,7 @@ defmodule LoopyardWeb.RailLive do
         beside={@current != nil and not @pane}
         add={@order == "groups"}
       />
-      <.rail_foot
-        me={@me}
-        people={@people}
-        agents={@agents}
-        statuses={@statuses}
-        on={@current == nil and @active not in [nil, "new"]}
-        beside={@current != nil and not @pane}
-      />
+      <.rail_foot me={@me} people={@people} agents={@agents} />
     </nav>
     """
   end
