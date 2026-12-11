@@ -417,11 +417,28 @@ defmodule Loopyard.Application do
     end
   end
 
-  # The machine's own browser, where there is a way to ask for it.
+  # The machine's own browser, where there is a way to ask for it. It is
+  # handed a page kept in the home (owner-only) that goes on to the link, not
+  # the link itself: a command's words can be read by anyone on the machine
+  # while it runs, and the link lets its holder in.
   defp browse(url) do
     case System.find_executable("open") || System.find_executable("xdg-open") do
-      nil -> :ok
-      opener -> System.cmd(opener, [url], stderr_to_stdout: true)
+      nil ->
+        :ok
+
+      opener ->
+        page = Loopyard.path("open.html")
+        to = Plug.HTML.html_escape(url)
+
+        Loopyard.write_private!(page, """
+        <!doctype html>
+        <meta charset="utf-8">
+        <meta http-equiv="refresh" content="0; url=#{to}">
+        <title>Opening Loopyard</title>
+        <p>Opening Loopyard. <a href="#{to}">Go on</a> if nothing happens.</p>
+        """)
+
+        System.cmd(opener, [page], stderr_to_stdout: true)
     end
   end
 

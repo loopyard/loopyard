@@ -33,7 +33,10 @@ defmodule LoopyardWeb.RemoteLive do
   # In the app, signed in on this network: the link that moves it to the
   # relay's address carries a one-time sign-in for this person, so the app
   # is not left asking another device to allow what is already signed in.
-  # It is this page's alone, and made once the page is live.
+  # It is this page's alone, and made once the page is live. It is not
+  # cancelled when the page closes: tapping it is what closes the page, as
+  # the app leaves for the new address to redeem it. It runs out in ten
+  # minutes, and links that ran out are cleared as new ones are made.
   defp switching(%{assigns: %{app?: true, switch: nil, status: %{up: true}}} = socket) do
     if connected?(socket) do
       code = Loopyard.Links.mint("device", %{person_id: socket.assigns.person.id}, 10 * 60_000)
@@ -279,8 +282,7 @@ defmodule LoopyardWeb.RemoteLive do
         >
           <p class="text-body font-semibold">In a web browser</p>
           <p class={["pt-1 text-meta", quiet_class()]}>
-            Not yet. A browser cannot check it is really talking to {@name} the way the app does, so away from home it is the app for now.
-            <a
+            Not yet. A browser cannot check it is really talking to {@name} the way the app does, so away from home it is the app for now. <a
               href="mailto:support@loopyard.ai?subject=Remote%20access%20in%20a%20browser"
               class="underline"
             >Tell us you want it</a>.
