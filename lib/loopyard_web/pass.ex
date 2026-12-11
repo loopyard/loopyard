@@ -40,6 +40,14 @@ defmodule LoopyardWeb.Pass do
       token = token(conn.cookies[name(conn, "pass")])
       install = conn.cookies[@install]
 
+      # How the app was told to reach this server (its own to keep; the
+      # pages only show it): said by an app that knows of the choice.
+      conn =
+        case conn.cookies["_loopyard_route"] do
+          mode when mode in ["auto", "relay"] -> put_session(conn, "route", mode)
+          _ -> delete_session(conn, "route")
+        end
+
       case People.authenticate(get_session(conn, "device")) do
         {person, device} ->
           People.installed(device, install)

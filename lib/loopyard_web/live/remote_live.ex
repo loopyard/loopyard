@@ -16,7 +16,7 @@ defmodule LoopyardWeb.RemoteLive do
   alias Loopyard.{People, Remote}
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(_params, session, socket) do
     if connected?(socket) do
       Remote.subscribe()
     end
@@ -26,7 +26,10 @@ defmodule LoopyardWeb.RemoteLive do
      |> assign(page_title: "Remote access", error: nil, form: nil)
      |> assign(owner?: People.owner?(socket.assigns.person))
      |> assign(app?: LoopyardWeb.Shell.app?(socket))
-     |> assign(switch: nil, store: nil, plans: [], buying: nil, bought: nil, refused: nil)
+     |> assign(store: nil, plans: [], buying: nil, bought: nil, refused: nil)
+     # How the app was told to reach this Loopyard, as it says itself
+     # (`LoopyardWeb.Pass`), and the page's own address for it to come back to.
+     |> assign(route: session["route"], here: nil)
      # Whether this page itself came through the relay: turning remote
      # access off then cuts off whoever is doing it. By the door the
      # connection came in, which the page's own script cannot say otherwise.
@@ -34,23 +37,16 @@ defmodule LoopyardWeb.RemoteLive do
      |> load()}
   end
 
-  # In the app, signed in on this network: the link that moves it to the
-  # relay's address carries a one-time sign-in for this person, so the app
-  # is not left asking another device to allow what is already signed in.
-  # It is this page's alone, and made once the page is live. It is not
-  # cancelled when the page closes: tapping it is what closes the page, as
-  # the app leaves for the new address to redeem it. It runs out in ten
-  # minutes, and links that ran out are cleared as new ones are made.
-  defp switching(%{assigns: %{app?: true, switch: nil, status: %{up: true}}} = socket) do
-    if connected?(socket) do
-      code = Loopyard.Links.mint("device", %{person_id: socket.assigns.person.id}, 10 * 60_000)
-      assign(socket, switch: code)
-    else
-      socket
-    end
-  end
+  @impl true
+  def handle_params(_params, uri, socket), do: {:noreply, assign(socket, here: uri)}
 
-  defp switching(socket), do: socket
+  # What tells the app how to reach this Loopyard from now on: by itself
+  # (direct on its own network, the relay elsewhere) or always the relay.
+  # The app keeps the choice, looks for the way at once, and comes back to
+  # this page. It needs nothing from here but the word: it already knows
+  # this server's addresses and key.
+  defp route(mode, here),
+    do: "loopyard://route?" <> URI.encode_query(%{"mode" => mode, "page" => here || ""})
 
   defp load(socket) do
     config = Remote.config()
@@ -66,7 +62,6 @@ defmodule LoopyardWeb.RemoteLive do
       relay: relay,
       form: form
     )
-    |> switching()
   end
 
   @impl true
@@ -376,33 +371,43 @@ defmodule LoopyardWeb.RemoteLive do
           <p :if={kind == :name}>Turn it off below, then turn it on again with another.</p>
         </Flow.problem>
 
-        <%!-- On: how the device in hand is reaching it right now. --%>
-        <p :if={@stage == :on} id="remote-this" class="text-body">
-          {if @through?,
-            do: "This device is reaching #{@name} through the relay.",
-            else: "This device is reaching #{@name} directly, on its own network."}
-          <span :if={@app?} class={quiet_class()}>
-            The app chooses by itself: direct when it can, the relay when it cannot.
-          </span>
-        </p>
+        <%!-- On: how the device in hand is reaching it right now, and, in
+        the app away from this computer, the say over it. --%>
+        <section :if={@stage == :on} id="remote-this">
+          <h2 :if={@app?} class="text-title font-semibold">This device</h2>
+          <p class={["text-body", @app? && "pt-1"]}>
+            {if @through?,
+              do: "It is reaching #{@name} through the relay.",
+              else: "It is reaching #{@name} directly, on its own network."}
+          </p>
+          <div :if={@app? and @route != nil} id="remote-route" class="pt-4">
+            <div class="flex flex-wrap gap-3">
+              <a
+                id="remote-route-auto"
+                href={route("auto", @here)}
+                aria-current={@route != "relay" && "true"}
+                class={button_class(if(@route == "relay", do: :plain, else: :primary))}
+              >
+                Automatic
+              </a>
+              <a
+                id="remote-route-relay"
+                href={route("relay", @here)}
+                aria-current={@route == "relay" && "true"}
+                class={button_class(if(@route == "relay", do: :primary, else: :plain))}
+              >
+                Always the relay
+              </a>
+            </div>
+            <p class={["pt-3 text-meta", quiet_class()]}>
+              Automatic goes direct on {@name}'s network and through the relay everywhere else. A connection that is working is left alone while you use it: choose Automatic again to look for the direct one now.
+            </p>
+          </div>
+        </section>
 
         <%!-- On: what is left is adding devices, which is one page's job. --%>
         <div :if={@stage == :on} id="remote-on-state">
-          <div :if={@app?} id="remote-here">
-            <h2 class="text-title font-semibold">Use it in this app</h2>
-            <p class={["pt-1 text-body", quiet_class()]}>
-              This app is reaching {@name} on its own network. Switch it to the relay, and it reaches {@name} on any network. The app asks you to confirm, then signs in again as {@person.name}.
-            </p>
-            <a
-              id="remote-use-here"
-              href={Loopyard.Connect.link(@status.origin, @name, @switch && "/join/" <> @switch)}
-              class={[button_class(:primary), "mt-4"]}
-            >
-              Switch this app
-            </a>
-          </div>
-
-          <div id="remote-next" class={@app? && "pt-8"}>
+          <div id="remote-next">
             <h2 class="text-title font-semibold">
               {if @app?, do: "Add another device", else: "Next: add a device"}
             </h2>
@@ -417,7 +422,7 @@ defmodule LoopyardWeb.RemoteLive do
               Add a device
             </.link>
             <p :if={!@app?} id="remote-already" class={["pt-4 text-meta", quiet_class()]}>
-              Already use the app at home? Open this page in the app and choose Switch this app.
+              Already use the app at home? It finds the relay by itself when it is away.
             </p>
           </div>
         </div>

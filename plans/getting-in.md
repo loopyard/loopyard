@@ -43,7 +43,7 @@ direct or through the relay, the six digits) is `plans/staying-connected.md`.
 | 4 | A device already showing a code | Add a device, **Enter a code** | Allow, on Add a device |
 | 5 | Someone else | People, Make an invitation link | Their name |
 | 6 | Owner, reach it from anywhere | Remote access, Turn on | Flow 2 |
-| 7 | The app at home, switching to anywhere | Remote access in the app, Switch this app | One button: Sign in |
+| 7 | The app at home, going anywhere | Nothing: the app finds the relay by itself | Nothing: its pass signs it in |
 
 Add a device is reached from Home, Settings, your own page under People,
 and Remote access. Nothing else adds a device. `/connect` redirects to it.
@@ -133,9 +133,6 @@ address, and an app too old to know of it opens the front door instead.
 
 - From Add a device, `page` is that page's own asking link, so the app's
   asking is tied to the page and its steps tick off.
-- From **Switch this app** (Remote access, in the app), `page` is a
-  one-time sign-in for the person already signed in, so flow 7 ends on
-  one button and needs no second device.
 - The app's address screen takes a pasted link, for one that arrived on a
   computer as plain text.
 

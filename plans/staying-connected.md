@@ -116,6 +116,13 @@ else                                            -> unreachable
   the pass.
 - `offline` and `unreachable` keep the address and say which it is: the
   network, or the computer. They are never treated as a wrong address.
+- **The person can say which.** Remote access, in the app, has two
+  choices under "This device": **Automatic** and **Always the relay**.
+  Each is a `loopyard://route?mode=auto|relay&page=…` link; the app keeps
+  the choice per server key and chooses again at once, so Automatic is
+  also how to look for the direct way now. The app says its choice back
+  in a cookie (`_loopyard_route`) only so the page can mark it; the server
+  decides nothing by it.
 
 ## What the pages say
 

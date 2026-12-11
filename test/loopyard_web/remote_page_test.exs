@@ -81,7 +81,6 @@ defmodule LoopyardWeb.RemotePageTest do
     # left to do is adding a device, which is one page's job.
     refute has_element?(view, "#remote-origin")
     refute render(view) =~ "loopyard://"
-    refute has_element?(view, "#remote-use-here")
     assert has_element?(view, ~s(#remote-next a#remote-add[href="/people/devices/new"]))
     refute render(view) =~ "Connect a phone"
     assert has_element?(view, "#remote-turn-off button")
@@ -93,19 +92,27 @@ defmodule LoopyardWeb.RemotePageTest do
     assert has_element?(add, ~s(button#add-app-copy[data-text^="#{link}"]))
     refute has_element?(add, "#add-local")
 
-    # In the app, already signed in on this network: one tap switches it.
+    # In the app: how this device is reaching it, and the say over that.
+    # An app that does not say it knows of the choice is not offered it.
     app =
       signed_in("owner")
       |> Plug.Conn.put_req_header("user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/66")
 
     {:ok, in_app, _html} = live(app, "/remote")
-    assert has_element?(in_app, ~s|a#remote-use-here[href^="#{link}&key="]|)
+    assert in_app |> element("#remote-this") |> render() =~ "directly"
+    refute has_element?(in_app, "#remote-route")
+    refute has_element?(view, "#remote-route")
 
-    # Its link carries a one-time sign-in for this person at the relay's
-    # address, so switching asks nothing of another device.
-    [_, page] = Regex.run(~r/page=([^&"]+)/, in_app |> element("#remote-use-here") |> render())
-    [_, switch] = Regex.run(~r"/join/([\w-]+)$", URI.decode_www_form(page))
-    assert {:ok, %{"kind" => "device"}} = Loopyard.Links.peek(switch)
+    {:ok, in_app, _html} =
+      live(Plug.Test.put_req_cookie(app, "_loopyard_route", "relay"), "/remote")
+
+    assert has_element?(
+             in_app,
+             ~s|a#remote-route-relay[aria-current="true"][href^="loopyard://route?mode=relay&page="]|
+           )
+
+    assert has_element?(in_app, ~s|a#remote-route-auto[href^="loopyard://route?mode=auto&page="]|)
+    refute has_element?(in_app, ~s|a#remote-route-auto[aria-current]|)
 
     # The app opening the relay's address shows a code and waits; Add a
     # device, open where someone is signed in, shows the same code beside
