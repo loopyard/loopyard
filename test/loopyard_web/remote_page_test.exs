@@ -12,6 +12,7 @@ defmodule LoopyardWeb.RemotePageTest do
   @endpoint LoopyardWeb.Endpoint
   @public 4993
   @tunnel 4994
+  @shop 4995
 
   setup ctx do
     dir = Path.join(System.tmp_dir!(), "remote-page-#{System.unique_integer([:positive])}")
@@ -111,7 +112,11 @@ defmodule LoopyardWeb.RemotePageTest do
     # Allow, and allowing it signs the app in.
     {:ok, waiting, _html} =
       live(
-        Plug.Conn.put_req_header(build_conn(), "user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/66"),
+        Plug.Conn.put_req_header(
+          build_conn(),
+          "user-agent",
+          "Mozilla/5.0 (iPhone) LoopyardShell/66"
+        ),
         "https://studio.localhost:#{@public}/welcome"
       )
 
@@ -218,6 +223,130 @@ defmodule LoopyardWeb.RemotePageTest do
 
     eventually(fn -> Remote.origin() end, "attaching once let in", 1_200)
     eventually(fn -> has_element?(view, "#remote-on-state") end, "the page saying it is on")
+  end
+
+  describe "Loopyard's own relay, which is a subscription" do
+    setup do
+      # The relay in this VM stands in for Loopyard's own.
+      # And a shop in this VM for Loopyard's: it takes a receipt made of
+      # a's, refuses any other, and notes what it was asked.
+      test = self()
+
+      shop = fn conn, _opts ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        asked = Jason.decode!(body)
+        send(test, {:shop, conn.request_path, asked})
+
+        if asked["receipt"] =~ ~r/\Aa+\z/,
+          do: Plug.Conn.send_resp(conn, 200, ~s({"active":true,"until":1})),
+          else: Plug.Conn.send_resp(conn, 422, ~s({"error":"That subscription was refunded."}))
+      end
+
+      start_supervised!({Bandit, plug: shop, port: @shop, ip: {127, 0, 0, 1}, startup_log: false})
+
+      Application.put_env(:loopyard, :gateway, %{
+        relay: "127.0.0.1:#{@tunnel}",
+        key: Relay.Server.pin(),
+        shop: "http://127.0.0.1:#{@shop}"
+      })
+
+      on_exit(fn ->
+        Application.delete_env(:loopyard, :gateway)
+        Loopyard.Settings.put("remote_receipt", nil)
+      end)
+    end
+
+    @plans [
+      %{
+        "id" => "ai.loopyard.app.remote.monthly",
+        "price" => "$4.99",
+        "period" => %{"unit" => "month", "count" => 1},
+        "intro" => %{
+          "kind" => "free_trial",
+          "period" => %{"unit" => "week", "count" => 1},
+          "price" => "Free"
+        }
+      },
+      %{
+        "id" => "ai.loopyard.app.remote.yearly",
+        "price" => "$49.99",
+        "period" => %{"unit" => "year", "count" => 1},
+        "intro" => nil
+      },
+      %{"id" => "something.else", "price" => "$1", "period" => nil}
+    ]
+
+    @tag granted: true
+    test "not let in, the app offers what the App Store sells, in its words" do
+      {:ok, view, _html} = live(signed_in("owner"), "/remote")
+      view |> form("#remote-form", %{}) |> render_submit()
+
+      eventually(
+        fn -> render(view) =~ "Remote access is a subscription" end,
+        "the page saying it is a subscription"
+      )
+
+      assert render(view) =~ "Remote access is a subscription"
+      # Nothing is offered until the app has said what there is.
+      refute has_element?(view, "#remote-plans")
+
+      html = view |> element("#remote-store") |> render_hook("store", %{"plans" => @plans})
+      assert html =~ "Free for a week, then:"
+      assert html =~ "$4.99 a month" and html =~ "$49.99 a year"
+      refute html =~ "something.else"
+      assert html =~ "renews at the same price until cancelled"
+
+      # Pressed: the app is asked to buy that plan, and no other id.
+      view |> element("#remote-buy-ai\\.loopyard\\.app\\.remote\\.yearly") |> render_click()
+      assert_push_event(view, "buy", %{id: "ai.loopyard.app.remote.yearly"})
+      assert has_element?(view, "#remote-checking", "Waiting for the App Store")
+
+      html = view |> element("#remote-store") |> render_hook("bought", %{"status" => "cancelled"})
+      assert html =~ "Nothing was bought."
+
+      # What Apple signed goes to Loopyard's shop with this server's key,
+      # which is what judges it. Refused, the shop's own sentence is shown.
+      view
+      |> element("#remote-store")
+      |> render_hook("receipt", %{"receipt" => String.duplicate("b", 300)})
+
+      assert_receive {:shop, "/commerce/apple/receipts", %{"pin" => pin}}, 5_000
+      assert pin == Loopyard.ServerKey.pin()
+
+      eventually(
+        fn -> render(view) =~ "That subscription was refunded." end,
+        "the shop's refusal"
+      )
+
+      refute Remote.subscribed?()
+
+      # Accepted, it is kept, and the relay is tried again at once.
+      receipt = String.duplicate("a", 300)
+      view |> element("#remote-store") |> render_hook("receipt", %{"receipt" => receipt})
+      eventually(fn -> Remote.subscribed?() end, "the receipt kept")
+      assert Loopyard.Settings.get("remote_receipt") == receipt
+    end
+
+    @tag granted: true
+    test "in a browser it says where it is bought, and only an owner's receipt is kept" do
+      {:ok, view, _html} = live(signed_in("owner"), "/remote")
+      view |> form("#remote-form", %{}) |> render_submit()
+
+      eventually(
+        fn -> render(view) =~ "Remote access is a subscription" end,
+        "the page saying it is a subscription"
+      )
+
+      html = view |> element("#remote-store") |> render_hook("store", %{})
+      assert html =~ "bought in the Loopyard app"
+      refute has_element?(view, "#remote-plans")
+
+      {:ok, member, _html} = live(signed_in("member"), "/remote")
+      refute has_element?(member, "#remote-store")
+      render_hook(member, "receipt", %{"receipt" => String.duplicate("a", 300)})
+      refute_receive {:shop, _, _}, 300
+      assert Loopyard.Settings.get("remote_receipt") == nil
+    end
   end
 
   test "a relay that cannot be reached is said so, and can be left" do

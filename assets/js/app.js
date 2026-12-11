@@ -7,6 +7,7 @@ import {LiveSocket} from "phoenix_live_view"
 import {dictate, dictating, draftsChanged} from "./dictation"
 import {keepListening, sharesMicrophone} from "hyperkit/elixir/priv/static/dictation.js"
 import {settle, openOutside} from "hyperkit/elixir/priv/static/shell.js"
+import * as purchases from "hyperkit/elixir/priv/static/purchases.js"
 
 const Hooks = {}
 
@@ -672,6 +673,35 @@ Hooks.Launch = {
 // not in the page), and goes to the clipboard. Where the browser has no
 // clipboard to give (a page not on https or localhost), the text is opened
 // instead, to be copied by hand.
+// Remote access is sold through the App Store, where there is one (the
+// app). This is glue only: it tells the page what the store sells, in the
+// store's own words, and hands on what Apple signed. The page believes
+// none of it; the relay checks the receipt.
+Hooks.Subscribe = {
+  mounted() {
+    const ids = (this.el.dataset.plans || "").split(" ").filter(Boolean)
+    const hand = bought => bought && bought.receipt && this.pushEvent("receipt", {receipt: bought.receipt})
+    const newest = list => list.slice().sort((a, b) => (b.expires || 0) - (a.expires || 0))[0]
+
+    if (!purchases.available()) return this.pushEvent("store", {})
+
+    purchases.products(ids).then(plans => this.pushEvent("store", {plans}))
+    // A subscription that renewed has a newer receipt: handed on each time
+    // the page is opened, and as the store says so.
+    purchases.current(ids).then(list => hand(newest(list)))
+    this.stop = purchases.onPurchase(hand)
+
+    this.handleEvent("buy", ({id}) =>
+      purchases.buy(id).then(bought =>
+        bought.status === "bought" ? hand(bought) : this.pushEvent("bought", {status: bought.status})))
+    this.handleEvent("restore", () =>
+      purchases.restore(ids).then(list =>
+        list.length ? hand(newest(list)) : this.pushEvent("bought", {status: "none"})))
+    this.handleEvent("manage", () => purchases.manage().then(() => purchases.current(ids)).then(list => hand(newest(list))))
+  },
+  destroyed() { this.stop && this.stop() },
+}
+
 Hooks.Copy = {
   mounted() {
     this.el.addEventListener("click", async () => {

@@ -26,7 +26,7 @@ defmodule LoopyardWeb.RemoteLive do
      |> assign(page_title: "Remote access", error: nil, form: nil)
      |> assign(owner?: People.owner?(socket.assigns.person))
      |> assign(app?: LoopyardWeb.Shell.app?(socket))
-     |> assign(switch: nil)
+     |> assign(switch: nil, store: nil, plans: [], buying: nil, bought: nil, refused: nil)
      |> load()}
   end
 
@@ -66,6 +66,12 @@ defmodule LoopyardWeb.RemoteLive do
   end
 
   @impl true
+  def handle_info({:claimed, :ok}, socket),
+    do: {:noreply, socket |> assign(buying: nil, bought: "bought") |> load()}
+
+  def handle_info({:claimed, {:error, text}}, socket),
+    do: {:noreply, assign(socket, buying: nil, bought: "refused", refused: text)}
+
   def handle_info(_changed, socket), do: {:noreply, load(socket)}
 
   @impl true
@@ -88,6 +94,43 @@ defmodule LoopyardWeb.RemoteLive do
     end
   end
 
+  # The app's half of the page (the `Subscribe` hook) says whether there is
+  # a store here and what it sells: the prices are the App Store's own
+  # words for this customer, never ours.
+  def handle_event("store", %{"plans" => plans}, socket) when is_list(plans) do
+    plans = for %{"id" => id} = plan <- plans, id in Remote.plans(), do: plan
+    {:noreply, assign(socket, store: true, plans: plans)}
+  end
+
+  def handle_event("store", _none, socket),
+    do: {:noreply, assign(socket, store: false, plans: [])}
+
+  def handle_event("buy", %{"id" => id}, %{assigns: %{owner?: true}} = socket) do
+    if id in Remote.plans(),
+      do: {:noreply, socket |> assign(buying: id, bought: nil) |> push_event("buy", %{id: id})},
+      else: {:noreply, socket}
+  end
+
+  def handle_event("restore", _params, %{assigns: %{owner?: true}} = socket),
+    do: {:noreply, socket |> assign(buying: "restore", bought: nil) |> push_event("restore", %{})}
+
+  def handle_event("manage", _params, socket), do: {:noreply, push_event(socket, "manage", %{})}
+
+  # What Apple signed, as the app handed it over. Nothing here believes it:
+  # Loopyard's shop checks it and gives this server its place. Asked of the
+  # shop away from the page, which is told when it has answered.
+  def handle_event("receipt", %{"receipt" => receipt}, %{assigns: %{owner?: true}} = socket) do
+    page = self()
+    Task.start(fn -> send(page, {:claimed, Remote.subscribed(receipt)}) end)
+    {:noreply, assign(socket, buying: "checking", bought: nil, refused: nil)}
+  end
+
+  # How a purchase that gave no receipt ended: cancelled, pending, failed,
+  # or nothing to restore.
+  def handle_event("bought", %{"status" => status}, socket)
+      when status in ~w(cancelled pending failed none),
+      do: {:noreply, assign(socket, buying: nil, bought: status)}
+
   def handle_event("off", _params, %{assigns: %{owner?: true}} = socket) do
     Remote.turn_off()
     {:noreply, load(socket)}
@@ -106,11 +149,23 @@ defmodule LoopyardWeb.RemoteLive do
   # A name or a relay that was refused is the owner's to change, by turning
   # it off and on again; anything else is the network's, and is tried again
   # without them.
-  defp why(text) do
+  defp why(text, own?) do
     cond do
+      # Loopyard's own relay is a subscription; when a place it had ran out,
+      # the relay says the day.
+      text =~ "not let in" and own? ->
+        {:subscribe, "Remote access is a subscription",
+         case Regex.run(~r/; its place here ended on (\d{4}-\d{2}-\d{2})/, text) do
+           [_, day] ->
+             "This Loopyard's place on the relay ended on #{day}. Start it again to reach it from anywhere."
+
+           _ ->
+             "It keeps this Loopyard reachable from any network. One subscription is for one Loopyard, on every device of everyone who uses it."
+         end}
+
       text =~ "not let in" ->
         {:waiting, "Waiting for a place on the relay",
-         "Loopyard's relay takes a limited number of Loopyards while remote access is being tested. To ask for a place, send this key to support@loopyard.ai:"}
+         "This relay has not let this Loopyard in yet. Whoever runs it lets it in by this key:"}
 
       text =~ "another key" ->
         {:name, "That name is taken", "Another Loopyard already has it at this relay."}
@@ -219,6 +274,19 @@ defmodule LoopyardWeb.RemoteLive do
           </details>
         </form>
 
+        <%!-- The store, where there is one (the app): asked what it sells, and
+        for the newest receipt, whenever an owner has this page open on
+        Loopyard's own relay. Draws nothing. --%>
+        <div
+          :if={@owner? and Remote.gateway?(@config)}
+          id="remote-store"
+          phx-hook="Subscribe"
+          phx-update="ignore"
+          data-plans={Enum.join(Remote.plans(), " ")}
+          hidden
+        >
+        </div>
+
         <%!-- Turned on, not there yet: how it stands, and what to do if anything. --%>
         <p :if={@owner? and @stage == :connecting} id="remote-status" role="status" class="text-body">
           Connecting to {host(@config)}…
@@ -227,14 +295,47 @@ defmodule LoopyardWeb.RemoteLive do
         <Flow.problem
           :if={@owner? and @stage == :trouble}
           id="remote-status"
-          title={elem(why(@status.error), 1)}
+          title={elem(why(@status.error, Remote.gateway?(@config)), 1)}
         >
-          <% {kind, _title, line} = why(@status.error) %>
+          <% {kind, _title, line} = why(@status.error, Remote.gateway?(@config)) %>
           <p id="remote-error">{line}</p>
           <.code :if={kind == :waiting} id="remote-key" text={Loopyard.ServerKey.pin()} />
           <p :if={kind in [:away, :waiting]}>
             Nothing to do here: it keeps trying, and connects by itself.
           </p>
+          <p
+            :if={kind == :subscribe and (@bought == "bought" or @buying)}
+            id="remote-checking"
+            role="status"
+          >
+            {cond do
+              @buying == "checking" -> "Checking the purchase…"
+              @buying -> "Waiting for the App Store…"
+              true -> "Thank you. Connecting…"
+            end}
+          </p>
+          <.plans
+            :if={kind == :subscribe and @store == true and @plans != [] and @bought != "bought"}
+            plans={@plans}
+            buying={@buying}
+            bought={@bought}
+            refused={@refused}
+          />
+          <%!-- No store here (a browser), or one that has nothing to sell yet. --%>
+          <div :if={kind == :subscribe and @store == false} id="remote-in-app">
+            <p>
+              It is bought in the Loopyard app, on iPhone, iPad or Mac. Open this page there.
+            </p>
+            <.link navigate={~p"/app?at=/remote"} class={[button_class(:primary), "browser-only"]}>
+              Launch the app
+            </.link>
+          </div>
+          <div :if={kind == :subscribe and @store == true and @plans == []} id="remote-no-plans">
+            <p>
+              The App Store has nothing to offer here yet. To ask for a place, send this key to support@loopyard.ai:
+            </p>
+            <.code id="remote-key" text={Loopyard.ServerKey.pin()} />
+          </div>
           <p :if={kind == :name}>Turn it off below, then turn it on again with another.</p>
         </Flow.problem>
 
@@ -289,6 +390,18 @@ defmodule LoopyardWeb.RemoteLive do
           </p>
         </section>
 
+        <section
+          :if={@owner? and @stage == :on and @store == true and Remote.subscribed?()}
+          id="remote-subscription"
+          class="border-t border-black/10 pt-6 dark:border-white/10"
+        >
+          <p class="text-body font-semibold">Your subscription</p>
+          <p class={["pt-1 text-meta", quiet_class()]}>
+            Remote access for {@name} is paid through the App Store. Change or cancel it there.
+          </p>
+          <.button id="remote-manage" class="mt-3" phx-click="manage">Manage subscription</.button>
+        </section>
+
         <%!-- Off again: its own place, said plainly, away from what to do next. --%>
         <section
           :if={@owner? and @stage != :off}
@@ -311,6 +424,75 @@ defmodule LoopyardWeb.RemoteLive do
       </div>
     </.shell>
     """
+  end
+
+  attr :plans, :list, required: true
+  attr :buying, :string, default: nil
+  attr :bought, :string, default: nil
+  attr :refused, :string, default: nil
+
+  # What the App Store sells here, in its own words: a button a plan, what
+  # the first week costs if it is free, and the terms Apple asks to be said
+  # beside any subscription.
+  defp plans(assigns) do
+    ~H"""
+    <div id="remote-plans" class="space-y-3">
+      <p :if={trial(@plans)} id="remote-trial" class="font-semibold">{trial(@plans)}</p>
+      <div class="flex flex-wrap gap-3">
+        <.button
+          :for={{plan, at} <- Enum.with_index(@plans)}
+          id={"remote-buy-" <> plan["id"]}
+          kind={if at == 0, do: :primary, else: :plain}
+          phx-click="buy"
+          phx-value-id={plan["id"]}
+          disabled={@buying != nil}
+        >
+          {plan["price"]} {per(plan["period"])}
+        </.button>
+      </div>
+      <p :if={@bought == "cancelled"} id="remote-bought" role="status">Nothing was bought.</p>
+      <p :if={@bought == "pending"} id="remote-bought" role="status">
+        The App Store is waiting on an approval. This page connects by itself once it is given.
+      </p>
+      <p :if={@bought == "failed"} id="remote-bought" role="status">
+        The App Store could not finish that. Nothing was charged. Try again in a moment.
+      </p>
+      <p :if={@bought == "refused"} id="remote-bought" role="status">{@refused}</p>
+      <p :if={@bought == "none"} id="remote-bought" role="status">
+        The App Store has no subscription to restore for this Apple Account.
+      </p>
+      <p class={["text-meta", quiet_class()]}>
+        It renews at the same price until cancelled, which you do in your App Store account at least a day before it renews.
+        <a href="https://loopyard.ai/terms" class="underline">Terms</a>
+        and <a href="https://loopyard.ai/privacy" class="underline">privacy</a>.
+      </p>
+      <button
+        type="button"
+        id="remote-restore"
+        phx-click="restore"
+        disabled={@buying != nil}
+        class={["text-meta underline", quiet_class()]}
+      >
+        Restore a purchase
+      </button>
+    </div>
+    """
+  end
+
+  defp per(%{"unit" => unit, "count" => 1}), do: "a " <> unit
+  defp per(%{"unit" => unit, "count" => count}), do: "every #{count} #{unit}s"
+  defp per(_), do: ""
+
+  # "Free for a week": said once, when the store offers this customer a
+  # free start on what is sold here.
+  defp trial(plans) do
+    Enum.find_value(plans, fn
+      %{"intro" => %{"kind" => "free_trial", "period" => %{"unit" => unit, "count" => count}}} ->
+        "Free for #{if count == 1, do: "a " <> unit, else: "#{count} #{unit}s"}, then:"
+
+      _ ->
+        nil
+    end)
   end
 
   attr :stage, :atom, required: true
