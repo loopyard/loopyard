@@ -63,7 +63,7 @@ defmodule Loopyard.Agents.Server do
   @impl true
   def handle_continue(:load, %{id: id, agent: agent}) do
     entries = Log.read(id)
-    {reader, transcript, meter, model} = replay(entries)
+    {reader, transcript, meter, model, steps} = replay(entries)
     proc = if reader.proc != :none, do: Agents.proc_id(agent)
 
     state = %{
@@ -112,8 +112,8 @@ defmodule Loopyard.Agents.Server do
       # Steps a minute (minute => count), and the last ten minutes as the
       # screens were last told, oldest first: told once a minute, however
       # busy the agent is, so a row's bars cost one update a minute.
-      steps: %{},
-      activity: List.duplicate(0, 10),
+      steps: steps,
+      activity: activity(steps),
       # What Claude is doing in this turn, in a few words (its latest step or
       # what it last wrote), and when the turn began: what says it is not
       # stuck when nothing else on screen moves.
@@ -126,19 +126,37 @@ defmodule Loopyard.Agents.Server do
   end
 
   # The conversation, the meter and the model Claude last said it is, as the
-  # record has them.
+  # record has them; and the steps of the last few minutes, each in the
+  # minute it was taken, so a restart does not empty every row's bars.
   defp replay(entries) do
-    Enum.reduce(entries, {%Reader{}, Transcript.new(), %{}, nil}, fn entry,
-                                                                     {reader, transcript, meter,
-                                                                      model} ->
+    cutoff = minute() - 11
+
+    Enum.reduce(entries, {%Reader{}, Transcript.new(), %{}, nil, %{}}, fn entry,
+                                                                          {reader, transcript,
+                                                                           meter, model, steps} ->
       {reader, ops} = Reader.read(reader, entry)
 
-      Enum.reduce(ops, {reader, transcript, meter, model}, fn
-        {:meter, fields}, {r, t, m, model} -> {r, t, Map.merge(m, fields), model}
-        {:model, model}, {r, t, m, _was} -> {r, t, m, model}
-        op, {r, t, m, model} -> {r, Transcript.change(t, op), m, model}
-      end)
+      {r, t, m, model} =
+        Enum.reduce(ops, {reader, transcript, meter, model}, fn
+          {:meter, fields}, {r, t, m, model} -> {r, t, Map.merge(m, fields), model}
+          {:model, model}, {r, t, m, _was} -> {r, t, m, model}
+          op, {r, t, m, model} -> {r, Transcript.change(t, op), m, model}
+        end)
+
+      {r, t, m, model, count(steps, entry, ops, cutoff)}
     end)
+  end
+
+  # Each new item (a step, a reply, a message) counts for the minute it was
+  # recorded in.
+  defp count(steps, entry, ops, cutoff \\ nil) do
+    at = if is_integer(entry["t"]), do: div(entry["t"], 60_000), else: minute()
+
+    case Enum.count(ops, &match?({:put, _}, &1)) do
+      0 -> steps
+      _ when is_integer(cutoff) and at < cutoff -> steps
+      n -> Map.update(steps, at, n, &(&1 + n))
+    end
   end
 
   # Make what the runner holds agree with what the record says.
@@ -625,11 +643,7 @@ defmodule Loopyard.Agents.Server do
     {reader, ops} = Reader.read(state.reader, entry)
     state = Enum.reduce(ops, %{state | reader: reader}, &apply_op/2)
 
-    # Each new item (a step, a reply, a message) counts for its minute.
-    case Enum.count(ops, &match?({:put, _}, &1)) do
-      0 -> state
-      n -> %{state | steps: Map.update(state.steps, minute(), n, &(&1 + n))}
-    end
+    %{state | steps: count(state.steps, entry, ops)}
   end
 
   defp minute, do: div(System.system_time(:second), 60)

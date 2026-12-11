@@ -337,6 +337,28 @@ defmodule Loopyard.AgentsTest do
     assert [_, _] = Enum.filter(items(agent.id, :user), &(&1.text == "only once"))
   end
 
+  test "the steps of the last minutes are counted again from the record after a restart", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    before = :sys.get_state(pid).steps
+    assert map_size(before) > 0
+    Process.exit(pid, :kill)
+
+    eventually(
+      fn ->
+        match?([{new, _}] when new != pid, Registry.lookup(Loopyard.Agents.Registry, agent.id))
+      end,
+      "a new server"
+    )
+
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    # The same minutes, the same counts: the bars do not start from nothing.
+    eventually(fn -> :sys.get_state(pid)[:steps] == before end, "the steps counted again")
+  end
+
   test "the agent's server can die mid-turn and pick the same process back up", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "slow build")
