@@ -47,10 +47,6 @@ defmodule LoopyardWeb.UI.Rail do
   attr :accounts, :list, required: true, doc: "every account: the week across them"
   attr :name, :string, default: "Loopyard", doc: "this Loopyard's name"
 
-  attr :activity, :any,
-    default: nil,
-    doc: "`%{series, names}`: the week's inference by account, once read"
-
   @doc """
   The column's top: this Loopyard, by its mark, how many agents are working, and
   inference, the thing being burned down: this week's tokens, account by
@@ -74,46 +70,57 @@ defmodule LoopyardWeb.UI.Rail do
       aria-current={@on && "page"}
       data-shell={if @beside, do: "inline", else: "push"}
       title={@name <> ": the agents, inference, machines and devices"}
-      class={[
-        "focus-ring mt-2 flex items-center gap-3 rounded-xl px-3 py-3 ring-1 ring-black/5 transition-colors dark:ring-white/10",
-        surface_link_class()
-      ]}
+      class={[row_class(@on, false), "mt-2 gap-3 py-1.5 md:py-1.5"]}
     >
-      <%!-- The data starts on the rows' edge, where their status icons
-      are: the week's inference stacked by account, the bar (each account
-      a slice, the used slices first), then how the agents stand and the
-      week's figure. --%>
+      <%!-- A row like the agents' below, so it reads as a place to open:
+      the fleet's sign in the icons' column, its name, how the agents
+      stand, and ›. Under the name, the week's inference as one bar, each
+      account a slice, the used slices first. --%>
+      <svg
+        viewBox="0 0 20 20"
+        class={["h-5 w-5 flex-none", quiet_class()]}
+        fill="currentColor"
+        aria-hidden="true"
+      >
+        <path d={fleet_sign()} />
+      </svg>
       <span class="min-w-0 flex-1">
-        <.stack_spark
-          :if={@activity && @activity.series != []}
-          series={@activity.series}
-          names={@activity.names}
-          label="Inference over the last seven days, account by account"
-          class="mb-1 h-5 w-full"
-        />
-        <.week_slices :if={@accounts != []} accounts={@accounts} class="h-1 w-full" />
-        <span class={["flex items-baseline gap-2 text-meta", @accounts != [] && "mt-1.5"]}>
+        <span class="flex items-baseline gap-2 text-meta leading-5">
+          <span class="flex-none font-semibold">Fleet</span>
           <span class={[
-            "min-w-0 flex-1 truncate",
+            "min-w-0 flex-1 truncate text-right",
             if(headline_tone(@counts) == :ask, do: tone_class(:ask), else: quiet_class())
           ]}>
-            {headline(@counts, @all)}
+            {short_headline(@counts, @all)}
           </span>
-          <span
-            :if={@accounts != []}
-            class={["flex-none tabular-nums", quiet_class()]}
-            title={"Tokens this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
-          >
+        </span>
+        <span
+          :if={@accounts != []}
+          class="mt-1 flex items-center gap-2 text-meta leading-4"
+          title={"Tokens this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
+        >
+          <.week_slices accounts={@accounts} class="h-1 min-w-0 flex-1" />
+          <span class={["flex-none tabular-nums", quiet_class()]}>
             {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
           </span>
         </span>
       </span>
-      <%!-- This Loopyard, the server, on the right: its mark, as tall as
-      what it says, the way in to all of it. --%>
-      <Brand.mark class="h-12 w-12 flex-none" />
+      <span class={["flex-none text-lead leading-none", quiet_class()]} aria-hidden="true">›</span>
     </.link>
     """
   end
+
+  # Four tiles: everything this Loopyard runs, at a glance.
+  defp fleet_sign,
+    do:
+      "M3 4.5A1.5 1.5 0 0 1 4.5 3h3A1.5 1.5 0 0 1 9 4.5v3A1.5 1.5 0 0 1 7.5 9h-3A1.5 1.5 0 0 1 3 7.5v-3Zm8 0A1.5 1.5 0 0 1 12.5 3h3A1.5 1.5 0 0 1 17 4.5v3A1.5 1.5 0 0 1 15.5 9h-3A1.5 1.5 0 0 1 11 7.5v-3Zm-8 8A1.5 1.5 0 0 1 4.5 11h3A1.5 1.5 0 0 1 9 12.5v3A1.5 1.5 0 0 1 7.5 17h-3A1.5 1.5 0 0 1 3 15.5v-3Zm8 0a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-3Z"
+
+  # The fleet's state in a few words, beside its name: "2 need you",
+  # "1 of 6 working", "6 quiet".
+  defp short_headline(%{ask: n}, _all) when n > 0, do: "#{n} need you"
+  defp short_headline(%{live: n}, all) when n > 0, do: "#{n} of #{all} working"
+  defp short_headline(_counts, 0), do: "No agents yet"
+  defp short_headline(_counts, all), do: "#{all} quiet"
 
   # "2 of 12 agents working", or whatever wants a person first.
   defp headline(%{ask: n}, _all) when n > 0, do: plural_agents(n) <> " need you"
@@ -174,7 +181,7 @@ defmodule LoopyardWeb.UI.Rail do
     ~H"""
     <div class={[
       "flex flex-none items-center gap-2 pl-3 pr-1",
-      if(@switcher, do: "h-14", else: "h-12")
+      if(@switcher, do: "h-14", else: "h-10")
     ]}>
       <div class="min-w-0 flex-1">{render_slot(@inner_block)}</div>
       <.icon_link

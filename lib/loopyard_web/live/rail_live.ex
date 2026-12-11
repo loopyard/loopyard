@@ -29,9 +29,8 @@ defmodule LoopyardWeb.RailLive do
      socket
      |> assign(active: session["active"], current: session["current"], me: me)
      |> assign(switcher: session["switcher"] == true, pane: false)
-     |> assign(people: Presence.people(), order: order(me), activity: nil)
-     |> refresh()
-     |> activity(), layout: false}
+     |> assign(people: Presence.people(), order: order(me))
+     |> refresh(), layout: false}
   end
 
   defp refresh(socket) do
@@ -112,29 +111,6 @@ defmodule LoopyardWeb.RailLive do
 
   defp order(_me), do: "attention"
 
-  # The week's inference by account, for the stacked spark: read off the
-  # page's way, and again whenever a turn ends (that is when it changes).
-  defp activity(socket) do
-    if connected?(socket) do
-      start_async(socket, :activity, fn ->
-        rows = Loopyard.Fleet.snapshot().accounts
-
-        %{
-          series: Enum.map(rows, fn row -> Enum.map(row.trend, & &1.usd) end),
-          names: Enum.map(rows, & &1.account.name)
-        }
-      end)
-    else
-      socket
-    end
-  end
-
-  @impl true
-  def handle_async(:activity, {:ok, activity}, socket),
-    do: {:noreply, assign(socket, activity: activity)}
-
-  def handle_async(:activity, _failed, socket), do: {:noreply, socket}
-
   @impl true
   def handle_info({:agent_status, id, status}, socket) do
     socket =
@@ -142,9 +118,6 @@ defmodule LoopyardWeb.RailLive do
         nil -> socket
         kind -> push_event(socket, "chime", %{kind: kind})
       end
-
-    socket =
-      if turn_ended?(socket.assigns.statuses[id], status), do: activity(socket), else: socket
 
     {:noreply, update(socket, :statuses, &Map.put(&1, id, status))}
   end
@@ -155,9 +128,6 @@ defmodule LoopyardWeb.RailLive do
   def handle_info({:vitals, _id}, socket), do: {:noreply, machine(socket)}
 
   def handle_info(_changed, socket), do: {:noreply, refresh(socket)}
-
-  defp turn_ended?(%{phase: :working}, %{phase: phase}) when phase != :working, do: true
-  defp turn_ended?(_was, _now), do: false
 
   defp chime(nil, _now), do: nil
   defp chime(%{waiting: false}, %{waiting: true}), do: "ask"
@@ -185,7 +155,6 @@ defmodule LoopyardWeb.RailLive do
         me={@me}
         statuses={@statuses}
         accounts={@accounts}
-        activity={@activity}
         name={@name}
         on={@current == nil and @active not in [nil, "new"]}
         beside={@current != nil and not @pane}
