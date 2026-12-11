@@ -156,7 +156,7 @@ defmodule LoopyardWeb.AccountLive do
           At its plan limit for now. Agents on it wait, or can be moved to another account.
         </p>
         <p :if={Accounts.credit?(@account)} class="pt-2 text-body">
-          Its plan is used up until it resets. It can still run, on usage credit, which is billed.
+          Its plan is used up until it resets. It can still run on credit, which is billed.
         </p>
       </:sub>
 
@@ -178,7 +178,7 @@ defmodule LoopyardWeb.AccountLive do
         <.sign_in_steps :if={mine?(@sign_in, @id)} state={@sign_in} />
       </div>
 
-      <.section label="Usage">
+      <.section label="Inference">
         <.note :if={Accounts.windows(@account) == []} quiet class="px-3 pb-3">
           Nothing reported yet. It shows after an agent's first turn on this account.
         </.note>

@@ -51,7 +51,7 @@ defmodule LoopyardWeb.AgentAccountLive do
       word:
         cond do
           Accounts.refused?(account) -> "Needs sign-in"
-          out and Accounts.credit?(account) -> "On usage credit"
+          out and Accounts.credit?(account) -> "On credit"
           out -> "Used up"
           week -> "#{round(week.used * 100)}% used"
           true -> nil

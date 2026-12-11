@@ -1234,7 +1234,7 @@ defmodule LoopyardWeb.UI.Display do
         {money(@row.spent.day)} in 24 h · {money(@row.spent.week)} in 7 days
       </:line>
       <.note :if={@row.windows == []} small quiet>
-        No usage reported yet. It shows after an agent's first turn on this account.
+        Nothing used yet. It shows after an agent's first turn on this account.
       </.note>
       <.meter :for={window <- @row.windows} window={window} />
       <:foot :if={@mine != []}>
@@ -1257,7 +1257,7 @@ defmodule LoopyardWeb.UI.Display do
     credit = Loopyard.Accounts.credit?(assigns.row.account)
     # Its plan spent but credit allowed is not "at its limit": it still runs.
     {word, tone} =
-      if credit, do: {"On usage credit", :warn}, else: account_state(assigns.row.state)
+      if credit, do: {"On credit", :warn}, else: account_state(assigns.row.state)
 
     mine = Enum.filter(assigns.agents, &(&1.agent.account_id == assigns.row.account.id))
     week = Enum.find(assigns.row.windows, &(&1.name == "seven_day"))
@@ -1306,7 +1306,7 @@ defmodule LoopyardWeb.UI.Display do
         <.meter :for={window <- windows_in_order(@row.windows)} window={window} />
       </div>
       <p :if={@credit} class={["mt-3 text-meta", quiet_class()]}>
-        Its plan is used up until it resets. It can still run, on usage credit, which is billed.
+        Its plan is used up until it resets. It can still run on credit, which is billed.
       </p>
       <p :if={@row.state == :refused} class="mt-4 text-body text-red-600 dark:text-red-400">
         {@row.account.check["error"]}
