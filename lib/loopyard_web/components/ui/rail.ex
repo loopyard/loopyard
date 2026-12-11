@@ -70,32 +70,33 @@ defmodule LoopyardWeb.UI.Rail do
       data-shell={if @beside, do: "inline", else: "push"}
       title="Overview: the agents, machines, accounts and you"
       class={[
-        "focus-ring mt-2 flex gap-3 rounded-lg px-3 py-2",
+        "focus-ring mt-2 flex items-center gap-3 rounded-lg px-3 py-2.5",
         if(@on, do: "bg-black/[0.07] dark:bg-white/10", else: hover_class())
       ]}
     >
       <span class={[
-        "flex h-9 w-9 flex-none items-center justify-center rounded-full text-meta font-semibold transition-colors duration-700",
-        if(@busy,
-          do: ["bg-brand-iris/15 dark:bg-brand-iris-bright/15", tone_class(:live)],
-          else: inset_class()
-        )
+        "flex h-9 w-9 flex-none items-center justify-center rounded-full text-meta font-semibold",
+        inset_class()
       ]}>
         {initials(@me)}
       </span>
       <span class="min-w-0 flex-1">
-        <span class={["block truncate text-body font-semibold", tone_class(headline_tone(@counts))]}>
-          {headline(@counts, @all)}
-        </span>
-        <%!-- Inference, the thing being burned down: one bar, each
-        account a slice of it, the used slices first. --%>
-        <span
-          :if={@accounts != []}
-          class="mt-1.5 flex items-center gap-2 text-meta"
-          title={"Tokens this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
-        >
-          <.week_slices accounts={@accounts} class="min-w-0 flex-1" />
-          <span class={["flex-none tabular-nums", quiet_class()]}>
+        <%!-- Inference, the thing being burned down, on top: one bar,
+        each account a slice of it, the used slices first. Under it, how
+        the agents stand and the week's figure, on the bar's two edges. --%>
+        <.week_slices :if={@accounts != []} accounts={@accounts} class="w-full" />
+        <span class={["flex items-baseline gap-2", @accounts != [] && "mt-1.5"]}>
+          <span class={[
+            "min-w-0 flex-1 truncate text-body font-semibold",
+            headline_tone(@counts) == :ask && tone_class(:ask)
+          ]}>
+            {headline(@counts, @all)}
+          </span>
+          <span
+            :if={@accounts != []}
+            class={["flex-none text-meta tabular-nums", quiet_class()]}
+            title={"Tokens this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
+          >
             {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
           </span>
         </span>

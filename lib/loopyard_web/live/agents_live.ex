@@ -2,6 +2,8 @@ defmodule LoopyardWeb.AgentsLive do
   @moduledoc "The agents, under the groups the owner gave them, and the form that makes one."
   use LoopyardWeb, :live_view
 
+  import LoopyardWeb.UI.Home
+
   alias Loopyard.{Accounts, Agents, Fleet, Folders, Machines}
 
   # The models offered when no agent on the account has yet asked Claude for
@@ -209,6 +211,7 @@ defmodule LoopyardWeb.AgentsLive do
           do: Loopyard.People.devices(socket.assigns.person.id),
           else: []
         ),
+      ports: length(Loopyard.Ports.list()),
       # Home is the fleet at a glance; a new agent's form has no use for it.
       fleet: socket.assigns.live_action != :new && Fleet.snapshot()
     )
@@ -493,7 +496,6 @@ defmodule LoopyardWeb.AgentsLive do
       flash={@flash}
       title="Home"
       home
-      tabs
       add={if @accounts == [], do: ~p"/accounts/new", else: ~p"/agents/new"}
       add_label={if @accounts == [], do: "Add an account", else: "New agent"}
     >
@@ -529,23 +531,13 @@ defmodule LoopyardWeb.AgentsLive do
           </.link>
         </:action>
       </.empty>
-      <%!-- Home is a summary of each thing Loopyard has, each opening the
-      whole of it: the agents, inference, the machines, your devices. A
-      sentence under them only when another account is needed. --%>
-      <div
-        :if={@fleet}
-        id="home-summaries"
-        class="grid gap-4 px-3 md:grid-cols-2"
-      >
-        <.agents_summary
-          :if={@accounts != []}
-          fleet={@fleet}
-          people={@people}
-          me={assigns[:me]}
-        />
-        <.inference_summary :if={@accounts != []} fleet={@fleet} />
-        <.machines_summary :if={@accounts != []} fleet={@fleet} />
-        <.devices_summary devices={@devices} remote={@remote} />
+      <%!-- Home: each thing Loopyard has, drawn so it is known at a
+      glance, each heading opening the whole of it. --%>
+      <div :if={@fleet} id="home-summaries" class="space-y-12 pb-6">
+        <.home_agents :if={@accounts != []} fleet={@fleet} people={@people} me={assigns[:me]} />
+        <.home_inference :if={@accounts != []} fleet={@fleet} />
+        <.home_machines :if={@accounts != [] and @fleet.machines != []} fleet={@fleet} />
+        <.home_reach remote={@remote} devices={@devices} ports={@ports} />
       </div>
       <.fleet_advice :if={@fleet && @agents != []} id="home-advice" fleet={@fleet} />
     </.shell>
