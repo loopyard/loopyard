@@ -91,6 +91,13 @@ defmodule LoopyardWeb.UI.Home do
         leader: List.first(top),
         week: week_used_share(Enum.map(rows, & &1.account)),
         rings: rings,
+        resets:
+          rows
+          |> Enum.flat_map(fn row -> Enum.filter(row.windows, &(&1.name == "seven_day")) end)
+          |> Enum.map(& &1.resets_at)
+          |> Enum.filter(&is_integer/1)
+          |> Enum.min(fn -> nil end)
+          |> until(),
         machine: machine,
         cpus: cpus,
         cpu: cpu,
@@ -132,19 +139,14 @@ defmodule LoopyardWeb.UI.Home do
         id="card-inference"
         to={~p"/accounts"}
         eyebrow="Inference this week"
-        title={if @week, do: "#{percent_text(@week)}% used", else: "Not read yet"}
+        title={if @week, do: "#{percent_text(1 - @week)}% left", else: "Not read yet"}
         class="bg-gradient-to-br from-fuchsia-600 via-purple-700 to-violet-950"
       >
-        <div class="flex flex-wrap gap-3">
-          <span :for={ring <- @rings} class="flex flex-col items-center gap-1" title={ring.name}>
-            <.white_ring used={ring.used} />
-            <span class="max-w-14 truncate text-meta text-white/80">{ring.name}</span>
-          </span>
-        </div>
+        <.burn_ring rings={@rings} week={@week} />
         <:foot>
-          {length(@rings)} {if length(@rings) == 1, do: "account", else: "accounts"} · {money(
-            @fleet.spent.week
-          )} this week
+          {length(@rings)} {if length(@rings) == 1, do: "account", else: "accounts"}<span :if={
+            @resets
+          }> · next reset {@resets}</span>
         </:foot>
       </.big_card>
       <.big_card
@@ -232,33 +234,168 @@ defmodule LoopyardWeb.UI.Home do
     """
   end
 
-  attr :used, :any, required: true
+  attr :rings, :list, required: true, doc: "`%{used, i}`, an account each"
+  attr :week, :any, required: true, doc: "the week used across them, 0 to 1"
 
-  # A ring on a coloured card: white, filled as far as is used; red when out.
-  defp white_ring(assigns) do
-    assigns = assign(assigns, pct: assigns.used && min(max(assigns.used, 0), 1) * 100)
+  # All the inference as one ring on a coloured card: each account an equal
+  # share of it, its used part in its white shade, the used parts first, so
+  # what is left is the open track; what is left, in words, inside.
+  defp burn_ring(assigns) do
+    n = max(length(assigns.rings), 1)
+
+    {arcs, _} =
+      Enum.map_reduce(assigns.rings, 0.0, fn r, at ->
+        len = min(max(r.used || 0, 0), 1) / n * 100
+        {%{at: at, len: len, i: r.i, out: (r.used || 0) >= 1}, at + len}
+      end)
+
+    assigns = assign(assigns, arcs: Enum.filter(arcs, &(&1.len > 0)))
 
     ~H"""
-    <span class="relative block h-14 w-14">
-      <svg viewBox="0 0 36 36" class="h-full w-full -rotate-90" aria-hidden="true">
-        <circle cx="18" cy="18" r="15" fill="none" stroke-width="4" class="stroke-white/20" />
+    <span class="relative block h-32 w-32">
+      <svg viewBox="0 0 36 36" class="h-full w-full -rotate-90" fill="none" aria-hidden="true">
+        <circle cx="18" cy="18" r="15" stroke-width="4" class="stroke-white/20" />
         <circle
-          :if={@pct && @pct > 0}
+          :for={arc <- @arcs}
           cx="18"
           cy="18"
           r="15"
-          fill="none"
           stroke-width="4"
-          stroke-linecap="round"
           pathLength="100"
-          stroke-dasharray={"#{Float.round(@pct * 1.0, 1)} 100"}
-          class={if(@pct >= 100, do: "stroke-rose-300", else: "stroke-white")}
+          stroke-dasharray={"#{Float.round(arc.len, 2)} 100"}
+          stroke-dashoffset={-Float.round(arc.at, 2)}
+          class={if(arc.out, do: "stroke-rose-300", else: white_stroke(arc.i))}
         />
       </svg>
-      <span class="absolute inset-0 flex items-center justify-center text-meta font-semibold tabular-nums">
-        {if @used, do: percent_text(@used), else: "–"}
+      <span class="absolute inset-0 flex flex-col items-center justify-center leading-tight">
+        <span class="text-title font-semibold tabular-nums">
+          {if @week, do: "#{percent_text(1 - @week)}%", else: "–"}
+        </span>
+        <span class="text-meta text-white/70">left</span>
       </span>
     </span>
+    """
+  end
+
+  defp white_stroke(i) do
+    case rem(i, 4) do
+      0 -> "stroke-white"
+      1 -> "stroke-white/70"
+      2 -> "stroke-white/45"
+      _ -> "stroke-white/30"
+    end
+  end
+
+  attr :fleet, :map, required: true
+
+  @doc """
+  Every account as a row to scan: its week as a ring, its name, when it
+  starts again and its short window, what it cost and what runs on it, the
+  week's spend drawn; then the agents on it, a line each, whoever needs a
+  person first.
+  """
+  def account_rows(assigns) do
+    ~H"""
+    <ul id="account-rows" class="px-3">
+      <li
+        :for={{row, i} <- Enum.with_index(@fleet.accounts)}
+        id={"account-" <> row.account.id}
+        class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 border-t border-black/5 py-6 first:border-t-0 first:pt-2 dark:border-white/10"
+      >
+        <% week = Enum.find(row.windows, &(&1.name == "seven_day")) || List.first(row.windows)
+        short = Enum.find(row.windows, &(&1.name == "five_hour"))
+        used = week && week.used
+        {word, tone} = account_state(row.state)
+        mine = Enum.filter(@fleet.agents, &(&1.agent.account_id == row.account.id)) %>
+        <.link
+          navigate={"/accounts/" <> row.account.id}
+          data-shell="push"
+          class="focus-ring self-start rounded-full"
+        >
+          <.ring
+            used={used}
+            tone={used && used_tone(used) in [:warn, :bad] && used_tone(used)}
+            shade={i}
+            label={"The week on " <> row.account.name}
+          />
+        </.link>
+        <div class="min-w-0">
+          <div class="flex items-baseline gap-3">
+            <.link
+              navigate={"/accounts/" <> row.account.id}
+              data-shell="push"
+              class="focus-ring min-w-0 truncate text-title font-semibold hover:underline"
+            >
+              {row.account.name}
+            </.link>
+            <span class={["flex-none text-meta", tone_class(tone)]}>{word}</span>
+          </div>
+          <p class={["truncate text-meta", quiet_class()]}>
+            {Enum.join(
+              Enum.reject(
+                [
+                  week && until(week.resets_at) && "Week resets in #{until(week.resets_at)}",
+                  short && "5 h window #{percent_text(short.used)}%",
+                  row.account.login not in [nil, ""] && row.account.login
+                ],
+                &(!&1)
+              ),
+              " · "
+            )}
+          </p>
+          <div class="mt-3 flex flex-wrap items-end gap-x-6 gap-y-2">
+            <p class="text-body tabular-nums">
+              <span class="font-semibold">{money(row.spent.day)}</span>
+              <span class={quiet_class()}>today</span>
+              <span class={["px-1", quiet_class()]}>·</span>
+              <span class="font-semibold">{money(row.spent.week)}</span>
+              <span class={quiet_class()}>week</span>
+              <span class={["px-1", quiet_class()]}>·</span>
+              <span class="font-semibold">{row.agents}</span>
+              <span class={quiet_class()}>{if row.agents == 1, do: "agent", else: "agents"}</span>
+              <span :if={row.working > 0} class={tone_class(:live)}>, {row.working} working</span>
+            </p>
+            <.spark
+              bars={
+                Enum.map(row.trend, & &1.usd)
+                |> then(fn xs ->
+                  m = Enum.max(xs, fn -> 0 end)
+                  Enum.map(xs, &if(m > 0, do: &1 / m, else: 0))
+                end)
+              }
+              look={:vivid}
+              label={"Spent on " <> row.account.name <> " over the last seven days"}
+              class="h-6 w-40"
+            />
+          </div>
+          <ul :if={mine != []} class="mt-3 divide-y divide-black/5 dark:divide-white/5">
+            <li :for={a <- mine}>
+              <% {doing, atone} = status_words(a.status) %>
+              <.link
+                navigate={"/agents/" <> a.agent.id}
+                data-shell="push"
+                class={[
+                  "focus-ring -mx-2 grid min-h-10 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-3 rounded-lg px-2 text-body",
+                  hover_class()
+                ]}
+              >
+                <.lamp tone={atone != :quiet && atone} />
+                <span class="truncate font-medium">{a.agent.name}</span>
+                <span class={[
+                  "truncate text-meta",
+                  if(atone in [:live, :ask, :bad, :warn], do: tone_class(atone), else: quiet_class())
+                ]}>
+                  {doing}
+                </span>
+                <span class={["w-16 text-right text-meta tabular-nums", quiet_class()]}>
+                  {if a.spent.day > 0, do: money(a.spent.day), else: ""}
+                </span>
+              </.link>
+            </li>
+          </ul>
+        </div>
+      </li>
+    </ul>
     """
   end
 
@@ -388,80 +525,6 @@ defmodule LoopyardWeb.UI.Home do
     else
       []
     end
-  end
-
-  attr :fleet, :map, required: true
-
-  @doc """
-  Inference, the thing being burned down: a ring for each account, filled
-  as far as its week is used, the figure inside; and what was spent.
-  """
-  def home_inference(assigns) do
-    rings =
-      for {row, i} <- Enum.with_index(assigns.fleet.accounts) do
-        week = Enum.find(row.windows, &(&1.name == "seven_day")) || List.first(row.windows)
-        used = week && week.used
-
-        %{
-          id: row.account.id,
-          name: row.account.name,
-          used: used,
-          tone: used && used_tone(used) in [:warn, :bad] && used_tone(used),
-          resets: week && until(week.resets_at),
-          shade: i
-        }
-      end
-
-    assigns =
-      assign(assigns,
-        rings: rings,
-        total: week_used_share(Enum.map(assigns.fleet.accounts, & &1.account))
-      )
-
-    ~H"""
-    <.home_section id="home-inference" label="Inference" to={~p"/accounts"}>
-      <p class="px-3 pb-4 text-lead">
-        <span class="font-semibold">{if @total, do: "#{percent_text(@total)}%", else: "–"}</span>
-        <span class={quiet_class()}>of the week used across {length(@rings)} {if length(@rings) == 1,
-          do: "account",
-          else: "accounts"}</span>
-      </p>
-      <div class="flex flex-wrap items-end gap-x-6 gap-y-5 px-3">
-        <.link
-          :for={ring <- @rings}
-          navigate={~p"/accounts/#{ring.id}"}
-          data-shell="push"
-          class="focus-ring group flex w-24 flex-col items-center gap-2 rounded-xl text-center"
-        >
-          <.ring
-            used={ring.used}
-            tone={ring.tone}
-            shade={ring.shade}
-            label={"The week on " <> ring.name}
-          />
-          <span class="w-full">
-            <span class="block truncate text-body font-semibold group-hover:underline">
-              {ring.name}
-            </span>
-            <span class={["block truncate text-meta", quiet_class()]}>
-              {if ring.resets, do: "resets #{ring.resets}", else: " "}
-            </span>
-          </span>
-        </.link>
-        <div class="flex min-w-40 flex-1 flex-col gap-2 pb-1">
-          <.stack_spark
-            series={Enum.map(@fleet.accounts, fn row -> Enum.map(row.trend, & &1.usd) end)}
-            names={Enum.map(@fleet.accounts, & &1.account.name)}
-            label="Inference over the last seven days, account by account"
-            class="h-16 w-full"
-          />
-          <p class={["text-meta tabular-nums", quiet_class()]}>
-            {money(@fleet.spent.day)} today · {money(@fleet.spent.week)} this week
-          </p>
-        </div>
-      </div>
-    </.home_section>
-    """
   end
 
   attr :used, :any, required: true
@@ -634,6 +697,7 @@ defmodule LoopyardWeb.UI.Home do
   attr :remote, :any, required: true
   attr :devices, :list, required: true
   attr :ports, :integer, default: 0
+  attr :others, :integer, default: 0, doc: "how many other people use this Loopyard"
 
   @doc """
   How this Loopyard is reached: remote access, on or off, and where; your
@@ -654,7 +718,7 @@ defmodule LoopyardWeb.UI.Home do
       )
 
     ~H"""
-    <div class="grid gap-10 md:grid-cols-3">
+    <div class="grid gap-10 md:grid-cols-2 xl:grid-cols-4">
       <.home_section id="home-remote" label="Remote access" to={~p"/remote"}>
         <.link
           navigate={~p"/remote"}
@@ -680,21 +744,28 @@ defmodule LoopyardWeb.UI.Home do
           </span>
         </.link>
       </.home_section>
-      <.home_section id="home-devices" label="Your devices" to={~p"/people"}>
-        <div class="flex flex-wrap items-end gap-4 px-3">
-          <span
+      <.home_section id="home-devices" label="Your devices" to="/people/me">
+        <div class="flex flex-wrap items-start gap-4 px-3">
+          <.link
             :for={device <- @shown}
-            class="flex w-16 flex-col items-center gap-1 text-center"
+            navigate="/people/me"
+            data-shell="push"
             title={device.name}
+            class={[
+              "focus-ring flex w-20 flex-col items-center gap-1 rounded-xl p-1 text-center",
+              hover_class()
+            ]}
           >
             <.line_icon name={device_kind(device.name)} class="h-10 w-10" weight="1.3" />
-            <span class={["w-full truncate text-meta", quiet_class()]}>{ago(device.last_seen_at) ||
-              "–"}</span>
-          </span>
+            <span class="w-full truncate text-meta font-medium">{short_device(device.name)}</span>
+            <span class={["w-full truncate text-meta", quiet_class()]}>
+              {ago(device.last_seen_at) || "–"}
+            </span>
+          </.link>
           <.link
             navigate={~p"/people/devices/new"}
             class={[
-              "focus-ring flex w-16 flex-col items-center gap-1 rounded-lg text-center",
+              "focus-ring flex w-20 flex-col items-center gap-1 rounded-xl p-1 text-center",
               tone_class(:live)
             ]}
           >
@@ -718,6 +789,29 @@ defmodule LoopyardWeb.UI.Home do
             Launch the app
           </a>
         </p>
+      </.home_section>
+      <.home_section id="home-people" label="People" to={~p"/people"}>
+        <.link
+          navigate={~p"/people"}
+          data-shell="push"
+          class={["focus-ring mx-3 flex items-center gap-4 rounded-2xl p-1", hover_class()]}
+        >
+          <span class={[
+            "flex h-16 w-16 flex-none items-center justify-center rounded-full",
+            inset_class(),
+            quiet_class()
+          ]}>
+            <.line_icon name={:agent} class="h-8 w-8" weight="1.5" />
+          </span>
+          <span class="min-w-0">
+            <span class="block text-lead font-semibold">
+              {if @others == 0,
+                do: "Just you",
+                else: "You and #{@others} #{if @others == 1, do: "other", else: "others"}"}
+            </span>
+            <span class={["block text-meta font-semibold", tone_class(:live)]}>Invite someone</span>
+          </span>
+        </.link>
       </.home_section>
       <.home_section id="home-ports" label="Ports" to={~p"/ports"}>
         <.link
@@ -781,6 +875,14 @@ defmodule LoopyardWeb.UI.Home do
       </div>
     </.home_section>
     """
+  end
+
+  # "Safari on iPhone" is "iPhone": what it is, under its picture.
+  defp short_device(name) do
+    case String.split(name || "", " on ", parts: 2) do
+      [_browser, thing] -> thing
+      [whole] -> whole
+    end
   end
 
   defp device_kind(name) do

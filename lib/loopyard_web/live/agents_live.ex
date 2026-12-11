@@ -552,9 +552,13 @@ defmodule LoopyardWeb.AgentsLive do
           ports={@ports}
         />
         <.home_agents :if={@accounts != []} fleet={@fleet} people={@people} me={assigns[:me]} />
-        <.home_inference :if={@accounts != []} fleet={@fleet} />
         <.home_machines :if={@accounts != [] and length(@fleet.machines) > 1} fleet={@fleet} />
-        <.home_reach remote={@remote} devices={@devices} ports={@ports} />
+        <.home_reach
+          remote={@remote}
+          devices={@devices}
+          ports={@ports}
+          others={max(length(Loopyard.People.list()) - 1, 0)}
+        />
         <.home_grow :if={@accounts != []} />
       </div>
       <.fleet_advice :if={@fleet && @agents != []} id="home-advice" fleet={@fleet} />

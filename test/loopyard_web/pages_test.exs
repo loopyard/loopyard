@@ -183,19 +183,46 @@ defmodule LoopyardWeb.PagesTest do
     agent = agent(ctx, %{"name" => "billing"})
     {:ok, home, _html} = live(conn, "/")
 
+    # A large card for each part of the fleet, the whole card the way in.
     for {card, to} <- [
-          {"home-agents", "/fleet"},
-          {"home-inference", "/accounts"},
-          {"home-machines", "/machines"},
-          {"home-devices", "/people"}
+          {"card-activity", "/fleet"},
+          {"card-inference", "/accounts"},
+          {"card-machines", "/machines"},
+          {"card-reach", "/remote"}
         ] do
-      assert has_element?(home, ~s|##{card} h2 a[href="#{to}"]|)
+      assert has_element?(home, ~s|a##{card}[href="#{to}"]|)
     end
+
+    # Inference is one figure across the accounts: what is left.
+    assert has_element?(home, "#card-inference", "left")
+
+    for {section, to} <- [
+          {"home-agents", "/fleet"},
+          {"home-devices", "/people/me"},
+          {"home-people", "/people"}
+        ] do
+      assert has_element?(home, ~s|##{section} h2 a[href="#{to}"]|)
+    end
+
+    # Your own devices lead to your own page, not the list of everyone.
+    assert has_element?(home, ~s|#home-devices a[href="/people/me"]|)
+    assert has_element?(home, "#home-people", "Invite someone")
 
     # The agents are the last day's work, not a list of them: none yet.
     assert has_element?(home, "#home-agents", "Quiet for the last 24 hours")
     refute has_element?(home, ~s|#home-agents a[href="/agents/#{agent.id}"]|)
     assert has_element?(home, ~s|#home-devices a[href="/people/devices/new"]|)
+  end
+
+  test "each account is a row to scan: its week as a ring, then the agents on it, each opening its conversation",
+       %{conn: conn} = ctx do
+    agent = agent(ctx, %{"name" => "billing"})
+    {:ok, accounts, _html} = live(conn, "/accounts")
+
+    row = "#account-#{agent.account_id}"
+    assert has_element?(accounts, ~s|#{row} [role="meter"]|)
+    assert has_element?(accounts, ~s|#{row} a[href="/accounts/#{agent.account_id}"]|)
+    assert has_element?(accounts, ~s|#{row} a[href="/agents/#{agent.id}"]|, "billing")
   end
 
   test "the native app is told its bar and the agents to its left by the page, and a browser shows none of it",

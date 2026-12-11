@@ -5,6 +5,8 @@ defmodule LoopyardWeb.AccountsLive do
   """
   use LoopyardWeb, :live_view
 
+  import LoopyardWeb.UI.Home, only: [account_rows: 1]
+
   alias Loopyard.{Accounts, Agents, Fleet, SignIn}
 
   # Changes that arrive close together are read once.
@@ -339,14 +341,7 @@ defmodule LoopyardWeb.AccountsLive do
           />
         </dl>
       </section>
-      <ul class="grid gap-3 px-3 md:grid-cols-2 2xl:grid-cols-3">
-        <.account_card
-          :for={row <- @fleet.accounts}
-          id={"account-" <> row.account.id}
-          row={row}
-          agents={@fleet.agents}
-        />
-      </ul>
+      <.account_rows :if={@fleet.accounts != []} fleet={@fleet} />
     </.shell>
     """
   end
