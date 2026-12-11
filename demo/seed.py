@@ -42,8 +42,11 @@ h2{margin-top:2.5rem;font-size:1.1rem}.verb{color:#6d3ae6;font-weight:600}</styl
 
 os.makedirs(os.path.join(state, "accounts"), exist_ok=True)
 for id, name, token in ACCOUNTS:
+    # Its tokens are not real, so it counts as checked and working, and is not
+    # asked again for a long while (a real check would say sign-in refused).
     json.dump({"id": id, "name": name, "created_at": now, "limits": {}, "limits_at": None,
-               "login": None, "signed_at": None},
+               "login": None, "signed_at": None,
+               "check": {"ok": True, "at": now + 10 * 365 * 86400 * 1000}},
               open(os.path.join(state, "accounts", id + ".json"), "w"))
     path = os.path.join(state, "accounts", id + ".token")
     open(path, "w").write(token)
