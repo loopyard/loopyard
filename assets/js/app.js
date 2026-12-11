@@ -699,13 +699,16 @@ const TONES = {done: [[523.25, 0], [783.99, 0.09]], ask: [[440, 0], [440, 0.22]]
 // this is the only place iOS says so.
 if (navigator.standalone) document.documentElement.classList.add("app")
 
-// A page that fills the screen never scrolls, but a phone's browser moves it
-// to bring a box being typed in above the keys and leaves it there
-// afterwards, with a blank band under the message box. Put it back once
-// nothing is typed in (from the home screen, where the page is pinned to a
-// window that ends at the keys, at once). The native app holds the
-// document still itself (Hyperkit), so nothing here runs there.
-if (!window.shellBus) {
+// A page that fills the screen never scrolls, but a phone moves it to bring
+// a box being typed in above the keys and leaves it there afterwards, with a
+// blank band under the message box. Put it back once nothing is typed in.
+// In the app (and from the home screen) the page is pinned to a window that
+// already ends where the keys begin, so it is never right for it to be
+// moved, typing or not: WebKit still moves it to "show" the box, which left
+// the box at the top of the screen over a blank page. (Leaving this to a
+// native hold in the app, Hyperkit 0.33, brought that back: Brad,
+// 2026-12-10.)
+{
   const settle = () => {
     const moved = scrollY || visualViewport?.offsetTop
     const pinned = document.documentElement.classList.contains("app")
