@@ -19,31 +19,12 @@ Hooks.Scroll = {
     // The box's shape as last dealt with: what a scroll is told apart by.
     const seen = () => { this.shape = el.clientHeight + "/" + el.scrollHeight }
     const bottom = () => { el.scrollTop = el.scrollHeight; seen() }
-    // Following the end as words come in: Claude hands them over a paragraph
-    // at a time, and a jump of a paragraph a frame reads as a jolt. The
-    // scroll eases to the new end over a quarter second instead, aiming at
-    // wherever the end is by then. A hand on the page stops it at once.
-    const still = matchMedia("(prefers-reduced-motion: reduce)")
-    const stop = () => { cancelAnimationFrame(this.glideFrame); this.gliding = false }
-    const glide = () => {
-      const from = el.scrollTop
-      const far = el.scrollHeight - el.clientHeight - from
-      if (far <= 0) return seen()
-      if (far < 4 || still.matches || document.hidden) { stop(); return bottom() }
-      cancelAnimationFrame(this.glideFrame)
-      this.gliding = true
-      const start = performance.now()
-      const step = (now) => {
-        const t = Math.min(1, (now - start) / 240)
-        el.scrollTop = from + (el.scrollHeight - el.clientHeight - from) * (1 - (1 - t) ** 3)
-        seen()
-        if (t < 1) this.glideFrame = requestAnimationFrame(step)
-        else { this.gliding = false; bottom() }
-      }
-      this.glideFrame = requestAnimationFrame(step)
-    }
-    for (const kind of ["wheel", "touchstart", "keydown"])
-      el.addEventListener(kind, stop, {passive: true})
+    // Following the end as words come in: the end stays where it is, in
+    // the same frame as the words, and what came before moves up. What
+    // stands at the end (Claude's working line, the message box) never
+    // moves. (It used to ease to the new end over a quarter second: each new
+    // paragraph pushed the working line down behind the box and brought it
+    // back, a bob on every arrival.)
     this.pinned = true
     // A change to the page waiting for the next frame to be dealt with.
     let queued = false
@@ -115,7 +96,6 @@ Hooks.Scroll = {
     let scrolled = false
     const onScroll = () => {
       scrolled = false
-      if (this.gliding) return
       const was = this.shape
       seen()
       if (was !== this.shape && this.pinned) return bottom()
@@ -144,7 +124,12 @@ Hooks.Scroll = {
     }
     const follow = () => {
       queued = false
-      if (this.pinned) glide()
+      // A change that left the page its height (a clock ticking on the
+      // working line, a count) moves nothing: snapped to the end on each
+      // tick, a hand scrolling slowly near the end jittered, and lost its
+      // rubber band.
+      if (el.clientHeight + "/" + el.scrollHeight === this.shape) return
+      if (this.pinned) bottom()
       else {
         const was = this.below ?? below()
         keep()
@@ -167,7 +152,7 @@ Hooks.Scroll = {
     // So does the message box growing or shrinking under the conversation
     // (a line more as one types or dictates): the page keeps to the end at
     // once, never gliding, so the conversation does not bob with the box.
-    this.sized = new ResizeObserver(() => { if (this.pinned) { stop(); bottom() }; seen() })
+    this.sized = new ResizeObserver(() => { if (this.pinned) bottom(); seen() })
     this.sized.observe(el)
     const foot = el.querySelector("#composer")
     if (foot) this.sized.observe(foot)
@@ -657,6 +642,11 @@ Hooks.Composer = {
       dropbox,
       said: form.querySelector("[data-dictation-said]"),
       agent: form.dataset.agent,
+      // A phone stays awake while it listens (Hyperkit), so a minute with no
+      // words heard ends it there and lets the phone sleep: a mic left on in
+      // an empty room stops before the room's talk becomes a message. A
+      // desk keeps the app's three.
+      silence: window.matchMedia("(pointer: coarse)").matches ? 60 : undefined,
       changed: () => {
         // Words still arriving for a box whose agent was left: its page is
         // gone, and they are not this agent's draft (they were said to the

@@ -91,7 +91,9 @@ body {
 /* A compact control keeps its drawn size and gets a finger's hit area on a
  * touch screen. */
 @media (pointer: coarse) {
-  .tap-target {
+  /* Placed controls keep their place: unlayered, this beat Tailwind's
+   * `absolute`, and a corner ✕ fell under its attachment on a phone. */
+  .tap-target:not(.absolute, .fixed, .sticky) {
     position: relative;
   }
   .tap-target::after {

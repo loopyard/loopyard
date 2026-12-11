@@ -70,7 +70,8 @@ defmodule LoopyardWeb.AgentLive do
             # The right column alone (`:side`) draws no conversation at all.
             alone =
               socket.assigns.live_action == :side or
-                (socket.assigns.live_action in [:turn, :picture] and LoopyardWeb.Shell.app?(socket))
+                (socket.assigns.live_action in [:turn, :picture] and
+                   LoopyardWeb.Shell.app?(socket))
 
             socket
             |> assign(alone: alone)
@@ -1285,24 +1286,20 @@ defmodule LoopyardWeb.AgentLive do
                 class="flex flex-wrap gap-2 px-1.5 pb-1 pt-1.5"
               >
                 <%!-- From the Attach sheet, waiting for this message. --%>
-                <div :for={file <- @attached} class="relative">
+                <div :for={file <- @attached} class="relative min-w-0 max-w-full">
                   <.file_chip name={file.name} />
-                  <button
-                    type="button"
-                    phx-click="drop_attached"
-                    phx-value-ref={file.ref}
-                    class="focus-ring tap-target absolute -right-1.5 -top-1.5 h-5 w-5 rounded-full bg-neutral-900 text-meta leading-none text-white"
-                    aria-label={"Remove " <> file.name}
-                  >
-                    ×
-                  </button>
+                  <.unattach event="drop_attached" ref={file.ref} name={file.name} />
                 </div>
-                <div :for={entry <- @uploads.files.entries} class="relative" data-upload-entry>
+                <div
+                  :for={entry <- @uploads.files.entries}
+                  class="relative min-w-0 max-w-full"
+                  data-upload-entry
+                >
                   <button
                     type="button"
                     popovertarget={"see-" <> entry.ref}
                     title={entry.client_name}
-                    class="focus-ring block rounded-lg"
+                    class="focus-ring block max-w-full rounded-lg"
                   >
                     <.live_img_preview
                       :if={String.starts_with?(entry.client_type || "", "image/")}
@@ -1326,16 +1323,7 @@ defmodule LoopyardWeb.AgentLive do
                       <span class={quiet_class()}>· {LoopyardWeb.UI.Words.size(entry.client_size)}</span>
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    phx-click="drop_file"
-                    phx-value-ref={entry.ref}
-                    data-drop-name={entry.client_name}
-                    class="focus-ring tap-target absolute -right-1.5 -top-1.5 h-5 w-5 rounded-full bg-neutral-900 text-meta leading-none text-white"
-                    aria-label={"Remove " <> entry.client_name}
-                  >
-                    ×
-                  </button>
+                  <.unattach event="drop_file" ref={entry.ref} name={entry.client_name} />
                   <p
                     :for={error <- upload_errors(@uploads.files, entry)}
                     class={["text-meta", tone_class(:bad)]}
@@ -1642,6 +1630,39 @@ defmodule LoopyardWeb.AgentLive do
     do: text <> if(rest != [], do: " (and #{length(rest)} more)", else: "")
 
   defp ask_line(_ask), do: "Claude has a question"
+
+  attr :event, :string, required: true
+  attr :ref, :string, required: true
+  attr :name, :string, required: true, doc: "the file's name, for its label"
+
+  # Taking a file back off the message: a round ✕ on the attachment's
+  # corner, standing out of it so it reads as the attachment's own, drawn
+  # large enough to see and with a finger's reach on a phone.
+  defp unattach(assigns) do
+    ~H"""
+    <button
+      type="button"
+      phx-click={@event}
+      phx-value-ref={@ref}
+      data-drop-name={@name}
+      class="focus-ring tap-target absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-neutral-800 text-white shadow ring-2 ring-white dark:bg-neutral-200 dark:text-neutral-900 dark:ring-brand-ink"
+      aria-label={"Remove " <> @name}
+      title="Remove"
+    >
+      <svg
+        class="h-3 w-3"
+        viewBox="0 0 12 12"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        aria-hidden="true"
+      >
+        <path d="M3 3l6 6M9 3l-6 6" />
+      </svg>
+    </button>
+    """
+  end
 
   attr :queued, :list, required: true
   attr :working, :boolean, required: true
