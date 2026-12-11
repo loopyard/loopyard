@@ -21,13 +21,18 @@ defmodule LoopyardWeb.UI do
   attr :me, :any, default: nil, doc: "the name this browser goes by"
   attr :flash, :map, default: %{}
   attr :narrow, :boolean, default: false, doc: "a form: lines no longer than reading width"
+
+  attr :centered, :boolean,
+    default: false,
+    doc: "a step of setting up: the form sits in the middle of a wide screen"
+
   attr :title, :string, default: nil, doc: "the page's heading"
 
   attr :hero, :boolean,
     default: false,
     doc: "the title is the name of the one thing the page is about"
 
-  attr :back, :string, default: nil, doc: "the page this one is inside, for the ‹ above the title"
+  attr :back, :any, default: nil, doc: "the page this one is inside, for the ‹ above the title"
   attr :back_label, :string, default: nil, doc: "that page's name"
 
   attr :present, :string,
@@ -131,7 +136,10 @@ defmodule LoopyardWeb.UI do
           <main class={[
             "min-w-0 px-3 pb-10 pt-6 md:px-6 xl:flex-1 xl:overflow-y-auto"
           ]}>
-            <div class={@narrow && "max-w-2xl"}>
+            <div class={[
+              @narrow && !@centered && "max-w-2xl",
+              @centered && "mx-auto max-w-4xl md:pt-[8vh] xl:[zoom:1.15] min-[2000px]:[zoom:1.4]"
+            ]}>
               <.flash_line flash={@flash} />
               <%!-- No link back drawn in the page: it named one place, and was
               wrong whenever the reader had come from another. The browser's
@@ -202,13 +210,12 @@ defmodule LoopyardWeb.UI do
     ~H"""
     <a
       :if={@me}
-      href="/hello"
-      data-shell="sheet"
-      title={"You are " <> @me <> ". Change your name"}
+      href="/people/me"
+      title={"You are " <> @me <> ". Your devices and name"}
       class={[face_class(), "focus-ring tap-target", tone_class(:live)]}
     >
       <span aria-hidden="true">{String.first(@me)}</span>
-      <span class="sr-only">You are {@me}. Change your name</span>
+      <span class="sr-only">You are {@me}. Your devices and name</span>
     </a>
     """
   end
@@ -299,7 +306,9 @@ defmodule LoopyardWeb.UI do
     {"machines", "Machines", "/machines",
      "M3.5 4A1.5 1.5 0 0 0 2 5.5v7A1.5 1.5 0 0 0 3.5 14H8v1.5H6.5a.75.75 0 0 0 0 1.5h7a.75.75 0 0 0 0-1.5H12V14h4.5a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 16.5 4h-13Z"},
     {"ports", "Ports", "/ports",
-     "M8.5 2.75a.75.75 0 0 0-1.5 0V5h-.5A1.5 1.5 0 0 0 5 6.5V9a5 5 0 0 0 4.25 4.94v3.31a.75.75 0 0 0 1.5 0v-3.31A5 5 0 0 0 15 9V6.5A1.5 1.5 0 0 0 13.5 5H13V2.75a.75.75 0 0 0-1.5 0V5h-3V2.75Z"}
+     "M8.5 2.75a.75.75 0 0 0-1.5 0V5h-.5A1.5 1.5 0 0 0 5 6.5V9a5 5 0 0 0 4.25 4.94v3.31a.75.75 0 0 0 1.5 0v-3.31A5 5 0 0 0 15 9V6.5A1.5 1.5 0 0 0 13.5 5H13V2.75a.75.75 0 0 0-1.5 0V5h-3V2.75Z"},
+    {"people", "People", "/people",
+     "M7 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.5 1a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM1.6 16.5c0-3 2.4-5 5.4-5s5.4 2 5.4 5c0 .3-.2.5-.5.5H2.1a.5.5 0 0 1-.5-.5Zm12.3.5h4a.5.5 0 0 0 .5-.5c0-2.3-1.7-4-3.9-4-.8 0-1.5.2-2.1.6.9 1 1.5 2.3 1.5 3.9Z"}
   ]
 
   @doc "The places, in order: the rail lists them, and a phone's settings page all but the first."

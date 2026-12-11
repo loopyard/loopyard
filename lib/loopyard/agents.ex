@@ -32,7 +32,7 @@ defmodule Loopyard.Agent do
     # Routine changes its Claude proposes (`Loopyard.Actions`) are made
     # without asking. What is not routine always asks.
     auto_approve: false,
-    # Links that let someone follow this agent without the password:
+    # Links that let someone follow this agent without being signed in:
     # `%{"id" => id, "hash" => sha256 of the token, "at" => ms}`. The token
     # itself is shown once and never kept.
     watch: []

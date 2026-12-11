@@ -1,0 +1,219 @@
+defmodule Loopyard.ServerKey do
+  @moduledoc """
+  This server's identity: one key, made the first time it is needed and kept
+  in the home (`tls/key.pem`, owner-only), and a self-signed certificate for
+  it (`tls/cert.pem`).
+
+  Nothing trusts the certificate because of who signed it. Runners and the
+  app know the server by the pin of its key (`Loopyard.Pin`), which they are
+  given once (the join command, pairing) and check on every connection after
+  that, whatever address they reached it at. The key is never replaced by
+  itself: a new key means every runner and device has to be told again, so
+  making one is a deliberate act, not a side effect.
+
+  Plain HTTP stays on loopback, where nothing crosses a network. Everywhere
+  else the server speaks only TLS with this key (`Loopyard.Application`).
+  """
+
+  require Record
+
+  @hrl "public_key/include/OTP-PUB-KEY.hrl"
+  for {macro, name} <- [
+        tbs: :OTPTBSCertificate,
+        signature_algorithm: :SignatureAlgorithm,
+        validity: :Validity,
+        spki: :OTPSubjectPublicKeyInfo,
+        key_algorithm: :PublicKeyAlgorithm,
+        attribute: :AttributeTypeAndValue,
+        ec_point: :ECPoint,
+        ec_private_key: :ECPrivateKey,
+        extension: :Extension,
+        basic_constraints: :BasicConstraints
+      ] do
+    Record.defrecordp(macro, name, Record.extract(name, from_lib: @hrl))
+  end
+
+  @ec_public_key {1, 2, 840, 10045, 2, 1}
+  @secp256r1 {1, 2, 840, 10045, 3, 1, 7}
+  @ecdsa_sha256 {1, 2, 840, 10045, 4, 3, 2}
+  @common_name {2, 5, 4, 3}
+  @subject_alt_name {2, 5, 29, 17}
+  @key_usage {2, 5, 29, 15}
+  @basic_constraints {2, 5, 29, 19}
+  @ext_key_usage {2, 5, 29, 37}
+  @server_auth {1, 3, 6, 1, 5, 5, 7, 3, 1}
+
+  def dir, do: Loopyard.path("tls")
+  def keyfile, do: Path.join(dir(), "key.pem")
+  def certfile, do: Path.join(dir(), "cert.pem")
+
+  @doc """
+  Make the key and certificate if there are none. Returns `:ok`. A key
+  without its certificate gets a new certificate for the same key, so the
+  pin does not change.
+  """
+  def ensure! do
+    File.mkdir_p!(dir())
+    File.chmod!(dir(), 0o700)
+
+    key =
+      case read_key() do
+        {:ok, key} ->
+          key
+
+        :error ->
+          key = :public_key.generate_key({:namedCurve, @secp256r1})
+          pem = :public_key.pem_encode([:public_key.pem_entry_encode(:ECPrivateKey, key)])
+          Loopyard.write_private!(keyfile(), pem)
+          File.rm(certfile())
+          key
+      end
+
+    unless File.regular?(certfile()) and current?() do
+      names = names()
+      {der, until} = self_signed(key, names)
+
+      Loopyard.write_private!(
+        certfile(),
+        :public_key.pem_encode([{:Certificate, der, :not_encrypted}])
+      )
+
+      Loopyard.write_private!(notefile(), Jason.encode!(%{"names" => names, "until" => until}))
+    end
+
+    :ok
+  end
+
+  # What the certificate was made for, kept beside it: the names and
+  # addresses in it and when it runs out.
+  defp notefile, do: Path.join(dir(), "cert.json")
+
+  # A certificate is made again, for the same key, when this machine has an
+  # address or name that is not in it, or it is within a month of running
+  # out. Otherwise it is left alone: a browser that was told to go on past
+  # its warning remembers that certificate, and a new one would ask again.
+  defp current? do
+    with {:ok, json} <- File.read(notefile()),
+         {:ok, %{"names" => kept, "until" => until}} <- Jason.decode(json) do
+      names() -- kept == [] and until - System.os_time(:second) > 30 * 86_400
+    else
+      _ -> false
+    end
+  end
+
+  @doc """
+  The names and addresses this machine answers to, which go in the
+  certificate: `localhost`, its host name, and every address it has.
+  """
+  def names do
+    {:ok, host} = :inet.gethostname()
+    host = host |> to_string() |> String.downcase()
+    short = host |> String.split(".") |> hd()
+
+    addresses =
+      case :inet.getifaddrs() do
+        {:ok, interfaces} ->
+          for {_name, facts} <- interfaces,
+              {:addr, {_, _, _, _} = ip} <- facts,
+              do: ip |> :inet.ntoa() |> to_string()
+
+        _ ->
+          ["127.0.0.1"]
+      end
+
+    Enum.uniq(["localhost", short, short <> ".local", host] ++ Enum.sort(addresses))
+  end
+
+  @doc "The certificate, DER-encoded. Made first if there is none."
+  def cert do
+    :ok = ensure!()
+    [{:Certificate, der, _}] = certfile() |> File.read!() |> :public_key.pem_decode()
+    der
+  end
+
+  @doc "The pin runners and devices know this server by (`Loopyard.Pin`)."
+  def pin, do: Loopyard.Pin.of_cert(cert())
+
+  @doc "Whether the server is speaking TLS on a network address now."
+  def serving? do
+    Keyword.has_key?(Application.get_env(:loopyard, LoopyardWeb.Endpoint, []), :https)
+  end
+
+  defp read_key do
+    with {:ok, pem} <- File.read(keyfile()),
+         [entry] <- :public_key.pem_decode(pem),
+         ec_private_key() = key <- :public_key.pem_entry_decode(entry) do
+      {:ok, key}
+    else
+      _ -> :error
+    end
+  end
+
+  # A certificate for `key`, signed by itself. Nothing trusts it for who
+  # signed it; clients that know the server check the pin of its key. It is
+  # still made the way Apple's and other browsers' rules ask of any server
+  # certificate (the names and addresses it is for, marked for server use,
+  # good for just over a year), because a browser going on past its warning
+  # is much better behaved with one that is well formed. Returns the DER and
+  # when it runs out, in seconds since the epoch.
+  defp self_signed(key, names) do
+    ec_private_key(publicKey: public) = key
+    subject = {:rdnSequence, [[attribute(type: @common_name, value: {:utf8String, "Loopyard"})]]}
+    serial = 16 |> :crypto.strong_rand_bytes() |> :binary.decode_unsigned()
+    now = System.os_time(:second)
+    until = now + 397 * 86_400
+
+    alternatives =
+      Enum.map(names, fn name ->
+        case name |> String.to_charlist() |> :inet.parse_address() do
+          {:ok, ip} -> {:iPAddress, ip |> Tuple.to_list() |> :erlang.list_to_binary()}
+          _ -> {:dNSName, String.to_charlist(name)}
+        end
+      end)
+
+    tbs =
+      tbs(
+        version: :v3,
+        serialNumber: serial,
+        signature: signature_algorithm(algorithm: @ecdsa_sha256, parameters: :asn1_NOVALUE),
+        issuer: subject,
+        subject: subject,
+        validity: validity(notBefore: time(now - 86_400), notAfter: time(until)),
+        subjectPublicKeyInfo:
+          spki(
+            algorithm:
+              key_algorithm(algorithm: @ec_public_key, parameters: {:namedCurve, @secp256r1}),
+            subjectPublicKey: ec_point(point: public)
+          ),
+        extensions: [
+          extension(extnID: @subject_alt_name, critical: false, extnValue: alternatives),
+          extension(extnID: @ext_key_usage, critical: false, extnValue: [@server_auth]),
+          extension(extnID: @key_usage, critical: true, extnValue: [:digitalSignature]),
+          extension(
+            extnID: @basic_constraints,
+            critical: true,
+            extnValue: basic_constraints(cA: false, pathLenConstraint: :asn1_NOVALUE)
+          )
+        ]
+      )
+
+    {:public_key.pkix_sign(tbs, key), until}
+  end
+
+  defp time(seconds) do
+    {{year, month, day}, {hour, minute, second}} =
+      :calendar.gregorian_seconds_to_datetime(seconds + 62_167_219_200)
+
+    text =
+      :io_lib.format("~4..0w~2..0w~2..0w~2..0w~2..0w~2..0wZ", [
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second
+      ])
+
+    {:generalTime, List.flatten(text)}
+  end
+end

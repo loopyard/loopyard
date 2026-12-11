@@ -1,2 +1,6 @@
 # :claude_cli runs the real Claude Code CLI: `mix test --only claude_cli`.
-ExUnit.start(exclude: [:claude_cli])
+# Tests against a real relay need the relay, which is a separate program
+# (`relay_for_tests` in mix.exs).
+ExUnit.start(
+  exclude: [:claude_cli] ++ if(Code.ensure_loaded?(Relay.Server), do: [], else: [:relay])
+)

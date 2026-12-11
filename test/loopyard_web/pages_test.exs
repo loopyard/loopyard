@@ -12,7 +12,7 @@ defmodule LoopyardWeb.PagesTest do
   @endpoint LoopyardWeb.Endpoint
 
   setup do
-    {:ok, conn: Plug.Test.init_test_session(build_conn(), %{"name" => "Pat"})}
+    {:ok, conn: Loopyard.TestSession.conn(build_conn())}
   end
 
   defp open_agent(conn, ctx, attrs \\ %{}) do
@@ -30,17 +30,14 @@ defmodule LoopyardWeb.PagesTest do
   defp shows(view, what),
     do: eventually(fn -> render(view) =~ what end, "the page showing #{inspect(what)}")
 
-  test "a browser is asked its name once, then goes where it was going" do
-    conn = get(build_conn(), "/fleet")
-    assert redirected_to(conn) == "/hello"
-    assert html_response(get(conn, "/hello"), 200) =~ "What should we call you?"
-
-    conn = post(conn, "/hello", %{"name" => "  Ana  "})
-    assert redirected_to(conn) == "/fleet"
-    assert Plug.Conn.get_session(conn, "name") == "Ana"
+  test "nobody gets a page without being signed in, and a session is kept for a year" do
+    assert redirected_to(get(build_conn(), "/fleet")) == "/welcome"
+    assert post(build_conn(), "/hello", %{"name" => "Ana"}).status in [401, 403]
 
     # Remembered for a year, and the year starts over with each page: a phone
-    # that ends the browser's session does not make it ask again.
+    # that ends the browser's session does not make it sign in again.
+    conn = Loopyard.TestSession.conn(build_conn()) |> get("/fleet")
+    assert html_response(conn, 200)
     assert %{max_age: 31_536_000} = conn.resp_cookies["_loopyard2"]
     conn = get(recycle(conn), "/fleet")
     assert html_response(conn, 200)
@@ -50,7 +47,7 @@ defmodule LoopyardWeb.PagesTest do
   test "a name is changed over the page it was opened from, and the pages open under it load again",
        %{conn: conn} do
     {:ok, view, html} = live(conn, "/fleet")
-    assert html =~ ~s(href="/hello" data-shell="sheet")
+    assert html =~ ~s(href="/people/me")
 
     page = conn |> put_req_header("referer", "http://www.example.com/fleet") |> get("/hello")
     html = html_response(page, 200)
@@ -60,7 +57,14 @@ defmodule LoopyardWeb.PagesTest do
 
     saved = post(recycle(page), "/hello", %{"name" => "Patricia", "from" => "/fleet"})
     assert redirected_to(saved) == "/hello?saved=1&from=%2Ffleet"
-    assert Plug.Conn.get_session(saved, "name") == "Patricia"
+    # The name is the person's, so it changes on every device of theirs.
+    assert Enum.any?(Loopyard.People.list(), &(&1.name == "Patricia"))
+
+    on_exit(fn ->
+      with %{id: id} <- Enum.find(Loopyard.People.list(), &(&1.name == "Patricia")),
+           do: Loopyard.People.rename(id, "Pat")
+    end)
+
     assert_redirect(view, "/fleet")
 
     html = html_response(get(recycle(saved), "/hello?saved=1&from=%2Ffleet"), 200)
@@ -78,7 +82,7 @@ defmodule LoopyardWeb.PagesTest do
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "billing"})
     {:ok, view, _html} = live(conn, "/agents/#{agent.id}")
-    ana = Plug.Test.init_test_session(build_conn(), %{"name" => "Ana"})
+    ana = Loopyard.TestSession.conn(build_conn(), "Ana", "member")
     {:ok, other, _html} = live(ana, "/")
     eventually(fn -> other |> element("#people-here") |> render() =~ "billing" end)
     assert other |> element("#people-here") |> render() =~ "Pat"
@@ -425,7 +429,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(
              one,
-             ~s|a#open[href="http://www.example.com:#{listen}/"][target="_blank"]|
+             ~s|a#open[href="https://www.example.com:#{listen}/"][target="_blank"]|
            )
 
     assert has_element?(one, ~s|#port a[href="/agents/#{agent.id}"]|, "shop")
@@ -454,7 +458,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(
              page,
-             ~s|#side-ports a[href="http://www.example.com:#{listen}/"]|,
+             ~s|#side-ports a[href="https://www.example.com:#{listen}/"]|,
              "Rails app"
            )
 
@@ -479,19 +483,27 @@ defmodule LoopyardWeb.PagesTest do
       Loopyard.SignIn.cancel()
     end)
 
-    name = "signed-" <> Loopyard.new_id()
-    {:ok, view, _html} = live(conn, "/accounts/new")
-    view |> form("#sign-in-start", %{name: name}) |> render_submit()
+    before = MapSet.new(Accounts.list(), & &1.id)
+    {:ok, view, html} = live(conn, "/accounts/new")
+    # Nothing is asked: no name, only the three steps and where they lead.
+    refute html =~ ~s(name="name")
+    assert html =~ "Copy the code Claude gives you" and html =~ "Paste the code here"
+    view |> form("#sign-in-start") |> render_submit()
 
-    shows(view, "Open Claude sign-in")
+    shows(view, "Sign in with Claude ↗")
     assert has_element?(view, "#sign-in a[href='https://claude.test/oauth/authorize?x=1']")
 
     view |> form("#sign-in-code", %{code: "abc123"}) |> render_submit()
     # Signed in, it goes to the new account's own page.
     {path, _flash} = assert_redirect(view, 5_000)
-    account = Enum.find(Accounts.list(), &(&1.name == name))
+    # Nobody named it, so it is called Claude, or the next one free.
+    account = Enum.find(Accounts.list(), &(&1.id not in before))
+    assert account.name =~ ~r/^Claude( \d+)?$/
+    name = "signed-" <> Loopyard.new_id()
     on_exit(fn -> Accounts.remove(account.id) end)
-    assert path == "/accounts/#{account.id}"
+    # On a Loopyard with no agent yet, signing in is a step of setting it
+    # up and leads on to the first agent; after that, to the account.
+    assert path in ["/accounts/#{account.id}", "/agents/new"]
     assert {:ok, "sk-ant-oat01-abc123-0123456789abcdefghij"} = Accounts.token(account.id)
     {:ok, _view, html} = live(conn, "/accounts/#{account.id}")
     refute html =~ "sk-ant-oat01"
@@ -505,6 +517,21 @@ defmodule LoopyardWeb.PagesTest do
     page |> element("#setting-login-page") |> render_click()
     html = page |> form("#note-account", %{login: "me@example.com"}) |> render_submit()
     assert html =~ "me@example.com"
+  end
+
+  test "a token pasted into the one box adds an account with no sign-in running, and there is no second token box",
+       %{conn: conn} do
+    {:ok, view, html} = live(conn, "/accounts/new")
+    refute html =~ "account-token"
+    refute html =~ "Paste a token instead"
+    before = MapSet.new(Accounts.list(), & &1.id)
+    token = "sk-ant-oat01-" <> String.duplicate("c", 40)
+    view |> form("#sign-in-code", %{code: token}) |> render_submit()
+    {path, _flash} = assert_redirect(view)
+    account = Enum.find(Accounts.list(), &(&1.id not in before))
+    on_exit(fn -> Accounts.remove(account.id) end)
+    assert path in ["/accounts/#{account.id}", "/agents/new"]
+    assert {:ok, ^token} = Accounts.token(account.id)
   end
 
   test "another machine joins with one line: the script is served, and the build if there is one",
@@ -563,6 +590,63 @@ defmodule LoopyardWeb.PagesTest do
     view |> element("button[phx-click=remove]") |> render_click()
     assert_redirect(view, "/accounts")
     refute Accounts.get(account.id)
+  end
+
+  test "a Claude code copied short says so at once, and the whole one still works", %{conn: conn} do
+    # Stands in for Claude turning a short code away and waiting for another.
+    line =
+      ~S(printf 'Open https://claude.test/oauth/authorize?x=2 \n'; read -d $'\r' code; ) <>
+        ~S(printf 'That does not look like the full code. Copy all of it \n'; read -d $'\r' code; ) <>
+        ~S(printf 'Your token: sk-ant-oat01-%s-0123456789abcdefghij \n' "$code"; sleep 5)
+
+    Application.put_env(:loopyard, :sign_in_command, ["/bin/bash", "-c", line])
+
+    on_exit(fn ->
+      Application.delete_env(:loopyard, :sign_in_command)
+      Loopyard.SignIn.cancel()
+    end)
+
+    before = MapSet.new(Accounts.list(), & &1.id)
+    {:ok, view, _html} = live(conn, "/accounts/new")
+    view |> form("#sign-in-start") |> render_submit()
+    shows(view, "Sign in with Claude ↗")
+
+    view |> form("#sign-in-code", %{code: "short"}) |> render_submit()
+    shows(view, "That is not the whole code")
+    # The same sign-in is still there to finish.
+    assert has_element?(view, "#sign-in-open")
+
+    view |> form("#sign-in-code", %{code: "whole456"}) |> render_submit()
+    assert_redirect(view, 5_000)
+    account = Enum.find(Accounts.list(), &(&1.id not in before))
+    on_exit(fn -> Accounts.remove(account.id) end)
+    assert {:ok, "sk-ant-oat01-whole456-0123456789abcdefghij"} = Accounts.token(account.id)
+  end
+
+  test "an account is added by pasting its token, which is never shown back", %{conn: conn} do
+    before = MapSet.new(Accounts.list(), & &1.id)
+    {:ok, view, html} = live(conn, "/accounts/new")
+    # One box takes the code or a token: there is no second form for it.
+    refute html =~ "add-account"
+    token = "sk-ant-oat01-" <> String.duplicate("z", 40)
+
+    html = view |> form("#sign-in-code", %{code: "sk-ant-short"}) |> render_submit()
+    assert html =~ "role=\"alert\""
+    view |> form("#sign-in-code", %{code: token}) |> render_submit()
+    # Added, it goes back to the accounts; the token is on no page.
+    {path, _flash} = assert_redirect(view)
+    {:ok, _view, html} = live(conn, "/accounts")
+    refute html =~ token
+
+    account = Enum.find(Accounts.list(), &(&1.id not in before))
+    assert path in ["/accounts/#{account.id}", "/agents/new"]
+    assert {:ok, ^token} = Accounts.token(account.id)
+    # Owner-only on disk.
+    assert %File.Stat{mode: mode} =
+             File.stat!(Loopyard.path(["accounts", account.id <> ".token"]))
+
+    assert Bitwise.band(mode, 0o077) == 0
+    Accounts.remove(account.id)
   end
 
   test "an agent is made from the form and answers in its chat", %{conn: conn} = ctx do
@@ -732,7 +816,7 @@ defmodule LoopyardWeb.PagesTest do
     # leave no room for a browser bar; a browser's are not.
     app =
       build_conn()
-      |> Plug.Test.init_test_session(%{"name" => "Pat"})
+      |> Loopyard.TestSession.conn()
       |> put_req_header("user-agent", "Mozilla/5.0 LoopyardShell/20")
 
     assert app |> get(picture) |> html_response(200) =~ ~s(<html lang="en" class="app">)
@@ -1113,15 +1197,29 @@ defmodule LoopyardWeb.PagesTest do
     assert {:error, {:live_redirect, %{to: "/"}}} = live(conn, "/agents/..%2F..")
   end
 
-  test "a new machine is given its join token once", %{conn: conn} do
+  test "a new machine is given a join line that works once", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/machines/new")
     name = "box-#{System.unique_integer([:positive])}"
     box = view |> element("#add-machine input[name=name]") |> render()
     html = view |> form("#add-machine", %{name: name}) |> render_submit()
     # The address the page was opened at is the one the runner is told to dial.
     # The token is shown beside the command, never as part of it.
-    assert html =~ "curl -fsSL http://www.example.com/install.sh | sh -s -- #{name}"
-    assert html =~ ~s(id="join-token")
+    # The line ends in a code that works once, in place of a token to paste.
+    assert [_, code] =
+             Regex.run(
+               ~r"curl -fsSL http://www.example.com/install.sh \| sh -s -- #{name} ([\w-]{40,})",
+               html
+             )
+
+    refute html =~ ~s(id="join-token")
+    machine = Enum.find(Loopyard.Machines.list(), &(&1.machine.name == name)).machine
+
+    # A runner trades the code for the machine's token, once.
+    joined = post(build_conn(), "/runner/join", %{"code" => code})
+    token = response(joined, 200)
+    assert {:ok, %{id: id}} = Loopyard.Machines.authenticate(token)
+    assert id == machine.id
+    assert post(build_conn(), "/runner/join", %{"code" => code}).status == 404
     # The box is replaced, so the name does not sit there to be added twice.
     refute view |> element("#add-machine input[name=name]") |> render() == box
 
@@ -1311,15 +1409,6 @@ defmodule LoopyardWeb.PagesTest do
     assert [{_, ["a1"]}] =
              Enum.filter(Presence.people(), fn {n, _} -> Presence.same?(n, name) end)
 
-    # The name page offers who is here, and typing it another way takes their spelling.
-    conn = Phoenix.ConnTest.build_conn() |> Plug.Test.init_test_session(%{})
-
-    assert html_response(get(conn, "/hello"), 200) =~
-             ~s|form method="post" action="/hello" id="here"|
-
-    conn = post(conn, "/hello", %{"name" => String.downcase(name) <> "  "})
-    assert Presence.same?(Plug.Conn.get_session(conn, "name"), name)
-    refute Plug.Conn.get_session(conn, "name") == String.downcase(name)
     Process.exit(other, :kill)
   end
 
@@ -1335,7 +1424,7 @@ defmodule LoopyardWeb.PagesTest do
              ~s|a#setting-window-panel[href="/agents/#{agent.id}/chat"][target="_blank"]|
            )
 
-    ana = Plug.Test.init_test_session(build_conn(), %{"name" => "Ana"})
+    ana = Loopyard.TestSession.conn(build_conn(), "Ana", "member")
     {:ok, chat, html} = live(ana, ~p"/agents/#{agent.id}/chat")
     assert html =~ "torn" and html =~ ~s(id="composer") and html =~ ~s(id="items")
     # The chat alone: no left column, no right column, a way back.
@@ -1501,16 +1590,13 @@ defmodule LoopyardWeb.PagesTest do
     assert get(conn, path <> "/artifacts/" <> String.duplicate("a", 64)).status == 404
   end
 
-  test "with a password set, a watch link still opens, and only what it is for",
-       %{conn: conn} = ctx do
+  test "a watch link opens for someone who is not signed in, and only what it is for", ctx do
     agent = agent(ctx, %{"name" => "behind"})
     {:ok, token} = Loopyard.Agents.watch_link(agent.id)
-    Loopyard.Password.set("correct horse")
-    on_exit(fn -> Loopyard.Password.clear() end)
+    conn = build_conn()
 
-    assert get(conn, ~p"/agents/#{agent.id}").status == 401
-    assert get(conn, ~p"/fleet").status == 401
-    assert get(conn, "/watch/" <> token).status == 200
+    assert redirected_to(get(conn, ~p"/agents/#{agent.id}")) == "/welcome"
+    assert redirected_to(get(conn, ~p"/fleet")) == "/welcome"
     assert html_response(get(conn, "/watch/" <> token), 200) =~ "behind"
   end
 
@@ -1667,65 +1753,6 @@ defmodule LoopyardWeb.PagesTest do
   test "pages may load nothing from anywhere else", %{conn: conn} do
     [policy] = conn |> get("/") |> get_resp_header("content-security-policy")
     assert policy =~ "default-src 'self'" and policy =~ "img-src 'self' data: blob:"
-  end
-
-  test "it will not listen beyond this machine without a password" do
-    on_exit(&Loopyard.Password.clear/0)
-    nobody = fn -> {:error, :nobody_to_ask} end
-    wifi = {192, 168, 1, 20}
-
-    assert :ok = Loopyard.Application.front_door({127, 0, 0, 1}, nobody)
-    assert {:error, text} = Loopyard.Application.front_door(wifi, nobody)
-    # The owner can say the network is theirs alone.
-    assert :ok = Loopyard.Application.front_door(wifi, nobody, true)
-    assert text =~ "loopyard server password"
-
-    # Asked for on the spot when there is someone to ask, and kept.
-    assert {:error, text} = Loopyard.Application.front_door(wifi, fn -> {:ok, "short"} end)
-    assert text =~ "at least"
-    assert :ok = Loopyard.Application.front_door(wifi, fn -> {:ok, "open sesame"} end)
-    assert :ok = Loopyard.Application.front_door(wifi, nobody)
-  end
-
-  test "the password is kept as a hash, and only the right one passes" do
-    on_exit(&Loopyard.Password.clear/0)
-    refute Loopyard.Password.set?()
-    refute Loopyard.Password.check("open sesame")
-
-    :ok = Loopyard.Password.set("open sesame")
-    refute File.read!(Loopyard.Password.file()) =~ "open sesame"
-    assert Loopyard.Password.check("open sesame")
-    assert Loopyard.Password.check("open sesame")
-    refute Loopyard.Password.check("open says me")
-
-    # Changed while running: the old one stops working at once.
-    :ok = Loopyard.Password.set("something else")
-    refute Loopyard.Password.check("open sesame")
-    assert Loopyard.Password.check("something else")
-  end
-
-  test "with a password set, nothing is served without it", %{conn: conn} do
-    :ok = Loopyard.Password.set("open sesame")
-    on_exit(&Loopyard.Password.clear/0)
-
-    assert get(conn, "/").status == 401
-    assert get(conn, "/accounts").status == 401
-    assert get(conn, "/agents/x/artifacts/#{String.duplicate("0", 64)}").status == 401
-
-    authed =
-      put_req_header(
-        conn,
-        "authorization",
-        Plug.BasicAuth.encode_basic_auth("loopyard", "open sesame")
-      )
-
-    assert get(authed, "/").status == 200
-
-    # Any user name will do; a wrong password will not.
-    wrong = Plug.BasicAuth.encode_basic_auth("me", "open says me")
-    assert get(put_req_header(conn, "authorization", wrong), "/").status == 401
-    right = Plug.BasicAuth.encode_basic_auth("me", "open sesame")
-    assert get(put_req_header(conn, "authorization", right), "/").status == 200
   end
 
   test "the message box says the model and effort, and a menu at it sets them", ctx do

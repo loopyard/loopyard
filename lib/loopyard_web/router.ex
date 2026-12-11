@@ -24,10 +24,15 @@ defmodule LoopyardWeb.Router do
     plug :fetch_session
   end
 
-  # The owner's pages, behind the password once one is set.
+  # Everyone's pages, behind the front door (`gate/2`).
   pipeline :owner do
     plug :gate
-    plug :named
+  end
+
+  # What a program posts to with a one-time code and no browser: a runner
+  # joining.
+  pipeline :plain do
+    plug :accepts, ["json", "text"]
   end
 
   # Following one agent with a watch link: the token in the address is the
@@ -52,11 +57,36 @@ defmodule LoopyardWeb.Router do
     get "/download/:file", InstallController, :download
   end
 
+  # A runner trading the one-time code in its join line for its token.
+  scope "/", LoopyardWeb do
+    pipe_through :plain
+    post "/runner/join", InstallController, :join
+  end
+
+  # Getting in: a link that works once, or a code to be allowed by. Outside
+  # the door, since these are the ways through it.
+  scope "/", LoopyardWeb do
+    pipe_through :page
+
+    get "/join/:code", JoinController, :show
+    get "/join/:code/you", JoinController, :you
+    post "/join/:code", JoinController, :redeem
+
+    live_session :welcome, on_mount: LoopyardWeb.Fresh do
+      live "/welcome", WelcomeLive, :index
+    end
+  end
+
   scope "/", LoopyardWeb do
     pipe_through [:page, :owner]
 
     get "/hello", HelloController, :ask
     post "/hello", HelloController, :name
+    post "/signout", JoinController, :signout
+    # Where connecting the app used to be its own page.
+    get "/connect", JoinController, :moved
+    # "Open in the app", from whatever page it was pressed on.
+    get "/app/here", AppController, :here
 
     live_session :app, on_mount: LoopyardWeb.Me do
       live "/", AgentsLive, :index
@@ -77,6 +107,8 @@ defmodule LoopyardWeb.Router do
       live "/agents/:id/account", AgentAccountLive, :show
       live "/agents/:id/tasks/:task", TaskLive, :show
       live "/settings", SettingsLive, :index
+      live "/remote", RemoteLive, :index
+      live "/app", AppLive, :index
       live "/fleet", FleetLive, :index
       live "/accounts", AccountsLive, :index
       live "/accounts/new", AccountsLive, :new
@@ -86,6 +118,10 @@ defmodule LoopyardWeb.Router do
       live "/machines/:id", MachinesLive, :show
       live "/ports", PortsLive, :index
       live "/ports/:listen", PortLive, :show
+      live "/people", PeopleLive, :index
+      live "/people/allow/:digits", PeopleLive, :allow
+      live "/people/devices/new", AddDeviceLive, :new
+      live "/people/:id", PersonLive, :show
     end
 
     get "/agents/:id/artifacts/:sha", ArtifactController, :show
@@ -106,42 +142,37 @@ defmodule LoopyardWeb.Router do
     forward "/aural", Aural.Plug
   end
 
-  # The one front door: once a password is set (`loopyard server password`),
-  # every page asks for it. The user name is not looked at.
-  # Past the door, a browser says once what to call its person.
-  defp named(conn, _opts) do
-    name = get_session(conn, "name")
+  # The one front door. A request gets in when its session holds a device's
+  # secret (`Loopyard.People`): no password, and nothing for being on the
+  # same network or the same machine. The person's name rides in the session
+  # for the pages, written again each time so a rename reaches every device.
+  defp gate(conn, _opts) do
+    case Loopyard.People.authenticate(get_session(conn, "device")) do
+      {person, device} ->
+        Loopyard.People.seen(device, conn.remote_ip)
 
-    cond do
-      # Written again on each page so the cookie's year starts over, and so
-      # one from before it had a life gets one.
-      name && conn.request_path != "/hello" ->
-        put_session(conn, "name", name)
-
-      conn.request_path == "/hello" ->
         conn
+        |> assign(:person, person)
+        |> assign(:device, device)
+        |> put_session("name", person.name)
+        |> put_session("person", person.id)
+        |> put_session(:live_socket_id, Loopyard.People.socket_id(device.id))
 
-      conn.method == "GET" ->
+      nil when conn.method == "GET" ->
+        # A session that names a device which is no longer one: it was
+        # signed in here and has been signed out. Said so, where a device
+        # that was never signed in is only shown the way in.
+        to = if get_session(conn, "device"), do: "/welcome?signed_out=1", else: "/welcome"
+
         conn
+        |> configure_session(renew: true)
+        |> clear_session()
         |> put_session("back", conn.request_path)
-        |> Phoenix.Controller.redirect(to: "/hello")
+        |> Phoenix.Controller.redirect(to: to)
         |> halt()
 
-      true ->
-        conn |> Phoenix.Controller.redirect(to: "/hello") |> halt()
-    end
-  end
-
-  defp gate(conn, _opts) do
-    if Loopyard.Password.set?() do
-      with {_user, password} <- Plug.BasicAuth.parse_basic_auth(conn),
-           true <- Loopyard.Password.check(password) do
-        conn
-      else
-        _ -> conn |> Plug.BasicAuth.request_basic_auth(realm: "Loopyard") |> halt()
-      end
-    else
-      conn
+      nil ->
+        conn |> send_resp(401, "Sign in first.\n") |> halt()
     end
   end
 end

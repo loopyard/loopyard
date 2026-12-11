@@ -6,7 +6,7 @@ defmodule Loopyard.Application do
   """
   use Application
 
-  alias Loopyard.{CLI, Password}
+  alias Loopyard.{CLI, Links, People}
   alias LoopyardRunner.Single
 
   @impl true
@@ -27,6 +27,44 @@ defmodule Loopyard.Application do
           {:error, text} -> quit(text <> "\n\n" <> LoopyardRunner.CLI.usage())
         end
 
+      {:runner_install, args} ->
+        with exe when is_binary(exe) <- CLI.exe() || {:error, :checkout},
+             {:ok, opts, pin, _token} <- LoopyardRunner.CLI.prepare(args),
+             home = LoopyardRunner.state_dir(),
+             {:ok, host} = :inet.gethostname(),
+             flags =
+               ["--url", opts[:url], "--name", opts[:name] || to_string(host), "--home", home] ++
+                 if(pin, do: ["--key", pin], else: []) ++
+                 Enum.flat_map(opts[:path], &["--path", &1]),
+             :ok <- Loopyard.Login.install_runner(exe, flags, Path.join(home, "runner.log")) do
+          say("""
+          This Mac now runs agents for the Loopyard at #{opts[:url]}: from now, at every login, and again if it ends.
+          Agents may be started in #{Enum.join(opts[:path], ", ")}.
+          Its log is #{Path.join(home, "runner.log")}.
+          To end this: loopyard runner uninstall
+          """)
+
+          System.halt(0)
+        else
+          {:error, :checkout} ->
+            quit("Only the packed loopyard program can be installed, not a checkout.")
+
+          {:error, text} when is_binary(text) ->
+            quit(text <> "\n\n" <> LoopyardRunner.CLI.usage())
+
+          _ ->
+            quit("Not installed.")
+        end
+
+      :runner_uninstall ->
+        case Loopyard.Login.uninstall_runner() do
+          :ok -> say("The runner has stopped and no longer starts at login.")
+          :not_installed -> say("No runner was set to start at login.")
+          {:error, text} -> quit(text)
+        end
+
+        System.halt(0)
+
       {:mcp, args} ->
         # stdout is the MCP stream, so nothing else may be written to it.
         :logger.remove_handler(:default)
@@ -38,18 +76,43 @@ defmodule Loopyard.Application do
 
         Supervisor.start_link([], strategy: :one_for_one)
 
-      {:password, opts} ->
+      {:link, opts} ->
+        put_home(opts)
+        # Beside a server that may be running: read from its files.
+        say(
+          sign_in_link(opts[:port] || CLI.running_port(), Loopyard.Store.on_disk(Loopyard.Person))
+        )
+
+        System.halt(0)
+
+      {:open, opts} ->
         put_home(opts)
 
-        with {:ok, password} <- CLI.new_password(), :ok <- Password.set(password) do
-          say("Password set.")
+        # Beside the server, as `server link` is: being able to run this on
+        # its machine is the proof.
+        if Single.running?(server_socket()) do
+          port = opts[:port] || CLI.running_port()
+          {code, what} = way_in(Loopyard.Store.on_disk(Loopyard.Person))
+          url = "http://localhost:#{port}/join/#{code}"
+
+          say("""
+          #{what} Opening Loopyard in your browser:
+            #{url}
+
+          No browser came up? Open that link yourself. It works once, within the hour.
+          On a phone or another computer instead: #{String.replace(CLI.link_command(), ~r/ open\b/, " server link")}
+          """)
+
+          browse(url)
           System.halt(0)
         else
-          {:error, :no_terminal} ->
-            quit("There is no terminal to ask on. Run this where you can type.")
-
-          {:error, text} ->
-            quit(text)
+          quit(
+            """
+            Loopyard is not running out of #{Loopyard.home()}.
+            Start it, and it prints the way in: loopyard
+            """
+            |> String.trim_trailing()
+          )
         end
 
       {:install, opts} ->
@@ -65,7 +128,6 @@ defmodule Loopyard.Application do
           end)
 
         with exe when is_binary(exe) <- CLI.exe() || {:error, :checkout},
-             :ok <- front_door(ip, fn -> CLI.new_password() end),
              _ = Single.stop(server_socket()),
              :ok <- Loopyard.Login.install(exe, flags) do
           say("""
@@ -154,23 +216,22 @@ defmodule Loopyard.Application do
         opts[:bind] || (lan? && "0.0.0.0") || Application.get_env(:loopyard, :bind) || "127.0.0.1"
       )
 
-    ask =
-      if commanded? do
-        fn ->
-          say("--bind lets other devices reach Loopyard, so every page will ask for a password.")
-          CLI.new_password()
-        end
-      else
-        fn -> {:error, :nobody_to_ask} end
-      end
-
     with :ok <- short_home(),
          :ok <- only_one(),
          :ok <- Loopyard.Format.upgrade(Loopyard.home()),
          :ok <- free(ip, port),
-         :ok <- front_door(ip, ask, lan?) do
+         :ok <- if(CLI.exposed?(ip), do: free(loopback(ip), port), else: :ok),
+         :ok <- Links.sweep() do
       Application.put_env(:loopyard, :port, port)
+      # For `loopyard server link`, run beside it without --port.
+      Loopyard.write_private!(Loopyard.path("port"), Integer.to_string(port))
       Application.put_env(:loopyard, :runner_paths, CLI.runner_paths(opts))
+
+      # A proxy in front passes its own name on; plain http answers to it
+      # too (`LoopyardWeb.Hosts`).
+      with url when is_binary(url) <- opts[:url],
+           %URI{host: host} when is_binary(host) <- URI.parse(url),
+           do: Application.put_env(:loopyard, :hosts, [String.downcase(host)])
 
       with text when is_binary(text) <- opts[:ports],
            {:ok, range} <- CLI.ports(text),
@@ -179,8 +240,10 @@ defmodule Loopyard.Application do
       Application.put_env(
         :loopyard,
         LoopyardWeb.Endpoint,
-        Keyword.merge(Application.get_env(:loopyard, LoopyardWeb.Endpoint, []),
-          http: [ip: ip, port: port],
+        Application.get_env(:loopyard, LoopyardWeb.Endpoint, [])
+        |> Keyword.drop([:http, :https])
+        |> Keyword.merge(listeners(ip, port))
+        |> Keyword.merge(
           secret_key_base: secret_key_base(),
           # The live connection is taken only from a page of this server:
           # the address it was reached at, or the one `--url` names when a
@@ -197,6 +260,7 @@ defmodule Loopyard.Application do
           {Phoenix.PubSub, name: Loopyard.PubSub},
           Loopyard.Store,
           Loopyard.Vitals,
+          Loopyard.Pairing,
           Loopyard.Machines,
           {Registry, keys: :unique, name: Loopyard.Agents.Registry},
           {DynamicSupervisor, name: Loopyard.Agents.Supervisor, strategy: :one_for_one},
@@ -205,7 +269,7 @@ defmodule Loopyard.Application do
           Loopyard.SignIn,
           LoopyardWeb.Presence,
           LoopyardWeb.Endpoint
-        ] ++ local_runner()
+        ] ++ guide(ip, port) ++ remote(opts) ++ local_runner()
 
       # rest_for_one: the endpoint (and with it every runner's socket) comes up
       # only after the things a runner's first message needs.
@@ -219,6 +283,62 @@ defmodule Loopyard.Application do
     end
   end
 
+  @doc """
+  Where the server listens, as the endpoint's `http` and `https` settings.
+
+  Plain HTTP only on loopback, where nothing crosses a network: the app and
+  the runner on this machine use it. Reached from anywhere else, the server
+  speaks only TLS, with its own key (`Loopyard.ServerKey`), on the same port.
+  Both listen on that one port: the loopback listener takes connections to
+  127.0.0.1 and the other takes the rest, which macOS and Linux both allow
+  when each socket says `reuseport`. A program that does not say it is still
+  refused the port.
+  """
+  def listeners(ip, port) do
+    if CLI.exposed?(ip) do
+      :ok = Loopyard.ServerKey.ensure!()
+      shared = [thousand_island_options: [transport_options: [reuseport: true]]]
+
+      [
+        http: [ip: loopback(ip), port: port] ++ shared,
+        https:
+          [
+            ip: ip,
+            port: port,
+            certfile: Loopyard.ServerKey.certfile(),
+            keyfile: Loopyard.ServerKey.keyfile(),
+            cipher_suite: :strong,
+            # HTTP/1.1 only. Safari on a phone, on its first request after
+            # its certificate warning, sends an HTTP/2 header with no value
+            # that Bandit 1.12 falls over on (`:binary.match(nil, …)`), and
+            # the phone shows a blank page until it is reloaded. Nothing
+            # here needs HTTP/2: pages are small and the rest is one socket.
+            http_2_options: [enabled: false]
+          ] ++ shared
+      ]
+    else
+      [http: [ip: ip, port: port]]
+    end
+  end
+
+  # The plain-http page before the certificate warning (`LoopyardWeb.Guide`),
+  # on the next port up, only when other devices can reach this server. If
+  # that port is taken, Add a device falls back to the guide on loopyard.ai.
+  defp guide(ip, port) do
+    with true <- CLI.exposed?(ip),
+         :ok <- free(ip, port + 1) do
+      Application.put_env(:loopyard, :guide_port, port + 1)
+      [{LoopyardWeb.Guide, {ip, port + 1}}]
+    else
+      _ ->
+        Application.delete_env(:loopyard, :guide_port)
+        []
+    end
+  end
+
+  defp loopback(ip) when tuple_size(ip) == 8, do: {0, 0, 0, 0, 0, 0, 0, 1}
+  defp loopback(_ip), do: {127, 0, 0, 1}
+
   defp put_home(opts) do
     home =
       Path.expand(opts[:home] || Application.get_env(:loopyard, :home) || "~/.loopyard2")
@@ -229,35 +349,75 @@ defmodule Loopyard.Application do
   end
 
   @doc """
-  Loopyard holds the accounts' tokens and starts programs on this machine, so
-  it does not listen beyond this machine without a password on every page.
-  When there is none yet, `ask` is how one is asked for. The owner can say
-  the network is theirs alone (`--lan`); it is then said at every
-  start that anyone who reaches the address is in.
+  A link that lets the owner in, made on the server's own machine: being
+  able to run this there is the proof. On a Loopyard nobody has set up it
+  makes the first person; otherwise it signs a new device in as the first
+  owner. Works once, for an hour. Returned as what to say.
   """
-  def front_door(ip, ask, open? \\ false) do
-    cond do
-      not CLI.exposed?(ip) ->
-        :ok
+  def sign_in_link(port, people \\ People.list(), origins \\ nil),
+    do: elem(sign_in(port, people, origins), 0)
 
-      open? ->
-        :ok
+  @doc """
+  The same, as `{what to say, the link for another device or nil}`.
+  `origins` are the https addresses other devices reach this server at
+  (by default, every address of this machine on `port`): for those the link
+  goes by way of the guide (`Loopyard.Connect.guide/1`), since a browser
+  warns about the server's certificate before the server can explain it.
+  """
+  def sign_in(port, people, origins) do
+    origins =
+      origins ||
+        {0, 0, 0, 0} |> CLI.addresses(port) |> Enum.filter(&String.starts_with?(&1, "https://"))
 
-      Password.set?() ->
-        :ok
+    {code, what} = way_in(people)
 
-      true ->
-        with {:ok, password} <- ask.(), :ok <- Password.set(password) do
-          :ok
-        else
-          {:error, text} when is_binary(text) and text != "" ->
-            {:error, text}
+    far = with [origin | _] <- origins, do: Loopyard.Connect.guide("#{origin}/join/#{code}")
 
-          _ ->
-            {:error,
-             "Loopyard will not listen beyond this machine without a password. " <>
-               "Set one first: loopyard server password"}
-        end
+    elsewhere =
+      if is_binary(far) do
+        """
+
+        On a phone or another computer, open this instead. It is a short guide
+        that then leads to this server:
+          #{far}
+
+        If you are passing this on to someone (an agent that started Loopyard
+        for them, say), give them that guide link and tell them three things:
+        to open it in Safari or their usual browser, not a browser inside
+        another app; that their browser will warn about the certificate,
+        because this server made its own, and that going on is expected and the
+        connection is still encrypted; and that the link works once.
+        """
+      else
+        ""
+      end
+
+    text = """
+    #{what} On this machine, open:
+      http://localhost:#{port}/join/#{code}
+    #{elsewhere}
+    The link works once, within the hour.
+    """
+
+    {text, if(is_binary(far), do: far)}
+  end
+
+  # The owner's one-time way in, as `{code, what it does}`.
+  defp way_in(people) do
+    case Enum.find(people, &People.owner?/1) do
+      nil ->
+        {Links.mint("owner", 60 * 60_000), "Set Loopyard up."}
+
+      owner ->
+        {Links.mint("device", %{person_id: owner.id}, 60 * 60_000), "Sign in as #{owner.name}."}
+    end
+  end
+
+  # The machine's own browser, where there is a way to ask for it.
+  defp browse(url) do
+    case System.find_executable("open") || System.find_executable("xdg-open") do
+      nil -> :ok
+      opener -> System.cmd(opener, [url], stderr_to_stdout: true)
     end
   end
 
@@ -283,10 +443,37 @@ defmodule Loopyard.Application do
   # Two servers on one home would write over each other's records.
   defp only_one do
     if Single.running?(server_socket()),
-      do:
-        {:error,
-         "Loopyard is already running out of #{Loopyard.home()}. Stop it first: loopyard server stop"},
+      do: {:error, already_running()},
       else: :ok
+  end
+
+  @doc """
+  What is said to someone who starts Loopyard where it is already going:
+  most often they wanted to get to it, so that comes first.
+  """
+  def already_running do
+    open = CLI.link_command()
+    stop = String.replace(open, ~r/ open\b/, " server stop")
+    help = String.replace(open, ~r/ open\b.*\z/, " help")
+
+    # Each command on a line of its own, so it is copied whole and a narrow
+    # terminal does not fold what it does into it.
+    """
+    Loopyard is already running on this machine.
+
+      Address   http://localhost:#{CLI.running_port()}
+      Records   #{Loopyard.home()}
+
+    Open it in your browser, signed in. The way back in if you are locked out:
+      #{open}
+
+    Stop it. Agents keep working, and it can be started again:
+      #{stop}
+
+    Everything else:
+      #{help}
+    """
+    |> String.trim_trailing()
   end
 
   # Said here, in a sentence, so that a port in use is not a page of crash
@@ -332,22 +519,20 @@ defmodule Loopyard.Application do
   end
 
   defp announce(ip, port, opts) do
-    asks =
-      cond do
-        not CLI.exposed?(ip) ->
-          ""
+    origins = Enum.map(Loopyard.Connect.addresses(), &elem(&1, 0))
 
-        Password.set?() ->
-          "\nEvery page asks for the password. Any user name will do.\n"
-
-        true ->
-          "\nNo password is set: anyone who can reach this address can use every agent and account here.\n"
+    {setup, guide} =
+      if People.any?() do
+        {"", nil}
+      else
+        {text, guide} = sign_in(port, People.list(), origins)
+        {"\n" <> text, guide}
       end
 
     say("""
     Loopyard is running. Open it at:
     #{Enum.map_join(CLI.addresses(ip, port), "\n", &("  " <> &1))}
-    #{asks}\
+    #{setup}#{key_line(ip, guide)}\
 
     #{folders(CLI.runner_paths(opts), opts)}
 
@@ -355,6 +540,36 @@ defmodule Loopyard.Application do
     Ctrl-C here, or "loopyard server stop" from anywhere, stops it.
     Agents keep working and are here when it starts again.
     """)
+  end
+
+  # Beyond loopback the server speaks only TLS with a certificate nobody
+  # signed; what proves it is this server is its key. Said at start-up so
+  # the owner can compare it with what a runner or the app shows.
+  # And a QR code a phone's camera opens the Loopyard app with, pointed here
+  # and holding the key (`Loopyard.Connect`), for the first address.
+  defp key_line(ip, guide) do
+    if CLI.exposed?(ip) do
+      qr =
+        case {guide, Loopyard.Connect.addresses()} do
+          # Nobody is set up yet: the code is the setup link's guide, for a
+          # phone's camera.
+          {guide, _} when is_binary(guide) ->
+            "\nTo set it up from a phone, point its camera here:\n\n" <>
+              Loopyard.Connect.terminal(guide) <> "\n"
+
+          {nil, [{origin, kind} | _]} ->
+            "\nTo open this Loopyard in the Loopyard app (#{kind}), point a phone's camera here,\n" <>
+              "or open Add a device in Loopyard:\n\n" <>
+              Loopyard.Connect.terminal(Loopyard.Connect.link(origin)) <> "\n"
+
+          _ ->
+            ""
+        end
+
+      "\nThis server's key: #{Loopyard.ServerKey.pin()}\n" <> qr
+    else
+      ""
+    end
   end
 
   # Where agents on this machine may be started, said at start-up. It is where
@@ -368,11 +583,25 @@ defmodule Loopyard.Application do
         "Agents on this machine may be started in #{listed}. Choose other folders with --path."
   end
 
-  defp say(text), do: IO.puts(text)
+  # Under -noshell standard output is not in unicode mode, and a QR code's
+  # blocks would be printed as escapes. Said once, then everything is text.
+  defp say(text) do
+    :io.setopts(:standard_io, encoding: :unicode)
+    IO.puts(text)
+  end
 
   defp quit(text) do
     IO.puts(:stderr, text)
     System.halt(1)
+  end
+
+  # Reached from anywhere through a relay: the one named here (`--relay`), or
+  # the one the owner chose on the Remote access page.
+  defp remote(opts) do
+    case opts[:relay] && CLI.relay(opts) do
+      {:ok, remote} -> [{Loopyard.Remote, remote}]
+      _ -> [{Loopyard.Remote, []}]
+    end
   end
 
   defp local_runner do

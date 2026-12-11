@@ -127,8 +127,9 @@ defmodule LoopyardWeb.PortLive do
           <.note :if={explain(@health, @port)} class="pt-2">{explain(@health, @port)}</.note>
           <div class="flex flex-wrap gap-2 pt-4">
             <a
+              :if={Loopyard.Ports.reach(@host, @listen)}
               id="open"
-              href={"http://#{@host}:#{@listen}/"}
+              href={Loopyard.Ports.reach(@host, @listen) <> "/"}
               target="_blank"
               rel="noopener"
               data-shell="external"
@@ -143,7 +144,10 @@ defmodule LoopyardWeb.PortLive do
         <.section label="What it is">
           <.facts facts={[
             {"Name", @port.name},
-            {"Opens at", "#{@host}:#{@listen}", :literal},
+            if(at = Loopyard.Ports.reach(@host, @listen),
+              do: {"Opens at", URI.parse(at).authority, :literal},
+              else: {"Opens at", "this server's own network, or a VPN"}
+            ),
             {"Leads to", "port #{@port.port} on #{@m && @m.machine.name}"},
             {"Program", @port.command || "Not known", :literal},
             {"Pid", @port.pid && to_string(@port.pid), :literal},

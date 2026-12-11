@@ -5,7 +5,7 @@ defmodule LoopyardWeb.ProbeTest do
   @endpoint LoopyardWeb.Endpoint
 
   setup do
-    {:ok, conn: Plug.Test.init_test_session(build_conn(), %{"name" => "Pat"})}
+    {:ok, conn: Loopyard.TestSession.conn(build_conn())}
   end
 
   defp report(url, nodes) do
@@ -39,6 +39,6 @@ defmodule LoopyardWeb.ProbeTest do
   end
 
   test "someone the door has not let in sends nothing" do
-    assert redirected_to(post(build_conn(), "/probe", %{"v" => 1})) == "/hello"
+    assert post(build_conn(), "/probe", %{"v" => 1}).status == 401
   end
 end

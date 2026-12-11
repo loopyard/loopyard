@@ -21,6 +21,17 @@ defmodule LoopyardWeb.AgentsLive do
   @doc "The models offered before Claude has listed its own."
   def models, do: @models
 
+  defp remote_up?(status), do: status[:up] == true
+
+  defp remote_line(status) do
+    case status do
+      %{up: true} -> "On"
+      %{error: error} when is_binary(error) -> "Not connected"
+      %{} -> "Connecting"
+      _ -> "Off"
+    end
+  end
+
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket) do
@@ -29,10 +40,12 @@ defmodule LoopyardWeb.AgentsLive do
       Machines.subscribe()
       Loopyard.Ports.subscribe()
       LoopyardWeb.Presence.subscribe()
+      Loopyard.Remote.subscribe()
     end
 
     {:ok,
      socket
+     |> assign(remote: Loopyard.Remote.status())
      |> assign(
        page_title: if(socket.assigns.live_action == :new, do: "New agent", else: "Home"),
        people: LoopyardWeb.Presence.people()
@@ -177,6 +190,13 @@ defmodule LoopyardWeb.AgentsLive do
     end
   end
 
+  defp machine_name(form, machines) do
+    case Enum.find(machines, &(&1.machine.id == form["machine_id"])) do
+      %{machine: %{name: name}} -> name
+      _ -> "that machine"
+    end
+  end
+
   defp allowed?(_path, nil), do: true
 
   defp allowed?(path, roots),
@@ -195,6 +215,9 @@ defmodule LoopyardWeb.AgentsLive do
       accounts: Accounts.list(),
       machines: Machines.list(),
       groups: Agents.groups(),
+      one_device?:
+        match?(%{id: _}, socket.assigns[:person]) and
+          length(Loopyard.People.devices(socket.assigns.person.id)) == 1,
       # Home is the fleet at a glance; a new agent's form has no use for it.
       fleet: socket.assigns.live_action != :new && Fleet.snapshot()
     )
@@ -251,6 +274,8 @@ defmodule LoopyardWeb.AgentsLive do
   def handle_info(%{event: "presence_diff"}, socket),
     do: {:noreply, assign(socket, people: LoopyardWeb.Presence.people())}
 
+  def handle_info(:remote, socket), do: {:noreply, assign(socket, remote: Loopyard.Remote.status())}
+
   def handle_info(_changed, socket) do
     socket = load(socket)
     {:noreply, if(socket.assigns[:form], do: choose(socket, socket.assigns.form), else: socket)}
@@ -287,12 +312,29 @@ defmodule LoopyardWeb.AgentsLive do
     do:
       for(
         account <- accounts,
-        do: %{value: account.id, title: account.name, line: usage(account)}
+        do: %{value: account.id, title: account.name, line: plan_left(account)}
       )
+
+  # What is left on an account's plan, for choosing between them: the week
+  # if Claude has said, else its fullest window. One that has not run a turn
+  # has nothing to report yet, and says so.
+  defp plan_left(account) do
+    windows = Accounts.windows(account)
+
+    case Enum.find(windows, &(&1.name == "seven_day")) || List.first(windows) do
+      %{name: name, used: used, resets_at: resets} ->
+        left = "#{max(round((1 - used) * 100), 0)}% of #{window_name(name)} left"
+        if at = until(resets), do: "#{left}, resets #{at}", else: left
+
+      nil ->
+        "Claude subscription. What is left shows after its first turn."
+    end
+  end
 
   attr :form, :map, required: true
   attr :place, :map, required: true
   attr :roots, :any, required: true
+  attr :machine, :string, required: true
 
   # One box and one list. The box is the path, and the only place it is
   # written; the list is the folders inside it, with the way back up first.
@@ -318,37 +360,54 @@ defmodule LoopyardWeb.AgentsLive do
           phx-debounce="80"
         />
       </span>
+      <p
+        :if={@place.mode != :far}
+        class={["hidden pt-2 text-meta [@media(pointer:fine)]:block", quiet_class()]}
+      >
+        A folder on {@machine}. Type a few letters of its name: <kbd class="literal">Tab</kbd>
+        takes the first match, <kbd class="literal">↓</kbd>
+        moves through the list, <kbd class="literal">Esc</kbd>
+        closes it.
+      </p>
       <p :if={@place.mode == :far} class={["pt-2 text-meta", quiet_class()]}>
         Folders on another machine cannot be looked through from here. Type the path.
       </p>
-      <.rows :if={@place.mode == :path} id="found" class="mt-2 max-h-72 overflow-y-auto">
-        <.row :if={up = up(@place.dir, @roots)} phx-click="folder" phx-value-path={up} tone={:quiet}>
-          <:icon><.folder_icon /></:icon>
-          <span class="literal">..</span>
-        </.row>
-        <.row
-          :for={name <- @place.kids}
-          phx-click="folder"
-          phx-value-path={Path.join(@place.dir, name)}
-          chevron
-        >
-          <:icon><.folder_icon /></:icon>
-          {name}
-        </.row>
-        <.row :if={@place.kids == []} tone={:quiet}>
-          {if @place.rest == "", do: "No folders in here.", else: "Nothing in here is called that."}
-        </.row>
-      </.rows>
-      <.rows :if={@place.mode == :search} id="found" class="mt-2">
-        <.row :for={path <- @place.found} phx-click="folder" phx-value-path={path} chevron>
-          <:icon><.folder_icon /></:icon>
-          <span class="literal">{Path.basename(path)}</span><span class={[
-            "literal pl-3 text-meta",
-            quiet_class()
-          ]}>{Path.dirname(path)}</span>
-        </.row>
-        <.row :if={@place.found == []} tone={:quiet}>No folder with that in its name.</.row>
-      </.rows>
+      <%!-- The folders that match, under the box while it is being typed
+      in: with a mouse it is a list that drops down over the page and goes
+      away again (app.css); on a touch screen it stays in the page. --%>
+      <div :if={@place.mode != :far} id="found-pop" class="mt-2">
+        <p id="found-where" class={["px-3 pb-1 pt-2 text-meta", quiet_class()]}>
+          Folders on {@machine}
+        </p>
+        <.rows :if={@place.mode == :path} id="found" class="max-h-72 overflow-y-auto">
+          <.row :if={up = up(@place.dir, @roots)} phx-click="folder" phx-value-path={up} tone={:quiet}>
+            <:icon><.folder_icon /></:icon>
+            <span class="literal">..</span>
+          </.row>
+          <.row
+            :for={name <- @place.kids}
+            phx-click="folder"
+            phx-value-path={Path.join(@place.dir, name)}
+            chevron
+          >
+            <:icon><.folder_icon /></:icon>
+            {name}
+          </.row>
+          <.row :if={@place.kids == []} tone={:quiet}>
+            {if @place.rest == "", do: "No folders in here.", else: "Nothing in here is called that."}
+          </.row>
+        </.rows>
+        <.rows :if={@place.mode == :search} id="found">
+          <.row :for={path <- @place.found} phx-click="folder" phx-value-path={path} chevron>
+            <:icon><.folder_icon /></:icon>
+            <span class="literal">{Path.basename(path)}</span><span class={[
+              "literal pl-3 text-meta",
+              quiet_class()
+            ]}>{Path.dirname(path)}</span>
+          </.row>
+          <.row :if={@place.found == []} tone={:quiet}>No folder with that in its name.</.row>
+        </.rows>
+      </div>
       <p
         :if={@place.mode == :path and not (@place.allowed and @place.there)}
         id="folder-note"
@@ -374,57 +433,67 @@ defmodule LoopyardWeb.AgentsLive do
       me={assigns[:me]}
       flash={@flash}
       narrow
+      centered={@agents == []}
       present="sheet"
       title={if @form["group"] in [nil, ""], do: "New agent", else: "New agent in " <> @form["group"]}
     >
-      <p :if={@accounts == []} class="mb-6 px-3 text-body">
-        An agent runs on a Claude account.
-        <.text_link navigate={~p"/accounts"}>Add an account</.text_link>
-        first.
-      </p>
-      <form
-        :if={@accounts != []}
-        id="new-agent"
-        phx-change="change"
-        phx-submit="create"
-        class="space-y-10"
-      >
-        <.alert :if={@error}>{@error}</.alert>
-        <.step n={1} label="Machine" hint="Where Claude runs.">
-          <.pick
-            label="Machine"
-            name="agent[machine_id]"
-            value={@form["machine_id"]}
-            options={machine_options(@machines)}
-          />
-        </.step>
-        <.step n={2} label="Folder" hint="Where on that machine Claude works.">
-          <.folder_step form={@form} place={@place} roots={@roots} />
-        </.step>
-        <.step n={3} label="Account" hint="Whose Claude plan it spends.">
-          <.pick
-            label="Account"
-            name="agent[account_id]"
-            value={@form["account_id"]}
-            options={account_options(@accounts)}
-          />
-          <.text_link
-            navigate={~p"/accounts"}
-            class="mt-3 inline-flex min-h-11 items-center px-3 md:min-h-9"
-          >
-            Add or look at accounts
-          </.text_link>
-        </.step>
-        <.step n={4} label="Model" hint="Which Claude does the work. It can be changed later.">
-          <.pick label="Model" name="agent[model]" value={@form["model"]} options={@models} />
-        </.step>
-        <.actions>
-          <.button type="submit" kind={:primary}>Create agent</.button>
-          <.link navigate={~p"/"} data-shell="dismiss" class={button_class(:quiet)}>
-            Cancel
-          </.link>
-        </.actions>
-      </form>
+      <LoopyardWeb.JoinHTML.setup show={@agents == [] and @accounts != []} at={4}>
+        <p :if={@accounts == []} class="mb-6 px-3 text-body">
+          An agent runs on a Claude account.
+          <.text_link navigate={~p"/accounts"}>Add an account</.text_link>
+          first.
+        </p>
+        <form
+          :if={@accounts != []}
+          id="new-agent"
+          phx-change="change"
+          phx-submit="create"
+          class="space-y-10"
+        >
+          <.alert :if={@error}>{@error}</.alert>
+          <.step n={1} label="Machine" hint="Where Claude runs.">
+            <.pick
+              label="Machine"
+              name="agent[machine_id]"
+              value={@form["machine_id"]}
+              options={machine_options(@machines)}
+            />
+          </.step>
+          <.step n={2} label="Folder" hint="Where on that machine Claude works.">
+            <.folder_step
+              form={@form}
+              place={@place}
+              roots={@roots}
+              machine={machine_name(@form, @machines)}
+            />
+          </.step>
+          <.step n={3} label="Claude account" hint="The subscription this agent uses.">
+            <.pick
+              label="Account"
+              name="agent[account_id]"
+              value={@form["account_id"]}
+              options={account_options(@accounts)}
+            />
+            <%!-- Not while setting up: the one account there is was just made. --%>
+            <.text_link
+              :if={@agents != []}
+              navigate={~p"/accounts"}
+              class="mt-3 inline-flex min-h-11 items-center px-3 md:min-h-9"
+            >
+              Use a different account
+            </.text_link>
+          </.step>
+          <.step n={4} label="Model" hint="Which Claude does the work. It can be changed later.">
+            <.pick label="Model" name="agent[model]" value={@form["model"]} options={@models} />
+          </.step>
+          <.actions>
+            <.button type="submit" kind={:primary}>Create agent</.button>
+            <.link navigate={~p"/"} data-shell="dismiss" class={button_class(:quiet)}>
+              Cancel
+            </.link>
+          </.actions>
+        </form>
+      </LoopyardWeb.JoinHTML.setup>
     </.shell>
     """
   end
@@ -474,6 +543,23 @@ defmodule LoopyardWeb.AgentsLive do
           </.link>
         </:action>
       </.empty>
+      <%!-- Someone with one device has not been shown how to get a second:
+      said here, where they land, until they have. --%>
+      <div
+        :if={@one_device?}
+        id="home-phone"
+        class={["mx-3 mt-3 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl p-4", inset_class()]}
+      >
+        <div class="min-w-0 flex-1 basis-64">
+          <p class="text-body font-semibold">Use Loopyard on your other devices</p>
+          <p class={["pt-1 text-meta", quiet_class()]}>
+            A phone, a tablet or another computer signs in as you in about a minute. No password, and you can sign it out later.
+          </p>
+        </div>
+        <.link navigate={~p"/people/devices/new"} class={button_class(:primary)}>
+          Add a device
+        </.link>
+      </div>
       <%!-- The control plane at a glance: what the agents are doing and what
       they cost, then the agents, then what they run on. --%>
       <.fleet_figures :if={@agents != []} id="home-figures" fleet={@fleet} />
@@ -513,6 +599,32 @@ defmodule LoopyardWeb.AgentsLive do
             fleet={@fleet}
           />
         </.tiles>
+      </.section>
+      <%!-- Using this Loopyard from other devices, at home and away: the
+      two pages for it, and whether remote access is on. --%>
+      <.section :if={@live_action == :index} id="home-remote" label="Your devices">
+        <.rows>
+          <.row href={~p"/people/devices/new"} id="home-add-device">
+            Add a device
+            <:trail>
+              <span class={["text-meta", quiet_class()]}>Phone, tablet or computer</span>
+            </:trail>
+          </.row>
+          <.row href="/app/here" id="home-open-app" class="browser-only">
+            Launch the app
+            <:trail>
+              <span class={["text-meta", quiet_class()]}>Mac, iPhone and iPad</span>
+            </:trail>
+          </.row>
+          <.row href={~p"/remote"}>
+            Remote access
+            <:trail>
+              <span class={["text-meta", if(remote_up?(@remote), do: tone_class(:good), else: quiet_class())]}>
+                {remote_line(@remote)}
+              </span>
+            </:trail>
+          </.row>
+        </.rows>
       </.section>
       <%!-- Home has no column of agents, where this otherwise lives. --%>
       <.section

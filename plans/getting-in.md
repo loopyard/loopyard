@@ -1,0 +1,141 @@
+# Getting in: every flow, in one place
+
+How a person or a device gets into a Loopyard, what each screen says, and
+the way out of every dead end. The pages are built from `LoopyardWeb.Flow`
+and `LoopyardWeb.Asking`, so a change to how a step, a code or an approval
+looks is made once.
+
+## The picture people need
+
+People get lost when the picture is fuzzy, so every page keeps to this one.
+
+- **Loopyard runs on one computer.** That computer has a name ("studio").
+  Pages call it by its name, or "your Loopyard". Never "the server", and
+  never "this machine": the page is as often read on a phone.
+- **Devices sign in to it.** A device is a phone, a tablet or a computer.
+- **A device gets in by being allowed**, on a device that is already signed
+  in. No link, code or address lets anyone in by itself.
+- **Remote access is a switch.** On, the Loopyard app reaches the computer
+  from any network. It adds nothing else to learn.
+
+The sign-in page does not say the computer's name: whoever reads it has not
+been let in.
+
+## The flows
+
+| # | Who | Starts at | Ends with |
+|---|---|---|---|
+| 1 | First owner | The link printed in the terminal | Name, Claude account, first agent |
+| 2 | You, another device, with the app | Add a device, **Loopyard app** | Allow, on Add a device |
+| 3 | You, another device, in a browser | Add a device, **Web browser** | Allow, on Add a device |
+| 4 | A device already showing a code | Add a device, **Enter a code** | Allow, on Add a device |
+| 5 | Someone else | People, Make an invitation link | Their name |
+| 6 | Owner, reach it from anywhere | Remote access, Turn on | Flow 2 |
+| 7 | The app at home, switching to anywhere | Remote access in the app, Switch this app | One button: Sign in |
+
+Add a device is reached from Home, Settings, your own page under People,
+and Remote access. Nothing else adds a device. `/connect` redirects to it.
+
+### 2. The app (`/people/devices/new`)
+
+1. Get the Loopyard app on the other device.
+2. Open the Loopyard in it: a code for a camera, the link to copy for a
+   computer, a button for this device. The app asks before connecting and
+   shows the end of the key; the page shows the same ending.
+3. Allow it here: the app shows six digits, the page shows them beside
+   Allow.
+
+The link is `loopyard://connect` with the address and the key. The address
+is the relay's when remote access is on, else this network's. The app keeps
+only the address, so its sign-in page announces itself on
+`Asking.topic/0`; apps that asked before the page opened are listed too
+(`Pairing.from_app/0`).
+
+### 3. A browser (`?with=browser`)
+
+1. Open the link on the other device (code, or copy and send).
+2. Get past the browser's warning. The link goes first to a page served
+   over plain http by this Loopyard (`LoopyardWeb.Guide`), which shows the
+   three warnings and what to press. It needs no internet.
+3. Allow it here.
+
+Each step is ticked when it really happens. A step that is done folds to
+its name, so the one happening now is on screen.
+
+Same network only. The relay carries no browser.
+
+### 4. This browser, in the app (`/app`, "Launch the app")
+
+"Open in the app" is at the foot of the agents column on every page and on
+Home, in a browser only (`browser-only`; the app is never shown it). It goes
+by `/app/here`, which takes the page it was pressed on from the browser, to
+`/app?at=<page>`: get the app, then one button. The button is a connect link
+whose `page` is a one-time device link with `?to=<page>`, so the app opens
+signed in as the person, where they were, with nothing to allow. The page
+hears the sign-in (`{:link, :signed_in, device}`) and says so. A browser
+cannot tell whether the app is installed, so the page tries it as it opens
+(`Launch` in app.js) and goes by what happens: the window losing the keys,
+or the app arriving at its link. Neither within three seconds, and it shows
+Get the app with the button to launch by hand.
+
+## What can go wrong, and the way out
+
+| Where | What happened | What the screen offers |
+|---|---|---|
+| Add a device | Loopyard listens on its own computer only | The command to start it with `--lan`; for the app, a link to remote access |
+| Add a device, browser | The link is ten minutes old | "That link ran out", **Show a new code** |
+| Add a device, code | Nobody is showing those digits | Says so; type again |
+| Add a device | Two devices ask at once | Both listed with their codes, and a warning to allow only the one in hand |
+| Add a device | The device was already signed in | Says as whom; how to switch person |
+| Guide page | The code is used or old | Open Add a device again and scan the new code |
+| Guide page | Safari stays put, or it is not Safari | "Stuck?": reload; what Chrome and Firefox call the buttons |
+| Sign-in page | Refused on the other screen | **Ask again** |
+| Sign-in page | Too many devices waiting | **Try again** |
+| Sign-in page | Signed out from elsewhere | Says nothing was lost, then how to sign in |
+| Sign-in page | A browser at the relay's address | Use the app; where to start. No code, nobody asked |
+| Any link | Used or too old | Three cases: it was yours, it was not you, it is your own Loopyard |
+| Remote access | Relay not answering, or not found | Says which; keeps trying by itself |
+| Remote access | No place on the relay yet | The key to send, and to whom |
+| Remote access | Name taken or refused, wrong relay key | Turn off, turn on with another |
+| The app | The key at the address is not the one it knows | The app refuses and shows both endings (apps repo) |
+
+## The parts
+
+| Part | What it is |
+|---|---|
+| `Flow.page` / `Flow.head` | The page a device that is not signed in sees: the name, one column, one heading |
+| `Flow.steps` / `Flow.step` | Numbered steps; given `now`, done, happening or to come |
+| `Flow.handoff` | A link for another device: code for a camera, copy for a computer, open here |
+| `Flow.qr` | The code alone |
+| `Flow.problem` | Something that went wrong, with its way out |
+| `Asking.cards` | A device waiting: what it is, from where, its digits, Allow and Not mine |
+
+## What the app's link carries
+
+`loopyard://connect?url=…&key=…&name=…&page=…`. `page` is a page of the
+same Loopyard to start at once connected; the app drops one on any other
+address, and an app too old to know of it opens the front door instead.
+
+- From Add a device, `page` is that page's own asking link, so the app's
+  asking is tied to the page and its steps tick off.
+- From **Switch this app** (Remote access, in the app), `page` is a
+  one-time sign-in for the person already signed in, so flow 7 ends on
+  one button and needs no second device.
+- The app's address screen takes a pasted link, for one that arrived on a
+  computer as plain text.
+
+## Still open
+
+- **Allowing when nobody is on Add a device.** A waiting device could be
+  announced on any signed-in page.
+- **Browser access through the relay** (issue 2 in the relay repo).
+
+## Shipped with it (2026-12-10)
+
+- The app change (`page` in the connect link, a pasted link on the
+  address screen) is on the apps repo's main, so it is a TestFlight build.
+  An older app still works: it opens the front door and asks.
+- The website docs say Add a device throughout: `add-a-device` (was
+  `connect-a-phone`, which redirects), `people`, `another-browser`, `vpn`,
+  `troubleshooting`, `security`, `remote-access`, with pictures of the
+  pages as they are.

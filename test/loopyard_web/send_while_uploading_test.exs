@@ -12,7 +12,7 @@ defmodule LoopyardWeb.SendWhileUploadingTest do
   @endpoint LoopyardWeb.Endpoint
 
   test "a message sent while its file is half up goes once the file is up", ctx do
-    conn = Plug.Test.init_test_session(build_conn(), %{"name" => "Pat"})
+    conn = Loopyard.TestSession.conn(build_conn())
     agent = agent(ctx)
     {:ok, chat, _html} = live(conn, ~p"/agents/#{agent.id}")
 

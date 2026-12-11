@@ -4,12 +4,13 @@ defmodule Loopyard.CLI do
 
       loopyard server start --port 4040 --bind 100.64.0.7 --path ~/Projects
       loopyard server stop
-      loopyard server password
+      loopyard server link
       loopyard server install
       loopyard runner start --url http://100.64.0.7:4040 --path ~/Projects --name studio
 
-  Everything a person chooses is a flag. Secrets are never flags: the password
-  and a runner's join token are asked for without being shown.
+  Everything a person chooses is a flag. A runner's join token is never a
+  flag: it is fetched with a code that works once, or asked for without being
+  shown.
 
   The words come from the packed program (`rel/launcher.sh` passes them on and
   names itself in `LOOPYARD_EXE`) or from `mix loopyard`. With neither, as
@@ -25,8 +26,9 @@ defmodule Loopyard.CLI do
   Usage:
     loopyard [--port 4040] [--bind ADDRESS | --lan] [--url URL] [--path DIR ...] [--ports 4100-4199] [--home DIR]
     loopyard server start [--port 4040] [--bind ADDRESS | --lan] [--url URL] [--path DIR ...] [--ports 4100-4199] [--home DIR]
+    loopyard open [--home DIR]
     loopyard server stop [--agents] [--home DIR]
-    loopyard server password [--home DIR]
+    loopyard server link [--home DIR] [--port N]
     loopyard server install [--port 4040] [--bind ADDRESS] [--path DIR ...] [--home DIR]
     loopyard server uninstall
     loopyard runner start --url URL --path DIR [--path DIR ...] [--name NAME] [--home DIR]
@@ -39,11 +41,15 @@ defmodule Loopyard.CLI do
       --bind ADDRESS  an address of this machine that other devices can reach:
                       its Tailscale or Wi-Fi address, or 0.0.0.0 for all of
                       them. Without it only this machine can open Loopyard.
-                      With it every page asks for the password.
-      --lan           listen on every address of this machine, with no
-                      password unless one has been set. Anyone on the network
-                      can then use every agent and account here: for a network
-                      that is yours alone.
+      --lan           listen on every address of this machine: the same as
+                      --bind 0.0.0.0. Either way nobody gets in without being
+                      signed in.
+      --relay HOST:PORT, --relay-name NAME
+                      be reached from anywhere as NAME through the relay at
+                      HOST:PORT, which carries what passes without being able
+                      to read it. This machine dials out; nothing is opened on
+                      a router. --relay-key KEY holds the
+                      relay to its key when its certificate is its own.
       --path DIR      a folder agents on this machine may be started in, and
                       every folder inside it. Give it once for each folder;
                       --path / allows the whole machine (default: your home
@@ -60,13 +66,24 @@ defmodule Loopyard.CLI do
       --home DIR      where accounts, machines and conversations are kept
                       (default ~/.loopyard2)
 
+  open
+    Open the Loopyard running on this machine in your browser, signed in as
+    the owner. No password: being at this machine is the proof. This is the
+    way back in if you are signed out everywhere or see a page you cannot
+    get past.
+
   server stop
     Stop the server that is running out of --home. Agents keep working and are
     there when it starts again.
       --agents        stop this machine's agents as well
 
-  server password
-    Set or change the password. It is asked for, never passed as a flag.
+  server link
+    What open does, printed instead of opened, with a link for a phone or
+    another computer: for a machine you reach over ssh.
+    Print a link that lets the owner in, for this machine's own browser. On a
+    new Loopyard it sets the first person up; later it signs a new device in
+    as the owner, which is the way back in if every device is lost. It works
+    once. Run it on the machine Loopyard runs on.
 
   server install
     Keep Loopyard running on this Mac: started now, at every login, and again
@@ -96,7 +113,10 @@ defmodule Loopyard.CLI do
     lan: :boolean,
     path: :keep,
     ports: :string,
-    url: :string
+    url: :string,
+    relay: :string,
+    relay_name: :string,
+    relay_key: :string
   ]
 
   def usage, do: @usage
@@ -131,6 +151,71 @@ defmodule Loopyard.CLI do
   @doc "The packed program this is running from, or nil when run from a checkout."
   def exe, do: System.get_env("LOOPYARD_EXE")
 
+  @doc """
+  The port the server in this home last started on (it writes it), or the
+  default: what `server link` uses without `--port`.
+  """
+  def running_port do
+    with {:ok, text} <- File.read(Loopyard.path("port")),
+         {port, _} when port in 1..65_535 <- Integer.parse(String.trim(text)) do
+      port
+    else
+      _ -> 4040
+    end
+  end
+
+  @doc """
+  The command that lets the owner in at this server (`loopyard open`), as it is to be
+  typed on its machine: this very program, and this server's home when it
+  is not the usual one, so it can be copied and run as it is. `loopyard`
+  when that name on the PATH is this program.
+  """
+  def link_command do
+    program =
+      case exe() do
+        nil ->
+          "loopyard"
+
+        exe ->
+          if same_file?(System.find_executable("loopyard"), exe), do: "loopyard", else: typed(exe)
+      end
+
+    home = Loopyard.home()
+
+    flags =
+      if home == Path.expand("~/.loopyard2"), do: "", else: " --home " <> typed(home)
+
+    program <> " open" <> flags
+  end
+
+  defp same_file?(nil, _), do: false
+
+  defp same_file?(a, b) do
+    with {:ok, %{inode: inode, major_device: device}} <- File.stat(a),
+         {:ok, %{inode: ^inode, major_device: ^device}} <- File.stat(b),
+         do: true,
+         else: (_ -> false)
+  end
+
+  # A path as it is typed in a shell: under the home folder with `~`, and
+  # quoted when it has anything a shell would split or read.
+  defp typed(path) do
+    home = System.user_home!()
+
+    {start, rest} =
+      if String.starts_with?(path, home <> "/"),
+        do: {"~/", String.replace_prefix(path, home <> "/", "")},
+        else: {"", path}
+
+    if rest =~ ~r{\A[A-Za-z0-9._/+-]+\z},
+      do: start <> rest,
+      else:
+        if(start == "",
+          do: "'#{String.replace(rest, "'", "'\\''")}'",
+          else: "~/'#{String.replace(rest, "'", "'\\''")}'"
+        )
+  end
+
   @doc "Read the words into what to do."
   def parse(nil), do: {:server, []}
   # `loopyard` alone is the server; its flags can follow at once.
@@ -139,18 +224,23 @@ defmodule Loopyard.CLI do
   def parse([word | _]) when word in ["version", "--version", "-v"], do: :version
   def parse(["server", "start" | flags]), do: flags(:server, flags, @server_flags)
   def parse(["-" <> _ | _] = flags), do: flags(:server, flags, @server_flags)
+  def parse(["open" | flags]), do: flags(:open, flags, home: :string, port: :integer)
   def parse(["server", "stop" | flags]), do: flags(:stop, flags, home: :string, agents: :boolean)
-  def parse(["server", "password" | flags]), do: flags(:password, flags, home: :string)
+  def parse(["server", "link" | flags]), do: flags(:link, flags, home: :string, port: :integer)
   def parse(["server", "install" | flags]), do: flags(:install, flags, @server_flags)
   def parse(["server", "uninstall"]), do: :uninstall
   def parse(["runner", "start" | rest]), do: {:runner, rest}
+  def parse(["runner", "install" | rest]), do: {:runner_install, rest}
+  def parse(["runner", "uninstall"]), do: :runner_uninstall
   # Started by Claude Code, not a person: the Loopyard tools on stdio.
   def parse(["runner", "mcp" | rest]), do: {:mcp, rest}
 
   def parse(["server" | _]),
-    do: {:error, "Say what to do with the server: start, stop, password, install or uninstall."}
+    do: {:error, "Say what to do with the server: start, stop, link, install or uninstall."}
 
-  def parse(["runner" | _]), do: {:error, "Say what to do with the runner: start."}
+  def parse(["runner" | _]),
+    do: {:error, "Say what to do with the runner: start, install or uninstall."}
+
   def parse([word | _]), do: {:error, "There is no \"#{word}\" command."}
 
   defp flags(command, args, allowed) do
@@ -171,6 +261,14 @@ defmodule Loopyard.CLI do
 
       opts[:ports] && ports(opts[:ports]) == :error ->
         {:error, bad_ports(opts[:ports])}
+
+      opts[:relay] && relay(opts) == :error ->
+        {:error,
+         "--relay takes the relay's address and port (relay.example.com:4444). " <>
+           "--relay-name NAME asks for a name there (letters, digits and -); without it the relay gives one."}
+
+      opts[:relay_key] && Loopyard.Pin.parse(opts[:relay_key]) == :error ->
+        {:error, "--relay-key takes the relay's key as it prints it: sha256//…"}
 
       opts[:url] && origin(opts[:url]) == :error ->
         {:error,
@@ -223,6 +321,24 @@ defmodule Loopyard.CLI do
   defp bad_ports(text),
     do: "--ports takes a range of ports such as 4100-4199, not #{text}."
 
+  @doc """
+  What `--relay HOST:PORT [--relay-name NAME] [--relay-key KEY]` ask for, as
+  `Loopyard.Remote` wants it, or `:error`. With no name the relay gives
+  this server one, and the same one each time (`name: ""`).
+  """
+  def relay(opts) do
+    with text when is_binary(text) <- opts[:relay],
+         [host, port] <- String.split(text, ":"),
+         {port, ""} when port in 1..65_535 <- Integer.parse(port),
+         true <- host != "",
+         name = opts[:relay_name] || "",
+         true <- name == "" or Relay.Protocol.label?(name) do
+      {:ok, [relay: {host, port}, name: name, relay_key: opts[:relay_key]]}
+    else
+      _ -> :error
+    end
+  end
+
   @doc "An IP address as the listener wants it."
   def address(text) do
     case text |> String.to_charlist() |> :inet.parse_address() do
@@ -237,18 +353,6 @@ defmodule Loopyard.CLI do
   @doc "Whether listening on `ip` lets other machines in."
   def exposed?(ip), do: ip not in [{127, 0, 0, 1}, {0, 0, 0, 0, 0, 0, 0, 1}]
 
-  @doc """
-  Ask for a new password, twice, without showing it. Used by `server password`
-  and by the first `server start --bind` on a machine that has none.
-  """
-  def new_password do
-    with {:ok, first} <- LoopyardRunner.CLI.secret("New password: "),
-         :ok <- Loopyard.Password.acceptable(first),
-         {:ok, again} <- LoopyardRunner.CLI.secret("Again: ") do
-      if first == again, do: {:ok, first}, else: {:error, "Those were not the same."}
-    end
-  end
-
   @doc "Where to open Loopyard, one address per line."
   def addresses(ip, port) do
     hosts =
@@ -258,7 +362,12 @@ defmodule Loopyard.CLI do
         true -> [ip |> :inet.ntoa() |> to_string()]
       end
 
-    Enum.map(hosts, &"http://#{&1}:#{port}")
+    # Plain http only where it stays on this machine; every other address
+    # speaks TLS (`Loopyard.Application.listeners/2`).
+    Enum.map(hosts, fn
+      "localhost" = host -> "http://#{host}:#{port}"
+      host -> "https://#{host}:#{port}"
+    end)
   end
 
   # This machine's own addresses on the networks it is joined to.

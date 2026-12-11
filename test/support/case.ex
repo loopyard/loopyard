@@ -16,13 +16,13 @@ defmodule Loopyard.Case do
     end
   end
 
-  @url "http://127.0.0.1:4942"
+  defp url, do: "http://127.0.0.1:#{Application.get_env(:loopyard, :port)}"
 
   setup do
     {:ok, {machine, token}} =
       Machines.create("test-machine-#{System.unique_integer([:positive])}")
 
-    link = [url: @url, token: token, machine: machine.name]
+    link = [url: url(), token: token, machine: machine.name]
     start_supervised!({LoopyardRunner.Link, link})
     eventually(fn -> Machines.attached?(machine.id) end)
     on_exit(fn -> Machines.remove(machine.id) end)

@@ -87,6 +87,46 @@ defmodule Loopyard.Machines do
     end
   end
 
+  @doc """
+  A code that works once, for ten minutes, which a runner trades for the
+  machine's token (`LoopyardRunner.Join`): what goes in the join line in
+  place of a token to paste.
+  """
+  def join_code(%Machine{} = machine, token) do
+    Loopyard.Links.mint("machine", %{machine_id: machine.id, token: token}, 10 * 60_000)
+  end
+
+  @doc "The token a join code stands for: `{:ok, token}` once, `:error` after."
+  def redeem_join(code) do
+    with {:ok, %{"kind" => "machine", "machine_id" => id, "token" => token}} <-
+           Loopyard.Links.redeem(code),
+         %Machine{} <- get(id) do
+      {:ok, token}
+    else
+      _ -> :error
+    end
+  end
+
+  @doc """
+  Give a machine a new token, for joining it again. The token is not kept
+  here, so the old one cannot be shown: this replaces it, and a runner still
+  using the old one is turned away the next time it connects.
+  """
+  def rejoin(@local), do: {:error, "This machine is joined by Loopyard itself."}
+
+  def rejoin(id) do
+    case get(id) do
+      %Machine{} = machine ->
+        token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+        machine = Store.put(%{machine | token_hash: hash(token)})
+        Loopyard.broadcast(@topic, {:machines, :changed})
+        {:ok, {machine, token}}
+
+      nil ->
+        {:error, "There is no such machine."}
+    end
+  end
+
   def remove(@local), do: {:error, "This machine cannot be removed."}
 
   def remove(id) do

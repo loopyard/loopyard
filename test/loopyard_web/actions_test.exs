@@ -14,7 +14,7 @@ defmodule LoopyardWeb.ActionsTest do
   @endpoint LoopyardWeb.Endpoint
 
   setup do
-    {:ok, conn: Plug.Test.init_test_session(build_conn(), %{"name" => "Pat"})}
+    {:ok, conn: Loopyard.TestSession.conn(build_conn())}
   end
 
   # An agent with its process up, and its page open.

@@ -21,9 +21,9 @@ defmodule Loopyard.Login do
   PATH is the one of the terminal it was installed from, so agents find what
   that terminal finds; launchd's own is nearly empty.
   """
-  def plist(exe, flags, path, log) do
+  def plist(exe, flags, path, log, label \\ @label, words \\ ["server", "start"]) do
     args =
-      Enum.map_join([exe, "server", "start" | flags], "\n", &"    <string>#{xml(&1)}</string>")
+      Enum.map_join([exe | words ++ flags], "\n", &"    <string>#{xml(&1)}</string>")
 
     """
     <?xml version="1.0" encoding="UTF-8"?>
@@ -31,7 +31,7 @@ defmodule Loopyard.Login do
     <plist version="1.0">
     <dict>
       <key>Label</key>
-      <string>#{@label}</string>
+      <string>#{label}</string>
       <key>ProgramArguments</key>
       <array>
     #{args}
@@ -74,6 +74,44 @@ defmodule Loopyard.Login do
         {_, 0} -> :ok
         {out, _} -> {:error, "launchd would not take it: " <> String.trim(out)}
       end
+    end
+  end
+
+  # A runner for a server on another machine is kept going the same way,
+  # under a name of its own so both can live on one Mac.
+  @runner_label "ai.loopyard2.runner"
+
+  def runner_file, do: Path.join(Path.dirname(file()), @runner_label <> ".plist")
+
+  @doc """
+  Keep `loopyard runner start` with `flags` running on this Mac: started
+  now, at every login, and again if it ends. Its output goes to `log`.
+  """
+  def install_runner(exe, flags, log) do
+    with :ok <- mac() do
+      File.mkdir_p!(Path.dirname(runner_file()))
+
+      File.write!(
+        runner_file(),
+        plist(exe, flags, System.get_env("PATH", ""), log, @runner_label, ["runner", "start"])
+      )
+
+      launchctl(["bootout", target() <> "/" <> @runner_label])
+
+      case launchctl(["bootstrap", target(), runner_file()]) do
+        {_, 0} -> :ok
+        {out, _} -> {:error, "launchd would not take it: " <> String.trim(out)}
+      end
+    end
+  end
+
+  @doc "Stop keeping a runner going on this Mac."
+  def uninstall_runner do
+    with :ok <- mac() do
+      was = File.exists?(runner_file())
+      launchctl(["bootout", target() <> "/" <> @runner_label])
+      File.rm(runner_file())
+      if was, do: :ok, else: :not_installed
     end
   end
 

@@ -4,15 +4,8 @@ defmodule LoopyardWeb.HelloHTML do
   def ask(assigns) do
     ~H"""
     <main
-      class={
-        [
-          "mx-auto flex max-w-sm flex-col px-6",
-          # A change starts at the top of the app's sheet; on a wide page
-          # of its own it sits in the middle, as the first asking does.
-          if(@changing, do: "py-6 md:min-h-dvh md:justify-center", else: "min-h-dvh justify-center")
-        ]
-      }
-      data-shell-present={@changing && "sheet"}
+      class="mx-auto flex max-w-sm flex-col px-6 py-6 md:min-h-dvh md:justify-center"
+      data-shell-present="sheet"
     >
       <Brand.mark :if={!@changing} class="h-8 w-8" />
       <%!-- Changing it in the app, the sheet's bar already says "Your name". --%>
@@ -24,10 +17,12 @@ defmodule LoopyardWeb.HelloHTML do
       </h1>
       <.note class="pt-2">
         Others here see this name beside what you type and on the agent you are looking at.
+        It changes on every device of yours.
       </.note>
       <form method="post" action={~p"/hello"} class="space-y-4 pt-6">
         <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
         <input :if={@from} type="hidden" name="from" value={@from} />
+        <.alert :if={@error}>{@error}</.alert>
         <.field label="Name">
           <.input
             name="name"
@@ -39,12 +34,11 @@ defmodule LoopyardWeb.HelloHTML do
           />
         </.field>
         <div class="flex items-center gap-3">
-          <.button type="submit" kind={:primary}>{if @changing, do: "Save", else: "Continue"}</.button>
-          <%!-- The way out of a change, back to the page this was opened
-          from. The native app has its own (the sheet's close), so there it
-          is not drawn (`data-shell-chrome`). --%>
+          <.button type="submit" kind={:primary}>Save</.button>
+          <%!-- The way out, back to the page this was opened from. The
+          native app has its own (the sheet's close), so there it is not
+          drawn (`data-shell-chrome`). --%>
           <a
-            :if={@changing}
             href={@from || ~p"/"}
             data-shell="dismiss"
             data-shell-chrome="back"
@@ -53,16 +47,6 @@ defmodule LoopyardWeb.HelloHTML do
             Done
           </a>
           <.note :if={@saved} role="status">Saved.</.note>
-        </div>
-      </form>
-      <%!-- The same person on another device: one press, and no second
-      spelling. Not just after a change: the pages still loading again under
-      the old name would be offered as someone else. --%>
-      <form :if={@here != [] and not @saved} method="post" action={~p"/hello"} id="here" class="pt-8">
-        <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
-        <.note>Already here on another device? That's you:</.note>
-        <div class="flex flex-wrap gap-2 pt-3">
-          <.button :for={name <- @here} type="submit" name="name" value={name}>{name}</.button>
         </div>
       </form>
     </main>

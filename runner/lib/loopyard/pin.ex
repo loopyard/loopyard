@@ -1,0 +1,54 @@
+defmodule Loopyard.Pin do
+  @moduledoc """
+  A server is known by its key, not by its address or by who signed its
+  certificate. Its pin is the SHA-256 of its public key (the certificate's
+  SubjectPublicKeyInfo), written as curl's `--pinnedpubkey` writes it:
+  `sha256//<base64>`. The same text works in the join command, in
+  `loopyard runner start --key`, and in what the runner keeps.
+
+  The address can be anything that reaches the server (a LAN address,
+  Tailscale, a VPN, the relay): only the key is checked. That is what lets
+  one server have a self-signed certificate and still be trusted, as SSH
+  trusts a host key it has seen before.
+  """
+
+  require Record
+
+  @hrl "public_key/include/OTP-PUB-KEY.hrl"
+  Record.defrecordp(:certificate, :Certificate, Record.extract(:Certificate, from_lib: @hrl))
+
+  Record.defrecordp(
+    :tbs,
+    :TBSCertificate,
+    Record.extract(:TBSCertificate, from_lib: @hrl)
+  )
+
+  @prefix "sha256//"
+
+  @doc "The pin of a DER-encoded certificate."
+  def of_cert(der) when is_binary(der) do
+    certificate(tbsCertificate: tbs) = :public_key.pkix_decode_cert(der, :plain)
+    spki = :public_key.der_encode(:SubjectPublicKeyInfo, tbs(tbs, :subjectPublicKeyInfo))
+    @prefix <> Base.encode64(:crypto.hash(:sha256, spki))
+  end
+
+  @doc "A pin as typed, checked for shape: `{:ok, pin}` or `:error`."
+  def parse(text) when is_binary(text) do
+    with @prefix <> encoded <- String.trim(text),
+         {:ok, digest} when byte_size(digest) == 32 <- Base.decode64(encoded) do
+      {:ok, @prefix <> Base.encode64(digest)}
+    else
+      _ -> :error
+    end
+  end
+
+  def parse(_), do: :error
+
+  @doc "Whether a DER certificate carries the key `pin` names. Constant time."
+  def matches?(der, pin) when is_binary(der) and is_binary(pin) do
+    mine = of_cert(der)
+    byte_size(mine) == byte_size(pin) and :crypto.hash_equals(mine, pin)
+  rescue
+    _ -> false
+  end
+end

@@ -12,7 +12,7 @@ defmodule LoopyardWeb.SheetsTest do
   @endpoint LoopyardWeb.Endpoint
 
   setup do
-    {:ok, conn: Plug.Test.init_test_session(build_conn(), %{"name" => "Pat"})}
+    {:ok, conn: Loopyard.TestSession.conn(build_conn())}
   end
 
   defp app(conn), do: put_req_header(conn, "user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/40")

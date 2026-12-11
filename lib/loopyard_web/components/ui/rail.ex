@@ -46,6 +46,22 @@ defmodule LoopyardWeb.UI.Rail do
           <span class="sr-only">, {looking_at(ids, @agents)}</span>
         </span>
       </p>
+      <%!-- In a browser, on every page: this Loopyard in the app instead
+      (`LoopyardWeb.AppLive`). The app is not shown it (`browser-only`). --%>
+      <a
+        href="/app/here"
+        class={[
+          "browser-only focus-ring mx-1 flex min-h-11 items-center gap-2 rounded-lg px-3 text-meta md:min-h-9",
+          quiet_class(),
+          hover_class()
+        ]}
+      >
+        <svg class="h-4 w-4 flex-none" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <path d="M4.5 3A2.5 2.5 0 0 0 2 5.5v9A2.5 2.5 0 0 0 4.5 17h9a2.5 2.5 0 0 0 2.5-2.5v-3a.75.75 0 0 0-1.5 0v3a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3a.75.75 0 0 0 0-1.5h-3Z" />
+          <path d="M11 3.75c0 .41.34.75.75.75h2.69L9.22 9.72a.75.75 0 1 0 1.06 1.06l5.22-5.22v2.69a.75.75 0 0 0 1.5 0v-4.5A.75.75 0 0 0 16.25 3h-4.5a.75.75 0 0 0-.75.75Z" />
+        </svg>
+        Launch the app
+      </a>
       <.column_switch tab={@tab} statuses={@statuses} />
     </div>
     """

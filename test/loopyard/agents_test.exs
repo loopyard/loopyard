@@ -784,7 +784,7 @@ defmodule Loopyard.AgentsTest do
   end
 
   test "a runner without a known join token is refused before anything is read" do
-    {:ok, conn} = Mint.HTTP.connect(:http, "127.0.0.1", 4942, protocols: [:http1])
+    {:ok, conn} = Mint.HTTP.connect(:http, "127.0.0.1", Application.get_env(:loopyard, :port), protocols: [:http1])
 
     {:ok, conn, ref} =
       Mint.WebSocket.upgrade(:ws, conn, "/runner/websocket", [{"x-loopyard-token", "not-a-token"}])
@@ -799,7 +799,7 @@ defmodule Loopyard.AgentsTest do
     on_exit(fn -> Machines.remove(machine.id) end)
     Machines.subscribe()
 
-    {:ok, conn} = Mint.HTTP.connect(:http, "127.0.0.1", 4942, protocols: [:http1])
+    {:ok, conn} = Mint.HTTP.connect(:http, "127.0.0.1", Application.get_env(:loopyard, :port), protocols: [:http1])
 
     {:ok, conn, ref} =
       Mint.WebSocket.upgrade(:ws, conn, "/runner/websocket", [{"x-loopyard-token", token}])
@@ -834,8 +834,8 @@ defmodule Loopyard.AgentsTest do
 
     test "goes to the host the page was reached at, words and all" do
       out = html("Preview: http://localhost:4102/apps/email/vs/hey.", {"10.0.1.77", []})
-      assert out =~ ~s(href="http://10.0.1.77:4102/apps/email/vs/hey")
-      assert out =~ ">http://10.0.1.77:4102/apps/email/vs/hey</a>"
+      assert out =~ ~s(href="https://10.0.1.77:4102/apps/email/vs/hey")
+      assert out =~ ">https://10.0.1.77:4102/apps/email/vs/hey</a>"
       refute out =~ "localhost"
     end
 
@@ -843,9 +843,9 @@ defmodule Loopyard.AgentsTest do
       there = {"10.0.1.77", [%{port: 3000, listen: 4102}]}
 
       assert html("[the app](http://127.0.0.1:3000/x)", there) =~
-               ~s(href="http://10.0.1.77:4102/x")
+               ~s(href="https://10.0.1.77:4102/x")
 
-      assert html("http://localhost:4102", there) =~ ~s(href="http://10.0.1.77:4102")
+      assert html("http://localhost:4102", there) =~ ~s(href="https://10.0.1.77:4102")
     end
 
     test "leaves a command, another site and a reader on the machine alone" do

@@ -6,6 +6,12 @@ defmodule LoopyardRunner.Link do
   needs a way in), presents its join token, and then both sides exchange
   `Loopyard.Wire` terms, one per binary WebSocket frame.
 
+  Off loopback the link is TLS, and the mothership is known by its key
+  (`Loopyard.Pin`): the key it proved it holds in the handshake is checked
+  against the pin before the join token is sent, so a token never goes to a
+  server that is not the one this runner joined, whatever address it was
+  reached at.
+
   While the link is down nothing is queued here: every process keeps its own
   unacknowledged output, and the mothership asks each one to resume once the
   link is back. The mothership does the same for input, which it numbers and
@@ -45,6 +51,7 @@ defmodule LoopyardRunner.Link do
     state = %{
       uri: URI.parse(Keyword.fetch!(opts, :url)),
       token: Keyword.fetch!(opts, :token),
+      pin: Keyword.get(opts, :pin),
       machine: Keyword.fetch!(opts, :machine),
       facts: facts(),
       conn: nil,
@@ -112,8 +119,9 @@ defmodule LoopyardRunner.Link do
     with {:ok, conn} <-
            Mint.HTTP.connect(http, host, port,
              protocols: [:http1],
-             transport_opts: [timeout: 10_000]
+             transport_opts: transport(http, state.pin)
            ),
+         :ok <- proven(conn, http, state.pin),
          {:ok, conn, ref} <- Mint.WebSocket.upgrade(ws, conn, path, headers) do
       %{state | conn: conn, ref: ref, ws: nil, status: nil, headers: [], heard_at: now()}
     else
@@ -121,6 +129,32 @@ defmodule LoopyardRunner.Link do
       {:error, conn, reason} -> retry(%{state | conn: conn}, reason)
     end
   end
+
+  # A server held to a pin has a certificate nobody signed, so the ordinary
+  # check (who signed it, for which name) is off and the key is checked
+  # instead, in `proven/3`. Without a pin, https is checked the ordinary way:
+  # a proxy in front with a certificate from a public authority.
+  defp transport(:https, pin) when is_binary(pin),
+    do: [timeout: 10_000, verify: :verify_none, log_level: :error]
+
+  defp transport(_scheme, _pin), do: [timeout: 10_000]
+
+  # The handshake proved the server holds the key of the certificate it
+  # showed; this checks that key is the one this runner joined. Before any
+  # request, so the token is not sent to anything else.
+  defp proven(conn, :https, pin) when is_binary(pin) do
+    with {:ok, der} <- conn |> Mint.HTTP.get_socket() |> :ssl.peercert(),
+         true <- Loopyard.Pin.matches?(der, pin) do
+      :ok
+    else
+      _ ->
+        {:error, conn,
+         "the server there did not prove it holds the key this runner joined (#{pin}); " <>
+           "nothing was sent to it"}
+    end
+  end
+
+  defp proven(_conn, _scheme, _pin), do: :ok
 
   defp response(_response, %{conn: nil} = state), do: state
   defp response({:status, ref, status}, %{ref: ref} = state), do: %{state | status: status}

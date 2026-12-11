@@ -251,6 +251,15 @@ own record of the conversation.
 
 **What keeps it safe.** It listens on loopback unless `--bind` says otherwise,
 and then does not start until a password is set, which every page asks for.
+Beyond loopback it speaks only TLS: the server makes its own key the first
+time it is reached from the network (`Loopyard.ServerKey`, `tls/` in the home)
+and a certificate for it that nobody signed. Runners know the server by that
+key, not by its address or a signature (`Loopyard.Pin`, written as curl's
+`sha256//…`): the join command carries it, the runner keeps it, and every
+connection checks it before the join token is sent. So a LAN address,
+Tailscale or a VPN all work alike, and nothing between them can read the
+link, which carries the accounts' tokens. Plain http stays on loopback, for
+the app and the runner on this machine; both listeners share the one port.
 The password is typed at a prompt that does not show it and is kept as a
 salted, stretched hash (`lib/loopyard/password.ex`); it is never a flag, and
 neither is a runner's join token, because a command line shows in the process
@@ -1701,10 +1710,12 @@ agent, send it a message.
 | `loopyard server install` | keep it running on this Mac: now, at every login, and again if it ends. Takes the flags of `server start`. After that `server stop` starts it afresh, which is how a new file is taken up; its log is `~/.loopyard2/server.log` |
 | `loopyard server uninstall` | stop it and no longer start it at login |
 | `loopyard server password` | set or change the password every page asks for. Needed before `--bind` |
-| `loopyard runner start --url URL --name NAME` | let a server on another machine run agents on this one. It asks for the join token the first time and keeps it |
+| `loopyard runner start --url URL --key KEY --name NAME` | let a server on another machine run agents on this one. `--url` is https (plain http only for this machine's own loopback); `--key` is the server's key from the Machines page, kept after the first start, and a different one is refused. It asks for the join token the first time and keeps it |
 
 From a phone: set a password, then start with `--bind` and an address of this
-machine that the phone can reach (its Tailscale address, its Wi-Fi address, or
+machine that the phone can reach (over https: the phone's browser warns about
+the certificate until the app checks the server's key, see
+`plans/remote-access.md`) (its Tailscale address, its Wi-Fi address, or
 `0.0.0.0` for all of them). The start-up message lists the addresses to open.
 
 Another machine: add it on the Machines page, which shows the command to run

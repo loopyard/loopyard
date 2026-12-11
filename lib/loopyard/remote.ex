@@ -1,0 +1,214 @@
+defmodule Loopyard.Remote do
+  @moduledoc """
+  Being reached from anywhere, through a relay that cannot read what passes
+  (`packages/relay`).
+
+  This server dials out to the relay, proves it holds its key
+  (`Loopyard.ServerKey`) and is given a name there. A visitor who asks the
+  relay for that name is carried here still sealed: the TLS session is
+  between the visitor and this server's own key, on a listener kept for
+  this on loopback. So a phone or a runner that knows this server by its key
+  can reach it from any network through the relay, and is as sure of it as
+  on the LAN; and nothing has to be opened on a router, since both ends dial
+  out.
+
+  The relay is trusted with nothing. It learns the name, when, from where
+  and how much. It cannot read or change what is said, and a relay (or
+  anyone who takes it over) that answered for this server itself would show
+  a different key and be refused.
+
+  That is the only way. A browser cannot take it: it will not open a name
+  whose certificate no authority signed, and this server's is its own. So
+  browsers reach this server on its own network or over a VPN, not through
+  the relay.
+
+  Everything that arrives this way arrives from loopback. Nothing here or
+  anywhere else may take "it came from this machine" to mean "it is the
+  owner": the front door is the same for it as for the network.
+  """
+  use GenServer
+
+  alias Loopyard.{ServerKey, Settings}
+
+  # The gateway a server uses unless told another: where its tunnel port is,
+  # and the key it must show.
+  @gateway "loopyard.link:4444"
+  # Where the gateway was before; a server set to it moves by itself.
+  @moved %{"relay.loopyard.dev:4444" => @gateway}
+  @gateway_key "sha256//yDfTGW7TXFszhqLmj0ByZKqgGTDCoqqVbaM6p/igVp0="
+  @topic "remote"
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+
+  def subscribe, do: Loopyard.subscribe(@topic)
+
+  @doc "The gateway used unless another is named: `%{relay: \"host:port\", key:}`."
+  def gateway, do: %{relay: @gateway, key: @gateway_key}
+
+  @doc "`%{up:, origin:, error:}`, or nil when this server uses no relay."
+  def status do
+    if Process.whereis(__MODULE__), do: GenServer.call(__MODULE__, :status), else: nil
+  end
+
+  @doc """
+  What it is set to use: `[relay: {host, port}, name:, relay_key:]`, or nil
+  when off.
+  """
+  def config do
+    if Process.whereis(__MODULE__), do: GenServer.call(__MODULE__, :config), else: nil
+  end
+
+  @doc "The address this server is reached at through the relay, when attached."
+  def origin do
+    case status() do
+      %{up: true, origin: origin} -> origin
+      _ -> nil
+    end
+  end
+
+  @doc "Whether `host` is this server's name at the relay."
+  def relayed?(host) when is_binary(host) do
+    case origin() do
+      nil -> false
+      origin -> URI.parse(origin).host == host |> String.downcase() |> String.trim_trailing(".")
+    end
+  end
+
+  def relayed?(_host), do: false
+
+  @doc """
+  Attach to a relay from now on, and after every restart. `relay` is
+  "host:port", `key` the relay's key or nil for one with a signed
+  certificate. `{:error, text}` when the words are not an address and a
+  name.
+  """
+  def turn_on(relay, name \\ "", key \\ nil) do
+    key = if key in [nil, ""], do: nil, else: String.trim(key)
+
+    case Loopyard.CLI.relay(relay: String.trim(relay), relay_name: String.trim(name)) do
+      {:ok, config} ->
+        config = Keyword.put(config, :relay_key, key)
+        GenServer.call(__MODULE__, {:on, config}, 15_000)
+
+      :error ->
+        {:error,
+         if(String.trim(name) == "" or Relay.Protocol.label?(String.trim(name)),
+           do: "A relay's address is a name and a port, such as relay.example.com:4444.",
+           else: "A name is lower-case letters, digits and hyphens, such as studio."
+         )}
+    end
+  end
+
+  @doc "Leave the relay, and stay off it after a restart."
+  def turn_off, do: GenServer.call(__MODULE__, :off, 15_000)
+
+  # What the command line asked for wins over what was saved, and is not
+  # saved: the next start without the flags goes back to the saved choice.
+  @impl true
+  def init(opts) do
+    config =
+      if opts[:relay],
+        do: Keyword.take(opts, [:relay, :name, :relay_key]),
+        else: saved()
+
+    {:ok, attach(%{config: nil, listener: nil, client: nil, status: nil}, config)}
+  end
+
+  defp saved do
+    with %{"relay" => relay} = map <- Settings.get("remote"),
+         relay = Map.get(@moved, relay, relay),
+         {:ok, config} <- Loopyard.CLI.relay(relay: relay, relay_name: map["name"]) do
+      Keyword.put(config, :relay_key, map["key"])
+    else
+      _ -> nil
+    end
+  end
+
+  defp attach(state, nil), do: state
+
+  defp attach(state, config) do
+    :ok = ServerKey.ensure!()
+
+    # The listener visitors' sealed connections are handed to. Loopback, a
+    # port of the system's choosing, TLS with this server's own key. HTTP/1.1
+    # only, as on the network (`Loopyard.Application.listeners/2`).
+    {:ok, listener} =
+      Bandit.start_link(
+        plug: LoopyardWeb.Endpoint,
+        scheme: :https,
+        ip: {127, 0, 0, 1},
+        port: 0,
+        certfile: ServerKey.certfile(),
+        keyfile: ServerKey.keyfile(),
+        cipher_suite: :strong,
+        http_2_options: [enabled: false],
+        startup_log: false
+      )
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+
+    [{:ECPrivateKey, _, _} = entry] =
+      ServerKey.keyfile() |> File.read!() |> :public_key.pem_decode()
+
+    {:ok, client} =
+      Relay.Client.start_link(
+        process_name: Loopyard.Remote.Client,
+        relay: Keyword.fetch!(config, :relay),
+        relay_pin: config[:relay_key],
+        name: Keyword.fetch!(config, :name),
+        key: :public_key.pem_entry_decode(entry),
+        cert: ServerKey.cert(),
+        target: {{127, 0, 0, 1}, port},
+        notify: self()
+      )
+
+    %{
+      state
+      | config: config,
+        listener: listener,
+        client: client,
+        status: %{up: false, origin: nil, error: nil}
+    }
+  end
+
+  defp detach(%{client: nil} = state), do: state
+
+  defp detach(state) do
+    GenServer.stop(state.client)
+    Supervisor.stop(state.listener)
+    %{state | config: nil, listener: nil, client: nil, status: nil}
+  end
+
+  @impl true
+  def handle_call(:status, _from, state), do: {:reply, state.status, state}
+  def handle_call(:config, _from, state), do: {:reply, state.config, state}
+
+  def handle_call({:on, config}, _from, state) do
+    {host, port} = config[:relay]
+
+    Settings.put("remote", %{
+      "relay" => "#{host}:#{port}",
+      "name" => config[:name],
+      "key" => config[:relay_key]
+    })
+
+    state = state |> detach() |> attach(config)
+    Loopyard.broadcast(@topic, :remote)
+    {:reply, :ok, state}
+  end
+
+  def handle_call(:off, _from, state) do
+    Settings.put("remote", nil)
+    state = detach(state)
+    Loopyard.broadcast(@topic, :remote)
+    {:reply, :ok, state}
+  end
+
+  @impl true
+  def handle_info({:relay, status}, %{client: client} = state) when client != nil do
+    Loopyard.broadcast(@topic, :remote)
+    {:noreply, %{state | status: Map.take(status, [:up, :origin, :error])}}
+  end
+
+  def handle_info(_other, state), do: {:noreply, state}
+end

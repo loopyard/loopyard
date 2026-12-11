@@ -1,23 +1,47 @@
 defmodule LoopyardWeb.Me do
-  @moduledoc "Gives every page the name this browser goes by (see `HelloController`)."
+  @moduledoc "Gives every page the person and device it was opened by (`Loopyard.People`)."
   import Phoenix.Component, only: [assign: 2]
   import Phoenix.LiveView
 
   alias LoopyardWeb.Presence
 
   def on_mount(:default, _params, session, socket) do
-    case session["name"] do
-      name when is_binary(name) ->
+    # Asked again as each page opens: a device removed since the session was
+    # written gets no page.
+    case Loopyard.People.authenticate(session["device"]) do
+      {person, device} ->
         {:cont,
          socket
-         |> assign(me: name, panes: panes?(socket))
-         |> follow(name)
+         |> assign(me: person.name, person: person, device: device, panes: panes?(socket))
+         |> follow(person.name)
+         |> leave_with(device)
          |> LoopyardWeb.Fresh.watch()}
 
-      _ ->
-        {:halt, redirect(socket, to: "/hello")}
+      nil ->
+        {:halt, redirect(socket, to: signed_out(session))}
     end
   end
+
+  # A device that is removed is told so on the name its connections go by
+  # (`Loopyard.People.remove_device/1`). The connection is closed for it; a
+  # page that hears first goes to the sign-in page instead of going dead.
+  defp leave_with(socket, device) do
+    if connected?(socket),
+      do: Phoenix.PubSub.subscribe(Loopyard.PubSub, Loopyard.People.socket_id(device.id))
+
+    attach_hook(socket, :device_removed, :handle_info, fn
+      %Phoenix.Socket.Broadcast{event: "disconnect"}, socket ->
+        {:halt, redirect(socket, to: "/welcome?signed_out=1")}
+
+      _other, socket ->
+        {:cont, socket}
+    end)
+  end
+
+  # Where a page that may not open goes: with a word about having been
+  # signed out when this browser was signed in before.
+  defp signed_out(%{"device" => secret}) when is_binary(secret), do: "/welcome?signed_out=1"
+  defp signed_out(_session), do: "/welcome"
 
   # The native app draws a page's columns as panes of its own (Hyperkit's
   # split, `data-shell-pane`), and says so as it connects (app.js): the

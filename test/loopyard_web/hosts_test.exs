@@ -1,0 +1,50 @@
+defmodule LoopyardWeb.HostsTest do
+  use ExUnit.Case, async: true
+
+  import Phoenix.ConnTest
+
+  alias LoopyardWeb.Hosts
+
+  @endpoint LoopyardWeb.Endpoint
+
+  test "plain http answers only to names that can only mean this machine" do
+    assert Hosts.allowed?("localhost")
+    assert Hosts.allowed?("LOCALHOST.")
+    assert Hosts.allowed?("127.0.0.1")
+    assert Hosts.allowed?("[::1]")
+    assert Hosts.allowed?("10.0.1.77")
+    {:ok, name} = :inet.gethostname()
+    assert Hosts.allowed?(to_string(name))
+
+    refute Hosts.allowed?("evil.example")
+    refute Hosts.allowed?("localhost.evil.example")
+    refute Hosts.allowed?("127.0.0.1.evil.example")
+    refute Hosts.allowed?("")
+  end
+
+  test "a page that gave its own name this machine's address is given nothing" do
+    for path <- ["/", "/fleet", "/install.sh", "/assets/app.js", "/hello"] do
+      conn = build_conn() |> Map.put(:host, "rebound.evil.example") |> get(path)
+      assert conn.status == 403, path
+      assert conn.resp_body =~ "http://localhost"
+    end
+
+    conn = build_conn() |> Map.put(:host, "rebound.evil.example") |> post("/hello", %{})
+    assert conn.status == 403
+  end
+
+  test "under its own names it answers as before" do
+    assert build_conn() |> Map.put(:host, "localhost") |> get("/install.sh") |> Map.get(:status) ==
+             200
+
+    assert build_conn() |> Map.put(:host, "127.0.0.1") |> get("/install.sh") |> Map.get(:status) ==
+             200
+  end
+
+  test "over TLS the name is not looked at: the certificate is what a browser checks there" do
+    conn = get(build_conn(), "https://studio.tail1234.ts.net/install.sh")
+    assert conn.scheme == :https
+
+    assert conn.status == 200
+  end
+end

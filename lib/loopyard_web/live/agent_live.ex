@@ -469,8 +469,10 @@ defmodule LoopyardWeb.AgentLive do
   # The same port on the machine this page was reached at: `localhost` in a
   # command's output means the agent's machine, not the reader's.
   defp link_to(origin, {port, path}) do
-    host = URI.parse(origin).host || "localhost"
-    "http://#{host}:#{port}#{path}"
+    case Loopyard.Ports.reach(LoopyardWeb.PortsLive.host(origin), port) do
+      nil -> nil
+      at -> at <> path
+    end
   end
 
   # Where the agent's `localhost` is for the reader of this page, for the links
@@ -2188,7 +2190,7 @@ defmodule LoopyardWeb.AgentLive do
             at={@at}
           >
             <.note small class="pb-3">
-              A watch link lets someone follow this agent as it works, without the password. They see everything in the conversation and can press nothing.
+              A watch link lets someone follow this agent as it works, without signing in. They see everything in the conversation and can press nothing.
             </.note>
             <div :if={@watch_url} class="pb-3">
               <.input
@@ -2282,13 +2284,14 @@ defmodule LoopyardWeb.AgentLive do
         <.rows>
           <.row
             :for={port <- @ports}
-            href={"http://#{LoopyardWeb.PortsLive.host(@origin)}:#{port.listen}/"}
+            :if={Loopyard.Ports.reach(LoopyardWeb.PortsLive.host(@origin), port.listen)}
+            href={Loopyard.Ports.reach(LoopyardWeb.PortsLive.host(@origin), port.listen) <> "/"}
             target="_blank"
             rel="noopener"
             data-shell="external"
           >
             <span class={["literal block truncate", tone_class(:live)]}>
-              {LoopyardWeb.PortsLive.host(@origin)}:{port.listen}
+              {URI.parse(Loopyard.Ports.reach(LoopyardWeb.PortsLive.host(@origin), port.listen)).authority}
             </span>
             <span class={["block truncate text-meta", quiet_class()]}>
               {port.name || "Port #{port.port}"} · port {port.port} there
