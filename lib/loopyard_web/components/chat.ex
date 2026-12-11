@@ -79,14 +79,19 @@ defmodule LoopyardWeb.Chat do
       phx-window-keydown="rewind_cancel"
       phx-key="escape"
     >
-      <p class="min-w-0 flex-1 text-body">
-        <span class="font-semibold">Rewind to here</span>
-        <span class={quiet_class()}>· the striped part is removed:</span>
-        <span class={rewind_big?(@item.rewind_ask) && ["font-semibold", tone_class(:warn)]}>
-          {rewind_count(@item.rewind_ask)}
-        </span>
-      </p>
-      <div class="flex flex-none gap-2">
+      <%!-- Two short lines: what this is, and what goes. On a phone the
+      buttons take a row of their own under them, so the words are not
+      squeezed into a column beside them. --%>
+      <div class="min-w-0 basis-full md:flex-1 md:basis-auto">
+        <p class="text-body font-semibold">Rewind to here</p>
+        <p class={["text-meta", quiet_class()]}>
+          The striped part goes:
+          <span class={rewind_big?(@item.rewind_ask) && ["font-semibold", tone_class(:warn)]}>
+            {rewind_count(@item.rewind_ask)}
+          </span>
+        </p>
+      </div>
+      <div class="flex flex-none gap-2 max-md:ml-auto">
         <button type="button" phx-click="rewind_cancel" class={button_class(:quiet)}>
           Cancel
         </button>
@@ -95,7 +100,7 @@ defmodule LoopyardWeb.Chat do
           phx-click="rewind"
           phx-value-n={@item.n}
           data-rewind-confirm={@item.n}
-          class={button_class(:primary)}
+          class={button_class(:caution)}
         >
           {if @item.rewind_ask.working, do: "Stop and rewind", else: "Rewind"}
         </button>

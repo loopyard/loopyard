@@ -867,6 +867,9 @@ defmodule LoopyardWeb.UI do
       kind == :primary && "bg-brand-iris text-white hover:bg-brand-iris-deep",
       kind == :plain && [inset_class(), "hover:bg-black/10 dark:hover:bg-white/15"],
       kind == :quiet && [soft_class(), hover_class()],
+      # Undoing work: the amber of the striped part it takes away.
+      kind == :caution &&
+        "bg-brand-amber font-medium text-brand-ink hover:bg-brand-amber-bright dark:bg-brand-amber-bright dark:hover:bg-brand-amber",
       kind == :danger &&
         "bg-brand-rose/10 text-brand-rose hover:bg-brand-rose/15 dark:text-brand-rose-bright"
     ]
