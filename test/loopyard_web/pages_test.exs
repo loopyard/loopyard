@@ -688,7 +688,7 @@ defmodule LoopyardWeb.PagesTest do
              ~s|a[href="#{picture}"][data-shell-share="/agents/#{agent.id}/artifacts/#{sha}"]|
            )
 
-    assert has_element?(direct, ~s(#items a[href="#{picture}"][data-shell="window"] img))
+    assert has_element?(direct, ~s(#items a[href="#{picture}"][data-shell="preview"] img))
     direct |> element(~s(#items a[href="#{picture}"])) |> render_click()
     assert_patch(direct, picture)
 
@@ -744,20 +744,14 @@ defmodule LoopyardWeb.PagesTest do
 
     agent_page = String.replace(picture, ~r|/pictures/.*|, "")
 
-    # An app that shows files itself (Quick Look) is handed the picture's
-    # file; an older one, and a browser, the picture's page.
-    {:ok, looks, _html} =
-      live(put_req_header(app, "user-agent", "Mozilla/5.0 LoopyardShell/65"), agent_page)
+    # The app shows a picture itself (Quick Look), from the original; a
+    # browser follows the same link to the picture's page.
+    {:ok, looks, _html} = live(app, agent_page)
 
     assert has_element?(
              looks,
              ~s|#items a[href="#{picture}"][data-shell="preview"][data-shell-share="/agents/#{agent.id}/artifacts/#{sha}"]|
            )
-
-    {:ok, before, _html} =
-      live(put_req_header(app, "user-agent", "Mozilla/5.0 LoopyardShell/64"), agent_page)
-
-    assert has_element?(before, ~s|#items a[href="#{picture}"][data-shell="window"]|)
 
     for item <- ["share", "browser"] do
       assert has_element?(

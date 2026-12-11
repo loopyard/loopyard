@@ -32,27 +32,20 @@ defmodule Loopyard.Artifacts do
     %{"type" => "artifact", "sha" => sha, "media_type" => media_type, "bytes" => byte_size(bytes)}
   end
 
-  # The sizes the page asks a picture for (`?w=`): a chat picture, a square
-  # in a grid of them, a row's icon. Any other is the picture itself.
-  @sides [160, 480, 960]
-
-  @doc "The sizes a picture may be asked for."
-  def sides, do: @sides
-
   @doc """
   The file for a hash made at most `side` pixels wide, kept beside the
-  picture once made (`<sha>.w<side>.<ext>`). The picture itself
-  when it is not a PNG or JPEG, is no bigger than that, or cannot be resized.
+  picture once made (`<sha>.w<side>.<ext>`), by `Hyperkit.Images`. The
+  picture itself for a side not on Hyperkit's list (`Hyperkit.Images.side/1`),
+  anything but a PNG or JPEG, or a picture no bigger than that.
   """
-  def sized(agent_id, sha, side) when side in @sides do
+  def sized(agent_id, sha, side) do
     with {:ok, path, type} <- find(agent_id, sha) do
-      if type in ["image/png", "image/jpeg"],
-        do: {:ok, Hyperkit.Images.sized(path, side), type},
-        else: {:ok, path, type}
+      case Hyperkit.Images.side(side) do
+        nil -> {:ok, path, type}
+        side -> {:ok, Hyperkit.Images.sized(path, side), type}
+      end
     end
   end
-
-  def sized(agent_id, sha, _side), do: find(agent_id, sha)
 
   @doc "The file and media type for a hash, if this agent has it."
   def find(agent_id, sha) do

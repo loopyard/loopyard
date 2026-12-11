@@ -16,8 +16,6 @@ defmodule LoopyardWeb.ArtifactController do
     end
   end
 
-  defp side(s), do: Hyperkit.Images.side(s, Loopyard.Artifacts.sides())
-
   # What the file is called once it is saved or shared: short, and with the
   # ending its kind has, so whatever takes it knows what it is.
   defp name(sha, type) do
@@ -30,7 +28,7 @@ defmodule LoopyardWeb.ArtifactController do
   # `?w=960` asks for a copy at most that many pixels wide, for drawing in
   # the page (`Loopyard.Artifacts.sized/3`); with none, the picture itself.
   defp image(conn, id, sha) do
-    case Loopyard.Artifacts.sized(id, sha, side(conn.params["w"])) do
+    case Loopyard.Artifacts.sized(id, sha, conn.params["w"]) do
       {:ok, path, type} ->
         conn
         |> put_resp_content_type(type, nil)
