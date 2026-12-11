@@ -105,7 +105,7 @@ defmodule LoopyardWeb.UI.Home do
     ~H"""
     <div
       id="home-cards"
-      class="-mx-3 flex snap-x snap-mandatory gap-4 overflow-x-auto px-6 pb-2 md:mx-0 md:grid md:grid-cols-2 md:overflow-visible md:px-3 xl:grid-cols-4"
+      class="-mx-3 flex snap-x snap-mandatory scroll-px-6 gap-4 overflow-x-auto px-6 pb-2 md:mx-0 md:grid md:grid-cols-2 md:overflow-visible md:px-3 xl:grid-cols-4"
     >
       <.big_card
         id="card-activity"
