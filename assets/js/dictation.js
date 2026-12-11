@@ -5,7 +5,7 @@
 // drafts not sent), words said while no box is showing going on into the
 // last agent's draft, the words a model may not know, and the menu's look.
 
-import {dictate as hyperkitDictate, engine} from "hyperkit/elixir/priv/static/dictation.js"
+import {dictate as hyperkitDictate, engine, saidSince} from "hyperkit/elixir/priv/static/dictation.js"
 
 export {engine}
 
@@ -127,24 +127,10 @@ const keepFor = ({agent, base, lastFinal, lastVolatile}) => {
   stopKeeping()
   const using = engine()
   if (!agent || !using?.attach) return
-  const count = text => (text.match(/\S+/g) || []).length
-  const past = (text, n) => {
-    const re = /\S+/g
-    let m, end = 0
-    for (let i = 0; i < n && (m = re.exec(text)); i++) end = re.lastIndex
-    return text.slice(end)
-  }
-  // What the box already holds is not said again: the settled words, and
-  // the guess shown at the time, once it settles.
-  let skipFinal = lastFinal.length, skipWords = count(lastVolatile)
+  // Only what was said after the page went: not what the box already holds.
+  const since = saidSince(lastFinal, lastVolatile)
   const write = (final, volatile) => {
-    let settled = final.slice(skipFinal)
-    if (skipWords && count(settled) >= skipWords) {
-      skipFinal = final.length - past(settled, skipWords).length
-      skipWords = 0
-      settled = final.slice(skipFinal)
-    }
-    const text = (skipWords ? past(settled + volatile, skipWords) : settled + volatile).trim()
+    const text = since(final, volatile)
     const gap = base && text && !/\s$/.test(base) ? " " : ""
     try { localStorage.setItem("draft:" + agent, base + gap + text) } catch (_e) {}
     drawHere(hereNow)

@@ -41,18 +41,22 @@ workaround. Each line below was a bug on the phone.
 
 ## The keyboard in the app
 
-WebKit moves the document to reveal the box. `settle()` in app.js puts it
-back and runs **in the app too**. Without it: the box at the top over a blank
+WebKit moves the document to reveal the box. Hyperkit's `settle()`
+(`hyperkit/elixir/priv/static/shell.js`, called from app.js with
+`page: ".h-page"`) puts it back and runs **in the app too**. Without it: the box at the top over a blank
 page. A native hold of the document's scroll view (Hyperkit 0.33.0) passed the
 simulator and failed on the phone; it was pulled in 0.33.1. Don't move this
 to native without a device test.
 
 ## Panes in the app
 
-Pane-capable shells have `window.shellBus`. The LiveSocket sends
+The app's screens have `window.shellBus` (phones too). The LiveSocket sends
 `panes: !!window.shellBus` as a connect param; the server then leaves the
 page's own side columns empty (`@panes`), because the app draws them as
-native panes with a web view each. A browser still gets the columns.
+native panes with a web view each. Safe because the columns show only at
+768px and up, exactly where the app sets `html.shell-panes`; see
+plans/hyperkit-seam.md for the cleaner signal. A browser still gets the
+columns.
 
 ## The turn bar (`waiting/1` in agent_live.ex)
 

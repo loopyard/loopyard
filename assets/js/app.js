@@ -5,6 +5,8 @@ import "phoenix_html"
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
 import {dictate, dictating, draftsChanged} from "./dictation"
+import {keepListening, sharesMicrophone} from "hyperkit/elixir/priv/static/dictation.js"
+import {settle, openOutside} from "hyperkit/elixir/priv/static/shell.js"
 
 const Hooks = {}
 
@@ -708,18 +710,8 @@ if (navigator.standalone) document.documentElement.classList.add("app")
 // the box at the top of the screen over a blank page. (Leaving this to a
 // native hold in the app, Hyperkit 0.33, brought that back: Brad,
 // 2026-12-10.)
-{
-  const settle = () => {
-    const moved = scrollY || visualViewport?.offsetTop
-    const pinned = document.documentElement.classList.contains("app")
-    if (moved && document.querySelector(".h-page") && (pinned || !document.activeElement?.matches("input, textarea"))) scrollTo(0, 0)
-  }
-  addEventListener("scroll", settle, {passive: true})
-  visualViewport?.addEventListener("scroll", settle)
-  visualViewport?.addEventListener("resize", settle)
-  addEventListener("focusin", () => setTimeout(settle, 50))
-  addEventListener("focusout", () => setTimeout(settle, 50))
-}
+// Hyperkit's settle() does it; `.app` is both the app and the home screen.
+settle({page: ".h-page", pinned: () => document.documentElement.classList.contains("app")})
 
 let audio = null, rest = null
 // The sound output is open only while a tone plays. Left running, even
@@ -744,8 +736,7 @@ const someoneHere = () => {
 // dictation listens can take the session from the microphone (Hyperkit's
 // dictation plays nothing from the page there for the same reason). So no
 // chime while the app is dictating; the app's own tones say it is listening.
-const sharesTheMicrophone = () =>
-  !!window.webkit?.messageHandlers?.shell && navigator.maxTouchPoints > 0 && dictating()
+const sharesTheMicrophone = () => sharesMicrophone() && dictating()
 const play = kind => {
   if (!audio || !soundOn() || !TONES[kind] || !someoneHere() || sharesTheMicrophone()) return
   if (audio.state == "suspended") audio.resume()
@@ -848,23 +839,11 @@ Hooks.Sound = {
 // The server asks for a page to be opened outside (a sign-in address): a
 // link that says so is clicked, which the app takes to the system's browser
 // and a browser to a new tab.
-window.addEventListener("phx:open_url", ({detail}) => {
-  if (!/^https:\/\//.test(detail?.url || "")) return
-  const a = document.createElement("a")
-  a.href = detail.url; a.target = "_blank"; a.rel = "noopener"
-  a.setAttribute("data-shell", "external")
-  a.hidden = true
-  document.body.appendChild(a); a.click(); a.remove()
-})
+window.addEventListener("phx:open_url", ({detail}) => openOutside(detail?.url))
 
-// What the page itself marks while dictation listens (dictation.js): the box
-// listening and how loud the voice is. The server knows neither, so a change
-// it sends to the box would take them away, and the box's glow with them.
-const keepOnPatch = (from, to) => {
-  if (from.hasAttribute?.("data-dictating")) to.setAttribute("data-dictating", "")
-  const level = from.style?.getPropertyValue("--level")
-  if (level) to.style.setProperty("--level", level)
-}
+// What the page itself marks while dictation listens (the box listening, how
+// loud the voice is) the server knows nothing of: a patch keeps them
+// (Hyperkit's keepListening).
 
 const liveSocket = new LiveSocket("/live", Socket, {
   // The app draws the page's columns as panes of their own (Hyperkit's
@@ -872,7 +851,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   // empty (LoopyardWeb.Me).
   params: {_csrf_token: csrfToken, panes: !!window.shellBus},
   hooks: Hooks,
-  dom: {onBeforeElUpdated: (from, to) => { keepOnPatch(from, to); return true }}
+  dom: {onBeforeElUpdated: (from, to) => { keepListening(from, to); return true }}
 })
 
 // A tab left in the background says what its agent is doing ("shop · Needs
