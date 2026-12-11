@@ -52,6 +52,10 @@ defmodule LoopyardWeb.ActionsTest do
     view |> element(~s(#proposal-r1 button[phx-value-answer="yes"])) |> render_click()
     eventually(fn -> Agents.get(agent.id).name == "Design" end, "renamed")
     refute has_element?(view, "#proposal-r1")
+
+    # What was decided is in the conversation now, and who decided it.
+    eventually(fn -> has_element?(view, "[data-decision]", "Rename this agent") end, "the record")
+    assert has_element?(view, "[data-decision]", "Approved by Pat")
     refute has_element?(view, "#composer.hidden")
     refute Agents.status(Agents.get(agent.id)).waiting
   end
@@ -64,6 +68,7 @@ defmodule LoopyardWeb.ActionsTest do
     view |> element(~s(#proposal-r2 button[phx-value-answer="no"])) |> render_click()
     eventually(fn -> not has_element?(view, "#proposal-r2") end, "the card gone")
     assert Agents.get(agent.id).effort == nil
+    eventually(fn -> has_element?(view, "[data-decision]", "Declined by Pat") end, "the record")
   end
 
   test "routine changes can be made without asking; what is not routine always asks",
@@ -74,6 +79,11 @@ defmodule LoopyardWeb.ActionsTest do
     propose(agent, "r3", %{"kind" => "do", "action" => "group", "value" => "Design work"})
     eventually(fn -> Agents.get(agent.id).group == "Design work" end, "grouped at once")
     refute has_element?(view, "[data-proposal]")
+
+    eventually(
+      fn -> has_element?(view, "[data-decision]", "Made without asking") end,
+      "the record"
+    )
 
     propose(agent, "r4", %{"kind" => "confirm", "what" => "Deploy to production"})
     eventually(fn -> has_element?(view, "#proposal-r4") end, "the deploy still asks")

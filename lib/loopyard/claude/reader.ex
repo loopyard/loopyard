@@ -848,6 +848,22 @@ defmodule Loopyard.Claude.Reader do
           )}
        ]}
 
+  # A decision the person made on something Claude asked (`Loopyard.Actions`).
+  defp note(r, %{"e" => "decided"} = entry) do
+    item = %{
+      id: "n:#{entry["n"]}",
+      kind: :decision,
+      title: entry["title"],
+      rows: for([label, from, to] <- entry["rows"] || [], do: {label, from, to}),
+      approved: entry["approved"] == true,
+      by: entry["by"],
+      auto: entry["auto"] == true,
+      at: entry["t"]
+    }
+
+    {r, [{:put, item}]}
+  end
+
   defp note(r, _entry), do: {r, []}
 
   # The process is over: nothing is running, nothing can be answered.

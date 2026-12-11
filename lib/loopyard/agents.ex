@@ -144,8 +144,8 @@ defmodule Loopyard.Agents do
     do: call(id, {:update, %{name: clean(attrs["name"]), group: clean(attrs["group"])}})
 
   @doc "Answer a proposal of its Claude's (`Loopyard.Actions`): approved or declined."
-  def decide(id, ref, approved?) when is_boolean(approved?),
-    do: call(id, {:decide, ref, approved?})
+  def decide(id, ref, approved?, by \\ nil) when is_boolean(approved?),
+    do: call(id, {:decide, ref, approved?, by})
 
   @doc "Whether routine proposals of its Claude's are made without asking."
   def set_auto_approve(id, on?) when is_boolean(on?), do: call(id, {:auto_approve, on?})

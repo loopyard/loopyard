@@ -448,6 +448,42 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
+  # A decision the person made on something Claude asked: what, and who
+  # decided. Orange, the colour it was asked in, now settled.
+  def item(%{item: %{kind: :decision}} = assigns) do
+    ~H"""
+    <div class="flex items-start gap-3 text-body" data-decision>
+      <span
+        class={[
+          "mt-0.5 flex h-5 w-5 flex-none items-center justify-center rounded-full text-meta font-semibold",
+          if(@item.approved,
+            do: "bg-brand-flame text-white dark:bg-brand-flame-bright dark:text-brand-ink",
+            else: "bg-black/10 dark:bg-white/15"
+          )
+        ]}
+        aria-hidden="true"
+      >
+        {if @item.approved, do: "✓", else: "✕"}
+      </span>
+      <div class="min-w-0 flex-1">
+        <p>
+          <span class="font-medium">{@item.title}</span><span
+            :for={{label, from, to} <- @item.rows}
+            class={quiet_class()}
+          > · {label} {from} → <span class="text-neutral-900 dark:text-neutral-100">{to}</span></span>
+        </p>
+        <p class={["text-meta", quiet_class()]}>
+          {cond do
+            @item.auto -> "Made without asking"
+            @item.approved -> "Approved" <> if(@item.by, do: " by #{@item.by}", else: "")
+            true -> "Declined" <> if(@item.by, do: " by #{@item.by}", else: "")
+          end}
+        </p>
+      </div>
+    </div>
+    """
+  end
+
   def item(assigns), do: ~H""
 
   attr :files, :list, required: true

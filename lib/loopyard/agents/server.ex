@@ -276,7 +276,7 @@ defmodule Loopyard.Agents.Server do
       {:reply, :ok,
        state |> ask("interrupt", %{}, :interrupt) |> drop_proposals("Stopped.") |> publish()}
 
-  def handle_call({:decide, ref, approved?}, _from, state) do
+  def handle_call({:decide, ref, approved?, by}, _from, state) do
     case Map.pop(state.proposals, ref) do
       {nil, _} ->
         {:reply, {:error, "That is no longer waiting for an answer."}, state}
@@ -292,6 +292,7 @@ defmodule Loopyard.Agents.Server do
           end
 
         send_runner(state, {:proposed, proc, ref, told})
+        state = decided(state, plan, approved? and match?({:ok, _}, reply), by)
         {:reply, :ok, publish(state, true)}
     end
   end
@@ -573,6 +574,7 @@ defmodule Loopyard.Agents.Server do
               end
 
             send_runner(state, {:proposed, proc, ref, told})
+            state = decided(state, plan, match?({:ok, _}, reply), :auto)
             {:noreply, publish(state, true)}
 
           {:ok, plan} ->
@@ -1045,6 +1047,22 @@ defmodule Loopyard.Agents.Server do
 
   defp done({:reply, :ok, state}), do: {state, {:ok, true}}
   defp done({:reply, {:error, why}, state}), do: {state, {:error, why}}
+
+  # What was decided goes into the conversation where Claude asked: what,
+  # before → after, and who decided (`:auto` for a routine change made
+  # without asking).
+  defp decided(state, plan, approved?, by) do
+    record(
+      state,
+      note("decided", %{
+        "title" => plan.title,
+        "rows" => Enum.map(plan.rows, &Tuple.to_list/1),
+        "approved" => approved?,
+        "by" => if(by == :auto, do: nil, else: by),
+        "auto" => by == :auto
+      })
+    )
+  end
 
   # The proposals waiting end with the process, or when the person stops the
   # agent; its Claude is told, if it is still there to hear.

@@ -732,7 +732,7 @@ defmodule LoopyardWeb.AgentLive do
 
   def handle_event("decide", %{"ref" => ref, "answer" => answer}, socket)
       when answer in ["yes", "no"],
-      do: act(socket, Agents.decide(socket.assigns.id, ref, answer == "yes"))
+      do: act(socket, Agents.decide(socket.assigns.id, ref, answer == "yes", socket.assigns[:me]))
 
   def handle_event("auto_approve", %{"auto" => auto}, socket),
     do:
@@ -1469,47 +1469,72 @@ defmodule LoopyardWeb.AgentLive do
 
   attr :proposals, :list, required: true
 
-  # One card for each thing Claude asked to do (`Loopyard.Actions`), oldest
-  # first: what, as before → after, why, and the two answers. Answering one
-  # lets Claude go on.
+  # The message box becomes the decision bar while Claude waits on the
+  # person (`Loopyard.Actions`): the same place and shape, in the orange of
+  # waiting on them, and nothing to do here but answer. The oldest first;
+  # answered, it goes into the conversation as what was decided.
   defp proposals(assigns) do
     ~H"""
-    <section id="proposals" aria-label="Waiting on you" class="pb-box">
-      <div class="mx-auto w-full max-w-3xl space-y-3 px-4 md:px-6">
+    <section id="proposals" aria-label="Decide" class="pb-box">
+      <div class="relative mx-auto max-w-3xl px-4 md:px-6">
+        <%!-- The box's own shape and place (`data-dropbox`'s corners, edge and
+        shadow), its edge lit flame (app.css `[data-decide]`): blocked on a
+        person. Words where the typing goes, answers where the box's
+        buttons are: Not now on the left, Approve where Send is. --%>
         <div
-          :for={p <- @proposals}
+          :for={p <- Enum.take(@proposals, 1)}
           id={"proposal-" <> p.ref}
           data-proposal
-          class="rounded-4xl bg-white p-5 shadow-md md:-mx-4 dark:bg-brand-ink-raised"
+          data-decide
+          role="alertdialog"
+          aria-labelledby={"proposal-title-" <> p.ref}
+          class="relative mb-2 rounded-4xl bg-white p-2.5 md:-mx-4 dark:bg-brand-ink-raised"
         >
-          <p class={["text-meta font-semibold", tone_class(:ask)]}>
-            {if p.routine, do: "Claude asks", else: "Needs your approval"}
-          </p>
-          <p class="pt-1 text-lead font-medium">{p.title}</p>
-          <dl :if={p.rows != []} class="space-y-1 pt-2 text-body">
-            <div :for={{label, from, to} <- p.rows} class="flex gap-3">
-              <dt class={["w-20 flex-none", quiet_class()]}>{label}</dt>
-              <dd class="min-w-0 flex-1">
-                <span class={quiet_class()}>{from}</span>
-                <span aria-hidden="true" class={faint_class()}> → </span>
-                <span class="sr-only">becomes</span>
-                <span class="font-medium">{to}</span>
-              </dd>
-            </div>
-          </dl>
-          <p :if={p.why} class={["pt-2 text-body", quiet_class()]}>{p.why}</p>
-          <div class="flex flex-wrap gap-2 pt-4">
-            <.button
-              kind={:primary}
+          <div class="px-3 pb-3 pt-2.5">
+            <p class={["text-meta", tone_class(:ask)]}>
+              <span class="font-semibold">
+                {if p.routine, do: "Claude asks", else: "Needs your approval"}
+              </span>
+              <span :if={length(@proposals) > 1}>· 1 of {length(@proposals)}</span>
+            </p>
+            <p id={"proposal-title-" <> p.ref} class="pt-1 text-title font-semibold">{p.title}</p>
+            <dl :if={p.rows != []} class="space-y-1 pt-3 text-lead">
+              <div :for={{label, from, to} <- p.rows} class="flex flex-wrap items-baseline gap-x-3">
+                <dt class={["text-meta", quiet_class()]}>{label}</dt>
+                <dd class="min-w-0">
+                  <span class={["line-through decoration-1", quiet_class()]}>{from}</span>
+                  <span aria-hidden="true" class={["px-1", tone_class(:ask)]}>→</span>
+                  <span class="sr-only">becomes</span>
+                  <span class="font-semibold">{to}</span>
+                </dd>
+              </div>
+            </dl>
+            <p :if={p.why} class={["pt-2 text-body", quiet_class()]}>{p.why}</p>
+          </div>
+          <div class="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              phx-click="decide"
+              phx-value-ref={p.ref}
+              phx-value-answer="no"
+              class={[
+                "focus-ring inline-flex h-11 items-center rounded-full px-4 text-body",
+                quiet_class(),
+                hover_class()
+              ]}
+            >
+              Not now
+            </button>
+            <button
+              type="button"
               phx-click="decide"
               phx-value-ref={p.ref}
               phx-value-answer="yes"
+              data-shell-feedback
+              class="focus-ring inline-flex h-11 items-center gap-2 rounded-full bg-brand-flame px-6 text-body font-semibold text-white hover:brightness-110 dark:bg-brand-flame-bright dark:text-brand-ink"
             >
-              Approve
-            </.button>
-            <.button phx-click="decide" phx-value-ref={p.ref} phx-value-answer="no">
-              Not now
-            </.button>
+              <.line_icon name={:check} class="h-5 w-5" weight="2.5" /> Approve
+            </button>
           </div>
         </div>
       </div>

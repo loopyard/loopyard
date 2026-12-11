@@ -647,6 +647,25 @@ html.shell-pane-sidebar main { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .mic[data-state="listening"] svg { animation: none; }
 }
+/* A decision waits on the person (`proposals` in agent_live.ex): the box's
+ * edge lit flame, the brand's one colour for "blocked on a human", with a
+ * glow under it. Still: nothing moves, it waits. */
+[data-decide] { box-shadow: 0 10px 24px -8px rgb(234 88 12 / 0.35); }
+[data-decide]::before,
+[data-decide]::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  padding: 2px;
+  pointer-events: none;
+  background: linear-gradient(135deg, #fb923c, #ea580c 45%, #f59e0b);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+[data-decide]::after { inset: -4px; padding: 4px; filter: blur(6px); opacity: 0.55; }
+
 /* The whole box listens: its edge becomes a gradient between the voice
  * (cyan, you) and the agent (violet), turning slowly, and it pulses with the voice: brighter and
  * thicker, with a glow that swells, settling back in silence. */
