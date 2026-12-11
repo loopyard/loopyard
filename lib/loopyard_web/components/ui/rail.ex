@@ -9,9 +9,6 @@ defmodule LoopyardWeb.UI.Rail do
 
   import LoopyardWeb.UI, only: [icon_link: 1]
 
-  import LoopyardWeb.UI.Display,
-    only: [week_used_share: 1, week_tone: 1, busy_tone: 1]
-
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Graph
 
@@ -20,22 +17,33 @@ defmodule LoopyardWeb.UI.Rail do
   attr :me, :any, default: nil, doc: "the name this browser goes by"
   attr :people, :list, required: true, doc: "who has Loopyard open, and the agents each is on"
   attr :agents, :list, required: true
-  attr :active, :string, default: nil, doc: "the place the page is in"
-  attr :accounts, :list, required: true, doc: "every account: the week's ring is the way to them"
-  attr :machine, :map, default: nil, doc: "`Loopyard.Vitals.machine/1` of the machine in view"
-  attr :sound_id, :string, default: "sound", doc: "the sound button's id (one per page)"
-  attr :tab, :string, default: "agents"
-  attr :statuses, :map, default: %{}
+  attr :statuses, :map, required: true, doc: "every agent's status, by id"
+  attr :on, :boolean, default: false, doc: "the page is the overview, or a page under it"
+  attr :beside, :boolean, default: false, doc: "beside an agent: the server replaces it"
+  attr :rest, :global
 
   @doc """
-  The column's foot, held to the bottom: anyone else here, and the glass
-  bar that says what the column shows (`column_switch/1`).
+  The column's foot, held to the bottom: anyone else here, then you. Your
+  badge says who this is and, quietly, what is running (the Loopyard mark
+  breathing while any agent works); pressed, it opens your own things:
+  settings, devices and sound. The gear beside it is the server:
+  this Loopyard's machines, accounts and tokens, in the main screen.
   """
   def rail_foot(assigns) do
+    counts =
+      Enum.frequencies(Enum.map(assigns.statuses, fn {_id, st} -> elem(status_words(st), 1) end))
+
+    assigns =
+      assign(assigns,
+        counts: counts,
+        all: map_size(assigns.statuses),
+        busy: (counts[:live] || 0) > 0
+      )
+
     ~H"""
-    <div class="pointer-events-none sticky bottom-0 mt-auto space-y-2 pb-3 pt-4 *:pointer-events-auto">
+    <div class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-2 pt-3 dark:bg-brand-ink-raised">
       <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
-      <p id="people" class="flex flex-wrap gap-1 px-3 pb-1 empty:hidden">
+      <p id="people" class="flex flex-wrap gap-1 px-3 pb-2 empty:hidden">
         <span
           :for={{name, ids} <- @people}
           :if={not Presence.same?(name, @me)}
@@ -46,318 +54,51 @@ defmodule LoopyardWeb.UI.Rail do
           <span class="sr-only">, {looking_at(ids, @agents)}</span>
         </span>
       </p>
-      <%!-- In a browser, on every page: this Loopyard in the app instead
-      (`LoopyardWeb.AppLive`). The app is not shown it (`browser-only`). --%>
-      <a
-        href="/app/here"
-        class={[
-          "browser-only focus-ring mx-1 flex min-h-11 items-center gap-2 rounded-lg px-3 text-meta md:min-h-9",
-          quiet_class(),
-          hover_class()
-        ]}
-      >
-        <svg class="h-4 w-4 flex-none" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-          <path d="M4.5 3A2.5 2.5 0 0 0 2 5.5v9A2.5 2.5 0 0 0 4.5 17h9a2.5 2.5 0 0 0 2.5-2.5v-3a.75.75 0 0 0-1.5 0v3a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3a.75.75 0 0 0 0-1.5h-3Z" />
-          <path d="M11 3.75c0 .41.34.75.75.75h2.69L9.22 9.72a.75.75 0 1 0 1.06 1.06l5.22-5.22v2.69a.75.75 0 0 0 1.5 0v-4.5A.75.75 0 0 0 16.25 3h-4.5a.75.75 0 0 0-.75.75Z" />
-        </svg>
-        Launch the app
-      </a>
-      <.column_switch tab={@tab} statuses={@statuses} />
-    </div>
-    """
-  end
-
-  attr :tab, :string, required: true, doc: "\"agents\", \"server\" or \"you\""
-  attr :statuses, :map, required: true, doc: "every agent's status, by id"
-
-  @doc """
-  What the column shows, as a small glass bar floating at its foot: the
-  agents, the server (this whole Loopyard) or you. Small, so the agents keep
-  the column. The agents' side carries how many work or need you.
-  """
-  def column_switch(assigns) do
-    counts =
-      Enum.frequencies(Enum.map(assigns.statuses, fn {_id, st} -> elem(status_words(st), 1) end))
-
-    assigns = assign(assigns, ask: counts[:ask] || 0, live: counts[:live] || 0)
-
-    ~H"""
-    <div
-      role="tablist"
-      aria-label="The column shows"
-      class="mx-auto flex w-fit gap-0.5 rounded-full bg-white/70 p-1 shadow-lg ring-1 ring-black/10 backdrop-blur-xl dark:bg-white/10 dark:ring-white/10"
-    >
-      <button
-        :for={{value, label} <- [{"agents", "Agents"}, {"server", "Server"}, {"you", "You"}]}
-        type="button"
-        role="tab"
-        phx-click="tab"
-        phx-value-tab={value}
-        aria-selected={to_string(@tab == value)}
-        class={[
-          "focus-ring relative flex h-8 items-center gap-1 rounded-full px-3 text-meta font-semibold transition-colors",
-          if(@tab == value,
-            do: "bg-black/10 text-neutral-900 dark:bg-white/20 dark:text-neutral-50",
-            else: [quiet_class(), "hover:text-neutral-900 dark:hover:text-neutral-100"]
-          )
-        ]}
-      >
-        {label}
-        <span
-          :if={value == "agents" and (@ask > 0 or @live > 0)}
-          title={if @ask > 0, do: "#{@ask} need you", else: "#{@live} working"}
+      <div class="flex items-center gap-1 border-t border-black/5 pt-2 dark:border-white/10">
+        <.link
+          id="rail-you"
+          navigate="/settings"
+          data-shell={if @beside, do: "inline", else: "push"}
+          title="You: settings, devices and sound"
           class={[
-            "h-1.5 w-1.5 rounded-full",
-            if(@ask > 0, do: lamp_class(:ask), else: lamp_class(:live))
+            "focus-ring flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-1.5 text-left",
+            hover_class()
           ]}
         >
-          <span class="sr-only">{if @ask > 0, do: "#{@ask} need you", else: "#{@live} working"}</span>
-        </span>
-      </button>
-    </div>
-    """
-  end
-
-  attr :name, :string, required: true, doc: "this Loopyard's name (Settings)"
-  attr :on, :boolean, default: false, doc: "the page is the overview, or a page under it"
-  attr :statuses, :map, required: true, doc: "every agent's status, by id"
-  attr :machines, :list, required: true, doc: "`Loopyard.Machines.list/0`"
-  attr :accounts, :list, required: true
-  attr :beside, :boolean, default: false, doc: "beside an agent: the overview replaces it"
-
-  @doc """
-  The server: this whole Loopyard. Its mark, which breathes while any agent
-  works, its name and how the agents stand; three dials (CPU and memory across the machines, the week's tokens across the
-  accounts); the way to the overview; then each machine and each account,
-  which open them.
-
-  Every mark is a reading: the dials' sweeps ease to each new one, and with
-  nothing going on they settle grey.
-  """
-  def server_view(assigns) do
-    counts =
-      Enum.frequencies(Enum.map(assigns.statuses, fn {_id, st} -> elem(status_words(st), 1) end))
-
-    rigs = rigs(assigns.machines)
-
-    assigns =
-      assign(assigns,
-        counts: counts,
-        all: map_size(assigns.statuses),
-        busy: (counts[:live] || 0) > 0,
-        rigs: rigs,
-        cpu: share(rigs, :cpu_used, :cpu_total),
-        mem: share(rigs, :mem_used, :mem_total),
-        cores: rigs |> Enum.map(&(&1.cores || 0)) |> Enum.sum(),
-        ram: rigs |> Enum.map(&(&1.mem_total || 0)) |> Enum.sum(),
-        week: week_used_share(assigns.accounts)
-      )
-
-    ~H"""
-    <div class="pt-3">
-      <div class="flex items-center gap-3 px-3 py-2">
-        <span class={[
-          "flex h-10 w-10 flex-none items-center justify-center rounded-xl transition-colors duration-700",
-          if(@busy,
-            do: ["bg-brand-iris/15 dark:bg-brand-iris-bright/15", tone_class(:live)],
-            else: ["bg-black/5 dark:bg-white/[0.06]", quiet_class()]
-          )
-        ]}>
-          <Brand.mark class="h-6 w-6" animated={@busy} />
-        </span>
-        <span class="min-w-0 flex-1">
-          <span class="block truncate text-lead font-semibold">{@name}</span>
-          <span class={["block truncate text-meta", tone_class(headline_tone(@counts))]}>
-            {headline(@counts, @all)}
+          <span class="relative flex h-8 w-8 flex-none items-center justify-center rounded-full bg-black/10 text-body font-semibold dark:bg-white/15">
+            {String.first(@me || "?")}
+            <span class={[
+              "absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-brand-paper-shade dark:bg-brand-ink-raised",
+              if(@busy, do: tone_class(:live), else: quiet_class())
+            ]}>
+              <Brand.mark class="h-3 w-3" animated={@busy} />
+            </span>
           </span>
-        </span>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-body font-semibold">{@me || "Not named yet"}</span>
+            <span class={["block truncate text-meta", tone_class(headline_tone(@counts))]}>
+              {headline(@counts, @all)}
+            </span>
+          </span>
+        </.link>
+        <.link
+          id="rail-home"
+          navigate="/"
+          aria-current={@on && "page"}
+          aria-label="Server"
+          title="Server: machines, accounts and tokens"
+          data-shell={if @beside, do: "inline", else: "push"}
+          class={[
+            "focus-ring tap-target flex h-9 w-9 flex-none items-center justify-center rounded-lg",
+            if(@on, do: "bg-black/10 dark:bg-white/15", else: [quiet_class(), hover_class()])
+          ]}
+        >
+          <LoopyardWeb.UI.Display.line_icon name={:gear} class="h-5 w-5" />
+        </.link>
       </div>
-
-      <div class="mt-3 grid grid-cols-3 gap-2 px-1">
-        <.dial
-          label="CPU"
-          size={@cores > 0 && "#{@cores} cores"}
-          used={@cpu}
-          busy={@busy}
-          tone={@cpu && busy_tone(@cpu)}
-        />
-        <.dial
-          label="Memory"
-          size={@ram > 0 && "#{round(@ram / 1_048_576)} GB"}
-          used={@mem}
-          busy={@busy}
-          tone={@mem && busy_tone(@mem)}
-        />
-        <.dial label="Tokens" size="this week" used={@week} busy={@busy} tone={week_tone(@accounts)} />
-      </div>
-
-      <ul class="mt-4 space-y-px">
-        <li>
-          <.link
-            id="rail-home"
-            navigate="/"
-            aria-current={@on && "page"}
-            data-shell={if @beside, do: "inline", else: "push"}
-            class={row_class(@on, true)}
-          >
-            <span class="flex-1">Overview</span>
-          </.link>
-        </li>
-      </ul>
-
-      <section class="pt-6">
-        <.list_head label="Machines" />
-        <ul class="space-y-px">
-          <li :for={rig <- @rigs}>
-            <.link
-              navigate={"/machines/" <> rig.id}
-              data-shell={if @beside, do: "inline", else: "push"}
-              class={row_class(false, false)}
-            >
-              <span class="min-w-0 flex-1 truncate">{rig.name}</span>
-              <span :if={!rig.on} class={["text-meta", tone_class(:bad)]}>Offline</span>
-              <span :if={rig.on} class={["text-meta tabular-nums", quiet_class()]}>
-                CPU {percent(rig.cpu)} · Mem {percent(rig.mem)}
-              </span>
-            </.link>
-          </li>
-        </ul>
-      </section>
-
-      <section class="pt-6">
-        <.list_head label="Accounts" />
-        <ul class="space-y-px">
-          <li :for={account <- @accounts}>
-            <.link
-              navigate={"/accounts/" <> account.id}
-              data-shell={if @beside, do: "inline", else: "push"}
-              class={[row_class(false, false), "gap-3"]}
-            >
-              <span class="w-24 flex-none truncate">{account.name}</span>
-              <.fill
-                used={week_used_share([account])}
-                look={:vivid}
-                tone={week_tone([account])}
-                label={"Tokens this week on " <> account.name}
-                class="min-w-0 flex-1"
-              />
-              <span class={["w-9 flex-none text-right text-meta tabular-nums", quiet_class()]}>
-                {percent(week_used_share([account]))}
-              </span>
-            </.link>
-          </li>
-        </ul>
-      </section>
     </div>
     """
   end
-
-  attr :me, :any, default: nil
-  attr :sound_id, :string, default: "sound"
-
-  @doc "You: who this browser is, its sound, and the settings (devices among them)."
-  def you_view(assigns) do
-    ~H"""
-    <section class="pt-6">
-      <.list_head label={@me || "You"} />
-      <ul class="space-y-px">
-        <li>
-          <.link navigate="/settings" class={row_class(false, false)}>
-            <span class="flex-1">Settings and devices</span>
-          </.link>
-        </li>
-        <li class="px-1"><.sound_toggle id={@sound_id} /></li>
-      </ul>
-    </section>
-    """
-  end
-
-  attr :label, :string, required: true
-  attr :used, :any, required: true, doc: "0 to 1, or nil when not read yet"
-  attr :busy, :boolean, default: false
-  attr :tone, :atom, default: nil
-  attr :size, :any, default: nil, doc: "what it measures out of: \"10 cores\""
-
-  # A round gauge: a 270° track with its redline, the reading swept along
-  # it and the figure in the middle. The sweep eases to each new reading:
-  # the reading moving, nothing else. Grey while nothing works; an
-  # exceptional reading is in its colour always.
-  defp dial(assigns) do
-    exceptional = assigns.tone in [:warn, :bad]
-
-    assigns =
-      assign(assigns,
-        sweep: Float.round(min(max((assigns.used || 0) * 1.0, 0.0), 1.0) * 75, 2),
-        ink:
-          cond do
-            exceptional -> tone_class(assigns.tone)
-            assigns.busy -> tone_class(:live)
-            true -> "text-neutral-400 dark:text-neutral-500"
-          end
-      )
-
-    ~H"""
-    <span
-      class="flex flex-col items-center"
-      role="meter"
-      aria-label={@label}
-      aria-valuemin="0"
-      aria-valuemax="100"
-      aria-valuenow={@used && round(@used * 100)}
-    >
-      <span class="relative block aspect-square w-full max-w-16">
-        <svg viewBox="0 0 40 40" class="h-full w-full" aria-hidden="true">
-          <circle
-            cx="20"
-            cy="20"
-            r="16"
-            pathLength="100"
-            fill="none"
-            stroke-width="3.5"
-            stroke-linecap="round"
-            stroke-dasharray="75 100"
-            transform="rotate(135 20 20)"
-            class="stroke-black/10 dark:stroke-white/15"
-          />
-          <%!-- The redline: where a reading turns to a warning (80%). --%>
-          <circle
-            cx="20"
-            cy="20"
-            r="16"
-            pathLength="100"
-            fill="none"
-            stroke-width="3.5"
-            stroke-dasharray="0 60 15 100"
-            transform="rotate(135 20 20)"
-            class="stroke-brand-rose/30 dark:stroke-brand-rose-bright/30"
-          />
-          <circle
-            :if={@used}
-            cx="20"
-            cy="20"
-            r="16"
-            pathLength="100"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="3.5"
-            stroke-linecap="round"
-            stroke-dasharray={"#{@sweep} 100"}
-            transform="rotate(135 20 20)"
-            class={["transition-[stroke-dasharray,color] duration-1000 ease-out", @ink]}
-          />
-        </svg>
-        <span class="absolute inset-0 flex items-center justify-center pt-0.5 text-meta font-semibold tabular-nums">
-          {percent(@used)}
-        </span>
-      </span>
-      <span class={["-mt-1 text-meta uppercase tracking-wider", quiet_class()]}>{@label}</span>
-      <span class={["text-meta tabular-nums", quiet_class()]}>{@size || " "}</span>
-    </span>
-    """
-  end
-
-  defp percent(nil), do: "–"
-  defp percent(share), do: "#{round(share * 100)}%"
 
   # "2 of 12 agents working", or whatever wants a person first.
   defp headline(%{ask: n}, _all) when n > 0, do: plural_agents(n) <> " need you"
@@ -373,52 +114,6 @@ defmodule LoopyardWeb.UI.Rail do
   defp headline_tone(%{bad: n}) when n > 0, do: :bad
   defp headline_tone(%{live: n}) when n > 0, do: :live
   defp headline_tone(_counts), do: :quiet
-
-  # Each machine with its CPU and memory now, and the figures the dials add up.
-  defp rigs(machines) do
-    machines
-    |> Enum.sort_by(&{!&1.machine.local, &1.machine.name || ""})
-    |> Enum.map(fn %{machine: m, attached: on} ->
-      v = on && Loopyard.Vitals.machine(m.id)
-      v = if is_map(v), do: v, else: %{}
-      cores = if is_integer(v[:cpus]) and v[:cpus] > 0, do: v[:cpus] * 100.0
-      cpu_now = if cores && is_number(v[:cpu]), do: v[:cpu]
-      mem_used = v[:mem_used_kb]
-      mem_total = v[:mem_total_kb]
-
-      %{
-        id: m.id,
-        name: m.name || m.id,
-        on: on,
-        cores: v[:cpus],
-        cpu: cpu_now && min(cpu_now / cores, 1.0),
-        mem: is_number(mem_used) && is_number(mem_total) && mem_total > 0 && mem_used / mem_total,
-        cpu_used: cpu_now,
-        cpu_total: cores,
-        mem_used: mem_used,
-        mem_total: mem_total
-      }
-    end)
-    |> Enum.map(fn rig -> %{rig | mem: rig.mem || nil} end)
-  end
-
-  defp share(rigs, used, total) do
-    pairs =
-      for rig <- rigs,
-          is_number(rig[used]) and is_number(rig[total]) and rig[total] > 0,
-          do: {rig[used], rig[total]}
-
-    case pairs do
-      [] ->
-        nil
-
-      pairs ->
-        min(
-          Enum.sum(Enum.map(pairs, &elem(&1, 0))) / Enum.sum(Enum.map(pairs, &elem(&1, 1))),
-          1.0
-        )
-    end
-  end
 
   attr :id, :string, default: "sound"
 
