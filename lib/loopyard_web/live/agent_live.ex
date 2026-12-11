@@ -1070,7 +1070,7 @@ defmodule LoopyardWeb.AgentLive do
         items={@streams.items}
         base={~p"/agents/#{@id}"}
         link
-        step="sheet"
+        step="window"
         pictures={@pictures}
         accounts={@accounts}
         open={@open}
@@ -1088,13 +1088,17 @@ defmodule LoopyardWeb.AgentLive do
         </.button>
       </div>
       <.waiting
-        :if={@queued != [] or @status.phase == :working}
+        :if={
+          @queued != [] or @status.phase == :working or Enum.any?(@status[:activity] || [], &(&1 > 0))
+        }
         queued={@queued}
         working={@status.phase == :working}
         doing={@status[:doing]}
         since={@status[:since]}
         tokens_k={@status[:tokens_k] || 0}
         activity={@status[:activity] || []}
+        going={@going}
+        account={(a = @agent && account(@accounts, @agent.account_id)) && a.name}
       />
       <%!-- The app's window for a turn or a picture shows only that: no box to
       write in, so dictation stays with the window that has one. --%>
@@ -1231,7 +1235,7 @@ defmodule LoopyardWeb.AgentLive do
             <div
               data-dropbox
               data-files={@uploads.files.entries != [] or @attached != []}
-              class="group relative my-2 rounded-4xl bg-white md:-mx-4 md:bg-white/85 p-2.5 shadow-lg shadow-black/10 ring-1 ring-black/10 md:backdrop-blur-md focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised md:dark:bg-brand-ink-raised/85 dark:shadow-black/40 dark:ring-white/10"
+              class="group relative my-2 rounded-4xl bg-white md:-mx-4 md:bg-white/85 p-2.5 shadow-[0_6px_14px_-6px_rgb(0_0_0/0.18)] ring-1 ring-black/10 md:backdrop-blur-md focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised md:dark:bg-brand-ink-raised/85 dark:shadow-[0_6px_14px_-6px_rgb(0_0_0/0.6)] dark:ring-white/10"
             >
               <%!-- The files going with this message, inside the box over
               what is typed. A press on one shows it whole (a web popover:
@@ -1352,7 +1356,7 @@ defmodule LoopyardWeb.AgentLive do
                   :if={@app}
                   href={~p"/agents/#{@id}/attach"}
                   data-shell="sheet"
-                  class={[round_class(), quiet_class(), hover_class(), "md:!hidden"]}
+                  class={[round_class(:plain), "md:!hidden"]}
                   title="Attach files"
                 >
                   <.line_icon name={:plus} class="h-5 w-5" weight="2" />
@@ -1365,7 +1369,7 @@ defmodule LoopyardWeb.AgentLive do
                   aria-haspopup="menu"
                   aria-controls="attach-menu"
                   phx-click={JS.toggle(to: "#attach-menu") |> JS.toggle(to: "#attach-scrim")}
-                  class={[round_class(), quiet_class(), hover_class(), @app && "max-md:!hidden"]}
+                  class={[round_class(:plain), @app && "max-md:!hidden"]}
                   title="Attach files, or drop them here"
                 >
                   <.line_icon name={:plus} class="h-5 w-5" weight="2" />
@@ -1395,7 +1399,7 @@ defmodule LoopyardWeb.AgentLive do
                       aria-label="Dictate"
                       aria-pressed="false"
                       hidden
-                      class={[round_class(), "mic relative", quiet_class(), hover_class()]}
+                      class={[round_class(:plain), "mic relative"]}
                     >
                       <span data-mic-ring aria-hidden="true"></span>
                       <svg
@@ -1436,8 +1440,7 @@ defmodule LoopyardWeb.AgentLive do
                     data-shell-feedback
                     title="Send (Enter)"
                     class={[
-                      round_class(),
-                      "bg-brand-iris text-white hover:bg-brand-iris-deep",
+                      round_class(:go),
                       (@uploads.files.entries == [] and @attached == []) &&
                         "group-has-[textarea:placeholder-shown]:bg-transparent group-has-[textarea:placeholder-shown]:text-neutral-500 dark:group-has-[textarea:placeholder-shown]:text-neutral-400"
                     ]}
@@ -1465,8 +1468,8 @@ defmodule LoopyardWeb.AgentLive do
                     aria-label="Go to the latest"
                     title="Go to the latest"
                     class={[
-                      round_class(),
-                      "gap-1.5 bg-brand-slate text-white hover:bg-brand-slate/90 dark:bg-white/15 dark:hover:bg-white/25"
+                      round_class(:dark),
+                      "gap-1.5"
                     ]}
                   >
                     <%!-- Something new came in below while the reader was away
@@ -1593,6 +1596,8 @@ defmodule LoopyardWeb.AgentLive do
   attr :since, :any, default: nil, doc: "when the turn began, ms"
   attr :tokens_k, :integer, default: 0, doc: "tokens the turn has used so far, in thousands"
   attr :activity, :list, default: [], doc: "steps a minute, the last ten, oldest first"
+  attr :going, :list, default: [], doc: "sub-agents and background commands running now"
+  attr :account, :string, default: nil, doc: "the account the turn is paid from"
 
   # The end of the conversation while Claude works: a line that says so, with
   # Stop at its far end (nowhere near Send), and under it what has been typed
@@ -1603,43 +1608,56 @@ defmodule LoopyardWeb.AgentLive do
     ~H"""
     <section id="queue" class="space-y-4 pt-4" aria-label="Waiting to send">
       <div
-        :if={@working}
+        :if={@working or Enum.any?(@activity, &(&1 > 0))}
         id="working"
+        data-working={@working}
         class="flex items-center gap-3 py-1"
       >
         <%!-- Two lines: what it is doing now, and under it the turn so far
-        (how long, what it has used), which move while it works. Before
-        them its steps a minute, the last ten, the newest breathing: the
-        same bars as its row in the column, from the same real count. --%>
+        (how long, what it has used, what it has running beside it, and on
+        a wide screen whose account pays), which move while it works.
+        Before them its steps a minute, the last ten, the newest breathing:
+        the same bars as its row in the column, from the same real count. --%>
         <.spark
           bars={working_bars(@activity)}
-          look={:vivid}
-          live
+          look={if @working, do: :vivid, else: :still}
+          live={@working}
           label={"#{Enum.sum(@activity)} steps in the last ten minutes"}
-          class="working-glow h-8 w-12 flex-none"
+          class="h-8 w-12 flex-none"
         />
-        <div class="min-w-0 flex-1">
+        <div :if={not @working} class={["min-w-0 flex-1", quiet_class()]}>
+          <p class="truncate text-body">Ready</p>
+          <p class="truncate text-meta tabular-nums">
+            {Enum.sum(@activity)} steps in the last ten minutes<span
+              :if={@account}
+              class="max-md:hidden"
+            > · {@account}</span>
+          </p>
+        </div>
+        <div :if={@working} class="min-w-0 flex-1">
           <p id="working-now" class="truncate text-body font-medium">
             {@doing || "Working"}
           </p>
           <p class={["truncate text-meta tabular-nums", quiet_class()]}>
-            This turn
-            <span :if={@since}>
-              · <span id="working-for" phx-hook="Elapsed" data-since={@since}></span>
-            </span>
+            <span :if={@since} id="working-for" phx-hook="Elapsed" data-since={@since}></span>
             <span :if={@tokens_k > 0} id="working-tokens">
-              · {count(@tokens_k * 1000)} tokens
+              <span :if={@since}>·</span> {count(@tokens_k * 1000)} tokens
+            </span>
+            <span :for={{label, n} <- beside(@going)} data-working-beside>
+              · {n} {label}
+            </span>
+            <span :if={@account} id="working-account" class="max-md:hidden">
+              · {@account}
             </span>
           </p>
         </div>
         <button
           type="button"
           phx-click="interrupt"
-          title="Stop what Claude is doing"
+          title={if @working, do: "Stop what Claude is doing", else: "Nothing to stop"}
           aria-label="Stop"
-          class={[
-            "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-black/10 hover:bg-neutral-50 dark:bg-white/10 dark:ring-white/15 dark:hover:bg-white/15"
-          ]}
+          disabled={not @working}
+          class={round_class(if @working, do: :stop, else: :idle)}
         >
           <span aria-hidden="true" class="h-3.5 w-3.5 rounded-[3px] bg-current"></span>
         </button>
@@ -1693,10 +1711,6 @@ defmodule LoopyardWeb.AgentLive do
     </section>
     """
   end
-
-  # A round, unfilled control the size of a fingertip: the bar's icons.
-  defp round_class,
-    do: "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-full"
 
   attr :at, :string, required: true, doc: "where this copy is: `panel` or `side`"
   attr :id, :string, required: true
@@ -1865,6 +1879,43 @@ defmodule LoopyardWeb.AgentLive do
           title="This agent, last 24 hours, at API prices"
         />
       </.panel_group>
+
+      <%!-- What the conversation shows: each run of steps as one line, or
+      every step with what it was given and gave back. --%>
+      <.panel_group :if={@at != "panel"} label="Conversation" id="conversation-look">
+        <.panel_fact label="Steps" popover="steps-pop">
+          {if @open, do: "Every step", else: "Summarised"}
+        </.panel_fact>
+      </.panel_group>
+      <div
+        :if={@at != "panel"}
+        id="steps-pop"
+        popover
+        role="menu"
+        class="panel-popover"
+        style="position-anchor: --steps-pop"
+      >
+        <.menu_group label="Steps">
+          <.menu_choice
+            on={!@open}
+            sub="A run of steps is one line; open it to see each"
+            phx-click={JS.push("open_tools", value: %{"open" => "false"})}
+            popovertarget="steps-pop"
+            popovertargetaction="hide"
+          >
+            Summarised
+          </.menu_choice>
+          <.menu_choice
+            on={@open}
+            sub="Each command and edit, with what it gave back"
+            phx-click={JS.push("open_tools", value: %{"open" => "true"})}
+            popovertarget="steps-pop"
+            popovertargetaction="hide"
+          >
+            Every step
+          </.menu_choice>
+        </.menu_group>
+      </div>
 
       <.section :if={@at == "panel"} label="Settings">
         <div class={box_class()}>
@@ -2149,6 +2200,17 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   # Sub-agents first, then background commands: each kind with its count.
+  # What runs beside the turn, counted: "2 sub-agents", "1 command".
+  defp beside(going) do
+    {agents, commands} = Enum.split_with(going, & &1.agent)
+
+    [{agents, "sub-agent"}, {commands, "command"}]
+    |> Enum.reject(fn {tasks, _} -> tasks == [] end)
+    |> Enum.map(fn {tasks, word} ->
+      {if(length(tasks) == 1, do: word, else: word <> "s"), length(tasks)}
+    end)
+  end
+
   defp going_groups(going) do
     {agents, commands} = Enum.split_with(going, & &1.agent)
 

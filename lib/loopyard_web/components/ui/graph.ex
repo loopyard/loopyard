@@ -11,6 +11,8 @@ defmodule LoopyardWeb.UI.Graph do
       `:bad`) is in its colour always: that is what colour is for.
     * `look={:vivid}`, where a person looks over many things at once (the
       rail, the accounts): in colour, and nothing changes under a pointer.
+    * `look={:still}`, a spark of what has stopped: grey, so colour is left
+      to what is going now.
 
   The heights and fills are the server's; nothing here moves on its own.
   """
@@ -47,7 +49,7 @@ defmodule LoopyardWeb.UI.Graph do
     >
       <span
         :if={@percent && @percent > 0}
-        class={["block h-full min-w-1.5 rounded-full", ink(@tone)]}
+        class={["block h-full min-w-1.5 rounded-full", ink(@tone, @look)]}
         style={"width: #{@percent}%"}
       ></span>
     </span>
@@ -59,8 +61,12 @@ defmodule LoopyardWeb.UI.Graph do
     doc: "heights 0 to 1, oldest first; or `%{h: 0 to 1, title: words}` to name each"
 
   attr :tone, :atom, default: nil, doc: "only when exceptional: `:warn` or `:bad`"
-  attr :look, :atom, default: :calm, values: [:calm, :vivid]
-  attr :live, :boolean, default: false, doc: "the newest bar breathes: it is still going"
+  attr :look, :atom, default: :calm, values: [:calm, :vivid, :still]
+
+  attr :live, :boolean,
+    default: false,
+    doc: "the newest bar breathes, never too low to see: it is still going"
+
   attr :label, :string, default: nil, doc: "what it shows, for a reader; none: it is decoration"
   attr :class, :any, default: "h-4 w-full", doc: "its size: never its look"
   attr :rest, :global
@@ -87,18 +93,22 @@ defmodule LoopyardWeb.UI.Graph do
         title={bar.title}
         class={[
           "min-w-0 flex-1 rounded-[1px]",
-          if((bar.h || 0) > 0, do: ink(@tone), else: "bg-black/10 dark:bg-white/15"),
-          (@live and i == @count - 1 and (bar.h || 0) > 0) && "activity-now"
+          if((bar.h || 0) > 0 or (@live and i == @count - 1),
+            do: ink(@tone, @look),
+            else: "bg-black/10 dark:bg-white/15"
+          ),
+          (@live and i == @count - 1) && "activity-now"
         ]}
-        style={"height: max(2px, #{Float.round(min(max((bar.h || 0) * 1.0, 0.0), 1.0) * 100, 1)}%)"}
+        style={"height: max(#{if @live and i == @count - 1, do: "30%", else: "2px"}, #{Float.round(min(max((bar.h || 0) * 1.0, 0.0), 1.0) * 100, 1)}%)"}
       ></span>
     </span>
     """
   end
 
   # The brand's ink, or the exception's colour.
-  defp ink(tone) when tone in @exceptional, do: lamp_class(tone)
-  defp ink(_tone), do: lamp_class(:live)
+  defp ink(tone, _look) when tone in @exceptional, do: lamp_class(tone)
+  defp ink(_tone, :still), do: "bg-neutral-400 dark:bg-neutral-500"
+  defp ink(_tone, _look), do: lamp_class(:live)
 
   # Calm is grey until a pointer rests on it (app.css `.graph-calm`); an
   # exception is never greyed.

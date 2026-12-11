@@ -236,49 +236,40 @@ defmodule LoopyardWeb.Chat do
   # where each step is. A picture a step made is still shown where it
   # happened, and a sub-agent or background command keeps its way in.
   def item(%{item: %{kind: :stack}} = assigns) do
+    tasks = Enum.filter(assigns.item.steps, &(&1.task && &1.task[:shown] != false))
+
     assigns =
       assign(assigns,
         to: assigns[:at] && "#{assigns.base}/turns/#{assigns.item.key}",
-        running: Enum.filter(assigns.item.steps, &(&1.status == :running and &1.tool))
+        tasks: tasks,
+        # A step that is a task has its task's row instead.
+        running:
+          Enum.filter(
+            assigns.item.steps,
+            &(&1.status == :running and is_binary(&1.tool) and &1 not in tasks)
+          )
       )
 
     ~H"""
     <div>
-      <.link
-        :if={@to}
-        patch={@to}
-        data-shell="window"
-        class={[
-          "focus-ring -mx-2 flex min-h-11 items-center gap-2 rounded-lg px-2 text-meta",
-          hover_class()
-        ]}
+      <.step_row
+        icon={if Stack.status(@item) == :running, do: :steps, else: stack_icon(Stack.status(@item))}
+        live={Stack.status(@item) == :running}
+        tone={stack_tone(Stack.status(@item))}
+        to={@to}
+        patch
+        shell="window"
       >
-        <.stack_line item={@item} />
-        <span aria-hidden="true" class={["flex-none", quiet_class()]}>›</span>
-      </.link>
-      <p :if={!@to} class="flex min-h-11 items-center gap-2 text-meta">
-        <.stack_line item={@item} />
-      </p>
-      <p :for={step <- @running} class="flex min-h-8 items-center gap-2 text-meta">
-        <span class="w-4 flex-none" />
-        <span class="flex-none font-semibold">{step.name}</span>
+        <span class={["min-w-0 truncate", quiet_class()]}>{Stack.summary(@item)}</span>
+        <:trail :if={@to}><span aria-hidden="true" class={faint_class()}>›</span></:trail>
+      </.step_row>
+      <.step_row :for={step <- @running} icon={kind_icon(step.name)} live>
+        <span class="flex-none font-medium">{step.name}</span>
         <span class={["min-w-0 flex-1 truncate", quiet_class(), step.literal && "literal"]}>
           {step.gist}
         </span>
-      </p>
-      <.link
-        :for={step <- @item.steps}
-        :if={step.task && step.task[:shown] != false}
-        navigate={"#{@base}/tasks/#{String.replace_prefix(step.id, "t:", "")}"}
-        data-shell={@step}
-        class={[
-          "focus-ring flex min-h-11 items-center gap-2 rounded-lg px-3 text-meta",
-          hover_class()
-        ]}
-      >
-        <span class={["min-w-0 flex-1 truncate", quiet_class()]}>{task_line(step.task)}</span>
-        <span class="flex-none text-brand-iris dark:text-brand-iris-bright">Open ›</span>
-      </.link>
+      </.step_row>
+      <.task_row :for={step <- @tasks} id={step.id} task={step.task} base={@base} shell={@step} />
       <%!-- What the steps made, together: one grid, not a picture a step. --%>
       <.images images={Enum.flat_map(@item.steps, & &1.images)} base={@base} shell={@pictures} />
     </div>
@@ -295,8 +286,12 @@ defmodule LoopyardWeb.Chat do
         open={assigns[:open]}
         class={["group", card_class()]}
       >
-        <summary class="focus-ring flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 text-meta">
-          <.tool_mark status={@item.status} />
+        <summary class="focus-ring flex min-h-11 cursor-pointer list-none items-center gap-2.5 px-3 text-meta">
+          <.step_icon
+            name={kind_icon(@item.name)}
+            live={@item.status == :running}
+            tone={stack_tone(@item.status)}
+          />
           <span class="min-w-0 truncate font-semibold">{Tools.name(@item)}</span>
           <span :if={Tools.server(@item)} class={["min-w-0 truncate", quiet_class()]}>
             {Tools.server(@item)}
@@ -313,20 +308,13 @@ defmodule LoopyardWeb.Chat do
         <Tools.body item={@item} />
       </details>
       <%!-- A sub-agent or a background command has a page of its own. --%>
-      <.link
+      <.task_row
         :if={@item.task && @item.task[:shown] != false}
-        navigate={"#{@base}/tasks/#{String.replace_prefix(@item.id, "t:", "")}"}
-        data-shell={@step}
-        class={[
-          "focus-ring flex min-h-11 items-center gap-2 rounded-lg px-3 text-meta",
-          hover_class()
-        ]}
-      >
-        <span class={["min-w-0 flex-1 truncate", quiet_class()]}>
-          {task_line(@item.task)}
-        </span>
-        <span class="flex-none text-brand-iris dark:text-brand-iris-bright">Open ›</span>
-      </.link>
+        id={@item.id}
+        task={@item.task}
+        base={@base}
+        shell={@step}
+      />
       <.images images={@item.images} base={@base} shell={@pictures} />
     </div>
     """
@@ -513,28 +501,123 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
-  attr :item, :map, required: true
+  # --- steps: one row shape for all of them ---
+  #
+  # A run of steps, a step still going, a sub-agent, a background command:
+  # each is one row, its icon in one column on the text's own left edge, its
+  # words after, anything at the far end last. No boxes. What is going on
+  # says so by moving, from real things only: its icon breathes while it is
+  # running (the state is real), and a task's time ticks.
 
-  defp stack_line(assigns) do
+  attr :icon, :atom, required: true
+  attr :live, :boolean, default: false
+  attr :tone, :atom, default: nil
+  attr :to, :string, default: nil
+  attr :patch, :boolean, default: false, doc: "the link changes this page's address only"
+  attr :shell, :string, default: nil
+  attr :id, :string, default: nil
+  slot :inner_block, required: true
+  slot :trail
+
+  defp step_row(assigns) do
     ~H"""
-    <.tool_mark status={Stack.status(@item)} />
-    <span class={["min-w-0 truncate", quiet_class()]}>{Stack.summary(@item)}</span>
+    <.link
+      :if={@to}
+      id={@id}
+      navigate={!@patch && @to}
+      patch={@patch && @to}
+      data-shell={@shell}
+      class={[
+        "focus-ring -mx-2 flex min-h-9 items-center gap-2.5 rounded-lg px-2 text-meta",
+        hover_class()
+      ]}
+    >
+      <.step_icon name={@icon} live={@live} tone={@tone} />
+      {render_slot(@inner_block)}
+      <span :if={@trail != []} class="ml-auto flex flex-none items-center gap-2 pl-2">
+        {render_slot(@trail)}
+      </span>
+    </.link>
+    <div :if={!@to} id={@id} class="flex min-h-9 items-center gap-2.5 text-meta">
+      <.step_icon name={@icon} live={@live} tone={@tone} />
+      {render_slot(@inner_block)}
+      <span :if={@trail != []} class="ml-auto flex flex-none items-center gap-2 pl-2">
+        {render_slot(@trail)}
+      </span>
+    </div>
     """
   end
 
-  attr :status, :atom, required: true
+  attr :name, :atom, required: true
+  attr :live, :boolean, default: false
+  attr :tone, :atom, default: nil
 
-  defp tool_mark(%{status: :running} = assigns),
-    do: ~H|<Brand.mark class={"h-4 w-4 flex-none " <> tone_class(:live)} animated />|
+  defp step_icon(assigns) do
+    ~H"""
+    <span class={[
+      "flex h-4 w-4 flex-none items-center justify-center",
+      @live && ["step-live", tone_class(:live)],
+      !@live && ((@tone && tone_class(@tone)) || faint_class())
+    ]}>
+      <LoopyardWeb.UI.Display.line_icon name={@name} class="h-4 w-4" weight="2" />
+    </span>
+    """
+  end
 
-  defp tool_mark(%{status: :ok} = assigns),
-    do: ~H|<span class={["flex-none", tone_class(:good)]} aria-label="Done">✓</span>|
+  attr :id, :string, required: true
+  attr :task, :map, required: true
+  attr :base, :string, required: true
+  attr :shell, :string, default: nil
 
-  defp tool_mark(%{status: :error} = assigns),
-    do: ~H|<span class={["flex-none", tone_class(:bad)]} aria-label="Failed">✕</span>|
+  # A sub-agent or a command left running: what it is, and while it runs
+  # how long it has been at it, ticking; then the way in.
+  defp task_row(assigns) do
+    {word, tone} = task_words(assigns.task)
+    running = assigns.task[:status] in ["running", "pending"]
+    assigns = assign(assigns, word: word, tone: tone, running: running)
 
-  defp tool_mark(assigns),
-    do: ~H|<span class={["flex-none", faint_class()]} aria-label="Interrupted">–</span>|
+    ~H"""
+    <.step_row
+      icon={if @task[:agent] == false, do: :terminal, else: :agent}
+      live={@running}
+      tone={@tone in [:bad] && :bad}
+      to={"#{@base}/tasks/#{String.replace_prefix(@id, "t:", "")}"}
+      shell={@shell}
+    >
+      <span class="min-w-0 truncate">{@task[:summary] || @task[:description] || task_kind(@task)}</span>
+      <span class={["flex-none", quiet_class()]}>{task_kind(@task)}</span>
+      <:trail>
+        <span
+          :if={@running and is_integer(@task[:at])}
+          id={"elapsed-" <> @id}
+          phx-hook="Elapsed"
+          data-since={@task[:at]}
+          class={["tabular-nums", quiet_class()]}
+        ></span>
+        <span :if={!@running} class={tone_class(@tone)}>{@word}</span>
+        <span class="text-brand-iris dark:text-brand-iris-bright">Open ›</span>
+      </:trail>
+    </.step_row>
+    """
+  end
+
+  defp stack_icon(:ok), do: :check
+  defp stack_icon(:error), do: :cross
+  defp stack_icon(_), do: :steps
+
+  defp stack_tone(:error), do: :bad
+  defp stack_tone(_), do: nil
+
+  # What a step is, as an icon: from its tool's name.
+  defp kind_icon(name) when name in ~w(Bash BashOutput KillShell KillBash), do: :terminal
+  defp kind_icon(name) when name in ~w(Task Agent), do: :agent
+
+  defp kind_icon(name) when name in ~w(Read Edit Write MultiEdit NotebookEdit NotebookRead),
+    do: :file
+
+  defp kind_icon(name) when name in ~w(Grep Glob LS), do: :search
+  defp kind_icon(name) when name in ~w(WebFetch WebSearch), do: :globe
+  defp kind_icon(_), do: :steps
 
   @doc "An item's plain text, as it would be pasted: what was said, or a command and what it gave back."
   def raw(%{kind: :tool} = item) do
@@ -568,13 +651,6 @@ defmodule LoopyardWeb.Chat do
       _ -> inspect(input)
     end
   end
-
-  # What a sub-agent or a background command is doing. Once it is over, what
-  # Claude was told about it says everything.
-  defp task_line(%{summary: summary}) when is_binary(summary), do: summary
-
-  defp task_line(task),
-    do: "#{task_kind(task)}: #{task[:description]} · #{task |> task_words() |> elem(0)}"
 
   defp closed(:answered), do: "Answered."
   defp closed(:allowed), do: "Allowed."

@@ -318,7 +318,7 @@ defmodule LoopyardWeb.UI.Rail do
     <.spark
       :if={Enum.any?(@steps, &(&1 > 0))}
       bars={@bars}
-      look={:vivid}
+      look={if @live, do: :vivid, else: :still}
       live={@live}
       label={"#{Enum.sum(@steps)} steps in the last ten minutes"}
       class="h-5 w-8 flex-none"

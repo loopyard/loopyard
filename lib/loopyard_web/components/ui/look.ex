@@ -36,6 +36,41 @@ defmodule LoopyardWeb.UI.Look do
   @doc "What a row on a surface, or on the page, does under the pointer."
   def hover_class, do: "hover:bg-black/5 dark:hover:bg-white/10"
 
+  @doc """
+  A round button the size of a fingertip, one of a few kinds:
+
+    * `:plain` — a sign alone, unfilled: attach, dictate
+    * `:go` — the one thing to do now, filled in the interactive colour: Send
+    * `:raised` — a white chip that sits above the page
+    * `:stop` — raised, and red under the pointer, so it is plainly Stop
+    * `:idle` — a raised button with nothing to do now: faded, still
+    * `:dark` — a dark chip over the conversation: go to the latest
+  """
+  def round_class(kind) do
+    [
+      "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-full transition-colors",
+      round_kind(kind)
+    ]
+  end
+
+  defp round_kind(:plain), do: [quiet_class(), hover_class()]
+  defp round_kind(:go), do: "bg-brand-iris text-white hover:bg-brand-iris-deep"
+
+  defp round_kind(:raised),
+    do:
+      "bg-white shadow-sm ring-1 ring-black/10 hover:bg-neutral-50 dark:bg-white/10 dark:ring-white/15 dark:hover:bg-white/15"
+
+  defp round_kind(:stop),
+    do:
+      "bg-white shadow-sm ring-1 ring-black/10 hover:bg-brand-rose hover:text-white hover:ring-brand-rose dark:bg-white/10 dark:ring-white/15 dark:hover:bg-brand-rose-bright dark:hover:text-brand-ink"
+
+  defp round_kind(:idle),
+    do: "ring-1 ring-black/10 text-neutral-400 dark:ring-white/10 dark:text-neutral-500"
+
+  defp round_kind(:dark),
+    do:
+      "bg-brand-slate text-white hover:bg-brand-slate/90 dark:bg-white/15 dark:hover:bg-white/25"
+
   # --- words ---
 
   @doc "Quiet words: what is said about a thing, under or beside it."

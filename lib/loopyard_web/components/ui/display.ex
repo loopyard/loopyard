@@ -1050,7 +1050,7 @@ defmodule LoopyardWeb.UI.Display do
           <:trail>{memory(part.kb)}</:trail>
         </.row>
         <.row :if={@other > 0}>
-          <:icon><.swatch class={"bg-neutral-400 dark:bg-neutral-500"} /></:icon>
+          <:icon><.swatch class="bg-neutral-400 dark:bg-neutral-500" /></:icon>
           <span class={soft_class()}>Everything else on the machine</span>
           <:trail>{memory(@other)}</:trail>
         </.row>
@@ -1537,7 +1537,24 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
-  attr :name, :atom, required: true, values: [:back, :down, :cross, :plus, :share, :browser]
+  attr :name, :atom,
+    required: true,
+    values: [
+      :back,
+      :down,
+      :cross,
+      :plus,
+      :share,
+      :browser,
+      :terminal,
+      :agent,
+      :file,
+      :search,
+      :check,
+      :steps,
+      :globe
+    ]
+
   attr :class, :any, default: "h-6 w-6"
   attr :weight, :string, default: "1.7", doc: "the line's width, in a 24-unit square"
 
@@ -1566,6 +1583,24 @@ defmodule LoopyardWeb.UI.Display do
   # A compass, as a browser is drawn.
   defp line(:browser),
     do: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.6-12.6-2.1 5.1-5.1 2.1 2.1-5.1 5.1-2.1Z"
+
+  # What a step is, drawn: a command, a sub-agent, a file, a search, the web,
+  # anything else; and done.
+  defp line(:terminal), do: "M4.5 6.5 9 11l-4.5 4.5M11.5 17.5h8"
+  defp line(:agent), do: "M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM5 20a7 7 0 0 1 14 0"
+
+  defp line(:file),
+    do:
+      "M13.5 3.5H7a1.5 1.5 0 0 0-1.5 1.5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8.5l-5-5Zm0 0v5h5"
+
+  defp line(:search), do: "M10.5 17.5a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm9.5 3-4.5-4.5"
+
+  defp line(:globe),
+    do:
+      "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9Z"
+
+  defp line(:check), do: "m5 12.5 4.5 4.5L19 7"
+  defp line(:steps), do: "M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"
 
   defp line(:share),
     do: "M12 15V3.5m0 0L8 7.5m4-4 4 4M6 11.5v7a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-7"

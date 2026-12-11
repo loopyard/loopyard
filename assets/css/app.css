@@ -394,11 +394,10 @@ html.rail-folded [data-shell-sidebar] {
   }
 }
 
-/* The working line's bars glow a little: a still shadow, painted once. */
-.working-glow { filter: drop-shadow(0 0 6px rgb(124 58 237 / 0.45)); }
-@media (prefers-color-scheme: dark) {
-  .working-glow { filter: drop-shadow(0 0 7px rgb(167 139 250 / 0.5)); }
-}
+/* A step still running: its icon breathes, by opacity alone. */
+.step-live { animation: activity-now 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .step-live { animation: none; } }
+
 
 /* The arrow back to the latest shows only while the reader is away from it. */
 [data-away] [data-bottom]:not([data-box-down]) { display: inline-flex; }
