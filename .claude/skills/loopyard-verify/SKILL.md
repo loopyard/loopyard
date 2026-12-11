@@ -1,0 +1,90 @@
+---
+name: loopyard-verify
+description: How to see a Loopyard change working before calling it done: headless WebKit (the engine the phone uses), desktop and phone widths in a browser, the iOS simulator with the real app, and reproducing a bug from a real agent's record. Load before saying a UI or chat change works.
+---
+
+# Seeing it work
+
+Tests prove the markup; they do not prove the page. Every chat bug of
+December 2026 passed `mix test`. A change to the page is done when it was
+seen in the engine and the size it broke in. ui-build covers how to measure.
+
+## Which tool for which bug
+
+| the bug is about | use |
+|---|---|
+| layout, spacing, a desktop or phone width in a browser | `agent-browser` (skill), at 1280 and 390 wide |
+| scrolling, loading earlier messages, anchoring, timing, WebKit-only behaviour | Playwright WebKit, headless |
+| the app: the title bar, the split, the keyboard, panes, a native sheet | the iOS simulator (or the Mac app) with the real build |
+| "the bars/status look wrong" | the agent's record (below), before touching the page |
+
+Always test against the demo server (loopyard-ship), never :4040.
+
+## Playwright WebKit
+
+Safari is WebKit, Chrome is not: scroll anchoring, `field-sizing`, and
+IntersectionObserver timing differ. Playwright's WebKit is close to the
+phone's.
+
+```bash
+PW=$(ls -d ~/.npm/_npx/*/node_modules/playwright-core | head -1)
+node -e "const {webkit}=require('$PW'); …"
+```
+
+Keep scripts in `/tmp/pwtest/`. Sign in to the demo with its password, open an
+agent, then drive and read: `page.evaluate(() => el.scrollTop)`, wait on real
+signals (a stream item appearing), not sleeps.
+
+To reproduce a real thread (e.g. "older messages don't load"), copy that
+agent's `log.jsonl` into a demo agent's folder, reproduce, then delete the
+copy. Real logs never leave this machine.
+
+## The iOS simulator
+
+```bash
+xcrun simctl list devices available | grep iPhone      # use a UDID; names drift
+cd ~/Projects/loopyard/apps-split && xcodegen generate -q
+xcodebuild -project Loopyard.xcodeproj -scheme Loopyard \
+  -destination 'platform=iOS Simulator,id=<UDID>' -derivedDataPath /tmp/ly-sim-dd build
+xcrun simctl boot <UDID>; xcrun simctl install <UDID> /tmp/ly-sim-dd/Build/Products/Debug-iphonesimulator/Loopyard.app
+xcrun simctl launch <UDID> <bundle id> -serverAddress http://localhost:4143
+xcrun simctl io <UDID> screenshot /tmp/sim.png                # then Read it
+```
+
+Simulator.app (the window) may not be installed: there is no tapping. To
+drive the page, add a temporary Swift file that runs `Documents/drive.js` in
+the web view on screen (find it by hit-testing the window's centre; several
+web views are alive at once) and writes the answer to `drive.out`. Delete it
+afterwards and never commit it.
+
+The simulator does not show what the keyboard does to the page on a device.
+Keyboard and scroll-view behaviour must be tried on a TestFlight build before
+being called fixed (the native "document hold" passed on the simulator and
+failed on the phone).
+
+## From the record: what the server believed
+
+An agent's whole life is `~/.loopyard2/agents/<id>/log.jsonl` (find the id by
+`grep -l '"<name>"' ~/.loopyard2/agents/*/agent.json`). Each line is an entry:
+`k` is `out` (from Claude, `m` the stream-json message), `in` (sent to it),
+`taken`, `note`…, and `t` is when, in ms.
+
+Replay it through the same reader the server uses to see what the screens were
+told at any moment:
+
+```elixir
+# mix run --no-start /tmp/replay.exs
+alias Loopyard.Claude.Reader
+"~/.loopyard2/agents/<id>/log.jsonl" |> Path.expand() |> File.stream!()
+|> Stream.map(&Jason.decode!/1)
+|> Enum.reduce(%Reader{}, fn e, r ->
+  {r, ops} = Reader.read(r, e)
+  # e.g. count {:put, _} per minute (the spark), or Reader.going(r) at a time
+  r
+end)
+```
+
+Read what you see against the page's rules before calling it a bug: the spark
+is ten one-minute bars drawn **newest on the left** (`UI.Graph.spark/1`), and
+an agent whose turn is over with sub-agents or commands still going is at
+work (`status_words/1`, the turn bar's `busy`).

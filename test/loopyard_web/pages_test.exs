@@ -1419,6 +1419,30 @@ defmodule LoopyardWeb.PagesTest do
     eventually(fn -> not has_element?(view, "a[data-going]") end, "nothing going on any more")
   end
 
+  test "a turn over with a command still going is still at work: the turn bar says so and moves",
+       %{conn: conn} = ctx do
+    {agent, view, _html} = open_agent(conn, ctx, %{"name" => "bg"})
+    say(view, "bg please")
+    shows(view, "it runs in the background")
+
+    eventually(
+      fn -> Agents.status(Agents.get(agent.id)).phase == :ready end,
+      "the turn over"
+    )
+
+    eventually(
+      fn -> has_element?(view, "#working", "Working in the background") end,
+      "the turn bar saying it works on"
+    )
+
+    assert has_element?(view, "#working [data-working-beside]", "1 command")
+    assert has_element?(view, "#working .activity-now")
+    refute has_element?(view, "#working", "Ready")
+
+    :ok = Loopyard.Agents.stop(agent.id)
+    eventually(fn -> not has_element?(view, "#working .activity-now") end, "still once it ends")
+  end
+
   test "a watch link shows an agent and its tasks live, has nothing that writes, and can be ended",
        %{conn: conn} = ctx do
     {agent, owner, _html} = open_agent(conn, ctx, %{"name" => "shared"})

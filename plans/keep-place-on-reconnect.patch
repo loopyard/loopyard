@@ -1,0 +1,139 @@
+diff --git a/assets/js/app.js b/assets/js/app.js
+index f4de77c2..412426e6 100644
+--- a/assets/js/app.js
++++ b/assets/js/app.js
+@@ -11,6 +11,17 @@ const Hooks = {}
+ // Keeps the conversation at the bottom while new output arrives, unless the
+ // reader has scrolled up to look at something; then it keeps what is being
+ // read where it is, whatever is put in or taken out above it.
++// The conversations on the page, for saying where the reader was when the
++// page joins the server again (`params`, below). Taken once, as the link
++// goes (the socket closing, cleanly or not; a hook hears of a clean close
++// not at all): params are asked for at every join, a nested view's too, and
++// one asked after the page was drawn again said that place instead.
++const places = new Map()
++const place = () => {
++  for (const hook of places.values()) if (hook.left) return hook.left.id
++  return null
++}
++
+ Hooks.Scroll = {
+   mounted() {
+     const el = this.el
+@@ -98,6 +109,35 @@ Hooks.Scroll = {
+     }
+     this.edges = edges
+     this.rewatch = () => { clearTimeout(this.giveUp); this.asking = false; watch(true) }
++    // Where the reader is, for the server to open there again after the link
++    // goes (LoopyardWeb.AgentLive `place`): the first item showing at the
++    // top, and how far down the screen it stands. At the end, nothing.
++    this.place = () => {
++      if (this.pinned) return null
++      const top = el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).paddingTop)
++      for (const item of list()) {
++        if (item.offsetParent === null || !item.id) continue
++        const box = item.getBoundingClientRect()
++        if (box.bottom > top) return {id: item.id, node: item, y: box.top - el.getBoundingClientRect().top}
++      }
++      return null
++    }
++    // The place said as the link went, put back once the page is drawn
++    // again around it (a new element for the item, not the one it was
++    // read in): that item where it stood. Tried after every change to the
++    // page until then (`follow`), for a few seconds at most.
++    this.restore = () => {
++      const was = this.left
++      const item = was && document.getElementById(was.id)
++      if (!item || item === was.node) return false
++      this.left = null
++      this.pinned = false
++      el.scrollTop += item.getBoundingClientRect().top - el.getBoundingClientRect().top - was.y
++      this.mark()
++      seen()
++      return true
++    }
++    places.set(el, this)
+     // Away from the end, an arrow over the message box leads back to it; a
+     // page that stops short of the end is drawn again on it first.
+     // `data-fresh`: something came in below while the reader was away (not
+@@ -148,6 +188,7 @@ Hooks.Scroll = {
+     // an agent wrote.
+     const follow = () => {
+       queued = false
++      if (this.left && this.restore()) { this.below = below(); return }
+       // A change that left the page its height (a clock ticking on the
+       // working line, a count) moves nothing: snapped to the end on each
+       // tick, a hand scrolling slowly near the end jittered, and lost its
+@@ -202,8 +243,12 @@ Hooks.Scroll = {
+   updated() { this.mark() },
+   // Back after the link went: the page was drawn again from the server's
+   // newest window, and what an ask was waiting for will not come.
+-  reconnected() { this.rewatch() },
++  reconnected() {
++    if (this.left) setTimeout(() => { this.left = null }, 4000)
++    requestAnimationFrame(() => this.rewatch())
++  },
+   destroyed() {
++    places.delete(this.el)
+     this.observer.disconnect()
+     this.sized.disconnect()
+     this.edges.disconnect()
+@@ -867,11 +912,17 @@ const liveSocket = new LiveSocket("/live", Socket, {
+   // The app draws the page's columns as panes of their own (Hyperkit's
+   // split, whose pages talk over `shellBus`): the server leaves its copies
+   // empty (LoopyardWeb.Me).
+-  params: {_csrf_token: csrfToken, panes: !!window.shellBus},
++  // Asked again each time the page joins: after the link went, `place` is
++  // where the reader was, so the page opens there (the Scroll hook).
++  params: () => ({_csrf_token: csrfToken, panes: !!window.shellBus, place: place()}),
+   hooks: Hooks,
+   dom: {onBeforeElUpdated: (from, to) => { keepOnPatch(from, to); return true }}
+ })
+ 
++const leaving = () => { for (const hook of places.values()) hook.left ||= hook.place() }
++liveSocket.socket.onClose(leaving)
++liveSocket.socket.onError(leaving)
++
+ // A tab left in the background says what its agent is doing ("shop · Needs
+ // you"). LiveView puts a changed title on the next animation frame, and a tab
+ // nobody is looking at has none, so its title would wait until it is looked
+diff --git a/demo/__pycache__/scenes.cpython-314.pyc b/demo/__pycache__/scenes.cpython-314.pyc
+index 164887fc..1ee0c1da 100644
+Binary files a/demo/__pycache__/scenes.cpython-314.pyc and b/demo/__pycache__/scenes.cpython-314.pyc differ
+diff --git a/lib/loopyard_web/live/agent_live.ex b/lib/loopyard_web/live/agent_live.ex
+index 09872e6f..10311d1c 100644
+--- a/lib/loopyard_web/live/agent_live.ex
++++ b/lib/loopyard_web/live/agent_live.ex
+@@ -77,7 +77,10 @@ defmodule LoopyardWeb.AgentLive do
+             |> assign(alone: alone)
+             |> tail(
+               view.items,
+-              if(alone, do: length(view.items), else: opening(view.items, at(params)))
++              if(alone,
++                do: length(view.items),
++                else: opening(view.items, at(params) || place(socket))
++              )
+             )
+           end)
+           |> allow_upload(:files,
+@@ -269,6 +272,20 @@ defmodule LoopyardWeb.AgentLive do
+ 
+   defp at(_params), do: nil
+ 
++  # Back after the link went (the app back from the background, a restart):
++  # the page says which item was at the top of what was being read
++  # (app.js, the Scroll hook's `place`), and opens there, not on the end.
++  # A stack's id is its first step's.
++  defp place(socket) do
++    with true <- connected?(socket),
++         "i-" <> _ = item <- get_connect_params(socket)["place"],
++         true <- item =~ ~r/\A[A-Za-z0-9_-]+\z/ do
++      String.replace(item, ~r/\Ai-s-/, "i-")
++    else
++      _ -> nil
++    end
++  end
++
+   # Where the page starts to show the item at an address: just before it,
+   # unless the conversation's end already shows it.
+   defp opening(_items, nil), do: nil

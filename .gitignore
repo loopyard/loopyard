@@ -24,3 +24,6 @@ node_modules/
 /tmp/
 *.log
 erl_crash.dump
+
+# Python bytecode (demo/)
+__pycache__/
