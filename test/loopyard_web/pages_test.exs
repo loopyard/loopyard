@@ -852,6 +852,35 @@ defmodule LoopyardWeb.PagesTest do
     assert get(conn, "/agents/..%2F..%2Faccounts/artifacts/#{sha}").status == 404
   end
 
+  test "an agent's columns are pages of their own, for the app's split", %{conn: conn} = ctx do
+    {agent, view, _html} = open_agent(conn, ctx)
+
+    # The page names them: the agents to the left, its details to the right.
+    assert has_element?(view, ~s|aside[data-shell-sidebar][data-shell-pane="/agents"]|)
+    assert has_element?(view, ~s|aside[data-shell-inspector][data-shell-pane="/agents/#{agent.id}/side"]|)
+
+    # The details alone: the agent's settings, and no conversation.
+    say(view, "hello")
+    shows(view, "hello")
+    {:ok, side, html} = live(conn, ~p"/agents/#{agent.id}/side")
+    refute has_element?(side, "#composer")
+    refute html =~ "hello"
+    assert has_element?(side, "#side-account") or html =~ "Inference"
+  end
+
+  test "the agents' page, as the app's sidebar, lights the agent beside it", %{conn: conn} = ctx do
+    agent = agent(ctx)
+    {:ok, page, _html} = live(conn, ~p"/agents")
+    rail = find_live_child(page, "rail")
+    refute has_element?(rail, ~s|a[href="/agents/#{agent.id}"][aria-current=page]|)
+
+    rail |> element("#switcher-nav") |> render_hook("main_at", %{"path" => "/agents/#{agent.id}"})
+    assert has_element?(rail, ~s|a[href="/agents/#{agent.id}"][aria-current=page]|)
+    # Its rows still open beside it, never in the sidebar itself.
+    assert has_element?(rail, ~s|a[href="/agents/#{agent.id}"][data-shell="push"]|)
+    assert has_element?(rail, ~s|a#rail-home[data-shell="push"]|)
+  end
+
   test "a question is answered from its card, a permission from its buttons",
        %{conn: conn} = ctx do
     {_agent, view, _html} = open_agent(conn, ctx)

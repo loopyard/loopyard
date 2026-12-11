@@ -260,6 +260,11 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
   /* The column of agents folded: the window's lights and the toolbar's
    * first buttons stand where it was. */
   html.rail-folded.shell-toolbar.shell-page-title .drawn-title { padding-left: 15rem; }
+  /* The app's own sidebar (a split, Hyperkit 0.31) folded: the app says how
+   * much of the bar's leading edge is the window's. */
+  html.shell-sidebar-folded.shell-toolbar.shell-page-title .drawn-title {
+    padding-left: calc(var(--shell-inset-leading, 0px) + 0.75rem);
+  }
   .shell-toolbar .pt-bar {
     padding-top: var(--safe-top) !important;
     scroll-padding-top: var(--safe-top);
@@ -298,6 +303,19 @@ html.rail-folded [data-shell-sidebar] {
 @media (prefers-reduced-motion: reduce) {
   [data-shell-sidebar], [data-side] { transition: none !important; }
 }
+/* The app's wide window draws a column that is a page of its own
+ * (`data-shell-pane`) in the platform's split: this copy of it goes. */
+html.shell-panes [data-shell-sidebar][data-shell-pane],
+html.shell-panes [data-shell-inspector][data-shell-pane] { display: none !important; }
+/* And the page in that column: clear, so the window's own sidebar material
+ * shows through it, the column its whole width, under the toolbar. */
+html.shell-pane-sidebar,
+html.shell-pane-sidebar body,
+html.shell-pane-sidebar .page-shade,
+html.shell-pane-sidebar aside,
+html.shell-pane-sidebar nav .sticky { background: transparent !important; }
+html.shell-pane-sidebar aside { width: 100%; }
+html.shell-pane-sidebar main { display: none !important; }
 
 /* WHAT CLAUDE WRITES. One size with the rest of the conversation: prose is
  * body, a heading steps up to lead at most, code is literal at meta. Words

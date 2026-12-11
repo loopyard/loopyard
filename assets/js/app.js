@@ -237,7 +237,22 @@ addEventListener("drop", e => {
   if (!files.length) return
   const here = document.querySelector(`#composer[data-agent="${CSS.escape(agent)}"]`)
   if (here) here.dispatchEvent(new CustomEvent("loopyard:files", {detail: files}))
+  // The app's sidebar is a page of its own beside the main one: the files
+  // go to it over the app's bus, and the row takes it to the agent.
+  else if (document.documentElement.classList.contains("shell-pane-sidebar") && window.shellBus) {
+    window.shellBus.post("main", "files", {agent, files})
+    row.click()
+  }
   else { carried = {agent, files}; row.click() }
+})
+// Files that came from the sidebar beside this page (above): taken as if
+// dropped here, by the agent's box now or once the page has gone to it.
+addEventListener("shell:message", e => {
+  const {name, detail} = e.detail || {}
+  if (name !== "files" || !detail?.agent || !detail.files?.length) return
+  const here = document.querySelector(`#composer[data-agent="${CSS.escape(detail.agent)}"]`)
+  if (here) here.dispatchEvent(new CustomEvent("loopyard:files", {detail: detail.files}))
+  else carried = {agent: detail.agent, files: detail.files}
 })
 
 // A sheet that is done closes itself (the server says when): its link back
@@ -843,6 +858,23 @@ const play = kind => {
 }
 // What Claude is waiting on is held over the message box only while its own
 // card is out of sight: with the card on screen the pin would say it twice.
+// The agents as the app's sidebar, beside the main screen: the app says
+// where that screen is whenever it moves, and the server lights its row.
+Hooks.MainPane = {
+  mounted() {
+    this.on = e => {
+      const {from, name, detail} = e.detail || {}
+      if (from !== "shell" || name !== "main" || !detail?.url) return
+      try { this.pushEvent("main_at", {path: new URL(detail.url).pathname}) } catch (_) {}
+    }
+    addEventListener("shell:message", this.on)
+    // Said before this page was listening: the last word stands.
+    const last = window.shellBus?.last?.main
+    if (last) this.on({detail: last})
+  },
+  destroyed() { removeEventListener("shell:message", this.on) },
+}
+
 Hooks.Asks = {
   mounted() {
     this.seen = new Set()

@@ -67,8 +67,10 @@ defmodule LoopyardWeb.AgentLive do
             # The app opens a turn or a picture as a sheet: a page of its own
             # that shows only that. The conversation it would lie over is not
             # drawn there, only counted, until the page is led somewhere else.
+            # The right column alone (`:side`) draws no conversation at all.
             alone =
-              socket.assigns.live_action in [:turn, :picture] and LoopyardWeb.Shell.app?(socket)
+              socket.assigns.live_action == :side or
+                (socket.assigns.live_action in [:turn, :picture] and LoopyardWeb.Shell.app?(socket))
 
             socket
             |> assign(alone: alone)
@@ -124,7 +126,7 @@ defmodule LoopyardWeb.AgentLive do
     # render: a stream drawn again keeps what was put in it before.)
     socket =
       cond do
-        socket.assigns.alone and socket.assigns.live_action not in [:turn, :picture] ->
+        socket.assigns.alone and socket.assigns.live_action not in [:turn, :picture, :side] ->
           items = Agents.view(socket.assigns.id).items
           socket |> assign(alone: false) |> tail(items, opening(items, at))
 
@@ -853,6 +855,35 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   @impl true
+  # The right column as a page of its own: what the agent page's column
+  # shows, and nothing else, for the app's split to stand beside it.
+  def render(%{live_action: :side} = assigns) do
+    ~H"""
+    <meta name="shell:title" content={@agent.name} />
+    <div class="page-shade h-page overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top dark:bg-brand-ink-raised">
+      <.about
+        at="side"
+        socket={@socket}
+        id={@id}
+        agent={@agent}
+        accounts={@accounts}
+        status={@status}
+        models={@models}
+        model_now={@model_now}
+        effort_now={@effort_now}
+        going={@going}
+        spent={@spent}
+        links={@links}
+        ports={@ports}
+        origin={@origin}
+        watch_url={@watch_url}
+        open={@open}
+        editing={@editing}
+      />
+    </div>
+    """
+  end
+
   def render(assigns) do
     ~H"""
     <%!-- The native app's bar says the agent's name alone; its state is in
@@ -865,6 +896,7 @@ defmodule LoopyardWeb.AgentLive do
       current={@id}
       add_label="New agent"
       present={@live_action in [:turn, :picture] && "sheet"}
+      side_pane={~p"/agents/#{@id}/side"}
       drop={!@alone && @uploads.files.ref}
       back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/agents"}
       back_label={if @live_action == :chat, do: "Open in Loopyard", else: "Agents"}

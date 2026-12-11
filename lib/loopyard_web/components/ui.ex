@@ -324,8 +324,13 @@ defmodule LoopyardWeb.UI do
       aria-label="Agents"
       phx-click={Phoenix.LiveView.JS.toggle_class("rail-folded", to: "html")}
     ></button>
+    <%!-- `data-shell-pane`: the column is also a page of its own, the
+    agents (`/agents`). The app's wide window shows that page in the
+    platform's split, which a person can resize and fold, and this copy
+    goes (`html.shell-panes`, app.css). --%>
     <aside
       data-shell-sidebar
+      data-shell-pane="/agents"
       class="hidden w-72 flex-none bg-brand-paper-shade md:flex dark:bg-brand-ink-raised"
     >
       <%!-- As wide as the column whatever the column is, and the part that
@@ -382,6 +387,11 @@ defmodule LoopyardWeb.UI do
       "how the native app shows the page (`data-shell-present`): a `sheet`'s way back closes it; a `push` page a sheet's flow lands on is pushed over the screen beneath"
 
   slot :side, doc: "a column on the right, on a wide screen: about what is in the middle"
+
+  attr :side_pane, :string,
+    default: nil,
+    doc:
+      "the right column as a page of its own: the app's wide window shows that page in its split instead (`data-shell-pane`)"
 
   slot :detail,
     doc: "one thing from the middle, opened: laid over the whole page"
@@ -594,6 +604,7 @@ defmodule LoopyardWeb.UI do
         :if={@side != [] and @detail == []}
         data-side
         data-shell-inspector
+        data-shell-pane={@side_pane}
         class="hidden w-80 flex-none bg-brand-paper-shade xl:flex dark:bg-brand-ink-raised"
       >
         <%!-- As wide as the column whatever the column is, and the part that

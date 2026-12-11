@@ -28,7 +28,7 @@ defmodule LoopyardWeb.RailLive do
     {:ok,
      socket
      |> assign(active: session["active"], current: session["current"], me: me)
-     |> assign(switcher: session["switcher"] == true)
+     |> assign(switcher: session["switcher"] == true, pane: false)
      |> assign(people: Presence.people(), order: order(me))
      |> refresh(), layout: false}
   end
@@ -80,6 +80,20 @@ defmodule LoopyardWeb.RailLive do
   # A change worth hearing is sent to the browser, which plays it if sound is
   # on there (the Sound hook). Nothing is played for what was already so.
   @impl true
+  # The switcher as the app's sidebar: where the main screen beside it is.
+  # Its rows keep opening there (`pane`), never in the sidebar itself.
+  def handle_event("main_at", %{"path" => path}, socket) when is_binary(path) do
+    {current, active} =
+      case String.split(path, "/", trim: true) do
+        ["agents", "new" | _] -> {nil, "new"}
+        ["agents", id | _] -> {id, nil}
+        [] -> {nil, "agents"}
+        [place | _] -> {nil, place}
+      end
+
+    {:noreply, socket |> assign(pane: true, current: current, active: active) |> machine()}
+  end
+
   # How the agents are listed is this person's choice, kept between visits.
   def handle_event("order", %{"by" => by}, socket) when by in ["attention", "groups"] do
     if socket.assigns.me, do: Loopyard.Settings.put(order_key(socket.assigns.me), by)
@@ -124,7 +138,15 @@ defmodule LoopyardWeb.RailLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <nav aria-label="Agents" class="flex flex-1 flex-col px-2">
+    <%!-- As the app's sidebar beside the main screen (the switcher's page
+    in the split), the app says where that screen is (`MainPane`), and the
+    row for it is lit. --%>
+    <nav
+      aria-label="Agents"
+      class="flex flex-1 flex-col px-2"
+      id={if @switcher, do: "switcher-nav"}
+      phx-hook={if @switcher, do: "MainPane"}
+    >
       <%!-- The column is the agents alone, on every page, so it does not
       change from one page to the next: how they are listed and a new one up
       top, and at the foot what is true everywhere (the week, the places,
@@ -138,7 +160,7 @@ defmodule LoopyardWeb.RailLive do
         working={Enum.count(@statuses, fn {_id, st} -> st[:phase] == :working end)}
         waiting={Enum.count(@statuses, fn {_id, st} -> st[:waiting] == true end)}
         accounts={@accounts}
-        beside={@current != nil}
+        beside={@current != nil and not @pane}
       />
       <.rail_head switcher={@switcher}>
         <.segmented
@@ -153,7 +175,7 @@ defmodule LoopyardWeb.RailLive do
         sections={listed(@order, @agents, @statuses)}
         statuses={@statuses}
         current={@current}
-        beside={@current != nil}
+        beside={@current != nil and not @pane}
         add={@order == "groups"}
       />
       <.rail_foot

@@ -64,6 +64,9 @@ defmodule LoopyardWeb.Router do
       live "/agents/new", AgentsLive, :new
       live "/agents/:id", AgentLive, :show
       live "/agents/:id/chat", AgentLive, :chat
+      # The right column alone: the app's wide window shows it as the
+      # split's inspector beside the agent (`data-shell-pane`).
+      live "/agents/:id/side", AgentLive, :side
       live "/agents/:id/process", ProcessLive, :show
       live "/agents/:id/files", FilesLive, :show
       live "/agents/:id/items/:item", ItemLive, :show
