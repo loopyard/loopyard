@@ -729,9 +729,12 @@ Hooks.Copy = {
 Hooks.ShareLink = {
   mounted() {
     this.el.addEventListener("click", async () => {
-      const url = this.el.dataset.url
+      // A link that is not a web address (the app's own) goes as text
+      // (`data-text`): a share sheet takes only web addresses as links.
+      const text = this.el.dataset.text
+      const url = this.el.dataset.url || text
       if (navigator.share) {
-        try { await navigator.share({url}) } catch (_e) {}
+        try { await navigator.share(text != null ? {text} : {url}) } catch (_e) {}
         return
       }
       try {

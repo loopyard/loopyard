@@ -99,6 +99,26 @@ defmodule LoopyardWeb.ConnectTest do
     assert redirected_to(get(app, "/join/#{code}")) == "/welcome"
   end
 
+  test "adding the app is two steps: the code with its link under it, then Allow; the app can share the link" do
+    listening_on_network()
+    {:ok, view, _html} = live(conn(), "/people/devices/new")
+    assert render(view) =~ "Connect the Loopyard app on another device"
+    assert has_element?(view, ~s(#add-needs-app a[href="https://loopyard.ai/apps"]))
+    assert view |> element("#add-steps") |> render() |> String.split("<li") |> length() == 3
+    # A browser has no share sheet worth offering for the app's own link.
+    refute has_element?(view, "#add-app-share")
+
+    app =
+      Plug.Conn.put_req_header(conn(), "user-agent", "Mozilla/5.0 (Macintosh) LoopyardShell/99")
+
+    {:ok, view, _html} = live(app, "/people/devices/new")
+    assert has_element?(view, "#add-app-qr svg")
+    assert has_element?(view, "button#add-app-copy")
+    assert has_element?(view, ~s(button#add-app-share[data-text^="loopyard://connect"]))
+    # In the app there is no button to open it in the app.
+    refute has_element?(view, "#add-app-open")
+  end
+
   test "the app's asking is heard on Add a device, even when it asked before the page was opened" do
     listening_on_network()
 

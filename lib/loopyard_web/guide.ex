@@ -42,7 +42,9 @@ defmodule LoopyardWeb.Guide do
 
         https = Application.get_env(:loopyard, :port)
         host = conn.host |> bracket()
-        html = LoopyardWeb.GuideHTML.page(%{
+
+        html =
+          LoopyardWeb.GuideHTML.page(%{
             url: "https://#{host}:#{https}/join/#{code}",
             host: host,
             name: LoopyardWeb.Flow.name()

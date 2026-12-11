@@ -235,8 +235,8 @@ defmodule LoopyardWeb.AddDeviceLive do
 
   defp now(%{with: :app} = assigns) do
     cond do
-      assigns.used -> 4
-      assigns.opened || assigns.asking != [] -> 3
+      assigns.used -> 3
+      assigns.opened || assigns.asking != [] -> 2
       true -> nil
     end
   end
@@ -303,34 +303,21 @@ defmodule LoopyardWeb.AddDeviceLive do
           <div :if={@with == :app}>
             <.unreachable :if={!@app_link} name={@name} app />
             <Flow.steps :if={@app_link} id="add-steps">
-              <Flow.step n={1} now={@now} title="Get the Loopyard app on the other device">
-                <a
-                  href="https://loopyard.ai/apps"
-                  target="_blank"
-                  rel="noopener"
-                  class={[button_class(:plain), "mt-2"]}
-                >
-                  Get the app
-                </a>
-                <p class="pt-3">Already has it? Go on to step 2.</p>
-              </Flow.step>
-              <Flow.step n={2} now={@now} title={"Open #{@name} in the app"}>
+              <Flow.step n={1} now={@now} title="Connect the Loopyard app on another device">
                 <Flow.handoff
                   id="add-app"
                   link={@app_link}
                   label={"QR code that opens #{@name} in the Loopyard app"}
                   spent={@used != nil}
                   open={!@app? && "Open in the app on this device"}
+                  share={@app?}
                 >
-                  <:phone>
-                    Point its camera at this code and tap the link it shows. Or, in the app, choose
-                    Scan QR Code.
-                  </:phone>
-                  <:computer>
-                    Copy the link, send it to that computer (Messages, AirDrop or email), and open it
-                    there. If it arrives as plain text, paste it into Safari's address bar.
-                  </:computer>
+                  Scan this code with the other device, or send it the link.
                 </Flow.handoff>
+                <p id="add-needs-app" class="pt-3">
+                  It needs the Loopyard app:
+                  <.text_link href="https://loopyard.ai/apps" target="_blank" rel="noopener">get the app</.text_link>
+                </p>
                 <Flow.problem
                   :if={@expired && !@used}
                   id="add-expired"
@@ -339,7 +326,7 @@ defmodule LoopyardWeb.AddDeviceLive do
                   <p>It still opens {@name} in the app, but a fresh one is quicker to allow.</p>
                   <.button kind={:primary} phx-click="again">Show a new code</.button>
                 </Flow.problem>
-                <p id="add-key" class="pt-6">
+                <p id="add-key" class="pt-3">
                   The app asks before it connects. Check the key it shows ends <span class="literal font-semibold text-neutral-900 dark:text-white">…{Loopyard.ServerKey.tail()}</span>, then choose Connect.
                 </p>
                 <p :if={!@remote?} id="add-local" class="pt-3">
@@ -348,7 +335,7 @@ defmodule LoopyardWeb.AddDeviceLive do
                   first.
                 </p>
               </Flow.step>
-              <Flow.step n={3} now={@now} title="Allow it here">
+              <Flow.step n={2} now={@now} title="Allow it here">
                 The app shows six digits. They appear here too: check they match, then press Allow.
                 <p :if={@opened && @asking == [] && !@used} id="add-opened" class="pt-3 font-semibold">
                   Opened on {@opened}. Waiting for its code…
@@ -369,13 +356,9 @@ defmodule LoopyardWeb.AddDeviceLive do
                   label="QR code of the sign-in link"
                   spent={@spent?}
                 >
-                  <:phone>Point its camera at this code and tap the link it shows.</:phone>
-                  <:computer>
-                    Copy the link, send it to that computer (Messages, AirDrop or email), and open it
-                    in a browser there.
-                  </:computer>
+                  Scan this code with the other device, or send it the link to open in a browser.
                 </Flow.handoff>
-                <p :if={!@spent?} class="pt-6">
+                <p :if={!@spent?} class="pt-3">
                   The link signs nobody in by itself: you allow the device in step {if @warns?,
                     do: 3,
                     else: 2}. It works for ten minutes.

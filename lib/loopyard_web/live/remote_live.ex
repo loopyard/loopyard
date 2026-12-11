@@ -27,7 +27,15 @@ defmodule LoopyardWeb.RemoteLive do
      |> assign(owner?: People.owner?(socket.assigns.person))
      |> assign(app?: LoopyardWeb.Shell.app?(socket))
      |> assign(switch: nil, store: nil, plans: [], buying: nil, bought: nil, refused: nil)
+     |> assign(closing: false, word: "", through?: false)
      |> load()}
+  end
+
+  # Whether this page itself came through the relay: turning remote access
+  # off then cuts off whoever is doing it, with no way back from there.
+  @impl true
+  def handle_params(_params, uri, socket) do
+    {:noreply, assign(socket, through?: Remote.relayed?(URI.parse(uri).host))}
   end
 
   # In the app, signed in on this network: the link that moves it to the
@@ -131,12 +139,39 @@ defmodule LoopyardWeb.RemoteLive do
       when status in ~w(cancelled pending failed none),
       do: {:noreply, assign(socket, buying: nil, bought: status)}
 
-  def handle_event("off", _params, %{assigns: %{owner?: true}} = socket) do
-    Remote.turn_off()
-    {:noreply, load(socket)}
+  # Turning it off while devices are using it is asked about first: it
+  # cannot be undone from away. Not connected, there is nothing to lose.
+  def handle_event("off", _params, %{assigns: %{owner?: true, closing: false}} = socket) do
+    if stage(socket.assigns.config, socket.assigns.status) == :on do
+      {:noreply, assign(socket, closing: true, word: "")}
+    else
+      Remote.turn_off()
+      {:noreply, load(socket)}
+    end
+  end
+
+  def handle_event("keep", _params, socket),
+    do: {:noreply, assign(socket, closing: false, word: "")}
+
+  def handle_event("off-typed", %{"word" => word}, socket),
+    do: {:noreply, assign(socket, word: word)}
+
+  # Through the relay, the word has to be typed: whoever does this is
+  # cutting off the device in their hand.
+  def handle_event("off-confirmed", params, %{assigns: %{owner?: true, closing: true}} = socket) do
+    if not socket.assigns.through? or sure?(params["word"]) do
+      Remote.turn_off()
+      {:noreply, socket |> assign(closing: false, word: "") |> load()}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  @word "disconnect"
+  defp sure_word, do: @word
+  defp sure?(word), do: is_binary(word) and String.downcase(String.trim(word)) == @word
 
   defp typed(params), do: Map.take(params, ~w(name relay key))
 
@@ -381,9 +416,9 @@ defmodule LoopyardWeb.RemoteLive do
           id="remote-browsers"
           class="border-t border-black/10 pt-6 dark:border-white/10"
         >
-          <p class="text-body font-semibold">In a web browser</p>
+          <p class="text-body font-semibold">In a web browser: coming soon</p>
           <p class={["pt-1 text-meta", quiet_class()]}>
-            Not yet. A browser cannot check it is really talking to {@name} the way the app does, so away from home it is the app for now. <a
+            Away from home it is the Loopyard app for now. A browser cannot yet check it is really talking to {@name} the way the app does. <a
               href="mailto:support@loopyard.ai?subject=Remote%20access%20in%20a%20browser"
               class="underline"
             >Tell us you want it</a>.
@@ -408,18 +443,50 @@ defmodule LoopyardWeb.RemoteLive do
           id="remote-turn-off"
           class="border-t border-black/10 pt-6 dark:border-white/10"
         >
-          <p class="text-body font-semibold">Turn off remote access</p>
-          <p class={["pt-1 text-meta", quiet_class()]}>
-            Devices away from {@name}'s network stop reaching it. On its own network nothing changes.
-          </p>
-          <.button
-            id="remote-off-button"
-            class="mt-3"
-            phx-click="off"
-            data-confirm={"Turn remote access off? Devices away from #{@name}'s network stop reaching it."}
+          <div :if={!@closing}>
+            <p class="text-body font-semibold">Turn off remote access</p>
+            <p class={["pt-1 text-meta", quiet_class()]}>
+              Devices away from {@name}'s network stop reaching it. On its own network nothing changes.
+            </p>
+            <.button id="remote-off-button" class="mt-3" phx-click="off">Turn off</.button>
+          </div>
+          <form
+            :if={@closing}
+            id="remote-off-confirm"
+            phx-submit="off-confirmed"
+            phx-change="off-typed"
+            class={["space-y-3 rounded-xl p-4", inset_class()]}
           >
-            Turn off
-          </.button>
+            <p class="text-body font-semibold">
+              {if @through?,
+                do: "This disconnects the device you are holding",
+                else: "Turn off remote access?"}
+            </p>
+            <p :if={@through?} id="remote-off-here" class="text-body">
+              You are reaching {@name} through remote access right now. Off, this device and every other one away from {@name}'s network are cut off at once. It can only be turned on again at {@name} itself, or on its network.
+            </p>
+            <p :if={!@through?} class="text-body">
+              Every device away from {@name}'s network is cut off at once. It can only be turned on again here, or on {@name}'s network.
+            </p>
+            <.field :if={@through?} label={"Type #{sure_word()} to turn it off"}>
+              <.input
+                name="word"
+                value={@word}
+                literal
+                autocomplete="off"
+                autocapitalize="off"
+                aria-label={"Type #{sure_word()}"}
+              />
+            </.field>
+            <div class="flex flex-wrap gap-3">
+              <.button type="button" kind={:primary} id="remote-keep" phx-click="keep">
+                Keep it on
+              </.button>
+              <.button type="submit" id="remote-off-sure" disabled={@through? and not sure?(@word)}>
+                Turn off
+              </.button>
+            </div>
+          </form>
         </section>
       </div>
     </.shell>

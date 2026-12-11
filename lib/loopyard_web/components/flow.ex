@@ -16,7 +16,9 @@ defmodule LoopyardWeb.Flow do
   use Phoenix.Component
 
   import LoopyardWeb.UI, only: [button_class: 1]
-  import LoopyardWeb.UI.Look, only: [quiet_class: 0, faint_class: 0, lamp_class: 1, inset_class: 0]
+
+  import LoopyardWeb.UI.Look,
+    only: [quiet_class: 0, faint_class: 0, lamp_class: 1, inset_class: 0]
 
   @doc "What this Loopyard is called: the name its owner gave the computer it runs on."
   def name, do: Loopyard.Machines.local().name
@@ -34,7 +36,10 @@ defmodule LoopyardWeb.Flow do
     ~H"""
     <main id={@id} class="flex min-h-dvh items-center justify-center">
       <div class={column_class(@wide)}>
-        <Brand.logo mark_class="h-8 w-8 flex-none" wordmark_class="text-title font-semibold tracking-tight" />
+        <Brand.logo
+          mark_class="h-8 w-8 flex-none"
+          wordmark_class="text-title font-semibold tracking-tight"
+        />
         {render_slot(@inner_block)}
       </div>
     </main>
@@ -142,7 +147,11 @@ defmodule LoopyardWeb.Flow do
   end
 
   attr :link, :string, default: nil, doc: "what the code says; none draws its empty place"
-  attr :label, :string, required: true, doc: "what scanning it does, for a reader who cannot see it"
+
+  attr :label, :string,
+    required: true,
+    doc: "what scanning it does, for a reader who cannot see it"
+
   attr :id, :string, default: nil
   attr :spent, :boolean, default: false, doc: "it no longer works: faded"
   attr :class, :any, default: "w-44"
@@ -170,44 +179,55 @@ defmodule LoopyardWeb.Flow do
   attr :label, :string, required: true, doc: "the code's, for a reader who cannot see it"
   attr :id, :string, required: true
   attr :spent, :boolean, default: false
-  attr :open, :string, default: nil, doc: "what the button that opens the link here says; none, no button"
-  slot :phone, required: true, doc: "what to do with a phone's or tablet's camera"
-  slot :computer, required: true, doc: "what to do on a computer, which has no camera to point"
+
+  attr :open, :string,
+    default: nil,
+    doc: "what the button that opens the link here says; none, no button"
+
+  attr :share, :boolean,
+    default: false,
+    doc:
+      "offer the system's share sheet (AirDrop, Messages) for the link: in the app, which has one"
+
+  slot :inner_block, required: true, doc: "one line: what to do with the code and the link"
 
   @doc """
-  A link for another device, every way it can get there: a code for a
-  camera, and the link itself to copy and send to a computer, which cannot
-  scan. Nothing here assumes what the other device is.
+  A link for another device: its code, and under the code the link itself
+  to copy or share. One line says what to do with them. Nothing here
+  assumes what the other device is: a phone may be sent the link, and a
+  computer may be shown the code.
   """
   def handoff(assigns) do
     ~H"""
-    <div id={@id} class={["divide-y divide-black/10 pt-3 dark:divide-white/10", @spent && "pointer-events-none"]}>
-      <div class="flex flex-wrap items-center gap-x-6 gap-y-4 pb-6">
-        <.qr id={@id <> "-qr"} link={@link} label={@label} spent={@spent} />
-        <div class="min-w-0 flex-1 basis-48">
-          <p class="font-semibold text-neutral-900 dark:text-white">A phone or tablet</p>
-          <p class="pt-1">{render_slot(@phone)}</p>
-        </div>
+    <div id={@id} class={["pt-3", @spent && "pointer-events-none"]}>
+      <.qr id={@id <> "-qr"} link={@link} label={@label} spent={@spent} />
+      <div class={["flex flex-wrap gap-3 pt-3", @spent && "opacity-25"]}>
+        <button
+          id={@id <> "-copy"}
+          type="button"
+          phx-hook="Copy"
+          data-text={@link}
+          disabled={@link == nil}
+          class={button_class(:plain)}
+        >
+          Copy the link
+        </button>
+        <button
+          :if={@share}
+          id={@id <> "-share"}
+          type="button"
+          phx-hook="ShareLink"
+          data-text={@link}
+          disabled={@link == nil}
+          class={button_class(:plain)}
+        >
+          Share the link
+        </button>
+        <a :if={@open && @link} id={@id <> "-open"} href={@link} class={button_class(:plain)}>
+          {@open}
+        </a>
       </div>
-      <div class={["pt-6", @spent && "opacity-25"]}>
-        <p class="font-semibold text-neutral-900 dark:text-white">A computer</p>
-        <p class="pt-1">{render_slot(@computer)}</p>
-        <div class="flex flex-wrap gap-3 pt-3">
-          <button
-            id={@id <> "-copy"}
-            type="button"
-            phx-hook="Copy"
-            data-text={@link}
-            disabled={@link == nil}
-            class={button_class(:plain)}
-          >
-            Copy the link
-          </button>
-          <a :if={@open && @link} id={@id <> "-open"} href={@link} class={button_class(:plain)}>
-            {@open}
-          </a>
-        </div>
-      </div>
+      <p class={["pt-3", @spent && "opacity-25"]}>{render_slot(@inner_block)}</p>
     </div>
     """
   end

@@ -38,12 +38,14 @@ and Remote access. Nothing else adds a device. `/connect` redirects to it.
 
 ### 2. The app (`/people/devices/new`)
 
-1. Get the Loopyard app on the other device.
-2. Open the Loopyard in it: a code for a camera, the link to copy for a
-   computer, a button for this device. The app asks before connecting and
-   shows the end of the key; the page shows the same ending.
-3. Allow it here: the app shows six digits, the page shows them beside
-   Allow.
+1. Connect the Loopyard app on another device: one code, and under it the
+   link to copy (in the app, to share as well: the system's share sheet).
+   One line says what to do: scan the code, or send the link. Nothing asks
+   whether the other device is a phone or a computer. A line under it says
+   it needs the app, with where to get it. The app asks before connecting
+   and shows the end of the key; the page shows the same ending.
+2. Allow it here: the app shows six digits, the page shows them beside
+   Allow, with Not mine.
 
 The link is `loopyard://connect` with the address and the key. The address
 is the relay's when remote access is on, else this network's. The app keeps
@@ -97,6 +99,7 @@ Get the app with the button to launch by hand.
 | Remote access | Relay not answering, or not found | Says which; keeps trying by itself |
 | Remote access | No place on the relay yet | The key to send, and to whom |
 | Remote access | Name taken or refused, wrong relay key | Turn off, turn on with another |
+| Remote access | Turning it off while it is on | Asked first: what is cut off, and that it can only go on again at the computer or on its network. Through the relay it is the device in hand that is cut off, and the word "disconnect" is typed. Keep it on is the filled button |
 | The app | The key at the address is not the one it knows | The app refuses and shows both endings (apps repo) |
 
 ## The parts

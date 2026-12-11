@@ -145,7 +145,7 @@ defmodule LoopyardWeb.UI.Look do
     """
   end
 
-  attr :rest, :global, include: ~w(navigate patch href)
+  attr :rest, :global, include: ~w(navigate patch href target rel)
   slot :inner_block, required: true
 
   @doc "A link inside a sentence."

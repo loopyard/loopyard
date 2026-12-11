@@ -152,7 +152,12 @@ defmodule Loopyard.CLITest do
     assert said =~ "Records   " <> Loopyard.home()
     assert said =~ ~r/ help\b/
     assert said =~ ~r/signed in.*\n.* open\b/
-    assert Enum.all?(String.split(said, "\n"), &(String.length(&1) <= 75 or &1 =~ Loopyard.home()))
+
+    assert Enum.all?(
+             String.split(said, "\n"),
+             &(String.length(&1) <= 75 or &1 =~ Loopyard.home())
+           )
+
     assert said =~ "server stop"
   end
 end

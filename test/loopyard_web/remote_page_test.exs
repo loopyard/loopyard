@@ -180,7 +180,28 @@ defmodule LoopyardWeb.RemotePageTest do
     {:ok, _settings, html} = live(signed_in("owner"), "/settings")
     assert html =~ "Remote access"
 
+    # Through the relay, turning it off cuts off whoever does it: the page
+    # says so, and it takes typing the word.
+    {:ok, away, _html} = live(signed_in("owner"), "https://studio.localhost:#{@public}/remote")
+    away |> element("#remote-off-button") |> render_click()
+    assert has_element?(away, "#remote-off-here")
+    assert has_element?(away, "#remote-off-sure[disabled]")
+    away |> form("#remote-off-confirm", %{"word" => "disconnect"}) |> render_change()
+    refute has_element?(away, "#remote-off-sure[disabled]")
+    # The word is checked where it counts, not only by the button.
+    render_submit(away, "off-confirmed", %{"word" => "nope"})
+    assert Remote.status() != nil
+
+    # On and in use: turning it off is asked about, and can be backed out of.
     view |> element("#remote-off-button") |> render_click()
+    assert Remote.status() != nil
+    assert has_element?(view, "#remote-off-confirm")
+    view |> element("#remote-keep") |> render_click()
+    assert Remote.status() != nil
+    refute has_element?(view, "#remote-off-confirm")
+
+    view |> element("#remote-off-button") |> render_click()
+    view |> form("#remote-off-confirm") |> render_submit()
     assert Remote.status() == nil
     assert has_element?(view, "#remote-on")
   end

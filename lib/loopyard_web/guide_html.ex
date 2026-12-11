@@ -72,7 +72,12 @@ defmodule LoopyardWeb.GuideHTML do
         knows, so the browser cannot vouch for it. The connection is still encrypted.
       </p>
 
-      <a id="guide-continue" href={@url} rel="noreferrer" class={[button_class(:primary), "mt-6 w-full"]}>
+      <a
+        id="guide-continue"
+        href={@url}
+        rel="noreferrer"
+        class={[button_class(:primary), "mt-6 w-full"]}
+      >
         Continue to the warning
       </a>
 
