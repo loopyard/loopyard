@@ -544,10 +544,18 @@ defmodule LoopyardWeb.AgentsLive do
       <%!-- Home: each thing Loopyard has, drawn so it is known at a
       glance, each heading opening the whole of it. --%>
       <div :if={@fleet} id="home-summaries" class="space-y-12 pb-6">
+        <.home_cards
+          :if={@accounts != []}
+          fleet={@fleet}
+          remote={@remote}
+          devices={@devices}
+          ports={@ports}
+        />
         <.home_agents :if={@accounts != []} fleet={@fleet} people={@people} me={assigns[:me]} />
         <.home_inference :if={@accounts != []} fleet={@fleet} />
-        <.home_machines :if={@accounts != [] and @fleet.machines != []} fleet={@fleet} />
+        <.home_machines :if={@accounts != [] and length(@fleet.machines) > 1} fleet={@fleet} />
         <.home_reach remote={@remote} devices={@devices} ports={@ports} />
+        <.home_grow :if={@accounts != []} />
       </div>
       <.fleet_advice :if={@fleet && @agents != []} id="home-advice" fleet={@fleet} />
     </.shell>

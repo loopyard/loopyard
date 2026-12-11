@@ -125,6 +125,14 @@ defmodule LoopyardWeb.UI.Graph do
   def shade(:rest), do: "bg-neutral-400/60 dark:bg-neutral-500/60"
   def shade(n), do: shade(rem(n, 4))
 
+  @doc "The shades on a coloured card: white, thinning."
+  def white_shade(0), do: "bg-white"
+  def white_shade(1), do: "bg-white/70"
+  def white_shade(2), do: "bg-white/45"
+  def white_shade(3), do: "bg-white/30"
+  def white_shade(:rest), do: "bg-white/15"
+  def white_shade(n), do: white_shade(rem(n, 4))
+
   @doc "The same shade as a line's ink, for rings."
   def stroke_shade(0), do: "stroke-brand-iris dark:stroke-brand-iris-bright"
   def stroke_shade(1), do: "stroke-brand-iris/70 dark:stroke-brand-iris-bright/70"
@@ -144,6 +152,7 @@ defmodule LoopyardWeb.UI.Graph do
 
   attr :label, :string, required: true
   attr :class, :any, default: "h-5 w-full"
+  attr :on_colour, :boolean, default: false, doc: "drawn on a coloured card: white shades"
 
   @doc """
   All the inference at once: a bar for each stretch of time, newest at the
@@ -177,13 +186,20 @@ defmodule LoopyardWeb.UI.Graph do
       >
         <span
           :if={Enum.all?(col, fn {_, h} -> h <= 0 end)}
-          class="block h-[2px] flex-none bg-black/10 dark:bg-white/15"
+          class={[
+            "block h-[2px] flex-none",
+            if(@on_colour, do: "bg-white/20", else: "bg-black/10 dark:bg-white/15")
+          ]}
         ></span>
         <span
           :for={{i, h} <- col}
           :if={h > 0}
           title={Enum.at(@names, i)}
-          class={["block flex-none", shade(if(@keys, do: Enum.at(@keys, i), else: i))]}
+          class={[
+            "block flex-none",
+            (@on_colour && white_shade(if(@keys, do: Enum.at(@keys, i), else: i))) ||
+              shade(if(@keys, do: Enum.at(@keys, i), else: i))
+          ]}
           style={"height: #{Float.round(h * 100, 1)}%"}
         ></span>
       </span>

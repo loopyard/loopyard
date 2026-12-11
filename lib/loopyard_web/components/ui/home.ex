@@ -48,6 +48,218 @@ defmodule LoopyardWeb.UI.Home do
   end
 
   attr :fleet, :map, required: true
+  attr :remote, :any, required: true
+  attr :devices, :list, required: true
+  attr :ports, :integer, default: 0
+
+  @doc """
+  The fleet at a glance, as the system's apps lead their home: a row of
+  large cards, each a picture in colour of one part of it, its name and
+  one figure over it, the whole card the way in. On a phone they slide.
+  """
+  def home_cards(assigns) do
+    agents = assigns.fleet.agents
+    tone = fn row -> row.status |> status_words() |> elem(1) end
+    busy = agents |> Enum.filter(&(&1.spent.day > 0)) |> Enum.sort_by(&(-&1.spent.day))
+    {top, rest} = Enum.split(busy, 4)
+
+    series =
+      Enum.map(top, & &1.hours) ++
+        if(rest != [], do: [rest |> Enum.map(& &1.hours) |> sum_hours()], else: [])
+
+    rows = assigns.fleet.accounts
+
+    rings =
+      for {row, i} <- Enum.with_index(rows) do
+        week = Enum.find(row.windows, &(&1.name == "seven_day")) || List.first(row.windows)
+        %{name: row.account.name, used: week && week.used, i: i}
+      end
+
+    machine = List.first(assigns.fleet.machines)
+    v = (machine && machine.attached && Loopyard.Vitals.machine(machine.machine.id)) || %{}
+    cpus = if is_integer(v[:cpus]) and v[:cpus] > 0, do: v[:cpus], else: nil
+    cpu = cpus && is_number(v[:cpu]) && min(v[:cpu] / (cpus * 100), 1.0)
+
+    assigns =
+      assign(assigns,
+        working: Enum.count(agents, &(tone.(&1) == :live)),
+        asking: Enum.count(agents, &(tone.(&1) == :ask)),
+        all: length(agents),
+        day: Enum.sum(Enum.map(agents, & &1.spent.day)),
+        series: series,
+        keys: Enum.to_list(0..(length(top) - 1)//1) ++ if(rest != [], do: [:rest], else: []),
+        leader: List.first(top),
+        week: week_used_share(Enum.map(rows, & &1.account)),
+        rings: rings,
+        machine: machine,
+        cpus: cpus,
+        cpu: cpu,
+        lit: if(cpu, do: round(cpu * cpus), else: 0),
+        mem:
+          is_number(v[:mem_used_kb]) && is_number(v[:mem_total_kb]) && v[:mem_total_kb] > 0 &&
+            v[:mem_used_kb] / v[:mem_total_kb],
+        machines: length(assigns.fleet.machines),
+        up: match?(%{up: true}, assigns.remote)
+      )
+
+    ~H"""
+    <div
+      id="home-cards"
+      class="-mx-3 flex snap-x snap-mandatory gap-4 overflow-x-auto px-6 pb-2 md:mx-0 md:grid md:grid-cols-2 md:overflow-visible md:px-3 xl:grid-cols-4"
+    >
+      <.big_card
+        id="card-activity"
+        to={~p"/fleet"}
+        eyebrow="Last 24 hours"
+        title={"#{@working} working" <> if(@asking > 0, do: " · #{@asking} need you", else: "")}
+        class="bg-gradient-to-br from-violet-500 via-brand-iris to-indigo-900"
+      >
+        <.stack_spark
+          :if={@series != []}
+          series={@series}
+          keys={@keys}
+          on_colour
+          label="What the agents did over the last 24 hours, hour by hour"
+          class="h-28 w-full"
+        />
+        <p :if={@series == []} class="text-lead text-white/70">All quiet today.</p>
+        <:foot>
+          {money(@day)} spent<span :if={@leader}> · most by {@leader.agent.name}</span>
+        </:foot>
+      </.big_card>
+      <.big_card
+        id="card-inference"
+        to={~p"/accounts"}
+        eyebrow="Inference this week"
+        title={if @week, do: "#{percent_text(@week)}% used", else: "Not read yet"}
+        class="bg-gradient-to-br from-fuchsia-600 via-purple-700 to-violet-950"
+      >
+        <div class="flex flex-wrap gap-3">
+          <span :for={ring <- @rings} class="flex flex-col items-center gap-1" title={ring.name}>
+            <.white_ring used={ring.used} />
+            <span class="max-w-14 truncate text-meta text-white/80">{ring.name}</span>
+          </span>
+        </div>
+        <:foot>
+          {length(@rings)} {if length(@rings) == 1, do: "account", else: "accounts"} · {money(
+            @fleet.spent.week
+          )} this week
+        </:foot>
+      </.big_card>
+      <.big_card
+        id="card-machines"
+        to={~p"/machines"}
+        eyebrow={if @machines == 1, do: "Machine", else: "#{@machines} machines"}
+        title={(@machine && (@machine.machine.name || @machine.machine.id)) || "None yet"}
+        class="bg-gradient-to-br from-neutral-700 via-neutral-800 to-neutral-950"
+      >
+        <span
+          :if={@cpus}
+          class={["grid w-36 gap-1.5", cols(@cpus)]}
+          role="img"
+          aria-label={"#{@lit} of #{@cpus} cores busy"}
+        >
+          <span
+            :for={i <- 1..@cpus}
+            class={[
+              "aspect-square rounded",
+              if(i <= @lit, do: "bg-violet-400", else: "bg-white/15")
+            ]}
+          ></span>
+        </span>
+        <:foot>
+          <span :if={@cpu}>CPU {round(@cpu * 100)}% · Memory {if @mem,
+            do: round(@mem * 100),
+            else: "–"}%</span>
+          <span :if={!@cpu}>{if @machine && !@machine.attached, do: "Offline", else: "–"}</span>
+        </:foot>
+      </.big_card>
+      <.big_card
+        id="card-reach"
+        to={~p"/remote"}
+        eyebrow="Remote access"
+        title={if @up, do: "On, anywhere", else: "At home only"}
+        class={
+          if(@up,
+            do: "bg-gradient-to-br from-emerald-500 via-teal-700 to-cyan-950",
+            else: "bg-gradient-to-br from-slate-500 via-slate-700 to-slate-900"
+          )
+        }
+      >
+        <.line_icon name={:globe} class="h-20 w-20 text-white/90" weight="1.1" />
+        <:foot>
+          {length(@devices)} {if length(@devices) == 1, do: "device", else: "devices"} · {@ports} {if @ports ==
+                                                                                                        1,
+                                                                                                      do:
+                                                                                                        "port",
+                                                                                                      else:
+                                                                                                        "ports"} open
+        </:foot>
+      </.big_card>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :to, :string, required: true
+  attr :eyebrow, :string, required: true
+  attr :title, :string, required: true
+  attr :class, :any, required: true
+  slot :inner_block, required: true
+  slot :foot
+
+  # One large card: what it is, small; one line, large; its picture; a line
+  # under it. White on its colour; the whole card leads in.
+  defp big_card(assigns) do
+    ~H"""
+    <.link
+      id={@id}
+      navigate={@to}
+      data-shell="push"
+      class={[
+        "focus-ring group relative flex h-80 basis-4/5 flex-none snap-start flex-col overflow-hidden rounded-2xl p-5 text-white shadow-lg shadow-black/10 transition-transform hover:-translate-y-0.5 md:basis-auto",
+        @class
+      ]}
+    >
+      <span class="text-meta font-semibold uppercase tracking-wide text-white/70">{@eyebrow}</span>
+      <span class="mt-1 text-title font-semibold leading-tight">{@title}</span>
+      <span class="mt-auto pt-4">{render_slot(@inner_block)}</span>
+      <span :if={@foot != []} class="mt-4 truncate text-meta text-white/80">{render_slot(@foot)}</span>
+    </.link>
+    """
+  end
+
+  attr :used, :any, required: true
+
+  # A ring on a coloured card: white, filled as far as is used; red when out.
+  defp white_ring(assigns) do
+    assigns = assign(assigns, pct: assigns.used && min(max(assigns.used, 0), 1) * 100)
+
+    ~H"""
+    <span class="relative block h-14 w-14">
+      <svg viewBox="0 0 36 36" class="h-full w-full -rotate-90" aria-hidden="true">
+        <circle cx="18" cy="18" r="15" fill="none" stroke-width="4" class="stroke-white/20" />
+        <circle
+          :if={@pct && @pct > 0}
+          cx="18"
+          cy="18"
+          r="15"
+          fill="none"
+          stroke-width="4"
+          stroke-linecap="round"
+          pathLength="100"
+          stroke-dasharray={"#{Float.round(@pct * 1.0, 1)} 100"}
+          class={if(@pct >= 100, do: "stroke-rose-300", else: "stroke-white")}
+        />
+      </svg>
+      <span class="absolute inset-0 flex items-center justify-center text-meta font-semibold tabular-nums">
+        {if @used, do: percent_text(@used), else: "–"}
+      </span>
+    </span>
+    """
+  end
+
+  attr :fleet, :map, required: true
   attr :people, :list, default: []
   attr :me, :any, default: nil
 
@@ -99,32 +311,9 @@ defmodule LoopyardWeb.UI.Home do
       )
 
     ~H"""
-    <.home_section id="home-agents" label="Agents" to={~p"/fleet"}>
-      <p class="flex flex-wrap items-baseline gap-x-2 px-3 pb-4 text-lead">
-        <span class={["font-semibold", @working > 0 && tone_class(:live)]}>
-          {@working} working
-        </span>
-        <span :if={@asking > 0} class={["font-semibold", tone_class(:ask)]}>
-          · {@asking} {if @asking == 1, do: "needs", else: "need"} you
-        </span>
-        <span class={quiet_class()}>of {@all}</span>
-        <span class={["ml-auto text-body tabular-nums", quiet_class()]}>
-          {money(@day)} in the last 24 h
-        </span>
-      </p>
+    <.home_section id="home-agents" label="Top agents today" to={~p"/fleet"}>
       <div :if={@series != []} class="px-3">
-        <.stack_spark
-          series={@series}
-          keys={@keys}
-          names={@names}
-          label="What the agents did over the last 24 hours, hour by hour"
-          class="h-24 w-full"
-        />
-        <p class={["flex justify-between pt-1 text-meta", quiet_class()]}>
-          <span>Now</span>
-          <span>24 h ago</span>
-        </p>
-        <ul class="mt-4 space-y-1">
+        <ul class="space-y-1">
           <li :for={l <- @leaders}>
             <.link
               navigate={~p"/agents/#{l.row.agent.id}"}
@@ -541,6 +730,43 @@ defmodule LoopyardWeb.UI.Home do
         </.link>
       </.home_section>
     </div>
+    """
+  end
+
+  @doc "Ways to make the fleet bigger: another account, machine or device."
+  def home_grow(assigns) do
+    ~H"""
+    <.home_section id="home-grow" label="Grow your fleet" to={~p"/machines/new"}>
+      <div class="grid gap-3 px-3 sm:grid-cols-3">
+        <.link
+          :for={
+            {to, sign, title, note} <- [
+              {~p"/accounts/new", :plus, "Add a Claude account", "More inference to burn"},
+              {~p"/machines/new", :laptop, "Add a machine", "More cores for more agents"},
+              {~p"/people/devices/new", :phone, "Add a device", "Follow along from anywhere"}
+            ]
+          }
+          navigate={to}
+          data-shell="sheet"
+          class={[
+            "focus-ring flex items-center gap-3 rounded-2xl border border-dashed border-black/15 p-4 transition-colors dark:border-white/15",
+            hover_class()
+          ]}
+        >
+          <span class={[
+            "flex h-10 w-10 flex-none items-center justify-center rounded-full",
+            inset_class(),
+            tone_class(:live)
+          ]}>
+            <.line_icon name={sign} class="h-5 w-5" />
+          </span>
+          <span class="min-w-0">
+            <span class="block truncate text-body font-semibold">{title}</span>
+            <span class={["block truncate text-meta", quiet_class()]}>{note}</span>
+          </span>
+        </.link>
+      </div>
+    </.home_section>
     """
   end
 

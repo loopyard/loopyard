@@ -205,7 +205,7 @@ defmodule LoopyardWeb.UI.Rail do
     ~H"""
     <div class={[
       "flex flex-none items-center gap-2 pl-3 pr-1",
-      if(@switcher, do: "h-14", else: "mt-5 h-9")
+      if(@switcher, do: "h-14", else: "mt-7 h-9")
     ]}>
       <div class="min-w-0 flex-1">{render_slot(@inner_block)}</div>
       <.icon_link
@@ -236,7 +236,7 @@ defmodule LoopyardWeb.UI.Rail do
     ~H"""
     <%!-- A heading belongs to the agents under it: close to them, with more
     room above it than between it and its first agent. --%>
-    <section :for={{group, agents} <- @sections} class="pt-6 first:pt-2">
+    <section :for={{group, agents} <- @sections} class="pt-6 first:pt-0">
       <.list_head label={if @add and group == "", do: "Agents", else: group}>
         <:action :if={@add}>
           <.icon_link
