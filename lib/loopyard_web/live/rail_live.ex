@@ -29,7 +29,7 @@ defmodule LoopyardWeb.RailLive do
      socket
      |> assign(active: session["active"], current: session["current"], me: me)
      |> assign(switcher: session["switcher"] == true, pane: false)
-     |> assign(people: Presence.people(), order: order(me))
+     |> assign(people: Presence.people(), order: order(me), tab: tab(me))
      |> refresh(), layout: false}
   end
 
@@ -38,7 +38,7 @@ defmodule LoopyardWeb.RailLive do
 
     socket
     |> assign(agents: agents, statuses: Map.new(agents, &{&1.id, Agents.status(&1)}))
-    |> assign(accounts: Loopyard.Accounts.list())
+    |> assign(accounts: Loopyard.Accounts.list(), machines: Loopyard.Machines.list())
     |> assign(name: loopyard_name())
     |> machine()
   end
@@ -94,6 +94,12 @@ defmodule LoopyardWeb.RailLive do
     {:noreply, socket |> assign(pane: true, current: current, active: active) |> machine()}
   end
 
+  # Which side of the column is open is this person's choice, kept too.
+  def handle_event("tab", %{"tab" => tab}, socket) when tab in ["agents", "server", "you"] do
+    if socket.assigns.me, do: Loopyard.Settings.put(tab_key(socket.assigns.me), tab)
+    {:noreply, assign(socket, tab: tab)}
+  end
+
   # How the agents are listed is this person's choice, kept between visits.
   def handle_event("order", %{"by" => by}, socket) when by in ["attention", "groups"] do
     if socket.assigns.me, do: Loopyard.Settings.put(order_key(socket.assigns.me), by)
@@ -101,6 +107,17 @@ defmodule LoopyardWeb.RailLive do
   end
 
   defp order_key(me), do: "agents_order:" <> String.downcase(me)
+
+  defp tab_key(me), do: "column_tab:" <> String.downcase(me)
+
+  defp tab(me) when is_binary(me) do
+    case Loopyard.Settings.get(tab_key(me)) do
+      tab when tab in ["server", "you"] -> tab
+      _ -> "agents"
+    end
+  end
+
+  defp tab(_me), do: "agents"
 
   defp order(me) when is_binary(me) do
     case Loopyard.Settings.get(order_key(me)) do
@@ -125,7 +142,9 @@ defmodule LoopyardWeb.RailLive do
   def handle_info(%{event: "presence_diff"}, socket),
     do: {:noreply, assign(socket, people: Presence.people())}
 
-  def handle_info({:vitals, _id}, socket), do: {:noreply, machine(socket)}
+  def handle_info({:vitals, _id}, socket),
+    do: {:noreply, socket |> assign(machines: Loopyard.Machines.list()) |> machine()}
+
   def handle_info(_changed, socket), do: {:noreply, refresh(socket)}
 
   defp chime(nil, _now), do: nil
@@ -147,37 +166,41 @@ defmodule LoopyardWeb.RailLive do
       id={if @switcher, do: "switcher-nav"}
       phx-hook={if @switcher, do: "MainPane"}
     >
-      <%!-- The column is the agents alone, on every page, so it does not
-      change from one page to the next: how they are listed and a new one up
-      top, and at the foot what is true everywhere (the week, the places,
-      sound, you). A phone's switcher is the same list under its own top:
-      its places are the settings'. --%>
-      <%!-- Two ways to list the agents: whoever needs a person first, or under
-      the groups they were filed in. --%>
-      <.rail_badge
-        name={@name}
-        on={@current == nil and @active not in [nil, "new"]}
-        working={Enum.count(@statuses, fn {_id, st} -> st[:phase] == :working end)}
-        waiting={Enum.count(@statuses, fn {_id, st} -> st[:waiting] == true end)}
-        accounts={@accounts}
-        beside={@current != nil and not @pane}
-      />
-      <.rail_head switcher={@switcher}>
-        <.segmented
-          label="List agents by"
-          event="order"
-          name="by"
-          value={@order}
-          options={[{"attention", "Status"}, {"groups", "Group"}]}
-        />
-      </.rail_head>
-      <.agent_list
-        sections={listed(@order, @agents, @statuses)}
-        statuses={@statuses}
-        current={@current}
-        beside={@current != nil and not @pane}
-        add={@order == "groups"}
-      />
+      <%!-- Across the top, what the column shows: the agents, the server
+      (this whole Loopyard) or you. Each person's choice, kept between visits. --%>
+      <.column_switch tab={@tab} statuses={@statuses} />
+      <%= case @tab do %>
+        <% "server" -> %>
+          <.server_view
+            name={@name}
+            on={@current == nil and @active not in [nil, "new"]}
+            statuses={@statuses}
+            machines={@machines}
+            accounts={@accounts}
+            beside={@current != nil and not @pane}
+          />
+        <% "you" -> %>
+          <.you_view me={@me} sound_id={if @switcher, do: "switcher-sound", else: "sound"} />
+        <% _agents -> %>
+          <%!-- Two ways to list the agents: whoever needs a person first, or
+          under the groups they were filed in. --%>
+          <.rail_head switcher={@switcher}>
+            <.segmented
+              label="List agents by"
+              event="order"
+              name="by"
+              value={@order}
+              options={[{"attention", "Status"}, {"groups", "Group"}]}
+            />
+          </.rail_head>
+          <.agent_list
+            sections={listed(@order, @agents, @statuses)}
+            statuses={@statuses}
+            current={@current}
+            beside={@current != nil and not @pane}
+            add={@order == "groups"}
+          />
+      <% end %>
       <.rail_foot
         me={@me}
         sound_id={if @switcher, do: "switcher-sound", else: "sound"}

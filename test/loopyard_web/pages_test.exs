@@ -21,6 +21,10 @@ defmodule LoopyardWeb.PagesTest do
     {agent, view, html}
   end
 
+  # The switch across the column's top.
+  defp server_tab(rail), do: rail |> element(~s|button[phx-value-tab="server"]|) |> render_click()
+  defp agents_tab(rail), do: rail |> element(~s|button[phx-value-tab="agents"]|) |> render_click()
+
   defp say(view, text), do: view |> form("#composer", %{text: text}) |> render_submit()
 
   defp shows(view, what),
@@ -249,12 +253,16 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, switcher, _html} = live(conn, "/agents")
     refute has_element?(switcher, "[data-shell-present]")
     rail = find_live_child(switcher, "rail")
-    # Its top: this Loopyard and its week, the way to the overview; a new
-    # agent opens as a sheet.
-    assert has_element?(rail, ~s|a#rail-home[href="/"] [role=meter]|)
+    # A new agent opens as a sheet.
     assert has_element?(rail, ~s|a#new-agent[href="/agents/new"][data-shell="sheet"]|)
     refute has_element?(rail, "#sound")
     refute has_element?(rail, ~s|a[href="/fleet"]|)
+    # The switch at its top turns it to the server: this Loopyard, its
+    # dials, the way to the overview.
+    server_tab(rail)
+    assert has_element?(rail, ~s|a#rail-home[href="/"]|)
+    assert has_element?(rail, ~s|[role=meter][aria-label=Tokens]|)
+    agents_tab(rail)
 
     # Each agent takes the main screen's place when chosen from the left.
     # Nothing in its address says which agent it was opened over.
@@ -308,10 +316,10 @@ defmodule LoopyardWeb.PagesTest do
 
     # In the app on a phone this column is a screen of its own: the way
     # home opens in the main screen, as an agent's row does, not in it.
-    assert has_element?(
-             column,
-             ~s|nav[aria-label=Agents] a#rail-home[href="/"][data-shell="push"]|
-           )
+    column_rail = find_live_child(column, "rail")
+    server_tab(column_rail)
+    assert has_element?(column_rail, ~s|a#rail-home[href="/"][data-shell="push"]|)
+    agents_tab(column_rail)
 
     refute has_element?(column, ~s|nav[aria-label=Agents] a[href="/fleet"]|)
 
@@ -320,9 +328,11 @@ defmodule LoopyardWeb.PagesTest do
     beside = find_live_child(view, "rail")
     assert has_element?(beside, ~s|a[href="/agents/#{other.id}"]|)
     refute has_element?(beside, ~s|a[href="/fleet"]|)
-    assert has_element?(beside, ~s|a#rail-home[href="/"] [role=meter]|)
+    server_tab(beside)
+    assert has_element?(beside, ~s|a#rail-home[href="/"]|)
     refute has_element?(beside, ~s|a#rail-home[aria-current]|)
     assert has_element?(beside, ~s|a#rail-home[data-shell="inline"]|)
+    agents_tab(beside)
     assert has_element?(beside, ~s|a#rail-new-agent[href="/agents/new"][data-shell="sheet"]|)
 
     # Listed by who needs a person first, unless the reader would rather have
@@ -898,7 +908,9 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(rail, ~s|a[href="/agents/#{agent.id}"][aria-current=page]|)
     # Its rows still open beside it, never in the sidebar itself.
     assert has_element?(rail, ~s|a[href="/agents/#{agent.id}"][data-shell="push"]|)
+    server_tab(rail)
     assert has_element?(rail, ~s|a#rail-home[data-shell="push"]|)
+    agents_tab(rail)
   end
 
   test "a question is answered from its card, a permission from its buttons",
