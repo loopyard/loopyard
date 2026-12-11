@@ -40,7 +40,7 @@ defmodule LoopyardWeb.UI.Words do
   def window_name("seven_day_sonnet"), do: "the week (Sonnet)"
   # The usage credit an account may spend past its plan (billed in dollars;
   # Claude reports only how much of it is used).
-  def window_name("seven_day_overage_included"), do: "usage credit"
+  def window_name("seven_day_overage_included"), do: "credit"
   # A window a model has of its own, whichever model: named as the week's
   # or the five hours' with the model beside it, so a new one reads right
   # the day Claude starts reporting it.

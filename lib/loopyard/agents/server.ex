@@ -1223,9 +1223,24 @@ defmodule Loopyard.Agents.Server do
       model_now: state.model_now,
       effort_now: state.effort_now,
       # What each finished turn cost, newest first (`Loopyard.Claude.Reader`).
-      spent: state.reader.spent,
+      spent: spent_now(state),
       going: Reader.going(state.reader)
     }
+
+  # The turn going now counts too, by its tokens so far, so the figure moves
+  # while Claude works; what it cost comes with its result.
+  defp spent_now(state) do
+    case Reader.live_tokens(state.reader) do
+      0 ->
+        state.reader.spent
+
+      n ->
+        [
+          %{at: Loopyard.now(), account: state.reader.account, usd: 0, tokens: n}
+          | state.reader.spent
+        ]
+    end
+  end
 
   defp save(state, %Agent{} = agent), do: %{state | agent: Store.put(agent)}
 
@@ -1247,7 +1262,9 @@ defmodule Loopyard.Agents.Server do
       commands: Enum.count(Reader.going(state.reader), &(not &1.agent)),
       activity: state.activity,
       doing: state.phase == :working && state.doing,
-      since: state.phase == :working && state.since
+      since: state.phase == :working && state.since,
+      # In thousands: the screens hear when the figure they show moves.
+      tokens_k: div(Reader.live_tokens(state.reader), 1000)
     }
   end
 

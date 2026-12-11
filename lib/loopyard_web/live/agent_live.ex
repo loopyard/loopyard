@@ -1097,6 +1097,7 @@ defmodule LoopyardWeb.AgentLive do
         working={@status.phase == :working}
         doing={@status[:doing]}
         since={@status[:since]}
+        tokens_k={@status[:tokens_k] || 0}
       />
       <%!-- The app's window for a turn or a picture shows only that: no box to
       write in, so dictation stays with the window that has one. --%>
@@ -1562,6 +1563,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :working, :boolean, required: true
   attr :doing, :any, default: nil, doc: "Claude's latest step, in a few words"
   attr :since, :any, default: nil, doc: "when the turn began, ms"
+  attr :tokens_k, :integer, default: 0, doc: "tokens the turn has used so far, in thousands"
 
   # The end of the conversation while Claude works: a line that says so, with
   # Stop at its far end (nowhere near Send), and under it what has been typed
@@ -1571,19 +1573,18 @@ defmodule LoopyardWeb.AgentLive do
   defp waiting(assigns) do
     ~H"""
     <section id="queue" class="space-y-4 pt-4" aria-label="Waiting to send">
-      <div :if={@working} class="flex items-center gap-2">
-        <%!-- What it is doing now, and for how long: something that moves
-        while it works, when nothing else on screen does. --%>
-        <span id="working-now" class={["min-w-0 flex-1 truncate text-meta", quiet_class()]}>
-          {@doing || "Claude is working"}
+      <div :if={@working} class="flex items-center gap-2.5">
+        <%!-- What it is doing now, how long it has been at it and what it
+        has used: things that move while it works, read at a glance. The
+        mark turns only while it works (a real signal, not decoration). --%>
+        <Brand.mark class={"h-5 w-5 flex-none " <> tone_class(:live)} animated />
+        <span id="working-now" class="min-w-0 flex-1 truncate text-body">
+          {@doing || "Working"}
         </span>
-        <span
-          :if={@since}
-          id="working-for"
-          phx-hook="Elapsed"
-          data-since={@since}
-          class={["flex-none text-meta tabular-nums", faint_class()]}
-        ></span>
+        <span class={["flex-none text-meta tabular-nums", quiet_class()]}>
+          <span :if={@tokens_k > 0} id="working-tokens">{@tokens_k}k tokens ·</span>
+          <span :if={@since} id="working-for" phx-hook="Elapsed" data-since={@since}></span>
+        </span>
         <button
           type="button"
           phx-click="interrupt"
@@ -1690,7 +1691,7 @@ defmodule LoopyardWeb.AgentLive do
         windows: if(account, do: Accounts.windows(account), else: []),
         # This agent's own spend, said as such (the bars above are the
         # account's).
-        used: usd > 0 && %{usd: usd, tokens: tokens},
+        used: (usd > 0 or tokens > 0) && %{usd: usd, tokens: tokens},
         account_state: account && account_word(account),
         choices: if(account, do: LoopyardWeb.AgentAccountLive.choices(), else: [])
       )

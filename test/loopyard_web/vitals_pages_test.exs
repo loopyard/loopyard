@@ -115,7 +115,9 @@ defmodule LoopyardWeb.VitalsPagesTest do
     {:ok, view, _html} = live(conn, ~p"/agents/#{agent.id}")
     line = find_live_child(view, "agent-vitals-" <> agent.id)
     assert line
-    refute render(line) =~ "CPU"
+    # Not running: the rows are there, with a dash, so nothing comes and goes.
+    assert render(line) =~ "CPU"
+    assert render(line) =~ "—"
 
     report(ctx, agent, %{})
 
@@ -129,9 +131,10 @@ defmodule LoopyardWeb.VitalsPagesTest do
       "the agent's rows"
     )
 
-    # Its process ends: the line goes.
+    # Its process ends: the rows stay, their figures a dash.
     report(ctx, agent, %{"exited" => true})
-    eventually(fn -> not (render(line) =~ "CPU") end, "the line going")
+    eventually(fn -> render(line) =~ "—" end, "the figures going to a dash")
+    assert render(line) =~ "CPU"
   end
 
   test "the line's words" do

@@ -301,6 +301,8 @@ defmodule Loopyard.Accounts do
       %{name: name, used: w["utilization"], resets_at: w["resetsAt"], status: w["status"]}
     end)
     |> Enum.filter(&is_number(&1.used))
+    # Usage credit is spent only past the plan: nothing to say until some is.
+    |> Enum.reject(&(&1.name == "seven_day_overage_included" and &1.used <= 0))
     |> Enum.sort_by(& &1.used, :desc)
   end
 

@@ -3,7 +3,7 @@ defmodule LoopyardWeb.AgentVitalsLive do
   The machine an agent is on, beside it: where on it (its path), then what
   its process takes, CPU and memory, each a line over the last half hour and its figure now. A LiveView of its own inside the agent's
   page, so a runner's report every few seconds redraws these rows and nothing
-  else. The path stays while no process is up.
+  else. Every row stays while no process is up, so nothing comes and goes.
   """
   use LoopyardWeb, :live_view
 
@@ -31,8 +31,10 @@ defmodule LoopyardWeb.AgentVitalsLive do
       up: up,
       machine_name: machine && machine.name,
       known: agent != nil or machine != nil,
-      cpu: up && UI.Vitals.core_share(agent.cpu),
-      memory: up && UI.Words.memory(agent.rss_kb),
+      # Not running: the rows stay, still, with a dash, rather than come
+      # and go with every turn.
+      cpu: if(up, do: UI.Vitals.core_share(agent.cpu), else: "—"),
+      memory: if(up, do: UI.Words.memory(agent.rss_kb), else: "—"),
       # On a scale that starts at nothing, so a flat 20% stands clear of a
       # flat 0: CPU against one whole core at least, memory against 2 GB at
       # least.
@@ -66,14 +68,14 @@ defmodule LoopyardWeb.AgentVitalsLive do
     >
       <.panel_fact :if={@path} label="Path" mono title={@path}>{@path}</.panel_fact>
       <.panel_stat
-        :if={@up}
+        :if={@known}
         label="CPU"
         figure={@cpu}
         bars={@cpu_line}
         title="Over the last 30 minutes"
       />
       <.panel_stat
-        :if={@up}
+        :if={@known}
         label="Memory"
         figure={@memory}
         bars={@memory_line}

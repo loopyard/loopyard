@@ -53,6 +53,10 @@ defmodule Loopyard.Claude.Reader do
             session: nil,
             cost: 0,
             spent: [],
+            # The turn going now, before its result says what it cost: the
+            # tokens of each message so far, by message id (a message's
+            # usage comes again with each of its parts).
+            turn_tokens: %{},
             # Refused for a plan's limit, until a reply comes through again:
             # `%{text: what Claude said, short; resets: ms or nil}`.
             limited: nil,
@@ -195,12 +199,19 @@ defmodule Loopyard.Claude.Reader do
   defp spend(r, %{"type" => "result", "total_cost_usd" => total} = m, at) when is_number(total) do
     usd = if total >= r.cost, do: total - r.cost, else: total
     turn = %{at: at, account: r.account, usd: usd, tokens: tokens(m["usage"])}
-    %{r | cost: total, spent: [turn | r.spent]}
+    %{r | cost: total, spent: [turn | r.spent], turn_tokens: %{}}
   end
+
+  defp spend(r, %{"type" => "assistant", "message" => %{"id" => id, "usage" => %{} = usage}}, _at)
+       when is_binary(id),
+       do: %{r | turn_tokens: Map.put(r.turn_tokens, id, tokens(usage))}
 
   defp spend(r, _m, _at), do: r
 
   # Everything the turn read and wrote, cached or not.
+  @doc "Tokens the turn going now has used so far (0 between turns)."
+  def live_tokens(%__MODULE__{turn_tokens: t}), do: t |> Map.values() |> Enum.sum()
+
   defp tokens(%{} = usage) do
     Enum.sum(
       for key <-
