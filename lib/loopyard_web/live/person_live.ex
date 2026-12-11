@@ -73,10 +73,10 @@ defmodule LoopyardWeb.PersonLive do
 
   defp seen(at) do
     case div(Loopyard.now() - at, 60_000) do
-      minutes when minutes < 2 -> "active just now"
-      minutes when minutes < 60 -> "active #{minutes} min ago"
-      minutes when minutes < 60 * 48 -> "active #{div(minutes, 60)} h ago"
-      minutes -> "active #{div(minutes, 60 * 24)} days ago"
+      minutes when minutes < 2 -> "Active just now"
+      minutes when minutes < 60 -> "Active #{minutes} min ago"
+      minutes when minutes < 60 * 48 -> "Active #{div(minutes, 60)} h ago"
+      minutes -> "Active #{div(minutes, 60 * 24)} days ago"
     end
   end
 
@@ -130,18 +130,20 @@ defmodule LoopyardWeb.PersonLive do
         <.section id="devices" label="Signed in on">
           <.rows>
             <.row :for={device <- @devices} id={"device-" <> device.id}>
-              {device.name}
-              <span :if={device.id == @device.id} class={["text-meta", quiet_class()]}>
-                · this browser
-              </span>
-              <:trail>
-                <span class={["text-meta", quiet_class()]}>
-                  {if device.id == @device.id, do: "now", else: seen(device.last_seen_at)}{where(
+              <%!-- The name, and under it how and when it was last here: beside
+              the name a phone had no room for both. --%>
+              <div class="min-w-0 py-1">
+                <p class="truncate">{device.name}</p>
+                <p class={["text-meta", quiet_class()]}>
+                  {if device.id == @device.id, do: "This device", else: seen(device.last_seen_at)}{where(
                     device.last_ip
                   )}
-                </span>
+                </p>
+              </div>
+              <:trail>
                 <form
                   :if={device.id == @device.id}
+                  id="signout"
                   method="post"
                   action={~p"/signout"}
                   class="inline"

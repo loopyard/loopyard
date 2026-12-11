@@ -20,6 +20,10 @@ defmodule Loopyard.Pairing do
 
   @ttl_ms 10 * 60_000
   @most 50
+  # Of those, how many may be asking through the relay.
+  @most_relayed 20
+  # How often codes that ran out are cleared, and their devices told.
+  @sweep_ms 30_000
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -53,13 +57,21 @@ defmodule Loopyard.Pairing do
   defp clean(digits), do: digits |> to_string() |> String.replace(~r/\D/, "")
 
   @impl true
-  def init(nil), do: {:ok, %{}}
+  def init(nil) do
+    Process.send_after(self(), :sweep, @sweep_ms)
+    {:ok, %{}}
+  end
 
   @impl true
   def handle_call({:request, pid, info}, _from, state) do
     state = expire(state)
 
-    if map_size(state) >= @most do
+    # Anyone on the internet can ask through the relay, so those asking
+    # that way share part of the places: they cannot take them all from a
+    # device at home.
+    relayed = Enum.count(state, fn {_digits, entry} -> entry.info[:ip] == "relay" end)
+
+    if map_size(state) >= @most or (info[:ip] == "relay" and relayed >= @most_relayed) do
       {:reply, :busy, state}
     else
       digits = fresh(state)
@@ -117,13 +129,24 @@ defmodule Loopyard.Pairing do
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state),
     do: {:noreply, Map.reject(state, fn {_digits, entry} -> entry.ref == ref end)}
 
+  def handle_info(:sweep, state) do
+    Process.send_after(self(), :sweep, @sweep_ms)
+    {:noreply, expire(state)}
+  end
+
   def handle_info(_other, state), do: {:noreply, state}
 
   defp expire(state) do
     now = Loopyard.now()
 
     {gone, kept} = Enum.split_with(state, fn {_digits, entry} -> entry.until <= now end)
-    for {_digits, entry} <- gone, do: Process.demonitor(entry.ref, [:flush])
+
+    # Its page is told, so it does not go on showing digits nobody can allow.
+    for {_digits, entry} <- gone do
+      Process.demonitor(entry.ref, [:flush])
+      send(entry.pid, :expired)
+    end
+
     Map.new(kept)
   end
 

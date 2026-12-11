@@ -37,6 +37,7 @@ config :phoenix, :json_library, Jason
 
 # What is never written to a log, whatever the level: an account's token is
 # pasted into a form field named `token`.
-config :phoenix, :filter_parameters, ["password", "token", "secret"]
+# A link's code (`/join/<code>`) lets someone in, and `ask` and `to` carry one.
+config :phoenix, :filter_parameters, ["password", "token", "secret", "code", "ask"]
 
 import_config "#{config_env()}.exs"

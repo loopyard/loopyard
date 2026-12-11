@@ -26,16 +26,33 @@ export PATH=$(echo $PATH | tr : '\n' | grep -v .local/share/loopyard | paste -sd
 
 ## The server on :4040 (the one the owner uses)
 
+Loopyard is built with Loopyard: the sessions doing the work are reached
+through :4040. A build that does not start takes the tool away, so a deploy
+always goes through `bin/live`, which makes going back one command:
+
 ```bash
 MIX_ENV=prod mix package
-cp dist/loopyard-macos-arm64 ~/.local/bin/loopyard.new
-~/.local/bin/loopyard server stop; sleep 2      # the old program stops the old server
-mv ~/.local/bin/loopyard.new ~/.local/bin/loopyard
-nohup ~/.local/bin/loopyard --lan > /tmp/loopyard-4040.log 2>&1 &
-sleep 15; curl -s -o /dev/null -w '%{http_code}\n' http://localhost:4040/   # 302
-grep relay: /tmp/loopyard-4040.log | tail -1                                 # reachable at https://….loopyard.link
-tail -1 ~/.loopyard2/runner.log                                              # attached
+bin/live deploy          # dist/loopyard-macos-arm64 onto :4040
+bin/live status          # what is running, and the builds kept
+bin/live rollback        # the build before this one, back on :4040
 ```
+
+- `deploy` keeps every build in `~/.loopyard-releases/` (the last eight),
+  starts the new one, and waits for it to answer. If it does not, the build
+  before it is put back by itself and the command fails saying so.
+- A build can start and still be wrong (a page that crashes, sign-in that
+  loops). After a deploy, load the page you changed on the demo, not :4040,
+  and tell the owner the way back: `loopyard-live rollback`, from any
+  terminal. The script installs itself under that name, so it works when
+  the repository or Loopyard itself does not.
+- Going back is safe while the records' format has not changed
+  (`Loopyard.Format`): an older build ignores records it does not know. A
+  change that raises the format needs its own way back, written before it
+  is deployed.
+- `main` is always what is deployed (there is no stable branch). The
+  safety is the kept builds, not a second server.
+- The relay's name for it is in the log: `grep relay: /tmp/loopyard-4040.log`.
+  The runner: `tail -1 ~/.loopyard2/runner.log` says attached.
 
 - Tell the other sessions when main moves (`ListAgents`, `SendMessage`): a
   deploy from a branch without the newest main takes that work off :4040.
@@ -58,6 +75,10 @@ tail -1 ~/.loopyard2/runner.log                                              # a
 
 ## The demo server on :4143 (for tests and screenshots)
 
+Every picture of Loopyard (docs, the website, a check of your own work) is
+taken here, never on :4040: the owner's Loopyard holds their real agents
+and a signed-in session there is theirs alone.
+
 A throwaway home with made-up agents (`demo/`), safe to sign into and break:
 
 ```bash
@@ -76,10 +97,8 @@ To sign in to it (it is yours, so its links are yours to open):
 ```
 
 `open` instead of `server link` would bring up the owner's own browser.
-Two Loopyards opened as `localhost` in one browser share a cookie
-(`_loopyard2`; cookies ignore the port) and sign each other out: use a
-browser of your own (`agent-browser --session …`) for the demo, and never
-the owner's.
+Use a browser of your own (`agent-browser --session …`) for the demo, and
+never the owner's.
 
 ## The relay (remote access)
 

@@ -50,6 +50,15 @@ defmodule Loopyard.Store do
   def put(%module{id: id} = record) when is_map_key(@kinds, module) and is_binary(id),
     do: GenServer.call(__MODULE__, {:put, record})
 
+  @doc """
+  Change a record that is still there: `fun` is given it as it stands now
+  and returns what to keep. Returns the new record, or nil when it has gone
+  in the meantime, so something read a moment ago cannot bring back what
+  was removed since.
+  """
+  def update(module, id, fun) when is_map_key(@kinds, module) and is_function(fun, 1),
+    do: GenServer.call(__MODULE__, {:update, module, id, fun})
+
   @doc "Forget a record. Its file is removed; anything else in its folder stays."
   def delete(module, id), do: GenServer.call(__MODULE__, {:delete, module, id})
 
@@ -71,20 +80,29 @@ defmodule Loopyard.Store do
   end
 
   @impl true
-  def handle_call({:put, %module{id: id} = record}, _from, state) do
-    Loopyard.write_private!(
-      file(module, id),
-      Jason.encode_to_iodata!(Map.from_struct(record), pretty: true)
-    )
+  def handle_call({:put, record}, _from, state), do: {:reply, keep(record), state}
 
-    :ets.insert(@table, {{module, id}, record})
-    {:reply, record, state}
+  def handle_call({:update, module, id, fun}, _from, state) do
+    case :ets.lookup(@table, {module, id}) do
+      [{_, record}] -> {:reply, keep(fun.(record)), state}
+      [] -> {:reply, nil, state}
+    end
   end
 
   def handle_call({:delete, module, id}, _from, state) do
     File.rm(file(module, id))
     :ets.delete(@table, {module, id})
     {:reply, :ok, state}
+  end
+
+  defp keep(%module{id: id} = record) do
+    Loopyard.write_private!(
+      file(module, id),
+      Jason.encode_to_iodata!(Map.from_struct(record), pretty: true)
+    )
+
+    :ets.insert(@table, {{module, id}, record})
+    record
   end
 
   defp load(Agent) do

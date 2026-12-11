@@ -88,32 +88,16 @@ defmodule LoopyardWeb.AddDeviceLive do
     {:noreply, socket}
   end
 
-  # Where another device finds this Loopyard. Not chosen on the page: a
-  # choice of addresses is a question nobody can answer.
-  #
-  # A browser: the address this page was opened at if another device
-  # reaches it too, else the first of this computer's own (Wi-Fi before
-  # Tailscale). The app: through the relay when remote access is on, since
-  # that works on every network, and the same as a browser otherwise.
+  # Where another device finds this Loopyard (`Connect.reach/2`).
   defp reach(socket) do
-    here = socket.assigns.here
-    network = Enum.map(Connect.browser_addresses(), &elem(&1, 0))
-
-    at =
-      cond do
-        here in network -> here
-        network != [] -> hd(network)
-        not Connect.loopback?(here) and not socket.assigns.relayed? -> here
-        true -> nil
-      end
-
-    remote = Loopyard.Remote.origin()
-    secure = at && String.starts_with?(at, "https://") && at
-    assign(socket, at: at, app_at: remote || secure || nil, remote?: remote != nil)
+    found = Connect.reach(socket.assigns.here, socket.assigns.relayed?)
+    assign(socket, at: found.browser, app_at: found.app, remote?: Loopyard.Remote.origin() != nil)
   end
 
   # A new asking link, good for ten minutes, and said to have run out then.
   defp fresh(socket) do
+    # The code before it stops working: only the one on the page asks.
+    if socket.assigns.code, do: Links.cancel(socket.assigns.code)
     code = Links.mint("ask", %{person_id: socket.assigns.person.id}, @ttl)
     Loopyard.subscribe(JoinController.topic(code))
     Process.send_after(self(), {:ran_out, code}, @ttl)
@@ -148,7 +132,6 @@ defmodule LoopyardWeb.AddDeviceLive do
     do: {:noreply, assign(socket, expired: true)}
 
   # Remote access went on or off: the app's address is another now.
-  def handle_info({:remote, _status}, socket), do: {:noreply, reach(socket)}
   def handle_info(:remote, socket), do: {:noreply, reach(socket)}
 
   def handle_info(_other, socket), do: {:noreply, socket}
@@ -168,13 +151,26 @@ defmodule LoopyardWeb.AddDeviceLive do
         {:noreply, socket}
 
       entry ->
-        Pairing.allow(digits, socket.assigns.person)
-        # One device at a time: the link stops asking once one is let in,
-        # and anything else waiting is turned away, to ask again if it is
-        # wanted. A stranger's request never outlives the one allowed.
-        Links.cancel(socket.assigns.code)
-        for other <- socket.assigns.asking, other.digits != digits, do: Pairing.refuse(other.digits)
-        {:noreply, assign(socket, used: entry.name, asking: [])}
+        case Pairing.allow(digits, socket.assigns.person) do
+          :ok ->
+            # One device at a time: the link stops asking once one is let in,
+            # and anything else waiting is turned away, to ask again if it is
+            # wanted. A stranger's request never outlives the one allowed.
+            Links.cancel(socket.assigns.code)
+
+            for other <- socket.assigns.asking,
+                other.digits != digits,
+                do: Pairing.refuse(other.digits)
+
+            {:noreply, assign(socket, used: entry.name, asking: [])}
+
+          :error ->
+            # Its page closed, or its code ran out and it is showing another.
+            {:noreply,
+             socket
+             |> assign(asking: Enum.reject(socket.assigns.asking, &(&1.digits == digits)))
+             |> put_flash(:error, "That device is no longer waiting. Have it ask again.")}
+        end
     end
   end
 
@@ -187,7 +183,8 @@ defmodule LoopyardWeb.AddDeviceLive do
       nil ->
         {:noreply,
          assign(socket,
-           wrong: "No device is showing that code. Check the six digits on its screen and try again."
+           wrong:
+             "No device is showing that code. Check the six digits on its screen and try again."
          )}
 
       info ->
@@ -334,13 +331,16 @@ defmodule LoopyardWeb.AddDeviceLive do
                     there. If it arrives as plain text, paste it into Safari's address bar.
                   </:computer>
                 </Flow.handoff>
-                <Flow.problem :if={@expired && !@used} id="add-expired" title="That code is ten minutes old">
+                <Flow.problem
+                  :if={@expired && !@used}
+                  id="add-expired"
+                  title="That code is ten minutes old"
+                >
                   <p>It still opens {@name} in the app, but a fresh one is quicker to allow.</p>
                   <.button kind={:primary} phx-click="again">Show a new code</.button>
                 </Flow.problem>
                 <p id="add-key" class="pt-6">
-                  The app asks before it connects. Check the key it shows ends
-                  <span class="literal font-semibold text-neutral-900 dark:text-white">…{LoopyardWeb.JoinHTML.key_tail()}</span>, then choose Connect.
+                  The app asks before it connects. Check the key it shows ends <span class="literal font-semibold text-neutral-900 dark:text-white">…{Loopyard.ServerKey.tail()}</span>, then choose Connect.
                 </p>
                 <p :if={!@remote?} id="add-local" class="pt-3">
                   This works on the same network as {@name}. To use the app from anywhere,

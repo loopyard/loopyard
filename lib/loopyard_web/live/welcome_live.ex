@@ -16,6 +16,7 @@ defmodule LoopyardWeb.WelcomeLive do
   use LoopyardWeb, :live_view
 
   alias Loopyard.{Pairing, People}
+  alias LoopyardWeb.Asking
 
   @impl true
   def mount(params, session, socket) do
@@ -52,9 +53,12 @@ defmodule LoopyardWeb.WelcomeLive do
       connected?(socket) ->
         {name, kind} = People.describe(get_connect_info(socket, :user_agent))
 
+        # Through the relay it is handed over on this machine: its own
+        # address would say "this computer", so that is said instead.
         ip =
-          case get_connect_info(socket, :peer_data) do
-            %{address: address} -> address |> :inet.ntoa() |> to_string()
+          case {LoopyardWeb.Remote.relayed?(socket), get_connect_info(socket, :peer_data)} do
+            {true, _} -> "relay"
+            {_, %{address: address}} -> address |> :inet.ntoa() |> to_string()
             _ -> nil
           end
 
@@ -152,10 +156,9 @@ defmodule LoopyardWeb.WelcomeLive do
     do: {:noreply, redirect(socket, to: ~p"/join/#{code}/you")}
 
   def handle_info(:refused, socket), do: {:noreply, assign(socket, state: :refused, digits: nil)}
+  def handle_info(:expired, socket), do: {:noreply, assign(socket, state: :expired, digits: nil)}
 
   def handle_info(_other, socket), do: {:noreply, socket}
-
-  defp spaced(digits), do: String.slice(digits, 0, 3) <> " " <> String.slice(digits, 3, 3)
 
   @impl true
   def render(assigns) do
@@ -163,10 +166,14 @@ defmodule LoopyardWeb.WelcomeLive do
     <Flow.page>
       <div :if={@state == :new} id="welcome-new">
         <Flow.head title="This Loopyard is new">
-          <p>Open the setup link it printed when it started. Whoever opens it first becomes its owner.</p>
+          <p>
+            Open the setup link it printed when it started. Whoever opens it first becomes its owner.
+          </p>
         </Flow.head>
-        <.note class="pt-6" small quiet>Lost the link? Run this on the computer Loopyard runs on:</.note>
-        <.code text={Loopyard.CLI.link_command()} class="mt-2" />
+        <.note class="pt-6" small quiet>
+          Lost the link? Run this on the computer Loopyard runs on:
+        </.note>
+        <.code text={Loopyard.CLI.command("open")} class="mt-2" />
       </div>
 
       <div :if={@state == :browser} id="welcome-browser">
@@ -204,8 +211,7 @@ defmodule LoopyardWeb.WelcomeLive do
         </div>
 
         <p class={["pt-8 text-body", quiet_class()]}>
-          The first time a device opens this Loopyard, the app asks for a code from
-          <strong class="font-semibold">Add a device</strong>, on a device where you're already signed in. That is how it knows this Loopyard is really yours.
+          The first time a device opens this Loopyard, the app asks for a code from <strong class="font-semibold">Add a device</strong>, on a device where you're already signed in. That is how it knows this Loopyard is really yours.
         </p>
         <.note class="pt-6" small quiet>
           Not yours? There is nothing here for you. You can close this page.
@@ -222,10 +228,23 @@ defmodule LoopyardWeb.WelcomeLive do
         <.note class="pt-4" small quiet>Were you sent a link? Open that instead.</.note>
       </div>
 
+      <div :if={@state == :expired} id="welcome-expired">
+        <Flow.head title="That code ran out">
+          <p>
+            A code works for ten minutes. Nobody allowed this device in that time, and nothing was changed.
+          </p>
+        </Flow.head>
+        <a href={~p"/welcome"} class={[button_class(:primary), "mt-6 w-full"]}>Get a new code</a>
+      </div>
+
       <div :if={@state == :refused} id="welcome-refused">
         <Flow.head title="This device was not allowed">
-          <p>Someone signed in looked at this request and chose not to allow it. Nothing was changed.</p>
-          <p>If that was a mistake, ask again, and check the new code against this screen before allowing it.</p>
+          <p>
+            Someone signed in looked at this request and chose not to allow it. Nothing was changed.
+          </p>
+          <p>
+            If that was a mistake, ask again, and check the new code against this screen before allowing it.
+          </p>
         </Flow.head>
         <a href={~p"/welcome"} class={[button_class(:primary), "mt-6 w-full"]}>Ask again</a>
       </div>
@@ -235,10 +254,14 @@ defmodule LoopyardWeb.WelcomeLive do
       <div :if={@state == :waiting and @asked?} id="welcome-asked">
         <Flow.head title="Now allow this device">
           <p :if={!@app?}>
-            Go back to the screen that showed you the code to scan. It now shows the six digits below: check they match, then press <strong>Allow</strong> there.
+            Go back to the screen that showed you the code to scan. It now shows the six digits below: check they match, then press
+            <strong>Allow</strong>
+            there.
           </p>
           <p :if={@app?}>
-            On a device where you're already signed in, open <strong>Add a device</strong>. It shows the six digits below: check they match, then press <strong>Allow</strong> there.
+            On a device where you're already signed in, open <strong>Add a device</strong>. It shows the six digits below: check they match, then press
+            <strong>Allow</strong>
+            there.
           </p>
         </Flow.head>
         <.digits digits={@digits} />
@@ -266,9 +289,9 @@ defmodule LoopyardWeb.WelcomeLive do
         <%!-- On the computer Loopyard runs on: the command, as it is to be pasted. --%>
         <div :if={@here?} id="welcome-here" class="pt-6">
           <p class="text-body">
-            You're on the computer Loopyard runs on. Paste this into Terminal, then open the link it prints.
+            You're on the computer Loopyard runs on. Paste this into Terminal. It opens Loopyard here, signed in.
           </p>
-          <.code text={Loopyard.CLI.link_command()} class="mt-3" />
+          <.code text={Loopyard.CLI.command("open")} class="mt-3" />
         </div>
 
         <%!-- The code: for someone signed in on another device to type. --%>
@@ -276,8 +299,7 @@ defmodule LoopyardWeb.WelcomeLive do
           <p class="text-body">
             {if @here?,
               do: "Or, on a device where you're signed in,",
-              else: "On a device where you're signed in,"} open <strong>Add a device</strong>, choose
-            <strong>Enter a code</strong>, and type this one:
+              else: "On a device where you're signed in,"} open <strong>Add a device</strong>, choose <strong>Enter a code</strong>, and type this one:
           </p>
           <.digits digits={@digits} />
           <.note class="pt-2" small quiet>This device signs in by itself once it's allowed.</.note>
@@ -299,9 +321,9 @@ defmodule LoopyardWeb.WelcomeLive do
     <p
       id="welcome-digits"
       class="literal pt-6 text-hero font-semibold tracking-[0.15em]"
-      aria-label={@digits && "Code " <> spaced(@digits)}
+      aria-label={@digits && "Code " <> Asking.spaced(@digits)}
     >
-      {if @digits, do: spaced(@digits), else: "··· ···"}
+      {if @digits, do: Asking.spaced(@digits), else: "··· ···"}
     </p>
     """
   end

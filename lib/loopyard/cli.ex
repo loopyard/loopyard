@@ -79,11 +79,9 @@ defmodule Loopyard.CLI do
 
   server link
     What open does, printed instead of opened, with a link for a phone or
-    another computer: for a machine you reach over ssh.
-    Print a link that lets the owner in, for this machine's own browser. On a
-    new Loopyard it sets the first person up; later it signs a new device in
-    as the owner, which is the way back in if every device is lost. It works
-    once. Run it on the machine Loopyard runs on.
+    another computer: for a machine you reach over ssh. On a new Loopyard
+    the link sets the first person up; later it signs a new device in as
+    the owner. It works once.
 
   server install
     Keep Loopyard running on this Mac: started now, at every login, and again
@@ -165,12 +163,30 @@ defmodule Loopyard.CLI do
   end
 
   @doc """
-  The command that lets the owner in at this server (`loopyard open`), as it is to be
-  typed on its machine: this very program, and this server's home when it
-  is not the usual one, so it can be copied and run as it is. `loopyard`
-  when that name on the PATH is this program.
+  The https addresses other devices reach the server in this home at, as it
+  wrote them when it started, or nil when it has not said (then every
+  address of this machine is tried).
   """
-  def link_command do
+  def running_origins do
+    case File.read(Loopyard.path("origins")) do
+      {:ok, text} ->
+        text
+        |> String.split("\n", trim: true)
+        |> Enum.filter(&String.starts_with?(&1, "https://"))
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc """
+  A command for this server (`command("open")`, `command("server stop")`), as
+  it is to be typed on its machine: this very program, and this server's
+  home when it is not the usual one, so it can be copied and run as it is.
+  `loopyard` when that name on the PATH is this program. `home?: false`
+  for a command that is about no server (`help`).
+  """
+  def command(words, opts \\ []) do
     program =
       case exe() do
         nil ->
@@ -183,9 +199,11 @@ defmodule Loopyard.CLI do
     home = Loopyard.home()
 
     flags =
-      if home == Path.expand("~/.loopyard2"), do: "", else: " --home " <> typed(home)
+      if Keyword.get(opts, :home?, true) and home != Path.expand("~/.loopyard2"),
+        do: " --home " <> typed(home),
+        else: ""
 
-    program <> " open" <> flags
+    program <> " " <> words <> flags
   end
 
   defp same_file?(nil, _), do: false

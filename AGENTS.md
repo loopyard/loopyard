@@ -21,7 +21,11 @@ Several sessions work here at once, each in a worktree under
    against the `tag:` in `mix.exs`. The app: `project.yml`'s `from:` against
    the same tag.
 4. What runs on :4040 is the last packed build (`~/.local/bin/loopyard`):
-   compare with what you are about to change.
+   compare with what you are about to change. It gets there only by
+   `bin/live deploy`, which keeps every build and puts the last one back if
+   the new one does not start (`bin/live rollback` by hand). Loopyard is
+   built with Loopyard, so a broken :4040 stops the work: pictures and
+   tests are for the demo server, never :4040.
 5. Read `plans/` for work agreed but not built.
 
 ## Getting in

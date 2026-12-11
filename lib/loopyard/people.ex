@@ -57,11 +57,23 @@ defmodule Loopyard.People do
   each other apart: `{:error, text}` for an empty one or one already taken.
   """
   def create(name, role) when role in ["owner", "member"] do
-    with {:ok, name} <- name(name, nil) do
-      person = %Person{id: Loopyard.new_id(), name: name, role: role, created_at: Loopyard.now()}
-      {:ok, changed(Store.put(person))}
-    end
+    # One at a time: two people asking for one name at the same moment do
+    # not both get it.
+    naming(fn ->
+      with {:ok, name} <- name(name, nil) do
+        person = %Person{
+          id: Loopyard.new_id(),
+          name: name,
+          role: role,
+          created_at: Loopyard.now()
+        }
+
+        {:ok, changed(Store.put(person))}
+      end
+    end)
   end
+
+  defp naming(fun), do: :global.trans({{__MODULE__, :names}, self()}, fun, [node()])
 
   @doc "Whether `name` could be a new person's: `:ok` or `{:error, text}`."
   def name_free(text) do
@@ -70,12 +82,16 @@ defmodule Loopyard.People do
 
   @doc "Change what a person is called."
   def rename(id, name) do
-    with %Person{} = person <- get(id), {:ok, name} <- name(name, id) do
-      {:ok, changed(Store.put(%{person | name: name}))}
-    else
-      nil -> {:error, "There is no such person."}
-      error -> error
-    end
+    naming(fn ->
+      with %Person{} <- get(id),
+           {:ok, name} <- name(name, id),
+           %Person{} = person <- Store.update(Person, id, &%{&1 | name: name}) do
+        {:ok, changed(person)}
+      else
+        nil -> {:error, "There is no such person."}
+        error -> error
+      end
+    end)
   end
 
   defp name(text, own_id) do
@@ -112,6 +128,12 @@ defmodule Loopyard.People do
         drop(person)
     end
   end
+
+  @doc """
+  Take back a person made a moment ago, whose link turned out to be spent
+  before it could be used for them. Not for removing someone: `remove/1`.
+  """
+  def discard(%Person{} = person), do: drop(person)
 
   defp drop(person) do
     for device <- devices(person.id), do: remove_device(device.id)
@@ -173,16 +195,18 @@ defmodule Loopyard.People do
     now = Loopyard.now()
     from = address(ip)
 
+    # Written to the device as it stands now, not as it was read: one that
+    # was signed out a moment ago stays signed out.
     if now - (device.last_seen_at || 0) > @touch_ms or from != device.last_ip,
-      do: Store.put(%{device | last_seen_at: now, last_ip: from})
+      do: Store.update(Device, device.id, &%{&1 | last_seen_at: now, last_ip: from})
 
     :ok
   end
 
   def rename_device(id, name) do
-    with %Device{} = device <- device(id),
-         name when name != "" <- name |> to_string() |> String.trim() |> String.slice(0, 40) do
-      {:ok, changed(Store.put(%{device | name: name}))}
+    with name when name != "" <- name |> to_string() |> String.trim() |> String.slice(0, 40),
+         %Device{} = device <- Store.update(Device, id, &%{&1 | name: name}) do
+      {:ok, changed(device)}
     else
       _ -> :error
     end

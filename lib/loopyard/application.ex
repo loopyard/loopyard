@@ -80,7 +80,11 @@ defmodule Loopyard.Application do
         put_home(opts)
         # Beside a server that may be running: read from its files.
         say(
-          sign_in_link(opts[:port] || CLI.running_port(), Loopyard.Store.on_disk(Loopyard.Person))
+          sign_in_link(
+            opts[:port] || CLI.running_port(),
+            Loopyard.Store.on_disk(Loopyard.Person),
+            CLI.running_origins()
+          )
         )
 
         System.halt(0)
@@ -100,7 +104,7 @@ defmodule Loopyard.Application do
             #{url}
 
           No browser came up? Open that link yourself. It works once, within the hour.
-          On a phone or another computer instead: #{String.replace(CLI.link_command(), ~r/ open\b/, " server link")}
+          On a phone or another computer instead: #{CLI.command("server link")}
           """)
 
           browse(url)
@@ -452,9 +456,9 @@ defmodule Loopyard.Application do
   most often they wanted to get to it, so that comes first.
   """
   def already_running do
-    open = CLI.link_command()
-    stop = String.replace(open, ~r/ open\b/, " server stop")
-    help = String.replace(open, ~r/ open\b.*\z/, " help")
+    open = CLI.command("open")
+    stop = CLI.command("server stop")
+    help = CLI.command("help", home?: false)
 
     # Each command on a line of its own, so it is copied whole and a narrow
     # terminal does not fold what it does into it.
@@ -520,6 +524,9 @@ defmodule Loopyard.Application do
 
   defp announce(ip, port, opts) do
     origins = Enum.map(Loopyard.Connect.addresses(), &elem(&1, 0))
+    # For `loopyard server link`, run beside it: the addresses this server
+    # really answers at, so it never offers one that is not listening.
+    Loopyard.write_private!(Loopyard.path("origins"), Enum.join(origins, "\n"))
 
     {setup, guide} =
       if People.any?() do

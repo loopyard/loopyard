@@ -274,7 +274,8 @@ defmodule LoopyardWeb.AgentsLive do
   def handle_info(%{event: "presence_diff"}, socket),
     do: {:noreply, assign(socket, people: LoopyardWeb.Presence.people())}
 
-  def handle_info(:remote, socket), do: {:noreply, assign(socket, remote: Loopyard.Remote.status())}
+  def handle_info(:remote, socket),
+    do: {:noreply, assign(socket, remote: Loopyard.Remote.status())}
 
   def handle_info(_changed, socket) do
     socket = load(socket)
@@ -604,7 +605,8 @@ defmodule LoopyardWeb.AgentsLive do
       two pages for it, and whether remote access is on. --%>
       <.section :if={@live_action == :index} id="home-remote" label="Your devices">
         <.rows>
-          <.row href={~p"/people/devices/new"} id="home-add-device">
+          <%!-- Offered above, larger, to someone with one device. --%>
+          <.row :if={!@one_device?} href={~p"/people/devices/new"} id="home-add-device">
             Add a device
             <:trail>
               <span class={["text-meta", quiet_class()]}>Phone, tablet or computer</span>
@@ -619,7 +621,10 @@ defmodule LoopyardWeb.AgentsLive do
           <.row href={~p"/remote"}>
             Remote access
             <:trail>
-              <span class={["text-meta", if(remote_up?(@remote), do: tone_class(:good), else: quiet_class())]}>
+              <span class={[
+                "text-meta",
+                if(remote_up?(@remote), do: tone_class(:good), else: quiet_class())
+              ]}>
                 {remote_line(@remote)}
               </span>
             </:trail>

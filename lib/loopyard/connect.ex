@@ -85,6 +85,33 @@ defmodule Loopyard.Connect do
   """
   def browser_addresses, do: local_addresses()
 
+  @doc """
+  Where another device finds this server, from a page opened at `here`
+  (an origin): `%{browser: origin | nil, app: origin | nil}`. Not chosen on
+  a page: a choice of addresses is a question nobody can answer.
+
+  A browser: the address the page was opened at if another device reaches
+  it too, else the first of this computer's own (Wi-Fi before Tailscale).
+  The app: through the relay when remote access is on, since that works on
+  every network, and where a browser goes otherwise, if that is https.
+  `relayed?` says the page itself came through the relay, which is no
+  address for a browser.
+  """
+  def reach(here, relayed? \\ false) do
+    network = Enum.map(browser_addresses(), &elem(&1, 0))
+
+    browser =
+      cond do
+        here in network -> here
+        network != [] -> hd(network)
+        not loopback?(here) and not relayed? -> here
+        true -> nil
+      end
+
+    secure = if browser && String.starts_with?(browser, "https://"), do: browser
+    %{browser: browser, app: Loopyard.Remote.origin() || secure}
+  end
+
   defp local_addresses do
     endpoint = Application.get_env(:loopyard, LoopyardWeb.Endpoint, [])
     https = endpoint[:https]

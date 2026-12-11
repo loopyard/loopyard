@@ -68,9 +68,10 @@ defmodule LoopyardWeb.Router do
   scope "/", LoopyardWeb do
     pipe_through :page
 
-    get "/join/:code", JoinController, :show
-    get "/join/:code/you", JoinController, :you
-    post "/join/:code", JoinController, :redeem
+    # A link's code lets someone in: these are not written to the log.
+    get "/join/:code", JoinController, :show, log: false
+    get "/join/:code/you", JoinController, :you, log: false
+    post "/join/:code", JoinController, :redeem, log: false
 
     live_session :welcome, on_mount: LoopyardWeb.Fresh do
       live "/welcome", WelcomeLive, :index
@@ -84,9 +85,9 @@ defmodule LoopyardWeb.Router do
     post "/hello", HelloController, :name
     post "/signout", JoinController, :signout
     # Where connecting the app used to be its own page.
-    get "/connect", JoinController, :moved
     # "Open in the app", from whatever page it was pressed on.
     get "/app/here", AppController, :here
+    get "/app/arrived/:mark", AppController, :arrived
 
     live_session :app, on_mount: LoopyardWeb.Me do
       live "/", AgentsLive, :index
@@ -119,7 +120,6 @@ defmodule LoopyardWeb.Router do
       live "/ports", PortsLive, :index
       live "/ports/:listen", PortLive, :show
       live "/people", PeopleLive, :index
-      live "/people/allow/:digits", PeopleLive, :allow
       live "/people/devices/new", AddDeviceLive, :new
       live "/people/:id", PersonLive, :show
     end
@@ -155,7 +155,6 @@ defmodule LoopyardWeb.Router do
         |> assign(:person, person)
         |> assign(:device, device)
         |> put_session("name", person.name)
-        |> put_session("person", person.id)
         |> put_session(:live_socket_id, Loopyard.People.socket_id(device.id))
 
       nil when conn.method == "GET" ->
@@ -167,7 +166,7 @@ defmodule LoopyardWeb.Router do
         conn
         |> configure_session(renew: true)
         |> clear_session()
-        |> put_session("back", conn.request_path)
+        |> put_session("back", Phoenix.Controller.current_path(conn))
         |> Phoenix.Controller.redirect(to: to)
         |> halt()
 
