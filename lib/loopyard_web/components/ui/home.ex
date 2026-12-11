@@ -334,7 +334,7 @@ defmodule LoopyardWeb.UI.Home do
             {Enum.join(
               Enum.reject(
                 [
-                  week && until(week.resets_at) && "Week resets in #{until(week.resets_at)}",
+                  week && until(week.resets_at) && "Week resets #{until(week.resets_at)}",
                   short && "5 h window #{percent_text(short.used)}%",
                   row.account.login not in [nil, ""] && row.account.login
                 ],
@@ -353,7 +353,9 @@ defmodule LoopyardWeb.UI.Home do
               <span class={["px-1", quiet_class()]}>·</span>
               <span class="font-semibold">{row.agents}</span>
               <span class={quiet_class()}>{if row.agents == 1, do: "agent", else: "agents"}</span>
-              <span :if={row.working > 0} class={tone_class(:live)}>, {row.working} working</span>
+              <span :if={row.working > 0} class={["pl-1", tone_class(:live)]}>
+                · {row.working} working
+              </span>
             </p>
             <.spark
               bars={
