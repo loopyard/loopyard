@@ -697,13 +697,20 @@ defmodule LoopyardWeb.AgentLive do
         {question, if(typed != "", do: typed, else: chosen)}
       end
 
-    if Enum.any?(answers, fn {_question, answer} -> answer == "" end),
-      do: {:noreply, put_flash(socket, :error, "Answer each question first.")},
-      else:
-        act(
-          clear_flash(socket),
-          Agents.answer(socket.assigns.id, request_id, {:answers, answers})
-        )
+    # What was answered goes; a question left blank is sent as left to
+    # Claude. Refused (said under the button, where the eye is: a flash is
+    # off screen with a phone's keys up) only when nothing was answered.
+    if Enum.all?(answers, fn {_question, answer} -> answer == "" end) do
+      {:noreply, blank_ask(socket, request_id)}
+    else
+      answers =
+        Map.new(answers, fn
+          {question, ""} -> {question, Loopyard.Claude.unanswered()}
+          pair -> pair
+        end)
+
+      act(socket, Agents.answer(socket.assigns.id, request_id, {:answers, answers}))
+    end
   end
 
   def handle_event("move", %{"to" => to, "mode" => mode}, socket) when mode in ["drain", "now"],
@@ -1502,6 +1509,13 @@ defmodule LoopyardWeb.AgentLive do
   # in the conversation: the work of sub-agents and background commands goes
   # on under an open question and carries it up out of sight, so each is
   # also held over the message box until it is answered.
+  defp blank_ask(socket, request_id) do
+    case Enum.find(socket.assigns[:asks] || [], &(&1[:request_id] == request_id)) do
+      nil -> socket
+      item -> stream_insert(socket, :items, Map.put(item, :blank, true))
+    end
+  end
+
   defp open_ask?(item), do: item[:kind] in [:question, :permission] and item[:status] == :open
 
   defp asked(socket, items) do
@@ -1535,12 +1549,19 @@ defmodule LoopyardWeb.AgentLive do
         data-ask={dom_id(ask)}
         class="rounded-xl bg-brand-paper shadow-md dark:bg-brand-ink"
       >
-        <div class={[ask_class(), "flex flex-wrap items-center gap-x-3 gap-y-2 !px-4 !py-3"]}>
-          <%!-- On a phone the words have a line of their own and what to
-          press stands under them, in one row. --%>
-          <p class="min-w-0 flex-1 basis-full text-meta sm:basis-48">
+        <div class={[
+          ask_class(),
+          "flex items-center gap-3 !px-4 !py-2.5 sm:!py-3",
+          ask.kind == :permission && "flex-wrap gap-y-2"
+        ]}>
+          <%!-- One row: on a phone the question is one line, the keys and
+          the conversation need the room. Allow and Deny stand under it. --%>
+          <p class={[
+            "min-w-0 flex-1 text-meta",
+            ask.kind == :permission && "max-sm:basis-full"
+          ]}>
             <span class={["block font-semibold", tone_class(:ask)]}>Waiting on you</span>
-            <span class="line-clamp-2">{ask_line(ask)}</span>
+            <span class="line-clamp-1 sm:line-clamp-2">{ask_line(ask)}</span>
           </p>
           <span class="flex flex-none gap-2">
             <.button

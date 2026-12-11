@@ -227,6 +227,10 @@ defmodule Loopyard.Claude do
   def allow(request_id, input),
     do: respond(request_id, %{"behavior" => "allow", "updatedInput" => input})
 
+  @doc "The answer sent for a question the person left blank among others."
+  def unanswered,
+    do: "Not answered: use your own judgement here, or ask again if it matters."
+
   @doc "What Claude hears when the person answers its question with a message instead."
   def replied,
     do:

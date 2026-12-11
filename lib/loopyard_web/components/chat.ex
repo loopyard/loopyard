@@ -387,7 +387,15 @@ defmodule LoopyardWeb.Chat do
           autocomplete="off"
         />
       </fieldset>
-      <div class="pt-6"><.button type="submit" kind={:primary}>Send answer</.button></div>
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-2 pt-6">
+        <.button type="submit" kind={:primary}>Send answer</.button>
+        <p :if={@item[:blank]} role="alert" class={["text-meta", tone_class(:ask)]}>
+          Pick an answer or type one first.
+        </p>
+        <p :if={!@item[:blank] and length(@item.questions) > 1} class={["text-meta", quiet_class()]}>
+          Any you leave blank are left to Claude.
+        </p>
+      </div>
     </form>
     """
   end

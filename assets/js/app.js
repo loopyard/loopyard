@@ -175,7 +175,13 @@ Hooks.Scroll = {
     // Opened at one message's own address: show that one, not the newest.
     this.handleEvent("at", ({id}) => {
       const item = document.getElementById(id)
-      if (item) { this.pinned = false; this.mark(); item.scrollIntoView({block: "nearest"}); note() }
+      // Away only if showing it took the reader from the end: a rewind
+      // asked about in view moves nothing, and kept Send an arrow.
+      if (!item) return
+      item.scrollIntoView({block: "nearest"})
+      this.pinned = below() < 120 && !short()
+      this.mark()
+      note()
     })
     bottom()
     fill()
@@ -843,7 +849,11 @@ Hooks.Asks = {
     this.watcher = new IntersectionObserver(entries => {
       entries.forEach(entry => entry.isIntersecting ? this.seen.add(entry.target.id) : this.seen.delete(entry.target.id))
       this.show()
-    }, {threshold: 0.25})
+    }, {threshold: 0})
+    // Typing in the card is being at it, though the keys hide most of it.
+    this.typing = () => this.show()
+    document.addEventListener("focusin", this.typing)
+    document.addEventListener("focusout", this.typing)
     this.updated()
   },
   updated() {
@@ -857,9 +867,18 @@ Hooks.Asks = {
     this.show()
   },
   show() {
-    this.el.querySelectorAll("[data-ask]").forEach(pin => { pin.hidden = this.seen.has(pin.dataset.ask) })
+    // Any of its card in view (a two-question card with the keys up never
+    // showed a quarter of itself, and the pin sat over it): the pin steps aside.
+    this.el.querySelectorAll("[data-ask]").forEach(pin => {
+      const card = document.getElementById(pin.dataset.ask)
+      pin.hidden = this.seen.has(pin.dataset.ask) || !!(card && card.contains(document.activeElement))
+    })
   },
-  destroyed() { this.watcher.disconnect() },
+  destroyed() {
+    this.watcher.disconnect()
+    document.removeEventListener("focusin", this.typing)
+    document.removeEventListener("focusout", this.typing)
+  },
 }
 
 Hooks.Sound = {

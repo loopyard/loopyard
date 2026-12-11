@@ -871,6 +871,11 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, "#i-ask-#{request}")
     assert render(view) =~ "#i-ask-#{request} {"
 
+    # Sent with nothing in it, it says so under the button, not in a flash
+    # at the top a phone's keys hide, and the question stays.
+    view |> form("#form-" <> request) |> render_submit()
+    assert has_element?(view, "#form-#{request} [role=alert]", "Pick an answer or type one first.")
+
     view
     |> form("#form-" <> request, %{"choice" => %{"0" => ["Blue"]}})
     |> render_submit()

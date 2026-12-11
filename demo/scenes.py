@@ -136,6 +136,32 @@ SCENES = {
             },
         ],
     },
+    "billing": {
+        "turns": [
+            {
+                "context": 38000, "cost": 0.92, "tokens": 11800,
+                "steps": [
+                    ("tool", "Grep", {"pattern": "prorate", "path": "lib/billing"},
+                     "lib/billing/invoices/lines.ex:58:    |> prorate(plan, period)\n"
+                     "lib/billing/invoices/lines.ex:71:    |> prorate(addon, period)"),
+                    ("say", "Acme upgraded on March 12. The new plan was prorated from the 12th, and so was "
+                            "the old one, so eleven days were charged twice: that is the $40.\n\n"
+                            "I made the old plan stop the day before the upgrade and added a test for a "
+                            "mid-month change. The invoice tests pass."),
+                ],
+            },
+            {
+                "context": 61000,
+                "steps": [
+                    ("say", "There is no order list in this project, so I'll look for what you might mean. "
+                            "The nearest thing is the invoice list in the customer portal."),
+                    ("tool", "Read", {"file_path": "lib/billing_web/live/invoice_list_live.ex"},
+                     "defmodule BillingWeb.InvoiceListLive do\n  ...\nend"),
+                    ("tool", "Grep", {"pattern": "refresh", "path": "lib/billing_web"}, None),
+                ],
+            },
+        ],
+    },
     "flaky": {
         "turns": [
             {

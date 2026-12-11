@@ -869,7 +869,7 @@ defmodule LoopyardWeb.UI do
       kind == :quiet && [soft_class(), hover_class()],
       # Undoing work: the amber of the striped part it takes away.
       kind == :caution &&
-        "bg-brand-amber font-medium text-brand-ink hover:bg-brand-amber-bright dark:bg-brand-amber-bright dark:hover:bg-brand-amber",
+        "bg-brand-amber-bright font-medium text-brand-ink hover:brightness-95 dark:hover:brightness-110",
       kind == :danger &&
         "bg-brand-rose/10 text-brand-rose hover:bg-brand-rose/15 dark:text-brand-rose-bright"
     ]
