@@ -70,13 +70,14 @@ defmodule LoopyardWeb.UI.Rail do
       data-shell={if @beside, do: "inline", else: "push"}
       title="Overview: the agents, machines, accounts and you"
       class={[
-        "focus-ring mt-2 flex items-center gap-3 rounded-lg px-3 py-2.5",
-        if(@on, do: "bg-black/[0.07] dark:bg-white/10", else: hover_class())
+        "focus-ring mt-2 flex items-center gap-2.5 rounded-lg px-3 py-2",
+        hover_class()
       ]}
     >
       <span class={[
-        "flex h-9 w-9 flex-none items-center justify-center rounded-full text-meta font-semibold",
-        inset_class()
+        "flex h-7 w-7 flex-none items-center justify-center rounded-full text-meta font-semibold",
+        inset_class(),
+        quiet_class()
       ]}>
         {initials(@me)}
       </span>
@@ -84,17 +85,17 @@ defmodule LoopyardWeb.UI.Rail do
         <%!-- Inference, the thing being burned down, on top: one bar,
         each account a slice of it, the used slices first. Under it, how
         the agents stand and the week's figure, on the bar's two edges. --%>
-        <.week_slices :if={@accounts != []} accounts={@accounts} class="w-full" />
-        <span class={["flex items-baseline gap-2", @accounts != [] && "mt-1.5"]}>
+        <.week_slices :if={@accounts != []} accounts={@accounts} class="h-1 w-full" />
+        <span class={["flex items-baseline gap-2 text-meta", @accounts != [] && "mt-1"]}>
           <span class={[
-            "min-w-0 flex-1 truncate text-body font-semibold",
-            headline_tone(@counts) == :ask && tone_class(:ask)
+            "min-w-0 flex-1 truncate",
+            if(headline_tone(@counts) == :ask, do: tone_class(:ask), else: quiet_class())
           ]}>
             {headline(@counts, @all)}
           </span>
           <span
             :if={@accounts != []}
-            class={["flex-none text-meta tabular-nums", quiet_class()]}
+            class={["flex-none tabular-nums", quiet_class()]}
             title={"Tokens this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
           >
             {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}

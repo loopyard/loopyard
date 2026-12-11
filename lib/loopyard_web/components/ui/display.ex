@@ -819,7 +819,7 @@ defmodule LoopyardWeb.UI.Display do
 
     ~H"""
     <span
-      class={["flex h-1.5 gap-px overflow-hidden rounded-full", @class]}
+      class={["flex gap-px overflow-hidden rounded-full", @class]}
       role="img"
       aria-label={"The week used across accounts: " <> (week_used(@accounts) || "not read yet")}
     >
