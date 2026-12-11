@@ -129,11 +129,14 @@ defmodule LoopyardWeb.UI.Rail do
           </span>
         </span>
         <span class="min-w-0 flex-1">
-          <span class="block truncate text-body font-semibold">{@me || "Not named yet"}</span>
+          <span class="flex items-baseline gap-2">
+            <span class="min-w-0 flex-1 truncate text-body font-semibold">{@me || "Not named yet"}</span>
+            <span class={["flex-none text-meta tabular-nums", tone_class(@week_tone)]}>
+              Week {if @week, do: "#{round(@week * 100)}%", else: "–"}
+            </span>
+          </span>
           <span class={["block truncate text-meta", tone_class(headline_tone(@counts))]}>
-            {headline(@counts, @all)}<span class={quiet_class()}> · week {if @week,
-              do: "#{round(@week * 100)}%",
-              else: "–"}</span>
+            {headline(@counts, @all)}
           </span>
         </span>
       </.link>
