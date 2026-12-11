@@ -207,7 +207,7 @@ defmodule LoopyardWeb.Chat do
         {@item.by}
       </p>
       <p :if={@item.text != ""} class="whitespace-pre-wrap break-words text-body">{@item.text}</p>
-      <.images images={@item.images} base={@base} shell={@pictures} />
+      <.images id={dom_id(@item) <> "-pictures"} images={@item.images} base={@base} shell={@pictures} />
       <.files files={@item[:files] || []} base={@base} />
       <%!-- Not with Claude yet: it goes when the turn ends, unless taken back. --%>
       <div :if={@item[:waiting]} class="flex flex-wrap items-center gap-2 pt-2">
@@ -270,17 +270,26 @@ defmodule LoopyardWeb.Chat do
       <%!-- What is running now, once it has run a moment (`shows-late`,
       app.css): a command over in a blink never draws a line that comes and
       goes, nudging what is under it. Keyed by step, so each waits anew. --%>
-      <div :for={step <- @running} id={"now-#{step.id}"} class="shows-late">
-        <.step_row icon={kind_icon(step.name)} live>
-          <span class="flex-none font-medium">{step.name}</span>
-          <span class={["min-w-0 flex-1 truncate", quiet_class(), step.literal && "literal"]}>
-            {step.gist}
-          </span>
-        </.step_row>
+      <%!-- The rows that come and go, in one box of their own, so the
+      pictures after them are never moved as they do. --%>
+      <div id={dom_id(@item) <> "-going"}>
+        <div :for={step <- @running} id={"now-#{step.id}"} class="shows-late">
+          <.step_row icon={kind_icon(step.name)} live>
+            <span class="flex-none font-medium">{step.name}</span>
+            <span class={["min-w-0 flex-1 truncate", quiet_class(), step.literal && "literal"]}>
+              {step.gist}
+            </span>
+          </.step_row>
+        </div>
+        <.task_row :for={step <- @tasks} id={step.id} task={step.task} base={@base} shell={@step} />
       </div>
-      <.task_row :for={step <- @tasks} id={step.id} task={step.task} base={@base} shell={@step} />
       <%!-- What the steps made, together: one grid, not a picture a step. --%>
-      <.images images={Enum.flat_map(@item.steps, & &1.images)} base={@base} shell={@pictures} />
+      <.images
+        id={dom_id(@item) <> "-pictures"}
+        images={Enum.flat_map(@item.steps, & &1.images)}
+        base={@base}
+        shell={@pictures}
+      />
     </div>
     """
   end
@@ -324,7 +333,7 @@ defmodule LoopyardWeb.Chat do
         base={@base}
         shell={@step}
       />
-      <.images images={@item.images} base={@base} shell={@pictures} />
+      <.images id={dom_id(@item) <> "-pictures"} images={@item.images} base={@base} shell={@pictures} />
     </div>
     """
   end
@@ -503,6 +512,7 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
+  attr :id, :string, required: true
   attr :images, :list, required: true
   attr :base, :string, required: true
   attr :shell, :string, default: "window"
@@ -517,17 +527,23 @@ defmodule LoopyardWeb.Chat do
   # own, so five of them are still one message; each opens whole, at a page
   # of its own (`/pictures/:sha`). The app shows the file itself, in the
   # system's viewer, with the page's other pictures beside it (`preview`).
+  # Each picture keeps its own id, so a row added beside it while the turn
+  # goes on patches around it: without one, every new step took the picture
+  # out and put a fresh one in, which loaded again (a flicker on a phone).
   defp images(assigns) do
-    assigns = assign(assigns, :grid, match?([_, _ | _], assigns.images))
+    images = Enum.uniq_by(assigns.images, & &1.sha)
+    assigns = assign(assigns, images: images, grid: match?([_, _ | _], images))
 
     ~H"""
     <div
       :if={@images != []}
+      id={@id}
       data-pictures={length(@images)}
       class={["mt-2", @grid && "grid max-w-md grid-cols-3 gap-1 sm:grid-cols-4"]}
     >
       <.link
         :for={image <- @images}
+        id={"#{@id}-#{image.sha}"}
         patch={"#{@base}/pictures/#{image.sha}"}
         data-shell={@shell}
         data-shell-share={"#{@base}/artifacts/#{image.sha}"}

@@ -8,8 +8,14 @@ set -e
 OUT="$1"; BASE="${BASE:-http://localhost:4141}"
 AB="agent-browser --session loopyard-shots"
 mkdir -p "$OUT"
-$AB open "$BASE/hello" >/dev/null
-$AB fill 'input[name=name]' Ana >/dev/null 2>&1 && $AB press Enter >/dev/null || true
+# Ana is let in by the demo's one-time link (printed at its start, or
+# `loopyard server link --home DIR`), given as JOIN; a session already in
+# keeps its cookie.
+if [ -n "$JOIN" ]; then
+  $AB open "$JOIN" >/dev/null && $AB wait 1500 >/dev/null
+  $AB fill 'input[name=name]' Ana >/dev/null 2>&1 && $AB press Enter >/dev/null || true
+  $AB wait 1000 >/dev/null
+fi
 $AB set viewport 1280 890 1 >/dev/null
 $AB set media light >/dev/null
 
@@ -41,6 +47,7 @@ PY
   rm "$OUT/$1.json"
 }
 
+if [ -n "$ONLY" ]; then scene $ONLY; exit 0; fi
 scene chat /agents/agcheckout1
 scene queue /agents/agcheckout1
 scene fleet /fleet
@@ -50,3 +57,4 @@ scene machines /machines
 scene ports /agents/agdocs00001
 scene question /agents/agios000001
 scene subagent /agents/aginfra0001
+scene decision /agents/agbilling01

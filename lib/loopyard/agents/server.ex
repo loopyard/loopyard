@@ -1465,6 +1465,10 @@ defmodule Loopyard.Agents.Server do
 
   defp step_words("TodoWrite", _input), do: "Planning"
 
+  defp step_words(tool, _input)
+       when tool in ~w(mcp__loopyard__confirm mcp__loopyard__do_action),
+       do: "Waiting for your approval"
+
   defp step_words("mcp__" <> rest, _input),
     do: "Using " <> (rest |> String.split("__") |> List.last())
 

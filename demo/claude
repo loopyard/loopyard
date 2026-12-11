@@ -96,6 +96,29 @@ def open_port(port, name):
     return "open_port said nothing."
 
 
+def decide(tool, arguments):
+    """Asks the person through the runner's own tools, as Claude would, and
+    leaves the question waiting: the answer comes back to nobody."""
+    config = flag("--mcp-config")
+    if not config:
+        return
+    server = json.loads(config)["mcpServers"]["loopyard"]
+    env = dict(os.environ, **server.get("env", {}))
+    calls = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "demo", "version": "1"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": tool, "arguments": arguments}},
+    ]
+    p = subprocess.Popen([server["command"]] + server["args"], env=env, text=True,
+                         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    p.stdin.write("".join(json.dumps(c) + "\n" for c in calls))
+    p.stdin.close()
+
+
 def play(turn):
     context = turn.get("context", 40000)
     out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "session_id": sid,
@@ -159,6 +182,13 @@ def play(turn):
             for text in said:
                 time.sleep(turn.get("pace", 0.15))
                 assistant([{"type": "text", "text": text}], 9000, parent=tid)
+            return False
+        elif kind == "decide":  # do_action or confirm, left waiting for the person
+            _, tool, arguments = step
+            tid = "toolu_" + uuid.uuid4().hex[:22]
+            assistant([{"type": "tool_use", "id": tid, "name": "mcp__loopyard__" + tool,
+                        "input": arguments}], context)
+            decide(tool, arguments)
             return False
         elif kind == "ask":
             _, questions = step

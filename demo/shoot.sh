@@ -10,10 +10,14 @@ OUT="$1"; BASE="${BASE:-http://localhost:4141}"
 AB="agent-browser --session loopyard-shots"
 mkdir -p "$OUT"
 
-$AB open "$BASE/hello" >/dev/null
-$AB fill 'input[name=name]' Ana >/dev/null
-$AB press Enter >/dev/null
-$AB wait 1000 >/dev/null
+# Ana is let in by the demo's one-time link (printed at its start, or
+# `loopyard server link --home DIR`), given as JOIN; a session already in
+# keeps its cookie.
+if [ -n "$JOIN" ]; then
+  $AB open "$JOIN" >/dev/null && $AB wait 1500 >/dev/null
+  $AB fill 'input[name=name]' Ana >/dev/null 2>&1 && $AB press Enter >/dev/null || true
+  $AB wait 1000 >/dev/null
+fi
 
 shot() { # name path
   for theme in light dark; do
@@ -43,6 +47,7 @@ shot machines /machines
 shot ports /agents/agdocs00001
 shot question /agents/agios000001
 shot subagent /agents/aginfra0001
+shot decision /agents/agbilling01
 
 # Last, because it leaves two messages waiting on the working agent.
 $AB set viewport 1280 890 2 >/dev/null

@@ -9,6 +9,8 @@ and in a scene one turn for each message the agent is sent. A step is
   ("port", port, name)                  that port, registered with Loopyard
   ("inside", description, prompt, [said])   a sub-agent, left working
   ("ask", questions)                    a question, left waiting for an answer
+  ("decide", tool, arguments)           do_action or confirm, left waiting for
+                                        the person to approve
 
 Everything here is invented: the company, the code, the figures.
 """
@@ -148,6 +150,9 @@ SCENES = {
                             "the old one, so eleven days were charged twice: that is the $40.\n\n"
                             "I made the old plan stop the day before the upgrade and added a test for a "
                             "mid-month change. The invoice tests pass."),
+                    ("decide", "confirm", {
+                        "what": "Deploy the invoice fix to production",
+                        "why": "Acme's next invoice runs tonight at midnight."}),
                 ],
             },
             {

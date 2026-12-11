@@ -9,7 +9,8 @@ Nothing here calls a model: `demo/claude` is a scripted stand-in that plays
       ~/.local/bin/loopyard server start --home ~/loopyard-demo/state \
       --port 4141 --ports 4200-4219 --path ~/loopyard-demo/home
 
-Then send each agent its first message (the prompts are in the website
+It prints a one-time link: give it to the scripts as `JOIN=...`. Then send
+each agent its first message (the prompts are in the website
 repo's notes on screenshots) and take the pictures. Stop it with
 `loopyard server stop --agents --home ~/loopyard-demo/state`. The demo home
 must be under your real home folder.

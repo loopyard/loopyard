@@ -4,8 +4,10 @@ Lays out a demo Loopyard: a made-up home folder with projects in it, two
 accounts whose tokens are not real, and the agents of demo/scenes.py.
 Usage: seed.py DIR   (DIR/home is the made-up home, DIR/state is --home)
 """
+import hashlib
 import json
 import os
+import secrets
 import sys
 import time
 
@@ -46,6 +48,16 @@ for id, name, token in ACCOUNTS:
     path = os.path.join(state, "accounts", id + ".token")
     open(path, "w").write(token)
     os.chmod(path, 0o600)
+
+# This computer, under a made-up name rather than the one it really has.
+os.makedirs(os.path.join(state, "machines"), exist_ok=True)
+token = secrets.token_urlsafe(32)
+json.dump({"id": "local", "local": True, "name": "Mac Studio", "created_at": now,
+           "token_hash": hashlib.sha256(token.encode()).hexdigest()},
+          open(os.path.join(state, "machines", "local.json"), "w"))
+path = os.path.join(state, "machines", "local.token")
+open(path, "w").write(token)
+os.chmod(path, 0o600)
 
 for i, (id, name, group, folder, account, model) in enumerate(AGENTS):
     os.makedirs(os.path.join(state, "agents", id), exist_ok=True)

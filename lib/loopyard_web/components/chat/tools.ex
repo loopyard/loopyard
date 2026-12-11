@@ -44,6 +44,12 @@ defmodule LoopyardWeb.Chat.Tools do
   def gist(%{input: %{"query" => text}}) when is_binary(text), do: text
   def gist(%{input: %{"url" => text}}) when is_binary(text), do: text
   def gist(%{input: %{"prompt" => text}}) when is_binary(text), do: text
+  def gist(%{input: %{"what" => text}}) when is_binary(text), do: text
+
+  def gist(%{input: %{"action" => action, "value" => value}})
+      when is_binary(action) and is_binary(value),
+      do: action <> " → " <> value
+
   def gist(_), do: nil
 
   @doc "Whether the line's gist is machine text: a command, a path or a pattern."
