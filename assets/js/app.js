@@ -69,7 +69,10 @@ Hooks.Scroll = {
       if (this.asking) return
       this.asking = true
       clearTimeout(this.giveUp)
-      this.giveUp = setTimeout(() => { this.asking = false }, 5000)
+      // No answer (the link went mid-ask, as it does when the app comes
+      // back from the background): looked at again, or an end already in
+      // view, which the browser never reports twice, would wait forever.
+      this.giveUp = setTimeout(() => { this.asking = false; watch(true) }, 5000)
       this.pushEvent(event, {}, () => {
         clearTimeout(this.giveUp)
         this.asking = false
@@ -94,6 +97,7 @@ Hooks.Scroll = {
       for (const x of now) edges.observe(x)
     }
     this.edges = edges
+    this.rewatch = () => { clearTimeout(this.giveUp); this.asking = false; watch(true) }
     // Away from the end, an arrow over the message box leads back to it; a
     // page that stops short of the end is drawn again on it first.
     // `data-fresh`: something came in below while the reader was away (not
@@ -171,8 +175,14 @@ Hooks.Scroll = {
     // A keyboard coming up, a window resized, or the message box under the
     // conversation growing a line makes the conversation shorter: it keeps
     // to the end at once, never gliding, so nothing bobs with the box.
+    // So does what is in it changing height with no change to the page a
+    // script could see (a picture loading or failing, a line that shows
+    // once it has lasted a second): watched by its size, so the shape a
+    // scroll is told apart by is always the real one. Unseen, the next
+    // swipe up read as the page changing shape and went back to the end.
     this.sized = new ResizeObserver(() => { if (this.pinned) bottom(); seen() })
     this.sized.observe(el)
+    if (el.firstElementChild) this.sized.observe(el.firstElementChild)
     this.handleEvent("sent", () => { if (this.pinned) bottom() })
     // Opened at one message's own address: show that one, not the newest.
     this.handleEvent("at", ({id}) => {
@@ -190,6 +200,9 @@ Hooks.Scroll = {
   },
   // An update from the server rewrites the element's attributes.
   updated() { this.mark() },
+  // Back after the link went: the page was drawn again from the server's
+  // newest window, and what an ask was waiting for will not come.
+  reconnected() { this.rewatch() },
   destroyed() {
     this.observer.disconnect()
     this.sized.disconnect()
