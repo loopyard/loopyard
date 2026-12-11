@@ -1,0 +1,102 @@
+defmodule LoopyardWeb.PassTest do
+  @moduledoc "The app's pass: signed in by itself at any address, a new session each time."
+  use ExUnit.Case, async: false
+
+  import Phoenix.ConnTest
+  import Plug.Conn
+
+  alias Loopyard.People
+
+  @endpoint LoopyardWeb.Endpoint
+  @app "Mozilla/5.0 (iPhone) LoopyardShell/100"
+  @install "0E1B6E0C-6C1B-4B7E-9E63-2F1E7B5A9C11"
+
+  defp app(conn), do: put_req_header(conn, "user-agent", @app)
+
+  defp pass(conn) do
+    {name, %{value: value}} =
+      Enum.find(conn.resp_cookies, fn {name, _} -> name =~ "_loopyard_pass" end)
+
+    {name, value}
+  end
+
+  test "a signed-in app is given a pass, and with it alone is signed in elsewhere as the same device" do
+    name = "Passer #{System.unique_integer([:positive])}"
+
+    home =
+      build_conn()
+      |> Loopyard.TestSession.conn(name)
+      |> app()
+      |> put_req_cookie("_loopyard_install", @install)
+
+    home = get(home, "/people/me")
+    assert home.status == 200
+    {cookie, value} = pass(home)
+    # The value says whose key it is for, so the app files it by the server's key.
+    [key, _token] = String.split(value, ".", parts: 2)
+    assert Base.url_decode64!(key, padding: false) == Loopyard.ServerKey.pin()
+    assert home.resp_cookies[cookie].http_only
+
+    person = Enum.find(People.list(), &(&1.name == name))
+    assert [%{install: @install} = device] = People.devices(person.id)
+
+    # Another address: no session, only the pass. In, with a session of its own.
+    away =
+      build_conn()
+      |> app()
+      |> put_req_cookie(cookie, value)
+      |> put_req_cookie("_loopyard_install", @install)
+      |> get("/people/me")
+
+    assert away.status == 200
+    secret = get_session(away, "device")
+    assert {%{id: id}, %{id: device_id}} = People.authenticate(secret)
+    assert id == person.id
+    # The same copy of the app is the same device, not a second one.
+    assert device_id == device.id
+    assert length(People.devices(person.id)) == 1
+
+    # A copy of the app on another device, with the pass from the keychain, is a device of its own.
+    other =
+      build_conn()
+      |> app()
+      |> put_req_cookie(cookie, value)
+      |> put_req_cookie("_loopyard_install", "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")
+      |> get("/people/me")
+
+    assert other.status == 200
+    assert length(People.devices(person.id)) == 2
+
+    # A browser with the same cookie is not signed in by it.
+    browser =
+      build_conn()
+      |> put_req_cookie(cookie, value)
+      |> put_req_cookie("_loopyard_install", @install)
+      |> get("/people/me")
+
+    assert redirected_to(browser) =~ "/welcome"
+
+    # Signing the app's device out takes the pass back: it does not sign itself in again.
+    People.remove_device(device.id)
+
+    gone =
+      build_conn()
+      |> app()
+      |> put_req_cookie(cookie, value)
+      |> put_req_cookie("_loopyard_install", @install)
+      |> get("/people/me")
+
+    assert redirected_to(gone) =~ "/welcome"
+    assert gone.resp_cookies[cookie].max_age == 0
+  end
+
+  test "a browser is never given a pass" do
+    conn =
+      build_conn()
+      |> Loopyard.TestSession.conn("Browser #{System.unique_integer([:positive])}")
+      |> get("/people/me")
+
+    assert conn.status == 200
+    refute Enum.any?(conn.resp_cookies, fn {name, _} -> name =~ "_loopyard_pass" end)
+  end
+end

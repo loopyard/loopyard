@@ -117,6 +117,7 @@ defmodule LoopyardWeb.JoinController do
     People.remove_device(conn.assigns.device.id)
 
     conn
+    |> LoopyardWeb.Pass.drop()
     |> configure_session(drop: true)
     |> redirect(to: ~p"/welcome")
   end

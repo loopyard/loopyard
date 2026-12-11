@@ -34,6 +34,8 @@ There are no passwords. A person is the devices they are signed in on
 (`Loopyard.People`); a device gets in by a one-time link or by being allowed
 from one already signed in. `plans/getting-in.md` maps every flow, its
 words and its ways out: read it before touching one.
+The app alone also holds a pass (`LoopyardWeb.Pass`, `Loopyard.People.enter/4`):
+it signs itself in again at any address that presents this server's key.
 
 - The way back in, always, is `loopyard open` typed on the server's own
   machine. It is the owner's to run: never open or redeem a sign-in link the

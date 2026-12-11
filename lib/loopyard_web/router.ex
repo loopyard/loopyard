@@ -10,6 +10,8 @@ defmodule LoopyardWeb.Router do
   pipeline :page do
     plug :accepts, ["html"]
     plug :fetch_session
+    # The app's pass: a session where it has none, a pass where it has a session.
+    plug LoopyardWeb.Pass
     plug :fetch_live_flash
     plug :put_root_layout, html: {LoopyardWeb.Layouts, :root}
     plug :protect_from_forgery

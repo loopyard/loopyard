@@ -15,6 +15,15 @@ People get lost when the picture is fuzzy, so every page keeps to this one.
 - **Devices sign in to it.** A device is a phone, a tablet or a computer.
 - **A device gets in by being allowed**, on a device that is already signed
   in. No link, code or address lets anyone in by itself.
+- **The app, once in, stays in.** A session belongs to one address, and
+  the computer is not its address: it is its key. A signed-in app is given
+  a pass (`LoopyardWeb.Pass`), keeps it in the iCloud Keychain by the
+  computer's key, and shows it at any other address that presents that
+  key, where it is given a new session. So the app moves between home and
+  the relay with nothing to allow, the person's other devices' apps get in
+  from the keychain, and the same copy of the app is one device here.
+  Signing an app's device out takes the person's passes back. A browser is
+  never given a pass and never signed in by one.
 - **Remote access is a switch.** On, the Loopyard app reaches the computer
   from any network. It adds nothing else to learn.
 

@@ -15,7 +15,29 @@ defmodule Loopyard.Device do
   ends whatever it has open.
   """
   @derive Jason.Encoder
-  defstruct [:id, :person_id, :name, :kind, :token_hash, :created_at, :last_seen_at, :last_ip]
+  defstruct [
+    :id,
+    :person_id,
+    :name,
+    :kind,
+    :token_hash,
+    :created_at,
+    :last_seen_at,
+    :last_ip,
+    # The Loopyard app's own name for the copy of it on one device, so the
+    # app at another address is the same device here, not a second one.
+    :install
+  ]
+end
+
+defmodule Loopyard.Pass do
+  @moduledoc """
+  What the Loopyard app holds for a person, to sign in again by itself at
+  any address this Loopyard is reached at (`Loopyard.People.enter/4`). Only
+  the hash of it is kept here.
+  """
+  @derive Jason.Encoder
+  defstruct [:id, :person_id, :token_hash, :created_at]
 end
 
 defmodule Loopyard.People do
@@ -34,7 +56,7 @@ defmodule Loopyard.People do
   machine.
   """
 
-  alias Loopyard.{Device, Person, Store}
+  alias Loopyard.{Device, Pass, Person, Store}
 
   @topic "people"
   @touch_ms 60_000
@@ -137,6 +159,7 @@ defmodule Loopyard.People do
 
   defp drop(person) do
     for device <- devices(person.id), do: remove_device(device.id)
+    revoke_passes(person.id)
     Store.delete(Person, person.id)
     changed(:ok)
   end
@@ -212,9 +235,15 @@ defmodule Loopyard.People do
     end
   end
 
-  @doc "Sign a device out for good. Whatever it has open is closed at once."
+  @doc """
+  Sign a device out for good. Whatever it has open is closed at once. One
+  that is the app takes the person's passes with it: the app would
+  otherwise sign itself in again. Their other apps stay signed in where
+  they are, and are given a new pass as they are next used.
+  """
   def remove_device(id) do
-    if device(id) do
+    if device = device(id) do
+      if device.install, do: revoke_passes(device.person_id)
       Store.delete(Device, id)
       LoopyardWeb.Endpoint.broadcast(socket_id(id), "disconnect", %{})
       changed(:ok)
@@ -222,6 +251,78 @@ defmodule Loopyard.People do
       :ok
     end
   end
+
+  # --- passes: how the app signs in again by itself ---
+
+  @doc """
+  A pass for `person`, for the app to keep. Given once; only its hash is
+  kept here.
+  """
+  def mint_pass(%Person{} = person) do
+    token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+
+    Store.put(%Pass{
+      id: Loopyard.new_id(),
+      person_id: person.id,
+      token_hash: hash(token),
+      created_at: Loopyard.now()
+    })
+
+    token
+  end
+
+  @doc "Whose pass this is, or nil."
+  def pass_of(token) when is_binary(token) and byte_size(token) > 20 do
+    hashed = hash(token)
+
+    with %Pass{} = pass <-
+           Enum.find(Store.all(Pass), &Plug.Crypto.secure_compare(&1.token_hash, hashed)) do
+      get(pass.person_id)
+    end
+  end
+
+  def pass_of(_), do: nil
+
+  @doc "Make every pass of a person worthless."
+  def revoke_passes(person_id) do
+    for pass <- Store.all(Pass), pass.person_id == person_id, do: Store.delete(Pass, pass.id)
+    :ok
+  end
+
+  @doc "Note which copy of the app a signed-in device is."
+  def installed(%Device{install: nil} = device, install) when is_binary(install) do
+    if install?(install), do: Store.update(Device, device.id, &%{&1 | install: install})
+    :ok
+  end
+
+  def installed(_device, _install), do: :ok
+
+  @doc """
+  Sign the app in with its pass: `{:ok, secret}` for a session, as
+  `add_device/3` gives. The same copy of the app is the same device: it is
+  given a new secret and the old one stops working, so one device is never
+  two here for having been reached at two addresses.
+  """
+  def enter(token, install, user_agent, ip) do
+    with true <- install?(install),
+         %Person{} = person <- pass_of(token) do
+      case Enum.find(devices(person.id), &(&1.install == install)) do
+        nil ->
+          {device, secret} = add_device(person, user_agent, ip)
+          Store.update(Device, device.id, &%{&1 | install: install})
+          {:ok, secret}
+
+        device ->
+          secret = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+          Store.update(Device, device.id, &%{&1 | token_hash: hash(secret)})
+          {:ok, secret}
+      end
+    else
+      _ -> :error
+    end
+  end
+
+  defp install?(install), do: is_binary(install) and install =~ ~r/\A[A-Za-z0-9-]{16,64}\z/
 
   @doc "The name a device's live connections go by, so they can be closed together."
   def socket_id(device_id), do: "device:" <> device_id
