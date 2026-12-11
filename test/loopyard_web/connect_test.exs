@@ -85,7 +85,13 @@ defmodule LoopyardWeb.ConnectTest do
     code = String.replace_prefix(page, first <> "/join/", "")
     assert {:ok, %{"kind" => "ask"}} = Loopyard.Links.peek(code)
 
-    app = Plug.Conn.put_req_header(build_conn(), "user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/70")
+    app =
+      Plug.Conn.put_req_header(
+        build_conn(),
+        "user-agent",
+        "Mozilla/5.0 (iPhone) LoopyardShell/70"
+      )
+
     assert redirected_to(get(app, "/join/#{code}")) == "/welcome?ask=#{code}"
     assert render(view) =~ "Opened on"
     # Run out, the app is not shown a dead link: the sign-in page asks for it.
@@ -95,7 +101,14 @@ defmodule LoopyardWeb.ConnectTest do
 
   test "the app's asking is heard on Add a device, even when it asked before the page was opened" do
     listening_on_network()
-    app = Plug.Conn.put_req_header(build_conn(), "user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/66")
+
+    app =
+      Plug.Conn.put_req_header(
+        build_conn(),
+        "user-agent",
+        "Mozilla/5.0 (iPhone) LoopyardShell/66"
+      )
+
     {:ok, waiting, html} = live(app, "/welcome")
     assert html =~ "Now allow this device"
     [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(waiting))
@@ -109,15 +122,12 @@ defmodule LoopyardWeb.ConnectTest do
     assert render(waiting) =~ ~s(id="welcome-paired")
   end
 
-  test "where connecting a phone was leads to Add a device, as does a new Loopyard's home page" do
-    assert redirected_to(get(conn(), "/connect")) == "/people/devices/new"
-
+  test "a new Loopyard's home page leads to Add a device" do
     # Someone new, so with the one device: the card is for exactly them.
     one = Loopyard.TestSession.conn(build_conn(), "Solo #{System.unique_integer([:positive])}")
     {:ok, _view, html} = live(one, "/")
     assert html =~ ~s(id="home-phone")
     assert html =~ ~s(href="/people/devices/new")
-    refute html =~ ~s(href="/connect")
   end
 
   describe "Open in the app" do
@@ -140,41 +150,52 @@ defmodule LoopyardWeb.ConnectTest do
       refute html =~ "loopyard://"
     end
 
-    test "one button opens the app signed in as this person, on the page they were on" do
+    test "the link says where this Loopyard is and which page to start at, and signs nobody in" do
       listening_on_network()
       [{first, _} | _] = Connect.addresses()
       {:ok, view, _html} = live(conn(), "/app?at=/fleet")
 
       # Tried as the page opens; with no word of the app, the steps.
-      assert has_element?(view, "#app-launching[data-link^='loopyard://connect?']")
-      refute has_element?(view, "#app-get")
-      code = :sys.get_state(view.pid).socket.assigns.code
-      send(view.pid, {:not_yet, code})
-      assert has_element?(view, "#app-missing")
-      assert has_element?(view, "a#app-get[href='https://loopyard.ai/apps']")
-      [_, href] = Regex.run(~r/href="([^"]+)"/, view |> element("#app-open") |> render())
-      href = String.replace(href, "&amp;", "&")
-      "loopyard://connect?" <> query = href
+      [_, href] =
+        Regex.run(~r/data-link="([^"]+)"/, view |> element("#app-launching") |> render())
+
+      "loopyard://connect?" <> query = String.replace(href, "&amp;", "&")
       said = URI.decode_query(query)
       assert said["url"] == first
       assert said["key"] == ServerKey.pin()
-      assert String.starts_with?(said["page"], first <> "/join/")
-      rest = String.replace_prefix(said["page"], first <> "/join/", "")
-      assert [^code, "to=%2Ffleet"] = String.split(rest, "?")
+      assert String.starts_with?(said["page"], first <> "/app/arrived/")
+      assert String.ends_with?(said["page"], "?to=%2Ffleet")
+      refute said["page"] =~ "/join/"
+      [_, mark] = Regex.run(~r"/app/arrived/([\w-]+)\?", said["page"])
 
-      # The app opens that page: one button, which signs it in and goes on
-      # to where the person was.
-      app = build_conn() |> Plug.Conn.put_req_header("user-agent", "Mozilla/5.0 (Macintosh) LoopyardShell/85")
-      shown = app |> get("/join/#{code}?to=/fleet") |> html_response(200)
-      assert shown =~ "as Tester"
-      assert shown =~ ~s(name="to" value="/fleet")
-      # The app is there: the browser's page stops offering to get it.
-      assert has_element?(view, "#app-launching")
-      assert render(view) =~ "The app is open"
       refute has_element?(view, "#app-get")
+      send(view.pid, :not_yet)
+      assert has_element?(view, "#app-missing")
+      assert has_element?(view, "a#app-get[href='https://loopyard.ai/apps']")
+      assert has_element?(view, "a#app-open[href^='loopyard://connect?']")
 
-      done = post(app, "/join/#{code}", %{"to" => "/fleet"})
-      assert redirected_to(done) == "/fleet"
+      # An app that is not signed in gets nothing from that page: the front
+      # door sends it to ask, remembering where it was going.
+      ua = "Mozilla/5.0 (Macintosh) LoopyardShell/85"
+      stranger = build_conn() |> Plug.Conn.put_req_header("user-agent", ua)
+      turned = get(stranger, "/app/arrived/#{mark}?to=/fleet")
+      assert redirected_to(turned) == "/welcome"
+      assert Plug.Conn.get_session(turned, "back") == "/app/arrived/#{mark}?to=/fleet"
+      refute has_element?(view, "#app-opened")
+
+      # Its asking comes up on this page beside Allow, as on Add a device.
+      {:ok, waiting, _html} = live(stranger, "/welcome")
+      [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(waiting))
+      digits = String.replace(shown, " ", "")
+      assert has_element?(view, "#app-asking #asking-#{digits}")
+      refute has_element?(view, "#app-get")
+      view |> element(~s(button[phx-value-digits="#{digits}"]), "Allow") |> render_click()
+      refute has_element?(view, "#app-asking")
+
+      # Signed in, the app arrives: this page hears, and the app goes on to
+      # where the person was.
+      app = conn() |> Plug.Conn.put_req_header("user-agent", ua)
+      assert redirected_to(get(app, "/app/arrived/#{mark}?to=/fleet")) == "/fleet"
       assert has_element?(view, "#app-opened")
       refute has_element?(view, "#app-open")
     end
@@ -185,17 +206,25 @@ defmodule LoopyardWeb.ConnectTest do
       refute view |> element("#app-launching") |> render() =~ "evil"
 
       # While the window is away nothing is concluded; back, it is.
-      code = :sys.get_state(view.pid).socket.assigns.code
       render_hook(view, "away", %{})
-      send(view.pid, {:not_yet, code})
+      send(view.pid, :not_yet)
       assert has_element?(view, "#app-launching")
       render_hook(view, "back", %{})
-      send(view.pid, {:not_yet, code})
+      send(view.pid, :not_yet)
       assert has_element?(view, "#app-steps")
+
+      # Nor does arriving lead off it, with a tab or anything else a
+      # redirect cannot carry.
+      for to <- ["//evil.example", "/\\evil.example", "/\tx", "https://evil.example"] do
+        assert redirected_to(get(conn(), "/app/arrived/abcdefgh12", %{"to" => to})) == "/"
+      end
     end
 
     test "in the app there is nothing to open: it goes back to the page" do
-      app = conn() |> Plug.Conn.put_req_header("user-agent", "Mozilla/5.0 (Macintosh) LoopyardShell/85")
+      app =
+        conn()
+        |> Plug.Conn.put_req_header("user-agent", "Mozilla/5.0 (Macintosh) LoopyardShell/85")
+
       assert {:error, {:live_redirect, %{to: "/fleet"}}} = live(app, "/app?at=/fleet")
     end
   end

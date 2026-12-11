@@ -10,10 +10,11 @@ defmodule Loopyard.Links do
 
   | Kind | For | Made by |
   |---|---|---|
-  | `owner` | the first person, or the owner back in from the server's machine | the server at start-up; `loopyard open` or `loopyard server link` |
+  | `owner` | the first person, before anyone is set up | the server at start-up; `loopyard open` or `loopyard server link` |
   | `person` | someone invited | an owner, on the People page |
-  | `device` | another device for someone already here | that person |
+  | `device` | another device for someone already here | that person; `loopyard open` for the owner back in |
   | `machine` | a runner joining, in place of pasting its token | Machines |
+  | `ask` | a device let in by its six digits, on its way to its session | `Loopyard.Pairing` |
 
   They are files, read from disk each time, so `loopyard open` or `loopyard server link` can
   make one without the running server's help: being able to write in the
@@ -24,7 +25,11 @@ defmodule Loopyard.Links do
   """
 
   @doc "Make a link's code. `ttl_ms` from now it stops working."
-  def mint(kind, attrs \\ %{}, ttl_ms) when kind in ["owner", "person", "device", "machine", "ask"] do
+  def mint(kind, attrs \\ %{}, ttl_ms)
+      when kind in ["owner", "person", "device", "machine", "ask"] do
+    # Each new link clears away the ones that ran out, so the folder holds
+    # only what still works however long the server stays up.
+    sweep()
     code = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 
     record =
@@ -64,16 +69,16 @@ defmodule Loopyard.Links do
   @doc "Cancel a link that has not been used."
   def cancel(code), do: if(well_formed?(code), do: File.rm(file(code)))
 
-  @doc "Remove links that have run out. Called at start-up."
+  @doc "Remove links that have run out. Called at start-up and as each link is made."
   def sweep do
     with {:ok, names} <- File.ls(dir()) do
       for name <- names, path = Path.join(dir(), name) do
+        # Only a link that says it ran out goes: one that cannot be read
+        # may be another process's, half written.
         with {:ok, json} <- File.read(path),
-             {:ok, %{"expires_at" => expires}} when expires > 0 <- Jason.decode(json),
-             true <- expires > Loopyard.now() do
-          :keep
-        else
-          _ -> File.rm(path)
+             {:ok, %{"expires_at" => expires}} <- Jason.decode(json),
+             true <- expires <= Loopyard.now() do
+          File.rm(path)
         end
       end
     end

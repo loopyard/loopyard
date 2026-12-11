@@ -129,6 +129,30 @@ address, and an app too old to know of it opens the front door instead.
 - **Allowing when nobody is on Add a device.** A waiting device could be
   announced on any signed-in page.
 - **Browser access through the relay** (issue 2 in the relay repo).
+- **People from the command line.** `loopyard open` gets the owner in, and
+  the People page does the rest. Adding or removing someone beside a
+  running server needs a way to tell the server, which there is not yet.
+- **A recovery kit** for being shut out away from the machine (a one-time
+  code made on purpose, for the app only) was talked through and left: it
+  is a standing secret, and nothing else here is. Revisit if it is missed.
+- **Launch the app after installing it.** The page cannot follow someone
+  to the App Store and back; universal links through loopyard.ai would.
+- **Saved servers in the app**, kept in the keychain and synced (apps
+  repo, issue 1).
+
+## The way back in (2026-12-11)
+
+`loopyard open`, on the server's machine, opens it in that machine's
+browser signed in as the owner (on a new Loopyard, at the setup page). It
+runs beside the server and proves itself by being run there. `loopyard
+server link` prints the same link without opening it, with one for
+another device. Started where it is already running, `loopyard` says where
+it is, where its records are, and these commands. A Loopyard that was in
+use before anyone signed in this way asks the owner for a name only.
+
+Each device on a person's page says how it last reached the server:
+through remote access, on this computer, on the network (with the
+address) or over Tailscale.
 
 ## Shipped with it (2026-12-10)
 

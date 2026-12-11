@@ -31,7 +31,7 @@ PW=$(ls -d ~/.npm/_npx/*/node_modules/playwright-core | head -1)
 node -e "const {webkit}=require('$PW'); …"
 ```
 
-Keep scripts in `/tmp/pwtest/`. Sign in to the demo with its password, open an
+Keep scripts in `/tmp/pwtest/`. Sign in to the demo with a link (`server link`, in loopyard-ship), open an
 agent, then drive and read: `page.evaluate(() => el.scrollTop)`, wait on real
 signals (a stream item appearing), not sleeps.
 

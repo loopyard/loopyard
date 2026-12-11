@@ -12,14 +12,14 @@ defmodule Loopyard.LinkCommandTest do
     home = Loopyard.home()
     # A home of its own is named, as typed in a shell.
     System.delete_env("LOOPYARD_EXE")
-    assert Loopyard.CLI.link_command() =~ ~r/\Aloopyard open --home \S+\z/
+    assert Loopyard.CLI.command("open") =~ ~r/\Aloopyard open --home \S+\z/
 
     # A program that is not `loopyard` on the PATH is named by its path.
     exe = Path.join(System.user_home!(), ".local/bin/loopyard-next")
     System.put_env("LOOPYARD_EXE", exe)
 
     assert String.starts_with?(
-             Loopyard.CLI.link_command(),
+             Loopyard.CLI.command("open"),
              "~/.local/bin/loopyard-next open"
            )
 
@@ -27,7 +27,7 @@ defmodule Loopyard.LinkCommandTest do
     System.put_env("LOOPYARD_EXE", "/Applications/Loop Yard/loopyard")
 
     assert String.starts_with?(
-             Loopyard.CLI.link_command(),
+             Loopyard.CLI.command("open"),
              "'/Applications/Loop Yard/loopyard' open"
            )
 

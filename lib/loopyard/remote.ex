@@ -34,7 +34,6 @@ defmodule Loopyard.Remote do
   # and the key it must show.
   @gateway "loopyard.link:4444"
   # Where the gateway was before; a server set to it moves by itself.
-  @moved %{"relay.loopyard.dev:4444" => @gateway}
   @gateway_key "sha256//yDfTGW7TXFszhqLmj0ByZKqgGTDCoqqVbaM6p/igVp0="
   @topic "remote"
 
@@ -68,9 +67,12 @@ defmodule Loopyard.Remote do
 
   @doc "Whether `host` is this server's name at the relay."
   def relayed?(host) when is_binary(host) do
-    case origin() do
+    # Kept where any request can read it without waiting on this process,
+    # and kept while the relay is being used at all: a moment's drop of the
+    # link to the relay does not make its address an ordinary one.
+    case :persistent_term.get({__MODULE__, :host}, nil) do
       nil -> false
-      origin -> URI.parse(origin).host == host |> String.downcase() |> String.trim_trailing(".")
+      name -> name == host |> String.downcase() |> String.trim_trailing(".")
     end
   end
 
@@ -116,7 +118,6 @@ defmodule Loopyard.Remote do
 
   defp saved do
     with %{"relay" => relay} = map <- Settings.get("remote"),
-         relay = Map.get(@moved, relay, relay),
          {:ok, config} <- Loopyard.CLI.relay(relay: relay, relay_name: map["name"]) do
       Keyword.put(config, :relay_key, map["key"])
     else
@@ -127,18 +128,20 @@ defmodule Loopyard.Remote do
   defp attach(state, nil), do: state
 
   defp attach(state, config) do
-    :ok = ServerKey.ensure!()
+    # A certificate that says nothing of this machine: anyone who knows the
+    # relay's name for it can read the one shown there.
+    {certfile, cert} = ServerKey.remote_cert!()
 
     # The listener visitors' sealed connections are handed to. Loopback, a
     # port of the system's choosing, TLS with this server's own key. HTTP/1.1
     # only, as on the network (`Loopyard.Application.listeners/2`).
     {:ok, listener} =
       Bandit.start_link(
-        plug: LoopyardWeb.Endpoint,
+        plug: LoopyardWeb.Relayed,
         scheme: :https,
         ip: {127, 0, 0, 1},
         port: 0,
-        certfile: ServerKey.certfile(),
+        certfile: certfile,
         keyfile: ServerKey.keyfile(),
         cipher_suite: :strong,
         http_2_options: [enabled: false],
@@ -157,7 +160,7 @@ defmodule Loopyard.Remote do
         relay_pin: config[:relay_key],
         name: Keyword.fetch!(config, :name),
         key: :public_key.pem_entry_decode(entry),
-        cert: ServerKey.cert(),
+        cert: cert,
         target: {{127, 0, 0, 1}, port},
         notify: self()
       )
@@ -176,6 +179,7 @@ defmodule Loopyard.Remote do
   defp detach(state) do
     GenServer.stop(state.client)
     Supervisor.stop(state.listener)
+    :persistent_term.erase({__MODULE__, :host})
     %{state | config: nil, listener: nil, client: nil, status: nil}
   end
 
@@ -206,6 +210,11 @@ defmodule Loopyard.Remote do
 
   @impl true
   def handle_info({:relay, status}, %{client: client} = state) when client != nil do
+    with origin when is_binary(origin) <- status[:origin],
+         %URI{host: host} when is_binary(host) <- URI.parse(origin),
+         false <- :persistent_term.get({__MODULE__, :host}, nil) == host,
+         do: :persistent_term.put({__MODULE__, :host}, host)
+
     Loopyard.broadcast(@topic, :remote)
     {:noreply, %{state | status: Map.take(status, [:up, :origin, :error])}}
   end

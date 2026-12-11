@@ -1,0 +1,146 @@
+#!/bin/sh
+# The Loopyard the owner uses (:4040), deployed so that a bad build cannot
+# shut them out: every build put there is kept, the server is checked after
+# it starts, and the one before is put back by itself when it does not come
+# up. `rollback` does the same by hand.
+#
+#   bin/live deploy [FILE]   put FILE (default dist/loopyard-macos-arm64) on :4040
+#   bin/live rollback        put the build before this one back
+#   bin/live status          what is running, and the builds kept
+#
+# A deploy also installs this script as ~/.local/bin/loopyard-live, so
+# `loopyard-live rollback` works from any terminal, whatever state the
+# repository or Loopyard itself is in.
+set -eu
+
+PORT="${LOOPYARD_LIVE_PORT:-4040}"
+BIN="$HOME/.local/bin/loopyard"
+KEPT="$HOME/.loopyard-releases"
+LOG="/tmp/loopyard-$PORT.log"
+KEEP=8
+
+say() { printf '%s\n' "$*"; }
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+
+answers() {
+  code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://localhost:$PORT/" 2>/dev/null || true)
+  [ "$code" = "302" ] || [ "$code" = "200" ]
+}
+
+# Wait for it to answer: a loaded machine can take a while to start.
+came_up() {
+  n=0
+  while [ $n -lt 45 ]; do
+    answers && return 0
+    sleep 2; n=$((n + 1))
+  done
+  return 1
+}
+
+stop() {
+  if [ -x "$BIN" ]; then "$BIN" server stop >/dev/null 2>&1 || true; fi
+  sleep 2
+  # A server that did not hear that is ended by its port.
+  pid=$(lsof -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -1 || true)
+  [ -z "$pid" ] || { kill "$pid" 2>/dev/null || true; sleep 2; }
+}
+
+start() {
+  # Clear of mix's and this shell's Erlang: the packed program brings its own.
+  (nohup "$BIN" --lan >"$LOG" 2>&1 &)
+}
+
+# Put a kept build in place and start it. Agents are not touched: they live
+# under the runner and are there when the server is back.
+run() {
+  stop
+  cp "$KEPT/$1" "$BIN.new" && chmod +x "$BIN.new" && mv "$BIN.new" "$BIN"
+  start
+}
+
+current() { cat "$KEPT/current" 2>/dev/null || true; }
+previous() { cat "$KEPT/previous" 2>/dev/null || true; }
+
+keep() { # keep FILE as NAME
+  mkdir -p "$KEPT"; chmod 700 "$KEPT"
+  cp "$1" "$KEPT/$2"; chmod +x "$KEPT/$2"
+}
+
+prune() {
+  # Newest first by name (the names begin with the time), past the first $KEEP.
+  ls -1 "$KEPT" | grep -v '^current$\|^previous$' | sort -r | tail -n +"$((KEEP + 1))" |
+    while read -r old; do
+      [ "$old" = "$(current)" ] || [ "$old" = "$(previous)" ] || rm -f "$KEPT/$old"
+    done
+}
+
+case "${1:-}" in
+  deploy)
+    file="${2:-dist/loopyard-macos-arm64}"
+    [ -f "$file" ] || fail "No build at $file. Make one: MIX_ENV=prod mix package"
+    sha=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
+    [ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ] ||
+      say "Note: this worktree has changes that are not committed; the build may not match $sha."
+
+    mkdir -p "$KEPT"
+    # The build in place now is kept first, so there is always one to go back to.
+    if [ -z "$(current)" ] && [ -f "$BIN" ]; then
+      keep "$BIN" "$(date -u +%Y%m%d-%H%M%S)-installed"
+      ls -1 "$KEPT" | grep installed | sort | tail -1 >"$KEPT/current"
+      sleep 1
+    fi
+
+    name="$(date -u +%Y%m%d-%H%M%S)-$sha"
+    keep "$file" "$name"
+    was=$(current)
+    say "Deploying $name to :$PORT (now: ${was:-nothing})."
+    run "$name"
+
+    if came_up; then
+      [ -z "$was" ] || echo "$was" >"$KEPT/previous"
+      echo "$name" >"$KEPT/current"
+      cp "$0" "$HOME/.local/bin/loopyard-live" 2>/dev/null && chmod +x "$HOME/.local/bin/loopyard-live" || true
+      prune
+      say "Up. To go back: loopyard-live rollback"
+      grep 'relay:' "$LOG" | tail -1 || true
+    else
+      say "It did not come up. Its log, $LOG, ends:"
+      tail -15 "$LOG" || true
+      if [ -n "$was" ]; then
+        say "Putting $was back."
+        run "$was"
+        came_up && fail "Back on $was. The new build was not kept running." ||
+          fail "$was did not come up either. Start it by hand: $BIN --lan"
+      fi
+      fail "There was no build before it to put back."
+    fi
+    ;;
+
+  rollback)
+    to=$(previous)
+    [ -n "$to" ] && [ -f "$KEPT/$to" ] || fail "No earlier build is kept in $KEPT."
+    was=$(current)
+    say "Going back from ${was:-?} to $to."
+    run "$to"
+    if came_up; then
+      echo "$to" >"$KEPT/current"
+      [ -z "$was" ] || echo "$was" >"$KEPT/previous"
+      say "Up on $to. Locked out? Run: loopyard open"
+    else
+      tail -15 "$LOG" || true
+      fail "$to did not come up. Start it by hand: $BIN --lan"
+    fi
+    ;;
+
+  status)
+    if answers; then say ":$PORT answers."; else say ":$PORT does not answer."; fi
+    say "Running: $(current)"
+    say "Before it: $(previous)"
+    say "Kept in $KEPT:"
+    ls -1 "$KEPT" 2>/dev/null | grep -v '^current$\|^previous$' | sort | sed 's/^/  /'
+    ;;
+
+  *)
+    fail "usage: $(basename "$0") deploy [FILE] | rollback | status"
+    ;;
+esac

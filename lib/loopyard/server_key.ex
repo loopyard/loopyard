@@ -131,8 +131,44 @@ defmodule Loopyard.ServerKey do
     der
   end
 
+  @doc """
+  The certificate shown through the relay, made afresh for the same key:
+  `{file, der}`. It names nothing about this machine, where the one for the
+  network lists its host name and every address it has, which is nobody
+  else's to read. The pin is of the key, so it is the same for both.
+  """
+  def remote_cert! do
+    :ok = ensure!()
+    {:ok, key} = read_key()
+    {der, _until} = self_signed(key, ["loopyard"])
+    file = Path.join(dir(), "remote-cert.pem")
+    Loopyard.write_private!(file, :public_key.pem_encode([{:Certificate, der, :not_encrypted}]))
+    {file, der}
+  end
+
   @doc "The pin runners and devices know this server by (`Loopyard.Pin`)."
-  def pin, do: Loopyard.Pin.of_cert(cert())
+  def pin do
+    # Pages show it as they draw, so it is worked out once for a key file as
+    # it stands, not read off the disk (and this machine's addresses with it)
+    # each time. A new key is another file as far as this goes.
+    at = {keyfile(), with({:ok, stat} <- File.stat(keyfile(), time: :posix), do: stat.mtime)}
+
+    case :persistent_term.get(__MODULE__, nil) do
+      {^at, pin} ->
+        pin
+
+      _ ->
+        pin = Loopyard.Pin.of_cert(cert())
+
+        with {_, mtime} when is_integer(mtime) <- at,
+             do: :persistent_term.put(__MODULE__, {at, pin})
+
+        pin
+    end
+  end
+
+  @doc "The end of the key, as it is shown to people to check by eye."
+  def tail, do: pin() |> String.replace_suffix("=", "") |> String.slice(-8, 8)
 
   @doc "Whether the server is speaking TLS on a network address now."
   def serving? do

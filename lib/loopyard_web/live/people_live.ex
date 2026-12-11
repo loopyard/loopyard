@@ -3,8 +3,6 @@ defmodule LoopyardWeb.PeopleLive do
   Who can use this Loopyard and from which devices, and the ways to let
   more in.
 
-  - **Add a device** of your own: a link (and its QR code) that works once,
-    or the six-digit code a device's sign-in page is showing.
   - **Invite someone** (an owner only): a link that works once and lets one
     new person in, asking their name.
   - **Remove** a device, or a person with every device of theirs: whatever
@@ -15,7 +13,7 @@ defmodule LoopyardWeb.PeopleLive do
   """
   use LoopyardWeb, :live_view
 
-  alias Loopyard.{Connect, Links, Pairing, People}
+  alias Loopyard.{Connect, Links, People}
 
   @invite_ttl 24 * 60 * 60_000
 
@@ -25,23 +23,12 @@ defmodule LoopyardWeb.PeopleLive do
 
     {:ok,
      socket
-     |> assign(page_title: "People", made: nil, asking: nil, wrong: nil, here: nil, at: nil)
+     |> assign(page_title: "People", made: nil, here: nil, at: nil)
      |> load()}
   end
 
   @impl true
-  def handle_params(params, uri, socket) do
-    # Arrived by scanning the code a waiting device shows: what is asking
-    # is looked up at once, as if its digits had been typed.
-    socket =
-      case {socket.assigns.live_action, params["digits"]} do
-        {:allow, digits} when is_binary(digits) ->
-          check(socket, digits)
-
-        _ ->
-          socket
-      end
-
+  def handle_params(_params, uri, socket) do
     %URI{scheme: scheme, host: host, port: port} = URI.parse(uri)
     here = "#{scheme}://#{host}:#{port}"
     network = Enum.map(Connect.browser_addresses(), &elem(&1, 0))
@@ -60,25 +47,6 @@ defmodule LoopyardWeb.PeopleLive do
 
     {:noreply, assign(socket, here: here, at: at, addresses: addresses)}
   end
-
-  defp check(socket, digits) do
-    case Pairing.waiting(digits) do
-      nil ->
-        assign(socket,
-          asking: nil,
-          wrong: "No device is showing that code. Check it and try again."
-        )
-
-      info ->
-        assign(socket, asking: Map.put(info, :digits, digits), wrong: nil, made: nil)
-    end
-  end
-
-  # Answered from a scanned code, the page goes back to being the People page.
-  defp settled(%{assigns: %{live_action: :allow}} = socket),
-    do: push_patch(socket, to: ~p"/people")
-
-  defp settled(socket), do: socket
 
   defp load(socket) do
     people = for person <- People.list(), do: {person, People.devices(person.id)}
@@ -99,7 +67,7 @@ defmodule LoopyardWeb.PeopleLive do
   def handle_event("invite", _params, socket) do
     if socket.assigns.owner? do
       code = Links.mint("person", %{invited_by: socket.assigns.person.id}, @invite_ttl)
-      {:noreply, assign(socket, made: %{kind: :person, code: code}, asking: nil, wrong: nil)}
+      {:noreply, assign(socket, made: %{kind: :person, code: code})}
     else
       {:noreply, socket}
     end
@@ -109,30 +77,6 @@ defmodule LoopyardWeb.PeopleLive do
     if made = socket.assigns.made, do: Links.cancel(made.code)
     {:noreply, assign(socket, made: nil)}
   end
-
-  # The code a device's sign-in page shows: looked up, and what is asking is
-  # shown before anything is allowed.
-  def handle_event("check", %{"digits" => digits}, socket), do: {:noreply, check(socket, digits)}
-
-  def handle_event("allow", _params, socket) do
-    with %{digits: digits} <- socket.assigns.asking,
-         do: Pairing.allow(digits, socket.assigns.person)
-
-    {:noreply,
-     socket |> assign(asking: nil) |> put_flash(:info, "Allowed. That device is in.") |> settled()}
-  end
-
-  def handle_event("deny", _params, socket) do
-    with %{digits: digits} <- socket.assigns.asking, do: Pairing.refuse(digits)
-
-    {:noreply,
-     socket
-     |> assign(asking: nil)
-     |> put_flash(:info, "Not allowed. That device was told.")
-     |> settled()}
-  end
-
-
 
   # The link itself, and the one to send: for an address another device
   # reaches, by way of the guide that says what its browser will warn about.
@@ -148,18 +92,6 @@ defmodule LoopyardWeb.PeopleLive do
   def render(assigns) do
     ~H"""
     <.shell active={:people} socket={@socket} me={assigns[:me]} flash={@flash} title="People" tabs>
-      <.section
-        :if={@live_action == :allow}
-        id="scanned"
-        label="A device is asking to be let in"
-        gutter
-      >
-        <.note :if={@wrong}>
-          That code is not waiting any more. It was already answered, it ran out after ten minutes, or its page was closed. Have the device open Loopyard again for a new one.
-        </.note>
-        <.asking :if={@asking} asking={@asking} person={@person} />
-      </.section>
-
       <%!-- Everyone who can use this Loopyard, you first. Each opens to
       their devices. --%>
       <.section id="people-list" label="Who uses this Loopyard">
@@ -251,34 +183,4 @@ defmodule LoopyardWeb.PeopleLive do
   defp devices_line([]), do: "not signed in"
   defp devices_line([_]), do: "1 device"
   defp devices_line(devices), do: "#{length(devices)} devices"
-
-  attr :asking, :map, required: true
-  attr :person, :map, required: true
-
-  # The device that is asking, shown before anything is allowed: the code
-  # is there to be matched against the one on that device's screen.
-  defp asking(assigns) do
-    ~H"""
-    <div id="asking" class={["space-y-3 rounded-lg p-3", inset_class()]}>
-      <p class="text-body font-semibold">Let this device in as {@person.name}?</p>
-      <.facts facts={[
-        {"Its screen shows", spaced(@asking.digits)},
-        {"Device", @asking.name},
-        {"Connecting from", @asking.ip || "unknown"}
-      ]} />
-      <.note small>
-        Check the code against the one on that device's screen. Only allow a device you are holding, or one whose owner you are talking to. It will be able to do everything you can.
-      </.note>
-      <div class="flex gap-8">
-        <.button id="allow" kind={:primary} phx-click="allow">Allow</.button>
-        <.button id="deny" phx-click="deny">Not mine</.button>
-      </div>
-    </div>
-    """
-  end
-
-  defp spaced(digits) do
-    digits = String.replace(digits, ~r/\D/, "")
-    String.slice(digits, 0, 3) <> " " <> String.slice(digits, 3, 3)
-  end
 end

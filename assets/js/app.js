@@ -648,6 +648,13 @@ Hooks.Launch = {
     const link = this.el.dataset.link
     if (!link || link === this.tried) return
     this.tried = link
+    // Once in a tab: a page that comes back after the server restarted, or
+    // the laptop woke, does not launch the app again by itself.
+    const once = "launched:" + location.pathname + location.search
+    try {
+      if (sessionStorage.getItem(once)) return
+      sessionStorage.setItem(once, "1")
+    } catch (_) {}
     const ua = navigator.userAgent
     if (/Safari\//.test(ua) && !/Chrom(e|ium)\//.test(ua)) {
       this.frame?.remove()

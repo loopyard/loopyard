@@ -18,4 +18,22 @@ defmodule LoopyardWeb.AppController do
 
     redirect(conn, to: if(at, do: ~p"/app?#{[at: at]}", else: ~p"/app"))
   end
+
+  @doc """
+  The app, signed in, at the page "Launch the app" sent it to: the open
+  page that launched it is told (by its mark, which lets nobody in), and
+  the app goes on to where the person was. An app that is not signed in
+  never gets here: the front door sends it to ask, and it comes back once
+  allowed.
+  """
+  def arrived(conn, %{"mark" => mark} = params) do
+    if mark =~ ~r/\A[\w-]{8,32}\z/,
+      do:
+        Loopyard.broadcast(
+          LoopyardWeb.AppLive.topic(mark),
+          {:app, :arrived, conn.assigns.device.name}
+        )
+
+    redirect(conn, to: LoopyardWeb.Local.path(params["to"]) || ~p"/")
+  end
 end

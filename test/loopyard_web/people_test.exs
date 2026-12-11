@@ -261,7 +261,7 @@ defmodule LoopyardWeb.PeopleTest do
       assert html =~ ~s(id="welcome-here")
 
       assert html =~
-               Phoenix.HTML.html_escape(Loopyard.CLI.link_command())
+               Phoenix.HTML.html_escape(Loopyard.CLI.command("open"))
                |> Phoenix.HTML.safe_to_string()
     end
 
@@ -292,40 +292,6 @@ defmodule LoopyardWeb.PeopleTest do
       assert id == person.id
 
       # The code is spent with it.
-      assert Pairing.waiting(shown) == nil
-    end
-
-    test "the code a waiting device shows can be scanned, which asks before allowing" do
-      {conn, person, _device} = signed_in(unique("Sam"))
-      {:ok, waiting, _html} = live(build_conn(), "/welcome")
-      html = render(waiting)
-      [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, html)
-      digits = String.replace(shown, " ", "")
-      # The page shows no code to scan: the digits are enough to type.
-      refute html =~ ~s(id="welcome-qr")
-
-      # Scanned by someone not signed in, it lets nobody in.
-      assert redirected_to(get(build_conn(), "/people/allow/#{digits}")) == "/welcome"
-
-      # Scanned by someone signed in, it shows what is asking and its code.
-      {:ok, people, html} = live(conn, "/people/allow/#{digits}")
-      assert html =~ "Let this device in as #{person.name}?" and html =~ shown
-      people |> element("#allow") |> render_click()
-      assert_patch(people, "/people")
-
-      {path, _flash} = assert_redirect(waiting)
-      assert path =~ ~r"^/join/[^/]+/you$"
-
-      # A code nothing is showing says so.
-      {:ok, _people, html} = live(conn, "/people/allow/000000")
-      assert html =~ "That code is not waiting any more"
-
-      # Turned away, the waiting device is told, and can ask again.
-      {:ok, waiting, _html} = live(build_conn(), "/welcome")
-      [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(waiting))
-      {:ok, people, _html} = live(conn, "/people/allow/#{String.replace(shown, " ", "")}")
-      people |> element("#deny") |> render_click()
-      assert render(waiting) =~ "This device was not allowed"
       assert Pairing.waiting(shown) == nil
     end
 

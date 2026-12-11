@@ -25,7 +25,10 @@ defmodule LoopyardWeb.JoinHTML do
             "md:grid md:grid-cols-[13rem_24rem] md:justify-center md:gap-12"
         }>
           <div>
-            <Brand.logo mark_class="h-8 w-8 flex-none" wordmark_class="text-title font-semibold tracking-tight" />
+            <Brand.logo
+              mark_class="h-8 w-8 flex-none"
+              wordmark_class="text-title font-semibold tracking-tight"
+            />
             <.checklist
               :if={@what in [:owner, :person]}
               title={list_title(@what, @server)}
@@ -176,16 +179,12 @@ defmodule LoopyardWeb.JoinHTML do
     """
   end
 
-  @doc "The end of the server's key, as it is shown to people."
-  def key_tail do
-    Loopyard.ServerKey.pin() |> String.replace_suffix("=", "") |> String.slice(-8, 8)
-  end
-
   # What the steps are called, by what the link is for.
   defp step_names(:owner) do
     # A Loopyard that has accounts already has only the person to set up.
     if Loopyard.Accounts.list() == [], do: owner_steps(), else: Enum.take(owner_steps(), 2)
   end
+
   defp step_names(:person), do: ["Reach the Loopyard", "Your name"]
 
   @doc """
@@ -291,7 +290,7 @@ defmodule LoopyardWeb.JoinHTML do
           The setup link is good for an hour. For a new one, go to the computer Loopyard runs
           on and either start it again, which prints one, or run:
         </.note>
-        <.code text={Loopyard.CLI.link_command()} class="mt-2" />
+        <.code text={Loopyard.CLI.command("open")} class="mt-2" />
       </div>
 
       <div :if={@set_up?} id="join-spent-set-up" class="space-y-4 pt-6">
@@ -312,8 +311,10 @@ defmodule LoopyardWeb.JoinHTML do
         </div>
         <div>
           <h2 class="text-lead font-semibold">If this is your own Loopyard</h2>
-          <.note class="pt-2">On the computer it runs on, this prints a link that signs you in:</.note>
-          <.code text={Loopyard.CLI.link_command()} class="mt-2" />
+          <.note class="pt-2">
+            On the computer it runs on, this prints a link that signs you in:
+          </.note>
+          <.code text={Loopyard.CLI.command("open")} class="mt-2" />
         </div>
       </div>
     </div>

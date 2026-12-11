@@ -43,7 +43,9 @@ defmodule LoopyardWeb.Asking do
   end
 
   # Where a device asks from, unless it is this computer itself.
-  defp from(ip) when ip in [nil, "127.0.0.1", "::1"], do: ""
+  defp from(nil), do: ""
+  defp from("relay"), do: ", through remote access"
+  defp from(ip) when ip in ["127.0.0.1", "::1"], do: ", on this computer"
   defp from(ip), do: " at " <> ip
 
   @doc "Six digits as two groups of three."

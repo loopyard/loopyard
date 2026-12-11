@@ -26,13 +26,42 @@ export PATH=$(echo $PATH | tr : '\n' | grep -v .local/share/loopyard | paste -sd
 
 ## The server on :4040 (the one the owner uses)
 
+Loopyard is built with Loopyard: the sessions doing the work are reached
+through :4040. A build that does not start takes the tool away, so a deploy
+always goes through `bin/live`, which makes going back one command:
+
 ```bash
 MIX_ENV=prod mix package
-cp dist/loopyard-macos-arm64 ~/.local/bin/loopyard
-kill $(lsof -tiTCP:4040 -sTCP:LISTEN); sleep 2
-nohup ~/.local/bin/loopyard --lan > /tmp/loopyard-4040.log 2>&1 &
-curl -s -o /dev/null -w '%{http_code}\n' http://localhost:4040/   # 302
+bin/live deploy          # dist/loopyard-macos-arm64 onto :4040
+bin/live status          # what is running, and the builds kept
+bin/live rollback        # the build before this one, back on :4040
 ```
+
+- `deploy` keeps every build in `~/.loopyard-releases/` (the last eight),
+  starts the new one, and waits for it to answer. If it does not, the build
+  before it is put back by itself and the command fails saying so.
+- A build can start and still be wrong (a page that crashes, sign-in that
+  loops). After a deploy, load the page you changed on the demo, not :4040,
+  and tell the owner the way back: `loopyard-live rollback`, from any
+  terminal. The script installs itself under that name, so it works when
+  the repository or Loopyard itself does not.
+- Going back is safe while the records' format has not changed
+  (`Loopyard.Format`): an older build ignores records it does not know. A
+  change that raises the format needs its own way back, written before it
+  is deployed.
+- `main` is always what is deployed (there is no stable branch). The
+  safety is the kept builds, not a second server.
+- The relay's name for it is in the log: `grep relay: /tmp/loopyard-4040.log`.
+  The runner: `tail -1 ~/.loopyard2/runner.log` says attached.
+
+- Tell the other sessions when main moves (`ListAgents`, `SendMessage`): a
+  deploy from a branch without the newest main takes that work off :4040.
+- Devices stay signed in across a restart, and remote access comes back by
+  itself. If the owner is ever shut out, the way in is theirs to run at the
+  Mac: `loopyard open`. Never open the links the server prints at start.
+- The program from before device sign-in is
+  `~/.local/bin/loopyard.bak-before-remote-access`: leave it. Putting it
+  back and restarting undoes that change (the records it added are ignored).
 
 - Restarting does not stop agents: they live under the runner and the
   server picks them up again from `~/.loopyard2/agents/<id>/log.jsonl`.
@@ -46,6 +75,10 @@ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:4040/   # 302
 
 ## The demo server on :4143 (for tests and screenshots)
 
+Every picture of Loopyard (docs, the website, a check of your own work) is
+taken here, never on :4040: the owner's Loopyard holds their real agents
+and a signed-in session there is theirs alone.
+
 A throwaway home with made-up agents (`demo/`), safe to sign into and break:
 
 ```bash
@@ -56,6 +89,29 @@ R=$HOME/.ly-rewind
 
 Its agents are under `$R/state/agents/<id>/`. Register the port with
 Loopyard's `open_port` tool if the owner should open it.
+
+To sign in to it (it is yours, so its links are yours to open):
+
+```bash
+./dist/loopyard-macos-arm64 server link --home $R/state --port 4143   # prints a one-time link
+```
+
+`open` instead of `server link` would bring up the owner's own browser.
+Use a browser of your own (`agent-browser --session …`) for the demo, and
+never the owner's.
+
+## The relay (remote access)
+
+The relay is `~/Projects/loopyard/relay` (private, closed source; deployed
+on Fly as `loopyard-relay`, `bin/deploy`). A server is let in by the pin of
+its key, which it prints at start and in its log when refused:
+
+```bash
+fly ssh console -a loopyard-relay -C "mix relay.grant sha256//…= 'a note'"
+```
+
+It attaches within a few seconds. `mix relay.granted` lists, `mix
+relay.revoke` takes one off. Changing the relay is outward: ask first.
 
 ## Taking a new Hyperkit
 

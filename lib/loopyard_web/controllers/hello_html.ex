@@ -7,13 +7,12 @@ defmodule LoopyardWeb.HelloHTML do
       class="mx-auto flex max-w-sm flex-col px-6 py-6 md:min-h-dvh md:justify-center"
       data-shell-present="sheet"
     >
-      <Brand.mark :if={!@changing} class="h-8 w-8" />
       <%!-- Changing it in the app, the sheet's bar already says "Your name". --%>
       <h1
-        class={["text-title font-semibold", !@changing && "pt-6"]}
-        data-shell-chrome={@changing && "title"}
+        class="text-title font-semibold"
+        data-shell-chrome="title"
       >
-        {if @changing, do: "Your name", else: "What should we call you?"}
+        Your name
       </h1>
       <.note class="pt-2">
         Others here see this name beside what you type and on the agent you are looking at.

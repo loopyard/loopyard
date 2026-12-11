@@ -34,10 +34,15 @@ defmodule LoopyardWeb.PagesTest do
     # that ends the browser's session does not make it sign in again.
     conn = Loopyard.TestSession.conn(build_conn()) |> get("/fleet")
     assert html_response(conn, 200)
-    assert %{max_age: 31_536_000} = conn.resp_cookies["_loopyard2"]
+
+    assert %{max_age: 31_536_000} =
+             conn.resp_cookies[LoopyardWeb.Endpoint.session_options()[:key]]
+
     conn = get(recycle(conn), "/fleet")
     assert html_response(conn, 200)
-    assert %{max_age: 31_536_000} = conn.resp_cookies["_loopyard2"]
+
+    assert %{max_age: 31_536_000} =
+             conn.resp_cookies[LoopyardWeb.Endpoint.session_options()[:key]]
   end
 
   test "a name is changed over the page it was opened from, and the pages open under it load again",

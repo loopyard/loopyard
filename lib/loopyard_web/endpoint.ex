@@ -3,7 +3,6 @@ defmodule LoopyardWeb.Endpoint do
 
   @session_options [
     store: :cookie,
-    key: "_loopyard2",
     signing_salt: "loopyard2-session",
     same_site: "Lax",
     # Kept for a year, not until the browser closes: a phone ends a browser's
@@ -12,14 +11,60 @@ defmodule LoopyardWeb.Endpoint do
   ]
 
   @doc "How the session cookie is kept, for what else has to read it (`Loopyard.Ports.Door`)."
-  def session_options, do: @session_options
+  def session_options, do: Keyword.put(@session_options, :key, session_key())
+
+  # The cookie's name carries the port, except on the usual one: a browser
+  # sends a cookie to every port of a host, so two Loopyards opened as
+  # `localhost` would otherwise each take the other's session for a signed
+  # out one of its own.
+  defp session_key do
+    case Application.get_env(:loopyard, :port, 4040) do
+      4040 -> "_loopyard2"
+      port -> "_loopyard2_#{port}"
+    end
+  end
+
+  # `Plug.Session` with the name worked out as the server runs, since the
+  # port is not known when this is compiled.
+  defp session(conn, _opts) do
+    key = session_key()
+
+    opts =
+      case :persistent_term.get({__MODULE__, :session}, nil) do
+        {^key, opts} ->
+          opts
+
+        _ ->
+          opts = Plug.Session.init(session_options())
+          :persistent_term.put({__MODULE__, :session}, {key, opts})
+          opts
+      end
+
+    Plug.Session.call(conn, opts)
+  end
 
   socket "/live", Phoenix.LiveView.Socket,
-    websocket: [connect_info: [:user_agent, :peer_data, :uri, session: @session_options]],
+    websocket: [
+      connect_info: [
+        :user_agent,
+        :peer_data,
+        :uri,
+        :x_headers,
+        session: {__MODULE__, :session_options, []}
+      ]
+    ],
     # For a browser that will not open a WebSocket to a certificate nobody
     # signed (Safari on a phone, on a home network): the page falls back to
     # this by itself (`longPollFallbackMs` in app.js).
-    longpoll: [connect_info: [:user_agent, :peer_data, :uri, session: @session_options]]
+    longpoll: [
+      connect_info: [
+        :user_agent,
+        :peer_data,
+        :uri,
+        :x_headers,
+        session: {__MODULE__, :session_options, []}
+      ]
+    ]
 
   # Where runners dial in. The join token rides in a header, and one frame may
   # carry a whole screenshot, so frames are allowed to be large.
@@ -59,6 +104,6 @@ defmodule LoopyardWeb.Endpoint do
 
   plug Plug.MethodOverride
   plug Plug.Head
-  plug Plug.Session, @session_options
+  plug :session
   plug LoopyardWeb.Router
 end

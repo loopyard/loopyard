@@ -105,7 +105,9 @@ defmodule Loopyard.PortsTest do
     assert {:error, :timeout} = :gen_tcp.accept(listener, 300)
 
     # A cookie that is not a session of ours: the same.
-    client = ask.("Cookie: _loopyard2=made-up; theme=dark\r\n")
+    client =
+      ask.("Cookie: #{LoopyardWeb.Endpoint.session_options()[:key]}=made-up; theme=dark\r\n")
+
     assert {:ok, answer} = :gen_tcp.recv(client, 0, 5_000)
     assert answer =~ "HTTP/1.1 302"
     assert {:error, :timeout} = :gen_tcp.accept(listener, 300)
@@ -117,9 +119,11 @@ defmodule Loopyard.PortsTest do
       |> Loopyard.TestSession.conn()
       |> Phoenix.ConnTest.dispatch(LoopyardWeb.Endpoint, :get, "/fleet")
 
-    session = page.resp_cookies["_loopyard2"].value
+    session = page.resp_cookies[LoopyardWeb.Endpoint.session_options()[:key]].value
 
-    _client = ask.("Cookie: theme=dark; _loopyard2=#{session}\r\n")
+    _client =
+      ask.("Cookie: theme=dark; #{LoopyardWeb.Endpoint.session_options()[:key]}=#{session}\r\n")
+
     {:ok, far} = :gen_tcp.accept(listener, 5_000)
     {:ok, head} = :gen_tcp.recv(far, 0, 5_000)
     assert head =~ "GET /page HTTP/1.1"
@@ -136,9 +140,9 @@ defmodule Loopyard.PortsTest do
       |> Plug.Test.init_test_session(%{"device" => secret})
       |> Phoenix.ConnTest.dispatch(LoopyardWeb.Endpoint, :get, "/fleet")
 
-    cookie = gone.resp_cookies["_loopyard2"].value
+    cookie = gone.resp_cookies[LoopyardWeb.Endpoint.session_options()[:key]].value
     Loopyard.People.remove_device(device.id)
-    client = ask.("Cookie: _loopyard2=#{cookie}\r\n")
+    client = ask.("Cookie: #{LoopyardWeb.Endpoint.session_options()[:key]}=#{cookie}\r\n")
     assert {:ok, answer} = :gen_tcp.recv(client, 0, 5_000)
     assert answer =~ "HTTP/1.1 302"
   end

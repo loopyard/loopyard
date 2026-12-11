@@ -62,8 +62,6 @@ defmodule LoopyardWeb.JoinController do
 
   defp page_for(conn, code) do
     device? = match?({:ok, %{"kind" => "device"}}, Links.peek(code))
-    # Whoever made the link hears that it has been opened ("Launch the app").
-    if device?, do: tell(code, :opened, conn)
     page(conn, code, if(conn.scheme == :https and not device?, do: :arrived, else: :you), nil)
   end
 
@@ -74,29 +72,36 @@ defmodule LoopyardWeb.JoinController do
       {:ok, %{"kind" => kind}} when kind in ["owner", "person"] ->
         role = if kind == "owner", do: "owner", else: "member"
 
-        # The name is looked at before the link is spent, so a name already
-        # taken does not cost the person their invitation.
-        with :ok <- People.name_free(params["name"]),
-             {:ok, _link} <- Links.redeem(code),
-             {:ok, person} <- People.create(params["name"], role) do
-          # The first owner's setup carries on to their Claude account,
-          # unless this Loopyard has one already (it was in use before
-          # anyone signed in this way).
-          new? = kind == "owner" and Loopyard.Accounts.list() == []
-          sign_in(conn, person, if(new?, do: ~p"/accounts/new", else: ~p"/"))
-        else
-          {:error, text} -> page(conn, code, :you, text)
-          :error -> page(conn, code, :you, nil)
+        # The person is made first and the link spent after, so a name
+        # that is taken (even in the same moment) does not cost the
+        # invitation. A link someone else spent meanwhile lets nobody in.
+        case People.create(params["name"], role) do
+          {:ok, person} ->
+            case Links.redeem(code) do
+              {:ok, _link} ->
+                # The first owner's setup carries on to their Claude account,
+                # unless this Loopyard has one already (it was in use before
+                # anyone signed in this way).
+                new? = kind == "owner" and Loopyard.Accounts.list() == []
+                sign_in(conn, person, if(new?, do: ~p"/accounts/new", else: ~p"/"))
+
+              :error ->
+                People.discard(person)
+                page(conn, code, :you, nil)
+            end
+
+          {:error, text} ->
+            page(conn, code, :you, text)
         end
 
       {:ok, %{"kind" => "device", "person_id" => person_id}} ->
         with %Person{} = person <- People.get(person_id),
              {:ok, _link} <- Links.redeem(code) do
-          # Said to whoever made the link ("Launch the app" waits for it).
-          tell(code, :signed_in, conn)
           # The page the link was made on, when it says one; else the page
           # this device was after when it was sent to sign in.
-          to = Enum.find([params["to"], get_session(conn, "back")], &local?/1)
+          to =
+            Enum.find_value([params["to"], get_session(conn, "back")], &LoopyardWeb.Local.path/1)
+
           sign_in(conn, person, to || ~p"/")
         else
           _ -> page(conn, code, :you, nil)
@@ -106,9 +111,6 @@ defmodule LoopyardWeb.JoinController do
         page(conn, code, :you, nil)
     end
   end
-
-  @doc "Connecting the app is one of the ways of adding a device now."
-  def moved(conn, _params), do: redirect(conn, to: ~p"/people/devices/new")
 
   @doc "Sign this device out: its secret stops working and it is taken off the person's list."
   def signout(conn, _params) do
@@ -128,10 +130,6 @@ defmodule LoopyardWeb.JoinController do
     |> put_session("device", secret)
     |> redirect(to: to)
   end
-
-  defp local?("/" <> _ = path),
-    do: not String.starts_with?(path, "//") and not String.contains?(path, ["\\", "\n", "\r"])
-  defp local?(_), do: false
 
   @doc """
   The topic an asking link's progress is told on: the page that made it
@@ -181,13 +179,13 @@ defmodule LoopyardWeb.JoinController do
         name: conn.params["name"] || "",
         server: Loopyard.Machines.local().name,
         device_name: device_name,
-        to: if(local?(conn.params["to"]), do: conn.params["to"]),
+        to: LoopyardWeb.Local.path(conn.params["to"]),
         set_up?: People.any?(),
         # Over the network this page was reached through the browser's
         # warning about the server's own certificate: said so, with the end
         # of the key, so the person knows where they have arrived.
         secure?: conn.scheme == :https,
-        key_tail: LoopyardWeb.JoinHTML.key_tail(),
+        key_tail: Loopyard.ServerKey.tail(),
         address: conn.remote_ip |> :inet.ntoa() |> to_string(),
         page_title: "Loopyard"
       ] ++ assigns
