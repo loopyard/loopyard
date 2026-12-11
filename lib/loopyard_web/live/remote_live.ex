@@ -27,15 +27,11 @@ defmodule LoopyardWeb.RemoteLive do
      |> assign(owner?: People.owner?(socket.assigns.person))
      |> assign(app?: LoopyardWeb.Shell.app?(socket))
      |> assign(switch: nil, store: nil, plans: [], buying: nil, bought: nil, refused: nil)
-     |> assign(closing: false, word: "", through?: false)
+     # Whether this page itself came through the relay: turning remote
+     # access off then cuts off whoever is doing it. By the door the
+     # connection came in, which the page's own script cannot say otherwise.
+     |> assign(closing: false, word: "", through?: LoopyardWeb.Remote.relayed?(socket))
      |> load()}
-  end
-
-  # Whether this page itself came through the relay: turning remote access
-  # off then cuts off whoever is doing it, with no way back from there.
-  @impl true
-  def handle_params(_params, uri, socket) do
-    {:noreply, assign(socket, through?: Remote.relayed?(URI.parse(uri).host))}
   end
 
   # In the app, signed in on this network: the link that moves it to the
@@ -85,6 +81,12 @@ defmodule LoopyardWeb.RemoteLive do
   @impl true
   def handle_event("typed", params, socket),
     do: {:noreply, assign(socket, form: typed(params), error: nil)}
+
+  # Only from off: turned on, it is turned off (and asked about) before it
+  # is pointed anywhere else.
+  def handle_event("on", _params, %{assigns: %{owner?: true, config: config}} = socket)
+      when config != nil,
+      do: {:noreply, socket}
 
   def handle_event("on", params, %{assigns: %{owner?: true}} = socket) do
     form = typed(params)

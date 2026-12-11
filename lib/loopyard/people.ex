@@ -37,7 +37,7 @@ defmodule Loopyard.Pass do
   the hash of it is kept here.
   """
   @derive Jason.Encoder
-  defstruct [:id, :person_id, :token_hash, :created_at]
+  defstruct [:id, :person_id, :token_hash, :created_at, :install]
 end
 
 defmodule Loopyard.People do
@@ -236,14 +236,15 @@ defmodule Loopyard.People do
   end
 
   @doc """
-  Sign a device out for good. Whatever it has open is closed at once. One
-  that is the app takes the person's passes with it: the app would
-  otherwise sign itself in again. Their other apps stay signed in where
-  they are, and are given a new pass as they are next used.
+  Sign a device out for good. Whatever it has open is closed at once, and
+  every pass of the person's is taken back with it, whatever the device
+  was: any signed-in session could have asked for a pass, so one that is
+  removed must not be left holding a way back in. Their apps that are still
+  signed in are given a new pass as they are next used.
   """
   def remove_device(id) do
     if device = device(id) do
-      if device.install, do: revoke_passes(device.person_id)
+      revoke_passes(device.person_id)
       Store.delete(Device, id)
       LoopyardWeb.Endpoint.broadcast(socket_id(id), "disconnect", %{})
       changed(:ok)
@@ -254,18 +255,30 @@ defmodule Loopyard.People do
 
   # --- passes: how the app signs in again by itself ---
 
+  # How many passes a person may have at once: one for each copy of the
+  # app, and no more than this many copies.
+  @most_passes 10
+
   @doc """
-  A pass for `person`, for the app to keep. Given once; only its hash is
-  kept here.
+  A pass for `person`, for the copy of the app called `install` to keep.
+  Given once; only its hash is kept here. It takes the place of the pass
+  that copy had, and the oldest go when there are too many, so asking
+  again and again fills nothing.
   """
-  def mint_pass(%Person{} = person) do
+  def mint_pass(%Person{} = person, install) when is_binary(install) do
     token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+    mine = Enum.filter(Store.all(Pass), &(&1.person_id == person.id))
+
+    {same, others} = Enum.split_with(mine, &(&1.install == install))
+    old = others |> Enum.sort_by(& &1.created_at, :desc) |> Enum.drop(@most_passes - 1)
+    for pass <- same ++ old, do: Store.delete(Pass, pass.id)
 
     Store.put(%Pass{
       id: Loopyard.new_id(),
       person_id: person.id,
       token_hash: hash(token),
-      created_at: Loopyard.now()
+      created_at: Loopyard.now(),
+      install: install
     })
 
     token
@@ -315,6 +328,9 @@ defmodule Loopyard.People do
         device ->
           secret = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
           Store.update(Device, device.id, &%{&1 | token_hash: hash(secret)})
+          # What the device had open under its old secret is closed: it is
+          # one device, at one address at a time.
+          LoopyardWeb.Endpoint.broadcast(socket_id(device.id), "disconnect", %{})
           {:ok, secret}
       end
     else
@@ -322,7 +338,8 @@ defmodule Loopyard.People do
     end
   end
 
-  defp install?(install), do: is_binary(install) and install =~ ~r/\A[A-Za-z0-9-]{16,64}\z/
+  @doc "Whether `install` is a name a copy of the app could give itself."
+  def install?(install), do: is_binary(install) and install =~ ~r/\A[A-Za-z0-9-]{16,64}\z/
 
   @doc "The name a device's live connections go by, so they can be closed together."
   def socket_id(device_id), do: "device:" <> device_id

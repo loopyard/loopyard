@@ -44,22 +44,43 @@ What follows from that:
 
 - The person's other Apple devices get the pass from the keychain and are
   in without being allowed one by one. Each is its own device here.
-- Signing an app's device out takes back **all** of that person's passes
-  (`People.remove_device/1`): otherwise the app would walk back in. Their
-  other apps stay signed in where they are and are given a new pass as
-  they are next used.
+- A pass is only given to a copy of the app that says which copy it is,
+  one pass a copy, ten copies a person at most: asking again and again
+  fills nothing.
+- Removing **any** device of a person's takes back **all** their passes
+  (`People.remove_device/1`). Any signed-in session could have asked for a
+  pass, so a removed device must not be left holding a way back. Their
+  apps that are still signed in are given a new pass as they are next
+  used.
+- Signing out in the app stays signed out on that device: the app keeps a
+  mark of its own, not synchronised, and does not show a pass for that
+  server again until the person signs in there by hand. (Without it, the
+  pass their other device is given next would come back through the
+  keychain and walk it in.)
 - A device still in the person's Apple account gets new passes too. A
   lost phone is removed from the Apple account as well as signed out here.
 - A browser is never given a pass and one it sends is not looked at.
 - The pass goes only over https, only to an address whose kept key the
   connection was checked against. It is never sent in the open, and never
-  to a server that merely says it is a Loopyard.
+  to a server that merely says it is a Loopyard. When the key kept for an
+  address is replaced (a connect link for another server at the same
+  address), everything Loopyard kept in the app for that address is
+  dropped before it is opened: the new server is never shown the old
+  one's session or pass.
+- Over https the cookies are named `__Host-loopyard_…`. An engine takes
+  such a cookie only from the very host it is for, so another customer's
+  server under the relay's domain cannot set one in front of ours.
+- Entering by pass closes what the device had open under its old secret,
+  and starts a session with nothing in it from before.
+- The ports' door never passes any of these cookies on to a dev server.
 
 ## Where the server is (`_loopyard_at`)
 
 Beside the pass, the server tells the signed-in app what it is called and
-every address it is reached at: `n=<name>|d=<direct address>|r=<relay
-address>`. `d` is straight to the computer on a network of its own, `r` is
+every address it is reached at: `k=<its key>|n=<name>|d=<direct
+address>|r=<relay address>`. The app files them only under the key the
+cookie names, and over a network only if that is the key the connection
+was checked against. `d` is straight to the computer on a network of its own, `r` is
 through the relay. Said again whenever it changes. The app files them all
 under the server's key, so each is only ever opened if what answers there
 presents that key: another machine that has a home network's address on
@@ -122,7 +143,10 @@ twenty of them through the relay.
 ## Turning remote access off
 
 High consequence from away: it cuts off the device doing it. It is asked
-about first, and through the relay the word "disconnect" is typed.
+about first, and through the relay the word "disconnect" is typed. Whether
+the page came through the relay is taken from the door its connection came
+in by, not from anything the page says. Remote access is only turned on
+from off.
 
 ## What is sold, and what could be
 

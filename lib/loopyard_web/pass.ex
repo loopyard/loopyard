@@ -16,7 +16,14 @@ defmodule LoopyardWeb.Pass do
   Only the app: a browser is never given a pass, and one it sends is not
   looked at, so a browser through the relay is still never signed in.
   The cookie's value is this server's key and the pass, so the app files
-  it without asking anything.
+  it without asking anything. Beside it goes where else this server is
+  reached (`places/1`), which says the same key.
+
+  Over https the cookies are named `__Host-…`: a browser engine takes such
+  a cookie only from the very host it is for, so another server under the
+  relay's domain cannot put one of its own in front of ours.
+
+  `plans/staying-connected.md` is the whole account.
   """
   import Plug.Conn
 
@@ -30,15 +37,26 @@ defmodule LoopyardWeb.Pass do
   def call(conn, _opts) do
     if LoopyardWeb.Shell.app?(conn) do
       conn = fetch_cookies(conn)
-      token = token(conn.cookies[name()])
+      token = token(conn.cookies[name(conn, "pass")])
       install = conn.cookies[@install]
 
       case People.authenticate(get_session(conn, "device")) do
         {person, device} ->
           People.installed(device, install)
           holder = People.pass_of(token)
-          conn = if holder && holder.id == person.id, do: conn, else: give(conn, person)
-          places(conn)
+
+          cond do
+            holder && holder.id == person.id ->
+              places(conn)
+
+            # A pass is for a copy of the app that says which it is, and
+            # for a device that is still one a moment later.
+            People.install?(install) and People.device(device.id) != nil ->
+              conn |> give(person, install) |> places()
+
+            true ->
+              conn
+          end
 
         nil when conn.method == "GET" and token != nil ->
           from = LoopyardWeb.Remote.from(conn)
@@ -46,11 +64,15 @@ defmodule LoopyardWeb.Pass do
 
           case People.enter(token, install, agent, from) do
             {:ok, secret} ->
-              conn |> configure_session(renew: true) |> put_session("device", secret)
+              # A session of its own, with nothing in it from before.
+              conn
+              |> configure_session(renew: true)
+              |> clear_session()
+              |> put_session("device", secret)
 
             # A pass that was taken back: dropped, so the app forgets it.
             :error ->
-              delete_resp_cookie(conn, name(), path: "/")
+              drop(conn)
           end
 
         nil ->
@@ -62,14 +84,36 @@ defmodule LoopyardWeb.Pass do
   end
 
   @doc "Take the pass from the device being signed out, so it does not sign itself in again."
-  def drop(conn), do: delete_resp_cookie(conn, name(), path: "/")
+  def drop(conn),
+    do: delete_resp_cookie(conn, name(conn, "pass"), path: "/", secure: conn.scheme == :https)
 
-  defp give(conn, person) do
+  defp give(conn, person, install) do
+    value = key() <> "." <> People.mint_pass(person, install)
+    put(conn, name(conn, "pass"), value)
+  end
+
+  # What this computer is called and every address it is reached at, for
+  # the app to choose between by itself: straight to it on its own network
+  # (`d=`), through the relay from anywhere else (`r=`), under this
+  # server's key (`k=`), which is the only key the app files them under.
+  # Said again whenever it changes (remote access turned on, another
+  # network). Not a secret, and each address is only ever used if what
+  # answers there presents this key.
+  defp places(conn) do
+    relay = Loopyard.Remote.origin()
+
     value =
-      Base.url_encode64(Loopyard.ServerKey.pin(), padding: false) <>
-        "." <> People.mint_pass(person)
+      Loopyard.Connect.addresses()
+      |> Enum.map(fn {origin, _kind} -> if(origin == relay, do: "r=", else: "d=") <> origin end)
+      |> Enum.filter(&String.contains?(&1, "=https://"))
+      |> then(&(["k=" <> key(), "n=" <> URI.encode_www_form(LoopyardWeb.Flow.name())] ++ &1))
+      |> Enum.join("|")
 
-    put_resp_cookie(conn, name(), value,
+    if value == conn.cookies[name(conn, "at")], do: conn, else: put(conn, name(conn, "at"), value)
+  end
+
+  defp put(conn, name, value) do
+    put_resp_cookie(conn, name, value,
       path: "/",
       http_only: true,
       secure: conn.scheme == :https,
@@ -78,36 +122,7 @@ defmodule LoopyardWeb.Pass do
     )
   end
 
-  # Every address this Loopyard is reached at, for the app to choose
-  # between by itself: straight to it on its own network (`d=`), through
-  # the relay from anywhere else (`r=`). Said again whenever it changes
-  # (remote access turned on, another network). Not a secret, and each is
-  # only ever used if what answers there presents this server's key.
-  defp places(conn) do
-    relay = Loopyard.Remote.origin()
-
-    value =
-      Loopyard.Connect.addresses()
-      |> Enum.map(fn {origin, _kind} -> if(origin == relay, do: "r=", else: "d=") <> origin end)
-      |> Enum.filter(&String.contains?(&1, "=https://"))
-      # And what this computer is called, for the app's list of servers.
-      |> then(&(["n=" <> URI.encode_www_form(LoopyardWeb.Flow.name())] ++ &1))
-      |> Enum.join("|")
-
-    if value == (conn.cookies[at()] || "") do
-      conn
-    else
-      put_resp_cookie(conn, at(), value,
-        path: "/",
-        http_only: true,
-        secure: conn.scheme == :https,
-        same_site: "Lax",
-        max_age: @year
-      )
-    end
-  end
-
-  defp at, do: String.replace_prefix(name(), "_loopyard_pass", "_loopyard_at")
+  defp key, do: Base.url_encode64(Loopyard.ServerKey.pin(), padding: false)
 
   defp token(value) when is_binary(value) do
     case String.split(value, ".", parts: 2) do
@@ -120,10 +135,13 @@ defmodule LoopyardWeb.Pass do
 
   # Named by the port as the session's cookie is, and for its reason: a
   # browser sends a cookie to every port of a host.
-  defp name do
-    case Application.get_env(:loopyard, :port, 4040) do
-      4040 -> "_loopyard_pass"
-      port -> "_loopyard_pass_#{port}"
-    end
+  defp name(conn, what) do
+    port =
+      case Application.get_env(:loopyard, :port, 4040) do
+        4040 -> ""
+        port -> "_#{port}"
+      end
+
+    if(conn.scheme == :https, do: "__Host-loopyard_", else: "_loopyard_") <> what <> port
   end
 end

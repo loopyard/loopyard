@@ -194,7 +194,12 @@ defmodule Loopyard.Ports.Door do
               value
               |> String.split(";")
               |> Enum.map(&String.trim/1)
-              |> Enum.reject(&(&1 == "" or String.starts_with?(&1, key <> "=")))
+              # Nor anything else of Loopyard's own (the app's pass).
+              |> Enum.reject(
+                &(&1 == "" or String.starts_with?(&1, key <> "=") or
+                    String.starts_with?(&1, "_loopyard") or
+                    String.starts_with?(&1, "__Host-loopyard"))
+              )
 
             if kept == [], do: [], else: [{name, Enum.join(kept, "; ")}]
 

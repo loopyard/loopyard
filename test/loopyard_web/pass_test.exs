@@ -15,7 +15,7 @@ defmodule LoopyardWeb.PassTest do
 
   defp pass(conn) do
     {name, %{value: value}} =
-      Enum.find(conn.resp_cookies, fn {name, _} -> name =~ "_loopyard_pass" end)
+      Enum.find(conn.resp_cookies, fn {name, _} -> name =~ "loopyard_pass" end)
 
     {name, value}
   end
@@ -38,9 +38,9 @@ defmodule LoopyardWeb.PassTest do
     assert home.resp_cookies[cookie].http_only
     # And where else this Loopyard is reached, for the app to choose between.
     assert {_, %{value: places}} =
-             Enum.find(home.resp_cookies, fn {name, _} -> name =~ "_loopyard_at" end)
+             Enum.find(home.resp_cookies, fn {name, _} -> name =~ "loopyard_at" end)
 
-    assert places =~ ~r/\An=[^|]+(\|[dr]=https:\/\/[^|]+)*\z/
+    assert places =~ ~r/\Ak=[\w-]+\|n=[^|]+(\|[dr]=https:\/\/[^|]+)*\z/
 
     person = Enum.find(People.list(), &(&1.name == name))
     assert [%{install: @install} = device] = People.devices(person.id)
@@ -95,6 +95,46 @@ defmodule LoopyardWeb.PassTest do
     assert gone.resp_cookies[cookie].max_age == 0
   end
 
+  test "removing any device of a person's takes their passes back, and asking again and again keeps one pass a copy" do
+    name = "Keeper #{System.unique_integer([:positive])}"
+    signed = build_conn() |> Loopyard.TestSession.conn(name)
+    person = Enum.find(People.list(), &(&1.name == name))
+
+    # A session that says it is the app but not which copy gets no pass.
+    nameless = signed |> app() |> get("/people/me")
+    refute Enum.any?(nameless.resp_cookies, fn {name, _} -> name =~ "loopyard_pass" end)
+
+    passes = fn -> Enum.count(Loopyard.Store.all(Loopyard.Pass), &(&1.person_id == person.id)) end
+
+    for _ <- 1..3 do
+      signed |> app() |> put_req_cookie("_loopyard_install", @install) |> get("/people/me")
+    end
+
+    assert passes.() == 1
+
+    {cookie, value} =
+      signed
+      |> app()
+      |> put_req_cookie("_loopyard_install", @install)
+      |> get("/people/me")
+      |> pass()
+
+    # Another device of theirs is removed (a browser, say): the pass goes too.
+    {_device, _secret} = People.add_device(person, "Mozilla/5.0 Safari/605", {127, 0, 0, 1})
+    other = Enum.find(People.devices(person.id), &(&1.install == nil))
+    People.remove_device(other.id)
+    assert passes.() == 0
+
+    gone =
+      build_conn()
+      |> app()
+      |> put_req_cookie(cookie, value)
+      |> put_req_cookie("_loopyard_install", @install)
+      |> get("/people/me")
+
+    assert redirected_to(gone) =~ "/welcome"
+  end
+
   test "a browser is never given a pass" do
     conn =
       build_conn()
@@ -102,6 +142,6 @@ defmodule LoopyardWeb.PassTest do
       |> get("/people/me")
 
     assert conn.status == 200
-    refute Enum.any?(conn.resp_cookies, fn {name, _} -> name =~ "_loopyard_pass" end)
+    refute Enum.any?(conn.resp_cookies, fn {name, _} -> name =~ "loopyard_pass" end)
   end
 end
