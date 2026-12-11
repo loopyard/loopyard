@@ -32,7 +32,6 @@ defmodule LoopyardWeb.UI.Display do
   attr :title, :string, required: true
   attr :literal, :boolean, default: false, doc: "the title is machine text: an address"
   attr :shell, :string, default: nil, doc: "how the native app opens `to` (`push`)"
-  attr :lit, :atom, default: nil, doc: "`:live` or `:ask`: going on now, softly tinted"
   slot :state, doc: "at the end of the title's line"
   slot :line, doc: "a quiet line under the title; each its own, cut short with an ellipsis"
   slot :inner_block, doc: "under the lines: readings"
@@ -50,19 +49,7 @@ defmodule LoopyardWeb.UI.Display do
       id={@id}
       class={[
         "relative flex min-w-0 flex-col gap-4 overflow-hidden rounded-lg px-3 py-4",
-        cond do
-          @lit == :ask ->
-            "bg-brand-flame/10 ring-1 ring-inset ring-brand-flame/25 hover:bg-brand-flame/15 dark:bg-brand-flame-bright/10"
-
-          @lit == :live ->
-            "bg-brand-iris/10 ring-1 ring-inset ring-brand-iris/20 hover:bg-brand-iris/15 dark:bg-brand-iris-bright/10"
-
-          @to || @href ->
-            surface_link_class()
-
-          true ->
-            surface_class()
-        end
+        if(@to || @href, do: surface_link_class(), else: surface_class())
       ]}
     >
       <div class="min-w-0">
@@ -93,53 +80,19 @@ defmodule LoopyardWeb.UI.Display do
   attr :status, :map, required: true
   attr :folder, :string, default: nil
   attr :account, :string, default: nil
-  attr :lit, :atom, default: nil, doc: "`:live` or `:ask`: going on now"
 
   @doc "An agent as a tile: its name and what it is doing, its folder and its account."
   def agent_tile(assigns) do
     ~H"""
     <%!-- In the app on a phone an agent takes the screen's place, so the
     agents stay one swipe to its left; it is not a screen pushed over this. --%>
-    <.tile id={@id} to={@to} title={@name} shell="inline" lit={@lit}>
+    <.tile id={@id} to={@to} title={@name} shell="inline">
       <:state><.status status={@status} /></:state>
       <:line :if={@folder not in [nil, ""]}>
         <span class="literal block truncate">{@folder}</span>
       </:line>
       <:line :if={@account}>{@account}</:line>
     </.tile>
-    """
-  end
-
-  attr :id, :string, default: nil
-  attr :to, :string, required: true
-  attr :name, :string, required: true
-  attr :status, :map, required: true
-  attr :folder, :string, default: nil
-
-  @doc """
-  An agent at rest, as one light row rather than a tile: its name, its folder
-  quietly after it, and its state at the end. Tiles are for what is going on.
-  """
-  def agent_line(assigns) do
-    ~H"""
-    <li id={@id}>
-      <.link
-        navigate={@to}
-        data-shell="inline"
-        class={[
-          "focus-ring flex min-h-11 min-w-0 items-center gap-3 rounded-lg px-3 py-1.5",
-          hover_class()
-        ]}
-      >
-        <span class="min-w-0 flex-1 truncate">
-          <span class="text-body font-semibold">{@name}</span>
-          <span :if={@folder not in [nil, ""]} class={["literal pl-2 text-meta", quiet_class()]}>
-            {@folder}
-          </span>
-        </span>
-        <.status status={@status} />
-      </.link>
-    </li>
     """
   end
 
@@ -403,67 +356,335 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
-  attr :fleet, :map, required: true, doc: "from `Loopyard.Fleet.snapshot/0`"
-  attr :id, :string, default: nil
+  # --- home: one summary for each thing Loopyard has ---
+
+  attr :id, :string, required: true
+  attr :to, :string, required: true
+  attr :label, :string, required: true, doc: "what it summarises, which opens it"
+  attr :all, :string, required: true, doc: "the way to the whole list, in words"
+  slot :figure, required: true, doc: "the one figure read first"
+  slot :inner_block, doc: "what makes the figure mean something"
+  slot :foot, doc: "a link of its own, over the card's"
 
   @doc """
-  The page's head: how the fleet stands, in one sentence at the page's
-  largest size (whoever needs a person first, else how many work, else all
-  quiet), beside the Loopyard mark, which breathes while any agent works.
-  Under it, quietly, what was spent today and the fullest limit. No box: it
-  is the one thing on the page read first.
+  One thing at a glance: its name, the figure read first at the page's
+  largest size, what makes it mean something, and the way to all of it.
+  The whole card opens its page; a link in the foot goes elsewhere.
   """
-  def fleet_hero(assigns) do
+  def summary_card(assigns) do
+    ~H"""
+    <article
+      id={@id}
+      class={[
+        "relative flex min-w-0 flex-col gap-5 rounded-2xl p-5 transition-colors",
+        surface_link_class()
+      ]}
+    >
+      <h2 class="flex items-center justify-between gap-3">
+        <.link
+          navigate={@to}
+          data-shell="push"
+          class="focus-ring text-body font-semibold after:absolute after:inset-0 after:rounded-2xl"
+        >
+          {@label}
+        </.link>
+        <span class={["text-meta", quiet_class()]}>{@all} →</span>
+      </h2>
+      <div class="min-w-0">{render_slot(@figure)}</div>
+      <div :if={@inner_block != []} class="min-w-0 space-y-2">{render_slot(@inner_block)}</div>
+      <div :if={@foot != []} class="relative mt-auto">{render_slot(@foot)}</div>
+    </article>
+    """
+  end
+
+  attr :fleet, :map, required: true
+
+  attr :people, :list,
+    default: [],
+    doc: "`LoopyardWeb.Presence.people/0`: name and the agents open"
+
+  attr :me, :any, default: nil
+
+  @doc """
+  The agents: how many work and need a person, and who, by name, each
+  opening its conversation; then who else is here, and where.
+  """
+  def agents_summary(assigns) do
     agents = assigns.fleet.agents
-    working = fleet_working(agents)
-    waiting = Enum.count(agents, & &1.status.waiting)
-
-    {line, tone} =
-      cond do
-        waiting > 0 ->
-          {"#{waiting} #{if waiting == 1, do: "agent needs", else: "agents need"} you", :ask}
-
-        working > 0 ->
-          {"#{working} of #{length(agents)} #{if length(agents) == 1, do: "agent", else: "agents"} working",
-           :live}
-
-        true ->
-          {"#{length(agents)} #{if length(agents) == 1, do: "agent", else: "agents"}, all quiet",
-           :quiet}
-      end
+    asking = Enum.filter(agents, & &1.status.waiting)
+    working = Enum.filter(agents, &(&1.status |> status_words() |> elem(1) == :live))
 
     assigns =
       assign(assigns,
-        line: line,
-        tone: tone,
-        busy: working > 0,
-        fullest: fullest(assigns.fleet.accounts)
+        all: length(agents),
+        asking: asking,
+        working: working,
+        shown: Enum.take(asking ++ (working -- asking) ++ ((agents -- asking) -- working), 3),
+        here:
+          if Enum.any?(assigns.people, fn {name, _} ->
+               not LoopyardWeb.Presence.same?(name, assigns.me)
+             end) do
+            for {name, ids} <- assigns.people do
+              you? = LoopyardWeb.Presence.same?(name, assigns.me)
+              {name, if(you?, do: "you", else: looking_at(ids, agents))}
+            end
+          else
+            []
+          end
       )
 
     ~H"""
-    <div id={@id} class="flex items-center gap-4 px-3 pb-2">
-      <span class={[
-        "flex h-14 w-14 flex-none items-center justify-center rounded-2xl transition-colors duration-700",
-        if(@busy,
-          do: ["bg-brand-iris/15 dark:bg-brand-iris-bright/15", tone_class(:live)],
-          else: [inset_class(), quiet_class()]
-        )
-      ]}>
-        <Brand.mark class="h-8 w-8" animated={@busy} />
-      </span>
-      <div class="min-w-0">
-        <p class={["text-hero font-semibold", @tone != :quiet && tone_class(@tone)]}>{@line}</p>
-        <p class={["pt-0.5 text-body", quiet_class()]}>
-          {money(@fleet.spent.day)} spent today<span :if={@fullest}>
-            · fullest limit
-            <span class={elem(@fullest, 1).used >= Loopyard.Fleet.low() && tone_class(:warn)}>
-              {percent_text(elem(@fullest, 1).used)}%
-            </span>
-            on {elem(@fullest, 0).account.name}
+    <.summary_card
+      id="home-agents"
+      to={~p"/fleet"}
+      label="Agents"
+      all={"All #{@all}"}
+    >
+      <:figure>
+        <p class="flex flex-wrap items-baseline gap-x-3">
+          <span class={["text-hero font-semibold tabular-nums", @working != [] && tone_class(:live)]}>
+            {length(@working)} working
+          </span>
+          <span :if={@asking != []} class={["text-lead font-semibold", tone_class(:ask)]}>
+            {length(@asking)} need you
+          </span>
+          <span :if={@asking == []} class={["text-body", quiet_class()]}>of {@all}</span>
+        </p>
+      </:figure>
+      <p :if={@working == [] and @asking == []} class={["text-body", quiet_class()]}>
+        All quiet. Nothing needs you.
+      </p>
+      <.link
+        :for={row <- @shown}
+        navigate={~p"/agents/#{row.agent.id}"}
+        data-shell="inline"
+        class={[
+          "relative z-10 -mx-2 flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-body",
+          hover_class()
+        ]}
+      >
+        <span class="min-w-0 flex-1 truncate font-semibold">{row.agent.name}</span>
+        <.status status={row.status} />
+      </.link>
+      <p
+        :if={@here != []}
+        id="people-here"
+        class={["flex flex-wrap gap-x-4 gap-y-1 pt-2 text-meta", quiet_class()]}
+      >
+        <span :for={{name, where} <- @here} class="flex items-center gap-1.5">
+          <.lamp tone={:good} />
+          <span class="font-semibold text-neutral-900 dark:text-neutral-100">{name}</span>
+          {where}
+        </span>
+      </p>
+    </.summary_card>
+    """
+  end
+
+  attr :fleet, :map, required: true
+
+  @doc """
+  Inference, the thing being burned down: the fullest account's week read
+  first, each account's week beside its name, and what was spent day by day.
+  """
+  def inference_summary(assigns) do
+    rows = assigns.fleet.accounts
+    top = Enum.max_by(rows, &week_of/1, fn -> nil end)
+    trend = assigns.fleet.trend
+    peak = trend |> Enum.map(& &1.usd) |> Enum.max(fn -> 0 end)
+
+    assigns =
+      assign(assigns,
+        rows: rows,
+        top: top,
+        week: top && week_of(top),
+        window: top && Enum.find(top.windows, &(&1.name == "seven_day")),
+        bars: Enum.map(trend, &if(peak > 0, do: &1.usd / peak, else: 0))
+      )
+
+    ~H"""
+    <.summary_card id="home-inference" to={~p"/accounts"} label="Inference" all="Accounts">
+      <:figure>
+        <p :if={@week} class="flex flex-wrap items-baseline gap-x-3">
+          <span class={[
+            "text-hero font-semibold tabular-nums",
+            tone_class(used_tone(@week) != :good && used_tone(@week))
+          ]}>
+            {percent_text(@week)}%
+          </span>
+          <span class={["text-body", quiet_class()]}>
+            of the week on {@top.account.name}<span :if={@window && until(@window.resets_at)}>, resets {until(
+              @window.resets_at
+            )}</span>
+          </span>
+        </p>
+        <p :if={!@week} class={["text-body", quiet_class()]}>
+          {if @rows == [], do: "No accounts yet", else: "Shows after an agent's first turn"}
+        </p>
+      </:figure>
+      <p :for={row <- @rows} class="flex items-center gap-3 text-meta">
+        <span class="w-20 flex-none truncate">{row.account.name}</span>
+        <.fill
+          used={week_of(row)}
+          look={:vivid}
+          tone={used_tone(week_of(row)) in [:warn, :bad] && used_tone(week_of(row))}
+          label={"The week on " <> row.account.name}
+          class="min-w-0 flex-1"
+        />
+        <span class={["w-9 flex-none text-right tabular-nums", quiet_class()]}>
+          {if week_of(row), do: "#{percent_text(week_of(row))}%", else: "–"}
+        </span>
+      </p>
+      <div class="flex items-end gap-3 pt-2">
+        <.spark
+          bars={@bars}
+          look={:vivid}
+          label="Spent over the last seven days"
+          class="h-8 min-w-0 flex-1"
+        />
+        <span class={["flex-none text-meta tabular-nums", quiet_class()]}>
+          {money(@fleet.spent.day)} today · {money(@fleet.spent.week)} week
+        </span>
+      </div>
+    </.summary_card>
+    """
+  end
+
+  defp looking_at(ids, agents) do
+    case for(row <- agents, row.agent.id in ids, do: row.agent.name) do
+      [] -> "home"
+      names -> "in " <> Enum.join(names, ", ")
+    end
+  end
+
+  defp week_of(row) do
+    case Enum.find(row.windows, &(&1.name == "seven_day")) || List.first(row.windows) do
+      %{used: used} -> used
+      nil -> nil
+    end
+  end
+
+  attr :fleet, :map, required: true
+
+  @doc "The machines: how many are attached, and how hard each is working."
+  def machines_summary(assigns) do
+    rigs =
+      for m <- assigns.fleet.machines do
+        v = (m.attached && Loopyard.Vitals.machine(m.machine.id)) || %{}
+        cpus = v[:cpus]
+
+        %{
+          id: m.machine.id,
+          name: m.machine.name || m.machine.id,
+          on: m.attached,
+          size:
+            Enum.join(
+              Enum.reject(
+                [
+                  is_integer(cpus) && "#{cpus} cores",
+                  is_number(v[:mem_total_kb]) && "#{round(v[:mem_total_kb] / 1_048_576)} GB"
+                ],
+                &(!&1)
+              ),
+              " · "
+            ),
+          cpu:
+            is_integer(cpus) && cpus > 0 && is_number(v[:cpu]) && min(v[:cpu] / (cpus * 100), 1.0),
+          mem:
+            is_number(v[:mem_used_kb]) && is_number(v[:mem_total_kb]) && v[:mem_total_kb] > 0 &&
+              v[:mem_used_kb] / v[:mem_total_kb]
+        }
+      end
+
+    assigns = assign(assigns, rigs: rigs, on: Enum.count(rigs, & &1.on))
+
+    ~H"""
+    <.summary_card id="home-machines" to={~p"/machines"} label="Machines" all="Machines">
+      <:figure>
+        <p class="flex flex-wrap items-baseline gap-x-3">
+          <span class="text-hero font-semibold tabular-nums">{@on} attached</span>
+          <span :if={length(@rigs) > @on} class={["text-body", tone_class(:bad)]}>
+            {length(@rigs) - @on} offline
+          </span>
+        </p>
+      </:figure>
+      <div :for={rig <- @rigs} class="space-y-1.5">
+        <p class="flex items-baseline justify-between gap-3 text-body">
+          <span class="truncate font-semibold">{rig.name}</span>
+          <span class={["flex-none text-meta", quiet_class()]}>{if rig.on,
+            do: rig.size,
+            else: "Offline"}</span>
+        </p>
+        <p
+          :for={{word, used} <- [{"CPU", rig.cpu}, {"Memory", rig.mem}]}
+          :if={rig.on}
+          class="flex items-center gap-3 text-meta"
+        >
+          <span class={["w-20 flex-none", quiet_class()]}>{word}</span>
+          <.fill
+            used={used || nil}
+            look={:vivid}
+            tone={used && used >= 0.8 && busy_tone(used)}
+            label={word <> " on " <> rig.name}
+            class="min-w-0 flex-1"
+          />
+          <span class={["w-9 flex-none text-right tabular-nums", quiet_class()]}>
+            {if used, do: "#{round(used * 100)}%", else: "–"}
           </span>
         </p>
       </div>
-    </div>
+    </.summary_card>
+    """
+  end
+
+  attr :devices, :list, required: true, doc: "this person's devices"
+  attr :remote, :any, required: true, doc: "`Loopyard.Remote.status/0`"
+
+  @doc "Where you use Loopyard from: your devices, and whether it reaches you away from home."
+  def devices_summary(assigns) do
+    assigns =
+      assign(assigns,
+        shown: assigns.devices |> Enum.sort_by(&(-(&1.last_seen_at || 0))) |> Enum.take(3),
+        up: match?(%{up: true}, assigns.remote)
+      )
+
+    ~H"""
+    <.summary_card id="home-devices" to={~p"/people"} label="Devices" all="People">
+      <:figure>
+        <p class="flex flex-wrap items-baseline gap-x-3">
+          <span class="text-hero font-semibold tabular-nums">
+            {length(@devices)} {if length(@devices) == 1, do: "device", else: "devices"}
+          </span>
+          <span class={["text-body", if(@up, do: tone_class(:good), else: quiet_class())]}>
+            {if @up, do: "reachable anywhere", else: "at home only"}
+          </span>
+        </p>
+      </:figure>
+      <div :if={length(@devices) <= 1} id="home-phone" class="space-y-1">
+        <p class="text-body font-semibold">Use Loopyard on your other devices</p>
+        <p class={["text-meta", quiet_class()]}>
+          A phone, a tablet or another computer signs in as you in about a minute. No password.
+        </p>
+      </div>
+      <p :for={device <- @shown} class="flex items-baseline justify-between gap-3 text-body">
+        <span class="truncate font-semibold">{device.name}</span>
+        <span class={["flex-none text-meta", quiet_class()]}>{ago(device.last_seen_at) || "–"}</span>
+      </p>
+      <:foot>
+        <p class="flex flex-wrap gap-x-5 gap-y-1 text-meta font-semibold">
+          <.link navigate={~p"/people/devices/new"} class={["focus-ring", tone_class(:live)]}>
+            Add a device
+          </.link>
+          <a
+            href="/app/here"
+            id="home-open-app"
+            class={["browser-only focus-ring", tone_class(:live)]}
+          >
+            Launch the app
+          </a>
+        </p>
+      </:foot>
+    </.summary_card>
     """
   end
 

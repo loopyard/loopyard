@@ -21,17 +21,6 @@ defmodule LoopyardWeb.AgentsLive do
   @doc "The models offered before Claude has listed its own."
   def models, do: @models
 
-  defp remote_up?(status), do: status[:up] == true
-
-  defp remote_line(status) do
-    case status do
-      %{up: true} -> "On"
-      %{error: error} when is_binary(error) -> "Not connected"
-      %{} -> "Connecting"
-      _ -> "Off"
-    end
-  end
-
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket) do
@@ -215,9 +204,11 @@ defmodule LoopyardWeb.AgentsLive do
       accounts: Accounts.list(),
       machines: Machines.list(),
       groups: Agents.groups(),
-      one_device?:
-        match?(%{id: _}, socket.assigns[:person]) and
-          length(Loopyard.People.devices(socket.assigns.person.id)) == 1,
+      devices:
+        if(match?(%{id: _}, socket.assigns[:person]),
+          do: Loopyard.People.devices(socket.assigns.person.id),
+          else: []
+        ),
       # Home is the fleet at a glance; a new agent's form has no use for it.
       fleet: socket.assigns.live_action != :new && Fleet.snapshot()
     )
@@ -281,32 +272,6 @@ defmodule LoopyardWeb.AgentsLive do
     socket = load(socket)
     {:noreply, if(socket.assigns[:form], do: choose(socket, socket.assigns.form), else: socket)}
   end
-
-  defp looking_at(ids, agents),
-    do: agents |> Enum.filter(&(&1.id in ids)) |> Enum.map_join(", ", & &1.name)
-
-  # Agents going on now, with how: needing a person first, then working.
-  defp now(agents, statuses) do
-    agents
-    |> Enum.map(&{&1, lit(statuses[&1.id])})
-    |> Enum.filter(fn {_, lit} -> lit end)
-    |> Enum.sort_by(fn {agent, lit} -> {lit != :ask, agent.name} end)
-  end
-
-  defp resting(agents, statuses), do: Enum.reject(agents, &lit(statuses[&1.id]))
-
-  defp lit(nil), do: nil
-
-  defp lit(status) do
-    case elem(status_words(status), 1) do
-      :ask -> :ask
-      :live -> :live
-      _ -> nil
-    end
-  end
-
-  defp account_name(accounts, id),
-    do: Enum.find_value(accounts, "no account", &(&1.id == id && &1.name))
 
   # The folder above, when agents may work there.
   defp up(dir, roots) do
@@ -564,135 +529,25 @@ defmodule LoopyardWeb.AgentsLive do
           </.link>
         </:action>
       </.empty>
-      <%!-- Someone with one device has not been shown how to get a second:
-      said here, where they land, until they have. --%>
+      <%!-- Home is a summary of each thing Loopyard has, each opening the
+      whole of it: the agents, inference, the machines, your devices. A
+      sentence under them only when another account is needed. --%>
       <div
-        :if={@one_device?}
-        id="home-phone"
-        class={["mx-3 mt-3 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl p-4", inset_class()]}
+        :if={@fleet}
+        id="home-summaries"
+        class="grid gap-4 px-3 md:grid-cols-2"
       >
-        <div class="min-w-0 flex-1 basis-64">
-          <p class="text-body font-semibold">Use Loopyard on your other devices</p>
-          <p class={["pt-1 text-meta", quiet_class()]}>
-            A phone, a tablet or another computer signs in as you in about a minute. No password, and you can sign it out later.
-          </p>
-        </div>
-        <.link navigate={~p"/people/devices/new"} class={button_class(:primary)}>
-          Add a device
-        </.link>
+        <.agents_summary
+          :if={@accounts != []}
+          fleet={@fleet}
+          people={@people}
+          me={assigns[:me]}
+        />
+        <.inference_summary :if={@accounts != []} fleet={@fleet} />
+        <.machines_summary :if={@accounts != []} fleet={@fleet} />
+        <.devices_summary devices={@devices} remote={@remote} />
       </div>
-      <%!-- The control plane at a glance: what the agents are doing and what
-      they cost, then the agents, then what they run on. --%>
-      <.fleet_hero :if={@agents != [] and @fleet} id="home-figures" fleet={@fleet} />
-      <.fleet_advice :if={@agents != [] and @fleet} id="home-advice" fleet={@fleet} />
-      <%!-- What is going on now leads, as tiles, tinted: whoever needs a
-      person, then whoever works. --%>
-      <.section :if={now(@agents, @statuses) != []} id="home-now" label="Now">
-        <.tiles>
-          <.agent_tile
-            :for={{agent, lit} <- now(@agents, @statuses)}
-            id={"now-" <> agent.id}
-            to={~p"/agents/#{agent.id}"}
-            name={agent.name}
-            status={@statuses[agent.id]}
-            folder={short_folder(agent.folder)}
-            account={account_name(@accounts, agent.account_id)}
-            lit={lit}
-          />
-        </.tiles>
-      </.section>
-      <%!-- The rest, at rest: light rows under their groups. --%>
-      <.section
-        :for={{group, agents} <- by_group(resting(@agents, @statuses))}
-        id={"group-" <> if(group == "", do: "none", else: group)}
-        label={if group != "", do: group, else: "Agents"}
-      >
-        <ul class="grid gap-x-3 gap-y-px md:grid-cols-2 xl:grid-cols-3">
-          <.agent_line
-            :for={agent <- agents}
-            id={"agent-" <> agent.id}
-            to={~p"/agents/#{agent.id}"}
-            name={agent.name}
-            status={@statuses[agent.id]}
-            folder={short_folder(agent.folder)}
-          />
-        </ul>
-      </.section>
-      <.section :if={@fleet && @fleet.accounts != []} id="home-accounts" label="Accounts">
-        <.tiles>
-          <.account_tile
-            :for={row <- @fleet.accounts}
-            id={"home-account-" <> row.account.id}
-            row={row}
-            agents={@fleet.agents}
-          />
-        </.tiles>
-      </.section>
-      <.section :if={@fleet && @fleet.machines != []} id="home-machines" label="Machines">
-        <.tiles>
-          <.machine_tile
-            :for={m <- @fleet.machines}
-            id={"home-machine-" <> m.machine.id}
-            m={m}
-            fleet={@fleet}
-          />
-        </.tiles>
-      </.section>
-      <%!-- Using this Loopyard from other devices, at home and away: the
-      two pages for it, and whether remote access is on. --%>
-      <.section :if={@live_action == :index} id="home-remote" label="Your devices">
-        <.rows>
-          <%!-- Offered above, larger, to someone with one device. --%>
-          <.row :if={!@one_device?} href={~p"/people/devices/new"} id="home-add-device">
-            Add a device
-            <:trail>
-              <span class={["text-meta", quiet_class()]}>Phone, tablet or computer</span>
-            </:trail>
-          </.row>
-          <.row href="/app/here" id="home-open-app" class="browser-only">
-            Launch the app
-            <:trail>
-              <span class={["text-meta", quiet_class()]}>Mac, iPhone and iPad</span>
-            </:trail>
-          </.row>
-          <.row href={~p"/remote"}>
-            Remote access
-            <:trail>
-              <span class={[
-                "text-meta",
-                if(remote_up?(@remote), do: tone_class(:good), else: quiet_class())
-              ]}>
-                {remote_line(@remote)}
-              </span>
-            </:trail>
-          </.row>
-        </.rows>
-      </.section>
-      <%!-- Home has no column of agents, where this otherwise lives. --%>
-      <.section
-        :if={
-          Enum.any?(@people, fn {name, _} -> not LoopyardWeb.Presence.same?(name, assigns[:me]) end)
-        }
-        id="people-here"
-        label="People here"
-      >
-        <.rows>
-          <.row
-            :for={{name, ids} <- @people}
-            href={if LoopyardWeb.Presence.same?(name, assigns[:me]), do: "/hello"}
-          >
-            <:icon><.lamp tone={:good} /></:icon>
-            {name}
-            <:trail>
-              <span class={["text-meta", quiet_class()]}>
-                {if LoopyardWeb.Presence.same?(name, assigns[:me]),
-                  do: "you",
-                  else: looking_at(ids, @agents)}
-              </span>
-            </:trail>
-          </.row>
-        </.rows>
-      </.section>
+      <.fleet_advice :if={@fleet && @agents != []} id="home-advice" fleet={@fleet} />
     </.shell>
     """
   end

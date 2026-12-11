@@ -176,9 +176,25 @@ defmodule LoopyardWeb.PagesTest do
       {:ok, _view, html} = live(conn, path)
       assert html =~ expected
     end
+  end
 
-    {:ok, _view, html} = live(conn, "/")
-    assert html =~ "shop"
+  test "home sums up each thing Loopyard has, and each summary opens the whole of it",
+       %{conn: conn} = ctx do
+    agent = agent(ctx, %{"name" => "billing"})
+    {:ok, home, _html} = live(conn, "/")
+
+    for {card, to} <- [
+          {"home-agents", "/fleet"},
+          {"home-inference", "/accounts"},
+          {"home-machines", "/machines"},
+          {"home-devices", "/people"}
+        ] do
+      assert has_element?(home, ~s|##{card} h2 a[href="#{to}"]|)
+    end
+
+    # An agent named on its card opens its conversation, over the card's link.
+    assert has_element?(home, ~s|#home-agents a[href="/agents/#{agent.id}"]|, "billing")
+    assert has_element?(home, ~s|#home-devices a[href="/people/devices/new"]|)
   end
 
   test "the native app is told its bar and the agents to its left by the page, and a browser shows none of it",
