@@ -73,49 +73,44 @@ defmodule LoopyardWeb.UI.Rail do
       navigate="/"
       aria-current={@on && "page"}
       data-shell={if @beside, do: "inline", else: "push"}
-      title="Overview: the agents, machines, accounts and you"
+      title={@name <> ": the agents, inference, machines and devices"}
       class={[
-        "focus-ring mx-1 mt-2 block rounded-xl p-3 ring-1 ring-black/5 transition-colors dark:ring-white/10",
+        "focus-ring mt-2 flex items-center gap-3 rounded-xl px-3 py-3 ring-1 ring-black/5 transition-colors dark:ring-white/10",
         surface_link_class()
       ]}
     >
-      <%!-- This Loopyard, the server: its mark and name, and the way in
-      to all of it (›). --%>
-      <span class="flex items-center gap-2">
-        <Brand.mark class="h-6 w-6 flex-none" />
-        <span class="min-w-0 flex-1 truncate text-body font-semibold">{@name}</span>
-        <span class={["flex-none text-lead leading-none", quiet_class()]} aria-hidden="true">›</span>
-      </span>
-      <%!-- Inference, the thing being burned down: the week stacked by
-      account, the bar (each account a slice, the used slices first), then
-      how the agents stand and the week's figure, on the bar's two edges. --%>
-      <.stack_spark
-        :if={@activity && @activity.series != []}
-        series={@activity.series}
-        names={@activity.names}
-        label="Inference over the last seven days, account by account"
-        class="mt-3 mb-1 h-5 w-full"
-      />
-      <.week_slices
-        :if={@accounts != []}
-        accounts={@accounts}
-        class={["h-1 w-full", !(@activity && @activity.series != []) && "mt-3"]}
-      />
-      <span class="mt-1.5 flex items-baseline gap-2 text-meta">
-        <span class={[
-          "min-w-0 flex-1 truncate",
-          if(headline_tone(@counts) == :ask, do: tone_class(:ask), else: quiet_class())
-        ]}>
-          {headline(@counts, @all)}
-        </span>
-        <span
-          :if={@accounts != []}
-          class={["flex-none tabular-nums", quiet_class()]}
-          title={"Tokens this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
-        >
-          {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
+      <%!-- The data starts on the rows' edge, where their status icons
+      are: the week's inference stacked by account, the bar (each account
+      a slice, the used slices first), then how the agents stand and the
+      week's figure. --%>
+      <span class="min-w-0 flex-1">
+        <.stack_spark
+          :if={@activity && @activity.series != []}
+          series={@activity.series}
+          names={@activity.names}
+          label="Inference over the last seven days, account by account"
+          class="mb-1 h-5 w-full"
+        />
+        <.week_slices :if={@accounts != []} accounts={@accounts} class="h-1 w-full" />
+        <span class={["flex items-baseline gap-2 text-meta", @accounts != [] && "mt-1.5"]}>
+          <span class={[
+            "min-w-0 flex-1 truncate",
+            if(headline_tone(@counts) == :ask, do: tone_class(:ask), else: quiet_class())
+          ]}>
+            {headline(@counts, @all)}
+          </span>
+          <span
+            :if={@accounts != []}
+            class={["flex-none tabular-nums", quiet_class()]}
+            title={"Tokens this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
+          >
+            {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
+          </span>
         </span>
       </span>
+      <%!-- This Loopyard, the server, on the right: its mark, as tall as
+      what it says, the way in to all of it. --%>
+      <Brand.mark class="h-12 w-12 flex-none" />
     </.link>
     """
   end
