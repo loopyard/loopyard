@@ -112,20 +112,6 @@ defmodule LoopyardWeb.RailLive do
 
   defp order(_me), do: "attention"
 
-  @impl true
-  def handle_info({:agent_status, id, status}, socket) do
-    socket =
-      case chime(socket.assigns.statuses[id], status) do
-        nil -> socket
-        kind -> push_event(socket, "chime", %{kind: kind})
-      end
-
-    socket =
-      if turn_ended?(socket.assigns.statuses[id], status), do: activity(socket), else: socket
-
-    {:noreply, update(socket, :statuses, &Map.put(&1, id, status))}
-  end
-
   # The week's inference by account, for the stacked spark: read off the
   # page's way, and again whenever a turn ends (that is when it changes).
   defp activity(socket) do
@@ -148,6 +134,20 @@ defmodule LoopyardWeb.RailLive do
     do: {:noreply, assign(socket, activity: activity)}
 
   def handle_async(:activity, _failed, socket), do: {:noreply, socket}
+
+  @impl true
+  def handle_info({:agent_status, id, status}, socket) do
+    socket =
+      case chime(socket.assigns.statuses[id], status) do
+        nil -> socket
+        kind -> push_event(socket, "chime", %{kind: kind})
+      end
+
+    socket =
+      if turn_ended?(socket.assigns.statuses[id], status), do: activity(socket), else: socket
+
+    {:noreply, update(socket, :statuses, &Map.put(&1, id, status))}
+  end
 
   def handle_info(%{event: "presence_diff"}, socket),
     do: {:noreply, assign(socket, people: Presence.people())}
@@ -186,6 +186,7 @@ defmodule LoopyardWeb.RailLive do
         statuses={@statuses}
         accounts={@accounts}
         activity={@activity}
+        name={@name}
         on={@current == nil and @active not in [nil, "new"]}
         beside={@current != nil and not @pane}
       />

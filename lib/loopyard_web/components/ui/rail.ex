@@ -45,13 +45,14 @@ defmodule LoopyardWeb.UI.Rail do
   attr :on, :boolean, default: false, doc: "the page is the overview, or a page under it"
   attr :beside, :boolean, default: false, doc: "beside an agent: the server replaces it"
   attr :accounts, :list, required: true, doc: "every account: the week across them"
+  attr :name, :string, default: "Loopyard", doc: "this Loopyard's name"
 
   attr :activity, :any,
     default: nil,
     doc: "`%{series, names}`: the week's inference by account, once read"
 
   @doc """
-  The column's top: you, by your initials, how many agents are working, and
+  The column's top: this Loopyard, by its mark, how many agents are working, and
   inference, the thing being burned down: this week's tokens, account by
   account. Pressed, the overview.
   """
@@ -74,58 +75,49 @@ defmodule LoopyardWeb.UI.Rail do
       data-shell={if @beside, do: "inline", else: "push"}
       title="Overview: the agents, machines, accounts and you"
       class={[
-        "focus-ring mt-2 flex items-center gap-2.5 rounded-lg px-3 py-2",
-        hover_class()
+        "focus-ring mx-1 mt-2 block rounded-xl p-3 ring-1 ring-black/5 transition-colors dark:ring-white/10",
+        surface_link_class()
       ]}
     >
-      <span class={[
-        "flex h-7 w-7 flex-none items-center justify-center rounded-full text-meta font-semibold",
-        inset_class(),
-        quiet_class()
-      ]}>
-        {initials(@me)}
+      <%!-- This Loopyard, the server: its mark and name, and the way in
+      to all of it (›). --%>
+      <span class="flex items-center gap-2">
+        <Brand.mark class="h-6 w-6 flex-none" />
+        <span class="min-w-0 flex-1 truncate text-body font-semibold">{@name}</span>
+        <span class={["flex-none text-lead leading-none", quiet_class()]} aria-hidden="true">›</span>
       </span>
-      <span class="min-w-0 flex-1">
-        <%!-- Inference, the thing being burned down, on top: one bar,
-        each account a slice of it, the used slices first. Under it, how
-        the agents stand and the week's figure, on the bar's two edges. --%>
-        <.stack_spark
-          :if={@activity && @activity.series != []}
-          series={@activity.series}
-          names={@activity.names}
-          label="Inference over the last seven days, account by account"
-          class="mb-1 h-5 w-full"
-        />
-        <.week_slices :if={@accounts != []} accounts={@accounts} class="h-1 w-full" />
-        <span class={["flex items-baseline gap-2 text-meta", @accounts != [] && "mt-1"]}>
-          <span class={[
-            "min-w-0 flex-1 truncate",
-            if(headline_tone(@counts) == :ask, do: tone_class(:ask), else: quiet_class())
-          ]}>
-            {headline(@counts, @all)}
-          </span>
-          <span
-            :if={@accounts != []}
-            class={["flex-none tabular-nums", quiet_class()]}
-            title={"Tokens this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
-          >
-            {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
-          </span>
+      <%!-- Inference, the thing being burned down: the week stacked by
+      account, the bar (each account a slice, the used slices first), then
+      how the agents stand and the week's figure, on the bar's two edges. --%>
+      <.stack_spark
+        :if={@activity && @activity.series != []}
+        series={@activity.series}
+        names={@activity.names}
+        label="Inference over the last seven days, account by account"
+        class="mt-3 mb-1 h-5 w-full"
+      />
+      <.week_slices
+        :if={@accounts != []}
+        accounts={@accounts}
+        class={["h-1 w-full", !(@activity && @activity.series != []) && "mt-3"]}
+      />
+      <span class="mt-1.5 flex items-baseline gap-2 text-meta">
+        <span class={[
+          "min-w-0 flex-1 truncate",
+          if(headline_tone(@counts) == :ask, do: tone_class(:ask), else: quiet_class())
+        ]}>
+          {headline(@counts, @all)}
+        </span>
+        <span
+          :if={@accounts != []}
+          class={["flex-none tabular-nums", quiet_class()]}
+          title={"Tokens this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
+        >
+          {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
         </span>
       </span>
     </.link>
     """
-  end
-
-  # "Brad G" is BG; "Ana" is A.
-  defp initials(nil), do: "?"
-
-  defp initials(name) do
-    name
-    |> String.split(~r/\s+/, trim: true)
-    |> Enum.take(2)
-    |> Enum.map_join(&String.first/1)
-    |> String.upcase()
   end
 
   # "2 of 12 agents working", or whatever wants a person first.
