@@ -38,7 +38,7 @@ defmodule LoopyardWeb.RailLive do
 
     socket
     |> assign(agents: agents, statuses: Map.new(agents, &{&1.id, Agents.status(&1)}))
-    |> assign(accounts: Loopyard.Accounts.list(), loads: Loopyard.Vitals.machines())
+    |> assign(accounts: Loopyard.Accounts.list())
     |> assign(name: loopyard_name())
     |> machine()
   end
@@ -125,8 +125,7 @@ defmodule LoopyardWeb.RailLive do
   def handle_info(%{event: "presence_diff"}, socket),
     do: {:noreply, assign(socket, people: Presence.people())}
 
-  def handle_info({:vitals, _id}, socket),
-    do: {:noreply, socket |> assign(loads: Loopyard.Vitals.machines()) |> machine()}
+  def handle_info({:vitals, _id}, socket), do: {:noreply, machine(socket)}
 
   def handle_info(_changed, socket), do: {:noreply, refresh(socket)}
 
@@ -156,7 +155,6 @@ defmodule LoopyardWeb.RailLive do
         me={@me}
         statuses={@statuses}
         accounts={@accounts}
-        machines={@loads}
         on={@current == nil and @active not in [nil, "new"]}
         beside={@current != nil and not @pane}
       />

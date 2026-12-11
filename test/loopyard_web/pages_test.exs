@@ -262,11 +262,8 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(rail, ~s|a#new-agent[href="/agents/new"][data-shell="sheet"]|)
     refute has_element?(rail, "#sound")
     refute has_element?(rail, ~s|a[href="/fleet"]|)
-    # At its top, you and how this Loopyard stands, with its gauges (tokens,
-    # CPU, memory); pressed, the overview.
-    assert has_element?(rail, ~s|a#rail-home[href="/"] [role=meter][aria-label^="Tokens"]|)
-    assert has_element?(rail, ~s|a#rail-home [role=meter][aria-label^="CPU"]|)
-    assert has_element?(rail, ~s|a#rail-home [role=meter][aria-label^="Memory"]|)
+    # At its top, you and how many agents work; pressed, the overview.
+    assert has_element?(rail, ~s|a#rail-home[href="/"]|)
 
     # Each agent takes the main screen's place when chosen from the left.
     # Nothing in its address says which agent it was opened over.
