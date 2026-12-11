@@ -278,6 +278,23 @@ defmodule LoopyardWeb.PagesTest do
     Loopyard.Vitals.forget("pool-b")
   end
 
+  test "a page inside a place goes up to it: the phone's ‹ names it, a wide window keeps its tabs",
+       %{conn: conn} = ctx do
+    {:ok, machine, _html} = live(conn, "/machines/#{ctx.machine.id}")
+
+    assert has_element?(machine, ~s|header a[href="/machines"]|, "Machines")
+    refute has_element?(machine, ~s|header a[href="/"]|, "Home")
+
+    assert has_element?(
+             machine,
+             ~s|nav[aria-label="Home"] a[href="/machines"][aria-current="page"]|
+           )
+
+    # A place itself goes up to Home, as before.
+    {:ok, machines, _html} = live(conn, "/machines")
+    assert has_element?(machines, ~s|header a[href="/"]|, "Home")
+  end
+
   test "a disk is judged by what is free: little on a large disk is low, much on a small one is not" do
     gb = 1_048_576
     disk = &LoopyardWeb.UI.Home.disk(%{disk_total_kb: &1 * gb, disk_free_kb: &2 * gb})

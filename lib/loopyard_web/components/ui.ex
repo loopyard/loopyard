@@ -70,6 +70,16 @@ defmodule LoopyardWeb.UI do
   the frame's; what follows is the page's own.
   """
   def shell(assigns) do
+    # A page inside one of Home's places (an account, a machine, a port, a
+    # person) keeps that place's tabs over it, its place's tab in force: a
+    # wide window's way up, as the phone's ‹ is. A sheet keeps none.
+    assigns =
+      assign(assigns,
+        within:
+          !assigns.tabs and is_nil(assigns.present) and is_binary(assigns.back) and
+            Enum.any?(places(), fn {_key, _label, to, _} -> to == assigns.back end)
+      )
+
     ~H"""
     <div class="flex h-page" data-shell-present={@present}>
       <%!-- The agents, and the week's ring at the foot, on these pages too
@@ -101,14 +111,18 @@ defmodule LoopyardWeb.UI do
               <Brand.mark class="h-6 w-6" />
               <span class="text-lead font-semibold">Loopyard</span>
             </span>
+            <%!-- Up one: to the place the page is inside (an account to
+            Accounts, a machine to Machines), else Home. --%>
             <.link
               :if={!@home}
-              navigate="/"
-              class="focus-ring tap-target inline-flex min-h-11 items-center gap-2"
+              navigate={(is_binary(@back) && @back) || "/"}
+              class="focus-ring tap-target inline-flex min-h-11 min-w-0 items-center gap-2"
             >
               <span class={["text-lead", quiet_class()]} aria-hidden="true">‹</span>
-              <Brand.mark class="h-6 w-6" />
-              <span class="text-body font-semibold">Home</span>
+              <Brand.mark :if={!is_binary(@back) or @back == "/"} class="h-6 w-6" />
+              <span class="truncate text-body font-semibold">
+                {if is_binary(@back) and @back != "/", do: @back_label || "Back", else: "Home"}
+              </span>
             </.link>
             <span class="ml-auto" />
             <.icon_link
@@ -150,7 +164,7 @@ defmodule LoopyardWeb.UI do
               back and the app's own ‹ go where the reader really was. --%>
               <%!-- The page's own title, in the app's wide window too: the
               page draws it (`data-shell-title-drawn`), the toolbar does not. --%>
-              <.place_tabs :if={@tabs} active={@active} me={@me}>
+              <.place_tabs :if={@tabs or @within} active={@active} me={@me}>
                 {render_slot(@action)}
               </.place_tabs>
               <header
