@@ -37,7 +37,6 @@ defmodule LoopyardWeb.AgentLive do
           |> assign(
             id: id,
             panel: false,
-            wide_plus: LoopyardWeb.Shell.wide_items?(socket),
             # The app shows a picture itself (Quick Look); one that cannot
             # yet is given the picture's page, in a window.
             pictures: if(LoopyardWeb.Shell.previews?(socket), do: "preview", else: "window"),
@@ -857,7 +856,6 @@ defmodule LoopyardWeb.AgentLive do
       socket={@live_action != :chat && !@alone && @socket}
       me={assigns[:me]}
       current={@id}
-      wide_add={@wide_plus && @live_action == :show && ~p"/agents/new"}
       add_label="New agent"
       present={@live_action in [:turn, :picture] && "sheet"}
       drop={!@alone && @uploads.files.ref}
@@ -903,16 +901,14 @@ defmodule LoopyardWeb.AgentLive do
         <button
           :if={@live_action not in [:turn, :picture]}
           type="button"
+          id="settings-open"
           phx-click="panel"
           data-shell-item="action"
           data-shell-icon={!@panel && "gear"}
           data-shell-label={if @panel, do: "Done", else: "Agent settings"}
           aria-expanded={to_string(@panel)}
           aria-controls="panel"
-          class={[
-            "focus-ring tap-target inline-flex min-h-11 min-w-8 items-center justify-end text-lead",
-            @live_action != :chat && "xl:hidden"
-          ]}
+          class="focus-ring tap-target inline-flex min-h-11 min-w-8 items-center justify-end text-lead"
           aria-label={if @panel, do: "Back to the conversation", else: "Agent settings"}
         >
           <.gear_icon :if={!@panel} class="h-6 w-6" />
@@ -1098,6 +1094,7 @@ defmodule LoopyardWeb.AgentLive do
         doing={@status[:doing]}
         since={@status[:since]}
         tokens_k={@status[:tokens_k] || 0}
+        activity={@status[:activity] || []}
       />
       <%!-- The app's window for a turn or a picture shows only that: no box to
       write in, so dictation stays with the window that has one. --%>
@@ -1115,51 +1112,6 @@ defmodule LoopyardWeb.AgentLive do
           the same message goes once. --%>
           <input type="hidden" name="stamp" value="" data-stamp />
           <div class="relative mx-auto max-w-3xl px-4 md:px-6">
-            <div
-              :if={@uploads.files.entries != [] or @attached != []}
-              class="flex flex-wrap gap-2 pt-2"
-            >
-              <%!-- From the Attach sheet, waiting for this message. --%>
-              <div :for={file <- @attached} class="relative">
-                <.file_chip name={file.name} />
-                <button
-                  type="button"
-                  phx-click="drop_attached"
-                  phx-value-ref={file.ref}
-                  class="focus-ring tap-target absolute -right-2 -top-2 h-6 w-6 rounded-full bg-neutral-900 text-meta text-white"
-                  aria-label={"Remove " <> file.name}
-                >
-                  ×
-                </button>
-              </div>
-              <div :for={entry <- @uploads.files.entries} class="relative" data-upload-entry>
-                <.live_img_preview
-                  :if={String.starts_with?(entry.client_type || "", "image/")}
-                  entry={entry}
-                  class="h-16 w-16 rounded-lg object-cover"
-                />
-                <.file_chip
-                  :if={not String.starts_with?(entry.client_type || "", "image/")}
-                  name={entry.client_name}
-                />
-                <button
-                  type="button"
-                  phx-click="drop_file"
-                  phx-value-ref={entry.ref}
-                  data-drop-name={entry.client_name}
-                  class="focus-ring tap-target absolute -right-2 -top-2 h-6 w-6 rounded-full bg-neutral-900 text-meta text-white"
-                  aria-label={"Remove " <> entry.client_name}
-                >
-                  ×
-                </button>
-                <p
-                  :for={error <- upload_errors(@uploads.files, entry)}
-                  class={["text-meta", tone_class(:bad)]}
-                >
-                  {upload_error(error)}
-                </p>
-              </div>
-            </div>
             <p
               :for={error <- upload_errors(@uploads.files)}
               class={["pt-2 text-meta", tone_class(:bad)]}
@@ -1281,6 +1233,74 @@ defmodule LoopyardWeb.AgentLive do
               data-files={@uploads.files.entries != [] or @attached != []}
               class="group relative my-2 rounded-4xl bg-white md:-mx-4 md:bg-white/85 p-2.5 shadow-lg shadow-black/10 ring-1 ring-black/10 md:backdrop-blur-md focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised md:dark:bg-brand-ink-raised/85 dark:shadow-black/40 dark:ring-white/10"
             >
+              <%!-- The files going with this message, inside the box over
+              what is typed. A press on one shows it whole (a web popover:
+              light-dismissed, no script); × takes it out. --%>
+              <div
+                :if={@uploads.files.entries != [] or @attached != []}
+                id="composer-files"
+                class="flex flex-wrap gap-2 px-1.5 pb-1 pt-1.5"
+              >
+                <%!-- From the Attach sheet, waiting for this message. --%>
+                <div :for={file <- @attached} class="relative">
+                  <.file_chip name={file.name} />
+                  <button
+                    type="button"
+                    phx-click="drop_attached"
+                    phx-value-ref={file.ref}
+                    class="focus-ring tap-target absolute -right-1.5 -top-1.5 h-5 w-5 rounded-full bg-neutral-900 text-meta leading-none text-white"
+                    aria-label={"Remove " <> file.name}
+                  >
+                    ×
+                  </button>
+                </div>
+                <div :for={entry <- @uploads.files.entries} class="relative" data-upload-entry>
+                  <button
+                    type="button"
+                    popovertarget={"see-" <> entry.ref}
+                    title={entry.client_name}
+                    class="focus-ring block rounded-lg"
+                  >
+                    <.live_img_preview
+                      :if={String.starts_with?(entry.client_type || "", "image/")}
+                      entry={entry}
+                      class="h-14 w-14 rounded-lg object-cover ring-1 ring-black/10 dark:ring-white/15"
+                    />
+                    <.file_chip
+                      :if={not String.starts_with?(entry.client_type || "", "image/")}
+                      name={entry.client_name}
+                    />
+                  </button>
+                  <div id={"see-" <> entry.ref} popover class="file-look">
+                    <.live_img_preview
+                      :if={String.starts_with?(entry.client_type || "", "image/")}
+                      entry={entry}
+                      id={"see-img-" <> entry.ref}
+                      class="block max-h-[80vh] max-w-full rounded-xl object-contain"
+                    />
+                    <p class="truncate pt-2 text-meta">
+                      {entry.client_name}
+                      <span class={quiet_class()}>· {LoopyardWeb.UI.Words.size(entry.client_size)}</span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    phx-click="drop_file"
+                    phx-value-ref={entry.ref}
+                    data-drop-name={entry.client_name}
+                    class="focus-ring tap-target absolute -right-1.5 -top-1.5 h-5 w-5 rounded-full bg-neutral-900 text-meta leading-none text-white"
+                    aria-label={"Remove " <> entry.client_name}
+                  >
+                    ×
+                  </button>
+                  <p
+                    :for={error <- upload_errors(@uploads.files, entry)}
+                    class={["text-meta", tone_class(:bad)]}
+                  >
+                    {upload_error(error)}
+                  </p>
+                </div>
+              </div>
               <%!-- The box's top padding is the text's own, so a long message
               scrolls up under the box's edge and is cut off by it. --%>
               <div id="composer-box" phx-update="ignore" class="-mt-2.5">
@@ -1549,6 +1569,14 @@ defmodule LoopyardWeb.AgentLive do
     """
   end
 
+  # Ten bars on a scale of at least six steps a minute, so a slow minute
+  # stays short; a turn just begun shows its one bar.
+  defp working_bars(steps) do
+    steps = if steps == [], do: List.duplicate(0, 10), else: steps
+    top = max(Enum.max(steps), 6)
+    Enum.map(steps, &max(min(&1, top) / top, 0.08))
+  end
+
   defp ask_line(%{kind: :permission} = ask),
     do:
       "Claude wants to use #{ask.tool}" <>
@@ -1564,6 +1592,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :doing, :any, default: nil, doc: "Claude's latest step, in a few words"
   attr :since, :any, default: nil, doc: "when the turn began, ms"
   attr :tokens_k, :integer, default: 0, doc: "tokens the turn has used so far, in thousands"
+  attr :activity, :list, default: [], doc: "steps a minute, the last ten, oldest first"
 
   # The end of the conversation while Claude works: a line that says so, with
   # Stop at its far end (nowhere near Send), and under it what has been typed
@@ -1575,30 +1604,44 @@ defmodule LoopyardWeb.AgentLive do
     <section id="queue" class="space-y-4 pt-4" aria-label="Waiting to send">
       <div
         :if={@working}
-        class="flex items-center gap-3 rounded-xl bg-brand-iris-wash/60 py-2 pl-4 pr-2 dark:bg-brand-iris-wash-dark/50"
+        id="working"
+        class="flex items-center gap-3 py-1"
       >
-        <%!-- What it is doing now, how long it has been at it and what it
-        has used: things that move while it works, read at a glance. The
-        mark turns only while it works (a real signal, not decoration). --%>
-        <Brand.mark class={"h-5 w-5 flex-none " <> tone_class(:live)} animated />
-        <span id="working-now" class="min-w-0 flex-1 truncate text-body">
-          {@doing || "Working"}
-        </span>
-        <span class={["flex-none text-meta tabular-nums", quiet_class()]}>
-          <span :if={@tokens_k > 0} id="working-tokens">{count(@tokens_k * 1000)} tokens ·</span>
-          <span :if={@since} id="working-for" phx-hook="Elapsed" data-since={@since}></span>
-        </span>
+        <%!-- Two lines: what it is doing now, and under it the turn so far
+        (how long, what it has used), which move while it works. Before
+        them its steps a minute, the last ten, the newest breathing: the
+        same bars as its row in the column, from the same real count. --%>
+        <.spark
+          bars={working_bars(@activity)}
+          look={:vivid}
+          live
+          label={"#{Enum.sum(@activity)} steps in the last ten minutes"}
+          class="working-glow h-8 w-12 flex-none"
+        />
+        <div class="min-w-0 flex-1">
+          <p id="working-now" class="truncate text-body font-medium">
+            {@doing || "Working"}
+          </p>
+          <p class={["truncate text-meta tabular-nums", quiet_class()]}>
+            This turn
+            <span :if={@since}>
+              · <span id="working-for" phx-hook="Elapsed" data-since={@since}></span>
+            </span>
+            <span :if={@tokens_k > 0} id="working-tokens">
+              · {count(@tokens_k * 1000)} tokens
+            </span>
+          </p>
+        </div>
         <button
           type="button"
           phx-click="interrupt"
           title="Stop what Claude is doing"
+          aria-label="Stop"
           class={[
-            "focus-ring tap-target inline-flex min-h-9 items-center gap-2 rounded-lg px-2 text-meta",
-            tone_class(:bad),
-            "hover:bg-brand-rose/10"
+            "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-black/10 hover:bg-neutral-50 dark:bg-white/10 dark:ring-white/15 dark:hover:bg-white/15"
           ]}
         >
-          <span aria-hidden="true" class="h-2.5 w-2.5 rounded-sm bg-current"></span> Stop
+          <span aria-hidden="true" class="h-3.5 w-3.5 rounded-[3px] bg-current"></span>
         </button>
       </div>
       <div
@@ -1709,7 +1752,25 @@ defmodule LoopyardWeb.AgentLive do
         <%!-- The name is the column's title and the state stands under it in
         its own colour: the two things looked for first. Over the
         conversation the bar above already says both. --%>
-        <h2 class="truncate text-title font-semibold">{@agent.name}</h2>
+        <div class="flex items-start gap-2">
+          <h2 class="min-w-0 flex-1 truncate text-title font-semibold">{@agent.name}</h2>
+          <%!-- Its settings, from the column's top right corner. The app has
+          the same gear in its toolbar (`in-toolbar` hides this one there). --%>
+          <button
+            type="button"
+            id="column-settings"
+            phx-click="panel"
+            title="Agent settings"
+            aria-label="Agent settings"
+            class={[
+              "in-toolbar focus-ring tap-target -mr-1.5 inline-flex h-9 w-9 flex-none items-center justify-center rounded-lg",
+              quiet_class(),
+              hover_class()
+            ]}
+          >
+            <.gear_icon class="h-5 w-5" />
+          </button>
+        </div>
         <p class="pt-1"><.status status={@status} /></p>
       </div>
       <%!-- The machine it runs on, and where on it (its path), then what its
@@ -1804,14 +1865,6 @@ defmodule LoopyardWeb.AgentLive do
           title="This agent, last 24 hours, at API prices"
         />
       </.panel_group>
-
-      <%!-- Beside the conversation the column is for watching; one way to
-      where any of it is changed. --%>
-      <.section :if={@at != "panel"} gutter>
-        <.actions>
-          <.button id="settings-open" phx-click="panel">Settings</.button>
-        </.actions>
-      </.section>
 
       <.section :if={@at == "panel"} label="Settings">
         <div class={box_class()}>

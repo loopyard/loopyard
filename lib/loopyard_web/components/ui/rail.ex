@@ -10,46 +10,12 @@ defmodule LoopyardWeb.UI.Rail do
   import LoopyardWeb.UI, only: [icon_link: 1]
 
   import LoopyardWeb.UI.Display,
-    only: [gear_icon: 1, week_used: 1, week_used_share: 1, week_tone: 1]
+    only: [week_used: 1, week_used_share: 1, week_tone: 1]
 
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Graph
 
   alias LoopyardWeb.Presence
-
-  attr :kind, :string, required: true
-
-  # What each ring is of, drawn rather than spelled: a spark for inference,
-  # a chip, a memory stick, a drive.
-  defp usage_icon(assigns) do
-    ~H"""
-    <svg
-      class={["h-4 w-4", quiet_class()]}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.8"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <%= case @kind do %>
-        <% "Inference" -> %>
-          <path d="M12 3.5l1.9 5.1a2 2 0 0 0 1.2 1.2l5.1 1.9-5.1 1.9a2 2 0 0 0-1.2 1.2L12 20l-1.9-5.2a2 2 0 0 0-1.2-1.2L3.8 11.7l5.1-1.9a2 2 0 0 0 1.2-1.2z" />
-        <% "CPU" -> %>
-          <rect x="6.5" y="6.5" width="11" height="11" rx="1.5" />
-          <path d="M10 3.5v3M14 3.5v3M10 17.5v3M14 17.5v3M3.5 10h3M3.5 14h3M17.5 10h3M17.5 14h3" />
-        <% "Memory" -> %>
-          <rect x="3.5" y="7" width="17" height="9" rx="1.5" />
-          <path d="M7.5 16v2.5M11 16v2.5M14.5 16v2.5M18 16v2.5M7.5 10.5v2M11 10.5v2M14.5 10.5v2" />
-        <% _disk -> %>
-          <rect x="3.5" y="13" width="17" height="6.5" rx="1.5" />
-          <path d="M5.5 13l2.2-7a1.5 1.5 0 0 1 1.4-1h5.8a1.5 1.5 0 0 1 1.4 1l2.2 7" />
-          <path d="M16.5 16.25h.01" />
-      <% end %>
-    </svg>
-    """
-  end
 
   attr :me, :any, default: nil, doc: "the name this browser goes by"
   attr :people, :list, required: true, doc: "who has Loopyard open, and the agents each is on"
@@ -60,14 +26,12 @@ defmodule LoopyardWeb.UI.Rail do
   attr :sound_id, :string, default: "sound", doc: "the sound button's id (one per page)"
 
   @doc """
-  The column's foot, the same on every page and held to the bottom: what
-  is true everywhere, and nothing that is a place. Anyone else here, then
-  one row: the week as a ring with what is left of it (the way to the
-  accounts), sound and you.
+  The column's foot, held to the bottom: anyone else here. Everything that is
+  not an agent is through the badge at the column's top (`rail_badge/1`).
   """
   def rail_foot(assigns) do
     ~H"""
-    <div class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-2 pt-4 dark:bg-brand-ink-raised">
+    <div class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-2 pt-4 empty:hidden dark:bg-brand-ink-raised">
       <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
       <p id="people" class="flex flex-wrap gap-1 px-3 pb-1 empty:hidden">
         <span
@@ -80,49 +44,61 @@ defmodule LoopyardWeb.UI.Rail do
           <span class="sr-only">, {looking_at(ids, @agents)}</span>
         </span>
       </p>
-      <%!-- One line, the same on every screen: the week of inference across
-      the accounts (a box per account, the figure beside it), and one door
-      to everything that is not an agent: accounts, machines, ports, sound,
-      your name. A foot with dials, a name and three icons was read as noise. --%>
-      <div class="flex items-center gap-1">
-        <.link
-          id="usage-inference"
-          navigate="/accounts"
-          data-shell="push"
-          title={"Inference this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
-          aria-current={@active == "accounts" && "page"}
-          class={[row_class(@active == "accounts"), "min-w-0 flex-1 gap-2"]}
-        >
-          <.usage_icon kind="Inference" />
-          <span class="sr-only">Inference this week</span>
-          <.fill
-            used={week_used_share(@accounts)}
-            look={:vivid}
-            tone={week_tone(@accounts)}
-            label="The week used across the accounts"
-            class="min-w-0 flex-1"
-          />
-          <span class="w-9 flex-none text-right text-meta tabular-nums">
-            {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
-          </span>
-        </.link>
-        <.link
-          id="settings"
-          navigate="/settings"
-          data-shell="push"
-          title="Settings: accounts, machines, ports, sound, your name"
-          aria-label="Settings"
-          aria-current={@active == "settings" && "page"}
-          class={[
-            "focus-ring tap-target inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg md:h-8 md:w-8",
-            quiet_class(),
-            hover_class()
-          ]}
-        >
-          <.gear_icon class="h-5 w-5" />
-        </.link>
-      </div>
     </div>
+    """
+  end
+
+  attr :name, :string, required: true, doc: "this Loopyard's name (Settings)"
+  attr :on, :boolean, default: false, doc: "the page is the overview, or a page under it"
+  attr :working, :integer, default: 0
+  attr :waiting, :integer, default: 0
+  attr :accounts, :list, required: true
+
+  @doc """
+  The top of the column: this Loopyard, its name and how its inference
+  stands (the week, across the accounts), and the way to everything that is
+  not an agent, the overview. Lit, as an agent's row is, while you are there.
+  """
+  def rail_badge(assigns) do
+    ~H"""
+    <.link
+      id="rail-home"
+      navigate="/"
+      aria-current={@on && "page"}
+      title="Overview: the agents, accounts, machines and settings"
+      class={[
+        "focus-ring graph-host mt-2 block rounded-xl px-3 py-2.5",
+        if(@on,
+          do: "bg-black/[0.07] dark:bg-white/10",
+          else: "hover:bg-black/5 dark:hover:bg-white/5"
+        )
+      ]}
+    >
+      <span class="flex items-center gap-2">
+        <span class="min-w-0 flex-1 truncate text-body font-semibold">{@name}</span>
+        <span :if={@waiting > 0} class={["flex-none text-meta", tone_class(:ask)]}>
+          {@waiting} needs you
+        </span>
+        <span :if={@waiting == 0 and @working > 0} class={["flex-none text-meta", tone_class(:live)]}>
+          {@working} working
+        </span>
+      </span>
+      <span
+        class="flex items-center gap-2 pt-2"
+        title={"Inference this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
+      >
+        <.fill
+          used={week_used_share(@accounts)}
+          look={:vivid}
+          tone={week_tone(@accounts)}
+          label="The week used across the accounts"
+          class="min-w-0 flex-1"
+        />
+        <span class={["w-9 flex-none text-right text-meta tabular-nums", quiet_class()]}>
+          {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
+        </span>
+      </span>
+    </.link>
     """
   end
 
@@ -413,7 +389,7 @@ defmodule LoopyardWeb.UI.Rail do
 
   # A chosen row is shaded, and its words are semibold unless the row sets
   # its own weights (an agent's: the name heavier, the line under it never).
-  defp row_class(on, weighted \\ true) do
+  defp row_class(on, weighted) do
     [
       "focus-ring flex min-h-11 items-center rounded-lg px-3 py-1 text-left text-body md:min-h-8",
       if(on,

@@ -249,12 +249,10 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, switcher, _html} = live(conn, "/agents")
     refute has_element?(switcher, "[data-shell-present]")
     rail = find_live_child(switcher, "rail")
-    # Its top: the mark leads home, a new agent opens as a sheet. Its foot,
-    # as on a wide screen: the week, the machine, you, the settings.
-    assert has_element?(rail, ~s|a#settings[href="/settings"][data-shell="push"]|)
-    assert has_element?(rail, ~s|a#settings[href="/settings"][data-shell="push"]|)
+    # Its top: this Loopyard and its week, the way to the overview; a new
+    # agent opens as a sheet.
+    assert has_element?(rail, ~s|a#rail-home[href="/"] [role=meter]|)
     assert has_element?(rail, ~s|a#new-agent[href="/agents/new"][data-shell="sheet"]|)
-    assert has_element?(rail, ~s|a[href="/accounts"] [role=meter]|)
     refute has_element?(rail, "#sound")
     refute has_element?(rail, ~s|a[href="/fleet"]|)
 
@@ -308,20 +306,17 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/agents/#{other.id}"]|)
     assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/agents/#{one.id}"]|)
 
-    assert has_element?(
-             column,
-             ~s|nav[aria-label=Agents] a[href="/settings"][aria-label="Settings"]|
-           )
+    assert has_element?(column, ~s|nav[aria-label=Agents] a#rail-home[href="/"]|)
 
     refute has_element?(column, ~s|nav[aria-label=Agents] a[href="/fleet"]|)
 
     # Beside an agent the column is what it is everywhere: the agents, and
-    # the way home up top, and at its foot the week as the way to the accounts.
+    # this Loopyard up top, with its week, the way to the overview.
     beside = find_live_child(view, "rail")
     assert has_element?(beside, ~s|a[href="/agents/#{other.id}"]|)
-    assert has_element?(beside, ~s|a[href="/settings"][aria-label="Settings"]|)
     refute has_element?(beside, ~s|a[href="/fleet"]|)
-    assert has_element?(beside, ~s|a[href="/accounts"] [role=meter]|)
+    assert has_element?(beside, ~s|a#rail-home[href="/"] [role=meter]|)
+    refute has_element?(beside, ~s|a#rail-home[aria-current]|)
     assert has_element?(beside, ~s|a#rail-new-agent[href="/agents/new"][data-shell="sheet"]|)
 
     # Listed by who needs a person first, unless the reader would rather have
@@ -353,7 +348,7 @@ defmodule LoopyardWeb.PagesTest do
     agent = agent(ctx, %{"name" => "loose"})
     {:ok, view, _html} = live(conn, "/agents/#{agent.id}")
 
-    view |> element("#settings-open") |> render_click()
+    view |> element("#column-settings") |> render_click()
     view |> element("#setting-group-panel") |> render_click()
     assert has_element?(view, ~s|#groups-panel button[name="group"][value="shop"]|)
     view |> form("#groups-panel") |> render_submit(%{"group" => "shop"})
@@ -611,7 +606,7 @@ defmodule LoopyardWeb.PagesTest do
     # output are folded until the owner says to always show them.
     assert has_element?(view, ~s(nav[aria-label=Agents] a[aria-current=page]), name)
     refute has_element?(view, "#items details[open]")
-    view |> element("#settings-open") |> render_click()
+    view |> element("#column-settings") |> render_click()
     view |> element("#setting-tools-panel") |> render_click()
     view |> form("#open-tools-panel", %{open: "true"}) |> render_change()
     assert Loopyard.Settings.get("open_tools") == true
@@ -773,18 +768,16 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(window, ~s(#p-#{sha} a[data-slide-browser][data-shell="external"]))
 
     # The app's wide window: its toolbar shows and hides the two columns and
-    # makes a new agent, by clicking what the page marks for it. A build
-    # that would draw the plus on a phone's bar too is not given it.
+    # opens the agent's settings, by clicking what the page marks for it. A
+    # new agent is the column's plus; home is the column's top.
     newer = put_req_header(app, "user-agent", "Mozilla/5.0 LoopyardShell/25")
     {:ok, wide, _html} = live(newer, agent_page)
 
     assert has_element?(wide, ~s(button[hidden][data-shell-item="sidebar"]))
     assert has_element?(wide, ~s(button[hidden][data-shell-item="inspector"]))
-    assert has_element?(wide, ~s(a[hidden][data-shell-item="add"][data-shell-toolbar="only"]))
+    assert has_element?(wide, ~s(button[data-shell-item="action"]))
+    refute has_element?(wide, ~s([data-shell-item="home"]))
     assert has_element?(wide, ~s(aside[data-side]))
-
-    {:ok, older, _html} = live(app, agent_page)
-    refute has_element?(older, ~s([data-shell-toolbar="only"]))
 
     {:ok, sheet, _html} = live(app, picture)
 
@@ -1243,7 +1236,7 @@ defmodule LoopyardWeb.PagesTest do
     {agent, page, _html} = open_agent(conn, ctx, %{"name" => "torn"})
 
     # The agent's page links to it, for a new window.
-    page |> element("#settings-open") |> render_click()
+    page |> element("#column-settings") |> render_click()
 
     assert has_element?(
              page,

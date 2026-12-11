@@ -394,6 +394,12 @@ html.rail-folded [data-shell-sidebar] {
   }
 }
 
+/* The working line's bars glow a little: a still shadow, painted once. */
+.working-glow { filter: drop-shadow(0 0 6px rgb(124 58 237 / 0.45)); }
+@media (prefers-color-scheme: dark) {
+  .working-glow { filter: drop-shadow(0 0 7px rgb(167 139 250 / 0.5)); }
+}
+
 /* The arrow back to the latest shows only while the reader is away from it. */
 [data-away] [data-bottom]:not([data-box-down]) { display: inline-flex; }
 
@@ -419,22 +425,32 @@ html.rail-folded [data-shell-sidebar] {
 
 /* A file held over the conversation: LiveView marks the drop target (the
  * whole middle column) while a drag hovers it. Only the message box answers,
- * so the conversation stays readable: the box takes the accent and says what
- * a drop does. */
+ * so the conversation stays readable: the box takes the accent, no words. */
 .phx-drop-target-active [data-dropbox] {
   box-shadow: 0 0 0 2px #7c3aed, 0 10px 15px -3px rgb(124 58 237 / 0.25);
-}
-.phx-drop-target-active [data-dropbox]::before {
-  content: "Drop to attach to your next message";
-  @apply block px-2.5 pt-2 text-meta font-semibold;
-  color: #7c3aed;
 }
 @media (prefers-color-scheme: dark) {
   .phx-drop-target-active [data-dropbox] {
     box-shadow: 0 0 0 2px #a78bfa, 0 10px 15px -3px rgb(167 139 250 / 0.25);
   }
-  .phx-drop-target-active [data-dropbox]::before { color: #a78bfa; }
 }
+
+/* With files in the box, what is typed sits close under them. */
+[data-dropbox][data-files] #composer-box { margin-top: 0; }
+[data-dropbox][data-files] #composer-box textarea { padding-top: 0.5rem; }
+
+/* A file in the box, seen whole: the web's popover, in the middle of the
+ * window over a dimmed page, gone on a click outside or Escape. */
+.file-look {
+  margin: auto;
+  max-width: min(92vw, 64rem);
+  padding: 0.75rem;
+  border-radius: 1.25rem;
+  background: #fff;
+  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.35);
+}
+.file-look::backdrop { background: rgb(0 0 0 / 0.35); }
+@media (prefers-color-scheme: dark) { .file-look { background: #1c1c1e; color: #f5f5f5; } }
 
 /* A command still running: a block cursor after what it has printed. */
 .terminal-cursor {

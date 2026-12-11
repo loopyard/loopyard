@@ -39,7 +39,17 @@ defmodule LoopyardWeb.RailLive do
     socket
     |> assign(agents: agents, statuses: Map.new(agents, &{&1.id, Agents.status(&1)}))
     |> assign(accounts: Loopyard.Accounts.list())
+    |> assign(name: loopyard_name())
     |> machine()
+  end
+
+  # This Loopyard's own name, "Loopyard" until it is given one (Settings).
+  # Not the machine's: it may have several. Shown to people signed in only.
+  defp loopyard_name do
+    case Loopyard.Settings.get("loopyard_name") do
+      name when is_binary(name) and name != "" -> name
+      _ -> "Loopyard"
+    end
   end
 
   # The machine the open agent is on, else this one: what it has left.
@@ -122,6 +132,13 @@ defmodule LoopyardWeb.RailLive do
       its places are the settings'. --%>
       <%!-- Two ways to list the agents: whoever needs a person first, or under
       the groups they were filed in. --%>
+      <.rail_badge
+        name={@name}
+        on={@current == nil and @active not in [nil, "new"]}
+        working={Enum.count(@statuses, fn {_id, st} -> st[:phase] == :working end)}
+        waiting={Enum.count(@statuses, fn {_id, st} -> st[:waiting] == true end)}
+        accounts={@accounts}
+      />
       <.rail_head switcher={@switcher}>
         <.segmented
           label="List agents by"
