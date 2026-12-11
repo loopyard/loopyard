@@ -1573,7 +1573,10 @@ defmodule LoopyardWeb.AgentLive do
   defp waiting(assigns) do
     ~H"""
     <section id="queue" class="space-y-4 pt-4" aria-label="Waiting to send">
-      <div :if={@working} class="flex items-center gap-2.5">
+      <div
+        :if={@working}
+        class="flex items-center gap-3 rounded-xl bg-brand-iris-wash/60 py-2 pl-4 pr-2 dark:bg-brand-iris-wash-dark/50"
+      >
         <%!-- What it is doing now, how long it has been at it and what it
         has used: things that move while it works, read at a glance. The
         mark turns only while it works (a real signal, not decoration). --%>
@@ -1582,7 +1585,7 @@ defmodule LoopyardWeb.AgentLive do
           {@doing || "Working"}
         </span>
         <span class={["flex-none text-meta tabular-nums", quiet_class()]}>
-          <span :if={@tokens_k > 0} id="working-tokens">{@tokens_k}k tokens ·</span>
+          <span :if={@tokens_k > 0} id="working-tokens">{count(@tokens_k * 1000)} tokens ·</span>
           <span :if={@since} id="working-for" phx-hook="Elapsed" data-since={@since}></span>
         </span>
         <button
@@ -1590,7 +1593,7 @@ defmodule LoopyardWeb.AgentLive do
           phx-click="interrupt"
           title="Stop what Claude is doing"
           class={[
-            "focus-ring tap-target -mr-2 inline-flex min-h-9 items-center gap-2 rounded-lg px-2 text-meta",
+            "focus-ring tap-target inline-flex min-h-9 items-center gap-2 rounded-lg px-2 text-meta",
             tone_class(:bad),
             "hover:bg-brand-rose/10"
           ]}
