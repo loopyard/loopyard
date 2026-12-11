@@ -77,12 +77,19 @@ else the relay's address does                   -> relay
 else                                            -> unreachable
 ```
 
+- **A connection that works is never moved.** Going to another address
+  loads the pages again, and nobody asked for that. The better way is
+  looked for only as a window opens, when nothing is on screen to lose. So
+  an app that came home on the relay stays on the relay until it is next
+  opened, or until the relay stops answering.
+- An address that stops answering is left for one that answers, and the
+  place is carried over (Hyperkit's `movePlace`): the pages open where
+  they were. What was typed and not sent is not carried.
 - Asked when a window opens, when the network changes, when the app comes
-  back to the front, when a page cannot be loaded, and every eight seconds
-  while nothing answers.
+  back to the front, when a page cannot be loaded or loses its server, and
+  every eight seconds while nothing answers.
 - Direct addresses are given two and a half seconds, all at once; the
-  relay six. The address in use is kept if it still answers: nothing moves
-  without a reason.
+  relay six.
 - "Asking" is a TLS handshake that checks the key and nothing more.
 - Moving to another address is a new stack of pages there, signed in by
   the pass.
