@@ -320,16 +320,19 @@ Hooks.Composer = {
     // An empty box is one line, by its own CSS, and is not measured: iOS
     // counts the placeholder in what it measures, and a box measured while
     // the page was moving (the keys going) was left several lines tall.
-    // While dictating it grows and never shrinks: words heard are guessed
-    // and taken back as one speaks, and a box that wrapped and unwrapped
-    // with them moved the whole conversation up and down with it.
-    const dictating = () => form.querySelector("[data-dropbox]")?.hasAttribute("data-dictating")
+    // Measuring means letting the box fall to its natural height for an
+    // instant, and the conversation it sits under loses its place with it
+    // (the browser pulls the scroll in as the page gets shorter): put back
+    // where it was, or every word dictated jerked the page up and back.
+    const scroller = form.closest("[phx-hook=Scroll]")
     const size = () => {
-      if (box.value === "" && !dictating()) { box.style.height = ""; return }
-      const was = box.offsetHeight
-      box.style.height = "auto"
-      const want = Math.min(box.scrollHeight, 256)
-      box.style.height = (dictating() ? Math.max(want, was) : want) + "px"
+      const at = scroller?.scrollTop
+      if (box.value === "") box.style.height = ""
+      else {
+        box.style.height = "auto"
+        box.style.height = Math.min(box.scrollHeight, 256) + "px"
+      }
+      if (scroller && at != null) scroller.scrollTop = at
     }
     // A box that changes width wraps its text again.
     let width = box.clientWidth
