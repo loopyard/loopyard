@@ -166,9 +166,8 @@ defmodule LoopyardWeb.RailLive do
       id={if @switcher, do: "switcher-nav"}
       phx-hook={if @switcher, do: "MainPane"}
     >
-      <%!-- Across the top, what the column shows: the agents, the server
-      (this whole Loopyard) or you. Each person's choice, kept between visits. --%>
-      <.column_switch tab={@tab} statuses={@statuses} />
+      <%!-- What the column shows (the agents, the server, you) is chosen in
+      the glass bar at its foot; each person's choice, kept between visits. --%>
       <%= case @tab do %>
         <% "server" -> %>
           <.server_view
@@ -203,6 +202,8 @@ defmodule LoopyardWeb.RailLive do
       <% end %>
       <.rail_foot
         me={@me}
+        tab={@tab}
+        statuses={@statuses}
         sound_id={if @switcher, do: "switcher-sound", else: "sound"}
         people={@people}
         agents={@agents}

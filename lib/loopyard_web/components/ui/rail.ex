@@ -24,14 +24,16 @@ defmodule LoopyardWeb.UI.Rail do
   attr :accounts, :list, required: true, doc: "every account: the week's ring is the way to them"
   attr :machine, :map, default: nil, doc: "`Loopyard.Vitals.machine/1` of the machine in view"
   attr :sound_id, :string, default: "sound", doc: "the sound button's id (one per page)"
+  attr :tab, :string, default: "agents"
+  attr :statuses, :map, default: %{}
 
   @doc """
-  The column's foot, held to the bottom: anyone else here. Everything that is
-  not an agent is through the badge at the column's top (`rail_badge/1`).
+  The column's foot, held to the bottom: anyone else here, and the glass
+  bar that says what the column shows (`column_switch/1`).
   """
   def rail_foot(assigns) do
     ~H"""
-    <div class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-2 pt-4 empty:hidden dark:bg-brand-ink-raised">
+    <div class="pointer-events-none sticky bottom-0 mt-auto space-y-2 pb-3 pt-4 *:pointer-events-auto">
       <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
       <p id="people" class="flex flex-wrap gap-1 px-3 pb-1 empty:hidden">
         <span
@@ -44,6 +46,7 @@ defmodule LoopyardWeb.UI.Rail do
           <span class="sr-only">, {looking_at(ids, @agents)}</span>
         </span>
       </p>
+      <.column_switch tab={@tab} statuses={@statuses} />
     </div>
     """
   end
@@ -52,10 +55,9 @@ defmodule LoopyardWeb.UI.Rail do
   attr :statuses, :map, required: true, doc: "every agent's status, by id"
 
   @doc """
-  The switch across the column's top: the agents, the server (this whole
-  Loopyard: its machines, its accounts, how hard it is all working) and you.
-  The agents' side carries how many are working, or need you, so the count
-  is there whichever side is open.
+  What the column shows, as a small glass bar floating at its foot: the
+  agents, the server (this whole Loopyard) or you. Small, so the agents keep
+  the column. The agents' side carries how many work or need you.
   """
   def column_switch(assigns) do
     counts =
@@ -67,7 +69,7 @@ defmodule LoopyardWeb.UI.Rail do
     <div
       role="tablist"
       aria-label="The column shows"
-      class="mt-2 grid grid-cols-3 gap-1 rounded-xl bg-black/[0.06] p-1 dark:bg-white/[0.07]"
+      class="mx-auto flex w-fit gap-0.5 rounded-full bg-white/70 p-1 shadow-lg ring-1 ring-black/10 backdrop-blur-xl dark:bg-white/10 dark:ring-white/10"
     >
       <button
         :for={{value, label} <- [{"agents", "Agents"}, {"server", "Server"}, {"you", "You"}]}
@@ -77,9 +79,9 @@ defmodule LoopyardWeb.UI.Rail do
         phx-value-tab={value}
         aria-selected={to_string(@tab == value)}
         class={[
-          "focus-ring flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2 text-body font-semibold transition-colors md:min-h-9",
+          "focus-ring relative flex h-8 items-center gap-1 rounded-full px-3 text-meta font-semibold transition-colors",
           if(@tab == value,
-            do: "bg-white text-neutral-900 shadow-sm dark:bg-white/15 dark:text-neutral-50",
+            do: "bg-black/10 text-neutral-900 dark:bg-white/20 dark:text-neutral-50",
             else: [quiet_class(), "hover:text-neutral-900 dark:hover:text-neutral-100"]
           )
         ]}
@@ -89,11 +91,11 @@ defmodule LoopyardWeb.UI.Rail do
           :if={value == "agents" and (@ask > 0 or @live > 0)}
           title={if @ask > 0, do: "#{@ask} need you", else: "#{@live} working"}
           class={[
-            "min-w-5 rounded-full px-1.5 text-center text-meta font-semibold leading-5 tabular-nums text-white",
+            "h-1.5 w-1.5 rounded-full",
             if(@ask > 0, do: lamp_class(:ask), else: lamp_class(:live))
           ]}
         >
-          {if @ask > 0, do: @ask, else: @live}
+          <span class="sr-only">{if @ask > 0, do: "#{@ask} need you", else: "#{@live} working"}</span>
         </span>
       </button>
     </div>
@@ -109,9 +111,9 @@ defmodule LoopyardWeb.UI.Rail do
 
   @doc """
   The server: this whole Loopyard. Its mark, which breathes while any agent
-  works, its name and how the agents stand, which open the overview; three
-  dials (CPU and memory across the machines, the week's tokens across the
-  accounts); then each machine and each account, which open them.
+  works, its name and how the agents stand; three dials (CPU and memory across the machines, the week's tokens across the
+  accounts); the way to the overview; then each machine and each account,
+  which open them.
 
   Every mark is a reading: the dials' sweeps ease to each new one, and with
   nothing going on they settle grey.
@@ -137,17 +139,7 @@ defmodule LoopyardWeb.UI.Rail do
 
     ~H"""
     <div class="pt-3">
-      <.link
-        id="rail-home"
-        navigate="/"
-        aria-current={@on && "page"}
-        data-shell={if @beside, do: "inline", else: "push"}
-        title="Overview: the agents, accounts, machines and settings"
-        class={[
-          "focus-ring flex items-center gap-3 rounded-xl px-3 py-2",
-          if(@on, do: "bg-black/[0.07] dark:bg-white/10", else: hover_class())
-        ]}
-      >
+      <div class="flex items-center gap-3 px-3 py-2">
         <span class={[
           "flex h-10 w-10 flex-none items-center justify-center rounded-xl transition-colors duration-700",
           if(@busy,
@@ -163,7 +155,7 @@ defmodule LoopyardWeb.UI.Rail do
             {headline(@counts, @all)}
           </span>
         </span>
-      </.link>
+      </div>
 
       <div class="mt-3 grid grid-cols-3 gap-2 px-1">
         <.dial
@@ -183,11 +175,29 @@ defmodule LoopyardWeb.UI.Rail do
         <.dial label="Tokens" size="this week" used={@week} busy={@busy} tone={week_tone(@accounts)} />
       </div>
 
+      <ul class="mt-4 space-y-px">
+        <li>
+          <.link
+            id="rail-home"
+            navigate="/"
+            aria-current={@on && "page"}
+            data-shell={if @beside, do: "inline", else: "push"}
+            class={row_class(@on, true)}
+          >
+            <span class="flex-1">Overview</span>
+          </.link>
+        </li>
+      </ul>
+
       <section class="pt-6">
         <.list_head label="Machines" />
         <ul class="space-y-px">
           <li :for={rig <- @rigs}>
-            <.link navigate={"/machines/" <> rig.id} class={row_class(false, false)}>
+            <.link
+              navigate={"/machines/" <> rig.id}
+              data-shell={if @beside, do: "inline", else: "push"}
+              class={row_class(false, false)}
+            >
               <span class="min-w-0 flex-1 truncate">{rig.name}</span>
               <span :if={!rig.on} class={["text-meta", tone_class(:bad)]}>Offline</span>
               <span :if={rig.on} class={["text-meta tabular-nums", quiet_class()]}>
@@ -202,7 +212,11 @@ defmodule LoopyardWeb.UI.Rail do
         <.list_head label="Accounts" />
         <ul class="space-y-px">
           <li :for={account <- @accounts}>
-            <.link navigate={"/accounts/" <> account.id} class={[row_class(false, false), "gap-3"]}>
+            <.link
+              navigate={"/accounts/" <> account.id}
+              data-shell={if @beside, do: "inline", else: "push"}
+              class={[row_class(false, false), "gap-3"]}
+            >
               <span class="w-24 flex-none truncate">{account.name}</span>
               <.fill
                 used={week_used_share([account])}
@@ -228,14 +242,9 @@ defmodule LoopyardWeb.UI.Rail do
   @doc "You: who this browser is, its sound, and the settings (devices among them)."
   def you_view(assigns) do
     ~H"""
-    <div class="pt-3">
-      <div class="flex items-center gap-3 px-3 py-2">
-        <span class="flex h-10 w-10 flex-none items-center justify-center rounded-full bg-black/5 text-lead font-semibold dark:bg-white/10">
-          {String.first(@me || "?")}
-        </span>
-        <span class="min-w-0 flex-1 truncate text-lead font-semibold">{@me || "Not named yet"}</span>
-      </div>
-      <ul class="mt-3 space-y-px">
+    <section class="pt-6">
+      <.list_head label={@me || "You"} />
+      <ul class="space-y-px">
         <li>
           <.link navigate="/settings" class={row_class(false, false)}>
             <span class="flex-1">Settings and devices</span>
@@ -243,7 +252,7 @@ defmodule LoopyardWeb.UI.Rail do
         </li>
         <li class="px-1"><.sound_toggle id={@sound_id} /></li>
       </ul>
-    </div>
+    </section>
     """
   end
 

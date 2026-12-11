@@ -332,6 +332,8 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(beside, ~s|a#rail-home[href="/"]|)
     refute has_element?(beside, ~s|a#rail-home[aria-current]|)
     assert has_element?(beside, ~s|a#rail-home[data-shell="inline"]|)
+    # A machine or an account opens in the main screen, as an agent does.
+    assert has_element?(beside, ~s|a[href^="/machines/"][data-shell="inline"]|)
     agents_tab(beside)
     assert has_element?(beside, ~s|a#rail-new-agent[href="/agents/new"][data-shell="sheet"]|)
 
