@@ -122,16 +122,6 @@ defmodule LoopyardWeb.UI.Rail do
   defp short_headline(_counts, 0), do: "No agents yet"
   defp short_headline(_counts, all), do: "#{all} quiet"
 
-  # "2 of 12 agents working", or whatever wants a person first.
-  defp headline(%{ask: n}, _all) when n > 0, do: plural_agents(n) <> " need you"
-  defp headline(%{bad: n}, _all) when n > 0, do: plural_agents(n) <> " in trouble"
-  defp headline(%{live: n}, all) when n > 0, do: "#{n} of #{plural_agents(all)} working"
-  defp headline(_counts, 0), do: "Ready for its first agent"
-  defp headline(_counts, all), do: plural_agents(all) <> ", all quiet"
-
-  defp plural_agents(1), do: "1 agent"
-  defp plural_agents(n), do: "#{n} agents"
-
   defp headline_tone(%{ask: n}) when n > 0, do: :ask
   defp headline_tone(%{bad: n}) when n > 0, do: :bad
   defp headline_tone(%{live: n}) when n > 0, do: :live
