@@ -59,6 +59,17 @@ defmodule Loopyard.Vitals do
   @doc "A machine's figures and history, or nil when no report has come."
   def machine(id), do: lookup({:machine, id})
 
+  @doc """
+  How full a machine's disk is, 0.0 to 1.0, from its figures (`machine/1`),
+  or nil when its runner did not say. A full disk stops agents, builds and
+  the server's own writes, so it is shown wherever CPU and memory are.
+  """
+  def disk_used(%{disk_total_kb: total, disk_free_kb: free})
+      when is_number(total) and total > 0 and is_number(free),
+      do: min(max((total - free) / total, 0.0), 1.0)
+
+  def disk_used(_vitals), do: nil
+
   @doc "Every machine that has reported."
   def machines do
     for {{:machine, _id}, machine} <- :ets.tab2list(@table), do: machine

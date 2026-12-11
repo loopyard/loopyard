@@ -199,6 +199,7 @@ defmodule Loopyard.Fleet do
     * `load`, `cores` — the one-minute load average and the cores it is
       spread over
     * `total_kb`, `used_kb` — the machine's memory and how much is in use
+    * `disk` — how full its disk is, 0 to 1
     * `runner_kb` — the runner's own memory
 
   Anything its runner did not report is nil: a runner built before a figure
@@ -226,6 +227,11 @@ defmodule Loopyard.Fleet do
       cores: m.facts["cores"],
       total_kb: vitals["mem_total_kb"],
       used_kb: vitals["mem_used_kb"],
+      disk:
+        Loopyard.Vitals.disk_used(%{
+          disk_total_kb: vitals["disk_total_kb"],
+          disk_free_kb: vitals["disk_free_kb"]
+        }),
       runner_kb: if(is_integer(vitals["runner_memory"]), do: div(vitals["runner_memory"], 1024))
     }
   end

@@ -98,6 +98,7 @@ defmodule LoopyardWeb.UI.Home do
         mem:
           is_number(v[:mem_used_kb]) && is_number(v[:mem_total_kb]) && v[:mem_total_kb] > 0 &&
             v[:mem_used_kb] / v[:mem_total_kb],
+        disk: Loopyard.Vitals.disk_used(v),
         machines: length(assigns.fleet.machines),
         up: match?(%{up: true}, assigns.remote)
       )
@@ -168,9 +169,11 @@ defmodule LoopyardWeb.UI.Home do
           ></span>
         </span>
         <:foot>
-          <span :if={@cpu}>CPU {round(@cpu * 100)}% · Memory {if @mem,
-            do: round(@mem * 100),
-            else: "–"}%</span>
+          <span :if={@cpu}>
+            CPU {round(@cpu * 100)}% · Memory {if @mem, do: "#{round(@mem * 100)}%", else: "–"} · Disk {if @disk,
+              do: "#{round(@disk * 100)}%",
+              else: "–"}
+          </span>
           <span :if={!@cpu}>{if @machine && !@machine.attached, do: "Offline", else: "–"}</span>
         </:foot>
       </.big_card>
@@ -534,7 +537,8 @@ defmodule LoopyardWeb.UI.Home do
           lit: if(busy, do: round(busy * cpus), else: 0),
           gb: is_number(total) && round(total / 1_048_576),
           mem:
-            is_number(v[:mem_used_kb]) && is_number(total) && total > 0 && v[:mem_used_kb] / total
+            is_number(v[:mem_used_kb]) && is_number(total) && total > 0 && v[:mem_used_kb] / total,
+          disk: Loopyard.Vitals.disk_used(v)
         }
       end
 
@@ -598,6 +602,10 @@ defmodule LoopyardWeb.UI.Home do
               CPU {if chip.busy, do: "#{round(chip.busy * 100)}%", else: "–"}
               <span class={quiet_class()}>·</span>
               Memory {if chip.mem, do: "#{round(chip.mem * 100)}%", else: "–"}
+              <span class={quiet_class()}>·</span>
+              <span class={disk_tone(chip.disk)}>
+                Disk {if chip.disk, do: "#{round(chip.disk * 100)}%", else: "–"}
+              </span>
             </span>
             <span :if={!chip.on} class={["mt-2 block text-meta", tone_class(:bad)]}>Not attached</span>
           </span>
@@ -613,6 +621,11 @@ defmodule LoopyardWeb.UI.Home do
   defp cols(n) when n <= 16, do: "grid-cols-4"
   defp cols(n) when n <= 25, do: "grid-cols-5"
   defp cols(_), do: "grid-cols-8"
+
+  # A disk is only coloured once it is nearly full: calm until it matters.
+  defp disk_tone(share) when is_number(share) and share >= 0.95, do: tone_class(:bad)
+  defp disk_tone(share) when is_number(share) and share >= 0.9, do: tone_class(:warn)
+  defp disk_tone(_share), do: nil
 
   defp busy_tone(share) when share >= 0.95, do: :bad
   defp busy_tone(share) when share >= 0.8, do: :warn

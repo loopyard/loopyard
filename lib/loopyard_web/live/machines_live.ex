@@ -193,6 +193,12 @@ defmodule LoopyardWeb.MachinesLive do
 
   defp memory_legend(_vitals, _agents), do: []
 
+  # A share of the disk, as the legend says it beside the figure.
+  defp disk_percent(kb, total) when is_number(total) and total > 0,
+    do: LoopyardWeb.UI.Words.percent_text(kb / total) <> "%"
+
+  defp disk_percent(_kb, _total), do: ""
+
   defp installed(facts) do
     [{"Claude Code", facts["claude"]}, {"Codex", facts["codex"]}, {"Xcode", facts["xcode"]}]
     |> Enum.filter(fn {_name, version} -> is_binary(version) end)
@@ -349,8 +355,14 @@ defmodule LoopyardWeb.MachinesLive do
           legend={
             [
               @vitals.disk_free_kb &&
-                {:whole, "Used", storage(@vitals.disk_total_kb - @vitals.disk_free_kb)},
-              @vitals.disk_free_kb && {:free, "Free", storage(@vitals.disk_free_kb)},
+                {:whole, "Used",
+                 storage(@vitals.disk_total_kb - @vitals.disk_free_kb) <>
+                   " · " <>
+                   disk_percent(@vitals.disk_total_kb - @vitals.disk_free_kb, @vitals.disk_total_kb)},
+              @vitals.disk_free_kb &&
+                {:free, "Free",
+                 storage(@vitals.disk_free_kb) <>
+                   " · " <> disk_percent(@vitals.disk_free_kb, @vitals.disk_total_kb)},
               {nil, "Capacity", storage(@vitals.disk_total_kb)}
             ]
             |> Enum.filter(& &1)

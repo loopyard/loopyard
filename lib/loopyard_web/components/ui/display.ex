@@ -1449,6 +1449,19 @@ defmodule LoopyardWeb.UI.Display do
       <:line :if={!@folders and @m.attached}>{machine_folders_unknown()}</:line>
       <.load_reading :if={@m.attached and @use.load} use={@use} />
       <.memory_reading :if={@m.attached and @m.vitals} use={@use} legend={false} />
+      <.reading
+        :if={@m.attached and @use.disk}
+        label="Disk"
+        value={"#{round(@use.disk * 100)}% used"}
+        used={@use.disk}
+        tone={
+          cond do
+            @use.disk >= 0.95 -> :bad
+            @use.disk >= 0.9 -> :warn
+            true -> nil
+          end
+        }
+      />
       <:foot :if={@use.agents != []}>
         <.agent_chip :for={agent <- @use.agents} row={agent} />
       </:foot>

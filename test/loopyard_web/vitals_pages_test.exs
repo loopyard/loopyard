@@ -78,6 +78,9 @@ defmodule LoopyardWeb.VitalsPagesTest do
     assert disk =~ "of 1 TB"
     assert disk =~ "400 GB"
     assert disk =~ "Capacity"
+    # The drill-down's figures say their share too.
+    assert disk =~ "60%"
+    assert disk =~ "40%"
 
     # What is using it, by CPU and by memory, each agent with its half hour.
     by_cpu = page |> element("#users-cpu") |> render()
@@ -96,6 +99,33 @@ defmodule LoopyardWeb.VitalsPagesTest do
     assert portrait.() =~ "4 processes under them"
     assert portrait.() =~ "16 GB"
     assert portrait.() =~ "1 TB"
+  end
+
+  test "wherever CPU and memory are shown, the disk is too, as a share",
+       %{conn: conn} = ctx do
+    agent = agent(ctx, %{"name" => "crunch"})
+    report(ctx, agent, %{})
+
+    {:ok, home, _html} = live(conn, ~p"/")
+    eventually(fn -> render(home) =~ "Disk 60%" end, "the disk on Home")
+    assert home |> element("#card-machines") |> render() =~ "Disk 60%"
+    # With more than one machine, each is drawn on Home, its disk with it.
+    chips =
+      render_component(&LoopyardWeb.UI.Home.home_machines/1,
+        fleet: %{
+          Loopyard.Fleet.snapshot()
+          | machines: Loopyard.Machines.list() |> List.duplicate(2) |> List.flatten()
+        }
+      )
+
+    assert chips =~ "Disk 60%"
+
+    {:ok, fleet, _html} = live(conn, ~p"/fleet")
+    assert render(fleet) =~ "60% used"
+
+    assert Loopyard.Vitals.disk_used(%{disk_total_kb: 1000, disk_free_kb: 200}) == 0.8
+    assert Loopyard.Vitals.disk_used(%{disk_total_kb: nil, disk_free_kb: 200}) == nil
+    assert Loopyard.Vitals.disk_used(%{}) == nil
   end
 
   test "a machine's words" do
@@ -130,6 +160,11 @@ defmodule LoopyardWeb.VitalsPagesTest do
       end,
       "the agent's rows"
     )
+
+    # The machine's disk is beside them, as a share: a full one stops every
+    # agent on it.
+    assert render(line) =~ "Disk"
+    assert render(line) =~ "60% used"
 
     # Its process ends: the rows stay, their figures a dash.
     report(ctx, agent, %{"exited" => true})
