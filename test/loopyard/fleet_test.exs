@@ -119,4 +119,22 @@ defmodule Loopyard.FleetTest do
       assert Fleet.advice([out, account("c", :low), roomy]) == {:stranded, [out], roomy}
     end
   end
+
+  test "the last day hour by hour: each turn in its hour, oldest first, nothing older" do
+    now = 100 * 3_600_000
+    hour = 3_600_000
+
+    turns = [
+      %{at: now - 30 * hour, usd: 9.0},
+      %{at: now - 23 * hour - 1, usd: 1.0},
+      %{at: now - 10, usd: 2.0},
+      %{at: now - 20, usd: 0.5}
+    ]
+
+    hours = Loopyard.Fleet.hourly(turns, now)
+    assert length(hours) == 24
+    assert hd(hours) == 1.0
+    assert List.last(hours) == 2.5
+    assert Enum.sum(hours) == 3.5
+  end
 end

@@ -117,8 +117,22 @@ defmodule Loopyard.Fleet do
         hour: since(look.spent, now - @hour),
         day: since(look.spent, now - @day),
         tokens: since(look.spent, now - @day, :tokens)
-      }
+      },
+      # The last day hour by hour, oldest first: what its turns cost.
+      hours: hourly(look.spent, now)
     }
+  end
+
+  @doc "Turns' spend over the last 24 hours, hour by hour, oldest first."
+  def hourly(turns, now) do
+    start = now - @day
+
+    sums =
+      turns
+      |> Enum.filter(&(is_integer(&1.at) and &1.at >= start and &1.at <= now))
+      |> Enum.group_by(&min(div(&1.at - start, @hour), 23), & &1.usd)
+
+    for i <- 0..23, do: sums |> Map.get(i, []) |> Enum.sum()
   end
 
   defp health(%{online: false}, _proc, _now), do: :offline

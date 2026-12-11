@@ -53,66 +53,114 @@ defmodule LoopyardWeb.UI.Home do
   attr :me, :any, default: nil
 
   @doc """
-  The agents as a field: one pill each, whoever needs a person first, then
-  whoever works, tinted; the rest grey. Each opens its conversation.
+  The agents as one picture of the last day: hour by hour, what their turns
+  cost, stacked by agent, the four that did the most in their own shades
+  and the rest together in grey; then those four, each with its share.
   """
   def home_agents(assigns) do
     agents = assigns.fleet.agents
     tone = fn row -> row.status |> status_words() |> elem(1) end
-    asking = Enum.filter(agents, &(tone.(&1) == :ask))
-    working = Enum.filter(agents, &(tone.(&1) == :live))
-    rest = (agents -- asking) -- working
-    shown = Enum.take(asking ++ working ++ rest, 12)
+    busy = agents |> Enum.filter(&(&1.spent.day > 0)) |> Enum.sort_by(&(-&1.spent.day))
+    {top, rest} = Enum.split(busy, 4)
+    rest_hours = rest |> Enum.map(& &1.hours) |> sum_hours()
+
+    series =
+      Enum.map(top, & &1.hours) ++ if(rest != [], do: [rest_hours], else: [])
+
+    keys = Enum.to_list(0..(length(top) - 1)//1) ++ if(rest != [], do: [:rest], else: [])
+
+    names =
+      Enum.map(top, & &1.agent.name) ++ if(rest != [], do: ["#{length(rest)} others"], else: [])
+
+    peak = top |> Enum.map(& &1.spent.day) |> Enum.max(fn -> 0 end)
 
     assigns =
       assign(assigns,
         all: length(agents),
-        asking: length(asking),
-        working: length(working),
-        shown: Enum.map(shown, &{&1, tone.(&1)}),
-        more: length(agents) - length(shown),
+        asking: Enum.count(agents, &(tone.(&1) == :ask)),
+        working: Enum.count(agents, &(tone.(&1) == :live)),
+        day: Enum.sum(Enum.map(agents, & &1.spent.day)),
+        series: series,
+        keys: keys,
+        names: names,
+        leaders:
+          top
+          |> Enum.with_index()
+          |> Enum.map(fn {row, i} ->
+            %{
+              row: row,
+              i: i,
+              tone: tone.(row),
+              share: if(peak > 0, do: row.spent.day / peak, else: 0)
+            }
+          end),
+        rest: rest,
+        rest_day: Enum.sum(Enum.map(rest, & &1.spent.day)),
         here: here(assigns.people, assigns.me, agents)
       )
 
     ~H"""
     <.home_section id="home-agents" label="Agents" to={~p"/fleet"} all={"All #{@all}"}>
-      <p class="px-3 pb-4 text-lead">
+      <p class="flex flex-wrap items-baseline gap-x-2 px-3 pb-4 text-lead">
         <span class={["font-semibold", @working > 0 && tone_class(:live)]}>
           {@working} working
         </span>
         <span :if={@asking > 0} class={["font-semibold", tone_class(:ask)]}>
           · {@asking} {if @asking == 1, do: "needs", else: "need"} you
         </span>
-        <span class={quiet_class()}>
-          {if @working == 0 and @asking == 0, do: "· all quiet", else: "of #{@all}"}
+        <span class={quiet_class()}>of {@all}</span>
+        <span class={["ml-auto text-body tabular-nums", quiet_class()]}>
+          {money(@day)} in the last 24 h
         </span>
       </p>
-      <div class="flex flex-wrap gap-2 px-3">
-        <.link
-          :for={{row, tone} <- @shown}
-          navigate={~p"/agents/#{row.agent.id}"}
-          data-shell="inline"
-          title={elem(status_words(row.status), 0)}
-          class={[
-            "focus-ring inline-flex min-h-11 max-w-full items-center gap-2 rounded-full px-4 text-body font-semibold transition-colors",
-            pill_class(tone)
-          ]}
-        >
-          <.lamp tone={tone != :quiet && tone} />
-          <span class="truncate">{row.agent.name}</span>
-        </.link>
-        <.link
-          :if={@more > 0}
-          navigate={~p"/fleet"}
-          class={[
-            "focus-ring inline-flex min-h-11 items-center rounded-full px-4 text-body",
-            quiet_class(),
-            hover_class()
-          ]}
-        >
-          +{@more} more
-        </.link>
+      <div :if={@series != []} class="px-3">
+        <.stack_spark
+          series={@series}
+          keys={@keys}
+          names={@names}
+          label="What the agents did over the last 24 hours, hour by hour"
+          class="h-24 w-full"
+        />
+        <p class={["flex justify-between pt-1 text-meta", quiet_class()]}>
+          <span>Now</span>
+          <span>24 h ago</span>
+        </p>
+        <ul class="mt-4 space-y-1">
+          <li :for={l <- @leaders}>
+            <.link
+              navigate={~p"/agents/#{l.row.agent.id}"}
+              data-shell="inline"
+              class={[
+                "focus-ring -mx-2 flex min-h-9 items-center gap-3 rounded-lg px-2 text-body",
+                hover_class()
+              ]}
+            >
+              <span class={["h-2.5 w-2.5 flex-none rounded-sm", shade(l.i)]}></span>
+              <span class="w-36 flex-none truncate font-semibold">{l.row.agent.name}</span>
+              <span class="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-black/5 dark:bg-white/10">
+                <span
+                  class={["block h-full rounded-full", shade(l.i)]}
+                  style={"width: #{Float.round(l.share * 100, 1)}%"}
+                ></span>
+              </span>
+              <.lamp :if={l.tone in [:live, :ask]} tone={l.tone} />
+              <span class={["w-16 flex-none text-right text-meta tabular-nums", quiet_class()]}>
+                {money(l.row.spent.day)}
+              </span>
+            </.link>
+          </li>
+          <li :if={@rest != []} class={["flex items-center gap-3 px-0 text-meta", quiet_class()]}>
+            <span class={["h-2.5 w-2.5 flex-none rounded-sm", shade(:rest)]}></span>
+            <.link navigate={~p"/fleet"} class="focus-ring flex-1 hover:underline">
+              {length(@rest)} more
+            </.link>
+            <span class="w-16 text-right tabular-nums">{money(@rest_day)}</span>
+          </li>
+        </ul>
       </div>
+      <p :if={@series == []} class={["px-3 text-body", quiet_class()]}>
+        Quiet for the last 24 hours.
+      </p>
       <p
         :if={@here != []}
         id="people-here"
@@ -128,19 +176,10 @@ defmodule LoopyardWeb.UI.Home do
     """
   end
 
-  # Grey at rest, a soft tint while live, brighter under a pointer.
-  defp pill_class(:ask),
-    do:
-      "bg-brand-flame/15 text-brand-flame hover:bg-brand-flame/25 dark:bg-brand-flame-bright/15 dark:text-brand-flame-bright"
+  defp sum_hours([]), do: List.duplicate(0, 24)
 
-  defp pill_class(:live),
-    do:
-      "bg-brand-iris/15 text-brand-iris hover:bg-brand-iris/25 dark:bg-brand-iris-bright/15 dark:text-brand-iris-bright"
-
-  defp pill_class(:bad),
-    do: ["bg-brand-rose/15 hover:bg-brand-rose/25 dark:bg-brand-rose-bright/15", tone_class(:bad)]
-
-  defp pill_class(_), do: [inset_class(), "hover:bg-black/10 dark:hover:bg-white/15"]
+  defp sum_hours(lists),
+    do: lists |> Enum.zip() |> Enum.map(fn t -> t |> Tuple.to_list() |> Enum.sum() end)
 
   # Who is here and what they have open, when anyone but you is.
   defp here(people, me, agents) do

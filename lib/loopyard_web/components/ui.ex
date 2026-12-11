@@ -768,12 +768,44 @@ defmodule LoopyardWeb.UI do
   attr :options, :list, required: true, doc: "`{value, label}`, in order"
   attr :class, :any, default: nil
 
+  attr :look, :atom,
+    default: :line,
+    values: [:line, :pill],
+    doc: "`:pill`, small, in a track: where a hairline would be one line too many"
+
   @doc """
   A choice of a few as words on one line over a hairline, the one in force
   in full ink with the line under it drawn dark. No box and no track: it is
   a heading that can be pressed, on the column's own left edge. Both words
   are one weight, so choosing one moves nothing.
   """
+  def segmented(%{look: :pill} = assigns) do
+    ~H"""
+    <div
+      role="group"
+      aria-label={@label}
+      class={["inline-flex gap-0.5 rounded-lg p-0.5", inset_class(), @class]}
+    >
+      <button
+        :for={{value, label} <- @options}
+        type="button"
+        phx-click={@event}
+        {%{"phx-value-#{@name}" => value}}
+        aria-pressed={to_string(@value == value)}
+        class={[
+          "focus-ring tap-target h-7 rounded-md px-2.5 text-meta font-semibold transition-colors",
+          if(@value == value,
+            do: "bg-white text-neutral-900 shadow-sm dark:bg-white/15 dark:text-neutral-100",
+            else: [quiet_class(), "hover:text-neutral-900 dark:hover:text-neutral-100"]
+          )
+        ]}
+      >
+        {label}
+      </button>
+    </div>
+    """
+  end
+
   def segmented(assigns) do
     ~H"""
     <div

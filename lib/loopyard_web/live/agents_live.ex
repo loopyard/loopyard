@@ -38,7 +38,7 @@ defmodule LoopyardWeb.AgentsLive do
      socket
      |> assign(remote: Loopyard.Remote.status())
      |> assign(
-       page_title: if(socket.assigns.live_action == :new, do: "New agent", else: "Home"),
+       page_title: if(socket.assigns.live_action == :new, do: "New agent", else: loopyard_name()),
        people: LoopyardWeb.Presence.people()
      )
      |> load()}
@@ -196,6 +196,15 @@ defmodule LoopyardWeb.AgentsLive do
         roots,
         &(path == &1 or String.starts_with?(path, String.trim_trailing(&1, "/") <> "/"))
       )
+
+  # This Loopyard's own name, "Loopyard" until it is given one (Settings):
+  # Home's title, as on the column's card that leads here.
+  defp loopyard_name do
+    case Loopyard.Settings.get("loopyard_name") do
+      name when is_binary(name) and name != "" -> name
+      _ -> "Loopyard"
+    end
+  end
 
   defp load(socket) do
     agents = Agents.list()
@@ -494,7 +503,8 @@ defmodule LoopyardWeb.AgentsLive do
       socket={@socket}
       me={assigns[:me]}
       flash={@flash}
-      title="Home"
+      title={loopyard_name()}
+      hero
       home
       add={if @accounts == [], do: ~p"/accounts/new", else: ~p"/agents/new"}
       add_label={if @accounts == [], do: "Add an account", else: "New agent"}

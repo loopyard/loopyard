@@ -119,21 +119,29 @@ defmodule LoopyardWeb.UI.Graph do
   a key.
   """
   def shade(0), do: "bg-brand-iris dark:bg-brand-iris-bright"
-  def shade(1), do: "bg-brand-iris/55 dark:bg-brand-iris-bright/55"
-  def shade(2), do: "bg-brand-iris/30 dark:bg-brand-iris-bright/30"
-  def shade(n), do: if(rem(n, 2) == 1, do: shade(1), else: shade(2))
+  def shade(1), do: "bg-brand-iris/70 dark:bg-brand-iris-bright/70"
+  def shade(2), do: "bg-brand-iris/45 dark:bg-brand-iris-bright/45"
+  def shade(3), do: "bg-brand-iris/25 dark:bg-brand-iris-bright/25"
+  def shade(:rest), do: "bg-neutral-400/60 dark:bg-neutral-500/60"
+  def shade(n), do: shade(rem(n, 4))
 
   @doc "The same shade as a line's ink, for rings."
   def stroke_shade(0), do: "stroke-brand-iris dark:stroke-brand-iris-bright"
-  def stroke_shade(1), do: "stroke-brand-iris/55 dark:stroke-brand-iris-bright/55"
-  def stroke_shade(2), do: "stroke-brand-iris/30 dark:stroke-brand-iris-bright/30"
-  def stroke_shade(n), do: if(rem(n, 2) == 1, do: stroke_shade(1), else: stroke_shade(2))
+  def stroke_shade(1), do: "stroke-brand-iris/70 dark:stroke-brand-iris-bright/70"
+  def stroke_shade(2), do: "stroke-brand-iris/45 dark:stroke-brand-iris-bright/45"
+  def stroke_shade(3), do: "stroke-brand-iris/25 dark:stroke-brand-iris-bright/25"
+  def stroke_shade(n), do: stroke_shade(rem(n, 4))
 
   attr :series, :list,
     required: true,
     doc: "one list of readings per account, oldest first, all the same length"
 
   attr :names, :list, default: [], doc: "each series' name, for a pointer resting on a bar"
+
+  attr :keys, :list,
+    default: nil,
+    doc: "each series' shade (`shade/1`): by default its place in the list"
+
   attr :label, :string, required: true
   attr :class, :any, default: "h-5 w-full"
 
@@ -175,7 +183,7 @@ defmodule LoopyardWeb.UI.Graph do
           :for={{i, h} <- col}
           :if={h > 0}
           title={Enum.at(@names, i)}
-          class={["block flex-none", shade(i)]}
+          class={["block flex-none", shade(if(@keys, do: Enum.at(@keys, i), else: i))]}
           style={"height: #{Float.round(h * 100, 1)}%"}
         ></span>
       </span>

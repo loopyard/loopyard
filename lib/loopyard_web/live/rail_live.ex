@@ -166,6 +166,7 @@ defmodule LoopyardWeb.RailLive do
           name="by"
           value={@order}
           options={[{"attention", "Status"}, {"groups", "Group"}]}
+          look={:pill}
         />
       </.rail_head>
       <.agent_list

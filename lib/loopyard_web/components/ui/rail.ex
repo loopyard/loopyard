@@ -85,10 +85,7 @@ defmodule LoopyardWeb.UI.Rail do
       used parts first, as on Home. --%>
       <.dial parts={@parts} />
       <span class="min-w-0 flex-1">
-        <span class="flex items-center gap-2">
-          <span class="min-w-0 flex-1 truncate text-body font-semibold">Fleet</span>
-          <span class={["flex-none text-lead leading-none", quiet_class()]} aria-hidden="true">›</span>
-        </span>
+        <span class="block truncate text-body font-semibold">{@name}</span>
         <span class="block truncate text-meta leading-4">
           <span class={quiet_class()}>
             {if @share, do: "#{round(@share * 100)}% used", else: "Inference"}
@@ -99,6 +96,8 @@ defmodule LoopyardWeb.UI.Rail do
           </span>
         </span>
       </span>
+      <%!-- Into the next level: all of the fleet, on Home. --%>
+      <span class={["flex-none text-title leading-none", quiet_class()]} aria-hidden="true">›</span>
     </.link>
     """
   end
@@ -206,7 +205,7 @@ defmodule LoopyardWeb.UI.Rail do
     ~H"""
     <div class={[
       "flex flex-none items-center gap-2 pl-3 pr-1",
-      if(@switcher, do: "h-14", else: "h-10")
+      if(@switcher, do: "h-14", else: "mt-5 h-9")
     ]}>
       <div class="min-w-0 flex-1">{render_slot(@inner_block)}</div>
       <.icon_link
@@ -237,7 +236,7 @@ defmodule LoopyardWeb.UI.Rail do
     ~H"""
     <%!-- A heading belongs to the agents under it: close to them, with more
     room above it than between it and its first agent. --%>
-    <section :for={{group, agents} <- @sections} class="pt-6 first:pt-3">
+    <section :for={{group, agents} <- @sections} class="pt-6 first:pt-2">
       <.list_head label={if @add and group == "", do: "Agents", else: group}>
         <:action :if={@add}>
           <.icon_link

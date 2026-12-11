@@ -192,8 +192,9 @@ defmodule LoopyardWeb.PagesTest do
       assert has_element?(home, ~s|##{card} h2 a[href="#{to}"]|)
     end
 
-    # An agent named on its card opens its conversation, over the card's link.
-    assert has_element?(home, ~s|#home-agents a[href="/agents/#{agent.id}"]|, "billing")
+    # The agents are the last day's work, not a list of them: none yet.
+    assert has_element?(home, "#home-agents", "Quiet for the last 24 hours")
+    refute has_element?(home, ~s|#home-agents a[href="/agents/#{agent.id}"]|)
     assert has_element?(home, ~s|#home-devices a[href="/people/devices/new"]|)
   end
 
@@ -217,7 +218,7 @@ defmodule LoopyardWeb.PagesTest do
 
     # Home's bar is the app's: its title, a plus that makes an agent (in a
     # wide window's toolbar too), and no copy of it in the page there.
-    assert has_element?(home, ~s|header[data-shell-chrome="header"][data-shell-title="Home"]|)
+    assert has_element?(home, ~s|header[data-shell-chrome="header"][data-shell-title="Loopyard"]|)
 
     assert has_element?(
              home,
@@ -226,8 +227,6 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(home, ~s|a.in-toolbar[href="/agents/new"]|, "New agent")
     assert has_element?(home, ~s|header a[href="/settings"]|)
-    # An agent takes the screen's place, so the agents stay to its left.
-    assert has_element?(home, ~s|a[href="/agents/#{agent.id}"][data-shell="inline"]|)
 
     # The settings: a phone's way to the places, each pushed.
     {:ok, settings, _html} = live(conn, "/settings")
