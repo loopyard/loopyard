@@ -1130,7 +1130,8 @@ defmodule LoopyardWeb.AgentLive do
       </div>
       <.waiting
         :if={
-          @queued != [] or @status.phase == :working or Enum.any?(@status[:activity] || [], &(&1 > 0))
+          @queued != [] or @status.phase == :working or @going != [] or
+            Enum.any?(@status[:activity] || [], &(&1 > 0))
         }
         queued={@queued}
         working={@status.phase == :working}
@@ -1586,8 +1587,9 @@ defmodule LoopyardWeb.AgentLive do
       class="space-y-4 pt-6 [&:not(:has(*))]:hidden"
       aria-label="Waiting to send"
     >
+      <% busy = @working or @going != [] %>
       <div
-        :if={@working or Enum.any?(@activity, &(&1 > 0))}
+        :if={busy or Enum.any?(@activity, &(&1 > 0))}
         id="working"
         data-working={@working}
         class="flex items-center gap-2.5 md:gap-3 md:py-1"
@@ -1599,14 +1601,21 @@ defmodule LoopyardWeb.AgentLive do
         the same bars as its row in the column, from the same real count. --%>
         <.spark
           bars={working_bars(@activity)}
-          look={if @working, do: :vivid, else: :still}
-          live={@working}
+          look={if busy, do: :vivid, else: :still}
+          live={busy}
           label={"#{Enum.sum(@activity)} steps in the last ten minutes"}
           class="h-6 w-9 flex-none md:h-8 md:w-12"
         />
-        <div :if={not @working} class={["min-w-0 flex-1", quiet_class()]}>
-          <p class="truncate text-body">Ready</p>
-          <p class="truncate text-meta tabular-nums">
+        <%!-- Its turn over, with sub-agents or commands still going: it is
+        still at work, in the background, and says so. --%>
+        <div :if={not @working} class={["min-w-0 flex-1", !busy && quiet_class()]}>
+          <p class={["truncate text-body", busy && "font-medium"]}>
+            {if busy, do: "Working in the background", else: "Ready"}
+          </p>
+          <p class={["truncate text-meta tabular-nums", busy && quiet_class()]}>
+            <span :for={{label, n} <- beside(@going)} :if={busy} data-working-beside>
+              {n} {label} ·
+            </span>
             {Enum.sum(@activity)} steps in the last ten minutes<span
               :if={@account}
               class="max-md:hidden"

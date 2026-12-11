@@ -206,10 +206,14 @@ defmodule LoopyardWeb.UI.Look do
   def status_words(%{phase: :stopping}, _), do: {"Stopping", :warn}
 
   # Left running after its turn: what, counted ("2 sub-agents · 5 commands").
-  def status_words(%{phase: :ready, background: n} = status, _) when n > 0,
-    do: {going_words(status) || "In the background", :live}
+  def status_words(%{phase: :ready} = status, _) do
+    cond do
+      going = going_words(status) -> {going, :live}
+      (status[:background] || 0) > 0 -> {"In the background", :live}
+      true -> {"Ready", :good}
+    end
+  end
 
-  def status_words(%{phase: :ready}, _), do: {"Ready", :good}
   def status_words(%{queued: n}, _) when n > 0, do: {"Waiting to start", :warn}
   def status_words(_, _), do: {"Idle", :quiet}
 
