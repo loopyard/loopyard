@@ -47,9 +47,8 @@ defmodule LoopyardWeb.UI.Rail do
 
   @doc """
   The column's top: who you are and how this Loopyard stands, at a glance:
-  how many agents work or need you, and the ring around your initial, the
-  week (this week's tokens used across every account), said in words
-  beside it too. Pressed, the overview: the agents, machines, accounts,
+  how many agents work or need you, and the week as a small gauge (this
+  week's tokens used across every account, its figure in the middle). Pressed, the overview: the agents, machines, accounts,
   devices and settings, to go further into any of them. Your badge says who this is and,
   quietly, what is running (the Loopyard mark breathing while any agent
   works); pressed, it opens your own things: settings, devices and sound.
@@ -82,7 +81,7 @@ defmodule LoopyardWeb.UI.Rail do
           if(@on, do: "bg-black/[0.07] dark:bg-white/10", else: hover_class())
         ]}
       >
-        <span class="relative flex h-10 w-10 flex-none items-center justify-center">
+        <span class="relative flex h-11 w-11 flex-none items-center justify-center">
           <%!-- The week, as a ring: tokens used across every account. --%>
           <svg
             viewBox="0 0 40 40"
@@ -118,8 +117,8 @@ defmodule LoopyardWeb.UI.Rail do
               ]}
             />
           </svg>
-          <span class="flex h-7 w-7 items-center justify-center rounded-full bg-black/10 text-body font-semibold dark:bg-white/15">
-            {String.first(@me || "?")}
+          <span class="text-meta font-semibold tabular-nums">
+            {if @week, do: "#{round(@week * 100)}%", else: "–"}
           </span>
           <span class={[
             "absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-brand-paper-shade dark:bg-brand-ink-raised",
@@ -129,12 +128,7 @@ defmodule LoopyardWeb.UI.Rail do
           </span>
         </span>
         <span class="min-w-0 flex-1">
-          <span class="flex items-baseline gap-2">
-            <span class="min-w-0 flex-1 truncate text-body font-semibold">{@me || "Not named yet"}</span>
-            <span class={["flex-none text-meta tabular-nums", tone_class(@week_tone)]}>
-              Week {if @week, do: "#{round(@week * 100)}%", else: "–"}
-            </span>
-          </span>
+          <span class="block truncate text-body font-semibold">{@me || "Not named yet"}</span>
           <span class={["block truncate text-meta", tone_class(headline_tone(@counts))]}>
             {headline(@counts, @all)}
           </span>
