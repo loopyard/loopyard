@@ -167,11 +167,8 @@ defmodule LoopyardWeb.UI.Home do
   as far as its week is used, the figure inside; and what was spent.
   """
   def home_inference(assigns) do
-    trend = assigns.fleet.trend
-    peak = trend |> Enum.map(& &1.usd) |> Enum.max(fn -> 0 end)
-
     rings =
-      for row <- assigns.fleet.accounts do
+      for {row, i} <- Enum.with_index(assigns.fleet.accounts) do
         week = Enum.find(row.windows, &(&1.name == "seven_day")) || List.first(row.windows)
         used = week && week.used
 
@@ -180,15 +177,15 @@ defmodule LoopyardWeb.UI.Home do
           name: row.account.name,
           used: used,
           tone: used && used_tone(used) in [:warn, :bad] && used_tone(used),
-          resets: week && until(week.resets_at)
+          resets: week && until(week.resets_at),
+          shade: i
         }
       end
 
     assigns =
       assign(assigns,
         rings: rings,
-        total: week_used_share(Enum.map(assigns.fleet.accounts, & &1.account)),
-        bars: Enum.map(trend, &if(peak > 0, do: &1.usd / peak, else: 0))
+        total: week_used_share(Enum.map(assigns.fleet.accounts, & &1.account))
       )
 
     ~H"""
@@ -206,7 +203,12 @@ defmodule LoopyardWeb.UI.Home do
           data-shell="push"
           class="focus-ring group flex w-24 flex-col items-center gap-2 rounded-xl text-center"
         >
-          <.ring used={ring.used} tone={ring.tone} label={"The week on " <> ring.name} />
+          <.ring
+            used={ring.used}
+            tone={ring.tone}
+            shade={ring.shade}
+            label={"The week on " <> ring.name}
+          />
           <span class="w-full">
             <span class="block truncate text-body font-semibold group-hover:underline">
               {ring.name}
@@ -217,11 +219,11 @@ defmodule LoopyardWeb.UI.Home do
           </span>
         </.link>
         <div class="flex min-w-40 flex-1 flex-col gap-2 pb-1">
-          <.spark
-            bars={@bars}
-            look={:vivid}
-            label="Spent each day over the last seven"
-            class="h-12 w-full"
+          <.stack_spark
+            series={Enum.map(@fleet.accounts, fn row -> Enum.map(row.trend, & &1.usd) end)}
+            names={Enum.map(@fleet.accounts, & &1.account.name)}
+            label="Inference over the last seven days, account by account"
+            class="h-16 w-full"
           />
           <p class={["text-meta tabular-nums", quiet_class()]}>
             {money(@fleet.spent.day)} today · {money(@fleet.spent.week)} this week
@@ -234,6 +236,7 @@ defmodule LoopyardWeb.UI.Home do
 
   attr :used, :any, required: true
   attr :tone, :any, default: nil
+  attr :shade, :integer, default: 0, doc: "the account's place: its shade, as on the bar"
   attr :label, :string, required: true
 
   # A fuel ring: the track, and the arc as far as is used, its figure inside.
@@ -268,7 +271,7 @@ defmodule LoopyardWeb.UI.Home do
           stroke-linecap="round"
           pathLength="100"
           stroke-dasharray={"#{Float.round(@pct * 1.0, 1)} 100"}
-          class={["stroke-current", tone_class(@tone || :live)]}
+          class={if(@tone, do: ["stroke-current", tone_class(@tone)], else: stroke_shade(@shade))}
         />
       </svg>
       <span class={[
@@ -280,6 +283,11 @@ defmodule LoopyardWeb.UI.Home do
     </span>
     """
   end
+
+  defp stroke_shade(0), do: "stroke-brand-iris dark:stroke-brand-iris-bright"
+  defp stroke_shade(1), do: "stroke-brand-iris/55 dark:stroke-brand-iris-bright/55"
+  defp stroke_shade(2), do: "stroke-brand-iris/30 dark:stroke-brand-iris-bright/30"
+  defp stroke_shade(n), do: if(rem(n, 2) == 1, do: stroke_shade(1), else: stroke_shade(2))
 
   attr :fleet, :map, required: true
 

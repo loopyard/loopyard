@@ -112,6 +112,71 @@ defmodule LoopyardWeb.UI.Graph do
     """
   end
 
+  @doc """
+  An account's own shade of the brand's ink, by its place in the list: the
+  same on every graph that splits the week by account, so a slice of the
+  bar and a layer of the stacked spark are known as one account's without
+  a key.
+  """
+  def shade(0), do: "bg-brand-iris dark:bg-brand-iris-bright"
+  def shade(1), do: "bg-brand-iris/55 dark:bg-brand-iris-bright/55"
+  def shade(2), do: "bg-brand-iris/30 dark:bg-brand-iris-bright/30"
+  def shade(n), do: if(rem(n, 2) == 1, do: shade(1), else: shade(2))
+
+  attr :series, :list,
+    required: true,
+    doc: "one list of readings per account, oldest first, all the same length"
+
+  attr :names, :list, default: [], doc: "each series' name, for a pointer resting on a bar"
+  attr :label, :string, required: true
+  attr :class, :any, default: "h-5 w-full"
+
+  @doc """
+  All the inference at once: a bar for each stretch of time, newest at the
+  left as `spark/1` draws, each stacked from every account's share in its
+  own shade, all against the busiest stretch. Nothing moves on its own.
+  """
+  def stack_spark(assigns) do
+    columns =
+      case assigns.series do
+        [] -> []
+        series -> series |> Enum.zip() |> Enum.map(&Tuple.to_list/1) |> Enum.reverse()
+      end
+
+    peak = columns |> Enum.map(&Enum.sum/1) |> Enum.max(fn -> 0 end)
+
+    assigns =
+      assign(assigns,
+        columns:
+          Enum.map(columns, fn col ->
+            col
+            |> Enum.with_index()
+            |> Enum.map(fn {v, i} -> {i, if(peak > 0, do: v / peak, else: 0)} end)
+          end)
+      )
+
+    ~H"""
+    <span class={["flex items-end gap-px", @class]} role="img" aria-label={@label}>
+      <span
+        :for={col <- @columns}
+        class="flex h-full min-w-0 flex-1 flex-col-reverse overflow-hidden rounded-[1px]"
+      >
+        <span
+          :if={Enum.all?(col, fn {_, h} -> h <= 0 end)}
+          class="block h-[2px] flex-none bg-black/10 dark:bg-white/15"
+        ></span>
+        <span
+          :for={{i, h} <- col}
+          :if={h > 0}
+          title={Enum.at(@names, i)}
+          class={["block flex-none", shade(i)]}
+          style={"height: #{Float.round(h * 100, 1)}%"}
+        ></span>
+      </span>
+    </span>
+    """
+  end
+
   # The brand's ink, or the exception's colour.
   defp ink(tone, _look) when tone in @exceptional, do: lamp_class(tone)
   defp ink(_tone, :still), do: "bg-neutral-400 dark:bg-neutral-500"

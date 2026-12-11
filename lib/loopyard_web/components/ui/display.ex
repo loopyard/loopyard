@@ -811,9 +811,11 @@ defmodule LoopyardWeb.UI.Display do
     parts = pool_parts(assigns.accounts)
     n = max(length(parts), 1)
 
+    parts = Enum.with_index(parts)
+
     pieces =
-      for(p <- parts, p.used && p.used > 0, do: {p, :used, p.used / n}) ++
-        for(p <- parts, do: {p, :left, (1 - (p.used || 0)) / n})
+      for({p, i} <- parts, p.used && p.used > 0, do: {p, {:used, i}, p.used / n}) ++
+        for({p, _} <- parts, do: {p, :left, (1 - (p.used || 0)) / n})
 
     assigns = assign(assigns, pieces: Enum.reject(pieces, fn {_, _, w} -> w <= 0 end))
 
@@ -827,17 +829,18 @@ defmodule LoopyardWeb.UI.Display do
         :for={{part, kind, width} <- @pieces}
         title={
           part.account.name <>
-            if(kind == :used,
+            if(kind != :left,
               do: ": #{percent_text(part.used)}% used",
               else: ": #{percent_text(1 - (part.used || 0))}% left"
             )
         }
         class={[
           "block h-full",
-          if(kind == :used,
-            do: lamp_class((part.tone in [:warn, :bad] && part.tone) || :live),
-            else: "bg-black/10 dark:bg-white/15"
-          )
+          case kind do
+            :left -> "bg-black/10 dark:bg-white/15"
+            {:used, _} when part.tone in [:warn, :bad] -> lamp_class(part.tone)
+            {:used, i} -> shade(i)
+          end
         ]}
         style={"width: #{Float.round(width * 100, 2)}%"}
       ></span>

@@ -46,6 +46,10 @@ defmodule LoopyardWeb.UI.Rail do
   attr :beside, :boolean, default: false, doc: "beside an agent: the server replaces it"
   attr :accounts, :list, required: true, doc: "every account: the week across them"
 
+  attr :activity, :any,
+    default: nil,
+    doc: "`%{series, names}`: the week's inference by account, once read"
+
   @doc """
   The column's top: you, by your initials, how many agents are working, and
   inference, the thing being burned down: this week's tokens, account by
@@ -85,6 +89,13 @@ defmodule LoopyardWeb.UI.Rail do
         <%!-- Inference, the thing being burned down, on top: one bar,
         each account a slice of it, the used slices first. Under it, how
         the agents stand and the week's figure, on the bar's two edges. --%>
+        <.stack_spark
+          :if={@activity && @activity.series != []}
+          series={@activity.series}
+          names={@activity.names}
+          label="Inference over the last seven days, account by account"
+          class="mb-1 h-5 w-full"
+        />
         <.week_slices :if={@accounts != []} accounts={@accounts} class="h-1 w-full" />
         <span class={["flex items-baseline gap-2 text-meta", @accounts != [] && "mt-1"]}>
           <span class={[
