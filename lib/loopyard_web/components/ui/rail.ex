@@ -9,6 +9,7 @@ defmodule LoopyardWeb.UI.Rail do
 
   import LoopyardWeb.UI, only: [icon_link: 1]
 
+  import LoopyardWeb.UI.Display, only: [week_used: 1, week_used_share: 1, week_tone: 1]
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Graph
 
@@ -42,9 +43,14 @@ defmodule LoopyardWeb.UI.Rail do
   attr :statuses, :map, required: true, doc: "every agent's status, by id"
   attr :on, :boolean, default: false, doc: "the page is the overview, or a page under it"
   attr :beside, :boolean, default: false, doc: "beside an agent: the server replaces it"
+  attr :accounts, :list, required: true, doc: "every account: the week across them"
 
   @doc """
-  The column's top: you, and the server. Your badge says who this is and,
+  The column's top: who you are and how this Loopyard stands, at a glance:
+  how many agents work or need you, and the ring around your initial, the
+  week (this week's tokens used across every account), said in words
+  beside it too. Pressed, the overview: the agents, machines, accounts,
+  devices and settings, to go further into any of them. Your badge says who this is and,
   quietly, what is running (the Loopyard mark breathing while any agent
   works); pressed, it opens your own things: settings, devices and sound.
   The gear beside it is the server: this Loopyard's machines, accounts and
@@ -58,23 +64,63 @@ defmodule LoopyardWeb.UI.Rail do
       assign(assigns,
         counts: counts,
         all: map_size(assigns.statuses),
-        busy: (counts[:live] || 0) > 0
+        busy: (counts[:live] || 0) > 0,
+        week: week_used_share(assigns.accounts),
+        week_tone: week_tone(assigns.accounts)
       )
 
     ~H"""
     <div class="mt-2 flex items-center gap-1">
       <.link
-        id="rail-you"
-        navigate="/settings"
+        id="rail-home"
+        navigate="/"
+        aria-current={@on && "page"}
         data-shell={if @beside, do: "inline", else: "push"}
-        title="You: settings, devices and sound"
+        title={"Overview: the agents, machines, accounts and you. Tokens this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
         class={[
           "focus-ring flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-1.5 text-left",
-          hover_class()
+          if(@on, do: "bg-black/[0.07] dark:bg-white/10", else: hover_class())
         ]}
       >
-        <span class="relative flex h-8 w-8 flex-none items-center justify-center rounded-full bg-black/10 text-body font-semibold dark:bg-white/15">
-          {String.first(@me || "?")}
+        <span class="relative flex h-10 w-10 flex-none items-center justify-center">
+          <%!-- The week, as a ring: tokens used across every account. --%>
+          <svg
+            viewBox="0 0 40 40"
+            class="absolute inset-0 h-full w-full -rotate-90"
+            role="meter"
+            aria-label="Tokens this week, across the accounts"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow={@week && round(@week * 100)}
+          >
+            <circle
+              cx="20"
+              cy="20"
+              r="18"
+              fill="none"
+              stroke-width="2.5"
+              class="stroke-black/10 dark:stroke-white/15"
+            />
+            <circle
+              :if={@week}
+              cx="20"
+              cy="20"
+              r="18"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.5"
+              stroke-linecap="round"
+              pathLength="100"
+              stroke-dasharray={"#{Float.round(min(@week * 1.0, 1.0) * 100, 1)} 100"}
+              class={[
+                "transition-[stroke-dasharray] duration-1000 ease-out",
+                tone_class(@week_tone || :live)
+              ]}
+            />
+          </svg>
+          <span class="flex h-7 w-7 items-center justify-center rounded-full bg-black/10 text-body font-semibold dark:bg-white/15">
+            {String.first(@me || "?")}
+          </span>
           <span class={[
             "absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-brand-paper-shade dark:bg-brand-ink-raised",
             if(@busy, do: tone_class(:live), else: quiet_class())
@@ -85,23 +131,11 @@ defmodule LoopyardWeb.UI.Rail do
         <span class="min-w-0 flex-1">
           <span class="block truncate text-body font-semibold">{@me || "Not named yet"}</span>
           <span class={["block truncate text-meta", tone_class(headline_tone(@counts))]}>
-            {headline(@counts, @all)}
+            {headline(@counts, @all)}<span class={quiet_class()}> · week {if @week,
+              do: "#{round(@week * 100)}%",
+              else: "–"}</span>
           </span>
         </span>
-      </.link>
-      <.link
-        id="rail-home"
-        navigate="/"
-        aria-current={@on && "page"}
-        aria-label="Server"
-        title="Server: machines, accounts and what they cost"
-        data-shell={if @beside, do: "inline", else: "push"}
-        class={[
-          "focus-ring tap-target flex h-9 w-9 flex-none items-center justify-center rounded-lg",
-          if(@on, do: "bg-black/10 dark:bg-white/15", else: [quiet_class(), hover_class()])
-        ]}
-      >
-        <LoopyardWeb.UI.Display.line_icon name={:gear} class="h-5 w-5" />
       </.link>
     </div>
     """

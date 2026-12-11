@@ -154,6 +154,7 @@ defmodule LoopyardWeb.RailLive do
       <.rail_badge
         me={@me}
         statuses={@statuses}
+        accounts={@accounts}
         on={@current == nil and @active not in [nil, "new"]}
         beside={@current != nil and not @pane}
       />
