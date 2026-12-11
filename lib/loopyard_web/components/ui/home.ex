@@ -300,7 +300,7 @@ defmodule LoopyardWeb.UI.Home do
       <li
         :for={{row, i} <- Enum.with_index(@fleet.accounts)}
         id={"account-" <> row.account.id}
-        class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 border-t border-black/5 py-6 first:border-t-0 first:pt-2 dark:border-white/10"
+        class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 border-t border-black/5 py-6 first:border-t-0 first:pt-2 dark:border-white/10 md:items-start md:gap-x-5"
       >
         <% week = Enum.find(row.windows, &(&1.name == "seven_day")) || List.first(row.windows)
         short = Enum.find(row.windows, &(&1.name == "five_hour"))
@@ -310,9 +310,10 @@ defmodule LoopyardWeb.UI.Home do
         <.link
           navigate={"/accounts/" <> row.account.id}
           data-shell="push"
-          class="focus-ring self-start rounded-full"
+          class="focus-ring rounded-full md:row-span-2"
         >
           <.ring
+            class="h-16 w-16 md:h-24 md:w-24"
             used={used}
             tone={used && used_tone(used) in [:warn, :bad] && used_tone(used)}
             shade={i}
@@ -343,18 +344,26 @@ defmodule LoopyardWeb.UI.Home do
               " · "
             )}
           </p>
+        </div>
+        <%!-- On a phone the figures and agents take the row's whole width,
+        under the ring; beside a desk's, under the name. --%>
+        <div class="col-span-2 min-w-0 md:col-span-1 md:col-start-2">
           <div class="mt-3 flex flex-wrap items-end gap-x-6 gap-y-2">
-            <p class="text-body tabular-nums">
-              <span class="font-semibold">{money(row.spent.day)}</span>
-              <span class={quiet_class()}>today</span>
-              <span class={["px-1", quiet_class()]}>·</span>
-              <span class="font-semibold">{money(row.spent.week)}</span>
-              <span class={quiet_class()}>week</span>
-              <span class={["px-1", quiet_class()]}>·</span>
-              <span class="font-semibold">{row.agents}</span>
-              <span class={quiet_class()}>{if row.agents == 1, do: "agent", else: "agents"}</span>
-              <span :if={row.working > 0} class={["pl-1", tone_class(:live)]}>
-                · {row.working} working
+            <p class="flex flex-wrap gap-x-3 text-body tabular-nums">
+              <span class="whitespace-nowrap">
+                <span class="font-semibold">{money(row.spent.day)}</span>
+                <span class={quiet_class()}>today</span>
+              </span>
+              <span class="whitespace-nowrap">
+                <span class="font-semibold">{money(row.spent.week)}</span>
+                <span class={quiet_class()}>week</span>
+              </span>
+              <span class="whitespace-nowrap">
+                <span class="font-semibold">{row.agents}</span>
+                <span class={quiet_class()}>{if row.agents == 1, do: "agent", else: "agents"}</span>
+              </span>
+              <span :if={row.working > 0} class={["whitespace-nowrap", tone_class(:live)]}>
+                {row.working} working
               </span>
             </p>
             <.spark
@@ -533,6 +542,7 @@ defmodule LoopyardWeb.UI.Home do
   attr :tone, :any, default: nil
   attr :shade, :integer, default: 0, doc: "the account's place: its shade, as on the bar"
   attr :label, :string, required: true
+  attr :class, :any, default: "h-24 w-24"
 
   # A fuel ring: the track, and the arc as far as is used, its figure inside.
   defp ring(assigns) do
@@ -540,7 +550,7 @@ defmodule LoopyardWeb.UI.Home do
 
     ~H"""
     <span
-      class="relative block h-24 w-24"
+      class={["relative block flex-none", @class]}
       role="meter"
       aria-label={@label}
       aria-valuenow={@pct && round(@pct)}
