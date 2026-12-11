@@ -306,7 +306,9 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/agents/#{other.id}"]|)
     assert has_element?(column, ~s|nav[aria-label=Agents] a[href="/agents/#{one.id}"]|)
 
-    assert has_element?(column, ~s|nav[aria-label=Agents] a#rail-home[href="/"]|)
+    # In the app on a phone this column is a screen of its own: the way
+    # home opens in the main screen, as an agent's row does, not in it.
+    assert has_element?(column, ~s|nav[aria-label=Agents] a#rail-home[href="/"][data-shell="push"]|)
 
     refute has_element?(column, ~s|nav[aria-label=Agents] a[href="/fleet"]|)
 
@@ -317,6 +319,7 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(beside, ~s|a[href="/fleet"]|)
     assert has_element?(beside, ~s|a#rail-home[href="/"] [role=meter]|)
     refute has_element?(beside, ~s|a#rail-home[aria-current]|)
+    assert has_element?(beside, ~s|a#rail-home[data-shell="inline"]|)
     assert has_element?(beside, ~s|a#rail-new-agent[href="/agents/new"][data-shell="sheet"]|)
 
     # Listed by who needs a person first, unless the reader would rather have

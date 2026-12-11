@@ -53,11 +53,14 @@ defmodule LoopyardWeb.UI.Rail do
   attr :working, :integer, default: 0
   attr :waiting, :integer, default: 0
   attr :accounts, :list, required: true
+  attr :beside, :boolean, default: false, doc: "beside an agent: the overview replaces it"
 
   @doc """
   The top of the column: this Loopyard, its name and how its inference
   stands (the week, across the accounts), and the way to everything that is
   not an agent, the overview. Lit, as an agent's row is, while you are there.
+  It opens where an agent's row does: in the app on a phone, in the main
+  screen, not in this column (it loaded in the column, over the agents).
   """
   def rail_badge(assigns) do
     ~H"""
@@ -65,6 +68,7 @@ defmodule LoopyardWeb.UI.Rail do
       id="rail-home"
       navigate="/"
       aria-current={@on && "page"}
+      data-shell={if @beside, do: "inline", else: "push"}
       title="Overview: the agents, accounts, machines and settings"
       class={[
         "focus-ring graph-host mt-2 block rounded-xl px-3 py-2.5",

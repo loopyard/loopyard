@@ -138,6 +138,7 @@ defmodule LoopyardWeb.RailLive do
         working={Enum.count(@statuses, fn {_id, st} -> st[:phase] == :working end)}
         waiting={Enum.count(@statuses, fn {_id, st} -> st[:waiting] == true end)}
         accounts={@accounts}
+        beside={@current != nil}
       />
       <.rail_head switcher={@switcher}>
         <.segmented
