@@ -225,6 +225,40 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(accounts, ~s|#{row} a[href="/agents/#{agent.id}"]|, "billing")
   end
 
+  test "a machine whose disk is filling says so on Home's card and atop the column",
+       %{conn: conn} = ctx do
+    gb = 1_048_576
+
+    Loopyard.Vitals.record(ctx.machine.id, %{
+      "cpus" => 10,
+      "cpu" => 100.0,
+      "mem_total_kb" => 64 * gb,
+      "mem_used_kb" => 32 * gb,
+      "disk_total_kb" => 1800 * gb,
+      "disk_free_kb" => 12 * gb,
+      "procs" => []
+    })
+
+    :sys.get_state(Loopyard.Vitals)
+    {:ok, home, _html} = live(conn, "/")
+
+    assert has_element?(home, "#card-machines", "Disk almost full")
+    assert has_element?(home, "#card-machines", ctx.machine.name)
+    assert has_element?(home, "#card-machines", "13 GB free")
+    assert has_element?(home, "#rail-disk", "Disk almost full on #{ctx.machine.name}")
+  end
+
+  test "a disk is judged by what is free: little on a large disk is low, much on a small one is not" do
+    gb = 1_048_576
+    disk = &LoopyardWeb.UI.Home.disk(%{disk_total_kb: &1 * gb, disk_free_kb: &2 * gb})
+
+    assert disk.(1800, 12).tone == :bad
+    assert disk.(1800, 40).tone == :warn
+    assert disk.(1800, 200).tone == nil
+    assert disk.(256, 60).tone == nil
+    assert LoopyardWeb.UI.Home.disk(%{}) == nil
+  end
+
   test "the native app is told its bar and the agents to its left by the page, and a browser shows none of it",
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "billing"})

@@ -101,14 +101,24 @@ defmodule LoopyardWeb.VitalsPagesTest do
     assert portrait.() =~ "1 TB"
   end
 
-  test "wherever CPU and memory are shown, the disk is too, as a share",
+  test "wherever CPU and memory are shown, the disk is too",
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "crunch"})
     report(ctx, agent, %{})
 
     {:ok, home, _html} = live(conn, ~p"/")
-    eventually(fn -> render(home) =~ "Disk 60%" end, "the disk on Home")
-    assert home |> element("#card-machines") |> render() =~ "Disk 60%"
+    # Home's card draws it as a bar beside CPU and memory, what is free under them.
+    eventually(
+      fn ->
+        has_element?(
+          home,
+          ~s|#card-machines [role="meter"][aria-label="Disk"][aria-valuenow="60"]|
+        )
+      end,
+      "the disk on Home"
+    )
+
+    assert has_element?(home, "#card-machines", "400 GB free of 1 TB")
     # With more than one machine, each is drawn on Home, its disk with it.
     chips =
       render_component(&LoopyardWeb.UI.Home.home_machines/1,
@@ -118,7 +128,7 @@ defmodule LoopyardWeb.VitalsPagesTest do
         }
       )
 
-    assert chips =~ "Disk 60%"
+    assert chips =~ "Disk 400 GB free"
 
     {:ok, fleet, _html} = live(conn, ~p"/fleet")
     assert render(fleet) =~ "60% used"

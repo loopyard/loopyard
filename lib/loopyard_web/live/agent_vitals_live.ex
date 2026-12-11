@@ -25,7 +25,8 @@ defmodule LoopyardWeb.AgentVitalsLive do
     machine = Machines.get((agent && agent.machine) || socket.assigns.home)
     up = match?(%{now: true}, agent)
     history = (agent && agent.history) || []
-    disk = Vitals.disk_used(Vitals.machine((agent && agent.machine) || socket.assigns.home))
+    host = Vitals.machine((agent && agent.machine) || socket.assigns.home)
+    disk = Vitals.disk_used(host)
 
     assign(socket,
       machine: agent && agent.machine,
@@ -40,14 +41,11 @@ defmodule LoopyardWeb.AgentVitalsLive do
       # flat 0: CPU against one whole core at least, memory against 2 GB at
       # least.
       disk: disk,
+      disk_tone: Vitals.disk_tone(host),
       cpu_line: bars(points(history, :cpu), 100),
       memory_line: bars(points(history, :rss_kb), 2_097_152)
     )
   end
-
-  defp disk_tone(share) when is_number(share) and share >= 0.95, do: :bad
-  defp disk_tone(share) when is_number(share) and share >= 0.9, do: :warn
-  defp disk_tone(_share), do: nil
 
   defp points(history, key),
     do: for(%{at: at} = p <- history, is_number(p[key]), do: {at, p[key]})
@@ -94,7 +92,7 @@ defmodule LoopyardWeb.AgentVitalsLive do
         label="Disk"
         figure={if @disk, do: "#{round(@disk * 100)}% used", else: "—"}
         used={@disk}
-        tone={disk_tone(@disk)}
+        tone={@disk_tone}
         title="The disk of the machine this agent is on"
       />
     </.panel_group>

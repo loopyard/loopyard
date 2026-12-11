@@ -1454,13 +1454,7 @@ defmodule LoopyardWeb.UI.Display do
         label="Disk"
         value={"#{round(@use.disk * 100)}% used"}
         used={@use.disk}
-        tone={
-          cond do
-            @use.disk >= 0.95 -> :bad
-            @use.disk >= 0.9 -> :warn
-            true -> nil
-          end
-        }
+        tone={@use[:disk_tone]}
       />
       <:foot :if={@use.agents != []}>
         <.agent_chip :for={agent <- @use.agents} row={agent} />

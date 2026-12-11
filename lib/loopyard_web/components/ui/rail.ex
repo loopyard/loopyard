@@ -46,6 +46,7 @@ defmodule LoopyardWeb.UI.Rail do
   attr :beside, :boolean, default: false, doc: "beside an agent: the server replaces it"
   attr :accounts, :list, required: true, doc: "every account: the week across them"
   attr :name, :string, default: "Loopyard", doc: "this Loopyard's name"
+  attr :disk, :any, default: nil, doc: "`{machine, disk}` when a machine's disk is low"
 
   @doc """
   The column's top: this Loopyard, by its mark, how many agents are working, and
@@ -86,7 +87,17 @@ defmodule LoopyardWeb.UI.Rail do
       <.dial parts={@parts} />
       <span class="min-w-0 flex-1">
         <span class="block truncate text-body font-semibold">{@name}</span>
-        <span class="block truncate text-meta leading-4">
+        <span
+          :if={@disk}
+          id="rail-disk"
+          class={["block truncate text-meta font-semibold leading-4", tone_class(elem(@disk, 1).tone)]}
+        >
+          Disk {if elem(@disk, 1).tone == :bad, do: "almost full", else: "running low"} on {elem(
+            @disk,
+            0
+          )}
+        </span>
+        <span :if={!@disk} class="block truncate text-meta leading-4">
           <span class={quiet_class()}>
             {if @share, do: "#{round(@share * 100)}% used", else: "Inference"}
           </span>

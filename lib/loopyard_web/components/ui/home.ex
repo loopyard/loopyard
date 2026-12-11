@@ -13,6 +13,7 @@ defmodule LoopyardWeb.UI.Home do
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Words
   import LoopyardWeb.UI.Graph
+  import LoopyardWeb.UI.Vitals, only: [storage: 1]
   import LoopyardWeb.UI.Display, only: [line_icon: 1, used_tone: 1, week_used_share: 1]
 
   attr :id, :string, required: true
@@ -105,7 +106,17 @@ defmodule LoopyardWeb.UI.Home do
         mem:
           is_number(v[:mem_used_kb]) && is_number(v[:mem_total_kb]) && v[:mem_total_kb] > 0 &&
             v[:mem_used_kb] / v[:mem_total_kb],
-        disk: Loopyard.Vitals.disk_used(v),
+        disk: disk(v),
+        # The machine whose disk is lowest, when it is low: agents stall
+        # when a disk fills, so it takes the card over.
+        short:
+          assigns.fleet.machines
+          |> Enum.map(fn m ->
+            {m.machine.name || m.machine.id, disk(Loopyard.Vitals.machine(m.machine.id) || %{})}
+          end)
+          |> Enum.filter(fn {_, d} -> d && d.tone end)
+          |> Enum.sort_by(fn {_, d} -> d.free_kb end)
+          |> List.first(),
         machines: length(assigns.fleet.machines),
         up: match?(%{up: true}, assigns.remote)
       )
@@ -152,31 +163,44 @@ defmodule LoopyardWeb.UI.Home do
       <.big_card
         id="card-machines"
         to={~p"/machines"}
-        eyebrow={if @machines == 1, do: "Machine", else: "#{@machines} machines"}
-        title={(@machine && (@machine.machine.name || @machine.machine.id)) || "None yet"}
-        class="bg-gradient-to-br from-neutral-700 via-neutral-800 to-neutral-950"
+        eyebrow={
+          cond do
+            @short && elem(@short, 1).tone == :bad -> "Disk almost full"
+            @short -> "Disk running low"
+            @machines == 1 -> "Machine"
+            true -> "#{@machines} machines"
+          end
+        }
+        title={
+          cond do
+            @short -> elem(@short, 0)
+            @machine -> @machine.machine.name || @machine.machine.id
+            true -> "None yet"
+          end
+        }
+        class={
+          case @short && elem(@short, 1).tone do
+            :bad -> "bg-gradient-to-br from-rose-500 via-red-700 to-red-950"
+            :warn -> "bg-gradient-to-br from-amber-500 via-orange-700 to-orange-950"
+            _ -> "bg-gradient-to-br from-neutral-700 via-neutral-800 to-neutral-950"
+          end
+        }
       >
-        <span
-          :if={@cpus}
-          class={["grid w-36 gap-1.5", cols(@cpus)]}
-          role="img"
-          aria-label={"#{@lit} of #{@cpus} cores busy"}
-        >
-          <span
-            :for={i <- 1..@cpus}
-            class={[
-              "aspect-square rounded",
-              if(i <= @lit, do: "bg-violet-400", else: "bg-white/15")
-            ]}
-          ></span>
+        <span :if={@machine && @machine.attached} class="block space-y-3">
+          <.card_bar label="CPU" used={@cpu} />
+          <.card_bar label="Memory" used={@mem} />
+          <.card_bar
+            label="Disk"
+            used={@disk && @disk.used}
+            tone={@disk && @disk.tone}
+          />
         </span>
         <:foot>
-          <span :if={@cpu}>
-            CPU {round(@cpu * 100)}% · Memory {if @mem, do: "#{round(@mem * 100)}%", else: "–"} · Disk {if @disk,
-              do: "#{round(@disk * 100)}%",
-              else: "–"}
+          <span :if={@short}>{storage(elem(@short, 1).free_kb)} free · agents stop when it fills</span>
+          <span :if={!@short && @disk}>{storage(@disk.free_kb)} free of {storage(@disk.total_kb)}</span>
+          <span :if={!@short && !@disk}>
+            {if @machine && !@machine.attached, do: "Offline", else: "–"}
           </span>
-          <span :if={!@cpu}>{if @machine && !@machine.attached, do: "Offline", else: "–"}</span>
         </:foot>
       </.big_card>
       <.big_card
@@ -204,6 +228,53 @@ defmodule LoopyardWeb.UI.Home do
     </div>
     """
   end
+
+  attr :label, :string, required: true
+  attr :used, :any, required: true
+  attr :tone, :atom, default: nil
+
+  # One resource on a coloured card: its name and share, a thick white bar
+  # under them; amber or red only for a disk that is filling.
+  defp card_bar(assigns) do
+    ~H"""
+    <span class="block" role="meter" aria-label={@label} aria-valuenow={@used && round(@used * 100)}>
+      <span class="flex justify-between text-meta">
+        <span class="text-white/80">{@label}</span>
+        <span class="font-semibold tabular-nums">{if @used, do: "#{round(@used * 100)}%", else: "–"}</span>
+      </span>
+      <span class="mt-1 block h-2.5 overflow-hidden rounded-full bg-white/20">
+        <span
+          :if={@used}
+          class={[
+            "block h-full rounded-full",
+            case @tone do
+              :bad -> "bg-rose-200"
+              :warn -> "bg-amber-200"
+              _ -> "bg-white"
+            end
+          ]}
+          style={"width: #{Float.round(min(max(@used, 0), 1) * 100.0, 1)}%"}
+        ></span>
+      </span>
+    </span>
+    """
+  end
+
+  @doc """
+  A machine's disk from its vitals: how full, what is free, and a tone when
+  little is left (`Loopyard.Vitals.disk_tone/1`).
+  """
+  def disk(%{disk_total_kb: total, disk_free_kb: free} = v)
+      when is_integer(total) and total > 0 and is_integer(free) do
+    %{
+      total_kb: total,
+      free_kb: free,
+      used: Loopyard.Vitals.disk_used(v),
+      tone: Loopyard.Vitals.disk_tone(v)
+    }
+  end
+
+  def disk(_), do: nil
 
   attr :id, :string, required: true
   attr :to, :string, required: true
@@ -613,7 +684,7 @@ defmodule LoopyardWeb.UI.Home do
           gb: is_number(total) && round(total / 1_048_576),
           mem:
             is_number(v[:mem_used_kb]) && is_number(total) && total > 0 && v[:mem_used_kb] / total,
-          disk: Loopyard.Vitals.disk_used(v)
+          disk: disk(v)
         }
       end
 
@@ -678,8 +749,10 @@ defmodule LoopyardWeb.UI.Home do
               <span class={quiet_class()}>·</span>
               Memory {if chip.mem, do: "#{round(chip.mem * 100)}%", else: "–"}
               <span class={quiet_class()}>·</span>
-              <span class={disk_tone(chip.disk)}>
-                Disk {if chip.disk, do: "#{round(chip.disk * 100)}%", else: "–"}
+              <span class={
+                chip.disk && chip.disk.tone && ["font-semibold", tone_class(chip.disk.tone)]
+              }>
+                Disk {if chip.disk, do: "#{storage(chip.disk.free_kb)} free", else: "–"}
               </span>
             </span>
             <span :if={!chip.on} class={["mt-2 block text-meta", tone_class(:bad)]}>Not attached</span>
@@ -696,11 +769,6 @@ defmodule LoopyardWeb.UI.Home do
   defp cols(n) when n <= 16, do: "grid-cols-4"
   defp cols(n) when n <= 25, do: "grid-cols-5"
   defp cols(_), do: "grid-cols-8"
-
-  # A disk is only coloured once it is nearly full: calm until it matters.
-  defp disk_tone(share) when is_number(share) and share >= 0.95, do: tone_class(:bad)
-  defp disk_tone(share) when is_number(share) and share >= 0.9, do: tone_class(:warn)
-  defp disk_tone(_share), do: nil
 
   defp busy_tone(share) when share >= 0.95, do: :bad
   defp busy_tone(share) when share >= 0.8, do: :warn

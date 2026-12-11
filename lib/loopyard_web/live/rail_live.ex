@@ -74,7 +74,26 @@ defmodule LoopyardWeb.RailLive do
         m -> m
       end
 
-    assign(socket, machine: machine)
+    assign(socket, machine: machine, disk: short_disk())
+  end
+
+  # The machine whose disk is lowest, when it is low: `{name, disk}`. A full
+  # disk stops every agent on it, so the column says so.
+  defp short_disk do
+    Loopyard.Vitals.machines()
+    |> Enum.map(fn v -> {v.id, LoopyardWeb.UI.Home.disk(v)} end)
+    |> Enum.filter(fn {_, d} -> d && d.tone end)
+    |> Enum.sort_by(fn {_, d} -> d.free_kb end)
+    |> Enum.map(fn {id, d} ->
+      name =
+        case Loopyard.Machines.get(id) do
+          %{name: name} when is_binary(name) and name != "" -> name
+          _ -> id
+        end
+
+      {name, d}
+    end)
+    |> List.first()
   end
 
   # A change worth hearing is sent to the browser, which plays it if sound is
@@ -156,6 +175,7 @@ defmodule LoopyardWeb.RailLive do
         statuses={@statuses}
         accounts={@accounts}
         name={@name}
+        disk={assigns[:disk]}
         on={@current == nil and @active not in [nil, "new"]}
         beside={@current != nil and not @pane}
       />

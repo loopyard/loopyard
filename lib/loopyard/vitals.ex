@@ -70,6 +70,26 @@ defmodule Loopyard.Vitals do
 
   def disk_used(_vitals), do: nil
 
+  @low_disk_kb 50 * 1_048_576
+  @full_disk_kb 20 * 1_048_576
+
+  @doc """
+  Whether a machine's disk is running out: `:bad` under 20 GB free, `:warn`
+  under 50 GB, otherwise nil. Judged by what is free, not by share: a few
+  percent of a large disk is still plenty (94% of 1.8 TB leaves 110 GB), and
+  a few gigabytes are not, however large the disk.
+  """
+  def disk_tone(%{disk_total_kb: total, disk_free_kb: free})
+      when is_number(total) and total > 0 and is_number(free) do
+    cond do
+      free < @full_disk_kb -> :bad
+      free < @low_disk_kb -> :warn
+      true -> nil
+    end
+  end
+
+  def disk_tone(_vitals), do: nil
+
   @doc "Every machine that has reported."
   def machines do
     for {{:machine, _id}, machine} <- :ets.tab2list(@table), do: machine
