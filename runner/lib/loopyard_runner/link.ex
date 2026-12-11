@@ -142,6 +142,9 @@ defmodule LoopyardRunner.Link do
         # The ports open now, for a mothership that has just started or that
         # missed what was said while the link was down.
         |> send_term({:ports, Ports.rows()})
+        # Proposals still waiting for the person, for a mothership that has
+        # just started (it keeps none) or missed one while the link was down.
+        |> then(&Enum.reduce(Ports.proposals(), &1, fn p, st -> send_term(st, p) end))
 
       {:error, conn, _reason} ->
         retry(%{state | conn: conn}, refused(state.status))
@@ -218,6 +221,11 @@ defmodule LoopyardRunner.Link do
 
   defp act({:port_ready, id, port, urls}, state) do
     Ports.ready(id, port, urls)
+    state
+  end
+
+  defp act({:proposed, id, ref, reply}, state) do
+    Ports.proposed(id, ref, reply)
     state
   end
 

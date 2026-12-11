@@ -145,7 +145,7 @@ defmodule Loopyard.PortsTest do
              }
            } = Jason.decode!(json)
 
-    assert "--allowedTools=mcp__loopyard__open_port,mcp__loopyard__close_port,mcp__loopyard__list_ports" in spec.args
+    assert "--allowedTools=mcp__loopyard__open_port,mcp__loopyard__close_port,mcp__loopyard__list_ports,mcp__loopyard__list_actions,mcp__loopyard__do_action,mcp__loopyard__confirm" in spec.args
     assert List.last(spec.args) =~ "open_port"
 
     # An older runner says nothing about tools, and nothing is added.

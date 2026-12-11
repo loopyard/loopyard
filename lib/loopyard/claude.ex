@@ -27,7 +27,12 @@ defmodule Loopyard.Claude do
 
   # Said too when the runner gives the agent its Loopyard tools.
   @ports_brief " If you start a dev server or anything else that listens on a port, \
-  register it with Loopyard's open_port tool so the person can open it."
+  register it with Loopyard's open_port tool so the person can open it. To change this \
+  agent in Loopyard (its name, model, effort, group, account), use do_action (list_actions \
+  lists them); never change Loopyard's files or server another way. Before anything \
+  outside Loopyard that reaches other people or cannot be undone (a deploy, a push, \
+  publishing, deleting), ask with Loopyard's confirm tool and do it only if approved. \
+  Both wait until the person answers."
 
   # Said too when the runner keeps what the person attaches.
   defp files_brief(dir),
@@ -37,7 +42,14 @@ defmodule Loopyard.Claude do
         ", and the message says under which name. Look there when they " <>
         "mean a file from an earlier message, or when you need one as a file."
 
-  @tools ~w(mcp__loopyard__open_port mcp__loopyard__close_port mcp__loopyard__list_ports)
+  # Allowed without Claude Code's own prompt: do_action and confirm are the
+  # person's approval already, shown by Loopyard.
+  @tools ~w(mcp__loopyard__open_port mcp__loopyard__close_port mcp__loopyard__list_ports
+            mcp__loopyard__list_actions mcp__loopyard__do_action mcp__loopyard__confirm)
+
+  # How long Claude Code lets one Loopyard tool call run: do_action and
+  # confirm wait for the person, who may be away for hours.
+  @tool_wait_ms 24 * 60 * 60 * 1000
 
   @doc """
   What a runner needs to start an agent: the program, its arguments, the
@@ -72,7 +84,10 @@ defmodule Loopyard.Claude do
           model(agent) ++
           effort(agent) ++ tool_args ++ files_args(files) ++ ["--append-system-prompt", brief],
       cwd: expand(agent.folder, home),
-      env: %{"CLAUDE_CODE_OAUTH_TOKEN" => token}
+      env: %{
+        "CLAUDE_CODE_OAUTH_TOKEN" => token,
+        "MCP_TOOL_TIMEOUT" => Integer.to_string(@tool_wait_ms)
+      }
     }
   end
 

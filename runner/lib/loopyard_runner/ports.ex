@@ -17,6 +17,11 @@ defmodule LoopyardRunner.Ports do
   only a port that process registered (`LoopyardRunner.Tunnel` carries it).
   A process has at most 16 ports, a port at most 64 connections at once, and
   a process's ports close when it ends.
+
+  The same socket carries a process's proposals (`propose`): something its
+  Claude asks the person to allow, through the mothership (`Loopyard.Actions`).
+  The asker waits, without limit, until the mothership answers (`proposed`);
+  what is still unanswered is said again after every `hello`.
   """
   use GenServer
   require Logger
@@ -43,6 +48,23 @@ defmodule LoopyardRunner.Ports do
     do: call({:open, proc, port, name, OS.listener(port)}, @answer_ms + 5_000)
 
   def close(proc, port), do: call({:close, proc, port})
+
+  @doc """
+  Ask the mothership on behalf of process `proc` (a plain map), and wait for
+  its answer, however long the person takes: `{:ok, text}` or `{:error, text}`.
+  """
+  def propose(proc, request), do: call({:propose, proc, request}, :infinity)
+
+  @doc "The mothership's answer to a proposal."
+  def proposed(proc, ref, reply), do: GenServer.cast(__MODULE__, {:proposed, proc, ref, reply})
+
+  @doc "Every proposal not yet answered, as `propose` messages, for after `hello`."
+  def proposals do
+    GenServer.call(__MODULE__, :proposals, 2_000)
+  catch
+    :exit, _ -> []
+  end
+
   def list(proc), do: call({:list, proc})
 
   @doc "`{proc, port, info}` for every port, for the mothership after `hello`."
@@ -103,6 +125,8 @@ defmodule LoopyardRunner.Ports do
       ports: %{},
       watched: %{},
       waiting: %{},
+      # Proposals waiting for the mothership: ref => %{proc, request, from}.
+      asks: %{},
       tunnels: %{},
       listener: nil
     }
@@ -170,6 +194,21 @@ defmodule LoopyardRunner.Ports do
     {:reply, {:ok, text}, state}
   end
 
+  def handle_call({:propose, proc, request}, from, state) do
+    if Proc.os_pid(proc) == nil do
+      {:reply, {:error, "That process is not running here."}, state}
+    else
+      ref = Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+      state.sink.({:propose, proc, ref, request})
+      state = watch(state, proc)
+      {:noreply, put_in(state.asks[ref], %{proc: proc, request: request, from: from})}
+    end
+  end
+
+  def handle_call(:proposals, _from, state) do
+    {:reply, for({ref, a} <- state.asks, do: {:propose, a.proc, ref, a.request}), state}
+  end
+
   def handle_call(:rows, _from, state) do
     rows = for {proc, ports} <- state.ports, {port, entry} <- ports, do: {proc, port, entry.info}
     {:reply, rows, state}
@@ -207,6 +246,17 @@ defmodule LoopyardRunner.Ports do
       end
 
     {:noreply, answer(state, proc, port, words(port, answer))}
+  end
+
+  def handle_cast({:proposed, proc, ref, reply}, state) do
+    case state.asks[ref] do
+      %{proc: ^proc, from: from} ->
+        GenServer.reply(from, reply)
+        {:noreply, %{state | asks: Map.delete(state.asks, ref)}}
+
+      _ ->
+        {:noreply, state}
+    end
   end
 
   def handle_cast(:link_down, state) do
@@ -250,7 +300,9 @@ defmodule LoopyardRunner.Ports do
 
   defp drop_proc(state, proc) do
     if ref = state.watched[proc], do: Process.demonitor(ref, [:flush])
-    state = %{state | watched: Map.delete(state.watched, proc)}
+    {gone, asks} = Enum.split_with(state.asks, fn {_ref, a} -> a.proc == proc end)
+    for {_ref, a} <- gone, do: GenServer.reply(a.from, {:error, "The process ended."})
+    state = %{state | watched: Map.delete(state.watched, proc), asks: Map.new(asks)}
 
     state.ports
     |> Map.get(proc, %{})
@@ -360,6 +412,9 @@ defmodule LoopyardRunner.Ports do
       {:list, proc} = r when is_binary(proc) ->
         {:ok, r}
 
+      {:propose, proc, request} = r when is_binary(proc) and is_map(request) ->
+        {:ok, r}
+
       _ ->
         :error
     end
@@ -368,13 +423,11 @@ defmodule LoopyardRunner.Ports do
   end
 
   defp handle(request, peer, owns?) do
-    port = if tuple_size(request) > 2, do: elem(request, 2), else: 1
-
     cond do
       not owns?.(elem(request, 1), peer) ->
-        {:error, "Only the agent's own Claude Code can change its ports."}
+        {:error, "Only the agent's own Claude Code can use its Loopyard tools."}
 
-      port not in 1..65_535 ->
+      elem(request, 0) in [:open, :close] and elem(request, 2) not in 1..65_535 ->
         {:error, "A port is a number from 1 to 65535."}
 
       true ->
@@ -382,6 +435,7 @@ defmodule LoopyardRunner.Ports do
           {:open, proc, port, name} -> open(proc, port, clean(name))
           {:close, proc, port} -> close(proc, port)
           {:list, proc} -> list(proc)
+          {:propose, proc, request} -> propose(proc, request)
         end
     end
   end

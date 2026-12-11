@@ -39,6 +39,8 @@ defmodule Loopyard.Wire do
       that name in that folder. May be said more than once
     * `{:unfile, owner, name}` — remove it; with `nil` for the name, all of
       that owner's files
+    * `{:proposed, proc, ref, {:ok | :error, text}}` — the answer to that
+      process's `propose`: words for the Claude that asked
 
   Runner to mothership:
 
@@ -62,6 +64,11 @@ defmodule Loopyard.Wire do
     * `{:port_opened, proc, port, info}` / `{:port_closed, proc, port}` — a
       process registered a port it serves, or no longer does. `info` is a
       plain map: "name", and "pid" and "command" of what listens there
+    * `{:propose, proc, ref, request}` — that process's Claude asks through
+      its Loopyard tools for something only the person may allow, or wants
+      to know what it may ask for (`Loopyard.Actions`). `request` is a plain
+      map. Said again after every `hello` until it is answered, so the same
+      `ref` may come more than once
 
   Both ways, for a connection carried over the link (`LoopyardRunner.Tunnel`):
 
@@ -75,7 +82,8 @@ defmodule Loopyard.Wire do
   not in its vocabulary), so it keeps working and its processes simply have
   no ports.
 
-  The file messages were added the same way. A runner that keeps files says
+  The file messages were added the same way, and so were `propose` and
+  `proposed`. A runner that keeps files says
   where in its facts ("files"), and the mothership sends none to a runner
   that does not.
 
@@ -161,6 +169,10 @@ defmodule Loopyard.Wire do
       when is_binary(owner) and (is_binary(name) or is_nil(name)),
       do: true
 
+  def from_mothership?({:proposed, proc, ref, {kind, text}})
+      when is_binary(proc) and is_binary(ref) and kind in [:ok, :error] and is_binary(text),
+      do: true
+
   def from_mothership?(term), do: tunnel?(term)
 
   @doc false
@@ -198,6 +210,10 @@ defmodule Loopyard.Wire do
 
   def from_runner?({:port_closed, proc, port}) when is_binary(proc) and is_integer(port),
     do: true
+
+  def from_runner?({:propose, proc, ref, request})
+      when is_binary(proc) and is_binary(ref) and is_map(request),
+      do: plain?(request)
 
   def from_runner?(term), do: tunnel?(term)
 

@@ -29,6 +29,9 @@ defmodule Loopyard.Agent do
     :created_at,
     incarnation: 0,
     archived: false,
+    # Routine changes its Claude proposes (`Loopyard.Actions`) are made
+    # without asking. What is not routine always asks.
+    auto_approve: false,
     # Links that let someone follow this agent without the password:
     # `%{"id" => id, "hash" => sha256 of the token, "at" => ms}`. The token
     # itself is shown once and never kept.
@@ -139,6 +142,13 @@ defmodule Loopyard.Agents do
   @doc "Change an agent's name or group."
   def update(id, attrs),
     do: call(id, {:update, %{name: clean(attrs["name"]), group: clean(attrs["group"])}})
+
+  @doc "Answer a proposal of its Claude's (`Loopyard.Actions`): approved or declined."
+  def decide(id, ref, approved?) when is_boolean(approved?),
+    do: call(id, {:decide, ref, approved?})
+
+  @doc "Whether routine proposals of its Claude's are made without asking."
+  def set_auto_approve(id, on?) when is_boolean(on?), do: call(id, {:auto_approve, on?})
 
   @doc """
   Make a link that lets someone follow this agent: read what it says and

@@ -10,7 +10,11 @@ defmodule LoopyardRunner.MCP do
   over its socket file (`LoopyardRunner.Ports`), which checks that this
   program is part of the process it names. Nothing here keeps state.
 
-  The tools are `open_port`, `close_port` and `list_ports`.
+  The tools are `open_port`, `close_port` and `list_ports`; and
+  `list_actions`, `do_action` and `confirm`, which ask the person through
+  Loopyard and wait for the answer (`Loopyard.Actions` on the mothership).
+  `do_action` and `confirm` are answered in a process of their own, so one
+  waiting for the person holds up no other call.
   """
 
   @version Mix.Project.config()[:version]
@@ -57,6 +61,62 @@ defmodule LoopyardRunner.MCP do
       }
     },
     %{
+      "name" => "list_actions",
+      "description" =>
+        @intro <>
+          "Lists what you can change about this agent in Loopyard (its name, group, model, " <>
+          "effort, account), each with its value now and what it may become. Change one with " <>
+          "do_action.",
+      "inputSchema" => %{"type" => "object", "properties" => %{}}
+    },
+    %{
+      "name" => "do_action",
+      "description" =>
+        @intro <>
+          "Change something about this agent in Loopyard (see list_actions), such as renaming it " <>
+          "when the person asks. The person is shown the change and approves or declines it; " <>
+          "this waits for their answer, which it returns. Never change Loopyard's files or " <>
+          "server any other way.",
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "action" => %{
+            "type" => "string",
+            "description" => "The action, as list_actions names it (\"rename\", \"model\", ...)."
+          },
+          "value" => %{"type" => "string", "description" => "What it becomes."},
+          "why" => %{
+            "type" => "string",
+            "description" => "A few words on why, shown to the person with it."
+          }
+        },
+        "required" => ["action", "value"]
+      }
+    },
+    %{
+      "name" => "confirm",
+      "description" =>
+        @intro <>
+          "Ask the person to approve something you are about to do outside Loopyard before " <>
+          "you do it: deploying, pushing, publishing, deleting, restarting a server, anything " <>
+          "that reaches other people or cannot be undone. They see it and approve or decline; " <>
+          "this waits for their answer. Do it only if the answer is that it was approved. Set " <>
+          "routine only for something small and reversible: the person may have those approved " <>
+          "for them.",
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "what" => %{
+            "type" => "string",
+            "description" => "What you will do, in a short line: \"Push main to GitHub\"."
+          },
+          "why" => %{"type" => "string", "description" => "A few words on why, if not plain."},
+          "routine" => %{"type" => "boolean", "description" => "Small and reversible."}
+        },
+        "required" => ["what"]
+      }
+    },
+    %{
       "name" => "list_ports",
       "description" =>
         @intro <>
@@ -84,18 +144,40 @@ defmodule LoopyardRunner.MCP do
     end
   end
 
-  defp loop(ask, agent) do
+  defp loop(ask, agent, waiting \\ []) do
     case IO.binread(:stdio, :line) do
       line when is_binary(line) ->
-        with {:ok, message} <- decode(line),
-             reply when reply != nil <- handle(message, &ask.({&1, agent})) do
-          IO.binwrite(:stdio, JSON.encode!(reply) <> "\n")
+        case decode(line) do
+          # A proposal waits for the person: in a process of its own, so
+          # nothing else waits behind it. One write is one line, whole.
+          {:ok, %{"method" => "tools/call", "params" => %{"name" => name}} = message}
+          when name in ["do_action", "confirm"] ->
+            {pid, _ref} = spawn_monitor(fn -> reply(message, ask, agent) end)
+            loop(ask, agent, [pid | waiting])
+
+          {:ok, message} ->
+            reply(message, ask, agent)
+            loop(ask, agent, waiting)
+
+          _ ->
+            loop(ask, agent, waiting)
         end
 
-        loop(ask, agent)
-
       _eof ->
+        # What is still waiting is answered before this ends.
+        for pid <- waiting do
+          receive do
+            {:DOWN, _, :process, ^pid, _} -> :ok
+          end
+        end
+
         :ok
+    end
+  end
+
+  defp reply(message, ask, agent) do
+    with reply when reply != nil <- handle(message, &ask.({&1, agent})) do
+      IO.binwrite(:stdio, JSON.encode!(reply) <> "\n")
     end
   end
 
@@ -108,7 +190,8 @@ defmodule LoopyardRunner.MCP do
 
   @doc """
   The answer to one JSON-RPC message, or nil for a notification. `ask` is
-  given `{:open, port, name}`, `{:close, port}` or `{:list}` and answers
+  given `{:open, port, name}`, `{:close, port}`, `{:list}` or
+  `{:propose, request}` and answers
   `{:ok, text}` or `{:error, text}`.
   """
   def handle(%{"id" => id, "method" => method} = message, ask) do
@@ -130,7 +213,9 @@ defmodule LoopyardRunner.MCP do
       "serverInfo" => %{"name" => "loopyard", "version" => @version},
       "instructions" =>
         "You are running under Loopyard. When you start a dev server or anything else that " <>
-          "listens on a port, register it with open_port so the person can open it from Loopyard."
+          "listens on a port, register it with open_port so the person can open it from Loopyard. " <>
+          "Change this agent in Loopyard only with do_action, and ask with confirm before " <>
+          "anything that reaches other people or cannot be undone."
     }
   end
 
@@ -143,6 +228,9 @@ defmodule LoopyardRunner.MCP do
     reply =
       case {name, args["port"]} do
         {"list_ports", _} -> ask.({:list})
+        {"list_actions", _} -> ask.({:propose, %{"kind" => "list"}})
+        {"do_action", _} -> ask.({:propose, action(args)})
+        {"confirm", _} -> ask.({:propose, confirm(args)})
         {_, port} when not is_integer(port) or port < 1 or port > 65_535 -> port_error()
         {"open_port", port} -> ask.({:open, port, name(args["name"])})
         {"close_port", port} -> ask.({:close, port})
@@ -160,6 +248,27 @@ defmodule LoopyardRunner.MCP do
 
   defp answer(method, _params, _ask), do: {:error, -32_601, "Method not found: #{method}"}
 
+  defp action(args) do
+    %{
+      "kind" => "do",
+      "action" => text(args["action"], 40),
+      "value" => text(args["value"], 200),
+      "why" => text(args["why"], 300)
+    }
+  end
+
+  defp confirm(args) do
+    %{
+      "kind" => "confirm",
+      "what" => text(args["what"], 200),
+      "why" => text(args["why"], 300),
+      "routine" => args["routine"] == true
+    }
+  end
+
+  defp text(value, max) when is_binary(value), do: String.slice(value, 0, max)
+  defp text(_value, _max), do: nil
+
   defp port_error, do: {:error, "port must be a whole number from 1 to 65535."}
 
   defp name(name) when is_binary(name), do: name
@@ -172,12 +281,16 @@ defmodule LoopyardRunner.MCP do
         {:open, port, name} -> {:open, agent, port, name}
         {:close, port} -> {:close, agent, port}
         {:list} -> {:list, agent}
+        {:propose, request} -> {:propose, agent, request}
       end
+
+    # A proposal waits for the person, as long as they take.
+    wait = if elem(term, 0) == :propose, do: :infinity, else: 30_000
 
     with {:ok, conn} <-
            :gen_tcp.connect({:local, socket}, 0, [:binary, active: false, packet: 4], 5_000),
          :ok <- :gen_tcp.send(conn, :erlang.term_to_binary(term)),
-         {:ok, bin} <- :gen_tcp.recv(conn, 0, 30_000) do
+         {:ok, bin} <- :gen_tcp.recv(conn, 0, wait) do
       :gen_tcp.close(conn)
 
       case :erlang.binary_to_term(bin, [:safe]) do
@@ -186,8 +299,7 @@ defmodule LoopyardRunner.MCP do
       end
     else
       _ ->
-        {:error,
-         "Loopyard's runner on this machine is not answering, so the port was not registered."}
+        {:error, "Loopyard's runner on this machine is not answering."}
     end
   end
 end

@@ -19,7 +19,9 @@ defmodule Loopyard.WireTest do
     {:unwelcome, 4},
     {:port_ready, "p1", 3000, ["http://localhost:4100"]},
     {:port_refused, "p1", 3000, "no free port"},
-    {:tcp_open, 17, "p1", 3000}
+    {:tcp_open, 17, "p1", 3000},
+    {:proposed, "p1", "r1", {:ok, "Done: Name Bugs → Design."}},
+    {:proposed, "p1", "r1", {:error, "Stopped."}}
   ]
 
   @to_mothership [
@@ -35,7 +37,8 @@ defmodule Loopyard.WireTest do
     {:vitals, %{"load" => [0.5, 0.4, 0.3], "procs" => [%{"id" => "p1", "exited" => false}]}},
     {:ports, [{"p1", 3000, %{"name" => "web", "pid" => 4243, "command" => "node"}}]},
     {:port_opened, "p1", 3000, %{"name" => "web"}},
-    {:port_closed, "p1", 3000}
+    {:port_closed, "p1", 3000},
+    {:propose, "p1", "r1", %{"kind" => "do", "action" => "rename", "value" => "Design"}}
   ]
 
   # A connection carried over the link sounds the same from either end.
@@ -61,6 +64,9 @@ defmodule Loopyard.WireTest do
 
     assert :error ==
              Wire.decode_from_runner(Wire.encode({:port_opened, "p", 1, %{"x" => self()}}))
+
+    assert :error == Wire.decode_from_runner(Wire.encode({:propose, "p", "r", %{"x" => self()}}))
+    assert :error == Wire.decode_from_mothership(Wire.encode({:proposed, "p", "r", {:maybe, "x"}}))
   end
 
   test "a message is refused in the wrong direction" do

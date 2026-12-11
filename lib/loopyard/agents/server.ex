@@ -97,6 +97,10 @@ defmodule Loopyard.Agents.Server do
       online: Machines.attached?(agent.machine_id),
       away: nil,
       requests: %{},
+      # What its Claude asked the person to allow and is waiting on
+      # (`Loopyard.Actions`): ref => %{proc, plan}. Kept only here: the
+      # runner says each again after it reconnects, until it is answered.
+      proposals: %{},
       models: [],
       model_now: model,
       # The effort Claude says is in force, once it has been asked.
@@ -268,7 +272,32 @@ defmodule Loopyard.Agents.Server do
   end
 
   def handle_call(:interrupt, _from, state),
-    do: {:reply, :ok, state |> ask("interrupt", %{}, :interrupt) |> publish()}
+    do:
+      {:reply, :ok,
+       state |> ask("interrupt", %{}, :interrupt) |> drop_proposals("Stopped.") |> publish()}
+
+  def handle_call({:decide, ref, approved?}, _from, state) do
+    case Map.pop(state.proposals, ref) do
+      {nil, _} ->
+        {:reply, {:error, "That is no longer waiting for an answer."}, state}
+
+      {%{proc: proc, plan: plan}, rest} ->
+        state = %{state | proposals: rest}
+        {state, reply} = if approved?, do: carry_out(state, plan), else: {state, {:ok, false}}
+
+        told =
+          case reply do
+            {:ok, done?} -> {:ok, Loopyard.Actions.told(plan, done?)}
+            {:error, why} -> {:error, "It was approved but could not be done: #{why}"}
+          end
+
+        send_runner(state, {:proposed, proc, ref, told})
+        {:reply, :ok, publish(state, true)}
+    end
+  end
+
+  def handle_call({:auto_approve, on?}, _from, state),
+    do: {:reply, :ok, publish(save(state, %{state.agent | auto_approve: on?}), true)}
 
   def handle_call({:rewind_scope, n}, _from, state), do: {:reply, rewind_scope(state, n), state}
 
@@ -509,7 +538,54 @@ defmodule Loopyard.Agents.Server do
 
   def handle_cast({:runner, {:exited, proc, seq, status, tail}}, %{proc: proc} = state) do
     send_runner(state, {:ack, proc, seq})
-    {:noreply, state |> exited(status, tail) |> publish()}
+    {:noreply, state |> exited(status, tail) |> drop_proposals(nil) |> publish()}
+  end
+
+  # Its Claude asks, through its Loopyard tools, what it may change or for
+  # the person to allow something (`Loopyard.Actions`). Said again after the
+  # runner reconnects: a ref already held is not asked twice.
+  def handle_cast({:runner, {:propose, proc, ref, request}}, %{proc: proc} = state) do
+    cond do
+      Map.has_key?(state.proposals, ref) ->
+        {:noreply, state}
+
+      request["kind"] == "list" ->
+        send_runner(
+          state,
+          {:proposed, proc, ref, {:ok, Loopyard.Actions.describe(state.agent, state.models)}}
+        )
+
+        {:noreply, state}
+
+      true ->
+        case Loopyard.Actions.plan(state.agent, request, state.models) do
+          {:error, why} ->
+            send_runner(state, {:proposed, proc, ref, {:error, why}})
+            {:noreply, state}
+
+          {:ok, %{routine: true} = plan} when state.agent.auto_approve ->
+            {state, reply} = carry_out(state, plan)
+
+            told =
+              case reply do
+                {:ok, done?} -> {:ok, Loopyard.Actions.told(plan, done?)}
+                {:error, why} -> {:error, why}
+              end
+
+            send_runner(state, {:proposed, proc, ref, told})
+            {:noreply, publish(state, true)}
+
+          {:ok, plan} ->
+            plan = Map.put(plan, :at, Loopyard.now())
+            state = %{state | proposals: Map.put(state.proposals, ref, %{proc: proc, plan: plan})}
+            {:noreply, publish(state, true)}
+        end
+    end
+  end
+
+  def handle_cast({:runner, {:propose, proc, ref, _request}}, state) do
+    send_runner(state, {:proposed, proc, ref, {:error, "That process is not this agent's own."}})
+    {:noreply, state}
   end
 
   def handle_cast({:runner, {:gone, proc}}, %{proc: proc} = state),
@@ -950,6 +1026,39 @@ defmodule Loopyard.Agents.Server do
 
   defp send_runner(state, term), do: Machines.send_to(state.agent.machine_id, term)
 
+  # What an approved proposal changes, done the way the settings column does
+  # it: `{state, {:ok, true}}`, or `{state, {:error, why}}`. A confirm changes
+  # nothing here; its agent does the thing.
+  defp carry_out(state, %{change: nil}), do: {state, {:ok, true}}
+
+  defp carry_out(state, %{change: {:update, fields}}),
+    do: done(handle_call({:update, fields}, nil, state))
+
+  defp carry_out(state, %{change: {:model, model}}),
+    do: done(handle_call({:model, model}, nil, state))
+
+  defp carry_out(state, %{change: {:effort, effort}}),
+    do: done(handle_call({:effort, effort}, nil, state))
+
+  defp carry_out(state, %{change: {:move, to}}),
+    do: done(handle_call({:move, to, :drain}, nil, state))
+
+  defp done({:reply, :ok, state}), do: {state, {:ok, true}}
+  defp done({:reply, {:error, why}, state}), do: {state, {:error, why}}
+
+  # The proposals waiting end with the process, or when the person stops the
+  # agent; its Claude is told, if it is still there to hear.
+  defp drop_proposals(%{proposals: proposals} = state, _why) when proposals == %{}, do: state
+
+  defp drop_proposals(state, why) do
+    if why do
+      for {ref, %{proc: proc}} <- state.proposals,
+          do: send_runner(state, {:proposed, proc, ref, {:error, why}})
+    end
+
+    %{state | proposals: %{}}
+  end
+
   # --- the process ---
 
   defp maybe_start(%{proc: nil, phase: :idle, move: nil} = state),
@@ -1247,8 +1356,16 @@ defmodule Loopyard.Agents.Server do
       effort_now: state.effort_now,
       # What each finished turn cost, newest first (`Loopyard.Claude.Reader`).
       spent: spent_now(state),
-      going: Reader.going(state.reader)
+      going: Reader.going(state.reader),
+      proposals: proposals(state)
     }
+
+  # What waits on the person, oldest first, for the screens.
+  defp proposals(state) do
+    state.proposals
+    |> Enum.map(fn {ref, %{plan: plan}} -> Map.put(Map.delete(plan, :change), :ref, ref) end)
+    |> Enum.sort_by(& &1.at)
+  end
 
   # The turn going now counts too, by its tokens so far, so the figure moves
   # while Claude works; what it cost comes with its result.
@@ -1270,7 +1387,7 @@ defmodule Loopyard.Agents.Server do
   defp status(state) do
     %{
       phase: state.phase,
-      waiting: MapSet.size(state.reader.asks) > 0,
+      waiting: MapSet.size(state.reader.asks) > 0 or state.proposals != %{},
       # Refused for a plan's limit and not past its reset.
       limited: limited(state.reader.limited),
       online: state.online,

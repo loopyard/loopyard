@@ -431,6 +431,7 @@ defmodule LoopyardWeb.AgentLive do
       model_now: view.model_now,
       effort_now: view[:effort_now],
       going: view.going,
+      proposals: view[:proposals] || [],
       spent: view.spent,
       # A window left open says what its agent is doing in its tab.
       page_title: "#{view.agent.name} · #{view.status |> status_words() |> elem(0)}"
@@ -728,6 +729,17 @@ defmodule LoopyardWeb.AgentLive do
 
   def handle_event("effort", %{"effort" => effort}, socket),
     do: act(assign(socket, editing: nil), Agents.set_effort(socket.assigns.id, effort))
+
+  def handle_event("decide", %{"ref" => ref, "answer" => answer}, socket)
+      when answer in ["yes", "no"],
+      do: act(socket, Agents.decide(socket.assigns.id, ref, answer == "yes"))
+
+  def handle_event("auto_approve", %{"auto" => auto}, socket),
+    do:
+      act(
+        assign(socket, editing: nil),
+        Agents.set_auto_approve(socket.assigns.id, auto == "true")
+      )
 
   def handle_event("rename", params, socket),
     do: act(assign(socket, editing: nil), Agents.update(socket.assigns.id, params))
@@ -1146,13 +1158,17 @@ defmodule LoopyardWeb.AgentLive do
       write in, so dictation stays with the window that has one. --%>
       <:foot :if={not @alone}>
         <.asks :if={assigns[:asks] not in [nil, []] and not @alone} asks={@asks} id={@id} />
+        <%!-- What Claude waits on the person to allow takes the box's place
+        until it is answered: Claude is paused on it, and nothing else here
+        moves it on. The draft stays in the box, hidden. --%>
+        <.proposals :if={assigns[:proposals] not in [nil, []]} proposals={@proposals} />
         <form
           id="composer"
           phx-hook="Composer"
           phx-change="validate"
           phx-submit="send"
           data-agent={@id}
-          class="pb-box"
+          class={["pb-box", assigns[:proposals] not in [nil, []] && "hidden"]}
         >
           <%!-- The stamp a send goes with (app.js): sent again after a reload,
           the same message goes once. --%>
@@ -1449,6 +1465,56 @@ defmodule LoopyardWeb.AgentLive do
       _other, socket ->
         socket
     end)
+  end
+
+  attr :proposals, :list, required: true
+
+  # One card for each thing Claude asked to do (`Loopyard.Actions`), oldest
+  # first: what, as before → after, why, and the two answers. Answering one
+  # lets Claude go on.
+  defp proposals(assigns) do
+    ~H"""
+    <section id="proposals" aria-label="Waiting on you" class="pb-box">
+      <div class="mx-auto w-full max-w-3xl space-y-3 px-4 md:px-6">
+        <div
+          :for={p <- @proposals}
+          id={"proposal-" <> p.ref}
+          data-proposal
+          class="rounded-4xl bg-white p-5 shadow-md md:-mx-4 dark:bg-brand-ink-raised"
+        >
+          <p class={["text-meta font-semibold", tone_class(:ask)]}>
+            {if p.routine, do: "Claude asks", else: "Needs your approval"}
+          </p>
+          <p class="pt-1 text-lead font-medium">{p.title}</p>
+          <dl :if={p.rows != []} class="space-y-1 pt-2 text-body">
+            <div :for={{label, from, to} <- p.rows} class="flex gap-3">
+              <dt class={["w-20 flex-none", quiet_class()]}>{label}</dt>
+              <dd class="min-w-0 flex-1">
+                <span class={quiet_class()}>{from}</span>
+                <span aria-hidden="true" class={faint_class()}> → </span>
+                <span class="sr-only">becomes</span>
+                <span class="font-medium">{to}</span>
+              </dd>
+            </div>
+          </dl>
+          <p :if={p.why} class={["pt-2 text-body", quiet_class()]}>{p.why}</p>
+          <div class="flex flex-wrap gap-2 pt-4">
+            <.button
+              kind={:primary}
+              phx-click="decide"
+              phx-value-ref={p.ref}
+              phx-value-answer="yes"
+            >
+              Approve
+            </.button>
+            <.button phx-click="decide" phx-value-ref={p.ref} phx-value-answer="no">
+              Not now
+            </.button>
+          </div>
+        </div>
+      </div>
+    </section>
+    """
   end
 
   attr :asks, :list, required: true
@@ -2066,6 +2132,26 @@ defmodule LoopyardWeb.AgentLive do
                 name="open"
                 value={to_string(@open)}
                 options={[{"Folded", "false"}, {"Always shown", "true"}]}
+              />
+            </form>
+          </.setting>
+          <.setting
+            row="approve"
+            label="Changes it asks for"
+            value={if @agent.auto_approve, do: "Routine ones made", else: "Ask me"}
+            editing={@editing}
+            at={@at}
+          >
+            <.note small class="pb-3">
+              Claude can ask to change this agent (its name, model, effort, group, account) and to do things outside Loopyard, such as a deploy. You approve each, and it waits until you do. Routine changes can be made without asking; anything else always asks.
+            </.note>
+            <form id={"auto-approve-" <> @at} phx-change="auto_approve">
+              <.choice
+                quiet
+                label="Changes Claude asks for"
+                name="auto"
+                value={to_string(@agent.auto_approve == true)}
+                options={[{"Ask me", "false"}, {"Make routine ones", "true"}]}
               />
             </form>
           </.setting>

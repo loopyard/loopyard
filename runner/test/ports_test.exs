@@ -65,7 +65,7 @@ defmodule LoopyardRunner.PortsTest do
 
   defp text(reply), do: get_in(reply, ["result", "content", Access.at(0), "text"])
 
-  test "the MCP mode says what it is and lists its three tools" do
+  test "the MCP mode says what it is and lists its tools" do
     ask = fn _ -> flunk("nothing should be asked") end
 
     init =
@@ -85,7 +85,10 @@ defmodule LoopyardRunner.PortsTest do
     assert MCP.handle(%{"jsonrpc" => "2.0", "method" => "notifications/initialized"}, ask) == nil
 
     tools = MCP.handle(%{"jsonrpc" => "2.0", "id" => 2, "method" => "tools/list"}, ask)
-    assert Enum.map(tools["result"]["tools"], & &1["name"]) == ~w(open_port close_port list_ports)
+
+    assert Enum.map(tools["result"]["tools"], & &1["name"]) ==
+             ~w(open_port close_port list_actions do_action confirm list_ports)
+
     assert hd(tools["result"]["tools"])["description"] =~ "running under Loopyard"
 
     bad = MCP.handle(call(3, "open_port", %{"port" => 70_000}), ask)
@@ -123,6 +126,54 @@ defmodule LoopyardRunner.PortsTest do
     assert_receive {:sent, {:port_closed, ^agent, 4567}}
     assert again["result"]["isError"]
     assert Ports.rows() == []
+  end
+
+  test "a proposal waits for the mothership's answer, holding up nothing else", ctx do
+    ports(ctx, owns?: fn _proc, _peer -> true end)
+    agent = agent(ctx)
+
+    session =
+      mcp(ctx, agent, [
+        call(1, "do_action", %{"action" => "rename", "value" => "Design", "why" => "asked"}),
+        call(2, "list_ports", %{})
+      ])
+
+    assert_receive {:sent,
+                    {:propose, ^agent, ref,
+                     %{
+                       "kind" => "do",
+                       "action" => "rename",
+                       "value" => "Design",
+                       "why" => "asked"
+                     }}},
+                   5_000
+
+    # Unanswered, it is said again after the next hello.
+    assert [{:propose, ^agent, ^ref, %{"action" => "rename"}}] = Ports.proposals()
+
+    # The person answers; the mothership says so.
+    Ports.proposed(agent, ref, {:ok, "Done: Name Bugs to Design."})
+    [listed, done] = replies(session)
+
+    # The list was answered first: it did not wait behind the proposal.
+    assert listed["id"] == 2
+    assert done["id"] == 1 and text(done) == "Done: Name Bugs to Design."
+    assert Ports.proposals() == []
+  end
+
+  test "a proposal ends with its process", ctx do
+    ports(ctx, owns?: fn _proc, _peer -> true end)
+    agent = agent(ctx)
+    session = mcp(ctx, agent, [call(1, "confirm", %{"what" => "Push main"})])
+
+    assert_receive {:sent,
+                    {:propose, ^agent, _ref,
+                     %{"kind" => "confirm", "what" => "Push main", "routine" => false}}},
+                   5_000
+
+    Ports.proc_ended(agent)
+    [ended] = replies(session)
+    assert ended["result"]["isError"] and text(ended) =~ "ended"
   end
 
   test "only the agent's own process may register its ports", ctx do
