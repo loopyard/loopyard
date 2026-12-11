@@ -28,11 +28,23 @@ export PATH=$(echo $PATH | tr : '\n' | grep -v .local/share/loopyard | paste -sd
 
 ```bash
 MIX_ENV=prod mix package
-cp dist/loopyard-macos-arm64 ~/.local/bin/loopyard
-kill $(lsof -tiTCP:4040 -sTCP:LISTEN); sleep 2
+cp dist/loopyard-macos-arm64 ~/.local/bin/loopyard.new
+~/.local/bin/loopyard server stop; sleep 2      # the old program stops the old server
+mv ~/.local/bin/loopyard.new ~/.local/bin/loopyard
 nohup ~/.local/bin/loopyard --lan > /tmp/loopyard-4040.log 2>&1 &
-curl -s -o /dev/null -w '%{http_code}\n' http://localhost:4040/   # 302
+sleep 15; curl -s -o /dev/null -w '%{http_code}\n' http://localhost:4040/   # 302
+grep relay: /tmp/loopyard-4040.log | tail -1                                 # reachable at https://….loopyard.link
+tail -1 ~/.loopyard2/runner.log                                              # attached
 ```
+
+- Tell the other sessions when main moves (`ListAgents`, `SendMessage`): a
+  deploy from a branch without the newest main takes that work off :4040.
+- Devices stay signed in across a restart, and remote access comes back by
+  itself. If the owner is ever shut out, the way in is theirs to run at the
+  Mac: `loopyard open`. Never open the links the server prints at start.
+- The program from before device sign-in is
+  `~/.local/bin/loopyard.bak-before-remote-access`: leave it. Putting it
+  back and restarting undoes that change (the records it added are ignored).
 
 - Restarting does not stop agents: they live under the runner and the
   server picks them up again from `~/.loopyard2/agents/<id>/log.jsonl`.
@@ -56,6 +68,31 @@ R=$HOME/.ly-rewind
 
 Its agents are under `$R/state/agents/<id>/`. Register the port with
 Loopyard's `open_port` tool if the owner should open it.
+
+To sign in to it (it is yours, so its links are yours to open):
+
+```bash
+./dist/loopyard-macos-arm64 server link --home $R/state --port 4143   # prints a one-time link
+```
+
+`open` instead of `server link` would bring up the owner's own browser.
+Two Loopyards opened as `localhost` in one browser share a cookie
+(`_loopyard2`; cookies ignore the port) and sign each other out: use a
+browser of your own (`agent-browser --session …`) for the demo, and never
+the owner's.
+
+## The relay (remote access)
+
+The relay is `~/Projects/loopyard/relay` (private, closed source; deployed
+on Fly as `loopyard-relay`, `bin/deploy`). A server is let in by the pin of
+its key, which it prints at start and in its log when refused:
+
+```bash
+fly ssh console -a loopyard-relay -C "mix relay.grant sha256//…= 'a note'"
+```
+
+It attaches within a few seconds. `mix relay.granted` lists, `mix
+relay.revoke` takes one off. Changing the relay is outward: ask first.
 
 ## Taking a new Hyperkit
 

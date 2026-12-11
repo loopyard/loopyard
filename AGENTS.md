@@ -24,6 +24,23 @@ Several sessions work here at once, each in a worktree under
    compare with what you are about to change.
 5. Read `plans/` for work agreed but not built.
 
+## Getting in
+
+There are no passwords. A person is the devices they are signed in on
+(`Loopyard.People`); a device gets in by a one-time link or by being allowed
+from one already signed in. `plans/getting-in.md` maps every flow, its
+words and its ways out: read it before touching one.
+
+- The way back in, always, is `loopyard open` typed on the server's own
+  machine. It is the owner's to run: never open or redeem a sign-in link the
+  server prints, on :4040 or anywhere the owner uses.
+- A page test signs in with `Loopyard.TestSession.conn(build_conn())`, and
+  a page has `@person` and `@device` as well as `@me` (`LoopyardWeb.Me`).
+- Remote access goes through a relay that is closed source
+  (`~/Projects/loopyard/relay`, private). Only its client is here
+  (`packages/relay`). Never copy the relay's server into this repository,
+  and never push the old `remote-access` branch: its history has it.
+
 ## Skills (in `.claude/skills/`)
 
 | skill | load before |
@@ -31,6 +48,7 @@ Several sessions work here at once, each in a worktree under
 | `ui-build`, `ui-rhythm` | any markup or Tailwind |
 | `loopyard-chat-page` | the agent page: conversation, box, turn bar, pictures, Scroll/Composer hooks |
 | `loopyard-verify` | saying a page change works; diagnosing what an agent's screens showed |
+| `flow-walk` | a getting-in flow: setup, sign-in, Add a device, invitations, joining a machine |
 | `loopyard-ship` | deploying :4040, the demo server, a Hyperkit release, a TestFlight build |
 
 Hyperkit has its own (`~/Projects/hyperkit-split/skills/`): load
