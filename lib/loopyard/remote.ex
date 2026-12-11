@@ -41,8 +41,32 @@ defmodule Loopyard.Remote do
 
   def subscribe, do: Loopyard.subscribe(@topic)
 
-  @doc "The gateway used unless another is named: `%{relay: \"host:port\", key:}`."
-  def gateway, do: %{relay: @gateway, key: @gateway_key}
+  @doc """
+  The gateway used unless another is named: `%{relay: "host:port", key:,
+  shop:}`. The shop is where a place on it is paid for and checked.
+  """
+  def gateway,
+    do:
+      Application.get_env(:loopyard, :gateway, %{
+        relay: @gateway,
+        key: @gateway_key,
+        shop: "https://loopyard.ai"
+      })
+
+  @doc """
+  What a place on Loopyard's relay is sold as in the App Store: the product
+  ids the app is asked about. The relay knows the same ones.
+  """
+  def plans, do: ~w(ai.loopyard.app.remote.monthly ai.loopyard.app.remote.yearly)
+
+  @doc "Whether `config` (as `config/0` gives it) is Loopyard's own relay, the one that is sold."
+  def gateway?(nil), do: false
+
+  def gateway?(config) do
+    {host, port} = config[:relay]
+    own = gateway()
+    "#{host}:#{port}" == own.relay and config[:relay_key] in [nil, own.key]
+  end
 
   @doc "`%{up:, origin:, error:}`, or nil when this server uses no relay."
   def status do
@@ -98,6 +122,64 @@ defmodule Loopyard.Remote do
            do: "A relay's address is a name and a port, such as relay.example.com:4444.",
            else: "A name is lower-case letters, digits and hyphens, such as studio."
          )}
+    end
+  end
+
+  @doc """
+  Hand on proof of a subscription to Loopyard's relay: what the App Store
+  signed, as the app gave it to the page. Loopyard's shop (loopyard.ai)
+  checks it and tells the relay this server has a place; nothing here
+  judges it. `:ok`, or `{:error, text}` with the shop's own sentence, or
+  that it could not be reached.
+
+  The receipt is kept, so the page knows there is a subscription to manage
+  and it can be shown again, and it goes to Loopyard's own shop only.
+  """
+  def subscribed(receipt) when is_binary(receipt) and byte_size(receipt) in 100..20_000 do
+    with %{shop: shop} when is_binary(shop) <- gateway(),
+         :ok <- claim(shop, receipt) do
+      Settings.put("remote_receipt", receipt)
+      if Process.whereis(__MODULE__), do: GenServer.call(__MODULE__, :again, 15_000)
+      :ok
+    else
+      {:error, text} -> {:error, text}
+      _ -> {:error, "This relay is not one a subscription is for."}
+    end
+  end
+
+  def subscribed(_receipt), do: {:error, "That is not a receipt."}
+
+  @doc "Whether a receipt is kept (not whether the relay still honours it)."
+  def subscribed?, do: is_binary(Settings.get("remote_receipt"))
+
+  defp claim(shop, receipt) do
+    body = Jason.encode!(%{receipt: receipt, pin: ServerKey.pin()})
+    url = String.to_charlist(shop <> "/commerce/apple/receipts")
+
+    ssl = [
+      verify: :verify_peer,
+      cacerts: :public_key.cacerts_get(),
+      customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]
+    ]
+
+    case :httpc.request(
+           :post,
+           {url, [], ~c"application/json", body},
+           [timeout: 30_000, connect_timeout: 10_000, ssl: ssl],
+           body_format: :binary
+         ) do
+      {:ok, {{_, 200, _}, _, _}} ->
+        :ok
+
+      {:ok, {{_, 422, _}, _, body}} ->
+        case Jason.decode(body) do
+          {:ok, %{"error" => text}} when is_binary(text) -> {:error, text}
+          _ -> {:error, "The App Store's receipt was not accepted."}
+        end
+
+      _ ->
+        {:error,
+         "Loopyard could not be reached to check the purchase. It is tried again when this page is opened."}
     end
   end
 
@@ -197,6 +279,22 @@ defmodule Loopyard.Remote do
     })
 
     state = state |> detach() |> attach(config)
+    Loopyard.broadcast(@topic, :remote)
+    {:reply, :ok, state}
+  end
+
+  # Something changed at the relay in this server's favour: not attached,
+  # it tries again now, not at its next turn.
+  def handle_call(:again, _from, state) do
+    state =
+      case state do
+        %{config: config, status: %{up: false}} when config != nil ->
+          state |> detach() |> attach(config)
+
+        _ ->
+          state
+      end
+
     Loopyard.broadcast(@topic, :remote)
     {:reply, :ok, state}
   end
