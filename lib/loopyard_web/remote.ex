@@ -7,6 +7,14 @@ defmodule LoopyardWeb.Remote do
   """
 
   @doc "At the relay's address, and not the app."
+  @doc """
+  Where a request came from, for a device's record: its address, or
+  `"relay"` when it came through the relay (which hands it over on this
+  machine, so its own address would say nothing).
+  """
+  def from(%Plug.Conn{host: host, remote_ip: ip}),
+    do: if(Loopyard.Remote.relayed?(host), do: "relay", else: ip)
+
   def browser?(%Plug.Conn{host: host} = conn),
     do: Loopyard.Remote.relayed?(host) and not LoopyardWeb.Shell.app?(conn)
 
