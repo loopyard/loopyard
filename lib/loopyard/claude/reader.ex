@@ -277,6 +277,9 @@ defmodule Loopyard.Claude.Reader do
         %{"behavior" => "allow"} ->
           %{status: :allowed}
 
+        %{"behavior" => "deny", "message" => "Replied in a message" <> _} ->
+          %{status: :replied}
+
         %{"behavior" => "deny"} ->
           %{status: :denied}
 

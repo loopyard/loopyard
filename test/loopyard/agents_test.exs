@@ -142,16 +142,18 @@ defmodule Loopyard.AgentsTest do
              items(agent.id, :user)
   end
 
-  test "a message sent while a question waits is the answer to it", ctx do
+  test "a message sent while a question waits lets it go and is read as the reply", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "ask me")
     eventually(fn -> Agents.view(agent.id).status.waiting end, "the agent waiting")
 
     :ok = Agents.send_message(agent.id, "Let's talk about it first")
-    eventually(fn -> "you answered" in said(agent.id) end, "Claude carrying on")
+    eventually(fn -> "you said no" in said(agent.id) end, "Claude carrying on")
 
-    assert [%{status: :answered, answers: %{"Which color?" => "Let's talk about it first"}}] =
-             items(agent.id, :question)
+    # Not copied into each answer: the question says it was answered in a
+    # message, and the message is one of its own.
+    assert [%{status: :replied}] = items(agent.id, :question)
+    assert Enum.any?(items(agent.id, :user), &(&1.text == "Let's talk about it first"))
 
     refute Agents.view(agent.id).status.waiting
   end

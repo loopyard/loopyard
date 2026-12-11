@@ -889,6 +889,22 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(view, "#asks")
   end
 
+  test "a message typed while a question waits is a reply of its own, not every answer",
+       %{conn: conn} = ctx do
+    {_agent, view, _html} = open_agent(conn, ctx)
+
+    say(view, "ask me")
+    shows(view, "Which color?")
+
+    say(view, "purple, and keep it subtle")
+
+    # The question lets go, saying how, and the words are a message of
+    # their own in the conversation (they used to vanish into each answer).
+    shows(view, "Answered in a message.")
+    refute has_element?(view, "form[phx-submit=answer_question]")
+    assert has_element?(view, "#items", "purple, and keep it subtle")
+  end
+
   test "the agent is moved to another account from its panel", %{conn: conn} = ctx do
     {agent, view, _html} = open_agent(conn, ctx)
     say(view, "slow build")

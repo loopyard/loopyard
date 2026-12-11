@@ -1858,7 +1858,7 @@ defmodule LoopyardWeb.AgentLive do
           :for={window <- windows_in_order(@windows)}
           label={first_up(window_name(window.name))}
           used={if Accounts.out?(@account), do: 1.0, else: window.used}
-          figure={"#{percent(window.used)}%"}
+          figure={"#{percent_text(window.used)}%"}
           tone={window_alarm(window)}
           title={until(window.resets_at) && "Resets " <> until(window.resets_at)}
           data-window={window.name}

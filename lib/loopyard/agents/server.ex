@@ -215,38 +215,19 @@ defmodule Loopyard.Agents.Server do
     handle_call({:send, text, images, by}, from, save(state, %{state.agent | rewind_note: nil}))
   end
 
-  def handle_call({:send, text, images, by}, from, state) do
-    case images == [] and text != "" and alive?(state) and open_question(state) do
-      {request_id, questions} ->
-        answers = Map.new(questions, &{&1["question"], text})
-        handle_call({:answer, request_id, {:answers, answers}}, from, state)
+  def handle_call({:send, text, images, by}, _from, state) do
+    # A message typed while Claude waits on its question is a reply in the
+    # person's own words: the question is let go, saying so, and the message
+    # goes in as itself, seen in the conversation and read next. It used to
+    # be taken as the answer to every question at once, and was never seen
+    # as a message (the card closed and the words went into each answer).
+    state =
+      case alive?(state) and open_question(state) do
+        {request_id, _questions} -> tell(state, Claude.deny(request_id, Claude.replied()))
+        _ -> state
+      end
 
-      _ ->
-        extra = by_extra(by)
-
-        # Files that are only saved come last, so the note's names after the
-        # files in the message are those saved-only ones (`Uploads.carried/2`).
-        images = Enum.sort_by(images, &Loopyard.Attachments.saved_only?/1)
-        dir = Uploads.dir(state.agent)
-
-        # With no folder on its machine, a file Claude cannot take inline has
-        # nowhere to go.
-        images =
-          if dir, do: images, else: Enum.reject(images, &Loopyard.Attachments.saved_only?/1)
-
-        saved = Uploads.keep(state.id, dir, images)
-        message = Claude.user(text, images, saved)
-        state = %{state | at: Loopyard.now()}
-
-        # Mid-turn it goes to Claude at once, as Claude Code itself takes a
-        # message typed while it works: Claude reads it at its next step. It
-        # used to be kept here until the turn ended, which made a stack of
-        # waiting messages and a slower answer (Brad, 2026-12-05). What
-        # cannot reach a process (none running, machine away) still waits.
-        state = say(state, message, extra)
-
-        {:reply, :ok, publish(state)}
-    end
+    deliver(text, images, by, state)
   end
 
   # A message still kept here is taken back: it is never sent.
@@ -782,6 +763,34 @@ defmodule Loopyard.Agents.Server do
 
   # Asked of the machines themselves, not of what this server last heard: a
   # link can have dropped a moment ago.
+  # A message from the person, sent: saved, and handed to Claude.
+  defp deliver(text, images, by, state) do
+    extra = by_extra(by)
+
+    # Files that are only saved come last, so the note's names after the
+    # files in the message are those saved-only ones (`Uploads.carried/2`).
+    images = Enum.sort_by(images, &Loopyard.Attachments.saved_only?/1)
+    dir = Uploads.dir(state.agent)
+
+    # With no folder on its machine, a file Claude cannot take inline has
+    # nowhere to go.
+    images =
+      if dir, do: images, else: Enum.reject(images, &Loopyard.Attachments.saved_only?/1)
+
+    saved = Uploads.keep(state.id, dir, images)
+    message = Claude.user(text, images, saved)
+    state = %{state | at: Loopyard.now()}
+
+    # Mid-turn it goes to Claude at once, as Claude Code itself takes a
+    # message typed while it works: Claude reads it at its next step. It
+    # used to be kept here until the turn ended, which made a stack of
+    # waiting messages and a slower answer (Brad, 2026-12-05). What
+    # cannot reach a process (none running, machine away) still waits.
+    state = say(state, message, extra)
+
+    {:reply, :ok, publish(state)}
+  end
+
   defp alive?(state),
     do:
       state.proc != nil and state.phase in [:ready, :working] and

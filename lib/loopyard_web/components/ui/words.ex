@@ -24,12 +24,19 @@ defmodule LoopyardWeb.UI.Words do
   @doc "A share as a whole percent, 0 to 100."
   def percent(used), do: used |> Kernel.*(100) |> round() |> min(100) |> max(0)
 
+  @doc """
+  The same, to be read: a little used is `<1`, never `0`, which would say
+  nothing has been.
+  """
+  def percent_text(used) when is_number(used) and used > 0 and used < 0.005, do: "<1"
+  def percent_text(used), do: Integer.to_string(percent(used))
+
   @doc "An account's fullest limit window, as `74% of the week`, or nil."
   def usage(nil), do: nil
 
   def usage(account) do
     case Loopyard.Accounts.windows(account) do
-      [%{name: name, used: used} | _] -> "#{round(used * 100)}% of #{window_name(name)}"
+      [%{name: name, used: used} | _] -> "#{percent_text(used)}% of #{window_name(name)}"
       [] -> nil
     end
   end

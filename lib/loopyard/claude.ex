@@ -227,6 +227,11 @@ defmodule Loopyard.Claude do
   def allow(request_id, input),
     do: respond(request_id, %{"behavior" => "allow", "updatedInput" => input})
 
+  @doc "What Claude hears when the person answers its question with a message instead."
+  def replied,
+    do:
+      "Replied in a message instead of picking answers. Their message follows: read it as the reply to these questions."
+
   @doc "Refuse a tool call the CLI asked about."
   def deny(request_id, message),
     do: respond(request_id, %{"behavior" => "deny", "message" => message})

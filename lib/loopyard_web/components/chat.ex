@@ -669,6 +669,7 @@ defmodule LoopyardWeb.Chat do
   defp closed(:answered), do: "Answered."
   defp closed(:allowed), do: "Allowed."
   defp closed(:denied), do: "Denied."
+  defp closed(:replied), do: "Answered in a message."
   defp closed(_), do: "No longer waiting."
 
   defp note_tone(:error), do: tone_class(:bad)

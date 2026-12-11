@@ -395,7 +395,7 @@ defmodule LoopyardWeb.UI.Display do
         tone={@fullest && elem(@fullest, 1).used >= Loopyard.Fleet.low() && :warn}
       >
         <%= if @fullest do %>
-          {percent(elem(@fullest, 1).used)}%
+          {percent_text(elem(@fullest, 1).used)}%
         <% else %>
           None yet
         <% end %>
@@ -598,7 +598,7 @@ defmodule LoopyardWeb.UI.Display do
           resets {until(@window.resets_at)}
         </span>
         <span class="w-10 flex-none whitespace-nowrap text-right tabular-nums">
-          {percent(@window.used)}%
+          {percent_text(@window.used)}%
         </span>
       </p>
       <.fill
@@ -659,7 +659,7 @@ defmodule LoopyardWeb.UI.Display do
 
   @doc "How much of the week is used across the accounts, in words, or nil before any is read."
   def week_used(accounts) do
-    if share = week_used_share(accounts), do: "#{percent(share)}% used"
+    if share = week_used_share(accounts), do: "#{percent_text(share)}% used"
   end
 
   @doc """
@@ -853,7 +853,7 @@ defmodule LoopyardWeb.UI.Display do
       role="img"
       aria-label={
         if @left,
-          do: "#{percent(1 - @left)}% of the week used across #{@known} accounts",
+          do: "#{percent_text(1 - @left)}% of the week used across #{@known} accounts",
           else: "Accounts"
       }
     >
@@ -898,7 +898,7 @@ defmodule LoopyardWeb.UI.Display do
     <div class="flex items-center gap-3 px-3">
       <.week_stack accounts={@accounts} class="min-w-0 flex-1" />
       <span class={["whitespace-nowrap text-meta", quiet_class()]}>
-        {if @used, do: "#{percent(@used)}% used", else: "–"}
+        {if @used, do: "#{percent_text(@used)}% used", else: "–"}
       </span>
     </div>
     """
@@ -950,7 +950,7 @@ defmodule LoopyardWeb.UI.Display do
             <span class={["whitespace-nowrap text-meta", part.out && tone_class(:bad)]}>
               {cond do
                 part.out -> "Out"
-                part.used -> "#{percent(part.used)}% used"
+                part.used -> "#{percent_text(part.used)}% used"
                 true -> "Not read"
               end}
             </span>
@@ -1159,7 +1159,7 @@ defmodule LoopyardWeb.UI.Display do
       <:line>{@about}</:line>
       <.reading
         label="Context"
-        value={@used && "#{percent(@used)}%"}
+        value={@used && "#{percent_text(@used)}%"}
         used={@used}
         track
         tone={@used && busy_tone(@used)}
