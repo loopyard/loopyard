@@ -283,6 +283,11 @@ defmodule Loopyard.PortsTest do
     # (a variable path, after a cd) prompts the person even in bypass mode.
     assert List.last(spec.args) =~ ~s|"${DIR:?}"|
 
+    # Handing anything to another session waits on the person, in every
+    # permission mode.
+    [settings] = spec.args |> Enum.drop_while(&(&1 != "--settings")) |> Enum.slice(1, 1)
+    assert %{"permissions" => %{"ask" => ["SendMessage"]}} = Jason.decode!(settings)
+
     plain = Claude.start_spec(agent, "tok", nil, {nil, "abc.1"})
     refute Enum.any?(plain.args, &String.starts_with?(&1, "--mcp-config"))
     refute List.last(plain.args) =~ "open_port"

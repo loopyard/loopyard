@@ -1579,8 +1579,10 @@ defmodule LoopyardWeb.AgentLive do
             <span class="line-clamp-1 sm:line-clamp-2">{ask_line(ask)}</span>
           </p>
           <span class="flex flex-none gap-2">
+            <%!-- A hand-off is decided where every word of it shows: its
+            card, which Show leads to. --%>
             <.button
-              :if={ask.kind == :permission}
+              :if={ask.kind == :permission and !handoff?(ask)}
               kind={:primary}
               phx-click="answer"
               phx-value-id={ask.request_id}
@@ -1589,7 +1591,7 @@ defmodule LoopyardWeb.AgentLive do
               Allow
             </.button>
             <.button
-              :if={ask.kind == :permission}
+              :if={ask.kind == :permission and !handoff?(ask)}
               phx-click="answer"
               phx-value-id={ask.request_id}
               phx-value-answer="deny"
@@ -1615,6 +1617,11 @@ defmodule LoopyardWeb.AgentLive do
     top = max(Enum.max(steps), 6)
     Enum.map(steps, &max(min(&1, top) / top, 0.08))
   end
+
+  defp handoff?(ask), do: ask[:tool] == "SendMessage"
+
+  defp ask_line(%{kind: :permission, tool: "SendMessage"} = ask),
+    do: "Claude wants to send a message to #{LoopyardWeb.Chat.handoff_to(ask)}"
 
   defp ask_line(%{kind: :permission} = ask),
     do:

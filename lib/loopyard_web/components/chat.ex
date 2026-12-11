@@ -425,6 +425,38 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
+  # Something handed to another agent: who it goes to and every word of it,
+  # as the person would read it, and nothing goes until they say so.
+  def item(%{item: %{kind: :permission, tool: "SendMessage"}} = assigns) do
+    ~H"""
+    <div
+      class={if(@item.status == :open, do: ask_class(), else: ["rounded-xl p-4", surface_class()])}
+      data-handoff
+    >
+      <p class="text-body">
+        <span class="font-semibold">Claude wants to send this to {handoff_to(@item)}</span>
+      </p>
+      <blockquote class="mt-2 whitespace-pre-wrap break-words border-l-2 border-current/20 pl-3 text-body">
+        {@item.input["message"]}
+      </blockquote>
+      <div :if={@item.status == :open} class="flex gap-3 pt-3">
+        <.button
+          kind={:primary}
+          phx-click="answer"
+          phx-value-id={@item.request_id}
+          phx-value-answer="allow"
+        >Send</.button>
+        <.button phx-click="answer" phx-value-id={@item.request_id} phx-value-answer="deny">
+          Don't send
+        </.button>
+      </div>
+      <.note :if={@item.status != :open} small quiet class="pt-2">
+        {handoff_closed(@item.status)}
+      </.note>
+    </div>
+    """
+  end
+
   def item(%{item: %{kind: :permission}} = assigns) do
     ~H"""
     <div class={if(@item.status == :open, do: ask_class(), else: ["rounded-xl p-4", surface_class()])}>
@@ -733,6 +765,14 @@ defmodule LoopyardWeb.Chat do
       _ -> inspect(input)
     end
   end
+
+  @doc "Whom a hand-off (SendMessage) goes to, as the person knows it."
+  def handoff_to(%{input: %{"to" => to}}) when is_binary(to) and to != "", do: to
+  def handoff_to(_item), do: "another agent"
+
+  defp handoff_closed(:allowed), do: "Sent."
+  defp handoff_closed(:denied), do: "Not sent."
+  defp handoff_closed(status), do: closed(status)
 
   defp closed(:answered), do: "Answered."
   defp closed(:allowed), do: "Allowed."

@@ -12,8 +12,12 @@ defmodule Loopyard.Claude do
 
   alias Loopyard.Agent
 
+  # Handing something to another session (SendMessage) always stops for the
+  # person: it shows them what goes and to whom, and nothing is sent until
+  # they say so. An `ask` rule holds in every permission mode, bypass too.
   @base ~w(-p --input-format stream-json --output-format stream-json --verbose
-           --include-partial-messages --forward-subagent-text --permission-prompt-tool stdio)
+           --include-partial-messages --forward-subagent-text --permission-prompt-tool stdio
+           --settings {"permissions":{"ask":["SendMessage"]}})
 
   # Appended to Claude's own system prompt. The one thing it must know is that
   # nobody is looking at a terminal.

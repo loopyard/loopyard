@@ -1009,6 +1009,25 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(rail, ~s|a#rail-home[data-shell="push"]|)
   end
 
+  test "a hand-off to another agent waits on its card, showing whom and every word",
+       %{conn: conn} = ctx do
+    {_agent, view, _html} = open_agent(conn, ctx)
+
+    say(view, "handoff")
+    shows(view, "Claude wants to send this to remote-access")
+    assert has_element?(view, "[data-handoff] blockquote", "Keep the hosts in iCloud Keychain.")
+    # Over the message box it is only said, and led to: it is sent from
+    # where the whole of it shows.
+    assert has_element?(view, "#asks", "Claude wants to send a message to remote-access")
+    refute has_element?(view, "#asks button[phx-value-answer=allow]")
+    assert has_element?(view, "#asks a", "Show")
+
+    view |> element("[data-handoff] button[phx-value-answer=deny]") |> render_click()
+    shows(view, "you said no")
+    assert has_element?(view, "[data-handoff]", "Not sent.")
+    refute has_element?(view, "#asks")
+  end
+
   test "a question is answered from its card, a permission from its buttons",
        %{conn: conn} = ctx do
     {_agent, view, _html} = open_agent(conn, ctx)
