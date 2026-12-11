@@ -103,6 +103,10 @@ while IFS= read -r line; do
           busy=1
           printf '{"type":"assistant","message":{"id":"msg_%s_%s","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"Bash","input":{"command":"rm x"}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
           printf '{"type":"control_request","request_id":"ask_%s_%s","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm x"},"description":"Remove x","tool_use_id":"tool_%s_%s"}}\n' "$$" "$turn" "$$" "$turn" ;;
+        risky*)
+          busy=1
+          printf '{"type":"assistant","message":{"id":"msg_%s_%s","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"Bash","input":{"command":"rm -f $D/*"}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
+          printf '{"type":"control_request","request_id":"ask_%s_%s","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -f $D/*"},"decision_reason_type":"safetyCheck","decision_reason":"Dangerous rm operation on possibly-empty variable path","tool_use_id":"tool_%s_%s"}}\n' "$$" "$turn" "$$" "$turn" ;;
         bg*)
           printf '{"type":"assistant","message":{"id":"msg_%s_%s_t","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"Bash","input":{"command":"sleep 600","run_in_background":true}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
           printf '{"type":"system","subtype":"background_tasks_changed","tasks":[{"description":"sleep 600","run_id":"run_%s","task_id":"bg_%s_%s","task_type":"local_bash"}],"session_id":"%s"}\n' "$turn" "$$" "$turn" "$sid"

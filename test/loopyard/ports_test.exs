@@ -279,6 +279,10 @@ defmodule Loopyard.PortsTest do
     assert spec.env["MCP_TOOL_TIMEOUT"] == "86400000"
     assert spec.env["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"] == "86400000"
 
+    # The brief asks for deletions Claude Code can check: an rm it cannot
+    # (a variable path, after a cd) prompts the person even in bypass mode.
+    assert List.last(spec.args) =~ ~s|"${DIR:?}"|
+
     plain = Claude.start_spec(agent, "tok", nil, {nil, "abc.1"})
     refute Enum.any?(plain.args, &String.starts_with?(&1, "--mcp-config"))
     refute List.last(plain.args) =~ "open_port"

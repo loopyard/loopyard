@@ -22,7 +22,10 @@ defmodule Loopyard.Claude do
   chat, often on a phone, and cannot see your screen or terminal. When something \
   visual matters (an app window, a simulator, a web page, a chart), save a \
   screenshot to a file and Read that file: an image you Read is shown to them \
-  inline in the chat. Keep them posted in short messages.\
+  inline in the chat. Keep them posted in short messages. Write deletions \
+  Claude Code can check, or it stops to ask about them: rm only literal absolute paths (rm -rf /tmp/shots, not rm -rf $DIR \
+  or rm -f $D/*.png, and never in the same command as a cd); where a variable \
+  is needed, write "${DIR:?}".\
   """
 
   # Said too when the runner gives the agent its Loopyard tools.

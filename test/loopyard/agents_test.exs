@@ -193,6 +193,16 @@ defmodule Loopyard.AgentsTest do
     assert [%{status: :denied}] = items(agent.id, :permission)
   end
 
+  test "Claude Code's own safety check is allowed without stopping the person", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "risky delete")
+
+    eventually(fn -> "you answered" in said(agent.id) end, "Claude allowed")
+
+    assert [%{status: :allowed, reason: "Dangerous rm operation" <> _}] =
+             items(agent.id, :permission)
+  end
+
   test "a screenshot Claude reads becomes an image in the conversation", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "shot please")
@@ -784,7 +794,10 @@ defmodule Loopyard.AgentsTest do
   end
 
   test "a runner without a known join token is refused before anything is read" do
-    {:ok, conn} = Mint.HTTP.connect(:http, "127.0.0.1", Application.get_env(:loopyard, :port), protocols: [:http1])
+    {:ok, conn} =
+      Mint.HTTP.connect(:http, "127.0.0.1", Application.get_env(:loopyard, :port),
+        protocols: [:http1]
+      )
 
     {:ok, conn, ref} =
       Mint.WebSocket.upgrade(:ws, conn, "/runner/websocket", [{"x-loopyard-token", "not-a-token"}])
@@ -799,7 +812,10 @@ defmodule Loopyard.AgentsTest do
     on_exit(fn -> Machines.remove(machine.id) end)
     Machines.subscribe()
 
-    {:ok, conn} = Mint.HTTP.connect(:http, "127.0.0.1", Application.get_env(:loopyard, :port), protocols: [:http1])
+    {:ok, conn} =
+      Mint.HTTP.connect(:http, "127.0.0.1", Application.get_env(:loopyard, :port),
+        protocols: [:http1]
+      )
 
     {:ok, conn, ref} =
       Mint.WebSocket.upgrade(:ws, conn, "/runner/websocket", [{"x-loopyard-token", token}])

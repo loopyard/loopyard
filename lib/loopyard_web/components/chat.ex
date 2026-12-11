@@ -433,6 +433,9 @@ defmodule LoopyardWeb.Chat do
           @item.description
         }>: {@item.description}</span>
       </p>
+      <p :if={is_binary(@item[:reason])} class={["pt-1 text-meta", quiet_class()]} data-reason>
+        {@item.reason}
+      </p>
       <.code kind={:output} max={:short} class="mt-2" text={tool_input(@item)} />
       <div :if={@item.status == :open} class="flex gap-3 pt-3">
         <.button

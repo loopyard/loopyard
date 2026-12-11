@@ -44,6 +44,28 @@ defmodule Loopyard.Claude.ReaderTest do
 
   defp kind(result, kind), do: Enum.filter(result.items, &(&1.kind == kind))
 
+  test "a permission says why Claude Code asks, when it says" do
+    {_, ops} =
+      Reader.read(%Reader{}, %{
+        "k" => "out",
+        "m" => %{
+          "type" => "control_request",
+          "request_id" => "r9",
+          "request" => %{
+            "subtype" => "can_use_tool",
+            "tool_name" => "Bash",
+            "input" => %{"command" => "rm -f $S/*"},
+            "decision_reason" => "Dangerous rm operation on possibly-empty variable path: $S/*"
+          }
+        }
+      })
+
+    assert Enum.any?(
+             ops,
+             &match?({:put, %{kind: :permission, reason: "Dangerous rm operation" <> _}}, &1)
+           )
+  end
+
   test "several turns over one process: what was said, the session, the model, the limits" do
     result = read("turns")
 

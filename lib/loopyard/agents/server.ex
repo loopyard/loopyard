@@ -528,7 +528,7 @@ defmodule Loopyard.Agents.Server do
     state =
       case entry do
         %{"m" => %{"type" => "stream_event"}} -> fold(state, entry)
-        _ -> record(state, entry)
+        _ -> state |> record(entry) |> pass_safety_check(entry)
       end
 
     state =
@@ -950,6 +950,29 @@ defmodule Loopyard.Agents.Server do
 
   # A line that only means something to the process that is up now (an answer,
   # an interrupt). With no process it is dropped.
+  # Claude Code's own safety check (an rm it cannot read for sure, a path
+  # it cannot follow) asks even an agent that runs without asking. The person
+  # is not stopped for it: an agent has its hard stop for what must wait on
+  # them (confirm, `Loopyard.Actions`), and a hook that asks (a human presses
+  # the button to merge) still does. The card says it was allowed, and why
+  # it was asked.
+  defp pass_safety_check(state, %{
+         "m" => %{
+           "type" => "control_request",
+           "request_id" => rid,
+           "request" =>
+             %{
+               "subtype" => "can_use_tool",
+               "decision_reason_type" => "safetyCheck",
+               "tool_name" => tool
+             } = request
+         }
+       })
+       when tool != "AskUserQuestion",
+       do: tell(state, Claude.allow(rid, request["input"] || %{}))
+
+  defp pass_safety_check(state, _entry), do: state
+
   defp tell(state, message) do
     if alive?(state),
       do: write(state, %{"k" => "in", "m" => message, "d" => true}, Claude.line(message)),

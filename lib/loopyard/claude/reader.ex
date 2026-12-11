@@ -556,6 +556,10 @@ defmodule Loopyard.Claude.Reader do
             tool: name,
             input: input,
             description: request["description"],
+            # Claude Code's own word on why it asks, when it gives one (its
+            # safety check on an rm it cannot read, a hook): asked even in
+            # bypass mode, so the person is told what tripped it.
+            reason: request["decision_reason"],
             status: :open
           }
       end
