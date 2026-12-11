@@ -453,17 +453,17 @@ defmodule LoopyardWeb.Chat do
   def item(%{item: %{kind: :decision}} = assigns) do
     ~H"""
     <div class="flex items-start gap-3 text-body" data-decision>
+      <%!-- A filled flame disc with the answer drawn out of it: a check, or
+      the plus turned into a cross. --%>
       <span
-        class={[
-          "mt-0.5 flex h-5 w-5 flex-none items-center justify-center rounded-full text-meta font-semibold",
-          if(@item.approved,
-            do: "bg-brand-flame text-white dark:bg-brand-flame-bright dark:text-brand-ink",
-            else: "bg-black/10 dark:bg-white/15"
-          )
-        ]}
+        class="mt-0.5 flex h-5 w-5 flex-none items-center justify-center rounded-full bg-brand-flame text-white dark:bg-brand-flame-bright dark:text-brand-ink"
         aria-hidden="true"
       >
-        {if @item.approved, do: "✓", else: "✕"}
+        <LoopyardWeb.UI.Display.line_icon
+          name={if @item.approved, do: :check, else: :cross}
+          class="h-3 w-3"
+          weight="3"
+        />
       </span>
       <div class="min-w-0 flex-1">
         <p>
