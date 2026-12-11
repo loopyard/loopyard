@@ -1130,6 +1130,53 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
+  attr :accounts, :list, required: true, doc: "every account there is"
+  attr :class, :any, default: nil
+
+  @doc """
+  The week as one bar, the thing being burned down: each account an equal
+  share of it, its used part first, then what it has left, so every
+  account's tokens used come first, side by side, then every account's
+  left. Each piece is named for a pointer resting on it.
+  """
+  def week_slices(assigns) do
+    parts = pool_parts(assigns.accounts)
+    n = max(length(parts), 1)
+
+    pieces =
+      for(p <- parts, p.used && p.used > 0, do: {p, :used, p.used / n}) ++
+        for(p <- parts, do: {p, :left, (1 - (p.used || 0)) / n})
+
+    assigns = assign(assigns, pieces: Enum.reject(pieces, fn {_, _, w} -> w <= 0 end))
+
+    ~H"""
+    <span
+      class={["flex h-1.5 gap-px overflow-hidden rounded-full", @class]}
+      role="img"
+      aria-label={"The week used across accounts: " <> (week_used(@accounts) || "not read yet")}
+    >
+      <span
+        :for={{part, kind, width} <- @pieces}
+        title={
+          part.account.name <>
+            if(kind == :used,
+              do: ": #{percent_text(part.used)}% used",
+              else: ": #{percent_text(1 - (part.used || 0))}% left"
+            )
+        }
+        class={[
+          "block h-full",
+          if(kind == :used,
+            do: lamp_class((part.tone in [:warn, :bad] && part.tone) || :live),
+            else: "bg-black/10 dark:bg-white/15"
+          )
+        ]}
+        style={"width: #{Float.round(width * 100, 2)}%"}
+      ></span>
+    </span>
+    """
+  end
+
   @doc "The week across the accounts, as a tone only when exceptional: every account out, or nine tenths gone."
   def week_tone(accounts) do
     parts = pool_parts(accounts)

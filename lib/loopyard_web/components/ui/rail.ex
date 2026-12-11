@@ -9,7 +9,7 @@ defmodule LoopyardWeb.UI.Rail do
 
   import LoopyardWeb.UI, only: [icon_link: 1]
 
-  import LoopyardWeb.UI.Display, only: [week_used_share: 1, week_tone: 1]
+  import LoopyardWeb.UI.Display, only: [week_used_share: 1, week_used: 1, week_slices: 1]
 
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Graph
@@ -87,23 +87,16 @@ defmodule LoopyardWeb.UI.Rail do
         <span class={["block truncate text-body font-semibold", tone_class(headline_tone(@counts))]}>
           {headline(@counts, @all)}
         </span>
-        <%!-- Inference, the thing being burned down: this week's tokens,
-        account by account. --%>
+        <%!-- Inference, the thing being burned down: one bar, each
+        account a slice of it, the used slices first. --%>
         <span
-          :for={account <- @accounts}
-          class="mt-1 flex items-center gap-2 text-meta"
-          title={"Tokens this week on " <> account.name}
+          :if={@accounts != []}
+          class="mt-1.5 flex items-center gap-2 text-meta"
+          title={"Tokens this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
         >
-          <span class={["w-16 flex-none truncate", quiet_class()]}>{account.name}</span>
-          <.fill
-            used={week_used_share([account])}
-            look={:vivid}
-            tone={week_tone([account])}
-            label={"Tokens this week on " <> account.name}
-            class="min-w-0 flex-1"
-          />
-          <span class={["w-9 flex-none text-right tabular-nums", quiet_class()]}>
-            {if share = week_used_share([account]), do: "#{round(share * 100)}%", else: "–"}
+          <.week_slices accounts={@accounts} class="min-w-0 flex-1" />
+          <span class={["flex-none tabular-nums", quiet_class()]}>
+            {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
           </span>
         </span>
       </span>
