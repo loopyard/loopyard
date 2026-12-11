@@ -74,54 +74,52 @@ defmodule LoopyardWeb.Chat do
     ~H"""
     <section
       id="rewind-here"
-      class="rewind-here pb-4"
+      class="rewind-here flex flex-wrap items-center gap-x-3 gap-y-2 pb-3"
       aria-label="Rewind"
       phx-window-keydown="rewind_cancel"
       phx-key="escape"
     >
-      <p class={["text-body font-semibold", tone_class(:bad)]}>
-        Rewind to before this message
-      </p>
-      <p class={["max-w-prose pt-1 text-body", quiet_class()]}>
-        {rewind_count(@item.rewind_ask)} leave the conversation, and Claude carries on
-        from here. Files it changed stay changed; it is told which with your next message.
-      </p>
-      <p :if={@item.rewind_ask.working} class={["max-w-prose pt-2 text-body", tone_class(:warn)]}>
-        Claude is working: rewinding stops it first, wherever it is.
-      </p>
-      <p
-        :if={big = rewind_big(@item.rewind_ask)}
-        class={["max-w-prose pt-2 text-body", tone_class(:warn)]}
-      >
-        <span class="font-semibold">That is a lot to take back:</span>
-        {big}
-        <span :if={@item.rewind_ask.files != []}>
-          Edited since: {rewind_files(@item.rewind_ask.files)}.
+      <p class="min-w-0 flex-1 text-body">
+        <span class="font-semibold">Rewind to here</span>
+        <span class={quiet_class()}>· the striped part is removed:</span>
+        <span class={rewind_big?(@item.rewind_ask) && ["font-semibold", tone_class(:warn)]}>
+          {rewind_count(@item.rewind_ask)}
         </span>
-        Claude would carry on from an older conversation against newer files.
       </p>
-      <div class="flex gap-2 pt-3">
+      <div class="flex flex-none gap-2">
+        <button type="button" phx-click="rewind_cancel" class={button_class(:quiet)}>
+          Cancel
+        </button>
         <button
           type="button"
           phx-click="rewind"
           phx-value-n={@item.n}
           data-rewind-confirm={@item.n}
-          class={button_class(:danger)}
+          class={button_class(:primary)}
         >
           {if @item.rewind_ask.working, do: "Stop and rewind", else: "Rewind"}
-        </button>
-        <button type="button" phx-click="rewind_cancel" class={button_class(:quiet)}>
-          Cancel
         </button>
       </div>
     </section>
     """
   end
 
-  defp rewind_count(%{yours: yours, theirs: theirs}) do
-    mine = if yours <= 1, do: "This message", else: "This message and your #{yours - 1} after it"
-    if theirs == 0, do: mine, else: mine <> ", and all Claude did since,"
+  # How much goes, in a few words: messages, then time, then files changed
+  # since (which stay changed on disk).
+  defp rewind_count(scope) do
+    age = scope[:since] && rewind_age(scope.since)
+
+    [
+      plural(scope.yours, "message"),
+      age && age >= 60 && rewind_span(age) <> " of work",
+      scope.files != [] && plural(length(scope.files), "changed file") <> " stay changed"
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join(" · ")
   end
+
+  defp plural(1, word), do: "1 " <> word
+  defp plural(n, word), do: "#{n} #{word}s"
 
   # Past any of these, a rewind is big enough to say so: the conversation
   # left behind and the files on disk have drifted apart.
@@ -130,45 +128,21 @@ defmodule LoopyardWeb.Chat do
   @big_files 10
   @big_age_s 30 * 60
 
-  # What makes this rewind a big one, said plainly; nil when it is not.
-  defp rewind_big(scope) do
+  defp rewind_big?(scope) do
     age = scope[:since] && rewind_age(scope.since)
 
-    if scope.yours >= @big_yours or scope.steps >= @big_steps or
-         length(scope.files) >= @big_files or (age && age >= @big_age_s) do
-      [
-        "#{scope.yours} of your messages",
-        scope.steps > 0 && "#{scope.steps} steps Claude took",
-        scope.files != [] && "#{length(scope.files)} files it edited",
-        age && age >= 60 && "#{rewind_span(age)} of work"
-      ]
-      |> Enum.filter(& &1)
-      |> Enum.join(", ")
-      |> Kernel.<>(".")
-    end
-  end
-
-  defp rewind_age(at) when is_binary(at) do
-    case DateTime.from_iso8601(at) do
-      {:ok, t, _} -> DateTime.diff(DateTime.utc_now(), t)
-      _ -> nil
-    end
+    scope.yours >= @big_yours or scope.steps >= @big_steps or
+      length(scope.files) >= @big_files or (age != nil and age >= @big_age_s)
   end
 
   defp rewind_age(ms) when is_integer(ms), do: div(Loopyard.now() - ms, 1000)
   defp rewind_age(%DateTime{} = t), do: DateTime.diff(DateTime.utc_now(), t)
   defp rewind_age(_), do: nil
 
-  defp rewind_span(s) when s < 3600, do: "#{div(s, 60)} minutes"
-  defp rewind_span(s) when s < 7200, do: "over an hour"
+  defp rewind_span(s) when s < 3600, do: "#{div(s, 60)} min"
+  defp rewind_span(s) when s < 7200, do: "1 hour"
   defp rewind_span(s) when s < 86_400, do: "#{div(s, 3600)} hours"
   defp rewind_span(s), do: "#{div(s, 86_400)} days"
-
-  defp rewind_files(files) do
-    names = files |> Enum.take(6) |> Enum.map(&Path.basename/1)
-    more = length(files) - length(names)
-    Enum.join(names, ", ") <> if(more > 0, do: " and #{more} more", else: "")
-  end
 
   @doc "The id an item takes in the page."
   def dom_id(%{id: id}), do: "i-" <> String.replace(id, ~r/[^A-Za-z0-9_-]/, "-")

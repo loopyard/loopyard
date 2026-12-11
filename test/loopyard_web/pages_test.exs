@@ -960,11 +960,10 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(
              view,
              ~s|#items > [data-rewind-start] #rewind-here|,
-             "Rewind to before this message"
+             "Rewind to here"
            )
 
-    assert has_element?(view, "#rewind-here", "This message, and all Claude did since")
-    assert has_element?(view, "#rewind-here", "Files it changed stay changed")
+    assert has_element?(view, "#rewind-here", "1 message")
 
     # Cancel leaves everything as it was.
     view |> element("#rewind-here button", "Cancel") |> render_click()
@@ -1008,7 +1007,7 @@ defmodule LoopyardWeb.PagesTest do
 
     eventually(fn -> has_element?(view, ~s|#items button[data-rewind="#{slow.n}"]|) end, "its ↶")
     view |> element(~s|#items button[data-rewind="#{slow.n}"]|) |> render_click()
-    assert has_element?(view, "#rewind-here", "rewinding stops it first")
+    assert has_element?(view, "#rewind-here button", "Stop and rewind")
 
     view
     |> element(~s|button[data-rewind-confirm="#{slow.n}"]|, "Stop and rewind")

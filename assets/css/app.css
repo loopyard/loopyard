@@ -816,10 +816,37 @@ html:not([data-hearing]) .dictation-mark {
 }
 
 /* A rewind being looked at (`Chat.rewind_here`): the message it goes back
- * to before, and everything after it, grey where they stand under the
- * question, which is not. */
-#items > [data-rewind-start] > :not(.rewind-here) {
-  filter: grayscale(1);
-  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.7), rgb(0 0 0 / 0.3) 5rem);
+ * to before and everything after it are one striped block with a heavy
+ * edge, under the line that asks. Stripes and edge read without colour;
+ * amber is caution, not alarm. Drawn by each item's ::before, behind
+ * everything (z-index -1), reaching up over the gap to the item before, so
+ * the block runs unbroken; the stripes are fixed to the window so the
+ * pieces line up. */
+#items > [data-rewind-start],
+#items > [data-rewind-start] ~ * { position: relative; }
+#items > [data-rewind-start]::before,
+#items > [data-rewind-start] ~ *::before {
+  content: "";
+  position: absolute;
+  inset: -2rem -1rem 0 -1rem;
+  z-index: -1;
+  border-left: 4px solid #b45309;
+  background:
+    repeating-linear-gradient(135deg, transparent 0 9px, rgb(180 83 9 / 0.09) 9px 11px) fixed,
+    color-mix(in srgb, #b45309 5%, var(--color-brand-paper, #fff));
 }
-#items > [data-rewind-start] ~ * { opacity: 0.3; filter: grayscale(1); transition: opacity 200ms ease; }
+#items > [data-rewind-start] { padding-top: 0.25rem; }
+#items > [data-rewind-start]::before { top: -1rem; }
+#items > [data-rewind-start] > :not(.rewind-here),
+#items > [data-rewind-start] ~ * > * { opacity: 0.7; }
+@media (prefers-color-scheme: dark) {
+  #items > [data-rewind-start]::before,
+  #items > [data-rewind-start] ~ *::before {
+    border-left-color: #fbbf24;
+    background:
+      repeating-linear-gradient(135deg, transparent 0 9px, rgb(251 191 36 / 0.1) 9px 11px) fixed,
+      color-mix(in srgb, #fbbf24 6%, var(--color-brand-ink, #0a0a0a));
+  }
+}
+
+

@@ -402,6 +402,19 @@ Hooks.Composer = {
       }
     })
 
+    // Files dropped on the conversation: taken here, not by LiveView's own
+    // drop target, which handed them straight to the upload and kept no
+    // copy, so a reload (a deploy) lost them.
+    this.dropped = e => {
+      const target = e.target.closest?.("[phx-drop-target]")
+      const files = [...(e.dataTransfer?.files || [])]
+      if (!target || !files.length) return
+      e.preventDefault()
+      e.stopPropagation()
+      target.classList.remove("phx-drop-target-active")
+      this.give(files)
+    }
+    addEventListener("drop", this.dropped, true)
     // Files dropped on this agent in the left column: now, or carried here.
     const take = files => { this.give(files); box.focus() }
     form.addEventListener("loopyard:files", e => take(e.detail))
@@ -621,6 +634,7 @@ Hooks.Composer = {
   },
   destroyed() {
     this.gone = true
+    removeEventListener("drop", this.dropped, true)
     removeEventListener("pointerdown", this.down)
     removeEventListener("pointerup", this.up)
     removeEventListener("touchstart", this.touchStart)
