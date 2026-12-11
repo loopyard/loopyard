@@ -77,6 +77,15 @@ defmodule LoopyardWeb.Endpoint do
     ],
     longpoll: false
 
+  # Every answer says it is a Loopyard's. The app asks an address before it
+  # opens it, and opens only one that says so (or presents the key the app
+  # keeps for it): another site typed by mistake is never shown in the app,
+  # with what a page may ask of the device. It names the product, as the
+  # session cookie already does, and nothing about this computer.
+  plug :loopyard
+
+  defp loopyard(conn, _opts), do: Plug.Conn.put_resp_header(conn, "x-loopyard", "2")
+
   # Says what was asked for, when asked to (`LOOPYARD_TRACE`).
   plug LoopyardWeb.Trace
 

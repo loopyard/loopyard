@@ -22,6 +22,18 @@ defmodule LoopyardWeb.HostsTest do
     refute Hosts.allowed?("")
   end
 
+  test "every answer says it is a Loopyard's, which is how the app tells one from another site" do
+    for path <- ["/", "/welcome", "/no-such-page"] do
+      conn =
+        build_conn()
+        |> Plug.Conn.put_req_header("user-agent", "t")
+        |> Map.put(:method, "HEAD")
+        |> dispatch(@endpoint, :head, path)
+
+      assert Plug.Conn.get_resp_header(conn, "x-loopyard") == ["2"], path
+    end
+  end
+
   test "a page that gave its own name this machine's address is given nothing" do
     for path <- ["/", "/fleet", "/install.sh", "/assets/app.js", "/hello"] do
       conn = build_conn() |> Map.put(:host, "rebound.evil.example") |> get(path)
