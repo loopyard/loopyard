@@ -76,10 +76,7 @@ defmodule LoopyardWeb.UI.Home do
         %{name: row.account.name, used: week && week.used, i: i}
       end
 
-    machine = List.first(assigns.fleet.machines)
-    v = (machine && machine.attached && Loopyard.Vitals.machine(machine.machine.id)) || %{}
-    cpus = if is_integer(v[:cpus]) and v[:cpus] > 0, do: v[:cpus], else: nil
-    cpu = cpus && is_number(v[:cpu]) && min(v[:cpu] / (cpus * 100), 1.0)
+    pool = pool(assigns.fleet.machines)
 
     assigns =
       assign(assigns,
@@ -99,14 +96,7 @@ defmodule LoopyardWeb.UI.Home do
           |> Enum.filter(&is_integer/1)
           |> Enum.min(fn -> nil end)
           |> until(),
-        machine: machine,
-        cpus: cpus,
-        cpu: cpu,
-        lit: if(cpu, do: round(cpu * cpus), else: 0),
-        mem:
-          is_number(v[:mem_used_kb]) && is_number(v[:mem_total_kb]) && v[:mem_total_kb] > 0 &&
-            v[:mem_used_kb] / v[:mem_total_kb],
-        disk: disk(v),
+        pool: pool,
         # The machine whose disk is lowest, when it is low: agents stall
         # when a disk fills, so it takes the card over.
         short:
@@ -164,20 +154,13 @@ defmodule LoopyardWeb.UI.Home do
         id="card-machines"
         to={~p"/machines"}
         eyebrow={
-          cond do
-            @short && elem(@short, 1).tone == :bad -> "Disk almost full"
-            @short -> "Disk running low"
-            @machines == 1 -> "Machine"
-            true -> "#{@machines} machines"
+          case @short && elem(@short, 1).tone do
+            :bad -> "Disk almost full"
+            :warn -> "Disk running low"
+            _ -> "Machines"
           end
         }
-        title={
-          cond do
-            @short -> elem(@short, 0)
-            @machine -> @machine.machine.name || @machine.machine.id
-            true -> "None yet"
-          end
-        }
+        title={if @machines == 1, do: "1 machine", else: "#{@machines} machines"}
         class={
           case @short && elem(@short, 1).tone do
             :bad -> "bg-gradient-to-br from-rose-500 via-red-700 to-red-950"
@@ -186,22 +169,13 @@ defmodule LoopyardWeb.UI.Home do
           end
         }
       >
-        <span :if={@machine && @machine.attached} class="block space-y-3">
-          <.card_bar label="CPU" used={@cpu} />
-          <.card_bar label="Memory" used={@mem} />
-          <.card_bar
-            label="Disk"
-            used={@disk && @disk.used}
-            tone={@disk && @disk.tone}
-          />
+        <span :if={@pool.on > 0} class="block space-y-3">
+          <.card_bar label="CPU" pooled={@pool.cpu} />
+          <.card_bar label="Memory" pooled={@pool.mem} />
+          <.card_bar label="Disk" pooled={@pool.disk} />
         </span>
-        <:foot>
-          <span :if={@short}>{storage(elem(@short, 1).free_kb)} free · agents stop when it fills</span>
-          <span :if={!@short && @disk}>{storage(@disk.free_kb)} free of {storage(@disk.total_kb)}</span>
-          <span :if={!@short && !@disk}>
-            {if @machine && !@machine.attached, do: "Offline", else: "–"}
-          </span>
-        </:foot>
+        <span :if={@pool.on == 0 and @machines > 0} class="text-lead text-white/70">Offline</span>
+        <:foot :if={@short}>On {elem(@short, 0)} · agents stop when it fills</:foot>
       </.big_card>
       <.big_card
         id="card-reach"
@@ -230,34 +204,79 @@ defmodule LoopyardWeb.UI.Home do
   end
 
   attr :label, :string, required: true
-  attr :used, :any, required: true
-  attr :tone, :atom, default: nil
+  attr :pooled, :any, required: true, doc: "`%{share, parts: [%{share, i, tone}]}`, or nil"
 
-  # One resource on a coloured card: its name and share, a thick white bar
-  # under them; amber or red only for a disk that is filling.
+  # One resource across every machine on a coloured card: its name and the
+  # pooled share, then a thick bar, each machine its own segment in its own
+  # white, as the inference ring has each account; a filling disk's in
+  # amber or red.
   defp card_bar(assigns) do
+    assigns = assign(assigns, share: assigns.pooled && assigns.pooled.share)
+
     ~H"""
-    <span class="block" role="meter" aria-label={@label} aria-valuenow={@used && round(@used * 100)}>
+    <span class="block" role="meter" aria-label={@label} aria-valuenow={@share && round(@share * 100)}>
       <span class="flex justify-between text-meta">
         <span class="text-white/80">{@label}</span>
-        <span class="font-semibold tabular-nums">{if @used, do: "#{round(@used * 100)}%", else: "–"}</span>
+        <span class="font-semibold tabular-nums">{if @share, do: "#{round(@share * 100)}%", else: "–"}</span>
       </span>
-      <span class="mt-1 block h-2.5 overflow-hidden rounded-full bg-white/20">
+      <span class="mt-1 flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-white/20">
         <span
-          :if={@used}
+          :for={part <- (@pooled && @pooled.parts) || []}
           class={[
-            "block h-full rounded-full",
-            case @tone do
+            "block h-full flex-none",
+            case part.tone do
               :bad -> "bg-rose-200"
               :warn -> "bg-amber-200"
-              _ -> "bg-white"
+              _ -> white_shade(part.i)
             end
           ]}
-          style={"width: #{Float.round(min(max(@used, 0), 1) * 100.0, 1)}%"}
+          style={"width: #{Float.round(min(max(part.share, 0), 1) * 100.0, 1)}%"}
         ></span>
       </span>
     </span>
     """
+  end
+
+  @doc """
+  Every machine's CPU, memory and disk pooled: for each, the share used of
+  all of it together, and each machine's used part as a share of that whole,
+  in the machines' order. `on` counts the machines that have reported.
+  """
+  def pool(machines) do
+    rows =
+      for {m, i} <- Enum.with_index(machines),
+          m.attached,
+          v = Loopyard.Vitals.machine(m.machine.id),
+          is_map(v),
+          do: {v, i}
+
+    cpu =
+      for {v, i} <- rows, is_integer(v[:cpus]) and v[:cpus] > 0, is_number(v[:cpu]) do
+        {min(v.cpu / 100, v.cpus), v.cpus, i, nil}
+      end
+
+    mem =
+      for {v, i} <- rows, is_number(v[:mem_used_kb]), is_number(v[:mem_total_kb]) do
+        {v.mem_used_kb, v.mem_total_kb, i, nil}
+      end
+
+    disk =
+      for {v, i} <- rows, d = disk(v), d != nil do
+        {d.total_kb - d.free_kb, d.total_kb, i, d.tone}
+      end
+
+    %{on: length(rows), cpu: pooled(cpu), mem: pooled(mem), disk: pooled(disk)}
+  end
+
+  defp pooled(parts) do
+    total = parts |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+
+    if total > 0 do
+      %{
+        share: (parts |> Enum.map(&elem(&1, 0)) |> Enum.sum()) / total,
+        parts: for({used, _, i, tone} <- parts, do: %{share: used / total, i: i, tone: tone})
+      }
+    end
   end
 
   @doc """

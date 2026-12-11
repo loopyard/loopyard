@@ -243,9 +243,39 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, home, _html} = live(conn, "/")
 
     assert has_element?(home, "#card-machines", "Disk almost full")
-    assert has_element?(home, "#card-machines", ctx.machine.name)
-    assert has_element?(home, "#card-machines", "13 GB free")
+    assert has_element?(home, "#card-machines", "On #{ctx.machine.name}")
     assert has_element?(home, "#rail-disk", "Disk almost full on #{ctx.machine.name}")
+  end
+
+  test "Home pools the machines: each resource one share of them all, each machine a segment" do
+    gb = 1_048_576
+    m = fn id -> %{machine: %{id: id}, attached: true} end
+
+    for {id, cpu, mem, disk_free} <- [{"pool-a", 400.0, 8, 100}, {"pool-b", 0.0, 24, 300}] do
+      Loopyard.Vitals.record(id, %{
+        "cpus" => 8,
+        "cpu" => cpu,
+        "mem_total_kb" => 32 * gb,
+        "mem_used_kb" => mem * gb,
+        "disk_total_kb" => 500 * gb,
+        "disk_free_kb" => disk_free * gb,
+        "procs" => []
+      })
+    end
+
+    :sys.get_state(Loopyard.Vitals)
+    pool = LoopyardWeb.UI.Home.pool([m.("pool-a"), m.("pool-b")])
+
+    assert pool.on == 2
+    assert pool.cpu.share == 0.25
+    assert Enum.map(pool.cpu.parts, & &1.share) == [0.25, 0.0]
+    assert pool.mem.share == 0.5
+    assert Enum.map(pool.mem.parts, & &1.share) == [0.125, 0.375]
+    assert pool.disk.share == 0.6
+    assert Enum.map(pool.disk.parts, & &1.i) == [0, 1]
+  after
+    Loopyard.Vitals.forget("pool-a")
+    Loopyard.Vitals.forget("pool-b")
   end
 
   test "a disk is judged by what is free: little on a large disk is low, much on a small one is not" do

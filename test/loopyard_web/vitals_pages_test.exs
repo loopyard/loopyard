@@ -107,7 +107,7 @@ defmodule LoopyardWeb.VitalsPagesTest do
     report(ctx, agent, %{})
 
     {:ok, home, _html} = live(conn, ~p"/")
-    # Home's card draws it as a bar beside CPU and memory, what is free under them.
+    # Home's card draws it as a bar beside CPU and memory.
     eventually(
       fn ->
         has_element?(
@@ -118,7 +118,8 @@ defmodule LoopyardWeb.VitalsPagesTest do
       "the disk on Home"
     )
 
-    assert has_element?(home, "#card-machines", "400 GB free of 1 TB")
+    # Shares only, pooled across the machines: no sizes on Home.
+    refute render(home) =~ "free of"
     # With more than one machine, each is drawn on Home, its disk with it.
     chips =
       render_component(&LoopyardWeb.UI.Home.home_machines/1,
