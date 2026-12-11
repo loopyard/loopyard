@@ -9,7 +9,7 @@ defmodule LoopyardWeb.UI.Rail do
 
   import LoopyardWeb.UI, only: [icon_link: 1]
 
-  import LoopyardWeb.UI.Display, only: [week_used_share: 1, week_used: 1, week_slices: 1]
+  import LoopyardWeb.UI.Display, only: [week_used_share: 1, week_slices: 1, line_icon: 1]
 
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Graph
@@ -20,12 +20,18 @@ defmodule LoopyardWeb.UI.Rail do
   attr :people, :list, required: true, doc: "who has Loopyard open, and the agents each is on"
   attr :agents, :list, required: true
 
-  @doc "The column's foot, held to the bottom: anyone else here."
+  slot :inner_block, doc: "the fleet, over whoever is here"
+
+  @doc """
+  The column's foot, well apart from the agents and held to the bottom
+  when they run long: the fleet, then anyone else here.
+  """
   def rail_foot(assigns) do
     ~H"""
-    <div class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-2 pt-3 empty:hidden dark:bg-brand-ink-raised">
+    <div class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-2 pt-10 dark:bg-brand-ink-raised">
+      {render_slot(@inner_block)}
       <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
-      <p id="people" class="flex flex-wrap gap-1 px-3 empty:hidden">
+      <p id="people" class="flex flex-wrap gap-1 px-3 pt-2 empty:hidden">
         <span
           :for={{name, ids} <- @people}
           :if={not Presence.same?(name, @me)}
@@ -40,102 +46,127 @@ defmodule LoopyardWeb.UI.Rail do
     """
   end
 
-  attr :me, :any, default: nil, doc: "the name this browser goes by"
-  attr :statuses, :map, required: true, doc: "every agent's status, by id"
-  attr :on, :boolean, default: false, doc: "the page is the overview, or a page under it"
-  attr :beside, :boolean, default: false, doc: "beside an agent: the server replaces it"
+  attr :on, :boolean, default: false, doc: "the page is Home, or a page under it"
+  attr :beside, :boolean, default: false, doc: "beside an agent: Home replaces it"
   attr :accounts, :list, required: true, doc: "every account: the week across them"
-  attr :name, :string, default: "Loopyard", doc: "this Loopyard's name"
+  attr :machines, :list, required: true, doc: "`Loopyard.Machines.list/0`"
+  attr :vitals, :map, required: true, doc: "each machine's vitals, by id"
+  attr :remote, :any, required: true, doc: "`Loopyard.Remote.status/0`"
+  attr :ports, :integer, required: true
 
   @doc """
-  The column's top: this Loopyard, by its mark, how many agents are working, and
-  inference, the thing being burned down: this week's tokens, account by
-  account. Pressed, the overview.
+  Everything that is not an agent, under the agents and apart from them:
+  a row for each part of Home, the week's inference burning down first,
+  then each machine, remote access, devices and ports. "Fleet" opens Home.
   """
-  def rail_badge(assigns) do
-    counts =
-      Enum.frequencies(Enum.map(assigns.statuses, fn {_id, st} -> elem(status_words(st), 1) end))
-
+  def rail_fleet(assigns) do
     assigns =
       assign(assigns,
-        counts: counts,
-        all: map_size(assigns.statuses),
-        busy: (counts[:live] || 0) > 0
+        up: match?(%{up: true}, assigns.remote),
+        share: week_used_share(assigns.accounts)
       )
 
     ~H"""
-    <.link
-      id="rail-home"
-      navigate="/"
-      aria-current={@on && "page"}
-      data-shell={if @beside, do: "inline", else: "push"}
-      title={@name <> ": the agents, inference, machines and devices"}
-      class={[row_class(@on, false), "mt-2 gap-3 py-1.5 md:py-1.5"]}
-    >
-      <%!-- A row like the agents' below, so it reads as a place to open:
-      the fleet's sign in the icons' column, its name, how the agents
-      stand, and ›. Under the name, the week's inference as one bar, each
-      account a slice, the used slices first. --%>
-      <svg
-        viewBox="0 0 20 20"
-        class={["h-5 w-5 flex-none", quiet_class()]}
-        fill="currentColor"
-        aria-hidden="true"
-      >
-        <path d={fleet_sign()} />
-      </svg>
-      <span class="min-w-0 flex-1">
-        <span class="flex items-baseline gap-2 text-meta leading-5">
-          <span class="flex-none font-semibold">Fleet</span>
-          <span class={[
-            "min-w-0 flex-1 truncate text-right",
-            if(headline_tone(@counts) == :ask, do: tone_class(:ask), else: quiet_class())
-          ]}>
-            {short_headline(@counts, @all)}
-          </span>
-        </span>
-        <span
-          :if={@accounts != []}
-          class="mt-1 flex items-center gap-2 text-meta leading-4"
-          title={"Tokens this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
+    <div id="rail-fleet" class="pb-1">
+      <div class="box-content flex h-6 items-center pb-0.5 pl-3 pr-1">
+        <.link
+          id="rail-home"
+          navigate="/"
+          aria-current={@on && "page"}
+          data-shell={if @beside, do: "inline", else: "push"}
+          title="Home: the agents, inference, machines and devices"
+          class={[
+            "focus-ring -mx-1 rounded px-1 text-meta font-semibold",
+            if(@on, do: "text-neutral-900 dark:text-neutral-100", else: quiet_class()),
+            "hover:text-neutral-900 dark:hover:text-neutral-100"
+          ]}
         >
-          <.week_slices accounts={@accounts} class="h-1 min-w-0 flex-1" />
-          <span class={["flex-none tabular-nums", quiet_class()]}>
-            {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
-          </span>
+          Fleet ›
+        </.link>
+      </div>
+      <.fleet_row :if={@accounts != []} to="/accounts" label="Inference" sign={:fuel}>
+        <.week_slices accounts={@accounts} class="h-1 w-16" />
+        <span class="w-9 text-right tabular-nums">
+          {if @share, do: "#{round(@share * 100)}%", else: "–"}
         </span>
+      </.fleet_row>
+      <.fleet_row
+        :for={m <- @machines}
+        to={"/machines/" <> m.machine.id}
+        label={m.machine.name || m.machine.id}
+        sign={:machine}
+      >
+        <%= if m.attached do %>
+          <% v = @vitals[m.machine.id] || %{} %>
+          <span class="tabular-nums">
+            CPU {cpu_text(v)} · Mem {mem_text(v)}
+          </span>
+        <% else %>
+          <span class={tone_class(:bad)}>Offline</span>
+        <% end %>
+      </.fleet_row>
+      <.fleet_row to="/remote" label="Remote access" sign={:globe}>
+        <span class={@up && tone_class(:good)}>{if @up, do: "On", else: "Off"}</span>
+      </.fleet_row>
+      <.fleet_row to="/people" label="Devices" sign={:laptop} />
+      <.fleet_row to="/ports" label="Ports" sign={:plug}>
+        <span :if={@ports > 0} class="tabular-nums">{@ports} open</span>
+      </.fleet_row>
+    </div>
+    """
+  end
+
+  attr :to, :string, required: true
+  attr :label, :string, required: true
+  attr :sign, :atom, required: true
+  slot :inner_block, doc: "its state, quietly, at the row's end"
+
+  # One part of the fleet as a row, its sign in the agents' icon column.
+  defp fleet_row(assigns) do
+    ~H"""
+    <.link navigate={@to} data-shell="push" class={[row_class(false, false), "gap-3 md:min-h-7"]}>
+      <span class={["flex h-5 w-5 flex-none items-center justify-center", quiet_class()]}>
+        <.line_icon :if={@sign in [:globe, :laptop, :plug]} name={@sign} class="h-4 w-4" />
+        <svg
+          :if={@sign == :machine}
+          viewBox="0 0 20 20"
+          fill="currentColor"
+          class="h-4 w-4"
+          aria-hidden="true"
+        >
+          <path d="M3.5 4A1.5 1.5 0 0 0 2 5.5v7A1.5 1.5 0 0 0 3.5 14H8v1.5H6.5a.75.75 0 0 0 0 1.5h7a.75.75 0 0 0 0-1.5H12V14h4.5a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 16.5 4h-13Z" />
+        </svg>
+        <svg
+          :if={@sign == :fuel}
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          class="h-4 w-4"
+          aria-hidden="true"
+        >
+          <path d="M3.5 13.5a6.5 6.5 0 1 1 13 0M10 13.5l3-4" />
+        </svg>
       </span>
-      <span class={["flex-none text-lead leading-none", quiet_class()]} aria-hidden="true">›</span>
+      <span class="min-w-0 flex-1 truncate text-meta font-medium">{@label}</span>
+      <span class={["flex flex-none items-center gap-2 text-meta", quiet_class()]}>
+        {render_slot(@inner_block)}
+      </span>
     </.link>
     """
   end
 
-  # Four tiles: everything this Loopyard runs, at a glance.
-  defp fleet_sign,
-    do:
-      "M3 4.5A1.5 1.5 0 0 1 4.5 3h3A1.5 1.5 0 0 1 9 4.5v3A1.5 1.5 0 0 1 7.5 9h-3A1.5 1.5 0 0 1 3 7.5v-3Zm8 0A1.5 1.5 0 0 1 12.5 3h3A1.5 1.5 0 0 1 17 4.5v3A1.5 1.5 0 0 1 15.5 9h-3A1.5 1.5 0 0 1 11 7.5v-3Zm-8 8A1.5 1.5 0 0 1 4.5 11h3A1.5 1.5 0 0 1 9 12.5v3A1.5 1.5 0 0 1 7.5 17h-3A1.5 1.5 0 0 1 3 15.5v-3Zm8 0a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-3Z"
+  defp cpu_text(%{cpus: n, cpu: cpu}) when is_integer(n) and n > 0 and is_number(cpu),
+    do: "#{round(min(cpu / (n * 100), 1) * 100)}"
 
-  # The fleet's state in a few words, beside its name: "2 need you",
-  # "1 of 6 working", "6 quiet".
-  defp short_headline(%{ask: n}, _all) when n > 0, do: "#{n} need you"
-  defp short_headline(%{live: n}, all) when n > 0, do: "#{n} of #{all} working"
-  defp short_headline(_counts, 0), do: "No agents yet"
-  defp short_headline(_counts, all), do: "#{all} quiet"
+  defp cpu_text(_), do: "–"
 
-  # "2 of 12 agents working", or whatever wants a person first.
-  defp headline(%{ask: n}, _all) when n > 0, do: plural_agents(n) <> " need you"
-  defp headline(%{bad: n}, _all) when n > 0, do: plural_agents(n) <> " in trouble"
-  defp headline(%{live: n}, all) when n > 0, do: "#{n} of #{plural_agents(all)} working"
-  defp headline(_counts, 0), do: "Ready for its first agent"
-  defp headline(_counts, all), do: plural_agents(all) <> ", all quiet"
+  defp mem_text(%{mem_used_kb: used, mem_total_kb: total})
+       when is_number(used) and is_number(total) and total > 0,
+       do: "#{round(used / total * 100)}"
 
-  defp plural_agents(1), do: "1 agent"
-  defp plural_agents(n), do: "#{n} agents"
-
-  defp headline_tone(%{ask: n}) when n > 0, do: :ask
-  defp headline_tone(%{bad: n}) when n > 0, do: :bad
-  defp headline_tone(%{live: n}) when n > 0, do: :live
-  defp headline_tone(_counts), do: :quiet
+  defp mem_text(_), do: "–"
 
   attr :id, :string, default: "sound"
 
