@@ -164,8 +164,13 @@ Hooks.Scroll = {
       else { keep(); note() }
     }, true)
     // A keyboard coming up, or a window resized, makes the page shorter.
-    this.sized = new ResizeObserver(() => { if (this.pinned) bottom(); seen() })
+    // So does the message box growing or shrinking under the conversation
+    // (a line more as one types or dictates): the page keeps to the end at
+    // once, never gliding, so the conversation does not bob with the box.
+    this.sized = new ResizeObserver(() => { if (this.pinned) { stop(); bottom() }; seen() })
     this.sized.observe(el)
+    const foot = el.querySelector("#composer")
+    if (foot) this.sized.observe(foot)
     this.handleEvent("sent", () => { if (this.pinned) bottom() })
     // Opened at one message's own address: show that one, not the newest.
     this.handleEvent("at", ({id}) => {
@@ -315,10 +320,16 @@ Hooks.Composer = {
     // An empty box is one line, by its own CSS, and is not measured: iOS
     // counts the placeholder in what it measures, and a box measured while
     // the page was moving (the keys going) was left several lines tall.
+    // While dictating it grows and never shrinks: words heard are guessed
+    // and taken back as one speaks, and a box that wrapped and unwrapped
+    // with them moved the whole conversation up and down with it.
+    const dictating = () => form.querySelector("[data-dropbox]")?.hasAttribute("data-dictating")
     const size = () => {
-      if (box.value === "") { box.style.height = ""; return }
+      if (box.value === "" && !dictating()) { box.style.height = ""; return }
+      const was = box.offsetHeight
       box.style.height = "auto"
-      box.style.height = Math.min(box.scrollHeight, 256) + "px"
+      const want = Math.min(box.scrollHeight, 256)
+      box.style.height = (dictating() ? Math.max(want, was) : want) + "px"
     }
     // A box that changes width wraps its text again.
     let width = box.clientWidth

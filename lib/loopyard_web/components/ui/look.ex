@@ -197,7 +197,7 @@ defmodule LoopyardWeb.UI.Look do
   def status_words(%{online: false}, _), do: {"Machine offline", :bad}
   def status_words(%{moving: to}, _) when is_binary(to), do: {"Moving account", :warn}
   def status_words(%{waiting: true}, _), do: {"Needs you", :ask}
-  def status_words(%{limited: %{}}, _), do: {"Out of usage", :bad}
+  def status_words(%{limited: %{}}, _), do: {"Plan limit reached", :bad}
 
   def status_words(%{phase: :working} = status, _),
     do: {join_going("Working", going_words(status)), :live}

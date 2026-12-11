@@ -153,7 +153,7 @@ defmodule LoopyardWeb.AccountLive do
           :if={Accounts.out?(@account) and not Accounts.credit?(@account)}
           class={["pt-2 text-body", tone_class(:bad)]}
         >
-          Out of quota for now. Agents on it wait, or can be moved to another account.
+          At its plan limit for now. Agents on it wait, or can be moved to another account.
         </p>
         <p :if={Accounts.credit?(@account)} class="pt-2 text-body">
           Its plan is used up until it resets. It can still run, on usage credit, which is billed.

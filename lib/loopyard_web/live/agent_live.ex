@@ -1606,7 +1606,7 @@ defmodule LoopyardWeb.AgentLive do
   # "Send now" hands all of them to Claude as one message.
   defp waiting(assigns) do
     ~H"""
-    <section id="queue" class="space-y-4 pt-2 md:pt-4" aria-label="Waiting to send">
+    <section id="queue" class="space-y-4 pt-6" aria-label="Waiting to send">
       <div
         :if={@working or Enum.any?(@activity, &(&1 > 0))}
         id="working"
