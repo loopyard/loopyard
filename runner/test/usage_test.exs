@@ -107,7 +107,7 @@ defmodule LoopyardRunner.UsageTest do
     # own after a few seconds, so nothing is left spinning if the cleanup
     # below cannot find them.
     spin = "perl -e '$t = time + 4; 1 while time < $t' & sleep 4"
-    port = Port.open({:spawn_executable, "/bin/sh"}, [args: ["-c", spin]])
+    port = Port.open({:spawn_executable, "/bin/sh"}, args: ["-c", spin])
     {:os_pid, root} = Port.info(port, :os_pid)
 
     try do
