@@ -120,7 +120,7 @@ defmodule LoopyardWeb.JoinController do
   end
 
   defp sign_in(conn, person, to) do
-    {_device, secret} = People.add_device(person, user_agent(conn), conn.remote_ip)
+    {_device, secret} = People.add_device(person, user_agent(conn), LoopyardWeb.Remote.from(conn))
 
     conn
     |> configure_session(renew: true)

@@ -164,12 +164,17 @@ defmodule Loopyard.People do
 
   def authenticate(_), do: nil
 
-  @doc "Note that a device was just here. Written at most once a minute."
+  @doc """
+  Note that a device was just here, and from where: an address, or
+  `"relay"` through the relay. Written at most once a minute, and at once
+  when it comes from somewhere new.
+  """
   def seen(%Device{} = device, ip) do
     now = Loopyard.now()
+    from = address(ip)
 
-    if now - (device.last_seen_at || 0) > @touch_ms,
-      do: Store.put(%{device | last_seen_at: now, last_ip: address(ip)})
+    if now - (device.last_seen_at || 0) > @touch_ms or from != device.last_ip,
+      do: Store.put(%{device | last_seen_at: now, last_ip: from})
 
     :ok
   end

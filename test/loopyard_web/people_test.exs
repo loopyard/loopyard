@@ -332,7 +332,9 @@ defmodule LoopyardWeb.PeopleTest do
     test "someone with one device is offered their phone, which makes a link at once" do
       {conn, person, _device} = signed_in(unique("Uma"))
       {:ok, _home, html} = live(conn, "/")
-      assert html =~ "Use Loopyard on your other devices" and html =~ ~s(href="/people/devices/new")
+
+      assert html =~ "Use Loopyard on your other devices" and
+               html =~ ~s(href="/people/devices/new")
 
       {:ok, people, _html} = live(conn, "/people/devices/new?with=browser")
       html = render(people)
@@ -518,5 +520,31 @@ defmodule LoopyardWeb.PeopleTest do
              People.describe("Mozilla/5.0 (Windows NT 10.0) Chrome/140.0 Safari/537.36")
 
     assert {"A browser on device", "computer"} = People.describe(nil)
+  end
+
+  test "each device says how it last reached this Loopyard" do
+    {person, mine, secret} =
+      Loopyard.TestSession.device("Ways #{System.unique_integer([:positive])}")
+
+    conn = Plug.Test.init_test_session(build_conn(), %{"device" => secret})
+
+    for {from, said} <- [
+          {"relay", " · through remote access"},
+          {"127.0.0.1", " · on this computer"},
+          {"10.0.1.35", " · on your network, 10.0.1.35"},
+          {"100.100.1.2", " · over Tailscale, 100.100.1.2"},
+          {"203.0.113.9", " · from 203.0.113.9"},
+          {nil, ""}
+        ] do
+      assert LoopyardWeb.PersonLive.where(from) == said
+    end
+
+    People.add_device(person, "Mozilla/5.0 (iPhone) LoopyardShell/85", "relay")
+    {:ok, _view, html} = live(conn, "/people/me")
+    assert html =~ "through remote access"
+
+    # Coming from somewhere new is noted at once, not a minute later.
+    People.seen(People.device(mine.id), "relay")
+    assert People.device(mine.id).last_ip == "relay"
   end
 end

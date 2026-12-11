@@ -149,7 +149,7 @@ defmodule LoopyardWeb.Router do
   defp gate(conn, _opts) do
     case Loopyard.People.authenticate(get_session(conn, "device")) do
       {person, device} ->
-        Loopyard.People.seen(device, conn.remote_ip)
+        Loopyard.People.seen(device, LoopyardWeb.Remote.from(conn))
 
         conn
         |> assign(:person, person)

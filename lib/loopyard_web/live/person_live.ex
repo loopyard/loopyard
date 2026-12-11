@@ -26,7 +26,9 @@ defmodule LoopyardWeb.PersonLive do
 
     case People.get(id) do
       nil ->
-        socket |> put_flash(:error, "That person is not here any more.") |> push_navigate(to: ~p"/people")
+        socket
+        |> put_flash(:error, "That person is not here any more.")
+        |> push_navigate(to: ~p"/people")
 
       shown ->
         assign(socket,
@@ -39,7 +41,9 @@ defmodule LoopyardWeb.PersonLive do
   end
 
   @impl true
-  def handle_info({:people, :changed}, socket), do: {:noreply, load(socket, socket.assigns.shown.id)}
+  def handle_info({:people, :changed}, socket),
+    do: {:noreply, load(socket, socket.assigns.shown.id)}
+
   def handle_info(_other, socket), do: {:noreply, socket}
 
   @impl true
@@ -76,9 +80,20 @@ defmodule LoopyardWeb.PersonLive do
     end
   end
 
-  # Where a device was last seen from, unless it was this computer itself.
-  defp where(ip) when ip in [nil, "127.0.0.1", "::1"], do: ""
-  defp where(ip), do: " · from " <> ip
+  # How a device last reached this Loopyard: through the relay (remote
+  # access), on this computer itself, or from an address on the network.
+  @doc false
+  def where(nil), do: ""
+  def where("relay"), do: " · through remote access"
+  def where(ip) when ip in ["127.0.0.1", "::1"], do: " · on this computer"
+
+  def where(ip) do
+    case Loopyard.Connect.kind(ip) do
+      "Wi-Fi or LAN" -> " · on your network, " <> ip
+      "Tailscale" -> " · over Tailscale, " <> ip
+      _ -> " · from " <> ip
+    end
+  end
 
   @impl true
   def render(assigns) do
@@ -121,7 +136,9 @@ defmodule LoopyardWeb.PersonLive do
               </span>
               <:trail>
                 <span class={["text-meta", quiet_class()]}>
-                  {if device.id == @device.id, do: "now", else: seen(device.last_seen_at)}{where(device.last_ip)}
+                  {if device.id == @device.id, do: "now", else: seen(device.last_seen_at)}{where(
+                    device.last_ip
+                  )}
                 </span>
                 <form
                   :if={device.id == @device.id}
@@ -129,7 +146,11 @@ defmodule LoopyardWeb.PersonLive do
                   action={~p"/signout"}
                   class="inline"
                 >
-                  <input type="hidden" name="_csrf_token" value={Plug.CSRFProtection.get_csrf_token()} />
+                  <input
+                    type="hidden"
+                    name="_csrf_token"
+                    value={Plug.CSRFProtection.get_csrf_token()}
+                  />
                   <.button type="submit" kind={:quiet}>Sign out</.button>
                 </form>
                 <.button
