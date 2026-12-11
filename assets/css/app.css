@@ -18,6 +18,8 @@
   --t-lead: 18px;
   --t-title: 20px;
   --t-hero: 24px;
+  /* The name a page is: Home's, this Loopyard's. */
+  --t-display: 30px;
 }
 
 @media (min-width: 768px) {
@@ -27,6 +29,7 @@
     --t-lead: 17px;
     --t-title: 20px;
     --t-hero: 24px;
+    --t-display: 34px;
   }
 }
 /* The columns either side of a page (the agents, and what an agent is):

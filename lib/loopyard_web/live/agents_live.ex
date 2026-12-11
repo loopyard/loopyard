@@ -504,7 +504,7 @@ defmodule LoopyardWeb.AgentsLive do
       me={assigns[:me]}
       flash={@flash}
       title={loopyard_name()}
-      hero
+      display
       home
       add={if @accounts == [], do: ~p"/accounts/new", else: ~p"/agents/new"}
       add_label={if @accounts == [], do: "Add an account", else: "New agent"}

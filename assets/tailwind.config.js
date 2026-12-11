@@ -44,7 +44,8 @@ module.exports = {
       body: ['var(--t-body)', '1.5'],
       lead: ['var(--t-lead)', '1.55'],
       title: ['var(--t-title)', '1.4'],
-      hero: ['var(--t-hero)', '1.25']
+      hero: ['var(--t-hero)', '1.25'],
+      display: ['var(--t-display)', '1.1']
     },
     extend: {
       // The app's own surfaces. The brand palette is shared with the site and

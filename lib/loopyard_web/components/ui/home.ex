@@ -18,7 +18,6 @@ defmodule LoopyardWeb.UI.Home do
   attr :id, :string, required: true
   attr :label, :string, required: true
   attr :to, :string, required: true
-  attr :all, :string, default: nil, doc: "the way to all of it, in words"
   attr :class, :any, default: nil
   slot :inner_block, required: true
 
@@ -26,21 +25,21 @@ defmodule LoopyardWeb.UI.Home do
   def home_section(assigns) do
     ~H"""
     <section id={@id} class={["min-w-0", @class]}>
-      <h2 class="mb-4 flex items-baseline justify-between gap-3 px-3">
-        <.link navigate={@to} data-shell="push" class="focus-ring text-title font-semibold">
-          {@label}
-        </.link>
+      <%!-- The heading is the way in, its › right after it, as a
+      section's is in the system's own apps. --%>
+      <h2 class="mb-3 px-3">
         <.link
-          :if={@all}
           navigate={@to}
           data-shell="push"
-          class={[
-            "focus-ring text-meta",
-            quiet_class(),
-            "hover:text-neutral-900 dark:hover:text-neutral-100"
-          ]}
+          class="focus-ring group inline-flex items-baseline gap-1.5 text-lead font-semibold"
         >
-          {@all} →
+          {@label}
+          <span
+            class={[quiet_class(), "group-hover:text-neutral-900 dark:group-hover:text-neutral-100"]}
+            aria-hidden="true"
+          >
+            ›
+          </span>
         </.link>
       </h2>
       {render_slot(@inner_block)}
@@ -100,7 +99,7 @@ defmodule LoopyardWeb.UI.Home do
       )
 
     ~H"""
-    <.home_section id="home-agents" label="Agents" to={~p"/fleet"} all={"All #{@all}"}>
+    <.home_section id="home-agents" label="Agents" to={~p"/fleet"}>
       <p class="flex flex-wrap items-baseline gap-x-2 px-3 pb-4 text-lead">
         <span class={["font-semibold", @working > 0 && tone_class(:live)]}>
           {@working} working
@@ -228,7 +227,7 @@ defmodule LoopyardWeb.UI.Home do
       )
 
     ~H"""
-    <.home_section id="home-inference" label="Inference" to={~p"/accounts"} all="Accounts">
+    <.home_section id="home-inference" label="Inference" to={~p"/accounts"}>
       <p class="px-3 pb-4 text-lead">
         <span class="font-semibold">{if @total, do: "#{percent_text(@total)}%", else: "–"}</span>
         <span class={quiet_class()}>of the week used across {length(@rings)} {if length(@rings) == 1,
@@ -353,7 +352,7 @@ defmodule LoopyardWeb.UI.Home do
     assigns = assign(assigns, chips: chips)
 
     ~H"""
-    <.home_section id="home-machines" label="Machines" to={~p"/machines"} all="Machines">
+    <.home_section id="home-machines" label="Machines" to={~p"/machines"}>
       <div class="flex flex-wrap gap-4 px-3">
         <.link
           :for={chip <- @chips}

@@ -14,7 +14,7 @@ hand-assembling something a component already did.
 
 ---
 
-## 1. The type scale — five sizes, and only five
+## 1. The type scale — six sizes, and only six
 
 | token | phone | desktop | job |
 |---|---|---|---|
@@ -23,6 +23,7 @@ hand-assembling something a component already did.
 | `text-lead` | 18 | 17 | headers, chat prose, list rows you tap |
 | `text-title` | 20 | 20 | page section headings |
 | `text-hero` | 24 | 24 | the one big number/name on a page |
+| `text-display` | 30 | 34 | a page's identity: Home, named for this Loopyard (Brad, 2026-12-11: 24 read small on desktop; Apple's large title is 34) |
 
 **Sizes live in CSS custom properties** (`assets/css/app.css` → `:root` and one
 `@media (min-width: 768px)`), which the Tailwind `fontSize` tokens reference.
