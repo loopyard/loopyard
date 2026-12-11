@@ -72,12 +72,19 @@ defmodule LoopyardWeb.UI.Graph do
   attr :rest, :global
 
   @doc """
-  Readings over time: a bar each, side by side a hair apart, as many as are
+  Readings over time, newest at the left: a bar each, side by side a hair apart, as many as are
   given across whatever width there is, each rising from the baseline as
   far as its reading. A bar with nothing is a stub in the track's shade.
   """
   def spark(assigns) do
-    bars = Enum.map(assigns.bars, fn b -> if is_map(b), do: b, else: %{h: b, title: nil} end)
+    # Given oldest first, drawn newest first: a spark stands beside words,
+    # and what is happening now reads first, beside them, the past trailing
+    # off to the right.
+    bars =
+      assigns.bars
+      |> Enum.map(fn b -> if is_map(b), do: b, else: %{h: b, title: nil} end)
+      |> Enum.reverse()
+
     assigns = assign(assigns, bars: bars, count: length(bars))
 
     ~H"""
@@ -93,13 +100,13 @@ defmodule LoopyardWeb.UI.Graph do
         title={bar.title}
         class={[
           "min-w-0 flex-1 rounded-[1px]",
-          if((bar.h || 0) > 0 or (@live and i == @count - 1),
+          if((bar.h || 0) > 0 or (@live and i == 0),
             do: ink(@tone, @look),
             else: "bg-black/10 dark:bg-white/15"
           ),
-          (@live and i == @count - 1) && "activity-now"
+          (@live and i == 0) && "activity-now"
         ]}
-        style={"height: max(#{if @live and i == @count - 1, do: "30%", else: "2px"}, #{Float.round(min(max((bar.h || 0) * 1.0, 0.0), 1.0) * 100, 1)}%)"}
+        style={"height: max(#{if @live and i == 0, do: "30%", else: "2px"}, #{Float.round(min(max((bar.h || 0) * 1.0, 0.0), 1.0) * 100, 1)}%)"}
       ></span>
     </span>
     """
