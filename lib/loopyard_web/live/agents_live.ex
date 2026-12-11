@@ -285,6 +285,26 @@ defmodule LoopyardWeb.AgentsLive do
   defp looking_at(ids, agents),
     do: agents |> Enum.filter(&(&1.id in ids)) |> Enum.map_join(", ", & &1.name)
 
+  # Agents going on now, with how: needing a person first, then working.
+  defp now(agents, statuses) do
+    agents
+    |> Enum.map(&{&1, lit(statuses[&1.id])})
+    |> Enum.filter(fn {_, lit} -> lit end)
+    |> Enum.sort_by(fn {agent, lit} -> {lit != :ask, agent.name} end)
+  end
+
+  defp resting(agents, statuses), do: Enum.reject(agents, &lit(statuses[&1.id]))
+
+  defp lit(nil), do: nil
+
+  defp lit(status) do
+    case elem(status_words(status), 1) do
+      :ask -> :ask
+      :live -> :live
+      _ -> nil
+    end
+  end
+
   defp account_name(accounts, id),
     do: Enum.find_value(accounts, "no account", &(&1.id == id && &1.name))
 
@@ -563,23 +583,40 @@ defmodule LoopyardWeb.AgentsLive do
       </div>
       <%!-- The control plane at a glance: what the agents are doing and what
       they cost, then the agents, then what they run on. --%>
-      <.fleet_figures :if={@agents != []} id="home-figures" fleet={@fleet} />
-      <.fleet_advice :if={@agents != []} id="home-advice" fleet={@fleet} />
-      <.section
-        :for={{group, agents} <- by_group(@agents)}
-        id={"group-" <> if(group == "", do: "none", else: group)}
-        label={if group != "", do: group, else: "Agents"}
-      >
+      <.fleet_hero :if={@agents != [] and @fleet} id="home-figures" fleet={@fleet} />
+      <.fleet_advice :if={@agents != [] and @fleet} id="home-advice" fleet={@fleet} />
+      <%!-- What is going on now leads, as tiles, tinted: whoever needs a
+      person, then whoever works. --%>
+      <.section :if={now(@agents, @statuses) != []} id="home-now" label="Now">
         <.tiles>
           <.agent_tile
-            :for={agent <- agents}
+            :for={{agent, lit} <- now(@agents, @statuses)}
+            id={"now-" <> agent.id}
             to={~p"/agents/#{agent.id}"}
             name={agent.name}
             status={@statuses[agent.id]}
             folder={short_folder(agent.folder)}
             account={account_name(@accounts, agent.account_id)}
+            lit={lit}
           />
         </.tiles>
+      </.section>
+      <%!-- The rest, at rest: light rows under their groups. --%>
+      <.section
+        :for={{group, agents} <- by_group(resting(@agents, @statuses))}
+        id={"group-" <> if(group == "", do: "none", else: group)}
+        label={if group != "", do: group, else: "Agents"}
+      >
+        <ul class="grid gap-x-3 gap-y-px md:grid-cols-2 xl:grid-cols-3">
+          <.agent_line
+            :for={agent <- agents}
+            id={"agent-" <> agent.id}
+            to={~p"/agents/#{agent.id}"}
+            name={agent.name}
+            status={@statuses[agent.id]}
+            folder={short_folder(agent.folder)}
+          />
+        </ul>
       </.section>
       <.section :if={@fleet && @fleet.accounts != []} id="home-accounts" label="Accounts">
         <.tiles>

@@ -32,6 +32,7 @@ defmodule LoopyardWeb.UI.Display do
   attr :title, :string, required: true
   attr :literal, :boolean, default: false, doc: "the title is machine text: an address"
   attr :shell, :string, default: nil, doc: "how the native app opens `to` (`push`)"
+  attr :lit, :atom, default: nil, doc: "`:live` or `:ask`: going on now, softly tinted"
   slot :state, doc: "at the end of the title's line"
   slot :line, doc: "a quiet line under the title; each its own, cut short with an ellipsis"
   slot :inner_block, doc: "under the lines: readings"
@@ -49,7 +50,19 @@ defmodule LoopyardWeb.UI.Display do
       id={@id}
       class={[
         "relative flex min-w-0 flex-col gap-4 overflow-hidden rounded-lg px-3 py-4",
-        if(@to || @href, do: surface_link_class(), else: surface_class())
+        cond do
+          @lit == :ask ->
+            "bg-brand-flame/10 ring-1 ring-inset ring-brand-flame/25 hover:bg-brand-flame/15 dark:bg-brand-flame-bright/10"
+
+          @lit == :live ->
+            "bg-brand-iris/10 ring-1 ring-inset ring-brand-iris/20 hover:bg-brand-iris/15 dark:bg-brand-iris-bright/10"
+
+          @to || @href ->
+            surface_link_class()
+
+          true ->
+            surface_class()
+        end
       ]}
     >
       <div class="min-w-0">
@@ -80,19 +93,53 @@ defmodule LoopyardWeb.UI.Display do
   attr :status, :map, required: true
   attr :folder, :string, default: nil
   attr :account, :string, default: nil
+  attr :lit, :atom, default: nil, doc: "`:live` or `:ask`: going on now"
 
   @doc "An agent as a tile: its name and what it is doing, its folder and its account."
   def agent_tile(assigns) do
     ~H"""
     <%!-- In the app on a phone an agent takes the screen's place, so the
     agents stay one swipe to its left; it is not a screen pushed over this. --%>
-    <.tile id={@id} to={@to} title={@name} shell="inline">
+    <.tile id={@id} to={@to} title={@name} shell="inline" lit={@lit}>
       <:state><.status status={@status} /></:state>
       <:line :if={@folder not in [nil, ""]}>
         <span class="literal block truncate">{@folder}</span>
       </:line>
       <:line :if={@account}>{@account}</:line>
     </.tile>
+    """
+  end
+
+  attr :id, :string, default: nil
+  attr :to, :string, required: true
+  attr :name, :string, required: true
+  attr :status, :map, required: true
+  attr :folder, :string, default: nil
+
+  @doc """
+  An agent at rest, as one light row rather than a tile: its name, its folder
+  quietly after it, and its state at the end. Tiles are for what is going on.
+  """
+  def agent_line(assigns) do
+    ~H"""
+    <li id={@id}>
+      <.link
+        navigate={@to}
+        data-shell="inline"
+        class={[
+          "focus-ring flex min-h-11 min-w-0 items-center gap-3 rounded-lg px-3 py-1.5",
+          hover_class()
+        ]}
+      >
+        <span class="min-w-0 flex-1 truncate">
+          <span class="text-body font-semibold">{@name}</span>
+          <span :if={@folder not in [nil, ""]} class={["literal pl-2 text-meta", quiet_class()]}>
+            {@folder}
+          </span>
+        </span>
+        <.status status={@status} />
+      </.link>
+    </li>
     """
   end
 
@@ -352,6 +399,70 @@ defmodule LoopyardWeb.UI.Display do
     ~H"""
     <div id={@id} class="grid grid-cols-2 gap-3 lg:grid-cols-4 wide:grid-cols-tiles">
       {render_slot(@inner_block)}
+    </div>
+    """
+  end
+
+  attr :fleet, :map, required: true, doc: "from `Loopyard.Fleet.snapshot/0`"
+  attr :id, :string, default: nil
+
+  @doc """
+  The page's head: how the fleet stands, in one sentence at the page's
+  largest size (whoever needs a person first, else how many work, else all
+  quiet), beside the Loopyard mark, which breathes while any agent works.
+  Under it, quietly, what was spent today and the fullest limit. No box: it
+  is the one thing on the page read first.
+  """
+  def fleet_hero(assigns) do
+    agents = assigns.fleet.agents
+    working = fleet_working(agents)
+    waiting = Enum.count(agents, & &1.status.waiting)
+
+    {line, tone} =
+      cond do
+        waiting > 0 ->
+          {"#{waiting} #{if waiting == 1, do: "agent needs", else: "agents need"} you", :ask}
+
+        working > 0 ->
+          {"#{working} of #{length(agents)} #{if length(agents) == 1, do: "agent", else: "agents"} working",
+           :live}
+
+        true ->
+          {"#{length(agents)} #{if length(agents) == 1, do: "agent", else: "agents"}, all quiet",
+           :quiet}
+      end
+
+    assigns =
+      assign(assigns,
+        line: line,
+        tone: tone,
+        busy: working > 0,
+        fullest: fullest(assigns.fleet.accounts)
+      )
+
+    ~H"""
+    <div id={@id} class="flex items-center gap-4 px-3 pb-2">
+      <span class={[
+        "flex h-14 w-14 flex-none items-center justify-center rounded-2xl transition-colors duration-700",
+        if(@busy,
+          do: ["bg-brand-iris/15 dark:bg-brand-iris-bright/15", tone_class(:live)],
+          else: [inset_class(), quiet_class()]
+        )
+      ]}>
+        <Brand.mark class="h-8 w-8" animated={@busy} />
+      </span>
+      <div class="min-w-0">
+        <p class={["text-hero font-semibold", @tone != :quiet && tone_class(@tone)]}>{@line}</p>
+        <p class={["pt-0.5 text-body", quiet_class()]}>
+          {money(@fleet.spent.day)} spent today<span :if={@fullest}>
+            · fullest limit
+            <span class={elem(@fullest, 1).used >= Loopyard.Fleet.low() && tone_class(:warn)}>
+              {percent_text(elem(@fullest, 1).used)}%
+            </span>
+            on {elem(@fullest, 0).account.name}
+          </span>
+        </p>
+      </div>
     </div>
     """
   end
