@@ -508,7 +508,7 @@ defmodule LoopyardWeb.UI.Display do
         <p :if={@week} class="flex flex-wrap items-baseline gap-x-3">
           <span class={[
             "text-hero font-semibold tabular-nums",
-            tone_class(used_tone(@week) != :good && used_tone(@week))
+            used_tone(@week) in [:warn, :bad] && tone_class(used_tone(@week))
           ]}>
             {percent_text(@week)}%
           </span>
