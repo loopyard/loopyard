@@ -12,8 +12,11 @@ defmodule Loopyard.Ports do
   mothership says `tcp_open`, and the bytes go both ways as `tcp_data` until
   either end says `tcp_close`.
 
-  A forwarded port is as open as Loopyard's own: whoever can reach the web
-  server can reach it, with no password of its own.
+  A forwarded port has the same door as Loopyard's own pages
+  (`Loopyard.Ports.Door`): TLS for anyone not on this machine, a signed-in
+  device, and Loopyard's cookie taken off before the request is passed on.
+  So they are for web servers; a port that speaks something else is not
+  carried.
 
   Nothing is kept on disk. After a restart the runners say again what is
   open; the ports Loopyard gives may then be different ones. A runner from
@@ -50,6 +53,21 @@ defmodule Loopyard.Ports do
 
   def for_agent(agent_id), do: Enum.filter(list(), &(&1.agent_id == agent_id))
 
+  @doc """
+  Where a browser that opened Loopyard at `host` finds the port served at
+  `listen`: the same host at that port. Beyond this machine a port speaks
+  TLS (`Loopyard.Ports.Door`), so only a page read on the machine itself
+  gets plain http. Nil when `host` is this server's name at the relay,
+  which carries only Loopyard itself.
+  """
+  def reach(host, listen) when is_binary(host) do
+    cond do
+      Loopyard.Remote.relayed?(host) -> nil
+      host in ["localhost", "127.0.0.1", "[::1]"] -> "http://#{host}:#{listen}"
+      true -> "https://#{host}:#{listen}"
+    end
+  end
+
   @doc "The port Loopyard serves at `listen`, or nil."
   def get(listen), do: Enum.find(list(), &(&1.listen == listen))
 
@@ -63,6 +81,8 @@ defmodule Loopyard.Ports do
   def health(%{machine_id: machine, listen: listen}, wait \\ 1_500) do
     with true <- Machines.attached?(machine),
          {:ok, socket} <- :gen_tcp.connect(dial(ip()), listen, [:binary, active: false], wait) do
+      # Through the door as Loopyard itself, from this machine.
+      :gen_tcp.send(socket, Loopyard.Ports.Door.probe_request())
       answer = :gen_tcp.recv(socket, 0, wait)
       :gen_tcp.close(socket)
 
@@ -378,8 +398,10 @@ defmodule Loopyard.Ports do
   # The address the web server listens on: a forwarded port is reachable
   # exactly where Loopyard itself is, and nowhere else.
   defp ip do
-    http = Application.get_env(:loopyard, LoopyardWeb.Endpoint, [])[:http] || []
-    http[:ip] || {127, 0, 0, 1}
+    endpoint = Application.get_env(:loopyard, LoopyardWeb.Endpoint, [])
+    # With TLS on, plain http is loopback only and `https` holds the address
+    # the server was opened to.
+    (endpoint[:https] || endpoint[:http] || [])[:ip] || {127, 0, 0, 1}
   end
 
   defp listen_options(ip) do
@@ -426,7 +448,18 @@ defmodule Loopyard.Ports do
           :gen_tcp.close(client)
           accept(socket, a)
         else
-          accept(socket, %{a | open: MapSet.put(a.open, carry(client, runner, a))})
+          # Each visitor goes through the door in a process of its own: a
+          # TLS handshake must not hold up the next one.
+          door =
+            spawn_link(fn ->
+              receive do
+                :go -> Loopyard.Ports.Door.run(client, &carry(&1, runner, a))
+              end
+            end)
+
+          :gen_tcp.controlling_process(client, door)
+          send(door, :go)
+          accept(socket, %{a | open: MapSet.put(a.open, door)})
         end
 
       {:error, :timeout} ->

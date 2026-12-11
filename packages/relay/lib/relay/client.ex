@@ -1,0 +1,253 @@
+defmodule Relay.Client do
+  @moduledoc """
+  A server's end of the relay: it dials out, proves its key, holds the
+  connection, and for each visitor the relay announces dials another and
+  joins it to its own TLS listener.
+
+  Dialling out is what makes it work from behind a home router: nothing has
+  to reach in. What comes down each visitor's connection is the visitor's
+  own TLS, still sealed, and it is handed to `target` (this server's TLS
+  listener, on loopback) exactly as if the visitor had connected there. The
+  server answers with its own certificate and key, so whoever is at the
+  other end is talking to this server and to nothing in between.
+
+  Options:
+
+  - `:relay` — `{host, port}` of the relay's tunnel port
+  - `:relay_pin` — the relay's key, when it has a certificate nobody signed
+    (your own relay); without it the certificate is checked the ordinary way
+  - `:name` — the name to be reached as
+  - `:key`, `:cert` — this server's private key and DER certificate
+  - `:target` — `{ip, port}` of this server's TLS listener
+  - `:web_target` — `{ip, port}` of a listener for browsers whose TLS was
+    ended in front of the relay, which the relay can therefore read; giving
+    one is asking the relay to carry them (`Relay.Server`, the web port)
+  - `:port_target` — a function from a port's number to the `{ip, port}`
+    a browser asking for that forwarded port is carried to, or nil for a
+    port this server does not offer. Without it no port is carried.
+  - `:notify` — a pid told `{:relay, status}` when the status changes
+
+  The relay is trusted with nothing: not this server's key, not what
+  visitors say. Holding it to a pin or a signed certificate only makes sure
+  the name is being asked of the right relay.
+  """
+  use GenServer
+  require Logger
+
+  alias Relay.{Key, Protocol, Splice}
+
+  @ping_ms 20_000
+  @timeout 10_000
+  @backoff_min 500
+  @backoff_max 15_000
+
+  def start_link(opts) do
+    {name, opts} = Keyword.pop(opts, :process_name, __MODULE__)
+    GenServer.start_link(__MODULE__, opts, name: name)
+  end
+
+  @doc """
+  `%{up: boolean, origin: the address visitors use | nil, web_origin: the
+  one browsers use, when the relay carries them | nil, error: why not | nil}`
+  """
+  def status(server \\ __MODULE__), do: GenServer.call(server, :status)
+
+  @impl true
+  def init(opts) do
+    state = %{
+      relay: Keyword.fetch!(opts, :relay),
+      relay_pin: Keyword.get(opts, :relay_pin),
+      name: Keyword.fetch!(opts, :name),
+      key: Keyword.fetch!(opts, :key),
+      cert: Keyword.fetch!(opts, :cert),
+      target: Keyword.fetch!(opts, :target),
+      web_target: Keyword.get(opts, :web_target),
+      port_target: Keyword.get(opts, :port_target),
+      web_origin: nil,
+      notify: Keyword.get(opts, :notify),
+      socket: nil,
+      origin: nil,
+      error: nil,
+      backoff: @backoff_min
+    }
+
+    send(self(), :connect)
+    Process.send_after(self(), :ping, @ping_ms)
+    {:ok, state}
+  end
+
+  @impl true
+  def handle_call(:status, _from, state),
+    do: {:reply, status_of(state), state}
+
+  defp status_of(state) do
+    %{
+      up: state.socket != nil,
+      origin: state.origin,
+      web_origin: state.socket && state.web_origin,
+      error: state.error
+    }
+  end
+
+  @impl true
+  def handle_info(:connect, %{socket: nil} = state) do
+    case attach(state) do
+      {:ok, socket, origin, web_origin} ->
+        Logger.info("relay: reachable at #{origin}")
+        :ssl.setopts(socket, active: :once)
+
+        {:noreply,
+         tell(%{
+           state
+           | socket: socket,
+             origin: origin,
+             web_origin: web_origin,
+             error: nil,
+             backoff: @backoff_min
+         })}
+
+      {:error, reason} ->
+        if reason != state.error, do: Logger.warning("relay: not attached: #{reason}")
+        Process.send_after(self(), :connect, state.backoff)
+
+        {:noreply, tell(%{state | error: reason, backoff: min(state.backoff * 2, @backoff_max)})}
+    end
+  end
+
+  def handle_info(:connect, state), do: {:noreply, state}
+
+  def handle_info(:ping, state) do
+    Process.send_after(self(), :ping, @ping_ms)
+    if state.socket, do: :ssl.send(state.socket, Jason.encode!(%{ping: true}))
+    {:noreply, state}
+  end
+
+  def handle_info({:ssl, socket, frame}, %{socket: socket} = state) do
+    with {:ok, %{"open" => id} = asked} when is_binary(id) <- Jason.decode(frame) do
+      # A browser in the clear goes to the listener kept for that, and only
+      # if this server has one: the relay's saying so is not enough.
+      # A browser asking for a forwarded port goes where this server says
+      # that port is, and nowhere if it does not offer it.
+      target =
+        case asked do
+          %{"web" => true, "port" => port} when is_integer(port) ->
+            state.web_target && state.port_target && state.port_target.(port)
+
+          %{"web" => true} ->
+            state.web_target
+
+          _ ->
+            state.target
+        end
+
+      if target do
+        me = %{relay: state.relay, relay_pin: state.relay_pin, target: target}
+        Task.start(fn -> stream(me, id) end)
+      end
+    end
+
+    :ssl.setopts(socket, active: :once)
+    {:noreply, state}
+  end
+
+  def handle_info({closed, socket}, %{socket: socket} = state) when closed in [:ssl_closed],
+    do: {:noreply, dropped(state, "the relay closed the connection")}
+
+  def handle_info({:ssl_error, socket, reason}, %{socket: socket} = state),
+    do: {:noreply, dropped(state, inspect(reason))}
+
+  def handle_info(_other, state), do: {:noreply, state}
+
+  defp dropped(state, reason) do
+    if state.socket, do: :ssl.close(state.socket)
+    Process.send_after(self(), :connect, state.backoff)
+    tell(%{state | socket: nil, error: reason})
+  end
+
+  defp tell(state) do
+    if state.notify, do: send(state.notify, {:relay, status_of(state)})
+
+    state
+  end
+
+  # Dial, check it is the relay, prove our key against its challenge, and be
+  # given the name.
+  defp attach(state) do
+    with {:ok, socket} <- dial(state.relay, state.relay_pin),
+         :ok <- :ssl.send(socket, Jason.encode!(%{t: "control"})),
+         {:ok, frame} <- :ssl.recv(socket, 0, @timeout),
+         {:ok, %{"nonce" => nonce}} <- Jason.decode(frame),
+         {:ok, nonce} <- Base.decode64(nonce),
+         signature = Key.sign(Protocol.claim(nonce, state.name), state.key),
+         :ok <-
+           :ssl.send(
+             socket,
+             Jason.encode!(%{
+               name: state.name,
+               web: state.web_target != nil,
+               cert: Base.encode64(state.cert),
+               sig: Base.encode64(signature)
+             })
+           ),
+         {:ok, frame} <- :ssl.recv(socket, 0, @timeout),
+         {:ok, answer} <- Jason.decode(frame) do
+      case answer do
+        %{"ok" => true, "origin" => origin} ->
+          {:ok, socket, origin, answer["web_origin"]}
+
+        %{"error" => reason} ->
+          :ssl.close(socket)
+          {:error, "the relay refused the name #{state.name}: #{reason}"}
+
+        _ ->
+          :ssl.close(socket)
+          {:error, "the relay's answer was not understood"}
+      end
+    else
+      {:error, reason} when is_binary(reason) -> {:error, reason}
+      {:error, reason} -> {:error, "cannot reach the relay: #{inspect(reason)}"}
+      _ -> {:error, "the relay's answer was not understood"}
+    end
+  end
+
+  # One visitor: a fresh connection to the relay, named by the id it just
+  # gave us, joined to our own TLS listener.
+  defp stream(%{relay: relay, relay_pin: pin, target: {ip, port}}, id) do
+    with {:ok, tunnel} <- dial(relay, pin),
+         :ok <- :ssl.send(tunnel, Jason.encode!(%{t: "stream", id: id})),
+         :ok <- :ssl.setopts(tunnel, packet: 0),
+         {:ok, local} <-
+           :gen_tcp.connect(ip, port, [:binary, active: false, nodelay: true], @timeout) do
+      Splice.run({:ssl, tunnel}, {:tcp, local})
+    end
+  end
+
+  defp dial({host, port}, pin) do
+    host = if is_binary(host), do: String.to_charlist(host), else: host
+    base = [:binary, active: false, packet: 4, nodelay: true]
+
+    trust =
+      if pin,
+        do: [verify: :verify_none, log_level: :error],
+        else: [
+          verify: :verify_peer,
+          cacerts: :public_key.cacerts_get(),
+          customize_hostname_check: [
+            match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
+          ]
+        ]
+
+    with {:ok, socket} <- :ssl.connect(host, port, base ++ trust, @timeout) do
+      if pin == nil or match?({:ok, der} when is_binary(der), peer(socket, pin)) do
+        {:ok, socket}
+      else
+        :ssl.close(socket)
+        {:error, "what answered there is not the relay this server was given (#{pin})"}
+      end
+    end
+  end
+
+  defp peer(socket, pin) do
+    with {:ok, der} <- :ssl.peercert(socket), true <- Key.pinned?(der, pin), do: {:ok, der}
+  end
+end

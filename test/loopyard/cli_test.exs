@@ -81,10 +81,19 @@ defmodule Loopyard.CLITest do
     refute CLI.usage() =~ "\u2014"
   end
 
-  test "the password is never a flag" do
+  test "there is no password to give; a sign-in link is asked for on the server's machine" do
     assert {:error, text} = CLI.parse(~w(server start --password hunter22))
     assert text =~ "--password"
-    assert {:password, []} = CLI.parse(~w(server password))
+    assert {:error, _} = CLI.parse(~w(server password))
+    assert {:link, []} = CLI.parse(~w(server link))
+    assert {:open, []} = CLI.parse(~w(open))
+    assert {:open, [home: "/tmp/x"]} = CLI.parse(~w(open --home /tmp/x))
+    assert {:link, [port: 4141]} = CLI.parse(~w(server link --port 4141))
+
+    assert {:runner_install, ["--url", "https://a:1"]} =
+             CLI.parse(~w(runner install --url https://a:1))
+
+    assert :runner_uninstall = CLI.parse(~w(runner uninstall))
   end
 
   test "server install takes the flags of server start; uninstall takes none" do
@@ -132,7 +141,18 @@ defmodule Loopyard.CLITest do
 
   test "it says where to open it" do
     assert CLI.addresses({127, 0, 0, 1}, 4040) == ["http://localhost:4040"]
-    assert CLI.addresses({100, 64, 0, 7}, 8080) == ["http://100.64.0.7:8080"]
+    assert CLI.addresses({100, 64, 0, 7}, 8080) == ["https://100.64.0.7:8080"]
     assert ["http://localhost:4040" | _] = CLI.addresses({0, 0, 0, 0}, 4040)
+  end
+
+  test "started where it is already running, it says where it is and how to get in" do
+    said = Loopyard.Application.already_running()
+    assert said =~ "already running on this machine"
+    assert said =~ ~r/Address   http:\/\/localhost:\d+/
+    assert said =~ "Records   " <> Loopyard.home()
+    assert said =~ ~r/ help\b/
+    assert said =~ ~r/signed in.*\n.* open\b/
+    assert Enum.all?(String.split(said, "\n"), &(String.length(&1) <= 75 or &1 =~ Loopyard.home()))
+    assert said =~ "server stop"
   end
 end

@@ -10,10 +10,16 @@ defmodule Loopyard.Store do
   """
   use GenServer
 
-  alias Loopyard.{Account, Agent, Machine}
+  alias Loopyard.{Account, Agent, Device, Machine, Person}
 
   @table __MODULE__
-  @kinds %{Account => :accounts, Machine => :machines, Agent => :agents}
+  @kinds %{
+    Account => :accounts,
+    Machine => :machines,
+    Agent => :agents,
+    Person => :people,
+    Device => :devices
+  }
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -31,6 +37,14 @@ defmodule Loopyard.Store do
       [] -> nil
     end
   end
+
+  @doc """
+  Every record of a kind as it stands on disk, without the server: for a
+  command that runs beside a server that is already going
+  (`loopyard open` or `loopyard server link`).
+  """
+  def on_disk(module) when is_map_key(@kinds, module),
+    do: module |> load() |> Enum.sort_by(&{&1.created_at, &1.id})
 
   @doc "Save a record (create or replace)."
   def put(%module{id: id} = record) when is_map_key(@kinds, module) and is_binary(id),

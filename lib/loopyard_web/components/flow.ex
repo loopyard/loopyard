@@ -1,0 +1,231 @@
+defmodule LoopyardWeb.Flow do
+  @moduledoc """
+  The parts every way of getting in is built from, so they look and read
+  the same wherever they are met: the page a device that is not signed in
+  sees, numbered steps, a link as a code to scan with the ways to send it
+  beside it, and something that went wrong with its way out.
+
+  The words these pages share, kept to here:
+
+  - Loopyard runs on one computer, which has a name. It is called by that
+    name, or "your Loopyard"; never "the server", and never "this machine",
+    because the page is as often read on a phone.
+  - What signs in to it is a **device**: a phone, a tablet or a computer.
+  - A device gets in by being **allowed** on a device that is signed in.
+  """
+  use Phoenix.Component
+
+  import LoopyardWeb.UI, only: [button_class: 1]
+  import LoopyardWeb.UI.Look, only: [quiet_class: 0, faint_class: 0, lamp_class: 1, inset_class: 0]
+
+  @doc "What this Loopyard is called: the name its owner gave the computer it runs on."
+  def name, do: Loopyard.Machines.local().name
+
+  attr :wide, :boolean, default: false, doc: "room for a list of steps beside the page"
+  attr :id, :string, default: nil
+  slot :inner_block, required: true
+
+  @doc """
+  The page a device that is not signed in is shown: the name over one
+  column, in the middle of the screen. On a wide screen it is drawn larger,
+  so it is a page there and not a phone's column lost in the middle.
+  """
+  def page(assigns) do
+    ~H"""
+    <main id={@id} class="flex min-h-dvh items-center justify-center">
+      <div class={column_class(@wide)}>
+        <Brand.logo mark_class="h-8 w-8 flex-none" wordmark_class="text-title font-semibold tracking-tight" />
+        {render_slot(@inner_block)}
+      </div>
+    </main>
+    """
+  end
+
+  @doc "The column `page/1` is set in, for a page that draws its own."
+  def column_class(wide \\ false) do
+    [
+      "w-full px-6 py-10 md:[zoom:1.15] xl:[zoom:1.3] min-[2000px]:[zoom:1.6]",
+      if(wide, do: "max-w-sm md:max-w-4xl", else: "max-w-sm")
+    ]
+  end
+
+  attr :title, :string, required: true
+  attr :id, :string, default: nil
+  slot :inner_block, doc: "what it means, in a sentence or two"
+
+  @doc "What a page of getting in is about: its one heading and the words under it."
+  def head(assigns) do
+    ~H"""
+    <h1 id={@id} class="pt-8 text-title font-semibold">{@title}</h1>
+    <div :if={@inner_block != []} class="space-y-3 pt-3 text-body">{render_slot(@inner_block)}</div>
+    """
+  end
+
+  attr :id, :string, default: nil
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  @doc "Steps, in order."
+  def steps(assigns) do
+    ~H"""
+    <ol id={@id} class="space-y-8" {@rest}>{render_slot(@inner_block)}</ol>
+    """
+  end
+
+  attr :n, :integer, required: true
+
+  attr :now, :integer,
+    default: nil,
+    doc: "the step happening now, when the page knows: earlier ones are ticked, later ones wait"
+
+  attr :title, :string, required: true
+  attr :id, :string, default: nil
+  slot :inner_block
+
+  @doc """
+  One step: its number, what to do, and whatever doing it needs. Given
+  `now`, it is drawn done, happening or still to come. A step that is done
+  folds to its name, so the one happening now is never below the screen.
+  """
+  def step(assigns) do
+    assigns =
+      assign(assigns,
+        state:
+          cond do
+            assigns.now == nil -> :plain
+            assigns.n < assigns.now -> :done
+            assigns.n == assigns.now -> :now
+            true -> :later
+          end
+      )
+
+    ~H"""
+    <li
+      id={@id}
+      class="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-4"
+      aria-current={@state == :now && "step"}
+    >
+      <span class={[
+        "flex h-8 w-8 items-center justify-center rounded-full text-body font-semibold",
+        @state == :done && [lamp_class(:good), "text-white"],
+        @state == :now && "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900",
+        @state == :plain && "ring-1 ring-black/20 dark:ring-white/25",
+        @state == :later && ["ring-1 ring-black/15 dark:ring-white/20", faint_class()]
+      ]}>
+        <svg
+          :if={@state == :done}
+          class="h-4 w-4"
+          viewBox="0 0 20 20"
+          fill="currentColor"
+          role="img"
+          aria-label="done"
+        >
+          <path
+            fill-rule="evenodd"
+            clip-rule="evenodd"
+            d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 1 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0Z"
+          />
+        </svg>
+        <span :if={@state != :done}>{@n}</span>
+      </span>
+      <div class={["min-w-0 pt-1", @state == :later && faint_class()]}>
+        <h2 class="text-lead font-semibold">{@title}</h2>
+        <div
+          :if={@inner_block != [] and @state != :done}
+          class={["pt-1 text-body", @state != :later && quiet_class()]}
+        >
+          {render_slot(@inner_block)}
+        </div>
+      </div>
+    </li>
+    """
+  end
+
+  attr :link, :string, default: nil, doc: "what the code says; none draws its empty place"
+  attr :label, :string, required: true, doc: "what scanning it does, for a reader who cannot see it"
+  attr :id, :string, default: nil
+  attr :spent, :boolean, default: false, doc: "it no longer works: faded"
+  attr :class, :any, default: "w-44"
+
+  @doc "A link as a code for a camera: always on white, whatever the theme."
+  def qr(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      data-link={@link}
+      class={[
+        "aspect-square flex-none rounded-2xl bg-white p-3 shadow-sm ring-1 ring-black/5 dark:ring-white/10 [&>svg]:h-full [&>svg]:w-full",
+        @spent && "opacity-25",
+        @class
+      ]}
+      role="img"
+      aria-label={@label}
+    >
+      {if @link, do: Phoenix.HTML.raw(Loopyard.Connect.svg(@link))}
+    </div>
+    """
+  end
+
+  attr :link, :string, default: nil
+  attr :label, :string, required: true, doc: "the code's, for a reader who cannot see it"
+  attr :id, :string, required: true
+  attr :spent, :boolean, default: false
+  attr :open, :string, default: nil, doc: "what the button that opens the link here says; none, no button"
+  slot :phone, required: true, doc: "what to do with a phone's or tablet's camera"
+  slot :computer, required: true, doc: "what to do on a computer, which has no camera to point"
+
+  @doc """
+  A link for another device, every way it can get there: a code for a
+  camera, and the link itself to copy and send to a computer, which cannot
+  scan. Nothing here assumes what the other device is.
+  """
+  def handoff(assigns) do
+    ~H"""
+    <div id={@id} class={["divide-y divide-black/10 pt-3 dark:divide-white/10", @spent && "pointer-events-none"]}>
+      <div class="flex flex-wrap items-center gap-x-6 gap-y-4 pb-6">
+        <.qr id={@id <> "-qr"} link={@link} label={@label} spent={@spent} />
+        <div class="min-w-0 flex-1 basis-48">
+          <p class="font-semibold text-neutral-900 dark:text-white">A phone or tablet</p>
+          <p class="pt-1">{render_slot(@phone)}</p>
+        </div>
+      </div>
+      <div class={["pt-6", @spent && "opacity-25"]}>
+        <p class="font-semibold text-neutral-900 dark:text-white">A computer</p>
+        <p class="pt-1">{render_slot(@computer)}</p>
+        <div class="flex flex-wrap gap-3 pt-3">
+          <button
+            id={@id <> "-copy"}
+            type="button"
+            phx-hook="Copy"
+            data-text={@link}
+            disabled={@link == nil}
+            class={button_class(:plain)}
+          >
+            Copy the link
+          </button>
+          <a :if={@open && @link} id={@id <> "-open"} href={@link} class={button_class(:plain)}>
+            {@open}
+          </a>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :title, :string, required: true
+  attr :id, :string, default: nil
+  slot :inner_block, required: true, doc: "what happened, then what to do about it"
+
+  @doc """
+  Something that stopped this from going on, set apart from the steps: what
+  happened and the way out of it, which is the slot's to give.
+  """
+  def problem(assigns) do
+    ~H"""
+    <div id={@id} role="status" class={["rounded-xl p-4", inset_class()]}>
+      <p class="text-body font-semibold">{@title}</p>
+      <div class={["space-y-3 pt-1 text-body", quiet_class()]}>{render_slot(@inner_block)}</div>
+    </div>
+    """
+  end
+end

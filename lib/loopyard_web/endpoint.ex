@@ -11,9 +11,15 @@ defmodule LoopyardWeb.Endpoint do
     max_age: 365 * 24 * 60 * 60
   ]
 
+  @doc "How the session cookie is kept, for what else has to read it (`Loopyard.Ports.Door`)."
+  def session_options, do: @session_options
+
   socket "/live", Phoenix.LiveView.Socket,
-    websocket: [connect_info: [:user_agent, session: @session_options]],
-    longpoll: false
+    websocket: [connect_info: [:user_agent, :peer_data, :uri, session: @session_options]],
+    # For a browser that will not open a WebSocket to a certificate nobody
+    # signed (Safari on a phone, on a home network): the page falls back to
+    # this by itself (`longPollFallbackMs` in app.js).
+    longpoll: [connect_info: [:user_agent, :peer_data, :uri, session: @session_options]]
 
   # Where runners dial in. The join token rides in a header, and one frame may
   # carry a whole screenshot, so frames are allowed to be large.
@@ -25,6 +31,13 @@ defmodule LoopyardWeb.Endpoint do
       compress: false
     ],
     longpoll: false
+
+  # Says what was asked for, when asked to (`LOOPYARD_TRACE`).
+  plug LoopyardWeb.Trace
+
+  # Before anything is given out: plain http only under a name that can only
+  # mean this machine (`LoopyardWeb.Hosts`).
+  plug LoopyardWeb.Hosts
 
   plug Plug.Static, at: "/", from: :loopyard, gzip: false, only: LoopyardWeb.static_paths()
   # The app's icons are the brand's own, served from where they are kept.

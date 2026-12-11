@@ -29,8 +29,24 @@ defmodule LoopyardWeb.AccountsLive do
        due: false
      )
      |> assign(sign_in: SignIn.state())
-     |> load()}
+     |> load()
+     |> ready()}
   end
+
+  # Opening the page to add an account gets the sign-in ready at once, so
+  # the first thing pressed is the link to Claude itself and not a button
+  # that then shows another button. Left alone when one is already under way.
+  defp ready(%{assigns: %{live_action: :new, sign_in: %{phase: phase}}} = socket)
+       when phase in [:idle, :failed, :done] do
+    if connected?(socket) and Application.get_env(:loopyard, :sign_in_on_open, true) do
+      SignIn.start({:new, ""})
+      assign(socket, sign_in: SignIn.state())
+    else
+      socket
+    end
+  end
+
+  defp ready(socket), do: socket
 
   defp load(socket) do
     fleet = Fleet.snapshot()
@@ -42,15 +58,34 @@ defmodule LoopyardWeb.AccountsLive do
   end
 
   @impl true
-  def handle_event("sign_in", %{"name" => name}, socket) do
-    case SignIn.start({:new, name}) do
-      :ok -> {:noreply, assign(socket, error: nil, name: name)}
-      {:error, text} -> {:noreply, assign(socket, error: text, name: name)}
+  def handle_event("sign_in", _params, socket) do
+    case SignIn.start({:new, ""}) do
+      :ok -> {:noreply, assign(socket, error: nil)}
+      {:error, text} -> {:noreply, assign(socket, error: text)}
+    end
+  end
+
+  # The one box takes either thing Claude gives: the code its sign-in page
+  # shows, or a whole token from `claude setup-token` run in a terminal.
+  def handle_event("sign_in_code", %{"code" => "sk-ant-" <> _ = token}, socket) do
+    case Accounts.add("", token) do
+      {:ok, account} ->
+        SignIn.cancel()
+        # Proved at once: the token is tried and what the account has left read.
+        Accounts.check_soon(account.id, true)
+
+        {:noreply,
+         socket
+         |> put_flash(:info, "Added #{account.name}.")
+         |> push_navigate(to: after_adding(~p"/accounts/#{account.id}"))}
+
+      {:error, text} ->
+        {:noreply, assign(socket, error: text)}
     end
   end
 
   def handle_event("sign_in_code", %{"code" => code}, socket) do
-    case SignIn.code(code) do
+    case SignIn.code(String.trim(code)) do
       :ok -> {:noreply, assign(socket, error: nil)}
       {:error, text} -> {:noreply, assign(socket, error: text)}
     end
@@ -79,7 +114,7 @@ defmodule LoopyardWeb.AccountsLive do
     {:noreply,
      socket
      |> put_flash(:info, "Signed in to #{name}.")
-     |> push_navigate(to: ~p"/accounts/#{id}")}
+     |> push_navigate(to: after_adding(~p"/accounts/#{id}"))}
   end
 
   # A new account signed in: back to the accounts (the app's sheet closes on it).
@@ -89,7 +124,7 @@ defmodule LoopyardWeb.AccountsLive do
     {:noreply,
      socket
      |> put_flash(:info, "Signed in to #{name}.")
-     |> push_navigate(to: ~p"/accounts")}
+     |> push_navigate(to: after_adding(~p"/accounts"))}
   end
 
   # The sign-in address, the moment Claude gives it: opened at once in the
@@ -114,8 +149,17 @@ defmodule LoopyardWeb.AccountsLive do
     {:noreply, assign(socket, due: true)}
   end
 
+  # While this Loopyard is still new (no agent has ever been made), adding
+  # an account is a step of setting it up, and the next is the first agent.
+  defp after_adding(otherwise), do: if(setting_up?(), do: ~p"/agents/new", else: otherwise)
+  defp setting_up?, do: Loopyard.Agents.list() == []
+
   @impl true
   def render(%{live_action: :new} = assigns) do
+    # A sign-in for a new account, as against one renewing an account on
+    # its own page, which this page leaves alone.
+    assigns = assign(assigns, new?: match?({:new, _}, assigns.sign_in.target))
+
     ~H"""
     <.shell
       active={:accounts}
@@ -123,36 +167,108 @@ defmodule LoopyardWeb.AccountsLive do
       me={assigns[:me]}
       flash={@flash}
       narrow
+      centered={setting_up?()}
       present="sheet"
-      title="Add an account"
-      back={~p"/accounts"}
+      title={if setting_up?(), do: "Connect your Claude account", else: "Add an account"}
+      back={!setting_up?() && ~p"/accounts"}
       back_label="Accounts"
     >
-      <div class="space-y-4 px-3">
-        <.alert :if={@error}>{@error}</.alert>
-        <form
-          :if={@sign_in.phase in [:idle, :failed, :done] or match?({:account, _}, @sign_in.target)}
-          id="sign-in-start"
-          phx-submit="sign_in"
-          class="space-y-4"
-        >
-          <p class={["text-body", quiet_class()]}>
-            You sign in on Claude's site, then paste the code it gives you here.
-          </p>
-          <.field label="Name">
-            <.input
-              id={"sign-in-name-#{@added}"}
-              name="name"
-              value={@name}
-              autocomplete="off"
-              placeholder="Personal, Work…"
-              class="h-12 w-full"
-            />
-          </.field>
-          <.button type="submit" kind={:primary} class="w-full">Sign in with Claude</.button>
-        </form>
-        <.sign_in_steps :if={match?({:new, _}, @sign_in.target)} state={@sign_in} />
-      </div>
+      <LoopyardWeb.JoinHTML.setup show={setting_up?() and Loopyard.Accounts.list() == []} at={3}>
+        <div class="space-y-4 px-3">
+          <.note>
+            Loopyard runs agents on your Claude subscription. Connecting it takes a minute and three steps:
+          </.note>
+          <div id="sign-in" class="space-y-8 pt-2">
+            <.step
+              n={1}
+              label="Sign in with Claude"
+              hint="Claude opens in a new tab. Sign in there and press Authorize."
+            >
+              <a
+                :if={@new? and @sign_in.phase == :awaiting_code}
+                id="sign-in-open"
+                href={@sign_in.url}
+                target="_blank"
+                rel="noopener"
+                data-shell="external"
+                class={button_class(:primary)}
+              >
+                Sign in with Claude ↗
+              </a>
+              <.button :if={@new? and @sign_in.phase == :starting} kind={:primary} disabled>
+                Getting the sign-in ready…
+              </.button>
+              <.button :if={@new? and @sign_in.phase == :exchanging} disabled>Signed in with Claude</.button>
+              <form
+                :if={!@new? or @sign_in.phase in [:idle, :failed, :done]}
+                id="sign-in-start"
+                phx-submit="sign_in"
+              >
+                <.alert :if={@new? and @sign_in.phase == :failed} class="mb-3">
+                  {@sign_in.error}
+                </.alert>
+                <.button type="submit" kind={:primary}>
+                  {if @new? and @sign_in.phase == :failed,
+                    do: "Try again",
+                    else: "Sign in with Claude"}
+                </.button>
+              </form>
+            </.step>
+            <.step
+              n={2}
+              label="Copy the code Claude gives you"
+              hint="At the end Claude shows a long code with a # in the middle, and says to paste it into Claude Code. Copy all of it and come back to this tab."
+            >
+            </.step>
+            <.step
+              n={3}
+              label="Paste the code here"
+              hint="That connects the account. Loopyard keeps it on this machine."
+            >
+              <.alert :if={@new? and @sign_in.phase == :awaiting_code and @sign_in.error} class="mb-3">
+                {@sign_in.error}
+              </.alert>
+              <form id="sign-in-code" phx-submit="sign_in_code" class="flex gap-2">
+                <.input
+                  name="code"
+                  literal
+                  aria-label="Code from Claude"
+                  placeholder="Code from Claude"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                />
+                <.button
+                  type="submit"
+                  kind={:primary}
+                  disabled={@new? and @sign_in.phase == :exchanging}
+                  phx-disable-with="Connecting…"
+                >
+                  {if @new? and @sign_in.phase == :exchanging, do: "Connecting…", else: "Connect"}
+                </.button>
+              </form>
+              <%!-- What is happening to the code, said where it was pasted. --%>
+              <div
+                :if={@new? and @sign_in.phase == :exchanging}
+                id="sign-in-connecting"
+                role="status"
+                class={["mt-3 rounded-lg p-3", inset_class()]}
+              >
+                <p class="text-body font-semibold">Connecting to Claude…</p>
+                <p class={["pt-1 text-meta", quiet_class()]}>
+                  Claude is checking your code. This takes a few seconds, and the page goes on by itself.
+                </p>
+              </div>
+              <.alert :if={@error} class="mt-3">{@error}</.alert>
+              <.note small quiet class="pt-2">
+                If Claude ends on a page that will not open instead of a code, paste that page's address. A token from
+                <code class="literal">claude setup-token</code>
+                works here too.
+              </.note>
+            </.step>
+          </div>
+        </div>
+      </LoopyardWeb.JoinHTML.setup>
     </.shell>
     """
   end

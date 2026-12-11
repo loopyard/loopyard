@@ -1,0 +1,244 @@
+defmodule LoopyardWeb.RemotePageTest do
+  # The Remote access page, against a relay in this VM.
+  use Loopyard.Case, async: false
+
+  @moduletag :relay
+
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+
+  alias Loopyard.{Remote, TestSession}
+
+  @endpoint LoopyardWeb.Endpoint
+  @public 4993
+  @tunnel 4994
+
+  setup ctx do
+    dir = Path.join(System.tmp_dir!(), "remote-page-#{System.unique_integer([:positive])}")
+
+    on_exit(fn ->
+      Remote.turn_off()
+      File.rm_rf(dir)
+    end)
+
+    start_supervised!({Relay.Admission.Open, file: Path.join(dir, "names.json")})
+    Process.put(:relay_dir, dir)
+
+    start_supervised!(
+      {Relay.Server,
+       public_port: @public,
+       tunnel_port: @tunnel,
+       domain: "localhost",
+       admission:
+         if(ctx[:granted],
+           do: {Relay.Admission.Granted, Path.join(dir, "granted.json")},
+           else: {Relay.Admission.Open, []}
+         ),
+       recheck_ms: 60_000,
+       dir: Path.join(dir, "relay"),
+       ip: {127, 0, 0, 1}}
+    )
+
+    :ok
+  end
+
+  defp signed_in(role) do
+    {_person, _device, secret} =
+      TestSession.device("Remote #{System.unique_integer([:positive])}", role)
+
+    Plug.Test.init_test_session(build_conn(), %{"device" => secret})
+  end
+
+  test "an owner names the server, turns it on, sees its address, and turns it off" do
+    owner = signed_in("owner")
+    {:ok, view, html} = live(owner, "/remote")
+    assert html =~ "loopyard.link:4444"
+    assert has_element?(view, "#remote-on")
+
+    # A name that is not one is said so, and nothing is started.
+    html =
+      view
+      |> form("#remote-form", %{"name" => "My Studio", "relay" => "127.0.0.1:#{@tunnel}"})
+      |> render_submit()
+
+    assert html =~ "lower-case"
+    assert has_element?(view, "#remote-on")
+    assert Remote.status() == nil
+
+    view
+    |> form("#remote-form", %{
+      "name" => "studio",
+      "relay" => "127.0.0.1:#{@tunnel}",
+      "key" => Relay.Server.pin()
+    })
+    |> render_submit()
+
+    eventually(fn -> Remote.origin() end, "attaching to the relay")
+    eventually(fn -> has_element?(view, "#remote-on-state") end, "the page saying it is on")
+    # The page is the switch and how it stands. The relay's address is not
+    # shown to be opened in a browser, where it is only a warning; what is
+    # left to do is adding a device, which is one page's job.
+    refute has_element?(view, "#remote-origin")
+    refute render(view) =~ "loopyard://"
+    refute has_element?(view, "#remote-use-here")
+    assert has_element?(view, ~s(#remote-next a#remote-add[href="/people/devices/new"]))
+    refute render(view) =~ "Connect a phone"
+    assert has_element?(view, "#remote-turn-off button")
+
+    # Add a device gives the app the relay's address, which works anywhere.
+    link = "loopyard://connect?url=https%3A%2F%2Fstudio.localhost%3A#{@public}"
+    {:ok, add, _html} = live(signed_in("owner"), "/people/devices/new")
+    assert has_element?(add, ~s(#add-app-qr[data-link^="#{link}"] svg))
+    assert has_element?(add, ~s(button#add-app-copy[data-text^="#{link}"]))
+    refute has_element?(add, "#add-local")
+
+    # In the app, already signed in on this network: one tap switches it.
+    app =
+      signed_in("owner")
+      |> Plug.Conn.put_req_header("user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/66")
+
+    {:ok, in_app, _html} = live(app, "/remote")
+    assert has_element?(in_app, ~s|a#remote-use-here[href^="#{link}&key="]|)
+
+    # Its link carries a one-time sign-in for this person at the relay's
+    # address, so switching asks nothing of another device.
+    [_, page] = Regex.run(~r/page=([^&"]+)/, in_app |> element("#remote-use-here") |> render())
+    [_, switch] = Regex.run(~r"/join/([\w-]+)$", URI.decode_www_form(page))
+    assert {:ok, %{"kind" => "device"}} = Loopyard.Links.peek(switch)
+
+    # The app opening the relay's address shows a code and waits; Add a
+    # device, open where someone is signed in, shows the same code beside
+    # Allow, and allowing it signs the app in.
+    {:ok, waiting, _html} =
+      live(
+        Plug.Conn.put_req_header(build_conn(), "user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/66"),
+        "https://studio.localhost:#{@public}/welcome"
+      )
+
+    [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(waiting))
+    assert render(waiting) =~ "Now allow this device"
+    digits = String.replace(shown, " ", "")
+    eventually(fn -> has_element?(add, "#asking-#{digits}") end, "the page showing the code")
+    add |> element(~s(button[phx-value-digits="#{digits}"]), "Allow") |> render_click()
+    assert has_element?(add, "#add-done")
+    eventually(fn -> render(waiting) =~ "welcome-paired" end, "the app signing in")
+
+    # A browser at the relay's address cannot check this Loopyard's key: it
+    # is told to use the app, and nothing is asked of anyone.
+    safari = "Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15"
+
+    {:ok, browser, _html} =
+      live(
+        Plug.Conn.put_req_header(build_conn(), "user-agent", safari),
+        "https://studio.localhost:#{@public}/welcome"
+      )
+
+    assert has_element?(browser, "#welcome-browser")
+    refute render(browser) =~ ~r/aria-label="Code/
+
+    # It offers the way into the app: the address alone, never the key,
+    # since this page came past a certificate warning.
+    open = "loopyard://open?url=" <> URI.encode_www_form("https://studio.localhost:#{@public}/")
+    assert has_element?(browser, ~s(a#welcome-open[href="#{open}"]))
+    assert has_element?(browser, ~s(#welcome-open-qr[data-link="#{open}"] svg))
+    assert has_element?(browser, ~s(a#welcome-get[href="https://loopyard.ai/apps"]))
+    refute render(browser) =~ "key="
+    refute render(browser) =~ "sha256"
+    refute has_element?(add, ~s([id^="asking-"]))
+
+    # Nor does any link sign a browser in there.
+    invite = Loopyard.Links.mint("person", %{}, 600_000)
+
+    joined =
+      build_conn(:get, "https://studio.localhost:#{@public}/join/#{invite}")
+      |> Plug.Conn.put_req_header("user-agent", safari)
+      |> get("https://studio.localhost:#{@public}/join/#{invite}")
+
+    assert redirected_to(joined) == "/welcome"
+
+    # A browser at this computer's own address is not shown there either:
+    # its code is typed.
+    {:ok, local, _html} = live(build_conn(), "/welcome")
+    [_, other] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(local))
+    refute has_element?(add, "#asking-#{String.replace(other, " ", "")}")
+
+    # The app's code offers the relay's address first; a browser's links do
+    # not, since the relay carries no browser.
+    assert [{"https://studio.localhost:4993", "Anywhere"} | _] = Loopyard.Connect.addresses()
+    refute Enum.any?(Loopyard.Connect.browser_addresses(), &(elem(&1, 1) == "Anywhere"))
+
+    # A dev server's port is not offered at the relay's name: only Loopyard is carried.
+    assert Loopyard.Ports.reach("studio.localhost", 4100) == nil
+    assert Loopyard.Ports.reach("10.0.1.20", 4100) == "https://10.0.1.20:4100"
+
+    # Settings says so too.
+    {:ok, _settings, html} = live(signed_in("owner"), "/settings")
+    assert html =~ "Remote access"
+
+    view |> element("#remote-off-button") |> render_click()
+    assert Remote.status() == nil
+    assert has_element?(view, "#remote-on")
+  end
+
+  test "asking for no name, the relay gives one, and the page shows the address" do
+    {:ok, view, _html} = live(signed_in("owner"), "/remote")
+
+    view
+    |> form("#remote-form", %{"relay" => "127.0.0.1:#{@tunnel}", "key" => Relay.Server.pin()})
+    |> render_submit()
+
+    origin = eventually(fn -> Remote.origin() end, "attaching to the relay")
+    "https://" <> rest = origin
+    [name | _] = String.split(rest, ".")
+    assert Relay.Names.made?(name)
+    eventually(fn -> has_element?(view, "#remote-on-state") end, "the page saying it is on")
+    {:ok, add, _html} = live(signed_in("owner"), "/people/devices/new")
+    assert add |> element("#add-app-qr") |> render() =~ name
+    assert %{"name" => ""} = Loopyard.Settings.get("remote")
+  end
+
+  @tag granted: true
+  test "a relay that has not let this server in says so, with the key to send, and lets it in later" do
+    {:ok, view, _html} = live(signed_in("owner"), "/remote")
+
+    view
+    |> form("#remote-form", %{"relay" => "127.0.0.1:#{@tunnel}", "key" => Relay.Server.pin()})
+    |> render_submit()
+
+    eventually(fn -> has_element?(view, "#remote-key") end, "the page saying it waits")
+    assert render(view) =~ "Waiting for a place on the relay"
+    assert render(view) =~ Loopyard.ServerKey.pin()
+
+    # Let in at the relay: it attaches by itself.
+    :ok =
+      Relay.Granted.grant(
+        Path.join(Process.get(:relay_dir), "granted.json"),
+        Loopyard.ServerKey.pin()
+      )
+
+    eventually(fn -> Remote.origin() end, "attaching once let in", 1_200)
+    eventually(fn -> has_element?(view, "#remote-on-state") end, "the page saying it is on")
+  end
+
+  test "a relay that cannot be reached is said so, and can be left" do
+    {:ok, view, _html} = live(signed_in("owner"), "/remote")
+
+    view
+    |> form("#remote-form", %{"name" => "studio", "relay" => "127.0.0.1:1"})
+    |> render_submit()
+
+    eventually(fn -> has_element?(view, "#remote-error") end, "the page saying why not")
+    assert render(view) =~ "The relay is not answering"
+
+    view |> element("#remote-off-button") |> render_click()
+    assert has_element?(view, "#remote-on")
+  end
+
+  test "someone who is not an owner cannot change it" do
+    {:ok, view, html} = live(signed_in("member"), "/remote")
+    assert html =~ "Only an owner"
+    refute has_element?(view, "#remote-on")
+    render_hook(view, "on", %{"name" => "studio", "relay" => "127.0.0.1:#{@tunnel}"})
+    assert Remote.status() == nil
+  end
+end

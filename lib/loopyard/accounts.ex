@@ -29,22 +29,33 @@ defmodule Loopyard.Accounts do
   def list, do: Store.all(Account)
   def get(id), do: Store.get(Account, id)
 
-  @doc "Add an account. The token is checked only for being plausible; its first use proves it."
+  @doc """
+  Add an account. The token is checked only for being plausible; its first
+  use proves it. With no name it is called Claude, or Claude 2 and so on.
+  """
   def add(name, token) when is_binary(name) and is_binary(token) do
     name = String.trim(name)
     token = String.trim(token)
 
     cond do
-      name == "" ->
-        {:error, "Give the account a name."}
-
       not String.starts_with?(token, "sk-ant-") or String.length(token) < 40 or
           token =~ ~r/\s/ ->
         {:error, "That does not look like a token from `claude setup-token`."}
 
       true ->
-        {:ok, create(name, token)}
+        {:ok, create(if(name == "", do: free_name(), else: name), token)}
     end
+  end
+
+  # What an account nobody named is called: Claude, then Claude 2, and so
+  # on. Claude does not say whose a long-lived token is, so there is nothing
+  # better to call it by until its owner renames it.
+  defp free_name do
+    taken = MapSet.new(list(), & &1.name)
+
+    Stream.iterate(1, &(&1 + 1))
+    |> Stream.map(&if(&1 == 1, do: "Claude", else: "Claude #{&1}"))
+    |> Enum.find(&(&1 not in taken))
   end
 
   defp create(name, token) do

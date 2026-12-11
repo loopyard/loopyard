@@ -52,10 +52,11 @@ defmodule Loopyard.Markdown do
     Regex.replace(
       ~r/(<a href=")(https?:\/\/#{@local}:(\d{2,5}))(?=[\/"?#])([^"]*">)(\2(?=[\/<?#]))?/,
       html,
-      fn _all, open, was, port, rest, words ->
-        [scheme, _] = String.split(was, "://", parts: 2)
-        now = "#{scheme}://#{host}:#{listen(ports, String.to_integer(port))}"
-        open <> now <> rest <> if(words == "", do: "", else: now)
+      fn all, open, _was, port, rest, words ->
+        case Loopyard.Ports.reach(host, listen(ports, String.to_integer(port))) do
+          nil -> all
+          now -> open <> now <> rest <> if(words == "", do: "", else: now)
+        end
       end
     )
   end

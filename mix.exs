@@ -37,6 +37,9 @@ defmodule Loopyard.MixProject do
       {:phoenix_live_reload, "~> 1.5", only: :dev},
       {:bandit, "~> 1.6"},
       {:jason, "~> 1.4"},
+      # The connect link as a QR code, for a phone's camera: on a page and in
+      # the terminal at start-up. Pure Elixir, no dependencies of its own.
+      {:eqrcode, "~> 0.2"},
       {:mdex, "~> 0.11"},
       {:tailwind, "~> 0.2", runtime: Mix.env() == :dev},
       {:esbuild, "~> 0.8", runtime: Mix.env() == :dev},
@@ -49,8 +52,22 @@ defmodule Loopyard.MixProject do
       # The runner is its own project (it runs on other machines). The
       # mothership depends on it for `Loopyard.Wire`, the one vocabulary both
       # ends share; with no mothership URL configured it starts idle here.
-      {:loopyard_runner, path: "runner"}
-    ]
+      {:loopyard_runner, path: "runner"},
+      # Being reached from anywhere through a relay: this server's end of it.
+      {:relay, path: "packages/relay", override: true}
+    ] ++ relay_for_tests()
+  end
+
+  # The relay itself is a separate program, kept elsewhere. Tests that need a
+  # real one (tagged `:relay`) run against it when its source is at hand: a
+  # checkout next to this one, or wherever LOOPYARD_RELAY says. Without it
+  # they are left out (`test/test_helper.exs`).
+  defp relay_for_tests do
+    path = System.get_env("LOOPYARD_RELAY", "../relay")
+
+    if File.exists?(Path.join(path, "lib/relay/server.ex")),
+      do: [{:loopyard_relay, path: path, only: :test}],
+      else: []
   end
 
   defp releases do

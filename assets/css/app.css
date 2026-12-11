@@ -210,6 +210,8 @@ html:has(.h-page) { overflow: hidden; }
  * height and the message box stood that far above the keys with a blank
  * band under it. */
 html.app { --bar: 0px; }
+/* What only a browser is offered (the way into the app): not drawn in the app. */
+html.app .browser-only { display: none; }
 html.app .h-page { position: fixed; inset: 0; height: auto; }
 .pb-safe { padding-bottom: max(0.75rem, var(--safe-bottom), var(--bar)); }
 @media (min-width: 768px) {
@@ -536,6 +538,32 @@ html.shell-pane-sidebar main { display: none !important; }
   .wide-pt-safe { padding-top: var(--safe-top); scroll-padding-top: var(--safe-top); }
   /* The message box on a wide screen: a phone's is as round as the phone. */
   :root { --box-corner: 1rem; }
+}
+
+/* The folder list moved through with the arrow keys: the row the keys are on
+ * is filled, as a list of suggestions is anywhere, not drawn round. */
+#folder-picker #found :is(button, a, [phx-click]):focus-visible {
+  outline: none;
+  background-color: color-mix(in srgb, var(--focus-ring-color) 22%, transparent);
+}
+
+/* With a mouse the folder list is a list of suggestions: it drops down over
+ * the page under the box while the box or the list has the keys, and is not
+ * there otherwise, so the form under it does not move. */
+@media (pointer: fine) {
+  #folder-picker { position: relative; }
+  #folder-picker #found-pop {
+    position: absolute;
+    left: 0;
+    right: 0;
+    z-index: 30;
+    margin-top: 0.25rem;
+    border-radius: 0.75rem;
+    @apply bg-brand-paper dark:bg-brand-ink-raised;
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.28), 0 0 0 1px rgb(127 127 127 / 0.25);
+    overflow: hidden;
+  }
+  #folder-picker:not(:focus-within) #found-pop { display: none; }
 }
 
 /* On a phone the message box has one roundness, keys up or down: moderately

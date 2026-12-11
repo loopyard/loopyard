@@ -16,6 +16,7 @@ defmodule LoopyardWeb.SettingsLive do
       Accounts.subscribe()
       Machines.subscribe()
       Ports.subscribe()
+      Loopyard.Remote.subscribe()
     end
 
     {:ok, socket |> assign(page_title: "Settings") |> load()}
@@ -40,8 +41,16 @@ defmodule LoopyardWeb.SettingsLive do
           end,
         "accounts" => count(Accounts.list(), "account"),
         "machines" => count(Machines.list(), "machine"),
-        "ports" => if(ports == [], do: "None open", else: "#{length(ports)} open")
-      }
+        "ports" => if(ports == [], do: "None open", else: "#{length(ports)} open"),
+        "people" => count(Loopyard.People.list(), "person") |> String.replace("persons", "people")
+      },
+      remote:
+        case Loopyard.Remote.status() do
+          nil -> "Off"
+          %{up: true} -> "On"
+          %{error: nil} -> "Connecting"
+          _ -> "Not connected"
+        end
     )
   end
 
@@ -71,6 +80,44 @@ defmodule LoopyardWeb.SettingsLive do
           </:icon>
           {name}
           <:trail><span class={["text-meta", quiet_class()]}>{@facts[key]}</span></:trail>
+        </.row>
+      </.rows>
+      <.rows class="mt-6">
+        <.row navigate={~p"/remote"} data-shell="push" chevron id="settings-remote">
+          <:icon>
+            <svg
+              class={["h-6 w-6 flex-none", tone_class(:live)]}
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path
+                fill-rule="evenodd"
+                clip-rule="evenodd"
+                d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM4.6 9.25h2.42c.07-1.6.4-3.1.93-4.28A6.52 6.52 0 0 0 4.6 9.25Zm0 1.5a6.52 6.52 0 0 0 3.35 4.28c-.53-1.18-.86-2.68-.93-4.28H4.6Zm3.92 0c.08 1.5.42 2.85.9 3.8.22.44.43.7.58.83.15-.13.36-.39.58-.83.48-.95.82-2.3.9-3.8H8.52Zm2.96-1.5c-.08-1.5-.42-2.85-.9-3.8A2.9 2.9 0 0 0 10 4.62c-.15.13-.36.39-.58.83-.48.95-.82 2.3-.9 3.8h2.96Zm1.5 1.5c-.07 1.6-.4 3.1-.93 4.28a6.52 6.52 0 0 0 3.35-4.28h-2.42Zm2.42-1.5a6.52 6.52 0 0 0-3.35-4.28c.53 1.18.86 2.68.93 4.28h2.42Z"
+              />
+            </svg>
+          </:icon>
+          Remote access
+          <:trail><span class={["text-meta", quiet_class()]}>{@remote}</span></:trail>
+        </.row>
+        <.row navigate={~p"/people/devices/new"} data-shell="push" chevron id="settings-add-device">
+          <:icon>
+            <svg
+              class={["h-6 w-6 flex-none", tone_class(:live)]}
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path
+                fill-rule="evenodd"
+                clip-rule="evenodd"
+                d="M4 4a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V4Zm4.25 11.25a.75.75 0 0 0 0 1.5h3.5a.75.75 0 0 0 0-1.5h-3.5Z"
+              />
+            </svg>
+          </:icon>
+          Add a device
+          <:trail><span class={["text-meta", quiet_class()]}>Phone, tablet or computer</span></:trail>
         </.row>
       </.rows>
       <%!-- What is this device's and this person's own: the chime, the name. --%>

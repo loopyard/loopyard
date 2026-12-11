@@ -48,7 +48,13 @@ defmodule Loopyard.PortsTest do
     {:ok, client} =
       :gen_tcp.connect({127, 0, 0, 1}, entry.listen, [:binary, active: false], 5_000)
 
+    # Through the door first, as Loopyard's own look at a port goes.
+    :ok = :gen_tcp.send(client, Loopyard.Ports.Door.probe_request())
     {:ok, far} = :gen_tcp.accept(listener, 5_000)
+    # What reaches the far side is the request without what got it through.
+    {:ok, head} = :gen_tcp.recv(far, 0, 5_000)
+    assert head =~ "GET / HTTP/1.1" and head =~ "Connection: close"
+    refute head =~ "x-loopyard-probe"
     echo(far)
 
     :ok = :gen_tcp.send(client, "ping")
@@ -67,9 +73,124 @@ defmodule Loopyard.PortsTest do
     {:ok, client} =
       :gen_tcp.connect({127, 0, 0, 1}, entry.listen, [:binary, active: false], 5_000)
 
+    :ok = :gen_tcp.send(client, Loopyard.Ports.Door.probe_request())
     {:ok, far} = :gen_tcp.accept(listener, 5_000)
     :gen_tcp.close(far)
     assert {:error, :closed} = :gen_tcp.recv(client, 0, 5_000)
+  end
+
+  test "a port lets in only a signed-in device, and the dev server never sees Loopyard's session",
+       %{proc: proc} do
+    {listener, port} = echo_server()
+    assert {:ok, _} = register(proc, port, "web")
+    [entry] = Ports.list()
+
+    ask = fn headers ->
+      {:ok, client} =
+        :gen_tcp.connect({127, 0, 0, 1}, entry.listen, [:binary, active: false], 5_000)
+
+      :ok =
+        :gen_tcp.send(
+          client,
+          "GET /page HTTP/1.1\r\nHost: localhost:#{entry.listen}\r\n#{headers}\r\n"
+        )
+
+      client
+    end
+
+    # Nobody: sent to sign in, and nothing reaches the dev server.
+    client = ask.("")
+    assert {:ok, answer} = :gen_tcp.recv(client, 0, 5_000)
+    assert answer =~ "HTTP/1.1 302" and answer =~ "/welcome"
+    assert {:error, :timeout} = :gen_tcp.accept(listener, 300)
+
+    # A cookie that is not a session of ours: the same.
+    client = ask.("Cookie: _loopyard2=made-up; theme=dark\r\n")
+    assert {:ok, answer} = :gen_tcp.recv(client, 0, 5_000)
+    assert answer =~ "HTTP/1.1 302"
+    assert {:error, :timeout} = :gen_tcp.accept(listener, 300)
+
+    # A signed-in browser: let through, with Loopyard's cookie taken off and
+    # the dev server's own left alone.
+    page =
+      Phoenix.ConnTest.build_conn()
+      |> Loopyard.TestSession.conn()
+      |> Phoenix.ConnTest.dispatch(LoopyardWeb.Endpoint, :get, "/fleet")
+
+    session = page.resp_cookies["_loopyard2"].value
+
+    _client = ask.("Cookie: theme=dark; _loopyard2=#{session}\r\n")
+    {:ok, far} = :gen_tcp.accept(listener, 5_000)
+    {:ok, head} = :gen_tcp.recv(far, 0, 5_000)
+    assert head =~ "GET /page HTTP/1.1"
+    assert head =~ "Cookie: theme=dark\r\n"
+    refute head =~ "_loopyard2"
+    refute head =~ session
+
+    # A device that has been removed: its cookie stops working here too.
+    {_person, device, secret} =
+      Loopyard.TestSession.device("Gone #{System.unique_integer([:positive])}", "member")
+
+    gone =
+      Phoenix.ConnTest.build_conn()
+      |> Plug.Test.init_test_session(%{"device" => secret})
+      |> Phoenix.ConnTest.dispatch(LoopyardWeb.Endpoint, :get, "/fleet")
+
+    cookie = gone.resp_cookies["_loopyard2"].value
+    Loopyard.People.remove_device(device.id)
+    client = ask.("Cookie: _loopyard2=#{cookie}\r\n")
+    assert {:ok, answer} = :gen_tcp.recv(client, 0, 5_000)
+    assert answer =~ "HTTP/1.1 302"
+  end
+
+  test "from another address the door speaks TLS with the server's key before anything else" do
+    # A connection to one of this machine's own network addresses arrives
+    # from that address, not from loopback: the door's TLS side, for real.
+    {:ok, interfaces} = :inet.getifaddrs()
+    lan = for {_, facts} <- interfaces, {:addr, {a, _, _, _} = ip} <- facts, a != 127, do: ip
+
+    if lan != [] do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, ip: {0, 0, 0, 0}, active: false])
+      {:ok, port} = :inet.port(listener)
+      test = self()
+
+      door = fn ->
+        spawn(fn ->
+          {:ok, client} = :gen_tcp.accept(listener, 5_000)
+          Loopyard.Ports.Door.run(client, fn far -> send(test, {:forwarded, far}) end)
+        end)
+      end
+
+      ref = Process.monitor(door.())
+
+      {:ok, tls} =
+        :ssl.connect(
+          hd(lan),
+          port,
+          [:binary, active: false, verify: :verify_none, log_level: :none],
+          5_000
+        )
+
+      # The key shown is the server's own: what a runner or the app holds.
+      {:ok, der} = :ssl.peercert(tls)
+      assert Loopyard.Pin.matches?(der, Loopyard.ServerKey.pin())
+
+      # Not signed in: turned away over https, and nothing is forwarded.
+      :ok = :ssl.send(tls, "GET / HTTP/1.1\r\nHost: 10.0.0.9:4100\r\n\r\n")
+      assert {:ok, answer} = :ssl.recv(tls, 0, 5_000)
+      assert answer =~ "302" and answer =~ "Location: https://10.0.0.9:"
+      refute_received {:forwarded, _}
+      assert_receive {:DOWN, ^ref, :process, _, _}, 5_000
+
+      # Plain http from there gets nothing at all.
+      ref = Process.monitor(door.())
+      {:ok, plain} = :gen_tcp.connect(hd(lan), port, [:binary, active: false], 5_000)
+      :ok = :gen_tcp.send(plain, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+      # A TLS alert or a closed connection: never an answer, never forwarded.
+      refute match?({:ok, "HTTP" <> _}, :gen_tcp.recv(plain, 0, 15_000))
+      refute_received {:forwarded, _}
+      assert_receive {:DOWN, ^ref, :process, _, _}, 15_000
+    end
   end
 
   test "a port is given the number it had before Loopyard started again",

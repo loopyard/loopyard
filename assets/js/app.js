@@ -620,6 +620,47 @@ Hooks.Composer = {
   reconnected() {}
 }
 
+// LAUNCH. The Loopyard app is opened by its link (`data-link`) as the page
+// that carries it appears. A browser cannot say whether the app is there,
+// so the server is told what really happens: the window losing the keys
+// ("away": the app, or the browser asking leave) and getting them back.
+// Safari shows an error for a link nothing answers unless it is opened in
+// a frame; elsewhere a frame may not launch an app, and the page itself
+// does, silently when nothing answers.
+Hooks.Launch = {
+  mounted() {
+    this.away = () => this.pushEvent("away", {})
+    this.back = () => this.pushEvent("back", {})
+    this.seen = () => (document.hidden ? this.away() : this.back())
+    window.addEventListener("blur", this.away)
+    window.addEventListener("focus", this.back)
+    document.addEventListener("visibilitychange", this.seen)
+    this.launch()
+  },
+  updated() { this.launch() },
+  destroyed() {
+    window.removeEventListener("blur", this.away)
+    window.removeEventListener("focus", this.back)
+    document.removeEventListener("visibilitychange", this.seen)
+    this.frame?.remove()
+  },
+  launch() {
+    const link = this.el.dataset.link
+    if (!link || link === this.tried) return
+    this.tried = link
+    const ua = navigator.userAgent
+    if (/Safari\//.test(ua) && !/Chrom(e|ium)\//.test(ua)) {
+      this.frame?.remove()
+      this.frame = document.createElement("iframe")
+      this.frame.hidden = true
+      this.frame.src = link
+      document.body.appendChild(this.frame)
+    } else {
+      window.location.href = link
+    }
+  }
+}
+
 // COPY. The text is asked of the server when the button is pressed (it is
 // not in the page), and goes to the clipboard. Where the browser has no
 // clipboard to give (a page not on https or localhost), the text is opened
@@ -628,11 +669,10 @@ Hooks.Copy = {
   mounted() {
     this.el.addEventListener("click", async () => {
       const url = this.el.dataset.url, was = this.el.textContent
+      // Text already on the page is copied as it is (`data-text`).
+      const given = this.el.dataset.text
       try {
-        // A link is copied as it is (`data-text`); anything else is asked of
-        // the server.
-        const literal = this.el.dataset.text
-        const text = literal != null ? Promise.resolve(literal) : fetch(url).then((r) => r.text())
+        const text = given != null ? Promise.resolve(given) : fetch(url).then((r) => r.text())
         if (window.ClipboardItem && navigator.clipboard?.write) {
           await navigator.clipboard.write([new ClipboardItem({"text/plain": text.then((t) => new Blob([t], {type: "text/plain"}))})])
         } else {
@@ -673,6 +713,17 @@ Hooks.Picker = {
   mounted() {
     const box = () => this.el.querySelector("input[type=text]")
     this.el.addEventListener("keydown", (e) => {
+      // Tab finishes what is being typed with the first folder that matches,
+      // as a shell does. With nothing part-typed it moves on as Tab should.
+      if (e.key === "Tab" && !e.shiftKey && !e.altKey && document.activeElement === box()) {
+        const typed = box().value.trim()
+        const part = typed !== "" && !typed.endsWith("/")
+        const first = [...this.el.querySelectorAll("#found [phx-value-path]")].find((el) => el.textContent.trim() !== "..")
+        if (part && first) { e.preventDefault(); first.click() }
+        return
+      }
+      // Esc puts the list away: it is shown only while the keys are in here.
+      if (e.key === "Escape") { document.activeElement?.blur(); return }
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
       const stops = [box(), ...this.el.querySelectorAll("#found button, #found a")]
       const next = stops[stops.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1)]
@@ -851,7 +902,10 @@ const liveSocket = new LiveSocket("/live", Socket, {
   // empty (LoopyardWeb.Me).
   params: {_csrf_token: csrfToken, panes: !!window.shellBus},
   hooks: Hooks,
-  dom: {onBeforeElUpdated: (from, to) => { keepListening(from, to); return true }}
+  dom: {onBeforeElUpdated: (from, to) => { keepListening(from, to); return true }},
+  // A WebSocket that has not opened in this long is given up on for long
+  // polling: Safari on a phone refuses one to a certificate nobody signed.
+  longPollFallbackMs: 3000
 })
 
 // A tab left in the background says what its agent is doing ("shop · Needs

@@ -22,7 +22,7 @@ defmodule Loopyard.SignIn do
   @prefix "sk-ant-oat01-"
   # How long the owner has to come back with the code, and Claude to answer it.
   @code_ms 10 * 60_000
-  @exchange_ms 60_000
+  @exchange_ms 25_000
   @start_ms 30_000
   @keep 64_000
 
@@ -31,7 +31,8 @@ defmodule Loopyard.SignIn do
   def subscribe, do: Loopyard.subscribe(@topic)
 
   @doc """
-  Begin. `{:new, name}` adds an account under that name; `{:account, id}`
+  Begin. `{:new, name}` adds an account under that name (`""` leaves the
+  naming to `Loopyard.Accounts.add/2`); `{:account, id}`
   gives an account that is already here a new token.
   """
   def start(target), do: GenServer.call(__MODULE__, {:start, target})
@@ -101,7 +102,8 @@ defmodule Loopyard.SignIn do
              code
            ),
          :ok <- replay(String.to_integer(port), rest) do
-      {:reply, :ok, %{state | phase: :exchanging, buffer: ""} |> timer(@exchange_ms) |> tell()}
+      {:reply, :ok,
+       %{state | phase: :exchanging, buffer: "", error: nil} |> timer(@exchange_ms) |> tell()}
     else
       {:error, text} -> {:reply, {:error, text}, state}
       _ -> typed(code, state)
@@ -136,7 +138,9 @@ defmodule Loopyard.SignIn do
       Logger.info("sign-in: typed a code of #{byte_size(code)} characters")
       Port.command(state.port, code)
       Process.send_after(self(), :enter, 700)
-      {:reply, :ok, %{state | phase: :exchanging, buffer: ""} |> timer(@exchange_ms) |> tell()}
+
+      {:reply, :ok,
+       %{state | phase: :exchanging, buffer: "", error: nil} |> timer(@exchange_ms) |> tell()}
     else
       {:reply, {:error, "That does not look like the code Claude shows."}, state}
     end
@@ -176,7 +180,12 @@ defmodule Loopyard.SignIn do
     do: {:noreply, fail(state, "The sign-in waited ten minutes for its code and was put away.")}
 
   def handle_info(:late, %{phase: :exchanging} = state),
-    do: {:noreply, fail(state, "Claude did not answer that code. Start again.")}
+    do:
+      {:noreply,
+       fail(
+         state,
+         "Claude did not accept that code. It may be from an earlier try. Sign in again for a new one."
+       )}
 
   def handle_info(:enter, %{phase: :exchanging, port: port} = state) when not is_nil(port) do
     Port.command(port, "\r")
@@ -204,6 +213,19 @@ defmodule Loopyard.SignIn do
       state.phase == :exchanging and
           text =~ ~r/OAuth\s*error|Invalid\s*code|Press\s*Enter\s*to\s*retry/i ->
         fail(state, "Claude did not accept that code. Start again and paste the whole of it.")
+
+      # A code copied short is turned away at once, and Claude goes on
+      # waiting for the whole of it: so does the page, with the reason.
+      state.phase == :exchanging and text =~ ~r/full\s*code|Copy\s*all\s*of\s*it/i ->
+        %{
+          state
+          | phase: :awaiting_code,
+            buffer: "",
+            error:
+              "That is not the whole code. Copy all of it from Claude's page, including the # in the middle, and paste it again."
+        }
+        |> timer(@code_ms)
+        |> tell()
 
       state.phase == :starting ->
         # The space after it shows the whole address has arrived.
@@ -276,10 +298,7 @@ defmodule Loopyard.SignIn do
 
   defp valid({:new, name}) when is_binary(name) do
     cond do
-      String.trim(name) == "" ->
-        {:error, "Give the account a name."}
-
-      Enum.any?(Accounts.list(), &(&1.name == String.trim(name))) ->
+      String.trim(name) != "" and Enum.any?(Accounts.list(), &(&1.name == String.trim(name))) ->
         {:error, "There is already an account called that."}
 
       true ->

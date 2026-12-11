@@ -4,9 +4,15 @@ defmodule LoopyardWeb.InstallController do
   what the machine is, fetches the matching program from this mothership and
   starts its runner, which dials back here.
 
-  Neither holds a secret, so both are served without the password: the script
+  Neither holds a secret, so both are served to anyone, signed in or not: the script
   is the same for everyone and the program is the public one. The join token
   is not in either; the runner asks for it on the machine.
+
+  Fetched over this server's own TLS, the script carries the server's key
+  (`Loopyard.ServerKey.pin/0`): it fetches the program pinned to that key and
+  starts the runner with it, so from the first byte the new machine talks
+  only to this server. The join command on the Machines page fetches the
+  script pinned the same way.
   """
   use LoopyardWeb, :controller
 
@@ -15,8 +21,25 @@ defmodule LoopyardWeb.InstallController do
   def script(conn, _params) do
     conn
     |> put_resp_content_type("text/x-shellscript")
-    |> send_resp(200, script_for(origin(conn)))
+    |> send_resp(200, script_for(origin(conn), pin(conn)))
   end
+
+  @doc """
+  A runner trading the one-time code in its join line for its machine's
+  token (`Loopyard.Machines.redeem_join/1`). The code is the proof; it works
+  once.
+  """
+  def join(conn, %{"code" => code}) when is_binary(code) do
+    case Loopyard.Machines.redeem_join(code) do
+      {:ok, token} ->
+        conn |> put_resp_content_type("text/plain") |> send_resp(200, token)
+
+      :error ->
+        send_resp(conn, 404, "That join code does not work: it works once, for ten minutes.\n")
+    end
+  end
+
+  def join(conn, _params), do: send_resp(conn, 400, "Give the join code.\n")
 
   def download(conn, %{"file" => file}) do
     case file in @builds && build(file) do
@@ -64,14 +87,30 @@ defmodule LoopyardWeb.InstallController do
     "#{conn.scheme}://#{conn.host}#{port}"
   end
 
-  defp script_for(origin) do
+  # The key, when the script was fetched over this server's own TLS. Behind a
+  # proxy with a certificate from a public authority there is nothing to pin.
+  # Every TLS listener of this server (the network one, and the one a
+  # relay's visitors are handed to) answers with the server's own key.
+  defp pin(%Plug.Conn{scheme: :https}), do: Loopyard.ServerKey.pin()
+
+  defp pin(_conn), do: nil
+
+  @doc "The curl flags that hold a fetch to `pin`: the key, not a signature, is checked."
+  def curl_pin(nil), do: ""
+  def curl_pin(pin), do: "--pinnedpubkey #{pin} -k "
+
+  defp script_for(origin, pin) do
     """
     #!/bin/sh
     # Installs Loopyard on this machine and starts its runner, which joins the
-    # Loopyard at #{origin}. Run as: curl -fsSL #{origin}/install.sh | sh -s -- NAME
+    # Loopyard at #{origin}. Run as: curl -fsSL #{curl_pin(pin)}#{origin}/install.sh | sh -s -- NAME CODE [FOLDER]
+    # CODE is the one-time code in the line the Machines page gives. FOLDER is
+    # where agents may be started on this machine (default: your home folder).
     set -eu
     url="#{origin}"
     name="${1:-$(hostname -s 2>/dev/null || hostname)}"
+    code="${2:-}"
+    folder="${3:-$HOME}"
 
     case "$(uname -s)" in
       Darwin) os=macos ;;
@@ -87,7 +126,7 @@ defmodule LoopyardWeb.InstallController do
     dir="${LOOPYARD_BIN:-$HOME/.local/bin}"
     mkdir -p "$dir"
     echo "Fetching Loopyard for $os $arch from $url"
-    if ! curl -fsSL "$url/download/loopyard-$os-$arch" -o "$dir/loopyard.new"; then
+    if ! curl -fsSL #{curl_pin(pin)}"$url/download/loopyard-$os-$arch" -o "$dir/loopyard.new"; then
       rm -f "$dir/loopyard.new"
       echo "That Loopyard has no build for $os $arch yet." >&2
       echo "Put one in its downloads folder as loopyard-$os-$arch and run this again." >&2
@@ -102,9 +141,18 @@ defmodule LoopyardWeb.InstallController do
       echo "  curl -fsSL https://claude.ai/install.sh | bash"
     fi
 
-    echo "Starting the runner as \\"$name\\". It asks for the join token shown on the Machines page."
+    if [ -n "$code" ]; then
+      if [ "$os" = macos ]; then
+        echo "Joining as \\"$name\\" and keeping the runner going on this Mac."
+        exec "$dir/loopyard" runner install --url "$url" #{if pin, do: "--key #{pin} ", else: ""}--name "$name" --path "$folder" --join "$code"
+      fi
+      echo "Joining as \\"$name\\". The runner runs until this ends; start it again with the same line without the code."
+      exec "$dir/loopyard" runner start --url "$url" #{if pin, do: "--key #{pin} ", else: ""}--name "$name" --path "$folder" --join "$code"
+    fi
+
+    echo "Starting the runner as \\"$name\\". It asks for the join token."
     # The script came in on standard input; the token is typed at the terminal.
-    exec "$dir/loopyard" runner start --url "$url" --name "$name" </dev/tty
+    exec "$dir/loopyard" runner start --url "$url" #{if pin, do: "--key #{pin} ", else: ""}--name "$name" --path "$folder" </dev/tty
     """
   end
 end

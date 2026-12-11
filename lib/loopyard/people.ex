@@ -1,0 +1,244 @@
+defmodule Loopyard.Person do
+  @moduledoc """
+  Someone who uses this Loopyard. The id is what everything refers to; the
+  name is a label, asked for once and changeable. `role` is `"owner"` (may
+  invite and remove people) or `"member"`.
+  """
+  @derive Jason.Encoder
+  defstruct [:id, :name, :role, :created_at]
+end
+
+defmodule Loopyard.Device do
+  @moduledoc """
+  One browser or app a person is signed in on. It holds a secret the server
+  keeps only the hash of; removing the device makes the secret worthless and
+  ends whatever it has open.
+  """
+  @derive Jason.Encoder
+  defstruct [:id, :person_id, :name, :kind, :token_hash, :created_at, :last_seen_at, :last_ip]
+end
+
+defmodule Loopyard.People do
+  @moduledoc """
+  Who may use this Loopyard, and from which devices.
+
+  There are no user names and no passwords. A person is the devices they
+  are signed in on. A device gets in once, by a link that works once
+  (`Loopyard.Links`) or by being allowed from a device already signed in
+  (`Loopyard.Pairing`), and from then on shows a secret only it holds.
+
+  The first person is made with the link the server prints when it starts
+  with nobody in it, or with `loopyard open` or `loopyard server link`, run on the server's own
+  machine: being able to run a command there is what makes someone the
+  owner. Nothing is granted for being on the same network or the same
+  machine.
+  """
+
+  alias Loopyard.{Device, Person, Store}
+
+  @topic "people"
+  @touch_ms 60_000
+
+  def subscribe, do: Loopyard.subscribe(@topic)
+
+  @doc "Everyone, oldest first."
+  def list, do: Store.all(Person)
+  def get(id) when is_binary(id), do: Store.get(Person, id)
+  def get(_), do: nil
+
+  @doc "Whether anyone has been set up yet."
+  def any?, do: list() != []
+
+  def owner?(%Person{role: "owner"}), do: true
+  def owner?(_), do: false
+
+  @doc """
+  Add a person. Names are kept apart, since a name is how people here tell
+  each other apart: `{:error, text}` for an empty one or one already taken.
+  """
+  def create(name, role) when role in ["owner", "member"] do
+    with {:ok, name} <- name(name, nil) do
+      person = %Person{id: Loopyard.new_id(), name: name, role: role, created_at: Loopyard.now()}
+      {:ok, changed(Store.put(person))}
+    end
+  end
+
+  @doc "Whether `name` could be a new person's: `:ok` or `{:error, text}`."
+  def name_free(text) do
+    with {:ok, _name} <- name(text, nil), do: :ok
+  end
+
+  @doc "Change what a person is called."
+  def rename(id, name) do
+    with %Person{} = person <- get(id), {:ok, name} <- name(name, id) do
+      {:ok, changed(Store.put(%{person | name: name}))}
+    else
+      nil -> {:error, "There is no such person."}
+      error -> error
+    end
+  end
+
+  defp name(text, own_id) do
+    name = text |> to_string() |> String.split() |> Enum.join(" ") |> String.slice(0, 40)
+    key = String.downcase(name)
+
+    cond do
+      name == "" ->
+        {:error, "Say what to call you."}
+
+      Enum.any?(list(), &(&1.id != own_id and String.downcase(&1.name) == key)) ->
+        {:error, "Someone here is already called #{name}. Choose another name."}
+
+      true ->
+        {:ok, name}
+    end
+  end
+
+  @doc """
+  Remove a person and every device of theirs, ending what they have open.
+  The last owner cannot be removed: nobody could then let anyone in.
+  """
+  def remove(id) do
+    case get(id) do
+      nil ->
+        {:error, "There is no such person."}
+
+      %Person{role: "owner"} = person ->
+        if Enum.count(list(), &owner?/1) > 1,
+          do: drop(person),
+          else: {:error, "The only owner cannot be removed."}
+
+      person ->
+        drop(person)
+    end
+  end
+
+  defp drop(person) do
+    for device <- devices(person.id), do: remove_device(device.id)
+    Store.delete(Person, person.id)
+    changed(:ok)
+  end
+
+  # --- devices ---
+
+  @doc "A person's devices, oldest first."
+  def devices(person_id), do: Enum.filter(Store.all(Device), &(&1.person_id == person_id))
+
+  def device(id) when is_binary(id), do: Store.get(Device, id)
+  def device(_), do: nil
+
+  @doc """
+  Sign a device in as `person`. Returns the device and its secret, which is
+  given to the device once and is not kept here.
+  """
+  def add_device(%Person{} = person, user_agent, ip) do
+    secret = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+    {name, kind} = describe(user_agent)
+
+    device = %Device{
+      id: Loopyard.new_id(),
+      person_id: person.id,
+      name: name,
+      kind: kind,
+      token_hash: hash(secret),
+      created_at: Loopyard.now(),
+      last_seen_at: Loopyard.now(),
+      last_ip: address(ip)
+    }
+
+    {changed(Store.put(device)), secret}
+  end
+
+  @doc "Who a device's secret belongs to: `{person, device}` or nil."
+  def authenticate(secret) when is_binary(secret) and byte_size(secret) > 20 do
+    hashed = hash(secret)
+
+    with %Device{} = device <-
+           Enum.find(Store.all(Device), &Plug.Crypto.secure_compare(&1.token_hash, hashed)),
+         %Person{} = person <- get(device.person_id) do
+      {person, device}
+    else
+      _ -> nil
+    end
+  end
+
+  def authenticate(_), do: nil
+
+  @doc "Note that a device was just here. Written at most once a minute."
+  def seen(%Device{} = device, ip) do
+    now = Loopyard.now()
+
+    if now - (device.last_seen_at || 0) > @touch_ms,
+      do: Store.put(%{device | last_seen_at: now, last_ip: address(ip)})
+
+    :ok
+  end
+
+  def rename_device(id, name) do
+    with %Device{} = device <- device(id),
+         name when name != "" <- name |> to_string() |> String.trim() |> String.slice(0, 40) do
+      {:ok, changed(Store.put(%{device | name: name}))}
+    else
+      _ -> :error
+    end
+  end
+
+  @doc "Sign a device out for good. Whatever it has open is closed at once."
+  def remove_device(id) do
+    if device(id) do
+      Store.delete(Device, id)
+      LoopyardWeb.Endpoint.broadcast(socket_id(id), "disconnect", %{})
+      changed(:ok)
+    else
+      :ok
+    end
+  end
+
+  @doc "The name a device's live connections go by, so they can be closed together."
+  def socket_id(device_id), do: "device:" <> device_id
+
+  @doc """
+  What to call a device, and its kind, from what its browser says of
+  itself: `{"Safari on iPhone", "phone"}`. A guess to tell devices apart by;
+  the person can rename it.
+  """
+  def describe(user_agent) do
+    ua = to_string(user_agent)
+
+    {what, kind} =
+      cond do
+        ua =~ "iPhone" -> {"iPhone", "phone"}
+        ua =~ "iPad" -> {"iPad", "tablet"}
+        ua =~ "Android" and ua =~ "Mobile" -> {"Android phone", "phone"}
+        ua =~ "Android" -> {"Android tablet", "tablet"}
+        ua =~ "Macintosh" or ua =~ "Mac OS X" -> {"Mac", "computer"}
+        ua =~ "Windows" -> {"Windows PC", "computer"}
+        ua =~ "Linux" or ua =~ "X11" -> {"Linux computer", "computer"}
+        true -> {"device", "computer"}
+      end
+
+    with_what =
+      cond do
+        ua =~ "LoopyardShell" -> "Loopyard app"
+        ua =~ "Edg/" -> "Edge"
+        ua =~ "Firefox/" -> "Firefox"
+        ua =~ "Chrome/" or ua =~ "CriOS/" -> "Chrome"
+        ua =~ "Safari/" -> "Safari"
+        ua =~ "curl/" -> "curl"
+        true -> "A browser"
+      end
+
+    {"#{with_what} on #{what}", kind}
+  end
+
+  defp address(ip) when is_tuple(ip), do: ip |> :inet.ntoa() |> to_string()
+  defp address(ip) when is_binary(ip), do: ip
+  defp address(_), do: nil
+
+  defp hash(secret), do: :sha256 |> :crypto.hash(secret) |> Base.encode16(case: :lower)
+
+  defp changed(result) do
+    Loopyard.broadcast(@topic, {:people, :changed})
+    result
+  end
+end
