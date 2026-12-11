@@ -9,7 +9,7 @@ defmodule LoopyardWeb.UI.Rail do
 
   import LoopyardWeb.UI, only: [icon_link: 1]
 
-  import LoopyardWeb.UI.Display, only: [week_used_share: 1, week_used: 1, week_slices: 1]
+  import LoopyardWeb.UI.Display, only: [week_used_share: 1]
 
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Graph
@@ -60,7 +60,12 @@ defmodule LoopyardWeb.UI.Rail do
       assign(assigns,
         counts: counts,
         all: map_size(assigns.statuses),
-        busy: (counts[:live] || 0) > 0
+        busy: (counts[:live] || 0) > 0,
+        share: week_used_share(assigns.accounts),
+        parts:
+          assigns.accounts
+          |> Enum.map(&week_used_share([&1]))
+          |> Enum.with_index()
       )
 
     ~H"""
@@ -70,50 +75,80 @@ defmodule LoopyardWeb.UI.Rail do
       aria-current={@on && "page"}
       data-shell={if @beside, do: "inline", else: "push"}
       title={@name <> ": the agents, inference, machines and devices"}
-      class={[row_class(@on, false), "mt-2 gap-3 py-1.5 md:py-1.5"]}
+      class={[
+        "focus-ring mt-2 flex items-center gap-3 rounded-xl px-3 py-2 transition-colors",
+        if(@on, do: "bg-black/10 dark:bg-white/15", else: surface_link_class())
+      ]}
     >
-      <%!-- A row like the agents' below, so it reads as a place to open:
-      the fleet's sign in the icons' column, its name, how the agents
-      stand, and ›. Under the name, the week's inference as one bar, each
-      account a slice, the used slices first. --%>
-      <svg
-        viewBox="0 0 20 20"
-        class={["h-5 w-5 flex-none", quiet_class()]}
-        fill="currentColor"
-        aria-hidden="true"
-      >
-        <path d={fleet_sign()} />
-      </svg>
+      <%!-- The fleet's sign: Loopyard's mark inside the week's inference,
+      a ring burning down, each account's used part in its own shade, the
+      used parts first, as on Home. --%>
+      <.dial parts={@parts} />
       <span class="min-w-0 flex-1">
-        <span class="flex items-baseline gap-2 text-meta leading-5">
-          <span class="flex-none font-semibold">Fleet</span>
-          <span class={[
-            "min-w-0 flex-1 truncate text-right",
-            if(headline_tone(@counts) == :ask, do: tone_class(:ask), else: quiet_class())
-          ]}>
+        <span class="flex items-center gap-2">
+          <span class="min-w-0 flex-1 truncate text-body font-semibold">Fleet</span>
+          <span class={["flex-none text-lead leading-none", quiet_class()]} aria-hidden="true">›</span>
+        </span>
+        <span class="block truncate text-meta leading-4">
+          <span class={quiet_class()}>
+            {if @share, do: "#{round(@share * 100)}% used", else: "Inference"}
+          </span>
+          <span class={quiet_class()}>·</span>
+          <span class={if(headline_tone(@counts) == :ask, do: tone_class(:ask), else: quiet_class())}>
             {short_headline(@counts, @all)}
           </span>
         </span>
-        <span
-          :if={@accounts != []}
-          class="mt-1 flex items-center gap-2 text-meta leading-4"
-          title={"Tokens this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
-        >
-          <.week_slices accounts={@accounts} class="h-1 min-w-0 flex-1" />
-          <span class={["flex-none tabular-nums", quiet_class()]}>
-            {if share = week_used_share(@accounts), do: "#{round(share * 100)}%", else: "–"}
-          </span>
-        </span>
       </span>
-      <span class={["flex-none text-lead leading-none", quiet_class()]} aria-hidden="true">›</span>
     </.link>
     """
   end
 
-  # Four tiles: everything this Loopyard runs, at a glance.
-  defp fleet_sign,
-    do:
-      "M3 4.5A1.5 1.5 0 0 1 4.5 3h3A1.5 1.5 0 0 1 9 4.5v3A1.5 1.5 0 0 1 7.5 9h-3A1.5 1.5 0 0 1 3 7.5v-3Zm8 0A1.5 1.5 0 0 1 12.5 3h3A1.5 1.5 0 0 1 17 4.5v3A1.5 1.5 0 0 1 15.5 9h-3A1.5 1.5 0 0 1 11 7.5v-3Zm-8 8A1.5 1.5 0 0 1 4.5 11h3A1.5 1.5 0 0 1 9 12.5v3A1.5 1.5 0 0 1 7.5 17h-3A1.5 1.5 0 0 1 3 15.5v-3Zm8 0a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-3Z"
+  attr :parts, :list, required: true, doc: "`{used or nil, index}`, an account each"
+
+  # Loopyard's mark in a ring of the week's inference: each account an
+  # equal share of the ring, its used part in its shade, used parts first.
+  defp dial(assigns) do
+    n = max(length(assigns.parts), 1)
+
+    {arcs, _} =
+      Enum.map_reduce(assigns.parts, 0.0, fn {used, i}, at ->
+        len = (used || 0) / n * 100
+        {%{at: at, len: len, i: i}, at + len}
+      end)
+
+    assigns = assign(assigns, arcs: Enum.filter(arcs, &(&1.len > 0)))
+
+    ~H"""
+    <span class="relative flex h-8 w-8 flex-none items-center justify-center">
+      <svg
+        viewBox="0 0 32 32"
+        class="absolute inset-0 h-8 w-8 -rotate-90"
+        fill="none"
+        aria-hidden="true"
+      >
+        <circle
+          cx="16"
+          cy="16"
+          r="14"
+          stroke-width="2.5"
+          class="stroke-black/10 dark:stroke-white/15"
+        />
+        <circle
+          :for={arc <- @arcs}
+          cx="16"
+          cy="16"
+          r="14"
+          stroke-width="2.5"
+          pathLength="100"
+          stroke-dasharray={"#{Float.round(arc.len, 2)} 100"}
+          stroke-dashoffset={-Float.round(arc.at, 2)}
+          class={stroke_shade(arc.i)}
+        />
+      </svg>
+      <Brand.mark class="h-4 w-4" />
+    </span>
+    """
+  end
 
   # The fleet's state in a few words, beside its name: "2 need you",
   # "1 of 6 working", "6 quiet".

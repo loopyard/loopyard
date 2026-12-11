@@ -284,11 +284,6 @@ defmodule LoopyardWeb.UI.Home do
     """
   end
 
-  defp stroke_shade(0), do: "stroke-brand-iris dark:stroke-brand-iris-bright"
-  defp stroke_shade(1), do: "stroke-brand-iris/55 dark:stroke-brand-iris-bright/55"
-  defp stroke_shade(2), do: "stroke-brand-iris/30 dark:stroke-brand-iris-bright/30"
-  defp stroke_shade(n), do: if(rem(n, 2) == 1, do: stroke_shade(1), else: stroke_shade(2))
-
   attr :fleet, :map, required: true
 
   @doc """

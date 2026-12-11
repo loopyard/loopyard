@@ -123,6 +123,12 @@ defmodule LoopyardWeb.UI.Graph do
   def shade(2), do: "bg-brand-iris/30 dark:bg-brand-iris-bright/30"
   def shade(n), do: if(rem(n, 2) == 1, do: shade(1), else: shade(2))
 
+  @doc "The same shade as a line's ink, for rings."
+  def stroke_shade(0), do: "stroke-brand-iris dark:stroke-brand-iris-bright"
+  def stroke_shade(1), do: "stroke-brand-iris/55 dark:stroke-brand-iris-bright/55"
+  def stroke_shade(2), do: "stroke-brand-iris/30 dark:stroke-brand-iris-bright/30"
+  def stroke_shade(n), do: if(rem(n, 2) == 1, do: stroke_shade(1), else: stroke_shade(2))
+
   attr :series, :list,
     required: true,
     doc: "one list of readings per account, oldest first, all the same length"
