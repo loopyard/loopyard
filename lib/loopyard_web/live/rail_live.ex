@@ -22,8 +22,6 @@ defmodule LoopyardWeb.RailLive do
       Loopyard.Accounts.subscribe()
       Presence.subscribe()
       Loopyard.Vitals.subscribe()
-      Loopyard.Remote.subscribe()
-      Loopyard.Ports.subscribe()
       if me, do: Presence.here(me, session["current"])
     end
 
@@ -41,8 +39,6 @@ defmodule LoopyardWeb.RailLive do
     socket
     |> assign(agents: agents, statuses: Map.new(agents, &{&1.id, Agents.status(&1)}))
     |> assign(accounts: Loopyard.Accounts.list())
-    |> assign(machines: Loopyard.Machines.list(), remote: Loopyard.Remote.status())
-    |> assign(ports: length(Loopyard.Ports.list()))
     |> assign(name: loopyard_name())
     |> machine()
   end
@@ -78,11 +74,7 @@ defmodule LoopyardWeb.RailLive do
         m -> m
       end
 
-    assign(socket,
-      machine: machine,
-      vitals:
-        Map.new(socket.assigns.machines, &{&1.machine.id, Loopyard.Vitals.machine(&1.machine.id)})
-    )
+    assign(socket, machine: machine)
   end
 
   # A change worth hearing is sent to the browser, which plays it if sound is
@@ -159,7 +151,14 @@ defmodule LoopyardWeb.RailLive do
       <%!-- You and the server up top, then the agents, always: how they
       are listed and a new one, then whoever needs a person first or the
       groups they were filed in. --%>
-
+      <.rail_badge
+        me={@me}
+        statuses={@statuses}
+        accounts={@accounts}
+        name={@name}
+        on={@current == nil and @active not in [nil, "new"]}
+        beside={@current != nil and not @pane}
+      />
       <.rail_head switcher={@switcher}>
         <.segmented
           label="List agents by"
@@ -176,17 +175,7 @@ defmodule LoopyardWeb.RailLive do
         beside={@current != nil and not @pane}
         add={@order == "groups"}
       />
-      <.rail_foot me={@me} people={@people} agents={@agents}>
-        <.rail_fleet
-          accounts={@accounts}
-          machines={@machines}
-          vitals={@vitals}
-          remote={@remote}
-          ports={@ports}
-          on={@current == nil and @active not in [nil, "new"]}
-          beside={@current != nil and not @pane}
-        />
-      </.rail_foot>
+      <.rail_foot me={@me} people={@people} agents={@agents} />
     </nav>
     """
   end
