@@ -893,6 +893,7 @@ defmodule LoopyardWeb.AgentLive do
     <meta name="shell:title" content={@agent.name} />
     <.focus
       socket={@live_action != :chat && !@alone && @socket}
+      panes={assigns[:panes] == true}
       me={assigns[:me]}
       current={@id}
       add_label="New agent"

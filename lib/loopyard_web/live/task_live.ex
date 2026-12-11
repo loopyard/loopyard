@@ -215,6 +215,7 @@ defmodule LoopyardWeb.TaskLive do
     the agent's, not another place. Someone watching by a link has no column. --%>
     <.focus
       socket={@token == nil && @socket}
+      panes={assigns[:panes] == true}
       me={assigns[:me]}
       current={@id}
       present={@token == nil && "sheet"}

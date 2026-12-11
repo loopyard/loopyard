@@ -409,9 +409,8 @@ html.shell-pane-sidebar main { display: none !important; }
   .markdown-body a { color: #a78bfa; }
 }
 
-/* The conversation keeps the reader's place itself (the Scroll hook), as
- * Safari has no scroll anchoring: a browser's own, on top, moved it twice. */
-[phx-hook="Scroll"] { overflow-anchor: none; }
+/* The conversation keeps the reader's place by the browser's own scroll
+ * anchoring where it has it; the Scroll hook keeps it only elsewhere. */
 
 /* What comes into the conversation eases in rather than landing in one
  * frame: the page still follows it to the end at once, but the new item

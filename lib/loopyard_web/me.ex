@@ -8,12 +8,22 @@ defmodule LoopyardWeb.Me do
   def on_mount(:default, _params, session, socket) do
     case session["name"] do
       name when is_binary(name) ->
-        {:cont, socket |> assign(me: name) |> follow(name) |> LoopyardWeb.Fresh.watch()}
+        {:cont,
+         socket
+         |> assign(me: name, panes: panes?(socket))
+         |> follow(name)
+         |> LoopyardWeb.Fresh.watch()}
 
       _ ->
         {:halt, redirect(socket, to: "/hello")}
     end
   end
+
+  # The native app draws a page's columns as panes of its own (Hyperkit's
+  # split, `data-shell-pane`), and says so as it connects (app.js): the
+  # page's own copies are then never seen, so they are not rendered. The
+  # first, unconnected render has them; CSS hides them there.
+  defp panes?(socket), do: connected?(socket) and get_connect_params(socket)["panes"] == true
 
   @doc "Tell the pages open under a name that it has been changed."
   def renamed(was), do: Phoenix.PubSub.broadcast(Loopyard.PubSub, topic(was), :renamed)

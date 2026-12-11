@@ -309,6 +309,7 @@ defmodule LoopyardWeb.UI do
   attr :me, :any, default: nil
   attr :active, :atom, default: nil
   attr :current, :string, default: nil
+  attr :panes, :boolean, default: false
 
   # The left column, from a tablet's width up. `data-shell-sidebar` tells
   # the native app it is a wide window's sidebar: a link to a row in it
@@ -335,7 +336,12 @@ defmodule LoopyardWeb.UI do
     >
       <%!-- As wide as the column whatever the column is, and the part that
       scrolls: the column slides shut around it (app.css). --%>
-      <div class="flex w-72 flex-none flex-col overflow-y-auto overscroll-contain safe-area-top">
+      <%!-- Where the app draws it as a pane, the column only names its
+      page: the rail's own LiveView is not started a second time. --%>
+      <div
+        :if={!@panes}
+        class="flex w-72 flex-none flex-col overflow-y-auto overscroll-contain safe-area-top"
+      >
         {Phoenix.Component.live_render(@socket, LoopyardWeb.RailLive,
           id: "rail",
           container: {:div, class: "flex min-h-[calc(100%_+_1px)] flex-col"},
@@ -381,6 +387,10 @@ defmodule LoopyardWeb.UI do
   attr :me, :any, default: nil, doc: "the name this browser goes by"
   attr :current, :string, default: nil, doc: "the agent this page is about, for the rail"
 
+  attr :panes, :boolean,
+    default: false,
+    doc: "the native app draws the columns as panes: their copies here stay empty"
+
   attr :present, :string,
     default: nil,
     doc:
@@ -409,7 +419,7 @@ defmodule LoopyardWeb.UI do
     way to the left column is the ‹, its way to the right one is the page's
     own. Each column scrolls by itself; the window never does. --%>
     <div class="relative flex h-page" data-shell-present={@present}>
-      <.rail :if={@socket} socket={@socket} me={@me} current={@current} />
+      <.rail :if={@socket} socket={@socket} me={@me} current={@current} panes={@panes} />
       <%!-- The whole column takes a dropped file; only the message box
       lights up while one is held over it (`[data-dropbox]` in app.css). --%>
       <div phx-drop-target={@drop} class="relative flex min-w-0 flex-1 flex-col">
@@ -612,7 +622,10 @@ defmodule LoopyardWeb.UI do
       >
         <%!-- As wide as the column whatever the column is, and the part that
         scrolls: the column slides shut around it (app.css). --%>
-        <div class="flex w-80 flex-none flex-col overflow-y-auto overscroll-contain safe-area-top">
+        <div
+          :if={!(@panes and @side_pane)}
+          class="flex w-80 flex-none flex-col overflow-y-auto overscroll-contain safe-area-top"
+        >
           {render_slot(@side)}
         </div>
       </aside>

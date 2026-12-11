@@ -875,6 +875,24 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(side, "#side-account") or html =~ "Inference"
   end
 
+  test "where the app draws the columns as panes, the page's copies stay empty",
+       %{conn: conn} = ctx do
+    agent = agent(ctx)
+    {:ok, view, _html} = live(conn, ~p"/agents/#{agent.id}")
+    assert find_live_child(view, "rail")
+    assert has_element?(view, "aside[data-shell-inspector] > div")
+
+    {:ok, view, _html} =
+      conn |> put_connect_params(%{"panes" => true}) |> live(~p"/agents/#{agent.id}")
+
+    # Still named, so the app knows which pages its split shows; not filled.
+    assert has_element?(view, ~s|aside[data-shell-sidebar][data-shell-pane="/agents"]|)
+    assert has_element?(view, "aside[data-shell-inspector][data-shell-pane]")
+    refute find_live_child(view, "rail")
+    refute has_element?(view, "aside[data-shell-inspector] > div")
+    assert has_element?(view, "#composer")
+  end
+
   test "the agents' page, as the app's sidebar, lights the agent beside it",
        %{conn: conn} = ctx do
     agent = agent(ctx)

@@ -14,8 +14,11 @@ const Hooks = {}
 Hooks.Scroll = {
   mounted() {
     const el = this.el
-    // Its own keeping (below) does what a browser's scroll anchoring would,
-    // which Safari does not have; app.css turns the browser's off.
+    // What is being read stays where it is while things come in or go above
+    // it: the browser's own scroll anchoring does that (Safari 27 and later,
+    // Chrome, Firefox). Only where there is none (or at the very top) does
+    // the keeping below.
+    const anchored = CSS.supports?.("overflow-anchor", "auto")
     // The box's shape as last dealt with: what a scroll is told apart by.
     const seen = () => { this.shape = el.clientHeight + "/" + el.scrollHeight }
     const bottom = () => { el.scrollTop = el.scrollHeight; seen() }
@@ -39,7 +42,10 @@ Hooks.Scroll = {
     const list = () => el.querySelector("[phx-update=stream]")?.children || []
     const offset = (item) =>
       item.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop
+    // Browsers anchor nothing at the very top (a scroll of 0), where a fast
+    // fling lands as earlier pieces arrive: there the hook still keeps it.
     const note = () => {
+      if (anchored && el.scrollTop > 0) { this.anchor = null; return }
       const items = list(), top = el.scrollTop
       let lo = 0, hi = items.length - 1, found = null
       while (lo <= hi) {
@@ -680,23 +686,24 @@ const TONES = {done: [[523.25, 0], [783.99, 0.09]], ask: [[440, 0], [440, 0.22]]
 // this is the only place iOS says so.
 if (navigator.standalone) document.documentElement.classList.add("app")
 
-// A page that fills the screen never scrolls, but a phone moves it to bring
-// a box being typed in above the keys and leaves it there afterwards, with a
-// blank band under the message box. Put it back once nothing is typed in.
-// In the app the page is pinned to a window that already ends where the keys
-// begin, so it is never right for it to be moved, typing or not: WebKit
-// still moves it to "show" the box, which left the box at the top of the
-// screen over a blank page.
-const settle = () => {
-  const moved = scrollY || visualViewport?.offsetTop
-  const pinned = document.documentElement.classList.contains("app")
-  if (moved && document.querySelector(".h-page") && (pinned || !document.activeElement?.matches("input, textarea"))) scrollTo(0, 0)
+// A page that fills the screen never scrolls, but a phone's browser moves it
+// to bring a box being typed in above the keys and leaves it there
+// afterwards, with a blank band under the message box. Put it back once
+// nothing is typed in (from the home screen, where the page is pinned to a
+// window that ends at the keys, at once). The native app holds the
+// document still itself (Hyperkit), so nothing here runs there.
+if (!window.shellBus) {
+  const settle = () => {
+    const moved = scrollY || visualViewport?.offsetTop
+    const pinned = document.documentElement.classList.contains("app")
+    if (moved && document.querySelector(".h-page") && (pinned || !document.activeElement?.matches("input, textarea"))) scrollTo(0, 0)
+  }
+  addEventListener("scroll", settle, {passive: true})
+  visualViewport?.addEventListener("scroll", settle)
+  visualViewport?.addEventListener("resize", settle)
+  addEventListener("focusin", () => setTimeout(settle, 50))
+  addEventListener("focusout", () => setTimeout(settle, 50))
 }
-addEventListener("scroll", settle, {passive: true})
-visualViewport?.addEventListener("scroll", settle)
-visualViewport?.addEventListener("resize", settle)
-addEventListener("focusin", () => setTimeout(settle, 50))
-addEventListener("focusout", () => setTimeout(settle, 50))
 
 let audio = null, rest = null
 // The sound output is open only while a tone plays. Left running, even
@@ -844,7 +851,10 @@ const keepOnPatch = (from, to) => {
 }
 
 const liveSocket = new LiveSocket("/live", Socket, {
-  params: {_csrf_token: csrfToken},
+  // The app draws the page's columns as panes of their own (Hyperkit's
+  // split, whose pages talk over `shellBus`): the server leaves its copies
+  // empty (LoopyardWeb.Me).
+  params: {_csrf_token: csrfToken, panes: !!window.shellBus},
   hooks: Hooks,
   dom: {onBeforeElUpdated: (from, to) => { keepOnPatch(from, to); return true }}
 })
