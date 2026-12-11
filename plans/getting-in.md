@@ -129,6 +129,9 @@ address, and an app too old to know of it opens the front door instead.
 - **Allowing when nobody is on Add a device.** A waiting device could be
   announced on any signed-in page.
 - **Browser access through the relay** (issue 2 in the relay repo).
+- **The app's Switch link** (Remote access, in the app) is made for each
+  view of that page and lasts ten minutes. It cannot be cancelled when the
+  page closes: tapping it is what closes the page.
 - **People from the command line.** `loopyard open` gets the owner in, and
   the People page does the rest. Adding or removing someone beside a
   running server needs a way to tell the server, which there is not yet.
