@@ -376,7 +376,7 @@ defmodule LoopyardWeb.UI.Home do
               }
               look={:vivid}
               label={"Spent on " <> row.account.name <> " over the last seven days"}
-              class="h-6 w-40"
+              class="h-10 w-48"
             />
           </div>
           <ul :if={mine != []} class="mt-3 divide-y divide-black/5 dark:divide-white/5">
@@ -561,18 +561,18 @@ defmodule LoopyardWeb.UI.Home do
         <circle
           cx="18"
           cy="18"
-          r="15.5"
+          r="14.5"
           fill="none"
-          stroke-width="3.5"
+          stroke-width="5.5"
           class="stroke-black/10 dark:stroke-white/15"
         />
         <circle
           :if={@pct && @pct > 0}
           cx="18"
           cy="18"
-          r="15.5"
+          r="14.5"
           fill="none"
-          stroke-width="3.5"
+          stroke-width="5.5"
           stroke-linecap="round"
           pathLength="100"
           stroke-dasharray={"#{Float.round(@pct * 1.0, 1)} 100"}
