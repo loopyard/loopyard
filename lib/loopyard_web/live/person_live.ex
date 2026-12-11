@@ -134,7 +134,7 @@ defmodule LoopyardWeb.PersonLive do
               the name a phone had no room for both. --%>
               <div class="min-w-0 py-1">
                 <p class="truncate">{device.name}</p>
-                <p class={["text-meta", quiet_class()]}>
+                <p class={["whitespace-normal text-meta", quiet_class()]}>
                   {if device.id == @device.id, do: "This device", else: seen(device.last_seen_at)}{where(
                     device.last_ip
                   )}
