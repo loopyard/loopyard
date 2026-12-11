@@ -24,7 +24,7 @@ defmodule Loopyard.ArtifactsSizedTest do
 
     assert {:ok, small, "image/png"} = Artifacts.sized(id, sha, 480)
     assert small != original
-    assert small =~ ".480.png"
+    assert small =~ ".w480.png"
     assert {:ok, ^small, _} = Artifacts.sized(id, sha, 480)
 
     # A size not on the list, and a picture no bigger than the size, are the picture.

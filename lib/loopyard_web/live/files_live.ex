@@ -107,7 +107,7 @@ defmodule LoopyardWeb.FilesLive do
             <:icon>
               <img
                 :if={picture?(file)}
-                src={~p"/agents/#{@id}/artifacts/#{file["sha"]}?s=160"}
+                src={~p"/agents/#{@id}/artifacts/#{file["sha"]}?w=160"}
                 alt=""
                 loading="lazy"
                 decoding="async"

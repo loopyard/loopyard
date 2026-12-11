@@ -32,7 +32,7 @@ defmodule Loopyard.Artifacts do
     %{"type" => "artifact", "sha" => sha, "media_type" => media_type, "bytes" => byte_size(bytes)}
   end
 
-  # The sizes the page asks a picture for (`?s=`): a chat picture, a square
+  # The sizes the page asks a picture for (`?w=`): a chat picture, a square
   # in a grid of them, a row's icon. Any other is the picture itself.
   @sides [160, 480, 960]
 
@@ -40,8 +40,8 @@ defmodule Loopyard.Artifacts do
   def sides, do: @sides
 
   @doc """
-  The file for a hash made at most `side` pixels on its longer side, kept
-  beside the picture once made (`<sha>.<side>.<ext>`). The picture itself
+  The file for a hash made at most `side` pixels wide, kept beside the
+  picture once made (`<sha>.w<side>.<ext>`). The picture itself
   when it is not a PNG or JPEG, is no bigger than that, or cannot be resized.
   """
   def sized(agent_id, sha, side) when side in @sides do

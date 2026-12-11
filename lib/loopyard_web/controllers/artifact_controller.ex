@@ -27,10 +27,10 @@ defmodule LoopyardWeb.ArtifactController do
     end
   end
 
-  # `?s=960` asks for a copy at most that many pixels a side, for drawing in
+  # `?w=960` asks for a copy at most that many pixels wide, for drawing in
   # the page (`Loopyard.Artifacts.sized/3`); with none, the picture itself.
   defp image(conn, id, sha) do
-    case Loopyard.Artifacts.sized(id, sha, side(conn.params["s"])) do
+    case Loopyard.Artifacts.sized(id, sha, side(conn.params["w"])) do
       {:ok, path, type} ->
         conn
         |> put_resp_content_type(type, nil)

@@ -498,7 +498,7 @@ defmodule LoopyardWeb.Chat do
         class={["focus-ring block rounded-lg", @grid && "aspect-square"]}
       >
         <img
-          src={"#{@base}/artifacts/#{image.sha}?s=960"}
+          src={"#{@base}/artifacts/#{image.sha}?w=960"}
           srcset={Hyperkit.Images.srcset("#{@base}/artifacts/#{image.sha}")}
           sizes={if @grid, do: "8rem", else: "(max-width: 767px) 100vw, 28rem"}
           alt="Image from the conversation"

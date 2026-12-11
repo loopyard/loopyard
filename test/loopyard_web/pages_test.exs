@@ -832,7 +832,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert [_, path] =
              Regex.run(
-               ~r|<img src="(/agents/#{agent.id}/artifacts/[0-9a-f]{64})\?s=960"|,
+               ~r|<img src="(/agents/#{agent.id}/artifacts/[0-9a-f]{64})\?w=960"|,
                render(view)
              )
 

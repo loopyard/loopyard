@@ -103,7 +103,7 @@ defmodule LoopyardWeb.ChatToolsTest do
       )
 
     # Drawn from a copy the size the screen needs, not the original.
-    assert html =~ ~s(src="/agents/a1/artifacts/abc123?s=960")
+    assert html =~ ~s(src="/agents/a1/artifacts/abc123?w=960")
     refute html =~ "the text of the read"
   end
 
