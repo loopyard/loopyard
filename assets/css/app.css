@@ -660,11 +660,14 @@ html.rail-folded [data-shell-sidebar] {
   filter: drop-shadow(0 0 2px #22d3ee) drop-shadow(0 0 5px rgb(34 211 238 / 0.55));
   transition: filter 1.4s ease-in-out, opacity 1.4s ease-in-out, color 200ms;
 }
+/* The glow stays inside the room the box has beside it (16-20px to the
+ * column's edge, which clips): reaching up to 40px, it was cut off in a
+ * straight line there. Louder is brighter more than wider. */
 [data-dropbox][data-dictating]::after {
-  inset: -6px;
-  padding: 6px;
-  filter: blur(calc(4px + var(--level, 0) * 14px));
-  opacity: calc(0.15 + var(--level, 0) * 0.85);
+  inset: -4px;
+  padding: 4px;
+  filter: blur(calc(3px + var(--level, 0) * 4px));
+  opacity: calc(0.25 + var(--level, 0) * 0.75);
 }
 /* In the left column, the agent being spoken to (dictation.js shows it):
  * the voice colour, breathing slowly so it reads as live. */
