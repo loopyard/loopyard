@@ -235,40 +235,44 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
  * page and says what a page's bar says (the title, the plus, the columns'
  * show and hide), so the bar's words go. Its glass stays, as tall as the
  * toolbar, and what scrolls starts under it. */
-@media (min-width: 768px) {
-  .shell-toolbar [data-shell-chrome="header"] { display: none; }
-  .shell-toolbar .bar-band { display: block; box-shadow: none; border: 0; }
-  /* The page draws its own title there (`data-shell-title-drawn`): a
-   * page's heading stays, and an agent's name and state stand in the strip
-   * the toolbar lies over, at the start of the conversation's column, clear
-   * of the toolbar's buttons at either end. */
-  /* An app whose toolbar says the title itself (one older than Hyperkit
-   * 0.30): the page's heading would say it twice. */
-  html.shell-toolbar:not(.shell-page-title) .page-head [data-shell-heading] { display: none; }
-  html.shell-toolbar:not(.shell-page-title) .page-head:not(:has(> :nth-child(2))):not(:has(div > div :not(.in-toolbar))) { display: none; }
-  html.shell-toolbar.shell-page-title .drawn-title {
-    display: flex;
-    position: absolute;
-    inset: 0 0 auto 0;
-    z-index: 30;
-    height: var(--safe-top);
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0 10rem 0 1.25rem;
-    pointer-events: none;
-  }
-  /* The column of agents folded: the window's lights and the toolbar's
-   * first buttons stand where it was. */
-  html.rail-folded.shell-toolbar.shell-page-title .drawn-title { padding-left: 15rem; }
-  /* The app's own sidebar (a split, Hyperkit 0.31) folded: the app says how
-   * much of the bar's leading edge is the window's. */
-  html.shell-sidebar-folded.shell-toolbar.shell-page-title .drawn-title {
-    padding-left: calc(var(--shell-inset-leading, 0px) + 0.75rem);
-  }
-  .shell-toolbar .pt-bar {
-    padding-top: var(--safe-top) !important;
-    scroll-padding-top: var(--safe-top);
-  }
+/* (Wide is the app's word, not the width's: a Mac's window, or a pane of
+ * its split, narrower than a tablet still has a toolbar over it, never a
+ * phone's bar. The app marks phone-shaped pages `shell-native`.) */
+html.shell-toolbar:not(.shell-native) [data-shell-chrome="header"] { display: none; }
+html.shell-toolbar:not(.shell-native) .bar-band { display: block; box-shadow: none; border: 0; }
+/* The page draws its own title there (`data-shell-title-drawn`): a
+ * page's heading stays, and an agent's name and state stand in the strip
+ * the toolbar lies over, at the start of the conversation's column, clear
+ * of the toolbar's buttons at either end. */
+/* An app whose toolbar says the title itself (one older than Hyperkit
+ * 0.30): the page's heading would say it twice. */
+html.shell-toolbar:not(.shell-native):not(.shell-page-title) .page-head [data-shell-heading] { display: none; }
+html.shell-toolbar:not(.shell-native):not(.shell-page-title) .page-head:not(:has(> :nth-child(2))):not(:has(div > div :not(.in-toolbar))) { display: none; }
+html.shell-toolbar:not(.shell-native).shell-page-title .drawn-title {
+  display: flex;
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 30;
+  height: var(--safe-top);
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 10rem 0 1.25rem;
+  pointer-events: none;
+}
+/* The column of agents folded: the window's lights and the toolbar's
+ * first buttons stand where it was. */
+html.rail-folded.shell-toolbar:not(.shell-native).shell-page-title .drawn-title { padding-left: 15rem; }
+/* In the app's split the toolbar's buttons stand over the columns, not the
+ * page between them: the title takes the page's width. */
+html.shell-panes.shell-toolbar:not(.shell-native).shell-page-title .drawn-title { padding-right: 1.25rem; }
+/* The app's own sidebar (a split, Hyperkit 0.31) folded: the app says how
+ * much of the bar's leading edge is the window's. */
+html.shell-sidebar-folded.shell-toolbar:not(.shell-native).shell-page-title .drawn-title {
+  padding-left: calc(var(--shell-inset-leading, 0px) + 0.75rem);
+}
+html.shell-toolbar:not(.shell-native) .pt-bar {
+  padding-top: var(--safe-top) !important;
+  scroll-padding-top: var(--safe-top);
 }
 /* The columns fold from the app's toolbar. The left one is there from a
  * tablet's width and folds away. The right one is there on a wide screen
