@@ -30,6 +30,9 @@ People get lost when the picture is fuzzy, so every page keeps to this one.
 The sign-in page does not say the computer's name: whoever reads it has not
 been let in.
 
+What happens after a device is in (staying signed in at any address,
+direct or through the relay, the six digits) is `plans/staying-connected.md`.
+
 ## The flows
 
 | # | Who | Starts at | Ends with |

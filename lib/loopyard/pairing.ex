@@ -10,15 +10,21 @@ defmodule Loopyard.Pairing do
   of device is asking and from where. Someone else's device showing a code
   gets nothing unless a person here types that very code.
 
+  The digits do not change while they wait. Changing them every half
+  minute, as a code that is a secret does, would guard nothing here (there
+  is nothing to guess: a guessed code lets nobody in, and only someone
+  signed in can allow one) and would move the digits while two screens are
+  being compared. What limits a request is that it is short-lived.
+
   Nothing is kept on disk. A request ends when its page closes, when it is
-  allowed, or after ten minutes; at most fifty wait at once, so a stranger
+  allowed, or after five minutes; at most fifty wait at once, so a stranger
   opening sign-in pages cannot fill memory.
   """
   use GenServer
 
   alias Loopyard.{Links, Person}
 
-  @ttl_ms 10 * 60_000
+  @ttl_ms 5 * 60_000
   @most 50
   # Of those, how many may be asking through the relay.
   @most_relayed 20

@@ -36,6 +36,11 @@ defmodule LoopyardWeb.PassTest do
     [key, _token] = String.split(value, ".", parts: 2)
     assert Base.url_decode64!(key, padding: false) == Loopyard.ServerKey.pin()
     assert home.resp_cookies[cookie].http_only
+    # And where else this Loopyard is reached, for the app to choose between.
+    assert {_, %{value: places}} =
+             Enum.find(home.resp_cookies, fn {name, _} -> name =~ "_loopyard_at" end)
+
+    assert places =~ ~r/\An=[^|]+(\|[dr]=https:\/\/[^|]+)*\z/
 
     person = Enum.find(People.list(), &(&1.name == name))
     assert [%{install: @install} = device] = People.devices(person.id)

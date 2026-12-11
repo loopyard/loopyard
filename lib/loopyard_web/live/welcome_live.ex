@@ -231,7 +231,7 @@ defmodule LoopyardWeb.WelcomeLive do
       <div :if={@state == :expired} id="welcome-expired">
         <Flow.head title="That code ran out">
           <p>
-            A code works for ten minutes. Nobody allowed this device in that time, and nothing was changed.
+            A code works for five minutes. Nobody allowed this device in that time, and nothing was changed.
           </p>
         </Flow.head>
         <a href={~p"/welcome"} class={[button_class(:primary), "mt-6 w-full"]}>Get a new code</a>

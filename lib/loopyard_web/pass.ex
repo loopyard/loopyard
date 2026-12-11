@@ -37,7 +37,8 @@ defmodule LoopyardWeb.Pass do
         {person, device} ->
           People.installed(device, install)
           holder = People.pass_of(token)
-          if holder && holder.id == person.id, do: conn, else: give(conn, person)
+          conn = if holder && holder.id == person.id, do: conn, else: give(conn, person)
+          places(conn)
 
         nil when conn.method == "GET" and token != nil ->
           from = LoopyardWeb.Remote.from(conn)
@@ -76,6 +77,37 @@ defmodule LoopyardWeb.Pass do
       max_age: @year
     )
   end
+
+  # Every address this Loopyard is reached at, for the app to choose
+  # between by itself: straight to it on its own network (`d=`), through
+  # the relay from anywhere else (`r=`). Said again whenever it changes
+  # (remote access turned on, another network). Not a secret, and each is
+  # only ever used if what answers there presents this server's key.
+  defp places(conn) do
+    relay = Loopyard.Remote.origin()
+
+    value =
+      Loopyard.Connect.addresses()
+      |> Enum.map(fn {origin, _kind} -> if(origin == relay, do: "r=", else: "d=") <> origin end)
+      |> Enum.filter(&String.contains?(&1, "=https://"))
+      # And what this computer is called, for the app's list of servers.
+      |> then(&(["n=" <> URI.encode_www_form(LoopyardWeb.Flow.name())] ++ &1))
+      |> Enum.join("|")
+
+    if value == (conn.cookies[at()] || "") do
+      conn
+    else
+      put_resp_cookie(conn, at(), value,
+        path: "/",
+        http_only: true,
+        secure: conn.scheme == :https,
+        same_site: "Lax",
+        max_age: @year
+      )
+    end
+  end
+
+  defp at, do: String.replace_prefix(name(), "_loopyard_pass", "_loopyard_at")
 
   defp token(value) when is_binary(value) do
     case String.split(value, ".", parts: 2) do

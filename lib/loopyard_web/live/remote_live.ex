@@ -374,6 +374,16 @@ defmodule LoopyardWeb.RemoteLive do
           <p :if={kind == :name}>Turn it off below, then turn it on again with another.</p>
         </Flow.problem>
 
+        <%!-- On: how the device in hand is reaching it right now. --%>
+        <p :if={@stage == :on} id="remote-this" class="text-body">
+          {if @through?,
+            do: "This device is reaching #{@name} through the relay.",
+            else: "This device is reaching #{@name} directly, on its own network."}
+          <span :if={@app?} class={quiet_class()}>
+            The app chooses by itself: direct when it can, the relay when it cannot.
+          </span>
+        </p>
+
         <%!-- On: what is left is adding devices, which is one page's job. --%>
         <div :if={@stage == :on} id="remote-on-state">
           <div :if={@app?} id="remote-here">

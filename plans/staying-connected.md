@@ -1,0 +1,133 @@
+# Staying connected: one server, any address
+
+How the Loopyard app finds its server, stays signed in, and moves between
+home and away by itself. The pages for getting in are in
+`plans/getting-in.md`; this is what happens after.
+
+## The rule everything follows
+
+**A Loopyard is its key, not its address.** The computer makes one key and
+a certificate on it. Any address that presents that key is that computer:
+a LAN address, a Tailscale name, the relay. A web browser cannot check a
+key like that; the app can. So the app is the way in from away, and a
+browser through the relay is still never signed in (coming later, as its
+own thing).
+
+## Who knows what
+
+| Thing | Where it lives | Secret? |
+|---|---|---|
+| The server's key (its pin) | The app, per address; the iCloud Keychain list | No. It is in every connect link |
+| The server's addresses and name | The app's list of servers, mirrored to the iCloud Keychain | No |
+| The pass | The app, in the iCloud Keychain, filed by the server's key | **Yes.** The one secret the app keeps |
+| The session | A cookie in the app's web views, one per address | Yes, and never moved |
+
+## The pass (`LoopyardWeb.Pass`, `Loopyard.People.enter/4`)
+
+A session cookie belongs to one address, so an app signed in at home
+arrives at the relay with nothing. Nothing is carried across. Instead:
+
+1. A signed-in app is given a pass: a cookie whose value is
+   `<the server's key>.<a random token>`. The server keeps only its hash.
+2. The app reads the cookie and keeps it in the iCloud Keychain under that
+   key.
+3. At any other address, the app first checks the server presents the key
+   (the TLS handshake fails otherwise and nothing is sent), then sets the
+   pass cookie there. The server sees a pass and no session, and gives a
+   new session for that address.
+4. The app says which copy of itself it is (`_loopyard_install`, a random
+   name, not a secret), so the same phone at two addresses is one device
+   on the People page. Its device secret is made anew each time it enters
+   by pass; the old one stops working.
+
+What follows from that:
+
+- The person's other Apple devices get the pass from the keychain and are
+  in without being allowed one by one. Each is its own device here.
+- Signing an app's device out takes back **all** of that person's passes
+  (`People.remove_device/1`): otherwise the app would walk back in. Their
+  other apps stay signed in where they are and are given a new pass as
+  they are next used.
+- A device still in the person's Apple account gets new passes too. A
+  lost phone is removed from the Apple account as well as signed out here.
+- A browser is never given a pass and one it sends is not looked at.
+- The pass goes only over https, only to an address whose kept key the
+  connection was checked against. It is never sent in the open, and never
+  to a server that merely says it is a Loopyard.
+
+## Where the server is (`_loopyard_at`)
+
+Beside the pass, the server tells the signed-in app what it is called and
+every address it is reached at: `n=<name>|d=<direct address>|r=<relay
+address>`. `d` is straight to the computer on a network of its own, `r` is
+through the relay. Said again whenever it changes. The app files them all
+under the server's key, so each is only ever opened if what answers there
+presents that key: another machine that has a home network's address on
+some other network presents another key, or none, and is refused.
+
+## Choosing the way (the app: `Connection.swift`)
+
+This is the app's alone, in native code, because it has to be worked out
+exactly when nothing can be asked.
+
+```
+no network at all                               -> offline
+an address on its own network presents the key  -> direct
+else the relay's address does                   -> relay
+else                                            -> unreachable
+```
+
+- Asked when a window opens, when the network changes, when the app comes
+  back to the front, when a page cannot be loaded, and every eight seconds
+  while nothing answers.
+- Direct addresses are given two and a half seconds, all at once; the
+  relay six. The address in use is kept if it still answers: nothing moves
+  without a reason.
+- "Asking" is a TLS handshake that checks the key and nothing more.
+- Moving to another address is a new stack of pages there, signed in by
+  the pass.
+- `offline` and `unreachable` keep the address and say which it is: the
+  network, or the computer. They are never treated as a wrong address.
+
+## What the pages say
+
+The server knows how each request reached it, so it says so, with no
+script:
+
+- Remote access: "This device is reaching studio directly, on its own
+  network" or "through the relay".
+- People, each device: its address, or "through remote access".
+
+The app's address screen lists each server once ("Your Loopyards"), with
+how it is reached now: Direct, Through the relay, No network connection,
+Not answering.
+
+## The six digits
+
+The code a new device shows does not rotate, on purpose. It is not a
+secret: guessing one lets nobody in, and only a person already signed in
+can press Allow. It only names which waiting device is meant. Changing it
+every half minute would guard nothing and would move the digits while two
+screens are being compared. It is short-lived instead: five minutes, then
+the device asks again for a new one. At most fifty devices wait at once,
+twenty of them through the relay.
+
+## Turning remote access off
+
+High consequence from away: it cuts off the device doing it. It is asked
+about first, and through the relay the word "disconnect" is typed.
+
+## What is sold, and what could be
+
+Today a subscription lets one **server** onto the relay, however many
+people use it. Two people buying for the same server is fine: the relay
+lets a server in while any entitlement for its key is active, so it stays
+until the last one ends.
+
+Charging per person cannot be done by hiding a button in the app: the
+server is the customer's own machine and the app talks to it, so a wall in
+either can be walked around. It has to be enforced where the customer has
+no hands, the relay. The relay cannot read what it carries, but it could
+ask each **app** connection for a token before carrying it, as it asks
+each server for its key now. That is the path to per-person pricing and
+to metering; it is not built.

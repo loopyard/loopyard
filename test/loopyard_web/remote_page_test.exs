@@ -184,6 +184,8 @@ defmodule LoopyardWeb.RemotePageTest do
     # says so, and it takes typing the word.
     {:ok, away, _html} = live(signed_in("owner"), "https://studio.localhost:#{@public}/remote")
     away |> element("#remote-off-button") |> render_click()
+    assert away |> element("#remote-this") |> render() =~ "through the relay"
+    assert view |> element("#remote-this") |> render() =~ "directly"
     assert has_element?(away, "#remote-off-here")
     assert has_element?(away, "#remote-off-sure[disabled]")
     away |> form("#remote-off-confirm", %{"word" => "disconnect"}) |> render_change()
