@@ -168,6 +168,18 @@ defmodule LoopyardWeb.TaskLive do
   defp tool_uses(%{"tool_uses" => n}) when is_integer(n) and n > 1, do: "#{n} tool calls"
   defp tool_uses(_), do: nil
 
+  # The machine and folder a command runs in, and the file it writes to.
+  defp where(agent, %{task: task}) do
+    machine = agent.machine_id && Loopyard.Machines.get(agent.machine_id)
+
+    [
+      {"Machine", machine && machine.name},
+      {"Folder", agent.folder, :literal},
+      {"Started", is_integer(task[:at]) && ago(task.at)},
+      {"Writes to", task[:output_file], :literal}
+    ]
+  end
+
   # What it was asked: a sub-agent's prompt, a command's line.
   defp asked(%{task: %{prompt: prompt}}) when is_binary(prompt) and prompt != "", do: prompt
   defp asked(%{input: %{"prompt" => prompt}}) when is_binary(prompt), do: prompt
@@ -225,6 +237,11 @@ defmodule LoopyardWeb.TaskLive do
         <.note :if={@output == ""} quiet>Nothing printed yet.</.note>
         <%!-- Not a box that scrolls by itself: the page follows the newest line. --%>
         <.code :if={@output != ""} id="output" kind={:output} text={@output} />
+      </.section>
+      <%!-- Where a command runs, for its owner only: a watch link shows
+      what happened, never where on whose machine. --%>
+      <.section :if={@token == nil and !@head.task.agent} gutter label="Where it runs">
+        <.facts facts={where(@agent, @head)} />
       </.section>
       <.section gutter label={if @head.task.agent, do: "What it did", else: "Claude's checks on it"}>
         <p class="pb-3 text-meta">

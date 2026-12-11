@@ -1552,7 +1552,8 @@ defmodule LoopyardWeb.UI.Display do
       :search,
       :check,
       :steps,
-      :globe
+      :globe,
+      :window
     ]
 
   attr :class, :any, default: "h-6 w-6"
@@ -1600,6 +1601,9 @@ defmodule LoopyardWeb.UI.Display do
       "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9Z"
 
   defp line(:check), do: "m5 12.5 4.5 4.5L19 7"
+  defp line(:window),
+    do: "M14 4h6v6M20 4l-8 8M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"
+
   defp line(:steps), do: "M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01"
 
   defp line(:share),

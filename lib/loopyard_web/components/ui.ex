@@ -610,7 +610,7 @@ defmodule LoopyardWeb.UI do
       <section
         :if={@detail != []}
         id="detail"
-        class="absolute inset-0 z-40 flex flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade pb-bar safe-area-top dark:bg-brand-ink-raised"
+        class="absolute inset-0 z-40 flex flex-col overflow-y-auto overscroll-contain bg-brand-paper pb-bar safe-area-top dark:bg-brand-ink"
       >
         {render_slot(@detail)}
       </section>
@@ -1263,7 +1263,7 @@ defmodule LoopyardWeb.UI do
     ]
 
   attr :to, :string, required: true
-  attr :what, :string, required: true, doc: "said to a reader: `Link to this <what>`"
+  attr :what, :string, required: true, doc: "said to a reader: `Open this <what> in a window of its own`"
   attr :class, :any, default: nil
 
   @doc """
@@ -1276,27 +1276,16 @@ defmodule LoopyardWeb.UI do
     ~H"""
     <.link
       navigate={@to}
-      aria-label={"Link to this " <> @what}
-      title={"Link to this " <> @what}
+      data-shell="window"
+      aria-label={"Open this " <> @what <> " in a window of its own"}
+      title={"Open this " <> @what <> " in a window of its own"}
       class={[
         "focus-ring tap-target hidden w-8 flex-none items-center justify-center md:inline-flex",
         "text-neutral-400 hover:text-brand-iris dark:text-neutral-500 dark:hover:text-brand-iris-bright",
         @class
       ]}
     >
-      <svg
-        class="h-3.5 w-3.5"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2.25"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-      </svg>
+      <.line_icon name={:window} class="h-4 w-4" weight="2" />
     </.link>
     """
   end

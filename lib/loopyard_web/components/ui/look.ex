@@ -42,8 +42,9 @@ defmodule LoopyardWeb.UI.Look do
     * `:plain` — a sign alone, unfilled: attach, dictate
     * `:go` — the one thing to do now, filled in the interactive colour: Send
     * `:raised` — a white chip that sits above the page
-    * `:stop` — raised, and red under the pointer, so it is plainly Stop
-    * `:idle` — a raised button with nothing to do now: faded, still
+    * `:stop` — a soft red while there is something to stop, bright under
+      the pointer: press it and it all stops
+    * `:idle` — the same button with nothing to stop: grey, still
     * `:dark` — a dark chip over the conversation: go to the latest
   """
   def round_class(kind) do
@@ -62,10 +63,10 @@ defmodule LoopyardWeb.UI.Look do
 
   defp round_kind(:stop),
     do:
-      "bg-white shadow-sm ring-1 ring-black/10 hover:bg-brand-rose hover:text-white hover:ring-brand-rose dark:bg-white/10 dark:ring-white/15 dark:hover:bg-brand-rose-bright dark:hover:text-brand-ink"
+      "bg-brand-rose/15 text-brand-rose hover:bg-brand-rose hover:text-white dark:bg-brand-rose-bright/20 dark:text-brand-rose-bright dark:hover:bg-brand-rose-bright dark:hover:text-brand-ink"
 
   defp round_kind(:idle),
-    do: "ring-1 ring-black/10 text-neutral-400 dark:ring-white/10 dark:text-neutral-500"
+    do: "bg-neutral-200 text-white dark:bg-white/10 dark:text-brand-ink"
 
   defp round_kind(:dark),
     do:

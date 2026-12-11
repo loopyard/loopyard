@@ -261,7 +261,6 @@ defmodule LoopyardWeb.Chat do
         shell="window"
       >
         <span class={["min-w-0 truncate", quiet_class()]}>{Stack.summary(@item)}</span>
-        <:trail :if={@to}><span aria-hidden="true" class={faint_class()}>›</span></:trail>
       </.step_row>
       <.step_row :for={step <- @running} icon={kind_icon(step.name)} live>
         <span class="flex-none font-medium">{step.name}</span>
@@ -527,15 +526,26 @@ defmodule LoopyardWeb.Chat do
       navigate={!@patch && @to}
       patch={@patch && @to}
       data-shell={@shell}
+      title="Open in a window of its own"
       class={[
-        "focus-ring -mx-2 flex min-h-9 items-center gap-2.5 rounded-lg px-2 text-meta",
+        "focus-ring group -mx-2 flex min-h-9 items-center gap-2.5 rounded-lg px-2 text-meta",
         hover_class()
       ]}
     >
       <.step_icon name={@icon} live={@live} tone={@tone} />
       {render_slot(@inner_block)}
-      <span :if={@trail != []} class="ml-auto flex flex-none items-center gap-2 pl-2">
+      <%!-- What a press does, shown only under the pointer: it opens in a
+      window of its own. --%>
+      <span class="ml-auto flex flex-none items-center gap-2 pl-2">
         {render_slot(@trail)}
+        <LoopyardWeb.UI.Display.line_icon
+          name={:window}
+          class={[
+            "h-4 w-4 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100",
+            tone_class(:live)
+          ]}
+          weight="2"
+        />
       </span>
     </.link>
     <div :if={!@to} id={@id} class="flex min-h-9 items-center gap-2.5 text-meta">
@@ -595,7 +605,6 @@ defmodule LoopyardWeb.Chat do
           class={["tabular-nums", quiet_class()]}
         ></span>
         <span :if={!@running} class={tone_class(@tone)}>{@word}</span>
-        <span class="text-brand-iris dark:text-brand-iris-bright">Open ›</span>
       </:trail>
     </.step_row>
     """

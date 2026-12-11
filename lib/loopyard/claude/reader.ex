@@ -646,6 +646,15 @@ defmodule Loopyard.Claude.Reader do
     end
   end
 
+  # A sub-agent's results come without Claude Code's own fields, only its
+  # words: those are read when they open as it opens them.
+  defp writes_to(nil, tool, output) when is_binary(output) do
+    case Regex.run(~r/\ACommand running in background with ID: ([A-Za-z0-9_-]+)\./, output) do
+      [_, task] -> writes_to(%{"backgroundTaskId" => task}, tool, output)
+      _ -> []
+    end
+  end
+
   defp writes_to(_result, _tool, _output), do: []
 
   # A task's output file is `…/tasks/<task>.output`; anything else is not one.

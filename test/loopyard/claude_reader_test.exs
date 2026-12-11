@@ -184,6 +184,42 @@ defmodule Loopyard.Claude.ReaderTest do
     assert file =~ ~r"/tasks/bmhebsfmo\.output$"
   end
 
+  test "a sub-agent's background command is followed by its words, which carry no fields" do
+    path = "/tmp/claude-501/-x/0d2f/tasks/b2bohw48a.output"
+
+    m = %{
+      "type" => "user",
+      "parent_tool_use_id" => "toolu_parent",
+      "message" => %{
+        "content" => [
+          %{
+            "type" => "tool_result",
+            "tool_use_id" => "toolu_bg",
+            "content" =>
+              "Command running in background with ID: b2bohw48a. Output is being written to: #{path}. You will be notified when it completes."
+          }
+        ]
+      }
+    }
+
+    {_reader, ops} = Reader.read(%Reader{}, %{"k" => "out", "n" => 1, "t" => 1, "m" => m})
+    assert {:merge, "t:toolu_bg", :task, %{output_file: path}} in ops
+
+    # Words that only look like it, about another file, are not followed.
+    other =
+      put_in(m, ["message", "content"], [
+        %{
+          "type" => "tool_result",
+          "tool_use_id" => "toolu_bg",
+          "content" =>
+            "Command running in background with ID: b2bohw48a. Output is being written to: /etc/tasks/other.output."
+        }
+      ])
+
+    {_reader, ops} = Reader.read(%Reader{}, %{"k" => "out", "n" => 1, "t" => 1, "m" => other})
+    refute Enum.any?(ops, &match?({:merge, _, :task, _}, &1))
+  end
+
   test "a resumed session reports the same session id" do
     result = read("resume")
     assert [{:session, id}] = Enum.uniq(Enum.filter(result.ops, &match?({:session, _}, &1)))

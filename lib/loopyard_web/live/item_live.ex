@@ -60,14 +60,14 @@ defmodule LoopyardWeb.ItemLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <.shell
-      active={:agents}
-      socket={@socket}
-      me={assigns[:me]}
-      flash={@flash}
-      title={named(@item)}
+    <%!-- A window of its own, like a turn's: no column beside it. --%>
+    <.focus
+      present="sheet"
       back={~p"/agents/#{@id}"}
       back_label={@agent.name}
+      title={named(@item)}
+      facts={@agent.name}
+      flash={@flash}
     >
       <:action>
         <.button
@@ -81,13 +81,11 @@ defmodule LoopyardWeb.ItemLive do
           View in chat
         </.link>
       </:action>
-      <.section>
-        <%!-- On its own page nothing is cut short: the caps on height are lifted. --%>
-        <div class="[&_.max-h-96]:max-h-none [&_.max-h-48]:max-h-none">
-          <.item item={@item} base={~p"/agents/#{@id}"} accounts={@accounts} open />
-        </div>
-      </.section>
-    </.shell>
+      <%!-- On its own page nothing is cut short: the caps on height are lifted. --%>
+      <div class="[&_.max-h-96]:max-h-none [&_.max-h-48]:max-h-none">
+        <.item item={@item} base={~p"/agents/#{@id}"} accounts={@accounts} open />
+      </div>
+    </.focus>
     """
   end
 end
