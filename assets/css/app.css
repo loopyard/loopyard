@@ -402,18 +402,15 @@ html.rail-folded [data-shell-sidebar] {
 /* The arrow back to the latest shows only while the reader is away from it. */
 [data-away] [data-bottom]:not([data-box-down]) { display: inline-flex; }
 
-/* Beside the message box the way back is in the box's own row, in Send's
- * place, while the reader is away from the end and there is nothing to send:
- * no words, no files, not dictating. One arrow at a time: a box with a draft
- * has Send (up) and no way down beside it; an empty one, focused or not, has
- * the way down, as Send would do nothing. When something new arrived below
- * while away, the button widens to say so. */
+/* Beside the message box the way back is in the box's own row while the
+ * reader is away from the end. When something new arrived below while away,
+ * the button widens to say so. */
 [data-box-down] { display: none; }
-/* The floating one above the box gives way only while the box's own is
- * showing. With words in the box, files on it or dictation on, Send keeps its
- * place, so the floating one is the way down (it was hidden then too, and
- * there was no way to the latest while typing or dictating). */
-[data-away]:has([data-dropbox]:not([data-files]):not([data-dictating]) textarea:placeholder-shown) [data-bottom]:not([data-box-down]) { display: none; }
+/* The way down lives in the box, in Send's place, and only where Send would
+ * do nothing: an empty box, no files, not dictating. Never beside Send (two
+ * arrows read as a puzzle), and nothing floats over the conversation where
+ * there is a box: while typing or talking there is no way down. */
+[data-away]:has([data-dropbox]) [data-bottom]:not([data-box-down]) { display: none; }
 [data-away] [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) [data-box-down] { display: inline-flex; }
 [data-away] [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) button[type="submit"] { display: none; }
 [data-fresh-label] { display: none; }

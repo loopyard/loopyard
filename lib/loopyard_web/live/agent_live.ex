@@ -1606,12 +1606,12 @@ defmodule LoopyardWeb.AgentLive do
   # "Send now" hands all of them to Claude as one message.
   defp waiting(assigns) do
     ~H"""
-    <section id="queue" class="space-y-4 pt-4" aria-label="Waiting to send">
+    <section id="queue" class="space-y-4 pt-2 md:pt-4" aria-label="Waiting to send">
       <div
         :if={@working or Enum.any?(@activity, &(&1 > 0))}
         id="working"
         data-working={@working}
-        class="flex items-center gap-3 py-1"
+        class="flex items-center gap-2.5 md:gap-3 md:py-1"
       >
         <%!-- Two lines: what it is doing now, and under it the turn so far
         (how long, what it has used, what it has running beside it, and on
@@ -1623,7 +1623,7 @@ defmodule LoopyardWeb.AgentLive do
           look={if @working, do: :vivid, else: :still}
           live={@working}
           label={"#{Enum.sum(@activity)} steps in the last ten minutes"}
-          class="h-8 w-12 flex-none"
+          class="h-6 w-9 flex-none md:h-8 md:w-12"
         />
         <div :if={not @working} class={["min-w-0 flex-1", quiet_class()]}>
           <p class="truncate text-body">Ready</p>
@@ -1657,9 +1657,12 @@ defmodule LoopyardWeb.AgentLive do
           title={if @working, do: "Stop what Claude is doing", else: "Nothing to stop"}
           aria-label="Stop"
           disabled={not @working}
-          class={round_class(if @working, do: :stop, else: :idle)}
+          class={[
+            round_class(if @working, do: :stop, else: :idle),
+            "tap-target max-md:h-9 max-md:w-9"
+          ]}
         >
-          <span aria-hidden="true" class="h-3.5 w-3.5 rounded-[3px] bg-current"></span>
+          <span aria-hidden="true" class="h-3 w-3 rounded-[3px] bg-current md:h-3.5 md:w-3.5"></span>
         </button>
       </div>
       <div

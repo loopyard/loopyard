@@ -19,6 +19,31 @@ Hooks.Scroll = {
     // The box's shape as last dealt with: what a scroll is told apart by.
     const seen = () => { this.shape = el.clientHeight + "/" + el.scrollHeight }
     const bottom = () => { el.scrollTop = el.scrollHeight; seen() }
+    // Following the end as words come in: Claude hands them over a paragraph
+    // at a time, and a jump of a paragraph a frame reads as a jolt. The
+    // scroll eases to the new end over a quarter second instead, aiming at
+    // wherever the end is by then. A hand on the page stops it at once.
+    const still = matchMedia("(prefers-reduced-motion: reduce)")
+    const stop = () => { cancelAnimationFrame(this.glideFrame); this.gliding = false }
+    const glide = () => {
+      const from = el.scrollTop
+      const far = el.scrollHeight - el.clientHeight - from
+      if (far <= 0) return seen()
+      if (far < 4 || still.matches || document.hidden) { stop(); return bottom() }
+      cancelAnimationFrame(this.glideFrame)
+      this.gliding = true
+      const start = performance.now()
+      const step = (now) => {
+        const t = Math.min(1, (now - start) / 240)
+        el.scrollTop = from + (el.scrollHeight - el.clientHeight - from) * (1 - (1 - t) ** 3)
+        seen()
+        if (t < 1) this.glideFrame = requestAnimationFrame(step)
+        else { this.gliding = false; bottom() }
+      }
+      this.glideFrame = requestAnimationFrame(step)
+    }
+    for (const kind of ["wheel", "touchstart", "keydown"])
+      el.addEventListener(kind, stop, {passive: true})
     this.pinned = true
     // A change to the page waiting for the next frame to be dealt with.
     let queued = false
@@ -90,6 +115,7 @@ Hooks.Scroll = {
     let scrolled = false
     const onScroll = () => {
       scrolled = false
+      if (this.gliding) return
       const was = this.shape
       seen()
       if (was !== this.shape && this.pinned) return bottom()
@@ -118,7 +144,7 @@ Hooks.Scroll = {
     }
     const follow = () => {
       queued = false
-      if (this.pinned) bottom()
+      if (this.pinned) glide()
       else {
         const was = this.below ?? below()
         keep()

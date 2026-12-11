@@ -595,7 +595,7 @@ defmodule LoopyardWeb.Chat do
       shell={@shell}
     >
       <span class="min-w-0 truncate">{@task[:summary] || @task[:description] || task_kind(@task)}</span>
-      <span class={["flex-none", quiet_class()]}>{task_kind(@task)}</span>
+      <span class={["flex-none max-md:hidden", quiet_class()]}>{task_kind(@task)}</span>
       <:trail>
         <span
           :if={@running and is_integer(@task[:at])}
