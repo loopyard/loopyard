@@ -274,6 +274,11 @@ defmodule Loopyard.PortsTest do
     assert List.last(spec.args) =~ "open_port"
 
     # An older runner says nothing about tools, and nothing is added.
+    # A tool waiting on the person is not ended for being quiet: both of
+    # Claude Code's limits are a day, not its idle half hour.
+    assert spec.env["MCP_TOOL_TIMEOUT"] == "86400000"
+    assert spec.env["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"] == "86400000"
+
     plain = Claude.start_spec(agent, "tok", nil, {nil, "abc.1"})
     refute Enum.any?(plain.args, &String.starts_with?(&1, "--mcp-config"))
     refute List.last(plain.args) =~ "open_port"

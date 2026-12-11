@@ -48,7 +48,10 @@ defmodule Loopyard.Claude do
             mcp__loopyard__list_actions mcp__loopyard__do_action mcp__loopyard__confirm)
 
   # How long Claude Code lets one Loopyard tool call run: do_action and
-  # confirm wait for the person, who may be away for hours.
+  # confirm wait for the person, who may be away for hours. Both of its
+  # limits: the call's whole time (MCP_TOOL_TIMEOUT) and how long it may
+  # say nothing (CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT, 30 minutes unless set),
+  # which ended a confirm still waiting on the person after half an hour.
   @tool_wait_ms 24 * 60 * 60 * 1000
 
   @doc """
@@ -86,7 +89,8 @@ defmodule Loopyard.Claude do
       cwd: expand(agent.folder, home),
       env: %{
         "CLAUDE_CODE_OAUTH_TOKEN" => token,
-        "MCP_TOOL_TIMEOUT" => Integer.to_string(@tool_wait_ms)
+        "MCP_TOOL_TIMEOUT" => Integer.to_string(@tool_wait_ms),
+        "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT" => Integer.to_string(@tool_wait_ms)
       }
     }
   end
