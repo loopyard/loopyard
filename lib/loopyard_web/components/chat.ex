@@ -267,12 +267,17 @@ defmodule LoopyardWeb.Chat do
       >
         <span class={["min-w-0 truncate", quiet_class()]}>{Stack.summary(@item)}</span>
       </.step_row>
-      <.step_row :for={step <- @running} icon={kind_icon(step.name)} live>
-        <span class="flex-none font-medium">{step.name}</span>
-        <span class={["min-w-0 flex-1 truncate", quiet_class(), step.literal && "literal"]}>
-          {step.gist}
-        </span>
-      </.step_row>
+      <%!-- What is running now, once it has run a moment (`shows-late`,
+      app.css): a command over in a blink never draws a line that comes and
+      goes, nudging what is under it. Keyed by step, so each waits anew. --%>
+      <div :for={step <- @running} id={"now-#{step.id}"} class="shows-late">
+        <.step_row icon={kind_icon(step.name)} live>
+          <span class="flex-none font-medium">{step.name}</span>
+          <span class={["min-w-0 flex-1 truncate", quiet_class(), step.literal && "literal"]}>
+            {step.gist}
+          </span>
+        </.step_row>
+      </div>
       <.task_row :for={step <- @tasks} id={step.id} task={step.task} base={@base} shell={@step} />
       <%!-- What the steps made, together: one grid, not a picture a step. --%>
       <.images images={Enum.flat_map(@item.steps, & &1.images)} base={@base} shell={@pictures} />

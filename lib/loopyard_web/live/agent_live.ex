@@ -1169,113 +1169,14 @@ defmodule LoopyardWeb.AgentLive do
             anywhere in the conversation (see `focus`); this box alone lights up
             while one is held over it. --%>
             <%!-- Its own corners, rounder than a card's: `card_class` would
-            bring its smaller radius with it. It floats over the conversation
-            (`focus` keeps the foot at the bottom of what scrolls), so it is
-            glass with a shadow, and the form around it has no ground. On a
-            phone it is solid: glass made the phone draw the whole
-            conversation again under it on every frame of a scroll. It
-            stands out past the conversation's edges on a wide page, so it
-            reads as lying over the text; on a phone it keeps the text's own
-            edge, the same distance from each side as from the bottom. --%>
-            <%!-- What + offers. On a phone a sheet that takes the keys' place,
-            as iMessage's + does (a page cannot draw over the keys); leaving it
-            brings the keys back where the text was (the Composer hook). On a
-            wide screen a menu over +. It is outside the box, whose glass would
-            hold a fixed sheet inside it. --%>
-            <div
-              id="attach-scrim"
-              phx-click={close_attach()}
-              class="fixed inset-0 z-40 hidden bg-black/30 md:!hidden"
-              aria-hidden="true"
-            >
-            </div>
-            <div
-              id="attach-menu"
-              role="menu"
-              aria-label="Attach"
-              phx-click-away={close_attach()}
-              phx-window-keydown={close_attach()}
-              phx-key="escape"
-              class={[
-                "fixed inset-x-0 bottom-0 z-50 hidden overflow-y-auto overscroll-contain rounded-t-3xl p-3 pb-[max(1rem,var(--safe-bottom))]",
-                "md:absolute md:inset-x-auto md:bottom-full md:left-0 md:mb-2 md:w-72 md:rounded-xl md:p-1 md:pb-1",
-                menu_surface_class()
-              ]}
-            >
-              <div class="-mt-1 mb-1 flex h-6 items-center md:hidden" aria-hidden="true">
-                <div class="mx-auto h-1.5 w-10 rounded-full bg-neutral-400/60"></div>
-              </div>
-              <label
-                data-choose
-                role="menuitem"
-                class={[
-                  "focus-ring flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-body md:min-h-11 md:rounded-lg",
-                  hover_class()
-                ]}
-              >
-                <svg
-                  class="h-6 w-6 flex-none md:h-5 md:w-5"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.4l1.8 2h8.8A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-10Z" />
-                </svg>
-                Photos or files <.live_file_input upload={@uploads.files} class="sr-only" />
-              </label>
-              <label
-                data-touch-only
-                role="menuitem"
-                class={[
-                  "focus-ring flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-body",
-                  hover_class()
-                ]}
-              >
-                <svg
-                  class="h-6 w-6 flex-none"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M3 8.5A1.5 1.5 0 0 1 4.5 7h2.3l1.4-2h7.6l1.4 2h2.3A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-9Z" />
-                  <circle cx="12" cy="13" r="3.5" />
-                </svg>
-                Camera
-                <input
-                  type="file"
-                  data-camera
-                  accept="image/*,video/*"
-                  capture="environment"
-                  class="sr-only"
-                />
-              </label>
-              <p class={["px-3 pb-2 pt-1 text-meta", quiet_class()]}>
-                Or paste them into the message, or drop them on the conversation.
-              </p>
-              <button
-                type="button"
-                data-attach-cancel
-                phx-click={close_attach()}
-                class={[
-                  "focus-ring mt-1 flex min-h-12 w-full items-center justify-center rounded-xl text-body font-semibold md:hidden",
-                  hover_class()
-                ]}
-              >
-                Cancel
-              </button>
-            </div>
+            bring its smaller radius with it. It sits under the conversation,
+            not over it (`focus`), solid, with a shadow. On a wide page it
+            stands out past the conversation's edges; on a phone it keeps the
+            text's own edge, the same distance from each side as from the bottom. --%>
             <div
               data-dropbox
               data-files={@uploads.files.entries != [] or @attached != []}
-              class="group relative my-2 rounded-4xl bg-white md:-mx-4 md:bg-white/85 p-2.5 shadow-[0_6px_14px_-6px_rgb(0_0_0/0.18)] ring-1 ring-black/10 md:backdrop-blur-md focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised md:dark:bg-brand-ink-raised/85 dark:shadow-[0_6px_14px_-6px_rgb(0_0_0/0.6)] dark:ring-white/10"
+              class="group relative mb-2 rounded-4xl bg-white md:-mx-4 p-2.5 shadow-[0_6px_14px_-6px_rgb(0_0_0/0.18)] ring-1 ring-black/10 focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised dark:shadow-[0_6px_14px_-6px_rgb(0_0_0/0.6)] dark:ring-white/10"
             >
               <%!-- The files going with this message, inside the box over
               what is typed. A press on one shows it whole (a web popover:
@@ -1389,19 +1290,18 @@ defmodule LoopyardWeb.AgentLive do
                   <.line_icon name={:plus} class="h-5 w-5" weight="2" />
                   <span class="sr-only">Attach files</span>
                 </a>
-                <button
-                  type="button"
+                <%!-- + is the page's own file input: a click opens the
+                system's chooser (on a phone, its Photo Library / Take Photo /
+                Choose File menu). Files can be pasted or dropped as well. --%>
+                <label
                   id="attach"
-                  data-attach
-                  aria-haspopup="menu"
-                  aria-controls="attach-menu"
-                  phx-click={JS.toggle(to: "#attach-menu") |> JS.toggle(to: "#attach-scrim")}
-                  class={[round_class(:plain), @app && "max-md:!hidden"]}
+                  class={[round_class(:plain), "cursor-pointer", @app && "max-md:!hidden"]}
                   title="Attach files, or drop them here"
                 >
                   <.line_icon name={:plus} class="h-5 w-5" weight="2" />
                   <span class="sr-only">Attach files</span>
-                </button>
+                  <.live_file_input upload={@uploads.files} class="sr-only" />
+                </label>
                 <.using_menu
                   :if={@live_action != :chat}
                   app={@app}
@@ -1680,7 +1580,11 @@ defmodule LoopyardWeb.AgentLive do
   # "Send now" hands all of them to Claude as one message.
   defp waiting(assigns) do
     ~H"""
-    <section id="queue" class="space-y-4 pt-6" aria-label="Waiting to send">
+    <section
+      id="queue"
+      class="space-y-4 pt-6 [&:not(:has(*))]:hidden"
+      aria-label="Waiting to send"
+    >
       <div
         :if={@working or Enum.any?(@activity, &(&1 > 0))}
         id="working"
@@ -2483,14 +2387,6 @@ defmodule LoopyardWeb.AgentLive do
     </div>
     """
   end
-
-  # A menu or sheet over the conversation: lighter than it in the dark, with
-  # an edge and a shadow, so it stands off what is under it.
-  defp menu_surface_class,
-    do:
-      "bg-white shadow-xl shadow-black/20 ring-1 ring-black/15 dark:bg-neutral-800 dark:shadow-black/60 dark:ring-white/20"
-
-  defp close_attach, do: JS.hide(to: "#attach-menu") |> JS.hide(to: "#attach-scrim")
 
   # The model and effort in force, as short as they go: "Opus 5.5 · High".
   def using(models, agent, model_now, effort_now) do

@@ -23,7 +23,7 @@ defmodule LoopyardWeb.SheetsTest do
     {:ok, _view, html} = live(app(conn), ~p"/agents/#{agent.id}")
     refute html =~ ~s(href="/agents/#{agent.id}/attach" data-shell="sheet")
     refute html =~ ~s(href="/agents/#{agent.id}/model" data-shell="sheet")
-    assert html =~ ~s(id="attach-menu")
+    assert html =~ ~s(id="attach")
 
     Loopyard.Settings.put("native_sheets", true)
     on_exit(fn -> Loopyard.Settings.put("native_sheets", false) end)
@@ -33,7 +33,7 @@ defmodule LoopyardWeb.SheetsTest do
 
     {:ok, _view, html} = live(conn, ~p"/agents/#{agent.id}")
     refute html =~ ~s(data-shell="sheet" class)
-    assert html =~ ~s(id="attach-menu")
+    assert html =~ ~s(id="attach")
   end
 
   test "a file chosen in the Attach sheet waits in the chat's box and goes with the next message",

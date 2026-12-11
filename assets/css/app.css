@@ -82,7 +82,8 @@ body {
   }
 }
 
-.focus-ring:focus-visible {
+.focus-ring:focus-visible,
+label.focus-ring:has(input:focus-visible) {
   outline: 2px solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
   border-radius: 6px;
@@ -106,6 +107,18 @@ body {
     top: 50%;
     left: 50%;
   }
+}
+
+/* Shown once it has lasted a second: until then it takes no room at all.
+ * A step-change in the keyframes, so nothing slides; the wait is the only
+ * motion, and only the real step's length decides it. */
+.shows-late {
+  overflow: hidden;
+  animation: shows-late 1s step-end both;
+}
+@keyframes shows-late {
+  from { max-height: 0; }
+  to { max-height: none; }
 }
 
 /* The sliver between a press and the server hearing it. */
@@ -246,10 +259,6 @@ html.shell-toolbar:not(.shell-native) .bar-band { display: block; box-shadow: no
  * page's heading stays, and an agent's name and state stand in the strip
  * the toolbar lies over, at the start of the conversation's column, clear
  * of the toolbar's buttons at either end. */
-/* An app whose toolbar says the title itself (one older than Hyperkit
- * 0.30): the page's heading would say it twice. */
-html.shell-toolbar:not(.shell-native):not(.shell-page-title) .page-head [data-shell-heading] { display: none; }
-html.shell-toolbar:not(.shell-native):not(.shell-page-title) .page-head:not(:has(> :nth-child(2))):not(:has(div > div :not(.in-toolbar))) { display: none; }
 html.shell-toolbar:not(.shell-native).shell-page-title .drawn-title {
   display: flex;
   position: absolute;
@@ -261,9 +270,6 @@ html.shell-toolbar:not(.shell-native).shell-page-title .drawn-title {
   padding: 0 10rem 0 1.25rem;
   pointer-events: none;
 }
-/* The column of agents folded: the window's lights and the toolbar's
- * first buttons stand where it was. */
-html.rail-folded.shell-toolbar:not(.shell-native).shell-page-title .drawn-title { padding-left: 15rem; }
 /* In the app's split the toolbar's buttons stand over the columns, not the
  * page between them: the title takes the page's width. */
 html.shell-panes.shell-toolbar:not(.shell-native).shell-page-title .drawn-title { padding-right: 1.25rem; }
@@ -424,7 +430,8 @@ html.shell-pane-sidebar main { display: none !important; }
 
 
 /* The arrow back to the latest shows only while the reader is away from it. */
-[data-away] [data-bottom]:not([data-box-down]) { display: inline-flex; }
+/* The foot is the conversation's sibling: `[data-away] ~ *` reaches it. */
+:is([data-away], [data-away] ~ *) [data-bottom]:not([data-box-down]) { display: inline-flex; }
 
 /* Beside the message box the way back is in the box's own row while the
  * reader is away from the end. When something new arrived below while away,
@@ -434,13 +441,13 @@ html.shell-pane-sidebar main { display: none !important; }
  * do nothing: an empty box, no files, not dictating. Never beside Send (two
  * arrows read as a puzzle), and nothing floats over the conversation where
  * there is a box: while typing or talking there is no way down. */
-[data-away]:has([data-dropbox]) [data-bottom]:not([data-box-down]) { display: none; }
-[data-away] [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) [data-box-down] { display: inline-flex; }
-[data-away] [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) button[type="submit"] { display: none; }
+[data-away] ~ :has([data-dropbox]) [data-bottom]:not([data-box-down]) { display: none; }
+[data-away] ~ * [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) [data-box-down] { display: inline-flex; }
+[data-away] ~ * [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) button[type="submit"] { display: none; }
 [data-fresh-label] { display: none; }
-[data-away][data-fresh] [data-box-down] { width: auto; padding-inline: 0.85rem 0.95rem; background-color: theme('colors.brand.iris.DEFAULT'); color: #fff; }
-[data-away][data-fresh] [data-box-down] [data-fresh-label] { display: inline; }
-[data-away][data-fresh] [data-box-down] svg { order: -1; }
+[data-away][data-fresh] ~ * [data-box-down] { width: auto; padding-inline: 0.85rem 0.95rem; background-color: theme('colors.brand.iris.DEFAULT'); color: #fff; }
+[data-away][data-fresh] ~ * [data-box-down] [data-fresh-label] { display: inline; }
+[data-away][data-fresh] ~ * [data-box-down] svg { order: -1; }
 
 
 /* A file held over the conversation: LiveView marks the drop target (the
@@ -453,6 +460,12 @@ html.shell-pane-sidebar main { display: none !important; }
   .phx-drop-target-active [data-dropbox] {
     box-shadow: 0 0 0 2px #a78bfa, 0 10px 15px -3px rgb(167 139 250 / 0.25);
   }
+}
+
+/* The message box grows with its text by itself where the browser can
+ * (up to its `max-h-64`); the Composer hook measures it elsewhere. */
+@supports (field-sizing: content) {
+  #composer-box textarea { field-sizing: content; }
 }
 
 /* With files in the box, what is typed sits close under them. */
@@ -529,16 +542,6 @@ html.shell-pane-sidebar main { display: none !important; }
  * one-line box exactly as tall as twice that radius. */
 @media (max-width: 767px) and (pointer: coarse) {
   :root { --box-corner: 1.5rem; }
-  /* Not a hard-edged block (it cut a line of text in half above the box):
-   * the ground comes in over a short stretch above the box, so the last
-   * line fades out, and is whole behind the box itself. */
-  #composer {
-    padding-top: 1.5rem;
-    background-image: linear-gradient(to bottom, transparent, theme('colors.brand.paper') 1.5rem);
-  }
-}
-@media (max-width: 767px) and (pointer: coarse) and (prefers-color-scheme: dark) {
-  #composer { background-image: linear-gradient(to bottom, transparent, theme('colors.brand.ink') 1.5rem); }
 }
 
 /* A calm graph (ui/graph.ex) is grey, and in colour only under a pointer

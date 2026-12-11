@@ -308,7 +308,10 @@ defmodule LoopyardWeb.PagesTest do
 
     # In the app on a phone this column is a screen of its own: the way
     # home opens in the main screen, as an agent's row does, not in it.
-    assert has_element?(column, ~s|nav[aria-label=Agents] a#rail-home[href="/"][data-shell="push"]|)
+    assert has_element?(
+             column,
+             ~s|nav[aria-label=Agents] a#rail-home[href="/"][data-shell="push"]|
+           )
 
     refute has_element?(column, ~s|nav[aria-label=Agents] a[href="/fleet"]|)
 
@@ -857,7 +860,11 @@ defmodule LoopyardWeb.PagesTest do
 
     # The page names them: the agents to the left, its details to the right.
     assert has_element?(view, ~s|aside[data-shell-sidebar][data-shell-pane="/agents"]|)
-    assert has_element?(view, ~s|aside[data-shell-inspector][data-shell-pane="/agents/#{agent.id}/side"]|)
+
+    assert has_element?(
+             view,
+             ~s|aside[data-shell-inspector][data-shell-pane="/agents/#{agent.id}/side"]|
+           )
 
     # The details alone: the agent's settings, and no conversation.
     say(view, "hello")
@@ -868,7 +875,8 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(side, "#side-account") or html =~ "Inference"
   end
 
-  test "the agents' page, as the app's sidebar, lights the agent beside it", %{conn: conn} = ctx do
+  test "the agents' page, as the app's sidebar, lights the agent beside it",
+       %{conn: conn} = ctx do
     agent = agent(ctx)
     {:ok, page, _html} = live(conn, ~p"/agents")
     rail = find_live_child(page, "rail")
@@ -906,7 +914,12 @@ defmodule LoopyardWeb.PagesTest do
     # Sent with nothing in it, it says so under the button, not in a flash
     # at the top a phone's keys hide, and the question stays.
     view |> form("#form-" <> request) |> render_submit()
-    assert has_element?(view, "#form-#{request} [role=alert]", "Pick an answer or type one first.")
+
+    assert has_element?(
+             view,
+             "#form-#{request} [role=alert]",
+             "Pick an answer or type one first."
+           )
 
     view
     |> form("#form-" <> request, %{"choice" => %{"0" => ["Blue"]}})

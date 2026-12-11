@@ -73,7 +73,12 @@ defmodule LoopyardWeb.AttachLive do
     <%!-- Not `shell:sheet` `fit` yet: Hyperkit 0.15.0 drew the page outside
     a fit sheet on a phone (the page at the top of the screen, the sheet
     empty below). A full sheet until that is fixed. --%>
-    <div id="attach-sheet" data-shell-present="sheet" phx-hook="Dismiss" class="mx-auto max-w-md px-4 pb-6 pt-2">
+    <div
+      id="attach-sheet"
+      data-shell-present="sheet"
+      phx-hook="Dismiss"
+      class="mx-auto max-w-md px-4 pb-6 pt-2"
+    >
       <%!-- Done: closes the sheet in the app; a page shown as a whole window
       (or in a browser) goes back to the chat with it. --%>
       <div class="flex items-center gap-3 px-3 pb-2 pt-1">

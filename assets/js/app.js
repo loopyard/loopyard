@@ -64,8 +64,30 @@ Hooks.Scroll = {
       this.asking = true
       clearTimeout(this.giveUp)
       this.giveUp = setTimeout(() => { this.asking = false }, 5000)
-      this.pushEvent(event, {}, () => { clearTimeout(this.giveUp); this.asking = false })
+      this.pushEvent(event, {}, () => {
+        clearTimeout(this.giveUp)
+        this.asking = false
+        // Still near that end (a piece too short to scroll): the next one.
+        requestAnimationFrame(() => watch(true))
+      })
     }
+    // A piece is asked for once either end of the window (`data-earlier`,
+    // `data-later`) comes within a screenful or so of being seen: the
+    // browser says when (an IntersectionObserver), no scroll is measured.
+    // Sixty items can fold into a few lines ("Ran 21 commands…"), so the
+    // end can be in view with no scroll at all; that is said too.
+    const edges = new IntersectionObserver((seen) => {
+      for (const e of seen) if (e.isIntersecting) ask(e.target.hasAttribute("data-earlier") ? "earlier" : "later")
+    }, {root: el, rootMargin: "1500px 0px"})
+    let watched = []
+    const watch = (again) => {
+      const now = [...el.querySelectorAll("[data-earlier], [data-later]")]
+      if (!again && now.length === watched.length && now.every((x, i) => x === watched[i])) return
+      edges.disconnect()
+      watched = now
+      for (const x of now) edges.observe(x)
+    }
+    this.edges = edges
     // Away from the end, an arrow over the message box leads back to it; a
     // page that stops short of the end is drawn again on it first.
     // `data-fresh`: something came in below while the reader was away (not
@@ -77,22 +99,23 @@ Hooks.Scroll = {
       el.toggleAttribute("data-fresh", this.fresh)
     }
     const below = () => el.scrollHeight - el.scrollTop - el.clientHeight
-    el.addEventListener("click", (e) => {
+    // The way back is in the foot, beside the conversation, not in it.
+    const column = el.parentElement
+    this.toLatest = (e) => {
       if (!e.target.closest("[data-bottom]")) return
       this.pinned = true
       this.mark()
       if (short()) this.pushEvent("latest", {}, () => { this.pinned = true; this.mark(); bottom() })
       else el.scrollTo({top: el.scrollHeight, behavior: "smooth"})
-    })
+    }
+    column.addEventListener("click", this.toLatest)
     // A hand leaves the end, not the page changing shape under it (a window
     // resized, a bar's height, a view put in another's place): a scroll that
     // comes with the box a size nothing here has dealt with yet is followed
     // to the end.
     // Once a frame, however many scroll events came: a phone sends several a
     // frame, and each measured the page (the probe's reports showed the
-    // conversation's own scrolling some 40 ms late a second). A piece is
-    // asked for well before the reader reaches it, so it arrives while they
-    // read, not under their finger.
+    // conversation's own scrolling some 40 ms late a second).
     let scrolled = false
     const onScroll = () => {
       scrolled = false
@@ -106,8 +129,6 @@ Hooks.Scroll = {
       // Measured after a change and before it is kept, the item would be
       // where the change left it: it is noted again once that is done.
       if (!queued) note()
-      if (el.scrollTop < 1500 && !this.pinned && el.querySelector("[data-earlier]")) ask("earlier")
-      else if (left < 1500 && short()) ask("later")
     }
     el.addEventListener("scroll", () => {
       if (!scrolled) { scrolled = true; requestAnimationFrame(onScroll) }
@@ -115,13 +136,6 @@ Hooks.Scroll = {
     // Once a frame at most: output arrives a few words at a time, and
     // measuring the page for each change kept a phone busy (and hot) while
     // an agent wrote.
-    // A page whose top is near (or in) view while there is more above is
-    // filled from above by itself: sixty items can fold into a few lines
-    // ("Ran 21 commands…"), too short to scroll, and the piece before was
-    // only asked for on a scroll, so the page stood on "Show earlier".
-    const fill = () => {
-      if (el.scrollTop < 1500 && el.querySelector("[data-earlier]")) ask("earlier")
-    }
     const follow = () => {
       queued = false
       // A change that left the page its height (a clock ticking on the
@@ -140,7 +154,7 @@ Hooks.Scroll = {
       note()
     }
     this.observer = new MutationObserver(() => {
-      if (!queued) { queued = true; requestAnimationFrame(() => { follow(); fill() }) }
+      if (!queued) { queued = true; requestAnimationFrame(() => { follow(); watch() }) }
     })
     this.observer.observe(el, {childList: true, subtree: true, characterData: true})
     // An image that finishes loading makes the page taller.
@@ -148,14 +162,11 @@ Hooks.Scroll = {
       if (this.pinned) bottom()
       else { keep(); note() }
     }, true)
-    // A keyboard coming up, or a window resized, makes the page shorter.
-    // So does the message box growing or shrinking under the conversation
-    // (a line more as one types or dictates): the page keeps to the end at
-    // once, never gliding, so the conversation does not bob with the box.
+    // A keyboard coming up, a window resized, or the message box under the
+    // conversation growing a line makes the conversation shorter: it keeps
+    // to the end at once, never gliding, so nothing bobs with the box.
     this.sized = new ResizeObserver(() => { if (this.pinned) bottom(); seen() })
     this.sized.observe(el)
-    const foot = el.querySelector("#composer")
-    if (foot) this.sized.observe(foot)
     this.handleEvent("sent", () => { if (this.pinned) bottom() })
     // Opened at one message's own address: show that one, not the newest.
     this.handleEvent("at", ({id}) => {
@@ -169,11 +180,17 @@ Hooks.Scroll = {
       note()
     })
     bottom()
-    fill()
+    watch()
   },
   // An update from the server rewrites the element's attributes.
   updated() { this.mark() },
-  destroyed() { this.observer.disconnect(); this.sized.disconnect(); clearTimeout(this.giveUp) }
+  destroyed() {
+    this.observer.disconnect()
+    this.sized.disconnect()
+    this.edges.disconnect()
+    this.el.parentElement?.removeEventListener("click", this.toLatest)
+    clearTimeout(this.giveUp)
+  }
 }
 
 // NOTHING ON THE PAGE IS DRAGGED INTO THE PAGE. Under a finger a held
@@ -326,26 +343,23 @@ Hooks.Composer = {
     // An empty box is one line, by its own CSS, and is not measured: iOS
     // counts the placeholder in what it measures, and a box measured while
     // the page was moving (the keys going) was left several lines tall.
-    // Measuring means letting the box fall to its natural height for an
-    // instant, and the conversation it sits under loses its place with it
-    // (the browser pulls the scroll in as the page gets shorter): put back
-    // where it was, or every word dictated jerked the page up and back.
-    const scroller = form.closest("[phx-hook=Scroll]")
+    // Where the browser sizes a box to its text itself (`field-sizing`,
+    // app.css) nothing here measures it; elsewhere it is measured.
+    const fits = CSS.supports?.("field-sizing", "content")
     const size = () => {
-      const at = scroller?.scrollTop
+      if (fits) return
       if (box.value === "") box.style.height = ""
       else {
         box.style.height = "auto"
         box.style.height = Math.min(box.scrollHeight, 256) + "px"
       }
-      if (scroller && at != null) scroller.scrollTop = at
     }
     // A box that changes width wraps its text again.
     let width = box.clientWidth
     this.boxSized = new ResizeObserver(() => {
       if (box.clientWidth !== width) { width = box.clientWidth; size() }
     })
-    this.boxSized.observe(box)
+    if (!fits) this.boxSized.observe(box)
     try { box.value = localStorage.getItem(key) || "" } catch (_) {}
     size()
 
@@ -377,7 +391,7 @@ Hooks.Composer = {
     }
     form.addEventListener("change", e => {
       const input = e.target
-      if (input.type === "file" && input.files?.length && !input.hasAttribute("data-camera")) {
+      if (input.type === "file" && input.files?.length) {
         for (const f of input.files) if (!this.held.includes(f)) this.held.push(f)
         keep()
       }
@@ -489,18 +503,12 @@ Hooks.Composer = {
     // moving down the screen is reading back; moving up is not.
     let touchY = null
     this.touchStart = e => { touchY = e.touches[0]?.clientY ?? null }
-    // Pulled up past the end of the conversation, the box opens to its two
-    // lines (+, the model, Send) without the keys; reading back shuts it.
     const dropbox = form.querySelector("[data-dropbox]")
-    const conversation = document.getElementById("conversation")
-    const atEnd = () => conversation && conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 4
     this.touchMove = e => {
       const y = e.touches[0]?.clientY
       if (touchY == null || y == null || form.contains(e.target)) return
-      if (touchY - y > 24 && atEnd()) { touchY = null; dropbox?.setAttribute("data-open", ""); return }
       if (y - touchY < 12) return
       touchY = null
-      dropbox?.removeAttribute("data-open")
       if (document.activeElement === box) box.blur()
     }
     addEventListener("touchstart", this.touchStart, {passive: true})
@@ -513,123 +521,6 @@ Hooks.Composer = {
     const tools = form.querySelector("[data-box-tools]")
     tools?.addEventListener("mousedown", e => {
       if (document.activeElement === box) e.preventDefault()
-    })
-
-    // + on a phone: the keys go and its sheet takes their place (as in
-    // iMessage), with the place in the text kept. Leaving the sheet without
-    // a file (Cancel, or a tap above it) brings the keys back there; after a
-    // file is chosen the text is in focus there again.
-    const menu = form.querySelector("#attach-menu")
-    const close = () => menu && this.liveSocket.execJS(menu, '[["hide",{"to":"#attach-menu"}],["hide",{"to":"#attach-scrim"}]]')
-    let spot = null
-    const back = () => {
-      if (!spot) return
-      const [start, end] = spot
-      spot = null
-      box.focus({preventScroll: true})
-      box.setSelectionRange(start, end)
-    }
-    // With a mouse there is no menu: + opens the system's own file panel,
-    // and files can be dropped or pasted as well.
-    form.querySelector("[data-attach]")?.addEventListener("click", e => {
-      if (window.matchMedia("(pointer: coarse)").matches) return
-      e.stopPropagation()
-      menu?.querySelector("[data-choose] input[type=file]")?.click()
-    })
-    // The sheet moves as an iOS sheet does: up on the curve iOS sheets use,
-    // after the finger 1:1 going down and grudgingly going up, and away at
-    // the speed it was flicked, or back on the same curve. Only its position
-    // and the shade's opacity change, which the phone's compositor does
-    // without drawing the page again; nothing is laid out while it moves.
-    const scrim = form.querySelector("#attach-scrim")
-    const curve = "cubic-bezier(0.32, 0.72, 0, 1)"
-    const phone = () => window.matchMedia("(max-width: 767px)").matches
-    const place = (y, ms, ease = curve) => {
-      menu.style.transition = ms ? `transform ${ms}ms ${ease}` : "none"
-      scrim.style.transition = ms ? `opacity ${ms}ms ${ease}` : "none"
-      menu.style.transform = y ? `translate3d(0, ${y}px, 0)` : ""
-      scrim.style.opacity = String(Math.max(0, 1 - Math.max(0, y) / Math.max(1, menu.offsetHeight)))
-    }
-    const open = () => {
-      this.liveSocket.execJS(menu, '[["show",{"to":"#attach-scrim"}],["show",{"to":"#attach-menu"}]]')
-      if (!phone()) return
-      menu.style.willChange = "transform"
-      place(menu.offsetHeight || 300, 0)
-      menu.getBoundingClientRect() // from below the screen
-      requestAnimationFrame(() => place(0, 480))
-    }
-    // Away, at `speed` (px/ms) when flicked, then hidden; the keys come back
-    // where the text was unless a file is being chosen.
-    const dismiss = (speed = 0, keys = true) => {
-      if (!phone()) { close(); if (keys) back(); return }
-      const left = menu.offsetHeight - (parseFloat(menu.style.transform.split(",")[1]) || 0)
-      const ms = speed > 0.3 ? Math.max(120, Math.min(320, left / speed)) : 320
-      place(menu.offsetHeight, ms, speed > 0.3 ? "cubic-bezier(0.2, 0.6, 0.4, 1)" : curve)
-      setTimeout(() => {
-        close()
-        menu.style.transform = menu.style.transition = menu.style.willChange = ""
-        scrim.style.opacity = scrim.style.transition = ""
-        if (keys) back()
-      }, ms)
-    }
-    form.querySelector("[data-attach]")?.addEventListener("click", e => {
-      if (!window.matchMedia("(pointer: coarse)").matches) return
-      e.stopPropagation()
-      if (getComputedStyle(menu).display !== "none") { dismiss(); return }
-      if (document.activeElement !== box) { open(); return }
-      // The keys go first; the sheet comes up once the page has settled.
-      spot = [box.selectionStart, box.selectionEnd]
-      box.blur()
-      const view = window.visualViewport
-      let quiet, done = false
-      const go = () => {
-        if (done) return
-        done = true
-        view?.removeEventListener("resize", wait)
-        open()
-      }
-      const wait = () => { clearTimeout(quiet); quiet = setTimeout(go, 60) }
-      view?.addEventListener("resize", wait)
-      quiet = setTimeout(go, 250)
-      setTimeout(go, 600)
-    })
-    // The shade and Cancel take it away; capture comes before LiveView's own
-    // click, which would hide it at once.
-    for (const el of [scrim, form.querySelector("[data-attach-cancel]")]) {
-      el?.addEventListener("click", e => { e.stopPropagation(); dismiss() }, true)
-    }
-    let drag = null
-    menu?.addEventListener("touchstart", e => {
-      if (!phone()) return
-      const y = e.touches[0].clientY
-      drag = {y, dy: 0, samples: [[e.timeStamp, y]]}
-      place(0, 0)
-    }, {passive: true})
-    menu?.addEventListener("touchmove", e => {
-      if (!drag) return
-      const y = e.touches[0].clientY
-      drag.samples.push([e.timeStamp, y])
-      if (drag.samples.length > 5) drag.samples.shift()
-      const raw = y - drag.y
-      // Down it follows the finger; up it gives way less the further it goes.
-      drag.dy = raw >= 0 ? raw : -8 * Math.log1p(-raw / 8)
-      place(drag.dy, 0)
-    }, {passive: true})
-    menu?.addEventListener("touchend", () => {
-      if (!drag) return
-      const {dy, samples} = drag
-      drag = null
-      const [[t0, y0], [t1, y1]] = [samples[0], samples[samples.length - 1]]
-      const speed = (y1 - y0) / Math.max(1, t1 - t0)
-      if (dy > menu.offsetHeight / 3 || (dy > 10 && speed > 0.5)) dismiss(speed)
-      else place(0, 420)
-    })
-
-    menu?.addEventListener("change", e => {
-      const camera = e.target.closest("[data-camera]")
-      if (camera?.files.length) { this.give(camera.files); camera.value = "" }
-      close()
-      back()
     })
 
     // Typing again takes back a send that was waiting for the connection.

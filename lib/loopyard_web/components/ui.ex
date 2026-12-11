@@ -557,47 +557,50 @@ defmodule LoopyardWeb.UI do
         >
           {render_slot(@cover)}
         </div>
-        <%!-- The foot rides at the bottom of what scrolls (`sticky`), over the
-        conversation, which shows around it: at the end of the conversation
-        it sits under the last line and hides nothing. --%>
+        <%!-- Only the conversation scrolls; the foot is under it, in the
+        column, not in what scrolls: a message box growing a line makes the
+        conversation a line shorter and moves nothing in it. The reading
+        column ends in one gap (`pb-6`), the same as the one between turns,
+        so whatever is last (an answer, the working line) stands as far
+        from the box as from what came before it. --%>
         <div
           id="conversation"
           phx-hook={@follow && "Scroll"}
           class={[
-            "pt-bar min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
+            "pt-bar isolate min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
             @side != [] && "xl:!pt-0",
             if(@cover == [], do: "flex", else: "hidden")
           ]}
         >
-          <div class="mx-auto w-full max-w-3xl flex-1 px-4 py-4 md:px-6">
+          <div class="mx-auto w-full max-w-3xl flex-1 px-4 pt-4 pb-6 md:px-6">
             <.flash_line flash={@flash} />
             {render_slot(@inner_block)}
           </div>
-          <div :if={@foot != []} class="sticky bottom-0 z-10 flex-none">
-            <%!-- Shown only while the reader is away from the end (the Scroll
+        </div>
+        <div :if={@foot != []} class={["relative z-10 flex-none", @cover != [] && "hidden"]}>
+          <%!-- Shown only while the reader is away from the end (the Scroll
             hook marks the conversation `data-away`): back to the latest. --%>
-            <button
-              :if={@follow}
-              type="button"
-              data-bottom
-              aria-label="Go to the latest"
-              class="focus-ring absolute -top-14 left-1/2 hidden h-11 w-11 -translate-x-1/2 items-center justify-center rounded-full border border-black/10 bg-brand-paper/85 text-neutral-700 shadow-md backdrop-blur-md md:-top-12 md:h-9 md:w-9 dark:border-white/10 dark:bg-brand-ink-raised/85 dark:text-neutral-200"
+          <button
+            :if={@follow}
+            type="button"
+            data-bottom
+            aria-label="Go to the latest"
+            class="focus-ring absolute -top-14 left-1/2 hidden h-11 w-11 -translate-x-1/2 items-center justify-center rounded-full border border-black/10 bg-brand-paper/85 text-neutral-700 shadow-md backdrop-blur-md md:-top-12 md:h-9 md:w-9 dark:border-white/10 dark:bg-brand-ink-raised/85 dark:text-neutral-200"
+          >
+            <svg
+              class="h-5 w-5"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
             >
-              <svg
-                class="h-5 w-5"
-                viewBox="0 0 20 20"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M10 4v12M5 11l5 5 5-5" />
-              </svg>
-            </button>
-            {render_slot(@foot)}
-          </div>
+              <path d="M10 4v12M5 11l5 5 5-5" />
+            </svg>
+          </button>
+          {render_slot(@foot)}
         </div>
       </div>
       <aside
@@ -1277,7 +1280,11 @@ defmodule LoopyardWeb.UI do
     ]
 
   attr :to, :string, required: true
-  attr :what, :string, required: true, doc: "said to a reader: `Open this <what> in a window of its own`"
+
+  attr :what, :string,
+    required: true,
+    doc: "said to a reader: `Open this <what> in a window of its own`"
+
   attr :class, :any, default: nil
 
   @doc """
