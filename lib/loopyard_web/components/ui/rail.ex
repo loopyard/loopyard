@@ -9,7 +9,9 @@ defmodule LoopyardWeb.UI.Rail do
 
   import LoopyardWeb.UI, only: [icon_link: 1]
 
-  import LoopyardWeb.UI.Display, only: [week_used: 1, week_used_share: 1, week_tone: 1]
+  import LoopyardWeb.UI.Display,
+    only: [week_used: 1, week_used_share: 1, week_tone: 1, busy_tone: 1]
+
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Graph
 
@@ -44,11 +46,13 @@ defmodule LoopyardWeb.UI.Rail do
   attr :on, :boolean, default: false, doc: "the page is the overview, or a page under it"
   attr :beside, :boolean, default: false, doc: "beside an agent: the server replaces it"
   attr :accounts, :list, required: true, doc: "every account: the week across them"
+  attr :machines, :list, default: [], doc: "`Loopyard.Vitals.machines/0`"
 
   @doc """
   The column's top: who you are and how this Loopyard stands, at a glance:
-  how many agents work or need you, and the week as a small gauge (this
-  week's tokens used across every account, its figure in the middle). Pressed, the overview: the agents, machines, accounts,
+  how many agents work or need you, the Loopyard mark breathing while any
+  do, then three small gauges: this week's tokens across every account, and
+  CPU and memory across every machine. Pressed, the overview: the agents, machines, accounts,
   devices and settings, to go further into any of them. Your badge says who this is and,
   quietly, what is running (the Loopyard mark breathing while any agent
   works); pressed, it opens your own things: settings, devices and sound.
@@ -59,73 +63,37 @@ defmodule LoopyardWeb.UI.Rail do
     counts =
       Enum.frequencies(Enum.map(assigns.statuses, fn {_id, st} -> elem(status_words(st), 1) end))
 
+    {cpu, ram} = load(assigns.machines)
+
     assigns =
       assign(assigns,
         counts: counts,
         all: map_size(assigns.statuses),
         busy: (counts[:live] || 0) > 0,
         week: week_used_share(assigns.accounts),
-        week_tone: week_tone(assigns.accounts)
+        week_tone: week_tone(assigns.accounts),
+        cpu: cpu,
+        ram: ram
       )
 
     ~H"""
-    <div class="mt-2 flex items-center gap-1">
-      <.link
-        id="rail-home"
-        navigate="/"
-        aria-current={@on && "page"}
-        data-shell={if @beside, do: "inline", else: "push"}
-        title={"Overview: the agents, machines, accounts and you. Tokens this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
-        class={[
-          "focus-ring flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-1.5 text-left",
-          if(@on, do: "bg-black/[0.07] dark:bg-white/10", else: hover_class())
-        ]}
-      >
-        <span class="relative flex h-11 w-11 flex-none items-center justify-center">
-          <%!-- The week, as a ring: tokens used across every account. --%>
-          <svg
-            viewBox="0 0 40 40"
-            class="absolute inset-0 h-full w-full -rotate-90"
-            role="meter"
-            aria-label="Tokens this week, across the accounts"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            aria-valuenow={@week && round(@week * 100)}
-          >
-            <circle
-              cx="20"
-              cy="20"
-              r="18"
-              fill="none"
-              stroke-width="2.5"
-              class="stroke-black/10 dark:stroke-white/15"
-            />
-            <circle
-              :if={@week}
-              cx="20"
-              cy="20"
-              r="18"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              stroke-linecap="round"
-              pathLength="100"
-              stroke-dasharray={"#{Float.round(min(@week * 1.0, 1.0) * 100, 1)} 100"}
-              class={[
-                "transition-[stroke-dasharray] duration-1000 ease-out",
-                tone_class(@week_tone || :live)
-              ]}
-            />
-          </svg>
-          <span class="text-meta font-semibold tabular-nums">
-            {if @week, do: "#{round(@week * 100)}%", else: "–"}
-          </span>
-          <span class={[
-            "absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-brand-paper-shade dark:bg-brand-ink-raised",
-            if(@busy, do: tone_class(:live), else: quiet_class())
-          ]}>
-            <Brand.mark class="h-3 w-3" animated={@busy} />
-          </span>
+    <.link
+      id="rail-home"
+      navigate="/"
+      aria-current={@on && "page"}
+      data-shell={if @beside, do: "inline", else: "push"}
+      title={"Overview: the agents, machines, accounts and you. Tokens this week, across the accounts: " <> (week_used(@accounts) || "not read yet")}
+      class={[
+        "focus-ring mt-2 block rounded-lg px-3 py-2",
+        if(@on, do: "bg-black/[0.07] dark:bg-white/10", else: hover_class())
+      ]}
+    >
+      <span class="flex items-center gap-2.5">
+        <span class={[
+          "flex h-6 w-6 flex-none items-center justify-center",
+          if(@busy, do: tone_class(:live), else: quiet_class())
+        ]}>
+          <Brand.mark class="h-5 w-5" animated={@busy} />
         </span>
         <span class="min-w-0 flex-1">
           <span class="block truncate text-body font-semibold">{@me || "Not named yet"}</span>
@@ -133,10 +101,111 @@ defmodule LoopyardWeb.UI.Rail do
             {headline(@counts, @all)}
           </span>
         </span>
-      </.link>
-    </div>
+      </span>
+      <span class="mt-2 flex items-center justify-between gap-2">
+        <.gauge
+          label="Tokens"
+          used={@week}
+          tone={@week_tone}
+          title="Tokens this week, across the accounts"
+        />
+        <.gauge
+          label="CPU"
+          used={@cpu}
+          tone={@cpu && @cpu >= 0.8 && busy_tone(@cpu)}
+          title="CPU across the machines"
+        />
+        <.gauge
+          label="RAM"
+          used={@ram}
+          tone={@ram && @ram >= 0.8 && busy_tone(@ram)}
+          title="Memory across the machines"
+        />
+      </span>
+    </.link>
     """
   end
+
+  attr :label, :string, required: true
+  attr :title, :string, required: true
+  attr :used, :any, required: true, doc: "0 to 1, or nil when not read yet"
+  attr :tone, :any, default: nil, doc: "only when exceptional: `:warn` or `:bad`"
+
+  # A small ring with its figure in the middle and its word beside it. In
+  # the brand's ink; only an exceptional reading changes its colour. The
+  # sweep eases to each new reading.
+  defp gauge(assigns) do
+    ~H"""
+    <span class="flex items-center gap-1.5" title={@title}>
+      <span class="relative flex h-9 w-9 flex-none items-center justify-center">
+        <svg
+          viewBox="0 0 36 36"
+          class="absolute inset-0 h-full w-full -rotate-90"
+          role="meter"
+          aria-label={@title}
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow={@used && round(@used * 100)}
+        >
+          <circle
+            cx="18"
+            cy="18"
+            r="16"
+            fill="none"
+            stroke-width="2.5"
+            class="stroke-black/10 dark:stroke-white/15"
+          />
+          <circle
+            :if={@used}
+            cx="18"
+            cy="18"
+            r="16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+            stroke-linecap="round"
+            pathLength="100"
+            stroke-dasharray={"#{Float.round(min(@used * 1.0, 1.0) * 100, 1)} 100"}
+            class={[
+              "transition-[stroke-dasharray] duration-1000 ease-out",
+              tone_class(@tone || :live)
+            ]}
+          />
+        </svg>
+        <span class="text-meta tabular-nums tracking-tight">
+          {if @used, do: round(@used * 100), else: "–"}
+        </span>
+      </span>
+      <span class={["text-meta", quiet_class()]}>{@label}</span>
+    </span>
+    """
+  end
+
+  # CPU and memory across every machine that has reported: each a share of
+  # all their cores, all their memory. Nil before any has.
+  defp load(machines) do
+    cpu =
+      share(
+        for m <- machines,
+            is_number(m[:cpu]) and is_integer(m[:cpus]) and m[:cpus] > 0,
+            do: {m.cpu, m.cpus * 100}
+      )
+
+    ram =
+      share(
+        for m <- machines,
+            is_number(m[:mem_used_kb]) and is_number(m[:mem_total_kb]) and m[:mem_total_kb] > 0,
+            do: {m.mem_used_kb, m.mem_total_kb}
+      )
+
+    {cpu, ram}
+  end
+
+  defp share([]), do: nil
+
+  defp share(pairs),
+    do:
+      min(Enum.sum(Enum.map(pairs, &elem(&1, 0))) / Enum.sum(Enum.map(pairs, &elem(&1, 1))), 1.0)
 
   # "2 of 12 agents working", or whatever wants a person first.
   defp headline(%{ask: n}, _all) when n > 0, do: plural_agents(n) <> " need you"
