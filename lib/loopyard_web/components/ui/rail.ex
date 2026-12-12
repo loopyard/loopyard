@@ -7,7 +7,7 @@ defmodule LoopyardWeb.UI.Rail do
   """
   use Phoenix.Component
 
-  import LoopyardWeb.UI, only: [icon_link: 1]
+  import LoopyardWeb.UI, only: [icon_link: 1, button_class: 1]
 
   import LoopyardWeb.UI.Display, only: [week_used_share: 1]
 
@@ -47,6 +47,7 @@ defmodule LoopyardWeb.UI.Rail do
   attr :accounts, :list, required: true, doc: "every account: the week across them"
   attr :name, :string, default: "Loopyard", doc: "this Loopyard's name"
   attr :disk, :any, default: nil, doc: "`{machine, disk}` when a machine's disk is low"
+  attr :to, :string, default: "/", doc: "where Home is: `/home` where the agents are the start"
 
   @doc """
   The column's top: this Loopyard, by its mark, how many agents are working, and
@@ -72,7 +73,7 @@ defmodule LoopyardWeb.UI.Rail do
     ~H"""
     <.link
       id="rail-home"
-      navigate="/"
+      navigate={@to}
       aria-current={@on && "page"}
       data-shell={if @beside, do: "inline", else: "push"}
       title={@name <> ": the agents, inference, machines and devices"}
@@ -228,6 +229,41 @@ defmodule LoopyardWeb.UI.Rail do
         data-shell="sheet"
         data-shell-toolbar
       />
+    </div>
+    """
+  end
+
+  attr :need, :atom, required: true, doc: "`:account` before any agent can be, else `:agent`"
+
+  @doc """
+  The list with no agents in it: what to do first. Claude needs an account
+  before an agent can run on it, so with none that is the step offered.
+  """
+  def rail_empty(assigns) do
+    ~H"""
+    <div id="rail-empty" class="px-3 pt-6">
+      <p class="text-body font-semibold">No agents yet</p>
+      <p class={["mt-1 text-meta", quiet_class()]}>
+        {if @need == :account,
+          do: "Connect a Claude account, then start an agent on it.",
+          else: "An agent is Claude Code at work in a folder on one of your machines."}
+      </p>
+      <.link
+        :if={@need == :account}
+        navigate="/accounts/new"
+        data-shell="push"
+        class={["mt-4", button_class(:primary)]}
+      >
+        Add an account
+      </.link>
+      <.link
+        :if={@need == :agent}
+        navigate="/agents/new"
+        data-shell="sheet"
+        class={["mt-4", button_class(:primary)]}
+      >
+        Start a new agent
+      </.link>
     </div>
     """
   end

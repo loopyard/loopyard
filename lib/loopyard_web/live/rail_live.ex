@@ -28,6 +28,7 @@ defmodule LoopyardWeb.RailLive do
     {:ok,
      socket
      |> assign(active: session["active"], current: session["current"], me: me)
+     |> assign(home: session["home"] || "/")
      |> assign(switcher: session["switcher"] == true, pane: false)
      |> assign(people: Presence.people(), order: order(me))
      |> refresh(), layout: false}
@@ -177,6 +178,7 @@ defmodule LoopyardWeb.RailLive do
         name={@name}
         disk={assigns[:disk]}
         on={@current == nil and @active not in [nil, "new"]}
+        to={@home}
         beside={@current != nil and not @pane}
       />
       <.rail_head switcher={@switcher}>
@@ -188,7 +190,9 @@ defmodule LoopyardWeb.RailLive do
           options={[{"attention", "Status"}, {"groups", "Group"}]}
         />
       </.rail_head>
+      <.rail_empty :if={@agents == []} need={if @accounts == [], do: :account, else: :agent} />
       <.agent_list
+        :if={@agents != []}
         sections={listed(@order, @agents, @statuses)}
         statuses={@statuses}
         current={@current}
@@ -201,7 +205,6 @@ defmodule LoopyardWeb.RailLive do
   end
 
   defp listed("groups", agents, _statuses), do: groups(agents)
-  defp listed(_attention, [], _statuses), do: groups([])
 
   # Whoever needs a person first: asking or stuck, then working, then done
   # and waiting for the next word, then not running. By name within each.

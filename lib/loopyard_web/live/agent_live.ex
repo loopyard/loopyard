@@ -56,6 +56,7 @@ defmodule LoopyardWeb.AgentLive do
             # and what would go, said in the message box's place.
             rewinding: nil,
             accounts: Accounts.list(),
+            in_app: LoopyardWeb.Shell.app?(socket),
             watch_url: nil,
             origin: ""
           )
@@ -914,7 +915,14 @@ defmodule LoopyardWeb.AgentLive do
       present={@live_action in [:turn, :picture] && "sheet"}
       side_pane={~p"/agents/#{@id}/side"}
       drop={!@alone && @uploads.files.ref}
-      back={if @live_action == :chat, do: ~p"/agents/#{@id}", else: ~p"/agents"}
+      back={
+        cond do
+          @live_action == :chat -> ~p"/agents/#{@id}"
+          @in_app -> ~p"/agents"
+          # In a browser the agents are where it starts (`/`).
+          true -> ~p"/"
+        end
+      }
       back_label={if @live_action == :chat, do: "Open in Loopyard", else: "Agents"}
       title={if @live_action in [:turn, :picture], do: "What happened", else: @agent.name}
       facts={@live_action not in [:turn, :picture] && elem(status_words(@status), 0)}

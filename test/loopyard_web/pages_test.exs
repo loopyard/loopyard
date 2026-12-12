@@ -367,7 +367,9 @@ defmodule LoopyardWeb.PagesTest do
     bar = ~s|[data-shell-chrome="header"]|
     refute has_element?(view, bar <> "[data-shell-title]")
     assert has_element?(view, bar <> " [data-shell-title]", "billing")
-    assert has_element?(view, bar <> ~s| a[data-shell-item="back"][href="/agents"]|)
+    # (In a browser the way back is to `/`, where it starts on the agents;
+    # the app's goes to its switcher, `BrowserStartTest`.)
+    assert has_element?(view, bar <> ~s| a[data-shell-item="back"][href="/"]|)
 
     # No plus on an agent: a new agent is made from the agents, one swipe left.
     refute has_element?(view, bar <> ~s| a[data-shell-item="add"]|)
@@ -438,7 +440,7 @@ defmodule LoopyardWeb.PagesTest do
     one = agent(ctx, %{"name" => "billing"})
     other = agent(ctx, %{"name" => "shop"})
     {:ok, view, _html} = live(conn, "/agents/#{one.id}")
-    assert has_element?(view, ~s|header a[href="/agents"][aria-label="Agents"]|)
+    assert has_element?(view, ~s|header a[href="/"][aria-label="Agents"]|)
     refute has_element?(view, "a#switch")
 
     # The agents alone, as they are beside an agent; the places are home's.

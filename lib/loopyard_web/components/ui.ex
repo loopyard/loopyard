@@ -45,6 +45,11 @@ defmodule LoopyardWeb.UI do
 
   attr :home, :boolean, default: false, doc: "this page is where a phone starts from"
 
+  attr :list_first, :boolean,
+    default: false,
+    doc:
+      "where a browser starts: on a phone the agents are the page and this page stands down, as the app's sidebar is its start"
+
   attr :tabs, :boolean,
     default: false,
     doc: "one of Home's own pages: the tabs lead it, and the tab in force is its title"
@@ -86,8 +91,16 @@ defmodule LoopyardWeb.UI do
       (from a tablet's width up): without them Home seemed to be a dead end
       in the app, with no way back to an agent and no usage. A sheet has
       none. --%>
-      <.rail :if={@present != "sheet"} socket={@socket} me={@me} active={@active} />
-      <div class="relative flex min-w-0 flex-1 flex-col">
+      <%!-- In a browser the start is the agents (`list_first`): on a phone
+      the column is the whole page and Home is one step in, from its top. --%>
+      <.rail
+        :if={@present != "sheet"}
+        socket={@socket}
+        me={@me}
+        active={@active}
+        first={@list_first}
+      />
+      <div class={["relative flex min-w-0 flex-1 flex-col", @list_first && "max-md:hidden"]}>
         <%!-- A phone's bar: Loopyard's name on the home page, with the way
         to the settings (the places are there); the way home everywhere
         else. It starts on the titles' edge. It lies over the page, which
@@ -119,9 +132,12 @@ defmodule LoopyardWeb.UI do
               class="focus-ring tap-target inline-flex min-h-11 min-w-0 items-center gap-2"
             >
               <span class={["text-lead", quiet_class()]} aria-hidden="true">‹</span>
-              <Brand.mark :if={!is_binary(@back) or @back == "/"} class="h-6 w-6" />
+              <Brand.mark
+                :if={(!is_binary(@back) or @back == "/") and !@back_label}
+                class="h-6 w-6"
+              />
               <span class="truncate text-body font-semibold">
-                {if is_binary(@back) and @back != "/", do: @back_label || "Back", else: "Home"}
+                {@back_label || if(is_binary(@back) and @back != "/", do: "Back", else: "Home")}
               </span>
             </.link>
             <span class="ml-auto" />
@@ -349,6 +365,7 @@ defmodule LoopyardWeb.UI do
   attr :active, :atom, default: nil
   attr :current, :string, default: nil
   attr :panes, :boolean, default: false
+  attr :first, :boolean, default: false, doc: "the page a browser starts on: a phone's whole page"
 
   # The left column, from a tablet's width up. `data-shell-sidebar` tells
   # the native app it is a wide window's sidebar: a link to a row in it
@@ -371,7 +388,11 @@ defmodule LoopyardWeb.UI do
     <aside
       data-shell-sidebar
       data-shell-pane="/agents"
-      class="hidden w-72 flex-none bg-brand-paper-shade md:flex dark:bg-brand-ink-raised"
+      data-list-first={@first}
+      class={[
+        "flex-none bg-brand-paper-shade md:flex md:w-72 dark:bg-brand-ink-raised",
+        if(@first, do: "flex w-full", else: "hidden")
+      ]}
     >
       <%!-- As wide as the column whatever the column is, and the part that
       scrolls: the column slides shut around it (app.css). --%>
@@ -379,7 +400,10 @@ defmodule LoopyardWeb.UI do
       page: the rail's own LiveView is not started a second time. --%>
       <div
         :if={!@panes}
-        class="flex w-72 flex-none flex-col overflow-y-auto overscroll-contain safe-area-top"
+        class={[
+          "flex flex-none flex-col overflow-y-auto overscroll-contain safe-area-top md:w-72",
+          if(@first, do: "w-full pb-bar", else: "w-72")
+        ]}
       >
         {Phoenix.Component.live_render(@socket, LoopyardWeb.RailLive,
           id: "rail",
@@ -387,7 +411,8 @@ defmodule LoopyardWeb.UI do
           session: %{
             "active" => @active && to_string(@active),
             "current" => @current,
-            "me" => @me
+            "me" => @me,
+            "home" => if(@first, do: "/home", else: "/")
           }
         )}
       </div>
