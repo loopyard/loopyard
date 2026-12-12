@@ -452,7 +452,7 @@ html.shell-pane-sidebar main { display: none !important; }
 [data-away] ~ * [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) [data-box-down] { display: inline-flex; }
 [data-away] ~ * [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) button[type="submit"] { display: none; }
 [data-fresh-label] { display: none; }
-[data-away][data-fresh] ~ * [data-box-down] { width: auto; padding-inline: 0.85rem 0.95rem; background-color: theme('colors.brand.iris.DEFAULT'); color: #fff; }
+[data-away][data-fresh] ~ * [data-box-down] { width: auto; padding-inline: 0.85rem 0.95rem; background-color: theme('colors.brand.flame'); color: #fff; }
 [data-away][data-fresh] ~ * [data-box-down] [data-fresh-label] { display: inline; }
 [data-away][data-fresh] ~ * [data-box-down] svg { order: -1; }
 

@@ -68,6 +68,9 @@ defmodule LoopyardWeb.UI.Look do
   defp round_kind(:idle),
     do: "bg-neutral-200 text-white dark:bg-white/10 dark:text-brand-ink"
 
+  # Conspicuous without being Send's iris: the way back to the latest.
+  defp round_kind(:flame), do: "bg-brand-flame text-white hover:bg-orange-700"
+
   defp round_kind(:dark),
     do:
       "bg-brand-slate text-white hover:bg-brand-slate/90 dark:bg-white/15 dark:hover:bg-white/25"
