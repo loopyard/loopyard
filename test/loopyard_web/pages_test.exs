@@ -1480,7 +1480,7 @@ defmodule LoopyardWeb.PagesTest do
     # Opened at an item's own address, the page starts just before it.
     {:ok, at, _html} = live(conn, ~p"/agents/#{agent.id}?at=u-100")
     assert numbers(at) == Enum.to_list(97..156)
-    assert has_element?(at, "#later", "Show later (144 more)")
+    assert has_element?(at, "#later", "144 later")
 
     # Back up the conversation the page never holds more than 120: once it
     # is full, what comes above goes from below, and the page says so.
@@ -1491,19 +1491,19 @@ defmodule LoopyardWeb.PagesTest do
 
     assert numbers(view) == Enum.to_list(1..120)
     refute has_element?(view, "#earlier")
-    assert has_element?(view, "#later", "Show later (180 more)")
+    assert has_element?(view, "#later", "180 later")
 
     # Back down, the same: what comes below goes from above.
     view |> element("#later") |> render_click()
     assert numbers(view) == Enum.to_list(61..180)
-    assert has_element?(view, "#earlier", "Show earlier (60 more)")
-    assert has_element?(view, "#later", "Show later (120 more)")
+    assert has_element?(view, "#earlier", "60 earlier")
+    assert has_element?(view, "#later", "120 later")
 
     view |> element("#later") |> render_click()
     view |> element("#later") |> render_click()
     assert numbers(view) == Enum.to_list(181..300)
     refute has_element?(view, "#later")
-    assert has_element?(view, "#earlier", "Show earlier (180 more)")
+    assert has_element?(view, "#earlier", "180 earlier")
   end
 
   test "at the end the page follows what arrives and lets the oldest go; away from it, it holds it",
@@ -1517,7 +1517,7 @@ defmodule LoopyardWeb.PagesTest do
 
     send(view.pid, {:agent_items, agent.id, arrived})
     assert numbers(view) == Enum.to_list(261..380)
-    assert has_element?(view, "#earlier", "Show earlier (260 more)")
+    assert has_element?(view, "#earlier", "260 earlier")
 
     # Away from the end, what arrives is not drawn after the gap; it is held,
     # and counted below.
@@ -1531,7 +1531,7 @@ defmodule LoopyardWeb.PagesTest do
     shows(other, "echo: ")
 
     eventually(fn ->
-      [_, n] = Regex.run(~r/Show later \((\d+) more\)/, render(view))
+      [_, n] = Regex.run(~r/(\d+) later/, render(view))
       String.to_integer(n) > 60
     end)
 

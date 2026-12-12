@@ -1677,6 +1677,7 @@ defmodule LoopyardWeb.UI.Display do
 
   defp line(:back), do: "m15 5-7 7 7 7"
   defp line(:down), do: "m6 9 6 6 6-6"
+  defp line(:up), do: "m6 15 6-6 6 6"
   defp line(:cross), do: "M6 6l12 12M18 6 6 18"
   defp line(:plus), do: "M12 4.5v15M4.5 12h15"
   defp line(:copy), do: "M9 9h10.5v10.5H9zM6 15H4.5V4.5H15V6"

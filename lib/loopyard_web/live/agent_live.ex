@@ -1123,11 +1123,7 @@ defmodule LoopyardWeb.AgentLive do
       </style>
       <%!-- Reaching the top asks for the piece before (the Scroll hook presses
       this, and keeps the place); it can be pressed as well. --%>
-      <div :if={@earlier > 0 and not @alone} class="flex justify-center pb-4">
-        <.button id="earlier" phx-click="earlier" data-earlier>
-          Show earlier ({@earlier} more)
-        </.button>
-      </div>
+      <.more :if={@earlier > 0 and not @alone} id="earlier" count={@earlier} way="earlier" />
       <.items
         id="items"
         items={@streams.items}
@@ -1145,11 +1141,7 @@ defmodule LoopyardWeb.AgentLive do
       <%!-- The page stops short of the end: reaching the bottom asks for the
       piece after (the Scroll hook presses this); the arrow to the latest
       goes to the end itself. --%>
-      <div :if={@later > 0 and not @alone} class="flex justify-center pt-4">
-        <.button id="later" phx-click="later" data-later>
-          Show later ({@later} more)
-        </.button>
-      </div>
+      <.more :if={@later > 0 and not @alone} id="later" count={@later} way="later" />
       <.waiting
         :if={
           @queued != [] or @status.phase == :working or @going != [] or
@@ -1616,6 +1608,38 @@ defmodule LoopyardWeb.AgentLive do
         </div>
       </div>
     </section>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :count, :integer, required: true
+  attr :way, :string, required: true, doc: "\"earlier\" or \"later\""
+
+  # Where the page stops short of the conversation: a quiet line across it,
+  # what is past it in the middle. It loads by itself as it comes near (the
+  # Scroll hook presses it), so it is mostly passed by: no button's fill,
+  # only a tint when pointed at.
+  defp more(assigns) do
+    ~H"""
+    <button
+      id={@id}
+      type="button"
+      phx-click={@way}
+      data-earlier={@way == "earlier"}
+      data-later={@way == "later"}
+      class={[
+        "focus-ring group flex w-full items-center gap-3 rounded-full py-2 text-meta",
+        quiet_class(),
+        if(@way == "earlier", do: "mb-4", else: "mt-4")
+      ]}
+    >
+      <span class="h-px flex-1 bg-black/10 dark:bg-white/10" aria-hidden="true"></span>
+      <span class="flex items-center gap-1.5 rounded-full px-3 py-1 transition-colors group-hover:bg-black/5 group-hover:text-neutral-900 dark:group-hover:bg-white/10 dark:group-hover:text-neutral-100">
+        <.line_icon name={if @way == "earlier", do: :up, else: :down} class="h-3.5 w-3.5" weight="2" />
+        {@count} {@way}
+      </span>
+      <span class="h-px flex-1 bg-black/10 dark:bg-white/10" aria-hidden="true"></span>
+    </button>
     """
   end
 
