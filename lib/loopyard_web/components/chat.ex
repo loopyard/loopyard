@@ -775,7 +775,18 @@ defmodule LoopyardWeb.Chat do
   end
 
   @doc "Whom a hand-off (SendMessage) goes to, as the person knows it."
-  def handoff_to(%{input: %{"to" => to}}) when is_binary(to) and to != "", do: to
+  def handoff_to(%{input: %{"to" => to}}) when is_binary(to) and to != "" do
+    # One of this Loopyard's agents is said by the name it has now; anything
+    # else (a session Loopyard did not start) by what Claude addressed.
+    with id when is_binary(id) <- Loopyard.Claude.addressed(to),
+         %{archived: false, name: name} when is_binary(name) and name != "" <-
+           Loopyard.Agents.get(id) do
+      name
+    else
+      _ -> to
+    end
+  end
+
   def handoff_to(_item), do: "another agent"
 
   defp handoff_closed(:allowed), do: "Sent."

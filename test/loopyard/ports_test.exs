@@ -288,6 +288,14 @@ defmodule Loopyard.PortsTest do
     [settings] = spec.args |> Enum.drop_while(&(&1 != "--settings")) |> Enum.slice(1, 1)
     assert %{"permissions" => %{"ask" => ["SendMessage"]}} = Jason.decode!(settings)
 
+    # The session goes by the agent's name and its id: found under the name
+    # the person gave it, and addressed by an id no other agent has.
+    assert [name] = spec.args |> Enum.drop_while(&(&1 != "--name")) |> Enum.slice(1, 1)
+    assert name == "#{agent.name} (#{agent.id})"
+    assert Claude.addressed(name) == agent.id
+    assert Claude.addressed(name <> " [c631bf]") == agent.id
+    assert Claude.addressed("remote-access") == nil
+
     plain = Claude.start_spec(agent, "tok", nil, {nil, "abc.1"})
     refute Enum.any?(plain.args, &String.starts_with?(&1, "--mcp-config"))
     refute List.last(plain.args) =~ "open_port"

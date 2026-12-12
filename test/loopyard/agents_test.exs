@@ -211,6 +211,18 @@ defmodule Loopyard.AgentsTest do
     assert [] = items(agent.id, :permission)
   end
 
+  test "a hand-off addressed to one of this server's agents says the name it has now", ctx do
+    agent = agent(ctx)
+    to = Loopyard.Claude.session_name(agent)
+
+    assert LoopyardWeb.Chat.handoff_to(%{input: %{"to" => to}}) == agent.name
+    # A session Loopyard did not start, or an agent of another server.
+    assert LoopyardWeb.Chat.handoff_to(%{input: %{"to" => "remote-access"}}) == "remote-access"
+
+    assert LoopyardWeb.Chat.handoff_to(%{input: %{"to" => "Design (zzzzzzzzzz)"}}) ==
+             "Design (zzzzzzzzzz)"
+  end
+
   test "a screenshot Claude reads becomes an image in the conversation", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "shot please")
