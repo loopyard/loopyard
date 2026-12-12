@@ -18,6 +18,9 @@ defmodule Loopyard.Artifacts do
     "application/pdf" => "pdf"
   }
   @max 30_000_000
+  # Enough of a file for its size: a JPEG's comes after whatever it carries
+  # before its frame (EXIF, a thumbnail), which is rarely past this.
+  @head 262_144
 
   @doc "Store bytes for an agent. Returns the reference kept in the record."
   def put(agent_id, bytes, media_type) when is_binary(bytes) do
@@ -29,8 +32,87 @@ defmodule Loopyard.Artifacts do
       File.write!(path, bytes)
     end
 
-    %{"type" => "artifact", "sha" => sha, "media_type" => media_type, "bytes" => byte_size(bytes)}
+    ref = %{
+      "type" => "artifact",
+      "sha" => sha,
+      "media_type" => media_type,
+      "bytes" => byte_size(bytes)
+    }
+
+    case size(bytes) do
+      {w, h} -> Map.merge(ref, %{"width" => w, "height" => h})
+      nil -> ref
+    end
   end
+
+  @doc """
+  A picture's width and height in pixels, from its file's header, or nil.
+  The page reserves the picture's room with them before it has loaded, so
+  nothing under it jumps as it arrives.
+  """
+  def dimensions(agent_id, sha) do
+    with {:ok, path, _type} <- find(agent_id, sha),
+         {:ok, file} <- File.open(path, [:read, :binary]) do
+      try do
+        case IO.binread(file, @head) do
+          bytes when is_binary(bytes) -> size(bytes)
+          _ -> nil
+        end
+      after
+        File.close(file)
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  @doc "A picture's width and height from its bytes (PNG, JPEG, GIF, WebP), or nil."
+  def size(<<0x89, "PNG", 0x0D, 0x0A, 0x1A, 0x0A, _::32, "IHDR", w::32, h::32, _::binary>>),
+    do: sized(w, h)
+
+  def size(<<"GIF8", _, "a", w::little-16, h::little-16, _::binary>>), do: sized(w, h)
+
+  def size(
+        <<"RIFF", _::32, "WEBP", "VP8 ", _::32, _::binary-size(6), w::little-16, h::little-16,
+          _::binary>>
+      ),
+      do: sized(Bitwise.band(w, 0x3FFF), Bitwise.band(h, 0x3FFF))
+
+  def size(<<"RIFF", _::32, "WEBP", "VP8L", _::32, 0x2F, bits::little-32, _::binary>>),
+    do: sized(Bitwise.band(bits, 0x3FFF) + 1, Bitwise.band(Bitwise.bsr(bits, 14), 0x3FFF) + 1)
+
+  def size(
+        <<"RIFF", _::32, "WEBP", "VP8X", _::32, _::32, w::little-24, h::little-24, _::binary>>
+      ),
+      do: sized(w + 1, h + 1)
+
+  def size(<<0xFF, 0xD8, rest::binary>>), do: jpeg(rest)
+  def size(_bytes), do: nil
+
+  # A JPEG's segments, to the frame that says its size (SOF0 to SOF15, but
+  # not the markers that share the range: DHT, JPG, DAC).
+  defp jpeg(<<0xFF, 0xFF, rest::binary>>), do: jpeg(<<0xFF, rest::binary>>)
+
+  defp jpeg(<<0xFF, marker, _len::16, _precision, h::16, w::16, _::binary>>)
+       when marker in 0xC0..0xCF and marker not in [0xC4, 0xC8, 0xCC],
+       do: sized(w, h)
+
+  defp jpeg(<<0xFF, marker, rest::binary>>) when marker in 0xD0..0xD9 or marker == 0x01,
+    do: jpeg(rest)
+
+  defp jpeg(<<0xFF, _marker, len::16, rest::binary>>) when len >= 2 do
+    skip = len - 2
+
+    case rest do
+      <<_::binary-size(^skip), next::binary>> -> jpeg(next)
+      _ -> nil
+    end
+  end
+
+  defp jpeg(_bytes), do: nil
+
+  defp sized(w, h) when w > 0 and h > 0, do: {w, h}
+  defp sized(_w, _h), do: nil
 
   @doc """
   The file for a hash made at most `side` pixels wide, kept beside the

@@ -574,7 +574,25 @@ defmodule LoopyardWeb.Chat do
   # goes on patches around it: without one, every new step took the picture
   # out and put a fresh one in, which loaded again (a flicker on a phone).
   defp images(assigns) do
-    images = Enum.uniq_by(assigns.images, & &1.sha)
+    agent =
+      case assigns.base do
+        "/agents/" <> id -> if Loopyard.id?(id), do: id
+        _ -> nil
+      end
+
+    images =
+      assigns.images
+      |> Enum.uniq_by(& &1.sha)
+      |> Enum.map(fn image ->
+        size =
+          case image do
+            %{width: w, height: h} when is_integer(w) and is_integer(h) -> {w, h}
+            _ -> agent && Loopyard.Artifacts.dimensions(agent, image.sha)
+          end
+
+        Map.put(image, :size, size)
+      end)
+
     assigns = assign(assigns, images: images, grid: match?([_, _ | _], images))
 
     ~H"""
@@ -597,6 +615,9 @@ defmodule LoopyardWeb.Chat do
           srcset={Hyperkit.Images.srcset("#{@base}/artifacts/#{image.sha}")}
           sizes={if @grid, do: "8rem", else: "(max-width: 767px) 100vw, 28rem"}
           alt="Image from the conversation"
+          width={image.size && elem(image.size, 0)}
+          height={image.size && elem(image.size, 1)}
+          style={!@grid && room(image.size)}
           loading="lazy"
           decoding="async"
           class={
@@ -604,7 +625,11 @@ defmodule LoopyardWeb.Chat do
               # The picture is the link: held, it previews where it opens, and
               # words in it are not picked up as text to select.
               "select-none rounded-lg ring-1 ring-black/10 dark:ring-white/10",
-              if(@grid, do: "h-full w-full object-cover", else: "max-h-80 w-auto max-w-full")
+              cond do
+                @grid -> "h-full w-full object-cover"
+                image.size -> "h-auto max-w-full"
+                true -> "max-h-80 w-auto max-w-full"
+              end
             ]
           }
         />
@@ -612,6 +637,15 @@ defmodule LoopyardWeb.Chat do
     </div>
     """
   end
+
+  # The room a lone picture takes before it has loaded, so the conversation
+  # under it does not jump as it comes: its own shape, as wide as it is
+  # drawn (the column, 28rem, or what keeps it 20rem tall), never wider
+  # than the picture is.
+  defp room({w, h}),
+    do: "aspect-ratio: #{w} / #{h}; width: min(100%, 28rem, #{w}px, calc(20rem * #{w} / #{h}))"
+
+  defp room(_size), do: nil
 
   # --- steps: one row shape for all of them ---
   #

@@ -1057,6 +1057,10 @@ defmodule LoopyardWeb.PagesTest do
                render(view)
              )
 
+    # Its room is kept before it loads, so nothing under it jumps.
+    assert render(view) =~ ~s|width="1" height="1"|
+    assert render(view) =~ "aspect-ratio: 1 / 1"
+
     image = get(conn, path)
     assert image.status == 200
     assert get_resp_header(image, "content-type") == ["image/png"]

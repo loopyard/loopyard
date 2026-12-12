@@ -928,7 +928,12 @@ defmodule Loopyard.Claude.Reader do
   defp images(content) when is_list(content) do
     for %{"type" => "image", "source" => %{"type" => "artifact", "sha" => sha} = source} <-
           content,
-        do: %{sha: sha, media_type: source["media_type"]}
+        do: %{
+          sha: sha,
+          media_type: source["media_type"],
+          width: source["width"],
+          height: source["height"]
+        }
   end
 
   defp images(_), do: []
