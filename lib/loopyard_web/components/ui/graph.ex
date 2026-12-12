@@ -72,18 +72,17 @@ defmodule LoopyardWeb.UI.Graph do
   attr :rest, :global
 
   @doc """
-  Readings over time, newest at the left: a bar each, side by side a hair apart, as many as are
-  given across whatever width there is, each rising from the baseline as
-  far as its reading. A bar with nothing is a stub in the track's shade.
+  Readings over time, oldest at the left and now at the right, as every
+  spark line and chart reads: a bar each, side by side a hair apart, as
+  many as are given across whatever width there is, each rising from the
+  baseline as far as its reading. A bar with nothing is a stub in the
+  track's shade.
   """
   def spark(assigns) do
-    # Given oldest first, drawn newest first: a spark stands beside words,
-    # and what is happening now reads first, beside them, the past trailing
-    # off to the right.
-    bars =
-      assigns.bars
-      |> Enum.map(fn b -> if is_map(b), do: b, else: %{h: b, title: nil} end)
-      |> Enum.reverse()
+    # Not reversed to read "newest first" beside words (tried Dec 10 2026):
+    # time runs left to right in every chart people know, and the axis
+    # labels ("7 days ago", "Now") say so.
+    bars = Enum.map(assigns.bars, fn b -> if is_map(b), do: b, else: %{h: b, title: nil} end)
 
     assigns = assign(assigns, bars: bars, count: length(bars))
 
@@ -100,13 +99,13 @@ defmodule LoopyardWeb.UI.Graph do
         title={bar.title}
         class={[
           "min-w-0 flex-1 rounded-[1px]",
-          if((bar.h || 0) > 0 or (@live and i == 0),
+          if((bar.h || 0) > 0 or (@live and i == @count - 1),
             do: ink(@tone, @look),
             else: "bg-black/10 dark:bg-white/15"
           ),
-          (@live and i == 0) && "activity-now"
+          (@live and i == @count - 1) && "activity-now"
         ]}
-        style={"height: max(#{if @live and i == 0, do: "30%", else: "2px"}, #{Float.round(min(max((bar.h || 0) * 1.0, 0.0), 1.0) * 100, 1)}%)"}
+        style={"height: max(#{if @live and i == @count - 1, do: "30%", else: "2px"}, #{Float.round(min(max((bar.h || 0) * 1.0, 0.0), 1.0) * 100, 1)}%)"}
       ></span>
     </span>
     """
@@ -155,15 +154,15 @@ defmodule LoopyardWeb.UI.Graph do
   attr :on_colour, :boolean, default: false, doc: "drawn on a coloured card: white shades"
 
   @doc """
-  All the inference at once: a bar for each stretch of time, newest at the
-  left as `spark/1` draws, each stacked from every account's share in its
+  All the inference at once: a bar for each stretch of time, now at the
+  right as `spark/1` draws, each stacked from every account's share in its
   own shade, all against the busiest stretch. Nothing moves on its own.
   """
   def stack_spark(assigns) do
     columns =
       case assigns.series do
         [] -> []
-        series -> series |> Enum.zip() |> Enum.map(&Tuple.to_list/1) |> Enum.reverse()
+        series -> series |> Enum.zip() |> Enum.map(&Tuple.to_list/1)
       end
 
     peak = columns |> Enum.map(&Enum.sum/1) |> Enum.max(fn -> 0 end)
