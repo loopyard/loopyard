@@ -15,6 +15,9 @@ defmodule Loopyard.Claude do
   # Handing something to another session (SendMessage) always stops for the
   # person: it shows them what goes and to whom, and nothing is sent until
   # they say so. An `ask` rule holds in every permission mode, bypass too.
+  # The rule cannot tell whom a message is for, so it also stops an agent
+  # talking to the sub-agents it started itself: `own?/1` tells those apart,
+  # and they are answered without the person.
   @base ~w(-p --input-format stream-json --output-format stream-json --verbose
            --include-partial-messages --forward-subagent-text --permission-prompt-tool stdio
            --settings {"permissions":{"ask":["SendMessage"]}})
@@ -248,6 +251,17 @@ defmodule Loopyard.Claude do
        "request" => Map.put(fields, "subtype", subtype)
      }}
   end
+
+  @doc """
+  Whether what the CLI asks about is a message that stays inside this agent:
+  to a sub-agent it started (`"agent"`) or from one back to it (`"main"`).
+  Anything else SendMessage reaches (a name, another session's socket, a kind
+  not seen yet) leaves the agent, and is the person's to decide.
+  """
+  def own?(%{"tool_name" => "SendMessage", "input" => %{"recipient_kind" => kind}}),
+    do: kind in ["agent", "main"]
+
+  def own?(_request), do: false
 
   @doc "Let a tool call the CLI asked about go ahead, with this input."
   def allow(request_id, input),

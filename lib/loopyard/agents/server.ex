@@ -971,6 +971,20 @@ defmodule Loopyard.Agents.Server do
        when tool != "AskUserQuestion",
        do: tell(state, Claude.allow(rid, request["input"] || %{}))
 
+  # A message to a sub-agent this agent started never leaves it, so the rule
+  # that stops every SendMessage (`Loopyard.Claude`) is answered here.
+  defp pass_safety_check(state, %{
+         "m" => %{
+           "type" => "control_request",
+           "request_id" => rid,
+           "request" => %{"subtype" => "can_use_tool"} = request
+         }
+       }) do
+    if Claude.own?(request),
+      do: tell(state, Claude.allow(rid, request["input"] || %{})),
+      else: state
+  end
+
   defp pass_safety_check(state, _entry), do: state
 
   defp tell(state, message) do

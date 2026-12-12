@@ -107,6 +107,10 @@ while IFS= read -r line; do
           busy=1
           printf '{"type":"assistant","message":{"id":"msg_%s_%s","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"SendMessage","input":{"to":"remote-access","message":"Two ideas from the person.\\nKeep the hosts in iCloud Keychain."}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
           printf '{"type":"control_request","request_id":"ask_%s_%s","request":{"subtype":"can_use_tool","tool_name":"SendMessage","input":{"to":"remote-access","message":"Two ideas from the person.\\nKeep the hosts in iCloud Keychain."},"decision_reason_type":"rule","tool_use_id":"tool_%s_%s"}}\n' "$$" "$turn" "$$" "$turn" ;;
+        ownagent*)
+          busy=1
+          printf '{"type":"assistant","message":{"id":"msg_%s_%s","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"SendMessage","input":{"to":"a76dca50c5c34e416","recipient_kind":"agent","message":"Carry on."}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
+          printf '{"type":"control_request","request_id":"ask_%s_%s","request":{"subtype":"can_use_tool","tool_name":"SendMessage","input":{"to":"a76dca50c5c34e416","recipient_kind":"agent","message":"Carry on."},"decision_reason_type":"rule","tool_use_id":"tool_%s_%s"}}\n' "$$" "$turn" "$$" "$turn" ;;
         risky*)
           busy=1
           printf '{"type":"assistant","message":{"id":"msg_%s_%s","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"Bash","input":{"command":"rm -f $D/*"}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"

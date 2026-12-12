@@ -203,6 +203,14 @@ defmodule Loopyard.AgentsTest do
              items(agent.id, :permission)
   end
 
+  test "a message to the agent's own sub-agent goes without asking anyone", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "ownagent, carry on")
+
+    eventually(fn -> "you answered" in said(agent.id) end, "Claude allowed")
+    assert [] = items(agent.id, :permission)
+  end
+
   test "a screenshot Claude reads becomes an image in the conversation", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "shot please")

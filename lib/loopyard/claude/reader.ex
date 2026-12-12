@@ -533,6 +533,23 @@ defmodule Loopyard.Claude.Reader do
          "request_id" => rid,
          "request" => %{"subtype" => "can_use_tool"} = request
        }) do
+    # A message to its own sub-agent is not a question for anyone: the
+    # agent's server answers it, and no card is made.
+    if Loopyard.Claude.own?(request), do: {r, []}, else: asked(r, rid, request)
+  end
+
+  defp out(r, %{"type" => "control_request", "request_id" => rid}), do: {r, [{:unsupported, rid}]}
+
+  defp out(r, %{"type" => "control_cancel_request", "request_id" => rid}),
+    do:
+      {%{r | asks: MapSet.delete(r.asks, rid)}, [{:patch, "ask:" <> rid, %{status: :cancelled}}]}
+
+  defp out(r, %{"type" => "control_response", "response" => %{"request_id" => rid} = response}),
+    do: {r, [{:response, rid, response["subtype"], response["response"] || %{}}]}
+
+  defp out(r, _other), do: {r, []}
+
+  defp asked(r, rid, request) do
     input = request["input"] || %{}
 
     item =
@@ -566,17 +583,6 @@ defmodule Loopyard.Claude.Reader do
 
     {%{r | asks: MapSet.put(r.asks, rid)}, [{:put, item}, {:ask, rid}]}
   end
-
-  defp out(r, %{"type" => "control_request", "request_id" => rid}), do: {r, [{:unsupported, rid}]}
-
-  defp out(r, %{"type" => "control_cancel_request", "request_id" => rid}),
-    do:
-      {%{r | asks: MapSet.delete(r.asks, rid)}, [{:patch, "ask:" <> rid, %{status: :cancelled}}]}
-
-  defp out(r, %{"type" => "control_response", "response" => %{"request_id" => rid} = response}),
-    do: {r, [{:response, rid, response["subtype"], response["response"] || %{}}]}
-
-  defp out(r, _other), do: {r, []}
 
   # One block of an assistant message. Claude prints a message one finished
   # block per line, in order, so the block's place in the message is how its
