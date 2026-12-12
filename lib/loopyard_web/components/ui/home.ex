@@ -680,11 +680,18 @@ defmodule LoopyardWeb.UI.Home do
           class={if(@tone, do: ["stroke-current", tone_class(@tone)], else: stroke_shade(@shade))}
         />
       </svg>
+      <%!-- The sign smaller than the figure, and three figures (100)
+      a size down, so the most there can be still fits a phone's ring. --%>
       <span class={[
-        "absolute inset-0 flex items-center justify-center text-lead font-semibold tabular-nums",
+        "absolute inset-0 flex items-center justify-center font-semibold tabular-nums",
+        if(@used && String.length(percent_text(@used)) > 2, do: "text-body", else: "text-lead"),
         @tone && tone_class(@tone)
       ]}>
-        {if @used, do: "#{percent_text(@used)}%", else: "–"}
+        <%= if @used do %>
+          <span>{percent_text(@used)}<span class="text-meta">%</span></span>
+        <% else %>
+          –
+        <% end %>
       </span>
     </span>
     """
