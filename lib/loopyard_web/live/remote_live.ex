@@ -614,13 +614,17 @@ defmodule LoopyardWeb.RemoteLive do
           "mt-5 h-0.5 min-w-4 flex-1 rounded-full",
           if(@through?, do: @lit, else: "bg-black/10 dark:bg-white/15")
         ]}></span>
-        <.place label="The relay" sub={@relay} on={@through? or @stage == :on}>
+        <.place label="The relay" sub={@relay} on={@through?}>
           <circle cx="20" cy="20" r="12" />
           <path d="M8 20h24M20 8c4 3.5 4 20.5 0 24M20 8c-4 3.5-4 20.5 0 24" />
         </.place>
         <span class={[
           "mt-5 h-0.5 min-w-4 flex-1 rounded-full",
-          if(@through?, do: @lit, else: @relay_line)
+          cond do
+            @through? -> @lit
+            @stage in [:connecting, :trouble] -> @relay_line
+            true -> "bg-black/10 dark:bg-white/15"
+          end
         ]}></span>
         <.place label={@name} sub="runs Loopyard">
           <rect x="6" y="5" width="28" height="17" rx="3" />
@@ -658,7 +662,7 @@ defmodule LoopyardWeb.RemoteLive do
     ~H"""
     <div class={["w-24 flex-none text-center md:w-32", !@on && "opacity-50"]}>
       <svg
-        class={["mx-auto h-10 w-10", tone_class(:live)]}
+        class={["mx-auto h-10 w-10", if(@on, do: tone_class(:live), else: quiet_class())]}
         viewBox="0 0 40 40"
         fill="none"
         stroke="currentColor"
