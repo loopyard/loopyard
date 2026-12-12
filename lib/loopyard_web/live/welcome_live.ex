@@ -173,7 +173,7 @@ defmodule LoopyardWeb.WelcomeLive do
         <.note class="pt-6" small quiet>
           Lost the link? Run this on the computer Loopyard runs on:
         </.note>
-        <.code text={Loopyard.CLI.command("open")} class="mt-2" />
+        <.code copy text={Loopyard.CLI.command("open")} class="mt-2" />
       </div>
 
       <div :if={@state == :browser} id="welcome-browser">
@@ -291,7 +291,7 @@ defmodule LoopyardWeb.WelcomeLive do
           <p class="text-body">
             You're on the computer Loopyard runs on. Paste this into Terminal. It opens Loopyard here, signed in.
           </p>
-          <.code text={Loopyard.CLI.command("open")} class="mt-3" />
+          <.code copy text={Loopyard.CLI.command("open")} class="mt-3" />
         </div>
 
         <%!-- The code: for someone signed in on another device to type. --%>

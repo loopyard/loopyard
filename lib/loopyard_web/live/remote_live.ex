@@ -4,16 +4,18 @@ defmodule LoopyardWeb.RemoteLive do
   app, through a relay that carries the connection and cannot read it
   (`Loopyard.Remote`).
 
-  It is a switch and how it stands, as it changes: off, connecting, on, or
-  what the relay said when it would not have it and what to do then. Once
-  it is on, a device is added the way any device is (`LoopyardWeb.AddDeviceLive`),
-  whose link for the app goes through the relay. An app already signed in
-  on this network switches to the relay's address with one tap. A browser
-  cannot check this Loopyard's key, so the relay carries none.
+  It leads with the device in hand: a picture of how it reaches this
+  Loopyard right now, direct or through the relay, and whether the relay
+  is there. In the app, the say over that: Automatic, Direct only or
+  Always the relay. Then the switch and how it stands: off, connecting,
+  on, or what the relay said when it would not have it and what to do
+  then. Devices are added on their own page (`LoopyardWeb.AddDeviceLive`).
+  A browser cannot check this Loopyard's key, so the relay carries none.
   """
   use LoopyardWeb, :live_view
 
   alias Loopyard.{People, Remote}
+  alias LoopyardWeb.UI.Devices
 
   @impl true
   def mount(_params, session, socket) do
@@ -41,7 +43,8 @@ defmodule LoopyardWeb.RemoteLive do
   def handle_params(_params, uri, socket), do: {:noreply, assign(socket, here: uri)}
 
   # What tells the app how to reach this Loopyard from now on: by itself
-  # (direct on its own network, the relay elsewhere) or always the relay.
+  # (direct on its own network, the relay elsewhere), only ever direct, or
+  # always the relay.
   # The app keeps the choice, looks for the way at once, and comes back to
   # this page. It needs nothing from here but the word: it already knows
   # this server's addresses and key.
@@ -257,6 +260,8 @@ defmodule LoopyardWeb.RemoteLive do
         <.way
           stage={@stage}
           name={@name}
+          through?={@through?}
+          device={assigns[:device]}
           relay={if @config, do: host(@config), else: "Loopyard's relay"}
         />
 
@@ -331,7 +336,7 @@ defmodule LoopyardWeb.RemoteLive do
         >
           <% {kind, _title, line} = why(@status.error, Remote.gateway?(@config)) %>
           <p id="remote-error">{line}</p>
-          <.code :if={kind == :waiting} id="remote-key" text={Loopyard.ServerKey.pin()} />
+          <.code :if={kind == :waiting} copy id="remote-key" text={Loopyard.ServerKey.pin()} />
           <p :if={kind in [:away, :waiting]}>
             Nothing to do here: it keeps trying, and connects by itself.
           </p>
@@ -366,69 +371,57 @@ defmodule LoopyardWeb.RemoteLive do
             <p>
               The App Store has nothing to offer here yet. To ask for a place, send this key to support@loopyard.ai:
             </p>
-            <.code id="remote-key" text={Loopyard.ServerKey.pin()} />
+            <.code copy id="remote-key" text={Loopyard.ServerKey.pin()} />
           </div>
           <p :if={kind == :name}>Turn it off below, then turn it on again with another.</p>
         </Flow.problem>
 
-        <%!-- On: how the device in hand is reaching it right now, and, in
-        the app away from this computer, the say over it. --%>
-        <section :if={@stage == :on} id="remote-this">
-          <h2 :if={@app?} class="text-title font-semibold">This device</h2>
-          <p id="remote-reach" class={["text-lead font-semibold", @app? && "pt-1"]}>
-            {if @through?, do: "Relay", else: "Direct"}
-          </p>
-          <p class={["text-body", quiet_class()]}>
-            {if @through?,
-              do: "It is reaching #{@name} through the relay.",
-              else: "It is reaching #{@name} directly, on its own network."}
-          </p>
-          <div :if={@app? and @route != nil} id="remote-route" class="pt-4">
-            <div class="flex flex-wrap gap-3">
-              <a
-                id="remote-route-auto"
-                href={route("auto", @here)}
-                aria-current={@route != "relay" && "true"}
-                class={button_class(if(@route == "relay", do: :plain, else: :primary))}
-              >
-                Automatic
-              </a>
-              <a
-                id="remote-route-relay"
-                href={route("relay", @here)}
-                aria-current={@route == "relay" && "true"}
-                class={button_class(if(@route == "relay", do: :primary, else: :plain))}
-              >
-                Always the relay
-              </a>
-            </div>
-            <p class={["pt-3 text-meta", quiet_class()]}>
-              Automatic is direct on {@name}'s network and the relay everywhere else. It looks again each time the app is opened.
-            </p>
-          </div>
-        </section>
-
-        <%!-- On: what is left is adding devices, which is one page's job. --%>
-        <div :if={@stage == :on} id="remote-on-state">
-          <div id="remote-next">
-            <h2 class="text-title font-semibold">
-              {if @app?, do: "Add another device", else: "Next: add a device"}
-            </h2>
-            <p class={["pt-1 text-body", quiet_class()]}>
-              Any iPhone, iPad or Mac with the Loopyard app can now reach {@name} from anywhere. Adding one takes a minute.
-            </p>
-            <.link
-              id="remote-add"
-              navigate={~p"/people/devices/new"}
-              class={[button_class(if(@app?, do: :plain, else: :primary)), "mt-4"]}
+        <%!-- In the app, which way this device takes: by itself, only ever
+        direct, or always the relay. An app that does not say it knows of
+        the choice is not offered it. --%>
+        <section :if={@stage == :on and @app? and @route != nil} id="remote-route">
+          <h2 class="pb-3 text-lead font-semibold">This device connects</h2>
+          <div
+            role="group"
+            aria-label="How this device connects"
+            class={["grid grid-cols-3 gap-1 rounded-xl p-1", inset_class()]}
+          >
+            <a
+              :for={
+                {mode, label} <- [
+                  {"auto", "Automatic"},
+                  {"direct", "Direct only"},
+                  {"relay", "Relay only"}
+                ]
+              }
+              id={"remote-route-" <> mode}
+              href={route(mode, @here)}
+              aria-current={
+                (@route == mode or (mode == "auto" and @route not in ["direct", "relay"])) && "true"
+              }
+              class={[
+                "focus-ring flex min-h-10 items-center justify-center rounded-lg px-2 text-center text-meta font-semibold",
+                "aria-[current]:bg-white aria-[current]:shadow-sm dark:aria-[current]:bg-white/15",
+                quiet_class(),
+                "aria-[current]:text-neutral-900 dark:aria-[current]:text-neutral-100"
+              ]}
             >
-              Add a device
-            </.link>
-            <p :if={!@app?} id="remote-already" class={["pt-4 text-meta", quiet_class()]}>
-              Already use the app at home? It finds the relay by itself when it is away.
-            </p>
+              {label}
+            </a>
           </div>
-        </div>
+          <p id="remote-route-said" class={["pt-3 text-meta", quiet_class()]}>
+            {case @route do
+              "direct" ->
+                "Never through the relay. Away from #{@name}'s network it cannot connect, and says the relay is there."
+
+              "relay" ->
+                "Always through the relay, even on #{@name}'s network."
+
+              _ ->
+                "Direct on #{@name}'s network, the relay everywhere else. It looks again each time the app is opened."
+            end}
+          </p>
+        </section>
 
         <%!-- The other way: a browser. Not offered yet. --%>
         <section
@@ -585,23 +578,33 @@ defmodule LoopyardWeb.RemoteLive do
   attr :stage, :atom, required: true
   attr :name, :string, required: true
   attr :relay, :string, required: true
+  attr :through?, :boolean, default: false
+  attr :device, :any, default: nil
 
-  # The picture: your devices, the relay, this Loopyard, and whether the line
-  # between them is there. It is the page's status too, so it is said to a
-  # reader in words.
+  # The picture: the device in hand, the relay, this Loopyard, and the way
+  # between them now. Direct, an arc goes over the relay from the device to
+  # Loopyard; through the relay, the line runs through it. The relay's own
+  # line to Loopyard says whether it is there: lit on, grey off. It is the
+  # page's status too, so it is said to a reader in words.
   defp way(assigns) do
+    relay_said =
+      case assigns.stage do
+        :off -> "Relay off"
+        :connecting -> "Relay connecting"
+        :trouble -> "Relay not connected"
+        :on -> if(assigns.through?, do: "End-to-end encrypted", else: "Relay on, standing by")
+      end
+
     assigns =
       assign(assigns,
-        said:
+        what: if(assigns.device, do: Devices.what(assigns.device), else: "This device"),
+        icon: if(assigns.device, do: Devices.icon(assigns.device), else: :laptop),
+        said: if(assigns.through?, do: "Through the relay", else: "Direct"),
+        relay_said: relay_said,
+        lit: "bg-brand-moss dark:bg-brand-moss-bright",
+        relay_line:
           case assigns.stage do
-            :off -> "Off. Your devices reach #{assigns.name} on its own network only."
-            :connecting -> "Connecting to the relay."
-            :trouble -> "Not connected to the relay."
-            :on -> "On. Your devices reach #{assigns.name} from anywhere."
-          end,
-        line:
-          case assigns.stage do
-            :on -> "bg-brand-moss dark:bg-brand-moss-bright"
+            :on -> "bg-brand-moss/50 dark:bg-brand-moss-bright/50"
             :connecting -> "bg-brand-iris dark:bg-brand-iris-bright"
             :trouble -> "bg-brand-amber dark:bg-brand-amber-bright"
             :off -> "bg-black/15 dark:bg-white/20"
@@ -609,18 +612,31 @@ defmodule LoopyardWeb.RemoteLive do
       )
 
     ~H"""
-    <figure id="remote-way" class={["rounded-xl px-4 py-6", inset_class()]}>
-      <div class="flex items-start" role="img" aria-label={@said}>
-        <.place label="Your devices" sub="anywhere">
-          <rect x="13" y="6" width="14" height="28" rx="3" />
-          <path d="M18 30h4" />
-        </.place>
-        <span class={["mt-5 h-0.5 min-w-4 flex-1 rounded-full", @line]}></span>
-        <.place label="The relay" sub={@relay}>
+    <figure id="remote-way" class={["rounded-2xl px-4 pt-4 pb-6", inset_class()]}>
+      <div class="relative flex items-start pt-8" role="img" aria-label={"#{@said}. #{@relay_said}."}>
+        <span
+          :if={!@through?}
+          id="remote-way-direct"
+          class="absolute inset-x-12 top-1 h-6 rounded-t-[2rem] border-2 border-b-0 border-brand-moss md:inset-x-16 dark:border-brand-moss-bright"
+          aria-hidden="true"
+        ></span>
+        <div class="w-24 flex-none text-center md:w-32">
+          <.line_icon name={@icon} class={["mx-auto h-10 w-10", tone_class(:good)]} weight="1.5" />
+          <p class="truncate pt-2 text-meta font-semibold">{@what}</p>
+          <p class={["truncate text-meta", tone_class(:good)]}>This device</p>
+        </div>
+        <span class={[
+          "mt-5 h-0.5 min-w-4 flex-1 rounded-full",
+          if(@through?, do: @lit, else: "bg-black/10 dark:bg-white/15")
+        ]}></span>
+        <.place label="The relay" sub={@relay} on={@through? or @stage == :on}>
           <circle cx="20" cy="20" r="12" />
           <path d="M8 20h24M20 8c4 3.5 4 20.5 0 24M20 8c-4 3.5-4 20.5 0 24" />
         </.place>
-        <span class={["mt-5 h-0.5 min-w-4 flex-1 rounded-full", @line]}></span>
+        <span class={[
+          "mt-5 h-0.5 min-w-4 flex-1 rounded-full",
+          if(@through?, do: @lit, else: @relay_line)
+        ]}></span>
         <.place label={@name} sub="runs Loopyard">
           <rect x="6" y="5" width="28" height="17" rx="3" />
           <path d="M20 22v4" />
@@ -628,16 +644,21 @@ defmodule LoopyardWeb.RemoteLive do
           <path d="M11 31h.5M15 31h.5M24 31h6" />
         </.place>
       </div>
-      <figcaption
-        id="remote-said"
-        class={[
-          "pt-4 text-center text-meta font-semibold",
-          @stage == :on && tone_class(:good),
-          @stage == :trouble && tone_class(:warn),
-          @stage in [:off, :connecting] && quiet_class()
-        ]}
-      >
-        {@said}
+      <figcaption id="remote-said" class="flex flex-col items-center gap-0.5 pt-5 text-center">
+        <span class={["flex items-center gap-1.5 text-lead font-semibold", tone_class(:good)]}>
+          <.line_icon :if={@through?} name={:lock} class="h-5 w-5" weight="1.8" />
+          {@said}
+        </span>
+        <span
+          id="remote-relay-said"
+          class={[
+            "text-meta",
+            @stage == :trouble && tone_class(:warn),
+            @stage != :trouble && quiet_class()
+          ]}
+        >
+          {@relay_said}
+        </span>
       </figcaption>
     </figure>
     """
@@ -645,11 +666,12 @@ defmodule LoopyardWeb.RemoteLive do
 
   attr :label, :string, required: true
   attr :sub, :string, required: true
+  attr :on, :boolean, default: true
   slot :inner_block, required: true
 
   defp place(assigns) do
     ~H"""
-    <div class="w-24 flex-none text-center md:w-32">
+    <div class={["w-24 flex-none text-center md:w-32", !@on && "opacity-50"]}>
       <svg
         class={["mx-auto h-10 w-10", tone_class(:live)]}
         viewBox="0 0 40 40"

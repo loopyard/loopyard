@@ -416,7 +416,7 @@ defmodule LoopyardWeb.MachinesLive do
       <:side :if={@m && !@m.machine.local}>
         <.section label="This machine" gutter>
           <.note>To update it, run this there. It keeps the token it has:</.note>
-          <.code text={join_command(@address, @m.machine.name)} />
+          <.code copy text={join_command(@address, @m.machine.name)} />
           <.note small>Set it up again from nothing, or moved it to new hardware?</.note>
           <.button phx-click="rejoin" phx-value-id={@m.machine.id}>Make a new join line</.button>
           <.code
@@ -471,7 +471,7 @@ defmodule LoopyardWeb.MachinesLive do
         <p class="text-body">
           Run this on that machine. It works out what the machine is, fetches Loopyard from here and starts its runner:
         </p>
-        <.code id="join-line" text={join_command(@address, @made.name, @made.code)} />
+        <.code copy id="join-line" text={join_command(@address, @made.name, @made.code)} />
         <.note :if={!@address} small>
           Loopyard is listening on this machine only, so no other machine can reach it yet.
           Start it with --lan, then come back for the line: it will carry the address to use.

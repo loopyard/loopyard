@@ -1,0 +1,180 @@
+defmodule LoopyardWeb.DeviceLive do
+  @moduledoc """
+  One device: what it is, how it reaches this Loopyard, when it was added
+  and last here; and renaming it or signing it out. Its own person sees
+  it, and so does an owner.
+  """
+  use LoopyardWeb, :live_view
+
+  alias Loopyard.People
+  alias LoopyardWeb.UI.Devices
+
+  @impl true
+  def mount(_params, _session, socket) do
+    if connected?(socket), do: People.subscribe()
+
+    {:ok,
+     assign(socket,
+       owner?: People.owner?(socket.assigns.person),
+       through?: LoopyardWeb.Remote.relayed?(socket),
+       shown: nil,
+       renaming?: false
+     )}
+  end
+
+  @impl true
+  def handle_params(%{"id" => id}, _uri, socket), do: {:noreply, load(socket, id)}
+
+  defp load(socket, id) do
+    device = People.device(id)
+
+    if device && (device.person_id == socket.assigns.person.id or socket.assigns.owner?) do
+      here? = socket.assigns.device && socket.assigns.device.id == device.id
+      owner = People.get(device.person_id)
+
+      assign(socket,
+        shown: device,
+        here?: here?,
+        whose: owner && owner.id != socket.assigns.person.id && owner,
+        page_title: device.name
+      )
+    else
+      socket
+      |> put_flash(:error, "That device is signed out.")
+      |> push_navigate(to: ~p"/devices")
+    end
+  end
+
+  @impl true
+  def handle_info({:people, :changed}, socket),
+    do: {:noreply, load(socket, socket.assigns.shown.id)}
+
+  def handle_info(_other, socket), do: {:noreply, socket}
+
+  @impl true
+  def handle_event("rename", _params, socket), do: {:noreply, assign(socket, renaming?: true)}
+  def handle_event("keep", _params, socket), do: {:noreply, assign(socket, renaming?: false)}
+
+  def handle_event("save", %{"name" => name}, socket) do
+    case People.rename_device(socket.assigns.shown.id, name) do
+      {:ok, _} -> {:noreply, socket |> assign(renaming?: false) |> load(socket.assigns.shown.id)}
+      :error -> {:noreply, put_flash(socket, :error, "Give it a name.")}
+    end
+  end
+
+  def handle_event("sign_out", _params, socket) do
+    if not socket.assigns.here?, do: People.remove_device(socket.assigns.shown.id)
+    {:noreply, push_navigate(socket, to: ~p"/devices")}
+  end
+
+  # How this device reaches Loopyard: the one in hand by how this page
+  # came; any other by how it last did.
+  defp route(%{here?: true, through?: true}), do: {:relay, "Through the relay"}
+  defp route(%{here?: true, shown: shown}), do: Devices.route(shown) || {:direct, "Direct"}
+  defp route(%{shown: shown}), do: Devices.route(shown)
+
+  @impl true
+  def render(assigns) do
+    assigns = assign(assigns, route: assigns.shown && route(assigns))
+
+    ~H"""
+    <.shell
+      active={:devices}
+      socket={@socket}
+      me={assigns[:me]}
+      flash={@flash}
+      title={@shown && Devices.what(@shown)}
+      back={~p"/devices"}
+      back_label="Devices"
+      narrow
+    >
+      <div :if={@shown}>
+        <div id="device-face" class="flex items-center gap-4 px-3 pb-2">
+          <span class={[
+            "flex h-20 w-20 flex-none items-center justify-center rounded-2xl",
+            inset_class()
+          ]}>
+            <.line_icon name={Devices.icon(@shown)} class="h-12 w-12" weight="1.2" />
+          </span>
+          <div class="min-w-0">
+            <p class="truncate text-lead font-semibold">{@shown.name}</p>
+            <p :if={@here?} class={["text-meta", tone_class(:good)]}>This device</p>
+            <p :if={@whose} class={["text-meta", quiet_class()]}>{@whose.name}'s</p>
+          </div>
+        </div>
+
+        <form
+          :if={@renaming?}
+          id="device-rename"
+          phx-submit="save"
+          class="flex flex-wrap gap-3 px-3 pt-6"
+        >
+          <input
+            type="text"
+            name="name"
+            value={@shown.name}
+            maxlength="40"
+            autofocus
+            aria-label="Name"
+            class="focus-ring min-w-0 flex-1 rounded-lg border border-black/15 bg-transparent px-3 py-2 text-body dark:border-white/15"
+          />
+          <.button type="submit" kind={:primary}>Save</.button>
+          <.button type="button" kind={:plain} phx-click="keep">Cancel</.button>
+        </form>
+
+        <.section id="device-connection" label="Connection">
+          <.rows>
+            <.row>
+              <span class="flex items-center gap-2">
+                <.line_icon :if={@route && elem(@route, 0) == :relay} name={:lock} class="h-4 w-4" />
+                {if @here?, do: "Now", else: "Last"}
+              </span>
+              <:trail>{(@route && elem(@route, 1)) || "Not yet"}</:trail>
+            </.row>
+            <.row :if={@shown.last_ip && @shown.last_ip != "relay"}>
+              Address
+              <:trail><span class="literal text-meta">{@shown.last_ip}</span></:trail>
+            </.row>
+            <.row :if={Devices.uses(@shown)}>
+              Signed in with
+              <:trail>{Devices.uses(@shown)}</:trail>
+            </.row>
+          </.rows>
+        </.section>
+
+        <.section id="device-when" label="Activity">
+          <.rows>
+            <.row>
+              Added
+              <:trail>{Devices.day(@shown.created_at)}</:trail>
+            </.row>
+            <.row>
+              Last active
+              <:trail>{if @here?, do: "Now", else: Devices.seen(@shown.last_seen_at)}</:trail>
+            </.row>
+          </.rows>
+        </.section>
+
+        <div class="flex flex-wrap gap-3 px-3 pt-8">
+          <.button :if={not @renaming?} id="device-rename-start" kind={:plain} phx-click="rename">
+            Rename
+          </.button>
+          <form :if={@here?} id="signout" method="post" action={~p"/signout"}>
+            <input type="hidden" name="_csrf_token" value={Plug.CSRFProtection.get_csrf_token()} />
+            <.button type="submit" kind={:danger}>Sign out</.button>
+          </form>
+          <.button
+            :if={not @here?}
+            id="device-sign-out"
+            kind={:danger}
+            phx-click="sign_out"
+            data-confirm={"Sign out #{@shown.name}? Whatever it has open closes."}
+          >
+            Sign out
+          </.button>
+        </div>
+      </div>
+    </.shell>
+    """
+  end
+end

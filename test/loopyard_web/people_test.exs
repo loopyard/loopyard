@@ -274,7 +274,7 @@ defmodule LoopyardWeb.PeopleTest do
       [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(waiting))
 
       # The code is typed on Add a device, one of the ways in there.
-      {:ok, people, _html} = live(conn, "/people/devices/new?with=code")
+      {:ok, people, _html} = live(conn, "/devices/new?with=code")
 
       # A code nobody is showing finds nothing.
       assert people |> form("#check", %{digits: "000 000"}) |> render_submit() =~
@@ -300,9 +300,9 @@ defmodule LoopyardWeb.PeopleTest do
       {:ok, _home, html} = live(conn, "/")
 
       assert html =~ "Use Loopyard on your other devices" and
-               html =~ ~s(href="/people/devices/new")
+               html =~ ~s(href="/devices/new")
 
-      {:ok, people, _html} = live(conn, "/people/devices/new?with=browser")
+      {:ok, people, _html} = live(conn, "/devices/new?with=browser")
       html = render(people)
       assert html =~ ~s(id="made") and html =~ "/join/"
       [_, code] = Regex.run(~r"/join/([A-Za-z0-9_-]{20,})", html)
@@ -340,13 +340,13 @@ defmodule LoopyardWeb.PeopleTest do
     test "adding a device is its own page; scanning its code asks, and only Allow lets it in" do
       {conn, person, _device} = signed_in(unique("Kai"), "member")
       {:ok, me, _html} = live(conn, "/people/me")
-      assert has_element?(me, ~s(a#add-device[href="/people/devices/new"]))
+      assert has_element?(me, ~s(a#add-device[href="/devices/new"]))
 
       # The page starts with the app; a browser is one press away.
-      {:ok, view, _html} = live(conn, "/people/devices/new")
+      {:ok, view, _html} = live(conn, "/devices/new")
       assert has_element?(view, "#add-way", "iPhone, iPad and Mac")
       render_click(view, "with", %{"with" => "browser"})
-      assert_patch(view, "/people/devices/new?with=browser")
+      assert_patch(view, "/devices/new?with=browser")
 
       [_, code] = Regex.run(~r"/join/([\w-]{40,})", view |> element("#made-qr") |> render())
       assert {:ok, %{"kind" => "ask", "person_id" => id}} = Links.peek(code)
@@ -389,7 +389,7 @@ defmodule LoopyardWeb.PeopleTest do
 
     test "a device already signed in that scans the code is said to be, and nothing is asked" do
       {conn, person, _device} = signed_in(unique("Rin"))
-      {:ok, view, _html} = live(conn, "/people/devices/new?with=browser")
+      {:ok, view, _html} = live(conn, "/devices/new?with=browser")
       [_, code] = Regex.run(~r"/join/([\w-]{40,})", view |> element("#made-qr") |> render())
       refute render(view) =~ "made-link"
       refute render(view) =~ ~s(phx-click="pick")
@@ -404,13 +404,29 @@ defmodule LoopyardWeb.PeopleTest do
       phone_conn = Plug.Test.init_test_session(build_conn(), %{"device" => secret})
       {:ok, on_phone, _html} = live(phone_conn, "/fleet")
 
-      # Your own page lists your devices, each with a way to sign it out.
+      # Your own page lists your devices, each opening to itself, where it
+      # is renamed or signed out.
       {:ok, list, _html} = live(conn, "/people")
       assert has_element?(list, ~s(#people-list a[href="/people/me"]), person.name)
       {:ok, view, _html} = live(conn, "/people/me")
-      assert render(view) =~ ~s(phx-value-id="#{phone.id}")
-      assert has_element?(view, ~s(a#add-device[href="/people/devices/new"]))
-      render_click(view, "remove_device", %{"id" => phone.id})
+      assert has_element?(view, ~s(#device-#{phone.id}[href="/devices/#{phone.id}"]))
+      assert has_element?(view, ~s(a#add-device[href="/devices/new"]))
+
+      {:ok, list, _html} = live(conn, "/devices")
+      assert has_element?(list, ~s(#device-#{phone.id} a[href="/devices/#{phone.id}"]))
+
+      {:ok, page, _html} = live(conn, "/devices/#{phone.id}")
+      assert has_element?(page, "#device-when", "Added")
+      render_click(page, "rename", %{})
+      page |> form("#device-rename", %{"name" => "Kitchen iPad"}) |> render_submit()
+      assert People.device(phone.id).name == "Kitchen iPad"
+      assert render(page) =~ "Kitchen iPad"
+
+      # Someone else's device is not yours to see.
+      {other, _p, _d} = signed_in(unique("Other"), "member")
+      assert {:error, {:live_redirect, %{to: "/devices"}}} = live(other, "/devices/#{phone.id}")
+
+      render_click(page, "sign_out", %{})
 
       # Its open page goes to the sign-in page, which says what happened.
       assert_redirect(on_phone, "/welcome?signed_out=1")
@@ -495,19 +511,19 @@ defmodule LoopyardWeb.PeopleTest do
     conn = Plug.Test.init_test_session(build_conn(), %{"device" => secret})
 
     for {from, said} <- [
-          {"relay", " · through remote access"},
-          {"127.0.0.1", " · on this computer"},
-          {"10.0.1.35", " · on your network, 10.0.1.35"},
-          {"100.100.1.2", " · over Tailscale, 100.100.1.2"},
-          {"203.0.113.9", " · from 203.0.113.9"},
-          {nil, ""}
+          {"relay", {:relay, "Through the relay"}},
+          {"127.0.0.1", {:here, "On this computer"}},
+          {"10.0.1.35", {:direct, "Direct, on your network"}},
+          {"100.100.1.2", {:direct, "Direct, over Tailscale"}},
+          {nil, nil}
         ] do
-      assert LoopyardWeb.PersonLive.where(from) == said
+      assert LoopyardWeb.UI.Devices.route(from) == said
     end
 
-    People.add_device(person, "Mozilla/5.0 (iPhone) LoopyardShell/85", "relay")
-    {:ok, _view, html} = live(conn, "/people/me")
-    assert html =~ "through remote access"
+    {phone, _secret} = People.add_device(person, "Mozilla/5.0 (iPhone) LoopyardShell/85", "relay")
+    {:ok, _view, html} = live(conn, "/devices/#{phone.id}")
+    assert html =~ "Through the relay"
+    assert html =~ "Loopyard app"
 
     # Coming from somewhere new is noted at once, not a minute later.
     People.seen(People.device(mine.id), "relay")

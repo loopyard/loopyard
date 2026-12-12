@@ -198,20 +198,28 @@ defmodule LoopyardWeb.PagesTest do
 
     for {section, to} <- [
           {"home-agents", "/fleet"},
-          {"home-devices", "/people/me"},
+          {"home-devices", "/devices"},
           {"home-people", "/people"}
         ] do
       assert has_element?(home, ~s|##{section} h2 a[href="#{to}"]|)
     end
 
-    # Your own devices lead to your own page, not the list of everyone.
-    assert has_element?(home, ~s|#home-devices a[href="/people/me"]|)
+    # Each of your devices opens to itself; this one says it is.
+    assert has_element?(
+             home,
+             ~s|#home-devices a[href^="/devices/"]:not([href="/devices/new"])|,
+             "This one"
+           )
+
+    assert has_element?(home, "a#home-new-agent[href=\"/agents/new\"]", "Start a new agent")
+    # Remote access says how this device reaches it, under a lock.
+    assert has_element?(home, "#card-reach", "Direct")
     assert has_element?(home, "#home-people", "Invite someone")
 
     # The agents are the last day's work, not a list of them: none yet.
     assert has_element?(home, "#home-agents", "Quiet for the last 24 hours")
     refute has_element?(home, ~s|#home-agents a[href="/agents/#{agent.id}"]|)
-    assert has_element?(home, ~s|#home-devices a[href="/people/devices/new"]|)
+    assert has_element?(home, ~s|#home-devices a[href="/devices/new"]|)
   end
 
   test "each account is a row to scan: its week as a ring, then the agents on it, each opening its conversation",
@@ -403,18 +411,18 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(watch, "[data-shell-sidebar]")
   end
 
-  test "a new agent and a new account open as sheets in the app, on every page of the flow",
+  test "a new agent opens as a sheet in the app; adding an account goes further in",
        %{conn: conn} = ctx do
     {:ok, home, _html} = live(conn, "/")
     assert has_element?(home, ~s|a[href="/agents/new"][data-shell="sheet"]|)
     {:ok, accounts, _html} = live(conn, "/accounts")
-    assert has_element?(accounts, ~s|a[href="/accounts/new"][data-shell="sheet"]|)
+    assert has_element?(accounts, ~s|a[href="/accounts/new"][data-shell="push"]|)
 
     {:ok, new_agent, _html} = live(conn, "/agents/new")
     assert has_element?(new_agent, ~s|[data-shell-present="sheet"]|)
     assert has_element?(new_agent, ~s|a[href="/"][data-shell="dismiss"]|, "Cancel")
     {:ok, new_account, _html} = live(conn, "/accounts/new")
-    assert has_element?(new_account, ~s|[data-shell-present="sheet"]|)
+    refute has_element?(new_account, "[data-shell-present]")
 
     # The pages a flow lands on do not say sheet, which is how the app knows
     # the flow is over.
@@ -506,8 +514,9 @@ defmodule LoopyardWeb.PagesTest do
   test "the ports page says how ports get there, then lists one that opens it; so does its agent's page",
        %{conn: conn} = ctx do
     {:ok, view, html} = live(conn, "/ports")
-    assert html =~ "No ports open yet" and html =~ "Start the dev server and open a port for it."
-    assert html =~ "as open as Loopyard itself"
+    # Shown, not told: the tile one becomes, and a line.
+    assert html =~ "No ports open yet" and html =~ "dev server shows up here"
+    assert has_element?(view, "#ports-empty", "npm run dev")
     assert has_element?(view, ~s|a[href="/ports"]|)
 
     # The runner's side of ports, in this VM like the case's link.

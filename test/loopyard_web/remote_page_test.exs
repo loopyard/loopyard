@@ -75,19 +75,26 @@ defmodule LoopyardWeb.RemotePageTest do
     |> render_submit()
 
     eventually(fn -> Remote.origin() end, "attaching to the relay")
-    eventually(fn -> has_element?(view, "#remote-on-state") end, "the page saying it is on")
-    # The page is the switch and how it stands. The relay's address is not
-    # shown to be opened in a browser, where it is only a warning; what is
-    # left to do is adding a device, which is one page's job.
+
+    eventually(
+      fn -> has_element?(view, "#remote-relay-said", "Relay on") end,
+      "the page saying it is on"
+    )
+
+    # The page is how this device connects and the switch. The relay's
+    # address is not shown to be opened in a browser, where it is only a
+    # warning; adding a device is its own page's job, not this one's.
     refute has_element?(view, "#remote-origin")
     refute render(view) =~ "loopyard://"
-    assert has_element?(view, ~s(#remote-next a#remote-add[href="/people/devices/new"]))
+    refute has_element?(view, ~s(a[href="/devices/new"]))
+    assert has_element?(view, "#remote-said", "Direct")
+    assert has_element?(view, "#remote-way-direct")
     refute render(view) =~ "Connect a phone"
     assert has_element?(view, "#remote-turn-off button")
 
     # Add a device gives the app the relay's address, which works anywhere.
     link = "loopyard://connect?url=https%3A%2F%2Fstudio.localhost%3A#{@public}"
-    {:ok, add, _html} = live(signed_in("owner"), "/people/devices/new")
+    {:ok, add, _html} = live(signed_in("owner"), "/devices/new")
     assert has_element?(add, ~s(#add-app-qr[data-link^="#{link}"] svg))
     assert has_element?(add, ~s(button#add-app-copy[data-text^="#{link}"]))
     refute has_element?(add, "#add-local")
@@ -99,7 +106,7 @@ defmodule LoopyardWeb.RemotePageTest do
       |> Plug.Conn.put_req_header("user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/66")
 
     {:ok, in_app, _html} = live(app, "/remote")
-    assert in_app |> element("#remote-this") |> render() =~ "directly"
+    assert has_element?(in_app, "#remote-said", "Direct")
     refute has_element?(in_app, "#remote-route")
     refute has_element?(view, "#remote-route")
 
@@ -113,6 +120,17 @@ defmodule LoopyardWeb.RemotePageTest do
 
     assert has_element?(in_app, ~s|a#remote-route-auto[href^="loopyard://route?mode=auto&page="]|)
     refute has_element?(in_app, ~s|a#remote-route-auto[aria-current]|)
+
+    # Direct only: never the relay, and the page says what that means away.
+    {:ok, in_app, _html} =
+      live(Plug.Test.put_req_cookie(app, "_loopyard_route", "direct"), "/remote")
+
+    assert has_element?(
+             in_app,
+             ~s|a#remote-route-direct[aria-current="true"][href^="loopyard://route?mode=direct&page="]|
+           )
+
+    assert has_element?(in_app, "#remote-route-said", "cannot connect")
 
     # The app opening the relay's address shows a code and waits; Add a
     # device, open where someone is signed in, shows the same code beside
@@ -191,8 +209,9 @@ defmodule LoopyardWeb.RemotePageTest do
     # says so, and it takes typing the word.
     {:ok, away, _html} = live(signed_in("owner"), "https://studio.localhost:#{@public}/remote")
     away |> element("#remote-off-button") |> render_click()
-    assert away |> element("#remote-reach") |> render() =~ "Relay"
-    assert view |> element("#remote-this") |> render() =~ "directly"
+    assert has_element?(away, "#remote-said", "Through the relay")
+    refute has_element?(away, "#remote-way-direct")
+    assert has_element?(view, "#remote-said", "Direct")
     assert has_element?(away, "#remote-off-here")
     assert has_element?(away, "#remote-off-sure[disabled]")
     away |> form("#remote-off-confirm", %{"word" => "disconnect"}) |> render_change()
@@ -226,8 +245,13 @@ defmodule LoopyardWeb.RemotePageTest do
     "https://" <> rest = origin
     [name | _] = String.split(rest, ".")
     assert Relay.Names.made?(name)
-    eventually(fn -> has_element?(view, "#remote-on-state") end, "the page saying it is on")
-    {:ok, add, _html} = live(signed_in("owner"), "/people/devices/new")
+
+    eventually(
+      fn -> has_element?(view, "#remote-relay-said", "Relay on") end,
+      "the page saying it is on"
+    )
+
+    {:ok, add, _html} = live(signed_in("owner"), "/devices/new")
     assert add |> element("#add-app-qr") |> render() =~ name
     assert %{"name" => ""} = Loopyard.Settings.get("remote")
   end
@@ -252,7 +276,11 @@ defmodule LoopyardWeb.RemotePageTest do
       )
 
     eventually(fn -> Remote.origin() end, "attaching once let in", 1_200)
-    eventually(fn -> has_element?(view, "#remote-on-state") end, "the page saying it is on")
+
+    eventually(
+      fn -> has_element?(view, "#remote-relay-said", "Relay on") end,
+      "the page saying it is on"
+    )
   end
 
   describe "Loopyard's own relay, which is a subscription" do

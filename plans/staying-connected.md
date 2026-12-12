@@ -115,9 +115,12 @@ else                                            -> unreachable
   the pass.
 - `offline` and `unreachable` keep the address and say which it is: the
   network, or the computer. They are never treated as a wrong address.
-- **The person can say which.** Remote access, in the app, has two
-  choices under "This device": **Automatic** and **Always the relay**.
-  Each is a `loopyard://route?mode=auto|relay&page=…` link; the app keeps
+- **The person can say which.** Remote access, in the app, has three
+  choices under "This device connects": **Automatic**, **Direct only** and
+  **Relay only**. Direct only never uses the relay: away from the server's
+  network the waiting screen says it can't connect directly, and offers
+  the relay with one tap (back to Automatic).
+  Each is a `loopyard://route?mode=auto|direct|relay&page=…` link; the app keeps
   the choice per server key and chooses again at once, so Automatic is
   also how to look for the direct way now. The app says its choice back
   in a cookie (`_loopyard_route`) only so the page can mark it; the server
@@ -128,9 +131,13 @@ else                                            -> unreachable
 The server knows how each request reached it, so it says so, with no
 script:
 
-- Remote access: "This device is reaching studio directly, on its own
-  network" or "through the relay".
-- People, each device: its address, or "through remote access".
+- Remote access: a picture of this device, the relay and the server, with
+  an arc over the relay when it is direct, and under it "Direct" or
+  "Through the relay", then whether the relay is on.
+- Home: the Remote access card says the same, under a lock.
+- Devices (`/devices`, `/devices/:id`): each device's way in, "Direct, on
+  your network", "Direct, over Tailscale", "On this computer" or "Through
+  the relay", with its address, when it was added and last active.
 
 The app's address screen lists each server once ("Your Loopyards"), with
 how it is reached now: Direct, Through the relay, No network connection,

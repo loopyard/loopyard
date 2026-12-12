@@ -702,6 +702,19 @@ Hooks.Subscribe = {
   destroyed() { this.stop && this.stop() },
 }
 
+// COPY. Any `[data-copy-text]` button, on any page, LiveView or not (the
+// sign-in page is not): its text to the clipboard, a tick for a moment.
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-copy-text]")
+  if (!btn || !navigator.clipboard) return
+  navigator.clipboard.writeText(btn.dataset.copyText).then(() => {
+    btn.dataset.copied = ""
+    const said = btn.querySelector("[data-copy-said]")
+    if (said) said.textContent = "Copied"
+    setTimeout(() => { delete btn.dataset.copied; if (said) said.textContent = "" }, 1500)
+  }, () => {})
+})
+
 Hooks.Copy = {
   mounted() {
     this.el.addEventListener("click", async () => {

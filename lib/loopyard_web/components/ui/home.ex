@@ -50,7 +50,7 @@ defmodule LoopyardWeb.UI.Home do
 
   attr :fleet, :map, required: true
   attr :remote, :any, required: true
-  attr :devices, :list, required: true
+  attr :through?, :boolean, default: false, doc: "whether this page came through the relay"
   attr :ports, :integer, default: 0
 
   @doc """
@@ -177,11 +177,13 @@ defmodule LoopyardWeb.UI.Home do
         <span :if={@pool.on == 0 and @machines > 0} class="text-lead text-white/70">Offline</span>
         <:foot :if={@short}>On {elem(@short, 0)} · agents stop when it fills</:foot>
       </.big_card>
+      <%!-- How the device in hand reaches this Loopyard, and whether the
+      relay is there for when it is away: a lock, as what it is. --%>
       <.big_card
         id="card-reach"
         to={~p"/remote"}
         eyebrow="Remote access"
-        title={if @up, do: "On, anywhere", else: "At home only"}
+        title={if @through?, do: "Through the relay", else: "Direct"}
         class={
           if(@up,
             do: "bg-gradient-to-br from-emerald-500 via-teal-700 to-cyan-950",
@@ -189,14 +191,9 @@ defmodule LoopyardWeb.UI.Home do
           )
         }
       >
-        <.line_icon name={:globe} class="h-20 w-20 text-white/90" weight="1.1" />
+        <.line_icon name={:lock} class="h-20 w-20 text-white/90" weight="1.1" />
         <:foot>
-          {length(@devices)} {if length(@devices) == 1, do: "device", else: "devices"} · {@ports} {if @ports ==
-                                                                                                        1,
-                                                                                                      do:
-                                                                                                        "port",
-                                                                                                      else:
-                                                                                                        "ports"} open
+          {if @up, do: "Relay on · end-to-end encrypted", else: "Relay off · this network only"}
         </:foot>
       </.big_card>
     </div>
@@ -590,6 +587,20 @@ defmodule LoopyardWeb.UI.Home do
       <p :if={@series == []} class={["px-3 text-body", quiet_class()]}>
         Quiet for the last 24 hours.
       </p>
+      <div class="px-3 pt-2">
+        <.link
+          id="home-new-agent"
+          navigate={~p"/agents/new"}
+          data-shell="sheet"
+          class={[
+            "focus-ring -mx-2 flex min-h-9 items-center gap-3 rounded-lg px-2 text-body font-semibold",
+            tone_class(:live),
+            hover_class()
+          ]}
+        >
+          <.line_icon name={:plus} class="h-4 w-4 flex-none" weight="2" /> Start a new agent
+        </.link>
+      </div>
       <p
         :if={@here != []}
         id="people-here"
@@ -794,6 +805,8 @@ defmodule LoopyardWeb.UI.Home do
   defp busy_tone(_), do: :live
 
   attr :remote, :any, required: true
+  attr :through?, :boolean, default: false, doc: "whether this page came through the relay"
+  attr :here, :any, default: nil, doc: "the device in hand"
   attr :devices, :list, required: true
   attr :ports, :integer, default: 0
   attr :others, :integer, default: 0, doc: "how many other people use this Loopyard"
@@ -813,7 +826,10 @@ defmodule LoopyardWeb.UI.Home do
       assign(assigns,
         up: match?(%{up: true}, assigns.remote),
         origin: origin && String.replace(origin, ~r{^https?://}, ""),
-        shown: assigns.devices |> Enum.sort_by(&(-(&1.last_seen_at || 0))) |> Enum.take(4)
+        shown:
+          assigns.devices
+          |> Enum.sort_by(&{&1.id != (assigns.here && assigns.here.id), -(&1.last_seen_at || 0)})
+          |> Enum.take(4)
       )
 
     ~H"""
@@ -831,23 +847,23 @@ defmodule LoopyardWeb.UI.Home do
               else: [inset_class(), quiet_class()]
             )
           ]}>
-            <.line_icon name={:globe} class="h-8 w-8" weight="1.5" />
+            <.line_icon name={:lock} class="h-8 w-8" weight="1.5" />
           </span>
           <span class="min-w-0">
-            <span class={["block text-lead font-semibold", @up && tone_class(:good)]}>
-              {if @up, do: "On", else: "Off"}
+            <span class="block text-lead font-semibold">
+              {if @through?, do: "Through the relay", else: "Direct"}
             </span>
             <span class={["block truncate text-meta", quiet_class()]}>
-              {@origin || "Reachable at home only"}
+              {if @up, do: "Relay on", else: "Relay off"}{@origin && " · " <> @origin}
             </span>
           </span>
         </.link>
       </.home_section>
-      <.home_section id="home-devices" label="Your devices" to="/people/me">
+      <.home_section id="home-devices" label="Your devices" to={~p"/devices"}>
         <div class="flex flex-wrap items-start gap-4 px-3">
           <.link
             :for={device <- @shown}
-            navigate="/people/me"
+            navigate={~p"/devices/#{device.id}"}
             data-shell="push"
             title={device.name}
             class={[
@@ -857,12 +873,18 @@ defmodule LoopyardWeb.UI.Home do
           >
             <.line_icon name={device_kind(device.name)} class="h-10 w-10" weight="1.3" />
             <span class="w-full truncate text-meta font-medium">{short_device(device.name)}</span>
-            <span class={["w-full truncate text-meta", quiet_class()]}>
-              {ago(device.last_seen_at) || "–"}
+            <span class={[
+              "w-full truncate text-meta",
+              if(@here && @here.id == device.id, do: tone_class(:good), else: quiet_class())
+            ]}>
+              {if @here && @here.id == device.id,
+                do: "This one",
+                else: ago(device.last_seen_at) || "–"}
             </span>
           </.link>
           <.link
-            navigate={~p"/people/devices/new"}
+            navigate={~p"/devices/new"}
+            data-shell="push"
             class={[
               "focus-ring flex w-20 flex-col items-center gap-1 rounded-xl p-1 text-center",
               tone_class(:live)
@@ -949,11 +971,11 @@ defmodule LoopyardWeb.UI.Home do
             {to, sign, title, note} <- [
               {~p"/accounts/new", :plus, "Add a Claude account", "More inference to burn"},
               {~p"/machines/new", :laptop, "Add a machine", "More cores for more agents"},
-              {~p"/people/devices/new", :phone, "Add a device", "Follow along from anywhere"}
+              {~p"/devices/new", :phone, "Add a device", "Follow along from anywhere"}
             ]
           }
           navigate={to}
-          data-shell="sheet"
+          data-shell="push"
           class={[
             "focus-ring flex items-center gap-3 rounded-2xl border border-dashed border-black/15 p-4 transition-colors dark:border-white/15",
             hover_class()

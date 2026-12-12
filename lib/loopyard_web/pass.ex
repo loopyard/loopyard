@@ -44,7 +44,7 @@ defmodule LoopyardWeb.Pass do
       # pages only show it): said by an app that knows of the choice.
       conn =
         case conn.cookies["_loopyard_route"] do
-          mode when mode in ["auto", "relay"] -> put_session(conn, "route", mode)
+          mode when mode in ["auto", "direct", "relay"] -> put_session(conn, "route", mode)
           _ -> delete_session(conn, "route")
         end
 

@@ -58,20 +58,46 @@ defmodule LoopyardWeb.PortsLive do
           They are as open as Loopyard itself: whoever can reach this page can reach them.
         </.note>
       </:sub>
-      <.empty :if={@ports == []} id="ports-empty" title="No ports open yet">
-        When an agent starts a dev server (a web app, a docs site, a preview), Loopyard gives
-        it an address here. Open it from your phone or any browser that can reach Loopyard and
-        see what the agent is building while it builds it.
-        <span class="block pt-2">
-          A port is as open as Loopyard itself: whoever can reach this page can reach it.
-        </span>
-        <:try>Start the dev server and open a port for it.</:try>
-        <:action>
-          <.link navigate={~p"/agents/new"} data-shell="sheet" class={button_class()}>
-            New agent
-          </.link>
-        </:action>
-      </.empty>
+      <%!-- None yet: what one will be, drawn as the tile it becomes, an
+      agent's dev server on the way to any screen. --%>
+      <div
+        :if={@ports == []}
+        id="ports-empty"
+        class="mx-auto flex max-w-md flex-col items-center px-3 pt-6 text-center"
+      >
+        <div class="flex w-full items-center justify-center gap-3" aria-hidden="true">
+          <span class={[
+            "flex h-14 w-14 flex-none items-center justify-center rounded-2xl",
+            inset_class(),
+            tone_class(:live)
+          ]}>
+            <.line_icon name={:terminal} class="h-7 w-7" weight="1.5" />
+          </span>
+          <span class="h-0.5 w-4 flex-none rounded-full bg-black/15 sm:w-6 dark:bg-white/20"></span>
+          <span class="min-w-0 flex-1 rounded-2xl border border-dashed border-black/20 p-3 text-left dark:border-white/20">
+            <span class="flex items-center gap-2">
+              <.line_icon name={:plug} class={["h-4 w-4 flex-none", tone_class(:live)]} weight="1.8" />
+              <span class="literal truncate text-meta font-semibold">:4240</span>
+            </span>
+            <span class={["block truncate pt-1 text-meta", quiet_class()]}>npm run dev</span>
+          </span>
+          <span class="h-0.5 w-4 flex-none rounded-full bg-black/15 sm:w-6 dark:bg-white/20"></span>
+          <span class={[
+            "flex h-14 w-14 flex-none items-center justify-center rounded-2xl",
+            inset_class(),
+            tone_class(:live)
+          ]}>
+            <.line_icon name={:phone} class="h-7 w-7" weight="1.5" />
+          </span>
+        </div>
+        <h2 class="pt-8 text-title font-semibold">No ports open yet</h2>
+        <p class={["pt-2 text-body", quiet_class()]}>
+          An agent's dev server shows up here, to open from any device.
+        </p>
+        <.link navigate={~p"/agents/new"} data-shell="sheet" class={[button_class(:primary), "mt-6"]}>
+          New agent
+        </.link>
+      </div>
       <.tiles :if={@ports != []} id="ports">
         <.port_tile
           :for={port <- @ports}

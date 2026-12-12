@@ -171,7 +171,7 @@ defmodule LoopyardWeb.AppLive do
           <.note class="pt-2">
             {@opened} has {@name} open. You can close this tab; it also stays signed in.
           </.note>
-          <.link navigate={~p"/people/devices/new"} class={[button_class(:plain), "mt-4"]}>
+          <.link navigate={~p"/devices/new"} class={[button_class(:plain), "mt-4"]}>
             Add a phone or another device
           </.link>
         </div>

@@ -3,14 +3,15 @@ defmodule LoopyardWeb.PersonLive do
   One person: who they are and the devices they are signed in on.
 
   Your own page (`/people/me`, which your initial in the corner opens) is
-  where you add a device, change your name, and sign this browser out. An
-  owner looking at someone else's page can sign out any device of theirs
-  or remove them altogether; whatever those devices have open closes at
+  where you change your name; each device opens to itself, to rename or
+  sign out. An owner looking at someone else's page can open theirs too,
+  or remove them altogether; whatever their devices have open closes at
   once.
   """
   use LoopyardWeb, :live_view
 
   alias Loopyard.People
+  alias LoopyardWeb.UI.Devices
 
   @impl true
   def mount(_params, _session, socket) do
@@ -33,7 +34,13 @@ defmodule LoopyardWeb.PersonLive do
       shown ->
         assign(socket,
           shown: shown,
-          devices: People.devices(shown.id),
+          devices:
+            shown.id
+            |> People.devices()
+            |> Enum.sort_by(
+              &{&1.id != (socket.assigns.device && socket.assigns.device.id),
+               -(&1.last_seen_at || 0)}
+            ),
           mine?: shown.id == socket.assigns.person.id,
           page_title: shown.name
         )
@@ -47,15 +54,6 @@ defmodule LoopyardWeb.PersonLive do
   def handle_info(_other, socket), do: {:noreply, socket}
 
   @impl true
-  def handle_event("remove_device", %{"id" => id}, socket) do
-    device = People.device(id)
-
-    if device && (device.person_id == socket.assigns.person.id or socket.assigns.owner?),
-      do: People.remove_device(id)
-
-    {:noreply, load(socket, socket.assigns.shown.id)}
-  end
-
   def handle_event("remove_person", _params, socket) do
     %{shown: shown, person: me, owner?: owner?} = socket.assigns
 
@@ -66,32 +64,6 @@ defmodule LoopyardWeb.PersonLive do
       end
     else
       {:noreply, socket}
-    end
-  end
-
-  defp seen(nil), do: "never"
-
-  defp seen(at) do
-    case div(Loopyard.now() - at, 60_000) do
-      minutes when minutes < 2 -> "Active just now"
-      minutes when minutes < 60 -> "Active #{minutes} min ago"
-      minutes when minutes < 60 * 48 -> "Active #{div(minutes, 60)} h ago"
-      minutes -> "Active #{div(minutes, 60 * 24)} days ago"
-    end
-  end
-
-  # How a device last reached this Loopyard: through the relay (remote
-  # access), on this computer itself, or from an address on the network.
-  @doc false
-  def where(nil), do: ""
-  def where("relay"), do: " · through remote access"
-  def where(ip) when ip in ["127.0.0.1", "::1"], do: " · on this computer"
-
-  def where(ip) do
-    case Loopyard.Connect.kind(ip) do
-      "Wi-Fi or LAN" -> " · on your network, " <> ip
-      "Tailscale" -> " · over Tailscale, " <> ip
-      _ -> " · from " <> ip
     end
   end
 
@@ -121,52 +93,43 @@ defmodule LoopyardWeb.PersonLive do
 
       <div :if={@shown}>
         <div :if={@mine?} class="flex flex-wrap gap-3 px-3 pb-8">
-          <.link id="add-device" navigate={~p"/people/devices/new"} class={button_class(:primary)}>
-            Add a device
-          </.link>
           <.link navigate={~p"/hello"} class={button_class(:plain)}>Change your name</.link>
         </div>
 
         <.section id="devices" label="Signed in on">
           <.rows>
-            <.row :for={device <- @devices} id={"device-" <> device.id}>
-              <%!-- The name, and under it how and when it was last here: beside
-              the name a phone had no room for both. --%>
-              <div class="min-w-0 py-1">
-                <p class="truncate">{device.name}</p>
-                <p class={["whitespace-normal text-meta", quiet_class()]}>
-                  {if device.id == @device.id, do: "This device", else: seen(device.last_seen_at)}{where(
-                    device.last_ip
-                  )}
-                </p>
-              </div>
+            <.row
+              :for={device <- @devices}
+              id={"device-" <> device.id}
+              navigate={~p"/devices/#{device.id}"}
+              chevron
+            >
+              <:icon>
+                <.line_icon name={Devices.icon(device)} class="h-6 w-6 flex-none" weight="1.5" />
+              </:icon>
+              {device.name}
               <:trail>
-                <form
-                  :if={device.id == @device.id}
-                  id="signout"
-                  method="post"
-                  action={~p"/signout"}
-                  class="inline"
-                >
-                  <input
-                    type="hidden"
-                    name="_csrf_token"
-                    value={Plug.CSRFProtection.get_csrf_token()}
-                  />
-                  <.button type="submit" kind={:quiet}>Sign out</.button>
-                </form>
-                <.button
-                  :if={device.id != @device.id and (@mine? or @owner?)}
-                  kind={:quiet}
-                  phx-click="remove_device"
-                  phx-value-id={device.id}
-                  data-confirm={"Sign out #{device.name}? Whatever it has open closes."}
-                >
-                  Sign out
-                </.button>
+                <span class={[
+                  "text-meta",
+                  if(device.id == @device.id, do: tone_class(:good), else: quiet_class())
+                ]}>
+                  {if device.id == @device.id,
+                    do: "This device",
+                    else: Devices.seen(device.last_seen_at)}
+                </span>
               </:trail>
             </.row>
-            <.row :if={@devices == []}>
+            <.row
+              :if={@mine?}
+              id="add-device"
+              navigate={~p"/devices/new"}
+              data-shell="push"
+              tone={:link}
+            >
+              <:icon><.line_icon name={:plus} class="h-6 w-6 flex-none" /></:icon>
+              Add a device
+            </.row>
+            <.row :if={@devices == [] and not @mine?}>
               <span class={quiet_class()}>Not signed in anywhere.</span>
             </.row>
           </.rows>

@@ -170,7 +170,6 @@ defmodule LoopyardWeb.AccountsLive do
       flash={@flash}
       narrow
       centered={setting_up?()}
-      present="sheet"
       title={if setting_up?(), do: "Connect your Claude account", else: "Add an account"}
       back={!setting_up?() && ~p"/accounts"}
       back_label="Accounts"
@@ -292,7 +291,7 @@ defmodule LoopyardWeb.AccountsLive do
         toolbar (`in-toolbar` hides this one there). --%>
         <.link
           navigate={~p"/accounts/new"}
-          data-shell="sheet"
+          data-shell="push"
           class={[button_class(:primary), "in-toolbar max-md:hidden"]}
         >
           Add an account
@@ -302,7 +301,7 @@ defmodule LoopyardWeb.AccountsLive do
         Each Claude subscription you add here can run agents. Add one to start; add more and
         an agent can move to another when one runs out for the week.
         <:action>
-          <.link navigate={~p"/accounts/new"} data-shell="sheet" class={button_class(:primary)}>
+          <.link navigate={~p"/accounts/new"} data-shell="push" class={button_class(:primary)}>
             Add an account
           </.link>
         </:action>

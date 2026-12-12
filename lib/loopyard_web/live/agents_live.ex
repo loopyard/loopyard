@@ -36,7 +36,7 @@ defmodule LoopyardWeb.AgentsLive do
 
     {:ok,
      socket
-     |> assign(remote: Loopyard.Remote.status())
+     |> assign(remote: Loopyard.Remote.status(), through?: LoopyardWeb.Remote.relayed?(socket))
      |> assign(
        page_title: if(socket.assigns.live_action == :new, do: "New agent", else: loopyard_name()),
        people: LoopyardWeb.Presence.people()
@@ -526,7 +526,7 @@ defmodule LoopyardWeb.AgentsLive do
         from your phone or any browser. Agents run on your own Claude subscription, so the
         first step is to add it.
         <:action>
-          <.link navigate={~p"/accounts/new"} data-shell="sheet" class={button_class(:primary)}>
+          <.link navigate={~p"/accounts/new"} data-shell="push" class={button_class(:primary)}>
             Add an account
           </.link>
         </:action>
@@ -548,13 +548,15 @@ defmodule LoopyardWeb.AgentsLive do
           :if={@accounts != []}
           fleet={@fleet}
           remote={@remote}
-          devices={@devices}
+          through?={@through?}
           ports={@ports}
         />
         <.home_agents :if={@accounts != []} fleet={@fleet} people={@people} me={assigns[:me]} />
         <.home_machines :if={@accounts != [] and length(@fleet.machines) > 1} fleet={@fleet} />
         <.home_reach
           remote={@remote}
+          through?={@through?}
+          here={assigns[:device]}
           devices={@devices}
           ports={@ports}
           others={max(length(Loopyard.People.list()) - 1, 0)}

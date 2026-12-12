@@ -138,7 +138,7 @@ defmodule LoopyardWeb.AddDeviceLive do
 
   @impl true
   def handle_event("with", %{"with" => with}, socket) when with in ~w(app browser code),
-    do: {:noreply, push_patch(socket, to: ~p"/people/devices/new?#{[with: with]}", replace: true)}
+    do: {:noreply, push_patch(socket, to: ~p"/devices/new?#{[with: with]}", replace: true)}
 
   # Another code, after the last ran out, or another device after one is in.
   def handle_event("again", _params, socket) do
@@ -260,13 +260,13 @@ defmodule LoopyardWeb.AddDeviceLive do
 
     ~H"""
     <.shell
-      active={:people}
+      active={:devices}
       socket={@socket}
       me={assigns[:me]}
       flash={@flash}
       title="Add a device"
-      back={~p"/people/me"}
-      back_label={@person.name}
+      back={~p"/devices"}
+      back_label="Devices"
       centered
     >
       <:sub>
@@ -423,7 +423,7 @@ defmodule LoopyardWeb.AddDeviceLive do
               To use it as {@person.name}, sign out on it first, then add it again.
             </.note>
             <div class="flex flex-wrap gap-3 pt-5">
-              <.link navigate={~p"/people/me"} class={button_class(:primary)}>Done</.link>
+              <.link navigate={~p"/devices"} class={button_class(:primary)}>Done</.link>
               <.button phx-click="again">Add another device</.button>
             </div>
           </div>
@@ -444,7 +444,7 @@ defmodule LoopyardWeb.AddDeviceLive do
         Loopyard is listening only on the computer it runs on. To let devices on your network
         in, stop it there and start it again with:
       </p>
-      <.code text="loopyard server start --lan" />
+      <.code copy text="loopyard server start --lan" />
       <p :if={@app}>
         Or <.text_link navigate={~p"/remote"}>turn on remote access</.text_link>, and the app
         reaches {@name} from any network with nothing else to set up.

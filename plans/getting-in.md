@@ -48,7 +48,7 @@ direct or through the relay, the six digits) is `plans/staying-connected.md`.
 Add a device is reached from Home, Settings, your own page under People,
 and Remote access. Nothing else adds a device. `/connect` redirects to it.
 
-### 2. The app (`/people/devices/new`)
+### 2. The app (`/devices/new`; `/people/devices/new` still opens it)
 
 1. Connect the Loopyard app on another device: one code, and under it the
    link to copy (in the app, to share as well: the system's share sheet).

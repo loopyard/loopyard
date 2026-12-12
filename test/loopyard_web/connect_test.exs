@@ -53,7 +53,7 @@ defmodule LoopyardWeb.ConnectTest do
   end
 
   test "on a Loopyard that listens on its own computer only, the page says how to open it" do
-    {:ok, _view, html} = live(conn(), "/people/devices/new")
+    {:ok, _view, html} = live(conn(), "/devices/new")
     assert html =~ ~s(id="made-unreachable")
     assert html =~ "loopyard server start --lan"
     assert html =~ "turn on remote access"
@@ -63,7 +63,7 @@ defmodule LoopyardWeb.ConnectTest do
   test "listening on the network, the page shows the app its link: a code, a link to copy, and the key to check" do
     listening_on_network()
     [{first, _} | _] = Connect.addresses()
-    {:ok, view, _html} = live(conn(), "/people/devices/new")
+    {:ok, view, _html} = live(conn(), "/devices/new")
     link = "loopyard://connect?url=" <> URI.encode_www_form(first)
 
     assert has_element?(view, ~s(#add-app-qr[data-link^="#{link}"] svg))
@@ -101,7 +101,7 @@ defmodule LoopyardWeb.ConnectTest do
 
   test "adding the app is two steps: the code with its link under it, then Allow; the app can share the link" do
     listening_on_network()
-    {:ok, view, _html} = live(conn(), "/people/devices/new")
+    {:ok, view, _html} = live(conn(), "/devices/new")
     assert render(view) =~ "Connect the Loopyard app on another device"
     assert has_element?(view, ~s(#add-needs-app a[href="https://loopyard.ai/apps"]))
     assert view |> element("#add-steps") |> render() |> String.split("<li") |> length() == 3
@@ -111,7 +111,7 @@ defmodule LoopyardWeb.ConnectTest do
     app =
       Plug.Conn.put_req_header(conn(), "user-agent", "Mozilla/5.0 (Macintosh) LoopyardShell/99")
 
-    {:ok, view, _html} = live(app, "/people/devices/new")
+    {:ok, view, _html} = live(app, "/devices/new")
     assert has_element?(view, "#add-app-qr svg")
     assert has_element?(view, "button#add-app-copy")
     assert has_element?(view, ~s(button#add-app-share[data-text^="loopyard://connect"]))
@@ -134,7 +134,7 @@ defmodule LoopyardWeb.ConnectTest do
     [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(waiting))
     digits = String.replace(shown, " ", "")
 
-    {:ok, view, _html} = live(conn(), "/people/devices/new")
+    {:ok, view, _html} = live(conn(), "/devices/new")
     assert has_element?(view, "#asking-#{digits}")
     assert has_element?(view, ~s(#add-steps li[aria-current="step"]), "Allow it here")
     view |> element(~s(button[phx-value-digits="#{digits}"]), "Allow") |> render_click()
@@ -147,7 +147,7 @@ defmodule LoopyardWeb.ConnectTest do
     one = Loopyard.TestSession.conn(build_conn(), "Solo #{System.unique_integer([:positive])}")
     {:ok, _view, html} = live(one, "/")
     assert html =~ ~s(id="home-phone")
-    assert html =~ ~s(href="/people/devices/new")
+    assert html =~ ~s(href="/devices/new")
   end
 
   describe "Open in the app" do

@@ -94,7 +94,7 @@ defmodule LoopyardWeb.PeopleLive do
     <.shell active={:people} socket={@socket} me={assigns[:me]} flash={@flash} title="People" tabs>
       <%!-- Everyone who can use this Loopyard, you first. Each opens to
       their devices. --%>
-      <.section id="people-list" label="Who uses this Loopyard">
+      <.section id="people-list" label="Everyone">
         <.rows>
           <.row
             :for={{person, devices} <- ordered(@people, @person)}
@@ -102,25 +102,31 @@ defmodule LoopyardWeb.PeopleLive do
             navigate={if person.id == @person.id, do: ~p"/people/me", else: ~p"/people/#{person.id}"}
             chevron
           >
+            <:icon>
+              <span class={[
+                "inline-flex h-8 w-8 flex-none items-center justify-center rounded-full text-meta font-semibold uppercase",
+                inset_class(),
+                person.id == @person.id && tone_class(:live)
+              ]}>
+                {String.first(person.name)}
+              </span>
+            </:icon>
             {person.name}
             <span :if={person.id == @person.id} class={["text-meta", quiet_class()]}>· you</span>
             <:trail>
               <span class={["text-meta", quiet_class()]}>
-                {if person.role == "owner", do: "owner · "}{devices_line(devices)}
+                {if person.role == "owner", do: "Owner · "}{devices_line(devices)}
               </span>
             </:trail>
           </.row>
+          <.row :if={@owner? and !@made} id="invite" phx-click="invite" tone={:link}>
+            <:icon><.line_icon name={:plus} class="h-6 w-6 flex-none" /></:icon>
+            Invite someone
+          </.row>
         </.rows>
-        <.note :if={length(@people) == 1} class="px-3 pt-3" small quiet>
-          Nobody else uses it yet.
+        <.note :if={@owner? and !@made} class="px-3 pt-3" small quiet>
+          An invitation is a link that lets one new person in, once, within a day.
         </.note>
-      </.section>
-
-      <.section :if={@owner? and !@made} id="invite" label="Invite someone" gutter>
-        <.note small>
-          A link that lets one new person in. It asks their name, and works once, for a day.
-        </.note>
-        <div><.button phx-click="invite">Make an invitation link</.button></div>
       </.section>
 
       <.section :if={@made} id="made" label="Invite someone" gutter>
@@ -133,7 +139,7 @@ defmodule LoopyardWeb.PeopleLive do
             Loopyard is listening only on the computer it runs on. To let people on your network
             in, stop it there and start it again with:
           </p>
-          <.code text="loopyard server start --lan" />
+          <.code copy text="loopyard server start --lan" />
         </Flow.problem>
         <.note :if={@addresses != []}>
           Send this link to the person. It asks their name and lets them in. It works once, for a
@@ -151,7 +157,7 @@ defmodule LoopyardWeb.PeopleLive do
                 do: {address, Connect.kind(host) <> " · " <> host}
           }
         />
-        <.code :if={@at} id="made-link" text={link(@at, @made.code)} />
+        <.code :if={@at} copy id="made-link" text={link(@at, @made.code)} />
         <.actions>
           <button
             :if={@at}

@@ -290,7 +290,7 @@ defmodule LoopyardWeb.JoinHTML do
           The setup link is good for an hour. For a new one, go to the computer Loopyard runs
           on and either start it again, which prints one, or run:
         </.note>
-        <.code text={Loopyard.CLI.command("open")} class="mt-2" />
+        <.code copy text={Loopyard.CLI.command("open")} class="mt-2" />
       </div>
 
       <div :if={@set_up?} id="join-spent-set-up" class="space-y-4 pt-6">
@@ -314,7 +314,7 @@ defmodule LoopyardWeb.JoinHTML do
           <.note class="pt-2">
             On the computer it runs on, this prints a link that signs you in:
           </.note>
-          <.code text={Loopyard.CLI.command("open")} class="mt-2" />
+          <.code copy text={Loopyard.CLI.command("open")} class="mt-2" />
         </div>
       </div>
     </div>

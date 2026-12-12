@@ -293,9 +293,43 @@ defmodule LoopyardWeb.UI.Display do
 
   attr :text, :string, required: true, doc: "given whole, so no stray space gets into the block"
   attr :class, :any, default: nil, doc: "where it sits: margin only"
+
+  attr :copy, :boolean,
+    default: false,
+    doc: "a command or an address to paste somewhere else: a button copies it"
+
   attr :rest, :global
 
   @doc "Code, a command or what one printed, as machine text, wrapping rather than running off."
+  def code(%{copy: true} = assigns) do
+    ~H"""
+    <div class={["relative", @class]}>
+      <pre
+        class={["literal whitespace-pre-wrap break-words pr-12 text-meta", code_box(@kind)]}
+        {@rest}
+      >{@text}</pre>
+      <button
+        type="button"
+        data-copy-text={@text}
+        aria-label="Copy"
+        title="Copy"
+        class={[
+          "focus-ring group absolute right-1 top-1 flex h-9 w-9 items-center justify-center rounded-md",
+          quiet_class(),
+          hover_class()
+        ]}
+      >
+        <.line_icon name={:copy} class="h-4 w-4 group-data-[copied]:hidden" />
+        <.line_icon
+          name={:check}
+          class={["hidden h-4 w-4 group-data-[copied]:block", tone_class(:good)]}
+        />
+        <span class="sr-only" data-copy-said aria-live="polite"></span>
+      </button>
+    </div>
+    """
+  end
+
   def code(assigns) do
     ~H"""
     <pre
@@ -1615,7 +1649,9 @@ defmodule LoopyardWeb.UI.Display do
       :laptop,
       :phone,
       :tablet,
-      :plug
+      :plug,
+      :lock,
+      :copy
     ]
 
   attr :class, :any, default: "h-6 w-6"
@@ -1643,6 +1679,8 @@ defmodule LoopyardWeb.UI.Display do
   defp line(:down), do: "m6 9 6 6 6-6"
   defp line(:cross), do: "M6 6l12 12M18 6 6 18"
   defp line(:plus), do: "M12 4.5v15M4.5 12h15"
+  defp line(:copy), do: "M9 9h10.5v10.5H9zM6 15H4.5V4.5H15V6"
+  defp line(:lock), do: "M7.5 10.5V8a4.5 4.5 0 0 1 9 0v2.5M5.5 10.5h13v9.5h-13zM12 14.5v2"
   # A compass, as a browser is drawn.
   defp line(:browser),
     do: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.6-12.6-2.1 5.1-5.1 2.1 2.1-5.1 5.1-2.1Z"

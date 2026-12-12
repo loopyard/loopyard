@@ -104,7 +104,7 @@ defmodule LoopyardWeb.SettingsLive do
           Remote access
           <:trail><span class={["text-meta", quiet_class()]}>{@remote}</span></:trail>
         </.row>
-        <.row navigate={~p"/people/devices/new"} data-shell="push" chevron id="settings-add-device">
+        <.row navigate={~p"/devices/new"} data-shell="push" chevron id="settings-add-device">
           <:icon>
             <svg
               class={["h-6 w-6 flex-none", tone_class(:live)]}
