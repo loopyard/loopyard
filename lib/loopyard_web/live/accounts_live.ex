@@ -5,7 +5,7 @@ defmodule LoopyardWeb.AccountsLive do
   """
   use LoopyardWeb, :live_view
 
-  import LoopyardWeb.UI.Home, only: [account_rows: 1]
+  import LoopyardWeb.UI.Home, only: [account_rows: 1, week_ahead: 1]
 
   alias Loopyard.{Accounts, Agents, Fleet, SignIn}
 
@@ -340,6 +340,7 @@ defmodule LoopyardWeb.AccountsLive do
           />
         </dl>
       </section>
+      <.week_ahead :if={@fleet.accounts != []} fleet={@fleet} />
       <.account_rows :if={@fleet.accounts != []} fleet={@fleet} />
     </.shell>
     """

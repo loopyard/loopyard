@@ -698,6 +698,144 @@ defmodule LoopyardWeb.UI.Home do
   end
 
   attr :fleet, :map, required: true
+  attr :now, :integer, default: nil, doc: "unix seconds; now when not given"
+
+  @doc """
+  The next seven days, an account to a lane: up to its week's reset in how
+  it stands now (out red, nearly out amber, otherwise grey), from then on
+  a fresh week in iris. Days are marked across the top, and a line over it
+  says when the next capacity comes back.
+  """
+  def week_ahead(assigns) do
+    now = assigns.now || System.system_time(:second)
+    week = 7 * 86_400
+
+    lanes =
+      assigns.fleet.accounts
+      |> Enum.map(fn row ->
+        window = Enum.find(row.windows, &(&1.name == "seven_day"))
+        resets = window && is_integer(window.resets_at) && window.resets_at
+
+        %{
+          name: row.account.name,
+          id: row.account.id,
+          resets: resets,
+          at: resets && min(max((resets - now) / week, 0), 1),
+          # Signed out: a new week brings nothing back until it signs in.
+          refused: row.state == :refused,
+          tone:
+            cond do
+              row.state == :refused -> nil
+              row.state == :out -> :bad
+              window && window.used >= 0.9 -> :warn
+              true -> nil
+            end
+        }
+      end)
+      |> Enum.sort_by(&(&1.resets || :infinity))
+
+    # Midnight of each coming day, where it falls on the line.
+    days =
+      for d <- 1..7,
+          {date, _} = :calendar.system_time_to_local_time(now + d * 86_400, :second),
+          midnight = local_midnight(date),
+          at = (midnight - now) / week,
+          at > 0 and at < 1,
+          do: %{at: at, name: date |> Date.from_erl!() |> Calendar.strftime("%a")}
+
+    back =
+      Enum.find(lanes, &(&1.tone == :bad and &1.resets)) ||
+        Enum.find(lanes, &(&1.tone == :warn and &1.resets))
+
+    assigns =
+      assign(assigns, lanes: lanes, days: days, back: back, out: Enum.find(lanes, & &1.refused))
+
+    ~H"""
+    <section id="week-ahead" class="mx-3 mb-8" aria-labelledby="week-ahead-title">
+      <h2 id="week-ahead-title" class="text-lead font-semibold">The week ahead</h2>
+      <p class={["pb-4 text-meta", quiet_class()]}>
+        {cond do
+          @back && @back.tone == :bad -> "#{@back.name} is back #{until(@back.resets)}."
+          @back -> "#{@back.name} starts a new week #{until(@back.resets)}."
+          @out -> "#{@out.name} needs signing in again."
+          true -> "Every account has room."
+        end}
+      </p>
+      <div class="grid grid-cols-[minmax(0,6rem)_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3">
+        <span></span>
+        <div class="relative h-4 text-meta" aria-hidden="true">
+          <span
+            :for={day <- @days}
+            :if={day.at > 0.04 and day.at < 0.96}
+            class={["absolute -translate-x-1/2", quiet_class()]}
+            style={"left: #{Float.round(day.at * 100.0, 2)}%"}
+          >
+            <span class="md:hidden">{String.first(day.name)}</span>
+            <span class="max-md:hidden">{day.name}</span>
+          </span>
+        </div>
+        <span></span>
+        <%= for lane <- @lanes do %>
+          <.link
+            navigate={"/accounts/" <> lane.id}
+            data-shell="push"
+            class="focus-ring truncate text-body font-semibold hover:underline"
+          >
+            {lane.name}
+          </.link>
+          <div
+            class="relative h-3 overflow-hidden rounded-full bg-black/5 dark:bg-white/10"
+            role="img"
+            aria-label={
+              if lane.resets,
+                do: "#{lane.name}: a new week #{until(lane.resets)}",
+                else: "#{lane.name}: not read yet"
+            }
+          >
+            <span
+              :for={day <- @days}
+              class="absolute inset-y-0 w-px bg-black/10 dark:bg-white/15"
+              style={"left: #{Float.round(day.at * 100.0, 2)}%"}
+            ></span>
+            <span
+              :if={lane.at}
+              class={["absolute inset-y-0 left-0", lane_tone(lane.tone)]}
+              style={"width: #{Float.round(lane.at * 100.0, 2)}%"}
+            ></span>
+            <span
+              :if={lane.at && lane.at < 1 && !lane.refused}
+              class="absolute inset-y-0 right-0 bg-brand-iris dark:bg-brand-iris-bright"
+              style={"left: calc(#{Float.round(lane.at * 100.0, 2)}% + 2px)"}
+            ></span>
+          </div>
+          <span class={[
+            "whitespace-nowrap text-right text-meta tabular-nums",
+            if(lane.tone == :bad or lane.refused, do: tone_class(:bad), else: quiet_class())
+          ]}>
+            {cond do
+              lane.refused -> "Signed out"
+              lane.resets -> until(lane.resets)
+              true -> "–"
+            end}
+          </span>
+        <% end %>
+      </div>
+    </section>
+    """
+  end
+
+  defp lane_tone(tone) when tone in [:bad, :warn], do: lamp_class(tone)
+  defp lane_tone(_), do: "bg-black/15 dark:bg-white/20"
+
+  defp local_midnight(date) do
+    {date, {0, 0, 0}}
+    |> :calendar.local_time_to_universal_time_dst()
+    |> List.first()
+    |> :calendar.datetime_to_gregorian_seconds()
+    |> Kernel.-(62_167_219_200)
+  end
+
+  attr :fleet, :map, required: true
 
   @doc """
   The machines, each drawn as a chip: a cell for every core, as many lit as
