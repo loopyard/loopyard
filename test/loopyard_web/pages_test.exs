@@ -1158,6 +1158,21 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(view, "#asks")
   end
 
+  test "the column's foot is there only when someone else is: empty, it covered the last agent" do
+    render = fn people ->
+      render_component(&LoopyardWeb.UI.Rail.rail_foot/1, me: "Brad", people: people, agents: [])
+    end
+
+    # Only me: no foot at all, so no band over the bottom row.
+    refute render.([{"Brad", []}]) =~ "sticky"
+    refute render.([]) =~ "sticky"
+
+    with_pat = render.([{"Brad", []}, {"Pat", []}])
+    assert with_pat =~ "sticky"
+    assert with_pat =~ "Pat"
+    refute with_pat =~ ">Brad<"
+  end
+
   test "a question is answered from its card, a permission from its buttons",
        %{conn: conn} = ctx do
     {_agent, view, _html} = open_agent(conn, ctx)

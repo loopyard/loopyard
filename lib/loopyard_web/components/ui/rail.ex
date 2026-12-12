@@ -22,13 +22,23 @@ defmodule LoopyardWeb.UI.Rail do
 
   @doc "The column's foot, held to the bottom: anyone else here."
   def rail_foot(assigns) do
+    assigns =
+      assign(assigns,
+        others: Enum.reject(assigns.people, fn {name, _} -> Presence.same?(name, assigns.me) end)
+      )
+
+    # Drawn only with someone in it: held to the bottom on a solid ground,
+    # an empty foot was a band over the last agent in the column (CSS's
+    # `:empty` never matched it, for the list inside).
     ~H"""
-    <div class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-2 pt-3 empty:hidden dark:bg-brand-ink-raised">
+    <div
+      :if={@others != []}
+      class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-2 pt-3 dark:bg-brand-ink-raised"
+    >
       <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
-      <p id="people" class="flex flex-wrap gap-1 px-3 empty:hidden">
+      <p id="people" class="flex flex-wrap gap-1 px-3">
         <span
-          :for={{name, ids} <- @people}
-          :if={not Presence.same?(name, @me)}
+          :for={{name, ids} <- @others}
           title={name <> " · " <> looking_at(ids, @agents)}
           class={["inline-flex h-7 max-w-24 items-center rounded-full px-2 text-meta", inset_class()]}
         >
