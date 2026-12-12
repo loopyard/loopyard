@@ -375,7 +375,10 @@ defmodule LoopyardWeb.RemoteLive do
         the app away from this computer, the say over it. --%>
         <section :if={@stage == :on} id="remote-this">
           <h2 :if={@app?} class="text-title font-semibold">This device</h2>
-          <p class={["text-body", @app? && "pt-1"]}>
+          <p id="remote-reach" class={["text-lead font-semibold", @app? && "pt-1"]}>
+            {if @through?, do: "Relay", else: "Direct"}
+          </p>
+          <p class={["text-body", quiet_class()]}>
             {if @through?,
               do: "It is reaching #{@name} through the relay.",
               else: "It is reaching #{@name} directly, on its own network."}
@@ -400,7 +403,7 @@ defmodule LoopyardWeb.RemoteLive do
               </a>
             </div>
             <p class={["pt-3 text-meta", quiet_class()]}>
-              Automatic goes direct on {@name}'s network and through the relay everywhere else. A connection that is working is left alone while you use it: choose Automatic again to look for the direct one now.
+              Automatic is direct on {@name}'s network and the relay everywhere else. It looks again each time the app is opened.
             </p>
           </div>
         </section>

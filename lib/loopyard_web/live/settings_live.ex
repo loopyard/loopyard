@@ -19,7 +19,10 @@ defmodule LoopyardWeb.SettingsLive do
       Loopyard.Remote.subscribe()
     end
 
-    {:ok, socket |> assign(page_title: "Settings") |> load()}
+    {:ok,
+     socket
+     |> assign(page_title: "Settings", through?: LoopyardWeb.Remote.relayed?(socket))
+     |> load()}
   end
 
   @impl true
@@ -47,7 +50,7 @@ defmodule LoopyardWeb.SettingsLive do
       remote:
         case Loopyard.Remote.status() do
           nil -> "Off"
-          %{up: true} -> "On"
+          %{up: true} -> if(socket.assigns.through?, do: "Relay", else: "Direct")
           %{error: nil} -> "Connecting"
           _ -> "Not connected"
         end
