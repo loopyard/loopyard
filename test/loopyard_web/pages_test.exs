@@ -1131,7 +1131,14 @@ defmodule LoopyardWeb.PagesTest do
     {_agent, view, _html} = open_agent(conn, ctx)
 
     say(view, "handoff")
-    shows(view, "Claude wants to send this to remote-access")
+    shows(view, "Claude wants to send a message to another agent")
+
+    assert has_element?(
+             view,
+             "[data-handoff] button[phx-value-answer=allow]",
+             "Send to remote-access"
+           )
+
     assert has_element?(view, "[data-handoff] blockquote", "Keep the hosts in iCloud Keychain.")
     # Over the message box it is only said, and led to: it is sent from
     # where the whole of it shows.

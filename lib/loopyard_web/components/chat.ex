@@ -433,19 +433,27 @@ defmodule LoopyardWeb.Chat do
       class={if(@item.status == :open, do: ask_class(), else: ["rounded-xl p-4", surface_class()])}
       data-handoff
     >
-      <p class="text-body">
-        <span class="font-semibold">Claude wants to send this to {handoff_to(@item)}</span>
+      <p class="text-body font-semibold">Claude wants to send a message to another agent</p>
+      <%!-- Whom: the name the other Claude session goes by on this computer. --%>
+      <p class="pt-1 text-body">
+        <span class={quiet_class()}>To</span>
+        <span class="literal font-semibold">{handoff_to(@item)}</span>
       </p>
-      <blockquote class="mt-2 whitespace-pre-wrap break-words border-l-2 border-current/20 pl-3 text-body">
-        {@item.input["message"]}
+      <%!-- Every word of it, as it will be read; a long one scrolls in its
+      own box so the answer stays in reach. --%>
+      <blockquote class={[
+        "markdown-body mt-3 max-h-80 min-w-0 overflow-y-auto break-words rounded-lg px-3 py-2 text-body",
+        inset_class()
+      ]}>
+        {Loopyard.Markdown.to_html(@item.input["message"] || "", @there)}
       </blockquote>
-      <div :if={@item.status == :open} class="flex gap-3 pt-3">
+      <div :if={@item.status == :open} class="flex flex-wrap items-center gap-3 pt-4">
         <.button
           kind={:primary}
           phx-click="answer"
           phx-value-id={@item.request_id}
           phx-value-answer="allow"
-        >Send</.button>
+        >Send to {handoff_to(@item)}</.button>
         <.button phx-click="answer" phx-value-id={@item.request_id} phx-value-answer="deny">
           Don't send
         </.button>
