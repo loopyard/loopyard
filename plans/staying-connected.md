@@ -207,3 +207,30 @@ ask for offered too, for a relay that answers to another.
   is a key of its own, `tls/acme-account.pem`, and names nobody.
 - `LOOPYARD_ACME=staging` asks Let's Encrypt's test service, whose
   certificates no browser trusts: for trying the whole path.
+
+## Forwarded ports through the relay
+
+A dev server an agent registered is reached on the server's own network
+at the same host and another port. Through the relay there is only one
+port, so each forwarded port has a name of its own there: the port, a
+hyphen, the server's name (`4113-studio.loopyard.link`,
+`Relay.Protocol.port_label/2`). The relay reads the name from the
+visitor's hello as it does any other, finds the server by the part after
+the hyphen, and tells it which port was asked for. What it carries is
+sealed to the server's key as ever.
+
+The server takes such a visitor at one entrance on its own machine
+(`Loopyard.Ports.entrance/1`), which always ends TLS with the server's
+key, reads the port from the name asked for, and then is the same door
+as any port (`Loopyard.Ports.Door`): signed in or sent to Loopyard, and
+Loopyard's cookies taken off before the dev server sees the request. At
+a port's name there is no session, so the door also takes the app's pass.
+
+Only the app is given these addresses (`Loopyard.Ports.reach/3`): the
+certificate a browser is shown is for the server's one name, and one for
+every port's name would need a certificate each. A page is written for
+whoever reads it, so the same link is the port's name at the relay for
+the app there, the host and port on the server's network, and nothing
+for a browser at the relay's name. The app does not know any of this: a
+link that leaves the server's address is asked for the server's key, and
+what presents it opens in the app (`PortBrowser` in the apps repository).
