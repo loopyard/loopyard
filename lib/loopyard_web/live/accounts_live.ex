@@ -24,7 +24,7 @@ defmodule LoopyardWeb.AccountsLive do
     {:ok,
      socket
      |> assign(
-       page_title: "Accounts",
+       page_title: title(socket.assigns.live_action),
        error: nil,
        name: "",
        added: 0,
@@ -34,6 +34,14 @@ defmodule LoopyardWeb.AccountsLive do
      |> load()
      |> ready()}
   end
+
+  @impl true
+  def handle_params(_params, _uri, socket),
+    do: {:noreply, assign(socket, page_title: title(socket.assigns.live_action))}
+
+  # The page's title is what its heading says.
+  defp title(:new), do: if(setting_up?(), do: "Connect your Claude account", else: "Add an account")
+  defp title(_), do: "Accounts"
 
   # Opening the page to add an account gets the sign-in ready at once, so
   # the first thing pressed is the link to Claude itself and not a button

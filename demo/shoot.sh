@@ -40,7 +40,7 @@ shot() { # name path
 
 if [ -n "$ONLY" ]; then shot $ONLY; exit 0; fi
 shot chat /agents/agcheckout1
-shot fleet /fleet
+shot fleet /inference
 shot agents /
 shot accounts /accounts
 shot machines /machines

@@ -50,7 +50,7 @@ PY
 if [ -n "$ONLY" ]; then scene $ONLY; exit 0; fi
 scene chat /agents/agcheckout1
 scene queue /agents/agcheckout1
-scene fleet /fleet
+scene fleet /inference
 scene agents /
 scene accounts /accounts
 scene machines /machines

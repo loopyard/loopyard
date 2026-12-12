@@ -48,8 +48,21 @@ defmodule LoopyardWeb.MachinesLive do
         "#{scheme}://#{host}#{if port in [80, 443], do: "", else: ":#{port}"}"
       end
 
-    {:noreply, assign(socket, address: address, id: params["id"])}
+    socket = assign(socket, address: address, id: params["id"])
+    {:noreply, assign(socket, page_title: title(socket.assigns))}
   end
+
+  # The page's title is what its heading says.
+  defp title(%{live_action: :new}), do: "Add a machine"
+
+  defp title(%{live_action: :show, id: id, machines: machines}) do
+    case Enum.find(machines, &(&1.machine.id == id)) do
+      %{machine: %{name: name}} -> name
+      nil -> "Machines"
+    end
+  end
+
+  defp title(_), do: "Machines"
 
   defp load(socket) do
     fleet = Fleet.snapshot()

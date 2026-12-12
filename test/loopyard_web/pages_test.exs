@@ -27,18 +27,18 @@ defmodule LoopyardWeb.PagesTest do
     do: eventually(fn -> render(view) =~ what end, "the page showing #{inspect(what)}")
 
   test "nobody gets a page without being signed in, and a session is kept for a year" do
-    assert redirected_to(get(build_conn(), "/fleet")) == "/welcome"
+    assert redirected_to(get(build_conn(), "/inference")) == "/welcome"
     assert post(build_conn(), "/hello", %{"name" => "Ana"}).status in [401, 403]
 
     # Remembered for a year, and the year starts over with each page: a phone
     # that ends the browser's session does not make it sign in again.
-    conn = Loopyard.TestSession.conn(build_conn()) |> get("/fleet")
+    conn = Loopyard.TestSession.conn(build_conn()) |> get("/inference")
     assert html_response(conn, 200)
 
     assert %{max_age: 31_536_000} =
              conn.resp_cookies[LoopyardWeb.Endpoint.session_options()[:key]]
 
-    conn = get(recycle(conn), "/fleet")
+    conn = get(recycle(conn), "/inference")
     assert html_response(conn, 200)
 
     assert %{max_age: 31_536_000} =
@@ -47,17 +47,17 @@ defmodule LoopyardWeb.PagesTest do
 
   test "a name is changed over the page it was opened from, and the pages open under it load again",
        %{conn: conn} do
-    {:ok, view, html} = live(conn, "/fleet")
+    {:ok, view, html} = live(conn, "/inference")
     assert html =~ ~s(href="/people/me")
 
-    page = conn |> put_req_header("referer", "http://www.example.com/fleet") |> get("/hello")
+    page = conn |> put_req_header("referer", "http://www.example.com/inference") |> get("/hello")
     html = html_response(page, 200)
     assert html =~ ~s(data-shell-present="sheet")
-    assert html =~ ~s(name="from" value="/fleet")
+    assert html =~ ~s(name="from" value="/inference")
     refute html =~ "Saved."
 
-    saved = post(recycle(page), "/hello", %{"name" => "Patricia", "from" => "/fleet"})
-    assert redirected_to(saved) == "/hello?saved=1&from=%2Ffleet"
+    saved = post(recycle(page), "/hello", %{"name" => "Patricia", "from" => "/inference"})
+    assert redirected_to(saved) == "/hello?saved=1&from=%2Finference"
     # The name is the person's, so it changes on every device of theirs.
     assert Enum.any?(Loopyard.People.list(), &(&1.name == "Patricia"))
 
@@ -66,12 +66,12 @@ defmodule LoopyardWeb.PagesTest do
            do: Loopyard.People.rename(id, "Pat")
     end)
 
-    assert_redirect(view, "/fleet")
+    assert_redirect(view, "/inference")
 
-    html = html_response(get(recycle(saved), "/hello?saved=1&from=%2Ffleet"), 200)
+    html = html_response(get(recycle(saved), "/hello?saved=1&from=%2Finference"), 200)
     assert html =~ "Saved."
     refute html_response(get(recycle(saved), "/hello"), 200) =~ "Saved."
-    assert html =~ ~s(href="/fleet" data-shell="dismiss")
+    assert html =~ ~s(href="/inference" data-shell="dismiss")
     assert html =~ ~s(data-shell-present="sheet")
 
     # A way back is only ever a path here.
@@ -158,7 +158,7 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(home, "#home-empty h2", "No agents yet")
     assert has_element?(home, ~s|#home-empty a[href="/agents/new"][data-shell="sheet"]|)
 
-    {:ok, fleet, _html} = live(conn, "/fleet")
+    {:ok, fleet, _html} = live(conn, "/inference")
     assert has_element?(fleet, ~s|#fleet-empty a[href="/agents/new"]|)
   end
 
@@ -168,7 +168,7 @@ defmodule LoopyardWeb.PagesTest do
     for {path, expected} <- [
           {"/", "billing"},
           {"/agents/new", "Create agent"},
-          {"/fleet", "billing"},
+          {"/inference", "billing"},
           {"/accounts", ctx.a.name},
           {"/machines", ctx.machine.name},
           {"/ports", "Ports"}
@@ -185,7 +185,7 @@ defmodule LoopyardWeb.PagesTest do
 
     # A large card for each part of the fleet, the whole card the way in.
     for {card, to} <- [
-          {"card-activity", "/fleet"},
+          {"card-activity", "/inference"},
           {"card-inference", "/accounts"},
           {"card-machines", "/machines"},
           {"card-reach", "/remote"}
@@ -197,7 +197,7 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(home, "#card-inference", "left")
 
     for {section, to} <- [
-          {"home-agents", "/fleet"},
+          {"home-agents", "/inference"},
           {"home-devices", "/devices"},
           {"home-people", "/people"}
         ] do
@@ -327,7 +327,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, home, _html} = live(conn, "/")
     assert has_element?(home, tab)
     assert home |> render() |> String.split("data-shell-tab=") |> length() == 2
-    {:ok, fleet, _html} = live(conn, "/fleet")
+    {:ok, fleet, _html} = live(conn, "/inference")
     assert has_element?(fleet, tab)
     {:ok, chat, _html} = live(conn, "/agents/#{agent.id}")
     assert has_element?(chat, tab)
@@ -347,19 +347,27 @@ defmodule LoopyardWeb.PagesTest do
     # The settings: a phone's way to the places, each pushed.
     {:ok, settings, _html} = live(conn, "/settings")
 
-    for place <- ~w(/fleet /accounts /machines /ports) do
+    for place <- ~w(/inference /accounts /machines /ports) do
       assert has_element?(settings, ~s|main a[href="#{place}"][data-shell="push"]|)
     end
 
-    assert has_element?(settings, ~s|main a[href="/fleet"]|, "All quiet")
+    assert has_element?(settings, ~s|main a[href="/inference"]|, "All quiet")
 
     # A page of places is titled as the page is, with the column of agents
     # beside it as beside an agent: without it Home was a dead end.
-    assert has_element?(fleet, ~s|header[data-shell-title="Fleet"]|)
+    assert has_element?(fleet, ~s|header[data-shell-title="Inference"]|)
     assert has_element?(fleet, "aside[data-shell-sidebar]")
     # Home's places are tabs across the page, the one in force marked.
-    assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/fleet"][aria-current="page"]|)
+    assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/inference"][aria-current="page"]|)
     assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/accounts"]|)
+
+    # Every page's title says what its heading says, and the tab that opens it.
+    assert page_title(fleet) =~ "Inference"
+    assert has_element?(settings, ~s|main a[href="/inference"]|, "Inference")
+    {:ok, adding, _html} = live(conn, "/machines/new")
+    assert page_title(adding) == "Add a machine"
+    {:ok, machine, _html} = live(conn, "/machines/local")
+    refute page_title(machine) == "Machines"
 
     # An agent's bar: its name and facts as the marked words, the way back
     # and the settings as the app's own buttons.
@@ -394,7 +402,7 @@ defmodule LoopyardWeb.PagesTest do
     # A new agent opens as a sheet.
     assert has_element?(rail, ~s|a#new-agent[href="/agents/new"][data-shell="sheet"]|)
     refute has_element?(rail, "#sound")
-    refute has_element?(rail, ~s|a[href="/fleet"]|)
+    refute has_element?(rail, ~s|a[href="/inference"]|)
     # At its top, you and how many agents work; pressed, the overview.
     assert has_element?(rail, ~s|a#rail-home[href="/"]|)
 
@@ -455,13 +463,13 @@ defmodule LoopyardWeb.PagesTest do
              ~s|a#rail-home[href="/"][data-shell="push"]|
            )
 
-    refute has_element?(column, ~s|nav[aria-label=Agents] a[href="/fleet"]|)
+    refute has_element?(column, ~s|nav[aria-label=Agents] a[href="/inference"]|)
 
     # Beside an agent the column is what it is everywhere: the agents, and
     # this Loopyard up top, with its week, the way to the overview.
     beside = find_live_child(view, "rail")
     assert has_element?(beside, ~s|a[href="/agents/#{other.id}"]|)
-    refute has_element?(beside, ~s|a[href="/fleet"]|)
+    refute has_element?(beside, ~s|a[href="/inference"]|)
     assert has_element?(beside, ~s|a#rail-home[href="/"]|)
     refute has_element?(beside, ~s|a#rail-home[aria-current]|)
     assert has_element?(beside, ~s|a#rail-home[data-shell="inline"]|)
@@ -1770,7 +1778,7 @@ defmodule LoopyardWeb.PagesTest do
     conn = build_conn()
 
     assert redirected_to(get(conn, ~p"/agents/#{agent.id}")) == "/welcome"
-    assert redirected_to(get(conn, ~p"/fleet")) == "/welcome"
+    assert redirected_to(get(conn, ~p"/inference")) == "/welcome"
     assert html_response(get(conn, "/watch/" <> token), 200) =~ "behind"
   end
 
@@ -1785,7 +1793,7 @@ defmodule LoopyardWeb.PagesTest do
   test "the fleet page follows an agent: its status, its process, what it spent",
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "watched"})
-    {:ok, fleet, html} = live(conn, "/fleet")
+    {:ok, fleet, html} = live(conn, "/inference")
     row = fn -> fleet |> element("#fleet-agent-#{agent.id}") |> render() end
 
     # Every row opens the thing it is about at that thing's own address.
@@ -1912,7 +1920,7 @@ defmodule LoopyardWeb.PagesTest do
       })
     end
 
-    {:ok, fleet, _html} = live(conn, "/fleet")
+    {:ok, fleet, _html} = live(conn, "/inference")
     advice = fleet |> element("#fleet-advice") |> render()
     assert advice =~ "Every account is at its limit."
     assert advice =~ "The first one resets in 2 h."

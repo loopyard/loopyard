@@ -115,7 +115,7 @@ defmodule LoopyardWeb.Router do
       # Being tried out, and linked from nowhere: browsers through the relay.
       live "/remote/browser", RemoteLive, :browser
       live "/app", AppLive, :index
-      live "/fleet", FleetLive, :index
+      live "/inference", FleetLive, :index
       live "/accounts", AccountsLive, :index
       live "/accounts/new", AccountsLive, :new
       live "/accounts/:id", AccountLive, :show

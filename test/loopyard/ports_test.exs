@@ -117,7 +117,7 @@ defmodule Loopyard.PortsTest do
     page =
       Phoenix.ConnTest.build_conn()
       |> Loopyard.TestSession.conn()
-      |> Phoenix.ConnTest.dispatch(LoopyardWeb.Endpoint, :get, "/fleet")
+      |> Phoenix.ConnTest.dispatch(LoopyardWeb.Endpoint, :get, "/inference")
 
     session = page.resp_cookies[LoopyardWeb.Endpoint.session_options()[:key]].value
 
@@ -138,7 +138,7 @@ defmodule Loopyard.PortsTest do
     gone =
       Phoenix.ConnTest.build_conn()
       |> Plug.Test.init_test_session(%{"device" => secret})
-      |> Phoenix.ConnTest.dispatch(LoopyardWeb.Endpoint, :get, "/fleet")
+      |> Phoenix.ConnTest.dispatch(LoopyardWeb.Endpoint, :get, "/inference")
 
     cookie = gone.resp_cookies[LoopyardWeb.Endpoint.session_options()[:key]].value
     Loopyard.People.remove_device(device.id)

@@ -16,7 +16,7 @@ defmodule LoopyardWeb.ProbeTest do
     conn = put_req_header(conn, "content-type", "application/json")
     assert post(conn, "/probe", Jason.encode!(report("http://x/agents/a?x=1", 100))).status == 204
     assert post(conn, "/probe", Jason.encode!(report("http://x/agents/a", 900))).status == 204
-    assert post(conn, "/probe", Jason.encode!(report("http://x/fleet", 50))).status == 204
+    assert post(conn, "/probe", Jason.encode!(report("http://x/inference", 50))).status == 204
     assert post(conn, "/probe", Jason.encode!(%{"v" => 2})).status == 422
 
     latest = json_response(get(conn, "/probe"), 200)

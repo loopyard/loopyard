@@ -154,10 +154,10 @@ defmodule LoopyardWeb.ConnectTest do
     test "is offered from any page, and remembers the page it was pressed on" do
       page =
         conn()
-        |> Plug.Conn.put_req_header("referer", "http://www.example.com/fleet")
+        |> Plug.Conn.put_req_header("referer", "http://www.example.com/inference")
         |> get("/app/here")
 
-      assert redirected_to(page) == "/app?at=%2Ffleet"
+      assert redirected_to(page) == "/app?at=%2Finference"
       assert redirected_to(get(conn(), "/app/here")) == "/app"
 
       {:ok, _home, html} = live(conn(), "/")
@@ -173,7 +173,7 @@ defmodule LoopyardWeb.ConnectTest do
     test "the link says where this Loopyard is and which page to start at, and signs nobody in" do
       listening_on_network()
       [{first, _} | _] = Connect.addresses()
-      {:ok, view, _html} = live(conn(), "/app?at=/fleet")
+      {:ok, view, _html} = live(conn(), "/app?at=/inference")
 
       # Tried as the page opens; with no word of the app, the steps.
       [_, href] =
@@ -184,7 +184,7 @@ defmodule LoopyardWeb.ConnectTest do
       assert said["url"] == first
       assert said["key"] == ServerKey.pin()
       assert String.starts_with?(said["page"], first <> "/app/arrived/")
-      assert String.ends_with?(said["page"], "?to=%2Ffleet")
+      assert String.ends_with?(said["page"], "?to=%2Finference")
       refute said["page"] =~ "/join/"
       [_, mark] = Regex.run(~r"/app/arrived/([\w-]+)\?", said["page"])
 
@@ -198,9 +198,9 @@ defmodule LoopyardWeb.ConnectTest do
       # door sends it to ask, remembering where it was going.
       ua = "Mozilla/5.0 (Macintosh) LoopyardShell/85"
       stranger = build_conn() |> Plug.Conn.put_req_header("user-agent", ua)
-      turned = get(stranger, "/app/arrived/#{mark}?to=/fleet")
+      turned = get(stranger, "/app/arrived/#{mark}?to=/inference")
       assert redirected_to(turned) == "/welcome"
-      assert Plug.Conn.get_session(turned, "back") == "/app/arrived/#{mark}?to=/fleet"
+      assert Plug.Conn.get_session(turned, "back") == "/app/arrived/#{mark}?to=/inference"
       refute has_element?(view, "#app-opened")
 
       # Its asking comes up on this page beside Allow, as on Add a device.
@@ -215,7 +215,7 @@ defmodule LoopyardWeb.ConnectTest do
       # Signed in, the app arrives: this page hears, and the app goes on to
       # where the person was.
       app = conn() |> Plug.Conn.put_req_header("user-agent", ua)
-      assert redirected_to(get(app, "/app/arrived/#{mark}?to=/fleet")) == "/fleet"
+      assert redirected_to(get(app, "/app/arrived/#{mark}?to=/inference")) == "/inference"
       assert has_element?(view, "#app-opened")
       refute has_element?(view, "#app-open")
     end
@@ -245,7 +245,7 @@ defmodule LoopyardWeb.ConnectTest do
         conn()
         |> Plug.Conn.put_req_header("user-agent", "Mozilla/5.0 (Macintosh) LoopyardShell/85")
 
-      assert {:error, {:live_redirect, %{to: "/fleet"}}} = live(app, "/app?at=/fleet")
+      assert {:error, {:live_redirect, %{to: "/inference"}}} = live(app, "/app?at=/inference")
     end
   end
 end

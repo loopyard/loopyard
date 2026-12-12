@@ -48,7 +48,7 @@ read from environment variables. The instance on this Mac runs that way, and
 answered a real message through it. A hundred and sixty-three automated tests cover
 the same paths.
 
-There is a page for watching all of it, `/fleet`: every agent with its status,
+There is a page for watching all of it, `/inference`: every agent with its status,
 account, model, context and the Claude process behind it (pid, memory, how long
 it has been up, child processes, and "Quiet for 12 min" when it is meant to be
 working and has printed nothing); every account with its limit windows as bars,
@@ -56,9 +56,9 @@ the agents on it and what was spent on it; every machine; and one sentence when
 another account is needed. It keeps itself current. Everything to watch has its
 own address, so a window can be torn off and left open: an agent is
 `/agents/<id>`, a sub-agent or a command left in the background inside it is
-`/agents/<id>/tasks/<call>`, the fleet is `/fleet`, and the tab of each says
+`/agents/<id>/tasks/<call>`, inference is `/inference`, and the tab of each says
 what is happening ("shop · Needs you", "Compute 17 times 3 · Running",
-"Fleet · 2 working") even while nobody is looking at it. An agent's page lists
+"Inference · 2 working") even while nobody is looking at it. An agent's page lists
 what is going on inside it under its bar, each a link to its page. Two
 windows on one agent both follow it live. Someone else can follow one agent
 without the password: its owner makes a watch link in the agent's panel,

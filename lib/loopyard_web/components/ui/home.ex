@@ -118,7 +118,7 @@ defmodule LoopyardWeb.UI.Home do
     >
       <.big_card
         id="card-activity"
-        to={~p"/fleet"}
+        to={~p"/inference"}
         eyebrow="Last 24 hours"
         title={"#{@working} working" <> if(@asking > 0, do: " · #{@asking} need you", else: "")}
         class="bg-gradient-to-br from-violet-500 via-brand-iris to-indigo-900"
@@ -549,7 +549,7 @@ defmodule LoopyardWeb.UI.Home do
       )
 
     ~H"""
-    <.home_section id="home-agents" label="Top agents today" to={~p"/fleet"}>
+    <.home_section id="home-agents" label="Top agents today" to={~p"/inference"}>
       <div :if={@series != []} class="px-3">
         <ul class="space-y-1">
           <li :for={l <- @leaders}>
@@ -577,7 +577,7 @@ defmodule LoopyardWeb.UI.Home do
           </li>
           <li :if={@rest != []} class={["flex items-center gap-3 px-0 text-meta", quiet_class()]}>
             <span class={["h-2.5 w-2.5 flex-none rounded-sm", shade(:rest)]}></span>
-            <.link navigate={~p"/fleet"} class="focus-ring flex-1 hover:underline">
+            <.link navigate={~p"/inference"} class="focus-ring flex-1 hover:underline">
               {length(@rest)} more
             </.link>
             <span class="w-16 text-right tabular-nums">{money(@rest_day)}</span>

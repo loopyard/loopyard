@@ -35,10 +35,10 @@ defmodule LoopyardWeb.FleetLive do
   # What a tab left in the background says about the fleet.
   defp title(agents) do
     case {waiting(agents), working(agents)} do
-      {0, 0} -> "Fleet"
-      {0, n} -> "Fleet · #{n} working"
-      {1, _} -> "Fleet · 1 needs you"
-      {n, _} -> "Fleet · #{n} need you"
+      {0, 0} -> "Inference"
+      {0, n} -> "Inference · #{n} working"
+      {1, _} -> "Inference · 1 needs you"
+      {n, _} -> "Inference · #{n} need you"
     end
   end
 
@@ -67,7 +67,7 @@ defmodule LoopyardWeb.FleetLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <.shell active={:fleet} socket={@socket} me={assigns[:me]} flash={@flash} title="Fleet" tabs>
+    <.shell active={:fleet} socket={@socket} me={assigns[:me]} flash={@flash} title="Inference" tabs>
       <.fleet_figures id="fleet-figures" fleet={@fleet} />
       <.fleet_advice id="fleet-advice" fleet={@fleet} />
 

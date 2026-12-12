@@ -35,7 +35,7 @@ defmodule LoopyardWeb.HostsTest do
   end
 
   test "a page that gave its own name this machine's address is given nothing" do
-    for path <- ["/", "/fleet", "/install.sh", "/assets/app.js", "/hello"] do
+    for path <- ["/", "/inference", "/install.sh", "/assets/app.js", "/hello"] do
       conn = build_conn() |> Map.put(:host, "rebound.evil.example") |> get(path)
       assert conn.status == 403, path
       assert conn.resp_body =~ "http://localhost"

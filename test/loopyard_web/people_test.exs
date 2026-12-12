@@ -126,7 +126,7 @@ defmodule LoopyardWeb.PeopleTest do
 
       # The session holds the device's secret; what is kept is its hash.
       refute device.token_hash == get_session(conn, "device")
-      assert html_response(get(recycle(conn), "/fleet"), 200)
+      assert html_response(get(recycle(conn), "/inference"), 200)
 
       # The link is spent: a second person gets nothing from it.
       again = post(build_conn(), "/join/#{code}", %{"name" => unique("Eve")})
@@ -402,7 +402,7 @@ defmodule LoopyardWeb.PeopleTest do
       {conn, person, _device} = signed_in(unique("Noor"))
       {_person, phone, secret} = TestSession.device(person.name)
       phone_conn = Plug.Test.init_test_session(build_conn(), %{"device" => secret})
-      {:ok, on_phone, _html} = live(phone_conn, "/fleet")
+      {:ok, on_phone, _html} = live(phone_conn, "/inference")
 
       # Your own page lists your devices, each opening to itself, where it
       # is renamed or signed out.
@@ -431,8 +431,8 @@ defmodule LoopyardWeb.PeopleTest do
       # Its open page goes to the sign-in page, which says what happened.
       assert_redirect(on_phone, "/welcome?signed_out=1")
       assert People.authenticate(secret) == nil
-      assert redirected_to(get(phone_conn, "/fleet")) == "/welcome?signed_out=1"
-      assert {:error, {:redirect, %{to: "/welcome?signed_out=1"}}} = live(phone_conn, "/fleet")
+      assert redirected_to(get(phone_conn, "/inference")) == "/welcome?signed_out=1"
+      assert {:error, {:redirect, %{to: "/welcome?signed_out=1"}}} = live(phone_conn, "/inference")
 
       {:ok, _view, html} = live(build_conn(), "/welcome?signed_out=1")
       assert html =~ "This browser was signed out"
@@ -440,7 +440,7 @@ defmodule LoopyardWeb.PeopleTest do
       assert html =~ "Add a device"
 
       # Someone who was never signed in is not told they were signed out.
-      assert redirected_to(get(build_conn(), "/fleet")) == "/welcome"
+      assert redirected_to(get(build_conn(), "/inference")) == "/welcome"
       {:ok, _view, html} = live(build_conn(), "/welcome")
       refute html =~ "was signed out"
     end
@@ -461,7 +461,7 @@ defmodule LoopyardWeb.PeopleTest do
 
       assert People.get(member.id) == nil
       assert People.devices(member.id) == []
-      assert redirected_to(get(member_conn, "/fleet")) == "/welcome?signed_out=1"
+      assert redirected_to(get(member_conn, "/inference")) == "/welcome?signed_out=1"
 
       # Someone has to be able to let people in.
       for other <- People.list(),
