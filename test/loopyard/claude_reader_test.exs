@@ -271,9 +271,10 @@ defmodule Loopyard.Claude.ReaderTest do
       started.(6, 3_500, "b"),
       out.(init.("s1"), 7, 3_600),
       out.(result.(0.30, 50), 8, 4_000),
-      # A new session counts from nothing again.
-      out.(init.("s2"), 9, 4_100),
-      out.(result.(0.40, 10), 10, 5_000)
+      # Started afresh, a new session counts from nothing again.
+      %{"k" => "note", "e" => "starting", "resume" => false, "n" => 9, "t" => 4_050},
+      out.(init.("s2"), 10, 4_100),
+      out.(result.(0.40, 10), 11, 5_000)
     ]
 
     reader = Enum.reduce(entries, %Reader{}, &elem(Reader.read(&2, &1), 0))
@@ -287,6 +288,34 @@ defmodule Loopyard.Claude.ReaderTest do
 
     assert_in_delta second.usd, 0.15, 1.0e-9
     assert_in_delta moved.usd, 0.05, 1.0e-9
+  end
+
+  test "a rewind's fork and a resume that brings the total back down cost only the step" do
+    out = fn m, n, t -> %{"k" => "out", "n" => n, "t" => t, "m" => m} end
+    init = &%{"type" => "system", "subtype" => "init", "session_id" => &1, "model" => "m"}
+    result = &%{"type" => "result", "uuid" => "r#{&2}", "total_cost_usd" => &1}
+    resumed = &%{"k" => "note", "e" => "starting", "resume" => true, "n" => &1, "t" => &2}
+
+    entries = [
+      out.(init.("s1"), 1, 1_000),
+      out.(result.(100.0, 1), 2, 1_100),
+      out.(result.(120.0, 2), 3, 1_200),
+      out.(result.(150.0, 3), 4, 1_300),
+      # Resumed where the transcript had the total at 120: on from there.
+      resumed.(5, 2_000),
+      out.(init.("s1"), 6, 2_100),
+      out.(result.(123.0, 6), 7, 2_200),
+      # A rewind forks the session: a new id, the same total going on.
+      resumed.(8, 3_000),
+      out.(init.("s2"), 9, 3_100),
+      out.(result.(124.5, 9), 10, 3_200)
+    ]
+
+    reader = Enum.reduce(entries, %Reader{}, &elem(Reader.read(&2, &1), 0))
+    usds = Enum.map(reader.spent, & &1.usd)
+
+    for {got, want} <- Enum.zip(usds, [1.5, 3.0, 30.0, 20.0, 100.0]),
+        do: assert_in_delta(got, want, 1.0e-9)
   end
 
   test "the same record always reads the same" do

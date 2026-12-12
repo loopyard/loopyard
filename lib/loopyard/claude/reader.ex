@@ -52,6 +52,9 @@ defmodule Loopyard.Claude.Reader do
             account: nil,
             session: nil,
             cost: 0,
+            # Every running total Claude has reported since Loopyard last
+            # started it afresh.
+            totals: [],
             spent: [],
             # The turn going now, before its result says what it cost: the
             # tokens of each message so far, by message id (a message's
@@ -185,21 +188,21 @@ defmodule Loopyard.Claude.Reader do
   # --- what it cost ---
 
   # Claude reports one running total for a session, at API prices. The total
-  # carries on through a resume, onto another account too, and starts again
-  # from nothing with a new session. So what one turn cost is the step up from
-  # the total before it.
-  defp spend(
-         %__MODULE__{session: was} = r,
-         %{"type" => "system", "subtype" => "init", "session_id" => id},
-         _at
-       )
-       when is_binary(id) and id != was,
-       do: %{r | session: id, cost: 0}
+  # carries on through a resume, onto another account too, and into the fork
+  # a rewind starts (a new session id, the same total); it starts again from
+  # nothing only when Loopyard starts Claude afresh. So what one turn cost is
+  # the step up from the total before it. A resume can bring the total back
+  # down, to where the transcript last recorded it (a rewind, or a process
+  # that went before its total was written): the step is then from the
+  # highest total seen at or under the new one, never the whole total.
+  defp spend(r, %{"type" => "system", "subtype" => "init", "session_id" => id}, _at)
+       when is_binary(id),
+       do: %{r | session: id}
 
   defp spend(r, %{"type" => "result", "total_cost_usd" => total} = m, at) when is_number(total) do
-    usd = if total >= r.cost, do: total - r.cost, else: total
-    turn = %{at: at, account: r.account, usd: usd, tokens: tokens(m["usage"])}
-    %{r | cost: total, spent: [turn | r.spent], turn_tokens: %{}}
+    base = if total >= r.cost, do: r.cost, else: floor_total(r.totals, total)
+    turn = %{at: at, account: r.account, usd: total - base, tokens: tokens(m["usage"])}
+    %{r | cost: total, totals: [total | r.totals], spent: [turn | r.spent], turn_tokens: %{}}
   end
 
   defp spend(r, %{"type" => "assistant", "message" => %{"id" => id, "usage" => %{} = usage}}, _at)
@@ -207,6 +210,9 @@ defmodule Loopyard.Claude.Reader do
        do: %{r | turn_tokens: Map.put(r.turn_tokens, id, tokens(usage))}
 
   defp spend(r, _m, _at), do: r
+
+  defp floor_total(totals, total),
+    do: totals |> Enum.filter(&(&1 <= total)) |> Enum.max(fn -> 0 end)
 
   # Everything the turn read and wrote, cached or not.
   @doc "Tokens the turn going now has used so far (0 between turns)."
@@ -770,8 +776,9 @@ defmodule Loopyard.Claude.Reader do
 
   # --- what Loopyard itself did or saw ---
 
-  defp note(r, %{"e" => "starting"}) do
+  defp note(r, %{"e" => "starting"} = entry) do
     {r, ops} = close_tasks(r)
+    r = if entry["resume"] == false, do: %{r | cost: 0, totals: []}, else: r
     {%{grounded(r) | proc: :starting}, ops}
   end
 
