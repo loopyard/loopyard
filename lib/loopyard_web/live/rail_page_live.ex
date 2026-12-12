@@ -18,10 +18,10 @@ defmodule LoopyardWeb.RailPageLive do
   def render(assigns) do
     ~H"""
     <div class="page-shade flex h-page">
-      <aside class="flex w-full flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade pb-bar safe-area-top md:w-72 dark:bg-brand-ink-raised">
+      <aside class="flex w-full flex-none flex-col overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top md:w-72 dark:bg-brand-ink-raised">
         {live_render(@socket, LoopyardWeb.RailLive,
           id: "rail",
-          container: {:div, class: "flex min-h-[calc(100%_+_1px)] flex-col"},
+          container: {:div, class: "flex min-h-[calc(100%_+_1px)] flex-none flex-col pb-end"},
           session: %{"active" => nil, "current" => nil, "me" => assigns[:me], "switcher" => true}
         )}
       </aside>

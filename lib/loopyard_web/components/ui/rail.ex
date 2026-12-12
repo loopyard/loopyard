@@ -33,7 +33,7 @@ defmodule LoopyardWeb.UI.Rail do
     ~H"""
     <div
       :if={@others != []}
-      class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-2 pt-3 dark:bg-brand-ink-raised"
+      class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-[max(0.5rem,var(--safe-bottom))] pt-3 dark:bg-brand-ink-raised"
     >
       <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
       <p id="people" class="flex flex-wrap gap-1 px-3">

@@ -408,12 +408,12 @@ defmodule LoopyardWeb.UI do
         :if={!@panes}
         class={[
           "flex flex-none flex-col overflow-y-auto overscroll-contain safe-area-top md:w-72",
-          if(@first, do: "w-full pb-bar", else: "w-72")
+          if(@first, do: "w-full", else: "w-72")
         ]}
       >
         {Phoenix.Component.live_render(@socket, LoopyardWeb.RailLive,
           id: "rail",
-          container: {:div, class: "flex min-h-[calc(100%_+_1px)] flex-col"},
+          container: {:div, class: "flex min-h-[calc(100%_+_1px)] flex-none flex-col pb-end"},
           session: %{
             "active" => @active && to_string(@active),
             "current" => @current,

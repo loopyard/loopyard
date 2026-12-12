@@ -202,6 +202,11 @@ html:has(.h-page) { overflow: hidden; }
   scroll-padding-top: calc(var(--safe-top) + 3.5rem);
 }
 .pb-bar { padding-bottom: max(var(--safe-bottom), var(--bar)); }
+/* The end of a list that scrolls to the screen's bottom edge: its last row
+ * stops clear of the home indicator and the screen's rounded corners, with
+ * room to spare. On what scrolls, not the scroller: WebKit can drop a flex
+ * scroller's own end padding once its content overflows. */
+.pb-end { padding-bottom: calc(max(var(--safe-bottom), var(--bar)) + 1.5rem); }
 /* Opened from an iPhone's home screen there is no browser bar, yet iOS
  * reports a large viewport taller than the window (by the status bar) and
  * does not tell CSS it is an app. `app.js` marks the page (`html.app`, from
