@@ -32,6 +32,7 @@ defmodule LoopyardWeb.BrowserStartTest do
     {:ok, _view, html} = live(conn, "/home")
     refute html =~ ~s(data-list-first)
     assert html =~ "Remote access"
+    assert html =~ ~s(href="/settings")
     assert html =~ ~r/href="\/"[^>]*>.*Agents/s
   end
 

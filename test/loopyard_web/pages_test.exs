@@ -291,7 +291,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, machine, _html} = live(conn, "/machines/#{ctx.machine.id}")
 
     assert has_element?(machine, ~s|header a[href="/machines"]|, "Machines")
-    refute has_element?(machine, ~s|header a[href="/"]|, "Home")
+    refute has_element?(machine, ~s|header a[href="/home"]|, "Home")
 
     assert has_element?(
              machine,
@@ -300,7 +300,7 @@ defmodule LoopyardWeb.PagesTest do
 
     # A place itself goes up to Home, as before.
     {:ok, machines, _html} = live(conn, "/machines")
-    assert has_element?(machines, ~s|header a[href="/"]|, "Home")
+    assert has_element?(machines, ~s|header a[href="/home"]|, "Home")
   end
 
   test "a disk is judged by what is free: little on a large disk is low, much on a small one is not" do

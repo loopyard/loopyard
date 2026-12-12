@@ -45,6 +45,10 @@ defmodule LoopyardWeb.UI do
 
   attr :home, :boolean, default: false, doc: "this page is where a phone starts from"
 
+  attr :settings, :boolean,
+    default: false,
+    doc: "the gear in a phone's bar, as on the home page, on a page that has a way back"
+
   attr :list_first, :boolean,
     default: false,
     doc:
@@ -125,10 +129,12 @@ defmodule LoopyardWeb.UI do
               <span class="text-lead font-semibold">Loopyard</span>
             </span>
             <%!-- Up one: to the place the page is inside (an account to
-            Accounts, a machine to Machines), else Home. --%>
+            Accounts, a machine to Machines), else Home, which is `/home`:
+            a browser starts on the agents at `/`. (The app draws its own
+            bar in this one's place.) --%>
             <.link
               :if={!@home}
-              navigate={(is_binary(@back) && @back) || "/"}
+              navigate={(is_binary(@back) && @back) || "/home"}
               class="focus-ring tap-target inline-flex min-h-11 min-w-0 items-center gap-2"
             >
               <span class={["text-lead", quiet_class()]} aria-hidden="true">‹</span>
@@ -153,7 +159,7 @@ defmodule LoopyardWeb.UI do
               data-shell-toolbar
             />
             <.link
-              :if={@home}
+              :if={@home or @settings}
               navigate="/settings"
               title="Settings"
               aria-label="Settings"

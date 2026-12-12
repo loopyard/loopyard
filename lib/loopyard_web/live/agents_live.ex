@@ -511,6 +511,7 @@ defmodule LoopyardWeb.AgentsLive do
       display
       home={@app? or @live_action != :home}
       list_first={not @app? and @live_action == :index}
+      settings
       back={if not @app? and @live_action == :home, do: "/"}
       back_label={if not @app? and @live_action == :home, do: "Agents"}
       add={if @accounts == [], do: ~p"/accounts/new", else: ~p"/agents/new"}
