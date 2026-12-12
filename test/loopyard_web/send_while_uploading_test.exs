@@ -39,4 +39,30 @@ defmodule LoopyardWeb.SendWhileUploadingTest do
       "the message, with its words and its file"
     )
   end
+
+  # On a slow link the server's word on a ✕ came seconds after the press,
+  # behind the piece of the file already on its way: the file leaves the box
+  # at the press, and the server lets it go.
+  test "a file half up is taken off the message at the press of its ✕", ctx do
+    conn = Loopyard.TestSession.conn(build_conn())
+    agent = agent(ctx)
+    {:ok, chat, _html} = live(conn, ~p"/agents/#{agent.id}")
+
+    file =
+      file_input(chat, "#composer", :files, [
+        %{name: "big.png", content: String.duplicate("x", 200_000), type: "image/png"}
+      ])
+
+    render_upload(file, "big.png", 30)
+    assert has_element?(chat, "[data-upload-entry]")
+
+    x = chat |> element(~s|[data-upload-entry] button[data-drop-name="big.png"]|)
+    # Hidden by the page itself, before the server answers.
+    assert render(x) =~ "[data-attachment]"
+    assert render(x) =~ "hide"
+
+    render_click(x)
+    refute has_element?(chat, "[data-upload-entry]")
+    assert Process.alive?(chat.pid)
+  end
 end

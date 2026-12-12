@@ -1215,7 +1215,7 @@ defmodule LoopyardWeb.AgentLive do
                 class="flex flex-wrap gap-2 px-1.5 pb-1 pt-1.5"
               >
                 <%!-- From the Attach sheet, waiting for this message. --%>
-                <div :for={file <- @attached} class="relative min-w-0 max-w-full">
+                <div :for={file <- @attached} class="relative min-w-0 max-w-full" data-attachment>
                   <.file_chip name={file.name} />
                   <.unattach event="drop_attached" ref={file.ref} name={file.name} />
                 </div>
@@ -1223,6 +1223,7 @@ defmodule LoopyardWeb.AgentLive do
                   :for={entry <- @uploads.files.entries}
                   class="relative min-w-0 max-w-full"
                   data-upload-entry
+                  data-attachment
                 >
                   <button
                     type="button"
@@ -1647,13 +1648,18 @@ defmodule LoopyardWeb.AgentLive do
 
   # Taking a file back off the message: a round ✕ on the attachment's
   # corner, standing out of it so it reads as the attachment's own, drawn
-  # large enough to see and with a finger's reach on a phone.
+  # large enough to see and with a finger's reach on a phone. The file goes
+  # from the box at the press: on a slow link the server's word comes only
+  # after the piece of the file already on its way, seconds later, and the
+  # ✕ looked like it did nothing.
   defp unattach(assigns) do
     ~H"""
     <button
       type="button"
-      phx-click={@event}
-      phx-value-ref={@ref}
+      phx-click={
+        JS.push(@event, value: %{ref: @ref})
+        |> JS.hide(to: {:closest, "[data-attachment]"})
+      }
       data-drop-name={@name}
       class="focus-ring tap-target absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-neutral-800 text-white shadow ring-2 ring-white dark:bg-neutral-200 dark:text-neutral-900 dark:ring-brand-ink"
       aria-label={"Remove " <> @name}
