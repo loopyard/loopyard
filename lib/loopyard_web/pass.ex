@@ -57,9 +57,10 @@ defmodule LoopyardWeb.Pass do
             holder && holder.id == person.id ->
               places(conn)
 
-            # A pass is for a copy of the app that says which it is, and
-            # for a device that is still one a moment later.
-            People.install?(install) and People.device(device.id) != nil ->
+            # A pass is for a copy of the app that says which it is, kept
+            # on the device as the copy it is: one device, one copy, so
+            # removing the device takes exactly its pass back.
+            People.install?(install) and match?(%{install: ^install}, People.device(device.id)) ->
               conn |> give(person, install) |> places()
 
             true ->

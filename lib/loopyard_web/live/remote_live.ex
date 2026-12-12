@@ -423,21 +423,6 @@ defmodule LoopyardWeb.RemoteLive do
           </p>
         </section>
 
-        <%!-- The other way: a browser. Not offered yet. --%>
-        <section
-          :if={@stage == :on}
-          id="remote-browsers"
-          class="border-t border-black/10 pt-6 dark:border-white/10"
-        >
-          <p class="text-body font-semibold">In a web browser: coming soon</p>
-          <p class={["pt-1 text-meta", quiet_class()]}>
-            Away from home it is the Loopyard app for now. A browser cannot yet check it is really talking to {@name} the way the app does. <a
-              href="mailto:support@loopyard.ai?subject=Remote%20access%20in%20a%20browser"
-              class="underline"
-            >Tell us you want it</a>.
-          </p>
-        </section>
-
         <section
           :if={@owner? and @stage == :on and @store == true and Remote.subscribed?()}
           id="remote-subscription"

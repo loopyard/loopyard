@@ -95,7 +95,7 @@ defmodule LoopyardWeb.PassTest do
     assert gone.resp_cookies[cookie].max_age == 0
   end
 
-  test "removing any device of a person's takes their passes back, and asking again and again keeps one pass a copy" do
+  test "removing another device leaves the app its pass, removing the app's takes it back, and asking again and again keeps one pass a copy" do
     name = "Keeper #{System.unique_integer([:positive])}"
     signed = build_conn() |> Loopyard.TestSession.conn(name)
     person = Enum.find(People.list(), &(&1.name == name))
@@ -119,10 +119,16 @@ defmodule LoopyardWeb.PassTest do
       |> get("/people/me")
       |> pass()
 
-    # Another device of theirs is removed (a browser, say): the pass goes too.
+    # Another device of theirs is removed (a browser, say): the app, which
+    # may be away with nobody to let it back in, keeps its pass.
     {_device, _secret} = People.add_device(person, "Mozilla/5.0 Safari/605", {127, 0, 0, 1})
     other = Enum.find(People.devices(person.id), &(&1.install == nil))
     People.remove_device(other.id)
+    assert passes.() == 1
+
+    # The app's own device is removed: its pass goes with it.
+    mine = Enum.find(People.devices(person.id), &(&1.install == @install))
+    People.remove_device(mine.id)
     assert passes.() == 0
 
     gone =

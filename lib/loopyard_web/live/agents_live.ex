@@ -521,13 +521,11 @@ defmodule LoopyardWeb.AgentsLive do
         </.link>
       </:action>
       <%!-- Nothing here yet: what Loopyard is for, and the one next step. --%>
-      <.empty :if={@accounts == []} id="home-empty" title="Start with a Claude account">
-        Loopyard runs Claude Code agents on this machine and lets you follow and steer them
-        from your phone or any browser. Agents run on your own Claude subscription, so the
-        first step is to add it.
+      <.empty :if={@accounts == []} id="home-empty" title="Connect your Claude account">
+        Agents run on your Claude subscription.
         <:action>
           <.link navigate={~p"/accounts/new"} data-shell="push" class={button_class(:primary)}>
-            Add an account
+            Connect
           </.link>
         </:action>
       </.empty>

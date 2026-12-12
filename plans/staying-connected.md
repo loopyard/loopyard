@@ -47,11 +47,11 @@ What follows from that:
 - A pass is only given to a copy of the app that says which copy it is,
   one pass a copy, ten copies a person at most: asking again and again
   fills nothing.
-- Removing **any** device of a person's takes back **all** their passes
-  (`People.remove_device/1`). Any signed-in session could have asked for a
-  pass, so a removed device must not be left holding a way back. Their
-  apps that are still signed in are given a new pass as they are next
-  used.
+- A pass is given to a device only as the copy of the app it is recorded
+  as, and removing a device takes back that copy's pass
+  (`People.remove_device/1`), so a removed device holds no way back. The
+  person's other devices keep theirs: removing an old browser at home
+  must not sign out the phone that is away, with nobody to let it back in.
 - Signing out in the app stays signed out on that device: the app keeps a
   mark of its own, not synchronised, and does not show a pass for that
   server again until the person signs in there by hand. (Without it, the

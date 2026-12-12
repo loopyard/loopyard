@@ -237,14 +237,21 @@ defmodule Loopyard.People do
 
   @doc """
   Sign a device out for good. Whatever it has open is closed at once, and
-  every pass of the person's is taken back with it, whatever the device
-  was: any signed-in session could have asked for a pass, so one that is
-  removed must not be left holding a way back in. Their apps that are still
-  signed in are given a new pass as they are next used.
+  the pass of the copy of the app it was is taken back with it, so it has
+  no way back in. A pass is only ever given to a device as the copy it is
+  recorded as (`LoopyardWeb.Pass`), so that is every pass it could hold.
+  The person's other devices keep theirs: removing an old browser at home
+  must not sign out the phone that is away, with nobody there to let it
+  back in.
   """
   def remove_device(id) do
     if device = device(id) do
-      revoke_passes(device.person_id)
+      if device.install do
+        for pass <- Store.all(Pass),
+            pass.person_id == device.person_id and pass.install == device.install,
+            do: Store.delete(Pass, pass.id)
+      end
+
       Store.delete(Device, id)
       LoopyardWeb.Endpoint.broadcast(socket_id(id), "disconnect", %{})
       changed(:ok)
