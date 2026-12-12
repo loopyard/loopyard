@@ -4,6 +4,7 @@ Lays out a demo Loopyard: a made-up home folder with projects in it, two
 accounts whose tokens are not real, and the agents of demo/scenes.py.
 Usage: seed.py DIR   (DIR/home is the made-up home, DIR/state is --home)
 """
+import random
 import hashlib
 import json
 import os
@@ -68,4 +69,41 @@ for i, (id, name, group, folder, account, model) in enumerate(AGENTS):
                "created_at": now + i, "machine_id": "local", "archived": False, "watch": [],
                "folder": folder, "account_id": account, "model": model, "incarnation": 0},
               open(os.path.join(state, "agents", id, "agent.json"), "w"))
+
+# A week of work before today's conversations, so the charts have a fleet's
+# worth of history: turns through each day, busiest in working hours, each
+# agent at its own pace. Only finished turns, which the conversation does
+# not draw; what the agents say begins with today's first message.
+rng = random.Random(7)
+PACE = {"agcheckout1": 1.0, "agdocs00001": 0.5, "agios000001": 0.7,
+        "aginfra0001": 0.8, "agflaky0001": 0.6, "agbilling01": 0.45}
+hour = 3600 * 1000
+for id, _, _, _, account, _ in AGENTS:
+    lines, total, n = [], 0.0, 0
+    def line(entry):
+        global n
+        n += 1
+        lines.append(json.dumps(dict(entry, n=n)))
+    at = now - 7 * 24 * hour
+    line({"k": "note", "e": "started", "i": 0, "account": account, "t": at})
+    line({"k": "out", "i": 0, "t": at, "m": {"type": "system", "subtype": "init",
+          "session_id": "history-" + id, "model": "opus"}})
+    while at < now - 10 * 60 * 1000:
+        at += int(rng.uniform(0.3, 1.6) * hour / PACE[id])
+        if at >= now - 10 * 60 * 1000:
+            break
+        local = time.localtime(at / 1000)
+        busy = 9 <= local.tm_hour < 19 and local.tm_wday < 5
+        if rng.random() > (0.85 if busy else 0.55):
+            continue
+        usd = round(rng.uniform(0.04, 0.45) * PACE[id] * (1.6 if busy else 0.7), 2)
+        total = round(total + usd, 2)
+        out = int(usd * 9000)
+        line({"k": "out", "i": 0, "t": at, "m": {
+            "type": "result", "subtype": "success", "is_error": False, "result": "ok",
+            "session_id": "history-" + id, "total_cost_usd": total, "queued_turn_count": 0,
+            "usage": {"input_tokens": 12, "output_tokens": out,
+                      "cache_read_input_tokens": out * 4, "cache_creation_input_tokens": 0}}})
+    line({"k": "note", "e": "exited", "i": 0, "why": "stop", "t": at + 1000})
+    open(os.path.join(state, "agents", id, "log.jsonl"), "w").write("\n".join(lines) + "\n")
 print("seeded", root)

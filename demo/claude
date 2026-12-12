@@ -8,6 +8,7 @@ and spends nothing. See demo/README.md.
 """
 import json
 import os
+import random
 import subprocess
 import sys
 import threading
@@ -119,6 +120,14 @@ def decide(tool, arguments):
     p.stdin.close()
 
 
+def pace(turn):
+    """The wait before a step. DEMO_PACE stretches a turn over minutes, unevenly,
+    so the agents' last ten minutes have something in them."""
+    stretch = float(os.environ.get("DEMO_PACE", "1"))
+    wait = turn.get("pace", 0.15) * stretch
+    return wait * random.uniform(0.2, 1.8) if stretch > 1 else wait
+
+
 def play(turn):
     context = turn.get("context", 40000)
     out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "session_id": sid,
@@ -132,7 +141,7 @@ def play(turn):
                  "utilization": used, "resetsAt": int(time.time()) + 3 * 86400,
                  "status": "allowed"}}}})
     for step in turn["steps"]:
-        time.sleep(turn.get("pace", 0.15))
+        time.sleep(pace(turn))
         kind = step[0]
         if kind == "say":
             assistant([{"type": "text", "text": step[1]}], context)
@@ -157,7 +166,7 @@ def play(turn):
             assistant([{"type": "tool_use", "id": tid, "name": name, "input": tool_input}], context)
             if result is None:  # still running: the turn stays open on it
                 return False
-            time.sleep(turn.get("pace", 0.15))
+            time.sleep(pace(turn))
             out({"type": "user", "session_id": sid, "parent_tool_use_id": None,
                  "uuid": str(uuid.uuid4()),
                  "message": {"role": "user", "content": [
@@ -180,7 +189,7 @@ def play(turn):
                 "agent_id": task, "session_id": sid, "uuid": str(uuid.uuid4()),
                 "subagent_type": "general-purpose", "task_description": description})
             for text in said:
-                time.sleep(turn.get("pace", 0.15))
+                time.sleep(pace(turn))
                 assistant([{"type": "text", "text": text}], 9000, parent=tid)
             return False
         elif kind == "decide":  # do_action or confirm, left waiting for the person
