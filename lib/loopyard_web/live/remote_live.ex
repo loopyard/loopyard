@@ -437,26 +437,40 @@ defmodule LoopyardWeb.RemoteLive do
           </p>
         </section>
 
-        <%!-- Browsers through the relay: being tried out, at its own
-        address, and linked from nowhere. --%>
+        <%!-- Browsers through the relay: off until the owner says. The
+        name to ask for is only offered at /remote/browser, for a relay
+        that answers to another. --%>
         <section
-          :if={@live_action == :browser and @owner? and @stage == :on}
+          :if={@owner? and @stage == :on}
           id="remote-browser"
           class="border-t border-black/10 pt-6 dark:border-white/10"
         >
-          <h2 class="text-title font-semibold">Browser access</h2>
-          <p class={["pt-1 text-body", quiet_class()]}>
-            {@name} asks Let's Encrypt for a certificate for its own key, so a web browser opens
-            <span class="literal">{@browser.name}</span>
-            with no warning. The relay still reads nothing. The sign-in page becomes reachable by any browser on the internet, and the name becomes public.
-          </p>
-          <p id="remote-browser-said" class="pt-3 text-body font-semibold">
+          <p class="text-body font-semibold">Web browsers</p>
+          <p id="remote-browser-said" class={["pt-1 text-meta", quiet_class()]}>
             {case @browser do
-              %{state: :off} -> "Off"
-              %{state: :asking} -> "Asking for the certificate…"
-              %{state: :ready, until: until} -> "On. The certificate is good until #{day(until)}."
-              %{state: :failed, error: error} -> "Not working: #{error || "no certificate yet"}"
+              %{state: :off} ->
+                "Off. Away from #{@name}'s network it is the Loopyard app only. Turning this on lets any web browser open #{@browser.name}, and makes that name public."
+
+              %{state: :asking} ->
+                "Getting a certificate for #{@browser.name}…"
+
+              %{state: :ready} ->
+                "On. Any web browser can open the address below and ask to be let in."
+
+              %{state: :failed, error: error} ->
+                "Not working: #{error || "no certificate yet"}"
             end}
+          </p>
+          <p :if={@browser.state == :ready} class="pt-2 text-body">
+            <.text_link
+              id="remote-browser-address"
+              href={"https://" <> @browser.name}
+              target="_blank"
+              rel="noopener"
+              data-shell="external"
+            >
+              <span class="literal break-all">https://{@browser.name}</span>
+            </.text_link>
           </p>
           <form
             :if={@browser.state in [:off, :failed]}
@@ -465,18 +479,19 @@ defmodule LoopyardWeb.RemoteLive do
             class="space-y-3 pt-3"
           >
             <.field
+              :if={@live_action == :browser}
               label="Name to ask for"
               hint="Leave it as it is unless the relay answers to another."
             >
               <.input name="name" literal value={@browser.name} autocomplete="off" />
             </.field>
-            <.button type="submit" id="remote-browser-on" kind={:primary}>
-              {if @browser.state == :failed, do: "Try again", else: "Turn on browser access"}
+            <.button type="submit" id="remote-browser-on">
+              {if @browser.state == :failed, do: "Try again", else: "Turn on"}
             </.button>
           </form>
           <div :if={@browser.on} class="pt-3">
             <.button id="remote-browser-off" phx-click="browser-off">
-              Turn off browser access
+              Turn off web browsers
             </.button>
           </div>
         </section>

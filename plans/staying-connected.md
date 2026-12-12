@@ -176,9 +176,11 @@ ask each **app** connection for a token before carrying it, as it asks
 each server for its key now. That is the path to per-person pricing and
 to metering; it is not built.
 
-## Browser access (being tried out, at `/remote/browser`)
+## Web browsers through the relay
 
-Off unless the owner turns it on, and linked from nowhere yet.
+On Remote access, under the way this device connects: off unless the
+owner turns it on. `/remote/browser` is the same page with the name to
+ask for offered too, for a relay that answers to another.
 
 - The server asks Let's Encrypt for a certificate for **its own key**
   (`Loopyard.Acme`, `ServerKey.request/1`) and shows that one through the
