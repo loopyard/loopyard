@@ -48,6 +48,9 @@ defmodule LoopyardWeb.RemoteLive do
   # The app keeps the choice, looks for the way at once, and comes back to
   # this page. It needs nothing from here but the word: it already knows
   # this server's addresses and key.
+  defp day(seconds),
+    do: seconds |> DateTime.from_unix!() |> Calendar.strftime("%-d %b %Y")
+
   defp route(mode, here),
     do: "loopyard://route?" <> URI.encode_query(%{"mode" => mode, "page" => here || ""})
 
@@ -62,6 +65,7 @@ defmodule LoopyardWeb.RemoteLive do
     assign(socket,
       config: config,
       status: Remote.status(),
+      browser: Remote.browser(),
       relay: relay,
       form: form
     )
@@ -141,6 +145,16 @@ defmodule LoopyardWeb.RemoteLive do
 
   # Turning it off while devices are using it is asked about first: it
   # cannot be undone from away. Not connected, there is nothing to lose.
+  def handle_event("browser-on", params, %{assigns: %{owner?: true}} = socket) do
+    Remote.browser_on(params["name"])
+    {:noreply, load(socket)}
+  end
+
+  def handle_event("browser-off", _params, %{assigns: %{owner?: true}} = socket) do
+    Remote.browser_off()
+    {:noreply, load(socket)}
+  end
+
   def handle_event("off", _params, %{assigns: %{owner?: true, closing: false}} = socket) do
     if stage(socket.assigns.config, socket.assigns.status) == :on do
       {:noreply, assign(socket, closing: true, word: "")}
@@ -421,6 +435,50 @@ defmodule LoopyardWeb.RemoteLive do
                 "Direct on #{@name}'s network, the relay everywhere else. It looks again each time the app is opened."
             end}
           </p>
+        </section>
+
+        <%!-- Browsers through the relay: being tried out, at its own
+        address, and linked from nowhere. --%>
+        <section
+          :if={@live_action == :browser and @owner? and @stage == :on}
+          id="remote-browser"
+          class="border-t border-black/10 pt-6 dark:border-white/10"
+        >
+          <h2 class="text-title font-semibold">Browser access</h2>
+          <p class={["pt-1 text-body", quiet_class()]}>
+            {@name} asks Let's Encrypt for a certificate for its own key, so a web browser opens
+            <span class="literal">{@browser.name}</span>
+            with no warning. The relay still reads nothing. The sign-in page becomes reachable by any browser on the internet, and the name becomes public.
+          </p>
+          <p id="remote-browser-said" class="pt-3 text-body font-semibold">
+            {case @browser do
+              %{state: :off} -> "Off"
+              %{state: :asking} -> "Asking for the certificate…"
+              %{state: :ready, until: until} -> "On. The certificate is good until #{day(until)}."
+              %{state: :failed, error: error} -> "Not working: #{error || "no certificate yet"}"
+            end}
+          </p>
+          <form
+            :if={@browser.state in [:off, :failed]}
+            id="remote-browser-form"
+            phx-submit="browser-on"
+            class="space-y-3 pt-3"
+          >
+            <.field
+              label="Name to ask for"
+              hint="Leave it as it is unless the relay answers to another."
+            >
+              <.input name="name" literal value={@browser.name} autocomplete="off" />
+            </.field>
+            <.button type="submit" id="remote-browser-on" kind={:primary}>
+              {if @browser.state == :failed, do: "Try again", else: "Turn on browser access"}
+            </.button>
+          </form>
+          <div :if={@browser.on} class="pt-3">
+            <.button id="remote-browser-off" phx-click="browser-off">
+              Turn off browser access
+            </.button>
+          </div>
         </section>
 
         <section

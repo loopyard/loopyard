@@ -42,6 +42,14 @@ defmodule Loopyard.ServerKey do
   @basic_constraints {2, 5, 29, 19}
   @ext_key_usage {2, 5, 29, 37}
   @server_auth {1, 3, 6, 1, 5, 5, 7, 3, 1}
+  @acme_identifier {1, 3, 6, 1, 5, 5, 7, 1, 31}
+
+  # DER by hand, for the one structure made here that way.
+  @oid_ec_public_key <<0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01>>
+  @oid_secp256r1 <<0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07>>
+  @oid_ecdsa_sha256 <<0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02>>
+  @oid_extension_request <<0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x0E>>
+  @oid_san <<0x06, 0x03, 0x55, 0x1D, 0x11>>
 
   def dir, do: Loopyard.path("tls")
   def keyfile, do: Path.join(dir(), "key.pem")
@@ -146,6 +154,55 @@ defmodule Loopyard.ServerKey do
     {file, der}
   end
 
+  @doc """
+  A certificate that proves this server answers for `name` to a certificate
+  authority (ACME's TLS-ALPN-01, RFC 8737): its own, for this key, naming
+  `name` and carrying `digest` (of the authority's challenge) in the
+  extension kept for that. DER.
+  """
+  def proof_cert(name, digest) when byte_size(digest) == 32 do
+    {:ok, key} = read_key()
+
+    {der, _until} =
+      self_signed(key, [name], [
+        extension(extnID: @acme_identifier, critical: true, extnValue: <<4, 32, digest::binary>>)
+      ])
+
+    der
+  end
+
+  @doc """
+  A request for a certificate for this server's own key and `names`
+  (PKCS#10, DER): what a certificate authority signs. The key signs the
+  request and goes nowhere, so the pin of what comes back is this server's.
+  """
+  def request(names) do
+    {:ok, ec_private_key(publicKey: public) = key} = read_key()
+
+    alternatives = for name <- names, into: "", do: der(0x82, name)
+    extensions = seq(seq(@oid_san <> der(0x04, seq(alternatives))))
+    attributes = der(0xA0, seq(@oid_extension_request <> der(0x31, extensions)))
+    spki = seq(seq(@oid_ec_public_key <> @oid_secp256r1) <> der(0x03, <<0, public::binary>>))
+    info = seq(<<2, 1, 0>> <> seq("") <> spki <> attributes)
+    signature = :public_key.sign(info, :sha256, key)
+    seq(info <> seq(@oid_ecdsa_sha256) <> der(0x03, <<0, signature::binary>>))
+  end
+
+  @doc "This server's key, for signing with."
+  def key do
+    {:ok, key} = read_key()
+    key
+  end
+
+  defp seq(body), do: der(0x30, body)
+
+  defp der(tag, body) when byte_size(body) < 128, do: <<tag, byte_size(body)>> <> body
+
+  defp der(tag, body) do
+    size = :binary.encode_unsigned(byte_size(body))
+    <<tag, 0x80 + byte_size(size)>> <> size <> body
+  end
+
   @doc "The pin runners and devices know this server by (`Loopyard.Pin`)."
   def pin do
     # Pages show it as they draw, so it is worked out once for a key file as
@@ -192,7 +249,7 @@ defmodule Loopyard.ServerKey do
   # good for just over a year), because a browser going on past its warning
   # is much better behaved with one that is well formed. Returns the DER and
   # when it runs out, in seconds since the epoch.
-  defp self_signed(key, names) do
+  defp self_signed(key, names, more \\ []) do
     ec_private_key(publicKey: public) = key
     subject = {:rdnSequence, [[attribute(type: @common_name, value: {:utf8String, "Loopyard"})]]}
     serial = 16 |> :crypto.strong_rand_bytes() |> :binary.decode_unsigned()
@@ -230,6 +287,7 @@ defmodule Loopyard.ServerKey do
             critical: true,
             extnValue: basic_constraints(cA: false, pathLenConstraint: :asn1_NOVALUE)
           )
+          | more
         ]
       )
 

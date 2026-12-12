@@ -201,6 +201,19 @@ defmodule LoopyardWeb.RemotePageTest do
     assert Loopyard.Ports.reach("studio.localhost", 4100) == nil
     assert Loopyard.Ports.reach("10.0.1.20", 4100) == "https://10.0.1.20:4100"
 
+    # Browser access is being tried out: at its own address, linked from
+    # nowhere, off until the owner says, and the door stays shut meanwhile.
+    refute has_element?(view, "#remote-browser")
+    {:ok, trying, _html} = live(signed_in("owner"), "/remote/browser")
+    assert has_element?(trying, "#remote-browser-said", "Off")
+
+    assert has_element?(
+             trying,
+             ~s|#remote-browser-form input[name=name][value="studio.localhost"]|
+           )
+
+    refute Loopyard.Remote.browsers?()
+
     # Settings says so too.
     {:ok, _settings, html} = live(signed_in("owner"), "/settings")
     assert html =~ "Remote access"

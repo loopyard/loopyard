@@ -111,6 +111,8 @@ defmodule LoopyardWeb.Router do
       live "/agents/:id/tasks/:task", TaskLive, :show
       live "/settings", SettingsLive, :index
       live "/remote", RemoteLive, :index
+      # Being tried out, and linked from nowhere: browsers through the relay.
+      live "/remote/browser", RemoteLive, :browser
       live "/app", AppLive, :index
       live "/fleet", FleetLive, :index
       live "/accounts", AccountsLive, :index

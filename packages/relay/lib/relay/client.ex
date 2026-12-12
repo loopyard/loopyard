@@ -25,6 +25,11 @@ defmodule Relay.Client do
   - `:port_target` — a function from a port's number to the `{ip, port}`
     a browser asking for that forwarded port is carried to, or nil for a
     port this server does not offer. Without it no port is carried.
+  - `:proof_target` — a function giving the `{ip, port}` of a listener
+    that is, just now, proving this server's name to a certificate
+    authority (ACME's TLS-ALPN-01), or nil the rest of the time. While it
+    gives one, a visitor whose TLS hello asks for that proof and nothing
+    else (`acme-tls/1`) is handed there, not to `target`.
   - `:notify` — a pid told `{:relay, status}` when the status changes
 
   The relay is trusted with nothing: not this server's key, not what
@@ -63,6 +68,7 @@ defmodule Relay.Client do
       target: Keyword.fetch!(opts, :target),
       web_target: Keyword.get(opts, :web_target),
       port_target: Keyword.get(opts, :port_target),
+      proof_target: Keyword.get(opts, :proof_target),
       web_origin: nil,
       notify: Keyword.get(opts, :notify),
       socket: nil,
@@ -141,7 +147,15 @@ defmodule Relay.Client do
         end
 
       if target do
-        me = %{relay: state.relay, relay_pin: state.relay_pin, target: target}
+        # Only a sealed visitor can be the authority asking for proof.
+        proof = if asked["web"] != true, do: state.proof_target
+
+        me = %{
+          relay: state.relay,
+          relay_pin: state.relay_pin,
+          target: target,
+          proof_target: proof
+        }
         Task.start(fn -> stream(me, id) end)
       end
     end
@@ -212,13 +226,31 @@ defmodule Relay.Client do
 
   # One visitor: a fresh connection to the relay, named by the id it just
   # gave us, joined to our own TLS listener.
-  defp stream(%{relay: relay, relay_pin: pin, target: {ip, port}}, id) do
+  defp stream(%{relay: relay, relay_pin: pin, target: target} = state, id) do
     with {:ok, tunnel} <- dial(relay, pin),
          :ok <- :ssl.send(tunnel, Jason.encode!(%{t: "stream", id: id})),
          :ok <- :ssl.setopts(tunnel, packet: 0),
+         {:ok, {ip, port}, first} <- aim(tunnel, target, state[:proof_target]),
          {:ok, local} <-
-           :gen_tcp.connect(ip, port, [:binary, active: false, nodelay: true], @timeout) do
+           :gen_tcp.connect(ip, port, [:binary, active: false, nodelay: true], @timeout),
+         :ok <- if(first == "", do: :ok, else: :gen_tcp.send(local, first)) do
       Splice.run({:ssl, tunnel}, {:tcp, local})
+    end
+  end
+
+  # Where this visitor goes, and what was read of it to know. Nothing is
+  # read unless a name is being proved just now: then the visitor's hello,
+  # which is in the clear, says whether it is the authority asking for the
+  # proof. The hello is passed on as it came.
+  defp aim(tunnel, target, proof) do
+    case proof && proof.() do
+      {_ip, _port} = proving ->
+        with {:ok, first} <- :ssl.recv(tunnel, 0, @timeout) do
+          {:ok, if(:binary.match(first, "acme-tls/1") == :nomatch, do: target, else: proving), first}
+        end
+
+      _ ->
+        {:ok, target, ""}
     end
   end
 

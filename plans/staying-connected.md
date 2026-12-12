@@ -10,8 +10,8 @@ home and away by itself. The pages for getting in are in
 a certificate on it. Any address that presents that key is that computer:
 a LAN address, a Tailscale name, the relay. A web browser cannot check a
 key like that; the app can. So the app is the way in from away, and a
-browser through the relay is still never signed in (coming later, as its
-own thing).
+browser through the relay is never signed in, unless the owner turns
+browser access on (the last section, being tried out).
 
 ## Who knows what
 
@@ -175,3 +175,33 @@ no hands, the relay. The relay cannot read what it carries, but it could
 ask each **app** connection for a token before carrying it, as it asks
 each server for its key now. That is the path to per-person pricing and
 to metering; it is not built.
+
+## Browser access (being tried out, at `/remote/browser`)
+
+Off unless the owner turns it on, and linked from nowhere yet.
+
+- The server asks Let's Encrypt for a certificate for **its own key**
+  (`Loopyard.Acme`, `ServerKey.request/1`) and shows that one through the
+  relay. The pin is of the key, so the app and runners notice nothing.
+  Never ask for one with a new key: every app would be refused.
+- The authority is shown the name is this server's with nothing but the
+  connection the relay already carries (TLS-ALPN-01): it connects to the
+  name on 443 asking for `acme-tls/1`, the relay passes it here unread,
+  and for the length of the proof the relay's client hands such a hello
+  to a listener that answers with the challenge (`proof_target`,
+  `Remote.prove/2`). No DNS record is written and the relay is unchanged.
+- The name's domain must let the authority issue: a CAA record that names
+  no authority (as `loopyard.link` had, `0 issue "0"`) refuses it.
+- While it is on and the certificate is in hand (`Remote.browsers?/0`), a
+  browser at the relay's name is a visitor like any other: it can ask to
+  be let in with a code, or use a link. Off, it is told to use the app and
+  nobody is asked anything.
+- What it gives up: a browser trusts the authority and whoever holds the
+  name's domain, where the app trusts neither; the sign-in page is open to
+  any browser on the internet; the name is published in the public logs
+  every certificate goes into.
+- Renewed by itself with under a month left (`:renew`, daily). The
+  certificate is `tls/remote-signed.pem`; the account with the authority
+  is a key of its own, `tls/acme-account.pem`, and names nobody.
+- `LOOPYARD_ACME=staging` asks Let's Encrypt's test service, whose
+  certificates no browser trusts: for trying the whole path.

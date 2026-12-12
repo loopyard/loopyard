@@ -33,7 +33,13 @@ defmodule LoopyardWeb.Remote do
   """
   def from(%Plug.Conn{remote_ip: ip} = conn), do: if(relayed?(conn), do: "relay", else: ip)
 
-  @doc "Through the relay, and not the app."
+  @doc """
+  Through the relay, not the app, and not let in: a browser, while browser
+  access is off. With it on (`Loopyard.Remote.browsers?/0`) a browser is
+  shown a certificate it can check, and is a visitor like any other.
+  """
   def browser?(conn_or_socket),
-    do: relayed?(conn_or_socket) and not LoopyardWeb.Shell.app?(conn_or_socket)
+    do:
+      relayed?(conn_or_socket) and not LoopyardWeb.Shell.app?(conn_or_socket) and
+        not Loopyard.Remote.browsers?()
 end

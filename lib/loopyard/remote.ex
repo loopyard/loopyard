@@ -17,10 +17,14 @@ defmodule Loopyard.Remote do
   anyone who takes it over) that answered for this server itself would show
   a different key and be refused.
 
-  That is the only way. A browser cannot take it: it will not open a name
-  whose certificate no authority signed, and this server's is its own. So
-  browsers reach this server on its own network or over a VPN, not through
-  the relay.
+  A browser will not open a name whose certificate no authority signed,
+  and this server's is its own. So browsers are not carried, unless the
+  owner turns browser access on: then this server asks a certificate
+  authority for a certificate for the same key (`Loopyard.Acme`) and shows
+  that one through the relay. The relay still reads nothing, and the pin
+  is the same, so the app notices no difference. What changes is that a
+  browser now trusts the name on the word of the authority and of whoever
+  holds the name's domain, and that the door is open to browsers anywhere.
 
   Everything that arrives this way arrives from loopback. Nothing here or
   anywhere else may take "it came from this machine" to mean "it is the
@@ -88,6 +92,29 @@ defmodule Loopyard.Remote do
       _ -> nil
     end
   end
+
+  @doc """
+  Browser access: `%{on:, state: :off | :asking | :ready | :failed, error:,
+  until:, name:}`. Ready is a signed certificate being shown through the relay.
+  """
+  def browser do
+    if Process.whereis(__MODULE__),
+      do: GenServer.call(__MODULE__, :browser),
+      else: %{on: false, state: :off, error: nil, until: nil, name: nil}
+  end
+
+  @doc "Whether browsers are carried now: on, and a signed certificate is being shown."
+  def browsers?, do: :persistent_term.get({__MODULE__, :browsers}, false)
+
+  @doc """
+  Ask for a signed certificate and carry browsers once it is here. `name`
+  is the name to ask for when it is not the one the relay gave: another the
+  relay also answers to, while this is being tried out.
+  """
+  def browser_on(name \\ nil), do: GenServer.call(__MODULE__, {:browser, true, name})
+
+  @doc "Stop carrying browsers, and show this server's own certificate again."
+  def browser_off, do: GenServer.call(__MODULE__, {:browser, false})
 
   @doc "Whether `host` is this server's name at the relay."
   def relayed?(host) when is_binary(host) do
@@ -195,7 +222,13 @@ defmodule Loopyard.Remote do
         do: Keyword.take(opts, [:relay, :name, :relay_key]),
         else: saved()
 
-    {:ok, attach(%{config: nil, listener: nil, client: nil, status: nil}, config)}
+    Process.send_after(self(), :renew, :timer.minutes(5))
+
+    {:ok,
+     attach(
+       %{config: nil, listener: nil, client: nil, status: nil, asking: nil, failed: nil},
+       config
+     )}
   end
 
   defp saved do
@@ -213,6 +246,13 @@ defmodule Loopyard.Remote do
     # A certificate that says nothing of this machine: anyone who knows the
     # relay's name for it can read the one shown there.
     {certfile, cert} = ServerKey.remote_cert!()
+
+    # With browser access on and a signed certificate for the same key in
+    # hand, that is what visitors are shown. The relay is still told of
+    # this server by the plain one.
+    shown = if(browser_wanted?(), do: signed(), else: nil)
+    :persistent_term.put({__MODULE__, :browsers}, shown != nil)
+    certfile = if(shown, do: shown.file, else: certfile)
 
     # The listener visitors' sealed connections are handed to. Loopback, a
     # port of the system's choosing, TLS with this server's own key. HTTP/1.1
@@ -244,6 +284,7 @@ defmodule Loopyard.Remote do
         key: :public_key.pem_entry_decode(entry),
         cert: cert,
         target: {{127, 0, 0, 1}, port},
+        proof_target: fn -> :persistent_term.get({__MODULE__, :proving}, nil) end,
         notify: self()
       )
 
@@ -262,6 +303,7 @@ defmodule Loopyard.Remote do
     GenServer.stop(state.client)
     Supervisor.stop(state.listener)
     :persistent_term.erase({__MODULE__, :host})
+    :persistent_term.put({__MODULE__, :browsers}, false)
     %{state | config: nil, listener: nil, client: nil, status: nil}
   end
 
@@ -269,13 +311,60 @@ defmodule Loopyard.Remote do
   def handle_call(:status, _from, state), do: {:reply, state.status, state}
   def handle_call(:config, _from, state), do: {:reply, state.config, state}
 
+  def handle_call(:browser, _from, state) do
+    signed = signed()
+
+    name =
+      case names(state) do
+        [name | _] -> name
+        _ -> nil
+      end
+
+    reply =
+      cond do
+        not browser_wanted?() -> %{on: false, state: :off, error: nil, until: nil}
+        state.asking -> %{on: true, state: :asking, error: nil, until: nil}
+        browsers?() -> %{on: true, state: :ready, error: nil, until: signed && signed.until}
+        true -> %{on: true, state: :failed, error: state.failed, until: nil}
+      end
+
+    {:reply, Map.put(reply, :name, name), state}
+  end
+
+  def handle_call({:browser, true, name}, _from, %{config: config} = state) when config != nil do
+    name = if is_binary(name) and String.trim(name) != "", do: String.trim(name)
+
+    Settings.put(
+      "remote",
+      Map.merge(Settings.get("remote") || %{}, %{"browser" => true, "browser_name" => name})
+    )
+
+    state = ask(%{state | failed: nil})
+    Loopyard.broadcast(@topic, :remote)
+    {:reply, :ok, state}
+  end
+
+  def handle_call({:browser, true, _name}, _from, state),
+    do: {:reply, {:error, "Turn remote access on first."}, state}
+
+  def handle_call({:browser, false}, _from, state) do
+    Settings.put("remote", Map.put(Settings.get("remote") || %{}, "browser", false))
+    File.rm(signed_file())
+    state = %{state | failed: nil}
+    state = if state.config, do: state |> detach() |> attach(state.config), else: state
+    Loopyard.broadcast(@topic, :remote)
+    {:reply, :ok, state}
+  end
+
   def handle_call({:on, config}, _from, state) do
     {host, port} = config[:relay]
 
     Settings.put("remote", %{
       "relay" => "#{host}:#{port}",
       "name" => config[:name],
-      "key" => config[:relay_key]
+      "key" => config[:relay_key],
+      "browser" => browser_wanted?(),
+      "browser_name" => (Settings.get("remote") || %{})["browser_name"]
     })
 
     state = state |> detach() |> attach(config)
@@ -317,5 +406,165 @@ defmodule Loopyard.Remote do
     {:noreply, %{state | status: Map.take(status, [:up, :origin, :error])}}
   end
 
+  # The certificate came, or did not.
+  def handle_info({:DOWN, ref, _, _, reason}, %{asking: ref} = state) when is_reference(ref) do
+    # However the asking ended, nothing is being proved any more.
+    :persistent_term.erase({__MODULE__, :proving})
+    state = %{state | asking: nil}
+
+    state =
+      case reason do
+        {:asked, {:ok, pem}} ->
+          Loopyard.write_private!(signed_file(), pem)
+
+          if state.config,
+            do: %{state | failed: nil} |> detach() |> attach(state.config),
+            else: state
+
+        {:asked, {:error, text}} ->
+          %{state | failed: text}
+
+        other ->
+          %{state | failed: "asking for the certificate stopped: #{inspect(other)}"}
+      end
+
+    Loopyard.broadcast(@topic, :remote)
+    {:noreply, state}
+  end
+
+  # Once a day: a certificate with under a month left is asked for again,
+  # and one that was wanted and never came is tried again.
+  def handle_info(:renew, state) do
+    Process.send_after(self(), :renew, :timer.hours(24))
+    signed = signed()
+    soon = System.os_time(:second) + 30 * 86_400
+
+    # One that ran out is not shown: this server's own goes back up, which
+    # the app takes as it always did.
+    state =
+      if browsers?() and signed == nil and state.config != nil,
+        do: state |> detach() |> attach(state.config),
+        else: state
+
+    state =
+      if browser_wanted?() and state.config != nil and state.asking == nil and
+           (signed == nil or signed.until < soon),
+         do: ask(state),
+         else: state
+
+    {:noreply, state}
+  end
+
   def handle_info(_other, state), do: {:noreply, state}
+
+  # --- browser access: a certificate an authority signed, for the same key ---
+
+  defp browser_wanted?, do: match?(%{"browser" => true}, Settings.get("remote"))
+
+  defp signed_file, do: Path.join(ServerKey.dir(), "remote-signed.pem")
+
+  # The signed certificate, if there is one worth showing: for this
+  # server's key, and not run out. `%{file:, until:}` or nil.
+  defp signed do
+    with {:ok, pem} <- File.read(signed_file()),
+         [{:Certificate, der, _} | _] <- :public_key.pem_decode(pem),
+         true <- Loopyard.Pin.of_cert(der) == ServerKey.pin(),
+         until when is_integer(until) <- not_after(der),
+         true <- until > System.os_time(:second) do
+      %{file: signed_file(), until: until}
+    else
+      _ -> nil
+    end
+  end
+
+  defp not_after(der) do
+    {:OTPCertificate, tbs, _, _} = :public_key.pkix_decode_cert(der, :otp)
+    {:Validity, _, time} = elem(tbs, 5)
+    :pubkey_cert.time_str_2_gregorian_sec(time) - 62_167_219_200
+  rescue
+    _ -> nil
+  end
+
+  # Ask the authority, apart from this process: it takes a while, and the
+  # relay's link must go on being kept meanwhile.
+  defp ask(%{asking: ref} = state) when is_reference(ref), do: state
+
+  defp ask(state) do
+    case names(state) do
+      [] ->
+        %{state | failed: "This server has no name at the relay yet."}
+
+      names ->
+        directory =
+          if System.get_env("LOOPYARD_ACME") == "staging",
+            do: Loopyard.Acme.staging(),
+            else: Loopyard.Acme.production()
+
+        {_pid, ref} =
+          spawn_monitor(fn ->
+            exit({:asked, Loopyard.Acme.issue(names, &prove/2, directory: directory)})
+          end)
+
+        %{state | asking: ref, failed: nil}
+    end
+  end
+
+  # The name browsers will use: the one the relay gave, unless the owner
+  # named another the relay answers to.
+  defp names(state) do
+    case Settings.get("remote") do
+      %{"browser_name" => name} when is_binary(name) and name != "" ->
+        [name]
+
+      _ ->
+        with %{origin: origin} when is_binary(origin) <- state.status,
+             %URI{host: host} when is_binary(host) <- URI.parse(origin),
+             do: [host],
+             else: (_ -> [])
+    end
+  end
+
+  # Show the authority its challenge: a listener on loopback that answers
+  # `acme-tls/1` with a certificate carrying it, which the relay's client
+  # hands the authority's connection to (`proof_target`). Returns what to
+  # call when the authority has looked.
+  defp prove(name, digest) do
+    key = :public_key.der_encode(:ECPrivateKey, ServerKey.key())
+
+    {:ok, listen} =
+      :ssl.listen(0, [
+        :binary,
+        ip: {127, 0, 0, 1},
+        active: false,
+        reuseaddr: true,
+        cert: ServerKey.proof_cert(name, digest),
+        key: {:ECPrivateKey, key},
+        versions: [:"tlsv1.2", :"tlsv1.3"],
+        alpn_preferred_protocols: ["acme-tls/1"],
+        log_level: :error
+      ])
+
+    {:ok, {_ip, port}} = :ssl.sockname(listen)
+    acceptor = spawn(fn -> accept(listen) end)
+    :persistent_term.put({__MODULE__, :proving}, {{127, 0, 0, 1}, port})
+
+    fn ->
+      :persistent_term.erase({__MODULE__, :proving})
+      Process.exit(acceptor, :kill)
+      :ssl.close(listen)
+    end
+  end
+
+  defp accept(listen) do
+    with {:ok, socket} <- :ssl.transport_accept(listen, 120_000) do
+      spawn(fn ->
+        with {:ok, socket} <- :ssl.handshake(socket, 10_000) do
+          Process.sleep(500)
+          :ssl.close(socket)
+        end
+      end)
+
+      accept(listen)
+    end
+  end
 end
