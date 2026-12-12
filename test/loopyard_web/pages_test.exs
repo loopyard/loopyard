@@ -1968,10 +1968,11 @@ defmodule LoopyardWeb.PagesTest do
     assert [%{"name" => "desk.jpg"}] = Loopyard.Uploads.list(agent.id)
   end
 
-  test "the way down to the latest, and its New, are flame: conspicuous, and not Send's iris",
+  test "the way down to the latest, and its New, are ink: conspicuous, and neither Send's iris nor flame",
        %{conn: conn} = ctx do
     {_agent, view, _html} = open_agent(conn, ctx)
-    assert has_element?(view, "button[data-box-down].bg-brand-flame")
+    assert has_element?(view, "button[data-box-down].bg-brand-ink")
+    refute has_element?(view, "button[data-box-down].bg-brand-flame")
     refute has_element?(view, "button[data-box-down].bg-brand-iris")
   end
 end

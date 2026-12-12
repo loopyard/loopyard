@@ -1416,7 +1416,7 @@ defmodule LoopyardWeb.AgentLive do
                     aria-label="Go to the latest"
                     title="Go to the latest"
                     class={[
-                      round_class(:flame),
+                      round_class(:ink),
                       "gap-1.5"
                     ]}
                   >

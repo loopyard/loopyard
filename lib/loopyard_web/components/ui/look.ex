@@ -68,8 +68,12 @@ defmodule LoopyardWeb.UI.Look do
   defp round_kind(:idle),
     do: "bg-neutral-200 text-white dark:bg-white/10 dark:text-brand-ink"
 
-  # Conspicuous without being Send's iris: the way back to the latest.
-  defp round_kind(:flame), do: "bg-brand-flame text-white hover:bg-orange-700"
+  # Conspicuous and meaning nothing: the way back to the latest. Ink, the
+  # ground, not an accent: flame asks, iris is Send (the brand guide).
+  # Paper on ink in the light, ink on paper in the dark.
+  defp round_kind(:ink),
+    do:
+      "bg-brand-ink text-brand-paper hover:bg-neutral-800 dark:bg-brand-paper dark:text-brand-ink dark:hover:bg-white"
 
   defp round_kind(:dark),
     do:
