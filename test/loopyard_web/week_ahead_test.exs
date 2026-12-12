@@ -29,15 +29,19 @@ defmodule LoopyardWeb.WeekAheadTest do
 
     assert html =~ "The week ahead"
     assert html =~ "Personal is back in 9 h."
-    # Soonest first.
+    # An agenda, soonest first: the one at its limit is back, the rest
+    # start a new week, each on its day and at its time.
     assert [_, "Personal", "GBrain", "Rocketship"] =
-             Regex.split(~r/<a[^>]*>\s*/, html)
+             Regex.split(~r/<span class="font-semibold">/, html)
              |> Enum.map(&(String.split(&1, "<") |> hd() |> String.trim()))
              |> Enum.take(4)
 
-    assert html =~ ~s(aria-label="Rocketship: a new week in 6 d")
-    # Seven days ahead, marked across the top.
-    assert length(Regex.scan(~r/>\s*(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s*</, html)) >= 5
+    assert html =~ ~r/Personal<\/span>\s*is back/
+    assert html =~ ~r/Rocketship<\/span>\s*starts a new week/
+    assert html =~ "At its limit until then"
+    assert html =~ "92% used until then"
+    assert html =~ ~r/(Today|Tomorrow)/
+    assert length(Regex.scan(~r/\d{1,2}:\d{2} (AM|PM)/, html)) == 3
   end
 
   test "an account that is signed out gets nothing back from a new week" do
@@ -52,16 +56,17 @@ defmodule LoopyardWeb.WeekAheadTest do
       )
 
     assert html =~ "Signed out"
+    assert html =~ "Nothing comes back until it signs in again"
     assert html =~ "Work needs signing in again."
   end
 
-  test "an account whose limits are not read yet is a lane with nothing on it" do
+  test "an account whose limits are not read yet is said, with no time" do
     html =
       render_component(&Home.week_ahead/1,
         fleet: %{accounts: [%{account: %{id: "a", name: "New"}, state: :unknown, windows: []}]}
       )
 
-    assert html =~ "New: not read yet"
+    assert html =~ "Its limits are not read yet"
   end
 
   test "with every account roomy, it says so" do
@@ -71,5 +76,15 @@ defmodule LoopyardWeb.WeekAheadTest do
       )
 
     assert html =~ "Every account has room."
+  end
+
+  test "an account's ring draws its figure in its own units, so 100% fits at any size" do
+    row =
+      row("p", "Personal", :out, 1.0, 7 * 3_600)
+      |> Map.merge(%{agents: [], working: 0, spent: %{day: 0.0, week: 0.0}, trend: []})
+      |> put_in([:account, :login], nil)
+
+    html = render_component(&Home.account_rows/1, fleet: %{accounts: [row], agents: []})
+    assert html =~ ~r/<text[^>]*font-size="8.5"[^>]*>\s*100<tspan[^>]*>%<\/tspan>/
   end
 end

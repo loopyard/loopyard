@@ -680,19 +680,28 @@ defmodule LoopyardWeb.UI.Home do
           class={if(@tone, do: ["stroke-current", tone_class(@tone)], else: stroke_shade(@shade))}
         />
       </svg>
-      <%!-- The sign smaller than the figure, and three figures (100)
-      a size down, so the most there can be still fits a phone's ring. --%>
-      <span class={[
-        "absolute inset-0 flex items-center justify-center font-semibold tabular-nums",
-        if(@used && String.length(percent_text(@used)) > 2, do: "text-body", else: "text-lead"),
-        @tone && tone_class(@tone)
-      ]}>
-        <%= if @used do %>
-          <span>{percent_text(@used)}<span class="text-meta">%</span></span>
-        <% else %>
-          –
-        <% end %>
-      </span>
+      <%!-- The figure is drawn in the ring's own units, not the page's type:
+      it grows and shrinks with the ring, so the most there can be (100%)
+      fits the hole at any size the ring is drawn. The sign is smaller than
+      the figure, and three figures are set a size down. --%>
+      <svg
+        viewBox="0 0 36 36"
+        class={["absolute inset-0 h-full w-full", @tone && tone_class(@tone)]}
+        aria-hidden="true"
+      >
+        <text
+          x="18"
+          y="18"
+          text-anchor="middle"
+          dominant-baseline="central"
+          fill="currentColor"
+          font-weight="600"
+          font-size={figure_size(@used)}
+          style="font-variant-numeric: tabular-nums"
+        >
+          {figure(@used)}
+        </text>
+      </svg>
     </span>
     """
   end
@@ -701,138 +710,159 @@ defmodule LoopyardWeb.UI.Home do
   attr :now, :integer, default: nil, doc: "unix seconds; now when not given"
 
   @doc """
-  The next seven days, an account to a lane: up to its week's reset in how
-  it stands now (out red, nearly out amber, otherwise grey), from then on
-  a fresh week in iris. Days are marked across the top, and a line over it
-  says when the next capacity comes back.
+  When capacity comes back, as an agenda: each account's weekly reset, the
+  soonest first, on the day and at the time it falls, with how the account
+  stands until then. An account at its limit "is back" then; the rest start
+  a new week. A signed-out account gets nothing back from a reset, so it is
+  said last. A line over it says the one thing that matters most.
   """
   def week_ahead(assigns) do
     now = assigns.now || System.system_time(:second)
-    week = 7 * 86_400
 
-    lanes =
+    entries =
       assigns.fleet.accounts
       |> Enum.map(fn row ->
         window = Enum.find(row.windows, &(&1.name == "seven_day"))
-        resets = window && is_integer(window.resets_at) && window.resets_at
+
+        resets =
+          window && is_integer(window.resets_at) && window.resets_at > now && window.resets_at
 
         %{
           name: row.account.name,
           id: row.account.id,
           resets: resets,
-          at: resets && min(max((resets - now) / week, 0), 1),
-          # Signed out: a new week brings nothing back until it signs in.
+          used: window && window.used,
           refused: row.state == :refused,
           tone:
             cond do
-              row.state == :refused -> nil
+              row.state == :refused -> :bad
               row.state == :out -> :bad
-              window && window.used >= 0.9 -> :warn
+              window && is_number(window.used) && window.used >= 0.9 -> :warn
               true -> nil
-            end
+            end,
+          out: row.state == :out
         }
       end)
-      |> Enum.sort_by(&(&1.resets || :infinity))
 
-    # Midnight of each coming day, where it falls on the line.
-    days =
-      for d <- 1..7,
-          {date, _} = :calendar.system_time_to_local_time(now + d * 86_400, :second),
-          midnight = local_midnight(date),
-          at = (midnight - now) / week,
-          at > 0 and at < 1,
-          do: %{at: at, name: date |> Date.from_erl!() |> Calendar.strftime("%a")}
+    {coming, rest} = Enum.split_with(entries, &(&1.resets && not &1.refused))
 
-    back =
-      Enum.find(lanes, &(&1.tone == :bad and &1.resets)) ||
-        Enum.find(lanes, &(&1.tone == :warn and &1.resets))
+    coming =
+      coming
+      |> Enum.sort_by(& &1.resets)
+      |> Enum.map(&Map.put(&1, :when, when_words(&1.resets, now)))
+
+    back = Enum.find(coming, & &1.out) || Enum.find(coming, &(&1.tone == :warn))
 
     assigns =
-      assign(assigns, lanes: lanes, days: days, back: back, out: Enum.find(lanes, & &1.refused))
+      assign(assigns,
+        coming: coming,
+        rest: rest,
+        back: back,
+        signed_out: Enum.find(rest, & &1.refused)
+      )
 
     ~H"""
     <section id="week-ahead" class="mx-3 mb-8" aria-labelledby="week-ahead-title">
       <h2 id="week-ahead-title" class="text-lead font-semibold">The week ahead</h2>
-      <p class={["pb-4 text-meta", quiet_class()]}>
+      <p class={["text-meta", quiet_class()]}>
         {cond do
-          @back && @back.tone == :bad -> "#{@back.name} is back #{until(@back.resets)}."
+          @back && @back.out -> "#{@back.name} is back #{until(@back.resets)}."
           @back -> "#{@back.name} starts a new week #{until(@back.resets)}."
-          @out -> "#{@out.name} needs signing in again."
+          @signed_out -> "#{@signed_out.name} needs signing in again."
           true -> "Every account has room."
         end}
       </p>
-      <div class="grid grid-cols-[minmax(0,6rem)_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3">
-        <span></span>
-        <div class="relative h-4 text-meta" aria-hidden="true">
-          <span
-            :for={day <- @days}
-            :if={day.at > 0.04 and day.at < 0.96}
-            class={["absolute -translate-x-1/2", quiet_class()]}
-            style={"left: #{Float.round(day.at * 100.0, 2)}%"}
-          >
-            <span class="md:hidden">{String.first(day.name)}</span>
-            <span class="max-md:hidden">{day.name}</span>
-          </span>
-        </div>
-        <span></span>
-        <%= for lane <- @lanes do %>
+      <ol class="mt-3">
+        <li :for={e <- @coming} class="border-t border-black/5 first:border-t-0 dark:border-white/10">
           <.link
-            navigate={"/accounts/" <> lane.id}
+            navigate={"/accounts/" <> e.id}
             data-shell="push"
-            class="focus-ring truncate text-body font-semibold hover:underline"
+            class={["focus-ring -mx-3 flex items-baseline gap-4 rounded-lg px-3 py-3", hover_class()]}
           >
-            {lane.name}
+            <span class="w-24 flex-none">
+              <span class="block text-body font-semibold">{elem(e.when, 0)}</span>
+              <span class={["block text-meta tabular-nums", quiet_class()]}>{elem(e.when, 1)}</span>
+            </span>
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-body">
+                <span class="font-semibold">{e.name}</span>
+                {if e.out, do: "is back", else: "starts a new week"}
+              </span>
+              <span class={["block text-meta", (e.tone && tone_class(e.tone)) || quiet_class()]}>
+                {cond do
+                  e.out -> "At its limit until then"
+                  is_number(e.used) -> "#{percent_text(e.used)}% used until then"
+                  true -> "Until then, as it is"
+                end}
+              </span>
+            </span>
           </.link>
-          <div
-            class="relative h-3 overflow-hidden rounded-full bg-black/5 dark:bg-white/10"
-            role="img"
-            aria-label={
-              if lane.resets,
-                do: "#{lane.name}: a new week #{until(lane.resets)}",
-                else: "#{lane.name}: not read yet"
-            }
+        </li>
+        <li :for={e <- @rest} class="border-t border-black/5 first:border-t-0 dark:border-white/10">
+          <.link
+            navigate={"/accounts/" <> e.id}
+            data-shell="push"
+            class={["focus-ring -mx-3 flex items-baseline gap-4 rounded-lg px-3 py-3", hover_class()]}
           >
-            <span
-              :for={day <- @days}
-              class="absolute inset-y-0 w-px bg-black/10 dark:bg-white/15"
-              style={"left: #{Float.round(day.at * 100.0, 2)}%"}
-            ></span>
-            <span
-              :if={lane.at}
-              class={["absolute inset-y-0 left-0", lane_tone(lane.tone)]}
-              style={"width: #{Float.round(lane.at * 100.0, 2)}%"}
-            ></span>
-            <span
-              :if={lane.at && lane.at < 1 && !lane.refused}
-              class="absolute inset-y-0 right-0 bg-brand-iris dark:bg-brand-iris-bright"
-              style={"left: calc(#{Float.round(lane.at * 100.0, 2)}% + 2px)"}
-            ></span>
-          </div>
-          <span class={[
-            "whitespace-nowrap text-right text-meta tabular-nums",
-            if(lane.tone == :bad or lane.refused, do: tone_class(:bad), else: quiet_class())
-          ]}>
-            {cond do
-              lane.refused -> "Signed out"
-              lane.resets -> until(lane.resets)
-              true -> "–"
-            end}
-          </span>
-        <% end %>
-      </div>
+            <span class={[
+              "w-24 flex-none text-body font-semibold",
+              (e.refused && tone_class(:bad)) || quiet_class()
+            ]}>
+              {if e.refused, do: "Signed out", else: "Not read"}
+            </span>
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-body font-semibold">{e.name}</span>
+              <span class={["block text-meta", quiet_class()]}>
+                {if e.refused,
+                  do: "Nothing comes back until it signs in again",
+                  else: "Its limits are not read yet"}
+              </span>
+            </span>
+          </.link>
+        </li>
+      </ol>
     </section>
     """
   end
 
-  defp lane_tone(tone) when tone in [:bad, :warn], do: lamp_class(tone)
-  defp lane_tone(_), do: "bg-black/15 dark:bg-white/20"
+  # In the ring's units (36 across, a hole 23.5 wide): three figures and
+  # the sign take about 20 at 8.5.
+  defp figure_size(used) when is_number(used) do
+    if String.length(percent_text(used)) > 2, do: 8.5, else: 10.5
+  end
 
-  defp local_midnight(date) do
-    {date, {0, 0, 0}}
-    |> :calendar.local_time_to_universal_time_dst()
-    |> List.first()
-    |> :calendar.datetime_to_gregorian_seconds()
-    |> Kernel.-(62_167_219_200)
+  defp figure_size(_), do: 10.5
+
+  # The figure and its smaller sign as one run: a line break between the
+  # two would draw a space in SVG text ("100 %").
+  defp figure(used) when is_number(used) do
+    {:safe, digits} = Phoenix.HTML.html_escape(percent_text(used))
+    size = to_string(figure_size(used) * 0.6)
+    {:safe, [digits, ~s(<tspan font-size="), size, ~s(">%</tspan>)]}
+  end
+
+  defp figure(_), do: "–"
+
+  # When a reset falls, as a person says it: "Today", "Tomorrow" or the
+  # weekday, and the clock time, in this machine's time.
+  defp when_words(at, now) do
+    {date, {h, m, _}} = :calendar.system_time_to_local_time(at, :second)
+    {today, _} = :calendar.system_time_to_local_time(now, :second)
+    days = Date.diff(Date.from_erl!(date), Date.from_erl!(today))
+
+    day =
+      case days do
+        0 -> "Today"
+        1 -> "Tomorrow"
+        _ -> date |> Date.from_erl!() |> Calendar.strftime("%A")
+      end
+
+    hour = rem(h + 11, 12) + 1
+
+    time =
+      "#{hour}:#{String.pad_leading(Integer.to_string(m), 2, "0")} #{if h < 12, do: "AM", else: "PM"}"
+
+    {day, time}
   end
 
   attr :fleet, :map, required: true
