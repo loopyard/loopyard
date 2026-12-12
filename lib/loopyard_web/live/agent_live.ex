@@ -2333,7 +2333,6 @@ defmodule LoopyardWeb.AgentLive do
             href={Loopyard.Ports.reach(LoopyardWeb.PortsLive.host(@origin), port.listen) <> "/"}
             target="_blank"
             rel="noopener"
-            data-shell="external"
           >
             <span class={["literal block truncate", tone_class(:live)]}>
               {URI.parse(Loopyard.Ports.reach(LoopyardWeb.PortsLive.host(@origin), port.listen)).authority}

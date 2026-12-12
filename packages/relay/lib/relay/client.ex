@@ -68,6 +68,7 @@ defmodule Relay.Client do
       target: Keyword.fetch!(opts, :target),
       web_target: Keyword.get(opts, :web_target),
       port_target: Keyword.get(opts, :port_target),
+      sealed_port_target: Keyword.get(opts, :sealed_port_target),
       proof_target: Keyword.get(opts, :proof_target),
       web_origin: nil,
       notify: Keyword.get(opts, :notify),
@@ -141,6 +142,11 @@ defmodule Relay.Client do
 
           %{"web" => true} ->
             state.web_target
+
+          # A sealed visitor asking for a forwarded port by its name: to
+          # where this server ends TLS for its ports, or nowhere.
+          %{"port" => port} when is_integer(port) ->
+            state.sealed_port_target && state.sealed_port_target.(port)
 
           _ ->
             state.target

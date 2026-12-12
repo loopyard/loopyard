@@ -132,7 +132,6 @@ defmodule LoopyardWeb.PortLive do
               href={Loopyard.Ports.reach(@host, @listen) <> "/"}
               target="_blank"
               rel="noopener"
-              data-shell="external"
               class={button_class(:primary)}
             >
               Open ↗
@@ -146,7 +145,7 @@ defmodule LoopyardWeb.PortLive do
             {"Name", @port.name},
             if(at = Loopyard.Ports.reach(@host, @listen),
               do: {"Opens at", URI.parse(at).authority, :literal},
-              else: {"Opens at", "this server's own network, or a VPN"}
+              else: {"Opens at", "the Loopyard app, or this server's own network"}
             ),
             {"Leads to", "port #{@port.port} on #{@m && @m.machine.name}"},
             {"Program", @port.command || "Not known", :literal},

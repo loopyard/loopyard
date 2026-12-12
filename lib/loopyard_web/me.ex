@@ -10,6 +10,9 @@ defmodule LoopyardWeb.Me do
     # written gets no page.
     case Loopyard.People.authenticate(session["device"]) do
       {person, device} ->
+        # Whom the page's port links are for (`Loopyard.Ports.reach/2`).
+        Loopyard.Ports.reader(LoopyardWeb.Shell.app?(socket))
+
         {:cont,
          socket
          |> assign(me: person.name, person: person, device: device, panes: panes?(socket))

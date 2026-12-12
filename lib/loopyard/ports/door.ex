@@ -37,8 +37,33 @@ defmodule Loopyard.Ports.Door do
   calling process, which must own `client`.
   """
   def run(client, forward) when is_function(forward, 1) do
-    with {:ok, visitor} <- secure(client),
-         {:ok, head, rest} <- read_head(visitor, ""),
+    with {:ok, visitor} <- secure(client) do
+      through(visitor, forward)
+    else
+      _ -> close(client)
+    end
+  end
+
+  @doc """
+  The same door for a visitor the relay carried, who comes from this
+  machine but is not on it: always TLS, and `find` is asked for the way
+  on by the name the visitor asked for (nil for none).
+  """
+  def run_sealed(client, find) when is_function(find, 1) do
+    with {:ok, {:ssl, tls} = visitor} <- handshake(client),
+         {:ok, [sni_hostname: name]} when is_list(name) <-
+           :ssl.connection_information(tls, [:sni_hostname]),
+         forward when is_function(forward, 1) <- find.(name |> to_string() |> String.downcase()) do
+      through(visitor, forward)
+    else
+      {:ok, {:ssl, tls}} -> :ssl.close(tls)
+      nil -> :ok
+      _ -> close(client)
+    end
+  end
+
+  defp through(visitor, forward) do
+    with {:ok, head, rest} <- read_head(visitor, ""),
          {:ok, request} <- parse(head) do
       if signed_in?(request) do
         {near, far} = pair()
@@ -49,7 +74,7 @@ defmodule Loopyard.Ports.Door do
         turn_away(visitor, request)
       end
     else
-      _ -> close(client)
+      _ -> close(visitor)
     end
   end
 
@@ -60,22 +85,25 @@ defmodule Loopyard.Ports.Door do
         if loopback?(address) do
           {:ok, {:tcp, client}}
         else
-          :ok = ServerKey.ensure!()
-
-          options = [
-            certfile: String.to_charlist(ServerKey.certfile()),
-            keyfile: String.to_charlist(ServerKey.keyfile()),
-            versions: [:"tlsv1.3", :"tlsv1.2"],
-            alpn_preferred_protocols: ["http/1.1"]
-          ]
-
-          with {:ok, tls} <- :ssl.handshake(client, options, @timeout),
-               do: {:ok, {:ssl, tls}}
+          handshake(client)
         end
 
       _ ->
         :error
     end
+  end
+
+  defp handshake(client) do
+    :ok = ServerKey.ensure!()
+
+    options = [
+      certfile: String.to_charlist(ServerKey.certfile()),
+      keyfile: String.to_charlist(ServerKey.keyfile()),
+      versions: [:"tlsv1.3", :"tlsv1.2"],
+      alpn_preferred_protocols: ["http/1.1"]
+    ]
+
+    with {:ok, tls} <- :ssl.handshake(client, options, @timeout), do: {:ok, {:ssl, tls}}
   end
 
   defp loopback?({127, _, _, _}), do: true
@@ -145,7 +173,7 @@ defmodule Loopyard.Ports.Door do
   @doc "Whether a request carries the session of a device that is signed in."
   def signed_in?(request) do
     case header(request, @probe) do
-      nil -> session?(request)
+      nil -> session?(request) or pass?(request)
       given -> Plug.Crypto.secure_compare(given, probe())
     end
   end
@@ -157,6 +185,17 @@ defmodule Loopyard.Ports.Door do
          %{"device" => secret} <- session(cookie),
          {_person, _device} <- People.authenticate(secret) do
       true
+    else
+      _ -> false
+    end
+  end
+
+  # The app's pass (`LoopyardWeb.Pass`): what signs it in at an address
+  # where it has no session yet, as a port's own name at the relay is.
+  defp pass?(request) do
+    with cookies when is_binary(cookies) <- header(request, "cookie"),
+         %{} = jar <- Plug.Conn.Cookies.decode(cookies) do
+      LoopyardWeb.Pass.held?(jar)
     else
       _ -> false
     end
@@ -229,7 +268,17 @@ defmodule Loopyard.Ports.Door do
     host = (header(request, "host") || "localhost") |> String.split(":") |> hd()
     port = Application.get_env(:loopyard, :port, 4040)
     scheme = if match?({:ssl, _}, visitor), do: "https", else: "http"
-    to = "#{scheme}://#{host}:#{port}/welcome"
+
+    # A port's own name at the relay: Loopyard is at the server's name there.
+    to =
+      with [label, rest] <- String.split(host, ".", parts: 2),
+           {_listen, server} <- Relay.Protocol.port_of(label),
+           true <- Loopyard.Remote.relayed?(server <> "." <> rest) do
+        "https://#{server}.#{rest}/welcome"
+      else
+        _ -> "#{scheme}://#{host}:#{port}/welcome"
+      end
+
     body = "Sign in to Loopyard first: #{to}\n"
 
     Relay.Splice.write(visitor, [

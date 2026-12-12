@@ -22,8 +22,8 @@ defmodule LoopyardWeb.RemotePageTest do
       File.rm_rf(dir)
     end)
 
-    start_supervised!({Relay.Admission.Open, file: Path.join(dir, "names.json")})
-    Process.put(:relay_dir, dir)
+    start_supervised!({Relay.Store, dir: dir})
+    start_supervised!({Relay.Admission.Open, []})
 
     start_supervised!(
       {Relay.Server,
@@ -32,7 +32,7 @@ defmodule LoopyardWeb.RemotePageTest do
        domain: "localhost",
        admission:
          if(ctx[:granted],
-           do: {Relay.Admission.Granted, Path.join(dir, "granted.json")},
+           do: {Relay.Admission.Granted, []},
            else: {Relay.Admission.Open, []}
          ),
        recheck_ms: 60_000,
@@ -197,8 +197,10 @@ defmodule LoopyardWeb.RemotePageTest do
     assert [{"https://studio.localhost:4993", "Anywhere"} | _] = Loopyard.Connect.addresses()
     refute Enum.any?(Loopyard.Connect.browser_addresses(), &(elem(&1, 1) == "Anywhere"))
 
-    # A dev server's port is not offered at the relay's name: only Loopyard is carried.
-    assert Loopyard.Ports.reach("studio.localhost", 4100) == nil
+    # A dev server's port has a name of its own at the relay, for the app,
+    # which knows the server by its key; a browser is offered nothing there.
+    assert Loopyard.Ports.reach("studio.localhost", 4100, true) == "https://4100-studio.localhost"
+    assert Loopyard.Ports.reach("studio.localhost", 4100, false) == nil
     assert Loopyard.Ports.reach("10.0.1.20", 4100) == "https://10.0.1.20:4100"
 
     # Web browsers through the relay: off until the owner says, and the
@@ -285,10 +287,7 @@ defmodule LoopyardWeb.RemotePageTest do
 
     # Let in at the relay: it attaches by itself.
     :ok =
-      Relay.Granted.grant(
-        Path.join(Process.get(:relay_dir), "granted.json"),
-        Loopyard.ServerKey.pin()
-      )
+      Relay.Granted.grant(Loopyard.ServerKey.pin())
 
     eventually(fn -> Remote.origin() end, "attaching once let in", 1_200)
 

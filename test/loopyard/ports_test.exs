@@ -197,6 +197,85 @@ defmodule Loopyard.PortsTest do
     end
   end
 
+  test "a port has a name of its own at the relay, behind the same key and the app's pass",
+       %{proc: proc} do
+    {listener, port} = echo_server()
+    assert {:ok, _} = register(proc, port, "web")
+    [entry] = Ports.list()
+
+    # This server is home.relay.test at a relay.
+    :persistent_term.put({Loopyard.Remote, :host}, "home.relay.test")
+    on_exit(fn -> :persistent_term.erase({Loopyard.Remote, :host}) end)
+    name = "#{entry.listen}-home.relay.test"
+
+    # The app is given the port's name there; a browser, whose certificate
+    # is for the server's one name, nothing.
+    assert Ports.reach("home.relay.test", entry.listen, true) == "https://" <> name
+    assert Ports.reach("home.relay.test", entry.listen, false) == nil
+    assert Ports.reach("10.0.0.9", entry.listen, true) == "https://10.0.0.9:#{entry.listen}"
+
+    # Where the relay's visitors for it are taken, and nowhere for a port not served.
+    assert {{127, 0, 0, 1}, entrance} = Ports.entrance(entry.listen)
+    assert Ports.entrance(entry.listen + 1) == nil
+
+    ask = fn name, headers ->
+      {:ok, tls} =
+        :ssl.connect(
+          {127, 0, 0, 1},
+          entrance,
+          [
+            :binary,
+            active: false,
+            verify: :verify_none,
+            log_level: :none,
+            server_name_indication: String.to_charlist(name)
+          ],
+          5_000
+        )
+
+      # From this machine, and in TLS all the same, with the server's own key.
+      {:ok, der} = :ssl.peercert(tls)
+      assert Loopyard.Pin.matches?(der, Loopyard.ServerKey.pin())
+      :ssl.send(tls, "GET /page HTTP/1.1\r\nHost: #{name}\r\n#{headers}\r\n")
+      tls
+    end
+
+    # Nobody: sent to Loopyard at the server's own name, and nothing is carried.
+    tls = ask.(name, "")
+    assert {:ok, answer} = :ssl.recv(tls, 0, 5_000)
+    assert answer =~ "HTTP/1.1 302" and answer =~ "Location: https://home.relay.test/welcome"
+    assert {:error, :timeout} = :gen_tcp.accept(listener, 300)
+
+    # A name that is not one of its ports, or not this server's: closed, nothing said.
+    for other <- [
+          "#{entry.listen + 1}-home.relay.test",
+          "#{entry.listen}-other.relay.test",
+          "home.relay.test"
+        ] do
+      tls = ask.(other, "")
+      assert {:error, _} = :ssl.recv(tls, 0, 5_000)
+    end
+
+    # The app's pass: let through, and taken off what the dev server sees.
+    {person, _device, _secret} =
+      Loopyard.TestSession.device("App #{System.unique_integer([:positive])}", "member")
+
+    pass = Loopyard.People.mint_pass(person, String.duplicate("a", 32))
+    cookie = "__Host-loopyard_pass=key.#{pass}"
+    _tls = ask.(name, "Cookie: theme=dark; #{cookie}\r\n")
+    {:ok, far} = :gen_tcp.accept(listener, 5_000)
+    {:ok, head} = :gen_tcp.recv(far, 0, 5_000)
+    assert head =~ "GET /page HTTP/1.1"
+    assert head =~ "Cookie: theme=dark\r\n"
+    refute head =~ pass
+
+    # A pass taken back is worth nothing.
+    Loopyard.People.revoke_passes(person.id)
+    tls = ask.(name, "Cookie: #{cookie}\r\n")
+    assert {:ok, answer} = :ssl.recv(tls, 0, 5_000)
+    assert answer =~ "HTTP/1.1 302"
+  end
+
   test "a port is given the number it had before Loopyard started again",
        %{agent: agent, proc: proc} = ctx do
     {_one, first} = echo_server()

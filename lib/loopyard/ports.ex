@@ -54,17 +54,51 @@ defmodule Loopyard.Ports do
   def for_agent(agent_id), do: Enum.filter(list(), &(&1.agent_id == agent_id))
 
   @doc """
-  Where a browser that opened Loopyard at `host` finds the port served at
-  `listen`: the same host at that port. Beyond this machine a port speaks
-  TLS (`Loopyard.Ports.Door`), so only a page read on the machine itself
-  gets plain http. Nil when `host` is this server's name at the relay,
-  which carries only Loopyard itself.
+  Where someone who opened Loopyard at `host` finds the port served at
+  `listen`. On the server's own addresses it is the same host at that
+  port: beyond this machine a port speaks TLS (`Loopyard.Ports.Door`), so
+  only a page read on the machine itself gets plain http.
+
+  At this server's name at the relay it is the port's own name there
+  (`4123-name.relay`), which the relay carries, sealed to this server's
+  key, to the same door (`entrance/1`). Only for the app (`app?`), which
+  knows the server by its key at any name; a browser's certificate is for
+  the server's one name, so a browser there gets nil.
   """
-  def reach(host, listen) when is_binary(host) do
+  def reach(host, listen, app? \\ reader_app?()) when is_binary(host) do
     cond do
-      Loopyard.Remote.relayed?(host) -> nil
-      host in ["localhost", "127.0.0.1", "[::1]"] -> "http://#{host}:#{listen}"
-      true -> "https://#{host}:#{listen}"
+      Loopyard.Remote.relayed?(host) ->
+        if app?, do: "https://#{Relay.Protocol.port_label(listen, String.downcase(host))}"
+
+      host in ["localhost", "127.0.0.1", "[::1]"] ->
+        "http://#{host}:#{listen}"
+
+      true ->
+        "https://#{host}:#{listen}"
+    end
+  end
+
+  @doc """
+  Say that this process draws its pages for the app (`LoopyardWeb.Me`,
+  as each page opens), so `reach/2` anywhere in a page answers for its
+  reader without every part of the page being handed who that is.
+  """
+  def reader(app?), do: Process.put({__MODULE__, :app}, app? == true)
+
+  defp reader_app?, do: Process.get({__MODULE__, :app}, false)
+
+  @doc """
+  Where a visitor the relay carried for the port at `listen` is taken: one
+  listener on this machine for all of them, which ends TLS with the
+  server's key and reads which port from the name asked for. Nil for a
+  port that is not served.
+  """
+  def entrance(listen) do
+    with port when is_integer(port) <- :persistent_term.get({__MODULE__, :entrance}, nil),
+         %{} <- get(listen) do
+      {{127, 0, 0, 1}, port}
+    else
+      _ -> nil
     end
   end
 
@@ -137,7 +171,7 @@ defmodule Loopyard.Ports do
   def init(nil) do
     # An acceptor is linked to this process; this one outlives them.
     Process.flag(:trap_exit, true)
-    {:ok, %{ports: %{}, removed: MapSet.new()}}
+    {:ok, %{ports: %{}, removed: MapSet.new(), entrance: entrance()}}
   end
 
   @impl true
@@ -467,6 +501,61 @@ defmodule Loopyard.Ports do
 
       {:error, _closed} ->
         exit(:shutdown)
+    end
+  end
+
+  # --- the entrance for visitors the relay carried ---
+
+  # They arrive from this machine (the relay's client dials it), so the
+  # port they came in by says nothing: all come in here, always in TLS,
+  # and the name each asked for says which port it is for.
+  defp entrance do
+    {:ok, socket} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, backlog: 128])
+    {:ok, port} = :inet.port(socket)
+    :persistent_term.put({__MODULE__, :entrance}, port)
+
+    pid =
+      spawn_link(fn ->
+        receive do
+          :go -> enter(socket)
+        end
+      end)
+
+    :ok = :gen_tcp.controlling_process(socket, pid)
+    send(pid, :go)
+    pid
+  end
+
+  defp enter(socket) do
+    case :gen_tcp.accept(socket) do
+      {:ok, client} ->
+        door =
+          spawn(fn ->
+            receive do
+              :go -> Loopyard.Ports.Door.run_sealed(client, &named/1)
+            end
+          end)
+
+        :gen_tcp.controlling_process(client, door)
+        send(door, :go)
+        enter(socket)
+
+      {:error, _closed} ->
+        exit(:shutdown)
+    end
+  end
+
+  # The way on for a visitor who asked for `name`, or nil: one of the
+  # ports served, by its name under this server's own at the relay.
+  defp named(name) do
+    with [label, rest] <- String.split(name, ".", parts: 2),
+         {listen, server} <- Relay.Protocol.port_of(label),
+         true <- Loopyard.Remote.relayed?(server <> "." <> rest),
+         %{machine_id: machine, proc: proc, port: port} <- get(listen),
+         runner when runner != nil <- Machines.runner(machine) do
+      &carry(&1, runner, %{machine: machine, proc: proc, port: port})
+    else
+      _ -> nil
     end
   end
 

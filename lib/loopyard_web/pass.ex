@@ -92,6 +92,18 @@ defmodule LoopyardWeb.Pass do
     end
   end
 
+  @doc """
+  Whether a request's cookies (by name) carry a pass that is still good,
+  for what reads a request without being a plug (`Loopyard.Ports.Door`).
+  """
+  def held?(%{} = cookies) do
+    Enum.any?(cookies, fn {name, value} ->
+      (String.starts_with?(name, "__Host-loopyard_pass") or
+         String.starts_with?(name, "_loopyard_pass")) and
+        People.pass_of(token(value)) != nil
+    end)
+  end
+
   @doc "Take the pass from the device being signed out, so it does not sign itself in again."
   def drop(conn),
     do: delete_resp_cookie(conn, name(conn, "pass"), path: "/", secure: conn.scheme == :https)

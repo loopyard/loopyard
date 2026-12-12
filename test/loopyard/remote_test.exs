@@ -16,7 +16,8 @@ defmodule Loopyard.RemoteTest do
   end
 
   defp relay(ctx, extra) do
-    start_supervised!({Relay.Admission.Open, file: Path.join(ctx.dir, "names.json")})
+    start_supervised!({Relay.Store, dir: ctx.dir})
+    start_supervised!({Relay.Admission.Open, []})
 
     start_supervised!(
       {Relay.Server,

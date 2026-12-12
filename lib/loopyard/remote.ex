@@ -285,6 +285,8 @@ defmodule Loopyard.Remote do
         cert: cert,
         target: {{127, 0, 0, 1}, port},
         proof_target: fn -> :persistent_term.get({__MODULE__, :proving}, nil) end,
+        # A forwarded port asked for by its name at the relay.
+        sealed_port_target: &Loopyard.Ports.entrance/1,
         notify: self()
       )
 
