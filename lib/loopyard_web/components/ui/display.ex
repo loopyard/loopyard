@@ -1175,11 +1175,13 @@ defmodule LoopyardWeb.UI.Display do
   attr :machines, :list, default: [], doc: "the snapshot's machines, to name each agent's"
 
   @doc """
-  Agents as a board of tiles. Each says the agent's name, state and folder,
-  how full its context is, what its process takes beside the largest on the
-  board, what it spent in 24 hours, and its account and machine. The name
-  opens the agent, and the whole tile with it; the process opens the
-  process's page, the account and the machine their own.
+  Agents to compare, a row each with no box around it: what each is doing
+  and what it is costing. Its state as the rail's mark and in words, its
+  model, what it spent in 24 hours at the end of the line; how full its
+  context is; what its process takes; then the account it runs on (a key)
+  and the machine it runs on (a computer), each its own link and told apart
+  by its sign. Colour only when something is exceptional. The name opens
+  the agent, the process its page, the account and the machine their own.
   """
   def board(assigns) do
     biggest =
@@ -1190,7 +1192,7 @@ defmodule LoopyardWeb.UI.Display do
     assigns = assign(assigns, biggest: biggest)
 
     ~H"""
-    <.tiles>
+    <ul :if={@rows != []} class="px-3">
       <.board_tile
         :for={row <- @rows}
         id={@prefix <> row.agent.id}
@@ -1201,7 +1203,7 @@ defmodule LoopyardWeb.UI.Display do
         accounts?={@accounts != []}
         machine={Enum.find(@machines, &(&1.machine.id == row.agent.machine_id))}
       />
-    </.tiles>
+    </ul>
     """
   end
 
@@ -1230,63 +1232,102 @@ defmodule LoopyardWeb.UI.Display do
         share: kb && assigns.biggest > 0 && kb / assigns.biggest,
         used: used,
         about:
-          [ago(row.status.at), row.going > 0 && "#{row.going} inside", model_name(row.model)]
+          [model_name(row.model), row.going > 0 && "#{row.going} inside"]
           |> Enum.filter(& &1)
           |> Enum.join(" · "),
-        size: [child_processes(row.proc || %{}), cpu(row.proc || %{})] |> Enum.filter(& &1)
+        size:
+          [memory(kb), child_processes(row.proc || %{}), cpu(row.proc || %{})]
+          |> Enum.filter(& &1)
       )
 
     ~H"""
-    <.tile id={@id} to={~p"/agents/#{@row.agent.id}"} title={@row.agent.name}>
-      <:state><.state label={@word} tone={@tone} /></:state>
-      <:line><span class="literal block truncate">{short_folder(@row.agent.folder)}</span></:line>
-      <:line>{@about}</:line>
-      <.reading
-        label="Context"
-        value={@used && "#{percent_text(@used)}%"}
-        used={@used}
-        track
-        tone={@used && busy_tone(@used)}
-      />
-      <%!-- Positioned over the tile's link: the process has a page of its own. --%>
-      <.link
-        navigate={~p"/agents/#{@row.agent.id}/process"}
-        class={["focus-ring relative -mx-2 -my-1 block rounded-lg px-2 py-1", hover_class()]}
-      >
-        <.reading label="Process" value={memory(@kb)} used={@share} track>
-          <:note>
-            <span class={tone_class(@ptone)}>{@pword}</span><span :for={bit <- @size}> · {bit}</span>
-          </:note>
-        </.reading>
-      </.link>
-      <.reading label="Spent in 24 h" value={money(@row.spent.day)}>
-        <:note>{count(@row.spent.tokens)} tokens</:note>
-      </.reading>
-      <:foot>
-        <.chip
-          :if={@account}
-          to={~p"/accounts/#{@account.account.id}"}
-          label={@account.account.name}
-          tone={elem(account_state(@account.state), 1)}
-          state={elem(account_state(@account.state), 0)}
-        />
-        <span
-          :if={@accounts? and !@account}
-          class={["inline-flex min-h-11 items-center text-meta md:min-h-8", quiet_class()]}
-        >
-          No account
-        </span>
-        <.chip
-          :if={@machine}
-          to={~p"/machines/#{@machine.machine.id}"}
-          label={@machine.machine.name}
-          tone={if @machine.attached, do: :good, else: :bad}
-          state={if @machine.attached, do: "Attached", else: "Offline"}
-        />
-      </:foot>
-    </.tile>
+    <li id={@id} class="border-t border-black/5 py-4 first:border-t-0 dark:border-white/10">
+      <div class="flex items-start gap-3">
+        <LoopyardWeb.UI.Rail.agent_mark tone={@tone} label={@word} />
+        <div class="min-w-0 flex-1">
+          <div class="flex items-baseline gap-3">
+            <.link
+              navigate={~p"/agents/#{@row.agent.id}"}
+              class="focus-ring min-w-0 flex-1 truncate text-body font-semibold hover:underline"
+            >
+              {@row.agent.name}
+            </.link>
+            <span class="flex-none text-body font-semibold tabular-nums" title="Spent in 24 h">
+              {money(@row.spent.day)}
+            </span>
+          </div>
+          <p class="flex items-baseline gap-3 text-meta">
+            <span class="min-w-0 flex-1 truncate">
+              <span class={tone_class(@tone)}>{@word}</span><span
+                :if={@about != ""}
+                class={quiet_class()}
+              > · {@about}</span>
+            </span>
+            <span class={["flex-none", quiet_class()]}>24 h</span>
+          </p>
+          <%!-- How full its context is, and what its process takes. --%>
+          <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-meta">
+            <span :if={@used} class="flex items-center gap-2">
+              <.fill
+                used={@used}
+                tone={@used && exceptional(busy_tone(@used))}
+                look={:vivid}
+                label="Context"
+                class="w-16"
+              />
+              <span class={quiet_class()}>{percent_text(@used)}% context</span>
+            </span>
+            <.link
+              navigate={~p"/agents/#{@row.agent.id}/process"}
+              class={["focus-ring rounded hover:underline", quiet_class()]}
+            >
+              <span class={tone_class(exceptional(@ptone))}>{@pword}</span><span :for={bit <- @size}> · {bit}</span>
+            </.link>
+          </div>
+          <%!-- Where it runs: the account by a key, the machine by a
+          computer, so the two never read as one kind of thing. --%>
+          <div class="mt-1 flex flex-wrap items-center gap-x-4 text-meta">
+            <.link
+              :if={@account}
+              navigate={~p"/accounts/#{@account.account.id}"}
+              title={"Account: " <> elem(account_state(@account.state), 0)}
+              class={[
+                "focus-ring inline-flex min-h-8 items-center gap-1.5 rounded hover:underline",
+                tone_class(exceptional(elem(account_state(@account.state), 1)))
+              ]}
+            >
+              <.line_icon name={:key} class="h-4 w-4" />
+              {@account.account.name}
+            </.link>
+            <span
+              :if={@accounts? and !@account}
+              class={["inline-flex min-h-8 items-center", quiet_class()]}
+            >
+              No account
+            </span>
+            <.link
+              :if={@machine}
+              navigate={~p"/machines/#{@machine.machine.id}"}
+              title={if @machine.attached, do: "Machine: attached", else: "Machine: offline"}
+              class={[
+                "focus-ring inline-flex min-h-8 items-center gap-1.5 rounded hover:underline",
+                tone_class(if(@machine.attached, do: nil, else: :bad))
+              ]}
+            >
+              <.line_icon name={:laptop} class="h-4 w-4" />
+              {@machine.machine.name}
+              <span :if={!@machine.attached}>· offline</span>
+            </.link>
+          </div>
+        </div>
+      </div>
+    </li>
     """
   end
+
+  # Colour is for the exceptional: a calm state draws in the quiet ink.
+  defp exceptional(tone) when tone in [:warn, :bad, :ask], do: tone
+  defp exceptional(_tone), do: nil
 
   attr :id, :string, default: nil
   attr :row, :map, required: true, doc: "a `Loopyard.Fleet` account row"
@@ -1651,7 +1692,8 @@ defmodule LoopyardWeb.UI.Display do
       :tablet,
       :plug,
       :lock,
-      :copy
+      :copy,
+      :key
     ]
 
   attr :class, :any, default: "h-6 w-6"
@@ -1720,6 +1762,11 @@ defmodule LoopyardWeb.UI.Display do
   defp line(:tablet),
     do:
       "M6 2.5h12A1.5 1.5 0 0 1 19.5 4v16a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 20V4A1.5 1.5 0 0 1 6 2.5ZM11 18.5h2"
+
+  # A key, as an account is: what an agent signs in with.
+  defp line(:key),
+    do:
+      "M13 15.5a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0ZM11.4 11.6 21 2M15.5 7.5l2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"
 
   defp line(:plug), do: "M9 3v4M15 3v4M6.5 7h11v3.5a5.5 5.5 0 0 1-11 0V7ZM12 16v5"
 

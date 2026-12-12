@@ -69,7 +69,6 @@ defmodule LoopyardWeb.FleetLive do
     ~H"""
     <.shell active={:fleet} socket={@socket} me={assigns[:me]} flash={@flash} title="Inference" tabs>
       <.fleet_figures id="fleet-figures" fleet={@fleet} />
-      <.fleet_advice id="fleet-advice" fleet={@fleet} />
 
       <.section id="fleet-agents" label="Agents">
         <.empty :if={@fleet.agents == []} id="fleet-empty" title="Nothing running yet">

@@ -358,7 +358,11 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(fleet, ~s|header[data-shell-title="Inference"]|)
     assert has_element?(fleet, "aside[data-shell-sidebar]")
     # Home's places are tabs across the page, the one in force marked.
-    assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/inference"][aria-current="page"]|)
+    assert has_element?(
+             fleet,
+             ~s|nav[aria-label="Home"] a[href="/inference"][aria-current="page"]|
+           )
+
     assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/accounts"]|)
 
     # Every page's title says what its heading says, and the tab that opens it.
@@ -1840,6 +1844,18 @@ defmodule LoopyardWeb.PagesTest do
       assert has_element?(fleet, ~s|#fleet-agent-#{agent.id} a[href="#{to}"]|)
     end
 
+    # The account and the machine are told apart by their signs and names,
+    # not two grey chips alike; no box around the row.
+    assert has_element?(
+             fleet,
+             ~s|#fleet-agent-#{agent.id} a[href="/accounts/#{ctx.a.id}"][title^="Account"] svg|
+           )
+
+    assert has_element?(
+             fleet,
+             ~s|#fleet-agent-#{agent.id} a[href="/machines/#{ctx.machine.id}"][title^="Machine"] svg|
+           )
+
     accounts = fleet |> element("#fleet-account-#{ctx.a.id}") |> render()
     assert accounts =~ "50%"
     assert accounts =~ "The week"
@@ -1912,7 +1928,7 @@ defmodule LoopyardWeb.PagesTest do
     refute html =~ "Running as"
   end
 
-  test "the fleet page says when another account is needed", %{conn: conn} do
+  test "when another account is needed Home says so; Fleet keeps to its figures", %{conn: conn} do
     for account <- Accounts.list() do
       Accounts.observe(account.id, %{
         "status" => "rejected",
@@ -1920,8 +1936,18 @@ defmodule LoopyardWeb.PagesTest do
       })
     end
 
+    # Fleet is figures and rows to compare, with no sentence of advice
+    # under them; the advice is Home's (`fleet_advice`, shown with agents).
     {:ok, fleet, _html} = live(conn, "/inference")
-    advice = fleet |> element("#fleet-advice") |> render()
+    refute has_element?(fleet, "#fleet-advice")
+    assert render(fleet) =~ "Fullest limit"
+
+    advice =
+      render_component(&LoopyardWeb.UI.Display.fleet_advice/1,
+        id: "home-advice",
+        fleet: Loopyard.Fleet.snapshot()
+      )
+
     assert advice =~ "Every account is at its limit."
     assert advice =~ "The first one resets in 2 h."
     assert advice =~ ~s(href="/accounts")
