@@ -232,7 +232,6 @@ defmodule LoopyardWeb.UI.Rail do
         icon={:plus}
         small={!@switcher}
         data-shell="sheet"
-        data-shell-toolbar
       />
     </div>
     """

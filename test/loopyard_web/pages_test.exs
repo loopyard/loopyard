@@ -338,7 +338,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(
              home,
-             ~s|header a[href="/agents/new"][data-shell="sheet"][data-shell-item="add"][data-shell-icon="plus"][data-shell-toolbar]|
+             ~s|header a[href="/agents/new"][data-shell="sheet"][data-shell-item="add"][data-shell-icon="plus"]|
            )
 
     assert has_element?(home, ~s|a.in-toolbar[href="/agents/new"]|, "New agent")
@@ -995,7 +995,7 @@ defmodule LoopyardWeb.PagesTest do
     for item <- ["share", "browser"] do
       assert has_element?(
                window,
-               ~s([data-shell-chrome="header"] button[hidden][data-shell-item="#{item}"][data-look-do="#{item}"][data-shell-toolbar])
+               ~s([data-shell-chrome="header"] button[hidden][data-shell-item="#{item}"][data-look-do="#{item}"])
              )
     end
 
@@ -1110,14 +1110,8 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(side, "#composer")
     refute html =~ "hello"
     assert has_element?(side, "#side-account") or html =~ "Inference"
-    # Its gear opens the settings, which are the main page's: it asks the
-    # main page over the app's bus, as nothing here would open them.
-    assert has_element?(
-             side,
-             ~s|#column-settings[data-bus-to="main"][data-bus-name="agent-settings"]|
-           )
-
-    refute has_element?(side, "#column-settings[phx-click]")
+    # No gear of its own: the app's toolbar has the agent's settings.
+    refute has_element?(side, "#column-settings")
     assert has_element?(view, "#column-settings[phx-click=panel]")
   end
 

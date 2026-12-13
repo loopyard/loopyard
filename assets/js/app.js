@@ -288,22 +288,6 @@ addEventListener("shell:message", e => {
   else carried = {agent: detail.agent, files: detail.files}
 })
 
-// A button in a pane beside the main page that acts on the main page
-// (`data-bus-to`, `data-bus-name`): the right column's gear opens the
-// agent's settings, which are the main page's. Said over the app's bus.
-document.addEventListener("click", e => {
-  const btn = e.target.closest("[data-bus-name]")
-  if (!btn || !window.shellBus) return
-  e.preventDefault()
-  window.shellBus.post(btn.dataset.busTo || "main", btn.dataset.busName, {})
-})
-// The main page, told to open the agent's settings: opened, never shut.
-addEventListener("shell:message", e => {
-  if (e.detail?.name !== "agent-settings") return
-  const gear = document.getElementById("settings-open")
-  if (gear && gear.getAttribute("aria-expanded") !== "true") gear.click()
-})
-
 // A sheet that is done closes itself (the server says when): its link back
 // says `data-shell="dismiss"`, which the app takes as closing the sheet, and
 // a browser as going back to the page.

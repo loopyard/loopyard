@@ -950,7 +950,6 @@ defmodule LoopyardWeb.AgentLive do
           data-shell-item="share"
           data-shell-icon="square.and.arrow.up"
           data-shell-label="Share"
-          data-shell-toolbar
         ></button>
         <button
           :if={@alone}
@@ -960,7 +959,6 @@ defmodule LoopyardWeb.AgentLive do
           data-shell-item="browser"
           data-shell-icon="safari"
           data-shell-label="Open in browser"
-          data-shell-toolbar
         ></button>
         <button
           :if={@live_action not in [:turn, :picture]}
@@ -984,10 +982,11 @@ defmodule LoopyardWeb.AgentLive do
       <:cover :if={@panel}>
         <div id="panel" class="mx-auto max-w-3xl">
           <%!-- On a wide screen the bar with its Done is not there (the right
-          column says what it would), so the way back is here. --%>
+          column says what it would), so the way back is here. The app's
+          toolbar has its Done (`in-toolbar`). --%>
           <div class="flex items-center gap-3 px-6 pt-6 md:px-9">
             <h2 class="min-w-0 flex-1 text-title font-semibold">Agent settings</h2>
-            <span class="hidden xl:block">
+            <span class="in-toolbar hidden xl:block">
               <.button id="settings-done" phx-click="panel">Done</.button>
             </span>
           </div>
@@ -1904,13 +1903,13 @@ defmodule LoopyardWeb.AgentLive do
         <div class="flex items-start gap-2">
           <h2 class="min-w-0 flex-1 truncate text-title font-semibold">{@agent.name}</h2>
           <%!-- Its settings, from the column's top right corner. The app has
-          the same gear in its toolbar (`in-toolbar` hides this one there). --%>
+          the gear in its toolbar instead (`in-toolbar` hides this one there),
+          and its column of details is a page that draws none. --%>
           <button
+            :if={!@pane}
             type="button"
             id="column-settings"
-            phx-click={!@pane && "panel"}
-            data-bus-to={@pane && "main"}
-            data-bus-name={@pane && "agent-settings"}
+            phx-click="panel"
             title="Agent settings"
             aria-label="Agent settings"
             class={[

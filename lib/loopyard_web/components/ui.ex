@@ -109,14 +109,12 @@ defmodule LoopyardWeb.UI do
         to the settings (the places are there); the way home everywhere
         else. It starts on the titles' edge. It lies over the page, which
         scrolls under it (`pt-bar` keeps the page's start clear). --%>
-        <%!-- The native app draws its own bar in its place
-        (`data-shell-chrome`), titled as the page is, with the plus as its
-        button (`data-shell-item`; `data-shell-toolbar` puts it in a wide
-        window's toolbar too). --%>
+        <%!-- The native app draws its own bar in its place, on every window
+        (`data-shell-chrome`), titled as the page is, with the plus and the
+        gear as its buttons (`data-shell-item`). --%>
         <header
           data-shell-chrome="header"
           data-shell-title={@title || "Loopyard"}
-          data-shell-title-drawn
           class={[
             "absolute inset-x-0 top-0 z-20 safe-area-top md:hidden",
             glass_class(),
@@ -156,13 +154,15 @@ defmodule LoopyardWeb.UI do
               data-shell-item="add"
               data-shell-icon="plus"
               data-shell-label={@add_label}
-              data-shell-toolbar
             />
             <.link
               :if={@home or @settings}
               navigate="/settings"
               title="Settings"
               aria-label="Settings"
+              data-shell-item="settings"
+              data-shell-icon="gear"
+              data-shell-label="Settings"
               class={[
                 "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg",
                 hover_class()
@@ -184,8 +184,6 @@ defmodule LoopyardWeb.UI do
               <%!-- No link back drawn in the page: it named one place, and was
               wrong whenever the reader had come from another. The browser's
               back and the app's own ‹ go where the reader really was. --%>
-              <%!-- The page's own title, in the app's wide window too: the
-              page draws it (`data-shell-title-drawn`), the toolbar does not. --%>
               <.place_tabs :if={@tabs or @within} active={@active} me={@me}>
                 {render_slot(@action)}
               </.place_tabs>
@@ -498,10 +496,8 @@ defmodule LoopyardWeb.UI do
         middle is the conversation alone. --%>
         <%!-- It lies over the conversation, which scrolls under it. `pt-bar`
         keeps the start of what scrolls clear of it. --%>
-        <%!-- `bar-band`: where the app's toolbar lies over the page (a Mac's
-        window) the bar's words go and its glass stays, behind the toolbar. --%>
         <header class={[
-          "bar-band absolute inset-x-0 top-0 z-20 safe-area-top",
+          "absolute inset-x-0 top-0 z-20 safe-area-top",
           glass_class(),
           bar_shadow(),
           @side != [] && "xl:hidden"
@@ -519,7 +515,6 @@ defmodule LoopyardWeb.UI do
           (`data-shell-title`, `data-shell-subtitle`). --%>
           <div
             data-shell-chrome="header"
-            data-shell-title-drawn
             class="mx-auto grid min-h-14 max-w-3xl grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] items-center gap-2 px-4 md:px-6"
           >
             <div class="flex items-center justify-start">
@@ -569,7 +564,6 @@ defmodule LoopyardWeb.UI do
                 data-shell-item="add"
                 data-shell-icon="plus"
                 data-shell-label={@add_label}
-                data-shell-toolbar
               />
               <%!-- For the app's wide window alone, whose toolbar has the
               plus at its end (`only`: a phone's bar leaves it out) and the
@@ -608,21 +602,6 @@ defmodule LoopyardWeb.UI do
             </div>
           </div>
         </header>
-        <%!-- The app's wide window (a Mac's): the title and its line, drawn by
-        the page in the strip its toolbar lies over, at the start of this
-        column. The page says it draws them (`data-shell-title-drawn`) and the
-        toolbar draws none: laid out with the page, a title is where the
-        column is, with nothing to measure or to move. Not shown anywhere
-        else (`.drawn-title`, app.css). --%>
-        <div class="drawn-title" aria-hidden="true">
-          <span :if={@mark != []} class="flex-none">{render_slot(@mark)}</span>
-          <span class="min-w-0">
-            <span class="block truncate text-body font-semibold leading-5">{@title}</span>
-            <span :if={@facts} class={["block truncate text-meta leading-4", quiet_class()]}>
-              {@facts}
-            </span>
-          </span>
-        </div>
         <%!-- What covers the conversation is the whole screen under the bar,
         scrolling by itself. The conversation and the message box stay in the
         page, unseen, so what was typed and where it was scrolled to are

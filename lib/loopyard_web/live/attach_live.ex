@@ -79,9 +79,13 @@ defmodule LoopyardWeb.AttachLive do
       phx-hook="Dismiss"
       class="mx-auto max-w-md px-4 pb-6 pt-2"
     >
-      <%!-- Done: closes the sheet in the app; a page shown as a whole window
-      (or in a browser) goes back to the chat with it. --%>
-      <div class="flex items-center gap-3 px-3 pb-2 pt-1">
+      <%!-- Done: goes back to the chat in a browser. The app draws its own
+      sheet's title and ✕ in this row's place (`data-shell-chrome`). --%>
+      <div
+        data-shell-chrome="header"
+        data-shell-title="Attach"
+        class="flex items-center gap-3 px-3 pb-2 pt-1"
+      >
         <h1 class="min-w-0 flex-1 text-title font-semibold">Attach</h1>
         <a
           href={~p"/agents/#{@id}"}
