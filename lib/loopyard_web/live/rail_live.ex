@@ -204,11 +204,17 @@ defmodule LoopyardWeb.RailLive do
     """
   end
 
-  defp listed("groups", agents, _statuses), do: groups(agents)
+  @doc false
+  # The sections the list shows, in order: by group, or by what needs a
+  # person (public for its test).
+  def listed("groups", agents, _statuses), do: groups(agents)
 
   # Whoever needs a person first: asking or stuck, then working, then done
-  # and waiting for the next word, then not running. By name within each.
-  defp listed(_attention, agents, statuses) do
+  # and waiting for the next word, then not running. Within each, the one
+  # that did something last first: what is pressing is up top, and an agent
+  # being gone back and forth to does not jump about by name. Never heard
+  # from, by name, last.
+  def listed(_attention, agents, statuses) do
     ranked =
       Enum.group_by(agents, fn agent ->
         case status_words(statuses[agent.id] || %{}) do
@@ -221,7 +227,12 @@ defmodule LoopyardWeb.RailLive do
 
     for {rank, label} <- [{0, "Needs you"}, {1, "Working"}, {2, "Ready"}, {3, "Idle"}],
         is_map_key(ranked, rank),
-        do: {label, Enum.sort_by(ranked[rank], &String.downcase(&1.name))}
+        do: {label, Enum.sort_by(ranked[rank], &recency(&1, statuses))}
+  end
+
+  defp recency(agent, statuses) do
+    at = (statuses[agent.id] || %{})[:at]
+    {if(is_integer(at), do: -at, else: 0), String.downcase(agent.name)}
   end
 
   defp groups([]), do: [{"", []}]
