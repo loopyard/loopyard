@@ -62,3 +62,31 @@ deploy.
 5. **Guard rails.** Design-system tests: `data-shell-chrome`, `data-shell-pane`
    and `data-shell-inspector` appear only in `Frame`; no inline `<svg` in live
    views; no `tone_class` atom without a clause.
+
+## Where it stands (2026-12-13)
+
+Done and deployed:
+
+- `UI.Frame` holds every frame. `bar`, `back_link`, `bar_add` and
+  `agents_column` are shared by `shell`, `focus` and `/agents`. `shell` leaves
+  the agents to the app where it draws them as a pane. `sheet` and
+  `sheet_head` frame Attach, Model, Account and a turn's detail.
+- `icon_link` (navigate, patch or href), `icon_button` and `icon_button_class`.
+  New line icons: folder, camera, arrows, reply. No inline `<svg>` in pages
+  except the microphone, the places and the relay picture.
+- `Display.empty` (small, picture), `UI.ruled`, `Graph.donut` with `slices`
+  (all three rings), `Look.exceptional` and `Look.window_alarm`.
+- Dead code is gone: weeks, rings, pools, `account_card`, `aural_link`,
+  `short_folder`, `vitals`. `LoopyardWeb.Models` holds the model helpers.
+- design_system_test guards the frame markers, tone names and inline signs.
+
+Left as they are, on purpose:
+
+- The composer stays in agent_live: it is drawn once, so moving it would
+  reorganise without letting one fix reach more screens.
+- `about` is still called three times with its attributes written out.
+  Passing `assigns` whole would turn off change tracking on a streaming page.
+- Remote's "This device connects" control is a setting, not a view switch, so
+  it keeps its own look rather than `segmented`.
+- Rows keep their several heights for now (rail 32, rows 44, panel 28): each
+  sits in a different density. Merging them is a visual change to agree on.

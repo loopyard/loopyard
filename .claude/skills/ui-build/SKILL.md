@@ -12,6 +12,32 @@ The order that matters: **compose an existing component → if none fits, extrac
 one → only then write markup.** Almost every defect below traces to
 hand-assembling something a component already did.
 
+## 0. Frames, and the parts that fill them
+
+Loopyard is three columns: the agents, the page, the details. In the app the
+operating system owns them (each a web view in a native split, the bar
+native); in a browser the frame draws them itself, phone to desktop.
+
+- **Only `UI.Frame` draws a frame:** `shell` (a page of places), `focus` (an
+  agent or a task), `sheet` (opened over a page), `agents_column`, `bar`,
+  `back_link`, `sheet_head`. It alone writes `data-shell-chrome="header"`,
+  `data-shell-pane`, `-sidebar` and `-inspector`. A page fills a frame and
+  never draws a bar, a column or a sheet head (design_system_test holds it).
+- **Content parts know nothing of where they are.** A row, tile, empty state
+  or ring is the same in a column, a page, a sheet or a pane.
+- **Look for the part first:** `icon_link`/`icon_button` (any sign alone,
+  44px), `button`, `row`/`rows`, `tile`, `section` (a label over a part),
+  `ruled` (a part set off by a rule: off, remove, subscribe), `empty` (`small`
+  in a column, `picture` when illustrated), `fill`, `donut` with `slices`
+  (every ring), `line_icon` (every sign: add a new one there, never an inline
+  `<svg>` in a page).
+- **Colour rules live in `Look`:** `tone_class`, `lamp_class`,
+  `exceptional/1`, `window_alarm/1`. A threshold copied into a page drifts.
+- **Never pass `assigns` whole into a component call** to save typing
+  attributes: it turns off change tracking for everything under it.
+
+What was merged, and why, is in `plans/ui-reconciliation.md`.
+
 ---
 
 ## 1. The type scale — six sizes, and only six

@@ -60,6 +60,61 @@ defmodule LoopyardWeb.DesignSystemTest do
     end
   end
 
+  # The frames are one module (`UI.Frame`): only it knows of columns, panes
+  # and the app's bar, so a fix to one is a fix to every page. A page fills a
+  # frame; it never draws one.
+  describe "the frame is drawn in one place" do
+    @frame "lib/loopyard_web/components/ui/frame.ex"
+
+    for {pattern, what} <- [
+          {~r/data-shell-chrome="header"/, "a bar of its own"},
+          {~r/data-shell-(pane|sidebar|inspector)\b/, "a column of its own"}
+        ] do
+      test "no page draws #{what}" do
+        offences =
+          for file <- @sources,
+              file != @frame,
+              {line, n} <- file |> File.read!() |> String.split("\n") |> Enum.with_index(1),
+              Regex.match?(unquote(Macro.escape(pattern)), line),
+              not String.starts_with?(String.trim(line), ["#", "<%!--"]),
+              do: "#{file}:#{n}: #{String.trim(line)}"
+
+        assert offences == [], "use UI.Frame (shell, focus, sheet):\n" <> Enum.join(offences, "\n")
+      end
+    end
+  end
+
+  # A tone is one of five (`Look.tone_class`); any other falls to quiet, and
+  # once a link asked for one that never was and looked wrong for weeks.
+  test "every tone asked for is one there is" do
+    tones = ~w(live ask good warn bad)
+
+    offences =
+      for file <- @sources,
+          {line, n} <- file |> File.read!() |> String.split("\n") |> Enum.with_index(1),
+          [_, tone] <- Regex.scan(~r/(?:tone_class|lamp_class)\(:(\w+)\)/, line),
+          tone not in tones,
+          do: "#{file}:#{n}: :#{tone}"
+
+    assert offences == [], Enum.join(offences, "\n")
+  end
+
+  # A sign is a `line_icon`; a page drawing its own goes its own way in
+  # weight and size. Only these draw what is no sign: the microphone that
+  # strikes itself through, the places' own drawings, the relay's picture.
+  test "pages draw no signs of their own" do
+    allowed = %{
+      "lib/loopyard_web/live/agent_live.ex" => 1,
+      "lib/loopyard_web/live/settings_live.ex" => 3,
+      "lib/loopyard_web/live/remote_live.ex" => 1
+    }
+
+    for file <- Path.wildcard("lib/loopyard_web/live/*.ex") do
+      drawn = file |> File.read!() |> String.split("<svg") |> length() |> Kernel.-(1)
+      assert drawn <= Map.get(allowed, file, 0), "#{file} draws #{drawn} signs: use line_icon"
+    end
+  end
+
   test "the sources exist" do
     assert length(@sources) > 10
   end
