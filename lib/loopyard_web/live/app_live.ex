@@ -51,7 +51,8 @@ defmodule LoopyardWeb.AppLive do
           stage: :launching,
           away: false,
           opened: nil,
-          asking: []
+          asking: [],
+          wrong: nil
         )
 
       if connected?(socket) do
@@ -86,8 +87,14 @@ defmodule LoopyardWeb.AppLive do
     {:noreply, assign(socket, away: false)}
   end
 
-  def handle_event("allow", %{"digits" => digits}, socket) do
-    case Pairing.allow(digits, socket.assigns.person) do
+  def handle_event("allow", params, socket) do
+    entry = Asking.pick(socket.assigns.asking, params, :allow)
+    digits = entry && entry.digits
+
+    case entry && Pairing.allow(digits, socket.assigns.person) do
+      nil ->
+        {:noreply, assign(socket, wrong: Asking.wrong())}
+
       :ok ->
         # Any other device asking is somebody else's to answer, on their
         # own page: it is left waiting, and only this one leaves the list.
@@ -102,9 +109,17 @@ defmodule LoopyardWeb.AppLive do
     end
   end
 
-  def handle_event("deny", %{"digits" => digits}, socket) do
-    Pairing.refuse(digits)
-    {:noreply, assign(socket, asking: Enum.reject(socket.assigns.asking, &(&1.digits == digits)))}
+  def handle_event("deny", params, socket) do
+    case Asking.pick(socket.assigns.asking, params, :deny) do
+      nil ->
+        {:noreply, socket}
+
+      %{digits: digits} ->
+        Pairing.refuse(digits)
+
+        {:noreply,
+         assign(socket, asking: Enum.reject(socket.assigns.asking, &(&1.digits == digits)))}
+    end
   end
 
   # The app is at this Loopyard, signed in, on its way to the page.
@@ -181,9 +196,9 @@ defmodule LoopyardWeb.AppLive do
         <div :if={@app_at && !@opened && @asking != []} id="app-asking">
           <p class="text-lead font-semibold">Now allow the app</p>
           <.note class="pt-2">
-            It is showing six digits. If they match, allow it: it signs in as {@person.name}.
+            It is showing six digits. Type them here to allow it: it signs in as {@person.name}.
           </.note>
-          <Asking.cards entries={@asking} />
+          <Asking.cards entries={@asking} wrong={@wrong} />
         </div>
 
         <%!-- Tried as the page opens; what is said next is what happened. --%>

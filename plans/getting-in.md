@@ -17,12 +17,13 @@ People get lost when the picture is fuzzy, so every page keeps to this one.
   in. No link, code or address lets anyone in by itself.
 - **The app, once in, stays in.** A session belongs to one address, and
   the computer is not its address: it is its key. A signed-in app is given
-  a pass (`LoopyardWeb.Pass`), keeps it in the iCloud Keychain by the
-  computer's key, and shows it at any other address that presents that
+  a pass (`LoopyardWeb.Pass`), keeps it in that device's own keychain by
+  the computer's key, and shows it at any other address that presents that
   key, where it is given a new session. So the app moves between home and
-  the relay with nothing to allow, the person's other devices' apps get in
-  from the keychain, and the same copy of the app is one device here.
-  Signing an app's device out takes the person's passes back. A browser is
+  the relay with nothing to allow, and the same copy of the app is one
+  device here. A pass is for the one copy of the app it was given to, and
+  never makes a device: every device, the person's own others included,
+  is allowed once by hand. Removing an app's device takes its pass back. A browser is
   never given a pass and never signed in by one.
 - **Remote access is a switch.** On, the Loopyard app reaches the computer
   from any network. It adds nothing else to learn.

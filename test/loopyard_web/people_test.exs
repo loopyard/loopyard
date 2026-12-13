@@ -280,10 +280,10 @@ defmodule LoopyardWeb.PeopleTest do
       assert people |> form("#check", %{digits: "000 000"}) |> render_submit() =~
                "No device is showing that code"
 
+      # Typed, it is shown for what it is, with its own Allow.
       html = people |> form("#check", %{digits: shown}) |> render_submit()
-      assert html =~ shown and html =~ "Allow"
-      digits = String.replace(shown, " ", "")
-      people |> element(~s(button[phx-value-digits="#{digits}"]), "Allow") |> render_click()
+      assert html =~ ~s(id="asking-0") and html =~ "Allow"
+      people |> element("#asking-0 button", "Allow") |> render_click()
 
       # The waiting page is sent on to a link that works once.
       {path, _flash} = assert_redirect(waiting)
@@ -370,15 +370,26 @@ defmodule LoopyardWeb.PeopleTest do
       [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(waiting))
       digits = String.replace(shown, " ", "")
 
-      # Someone else in the room scans it too: both show up, each with its code.
+      # Someone else in the room scans it too: both show up, and neither
+      # code is on this page. A code is read off the device in your hand.
       {:ok, stranger, _html} = live(build_conn(), "/welcome?ask=#{code}")
       [_, other] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(stranger))
       html = render(view)
-      assert html =~ shown and html =~ other
+      refute html =~ shown or html =~ other
+      refute html =~ digits or html =~ String.replace(other, " ", "")
       assert html =~ "More than one device is asking"
+      # No button allows a device whose digits were not typed here.
+      refute has_element?(view, "#asking button", "Allow") and
+               not has_element?(view, "#asking-allow")
+
+      assert render_click(view, "allow", %{"n" => "1"}) =~
+               "not the digits on a device that is asking"
+
+      assert view |> form("#asking-allow", %{digits: "000000"}) |> render_submit() =~
+               "not the digits on a device that is asking"
 
       # Allowing the right one signs it in; the other is turned away.
-      view |> element(~s(button[phx-value-digits="#{digits}"]), "Allow") |> render_click()
+      view |> form("#asking-allow", %{digits: digits}) |> render_submit()
       assert render(view) =~ "Safari on iPhone is signed in as #{person.name}"
       assert render(waiting) =~ ~s(id="welcome-paired")
       assert render(stranger) =~ "This device was not allowed"

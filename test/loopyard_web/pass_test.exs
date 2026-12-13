@@ -61,7 +61,9 @@ defmodule LoopyardWeb.PassTest do
     assert device_id == device.id
     assert length(People.devices(person.id)) == 1
 
-    # A copy of the app on another device, with the pass from the keychain, is a device of its own.
+    # A copy of the app on another device that came by the pass (a keychain
+    # that syncs, a backup) is not let in by it: a pass is for the copy it
+    # was given to, and never makes a device. It asks like anything else.
     other =
       build_conn()
       |> app()
@@ -69,8 +71,29 @@ defmodule LoopyardWeb.PassTest do
       |> put_req_cookie("_loopyard_install", "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")
       |> get("/people/me")
 
-    assert other.status == 200
-    assert length(People.devices(person.id)) == 2
+    assert redirected_to(other) =~ "/welcome"
+    assert other.resp_cookies[cookie].max_age == 0
+    assert length(People.devices(person.id)) == 1
+
+    # Nor a pass from before passes said whose copy they were for.
+    old = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+
+    Loopyard.Store.put(%Loopyard.Pass{
+      id: Loopyard.new_id(),
+      person_id: person.id,
+      token_hash: :crypto.hash(:sha256, old) |> Base.encode16(case: :lower),
+      created_at: Loopyard.now(),
+      install: nil
+    })
+
+    legacy =
+      build_conn()
+      |> app()
+      |> put_req_cookie(cookie, key <> "." <> old)
+      |> put_req_cookie("_loopyard_install", @install)
+      |> get("/people/me")
+
+    assert redirected_to(legacy) =~ "/welcome"
 
     # A browser with the same cookie is not signed in by it.
     browser =

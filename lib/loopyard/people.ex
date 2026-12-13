@@ -276,7 +276,9 @@ defmodule Loopyard.People do
     token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
     mine = Enum.filter(Store.all(Pass), &(&1.person_id == person.id))
 
-    {same, others} = Enum.split_with(mine, &(&1.install == install))
+    # A pass from before passes said whose copy they were for is worth
+    # nothing now (`pass_of/2`), and goes with this copy's old one.
+    {same, others} = Enum.split_with(mine, &(&1.install in [install, nil]))
     old = others |> Enum.sort_by(& &1.created_at, :desc) |> Enum.drop(@most_passes - 1)
     for pass <- same ++ old, do: Store.delete(Pass, pass.id)
 
@@ -291,17 +293,26 @@ defmodule Loopyard.People do
     token
   end
 
-  @doc "Whose pass this is, or nil."
-  def pass_of(token) when is_binary(token) and byte_size(token) > 20 do
+  @doc """
+  Whose pass this is when the copy of the app called `install` shows it,
+  or nil. A pass is for one copy of the app, the one it was given to:
+  shown by any other it is worth nothing, wherever that copy got it (the
+  same person's other device included). So every device is let in once,
+  by someone pressing Allow, and removing a device takes back all it has.
+  """
+  def pass_of(token, install)
+      when is_binary(token) and byte_size(token) > 20 and is_binary(install) do
     hashed = hash(token)
 
-    with %Pass{} = pass <-
+    with %Pass{install: ^install} = pass <-
            Enum.find(Store.all(Pass), &Plug.Crypto.secure_compare(&1.token_hash, hashed)) do
       get(pass.person_id)
+    else
+      _ -> nil
     end
   end
 
-  def pass_of(_), do: nil
+  def pass_of(_, _), do: nil
 
   @doc "Make every pass of a person worthless."
   def revoke_passes(person_id) do
@@ -318,19 +329,20 @@ defmodule Loopyard.People do
   def installed(_device, _install), do: :ok
 
   @doc """
-  Sign the app in with its pass: `{:ok, secret}` for a session, as
-  `add_device/3` gives. The same copy of the app is the same device: it is
-  given a new secret and the old one stops working, so one device is never
-  two here for having been reached at two addresses.
+  Sign the app in with its pass: `{:ok, secret}` for a new session of a
+  device already here. Only the copy of the app the pass was given to
+  (`pass_of/2`), and only as the device it was allowed as: a pass never
+  makes a device. One that was removed stays out, and a copy of the app
+  nobody allowed shows its code and waits like anything else. The device
+  is given a new secret and the old one stops working, so one device is
+  never two here for having been reached at two addresses.
   """
-  def enter(token, install, user_agent, ip) do
+  def enter(token, install) do
     with true <- install?(install),
-         %Person{} = person <- pass_of(token) do
+         %Person{} = person <- pass_of(token, install) do
       case Enum.find(devices(person.id), &(&1.install == install)) do
         nil ->
-          {device, secret} = add_device(person, user_agent, ip)
-          Store.update(Device, device.id, &%{&1 | install: install})
-          {:ok, secret}
+          :error
 
         device ->
           secret = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)

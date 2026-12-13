@@ -7,7 +7,7 @@ defmodule LoopyardWeb.Asking do
   """
   use Phoenix.Component
   import LoopyardWeb.UI.Look, only: [tone_class: 1]
-  import LoopyardWeb.UI, only: [button: 1]
+  import LoopyardWeb.UI, only: [button: 1, field: 1, input: 1]
 
   @doc """
   Where a device that came by the Loopyard app says it is waiting
@@ -16,31 +16,91 @@ defmodule LoopyardWeb.Asking do
   """
   def topic, do: "asking:app"
 
-  attr :entries, :list, required: true, doc: "maps: `digits`, `name`, `ip`"
+  attr :entries, :list,
+    required: true,
+    doc: "maps: `digits`, `name`, `ip`, and `typed` once its digits were typed here"
 
+  attr :wrong, :string, default: nil
+
+  @doc """
+  The devices asking, and the way to allow one: type the six digits it
+  shows. The digits are never shown here. Whoever allows must read them
+  off the device in their hand, so a device that is somewhere else, asking
+  at the same moment (anyone can ask), cannot be allowed by a tap on the
+  wrong card: its digits are on a screen the person allowing cannot see.
+  A device whose digits were already typed (`typed`) has its own Allow.
+  """
   def cards(assigns) do
+    assigns = assign(assigns, :rows, Enum.with_index(assigns.entries))
+
     ~H"""
     <div
-      :for={entry <- @entries}
-      id={"asking-" <> entry.digits}
+      :if={@entries != []}
+      id="asking"
       class="mt-4 rounded-xl p-4 ring-1 ring-black/10 dark:ring-white/15"
     >
-      <p class="text-lead font-semibold text-neutral-900 dark:text-white">
-        {entry.name}{from(entry[:ip])}
-      </p>
-      <p class="literal pt-1 text-hero font-semibold tracking-[0.15em] text-neutral-900 dark:text-white">
-        {spaced(entry.digits)}
-      </p>
-      <div class="flex gap-8 pt-4">
-        <.button kind={:primary} phx-click="allow" phx-value-digits={entry.digits}>Allow</.button>
-        <.button phx-click="deny" phx-value-digits={entry.digits}>Not mine</.button>
+      <div
+        :for={{entry, n} <- @rows}
+        id={"asking-#{n}"}
+        class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 pb-3"
+      >
+        <p class="text-lead font-semibold text-neutral-900 dark:text-white">
+          {entry.name}{from(entry[:ip])}
+        </p>
+        <div class="flex gap-3">
+          <.button :if={entry[:typed]} kind={:primary} phx-click="allow" phx-value-n={n}>
+            Allow
+          </.button>
+          <.button phx-click="deny" phx-value-n={n}>Not mine</.button>
+        </div>
       </div>
+      <form :if={Enum.any?(@entries, &(!&1[:typed]))} id="asking-allow" phx-submit="allow">
+        <.field label="The six digits on its screen">
+          <div class="flex items-end gap-3">
+            <.input
+              name="digits"
+              inputmode="numeric"
+              autocomplete="off"
+              maxlength="7"
+              placeholder="000 000"
+              aria-label="Code"
+            />
+            <.button type="submit" kind={:primary}>Allow</.button>
+          </div>
+        </.field>
+      </form>
+      <p :if={@wrong} id="asking-wrong" class={["pt-3 text-meta", tone_class(:warn)]}>{@wrong}</p>
+      <p :if={length(@entries) > 1} class={["pt-3 text-meta", tone_class(:warn)]}>
+        More than one device is asking. Only the one whose digits you type is let in.
+      </p>
     </div>
-    <p :if={length(@entries) > 1} class={["pt-3 text-meta", tone_class(:warn)]}>
-      More than one device is asking. Allow only the one in your hand.
-    </p>
     """
   end
+
+  @doc "What to say when digits typed to allow a device are on none of those asking."
+  def wrong, do: "Those are not the digits on a device that is asking. Read them off its screen."
+
+  @doc """
+  Which of `entries` an Allow or a Not mine is for: the one at `n` (its own
+  button), or the one showing the digits typed. Allowing by `n` is only for
+  a device whose digits were typed already.
+  """
+  def pick(entries, %{"n" => n}, kind) do
+    with {n, ""} <- Integer.parse(to_string(n)),
+         %{} = entry <- Enum.at(entries, n),
+         true <- kind == :deny or entry[:typed] == true do
+      entry
+    else
+      _ -> nil
+    end
+  end
+
+  def pick(entries, %{"digits" => typed}, _kind) do
+    clean = String.replace(to_string(typed), ~r/\D/, "")
+    Enum.find(entries, &(&1.digits == clean))
+  end
+
+  def pick(_entries, _params, _kind), do: nil
 
   # Where a device asks from, unless it is this computer itself.
   defp from(nil), do: ""

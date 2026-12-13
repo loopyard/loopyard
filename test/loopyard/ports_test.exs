@@ -24,6 +24,19 @@ defmodule Loopyard.PortsTest do
     {:ok, agent: agent, proc: Agents.proc_id(Agents.get(agent.id))}
   end
 
+  defp read_until(socket, text, so_far \\ "") do
+    if String.contains?(so_far, text) do
+      # A moment more, for anything that should not have followed.
+      case :gen_tcp.recv(socket, 0, 300) do
+        {:ok, more} -> {:ok, so_far <> more}
+        _ -> {:ok, so_far}
+      end
+    else
+      with {:ok, more} <- :gen_tcp.recv(socket, 0, 5_000),
+           do: read_until(socket, text, so_far <> more)
+    end
+  end
+
   defp register(proc, port, name) do
     task = Task.async(fn -> LoopyardRunner.Ports.open(proc, port, name) end)
     Task.await(task, 15_000)
@@ -48,12 +61,21 @@ defmodule Loopyard.PortsTest do
     {:ok, client} =
       :gen_tcp.connect({127, 0, 0, 1}, entry.listen, [:binary, active: false], 5_000)
 
-    # Through the door first, as Loopyard's own look at a port goes.
-    :ok = :gen_tcp.send(client, Loopyard.Ports.Door.probe_request())
+    # Through the door first, as Loopyard's own look at a port goes, and
+    # as an upgrade (a WebSocket's way): the one kind of connection that is
+    # carried as it comes after its first request.
+    upgrade =
+      String.replace(
+        Loopyard.Ports.Door.probe_request(),
+        "\r\n\r\n",
+        "\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n"
+      )
+
+    :ok = :gen_tcp.send(client, upgrade)
     {:ok, far} = :gen_tcp.accept(listener, 5_000)
     # What reaches the far side is the request without what got it through.
     {:ok, head} = :gen_tcp.recv(far, 0, 5_000)
-    assert head =~ "GET / HTTP/1.1" and head =~ "Connection: close"
+    assert head =~ "GET / HTTP/1.1" and head =~ "Upgrade: echo"
     refute head =~ "x-loopyard-probe"
     echo(far)
 
@@ -121,7 +143,7 @@ defmodule Loopyard.PortsTest do
 
     session = page.resp_cookies[LoopyardWeb.Endpoint.session_options()[:key]].value
 
-    _client =
+    client =
       ask.("Cookie: theme=dark; #{LoopyardWeb.Endpoint.session_options()[:key]}=#{session}\r\n")
 
     {:ok, far} = :gen_tcp.accept(listener, 5_000)
@@ -130,6 +152,49 @@ defmodule Loopyard.PortsTest do
     assert head =~ "Cookie: theme=dark\r\n"
     refute head =~ "_loopyard2"
     refute head =~ session
+
+    # The dev server would keep the connection open, and set a cookie of
+    # Loopyard's: the visitor is told to close, and is not given the cookie.
+    :ok =
+      :gen_tcp.send(
+        far,
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n" <>
+          "Set-Cookie: #{LoopyardWeb.Endpoint.session_options()[:key]}=theirs; Path=/\r\n" <>
+          "Set-Cookie: __Host-loopyard_pass=theirs\r\nSet-Cookie: mine=1\r\n\r\nok"
+      )
+
+    {:ok, answer} = :gen_tcp.recv(client, 0, 5_000)
+    assert answer =~ "HTTP/1.1 200 OK" and answer =~ "\r\n\r\nok"
+    assert answer =~ "Connection: close" and answer =~ "Set-Cookie: mine=1"
+    refute answer =~ "keep-alive" or answer =~ "theirs"
+
+    # A second request on the same connection, which the door has not
+    # read, never reaches the dev server: the connection ends instead.
+    :gen_tcp.send(
+      client,
+      "GET /again HTTP/1.1\r\nHost: x\r\nCookie: #{LoopyardWeb.Endpoint.session_options()[:key]}=#{session}\r\n\r\n"
+    )
+
+    assert {:error, _} = :gen_tcp.recv(far, 0, 500)
+
+    # A body goes to its stated length; one with no stated length is not carried.
+    client =
+      ask.(
+        "Cookie: #{LoopyardWeb.Endpoint.session_options()[:key]}=#{session}\r\nContent-Length: 5\r\n"
+      )
+
+    :gen_tcp.send(client, "helloGET /smuggled HTTP/1.1\r\n\r\n")
+    {:ok, far} = :gen_tcp.accept(listener, 5_000)
+    {:ok, heard} = read_until(far, "hello")
+    assert heard =~ "\r\n\r\nhello"
+    refute heard =~ "smuggled"
+
+    client =
+      ask.(
+        "Cookie: #{LoopyardWeb.Endpoint.session_options()[:key]}=#{session}\r\nTransfer-Encoding: chunked\r\n"
+      )
+
+    assert {:ok, "HTTP/1.1 411" <> _} = :gen_tcp.recv(client, 0, 5_000)
 
     # A device that has been removed: its cookie stops working here too.
     {_person, device, secret} =
@@ -257,11 +322,23 @@ defmodule Loopyard.PortsTest do
     end
 
     # The app's pass: let through, and taken off what the dev server sees.
-    {person, _device, _secret} =
+    {person, device, _secret} =
       Loopyard.TestSession.device("App #{System.unique_integer([:positive])}", "member")
 
-    pass = Loopyard.People.mint_pass(person, String.duplicate("a", 32))
-    cookie = "__Host-loopyard_pass=key.#{pass}"
+    install = String.duplicate("a", 32)
+    Loopyard.People.installed(device, install)
+    pass = Loopyard.People.mint_pass(person, install)
+    cookie = "__Host-loopyard_pass=key.#{pass}; _loopyard_install=#{install}"
+
+    # Shown by another copy of the app, it is nobody's.
+    tls =
+      ask.(
+        name,
+        "Cookie: __Host-loopyard_pass=key.#{pass}; _loopyard_install=#{String.duplicate("b", 32)}\r\n"
+      )
+
+    assert {:ok, answer} = :ssl.recv(tls, 0, 5_000)
+    assert answer =~ "HTTP/1.1 302"
     _tls = ask.(name, "Cookie: theme=dark; #{cookie}\r\n")
     {:ok, far} = :gen_tcp.accept(listener, 5_000)
     {:ok, head} = :gen_tcp.recv(far, 0, 5_000)

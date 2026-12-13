@@ -145,12 +145,12 @@ defmodule LoopyardWeb.AddDeviceLive do
     {:noreply, socket |> assign(used: nil, already: nil, wrong: nil) |> fresh()}
   end
 
-  def handle_event("allow", %{"digits" => digits}, socket) do
-    case Enum.find(socket.assigns.asking, &(&1.digits == digits)) do
+  def handle_event("allow", params, socket) do
+    case Asking.pick(socket.assigns.asking, params, :allow) do
       nil ->
-        {:noreply, socket}
+        {:noreply, assign(socket, wrong: Asking.wrong())}
 
-      entry ->
+      %{digits: digits} = entry ->
         case Pairing.allow(digits, socket.assigns.person) do
           :ok ->
             # One device at a time: the link stops asking once one is let in,
@@ -162,7 +162,7 @@ defmodule LoopyardWeb.AddDeviceLive do
                 other.digits != digits,
                 do: Pairing.refuse(other.digits)
 
-            {:noreply, assign(socket, used: entry.name, asking: [])}
+            {:noreply, assign(socket, used: entry.name, asking: [], wrong: nil)}
 
           :error ->
             # Its page closed, or its code ran out and it is showing another.
@@ -188,13 +188,25 @@ defmodule LoopyardWeb.AddDeviceLive do
          )}
 
       info ->
-        {:noreply, socket |> listed(clean, info, nil) |> assign(wrong: nil)}
+        {:noreply,
+         socket |> listed(clean, Map.put(info, :typed, true), nil) |> assign(wrong: nil)}
     end
   end
 
-  def handle_event("deny", %{"digits" => digits}, socket) do
-    Pairing.refuse(digits)
-    {:noreply, assign(socket, asking: Enum.reject(socket.assigns.asking, &(&1.digits == digits)))}
+  def handle_event("deny", params, socket) do
+    case Asking.pick(socket.assigns.asking, params, :deny) do
+      nil ->
+        {:noreply, socket}
+
+      %{digits: digits} ->
+        Pairing.refuse(digits)
+
+        {:noreply,
+         assign(socket,
+           asking: Enum.reject(socket.assigns.asking, &(&1.digits == digits)),
+           wrong: nil
+         )}
+    end
   end
 
   defp direct(at, code), do: at <> "/join/" <> code
@@ -336,11 +348,11 @@ defmodule LoopyardWeb.AddDeviceLive do
                 </p>
               </Flow.step>
               <Flow.step n={2} now={@now} title="Allow it here">
-                The app shows six digits. They appear here too: check they match, then press Allow.
+                The app shows six digits. Type them here, then press Allow.
                 <p :if={@opened && @asking == [] && !@used} id="add-opened" class="pt-3 font-semibold">
                   Opened on {@opened}. Waiting for its code…
                 </p>
-                <Asking.cards entries={@asking} />
+                <Asking.cards entries={@asking} wrong={@wrong} />
               </Flow.step>
             </Flow.steps>
           </div>
@@ -377,12 +389,11 @@ defmodule LoopyardWeb.AddDeviceLive do
                 </p>
               </Flow.step>
               <Flow.step n={if @warns?, do: 3, else: 2} now={@now} title="Allow it here">
-                The other device shows six digits. They appear here too: check they match, then
-                press Allow.
+                The other device shows six digits. Type them here, then press Allow.
                 <p :if={@opened && @asking == [] && !@used} id="add-opened" class="pt-3 font-semibold">
                   Opened on {@opened}. Waiting for its code…
                 </p>
-                <Asking.cards entries={@asking} />
+                <Asking.cards entries={@asking} wrong={@wrong} />
               </Flow.step>
             </Flow.steps>
           </div>

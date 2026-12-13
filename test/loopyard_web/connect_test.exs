@@ -135,9 +135,9 @@ defmodule LoopyardWeb.ConnectTest do
     digits = String.replace(shown, " ", "")
 
     {:ok, view, _html} = live(conn(), "/devices/new")
-    assert has_element?(view, "#asking-#{digits}")
+    assert has_element?(view, "#asking-0")
     assert has_element?(view, ~s(#add-steps li[aria-current="step"]), "Allow it here")
-    view |> element(~s(button[phx-value-digits="#{digits}"]), "Allow") |> render_click()
+    view |> form("#asking-allow", %{digits: digits}) |> render_submit()
     assert has_element?(view, "#add-done")
     assert render(waiting) =~ ~s(id="welcome-paired")
   end
@@ -207,9 +207,9 @@ defmodule LoopyardWeb.ConnectTest do
       {:ok, waiting, _html} = live(stranger, "/welcome")
       [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(waiting))
       digits = String.replace(shown, " ", "")
-      assert has_element?(view, "#app-asking #asking-#{digits}")
+      assert has_element?(view, "#app-asking #asking-0")
       refute has_element?(view, "#app-get")
-      view |> element(~s(button[phx-value-digits="#{digits}"]), "Allow") |> render_click()
+      view |> form("#asking-allow", %{digits: digits}) |> render_submit()
       refute has_element?(view, "#app-asking")
 
       # Signed in, the app arrives: this page hears, and the app goes on to

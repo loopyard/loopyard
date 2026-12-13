@@ -148,8 +148,8 @@ defmodule LoopyardWeb.RemotePageTest do
     [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(waiting))
     assert render(waiting) =~ "Now allow this device"
     digits = String.replace(shown, " ", "")
-    eventually(fn -> has_element?(add, "#asking-#{digits}") end, "the page showing the code")
-    add |> element(~s(button[phx-value-digits="#{digits}"]), "Allow") |> render_click()
+    eventually(fn -> has_element?(add, "#asking-0") end, "the page showing the code")
+    add |> form("#asking-allow", %{digits: digits}) |> render_submit()
     assert has_element?(add, "#add-done")
     eventually(fn -> render(waiting) =~ "welcome-paired" end, "the app signing in")
 

@@ -19,7 +19,7 @@ browser access on (the last section, being tried out).
 |---|---|---|
 | The server's key (its pin) | The app, per address; the iCloud Keychain list | No. It is in every connect link |
 | The server's addresses and name | The app's list of servers, mirrored to the iCloud Keychain | No |
-| The pass | The app, in the iCloud Keychain, filed by the server's key | **Yes.** The one secret the app keeps |
+| The pass | The app, in that device's keychain only, filed by the server's key | **Yes.** The one secret the app keeps |
 | The session | A cookie in the app's web views, one per address | Yes, and never moved |
 
 ## The pass (`LoopyardWeb.Pass`, `Loopyard.People.enter/4`)
@@ -29,8 +29,9 @@ arrives at the relay with nothing. Nothing is carried across. Instead:
 
 1. A signed-in app is given a pass: a cookie whose value is
    `<the server's key>.<a random token>`. The server keeps only its hash.
-2. The app reads the cookie and keeps it in the iCloud Keychain under that
-   key.
+2. The app reads the cookie and keeps it in the device's own keychain
+   under that key: not synchronised, and not in a backup another device
+   is set up from.
 3. At any other address, the app first checks the server presents the key
    (the TLS handshake fails otherwise and nothing is sent), then sets the
    pass cookie there. The server sees a pass and no session, and gives a
@@ -42,8 +43,14 @@ arrives at the relay with nothing. Nothing is carried across. Instead:
 
 What follows from that:
 
-- The person's other Apple devices get the pass from the keychain and are
-  in without being allowed one by one. Each is its own device here.
+- **A pass is for one copy of the app and never makes a device.** The
+  server takes it only from the copy it was given to (the install it was
+  minted for), and only while the device it was allowed as is still here
+  (`People.pass_of/2`, `People.enter/2`). Until 2026-12-12 the pass was in
+  the iCloud Keychain and any copy of the app could enter with it as a new
+  device: a new iPad was in with nobody allowing it, and removing that
+  device would not have kept it out. Now every device is allowed once, by
+  someone typing its six digits, and removing it takes back all it has.
 - A pass is only given to a copy of the app that says which copy it is,
   one pass a copy, ten copies a person at most: asking again and again
   fills nothing.
@@ -57,8 +64,6 @@ What follows from that:
   server again until the person signs in there by hand. (Without it, the
   pass their other device is given next would come back through the
   keychain and walk it in.)
-- A device still in the person's Apple account gets new passes too. A
-  lost phone is removed from the Apple account as well as signed out here.
 - A browser is never given a pass and one it sends is not looked at.
 - The pass goes only over https, only to an address whose kept key the
   connection was checked against. It is never sent in the open, and never

@@ -11,7 +11,9 @@ defmodule LoopyardWeb.Pass do
   keychain by this server's key, and sets again at any other address that
   presents the same key. A pass with no session is signed in on the spot,
   with a new session of that address's own: nothing is carried from one
-  address to another but the pass.
+  address to another but the pass. A pass is for the one copy of the app
+  it was given to, on the one device it keeps it on, and signs in only
+  the device that copy was allowed as: it never makes a device.
 
   Only the app: a browser is never given a pass, and one it sends is not
   looked at, so a browser through the relay is still never signed in.
@@ -51,16 +53,18 @@ defmodule LoopyardWeb.Pass do
       case People.authenticate(get_session(conn, "device")) do
         {person, device} ->
           People.installed(device, install)
-          holder = People.pass_of(token)
+          holder = People.pass_of(token, install)
+          mine? = match?(%{install: ^install}, People.device(device.id))
 
           cond do
-            holder && holder.id == person.id ->
+            # Its own pass, of the copy of the app this device is.
+            is_map(holder) and holder.id == person.id and mine? ->
               places(conn)
 
             # A pass is for a copy of the app that says which it is, kept
             # on the device as the copy it is: one device, one copy, so
             # removing the device takes exactly its pass back.
-            People.install?(install) and match?(%{install: ^install}, People.device(device.id)) ->
+            People.install?(install) and mine? ->
               conn |> give(person, install) |> places()
 
             true ->
@@ -68,10 +72,7 @@ defmodule LoopyardWeb.Pass do
           end
 
         nil when conn.method == "GET" and token != nil ->
-          from = LoopyardWeb.Remote.from(conn)
-          agent = conn |> get_req_header("user-agent") |> List.first()
-
-          case People.enter(token, install, agent, from) do
+          case People.enter(token, install) do
             {:ok, secret} ->
               # A session of its own, with nothing in it from before.
               conn
@@ -97,12 +98,20 @@ defmodule LoopyardWeb.Pass do
   for what reads a request without being a plug (`Loopyard.Ports.Door`).
   """
   def held?(%{} = cookies) do
+    install = cookies[@install]
+
     Enum.any?(cookies, fn {name, value} ->
       (String.starts_with?(name, "__Host-loopyard_pass") or
          String.starts_with?(name, "_loopyard_pass")) and
-        People.pass_of(token(value)) != nil
+        held_by_device?(People.pass_of(token(value), install), install)
     end)
   end
+
+  # A pass counts only while the device it was given to is still here.
+  defp held_by_device?(nil, _install), do: false
+
+  defp held_by_device?(person, install),
+    do: Enum.any?(People.devices(person.id), &(&1.install == install))
 
   @doc "Take the pass from the device being signed out, so it does not sign itself in again."
   def drop(conn),
