@@ -167,6 +167,10 @@ defmodule Relay.Client do
           proof_target: proof
         }
         Task.start(fn -> stream(me, id) end)
+      else
+        # Nothing there (a port not forwarded): said, so the visitor is
+        # not kept waiting. A relay from before this takes it for a ping.
+        :ssl.send(socket, Jason.encode!(%{no: id}))
       end
     end
 
