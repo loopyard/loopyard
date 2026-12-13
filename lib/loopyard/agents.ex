@@ -27,6 +27,9 @@ defmodule Loopyard.Agent do
     # taken back, and the files changed after it). Cleared once said.
     :rewind_note,
     :created_at,
+    # When it last did something (`Loopyard.Agents.Log.activity?/1`), kept
+    # so an agent at rest keeps its place in a list ordered by it.
+    :active_at,
     incarnation: 0,
     archived: false,
     # Routine changes its Claude proposes (`Loopyard.Actions`) are made
@@ -181,7 +184,7 @@ defmodule Loopyard.Agents do
   `:ready`, `:working`, `:stopping`), whether it is `waiting` on the person,
   whether its machine is `online`, and the account it is `moving` to, if any.
   """
-  def status(%Agent{id: id, machine_id: machine_id}) do
+  def status(%Agent{id: id, machine_id: machine_id} = agent) do
     case Registry.lookup(@registry, id) do
       [{_pid, %{} = status}] ->
         status
@@ -192,9 +195,24 @@ defmodule Loopyard.Agents do
           waiting: false,
           online: Machines.attached?(machine_id),
           moving: nil,
-          at: nil,
+          at: active_at(agent),
           queued: 0
         }
+    end
+  end
+
+  # An agent saved before it kept the time it last did something: read once
+  # from the end of its record, and kept.
+  defp active_at(%Agent{active_at: at}) when is_integer(at), do: at
+
+  defp active_at(%Agent{} = agent) do
+    case Loopyard.Agents.Log.last_activity_on_disk(agent.id) do
+      at when is_integer(at) ->
+        if get(agent.id), do: Store.put(%{agent | active_at: at})
+        at
+
+      nil ->
+        nil
     end
   end
 

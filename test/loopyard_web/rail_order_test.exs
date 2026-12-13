@@ -6,6 +6,23 @@ defmodule LoopyardWeb.RailOrderTest do
 
   alias LoopyardWeb.RailLive
 
+  test "working and done are one list by when each last did something; at rest below, by time" do
+    agents =
+      for n <- ~w(churning finished older asleep_new asleep_old never), do: %{id: n, name: n}
+
+    statuses = %{
+      "churning" => %{phase: :working, waiting: false, at: 5_000},
+      "finished" => %{phase: :ready, waiting: false, at: 6_000},
+      "older" => %{phase: :working, waiting: false, at: 1_000},
+      "asleep_new" => %{phase: :idle, waiting: false, at: 9_000},
+      "asleep_old" => %{phase: :idle, waiting: false, at: 2_000},
+      "never" => %{phase: :idle, waiting: false, at: nil}
+    }
+
+    assert [{"", listed}] = RailLive.listed("attention", agents, statuses)
+    assert Enum.map(listed, & &1.name) == ~w(finished churning older asleep_new asleep_old never)
+  end
+
   test "one list, the pressing first, then the most recent activity" do
     agents = for n <- ~w(alpha beta gamma delta asker idle), do: %{id: n, name: n}
 

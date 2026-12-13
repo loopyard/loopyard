@@ -74,7 +74,8 @@ defmodule Loopyard.Agents.Server do
       agent: agent,
       log: Log.open(id),
       n: entries |> Enum.map(&(&1["n"] || 0)) |> Enum.max(fn -> 0 end),
-      at: entries |> List.last() |> then(&(&1 && &1["t"])),
+      # When it last did something: not when it last started or stopped.
+      at: Log.last_activity(entries) || agent.active_at,
       reader: reader,
       transcript: transcript,
       meter: meter,
@@ -714,6 +715,7 @@ defmodule Loopyard.Agents.Server do
     n = state.n + 1
     entry = Map.merge(entry, %{"n" => n, "t" => Loopyard.now()})
     Log.append(state.log, entry)
+    state = if Log.activity?(entry), do: %{state | at: entry["t"]}, else: state
     fold(%{state | n: n}, entry)
   end
 
@@ -757,7 +759,7 @@ defmodule Loopyard.Agents.Server do
     state = %{state | doing: nil, since: nil}
     # What was typed while the turn ran goes now.
     if alive?(state),
-      do: state |> Map.put(:at, Loopyard.now()) |> turn_closed() |> flush_queue(),
+      do: state |> keep_active_at() |> turn_closed() |> flush_queue(),
       else: state
   end
 
@@ -1248,7 +1250,7 @@ defmodule Loopyard.Agents.Server do
         ack: cancel(state.ack)
     }
 
-    record(state, note("gone", %{}))
+    state |> record(note("gone", %{})) |> keep_active_at()
   end
 
   # A process that resumes no session, for a conversation Claude has already
@@ -1438,6 +1440,15 @@ defmodule Loopyard.Agents.Server do
   end
 
   defp save(state, %Agent{} = agent), do: %{state | agent: Store.put(agent)}
+
+  # The time it last did something, kept with the agent at a turn's end and
+  # when it stops, so it keeps its place in the list while at rest.
+  defp keep_active_at(%{at: at, agent: %Agent{active_at: at}} = state), do: state
+
+  defp keep_active_at(%{at: at} = state) when is_integer(at),
+    do: save(state, %{state.agent | active_at: at})
+
+  defp keep_active_at(state), do: state
 
   defp status(state) do
     %{
