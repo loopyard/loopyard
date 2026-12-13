@@ -121,8 +121,8 @@ defmodule LoopyardWeb.UI.Frame do
         The native app draws its own bar in its place, on every window,
         titled as the page is, with the plus and the gear as its buttons. --%>
         <.bar title={@title || "Loopyard"} class="md:hidden">
-          <div class="flex min-h-14 items-center gap-1 px-6">
-            <span :if={@home} class="inline-flex min-h-11 items-center gap-2">
+          <div class="flex min-h-14 items-center gap-minor px-major">
+            <span :if={@home} class="inline-flex min-h-11 items-center gap-near">
               <Brand.mark class="h-6 w-6" />
               <span class="text-lead font-semibold">Loopyard</span>
             </span>
@@ -154,7 +154,7 @@ defmodule LoopyardWeb.UI.Frame do
         </.bar>
         <div class="pt-bar wide-pt-safe min-h-0 flex-1 overflow-y-auto overscroll-contain pb-bar xl:flex xl:overflow-hidden">
           <main class={[
-            "min-w-0 px-3 pb-10 pt-6 md:px-6 xl:flex-1 xl:overflow-y-auto"
+            "min-w-0 px-mid pb-apart pt-major md:px-major xl:flex-1 xl:overflow-y-auto"
           ]}>
             <div class={[
               @narrow && !@centered && "max-w-2xl",
@@ -170,13 +170,13 @@ defmodule LoopyardWeb.UI.Frame do
               <header
                 :if={@title}
                 class={[
-                  "page-head mb-6 px-3",
+                  "page-head mb-major px-mid",
                   @tabs && @sub == [] && "md:mb-0"
                 ]}
               >
                 <%!-- The title takes the room it needs; what can be done sits at the
                      end of its line, or on a line of its own when there is no room. --%>
-                <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <div class="flex flex-wrap items-center gap-x-mid gap-y-near">
                   <h1
                     data-shell-heading
                     class={[
@@ -194,7 +194,7 @@ defmodule LoopyardWeb.UI.Frame do
                   <div
                     :if={@action != []}
                     class={[
-                      "flex shrink-0 gap-2 whitespace-nowrap",
+                      "flex shrink-0 gap-near whitespace-nowrap",
                       @tabs && "md:hidden"
                     ]}
                   >
@@ -210,7 +210,7 @@ defmodule LoopyardWeb.UI.Frame do
           </main>
           <aside
             :if={@side != []}
-            class="px-3 pb-16 xl:w-96 xl:flex-none xl:overflow-y-auto xl:bg-brand-paper-shade xl:pt-6 dark:xl:bg-brand-ink-raised"
+            class="px-mid pb-apart xl:w-96 xl:flex-none xl:overflow-y-auto xl:bg-brand-paper-shade xl:pt-major dark:xl:bg-brand-ink-raised"
           >
             {render_slot(@side)}
           </aside>
@@ -264,7 +264,7 @@ defmodule LoopyardWeb.UI.Frame do
     ~H"""
     <nav
       aria-label="Home"
-      class="mx-3 mb-6 hidden h-12 items-end gap-5 border-b border-black/10 md:flex dark:border-white/10"
+      class="mx-mid mb-major hidden h-12 items-end gap-major border-b border-black/10 md:flex dark:border-white/10"
     >
       <.link
         :for={{key, label, to, _} <- places()}
@@ -286,7 +286,7 @@ defmodule LoopyardWeb.UI.Frame do
       </.link>
       <%!-- The line is one height with or without something at its end, so
       the tabs stand still from one page to the next. --%>
-      <span class="ml-auto flex items-center gap-3 self-center">
+      <span class="ml-auto flex items-center gap-mid self-center">
         {render_slot(@inner_block)}
         <.you me={@me} />
       </span>
@@ -499,7 +499,7 @@ defmodule LoopyardWeb.UI.Frame do
         with the back and what is at the end as its buttons
         (`data-shell-item`) and the title and facts as its words. --%>
         <.bar class={@side != [] && "xl:hidden"}>
-          <div class="mx-auto grid min-h-14 max-w-3xl grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] items-center gap-2 px-4 md:px-6">
+          <div class="mx-auto grid min-h-14 max-w-3xl grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] items-center gap-near px-mid md:px-major">
             <div class="flex items-center justify-start">
               <.back_link
                 :if={@back}
@@ -514,11 +514,11 @@ defmodule LoopyardWeb.UI.Frame do
                 <Brand.mark class="h-6 w-6" />
               </span>
             </div>
-            <div class="min-w-0 py-1 text-center">
+            <div class="min-w-0 py-minor text-center">
               <%!-- The state is short and always whole; a long name is what
               gets cut. --%>
-              <p class="flex items-center justify-center gap-2">
-                <span :if={@mark != []} data-shell-mark class="mr-1 flex-none">
+              <p class="flex items-center justify-center gap-near">
+                <span :if={@mark != []} data-shell-mark class="mr-minor flex-none">
                   {render_slot(@mark)}
                 </span>
                 <span data-shell-title class="min-w-0 truncate text-body font-semibold">{@title}</span>
@@ -529,7 +529,7 @@ defmodule LoopyardWeb.UI.Frame do
                 {@facts}
               </p>
             </div>
-            <div class="flex items-center justify-end gap-1">
+            <div class="flex items-center justify-end gap-minor">
               <.bar_add :if={@add} to={@add} label={@add_label} />
               <%!-- For the app's wide window alone (`data-shell-toolbar="only"`):
               the way home, the plus, and the right column's show and hide. --%>
@@ -581,7 +581,7 @@ defmodule LoopyardWeb.UI.Frame do
         <%!-- Only the conversation scrolls; the foot is under it, in the
         column, not in what scrolls: a message box growing a line makes the
         conversation a line shorter and moves nothing in it. The reading
-        column ends in one gap (`pb-6`), the same as the one between turns,
+        column ends in one gap (`pb-major`), the same as the one between turns,
         so whatever is last (an answer, the working line) stands as far
         from the box as from what came before it. --%>
         <div
@@ -594,7 +594,7 @@ defmodule LoopyardWeb.UI.Frame do
             if(@cover == [], do: "flex", else: "hidden")
           ]}
         >
-          <div class="mx-auto w-full max-w-3xl flex-1 px-4 pt-4 pb-6 md:px-6">
+          <div class="mx-auto w-full max-w-3xl flex-1 px-mid pt-mid pb-major md:px-major">
             <.flash_line flash={@flash} />
             {render_slot(@inner_block)}
           </div>
@@ -656,7 +656,7 @@ defmodule LoopyardWeb.UI.Frame do
   attr :close, :string, required: true, doc: "what it was opened over, where closing it goes"
 
   attr :class, :any,
-    default: "px-2 pb-6",
+    default: "px-near pb-major",
     doc: "around what is under the head: rows keep the head's gutter"
 
   slot :inner_block, required: true
@@ -703,7 +703,7 @@ defmodule LoopyardWeb.UI.Frame do
     <div
       data-shell-chrome={@chrome}
       data-shell-title={@chrome == "header" && @title}
-      class="flex h-14 flex-none items-center pl-5 pr-2"
+      class="flex h-14 flex-none items-center pl-major pr-near"
     >
       <.dynamic_tag tag_name={@level} class="min-w-0 flex-1 truncate text-body font-semibold">
         {@title}
@@ -768,12 +768,12 @@ defmodule LoopyardWeb.UI.Frame do
       aria-label={!@shown && @label}
       title={!@shown && @label}
       class={[
-        "focus-ring tap-target inline-flex min-h-11 min-w-8 items-center justify-start gap-2",
+        "focus-ring tap-target inline-flex min-h-11 min-w-8 items-center justify-start gap-near",
         @shown && "min-w-0",
         @class
       ]}
     >
-      <.line_icon name={:back} class="-ml-1.5 h-6 w-6 flex-none" />
+      <.line_icon name={:back} class="-ml-minor h-6 w-6 flex-none" />
       <Brand.mark :if={@mark} class="h-6 w-6 flex-none" />
       <span :if={@shown} class="truncate text-body font-semibold">{@label}</span>
     </.link>

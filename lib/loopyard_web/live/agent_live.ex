@@ -985,7 +985,7 @@ defmodule LoopyardWeb.AgentLive do
           <%!-- On a wide screen the bar with its Done is not there (the right
           column says what it would), so the way back is here. The app's
           toolbar has its Done (`in-toolbar`). --%>
-          <div class="flex items-center gap-3 px-6 pt-6 md:px-9">
+          <div class="flex items-center gap-mid px-major pt-major">
             <h2 class="min-w-0 flex-1 text-title font-semibold">Agent settings</h2>
             <span class="in-toolbar hidden xl:block">
               <.button id="settings-done" phx-click="panel">Done</.button>
@@ -1055,7 +1055,7 @@ defmodule LoopyardWeb.AgentLive do
             <div
               :if={slide.kind == :picture}
               data-zoom
-              class="flex h-full touch-pan-x touch-pan-y overflow-auto p-3"
+              class="flex h-full touch-pan-x touch-pan-y overflow-auto p-mid"
             >
               <img
                 src={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
@@ -1069,8 +1069,8 @@ defmodule LoopyardWeb.AgentLive do
               :if={slide.kind == :turn}
               id={slide.id == @look.here && "turn"}
               class={[
-                "mx-auto w-full max-w-3xl space-y-4 px-5 pb-6",
-                if(@alone, do: "pt-4", else: "pt-1")
+                "mx-auto w-full max-w-3xl space-y-mid px-major pb-major",
+                if(@alone, do: "pt-mid", else: "pt-minor")
               ]}
             >
               <div :for={item <- slide.items} id={"turn-" <> dom_id(item)} data-kind={item.kind}>
@@ -1166,10 +1166,10 @@ defmodule LoopyardWeb.AgentLive do
           <%!-- The stamp a send goes with (app.js): sent again after a reload,
           the same message goes once. --%>
           <input type="hidden" name="stamp" value="" data-stamp />
-          <div class="relative mx-auto max-w-3xl px-4 md:px-6">
+          <div class="relative mx-auto max-w-3xl px-mid md:px-major">
             <p
               :for={error <- upload_errors(@uploads.files)}
-              class={["pt-2 text-meta", tone_class(:bad)]}
+              class={["pt-near text-meta", tone_class(:bad)]}
             >
               {upload_error(error)}
             </p>
@@ -1187,7 +1187,7 @@ defmodule LoopyardWeb.AgentLive do
             <div
               data-dropbox
               data-files={@uploads.files.entries != [] or @attached != []}
-              class="group relative mb-2 rounded-4xl bg-white md:-mx-4 p-2.5 shadow-[0_6px_14px_-6px_rgb(0_0_0/0.18)] ring-1 ring-black/10 focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised dark:shadow-[0_6px_14px_-6px_rgb(0_0_0/0.6)] dark:ring-white/10"
+              class="group relative mb-near rounded-4xl bg-white md:-mx-mid p-near shadow-[0_6px_14px_-6px_rgb(0_0_0/0.18)] ring-1 ring-black/10 focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised dark:shadow-[0_6px_14px_-6px_rgb(0_0_0/0.6)] dark:ring-white/10"
             >
               <%!-- The files going with this message, inside the box over
               what is typed. A press on one shows it whole (a web popover:
@@ -1195,7 +1195,7 @@ defmodule LoopyardWeb.AgentLive do
               <div
                 :if={@uploads.files.entries != [] or @attached != []}
                 id="composer-files"
-                class="flex flex-wrap gap-2 px-1.5 pb-1 pt-1.5"
+                class="flex flex-wrap gap-near px-minor pb-minor pt-minor"
               >
                 <%!-- From the Attach sheet, waiting for this message. --%>
                 <div :for={file <- @attached} class="relative min-w-0 max-w-full" data-attachment>
@@ -1231,7 +1231,7 @@ defmodule LoopyardWeb.AgentLive do
                       id={"see-img-" <> entry.ref}
                       class="block max-h-[80vh] max-w-full rounded-xl object-contain"
                     />
-                    <p class="truncate pt-2 text-meta">
+                    <p class="truncate pt-near text-meta">
                       {entry.client_name}
                       <span class={quiet_class()}>· {LoopyardWeb.UI.Words.size(entry.client_size)}</span>
                     </p>
@@ -1247,17 +1247,17 @@ defmodule LoopyardWeb.AgentLive do
               </div>
               <%!-- The box's top padding is the text's own, so a long message
               scrolls up under the box's edge and is cut off by it. --%>
-              <div id="composer-box" phx-update="ignore" class="-mt-2.5">
+              <div id="composer-box" phx-update="ignore" class="-mt-near">
                 <textarea
                   name="text"
                   rows="1"
                   placeholder="Message"
                   aria-label="Message"
                   enterkeyhint="send"
-                  class="block max-h-64 min-h-11 w-full resize-none rounded-t-[1.6rem] border-0 bg-transparent px-2.5 pt-5 pb-2.5 text-lead leading-6 outline-none focus:outline-none focus:ring-0"
+                  class="block max-h-64 min-h-11 w-full resize-none rounded-t-[1.6rem] border-0 bg-transparent px-near pt-major pb-near text-lead leading-6 outline-none focus:outline-none focus:ring-0"
                 ></textarea>
                 <%!-- Shown by the Composer hook while a send waits for the connection. --%>
-                <p data-owed hidden class={["px-2.5 pb-1 text-meta", tone_class(:warn)]}>
+                <p data-owed hidden class={["px-near pb-minor text-meta", tone_class(:warn)]}>
                   Not connected. This sends itself when the page is back; type to take it back.
                 </p>
                 <%!-- What dictation has to say when it cannot hear (Composer hook). --%>
@@ -1265,7 +1265,7 @@ defmodule LoopyardWeb.AgentLive do
                   data-dictation-said
                   hidden
                   role="status"
-                  class={["px-2.5 pb-1 text-meta", tone_class(:warn)]}
+                  class={["px-near pb-minor text-meta", tone_class(:warn)]}
                 >
                 </p>
                 <%!-- In a browser on a Mac, an iPhone or an iPad: dictation is the
@@ -1275,7 +1275,7 @@ defmodule LoopyardWeb.AgentLive do
                   data-dictation-app
                   hidden
                   role="status"
-                  class="px-2.5 pb-1 text-meta text-neutral-500 dark:text-neutral-400"
+                  class="px-near pb-minor text-meta text-neutral-500 dark:text-neutral-400"
                 >
                   Opening the Loopyard app, where you can dictate.
                   <a
@@ -1323,7 +1323,7 @@ defmodule LoopyardWeb.AgentLive do
                   model_now={@model_now}
                   effort_now={@effort_now}
                 />
-                <div class="ml-auto flex items-center gap-1">
+                <div class="ml-auto flex items-center gap-minor">
                   <%!-- Speech to text, shown by the Composer hook where an engine
                 can hear (dictation.js: today the app's, on the device). The hook
                 keeps its state on it, so LiveView leaves it alone. --%>
@@ -1397,7 +1397,7 @@ defmodule LoopyardWeb.AgentLive do
                     title="Go to the latest"
                     class={[
                       round_class(:ink),
-                      "gap-1.5"
+                      "gap-minor"
                     ]}
                   >
                     <%!-- Something new came in below while the reader was away
@@ -1448,7 +1448,7 @@ defmodule LoopyardWeb.AgentLive do
   defp proposals(assigns) do
     ~H"""
     <section id="proposals" aria-label="Decide" class="pb-box">
-      <div class="relative mx-auto max-w-3xl px-4 md:px-6">
+      <div class="relative mx-auto max-w-3xl px-mid md:px-major">
         <%!-- The box's own shape and place (`data-dropbox`'s corners, edge and
         shadow), its edge lit flame (app.css `[data-decide]`): blocked on a
         person. Words where the typing goes, answers where the box's
@@ -1460,37 +1460,37 @@ defmodule LoopyardWeb.AgentLive do
           data-decide
           role="alertdialog"
           aria-labelledby={"proposal-title-" <> p.ref}
-          class="relative mb-2 rounded-4xl bg-white p-2.5 md:-mx-4 dark:bg-brand-ink-raised"
+          class="relative mb-near rounded-4xl bg-white p-near md:-mx-mid dark:bg-brand-ink-raised"
         >
-          <div class="px-3 pb-3 pt-2.5">
+          <div class="px-mid pb-mid pt-near">
             <p class={["text-meta", tone_class(:ask)]}>
               <span class="font-semibold">
                 {if p.routine, do: "Claude asks", else: "Needs your approval"}
               </span>
               <span :if={length(@proposals) > 1}>· 1 of {length(@proposals)}</span>
             </p>
-            <p id={"proposal-title-" <> p.ref} class="pt-1 text-title font-semibold">{p.title}</p>
-            <dl :if={p.rows != []} class="space-y-1 pt-3 text-lead">
-              <div :for={{label, from, to} <- p.rows} class="flex flex-wrap items-baseline gap-x-3">
+            <p id={"proposal-title-" <> p.ref} class="pt-minor text-title font-semibold">{p.title}</p>
+            <dl :if={p.rows != []} class="space-y-minor pt-mid text-lead">
+              <div :for={{label, from, to} <- p.rows} class="flex flex-wrap items-baseline gap-x-mid">
                 <dt class={["text-meta", quiet_class()]}>{label}</dt>
                 <dd class="min-w-0">
                   <span class={["line-through decoration-1", quiet_class()]}>{from}</span>
-                  <span aria-hidden="true" class={["px-1", tone_class(:ask)]}>→</span>
+                  <span aria-hidden="true" class={["px-minor", tone_class(:ask)]}>→</span>
                   <span class="sr-only">becomes</span>
                   <span class="font-semibold">{to}</span>
                 </dd>
               </div>
             </dl>
-            <p :if={p.why} class={["pt-2 text-body", quiet_class()]}>{p.why}</p>
+            <p :if={p.why} class={["pt-near text-body", quiet_class()]}>{p.why}</p>
           </div>
-          <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center justify-between gap-mid">
             <button
               type="button"
               phx-click="decide"
               phx-value-ref={p.ref}
               phx-value-answer="no"
               class={[
-                "focus-ring inline-flex h-11 items-center rounded-full px-4 text-body",
+                "focus-ring inline-flex h-11 items-center rounded-full px-mid text-body",
                 quiet_class(),
                 hover_class()
               ]}
@@ -1503,7 +1503,7 @@ defmodule LoopyardWeb.AgentLive do
               phx-value-ref={p.ref}
               phx-value-answer="yes"
               data-shell-feedback
-              class="focus-ring inline-flex h-11 items-center gap-2 rounded-full bg-brand-flame px-6 text-body font-semibold text-white hover:brightness-110 dark:bg-brand-flame-bright dark:text-brand-ink"
+              class="focus-ring inline-flex h-11 items-center gap-near rounded-full bg-brand-flame px-major text-body font-semibold text-white hover:brightness-110 dark:bg-brand-flame-bright dark:text-brand-ink"
             >
               <.line_icon name={:check} class="h-5 w-5" weight="2.5" /> Approve
             </button>
@@ -1526,7 +1526,7 @@ defmodule LoopyardWeb.AgentLive do
       id="asks"
       phx-hook="Asks"
       aria-label="Waiting on you"
-      class="mx-auto w-full max-w-3xl space-y-2 px-4 pb-2 md:px-6"
+      class="mx-auto w-full max-w-3xl space-y-near px-mid pb-near md:px-major"
     >
       <div
         :for={ask <- @asks}
@@ -1536,8 +1536,8 @@ defmodule LoopyardWeb.AgentLive do
       >
         <div class={[
           ask_class(),
-          "flex items-center gap-3 !px-4 !py-2.5 sm:!py-3",
-          ask.kind == :permission && "flex-wrap gap-y-2"
+          "flex items-center gap-mid !px-mid !py-near sm:!py-mid",
+          ask.kind == :permission && "flex-wrap gap-y-near"
         ]}>
           <%!-- One row: on a phone the question is one line, the keys and
           the conversation need the room. Allow and Deny stand under it. --%>
@@ -1548,7 +1548,7 @@ defmodule LoopyardWeb.AgentLive do
             <span class={["block font-semibold", tone_class(:ask)]}>Waiting on you</span>
             <span class="line-clamp-1 sm:line-clamp-2">{ask_line(ask)}</span>
           </p>
-          <span class="flex flex-none gap-2">
+          <span class="flex flex-none gap-near">
             <%!-- A hand-off is decided where every word of it shows: its
             card, which Show leads to. --%>
             <.button
@@ -1597,13 +1597,13 @@ defmodule LoopyardWeb.AgentLive do
       data-earlier={@way == "earlier"}
       data-later={@way == "later"}
       class={[
-        "focus-ring group flex w-full items-center gap-3 rounded-full py-2 text-meta",
+        "focus-ring group flex w-full items-center gap-mid rounded-full py-near text-meta",
         quiet_class(),
-        if(@way == "earlier", do: "mb-4", else: "mt-4")
+        if(@way == "earlier", do: "mb-mid", else: "mt-mid")
       ]}
     >
       <span class="h-px flex-1 bg-black/10 dark:bg-white/10" aria-hidden="true"></span>
-      <span class="flex items-center gap-1.5 rounded-full px-3 py-1 transition-colors group-hover:bg-black/5 group-hover:text-neutral-900 dark:group-hover:bg-white/10 dark:group-hover:text-neutral-100">
+      <span class="flex items-center gap-minor rounded-full px-mid py-minor transition-colors group-hover:bg-black/5 group-hover:text-neutral-900 dark:group-hover:bg-white/10 dark:group-hover:text-neutral-100">
         <.line_icon name={if @way == "earlier", do: :up, else: :down} class="h-3.5 w-3.5" weight="2" />
         {@count} {@way}
       </span>
@@ -1681,7 +1681,7 @@ defmodule LoopyardWeb.AgentLive do
     ~H"""
     <section
       id="queue"
-      class="space-y-4 pt-6 [&:not(:has(*))]:hidden"
+      class="space-y-mid pt-major [&:not(:has(*))]:hidden"
       aria-label="Waiting to send"
     >
       <% busy = @working or @going != [] %>
@@ -1689,7 +1689,7 @@ defmodule LoopyardWeb.AgentLive do
         :if={busy or Enum.any?(@activity, &(&1 > 0))}
         id="working"
         data-working={@working}
-        class="flex items-center gap-2.5 md:gap-3 md:py-1"
+        class="flex items-center gap-near md:gap-mid md:py-minor"
       >
         <%!-- Two lines: what it is doing now, and under it the turn so far
         (how long, what it has used, what it has running beside it, and on
@@ -1753,7 +1753,7 @@ defmodule LoopyardWeb.AgentLive do
       <div
         :for={item <- @queued}
         id={"q-#{item.n}"}
-        class="rounded-xl bg-brand-iris-wash/50 px-4 py-3 dark:bg-brand-iris-wash-dark/50"
+        class="rounded-xl bg-brand-iris-wash/50 px-mid py-mid dark:bg-brand-iris-wash-dark/50"
       >
         <button
           type="button"
@@ -1762,14 +1762,14 @@ defmodule LoopyardWeb.AgentLive do
           aria-label="Remove"
           title="Remove"
           class={[
-            "focus-ring tap-target float-right -mr-2 -mt-1 ml-2 inline-flex h-8 w-8 items-center justify-center rounded-full",
+            "focus-ring tap-target float-right -mr-near -mt-minor ml-near inline-flex h-8 w-8 items-center justify-center rounded-full",
             faint_class(),
             hover_class()
           ]}
         >
           <.line_icon name={:cross} class="h-3.5 w-3.5" weight="2.74" />
         </button>
-        <p class={["placard pb-1", quiet_class()]}>Waiting</p>
+        <p class={["placard pb-minor", quiet_class()]}>Waiting</p>
         <p class={["whitespace-pre-wrap break-words text-body", soft_class()]} phx-no-format>{if item.text == "", do: "Images", else: item.text}</p>
       </div>
       <div :if={@queued != []} class="flex justify-end">
@@ -1778,7 +1778,7 @@ defmodule LoopyardWeb.AgentLive do
           phx-click="send_now"
           phx-value-n={hd(@queued).n}
           class={[
-            "focus-ring tap-target -mr-2 inline-flex min-h-9 items-center rounded-lg px-2 text-meta",
+            "focus-ring tap-target -mr-near inline-flex min-h-9 items-center rounded-lg px-near text-meta",
             tone_class(:live),
             "hover:bg-brand-iris/10"
           ]}
@@ -1840,16 +1840,16 @@ defmodule LoopyardWeb.AgentLive do
       )
 
     ~H"""
-    <div class={[if(@at == "panel", do: "px-3 md:px-6", else: "px-4"), "pb-8 pt-4"]}>
+    <div class={[if(@at == "panel", do: "px-mid md:px-major", else: "px-mid"), "pb-major pt-mid"]}>
       <%!-- The column is one set of parts (`LoopyardWeb.UI.Panel`): groups
       that say what they are on their first line, rows of word | picture |
       figure, grey and calm unless something needs a person, and every
       value that can be changed a tap that opens where it is changed. --%>
-      <div :if={@at != "panel"} class="px-3 pb-3">
+      <div :if={@at != "panel"} class="px-mid pb-mid">
         <%!-- The name is the column's title and the state stands under it in
         its own colour: the two things looked for first. Over the
         conversation the bar above already says both. --%>
-        <div class="flex items-start gap-2">
+        <div class="flex items-start gap-near">
           <h2 class="min-w-0 flex-1 truncate text-title font-semibold">{@agent.name}</h2>
           <%!-- Its settings, from the column's top right corner. The app has
           the gear in its toolbar instead (`in-toolbar` hides this one there),
@@ -1862,7 +1862,7 @@ defmodule LoopyardWeb.AgentLive do
             title="Agent settings"
             aria-label="Agent settings"
             class={[
-              "in-toolbar focus-ring tap-target -mr-1.5 inline-flex h-9 w-9 flex-none items-center justify-center rounded-lg",
+              "in-toolbar focus-ring tap-target -mr-minor inline-flex h-9 w-9 flex-none items-center justify-center rounded-lg",
               quiet_class(),
               hover_class()
             ]}
@@ -1870,7 +1870,7 @@ defmodule LoopyardWeb.AgentLive do
             <.gear_icon class="h-5 w-5" />
           </button>
         </div>
-        <p class="pt-1"><.status status={@status} /></p>
+        <p class="pt-minor"><.status status={@status} /></p>
       </div>
       <%!-- The machine it runs on, and where on it (its path), then what its
       process takes now: redrawn on its own (AgentVitalsLive). In the panel,
@@ -1901,7 +1901,7 @@ defmodule LoopyardWeb.AgentLive do
         navigate={@account && ~p"/agents/#{@id}/account"}
         shell="sheet"
         title="Every account, and moving this agent"
-        class={["pt-6", @at == "panel" && !@lone && "xl:hidden"]}
+        class={["pt-major", @at == "panel" && !@lone && "xl:hidden"]}
       >
         <:popover :if={@account}>
           <.account_choices
@@ -1911,7 +1911,7 @@ defmodule LoopyardWeb.AgentLive do
             moving={@status[:moving]}
             popover={"inference-" <> @at <> "-pop"}
           />
-          <p class={["px-3 pb-2 pt-1 text-meta", quiet_class()]}>
+          <p class={["px-mid pb-near pt-minor text-meta", quiet_class()]}>
             It finishes its thought, then carries on there.
           </p>
         </:popover>
@@ -2010,7 +2010,7 @@ defmodule LoopyardWeb.AgentLive do
             id={"rename-" <> @at}
             phx-submit="rename"
             phx-change="rename"
-            class="flex min-h-11 w-full items-center gap-3 px-3 py-1 text-body"
+            class="flex min-h-11 w-full items-center gap-mid px-mid py-minor text-body"
           >
             <input type="hidden" name="group" value={@agent.group} />
             <label for={"name-" <> @at} class={["flex-none", quiet_class()]}>Name</label>
@@ -2021,7 +2021,7 @@ defmodule LoopyardWeb.AgentLive do
               phx-debounce="blur"
               autocomplete="off"
               required
-              class="focus-ring min-w-0 flex-1 rounded-sm bg-transparent px-1 py-1 text-right"
+              class="focus-ring min-w-0 flex-1 rounded-sm bg-transparent px-minor py-minor text-right"
             />
             <span aria-hidden="true" class="w-3 flex-none"></span>
           </form>
@@ -2037,7 +2037,7 @@ defmodule LoopyardWeb.AgentLive do
               :if={@groups != [] or @agent.group}
               id={"groups-" <> @at}
               phx-submit="rename"
-              class="flex flex-wrap gap-2 pb-4"
+              class="flex flex-wrap gap-near pb-mid"
             >
               <input type="hidden" name="name" value={@agent.name} />
               <.button
@@ -2058,7 +2058,7 @@ defmodule LoopyardWeb.AgentLive do
                 None
               </.button>
             </form>
-            <form id={"group-new-" <> @at} phx-submit="rename" class="flex gap-2">
+            <form id={"group-new-" <> @at} phx-submit="rename" class="flex gap-near">
               <input type="hidden" name="name" value={@agent.name} />
               <.input
                 name="group"
@@ -2081,10 +2081,10 @@ defmodule LoopyardWeb.AgentLive do
               <.text_link navigate={~p"/accounts"}>Add a second account</.text_link>
               to move this agent when one runs low.
             </.note>
-            <ul class="space-y-4">
+            <ul class="space-y-mid">
               <li :for={account <- @accounts} :if={account.id != @agent.account_id}>
                 <p class="break-all text-body font-semibold">{account_label(account)}</p>
-                <.note small quiet class="pb-2">
+                <.note small quiet class="pb-near">
                   {usage(account) || "Usage not reported yet"}
                 </.note>
                 <.actions>
@@ -2103,7 +2103,12 @@ defmodule LoopyardWeb.AgentLive do
                 </.actions>
               </li>
             </ul>
-            <.note :if={@status.phase == :working and length(@accounts) > 1} small quiet class="pt-3">
+            <.note
+              :if={@status.phase == :working and length(@accounts) > 1}
+              small
+              quiet
+              class="pt-mid"
+            >
               Move here asks Claude for a note of where it is first. Move now stops it as it is.
             </.note>
           </.setting>
@@ -2142,7 +2147,7 @@ defmodule LoopyardWeb.AgentLive do
                 options={for e <- Agents.efforts(), do: {effort_name(e), e}}
               />
             </form>
-            <.note small quiet class="pt-3">
+            <.note small quiet class="pt-mid">
               How hard Claude thinks before it answers. Takes hold with its next message.
             </.note>
           </.setting>
@@ -2170,7 +2175,7 @@ defmodule LoopyardWeb.AgentLive do
             editing={@editing}
             at={@at}
           >
-            <.note small class="pb-3">
+            <.note small class="pb-mid">
               Claude can ask to change this agent (its name, model, effort, group, account) and to do things outside Loopyard, such as a deploy. You approve each, and it waits until you do. Routine changes can be made without asking; anything else always asks.
             </.note>
             <form id={"auto-approve-" <> @at} phx-change="auto_approve">
@@ -2190,10 +2195,10 @@ defmodule LoopyardWeb.AgentLive do
             editing={if @watch_url, do: "watch", else: @editing}
             at={@at}
           >
-            <.note small class="pb-3">
+            <.note small class="pb-mid">
               A watch link lets someone follow this agent as it works, without signing in. They see everything in the conversation and can press nothing.
             </.note>
-            <div :if={@watch_url} class="pb-3">
+            <div :if={@watch_url} class="pb-mid">
               <.input
                 id={if @at == "panel", do: "watch-url", else: "watch-url-side"}
                 name="watch_url"
@@ -2202,12 +2207,12 @@ defmodule LoopyardWeb.AgentLive do
                 readonly
                 aria-label="The new watch link"
               />
-              <.note small quiet class="pt-1.5">
+              <.note small quiet class="pt-minor">
                 Copy it now. It is not kept, so it cannot be shown again.
               </.note>
             </div>
-            <ul class="space-y-2 pb-3">
-              <li :for={link <- @agent.watch || []} class="flex items-center gap-3">
+            <ul class="space-y-near pb-mid">
+              <li :for={link <- @agent.watch || []} class="flex items-center gap-mid">
                 <p class="min-w-0 flex-1 text-body">Made {ago(link["at"])}</p>
                 <.button phx-click="unwatch" phx-value-id={link["id"]}>End it</.button>
               </li>
@@ -2250,8 +2255,8 @@ defmodule LoopyardWeb.AgentLive do
       >
         <%!-- Counted by kind, each named by what the agent said it was for;
         a long list shows five and folds the rest. --%>
-        <div :for={{label, tasks} <- going_groups(@going)} class="mb-4" data-going-group>
-          <p class="flex items-baseline gap-2 px-3 pb-1.5 text-meta">
+        <div :for={{label, tasks} <- going_groups(@going)} class="mb-mid" data-going-group>
+          <p class="flex items-baseline gap-near px-mid pb-minor text-meta">
             <span class="font-semibold">{label}</span>
             <span class={["tabular-nums", quiet_class()]}>
               {length(tasks)}
@@ -2267,7 +2272,7 @@ defmodule LoopyardWeb.AgentLive do
             />
             <details :if={length(tasks) > 5} class="group/more">
               <summary class={[
-                "focus-ring cursor-pointer list-none px-3 py-2 text-meta",
+                "focus-ring cursor-pointer list-none px-mid py-near text-meta",
                 quiet_class()
               ]}>
                 Show {length(tasks) - 5} more
@@ -2337,7 +2342,10 @@ defmodule LoopyardWeb.AgentLive do
       navigate={~p"/agents/#{@id}/tasks/#{@task.tool}"}
       data-shell="sheet"
       data-going
-      class={["focus-ring flex min-h-11 items-center gap-3 px-3 py-1.5 text-meta", hover_class()]}
+      class={[
+        "focus-ring flex min-h-11 items-center gap-mid px-mid py-minor text-meta",
+        hover_class()
+      ]}
     >
       <%!-- Its kind in a small tile at its head: what can be opened looks
       like something, not a line of the column. --%>
@@ -2366,7 +2374,7 @@ defmodule LoopyardWeb.AgentLive do
       rel="noopener"
       data-shell="external"
       class={[
-        "focus-ring flex min-h-8 items-center gap-2 rounded-lg pl-9 pr-3 text-meta",
+        "focus-ring flex min-h-8 items-center gap-near rounded-lg pl-9 pr-mid text-meta",
         quiet_class(),
         hover_class()
       ]}
@@ -2419,7 +2427,7 @@ defmodule LoopyardWeb.AgentLive do
       data-shell="sheet"
       title="Model and effort"
       class={[
-        "focus-ring mr-auto flex min-h-11 min-w-0 items-center gap-1 rounded-full px-3 text-meta md:!hidden",
+        "focus-ring mr-auto flex min-h-11 min-w-0 items-center gap-minor rounded-full px-mid text-meta md:!hidden",
         quiet_class(),
         hover_class()
       ]}
@@ -2436,7 +2444,7 @@ defmodule LoopyardWeb.AgentLive do
         style="anchor-name: --using-menu"
         title="Model and effort"
         class={[
-          "focus-ring flex min-h-11 min-w-0 items-center gap-1 rounded-full px-3 text-meta",
+          "focus-ring flex min-h-11 min-w-0 items-center gap-minor rounded-full px-mid text-meta",
           quiet_class(),
           hover_class()
         ]}
@@ -2534,7 +2542,7 @@ defmodule LoopyardWeb.AgentLive do
   # in view (app.js), and a picture is shared as the file itself.
   defp link_to_share(assigns) do
     ~H"""
-    <div class={["justify-end gap-1 px-3 pb-1", if(@app, do: "hidden", else: "flex")]}>
+    <div class={["justify-end gap-minor px-mid pb-minor", if(@app, do: "hidden", else: "flex")]}>
       <a
         :if={@app && @picture}
         href={@picture}

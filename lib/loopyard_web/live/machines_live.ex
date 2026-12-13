@@ -297,10 +297,10 @@ defmodule LoopyardWeb.MachinesLive do
     >
       <:action :if={@m}><.attached m={@m} /></:action>
       <:sub :if={@m && @m.machine.local}>
-        <.note class="pt-1">The machine Loopyard itself runs on</.note>
+        <.note class="pt-minor">The machine Loopyard itself runs on</.note>
       </:sub>
-      <p :if={!@m} class="px-3 text-body">There is no such machine.</p>
-      <div :if={@m && !@m.attached} class="max-w-2xl space-y-2 px-3">
+      <p :if={!@m} class="px-mid text-body">There is no such machine.</p>
+      <div :if={@m && !@m.attached} class="max-w-2xl space-y-near px-mid">
         <p :if={@m.outdated} class="text-body">
           Its runner is from another version of Loopyard and was turned away. Run the install line on that machine again to bring it up to date.
         </p>
@@ -315,7 +315,7 @@ defmodule LoopyardWeb.MachinesLive do
         processes={@use.processes}
       />
 
-      <div :if={@m && @m.attached && @vitals} id="machine-vitals" class="pt-8">
+      <div :if={@m && @m.attached && @vitals} id="machine-vitals" class="pt-major">
         <.chart
           id="machine-cpu"
           label={if @series.cpu_by == :cpu, do: "CPU", else: "CPU, by the load"}
@@ -389,7 +389,7 @@ defmodule LoopyardWeb.MachinesLive do
       </.section>
 
       <.section :if={@m} label={"Agents on " <> @m.machine.name}>
-        <.note :if={@use.agents == []} quiet class="px-3">None.</.note>
+        <.note :if={@use.agents == []} quiet class="px-mid">None.</.note>
         <.board
           rows={@use.agents}
           prefix="machine-agent-"
@@ -399,30 +399,30 @@ defmodule LoopyardWeb.MachinesLive do
       </.section>
 
       <.section :if={@m} id="machine-folders" label="Folders agents may use">
-        <div class="max-w-2xl space-y-2">
+        <div class="max-w-2xl space-y-near">
           <.rows :if={machine_folders(@m.machine)}>
             <.row :for={folder <- machine_folders(@m.machine)}>
               <span class="literal">{folder}</span>
             </.row>
           </.rows>
-          <.note :if={machine_folders(@m.machine)} small quiet class="px-3">
+          <.note :if={machine_folders(@m.machine)} small quiet class="px-mid">
             Agents can be started in these folders and the folders inside them. This is where they
             start, not a fence: Claude Code can still reach other folders, asking first as it always does.
           </.note>
-          <.note :if={!machine_folders(@m.machine)} class="px-3">
+          <.note :if={!machine_folders(@m.machine)} class="px-mid">
             {machine_folders_unknown()}.
           </.note>
         </div>
       </.section>
 
       <.section :if={@m && @m.attached} label="What it is">
-        <div class="max-w-2xl space-y-2">
+        <div class="max-w-2xl space-y-near">
           <.facts facts={[
             {"System", machine_kind(@m.facts)},
             {"Installed", installed(@m.facts)},
             {"Runner", @use.runner_kb && "#{memory(@use.runner_kb)}, Loopyard's own process"}
           ]} />
-          <.note :if={screen_capture(@m.facts)} small class="px-3">
+          <.note :if={screen_capture(@m.facts)} small class="px-mid">
             {screen_capture(@m.facts)}
           </.note>
         </div>
@@ -468,13 +468,13 @@ defmodule LoopyardWeb.MachinesLive do
       back={~p"/machines"}
       back_label="Machines"
     >
-      <div class="px-3">
-        <.note class="pb-4">
+      <div class="px-mid">
+        <.note class="pb-mid">
           A machine is anything a runner runs on: another Mac, a Linux server, a VM. Name it here and
           you get one line to run there, which installs Loopyard and joins it. It needs Claude Code,
           and does not need to be signed in to Claude.
         </.note>
-        <form id="add-machine" phx-submit="add" class="space-y-4">
+        <form id="add-machine" phx-submit="add" class="space-y-mid">
           <.alert :if={@error}>{@error}</.alert>
           <.field label="Name">
             <.input id={"machine-name-#{@added}"} name="name" autocomplete="off" />

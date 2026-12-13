@@ -16,7 +16,12 @@ defmodule LoopyardWeb.DesignSystemTest do
     {~r/\btext-\[[\d.]+(px|rem|em)\]/, "a raw size in brackets: use one of the six tokens"},
     {~r/\b(sm|md|lg|xl|2xl|wide):text-(meta|body|lead|title|hero|display)\b/,
      "a responsive size flip: the scale shifts at one breakpoint, an element does not"},
-    {~r/\bfont-mono\b/, "mono written by hand: machine text takes the `literal` class"}
+    {~r/\bfont-mono\b/, "mono written by hand: machine text takes the `literal` class"},
+    # Five spaces (app.css, ui-rhythm): minor, near, mid, major, apart. A
+    # number is a sixth. 0 and px are no space and a hairline; pl-9 is the
+    # one indent that lines text up under the icon of the row above.
+    {~r/(?<![\w\-\[.])(?:[\w\-\[\]&]+:)*-?(?:p|pt|pb|py|px|pl|pr|m|mt|mb|my|mx|ml|mr|gap|gap-x|gap-y|space-y|space-x)-(?!0\b|px\b|9\b)\d/,
+     "a space by number: use minor, near, mid, major or apart"}
   ]
 
   # A single-line label ends in an ellipsis: it never wraps, pushes what is

@@ -93,7 +93,7 @@ defmodule LoopyardWeb.PersonLive do
       </:sub>
 
       <div :if={@shown}>
-        <div :if={@mine?} class="flex flex-wrap gap-3 px-3 pb-8">
+        <div :if={@mine?} class="flex flex-wrap gap-mid px-mid pb-major">
           <.link navigate={~p"/hello"} class={button_class(:plain)}>Change your name</.link>
         </div>
 
@@ -140,13 +140,13 @@ defmodule LoopyardWeb.PersonLive do
           :if={@owner? and not @mine?}
           id="remove-person"
           title={"Remove " <> @shown.name}
-          class="mx-3 mt-10"
+          class="mx-mid mt-apart"
         >
-          <p class={["pt-1 text-meta", quiet_class()]}>
+          <p class={["pt-minor text-meta", quiet_class()]}>
             Signs out every device of theirs at once. They need a new invitation to come back.
           </p>
           <.button
-            class="mt-3"
+            class="mt-mid"
             kind={:danger}
             phx-click="remove_person"
             data-confirm={"Remove #{@shown.name} and sign out every device of theirs?"}

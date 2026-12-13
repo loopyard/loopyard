@@ -22,7 +22,7 @@ defmodule LoopyardWeb.JoinHTML do
       <div class={Flow.column_class(@what in [:owner, :person])}>
         <div class={
           @what in [:owner, :person] &&
-            "md:grid md:grid-cols-[13rem_24rem] md:justify-center md:gap-12"
+            "md:grid md:grid-cols-[13rem_24rem] md:justify-center md:gap-apart"
         }>
           <div>
             <Brand.logo
@@ -40,11 +40,11 @@ defmodule LoopyardWeb.JoinHTML do
             <.spent :if={@what == :spent} set_up?={@set_up?} />
 
             <%!-- 1. Arrived. --%>
-            <div :if={@what != :spent and @step == :arrived} id="join-connected" class="pt-8">
+            <div :if={@what != :spent and @step == :arrived} id="join-connected" class="pt-major">
               <h1 class="text-title font-semibold">
                 {if @secure?, do: "You're securely connected", else: "You're connected"}
               </h1>
-              <.note class="pt-3">
+              <.note class="pt-mid">
                 {if @secure?,
                   do:
                     "That warning was your browser not knowing #{@server}'s certificate, which it made itself. You are through it, and this is what you reached:",
@@ -52,14 +52,14 @@ defmodule LoopyardWeb.JoinHTML do
               </.note>
 
               <.server_card server={@server} host={@host} secure?={@secure?} key_tail={@key_tail} />
-              <.note :if={@secure?} small quiet class="pt-3">
+              <.note :if={@secure?} small quiet class="pt-mid">
                 The same ending is printed where this Loopyard was started.
               </.note>
 
               <a
                 id="join-continue"
                 href={~p"/join/#{@code}/you"}
-                class={[button_class(:primary), "mt-6 w-full"]}
+                class={[button_class(:primary), "mt-major w-full"]}
               >
                 Continue
               </a>
@@ -71,7 +71,7 @@ defmodule LoopyardWeb.JoinHTML do
               id="join-person"
               method="post"
               action={~p"/join/#{@code}"}
-              class="pt-8"
+              class="pt-major"
             >
               <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
               <h1 class="text-title font-semibold">
@@ -79,13 +79,13 @@ defmodule LoopyardWeb.JoinHTML do
                   do: "What should we call you?",
                   else: "You're invited. What should we call you?"}
               </h1>
-              <.note class="pt-2">
+              <.note class="pt-near">
                 {if @what == :owner,
                   do:
                     "You are the first person here, so this Loopyard is yours: you can invite others and remove them.",
                   else: "Others on #{@server} see this name beside what you type."}
               </.note>
-              <div class="space-y-4 pt-6">
+              <div class="space-y-mid pt-major">
                 <.alert :if={@error}>{@error}</.alert>
                 <.field label="Your name">
                   <.input
@@ -99,7 +99,7 @@ defmodule LoopyardWeb.JoinHTML do
                 </.field>
                 <.button type="submit" kind={:primary} class="w-full">Continue</.button>
               </div>
-              <.note class="pt-6" small quiet>
+              <.note class="pt-major" small quiet>
                 This signs in {@device_name}. No password: this device is remembered, and you can sign it out later.
               </.note>
             </form>
@@ -113,13 +113,15 @@ defmodule LoopyardWeb.JoinHTML do
             >
               <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
               <input :if={@to} type="hidden" name="to" value={@to} />
-              <h1 class="pt-8 text-title font-semibold">Sign in to {@server} as {@person.name}</h1>
-              <.note class="pt-3">This device stays signed in until you sign it out.</.note>
-              <.button type="submit" kind={:primary} class="mt-6 w-full">Sign in</.button>
-              <.note :if={@secure?} small quiet class="pt-6">
+              <h1 class="pt-major text-title font-semibold">
+                Sign in to {@server} as {@person.name}
+              </h1>
+              <.note class="pt-mid">This device stays signed in until you sign it out.</.note>
+              <.button type="submit" kind={:primary} class="mt-major w-full">Sign in</.button>
+              <.note :if={@secure?} small quiet class="pt-major">
                 Connected securely. {@server}'s key ends …{@key_tail}, the same as where Loopyard was started.
               </.note>
-              <.note small quiet class="pt-2">
+              <.note small quiet class="pt-near">
                 Not {@person.name}? Close this page.
               </.note>
             </form>
@@ -141,8 +143,8 @@ defmodule LoopyardWeb.JoinHTML do
   """
   def server_card(assigns) do
     ~H"""
-    <div id="join-server" class={["mt-5 rounded-xl p-4", inset_class()]}>
-      <div class="flex items-center gap-3">
+    <div id="join-server" class={["mt-major rounded-xl p-mid", inset_class()]}>
+      <div class="flex items-center gap-mid">
         <svg
           class={["h-10 w-10 flex-none", tone_class(:live)]}
           viewBox="0 0 40 40"
@@ -163,14 +165,14 @@ defmodule LoopyardWeb.JoinHTML do
           <p class={["literal text-meta", quiet_class()]}>{@host}</p>
         </div>
       </div>
-      <dl class="mt-4 space-y-2 text-meta">
-        <div class="flex justify-between gap-4">
+      <dl class="mt-mid space-y-near text-meta">
+        <div class="flex justify-between gap-mid">
           <dt class={quiet_class()}>Connection</dt>
           <dd class={["font-semibold", @secure? && tone_class(:good)]}>
             {if @secure?, do: "Encrypted", else: "On this computer"}
           </dd>
         </div>
-        <div :if={@secure?} class="flex justify-between gap-4">
+        <div :if={@secure?} class="flex justify-between gap-mid">
           <dt class={quiet_class()}>Its key ends</dt>
           <dd class="literal font-semibold">…{@key_tail}</dd>
         </div>
@@ -209,8 +211,8 @@ defmodule LoopyardWeb.JoinHTML do
   """
   def setup(assigns) do
     ~H"""
-    <div class={@show && "md:grid md:grid-cols-[13rem_minmax(0,1fr)] md:gap-10"}>
-      <div :if={@show} id="setup" class="px-3 pb-6">
+    <div class={@show && "md:grid md:grid-cols-[13rem_minmax(0,1fr)] md:gap-apart"}>
+      <div :if={@show} id="setup" class="px-mid pb-major">
         <.checklist title="Set up Loopyard" steps={owner_steps()} at={@at} />
       </div>
       <div class="min-w-0">{render_slot(@inner_block)}</div>
@@ -230,19 +232,19 @@ defmodule LoopyardWeb.JoinHTML do
   """
   def checklist(assigns) do
     ~H"""
-    <nav id="join-steps" aria-label={@title} class="pt-4">
+    <nav id="join-steps" aria-label={@title} class="pt-mid">
       <p class={["text-meta", quiet_class(), !@compact && "md:hidden"]}>
         <span class="font-semibold">{@title}</span>
         · step {@at} of {length(@steps)}: {Enum.at(@steps, @at - 1)}
       </p>
       <div :if={!@compact} class="hidden md:block">
         <p class="placard">{@title}</p>
-        <ol class="mt-3 space-y-1">
+        <ol class="mt-mid space-y-minor">
           <li
             :for={{name, n} <- Enum.with_index(@steps, 1)}
             aria-current={n == @at && "step"}
             class={[
-              "flex items-center gap-2 py-1 text-body",
+              "flex items-center gap-near py-minor text-body",
               cond do
                 n == @at -> "font-semibold"
                 n < @at -> quiet_class()
@@ -277,44 +279,44 @@ defmodule LoopyardWeb.JoinHTML do
   defp spent(assigns) do
     ~H"""
     <div id="join-spent">
-      <h1 class="pt-8 text-title font-semibold">This link no longer works</h1>
-      <.note class="pt-3">
+      <h1 class="pt-major text-title font-semibold">This link no longer works</h1>
+      <.note class="pt-mid">
         A link lets one person or one device in, once, and then runs out. Either it has been
         used already, or it is too old.
       </.note>
 
       <%!-- What to do next depends on whether anyone is set up here. --%>
-      <div :if={!@set_up?} id="join-spent-new" class="pt-6">
+      <div :if={!@set_up?} id="join-spent-new" class="pt-major">
         <h2 class="text-lead font-semibold">Nobody has set this Loopyard up yet</h2>
-        <.note class="pt-2">
+        <.note class="pt-near">
           The setup link is good for an hour. For a new one, go to the computer Loopyard runs
           on and either start it again, which prints one, or run:
         </.note>
-        <.code copy text={Loopyard.CLI.command("open")} class="mt-2" />
+        <.code copy text={Loopyard.CLI.command("open")} class="mt-near" />
       </div>
 
-      <div :if={@set_up?} id="join-spent-set-up" class="space-y-4 pt-6">
+      <div :if={@set_up?} id="join-spent-set-up" class="space-y-mid pt-major">
         <div>
           <h2 class="text-lead font-semibold">If the link was for you</h2>
-          <.note class="pt-2">
+          <.note class="pt-near">
             Ask whoever sent it for a new one. Or ask to be allowed by someone already signed
             in:
           </.note>
-          <a href={~p"/welcome"} class={[button_class(:primary), "mt-3"]}>Ask to be allowed</a>
+          <a href={~p"/welcome"} class={[button_class(:primary), "mt-mid"]}>Ask to be allowed</a>
         </div>
         <div>
           <h2 class="text-lead font-semibold">If you did not use it</h2>
-          <.note class="pt-2">
+          <.note class="pt-near">
             Someone else may have opened it first. Tell the owner: they can see every person
             and device on the People page and remove any they do not know.
           </.note>
         </div>
         <div>
           <h2 class="text-lead font-semibold">If this is your own Loopyard</h2>
-          <.note class="pt-2">
+          <.note class="pt-near">
             On the computer it runs on, this prints a link that signs you in:
           </.note>
-          <.code copy text={Loopyard.CLI.command("open")} class="mt-2" />
+          <.code copy text={Loopyard.CLI.command("open")} class="mt-near" />
         </div>
       </div>
     </div>

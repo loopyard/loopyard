@@ -28,7 +28,7 @@ defmodule LoopyardWeb.UI.Look do
   def box_class, do: "overflow-hidden rounded-lg bg-black/[.04] dark:bg-white/[.07]"
 
   @doc "A card that asks a person for something: the ask tone as a wash, never a border."
-  def ask_class, do: "rounded-xl bg-brand-flame/10 p-4 dark:bg-brand-flame-bright/10"
+  def ask_class, do: "rounded-xl bg-brand-flame/10 p-mid dark:bg-brand-flame-bright/10"
 
   @doc "The deeper fill of what is set into a surface or the page: an input, a code block, a plain button."
   def inset_class, do: "bg-black/5 dark:bg-white/10"
@@ -206,7 +206,7 @@ defmodule LoopyardWeb.UI.Look do
     <span
       title={@lamp && @label}
       class={[
-        "inline-flex min-w-0 items-center gap-1.5 text-meta",
+        "inline-flex min-w-0 items-center gap-minor text-meta",
         tone_class(@tone)
       ]}
     >

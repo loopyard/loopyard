@@ -30,11 +30,11 @@ defmodule LoopyardWeb.UI.Home do
     <section id={@id} class={["min-w-0", @class]}>
       <%!-- The heading is the way in, its › right after it, as a
       section's is in the system's own apps. --%>
-      <h2 class="mb-3 px-3">
+      <h2 class="mb-mid px-mid">
         <.link
           navigate={@to}
           data-shell="push"
-          class="focus-ring group inline-flex items-baseline gap-1.5 text-lead font-semibold"
+          class="focus-ring group inline-flex items-baseline gap-minor text-lead font-semibold"
         >
           {@label}
           <span
@@ -116,7 +116,7 @@ defmodule LoopyardWeb.UI.Home do
     ~H"""
     <div
       id="home-cards"
-      class="-mx-3 flex snap-x snap-mandatory scroll-px-6 gap-4 overflow-x-auto px-6 pb-2 md:mx-0 md:grid md:grid-cols-2 md:overflow-visible md:px-3 xl:grid-cols-4"
+      class="-mx-mid flex snap-x snap-mandatory scroll-px-6 gap-mid overflow-x-auto px-major pb-near md:mx-0 md:grid md:grid-cols-2 md:overflow-visible md:px-mid xl:grid-cols-4"
     >
       <.big_card
         id="card-activity"
@@ -171,7 +171,7 @@ defmodule LoopyardWeb.UI.Home do
           end
         }
       >
-        <span :if={@pool.on > 0} class="block space-y-3">
+        <span :if={@pool.on > 0} class="block space-y-mid">
           <.card_bar label="CPU" pooled={@pool.cpu} />
           <.card_bar label="Memory" pooled={@pool.mem} />
           <.card_bar label="Disk" pooled={@pool.disk} />
@@ -218,7 +218,7 @@ defmodule LoopyardWeb.UI.Home do
         <span class="text-white/80">{@label}</span>
         <span class="font-semibold tabular-nums">{if @share, do: "#{round(@share * 100)}%", else: "–"}</span>
       </span>
-      <span class="mt-1 flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-white/20">
+      <span class="mt-minor flex h-2.5 gap-minor overflow-hidden rounded-full bg-white/20">
         <span
           :for={part <- (@pooled && @pooled.parts) || []}
           class={[
@@ -311,14 +311,14 @@ defmodule LoopyardWeb.UI.Home do
       navigate={@to}
       data-shell="push"
       class={[
-        "focus-ring group relative flex h-80 basis-4/5 flex-none snap-start flex-col overflow-hidden rounded-2xl p-5 text-white shadow-lg shadow-black/10 transition-transform hover:-translate-y-0.5 md:basis-auto",
+        "focus-ring group relative flex h-80 basis-4/5 flex-none snap-start flex-col overflow-hidden rounded-2xl p-major text-white shadow-lg shadow-black/10 transition-transform hover:-translate-y-0.5 md:basis-auto",
         @class
       ]}
     >
       <span class="text-meta font-semibold uppercase tracking-wide text-white/70">{@eyebrow}</span>
-      <span class="mt-1 text-title font-semibold leading-tight">{@title}</span>
-      <span class="mt-auto pt-4">{render_slot(@inner_block)}</span>
-      <span :if={@foot != []} class="mt-4 truncate text-meta text-white/80">{render_slot(@foot)}</span>
+      <span class="mt-minor text-title font-semibold leading-tight">{@title}</span>
+      <span class="mt-auto pt-mid">{render_slot(@inner_block)}</span>
+      <span :if={@foot != []} class="mt-mid truncate text-meta text-white/80">{render_slot(@foot)}</span>
     </.link>
     """
   end
@@ -370,11 +370,11 @@ defmodule LoopyardWeb.UI.Home do
   """
   def account_rows(assigns) do
     ~H"""
-    <ul id="account-rows" class="px-3">
+    <ul id="account-rows" class="px-mid">
       <li
         :for={{row, i} <- Enum.with_index(@fleet.accounts)}
         id={"account-" <> row.account.id}
-        class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 border-t border-black/5 py-6 first:border-t-0 first:pt-2 dark:border-white/10 md:items-start md:gap-x-5"
+        class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-mid border-t border-black/5 py-major first:border-t-0 first:pt-near dark:border-white/10 md:items-start md:gap-x-major"
       >
         <% week = Enum.find(row.windows, &(&1.name == "seven_day")) || List.first(row.windows)
         short = Enum.find(row.windows, &(&1.name == "five_hour"))
@@ -395,7 +395,7 @@ defmodule LoopyardWeb.UI.Home do
           />
         </.link>
         <div class="min-w-0">
-          <div class="flex items-baseline gap-3">
+          <div class="flex items-baseline gap-mid">
             <.link
               navigate={"/accounts/" <> row.account.id}
               data-shell="push"
@@ -422,7 +422,7 @@ defmodule LoopyardWeb.UI.Home do
         <%!-- On a phone the figures and agents take the row's whole width,
         under the ring; beside a desk's, under the name. --%>
         <div class="col-span-2 min-w-0 md:col-span-1 md:col-start-2">
-          <p class="mt-3 flex flex-wrap gap-x-3 text-body tabular-nums">
+          <p class="mt-mid flex flex-wrap gap-x-mid text-body tabular-nums">
             <span class="whitespace-nowrap">
               <span class="font-semibold">{money(row.spent.day)}</span>
               <span class={quiet_class()}>today</span>
@@ -442,17 +442,17 @@ defmodule LoopyardWeb.UI.Home do
           <.spend_bars
             :if={Enum.any?(row.trend, &(&1.usd > 0))}
             points={row.trend}
-            class="mt-4"
+            class="mt-mid"
             label={"Spent on " <> row.account.name <> " over the last 7 days"}
           />
-          <ul :if={mine != []} class="mt-3 divide-y divide-black/5 dark:divide-white/5">
+          <ul :if={mine != []} class="mt-mid divide-y divide-black/5 dark:divide-white/5">
             <li :for={a <- mine}>
               <% {doing, atone} = status_words(a.status) %>
               <.link
                 navigate={"/agents/" <> a.agent.id}
                 data-shell="push"
                 class={[
-                  "focus-ring -mx-2 grid min-h-10 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-3 rounded-lg px-2 text-body",
+                  "focus-ring -mx-near grid min-h-10 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-mid rounded-lg px-near text-body",
                   hover_class()
                 ]}
               >
@@ -529,14 +529,14 @@ defmodule LoopyardWeb.UI.Home do
 
     ~H"""
     <.home_section id="home-agents" label="Top agents today" to={~p"/inference"}>
-      <div :if={@series != []} class="px-3">
-        <ul class="space-y-1">
+      <div :if={@series != []} class="px-mid">
+        <ul class="space-y-minor">
           <li :for={l <- @leaders}>
             <.link
               navigate={~p"/agents/#{l.row.agent.id}"}
               data-shell="inline"
               class={[
-                "focus-ring -mx-2 flex min-h-9 items-center gap-3 rounded-lg px-2 text-body",
+                "focus-ring -mx-near flex min-h-9 items-center gap-mid rounded-lg px-near text-body",
                 hover_class()
               ]}
             >
@@ -554,7 +554,7 @@ defmodule LoopyardWeb.UI.Home do
               </span>
             </.link>
           </li>
-          <li :if={@rest != []} class={["flex items-center gap-3 px-0 text-meta", quiet_class()]}>
+          <li :if={@rest != []} class={["flex items-center gap-mid px-0 text-meta", quiet_class()]}>
             <span class={["h-2.5 w-2.5 flex-none rounded-sm", shade(:rest)]}></span>
             <.link navigate={~p"/inference"} class="focus-ring flex-1 hover:underline">
               {length(@rest)} more
@@ -563,16 +563,16 @@ defmodule LoopyardWeb.UI.Home do
           </li>
         </ul>
       </div>
-      <p :if={@series == []} class={["px-3 text-body", quiet_class()]}>
+      <p :if={@series == []} class={["px-mid text-body", quiet_class()]}>
         Quiet for the last 24 hours.
       </p>
-      <div class="px-3 pt-2">
+      <div class="px-mid pt-near">
         <.link
           id="home-new-agent"
           navigate={~p"/agents/new"}
           data-shell="sheet"
           class={[
-            "focus-ring -mx-2 flex min-h-9 items-center gap-3 rounded-lg px-2 text-body font-semibold",
+            "focus-ring -mx-near flex min-h-9 items-center gap-mid rounded-lg px-near text-body font-semibold",
             tone_class(:live),
             hover_class()
           ]}
@@ -583,9 +583,9 @@ defmodule LoopyardWeb.UI.Home do
       <p
         :if={@here != []}
         id="people-here"
-        class={["flex flex-wrap gap-x-4 gap-y-1 px-3 pt-4 text-meta", quiet_class()]}
+        class={["flex flex-wrap gap-x-mid gap-y-minor px-mid pt-mid text-meta", quiet_class()]}
       >
-        <span :for={{name, where} <- @here} class="flex items-center gap-1.5">
+        <span :for={{name, where} <- @here} class="flex items-center gap-minor">
           <.lamp tone={:good} />
           <span class="font-semibold text-neutral-900 dark:text-neutral-100">{name}</span>
           {where}
@@ -725,7 +725,7 @@ defmodule LoopyardWeb.UI.Home do
       )
 
     ~H"""
-    <section id="week-ahead" class="mx-3 mb-8" aria-labelledby="week-ahead-title">
+    <section id="week-ahead" class="mx-mid mb-major" aria-labelledby="week-ahead-title">
       <h2 id="week-ahead-title" class="text-lead font-semibold">The week ahead</h2>
       <p class={["text-meta", quiet_class()]}>
         {cond do
@@ -735,12 +735,15 @@ defmodule LoopyardWeb.UI.Home do
           true -> "Every account has room."
         end}
       </p>
-      <ol class="mt-3">
+      <ol class="mt-mid">
         <li :for={e <- @coming} class="border-t border-black/5 first:border-t-0 dark:border-white/10">
           <.link
             navigate={"/accounts/" <> e.id}
             data-shell="push"
-            class={["focus-ring -mx-3 flex items-baseline gap-4 rounded-lg px-3 py-3", hover_class()]}
+            class={[
+              "focus-ring -mx-mid flex items-baseline gap-mid rounded-lg px-mid py-mid",
+              hover_class()
+            ]}
           >
             <span class="w-24 flex-none">
               <span class="block text-body font-semibold">{elem(e.when, 0)}</span>
@@ -765,7 +768,10 @@ defmodule LoopyardWeb.UI.Home do
           <.link
             navigate={"/accounts/" <> e.id}
             data-shell="push"
-            class={["focus-ring -mx-3 flex items-baseline gap-4 rounded-lg px-3 py-3", hover_class()]}
+            class={[
+              "focus-ring -mx-mid flex items-baseline gap-mid rounded-lg px-mid py-mid",
+              hover_class()
+            ]}
           >
             <span class={[
               "w-24 flex-none text-body font-semibold",
@@ -860,18 +866,18 @@ defmodule LoopyardWeb.UI.Home do
 
     ~H"""
     <.home_section id="home-machines" label="Machines" to={~p"/machines"}>
-      <div class="flex flex-wrap gap-4 px-3">
+      <div class="flex flex-wrap gap-mid px-mid">
         <.link
           :for={chip <- @chips}
           navigate={~p"/machines/#{chip.id}"}
           data-shell="push"
           class={[
-            "focus-ring flex w-full max-w-sm items-center gap-4 rounded-2xl p-3 transition-colors",
+            "focus-ring flex w-full max-w-sm items-center gap-mid rounded-2xl p-mid transition-colors",
             hover_class()
           ]}
         >
           <span class={[
-            "flex h-24 w-24 flex-none flex-col justify-between rounded-xl p-2.5 ring-1",
+            "flex h-24 w-24 flex-none flex-col justify-between rounded-xl p-near ring-1",
             if(chip.on,
               do: "bg-neutral-900 ring-black/10 dark:bg-black dark:ring-white/15",
               else: "bg-black/5 ring-black/5 dark:bg-white/5 dark:ring-white/10"
@@ -879,7 +885,7 @@ defmodule LoopyardWeb.UI.Home do
           ]}>
             <span
               :if={chip.on && chip.cpus}
-              class={["grid gap-1", cols(chip.cpus)]}
+              class={["grid gap-minor", cols(chip.cpus)]}
               role="img"
               aria-label={"#{chip.lit} of #{chip.cpus} cores busy"}
             >
@@ -912,7 +918,7 @@ defmodule LoopyardWeb.UI.Home do
                 " · "
               )}
             </span>
-            <span :if={chip.on} class="mt-2 block text-meta tabular-nums">
+            <span :if={chip.on} class="mt-near block text-meta tabular-nums">
               CPU {if chip.busy, do: "#{round(chip.busy * 100)}%", else: "–"}
               <span class={quiet_class()}>·</span>
               Memory {if chip.mem, do: "#{round(chip.mem * 100)}%", else: "–"}
@@ -923,7 +929,7 @@ defmodule LoopyardWeb.UI.Home do
                 Disk {if chip.disk, do: "#{storage(chip.disk.free_kb)} free", else: "–"}
               </span>
             </span>
-            <span :if={!chip.on} class={["mt-2 block text-meta", tone_class(:bad)]}>Not attached</span>
+            <span :if={!chip.on} class={["mt-near block text-meta", tone_class(:bad)]}>Not attached</span>
           </span>
         </.link>
       </div>
@@ -967,12 +973,12 @@ defmodule LoopyardWeb.UI.Home do
       )
 
     ~H"""
-    <div class="grid gap-10 md:grid-cols-2 xl:grid-cols-4">
+    <div class="grid gap-apart md:grid-cols-2 xl:grid-cols-4">
       <.home_section id="home-remote" label="Remote access" to={~p"/remote"}>
         <.link
           navigate={~p"/remote"}
           data-shell="push"
-          class={["focus-ring mx-3 flex items-center gap-4 rounded-2xl p-1", hover_class()]}
+          class={["focus-ring mx-mid flex items-center gap-mid rounded-2xl p-minor", hover_class()]}
         >
           <span class={[
             "flex h-16 w-16 flex-none items-center justify-center rounded-full",
@@ -994,14 +1000,14 @@ defmodule LoopyardWeb.UI.Home do
         </.link>
       </.home_section>
       <.home_section id="home-devices" label="Your devices" to={~p"/devices"}>
-        <div class="flex flex-wrap items-start gap-4 px-3">
+        <div class="flex flex-wrap items-start gap-mid px-mid">
           <.link
             :for={device <- @shown}
             navigate={~p"/devices/#{device.id}"}
             data-shell="push"
             title={device.name}
             class={[
-              "focus-ring flex w-20 flex-col items-center gap-1 rounded-xl p-1 text-center",
+              "focus-ring flex w-20 flex-col items-center gap-minor rounded-xl p-minor text-center",
               hover_class()
             ]}
           >
@@ -1020,22 +1026,26 @@ defmodule LoopyardWeb.UI.Home do
             navigate={~p"/devices/new"}
             data-shell="push"
             class={[
-              "focus-ring flex w-20 flex-col items-center gap-1 rounded-xl p-1 text-center",
+              "focus-ring flex w-20 flex-col items-center gap-minor rounded-xl p-minor text-center",
               tone_class(:live)
             ]}
           >
             <.line_icon
               name={:plus}
-              class="h-10 w-10 rounded-xl border border-dashed border-current p-2"
+              class="h-10 w-10 rounded-xl border border-dashed border-current p-near"
               weight="1.5"
             />
             <span class="text-meta font-semibold">Add</span>
           </.link>
         </div>
-        <p :if={length(@devices) <= 1} id="home-phone" class={["px-3 pt-3 text-meta", quiet_class()]}>
+        <p
+          :if={length(@devices) <= 1}
+          id="home-phone"
+          class={["px-mid pt-mid text-meta", quiet_class()]}
+        >
           Use Loopyard on your other devices: a phone signs in as you in about a minute.
         </p>
-        <p class="px-3 pt-3 text-meta">
+        <p class="px-mid pt-mid text-meta">
           <a
             href="/app/here"
             id="home-open-app"
@@ -1049,7 +1059,7 @@ defmodule LoopyardWeb.UI.Home do
         <.link
           navigate={~p"/people"}
           data-shell="push"
-          class={["focus-ring mx-3 flex items-center gap-4 rounded-2xl p-1", hover_class()]}
+          class={["focus-ring mx-mid flex items-center gap-mid rounded-2xl p-minor", hover_class()]}
         >
           <span class={[
             "flex h-16 w-16 flex-none items-center justify-center rounded-full",
@@ -1072,7 +1082,7 @@ defmodule LoopyardWeb.UI.Home do
         <.link
           navigate={~p"/ports"}
           data-shell="push"
-          class={["focus-ring mx-3 flex items-center gap-4 rounded-2xl p-1", hover_class()]}
+          class={["focus-ring mx-mid flex items-center gap-mid rounded-2xl p-minor", hover_class()]}
         >
           <span class={[
             "flex h-16 w-16 flex-none items-center justify-center rounded-full",
@@ -1099,7 +1109,7 @@ defmodule LoopyardWeb.UI.Home do
   def home_grow(assigns) do
     ~H"""
     <.home_section id="home-grow" label="Grow your fleet" to={~p"/machines/new"}>
-      <div class="grid gap-3 px-3 sm:grid-cols-3">
+      <div class="grid gap-mid px-mid sm:grid-cols-3">
         <.link
           :for={
             {to, sign, title, note} <- [
@@ -1111,7 +1121,7 @@ defmodule LoopyardWeb.UI.Home do
           navigate={to}
           data-shell="push"
           class={[
-            "focus-ring flex items-center gap-3 rounded-2xl border border-dashed border-black/15 p-4 transition-colors dark:border-white/15",
+            "focus-ring flex items-center gap-mid rounded-2xl border border-dashed border-black/15 p-mid transition-colors dark:border-white/15",
             hover_class()
           ]}
         >

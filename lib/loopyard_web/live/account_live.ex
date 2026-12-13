@@ -147,16 +147,16 @@ defmodule LoopyardWeb.AccountLive do
     >
       <:sub>
         <%!-- One line: a long login ends in an ellipsis, and is whole under This account. --%>
-        <.note class="truncate pt-1">
+        <.note class="truncate pt-minor">
           {[@account.login || "Claude subscription", signed(@account)] |> Enum.join(" · ")}
         </.note>
         <p
           :if={Accounts.out?(@account) and not Accounts.credit?(@account)}
-          class={["pt-2 text-body", tone_class(:bad)]}
+          class={["pt-near text-body", tone_class(:bad)]}
         >
           At its plan limit for now. Agents on it wait, or can be moved to another account.
         </p>
-        <p :if={Accounts.credit?(@account)} class="pt-2 text-body">
+        <p :if={Accounts.credit?(@account)} class="pt-near text-body">
           Its plan is used up until it resets. It can still run on credit, which is billed.
         </p>
       </:sub>
@@ -164,11 +164,11 @@ defmodule LoopyardWeb.AccountLive do
       <div
         :if={Accounts.refused?(@account) or mine?(@sign_in, @id)}
         id="account-sign-in"
-        class="space-y-3 px-3 pb-6"
+        class="space-y-mid px-mid pb-major"
       >
         <div
           :if={Accounts.refused?(@account) and not mine?(@sign_in, @id)}
-          class="space-y-3 rounded-xl bg-brand-rose/10 p-4"
+          class="space-y-mid rounded-xl bg-brand-rose/10 p-mid"
         >
           <p class="text-body font-semibold text-brand-rose dark:text-brand-rose-bright">
             This account can't run agents
@@ -180,14 +180,14 @@ defmodule LoopyardWeb.AccountLive do
       </div>
 
       <.section label="Inference">
-        <.note :if={Accounts.windows(@account) == []} quiet class="px-3 pb-3">
+        <.note :if={Accounts.windows(@account) == []} quiet class="px-mid pb-mid">
           Nothing reported yet. It shows after an agent's first turn on this account.
         </.note>
         <%!-- Every limit Claude reports, each as a line and a calm bar. --%>
         <div
           :if={Accounts.windows(@account) != []}
           id="account-limits"
-          class="max-w-xl space-y-3 px-3 pb-6"
+          class="max-w-xl space-y-mid px-mid pb-major"
         >
           <.meter :for={window <- windows_in_order(Accounts.windows(@account))} window={window} />
         </div>
@@ -204,14 +204,14 @@ defmodule LoopyardWeb.AccountLive do
       </.section>
 
       <.section id="account-agents" label={"Agents on " <> @account.name}>
-        <.note :if={@agents == []} quiet class="px-3">None yet.</.note>
+        <.note :if={@agents == []} quiet class="px-mid">None yet.</.note>
         <.board rows={@agents} prefix="account-agent-" at={@fleet.at} machines={@fleet.machines} />
       </.section>
       <:side>
         <.section label="This account" gutter>
           <div class={box_class()}>
             <.setting row="name" label="Name" value={@account.name} editing={@editing}>
-              <form id="rename-account" phx-submit="rename" class="flex gap-2">
+              <form id="rename-account" phx-submit="rename" class="flex gap-near">
                 <.input name="name" value={@account.name} aria-label="Name" autocomplete="off" />
                 <.button type="submit" kind={:primary}>Save</.button>
               </form>
@@ -222,10 +222,10 @@ defmodule LoopyardWeb.AccountLive do
               value={@account.login || "Not noted"}
               editing={@editing}
             >
-              <.note small class="pb-2">
+              <.note small class="pb-near">
                 Claude does not say whose a sign-in token is, so note it here: the email you signed in to Claude with.
               </.note>
-              <form id="note-account" phx-submit="note" class="flex gap-2">
+              <form id="note-account" phx-submit="note" class="flex gap-near">
                 <.input
                   name="login"
                   value={@account.login}
@@ -242,7 +242,7 @@ defmodule LoopyardWeb.AccountLive do
               value={signed(@account)}
               editing={@editing}
             >
-              <.note small class="pb-3">
+              <.note small class="pb-mid">
                 A sign-in lasts about a year. If Claude says it has expired, sign in again; the agents and the name stay.
               </.note>
               <.button :if={!mine?(@sign_in, @id)} phx-click="sign_in">

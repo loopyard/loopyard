@@ -76,14 +76,14 @@ defmodule LoopyardWeb.AttachLive do
     <.sheet id="attach-sheet" title="Attach" close={~p"/agents/#{@id}"}>
       <form id="attach-form" phx-change="validate">
         <label class={[
-          "focus-ring flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-lead",
+          "focus-ring flex min-h-14 w-full cursor-pointer items-center gap-mid rounded-xl px-mid text-lead",
           hover_class()
         ]}>
           <.line_icon name={:folder} weight="1.8" /> Photos or files
           <.live_file_input upload={@uploads.files} class="sr-only" />
         </label>
         <label class={[
-          "focus-ring flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-lead",
+          "focus-ring flex min-h-14 w-full cursor-pointer items-center gap-mid rounded-xl px-mid text-lead",
           hover_class()
         ]}>
           <.line_icon name={:camera} weight="1.8" /> Camera
@@ -92,12 +92,12 @@ defmodule LoopyardWeb.AttachLive do
       </form>
       <div
         :for={entry <- @uploads.files.entries ++ @uploads.camera.entries}
-        class="flex items-center gap-3 px-3 pt-3 text-meta"
+        class="flex items-center gap-mid px-mid pt-mid text-meta"
       >
         <span class="min-w-0 flex-1 truncate">{entry.client_name}</span>
         <span class={quiet_class()}>{entry.progress}%</span>
       </div>
-      <p class={["px-3 pt-3 text-meta", quiet_class()]}>
+      <p class={["px-mid pt-mid text-meta", quiet_class()]}>
         They go with your next message. You can also paste them into the message box.
       </p>
     </.sheet>

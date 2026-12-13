@@ -245,7 +245,7 @@ defmodule LoopyardWeb.TaskLive do
         <.facts facts={where(@agent, @head)} />
       </.section>
       <.section gutter label={if @head.task.agent, do: "What it did", else: "Claude's checks on it"}>
-        <p class="pb-3 text-meta">
+        <p class="pb-mid text-meta">
           <.link
             id="open-steps"
             patch={"#{@base}/tasks/#{@tool}" <> if(@open, do: "?steps=folded", else: "")}
@@ -284,7 +284,7 @@ defmodule LoopyardWeb.TaskLive do
           <summary class="focus-ring inline-flex min-h-11 cursor-pointer items-center">
             The hand-back, as Claude received it
           </summary>
-          <p class="whitespace-pre-wrap break-words pb-2">{@head.output}</p>
+          <p class="whitespace-pre-wrap break-words pb-near">{@head.output}</p>
         </details>
         <.code :if={!@head.task.agent} kind={:bare} max={:tall} text={@head.output} />
       </.section>

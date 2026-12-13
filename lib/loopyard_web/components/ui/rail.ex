@@ -33,14 +33,17 @@ defmodule LoopyardWeb.UI.Rail do
     ~H"""
     <div
       :if={@others != []}
-      class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-[max(0.5rem,var(--safe-bottom))] pt-3 dark:bg-brand-ink-raised"
+      class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-[max(0.5rem,var(--safe-bottom))] pt-mid dark:bg-brand-ink-raised"
     >
       <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
-      <p id="people" class="flex flex-wrap gap-1 px-3">
+      <p id="people" class="flex flex-wrap gap-minor px-mid">
         <span
           :for={{name, ids} <- @others}
           title={name <> " · " <> looking_at(ids, @agents)}
-          class={["inline-flex h-7 max-w-24 items-center rounded-full px-2 text-meta", inset_class()]}
+          class={[
+            "inline-flex h-7 max-w-24 items-center rounded-full px-near text-meta",
+            inset_class()
+          ]}
         >
           <span class="truncate">{name}</span>
           <span class="sr-only">, {looking_at(ids, @agents)}</span>
@@ -89,7 +92,7 @@ defmodule LoopyardWeb.UI.Rail do
       title={@name <> ": the agents, inference, machines and devices"}
       class={
         [
-          "focus-ring mt-2 flex items-center gap-3 rounded-xl px-3 py-2 transition-colors",
+          "focus-ring mt-near flex items-center gap-mid rounded-xl px-mid py-near transition-colors",
           # Shaded only while Home is the page open, as a row is for the agent
           # open; at rest it is plain, a pointer's hover aside.
           if(@on, do: "bg-black/10 dark:bg-white/15", else: hover_class())
@@ -169,7 +172,7 @@ defmodule LoopyardWeb.UI.Rail do
       aria-pressed="false"
       title="Sound: a chime when an agent finishes, needs you or is in trouble"
       class={[
-        "focus-ring tap-target inline-flex h-11 items-center gap-2 rounded-lg px-3 text-meta aria-pressed:text-brand-iris dark:aria-pressed:text-brand-iris-bright",
+        "focus-ring tap-target inline-flex h-11 items-center gap-near rounded-lg px-mid text-meta aria-pressed:text-brand-iris dark:aria-pressed:text-brand-iris-bright",
         quiet_class(),
         hover_class()
       ]}
@@ -196,7 +199,7 @@ defmodule LoopyardWeb.UI.Rail do
   def rail_head(assigns) do
     ~H"""
     <div class={[
-      "mb-minor mt-major flex flex-none items-center gap-2 pl-3 pr-1",
+      "mb-minor mt-major flex flex-none items-center gap-near pl-mid pr-minor",
       if(@switcher, do: "h-11", else: "h-9")
     ]}>
       <div class="min-w-0 flex-1">{render_slot(@inner_block)}</div>
@@ -301,7 +304,7 @@ defmodule LoopyardWeb.UI.Rail do
   """
   def list_head(assigns) do
     ~H"""
-    <div class="box-content flex h-6 items-center pb-0.5 pl-3 pr-1">
+    <div class="box-content flex h-6 items-center pb-minor pl-mid pr-minor">
       <%!-- A group's name as it was typed, not in capitals: set apart by its
       weight and its quieter ink, as a system sidebar's headings are. --%>
       <h2 class={["min-w-0 flex-1 truncate text-meta font-semibold", quiet_class()]}>{@label}</h2>
@@ -329,7 +332,7 @@ defmodule LoopyardWeb.UI.Rail do
       data-drop-agent={@agent.id}
       class={[
         row_class(@on, false),
-        "gap-3 py-1.5 md:py-1 data-[over]:ring-2 data-[over]:ring-inset data-[over]:ring-brand-iris/50"
+        "gap-mid py-minor md:py-minor data-[over]:ring-2 data-[over]:ring-inset data-[over]:ring-brand-iris/50"
       ]}
     >
       <%!-- Files dropped on the row go to this agent's message box: the
@@ -476,7 +479,7 @@ defmodule LoopyardWeb.UI.Rail do
   # its own weights (an agent's: the name heavier, the line under it never).
   defp row_class(on, weighted) do
     [
-      "focus-ring flex min-h-11 items-center rounded-lg px-3 py-1 text-left text-body md:min-h-8",
+      "focus-ring flex min-h-11 items-center rounded-lg px-mid py-minor text-left text-body md:min-h-8",
       if(on,
         do: ["bg-black/10 dark:bg-white/15", weighted && "font-semibold"],
         else: hover_class()

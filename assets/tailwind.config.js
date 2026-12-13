@@ -82,10 +82,13 @@ module.exports = {
       spacing: {
         // The radio / check dot in a question's options.
         dot: '18px',
-        // The spacing scale (app.css): minor between things of one kind,
-        // major between kinds.
+        // The spacing scale (app.css), the only spaces there are: minor,
+        // near, mid, major, apart.
         minor: 'var(--space-minor)',
-        major: 'var(--space-major)'
+        near: 'var(--space-near)',
+        mid: 'var(--space-mid)',
+        major: 'var(--space-major)',
+        apart: 'var(--space-apart)'
       },
       // Labels and values side by side: the labels take the width of the
       // longest, the values start right after it on one edge.

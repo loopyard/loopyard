@@ -164,7 +164,7 @@ defmodule LoopyardWeb.UI.Graph do
         :if={@peak_at}
         aria-hidden="true"
         class={[
-          "flex pb-1 text-meta tabular-nums leading-none",
+          "flex pb-minor text-meta tabular-nums leading-none",
           quiet_class(),
           @peak_at < @count / 2 && "justify-start",
           @peak_at >= @count / 2 && "justify-end"
@@ -177,7 +177,7 @@ defmodule LoopyardWeb.UI.Graph do
       >
         {@peak}
       </p>
-      <div class="flex h-10 items-end gap-0.5 md:h-12" aria-hidden="true">
+      <div class="flex h-10 items-end gap-minor md:h-12" aria-hidden="true">
         <span
           :for={bar <- @bars}
           title={bar.title}
@@ -197,7 +197,7 @@ defmodule LoopyardWeb.UI.Graph do
           style={"left: calc(#{at_fraction(x)} - 1px)"}
         ></span>
       </div>
-      <p class={["flex justify-between pt-1.5 text-meta", quiet_class()]} aria-hidden="true">
+      <p class={["flex justify-between pt-minor text-meta", quiet_class()]} aria-hidden="true">
         <span>{@from}</span><span>{@to}</span>
       </p>
     </div>
@@ -300,7 +300,7 @@ defmodule LoopyardWeb.UI.Graph do
   end
 
   # Where the `i`th of `n` bars starts across a row of them 2px apart
-  # (`gap-0.5`): exact at any width, without measuring it.
+  # (`gap-minor`): exact at any width, without measuring it.
   defp at(i, n), do: at_fraction(i / n)
   defp at_fraction(f), do: "calc((100% + 2px) * #{Float.round(f * 1.0, 4)})"
 

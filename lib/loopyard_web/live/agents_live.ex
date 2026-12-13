@@ -354,7 +354,7 @@ defmodule LoopyardWeb.AgentsLive do
           value={@form["folder"]}
           aria-label="Folder"
           literal
-          class="pl-10"
+          class="pl-apart"
           placeholder="A path, or a few letters of a folder's name"
           autocomplete="off"
           autocapitalize="off"
@@ -364,21 +364,21 @@ defmodule LoopyardWeb.AgentsLive do
       </span>
       <p
         :if={@place.mode != :far}
-        class={["hidden pt-2 text-meta [@media(pointer:fine)]:block", quiet_class()]}
+        class={["hidden pt-near text-meta [@media(pointer:fine)]:block", quiet_class()]}
       >
         A folder on {@machine}. Type a few letters of its name: <kbd class="literal">Tab</kbd>
         takes the first match, <kbd class="literal">↓</kbd>
         moves through the list, <kbd class="literal">Esc</kbd>
         closes it.
       </p>
-      <p :if={@place.mode == :far} class={["pt-2 text-meta", quiet_class()]}>
+      <p :if={@place.mode == :far} class={["pt-near text-meta", quiet_class()]}>
         Folders on another machine cannot be looked through from here. Type the path.
       </p>
       <%!-- The folders that match, under the box while it is being typed
       in: with a mouse it is a list that drops down over the page and goes
       away again (app.css); on a touch screen it stays in the page. --%>
-      <div :if={@place.mode != :far} id="found-pop" class="mt-2">
-        <p id="found-where" class={["px-3 pb-1 pt-2 text-meta", quiet_class()]}>
+      <div :if={@place.mode != :far} id="found-pop" class="mt-near">
+        <p id="found-where" class={["px-mid pb-minor pt-near text-meta", quiet_class()]}>
           Folders on {@machine}
         </p>
         <.rows :if={@place.mode == :path} id="found" class="max-h-72 overflow-y-auto">
@@ -403,7 +403,7 @@ defmodule LoopyardWeb.AgentsLive do
           <.row :for={path <- @place.found} phx-click="folder" phx-value-path={path} chevron>
             <:icon><.folder_icon /></:icon>
             <span class="literal">{Path.basename(path)}</span><span class={[
-              "literal pl-3 text-meta",
+              "literal pl-mid text-meta",
               quiet_class()
             ]}>{Path.dirname(path)}</span>
           </.row>
@@ -413,7 +413,7 @@ defmodule LoopyardWeb.AgentsLive do
       <p
         :if={@place.mode == :path and not (@place.allowed and @place.there)}
         id="folder-note"
-        class="pt-3 text-meta"
+        class="pt-mid text-meta"
       >
         <span :if={@place.allowed} class={quiet_class()}>
           Not there yet. It is made when the agent is.
@@ -441,7 +441,7 @@ defmodule LoopyardWeb.AgentsLive do
       title={if @form["group"] in [nil, ""], do: "New agent", else: "New agent in " <> @form["group"]}
     >
       <LoopyardWeb.JoinHTML.setup show={@agents == [] and @accounts != []} at={4}>
-        <p :if={@accounts == []} class="mb-6 px-3 text-body">
+        <p :if={@accounts == []} class="mb-major px-mid text-body">
           An agent runs on a Claude account.
           <.text_link navigate={~p"/accounts"}>Add an account</.text_link>
           first.
@@ -451,7 +451,7 @@ defmodule LoopyardWeb.AgentsLive do
           id="new-agent"
           phx-change="change"
           phx-submit="create"
-          class="space-y-10"
+          class="space-y-apart"
         >
           <.alert :if={@error}>{@error}</.alert>
           <.step n={1} label="Machine" hint="Where Claude runs.">
@@ -481,7 +481,7 @@ defmodule LoopyardWeb.AgentsLive do
             <.text_link
               :if={@agents != []}
               navigate={~p"/accounts"}
-              class="mt-3 inline-flex min-h-11 items-center px-3 md:min-h-9"
+              class="mt-mid inline-flex min-h-11 items-center px-mid md:min-h-9"
             >
               Use a different account
             </.text_link>
@@ -551,7 +551,7 @@ defmodule LoopyardWeb.AgentsLive do
       </.empty>
       <%!-- Home: each thing Loopyard has, drawn so it is known at a
       glance, each heading opening the whole of it. --%>
-      <div :if={@fleet} id="home-summaries" class="space-y-12 pb-6">
+      <div :if={@fleet} id="home-summaries" class="space-y-apart pb-major">
         <.home_cards
           :if={@accounts != []}
           fleet={@fleet}

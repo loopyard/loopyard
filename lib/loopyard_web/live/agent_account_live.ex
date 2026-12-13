@@ -79,11 +79,11 @@ defmodule LoopyardWeb.AgentAccountLive do
       present="popover"
       title="Account"
       close={~p"/agents/#{@id}"}
-      class="px-2 pb-4"
+      class="px-near pb-mid"
     >
-      <p :if={@error} class={["px-3 pb-2 text-meta", tone_class(:bad)]}>{@error}</p>
+      <p :if={@error} class={["px-mid pb-near text-meta", tone_class(:bad)]}>{@error}</p>
       <.account_choices rows={@rows} current={@current} moving={@moving} />
-      <p :if={@moving == nil} class={["px-3 pt-3 text-meta", quiet_class()]}>
+      <p :if={@moving == nil} class={["px-mid pt-mid text-meta", quiet_class()]}>
         A move lets the agent finish its thought, then it carries on there.
       </p>
     </.sheet>

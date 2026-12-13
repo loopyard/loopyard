@@ -66,7 +66,7 @@ defmodule LoopyardWeb.ModelLive do
           {name}
         </.menu_choice>
       </.menu_group>
-      <.menu_group label="Effort" class="mt-4">
+      <.menu_group label="Effort" class="mt-mid">
         <.menu_choice
           :for={effort <- Agents.efforts()}
           on={effort == @effort}

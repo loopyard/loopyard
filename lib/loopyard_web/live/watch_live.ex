@@ -69,9 +69,9 @@ defmodule LoopyardWeb.WatchLive do
   @impl true
   def render(%{id: nil} = assigns) do
     ~H"""
-    <main class="mx-auto max-w-3xl px-3 py-16">
-      <h1 class="px-3 text-title font-semibold">This watch link does not work</h1>
-      <.note class="px-3 pt-2">
+    <main class="mx-auto max-w-3xl px-mid py-apart">
+      <h1 class="px-mid text-title font-semibold">This watch link does not work</h1>
+      <.note class="px-mid pt-near">
         It was ended by the agent's owner, or it was never a link. Ask them for a new one.
       </.note>
     </main>
