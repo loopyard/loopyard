@@ -9,7 +9,7 @@ defmodule LoopyardWeb.ModelLive do
   use LoopyardWeb, :live_view
 
   alias Loopyard.Agents
-  alias LoopyardWeb.AgentLive
+  alias LoopyardWeb.Models
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -29,7 +29,7 @@ defmodule LoopyardWeb.ModelLive do
     assign(socket,
       agent: view.agent,
       models: view.models,
-      model: AgentLive.chosen(view.models, view.agent.model, view.model_now),
+      model: Models.chosen(view.models, view.agent.model, view.model_now),
       effort: view.agent.effort || view[:effort_now]
     )
   end
@@ -58,7 +58,7 @@ defmodule LoopyardWeb.ModelLive do
     <.sheet id="model-sheet" title="Model" close={~p"/agents/#{@id}"}>
       <.menu_group>
         <.menu_choice
-          :for={{name, value} <- AgentLive.model_choices(@models, @agent.model)}
+          :for={{name, value} <- Models.model_choices(@models, @agent.model)}
           on={value == @model}
           size="text-lead"
           phx-click={JS.push("model", value: %{"model" => value})}
@@ -73,7 +73,7 @@ defmodule LoopyardWeb.ModelLive do
           size="text-lead"
           phx-click={JS.push("effort", value: %{"effort" => effort})}
         >
-          {AgentLive.effort_name(effort)}
+          {Models.effort_name(effort)}
         </.menu_choice>
       </.menu_group>
     </.sheet>
