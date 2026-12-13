@@ -87,10 +87,14 @@ defmodule LoopyardWeb.UI.Rail do
       aria-current={@on && "page"}
       data-shell={if @beside, do: "inline", else: "push"}
       title={@name <> ": the agents, inference, machines and devices"}
-      class={[
-        "focus-ring mt-2 flex items-center gap-3 rounded-xl px-3 py-2 transition-colors",
-        if(@on, do: "bg-black/10 dark:bg-white/15", else: surface_link_class())
-      ]}
+      class={
+        [
+          "focus-ring mt-2 flex items-center gap-3 rounded-xl px-3 py-2 transition-colors",
+          # Shaded only while Home is the page open, as a row is for the agent
+          # open; at rest it is plain, a pointer's hover aside.
+          if(@on, do: "bg-black/10 dark:bg-white/15", else: hover_class())
+        ]
+      }
     >
       <%!-- The fleet's sign: Loopyard's mark inside the week's inference,
       a ring burning down, each account's used part in its own shade, the

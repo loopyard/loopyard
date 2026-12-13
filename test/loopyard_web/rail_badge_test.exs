@@ -18,4 +18,14 @@ defmodule LoopyardWeb.RailBadgeTest do
     refute html =~ ~r/need/i
     assert html =~ "1 of 3 working"
   end
+
+  test "the badge is plain at rest, shaded only while Home is open" do
+    rest = render_component(&Rail.rail_badge/1, statuses: %{}, accounts: [])
+    [classes] = Regex.run(~r/id="rail-home"[^>]*class="([^"]*)"/, rest, capture: :all_but_first)
+    refute classes =~ ~r/(^|\s)(dark:)?bg-/
+
+    open = render_component(&Rail.rail_badge/1, statuses: %{}, accounts: [], on: true)
+    [classes] = Regex.run(~r/id="rail-home"[^>]*class="([^"]*)"/, open, capture: :all_but_first)
+    assert classes =~ "bg-black/10"
+  end
 end
