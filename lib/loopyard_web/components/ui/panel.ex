@@ -21,6 +21,7 @@ defmodule LoopyardWeb.UI.Panel do
 
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Graph
+  import LoopyardWeb.UI.Display, only: [line_icon: 1]
 
   # word | picture | figure
   @grid "grid grid-cols-[4.5rem_minmax(0,1fr)_4.75rem] items-center gap-x-3"
@@ -292,18 +293,7 @@ defmodule LoopyardWeb.UI.Panel do
         class="flex w-5 flex-none justify-center text-brand-iris dark:text-brand-iris-bright"
         aria-hidden="true"
       >
-        <svg
-          :if={@on}
-          class="h-3.5 w-3.5"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M3 8.5l3.2 3.2L13 4.8" />
-        </svg>
+        <.line_icon :if={@on} name={:check} class="h-3.5 w-3.5" weight="3.3" />
       </span>
       <span class="min-w-0 flex-1">
         <span class="block truncate">{render_slot(@inner_block)}</span>

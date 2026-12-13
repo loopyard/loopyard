@@ -187,19 +187,7 @@ defmodule LoopyardWeb.Chat do
             "text-neutral-400 hover:text-brand-iris dark:text-neutral-500 dark:hover:text-brand-iris-bright"
           ]}
         >
-          <svg
-            class="h-3.5 w-3.5"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.25"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M9 14 4 9l5-5" />
-            <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
-          </svg>
+          <.line_icon name={:reply} class="h-3.5 w-3.5" weight="2.25" />
         </button>
         <.permalink to={@at} what="message" class="h-8" />
       </div>

@@ -1383,18 +1383,7 @@ defmodule LoopyardWeb.AgentLive do
                         "group-has-[textarea:placeholder-shown]:bg-transparent group-has-[textarea:placeholder-shown]:text-neutral-500 dark:group-has-[textarea:placeholder-shown]:text-neutral-400"
                     ]}
                   >
-                    <svg
-                      class="h-5 w-5"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2.4"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
-                    </svg>
+                    <.line_icon name={:arrow_up} class="h-5 w-5" weight="2.4" />
                   </button>
                   <%!-- Away from the end with the box not in use, Send's place is
                   the way back to the latest (app.css; the Scroll hook takes the
@@ -1413,18 +1402,7 @@ defmodule LoopyardWeb.AgentLive do
                     <%!-- Something new came in below while the reader was away
                     (the Scroll hook marks it): the button says so. --%>
                     <span data-fresh-label class="text-meta font-semibold">New</span>
-                    <svg
-                      class="h-5 w-5"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2.4"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M12 5v14M5.5 12.5 12 19l6.5-6.5" />
-                    </svg>
+                    <.line_icon name={:arrow_down} class="h-5 w-5" weight="2.4" />
                   </button>
                 </div>
               </div>
@@ -1679,17 +1657,7 @@ defmodule LoopyardWeb.AgentLive do
       aria-label={"Remove " <> @name}
       title="Remove"
     >
-      <svg
-        class="h-3 w-3"
-        viewBox="0 0 12 12"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.8"
-        stroke-linecap="round"
-        aria-hidden="true"
-      >
-        <path d="M3 3l6 6M9 3l-6 6" />
-      </svg>
+      <.line_icon name={:cross} class="h-3 w-3" weight="3.6" />
     </button>
     """
   end
@@ -1798,17 +1766,7 @@ defmodule LoopyardWeb.AgentLive do
             hover_class()
           ]}
         >
-          <svg
-            class="h-3.5 w-3.5"
-            viewBox="0 0 14 14"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.6"
-            stroke-linecap="round"
-            aria-hidden="true"
-          >
-            <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" />
-          </svg>
+          <.line_icon name={:cross} class="h-3.5 w-3.5" weight="2.74" />
         </button>
         <p class={["placard pb-1", quiet_class()]}>Waiting</p>
         <p class={["whitespace-pre-wrap break-words text-body", soft_class()]} phx-no-format>{if item.text == "", do: "Images", else: item.text}</p>
@@ -2309,7 +2267,7 @@ defmodule LoopyardWeb.AgentLive do
             <details :if={length(tasks) > 5} class="group/more">
               <summary class={[
                 "focus-ring cursor-pointer list-none px-3 py-2 text-meta",
-                tone_class(:link)
+                quiet_class()
               ]}>
                 Show {length(tasks) - 5} more
               </summary>
@@ -2395,18 +2353,7 @@ defmodule LoopyardWeb.AgentLive do
         :if={!@task.agent}
         class="grid size-7 flex-none place-items-center rounded-md bg-black/[.05] dark:bg-white/10"
       >
-        <svg
-          class={["h-4 w-4 flex-none", quiet_class()]}
-          viewBox="0 0 20 20"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M4.5 6.5 8 10l-3.5 3.5M10.5 14h5" />
-        </svg>
+        <.line_icon name={:terminal} class={["h-4 w-4 flex-none", quiet_class()]} weight="2.16" />
       </span>
       <span class="min-w-0 flex-1 truncate">{@task.description}</span>
       <span aria-hidden="true" class={faint_class()}>›</span>
@@ -2419,7 +2366,7 @@ defmodule LoopyardWeb.AgentLive do
       data-shell="external"
       class={[
         "focus-ring flex min-h-8 items-center gap-2 rounded-lg pl-9 pr-3 text-meta",
-        tone_class(:link),
+        quiet_class(),
         hover_class()
       ]}
     >
@@ -2621,29 +2568,21 @@ defmodule LoopyardWeb.AgentLive do
     required: true,
     doc: "the picture opened; the page points it at the one in view"
 
-  attr :class, :string, default: nil
   attr :rest, :global
 
   # A picture is shared by a link that downloads it, as a link does: a browser
   # keeps the file, and the app opens the system's share sheet with it.
   defp share(assigns) do
     ~H"""
-    <a
+    <.icon_link
       id={@id}
       href={~p"/agents/#{@agent}/artifacts/#{@sha}"}
       download={"loopyard-" <> String.slice(@sha, 0, 8)}
       data-share
-      aria-label="Share"
-      title="Share"
-      class={[
-        "focus-ring h-11 w-11 flex-none items-center justify-center rounded-lg",
-        hover_class(),
-        @class || "inline-flex"
-      ]}
+      label="Share"
+      icon={:share}
       {@rest}
-    >
-      <.line_icon name={:share} class="h-6 w-6" weight="1.7" />
-    </a>
+    />
     """
   end
 
@@ -2665,22 +2604,15 @@ defmodule LoopyardWeb.AgentLive do
         download={"loopyard-" <> (@picture |> Path.basename() |> String.slice(0, 8))}
         data-slide-share
       ></a>
-      <button
+      <.icon_button
         id={@id}
-        type="button"
         phx-hook="ShareLink"
         data-slide-share
         data-url={@url}
-        aria-label="Share link"
-        title="Share link"
-        class={[
-          "focus-ring inline-flex h-11 w-11 items-center justify-center rounded-lg",
-          hover_class()
-        ]}
-      >
-        <.line_icon name={:share} class="h-6 w-6" weight="1.7" />
-      </button>
-      <a
+        label="Share link"
+        icon={:share}
+      />
+      <.icon_link
         :if={@app}
         id={@id <> "-browser"}
         data-slide-browser
@@ -2688,15 +2620,9 @@ defmodule LoopyardWeb.AgentLive do
         target="_blank"
         rel="noopener"
         data-shell="external"
-        aria-label="Open in browser"
-        title="Open in browser"
-        class={[
-          "focus-ring inline-flex h-11 w-11 items-center justify-center rounded-lg",
-          hover_class()
-        ]}
-      >
-        <.line_icon name={:browser} class="h-6 w-6" weight="1.7" />
-      </a>
+        label="Open in browser"
+        icon={:browser}
+      />
     </div>
     """
   end

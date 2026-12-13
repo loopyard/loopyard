@@ -83,10 +83,6 @@ defmodule LoopyardWeb.UI.Words do
     end
   end
 
-  @doc "A folder, short enough for a row: the last two parts."
-  def short_folder(nil), do: ""
-  def short_folder(folder), do: folder |> Path.split() |> Enum.take(-2) |> Path.join()
-
   @doc "How full the context is, 0 to 1, or nil before Claude has said."
   def context_used(%{context: used, window: window})
       when is_integer(used) and is_integer(window) and window > 0,
@@ -157,34 +153,6 @@ defmodule LoopyardWeb.UI.Words do
 
   def memory(kb) when is_integer(kb) and kb > 0, do: "#{div(kb, 1024)} MB"
   def memory(_), do: nil
-
-  @doc """
-  A machine's latest report in a line: `4 running · 1.4 GB · load 3 on 10
-  cores`. A load figure means nothing without the cores it is spread over.
-  """
-  def vitals(%{"procs" => procs} = vitals, facts) do
-    load =
-      case {vitals["load"], facts["cores"]} do
-        {[one | _], cores} when is_number(one) and is_integer(cores) ->
-          "load #{round(one)} on #{cores} cores"
-
-        {[one | _], _} when is_number(one) ->
-          "load #{round(one)}"
-
-        _ ->
-          nil
-      end
-
-    [
-      "#{Enum.count(procs, &(&1["exited"] == false))} running",
-      memory(Enum.sum(for %{"rss_kb" => kb} <- procs, is_integer(kb), do: kb)),
-      load
-    ]
-    |> Enum.filter(& &1)
-    |> Enum.join(" · ")
-  end
-
-  def vitals(_vitals, _facts), do: nil
 
   @doc "What a machine is, from its runner's facts: `macOS · Apple silicon`."
   def machine_kind(facts) do

@@ -666,29 +666,6 @@ defmodule LoopyardWeb.UI.Display do
     end)
   end
 
-  attr :accounts, :list, required: true, doc: "every account there is"
-  attr :rest, :global
-
-  @doc """
-  The week across every account, at a glance: what is left, and the pool's
-  bar. A link to the accounts, for the top of the rail.
-  """
-  def week(assigns) do
-    assigns = assign(assigns, parts: pool_parts(assigns.accounts))
-
-    ~H"""
-    <.link
-      :if={@parts != []}
-      navigate="/accounts"
-      data-week
-      class={["focus-ring mb-2 block rounded-lg py-2", hover_class()]}
-      {@rest}
-    >
-      <.pool_bar parts={@parts} />
-    </.link>
-    """
-  end
-
   @doc "How much of the week is left across the accounts, 0 to 1, or nil before any is read."
   def week_used_share(accounts) do
     known = accounts |> pool_parts() |> Enum.filter(& &1.used)
@@ -736,168 +713,6 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
-  attr :parts, :list,
-    required: true,
-    doc: "one share (0 to 1, or nil when not read) per part of the whole"
-
-  attr :label, :string, required: true
-  attr :title, :string, default: nil
-  attr :class, :any, default: nil
-  slot :inner_block, doc: "what sits in its middle (an icon); the figure when empty"
-
-  @doc """
-  A ring to take in at a glance: what is used of a whole, in the stronger
-  shade on a lighter track, the figure in its middle. A whole made of parts
-  (the week across three accounts) is a ring of that many arcs, each filled
-  as far as its own part is used. Calm: no warning colours, and it moves
-  only when the figure does.
-  """
-  def ring(assigns) do
-    parts = assigns.parts
-    n = max(length(parts), 1)
-    gap = if n > 1, do: 3.0, else: 0.0
-    span = 100 / n
-
-    arcs =
-      for {used, i} <- Enum.with_index(parts) do
-        len = span - gap
-        %{start: i * span + gap / 2, len: len, fill: len * min(used || 0, 1)}
-      end
-
-    known = Enum.reject(parts, &is_nil/1)
-    share = if known != [], do: Enum.sum(known) / length(known)
-    assigns = assign(assigns, arcs: arcs, share: share && percent(share))
-
-    ~H"""
-    <span
-      class={["relative inline-flex aspect-square items-center justify-center", @class]}
-      role="meter"
-      aria-label={@title || @label}
-      aria-valuemin="0"
-      aria-valuemax="100"
-      aria-valuenow={@share}
-    >
-      <svg class="absolute inset-0 h-full w-full -rotate-90" viewBox="0 0 36 36" aria-hidden="true">
-        <circle
-          :for={arc <- @arcs}
-          cx="18"
-          cy="18"
-          r="15.5"
-          fill="none"
-          stroke-width="3.5"
-          pathLength="100"
-          class="stroke-black/10 dark:stroke-white/15"
-          stroke-dasharray={"#{fmt(arc.len)} #{fmt(100 - arc.len)}"}
-          stroke-dashoffset={fmt(-arc.start)}
-        />
-        <circle
-          :for={arc <- @arcs}
-          :if={arc.fill > 0}
-          cx="18"
-          cy="18"
-          r="15.5"
-          fill="none"
-          stroke-width="3.5"
-          pathLength="100"
-          class="stroke-brand-iris transition-[stroke-dasharray] duration-700 dark:stroke-brand-iris-bright"
-          stroke-dasharray={"#{fmt(arc.fill)} #{fmt(100 - arc.fill)}"}
-          stroke-dashoffset={fmt(-arc.start)}
-        />
-      </svg>
-      <span :if={@inner_block != []} class="relative">{render_slot(@inner_block)}</span>
-      <span :if={@inner_block == []} class="relative text-meta tabular-nums leading-none">
-        {if @share, do: @share, else: "–"}
-      </span>
-    </span>
-    """
-  end
-
-  defp fmt(x), do: :erlang.float_to_binary(x * 1.0, decimals: 2)
-
-  attr :accounts, :list, required: true, doc: "every account there is"
-  attr :class, :any, default: nil
-
-  @doc """
-  The week across the accounts as one fill: how much of it is used, the
-  accounts averaged. In colour only when that is exceptional (`week_tone/1`).
-  """
-  def week_stack(assigns) do
-    assigns =
-      assign(assigns, share: week_used_share(assigns.accounts), tone: week_tone(assigns.accounts))
-
-    ~H"""
-    <.fill
-      used={@share}
-      tone={@tone}
-      look={:vivid}
-      label={"The week used across accounts: " <> (week_used(@accounts) || "not read yet")}
-      class={@class}
-    />
-    """
-  end
-
-  attr :accounts, :list, required: true, doc: "every account there is"
-  attr :class, :any, default: nil
-
-  @doc """
-  The week as one bar, the thing being burned down: each account an equal
-  share of it, its used part first, then what it has left, so every
-  account's tokens used come first, side by side, then every account's
-  left. Each piece is named for a pointer resting on it.
-  """
-  def week_slices(assigns) do
-    parts = pool_parts(assigns.accounts)
-    n = max(length(parts), 1)
-
-    parts = Enum.with_index(parts)
-
-    pieces =
-      for({p, i} <- parts, p.used && p.used > 0, do: {p, {:used, i}, p.used / n}) ++
-        for({p, _} <- parts, do: {p, :left, (1 - (p.used || 0)) / n})
-
-    assigns = assign(assigns, pieces: Enum.reject(pieces, fn {_, _, w} -> w <= 0 end))
-
-    ~H"""
-    <span
-      class={["flex gap-px overflow-hidden rounded-full", @class]}
-      role="img"
-      aria-label={"The week used across accounts: " <> (week_used(@accounts) || "not read yet")}
-    >
-      <span
-        :for={{part, kind, width} <- @pieces}
-        title={
-          part.account.name <>
-            if(kind != :left,
-              do: ": #{percent_text(part.used)}% used",
-              else: ": #{percent_text(1 - (part.used || 0))}% left"
-            )
-        }
-        class={[
-          "block h-full",
-          case kind do
-            :left -> "bg-black/10 dark:bg-white/15"
-            {:used, _} when part.tone in [:warn, :bad] -> lamp_class(part.tone)
-            {:used, i} -> shade(i)
-          end
-        ]}
-        style={"width: #{Float.round(width * 100, 2)}%"}
-      ></span>
-    </span>
-    """
-  end
-
-  @doc "The week across the accounts, as a tone only when exceptional: every account out, or nine tenths gone."
-  def week_tone(accounts) do
-    parts = pool_parts(accounts)
-    share = week_used_share(accounts)
-
-    cond do
-      parts != [] and Enum.all?(parts, & &1.out) -> :bad
-      share && share >= 0.9 -> :warn
-      true -> nil
-    end
-  end
-
   # A limit window's tone, only when exceptional: out, or nine tenths used.
   defp window_alarm(%{used: used} = window) do
     cond do
@@ -905,91 +720,6 @@ defmodule LoopyardWeb.UI.Display do
       used >= 0.9 -> :warn
       true -> nil
     end
-  end
-
-  attr :accounts, :list, required: true, doc: "every account there is"
-  attr :class, :any, default: "h-5 w-5"
-
-  @doc """
-  The week as a ring the size of an icon: one stretch per account, each
-  filled as far as that account is used, so the whole ring reads as how
-  much of the week is gone. What it leads to has the figures.
-  """
-  def week_ring(assigns) do
-    parts = pool_parts(assigns.accounts)
-    count = max(length(parts), 1)
-    gap = if count > 1, do: 6, else: 0
-    span = 100 / count - gap
-    known = Enum.filter(parts, & &1.used)
-    left = known != [] && 1 - Enum.sum(Enum.map(known, & &1.used)) / length(known)
-
-    arcs =
-      for {part, at} <-
-            Enum.with_index(if(parts == [], do: [%{used: nil, tone: nil}], else: parts)) do
-        %{at: at * 100 / count + gap / 2, used: part.used && span * part.used, tone: part.tone}
-      end
-
-    assigns = assign(assigns, arcs: arcs, span: span, left: left, known: length(known))
-
-    ~H"""
-    <svg
-      data-week
-      class={@class}
-      viewBox="0 0 20 20"
-      fill="none"
-      stroke-width="3"
-      role="img"
-      aria-label={
-        if @left,
-          do: "#{percent_text(1 - @left)}% of the week used across #{@known} accounts",
-          else: "Accounts"
-      }
-    >
-      <g transform="rotate(-90 10 10)">
-        <%= for arc <- @arcs do %>
-          <circle
-            cx="10"
-            cy="10"
-            r="7.5"
-            pathLength="100"
-            class="stroke-black/15 dark:stroke-white/20"
-            stroke-dasharray={"#{Float.round(@span * 1.0, 2)} 100"}
-            stroke-dashoffset={-Float.round(arc.at * 1.0, 2)}
-          />
-          <circle
-            :if={arc.used && arc.used > 0}
-            cx="10"
-            cy="10"
-            r="7.5"
-            pathLength="100"
-            stroke="currentColor"
-            class={tone_class(arc.tone)}
-            stroke-dasharray={"#{Float.round(arc.used * 1.0, 2)} 100"}
-            stroke-dashoffset={-Float.round(arc.at * 1.0, 2)}
-          />
-        <% end %>
-      </g>
-    </svg>
-    """
-  end
-
-  attr :parts, :list, required: true, doc: "from `pool_parts/1`"
-
-  # How much of the week is used across the accounts: the calm bar (used,
-  # then left, a box an account in each) and the figure beside it.
-  defp pool_bar(assigns) do
-    known = Enum.filter(assigns.parts, & &1.used)
-    used = known != [] && Enum.sum(Enum.map(known, & &1.used)) / length(known)
-    assigns = assign(assigns, used: used, accounts: Enum.map(assigns.parts, & &1.account))
-
-    ~H"""
-    <div class="flex items-center gap-3 px-3">
-      <.week_stack accounts={@accounts} class="min-w-0 flex-1" />
-      <span class={["whitespace-nowrap text-meta", quiet_class()]}>
-        {if @used, do: "#{percent_text(@used)}% used", else: "–"}
-      </span>
-    </div>
-    """
   end
 
   defp pool_parts(accounts) do
@@ -1004,49 +734,6 @@ defmodule LoopyardWeb.UI.Display do
         tone: if(out, do: :bad, else: week && window_tone(week))
       }
     end)
-  end
-
-  attr :accounts, :list, required: true, doc: "every account there is"
-  attr :current, :any, default: nil, doc: "the id of the account in use here"
-
-  @doc """
-  The accounts as one pool: how much of the week is left across them, a bar
-  with one stretch per account filled as far as that account has left, and
-  each account as a row that leads to its page.
-  """
-  def pool(assigns) do
-    assigns = assign(assigns, parts: pool_parts(assigns.accounts))
-
-    ~H"""
-    <div data-pool>
-      <.pool_bar parts={@parts} />
-      <.rows class="mt-2">
-        <.row :for={part <- @parts} navigate={"/accounts/#{part.account.id}"} chevron>
-          <span class="block truncate">
-            <span class="capitalize">{part.account.name}</span>
-            <span :if={part.account.id == @current} class={["text-meta", quiet_class()]}>
-              &nbsp;in use here
-            </span>
-          </span>
-          <span
-            :if={part.account.login not in [nil, ""]}
-            class={["literal block truncate text-meta", quiet_class()]}
-          >
-            {part.account.login}
-          </span>
-          <:trail>
-            <span class={["whitespace-nowrap text-meta", part.out && tone_class(:bad)]}>
-              {cond do
-                part.out -> "Out"
-                part.used -> "#{percent_text(part.used)}% used"
-                true -> "Not read"
-              end}
-            </span>
-          </:trail>
-        </.row>
-      </.rows>
-    </div>
-    """
   end
 
   @doc "How full a limit window is, as a tone."
@@ -1373,104 +1060,6 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
-  attr :id, :string, default: nil
-  attr :row, :map, required: true, doc: "an account's line of `Loopyard.Fleet`"
-  attr :agents, :list, required: true, doc: "every agent's line of `Loopyard.Fleet`"
-
-  @doc """
-  An account as the Accounts page shows it: what is left of its week, big,
-  as a battery is read, then its usage credit, what is running on it and
-  what it has cost. One card per account; a phone has them one above another.
-  """
-  def account_card(assigns) do
-    credit = Loopyard.Accounts.credit?(assigns.row.account)
-    # Its plan spent but credit allowed is not "at its limit": it still runs.
-    {word, tone} =
-      if credit, do: {"On credit", :warn}, else: account_state(assigns.row.state)
-
-    mine = Enum.filter(assigns.agents, &(&1.agent.account_id == assigns.row.account.id))
-    week = Enum.find(assigns.row.windows, &(&1.name == "seven_day"))
-    used = week && week.used
-    statuses = Enum.map(mine, & &1.status)
-
-    assigns =
-      assign(assigns,
-        word: word,
-        tone: tone,
-        mine: mine,
-        credit: credit,
-        used: used,
-        running:
-          [
-            assigns.row.agents > 0 && "#{assigns.row.working} working",
-            count_of(statuses, :agents, "sub-agent"),
-            count_of(statuses, :commands, "command")
-          ]
-          |> Enum.filter(& &1)
-          |> Enum.join(" · ")
-      )
-
-    ~H"""
-    <li id={@id} class={["relative flex min-w-0 flex-col rounded-lg px-4 py-4", surface_link_class()]}>
-      <.link
-        navigate={"/accounts/" <> @row.account.id}
-        class="focus-ring absolute inset-0 rounded-lg"
-        aria-label={@row.account.name}
-      ></.link>
-      <div class="flex items-start gap-3">
-        <div class="min-w-0 flex-1">
-          <p class="truncate text-lead font-semibold">{@row.account.name}</p>
-          <p :if={@row.account.login not in [nil, ""]} class={["truncate text-meta", quiet_class()]}>
-            {@row.account.login}
-          </p>
-        </div>
-        <.state label={@word} tone={@tone} />
-      </div>
-
-      <%!-- Every limit Claude reports for it, each one line and one calm
-      bar: the short window, the week, any a model has of its own, the usage
-      credit. None is left out: an account can be nearly out of its five
-      hours with half its week left. --%>
-      <div :if={@row.windows != []} class="mt-4 space-y-2.5" data-limits>
-        <.meter :for={window <- windows_in_order(@row.windows)} window={window} />
-      </div>
-      <p :if={@credit} class={["mt-3 text-meta", quiet_class()]}>
-        Its plan is used up until it resets. It can still run on credit, which is billed.
-      </p>
-      <p :if={@row.state == :refused} class="mt-4 text-body text-red-600 dark:text-red-400">
-        {@row.account.check["error"]}
-      </p>
-      <p :if={!@used and @row.state != :refused} class={["mt-4 text-body", quiet_class()]}>
-        Asking Claude what it has left…
-      </p>
-      <%!-- What it has cost and what runs on it, as figures in a row, then
-      the week's spend drawn under them. --%>
-      <dl class="mt-5 grid grid-cols-3 gap-x-4 border-t border-black/5 pt-4 dark:border-white/10">
-        <.figure label="Today" value={money(@row.spent.day)} />
-        <.figure label="This week" value={money(@row.spent.week)} />
-        <.figure label="Agents" value={thousands(@row.agents)} note={@running} />
-      </dl>
-      <.spend_bars
-        :if={@row.spent.week > 0}
-        points={@row.trend}
-        class="mt-3"
-        label={"Spent on #{@row.account.name} over the last 7 days"}
-      />
-      <p :if={@mine != []} class={["mt-3 truncate text-meta", quiet_class()]}>
-        {@mine |> Enum.map(& &1.agent.name) |> Enum.join(", ")}
-      </p>
-    </li>
-    """
-  end
-
-  defp count_of(statuses, key, word) do
-    case statuses |> Enum.map(&(&1[key] || 0)) |> Enum.sum() do
-      0 -> nil
-      1 -> "1 " <> word
-      n -> "#{n} #{word}s"
-    end
-  end
-
   attr :row, :map, required: true
 
   defp agent_chip(assigns) do
@@ -1699,7 +1288,10 @@ defmodule LoopyardWeb.UI.Display do
       :copy,
       :key,
       :folder,
-      :camera
+      :camera,
+      :arrow_down,
+      :arrow_up,
+      :reply
     ]
 
   attr :class, :any, default: "h-6 w-6"
@@ -1725,6 +1317,9 @@ defmodule LoopyardWeb.UI.Display do
 
   defp line(:back), do: "m15 5-7 7 7 7"
   defp line(:down), do: "m6 9 6 6 6-6"
+  defp line(:arrow_down), do: "M12 5v14M5.5 12.5 12 19l6.5-6.5"
+  defp line(:arrow_up), do: "M12 19V5M5.5 11.5 12 5l6.5 6.5"
+  defp line(:reply), do: "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"
   defp line(:up), do: "m6 15 6-6 6 6"
   defp line(:cross), do: "M6 6l12 12M18 6 6 18"
   defp line(:plus), do: "M12 4.5v15M4.5 12h15"

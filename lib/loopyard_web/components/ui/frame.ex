@@ -16,7 +16,7 @@ defmodule LoopyardWeb.UI.Frame do
   """
   use Phoenix.Component
 
-  import LoopyardWeb.UI, only: [icon_link: 1, flash_line: 1, glass_class: 0]
+  import LoopyardWeb.UI, only: [icon_link: 1, icon_button_class: 0, flash_line: 1, glass_class: 0]
   import LoopyardWeb.UI.Display, only: [line_icon: 1, gear_icon: 1]
   import LoopyardWeb.UI.Look
 
@@ -146,10 +146,7 @@ defmodule LoopyardWeb.UI.Frame do
               data-shell-item="settings"
               data-shell-icon="gear"
               data-shell-label="Settings"
-              class={[
-                "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg",
-                hover_class()
-              ]}
+              class={icon_button_class()}
             >
               <.gear_icon class="h-6 w-6" />
             </.link>
@@ -612,18 +609,7 @@ defmodule LoopyardWeb.UI.Frame do
             aria-label="Go to the latest"
             class="focus-ring absolute -top-14 left-1/2 hidden h-11 w-11 -translate-x-1/2 items-center justify-center rounded-full border border-black/10 bg-brand-paper/85 text-neutral-700 shadow-md backdrop-blur-md md:-top-12 md:h-9 md:w-9 dark:border-white/10 dark:bg-brand-ink-raised/85 dark:text-neutral-200"
           >
-            <svg
-              class="h-5 w-5"
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M10 4v12M5 11l5 5 5-5" />
-            </svg>
+            <.line_icon name={:arrow_down} class="h-5 w-5" weight="2.16" />
           </button>
           {render_slot(@foot)}
         </div>

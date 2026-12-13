@@ -25,7 +25,10 @@ defmodule LoopyardWeb.UI do
     doc: "drawn small in a line of text; still 44px to a finger"
 
   attr :id, :string, default: nil
-  attr :rest, :global, doc: "a declaration for the native app, such as `data-shell`"
+
+  attr :rest, :global,
+    include: ~w(download target rel),
+    doc: "a declaration for the native app, such as `data-shell`"
 
   @doc "A link that is a sign alone."
   def icon_link(assigns) do
@@ -38,11 +41,16 @@ defmodule LoopyardWeb.UI do
       title={@label}
       aria-label={@label}
       {@rest}
-      class={[
-        "focus-ring inline-flex flex-none items-center justify-center",
-        hover_class(),
-        if(@small, do: ["tap-target h-6 w-6 rounded-md", quiet_class()], else: "h-11 w-11 rounded-lg")
-      ]}
+      class={
+        if(@small,
+          do: [
+            "focus-ring tap-target inline-flex h-6 w-6 flex-none items-center justify-center rounded-md",
+            hover_class(),
+            quiet_class()
+          ],
+          else: icon_button_class()
+        )
+      }
     >
       <.line_icon
         name={@icon}
@@ -52,6 +60,30 @@ defmodule LoopyardWeb.UI do
     </.link>
     """
   end
+
+  attr :label, :string, required: true, doc: "what it does, for a reader who cannot see the sign"
+  attr :icon, :atom, required: true, doc: "a `line_icon`"
+  attr :type, :string, default: "button"
+  attr :rest, :global, include: ~w(form name value disabled)
+
+  @doc "A button that is a sign alone: as `icon_link` is, for something done here."
+  def icon_button(assigns) do
+    ~H"""
+    <button type={@type} title={@label} aria-label={@label} class={icon_button_class()} {@rest}>
+      <.line_icon name={@icon} class="h-6 w-6" weight="1.7" />
+    </button>
+    """
+  end
+
+  @doc """
+  A sign alone, to tap: a fingertip's square, shaded only when pointed at.
+  Every one (a link, a button, the gear) is this.
+  """
+  def icon_button_class,
+    do: [
+      "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg",
+      hover_class()
+    ]
 
   attr :name, :string, required: true
   attr :href, :string, default: nil, doc: "where it opens, when it can be opened"
@@ -265,44 +297,6 @@ defmodule LoopyardWeb.UI do
   def actions(assigns) do
     ~H"""
     <div class="flex items-center gap-2">{render_slot(@inner_block)}</div>
-    """
-  end
-
-  attr :class, :string, default: nil
-
-  @doc """
-  The way to Aural, a sound to work to (`packages/aural`), in a tab of its
-  own so it plays on whatever is done here. Nothing is drawn when the
-  package is not there.
-  """
-  def aural_link(assigns) do
-    ~H"""
-    <a
-      :if={Code.ensure_loaded?(Aural.Plug)}
-      href="/aural"
-      target="_blank"
-      rel="noopener"
-      title="Aural: a sound to work to, in its own tab"
-      aria-label="Aural: a sound to work to"
-      class={[
-        "focus-ring tap-target inline-flex items-center justify-center rounded-lg",
-        quiet_class(),
-        hover_class(),
-        @class
-      ]}
-    >
-      <svg
-        class="h-4 w-4"
-        viewBox="0 0 20 20"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.75"
-        stroke-linecap="round"
-        aria-hidden="true"
-      >
-        <path d="M3 8.5v3M6.5 5.5v9M10 3v14M13.5 6.5v7M17 8.5v3" />
-      </svg>
-    </a>
     """
   end
 
