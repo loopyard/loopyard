@@ -207,6 +207,34 @@ defmodule LoopyardWeb.UI do
     """
   end
 
+  attr :id, :string, default: nil
+
+  attr :title, :string,
+    default: nil,
+    doc: "what this part is for, or nothing when what is in it says"
+
+  attr :class, :any, default: nil
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  @doc """
+  A part of a page set apart by a rule over it: something that stands on its
+  own (turning a thing off, removing someone, a subscription), said in a
+  heading and a sentence, with what can be done about it.
+  """
+  def ruled(assigns) do
+    ~H"""
+    <section
+      id={@id}
+      class={["border-t border-black/10 pt-6 dark:border-white/10", @class]}
+      {@rest}
+    >
+      <h2 :if={@title} class="text-body font-semibold">{@title}</h2>
+      {render_slot(@inner_block)}
+    </section>
+    """
+  end
+
   attr :label, :string, default: nil, doc: "none for a group that needs no name"
   attr :id, :string, default: nil
   attr :class, :any, default: nil, doc: "where it shows, when not everywhere"
@@ -411,7 +439,8 @@ defmodule LoopyardWeb.UI do
   attr :class, :any, default: nil, doc: "where it sits: padding only"
 
   attr :rest, :global,
-    include: ~w(placeholder autocomplete maxlength required readonly form phx-debounce aria-label)
+    include:
+      ~w(placeholder autocomplete maxlength required readonly form phx-debounce aria-label autofocus)
 
   @doc "A box to type in. Every one on every page is this."
   def input(assigns) do

@@ -136,12 +136,12 @@ defmodule LoopyardWeb.PersonLive do
           </.rows>
         </.section>
 
-        <section
+        <.ruled
           :if={@owner? and not @mine?}
           id="remove-person"
-          class="mx-3 mt-10 border-t border-black/10 pt-6 dark:border-white/10"
+          title={"Remove " <> @shown.name}
+          class="mx-3 mt-10"
         >
-          <p class="text-body font-semibold">Remove {@shown.name}</p>
           <p class={["pt-1 text-meta", quiet_class()]}>
             Signs out every device of theirs at once. They need a new invitation to come back.
           </p>
@@ -153,7 +153,7 @@ defmodule LoopyardWeb.PersonLive do
           >
             Remove {@shown.name}
           </.button>
-        </section>
+        </.ruled>
       </div>
     </.shell>
     """

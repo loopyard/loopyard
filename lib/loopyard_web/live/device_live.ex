@@ -110,14 +110,13 @@ defmodule LoopyardWeb.DeviceLive do
           phx-submit="save"
           class="flex flex-wrap gap-3 px-3 pt-6"
         >
-          <input
-            type="text"
+          <.input
             name="name"
             value={@shown.name}
             maxlength="40"
             autofocus
             aria-label="Name"
-            class="focus-ring min-w-0 flex-1 rounded-lg border border-black/15 bg-transparent px-3 py-2 text-body dark:border-white/15"
+            class="min-w-0 flex-1"
           />
           <.button type="submit" kind={:primary}>Save</.button>
           <.button type="button" kind={:plain} phx-click="keep">Cancel</.button>

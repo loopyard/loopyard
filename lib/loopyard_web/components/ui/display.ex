@@ -688,7 +688,13 @@ defmodule LoopyardWeb.UI.Display do
 
   attr :id, :string, default: nil
   attr :title, :string, required: true, doc: "what is not here yet, plainly"
+
+  attr :small, :boolean,
+    default: false,
+    doc: "in a narrow column (the agents): the column's own sizes"
+
   slot :inner_block, required: true, doc: "what this place is for, in a sentence or two"
+  slot :picture, doc: "what will be here, drawn: the whole of it is then centred under it"
   slot :try, doc: "words to say to an agent that would put something here"
   slot :action, doc: "the one next step, as a button or link"
 
@@ -699,16 +705,51 @@ defmodule LoopyardWeb.UI.Display do
   """
   def empty(assigns) do
     ~H"""
-    <div id={@id} data-empty class="max-w-xl px-3 py-6">
-      <h2 class="text-lead font-semibold">{@title}</h2>
-      <div class={["pt-2 text-body", quiet_class()]}>{render_slot(@inner_block)}</div>
+    <div
+      id={@id}
+      data-empty
+      class={[
+        "px-3",
+        cond do
+          @picture != [] -> "mx-auto flex max-w-md flex-col items-center pt-6 text-center"
+          @small -> "pt-6"
+          true -> "max-w-xl py-6"
+        end
+      ]}
+    >
+      <div :if={@picture != []} class="w-full pb-8" aria-hidden="true">{render_slot(@picture)}</div>
+      <h2 class={[
+        "font-semibold",
+        cond do
+          @picture != [] -> "text-title"
+          @small -> "text-body"
+          true -> "text-lead"
+        end
+      ]}>
+        {@title}
+      </h2>
+      <div class={[if(@small, do: "pt-1 text-meta", else: "pt-2 text-body"), quiet_class()]}>
+        {render_slot(@inner_block)}
+      </div>
       <div :if={@try != []} class="pt-5">
         <p class="placard">Try saying to an agent</p>
         <p class={["mt-2 rounded-lg px-4 py-3 text-body", inset_class()]}>
           {render_slot(@try)}
         </p>
       </div>
-      <div :if={@action != []} class="flex flex-wrap gap-2 pt-5">{render_slot(@action)}</div>
+      <div
+        :if={@action != []}
+        class={[
+          "flex flex-wrap gap-2",
+          cond do
+            @picture != [] -> "justify-center pt-6"
+            @small -> "pt-4"
+            true -> "pt-5"
+          end
+        ]}
+      >
+        {render_slot(@action)}
+      </div>
     </div>
     """
   end

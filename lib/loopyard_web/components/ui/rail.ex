@@ -9,7 +9,7 @@ defmodule LoopyardWeb.UI.Rail do
 
   import LoopyardWeb.UI, only: [icon_link: 1, button_class: 1]
 
-  import LoopyardWeb.UI.Display, only: [week_used_share: 1]
+  import LoopyardWeb.UI.Display, only: [week_used_share: 1, empty: 1]
 
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Graph
@@ -250,30 +250,29 @@ defmodule LoopyardWeb.UI.Rail do
   """
   def rail_empty(assigns) do
     ~H"""
-    <div id="rail-empty" class="px-3 pt-6">
-      <p class="text-body font-semibold">No agents yet</p>
-      <p class={["mt-1 text-meta", quiet_class()]}>
-        {if @need == :account,
-          do: "Connect a Claude account, then start an agent on it.",
-          else: "An agent is Claude Code at work in a folder on one of your machines."}
-      </p>
-      <.link
-        :if={@need == :account}
-        navigate="/accounts/new"
-        data-shell="push"
-        class={["mt-4", button_class(:primary)]}
-      >
-        Add an account
-      </.link>
-      <.link
-        :if={@need == :agent}
-        navigate="/agents/new"
-        data-shell="sheet"
-        class={["mt-4", button_class(:primary)]}
-      >
-        Start a new agent
-      </.link>
-    </div>
+    <.empty id="rail-empty" title="No agents yet" small>
+      {if @need == :account,
+        do: "Connect a Claude account, then start an agent on it.",
+        else: "An agent is Claude Code at work in a folder on one of your machines."}
+      <:action>
+        <.link
+          :if={@need == :account}
+          navigate="/accounts/new"
+          data-shell="push"
+          class={button_class(:primary)}
+        >
+          Add an account
+        </.link>
+        <.link
+          :if={@need == :agent}
+          navigate="/agents/new"
+          data-shell="sheet"
+          class={button_class(:primary)}
+        >
+          Start a new agent
+        </.link>
+      </:action>
+    </.empty>
     """
   end
 

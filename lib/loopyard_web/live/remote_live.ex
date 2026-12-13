@@ -441,12 +441,11 @@ defmodule LoopyardWeb.RemoteLive do
         <%!-- Browsers through the relay: off until the owner says. The
         name to ask for is only offered at /remote/browser, for a relay
         that answers to another. --%>
-        <section
+        <.ruled
           :if={@owner? and @stage == :on}
           id="remote-browser"
-          class="border-t border-black/10 pt-6 dark:border-white/10"
+          title="Web browsers"
         >
-          <p class="text-body font-semibold">Web browsers</p>
           <p id="remote-browser-said" class={["pt-1 text-meta", quiet_class()]}>
             {case @browser do
               %{state: :off} ->
@@ -495,28 +494,26 @@ defmodule LoopyardWeb.RemoteLive do
               Turn off web browsers
             </.button>
           </div>
-        </section>
+        </.ruled>
 
-        <section
+        <.ruled
           :if={@owner? and @stage == :on and @store == true and Remote.subscribed?()}
           id="remote-subscription"
-          class="border-t border-black/10 pt-6 dark:border-white/10"
+          title="Your subscription"
         >
-          <p class="text-body font-semibold">Your subscription</p>
           <p class={["pt-1 text-meta", quiet_class()]}>
             Remote access for {@name} is paid through the App Store. Change or cancel it there.
           </p>
           <.button id="remote-manage" class="mt-3" phx-click="manage">Manage subscription</.button>
-        </section>
+        </.ruled>
 
         <%!-- Off again: its own place, said plainly, away from what to do next. --%>
-        <section
+        <.ruled
           :if={@owner? and @stage != :off}
           id="remote-turn-off"
-          class="border-t border-black/10 pt-6 dark:border-white/10"
         >
           <div :if={!@closing}>
-            <p class="text-body font-semibold">Turn off remote access</p>
+            <h2 class="text-body font-semibold">Turn off remote access</h2>
             <p class={["pt-1 text-meta", quiet_class()]}>
               Devices away from {@name}'s network stop reaching it. On its own network nothing changes.
             </p>
@@ -559,7 +556,7 @@ defmodule LoopyardWeb.RemoteLive do
               </.button>
             </div>
           </form>
-        </section>
+        </.ruled>
       </div>
     </.shell>
     """
