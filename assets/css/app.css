@@ -20,6 +20,12 @@
   --t-hero: 24px;
   /* The name a page is: Home's, this Loopyard's. */
   --t-display: 30px;
+  /* The spacing scale: a minor space between things of one kind (an agent
+   * and the next), a major one between kinds (the badge and the list under
+   * it, one group and the next). Classes `gap-minor`, `mt-major` and so on
+   * (tailwind.config.js); ui-rhythm says which to use where. */
+  --space-minor: 4px;
+  --space-major: 24px;
 }
 
 @media (min-width: 768px) {

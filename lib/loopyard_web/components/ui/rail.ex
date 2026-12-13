@@ -196,8 +196,8 @@ defmodule LoopyardWeb.UI.Rail do
   def rail_head(assigns) do
     ~H"""
     <div class={[
-      "flex flex-none items-center gap-2 pl-3 pr-1",
-      if(@switcher, do: "h-14", else: "mt-7 h-9")
+      "mb-minor mt-major flex flex-none items-center gap-2 pl-3 pr-1",
+      if(@switcher, do: "h-11", else: "h-9")
     ]}>
       <div class="min-w-0 flex-1">{render_slot(@inner_block)}</div>
       <.icon_link
@@ -261,7 +261,7 @@ defmodule LoopyardWeb.UI.Rail do
     ~H"""
     <%!-- A heading belongs to the agents under it: close to them, with more
     room above it than between it and its first agent. --%>
-    <section :for={{group, agents} <- @sections} class="pt-6 first:pt-0">
+    <section :for={{group, agents} <- @sections} class="pt-major first-of-type:pt-minor">
       <%!-- No heading over a list without one (by status): its rows say it. --%>
       <.list_head :if={@add or group != ""} label={if @add and group == "", do: "Agents", else: group}>
         <:action :if={@add}>
@@ -278,7 +278,7 @@ defmodule LoopyardWeb.UI.Rail do
           />
         </:action>
       </.list_head>
-      <ul class="space-y-px">
+      <ul class="space-y-minor">
         <li :for={agent <- agents}>
           <.agent_row
             agent={agent}
