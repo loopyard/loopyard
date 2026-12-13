@@ -175,12 +175,13 @@ defmodule LoopyardWeb.UI.Rail do
     """
   end
 
-  # The fleet's state in a few words, beside its name: "1 of 6 working",
-  # "6 quiet". Never "needs you": the agents that need a person say so in
+  # The fleet's state in a few words, beside its name: "5 working",
+  # "All quiet". Never "needs you": the agents that need a person say so in
   # their own rows just under it, and the badge says it again only as noise.
-  defp short_headline(%{live: n}, all) when n > 0, do: "#{n} of #{all} working"
+  # How many are working, not out of how many: the total says nothing.
+  defp short_headline(%{live: n}, _all) when n > 0, do: "#{n} working"
   defp short_headline(_counts, 0), do: "No agents yet"
-  defp short_headline(_counts, all), do: "#{all} quiet"
+  defp short_headline(_counts, _all), do: "All quiet"
 
   attr :id, :string, default: "sound"
 
