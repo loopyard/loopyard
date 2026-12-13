@@ -2,6 +2,9 @@ defmodule LoopyardWeb.RunnerSocket do
   @moduledoc """
   The mothership's end of a runner's connection.
 
+  The runner on Loopyard's own machine is linked through a Unix socket
+  instead (`Loopyard.RunnerLink`); this is for runners elsewhere.
+
   A runner dials `/runner/websocket` with its machine's join token in the
   `x-loopyard-token` header; without a known token the connection is refused
   before any frame is read. After that each binary frame is one
@@ -11,7 +14,7 @@ defmodule LoopyardWeb.RunnerSocket do
   """
   @behaviour Phoenix.Socket.Transport
 
-  alias Loopyard.{Agents, Machines, Wire}
+  alias Loopyard.{Machines, Wire}
 
   @impl true
   def child_spec(_opts), do: :ignore
@@ -56,23 +59,8 @@ defmodule LoopyardWeb.RunnerSocket do
   # Nothing is accepted from a runner that has not said hello.
   defp receive_term(_term, %{attached: false} = state), do: {:ok, state}
 
-  defp receive_term(port, state) when elem(port, 0) in [:ports, :port_opened, :port_closed] do
-    Loopyard.Ports.from_runner(state.machine, port)
-    {:ok, state}
-  end
-
-  defp receive_term(tunnel, state) when elem(tunnel, 0) in [:tcp_data, :tcp_ack, :tcp_close] do
-    Loopyard.Ports.tunnel(state.machine, tunnel)
-    {:ok, state}
-  end
-
-  defp receive_term({:vitals, report}, state) do
-    Machines.vitals(state.machine, report)
-    {:ok, state}
-  end
-
   defp receive_term(message, state) do
-    Agents.from_runner(state.machine, message)
+    Loopyard.RunnerLink.deliver(state.machine, message)
     {:ok, state}
   end
 

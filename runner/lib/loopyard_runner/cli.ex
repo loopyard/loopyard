@@ -29,7 +29,8 @@ defmodule LoopyardRunner.CLI do
     path: :keep,
     name: :string,
     home: :string,
-    token_file: :string
+    token_file: :string,
+    socket: :string
   ]
 
   @usage """
@@ -49,6 +50,9 @@ defmodule LoopyardRunner.CLI do
     --name NAME        what the server calls this machine (default: its host name)
     --home DIR         where the runner keeps its files (default: ~/.loopyard-runner)
     --token-file FILE  read the join token from FILE instead of asking for it
+    --socket FILE      a server on this machine: reach it through this socket
+                       file (Hermetic, `Loopyard.Wire.Contract`) instead of
+                       --url. Loopyard passes it to the runner it starts itself.
   """
 
   def usage, do: @usage
@@ -137,6 +141,7 @@ defmodule LoopyardRunner.CLI do
         url: opts[:url],
         pin: pin,
         token: token,
+        socket: opts[:socket],
         machine: opts[:name] || to_string(host)
       )
     end

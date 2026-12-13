@@ -6,6 +6,13 @@ defmodule LoopyardRunner.Link do
   needs a way in), presents its join token, and then both sides exchange
   `Loopyard.Wire` terms, one per binary WebSocket frame.
 
+  A mothership on the same machine is reached instead through a Unix socket
+  (`socket:`), with Hermetic: the same terms, as `Loopyard.Wire.Contract`,
+  in a folder only this user can open, the join token proven as the shared
+  secret without being sent. Hermetic keeps that link up (heartbeats,
+  reconnects); this module only acts on what arrives, as it does for the
+  WebSocket.
+
   Off loopback the link is TLS, and the mothership is known by its key
   (`Loopyard.Pin`): the key it proved it holds in the handshake is checked
   against the pin before the join token is sent, so a token never goes to a
@@ -22,6 +29,7 @@ defmodule LoopyardRunner.Link do
   require Logger
 
   alias Loopyard.Wire
+  alias LoopyardRunner.Link.Router
   alias LoopyardRunner.{Files, OS, Peek, Ports, Proc, Procs}
 
   @ping_ms 15_000
@@ -32,6 +40,8 @@ defmodule LoopyardRunner.Link do
   @backoff_max 10_000
   # A link that has held this long is taken to be a good one.
   @steady_ms 10_000
+  # A file a person attached is one message (up to 40 MB) over the socket.
+  @max_frame 67_108_864
 
   def start_link(opts) do
     {name, opts} = Keyword.pop(opts, :name, __MODULE__)
@@ -53,6 +63,9 @@ defmodule LoopyardRunner.Link do
       token: Keyword.fetch!(opts, :token),
       pin: Keyword.get(opts, :pin),
       machine: Keyword.fetch!(opts, :machine),
+      socket: Keyword.get(opts, :socket),
+      peer: nil,
+      up: false,
       facts: facts(),
       conn: nil,
       ref: nil,
@@ -73,13 +86,33 @@ defmodule LoopyardRunner.Link do
   end
 
   @impl true
-  def handle_call(:up?, _from, state), do: {:reply, state.ws != nil, state}
+  def handle_call(:up?, _from, state), do: {:reply, state.ws != nil or state.up, state}
+
+  @doc false
+  # What arrived over Hermetic, from `LoopyardRunner.Link.Router`.
+  def arrived(term, _peer), do: GenServer.cast(__MODULE__, {:arrived, term})
 
   @impl true
-  def handle_cast({:push, _term}, %{ws: nil} = state), do: {:noreply, state}
   def handle_cast({:push, term}, state), do: {:noreply, send_term(state, term)}
+  def handle_cast({:arrived, term}, state), do: {:noreply, act(term, state)}
 
   @impl true
+  def handle_info(:connect, %{socket: path, peer: nil} = state) when is_binary(path),
+    do: {:noreply, dial(state)}
+
+  def handle_info(:connect, %{socket: path} = state) when is_binary(path), do: {:noreply, state}
+
+  def handle_info({:hermetic, peer, :up}, %{peer: peer} = state),
+    do: {:noreply, attached(%{state | up: true}, state.socket)}
+
+  def handle_info({:hermetic, peer, :down}, %{peer: peer, up: true} = state) do
+    Logger.warning("runner: link down (the socket closed); processes keep running")
+    Ports.link_down()
+    {:noreply, %{state | up: false}}
+  end
+
+  def handle_info({:hermetic, _peer, _status}, state), do: {:noreply, state}
+
   def handle_info(:connect, %{conn: nil} = state), do: {:noreply, connect(state)}
   def handle_info(:connect, state), do: {:noreply, state}
 
@@ -109,6 +142,26 @@ defmodule LoopyardRunner.Link do
   end
 
   # --- connecting ---
+
+  # Hermetic dials, and dials again whenever the link drops; this hears
+  # about it through `monitor`.
+  defp dial(state) do
+    {:ok, peer} =
+      Hermetic.connect(
+        transport: :local,
+        path: state.socket,
+        secret: state.token,
+        contracts: [Loopyard.Wire.Contract],
+        router: Router,
+        hello: %{machine: state.machine},
+        max_frame: @max_frame,
+        max_casts: 50_000,
+        backoff: {@backoff_min, @backoff_max}
+      )
+
+    :ok = Hermetic.monitor(peer)
+    %{state | peer: peer}
+  end
 
   defp connect(state) do
     %URI{host: host, port: port, scheme: scheme, path: path} = state.uri
@@ -163,22 +216,7 @@ defmodule LoopyardRunner.Link do
   defp response({:done, ref}, %{ref: ref, ws: nil} = state) do
     case Mint.WebSocket.new(state.conn, ref, state.status, state.headers) do
       {:ok, conn, ws} ->
-        Logger.info(
-          "runner: attached to #{state.uri.host}:#{state.uri.port} as #{state.machine}" <>
-            if(roots = LoopyardRunner.roots(),
-              do: "; agents may be started in #{Enum.join(roots, ", ")}",
-              else: ""
-            )
-        )
-
-        %{state | conn: conn, ws: ws, heard_at: now(), up_at: now(), said: nil}
-        |> send_term({:hello, state.machine, Wire.version(), Procs.rows(), state.facts})
-        # The ports open now, for a mothership that has just started or that
-        # missed what was said while the link was down.
-        |> send_term({:ports, Ports.rows()})
-        # Proposals still waiting for the person, for a mothership that has
-        # just started (it keeps none) or missed one while the link was down.
-        |> then(&Enum.reduce(Ports.proposals(), &1, fn p, st -> send_term(st, p) end))
+        attached(%{state | conn: conn, ws: ws}, "#{state.uri.host}:#{state.uri.port}")
 
       {:error, conn, _reason} ->
         retry(%{state | conn: conn}, refused(state.status))
@@ -193,6 +231,25 @@ defmodule LoopyardRunner.Link do
   end
 
   defp response(_other, state), do: state
+
+  defp attached(state, where) do
+    Logger.info(
+      "runner: attached to #{where} as #{state.machine}" <>
+        if(roots = LoopyardRunner.roots(),
+          do: "; agents may be started in #{Enum.join(roots, ", ")}",
+          else: ""
+        )
+    )
+
+    %{state | heard_at: now(), up_at: now(), said: nil}
+    |> send_term({:hello, state.machine, Wire.version(), Procs.rows(), state.facts})
+    # The ports open now, for a mothership that has just started or that
+    # missed what was said while the link was down.
+    |> send_term({:ports, Ports.rows()})
+    # Proposals still waiting for the person, for a mothership that has
+    # just started (it keeps none) or missed one while the link was down.
+    |> then(&Enum.reduce(Ports.proposals(), &1, fn p, st -> send_term(st, p) end))
+  end
 
   defp refused(401), do: "the mothership refused this runner's join token"
   defp refused(403), do: "the mothership refused this runner's join token"
@@ -293,6 +350,15 @@ defmodule LoopyardRunner.Link do
   defp gone(_ok, _id, state), do: state
 
   # --- frames out ---
+
+  # Over Hermetic while it is up; dropped while it is down, as below.
+  defp send_term(%{peer: peer, up: up} = state, term) when peer != nil do
+    with true <- up, {:error, reason} <- Hermetic.cast(peer, term) do
+      Logger.warning("runner: could not send #{elem(term, 0)}: #{inspect(reason)}")
+    end
+
+    state
+  end
 
   defp send_term(state, term), do: send_frame(state, {:binary, Wire.encode(term)})
 

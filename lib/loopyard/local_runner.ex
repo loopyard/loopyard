@@ -7,6 +7,9 @@ defmodule Loopyard.LocalRunner do
   running; when the mothership comes back the runner reattaches by itself.
   This module only starts one when none is attached and none is alive.
 
+  It reaches this server through a Unix socket (`Loopyard.RunnerLink`),
+  not the network.
+
   From the packed program the runner is that same program, run as
   `loopyard runner start`. From a checkout it is `mix runner` in `runner/`.
   """
@@ -87,6 +90,8 @@ defmodule Loopyard.LocalRunner do
       "http://127.0.0.1:#{Application.fetch_env!(:loopyard, :port)}",
       "--token-file",
       Machines.local_token_file(),
+      "--socket",
+      Loopyard.RunnerLink.path(),
       "--name",
       machine.name,
       "--home",

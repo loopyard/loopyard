@@ -3,7 +3,9 @@ defmodule Loopyard.Wire do
   Everything a mothership and a runner say to each other.
 
   Messages are plain Elixir terms, one per WebSocket frame, serialized with
-  Erlang's external term format. This module is the whole vocabulary: a term
+  Erlang's external term format. The runner on Loopyard's own machine
+  carries the same terms over a Unix socket with Hermetic instead
+  (`Loopyard.Wire.Contract`, which describes each of them). This module is the whole vocabulary: a term
   that is not listed here is refused on decode, so neither side can be made to
   act on a shape it does not know.
 

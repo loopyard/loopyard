@@ -629,7 +629,9 @@ defmodule Loopyard.Application do
   end
 
   defp local_runner do
-    if Application.get_env(:loopyard, :local_runner), do: [Loopyard.LocalRunner], else: []
+    if Application.get_env(:loopyard, :local_runner),
+      do: [Loopyard.RunnerLink, Loopyard.LocalRunner],
+      else: []
   end
 
   @impl true
