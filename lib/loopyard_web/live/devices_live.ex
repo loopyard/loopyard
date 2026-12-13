@@ -37,6 +37,7 @@ defmodule LoopyardWeb.DevicesLive do
   def render(assigns) do
     ~H"""
     <.shell
+      panes={assigns[:panes] == true}
       active={:devices}
       socket={@socket}
       me={assigns[:me]}

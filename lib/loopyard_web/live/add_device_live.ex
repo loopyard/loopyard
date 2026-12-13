@@ -272,6 +272,7 @@ defmodule LoopyardWeb.AddDeviceLive do
 
     ~H"""
     <.shell
+      panes={assigns[:panes] == true}
       active={:devices}
       socket={@socket}
       me={assigns[:me]}

@@ -51,7 +51,15 @@ defmodule LoopyardWeb.PortsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <.shell active={:ports} socket={@socket} me={assigns[:me]} flash={@flash} title="Ports" tabs>
+    <.shell
+      panes={assigns[:panes] == true}
+      active={:ports}
+      socket={@socket}
+      me={assigns[:me]}
+      flash={@flash}
+      title="Ports"
+      tabs
+    >
       <:sub :if={@ports != []}>
         <.note class="pt-1">
           Each opens an agent's dev server through Loopyard, from wherever this page opens.

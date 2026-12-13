@@ -91,7 +91,15 @@ defmodule LoopyardWeb.PeopleLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <.shell active={:people} socket={@socket} me={assigns[:me]} flash={@flash} title="People" tabs>
+    <.shell
+      panes={assigns[:panes] == true}
+      active={:people}
+      socket={@socket}
+      me={assigns[:me]}
+      flash={@flash}
+      title="People"
+      tabs
+    >
       <%!-- Everyone who can use this Loopyard, you first. Each opens to
       their devices. --%>
       <.section id="people-list" label="Everyone">

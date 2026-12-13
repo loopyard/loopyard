@@ -67,7 +67,15 @@ defmodule LoopyardWeb.FleetLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <.shell active={:fleet} socket={@socket} me={assigns[:me]} flash={@flash} title="Inference" tabs>
+    <.shell
+      panes={assigns[:panes] == true}
+      active={:fleet}
+      socket={@socket}
+      me={assigns[:me]}
+      flash={@flash}
+      title="Inference"
+      tabs
+    >
       <.fleet_figures id="fleet-figures" fleet={@fleet} />
 
       <.section id="fleet-agents" label="Agents">

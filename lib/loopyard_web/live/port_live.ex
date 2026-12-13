@@ -104,6 +104,7 @@ defmodule LoopyardWeb.PortLive do
 
     ~H"""
     <.shell
+      panes={assigns[:panes] == true}
       active={:ports}
       socket={@socket}
       me={assigns[:me]}

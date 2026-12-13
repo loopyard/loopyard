@@ -135,6 +135,7 @@ defmodule LoopyardWeb.AccountLive do
   def render(assigns) do
     ~H"""
     <.shell
+      panes={assigns[:panes] == true}
       active={:accounts}
       socket={@socket}
       me={assigns[:me]}

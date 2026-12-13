@@ -62,6 +62,7 @@ defmodule LoopyardWeb.ProcessLive do
   def render(%{row: nil} = assigns) do
     ~H"""
     <.shell
+      panes={assigns[:panes] == true}
       active={:agents}
       socket={@socket}
       me={assigns[:me]}
@@ -81,6 +82,7 @@ defmodule LoopyardWeb.ProcessLive do
 
     ~H"""
     <.shell
+      panes={assigns[:panes] == true}
       active={:agents}
       socket={@socket}
       me={assigns[:me]}

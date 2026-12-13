@@ -259,6 +259,7 @@ defmodule LoopyardWeb.RemoteLive do
 
     ~H"""
     <.shell
+      panes={assigns[:panes] == true}
       active={:settings}
       socket={@socket}
       me={assigns[:me]}

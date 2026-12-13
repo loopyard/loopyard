@@ -285,6 +285,7 @@ defmodule LoopyardWeb.MachinesLive do
 
     ~H"""
     <.shell
+      panes={assigns[:panes] == true}
       active={:machines}
       socket={@socket}
       me={assigns[:me]}
@@ -457,6 +458,7 @@ defmodule LoopyardWeb.MachinesLive do
   def render(%{live_action: :new} = assigns) do
     ~H"""
     <.shell
+      panes={assigns[:panes] == true}
       active={:machines}
       socket={@socket}
       me={assigns[:me]}
@@ -502,7 +504,15 @@ defmodule LoopyardWeb.MachinesLive do
 
   def render(assigns) do
     ~H"""
-    <.shell active={:machines} socket={@socket} me={assigns[:me]} flash={@flash} title="Machines" tabs>
+    <.shell
+      panes={assigns[:panes] == true}
+      active={:machines}
+      socket={@socket}
+      me={assigns[:me]}
+      flash={@flash}
+      title="Machines"
+      tabs
+    >
       <:action>
         <.link navigate={~p"/machines/new"} class={button_class(:primary)}>Add a machine</.link>
       </:action>

@@ -1,0 +1,761 @@
+defmodule LoopyardWeb.UI.Frame do
+  @moduledoc """
+  The frames a page is drawn in, and nothing else: the columns, the bar over
+  the middle, the places' tabs, sheets.
+
+  Loopyard is three columns: the agents on the left, the page in the middle,
+  the details of what the page is about on the right. In the app the
+  operating system owns them: each column is its own web view in a native
+  split (`data-shell-pane`), and the bar over the middle is native
+  (`data-shell-chrome`). In a browser the frame draws the same three columns
+  itself, from a phone's width to a desktop's.
+
+  So only this module knows about columns, bars, panes and sheets, and says
+  what the app takes over (`data-shell-*`). What fills a frame (rows,
+  tiles, figures) knows nothing of where it is drawn.
+  """
+  use Phoenix.Component
+
+  import LoopyardWeb.UI, only: [icon_link: 1, flash_line: 1, glass_class: 0]
+  import LoopyardWeb.UI.Display, only: [line_icon: 1, gear_icon: 1]
+  import LoopyardWeb.UI.Look
+
+  # --- page chrome ---
+
+  attr :active, :atom, required: true
+  attr :socket, :any, required: true
+  attr :me, :any, default: nil, doc: "the name this browser goes by"
+  attr :flash, :map, default: %{}
+  attr :narrow, :boolean, default: false, doc: "a form: lines no longer than reading width"
+
+  attr :centered, :boolean,
+    default: false,
+    doc: "a step of setting up: the form sits in the middle of a wide screen"
+
+  attr :title, :string, default: nil, doc: "the page's heading"
+
+  attr :hero, :boolean,
+    default: false,
+    doc: "the title is the name of the one thing the page is about"
+
+  attr :display, :boolean,
+    default: false,
+    doc: "the title is the page's identity, at the largest size: Home, named for this Loopyard"
+
+  attr :back, :any, default: nil, doc: "the page this one is inside, for the ‹ above the title"
+  attr :back_label, :string, default: nil, doc: "that page's name"
+
+  attr :present, :string,
+    default: nil,
+    doc: "how the native app shows this page (`sheet` for every page of a flow it opens as one)"
+
+  attr :home, :boolean, default: false, doc: "this page is where a phone starts from"
+
+  attr :settings, :boolean,
+    default: false,
+    doc: "the gear in a phone's bar, as on the home page, on a page that has a way back"
+
+  attr :list_first, :boolean,
+    default: false,
+    doc:
+      "where a browser starts: on a phone the agents are the page and this page stands down, as the app's sidebar is its start"
+
+  attr :panes, :boolean,
+    default: false,
+    doc: "the app draws the agents as a pane of its own (`Me`): no copy of them here"
+
+  attr :tabs, :boolean,
+    default: false,
+    doc: "one of Home's own pages: the tabs lead it, and the tab in force is its title"
+
+  attr :add, :string,
+    default: nil,
+    doc:
+      "where a new one of what the page lists is made: a plus in a phone's bar and the app's toolbar"
+
+  attr :add_label, :string, default: "New"
+
+  slot :action, doc: "at the end of the title's line"
+  slot :sub, doc: "under the title: what the thing is, in a line or two"
+  slot :inner_block, required: true
+  slot :side, doc: "beside the page on a wide screen, under it otherwise: what is added here"
+
+  @doc """
+  A page of places: the control plane. From a tablet's width up the column
+  of agents is beside it, as beside an agent (`focus`), with the week's ring
+  at its foot; on a wide screen there is an optional column on the right. A phone's home
+  page leads to the places through its settings, and every other page has
+  the way back to it across the top. The page's way back and its title are
+  the frame's; what follows is the page's own.
+  """
+  def shell(assigns) do
+    # A page inside one of Home's places (an account, a machine, a port, a
+    # person) keeps that place's tabs over it, its place's tab in force: a
+    # wide window's way up, as the phone's ‹ is. A sheet keeps none.
+    assigns =
+      assign(assigns,
+        within:
+          !assigns.tabs and is_nil(assigns.present) and is_binary(assigns.back) and
+            Enum.any?(places(), fn {_key, _label, to, _} -> to == assigns.back end)
+      )
+
+    ~H"""
+    <div class="flex h-page" data-shell-present={@present}>
+      <%!-- The agents, and the week's ring at the foot, on these pages too
+      (from a tablet's width up): without them Home seemed to be a dead end
+      in the app, with no way back to an agent and no usage. A sheet has
+      none. --%>
+      <%!-- In a browser the start is the agents (`list_first`): on a phone
+      the column is the whole page and Home is one step in, from its top. --%>
+      <.agents_column
+        :if={@present != "sheet"}
+        socket={@socket}
+        me={@me}
+        active={@active}
+        first={@list_first}
+        panes={@panes}
+      />
+      <div class={["relative flex min-w-0 flex-1 flex-col", @list_first && "max-md:hidden"]}>
+        <%!-- A phone's bar: Loopyard's name on the home page, with the way
+        to the settings (the places are there); the way up everywhere else.
+        The native app draws its own bar in its place, on every window,
+        titled as the page is, with the plus and the gear as its buttons. --%>
+        <.bar title={@title || "Loopyard"} class="md:hidden">
+          <div class="flex min-h-14 items-center gap-1 px-6">
+            <span :if={@home} class="inline-flex min-h-11 items-center gap-2">
+              <Brand.mark class="h-6 w-6" />
+              <span class="text-lead font-semibold">Loopyard</span>
+            </span>
+            <%!-- Up one: to the place the page is inside (an account to
+            Accounts, a machine to Machines), else Home, which is `/home`:
+            a browser starts on the agents at `/`. --%>
+            <.back_link
+              :if={!@home}
+              to={(is_binary(@back) && @back) || "/home"}
+              label={@back_label || if(is_binary(@back) and @back != "/", do: "Back", else: "Home")}
+              shown
+              mark={(!is_binary(@back) or @back == "/") and !@back_label}
+            />
+            <span class="ml-auto" />
+            <.bar_add :if={@add} to={@add} label={@add_label} />
+            <.link
+              :if={@home or @settings}
+              navigate="/settings"
+              title="Settings"
+              aria-label="Settings"
+              data-shell-item="settings"
+              data-shell-icon="gear"
+              data-shell-label="Settings"
+              class={[
+                "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg",
+                hover_class()
+              ]}
+            >
+              <.gear_icon class="h-6 w-6" />
+            </.link>
+          </div>
+        </.bar>
+        <div class="pt-bar wide-pt-safe min-h-0 flex-1 overflow-y-auto overscroll-contain pb-bar xl:flex xl:overflow-hidden">
+          <main class={[
+            "min-w-0 px-3 pb-10 pt-6 md:px-6 xl:flex-1 xl:overflow-y-auto"
+          ]}>
+            <div class={[
+              @narrow && !@centered && "max-w-2xl",
+              @centered && "mx-auto max-w-4xl md:pt-[8vh] xl:[zoom:1.15] min-[2000px]:[zoom:1.4]"
+            ]}>
+              <.flash_line flash={@flash} />
+              <%!-- No link back drawn in the page: it named one place, and was
+              wrong whenever the reader had come from another. The browser's
+              back and the app's own ‹ go where the reader really was. --%>
+              <.place_tabs :if={@tabs or @within} active={@active} me={@me}>
+                {render_slot(@action)}
+              </.place_tabs>
+              <header
+                :if={@title}
+                class={[
+                  "page-head mb-6 px-3",
+                  @tabs && @sub == [] && "md:mb-0"
+                ]}
+              >
+                <%!-- The title takes the room it needs; what can be done sits at the
+                     end of its line, or on a line of its own when there is no room. --%>
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <h1
+                    data-shell-heading
+                    class={[
+                      "min-w-0 grow basis-1/2 break-words font-semibold",
+                      cond do
+                        @display -> "text-display tracking-tight"
+                        @hero -> "text-hero"
+                        true -> "text-title"
+                      end,
+                      @tabs && "md:hidden"
+                    ]}
+                  >
+                    {@title}
+                  </h1>
+                  <div
+                    :if={@action != []}
+                    class={[
+                      "flex shrink-0 gap-2 whitespace-nowrap",
+                      @tabs && "md:hidden"
+                    ]}
+                  >
+                    {render_slot(@action)}
+                  </div>
+                </div>
+                {render_slot(@sub)}
+              </header>
+              <%!-- Its own box, so the first section under the title starts at
+              the title's spacing rather than adding its own. --%>
+              <div>{render_slot(@inner_block)}</div>
+            </div>
+          </main>
+          <aside
+            :if={@side != []}
+            class="px-3 pb-16 xl:w-96 xl:flex-none xl:overflow-y-auto xl:bg-brand-paper-shade xl:pt-6 dark:xl:bg-brand-ink-raised"
+          >
+            {render_slot(@side)}
+          </aside>
+        </div>
+        <.drawer_tab />
+      </div>
+    </div>
+    """
+  end
+
+  attr :me, :any, default: nil
+
+  @doc """
+  You, as your initial. Over the page, not in place of it: the native app
+  shows it as a sheet (in the drawer a plain link would load inside the
+  drawer; a popover hung off a Mac's toolbar title, far from this).
+  """
+  def you(assigns) do
+    ~H"""
+    <a
+      :if={@me}
+      href="/people/me"
+      title={"You are " <> @me <> ". Your devices and name"}
+      class={[face_class(), "focus-ring tap-target", tone_class(:live)]}
+    >
+      <span aria-hidden="true">{String.first(@me)}</span>
+      <span class="sr-only">You are {@me}. Your devices and name</span>
+    </a>
+    """
+  end
+
+  # A person as a round tile with their initial.
+  defp face_class do
+    [
+      "inline-flex h-7 w-7 flex-none items-center justify-center rounded-full text-meta font-semibold uppercase ring-2 ring-brand-paper-shade dark:ring-brand-ink-raised",
+      inset_class()
+    ]
+  end
+
+  attr :active, :atom, required: true
+  attr :me, :any, default: nil
+  slot :inner_block, doc: "at the end of the tabs' line: what the page can do"
+
+  @doc """
+  Home's tabs, from a tablet's width up: the agents at a glance, the fleet,
+  the machines and the ports are one place seen four ways, so they are
+  tabs across its top and the tab in force is the page's title. A phone
+  has the settings for this. Drawn as `segmented` is.
+  """
+  def place_tabs(assigns) do
+    ~H"""
+    <nav
+      aria-label="Home"
+      class="mx-3 mb-6 hidden h-12 items-end gap-5 border-b border-black/10 md:flex dark:border-white/10"
+    >
+      <.link
+        :for={{key, label, to, _} <- places()}
+        navigate={to}
+        aria-current={to_string(@active) == key && "page"}
+        class={[
+          "focus-ring -mb-px inline-flex min-h-9 items-center border-b-2 text-meta font-semibold",
+          if(to_string(@active) == key,
+            do: "border-neutral-900 dark:border-neutral-100",
+            else: [
+              "border-transparent",
+              quiet_class(),
+              "hover:text-neutral-900 dark:hover:text-neutral-100"
+            ]
+          )
+        ]}
+      >
+        {label}
+      </.link>
+      <%!-- The line is one height with or without something at its end, so
+      the tabs stand still from one page to the next. --%>
+      <span class="ml-auto flex items-center gap-3 self-center">
+        {render_slot(@inner_block)}
+        <.you me={@me} />
+      </span>
+    </nav>
+    """
+  end
+
+  @doc """
+  What the native app is told about getting around on a phone: one section,
+  the agents. Its page (`/agents`, the column as a page) is the screen to
+  the left of whatever is open, pulled in from the left edge or by the
+  button the app's bar wears. One tab alone draws no bar.
+  """
+  def drawer_tab(assigns) do
+    ~H"""
+    <nav data-shell-tabs hidden>
+      <a
+        href="/agents"
+        data-shell-tab="agents"
+        data-shell-root="/"
+        data-shell-section="Agents"
+        data-shell-section-icon="sidebar.left"
+        aria-current="page"
+      >
+        Agents
+      </a>
+    </nav>
+    """
+  end
+
+  # Each place: its key, its name, where it is, and its drawing (20 by 20).
+  @places [
+    {"agents", "Home", "/",
+     "M3 4.5A1.5 1.5 0 0 1 4.5 3h3A1.5 1.5 0 0 1 9 4.5v3A1.5 1.5 0 0 1 7.5 9h-3A1.5 1.5 0 0 1 3 7.5v-3Zm8 0A1.5 1.5 0 0 1 12.5 3h3A1.5 1.5 0 0 1 17 4.5v3A1.5 1.5 0 0 1 15.5 9h-3A1.5 1.5 0 0 1 11 7.5v-3Zm-8 8A1.5 1.5 0 0 1 4.5 11h3A1.5 1.5 0 0 1 9 12.5v3A1.5 1.5 0 0 1 7.5 17h-3A1.5 1.5 0 0 1 3 15.5v-3Zm8 0a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-3Z"},
+    {"fleet", "Inference", "/inference",
+     "M3 11a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5Zm5.5-4a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1V7ZM14 4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2Z"},
+    {"accounts", "Accounts", "/accounts",
+     "M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6.5 6.2c0-2.9 2.9-4.7 6.5-4.7s6.5 1.8 6.5 4.7c0 .4-.4.8-.8.8H4.3c-.4 0-.8-.4-.8-.8Z"},
+    {"machines", "Machines", "/machines",
+     "M3.5 4A1.5 1.5 0 0 0 2 5.5v7A1.5 1.5 0 0 0 3.5 14H8v1.5H6.5a.75.75 0 0 0 0 1.5h7a.75.75 0 0 0 0-1.5H12V14h4.5a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 16.5 4h-13Z"},
+    {"ports", "Ports", "/ports",
+     "M8.5 2.75a.75.75 0 0 0-1.5 0V5h-.5A1.5 1.5 0 0 0 5 6.5V9a5 5 0 0 0 4.25 4.94v3.31a.75.75 0 0 0 1.5 0v-3.31A5 5 0 0 0 15 9V6.5A1.5 1.5 0 0 0 13.5 5H13V2.75a.75.75 0 0 0-1.5 0V5h-3V2.75Z"},
+    {"devices", "Devices", "/devices",
+     "M6.5 2h7A1.5 1.5 0 0 1 15 3.5v13a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 5 16.5v-13A1.5 1.5 0 0 1 6.5 2Zm.5 2v11h6V4H7Z"},
+    {"people", "People", "/people",
+     "M7 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.5 1a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM1.6 16.5c0-3 2.4-5 5.4-5s5.4 2 5.4 5c0 .3-.2.5-.5.5H2.1a.5.5 0 0 1-.5-.5Zm12.3.5h4a.5.5 0 0 0 .5-.5c0-2.3-1.7-4-3.9-4-.8 0-1.5.2-2.1.6.9 1 1.5 2.3 1.5 3.9Z"}
+  ]
+
+  @doc "The places, in order: the rail lists them, and a phone's settings page all but the first."
+  def places, do: @places
+
+  # A new agent is asked for over what is open, and goes when it is made;
+  # adding an account, a machine or a device is somewhere to go, pushed
+  # like any other page.
+  defp add_shell("/agents/new" <> _), do: "sheet"
+  defp add_shell(_to), do: "push"
+
+  attr :socket, :any, required: true
+  attr :me, :any, default: nil
+  attr :active, :atom, default: nil
+  attr :current, :string, default: nil
+
+  attr :panes, :boolean,
+    default: false,
+    doc: "the app draws this column as a pane of its own: its copy here stays empty"
+
+  attr :first, :boolean, default: false, doc: "the page a browser starts on: a phone's whole page"
+
+  attr :page, :boolean,
+    default: false,
+    doc:
+      "the column is the whole page (`/agents`): the page the app shows as its sidebar, and a phone's drawer"
+
+  @doc """
+  The agents, the left column. From a tablet's width up it is beside every
+  page; on a phone it is the drawer, a page of its own (`page`).
+  `data-shell-sidebar` tells the native app it is a wide window's sidebar:
+  a link to a row in it stays in place there instead of opening a new
+  screen. `data-shell-pane`: the app's wide window shows the column's own
+  page (`/agents`) in the platform's split, and this copy goes
+  (`html.shell-panes`, app.css).
+  """
+  def agents_column(assigns) do
+    ~H"""
+    <%!-- The column's show and hide, for the native app: its toolbar draws
+    the button and clicks this one (`data-shell-item="sidebar"`). --%>
+    <button
+      :if={!@page}
+      type="button"
+      hidden
+      data-shell-item="sidebar"
+      aria-label="Agents"
+      phx-click={Phoenix.LiveView.JS.toggle_class("rail-folded", to: "html")}
+    ></button>
+    <aside
+      data-shell-sidebar={!@page}
+      data-shell-pane={!@page && "/agents"}
+      data-list-first={@first}
+      class={[
+        "flex-none md:flex md:w-72",
+        column_class(),
+        if(@first or @page, do: "flex w-full", else: "hidden")
+      ]}
+    >
+      <%!-- As wide as the column whatever the column is, and the part that
+      scrolls: the column slides shut around it (app.css). Where the app
+      draws it as a pane the rail's own LiveView is not started a second
+      time. --%>
+      <div
+        :if={!@panes}
+        class={[
+          "flex flex-none flex-col overflow-y-auto overscroll-contain safe-area-top md:w-72",
+          if(@first or @page, do: "w-full", else: "w-72")
+        ]}
+      >
+        {Phoenix.Component.live_render(@socket, LoopyardWeb.RailLive,
+          id: "rail",
+          container: {:div, class: "flex min-h-[calc(100%_+_1px)] flex-none flex-col pb-end"},
+          session: rail_session(assigns)
+        )}
+      </div>
+    </aside>
+    """
+  end
+
+  defp rail_session(%{page: true} = assigns),
+    do: %{"active" => nil, "current" => nil, "me" => assigns.me, "switcher" => true}
+
+  defp rail_session(assigns) do
+    %{
+      "active" => assigns.active && to_string(assigns.active),
+      "current" => assigns.current,
+      "me" => assigns.me,
+      "home" => if(assigns.first, do: "/home", else: "/")
+    }
+  end
+
+  attr :back, :string, default: nil, doc: "where the ‹ goes; none for a page with nowhere back"
+  attr :back_label, :string, default: "Back"
+  attr :title, :string, required: true
+  attr :facts, :any, default: nil
+
+  attr :add, :string,
+    default: nil,
+    doc: "where a new one is made: a plus at the end of the bar, and in the app's toolbar"
+
+  attr :add_label, :string, default: "New"
+
+  attr :wide_add, :string,
+    default: nil,
+    doc: "where a new one is made, from the toolbar of the app's wide window only"
+
+  attr :flash, :map, default: %{}
+  attr :follow, :boolean, default: true, doc: "keep to the newest as it arrives"
+  slot :status, doc: "beside the title"
+  slot :action, doc: "at the end of the bar"
+  slot :cover, doc: "takes the conversation's place, and the foot's, until it is closed"
+  slot :inner_block, required: true
+  slot :foot, doc: "pinned to the bottom"
+
+  attr :drop, :string,
+    default: nil,
+    doc: "an upload's ref: files dropped anywhere in the middle go to it"
+
+  attr :socket, :any, default: nil, doc: "given, the rail is the left column"
+  attr :me, :any, default: nil, doc: "the name this browser goes by"
+  attr :current, :string, default: nil, doc: "the agent this page is about, for the rail"
+
+  attr :panes, :boolean,
+    default: false,
+    doc: "the native app draws the columns as panes: their copies here stay empty"
+
+  attr :present, :string,
+    default: nil,
+    doc:
+      "how the native app shows the page (`data-shell-present`): a `sheet`'s way back closes it; a `push` page a sheet's flow lands on is pushed over the screen beneath"
+
+  slot :side, doc: "a column on the right, on a wide screen: about what is in the middle"
+
+  attr :side_pane, :string,
+    default: nil,
+    doc:
+      "the right column as a page of its own: the app's wide window shows that page in its split instead (`data-shell-pane`)"
+
+  slot :detail,
+    doc: "one thing from the middle, opened: laid over the whole page"
+
+  slot :mark,
+    doc: "before the title: the thing's state as a mark, as its row in the column has it"
+
+  @doc """
+  A page about one thing going on (an agent, a sub-agent): the bar and the
+  foot stay put and only the middle scrolls, keeping to the newest.
+  """
+  def focus(assigns) do
+    ~H"""
+    <%!-- One, two or three columns by width. A phone has the middle only: its
+    way to the left column is the ‹, its way to the right one is the page's
+    own. Each column scrolls by itself; the window never does. --%>
+    <div class="relative flex h-page" data-shell-present={@present}>
+      <.agents_column :if={@socket} socket={@socket} me={@me} current={@current} panes={@panes} />
+      <%!-- The whole column takes a dropped file; only the message box
+      lights up while one is held over it (`[data-dropbox]` in app.css). --%>
+      <div phx-drop-target={@drop} class="relative flex min-w-0 flex-1 flex-col">
+        <%!-- Beside a right column the bar would say again what that column
+        says (the name, the state, what is running), so it stands down there.
+        Three columns: the way back, the title, what is at the end. The outer
+        two are as wide as each other, so the title sits in the middle
+        whatever is beside it. The native app draws its own bar in its place,
+        with the back and what is at the end as its buttons
+        (`data-shell-item`) and the title and facts as its words. --%>
+        <.bar class={@side != [] && "xl:hidden"}>
+          <div class="mx-auto grid min-h-14 max-w-3xl grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] items-center gap-2 px-4 md:px-6">
+            <div class="flex items-center justify-start">
+              <.back_link
+                :if={@back}
+                to={@back}
+                label={@back_label}
+                present={@present}
+                native
+                class={@socket && "md:hidden"}
+              />
+              <%!-- With no way back the mark holds the same column, so the title stays put. --%>
+              <span :if={!@back} class="inline-flex min-h-11 min-w-8 items-center justify-start">
+                <Brand.mark class="h-6 w-6" />
+              </span>
+            </div>
+            <div class="min-w-0 py-1 text-center">
+              <%!-- The state is short and always whole; a long name is what
+              gets cut. --%>
+              <p class="flex items-center justify-center gap-2">
+                <span :if={@mark != []} data-shell-mark class="mr-1 flex-none">
+                  {render_slot(@mark)}
+                </span>
+                <span data-shell-title class="min-w-0 truncate text-body font-semibold">{@title}</span>
+                <span :if={@status != []} class="flex-none">{render_slot(@status)}</span>
+              </p>
+              <%!-- One line, cut short where it runs out: the bar keeps its height. --%>
+              <p :if={@facts} data-shell-subtitle class={["truncate text-meta", quiet_class()]}>
+                {@facts}
+              </p>
+            </div>
+            <div class="flex items-center justify-end gap-1">
+              <.bar_add :if={@add} to={@add} label={@add_label} />
+              <%!-- For the app's wide window alone (`data-shell-toolbar="only"`):
+              the way home, the plus, and the right column's show and hide. --%>
+              <a
+                :if={@wide_add}
+                hidden
+                href="/"
+                data-shell-item="home"
+                data-shell-icon="house"
+                data-shell-label="Home"
+                data-shell-toolbar="only"
+              ></a>
+              <a
+                :if={@wide_add}
+                hidden
+                href={@wide_add}
+                data-shell={add_shell(@wide_add)}
+                data-shell-item="add"
+                data-shell-icon="plus"
+                data-shell-label={@add_label}
+                data-shell-toolbar="only"
+              ></a>
+              <button
+                :if={@side != []}
+                type="button"
+                hidden
+                data-shell-item="inspector"
+                aria-label="Details"
+                phx-click={Phoenix.LiveView.JS.toggle_class("side-flip", to: "html")}
+              ></button>
+              {render_slot(@action)}
+            </div>
+          </div>
+        </.bar>
+        <%!-- What covers the conversation is the whole screen under the bar,
+        scrolling by itself. The conversation and the message box stay in the
+        page, unseen, so what was typed and where it was scrolled to are
+        there when the cover goes. --%>
+        <div
+          :if={@cover != []}
+          id="cover"
+          class={[
+            "pt-bar min-h-0 flex-1 overflow-y-auto overscroll-contain bg-brand-paper-shade pb-safe dark:bg-brand-ink-raised",
+            @side != [] && "xl:!pt-0"
+          ]}
+        >
+          {render_slot(@cover)}
+        </div>
+        <%!-- Only the conversation scrolls; the foot is under it, in the
+        column, not in what scrolls: a message box growing a line makes the
+        conversation a line shorter and moves nothing in it. The reading
+        column ends in one gap (`pb-6`), the same as the one between turns,
+        so whatever is last (an answer, the working line) stands as far
+        from the box as from what came before it. --%>
+        <div
+          id="conversation"
+          phx-hook={@follow && "Scroll"}
+          phx-mounted={@follow && Phoenix.LiveView.JS.ignore_attributes(["data-away", "data-fresh"])}
+          class={[
+            "pt-bar isolate min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
+            @side != [] && "xl:!pt-0",
+            if(@cover == [], do: "flex", else: "hidden")
+          ]}
+        >
+          <div class="mx-auto w-full max-w-3xl flex-1 px-4 pt-4 pb-6 md:px-6">
+            <.flash_line flash={@flash} />
+            {render_slot(@inner_block)}
+          </div>
+        </div>
+        <div :if={@foot != []} class={["relative z-10 flex-none", @cover != [] && "hidden"]}>
+          <%!-- Shown only while the reader is away from the end (the Scroll
+            hook marks the conversation `data-away`): back to the latest. --%>
+          <button
+            :if={@follow}
+            type="button"
+            data-bottom
+            aria-label="Go to the latest"
+            class="focus-ring absolute -top-14 left-1/2 hidden h-11 w-11 -translate-x-1/2 items-center justify-center rounded-full border border-black/10 bg-brand-paper/85 text-neutral-700 shadow-md backdrop-blur-md md:-top-12 md:h-9 md:w-9 dark:border-white/10 dark:bg-brand-ink-raised/85 dark:text-neutral-200"
+          >
+            <svg
+              class="h-5 w-5"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M10 4v12M5 11l5 5 5-5" />
+            </svg>
+          </button>
+          {render_slot(@foot)}
+        </div>
+      </div>
+      <aside
+        :if={@side != [] and @detail == []}
+        data-side
+        data-shell-inspector
+        data-shell-pane={@side_pane}
+        class="hidden w-80 flex-none bg-brand-paper-shade xl:flex dark:bg-brand-ink-raised"
+      >
+        <%!-- As wide as the column whatever the column is, and the part that
+        scrolls: the column slides shut around it (app.css). --%>
+        <div
+          :if={!(@panes and @side_pane)}
+          class="flex w-80 flex-none flex-col overflow-y-auto overscroll-contain safe-area-top"
+        >
+          {render_slot(@side)}
+        </div>
+      </aside>
+      <.drawer_tab :if={@present != "sheet"} />
+      <%!-- Laid over the whole page on every screen: a thing opened to look
+      at takes all the room there is (a picture as large as the window), and
+      closing it is back where you were. It was a narrow right column on a
+      wide screen, where a picture had to be pinched to be seen. --%>
+      <section
+        :if={@detail != []}
+        id="detail"
+        class="absolute inset-0 z-40 flex flex-col overflow-y-auto overscroll-contain bg-brand-paper pb-bar safe-area-top dark:bg-brand-ink"
+      >
+        {render_slot(@detail)}
+      </section>
+    </div>
+    """
+  end
+
+  attr :title, :string, required: true
+  attr :close, :string, required: true, doc: "where the cross leads: what this was opened over"
+
+  @doc """
+  The top of something opened over a page, a switcher say: what it is, and a
+  cross that goes back. As tall as a page's bar, on the column's gutter.
+  """
+  def sheet_head(assigns) do
+    ~H"""
+    <div class="flex h-14 flex-none items-center pl-5 pr-2">
+      <h1 class="min-w-0 flex-1 truncate text-body font-semibold">{@title}</h1>
+      <.icon_link id="close" to={@close} label="Close" icon={:cross} />
+    </div>
+    """
+  end
+
+  # --- the parts every frame is made of ---
+
+  attr :title, :string, default: nil, doc: "the page's title, for the app's own bar"
+  attr :class, :any, default: nil
+  slot :inner_block, required: true
+
+  @doc """
+  The bar over the middle column. It lies over what scrolls (`pt-bar` keeps
+  the start of that clear of it), blurred. The native app draws its own bar
+  in its place (`data-shell-chrome`), on every window.
+  """
+  def bar(assigns) do
+    ~H"""
+    <header
+      data-shell-chrome="header"
+      data-shell-title={@title}
+      class={["absolute inset-x-0 top-0 z-20 safe-area-top", glass_class(), bar_shadow(), @class]}
+    >
+      {render_slot(@inner_block)}
+    </header>
+    """
+  end
+
+  attr :to, :string, required: true
+  attr :label, :string, required: true, doc: "where it goes"
+  attr :shown, :boolean, default: false, doc: "the label is written beside the arrow"
+  attr :mark, :boolean, default: false, doc: "Loopyard's mark beside the arrow: the way is home"
+
+  attr :native, :boolean,
+    default: false,
+    doc: "the app's bar takes it as its own back button (`data-shell-item`)"
+
+  attr :present, :string, default: nil, doc: "a `sheet`'s way back closes it"
+  attr :class, :any, default: nil
+
+  @doc "The way back, at the start of a bar: the same arrow on every page."
+  def back_link(assigns) do
+    ~H"""
+    <.link
+      navigate={@to}
+      data-shell-item={@native && "back"}
+      data-shell-label={@native && @label}
+      data-shell={@present == "sheet" && "dismiss"}
+      aria-label={!@shown && @label}
+      title={!@shown && @label}
+      class={[
+        "focus-ring tap-target inline-flex min-h-11 min-w-8 items-center justify-start gap-2",
+        @shown && "min-w-0",
+        @class
+      ]}
+    >
+      <.line_icon name={:back} class="-ml-1.5 h-6 w-6 flex-none" />
+      <Brand.mark :if={@mark} class="h-6 w-6 flex-none" />
+      <span :if={@shown} class="truncate text-body font-semibold">{@label}</span>
+    </.link>
+    """
+  end
+
+  attr :to, :string, required: true
+  attr :label, :string, required: true
+
+  @doc "A plus at the end of a bar: where a new one of what the page lists is made."
+  def bar_add(assigns) do
+    ~H"""
+    <.icon_link
+      to={@to}
+      label={@label}
+      icon={:plus}
+      data-shell={add_shell(@to)}
+      data-shell-item="add"
+      data-shell-icon="plus"
+      data-shell-label={@label}
+    />
+    """
+  end
+
+  @doc "The shade of a column beside the middle: the agents' and the details'."
+  def column_class, do: "bg-brand-paper-shade dark:bg-brand-ink-raised"
+
+  # A bar across the top casts a soft shadow on what passes under it, so it
+  # reads as lying over the page. One owner, for every top bar.
+  defp bar_shadow, do: "shadow-md shadow-black/5 dark:shadow-black/40"
+end

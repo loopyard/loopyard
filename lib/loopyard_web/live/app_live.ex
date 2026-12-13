@@ -157,6 +157,7 @@ defmodule LoopyardWeb.AppLive do
   def render(assigns) do
     ~H"""
     <.shell
+      panes={assigns[:panes] == true}
       active={:settings}
       socket={@socket}
       me={assigns[:me]}

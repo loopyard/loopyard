@@ -61,6 +61,7 @@ defmodule LoopyardWeb.FilesLive do
   def render(%{agent: nil} = assigns) do
     ~H"""
     <.shell
+      panes={assigns[:panes] == true}
       active={:agents}
       socket={@socket}
       me={assigns[:me]}
@@ -77,6 +78,7 @@ defmodule LoopyardWeb.FilesLive do
   def render(assigns) do
     ~H"""
     <.shell
+      panes={assigns[:panes] == true}
       active={:agents}
       socket={@socket}
       me={assigns[:me]}

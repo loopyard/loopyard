@@ -430,6 +430,7 @@ defmodule LoopyardWeb.AgentsLive do
   def render(%{live_action: :new} = assigns) do
     ~H"""
     <.shell
+      panes={assigns[:panes] == true}
       active={:agents}
       socket={@socket}
       me={assigns[:me]}
@@ -503,6 +504,7 @@ defmodule LoopyardWeb.AgentsLive do
   def render(assigns) do
     ~H"""
     <.shell
+      panes={assigns[:panes] == true}
       active={:agents}
       socket={@socket}
       me={assigns[:me]}

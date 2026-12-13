@@ -71,6 +71,7 @@ defmodule LoopyardWeb.PersonLive do
   def render(assigns) do
     ~H"""
     <.shell
+      panes={assigns[:panes] == true}
       active={:people}
       socket={@socket}
       me={assigns[:me]}

@@ -63,7 +63,14 @@ defmodule LoopyardWeb.SettingsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <.shell active={:settings} socket={@socket} me={assigns[:me]} flash={@flash} title="Settings">
+    <.shell
+      panes={assigns[:panes] == true}
+      active={:settings}
+      socket={@socket}
+      me={assigns[:me]}
+      flash={@flash}
+      title="Settings"
+    >
       <.rows>
         <.row
           :for={{key, name, to, drawing} <- Enum.reject(places(), &(elem(&1, 0) == "agents"))}

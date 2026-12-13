@@ -39,6 +39,7 @@ defmodule LoopyardWeb do
     quote do
       import Phoenix.HTML
       import LoopyardWeb.UI
+      import LoopyardWeb.UI.Frame
       import LoopyardWeb.UI.Look
       import LoopyardWeb.UI.Display
       import LoopyardWeb.UI.Rail
