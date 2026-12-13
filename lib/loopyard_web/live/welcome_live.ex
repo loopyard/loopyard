@@ -170,10 +170,10 @@ defmodule LoopyardWeb.WelcomeLive do
             Open the setup link it printed when it started. Whoever opens it first becomes its owner.
           </p>
         </Flow.head>
-        <.note class="pt-6" small quiet>
+        <.note class="pt-major" small quiet>
           Lost the link? Run this on the computer Loopyard runs on:
         </.note>
-        <.code copy text={Loopyard.CLI.command("open")} class="mt-2" />
+        <.code copy text={Loopyard.CLI.command("open")} class="mt-near" />
       </div>
 
       <div :if={@state == :browser} id="welcome-browser">
@@ -183,7 +183,7 @@ defmodule LoopyardWeb.WelcomeLive do
           </p>
         </Flow.head>
 
-        <div class="flex flex-wrap gap-3 pt-6">
+        <div class="flex flex-wrap gap-mid pt-major">
           <a :if={@open} id="welcome-open" href={@open} class={button_class(:primary)}>
             Open in the Loopyard app
           </a>
@@ -198,7 +198,7 @@ defmodule LoopyardWeb.WelcomeLive do
           </a>
         </div>
 
-        <div :if={@open} class="flex items-center gap-5 pt-8">
+        <div :if={@open} class="flex items-center gap-major pt-major">
           <Flow.qr
             id="welcome-open-qr"
             link={@open}
@@ -210,10 +210,10 @@ defmodule LoopyardWeb.WelcomeLive do
           </p>
         </div>
 
-        <p class={["pt-8 text-body", quiet_class()]}>
+        <p class={["pt-major text-body", quiet_class()]}>
           The first time a device opens this Loopyard, the app asks for a code from <strong class="font-semibold">Add a device</strong>, on a device where you're already signed in. That is how it knows this Loopyard is really yours.
         </p>
-        <.note class="pt-6" small quiet>
+        <.note class="pt-major" small quiet>
           Not yours? There is nothing here for you. You can close this page.
         </.note>
       </div>
@@ -224,8 +224,8 @@ defmodule LoopyardWeb.WelcomeLive do
             This Loopyard lets only so many devices wait to be allowed at once, and that many are waiting now. Nothing is wrong with this device.
           </p>
         </Flow.head>
-        <a href={~p"/welcome"} class={[button_class(:primary), "mt-6 w-full"]}>Try again</a>
-        <.note class="pt-4" small quiet>Were you sent a link? Open that instead.</.note>
+        <a href={~p"/welcome"} class={[button_class(:primary), "mt-major w-full"]}>Try again</a>
+        <.note class="pt-mid" small quiet>Were you sent a link? Open that instead.</.note>
       </div>
 
       <div :if={@state == :expired} id="welcome-expired">
@@ -234,7 +234,7 @@ defmodule LoopyardWeb.WelcomeLive do
             A code works for five minutes. Nobody allowed this device in that time, and nothing was changed.
           </p>
         </Flow.head>
-        <a href={~p"/welcome"} class={[button_class(:primary), "mt-6 w-full"]}>Get a new code</a>
+        <a href={~p"/welcome"} class={[button_class(:primary), "mt-major w-full"]}>Get a new code</a>
       </div>
 
       <div :if={@state == :refused} id="welcome-refused">
@@ -246,7 +246,7 @@ defmodule LoopyardWeb.WelcomeLive do
             If that was a mistake, ask again, and check the new code against this screen before allowing it.
           </p>
         </Flow.head>
-        <a href={~p"/welcome"} class={[button_class(:primary), "mt-6 w-full"]}>Ask again</a>
+        <a href={~p"/welcome"} class={[button_class(:primary), "mt-major w-full"]}>Ask again</a>
       </div>
 
       <%!-- Asked for from Add a device, by its link or by the app: it is
@@ -265,7 +265,7 @@ defmodule LoopyardWeb.WelcomeLive do
           </p>
         </Flow.head>
         <.digits digits={@digits} />
-        <.note class="pt-2" small quiet>This device signs in by itself once it's allowed.</.note>
+        <.note class="pt-near" small quiet>This device signs in by itself once it's allowed.</.note>
         <%!-- Allowed: the one-time link this page was given is used at once. --%>
         <form
           :if={@paired}
@@ -287,25 +287,25 @@ defmodule LoopyardWeb.WelcomeLive do
         <Flow.head :if={!@signed_out} title="Sign in to Loopyard" />
 
         <%!-- On the computer Loopyard runs on: the command, as it is to be pasted. --%>
-        <div :if={@here?} id="welcome-here" class="pt-6">
+        <div :if={@here?} id="welcome-here" class="pt-major">
           <p class="text-body">
             You're on the computer Loopyard runs on. Paste this into Terminal. It opens Loopyard here, signed in.
           </p>
-          <.code copy text={Loopyard.CLI.command("open")} class="mt-3" />
+          <.code copy text={Loopyard.CLI.command("open")} class="mt-mid" />
         </div>
 
         <%!-- The code: for someone signed in on another device to type. --%>
-        <div id="welcome-allow" class={if(@here?, do: "pt-10", else: "pt-6")}>
+        <div id="welcome-allow" class={if(@here?, do: "pt-apart", else: "pt-major")}>
           <p class="text-body">
             {if @here?,
               do: "Or, on a device where you're signed in,",
               else: "On a device where you're signed in,"} open <strong>Add a device</strong>, choose <strong>Enter a code</strong>, and type this one:
           </p>
           <.digits digits={@digits} />
-          <.note class="pt-2" small quiet>This device signs in by itself once it's allowed.</.note>
+          <.note class="pt-near" small quiet>This device signs in by itself once it's allowed.</.note>
         </div>
 
-        <.note :if={!@here?} class="pt-10" small quiet>
+        <.note :if={!@here?} class="pt-apart" small quiet>
           Were you sent a link? Open that instead. Someone else's Loopyard? Read them the code.
         </.note>
       </div>
@@ -320,7 +320,7 @@ defmodule LoopyardWeb.WelcomeLive do
     ~H"""
     <p
       id="welcome-digits"
-      class="literal pt-6 text-hero font-semibold tracking-[0.15em]"
+      class="literal pt-major text-hero font-semibold tracking-[0.15em]"
       aria-label={@digits && "Code " <> Asking.spaced(@digits)}
     >
       {if @digits, do: Asking.spaced(@digits), else: "··· ···"}

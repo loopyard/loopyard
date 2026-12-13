@@ -108,7 +108,7 @@ defmodule LoopyardWeb.UI do
 
   defp file_chip_class,
     do: [
-      "literal inline-flex min-h-11 max-w-full items-center gap-2 rounded-md px-3 text-meta md:min-h-8",
+      "literal inline-flex min-h-11 max-w-full items-center gap-near rounded-md px-mid text-meta md:min-h-8",
       inset_class()
     ]
 
@@ -159,7 +159,7 @@ defmodule LoopyardWeb.UI do
     <div
       role="group"
       aria-label={@label}
-      class={["flex gap-5 border-b border-black/10 dark:border-white/10", @class]}
+      class={["flex gap-major border-b border-black/10 dark:border-white/10", @class]}
     >
       <button
         :for={{value, label} <- @options}
@@ -193,14 +193,14 @@ defmodule LoopyardWeb.UI do
     <p
       :if={msg = Phoenix.Flash.get(@flash, :error)}
       role="alert"
-      class="mb-4 rounded-lg bg-rose-50 px-3 py-2 text-body text-brand-rose dark:bg-rose-950/40 dark:text-brand-rose-bright"
+      class="mb-mid rounded-lg bg-rose-50 px-mid py-near text-body text-brand-rose dark:bg-rose-950/40 dark:text-brand-rose-bright"
     >
       {msg}
     </p>
     <p
       :if={msg = Phoenix.Flash.get(@flash, :info)}
       role="status"
-      class="mb-4 rounded-lg bg-emerald-50 px-3 py-2 text-body text-brand-moss dark:bg-emerald-950/40 dark:text-brand-moss-bright"
+      class="mb-mid rounded-lg bg-emerald-50 px-mid py-near text-body text-brand-moss dark:bg-emerald-950/40 dark:text-brand-moss-bright"
     >
       {msg}
     </p>
@@ -226,7 +226,7 @@ defmodule LoopyardWeb.UI do
     ~H"""
     <section
       id={@id}
-      class={["border-t border-black/10 pt-6 dark:border-white/10", @class]}
+      class={["border-t border-black/10 pt-major dark:border-white/10", @class]}
       {@rest}
     >
       <h2 :if={@title} class="text-body font-semibold">{@title}</h2>
@@ -252,9 +252,9 @@ defmodule LoopyardWeb.UI do
   """
   def section(assigns) do
     ~H"""
-    <section id={@id} class={["pt-8 first:pt-0", @class]}>
+    <section id={@id} class={["pt-major first:pt-0", @class]}>
       <.group_label :if={@label} label={@label} />
-      <div :if={@gutter} class="space-y-4 px-3">{render_slot(@inner_block)}</div>
+      <div :if={@gutter} class="space-y-mid px-mid">{render_slot(@inner_block)}</div>
       <%= if !@gutter do %>
         {render_slot(@inner_block)}
       <% end %>
@@ -270,7 +270,7 @@ defmodule LoopyardWeb.UI do
     ~H"""
     <%!-- A part's name as it is written, not in capitals: set apart by its
     weight and its quieter ink, the same in both columns and on every page. --%>
-    <h2 class={["truncate pb-1 text-meta font-semibold", quiet_class(), !@flush && "px-3"]}>
+    <h2 class={["truncate pb-minor text-meta font-semibold", quiet_class(), !@flush && "px-mid"]}>
       {@label}
     </h2>
     """
@@ -307,7 +307,7 @@ defmodule LoopyardWeb.UI do
   """
   def button_class(kind \\ :plain) do
     [
-      "focus-ring inline-flex min-h-11 flex-none items-center justify-center whitespace-nowrap rounded-lg px-4 text-body disabled:opacity-50 md:min-h-9 md:px-3",
+      "focus-ring inline-flex min-h-11 flex-none items-center justify-center whitespace-nowrap rounded-lg px-mid text-body disabled:opacity-50 md:min-h-9 md:px-mid",
       kind == :primary && "bg-brand-iris text-white hover:bg-brand-iris-deep",
       kind == :plain && [inset_class(), "hover:bg-black/10 dark:hover:bg-white/15"],
       kind == :quiet && [soft_class(), hover_class()],
@@ -324,7 +324,7 @@ defmodule LoopyardWeb.UI do
   @doc "Buttons side by side, after what they act on."
   def actions(assigns) do
     ~H"""
-    <div class="flex items-center gap-2">{render_slot(@inner_block)}</div>
+    <div class="flex items-center gap-near">{render_slot(@inner_block)}</div>
     """
   end
 
@@ -336,7 +336,7 @@ defmodule LoopyardWeb.UI do
   def glass_class, do: "bg-brand-paper/85 backdrop-blur-md dark:bg-brand-ink/85"
 
   # The label of a control: the one label voice, over it.
-  defp label_class, do: "placard block pb-1.5"
+  defp label_class, do: "placard block pb-minor"
 
   attr :n, :integer, required: true
   attr :label, :string, required: true
@@ -351,7 +351,7 @@ defmodule LoopyardWeb.UI do
   """
   def step(assigns) do
     ~H"""
-    <section class="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-3 md:gap-x-4">
+    <section class="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-mid md:gap-x-mid">
       <span
         class={[
           "flex h-7 w-7 items-center justify-center rounded-full text-meta font-semibold",
@@ -363,7 +363,7 @@ defmodule LoopyardWeb.UI do
       </span>
       <h2 class="min-w-0 text-body font-semibold leading-7">{@label}</h2>
       <div class="col-span-2 min-w-0 md:col-span-1 md:col-start-2">
-        <p :if={@hint} class={["pb-3 text-meta", quiet_class()]}>{@hint}</p>
+        <p :if={@hint} class={["pb-mid text-meta", quiet_class()]}>{@hint}</p>
         {render_slot(@inner_block)}
       </div>
     </section>
@@ -385,11 +385,11 @@ defmodule LoopyardWeb.UI do
       <legend class="sr-only">{@label}</legend>
       <%!-- Columns that may shrink (`grid-cols-1`) and cards that may too
       (`min-w-0`): a long name ends in an ellipsis, it does not widen the page. --%>
-      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <div class="grid grid-cols-1 gap-near sm:grid-cols-2">
         <label
           :for={option <- @options}
           class={[
-            "flex min-h-11 min-w-0 cursor-pointer flex-col justify-center gap-0.5 px-3 py-3 has-[:checked]:ring-2 has-[:checked]:ring-brand-iris has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-iris dark:has-[:checked]:ring-brand-iris-bright",
+            "flex min-h-11 min-w-0 cursor-pointer flex-col justify-center gap-minor px-mid py-mid has-[:checked]:ring-2 has-[:checked]:ring-brand-iris has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-iris dark:has-[:checked]:ring-brand-iris-bright",
             card_class()
           ]}
         >
@@ -400,7 +400,7 @@ defmodule LoopyardWeb.UI do
             checked={to_string(option.value) == to_string(@value || "")}
             class="sr-only"
           />
-          <span class="flex items-baseline gap-2">
+          <span class="flex items-baseline gap-near">
             <span class="min-w-0 flex-1 truncate text-body font-semibold">{option.title}</span>
             <span :if={option[:note]} class={["placard flex-none", tone_class(:live)]}>
               {option.note}
@@ -423,7 +423,7 @@ defmodule LoopyardWeb.UI do
     <label class="block">
       <span class={label_class()}>{@label}</span>
       {render_slot(@inner_block)}
-      <span :if={@hint} class={["block pt-1.5 text-meta", quiet_class()]}>{@hint}</span>
+      <span :if={@hint} class={["block pt-minor text-meta", quiet_class()]}>{@hint}</span>
     </label>
     """
   end
@@ -478,7 +478,7 @@ defmodule LoopyardWeb.UI do
         <label
           :for={option <- @options}
           class={[
-            "flex min-h-11 cursor-pointer items-center gap-3 px-3 py-1 text-body has-[:checked]:bg-brand-iris/10 md:min-h-9",
+            "flex min-h-11 cursor-pointer items-center gap-mid px-mid py-minor text-body has-[:checked]:bg-brand-iris/10 md:min-h-9",
             hover_class()
           ]}
         >
@@ -505,7 +505,7 @@ defmodule LoopyardWeb.UI do
   @doc "The classes of a text input or select, so every one looks the same."
   def input_class,
     do: [
-      "focus-ring block min-h-11 w-full rounded-lg border-0 px-3 text-body md:min-h-9",
+      "focus-ring block min-h-11 w-full rounded-lg border-0 px-mid text-body md:min-h-9",
       inset_class()
     ]
 
@@ -517,10 +517,10 @@ defmodule LoopyardWeb.UI do
   """
   def sign_in_steps(assigns) do
     ~H"""
-    <div id="sign-in" class="space-y-3">
+    <div id="sign-in" class="space-y-mid">
       <div
         :if={@state.phase in [:starting, :exchanging]}
-        class={["flex items-center gap-3 rounded-xl p-4 text-body", surface_class()]}
+        class={["flex items-center gap-mid rounded-xl p-mid text-body", surface_class()]}
       >
         <span
           class="size-4 flex-none animate-spin rounded-full border-2 border-current border-t-transparent opacity-60"
@@ -529,8 +529,8 @@ defmodule LoopyardWeb.UI do
         {if @state.phase == :starting, do: "Opening Claude sign-in…", else: "Checking with Claude…"}
       </div>
 
-      <div :if={@state.phase == :awaiting_code} class="space-y-3">
-        <section class={["rounded-xl p-4", surface_class()]}>
+      <div :if={@state.phase == :awaiting_code} class="space-y-mid">
+        <section class={["rounded-xl p-mid", surface_class()]}>
           <.sign_in_step n="1" title="Sign in to Claude">
             Sign in on Claude's page with the account to add.
           </.sign_in_step>
@@ -539,17 +539,17 @@ defmodule LoopyardWeb.UI do
             target="_blank"
             rel="noopener"
             data-shell="external"
-            class={[button_class(:plain), "mt-3 w-full"]}
+            class={[button_class(:plain), "mt-mid w-full"]}
           >
             Open Claude sign-in ↗
           </a>
         </section>
 
-        <section class={["rounded-xl p-4", surface_class()]}>
+        <section class={["rounded-xl p-mid", surface_class()]}>
           <.sign_in_step n="2" title="Paste the code">
             When you are signed in, Claude shows a code. Copy it and paste it here.
           </.sign_in_step>
-          <form id="sign-in-code" phx-submit="sign_in_code" class="mt-3 space-y-2">
+          <form id="sign-in-code" phx-submit="sign_in_code" class="mt-mid space-y-near">
             <.input
               name="code"
               literal
@@ -568,7 +568,7 @@ defmodule LoopyardWeb.UI do
       <div
         :if={@state.phase == :failed}
         role="alert"
-        class="rounded-xl bg-brand-rose/10 p-4 text-body text-brand-rose dark:text-brand-rose-bright"
+        class="rounded-xl bg-brand-rose/10 p-mid text-body text-brand-rose dark:text-brand-rose-bright"
       >
         {@state.error}
       </div>
@@ -586,7 +586,7 @@ defmodule LoopyardWeb.UI do
 
   defp sign_in_step(assigns) do
     ~H"""
-    <div class="flex gap-3">
+    <div class="flex gap-mid">
       <span class="flex size-7 flex-none items-center justify-center rounded-full bg-brand-iris text-meta font-semibold text-white">
         {@n}
       </span>
@@ -655,7 +655,7 @@ defmodule LoopyardWeb.UI do
           {if @editing == @row, do: "⌄", else: "›"}
         </span>
       </button>
-      <div :if={@editing == @row} class="px-3 pb-4 pt-1">
+      <div :if={@editing == @row} class="px-mid pb-mid pt-minor">
         {render_slot(@inner_block)}
       </div>
     </div>
@@ -664,7 +664,7 @@ defmodule LoopyardWeb.UI do
 
   defp setting_class,
     do: [
-      "focus-ring flex min-h-11 w-full items-center gap-3 px-3 py-1 text-left text-body",
+      "focus-ring flex min-h-11 w-full items-center gap-mid px-mid py-minor text-left text-body",
       hover_class()
     ]
 

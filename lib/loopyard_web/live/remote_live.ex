@@ -271,7 +271,7 @@ defmodule LoopyardWeb.RemoteLive do
     >
       <:sub>Use {@name} from any network, in the Loopyard app.</:sub>
 
-      <div class="max-w-2xl space-y-8 px-3">
+      <div class="max-w-2xl space-y-major px-mid">
         <.way
           stage={@stage}
           name={@name}
@@ -292,9 +292,9 @@ defmodule LoopyardWeb.RemoteLive do
           id="remote-form"
           phx-submit="on"
           phx-change="typed"
-          class="space-y-4"
+          class="space-y-mid"
         >
-          <div id="remote-off" class="space-y-4">
+          <div id="remote-off" class="space-y-mid">
             <.note>
               {@name} connects out to a relay and waits there. The Loopyard app reaches it through the relay, sealed with {@name}'s own key, so the relay cannot read anything. Nothing is opened on your router.
             </.note>
@@ -303,10 +303,10 @@ defmodule LoopyardWeb.RemoteLive do
           </div>
 
           <details id="remote-options" open={@own_relay?}>
-            <summary class={["cursor-pointer py-2 text-meta", tone_class(:live)]}>
+            <summary class={["cursor-pointer py-near text-meta", tone_class(:live)]}>
               Use another relay
             </summary>
-            <div class="space-y-4 pt-2">
+            <div class="space-y-mid pt-near">
               <p id="remote-relay" class={["text-meta", quiet_class()]}>
                 Left empty, it uses Loopyard's, at <span class="literal">{@relay.relay}</span>.
               </p>
@@ -395,11 +395,11 @@ defmodule LoopyardWeb.RemoteLive do
         direct, or always the relay. An app that does not say it knows of
         the choice is not offered it. --%>
         <section :if={@stage == :on and @app? and @route != nil} id="remote-route">
-          <h2 class="pb-3 text-lead font-semibold">This device connects</h2>
+          <h2 class="pb-mid text-lead font-semibold">This device connects</h2>
           <div
             role="group"
             aria-label="How this device connects"
-            class={["grid grid-cols-3 gap-1 rounded-xl p-1", inset_class()]}
+            class={["grid grid-cols-3 gap-minor rounded-xl p-minor", inset_class()]}
           >
             <a
               :for={
@@ -415,7 +415,7 @@ defmodule LoopyardWeb.RemoteLive do
                 (@route == mode or (mode == "auto" and @route not in ["direct", "relay"])) && "true"
               }
               class={[
-                "focus-ring flex min-h-10 items-center justify-center rounded-lg px-2 text-center text-meta font-semibold",
+                "focus-ring flex min-h-10 items-center justify-center rounded-lg px-near text-center text-meta font-semibold",
                 "aria-[current]:bg-white aria-[current]:shadow-sm dark:aria-[current]:bg-white/15",
                 quiet_class(),
                 "aria-[current]:text-neutral-900 dark:aria-[current]:text-neutral-100"
@@ -424,7 +424,7 @@ defmodule LoopyardWeb.RemoteLive do
               {label}
             </a>
           </div>
-          <p id="remote-route-said" class={["pt-3 text-meta", quiet_class()]}>
+          <p id="remote-route-said" class={["pt-mid text-meta", quiet_class()]}>
             {case @route do
               "direct" ->
                 "Never through the relay. Away from #{@name}'s network it cannot connect, and says the relay is there."
@@ -446,7 +446,7 @@ defmodule LoopyardWeb.RemoteLive do
           id="remote-browser"
           title="Web browsers"
         >
-          <p id="remote-browser-said" class={["pt-1 text-meta", quiet_class()]}>
+          <p id="remote-browser-said" class={["pt-minor text-meta", quiet_class()]}>
             {case @browser do
               %{state: :off} ->
                 "Off. Away from #{@name}'s network it is the Loopyard app only. Turning this on lets any web browser open #{@browser.name}, and makes that name public."
@@ -461,7 +461,7 @@ defmodule LoopyardWeb.RemoteLive do
                 "Not working: #{error || "no certificate yet"}"
             end}
           </p>
-          <p :if={@browser.state == :ready} class="pt-2 text-body">
+          <p :if={@browser.state == :ready} class="pt-near text-body">
             <.text_link
               id="remote-browser-address"
               href={"https://" <> @browser.name}
@@ -476,7 +476,7 @@ defmodule LoopyardWeb.RemoteLive do
             :if={@browser.state in [:off, :failed]}
             id="remote-browser-form"
             phx-submit="browser-on"
-            class="space-y-3 pt-3"
+            class="space-y-mid pt-mid"
           >
             <.field
               :if={@live_action == :browser}
@@ -489,7 +489,7 @@ defmodule LoopyardWeb.RemoteLive do
               {if @browser.state == :failed, do: "Try again", else: "Turn on"}
             </.button>
           </form>
-          <div :if={@browser.on} class="pt-3">
+          <div :if={@browser.on} class="pt-mid">
             <.button id="remote-browser-off" phx-click="browser-off">
               Turn off web browsers
             </.button>
@@ -501,10 +501,10 @@ defmodule LoopyardWeb.RemoteLive do
           id="remote-subscription"
           title="Your subscription"
         >
-          <p class={["pt-1 text-meta", quiet_class()]}>
+          <p class={["pt-minor text-meta", quiet_class()]}>
             Remote access for {@name} is paid through the App Store. Change or cancel it there.
           </p>
-          <.button id="remote-manage" class="mt-3" phx-click="manage">Manage subscription</.button>
+          <.button id="remote-manage" class="mt-mid" phx-click="manage">Manage subscription</.button>
         </.ruled>
 
         <%!-- Off again: its own place, said plainly, away from what to do next. --%>
@@ -514,17 +514,17 @@ defmodule LoopyardWeb.RemoteLive do
         >
           <div :if={!@closing}>
             <h2 class="text-body font-semibold">Turn off remote access</h2>
-            <p class={["pt-1 text-meta", quiet_class()]}>
+            <p class={["pt-minor text-meta", quiet_class()]}>
               Devices away from {@name}'s network stop reaching it. On its own network nothing changes.
             </p>
-            <.button id="remote-off-button" class="mt-3" phx-click="off">Turn off</.button>
+            <.button id="remote-off-button" class="mt-mid" phx-click="off">Turn off</.button>
           </div>
           <form
             :if={@closing}
             id="remote-off-confirm"
             phx-submit="off-confirmed"
             phx-change="off-typed"
-            class={["space-y-3 rounded-xl p-4", inset_class()]}
+            class={["space-y-mid rounded-xl p-mid", inset_class()]}
           >
             <p class="text-body font-semibold">
               {if @through?,
@@ -547,7 +547,7 @@ defmodule LoopyardWeb.RemoteLive do
                 aria-label={"Type #{sure_word()}"}
               />
             </.field>
-            <div class="flex flex-wrap gap-3">
+            <div class="flex flex-wrap gap-mid">
               <.button type="button" kind={:primary} id="remote-keep" phx-click="keep">
                 Keep it on
               </.button>
@@ -572,9 +572,9 @@ defmodule LoopyardWeb.RemoteLive do
   # beside any subscription.
   defp plans(assigns) do
     ~H"""
-    <div id="remote-plans" class="space-y-3">
+    <div id="remote-plans" class="space-y-mid">
       <p :if={trial(@plans)} id="remote-trial" class="font-semibold">{trial(@plans)}</p>
-      <div class="flex flex-wrap gap-3">
+      <div class="flex flex-wrap gap-mid">
         <.button
           :for={{plan, at} <- Enum.with_index(@plans)}
           id={"remote-buy-" <> plan["id"]}
@@ -668,8 +668,12 @@ defmodule LoopyardWeb.RemoteLive do
       )
 
     ~H"""
-    <figure id="remote-way" class={["rounded-2xl px-4 pt-4 pb-6", inset_class()]}>
-      <div class="relative flex items-start pt-8" role="img" aria-label={"#{@said}. #{@relay_said}."}>
+    <figure id="remote-way" class={["rounded-2xl px-mid pt-mid pb-major", inset_class()]}>
+      <div
+        class="relative flex items-start pt-major"
+        role="img"
+        aria-label={"#{@said}. #{@relay_said}."}
+      >
         <span
           :if={!@through?}
           id="remote-way-direct"
@@ -678,11 +682,11 @@ defmodule LoopyardWeb.RemoteLive do
         ></span>
         <div class="w-24 flex-none text-center md:w-32">
           <.line_icon name={@icon} class={["mx-auto h-10 w-10", tone_class(:good)]} weight="1.5" />
-          <p class="truncate pt-2 text-meta font-semibold">{@what}</p>
+          <p class="truncate pt-near text-meta font-semibold">{@what}</p>
           <p class={["truncate text-meta", tone_class(:good)]}>This device</p>
         </div>
         <span class={[
-          "mt-5 h-0.5 min-w-4 flex-1 rounded-full",
+          "mt-major h-0.5 min-w-4 flex-1 rounded-full",
           if(@through?, do: @lit, else: "bg-black/10 dark:bg-white/15")
         ]}></span>
         <.place label="The relay" sub={@relay} on={@through?}>
@@ -690,7 +694,7 @@ defmodule LoopyardWeb.RemoteLive do
           <path d="M8 20h24M20 8c4 3.5 4 20.5 0 24M20 8c-4 3.5-4 20.5 0 24" />
         </.place>
         <span class={[
-          "mt-5 h-0.5 min-w-4 flex-1 rounded-full",
+          "mt-major h-0.5 min-w-4 flex-1 rounded-full",
           cond do
             @through? -> @lit
             @stage in [:connecting, :trouble] -> @relay_line
@@ -704,8 +708,8 @@ defmodule LoopyardWeb.RemoteLive do
           <path d="M11 31h.5M15 31h.5M24 31h6" />
         </.place>
       </div>
-      <figcaption id="remote-said" class="flex flex-col items-center gap-0.5 pt-5 text-center">
-        <span class={["flex items-center gap-1.5 text-lead font-semibold", tone_class(:good)]}>
+      <figcaption id="remote-said" class="flex flex-col items-center gap-minor pt-major text-center">
+        <span class={["flex items-center gap-minor text-lead font-semibold", tone_class(:good)]}>
           <.line_icon :if={@through?} name={:lock} class="h-5 w-5" weight="1.8" />
           {@said}
         </span>
@@ -744,7 +748,7 @@ defmodule LoopyardWeb.RemoteLive do
       >
         {render_slot(@inner_block)}
       </svg>
-      <p class="truncate pt-2 text-meta font-semibold">{@label}</p>
+      <p class="truncate pt-near text-meta font-semibold">{@label}</p>
       <p class={["truncate text-meta", quiet_class()]}>{@sub}</p>
     </div>
     """

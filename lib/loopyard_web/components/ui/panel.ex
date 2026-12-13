@@ -24,7 +24,7 @@ defmodule LoopyardWeb.UI.Panel do
   import LoopyardWeb.UI.Display, only: [line_icon: 1]
 
   # word | picture | figure
-  @grid "grid grid-cols-[4.5rem_minmax(0,1fr)_4.75rem] items-center gap-x-3"
+  @grid "grid grid-cols-[4.5rem_minmax(0,1fr)_4.75rem] items-center gap-x-mid"
 
   attr :label, :string, default: nil
   attr :identity, :string, default: nil, doc: "what this group is: a machine's or account's name"
@@ -54,7 +54,7 @@ defmodule LoopyardWeb.UI.Panel do
     <section
       id={@id}
       class={[
-        "pt-6 first:pt-0",
+        "pt-major first:pt-0",
         @class
       ]}
       {@rest}
@@ -67,7 +67,7 @@ defmodule LoopyardWeb.UI.Panel do
         data-panel-head
         style={"anchor-name: --#{@pop}"}
         class={[
-          "focus-ring flex min-h-9 w-full items-center gap-2 rounded-lg px-3 text-left",
+          "focus-ring flex min-h-9 w-full items-center gap-near rounded-lg px-mid text-left",
           hover_class()
         ]}
       >
@@ -91,15 +91,19 @@ defmodule LoopyardWeb.UI.Panel do
         data-shell={@shell}
         title={@title}
         data-panel-head
-        class={["focus-ring flex min-h-9 items-center gap-2 rounded-lg px-3", hover_class()]}
+        class={["focus-ring flex min-h-9 items-center gap-near rounded-lg px-mid", hover_class()]}
       >
         <.head label={@label} identity={@identity} />
         <span aria-hidden="true" class={faint_class()}>›</span>
       </.link>
-      <div :if={!@navigate and @label} data-panel-head class="flex min-h-9 items-center gap-2 px-3">
+      <div
+        :if={!@navigate and @label}
+        data-panel-head
+        class="flex min-h-9 items-center gap-near px-mid"
+      >
         <.head label={@label} identity={@identity} />
       </div>
-      <dl class={[grid(), "gap-y-0.5 px-3 pt-0.5 text-meta"]}>
+      <dl class={[grid(), "gap-y-minor px-mid pt-minor text-meta"]}>
         {render_slot(@inner_block)}
       </dl>
     </section>
@@ -143,13 +147,13 @@ defmodule LoopyardWeb.UI.Panel do
       style={"anchor-name: --#{@popover}"}
       title={@title}
       class={[
-        "focus-ring graph-host col-span-3 -mx-3 grid min-h-7 grid-cols-subgrid items-center rounded-md px-3 text-left",
+        "focus-ring graph-host col-span-3 -mx-mid grid min-h-7 grid-cols-subgrid items-center rounded-md px-mid text-left",
         hover_class()
       ]}
       {@rest}
     >
       <span class={["truncate", quiet_class()]}>{@label}</span>
-      <span class="col-span-2 flex min-w-0 items-center justify-end gap-2">
+      <span class="col-span-2 flex min-w-0 items-center justify-end gap-near">
         <span class="min-w-0 truncate text-right">{render_slot(@inner_block)}</span>
         <span aria-hidden="true" class={["flex flex-none items-center", faint_class()]}>
           <LoopyardWeb.UI.Display.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
@@ -164,7 +168,7 @@ defmodule LoopyardWeb.UI.Panel do
     <.row navigate={@navigate} shell={@shell} title={@title} {@rest}>
       <dt class={["truncate", quiet_class()]}>{@label}</dt>
       <dd class={[
-        "col-span-2 flex min-w-0 items-center gap-2",
+        "col-span-2 flex min-w-0 items-center gap-near",
         @mono && "literal"
       ]}>
         <span
@@ -221,7 +225,7 @@ defmodule LoopyardWeb.UI.Panel do
         navigate={@navigate}
         data-shell={@shell}
         class={[
-          "focus-ring col-span-3 -mx-3 grid min-h-7 grid-cols-subgrid items-center rounded-lg px-3",
+          "focus-ring col-span-3 -mx-mid grid min-h-7 grid-cols-subgrid items-center rounded-lg px-mid",
           hover_class()
         ]}
       >
@@ -249,11 +253,13 @@ defmodule LoopyardWeb.UI.Panel do
       role="group"
       aria-label={@label}
       class={[
-        "[&+&]:mt-1 [&+&]:border-t [&+&]:border-black/10 [&+&]:pt-1 dark:[&+&]:border-white/10",
+        "[&+&]:mt-minor [&+&]:border-t [&+&]:border-black/10 [&+&]:pt-minor dark:[&+&]:border-white/10",
         @class
       ]}
     >
-      <p :if={@label} class={["px-3 pb-1 pt-2 text-meta font-medium", quiet_class()]}>{@label}</p>
+      <p :if={@label} class={["px-mid pb-minor pt-near text-meta font-medium", quiet_class()]}>
+        {@label}
+      </p>
       <div class="[&>*+*]:border-t [&>*+*]:border-black/5 dark:[&>*+*]:border-white/5">
         {render_slot(@inner_block)}
       </div>
@@ -281,7 +287,7 @@ defmodule LoopyardWeb.UI.Panel do
       aria-checked={to_string(@on)}
       disabled={@disabled}
       class={[
-        "focus-ring flex min-h-11 w-full items-center gap-1.5 rounded-md py-1.5 pl-1.5 pr-3 text-left md:min-h-9",
+        "focus-ring flex min-h-11 w-full items-center gap-minor rounded-md py-minor pl-minor pr-mid text-left md:min-h-9",
         !@disabled &&
           "[@media(hover:hover)]:hover:bg-black/5 active:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10 dark:active:bg-white/15",
         @disabled && !@on && "opacity-60",

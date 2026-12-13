@@ -286,7 +286,7 @@ defmodule LoopyardWeb.AddDeviceLive do
         Sign in to {@name} on another phone, tablet or computer, as {@person.name}.
       </:sub>
 
-      <div class="max-w-2xl px-3">
+      <div class="max-w-2xl px-mid">
         <.segmented
           label="How the other device will use Loopyard"
           event="with"
@@ -294,7 +294,7 @@ defmodule LoopyardWeb.AddDeviceLive do
           value={to_string(@with)}
           options={[{"app", "Loopyard app"}, {"browser", "Web browser"}, {"code", "Enter a code"}]}
         />
-        <p id="add-way" class={["pt-3 text-body", quiet_class()]}>
+        <p id="add-way" class={["pt-mid text-body", quiet_class()]}>
           {case @with do
             :app ->
               "For iPhone, iPad and Mac. " <>
@@ -311,7 +311,7 @@ defmodule LoopyardWeb.AddDeviceLive do
           end}
         </p>
 
-        <div class="pt-10">
+        <div class="pt-apart">
           <%!-- The app. --%>
           <div :if={@with == :app}>
             <.unreachable :if={!@app_link} name={@name} app />
@@ -327,7 +327,7 @@ defmodule LoopyardWeb.AddDeviceLive do
                 >
                   Scan this code with the other device, or send it the link.
                 </Flow.handoff>
-                <p id="add-needs-app" class="pt-3">
+                <p id="add-needs-app" class="pt-mid">
                   It needs the Loopyard app:
                   <.text_link href="https://loopyard.ai/apps" target="_blank" rel="noopener">get the app</.text_link>
                 </p>
@@ -339,10 +339,10 @@ defmodule LoopyardWeb.AddDeviceLive do
                   <p>It still opens {@name} in the app, but a fresh one is quicker to allow.</p>
                   <.button kind={:primary} phx-click="again">Show a new code</.button>
                 </Flow.problem>
-                <p id="add-key" class="pt-3">
+                <p id="add-key" class="pt-mid">
                   The app asks before it connects. Check the key it shows ends <span class="literal font-semibold text-neutral-900 dark:text-white">…{Loopyard.ServerKey.tail()}</span>, then choose Connect.
                 </p>
-                <p :if={!@remote?} id="add-local" class="pt-3">
+                <p :if={!@remote?} id="add-local" class="pt-mid">
                   This works on the same network as {@name}. To use the app from anywhere,
                   <.text_link navigate={~p"/remote"}>turn on remote access</.text_link>
                   first.
@@ -350,7 +350,11 @@ defmodule LoopyardWeb.AddDeviceLive do
               </Flow.step>
               <Flow.step n={2} now={@now} title="Allow it here">
                 The app shows six digits. Type them here, then press Allow.
-                <p :if={@opened && @asking == [] && !@used} id="add-opened" class="pt-3 font-semibold">
+                <p
+                  :if={@opened && @asking == [] && !@used}
+                  id="add-opened"
+                  class="pt-mid font-semibold"
+                >
                   Opened on {@opened}. Waiting for its code…
                 </p>
                 <Asking.cards entries={@asking} wrong={@wrong} />
@@ -371,7 +375,7 @@ defmodule LoopyardWeb.AddDeviceLive do
                 >
                   Scan this code with the other device, or send it the link to open in a browser.
                 </Flow.handoff>
-                <p :if={!@spent?} class="pt-3">
+                <p :if={!@spent?} class="pt-mid">
                   The link signs nobody in by itself: you allow the device in step {if @warns?,
                     do: 3,
                     else: 2}. It works for ten minutes.
@@ -385,13 +389,17 @@ defmodule LoopyardWeb.AddDeviceLive do
                 The other device first shows a page from {@name} that explains it: {@name} made its
                 own certificate, which no browser knows, so the browser warns. The connection is
                 still encrypted.
-                <p :if={@guided && !@opened && !@used} id="add-guided" class="pt-3 font-semibold">
+                <p :if={@guided && !@opened && !@used} id="add-guided" class="pt-mid font-semibold">
                   {@guided} is on this step now.
                 </p>
               </Flow.step>
               <Flow.step n={if @warns?, do: 3, else: 2} now={@now} title="Allow it here">
                 The other device shows six digits. Type them here, then press Allow.
-                <p :if={@opened && @asking == [] && !@used} id="add-opened" class="pt-3 font-semibold">
+                <p
+                  :if={@opened && @asking == [] && !@used}
+                  id="add-opened"
+                  class="pt-mid font-semibold"
+                >
                   Opened on {@opened}. Waiting for its code…
                 </p>
                 <Asking.cards entries={@asking} wrong={@wrong} />
@@ -403,7 +411,7 @@ defmodule LoopyardWeb.AddDeviceLive do
           <div :if={@with == :code}>
             <form :if={!@used} id="check" phx-submit="check">
               <.field label="The six digits on the other device">
-                <div class="flex items-end gap-3">
+                <div class="flex items-end gap-mid">
                   <.input
                     name="digits"
                     inputmode="numeric"
@@ -415,8 +423,8 @@ defmodule LoopyardWeb.AddDeviceLive do
                   <.button type="submit" kind={:primary}>Find it</.button>
                 </div>
               </.field>
-              <.alert :if={@wrong} class="mt-3">{@wrong}</.alert>
-              <p class={["pt-3 text-meta", quiet_class()]}>
+              <.alert :if={@wrong} class="mt-mid">{@wrong}</.alert>
+              <p class={["pt-mid text-meta", quiet_class()]}>
                 You see what is asking, and from where, before anything is allowed.
               </p>
             </form>
@@ -424,17 +432,17 @@ defmodule LoopyardWeb.AddDeviceLive do
           </div>
 
           <%!-- Where it ends: what happened, and the ways on. --%>
-          <div :if={@used} id="add-done" class={["mt-10", @with != :code && "pl-12"]}>
+          <div :if={@used} id="add-done" class={["mt-apart", @with != :code && "pl-apart"]}>
             <p :if={!@already} class={["text-lead font-semibold", tone_class(:good)]}>
               {@used} is signed in as {@person.name}.
             </p>
             <p :if={@already} class="text-lead font-semibold">
               {@used} was already signed in as {@already}.
             </p>
-            <.note :if={@already && @already != @person.name} class="pt-2">
+            <.note :if={@already && @already != @person.name} class="pt-near">
               To use it as {@person.name}, sign out on it first, then add it again.
             </.note>
-            <div class="flex flex-wrap gap-3 pt-5">
+            <div class="flex flex-wrap gap-mid pt-major">
               <.link navigate={~p"/devices"} class={button_class(:primary)}>Done</.link>
               <.button phx-click="again">Add another device</.button>
             </div>

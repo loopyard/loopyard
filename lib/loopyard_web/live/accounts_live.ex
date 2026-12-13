@@ -186,11 +186,11 @@ defmodule LoopyardWeb.AccountsLive do
       back_label="Accounts"
     >
       <LoopyardWeb.JoinHTML.setup show={setting_up?() and Loopyard.Accounts.list() == []} at={3}>
-        <div class="space-y-4 px-3">
+        <div class="space-y-mid px-mid">
           <.note>
             Loopyard runs agents on your Claude subscription. Connecting it takes a minute and three steps:
           </.note>
-          <div id="sign-in" class="space-y-8 pt-2">
+          <div id="sign-in" class="space-y-major pt-near">
             <.step
               n={1}
               label="Sign in with Claude"
@@ -216,7 +216,7 @@ defmodule LoopyardWeb.AccountsLive do
                 id="sign-in-start"
                 phx-submit="sign_in"
               >
-                <.alert :if={@new? and @sign_in.phase == :failed} class="mb-3">
+                <.alert :if={@new? and @sign_in.phase == :failed} class="mb-mid">
                   {@sign_in.error}
                 </.alert>
                 <.button type="submit" kind={:primary}>
@@ -237,10 +237,13 @@ defmodule LoopyardWeb.AccountsLive do
               label="Paste the code here"
               hint="That connects the account. Loopyard keeps it on this machine."
             >
-              <.alert :if={@new? and @sign_in.phase == :awaiting_code and @sign_in.error} class="mb-3">
+              <.alert
+                :if={@new? and @sign_in.phase == :awaiting_code and @sign_in.error}
+                class="mb-mid"
+              >
                 {@sign_in.error}
               </.alert>
-              <form id="sign-in-code" phx-submit="sign_in_code" class="flex gap-2">
+              <form id="sign-in-code" phx-submit="sign_in_code" class="flex gap-near">
                 <.input
                   name="code"
                   literal
@@ -264,15 +267,15 @@ defmodule LoopyardWeb.AccountsLive do
                 :if={@new? and @sign_in.phase == :exchanging}
                 id="sign-in-connecting"
                 role="status"
-                class={["mt-3 rounded-lg p-3", inset_class()]}
+                class={["mt-mid rounded-lg p-mid", inset_class()]}
               >
                 <p class="text-body font-semibold">Connecting to Claude…</p>
-                <p class={["pt-1 text-meta", quiet_class()]}>
+                <p class={["pt-minor text-meta", quiet_class()]}>
                   Claude is checking your code. This takes a few seconds, and the page goes on by itself.
                 </p>
               </div>
-              <.alert :if={@error} class="mt-3">{@error}</.alert>
-              <.note small quiet class="pt-2">
+              <.alert :if={@error} class="mt-mid">{@error}</.alert>
+              <.note small quiet class="pt-near">
                 If Claude ends on a page that will not open instead of a code, paste that page's address. A token from
                 <code class="literal">claude setup-token</code>
                 works here too.
@@ -325,12 +328,12 @@ defmodule LoopyardWeb.AccountsLive do
         :if={@fleet.accounts != []}
         id="accounts-total"
         aria-label="Across every account"
-        class="mx-3 mb-3 grid gap-x-6 gap-y-4 rounded-lg bg-black/[0.03] px-4 py-4 dark:bg-white/[0.04] sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]"
+        class="mx-mid mb-mid grid gap-x-major gap-y-mid rounded-lg bg-black/[0.03] px-mid py-mid dark:bg-white/[0.04] sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]"
       >
-        <dl class="grid min-w-0 grid-cols-2 gap-x-6">
+        <dl class="grid min-w-0 grid-cols-2 gap-x-major">
           <.figure label="Today" value={money(@fleet.spent.day)} />
           <.figure label="This week" value={money(@fleet.spent.week)} />
-          <div :if={@fleet.spent.week > 0} class="col-span-2 pt-2">
+          <div :if={@fleet.spent.week > 0} class="col-span-2 pt-near">
             <.spend_bars points={@fleet.trend} />
           </div>
         </dl>

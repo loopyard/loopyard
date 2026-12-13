@@ -15,27 +15,29 @@ together are spaced the same as items that don't**, so the eye can't see the
 groups. It happened in the sidebars; it happened in the question card. This skill
 is the rule that prevents it. Apply it whenever you lay out more than one item.
 
-## The scale: minor and major
+## The scale: five spaces, and no others
 
-Two named spaces, tokens like the type sizes (`--space-minor`,
-`--space-major` in app.css; classes `gap-minor`, `mt-major`, `space-y-minor`,
-`pt-major` and so on):
+Tokens like the type sizes (`--space-*` in app.css; classes `gap-minor`,
+`pt-major`, `px-mid`, `space-y-minor` and so on). A number (`pt-5`) fails
+design_system_test; `0`, `px` and the `pl-9` icon indent are the only others.
 
 | step | size | between |
 |---|---|---|
-| `minor` | 4px | things of one kind: an agent and the next, tabs and the list they sort |
-| `major` | 24px | kinds: the badge and the list under it, one group and the next |
+| `minor` | 4px | things of one kind (an agent and the next), and within one item |
+| `near` | 8px | parts that belong together: a label and its field, buttons side by side |
+| `mid` | 12px | a box and what is in it: a row's, a card's, a column's own edge |
+| `major` | 24px | kinds: the badge and the list, one group or section and the next |
+| `apart` | 40px | regions of a page (form steps), and a page's end |
 
-Reach for a step before a number. A new space that is neither is a third step
-to add here, by name, not a `pt-5` in one template. The sidebar is the
-exemplar (`UI.Rail`): badge, major, the tabs, minor, the agents a minor apart,
-each group a major after the last.
+Pick by the relation, not by what looks right: is this the next of the same,
+a part of the same thing, the inside of a box, another kind, or another
+region? A space that is none of these is a sixth step, added here by name.
+The sidebar is the exemplar (`UI.Rail`).
 
-Inventory when the scale was set (2026-12-13), for what is still to move onto
-it: vertical spacing used fourteen sizes (0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 7,
-8, 10, 12, 16), most often 2, 3, 1, 4 and 6; rows came in 28, 32, 36, 40, 44
-and 56px heights (rail 32 on a desk and 44 on a phone, page rows 44, the
-details panel 28).
+Moving every page onto it (2026-12-13) folded fourteen sizes into five: 2, 4
+and 6px became minor; 8 and 10 near; 12 and 16 mid; 20 to 32 major; 40 to
+64 apart. 48 for apart read loose between a form's steps on a phone; 40 did
+not.
 
 `first:` on a group only works if the groups are the first children of their
 parent. In the sidebar they come after the badge and the tabs, so `first:pt-0`
@@ -51,13 +53,13 @@ Two spacings exist in any grouped layout:
 
 **The between-group gap must be VISIBLY larger than the within-group gap —
 aim for ≥4×; the scale's minor to major is 6×.** If they're within 2× of
-each other (e.g. `gap-2` within, `mb-5` between), the grouping is invisible and
+each other (e.g. `gap-near` within, `mt-mid` between), the grouping is invisible and
 you have failed this rule. That is the mistake.
 
 In the sidebar (`UI.Rail`): rows `space-y-minor`, groups `pt-major`.
 
 For chat cards / option lists, translate to the same ratio, e.g. options
-`gap-1`, question groups `mb-8` (~8×). Never `gap-2` within + `mb-5` between.
+`gap-minor`, question groups `mb-major` (6×). Never `gap-near` within + `mb-mid` between.
 
 ## Rule 2 — ONE source for the between-group gap. Never double it.
 

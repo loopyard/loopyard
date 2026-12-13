@@ -132,7 +132,7 @@ defmodule LoopyardWeb.PeopleLive do
             Invite someone
           </.row>
         </.rows>
-        <.note :if={@owner? and !@made} class="px-3 pt-3" small quiet>
+        <.note :if={@owner? and !@made} class="px-mid pt-mid" small quiet>
           An invitation is a link that lets one new person in, once, within a day.
         </.note>
       </.section>

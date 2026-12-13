@@ -113,7 +113,7 @@ defmodule LoopyardWeb.PortLive do
       back={~p"/ports"}
       back_label="Ports"
     >
-      <div :if={!@port} class="max-w-2xl px-3">
+      <div :if={!@port} class="max-w-2xl px-mid">
         <.note>
           Loopyard is not serving a port here now. The agent closed it, its process ended, or
           Loopyard started again and gave it another number.
@@ -121,12 +121,12 @@ defmodule LoopyardWeb.PortLive do
       </div>
       <div :if={@port} id="port" class="max-w-2xl">
         <.section label="Health" gutter>
-          <p id="health" class="flex items-center gap-3 text-lead">
+          <p id="health" class="flex items-center gap-mid text-lead">
             <span class={["font-semibold", tone_class(@tone)]}>{@word}</span>
             <span :if={@checked} class={["text-meta", quiet_class()]}>checked {ago(@checked)}</span>
           </p>
-          <.note :if={explain(@health, @port)} class="pt-2">{explain(@health, @port)}</.note>
-          <div class="flex flex-wrap gap-2 pt-4">
+          <.note :if={explain(@health, @port)} class="pt-near">{explain(@health, @port)}</.note>
+          <div class="flex flex-wrap gap-near pt-mid">
             <a
               :if={Loopyard.Ports.reach(@host, @listen)}
               id="open"
@@ -156,7 +156,7 @@ defmodule LoopyardWeb.PortLive do
         </.section>
 
         <.section label="Whose it is" gutter>
-          <div class="flex flex-wrap gap-2">
+          <div class="flex flex-wrap gap-near">
             <.chip
               :if={@agent}
               to={~p"/agents/#{@agent.id}"}
@@ -179,7 +179,7 @@ defmodule LoopyardWeb.PortLive do
             whose server is only being started again: it keeps this address while the agent's
             process runs.
           </.note>
-          <div class="pt-4">
+          <div class="pt-mid">
             <.button
               id="remove"
               kind={:danger}

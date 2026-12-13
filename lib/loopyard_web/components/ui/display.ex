@@ -20,7 +20,7 @@ defmodule LoopyardWeb.UI.Display do
   @doc "A grid of tiles: as many columns as fit at a tile's least width, on any screen."
   def tiles(assigns) do
     ~H"""
-    <ul class="grid grid-cols-tiles gap-3" {@rest}>
+    <ul class="grid grid-cols-tiles gap-mid" {@rest}>
       {render_slot(@inner_block)}
     </ul>
     """
@@ -48,7 +48,7 @@ defmodule LoopyardWeb.UI.Display do
     <li
       id={@id}
       class={[
-        "relative flex min-w-0 flex-col gap-4 overflow-hidden rounded-lg px-3 py-4",
+        "relative flex min-w-0 flex-col gap-mid overflow-hidden rounded-lg px-mid py-mid",
         if(@to || @href, do: surface_link_class(), else: surface_class())
       ]}
     >
@@ -63,11 +63,11 @@ defmodule LoopyardWeb.UI.Display do
           {render_slot(line)}
         </p>
       </div>
-      <div :if={@inner_block != []} class="space-y-4 [&:not(:has(*))]:hidden">
+      <div :if={@inner_block != []} class="space-y-mid [&:not(:has(*))]:hidden">
         {render_slot(@inner_block)}
       </div>
       <%!-- Positioned, so it sits over the name's link, which covers the tile. --%>
-      <div :if={@foot != []} class="relative mt-auto flex flex-wrap gap-1.5">
+      <div :if={@foot != []} class="relative mt-auto flex flex-wrap gap-minor">
         {render_slot(@foot)}
       </div>
     </li>
@@ -114,7 +114,7 @@ defmodule LoopyardWeb.UI.Display do
   """
   def heading(assigns) do
     ~H"""
-    <span class="flex flex-wrap items-center gap-x-3">
+    <span class="flex flex-wrap items-center gap-x-mid">
       <.link
         :if={@to || @href}
         navigate={@to}
@@ -205,10 +205,13 @@ defmodule LoopyardWeb.UI.Display do
   end
 
   defp row_class(false, tone),
-    do: ["flex min-h-11 items-center gap-3 px-3 py-1 text-body", row_tone(tone)]
+    do: ["flex min-h-11 items-center gap-mid px-mid py-minor text-body", row_tone(tone)]
 
   defp row_class(true, tone),
-    do: ["flex min-h-11 items-center gap-2 px-3 py-1 text-meta md:min-h-9", row_tone(tone)]
+    do: [
+      "flex min-h-11 items-center gap-near px-mid py-minor text-meta md:min-h-9",
+      row_tone(tone)
+    ]
 
   defp row_tone(:quiet), do: quiet_class()
   defp row_tone(:link), do: "text-brand-iris dark:text-brand-iris-bright"
@@ -260,16 +263,16 @@ defmodule LoopyardWeb.UI.Display do
     ~H"""
     <dl
       class={[
-        "grid grid-cols-pairs gap-x-4",
-        if(@small, do: "text-meta", else: ["px-3 py-1.5 text-body", box_class()])
+        "grid grid-cols-pairs gap-x-mid",
+        if(@small, do: "text-meta", else: ["px-mid py-minor text-body", box_class()])
       ]}
       {@rest}
     >
       <%= for {label, value, literal} <- @shown do %>
-        <dt class={[if(@small, do: "py-0.5", else: "py-1"), quiet_class()]}>{label}</dt>
+        <dt class={[if(@small, do: "py-minor", else: "py-minor"), quiet_class()]}>{label}</dt>
         <dd class={[
           "min-w-0 break-words",
-          if(@small, do: "py-0.5", else: "py-1"),
+          if(@small, do: "py-minor", else: "py-minor"),
           literal && "literal"
         ]}>
           {value}
@@ -305,7 +308,7 @@ defmodule LoopyardWeb.UI.Display do
     ~H"""
     <div class={["relative", @class]}>
       <pre
-        class={["literal whitespace-pre-wrap break-words pr-12 text-meta", code_box(@kind)]}
+        class={["literal whitespace-pre-wrap break-words pr-apart text-meta", code_box(@kind)]}
         {@rest}
       >{@text}</pre>
       <button
@@ -344,8 +347,8 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
-  defp code_box(:block), do: ["rounded-lg p-3", inset_class()]
-  defp code_box(:output), do: ["rounded p-2", inset_class()]
+  defp code_box(:block), do: ["rounded-lg p-mid", inset_class()]
+  defp code_box(:output), do: ["rounded p-near", inset_class()]
   defp code_box(:bare), do: nil
 
   defp code_max(:short), do: "max-h-48 overflow-auto"
@@ -367,13 +370,13 @@ defmodule LoopyardWeb.UI.Display do
   """
   def annunciator(assigns) do
     ~H"""
-    <dl class={["min-w-0 overflow-hidden rounded-lg px-3 py-4", surface_class()]}>
+    <dl class={["min-w-0 overflow-hidden rounded-lg px-mid py-mid", surface_class()]}>
       <dt class="placard truncate">{@label}</dt>
       <dd class={["truncate text-title font-semibold", @tone && tone_class(@tone)]}>
         {render_slot(@inner_block)}
       </dd>
       <dd :if={@note != []} class={["truncate text-meta", quiet_class()]}>{render_slot(@note)}</dd>
-      <dd :if={@foot != []} class="pt-3">{render_slot(@foot)}</dd>
+      <dd :if={@foot != []} class="pt-mid">{render_slot(@foot)}</dd>
     </dl>
     """
   end
@@ -384,7 +387,7 @@ defmodule LoopyardWeb.UI.Display do
   @doc "A row of annunciators: two across on a phone, four on a wide screen."
   def figures(assigns) do
     ~H"""
-    <div id={@id} class="grid grid-cols-2 gap-3 lg:grid-cols-4 wide:grid-cols-tiles">
+    <div id={@id} class="grid grid-cols-2 gap-mid lg:grid-cols-4 wide:grid-cols-tiles">
       {render_slot(@inner_block)}
     </div>
     """
@@ -457,7 +460,7 @@ defmodule LoopyardWeb.UI.Display do
       :if={@advice}
       id={@id}
       role="status"
-      class={["px-3 pt-6 text-body", tone_class(elem(@advice, 0))]}
+      class={["px-mid pt-major text-body", tone_class(elem(@advice, 0))]}
     >
       {elem(@advice, 1)}
       <%!-- Underlined in the sentence's own colour: here colour is the state. --%>
@@ -536,13 +539,13 @@ defmodule LoopyardWeb.UI.Display do
   def reading(assigns) do
     ~H"""
     <div class="min-w-0">
-      <p class="flex items-baseline gap-3">
+      <p class="flex items-baseline gap-mid">
         <span class="placard min-w-0 flex-1 truncate">{@label}</span>
         <span class="whitespace-nowrap text-meta">{@value || "–"}</span>
       </p>
-      <.gauge :if={@used || @track} used={@used} tone={@tone} label={@label} class="mt-1.5" />
-      <div :if={@inner_block != []} class="mt-1.5">{render_slot(@inner_block)}</div>
-      <p :if={@note != []} class={["break-words pt-1 text-meta", quiet_class()]}>
+      <.gauge :if={@used || @track} used={@used} tone={@tone} label={@label} class="mt-minor" />
+      <div :if={@inner_block != []} class="mt-minor">{render_slot(@inner_block)}</div>
+      <p :if={@note != []} class={["break-words pt-minor text-meta", quiet_class()]}>
         {render_slot(@note)}
       </p>
     </div>
@@ -615,7 +618,7 @@ defmodule LoopyardWeb.UI.Display do
         {@value}
       </dd>
       <dd :if={@note} class={["truncate text-meta", quiet_class()]}>{@note}</dd>
-      <dd :if={@inner_block != []} class="pt-1.5">{render_slot(@inner_block)}</dd>
+      <dd :if={@inner_block != []} class="pt-minor">{render_slot(@inner_block)}</dd>
     </div>
     """
   end
@@ -630,7 +633,7 @@ defmodule LoopyardWeb.UI.Display do
   def meter(assigns) do
     ~H"""
     <div class="min-w-0" data-window={@window.name}>
-      <p class="flex items-baseline gap-2 text-meta">
+      <p class="flex items-baseline gap-near text-meta">
         <span class="min-w-0 flex-1 truncate">{first_up(window_name(@window.name))}</span>
         <span :if={until(@window.resets_at)} class={["whitespace-nowrap", quiet_class()]}>
           resets {until(@window.resets_at)}
@@ -644,7 +647,7 @@ defmodule LoopyardWeb.UI.Display do
         tone={window_alarm(@window)}
         look={:vivid}
         label={window_name(@window.name) <> " used"}
-        class="mt-1"
+        class="mt-minor"
       />
     </div>
     """
@@ -709,15 +712,17 @@ defmodule LoopyardWeb.UI.Display do
       id={@id}
       data-empty
       class={[
-        "px-3",
+        "px-mid",
         cond do
-          @picture != [] -> "mx-auto flex max-w-md flex-col items-center pt-6 text-center"
-          @small -> "pt-6"
-          true -> "max-w-xl py-6"
+          @picture != [] -> "mx-auto flex max-w-md flex-col items-center pt-major text-center"
+          @small -> "pt-major"
+          true -> "max-w-xl py-major"
         end
       ]}
     >
-      <div :if={@picture != []} class="w-full pb-8" aria-hidden="true">{render_slot(@picture)}</div>
+      <div :if={@picture != []} class="w-full pb-major" aria-hidden="true">
+        {render_slot(@picture)}
+      </div>
       <h2 class={[
         "font-semibold",
         cond do
@@ -728,23 +733,23 @@ defmodule LoopyardWeb.UI.Display do
       ]}>
         {@title}
       </h2>
-      <div class={[if(@small, do: "pt-1 text-meta", else: "pt-2 text-body"), quiet_class()]}>
+      <div class={[if(@small, do: "pt-minor text-meta", else: "pt-near text-body"), quiet_class()]}>
         {render_slot(@inner_block)}
       </div>
-      <div :if={@try != []} class="pt-5">
+      <div :if={@try != []} class="pt-major">
         <p class="placard">Try saying to an agent</p>
-        <p class={["mt-2 rounded-lg px-4 py-3 text-body", inset_class()]}>
+        <p class={["mt-near rounded-lg px-mid py-mid text-body", inset_class()]}>
           {render_slot(@try)}
         </p>
       </div>
       <div
         :if={@action != []}
         class={[
-          "flex flex-wrap gap-2",
+          "flex flex-wrap gap-near",
           cond do
-            @picture != [] -> "justify-center pt-6"
-            @small -> "pt-4"
-            true -> "pt-5"
+            @picture != [] -> "justify-center pt-major"
+            @small -> "pt-mid"
+            true -> "pt-major"
           end
         ]}
       >
@@ -779,7 +784,7 @@ defmodule LoopyardWeb.UI.Display do
       navigate={@to}
       title={@label}
       class={[
-        "focus-ring inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded px-2.5 text-meta md:min-h-8",
+        "focus-ring inline-flex min-h-11 min-w-0 max-w-full items-center gap-near rounded px-near text-meta md:min-h-8",
         inset_class(),
         "hover:bg-black/10 dark:hover:bg-white/15"
       ]}
@@ -839,7 +844,7 @@ defmodule LoopyardWeb.UI.Display do
         >
         </div>
       </div>
-      <.rows :if={@legend and (@shown != [] or @other > 0)} class="mt-3">
+      <.rows :if={@legend and (@shown != [] or @other > 0)} class="mt-mid">
         <.row :for={part <- @shown} navigate={part.to}>
           <:icon><.swatch class={lamp_class(part.tone)} /></:icon>
           {part.label}
@@ -905,7 +910,7 @@ defmodule LoopyardWeb.UI.Display do
     assigns = assign(assigns, biggest: biggest)
 
     ~H"""
-    <ul :if={@rows != []} class="px-3">
+    <ul :if={@rows != []} class="px-mid">
       <.board_tile
         :for={row <- @rows}
         id={@prefix <> row.agent.id}
@@ -954,11 +959,11 @@ defmodule LoopyardWeb.UI.Display do
       )
 
     ~H"""
-    <li id={@id} class="border-t border-black/5 py-4 first:border-t-0 dark:border-white/10">
-      <div class="flex items-start gap-3">
+    <li id={@id} class="border-t border-black/5 py-mid first:border-t-0 dark:border-white/10">
+      <div class="flex items-start gap-mid">
         <LoopyardWeb.UI.Rail.agent_mark tone={@tone} label={@word} />
         <div class="min-w-0 flex-1">
-          <div class="flex items-baseline gap-3">
+          <div class="flex items-baseline gap-mid">
             <.link
               navigate={~p"/agents/#{@row.agent.id}"}
               class="focus-ring min-w-0 flex-1 truncate text-body font-semibold hover:underline"
@@ -969,7 +974,7 @@ defmodule LoopyardWeb.UI.Display do
               {money(@row.spent.day)}
             </span>
           </div>
-          <p class="flex items-baseline gap-3 text-meta">
+          <p class="flex items-baseline gap-mid text-meta">
             <span class="min-w-0 flex-1 truncate">
               <span class={tone_class(@tone)}>{@word}</span><span
                 :if={@about != ""}
@@ -979,8 +984,8 @@ defmodule LoopyardWeb.UI.Display do
             <span class={["flex-none", quiet_class()]}>24 h</span>
           </p>
           <%!-- How full its context is, and what its process takes. --%>
-          <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-meta">
-            <span :if={@used} class="flex items-center gap-2">
+          <div class="mt-near flex flex-wrap items-center gap-x-mid gap-y-minor text-meta">
+            <span :if={@used} class="flex items-center gap-near">
               <.fill
                 used={@used}
                 tone={exceptional(busy_tone(@used))}
@@ -999,13 +1004,13 @@ defmodule LoopyardWeb.UI.Display do
           </div>
           <%!-- Where it runs: the account by a key, the machine by a
           computer, so the two never read as one kind of thing. --%>
-          <div class="mt-1 flex flex-wrap items-center gap-x-4 text-meta">
+          <div class="mt-minor flex flex-wrap items-center gap-x-mid text-meta">
             <.link
               :if={@account}
               navigate={~p"/accounts/#{@account.account.id}"}
               title={"Account: " <> elem(account_state(@account.state), 0)}
               class={[
-                "focus-ring inline-flex min-h-8 items-center gap-1.5 rounded hover:underline",
+                "focus-ring inline-flex min-h-8 items-center gap-minor rounded hover:underline",
                 tone_class(exceptional(elem(account_state(@account.state), 1)))
               ]}
             >
@@ -1023,7 +1028,7 @@ defmodule LoopyardWeb.UI.Display do
               navigate={~p"/machines/#{@machine.machine.id}"}
               title={if @machine.attached, do: "Machine: attached", else: "Machine: offline"}
               class={[
-                "focus-ring inline-flex min-h-8 items-center gap-1.5 rounded hover:underline",
+                "focus-ring inline-flex min-h-8 items-center gap-minor rounded hover:underline",
                 tone_class(if(@machine.attached, do: nil, else: :bad))
               ]}
             >

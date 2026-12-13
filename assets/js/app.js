@@ -427,9 +427,13 @@ Hooks.Composer = {
         keep()
       }
     }, true)
+    // A file taken off with its ✕ is let go here too, or the next reconnect
+    // (`fresh`) gave it to the server again and it came back. Known by the
+    // upload's own ref, not its name: a pasted picture has no name, and two
+    // can share one.
     form.addEventListener("click", e => {
-      const name = e.target.closest("[data-drop-name]")?.dataset.dropName
-      if (name) { this.held = this.held.filter(f => f.name !== name); keep() }
+      const ref = e.target.closest("[data-drop-ref]")?.dataset.dropRef
+      if (ref) { this.held = this.held.filter(f => f._phxRef !== ref); keep() }
     })
     // The server's page process is new (this page's first, or one after a
     // restart) and holds no files: give it every file held here, or kept

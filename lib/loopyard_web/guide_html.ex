@@ -30,16 +30,16 @@ defmodule LoopyardWeb.GuideHTML do
         </p>
       </Flow.head>
 
-      <div class="pt-8">
+      <div class="pt-major">
         <Flow.steps id="guide-warnings" aria-label="What your browser will show">
           <Flow.step n={1} title="Press Show Details">
             <.panel>
               <p class="text-body font-semibold text-white/60">This Connection Is Not Private</p>
-              <p class="pt-1 text-meta text-white/45">
+              <p class="pt-minor text-meta text-white/45">
                 This website may be impersonating “{@host}” to steal your personal or financial
                 information. You should close this page.
               </p>
-              <div class="flex justify-end gap-2 pt-3">
+              <div class="flex justify-end gap-near pt-mid">
                 <.press>Show Details</.press>
                 <.idle>Close Page</.idle>
               </div>
@@ -58,7 +58,7 @@ defmodule LoopyardWeb.GuideHTML do
               <p class="text-meta font-semibold text-white/60">
                 Are you sure you want to visit this website on a connection that is not private?
               </p>
-              <div class="flex gap-2 pt-3">
+              <div class="flex gap-near pt-mid">
                 <.idle>Cancel</.idle>
                 <.press>Visit Website</.press>
               </div>
@@ -67,7 +67,7 @@ defmodule LoopyardWeb.GuideHTML do
         </Flow.steps>
       </div>
 
-      <p class={["pt-8 text-body", quiet_class()]}>
+      <p class={["pt-major text-body", quiet_class()]}>
         The warning is about your own Loopyard. {@name} made its own certificate, which no browser
         knows, so the browser cannot vouch for it. The connection is still encrypted.
       </p>
@@ -76,16 +76,16 @@ defmodule LoopyardWeb.GuideHTML do
         id="guide-continue"
         href={@url}
         rel="noreferrer"
-        class={[button_class(:primary), "mt-6 w-full"]}
+        class={[button_class(:primary), "mt-major w-full"]}
       >
         Continue to the warning
       </a>
 
-      <p class={["pt-6 text-body", quiet_class()]}>
+      <p class={["pt-major text-body", quiet_class()]}>
         After the warnings this device shows six digits. The screen you scanned shows the same
         digits beside Allow: press it there, and this device signs in.
       </p>
-      <div class="pt-6">
+      <div class="pt-major">
         <Flow.problem title="Stuck?" id="guide-stuck">
           <p>If the page stays as it was after Visit Website, reload it.</p>
           <p>
@@ -140,7 +140,7 @@ defmodule LoopyardWeb.GuideHTML do
   # One of the browser's screens, in its own greys whatever the theme.
   defp panel(assigns) do
     ~H"""
-    <div class="mt-2 rounded-lg bg-neutral-700 p-4 shadow-sm">
+    <div class="mt-near rounded-lg bg-neutral-700 p-mid shadow-sm">
       {render_slot(@inner_block)}
     </div>
     """
@@ -151,7 +151,7 @@ defmodule LoopyardWeb.GuideHTML do
   # A button of the browser's that is not the one to press.
   defp idle(assigns) do
     ~H"""
-    <span class="inline-flex items-center justify-center rounded-md bg-white/10 px-3 py-1 text-meta text-white/40">
+    <span class="inline-flex items-center justify-center rounded-md bg-white/10 px-mid py-minor text-meta text-white/40">
       {render_slot(@inner_block)}
     </span>
     """
@@ -164,7 +164,7 @@ defmodule LoopyardWeb.GuideHTML do
   defp press(assigns) do
     ~H"""
     <span class={[
-      "inline-flex items-center justify-center rounded-md px-3 py-1 text-meta font-semibold text-white outline outline-2 outline-offset-2 outline-brand-iris-bright",
+      "inline-flex items-center justify-center rounded-md px-mid py-minor text-meta font-semibold text-white outline outline-2 outline-offset-2 outline-brand-iris-bright",
       if(@link, do: "underline", else: "bg-white/20")
     ]}>
       {render_slot(@inner_block)}

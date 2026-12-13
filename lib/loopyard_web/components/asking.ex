@@ -37,17 +37,17 @@ defmodule LoopyardWeb.Asking do
     <div
       :if={@entries != []}
       id="asking"
-      class="mt-4 rounded-xl p-4 ring-1 ring-black/10 dark:ring-white/15"
+      class="mt-mid rounded-xl p-mid ring-1 ring-black/10 dark:ring-white/15"
     >
       <div
         :for={{entry, n} <- @rows}
         id={"asking-#{n}"}
-        class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 pb-3"
+        class="flex flex-wrap items-center justify-between gap-x-major gap-y-near pb-mid"
       >
         <p class="text-lead font-semibold text-neutral-900 dark:text-white">
           {entry.name}{from(entry[:ip])}
         </p>
-        <div class="flex gap-3">
+        <div class="flex gap-mid">
           <.button :if={entry[:typed]} kind={:primary} phx-click="allow" phx-value-n={n}>
             Allow
           </.button>
@@ -56,7 +56,7 @@ defmodule LoopyardWeb.Asking do
       </div>
       <form :if={Enum.any?(@entries, &(!&1[:typed]))} id="asking-allow" phx-submit="allow">
         <.field label="The six digits on its screen">
-          <div class="flex items-end gap-3">
+          <div class="flex items-end gap-mid">
             <.input
               name="digits"
               inputmode="numeric"
@@ -69,8 +69,8 @@ defmodule LoopyardWeb.Asking do
           </div>
         </.field>
       </form>
-      <p :if={@wrong} id="asking-wrong" class={["pt-3 text-meta", tone_class(:warn)]}>{@wrong}</p>
-      <p :if={length(@entries) > 1} class={["pt-3 text-meta", tone_class(:warn)]}>
+      <p :if={@wrong} id="asking-wrong" class={["pt-mid text-meta", tone_class(:warn)]}>{@wrong}</p>
+      <p :if={length(@entries) > 1} class={["pt-mid text-meta", tone_class(:warn)]}>
         More than one device is asking. Only the one whose digits you type is let in.
       </p>
     </div>

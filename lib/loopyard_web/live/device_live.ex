@@ -90,7 +90,7 @@ defmodule LoopyardWeb.DeviceLive do
       narrow
     >
       <div :if={@shown}>
-        <div id="device-face" class="flex items-center gap-4 px-3 pb-2">
+        <div id="device-face" class="flex items-center gap-mid px-mid pb-near">
           <span class={[
             "flex h-20 w-20 flex-none items-center justify-center rounded-2xl",
             inset_class()
@@ -108,7 +108,7 @@ defmodule LoopyardWeb.DeviceLive do
           :if={@renaming?}
           id="device-rename"
           phx-submit="save"
-          class="flex flex-wrap gap-3 px-3 pt-6"
+          class="flex flex-wrap gap-mid px-mid pt-major"
         >
           <.input
             name="name"
@@ -125,7 +125,7 @@ defmodule LoopyardWeb.DeviceLive do
         <.section id="device-connection" label="Connection">
           <.rows>
             <.row>
-              <span class="flex items-center gap-2">
+              <span class="flex items-center gap-near">
                 <.line_icon :if={@route && elem(@route, 0) == :relay} name={:lock} class="h-4 w-4" />
                 {if @here?, do: "Now", else: "Last"}
               </span>
@@ -155,7 +155,7 @@ defmodule LoopyardWeb.DeviceLive do
           </.rows>
         </.section>
 
-        <div class="flex flex-wrap gap-3 px-3 pt-8">
+        <div class="flex flex-wrap gap-mid px-mid pt-major">
           <.button :if={not @renaming?} id="device-rename-start" kind={:plain} phx-click="rename">
             Rename
           </.button>

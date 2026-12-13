@@ -64,8 +64,8 @@ defmodule LoopyardWeb.UI.Vitals do
       )
 
     ~H"""
-    <section id="machine-portrait" class={["rounded-lg px-4 py-6 md:px-6", surface_class()]}>
-      <div class="flex items-center gap-5 md:gap-8">
+    <section id="machine-portrait" class={["rounded-lg px-mid py-major md:px-major", surface_class()]}>
+      <div class="flex items-center gap-major md:gap-major">
         <.machine_drawing shape={@shape} tone={if @m.attached, do: :good, else: :bad} />
         <div class="min-w-0">
           <p class="break-words text-title font-semibold">{@model || @kind || "A machine"}</p>
@@ -74,7 +74,7 @@ defmodule LoopyardWeb.UI.Vitals do
       </div>
       <dl
         :if={@specs != []}
-        class="mt-6 grid grid-cols-2 gap-x-4 gap-y-5 md:grid-cols-3 2xl:grid-cols-6"
+        class="mt-major grid grid-cols-2 gap-x-mid gap-y-major md:grid-cols-3 2xl:grid-cols-6"
       >
         <div :for={{label, figure, note} <- @specs} class="min-w-0">
           <dt class="placard truncate">{label}</dt>
@@ -266,8 +266,8 @@ defmodule LoopyardWeb.UI.Vitals do
       )
 
     ~H"""
-    <section id={@id} class="pt-8 first:pt-0">
-      <div class="flex flex-wrap items-baseline gap-x-3 px-3 pb-3">
+    <section id={@id} class="pt-major first:pt-0">
+      <div class="flex flex-wrap items-baseline gap-x-mid px-mid pb-mid">
         <h2 class="placard">{@label}</h2>
         <p class="ml-auto whitespace-nowrap">
           <span class={["text-hero font-semibold tabular-nums", @tone && tone_class(@tone)]}>
@@ -276,7 +276,7 @@ defmodule LoopyardWeb.UI.Vitals do
           <span :if={@of} class={["text-body", quiet_class()]}>{@of}</span>
         </p>
       </div>
-      <div class={["rounded-lg px-3 pb-3 pt-4", surface_class()]}>
+      <div class={["rounded-lg px-mid pb-mid pt-mid", surface_class()]}>
         <div class="relative h-40 md:h-52">
           <svg
             viewBox={"0 0 #{@w} #{@h}"}
@@ -341,7 +341,7 @@ defmodule LoopyardWeb.UI.Vitals do
           <span
             :for={{share, words} <- @ticks}
             class={[
-              "pointer-events-none absolute left-0 -translate-y-full pb-0.5 text-meta tabular-nums",
+              "pointer-events-none absolute left-0 -translate-y-full pb-minor text-meta tabular-nums",
               quiet_class()
             ]}
             style={"top: #{Float.round((1 - share) * 100, 2)}%"}
@@ -363,14 +363,14 @@ defmodule LoopyardWeb.UI.Vitals do
             Not measured yet
           </p>
         </div>
-        <div class={["flex justify-between pt-1.5 text-meta", quiet_class()]} aria-hidden="true">
+        <div class={["flex justify-between pt-minor text-meta", quiet_class()]} aria-hidden="true">
           <span>30 min ago</span>
           <span>15 min ago</span>
           <span>Now</span>
         </div>
       </div>
-      <dl :if={@legend != []} class="flex flex-wrap gap-x-6 gap-y-2 px-3 pt-3">
-        <div :for={{swatch, label, figure} <- @legend} class="flex items-center gap-2">
+      <dl :if={@legend != []} class="flex flex-wrap gap-x-major gap-y-near px-mid pt-mid">
+        <div :for={{swatch, label, figure} <- @legend} class="flex items-center gap-near">
           <span class={["h-2.5 w-2.5 flex-none rounded-sm", swatch_class(swatch)]} aria-hidden="true"></span>
           <dt class={["text-meta", quiet_class()]}>{label}</dt>
           <dd class="text-meta font-semibold tabular-nums">{figure}</dd>
@@ -513,14 +513,14 @@ defmodule LoopyardWeb.UI.Vitals do
       )
 
     ~H"""
-    <div class="grid grid-cols-1 gap-x-6 gap-y-6 lg:grid-cols-2">
+    <div class="grid grid-cols-1 gap-x-major gap-y-major lg:grid-cols-2">
       <div
         :for={{label, id, rows, rest, top} <- @lists}
         :if={rows != [] or rest}
         id={id}
         class="min-w-0"
       >
-        <h3 class="placard truncate px-3 pb-1.5">{label}</h3>
+        <h3 class="placard truncate px-mid pb-minor">{label}</h3>
         <div class={box_class()}>
           <.user
             :for={{row, rank} <- Enum.with_index(rows, 1)}
@@ -533,7 +533,7 @@ defmodule LoopyardWeb.UI.Vitals do
         </div>
       </div>
     </div>
-    <.note :if={@up == []} quiet class="px-3 pt-3">No agent has a process up here.</.note>
+    <.note :if={@up == []} quiet class="px-mid pt-mid">No agent has a process up here.</.note>
     """
   end
 
@@ -550,7 +550,7 @@ defmodule LoopyardWeb.UI.Vitals do
       assign(assigns,
         lines: assigns.row.points |> runs(assigns.end_at) |> Enum.map(&spark_line(&1, assigns)),
         class: [
-          "grid min-h-14 grid-cols-ranked items-center gap-x-3 px-3 py-2",
+          "grid min-h-14 grid-cols-ranked items-center gap-x-mid px-mid py-near",
           assigns.quiet && "border-t border-black/5 dark:border-white/10"
         ]
       )

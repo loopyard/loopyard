@@ -75,7 +75,7 @@ defmodule LoopyardWeb.Chat.Tools do
       )
 
     ~H"""
-    <.panel class="terminal literal rounded-b-lg bg-black/[.05] pt-2 dark:bg-black/40">
+    <.panel class="terminal literal rounded-b-lg bg-black/[.05] pt-near dark:bg-black/40">
       <pre class="whitespace-pre-wrap break-words"><span class={prompt_class(@item.status)}>$ </span>{@command}</pre>
       <p :if={@background} class={quiet_class()}># left running in the background</p>
       <pre
@@ -161,7 +161,7 @@ defmodule LoopyardWeb.Chat.Tools do
     ~H"""
     <.panel>
       <.path :if={@path} path={@path} note={@content && lines(@content)} />
-      <div :if={@edits != []} class="literal max-h-96 space-y-2 overflow-y-auto">
+      <div :if={@edits != []} class="literal max-h-96 space-y-near overflow-y-auto">
         <div :for={{old, new} <- @edits}>
           <.diff_line :for={line <- diff_lines(old)} sign="-" line={line} />
           <.diff_line :for={line <- diff_lines(new)} sign="+" line={line} />
@@ -240,8 +240,8 @@ defmodule LoopyardWeb.Chat.Tools do
 
         ~H"""
         <.panel>
-          <ul class="space-y-1">
-            <li :for={{text, state} <- @todos} class="flex min-w-0 items-baseline gap-2">
+          <ul class="space-y-minor">
+            <li :for={{text, state} <- @todos} class="flex min-w-0 items-baseline gap-near">
               <span class={["w-4 flex-none text-center", todo_tone(state)]} aria-label={state}>
                 {todo_mark(state)}
               </span>
@@ -272,7 +272,7 @@ defmodule LoopyardWeb.Chat.Tools do
 
     ~H"""
     <.panel>
-      <dl :if={@pairs != []} class="grid grid-cols-pairs items-baseline gap-x-3 gap-y-1">
+      <dl :if={@pairs != []} class="grid grid-cols-pairs items-baseline gap-x-mid gap-y-minor">
         <%= for {key, value, literal} <- @pairs do %>
           <dt class={["break-words", quiet_class()]}>{key}</dt>
           <dd class={[
@@ -298,7 +298,7 @@ defmodule LoopyardWeb.Chat.Tools do
   defp diff_line(assigns) do
     ~H"""
     <p class={[
-      "flex gap-2 px-2",
+      "flex gap-near px-near",
       if(@sign == "-",
         do: "bg-brand-rose/10 dark:bg-brand-rose-bright/15",
         else: "bg-brand-moss/10 dark:bg-brand-moss-bright/15"
@@ -319,7 +319,7 @@ defmodule LoopyardWeb.Chat.Tools do
   # never a box of its own, on the line's left edge.
   defp panel(assigns) do
     ~H"""
-    <div class={["min-w-0 space-y-2 px-3 pb-3 text-meta", @class]}>
+    <div class={["min-w-0 space-y-near px-mid pb-mid text-meta", @class]}>
       {render_slot(@inner_block)}
     </div>
     """

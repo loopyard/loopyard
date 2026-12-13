@@ -56,7 +56,7 @@ defmodule LoopyardWeb.DevicesLive do
           Add a device
         </.link>
       </:action>
-      <ul id="devices" class="grid gap-3 px-3 sm:grid-cols-2 xl:grid-cols-3">
+      <ul id="devices" class="grid gap-mid px-mid sm:grid-cols-2 xl:grid-cols-3">
         <li :for={device <- @devices} id={"device-" <> device.id}>
           <.device_card device={device} here?={device.id == @here} through?={@through?} />
         </li>
@@ -66,7 +66,7 @@ defmodule LoopyardWeb.DevicesLive do
             navigate={~p"/devices/new"}
             data-shell="push"
             class={[
-              "focus-ring flex h-full min-h-28 items-center gap-4 rounded-2xl border border-dashed border-black/15 p-4 dark:border-white/15",
+              "focus-ring flex h-full min-h-28 items-center gap-mid rounded-2xl border border-dashed border-black/15 p-mid dark:border-white/15",
               hover_class()
             ]}
           >
@@ -111,7 +111,7 @@ defmodule LoopyardWeb.DevicesLive do
     <.link
       navigate={~p"/devices/#{@device.id}"}
       data-shell="push"
-      class={["focus-ring flex items-center gap-4 rounded-2xl p-4", surface_link_class()]}
+      class={["focus-ring flex items-center gap-mid rounded-2xl p-mid", surface_link_class()]}
     >
       <span class={["flex h-12 w-12 flex-none items-center justify-center rounded-xl", inset_class()]}>
         <.line_icon name={Devices.icon(@device)} class="h-7 w-7" weight="1.4" />
@@ -126,7 +126,7 @@ defmodule LoopyardWeb.DevicesLive do
             do: "This device",
             else: "Active " <> String.downcase(Devices.seen(@device.last_seen_at))}
         </span>
-        <span :if={@route} class={["flex items-center gap-1 truncate text-meta", quiet_class()]}>
+        <span :if={@route} class={["flex items-center gap-minor truncate text-meta", quiet_class()]}>
           <.line_icon :if={elem(@route, 0) == :relay} name={:lock} class="h-3.5 w-3.5" />
           {elem(@route, 1)}
         </span>

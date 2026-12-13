@@ -169,7 +169,7 @@ defmodule LoopyardWeb.AppLive do
         {@name} in a window of its own, with notifications.
       </:sub>
 
-      <div class="max-w-2xl px-3">
+      <div class="max-w-2xl px-mid">
         <Flow.problem
           :if={!@app_at}
           id="app-unreachable"
@@ -184,10 +184,10 @@ defmodule LoopyardWeb.AppLive do
 
         <div :if={@opened} id="app-opened">
           <p class="text-lead font-semibold">Open in the app</p>
-          <.note class="pt-2">
+          <.note class="pt-near">
             {@opened} has {@name} open. You can close this tab; it also stays signed in.
           </.note>
-          <.link navigate={~p"/devices/new"} class={[button_class(:plain), "mt-4"]}>
+          <.link navigate={~p"/devices/new"} class={[button_class(:plain), "mt-mid"]}>
             Add a phone or another device
           </.link>
         </div>
@@ -196,7 +196,7 @@ defmodule LoopyardWeb.AppLive do
         device does, and is allowed here. --%>
         <div :if={@app_at && !@opened && @asking != []} id="app-asking">
           <p class="text-lead font-semibold">Now allow the app</p>
-          <.note class="pt-2">
+          <.note class="pt-near">
             It is showing six digits. Type them here to allow it: it signs in as {@person.name}.
           </.note>
           <Asking.cards entries={@asking} wrong={@wrong} />
@@ -210,7 +210,7 @@ defmodule LoopyardWeb.AppLive do
           data-link={link(@app_at, @name, @mark, @at)}
         >
           <p class="text-lead font-semibold">Launching the app</p>
-          <.note class="pt-2">
+          <.note class="pt-near">
             If your browser asks whether this page may open Loopyard, allow it.
           </.note>
         </div>
@@ -218,7 +218,7 @@ defmodule LoopyardWeb.AppLive do
         <p
           :if={@app_at && !@opened && @asking == [] && @stage == :steps}
           id="app-missing"
-          class="pb-6 text-lead font-semibold"
+          class="pb-major text-lead font-semibold"
         >
           The app did not open
         </p>
@@ -229,21 +229,21 @@ defmodule LoopyardWeb.AppLive do
               href="https://loopyard.ai/apps"
               target="_blank"
               rel="noopener"
-              class={[button_class(:plain), "mt-2"]}
+              class={[button_class(:plain), "mt-near"]}
             >
               Get the app
             </a>
-            <p class="pt-3">For Mac, iPhone and iPad. Already have it? Go on to step 2.</p>
+            <p class="pt-mid">For Mac, iPhone and iPad. Already have it? Go on to step 2.</p>
           </Flow.step>
           <Flow.step n={2} title={"Launch it with #{@name}"}>
             <a
               id="app-open"
               href={link(@app_at, @name, @mark, @at)}
-              class={[button_class(:primary), "mt-2"]}
+              class={[button_class(:primary), "mt-near"]}
             >
               Launch the app
             </a>
-            <p class="pt-3">
+            <p class="pt-mid">
               The first time, the app asks you to check {@name}'s key. It ends <span class="literal">…{Loopyard.ServerKey.tail()}</span>. Then it shows six digits, which come up here to allow.
             </p>
           </Flow.step>

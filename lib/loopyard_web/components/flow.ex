@@ -49,7 +49,7 @@ defmodule LoopyardWeb.Flow do
   @doc "The column `page/1` is set in, for a page that draws its own."
   def column_class(wide \\ false) do
     [
-      "w-full px-6 py-10 md:[zoom:1.15] xl:[zoom:1.3] min-[2000px]:[zoom:1.6]",
+      "w-full px-major py-apart md:[zoom:1.15] xl:[zoom:1.3] min-[2000px]:[zoom:1.6]",
       if(wide, do: "max-w-sm md:max-w-4xl", else: "max-w-sm")
     ]
   end
@@ -61,8 +61,10 @@ defmodule LoopyardWeb.Flow do
   @doc "What a page of getting in is about: its one heading and the words under it."
   def head(assigns) do
     ~H"""
-    <h1 id={@id} class="pt-8 text-title font-semibold">{@title}</h1>
-    <div :if={@inner_block != []} class="space-y-3 pt-3 text-body">{render_slot(@inner_block)}</div>
+    <h1 id={@id} class="pt-major text-title font-semibold">{@title}</h1>
+    <div :if={@inner_block != []} class="space-y-mid pt-mid text-body">
+      {render_slot(@inner_block)}
+    </div>
     """
   end
 
@@ -73,7 +75,7 @@ defmodule LoopyardWeb.Flow do
   @doc "Steps, in order."
   def steps(assigns) do
     ~H"""
-    <ol id={@id} class="space-y-8" {@rest}>{render_slot(@inner_block)}</ol>
+    <ol id={@id} class="space-y-major" {@rest}>{render_slot(@inner_block)}</ol>
     """
   end
 
@@ -107,7 +109,7 @@ defmodule LoopyardWeb.Flow do
     ~H"""
     <li
       id={@id}
-      class="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-4"
+      class="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-mid"
       aria-current={@state == :now && "step"}
     >
       <span class={[
@@ -133,11 +135,11 @@ defmodule LoopyardWeb.Flow do
         </svg>
         <span :if={@state != :done}>{@n}</span>
       </span>
-      <div class={["min-w-0 pt-1", @state == :later && faint_class()]}>
+      <div class={["min-w-0 pt-minor", @state == :later && faint_class()]}>
         <h2 class="text-lead font-semibold">{@title}</h2>
         <div
           :if={@inner_block != [] and @state != :done}
-          class={["pt-1 text-body", @state != :later && quiet_class()]}
+          class={["pt-minor text-body", @state != :later && quiet_class()]}
         >
           {render_slot(@inner_block)}
         </div>
@@ -163,7 +165,7 @@ defmodule LoopyardWeb.Flow do
       id={@id}
       data-link={@link}
       class={[
-        "aspect-square flex-none rounded-2xl bg-white p-3 shadow-sm ring-1 ring-black/5 dark:ring-white/10 [&>svg]:h-full [&>svg]:w-full",
+        "aspect-square flex-none rounded-2xl bg-white p-mid shadow-sm ring-1 ring-black/5 dark:ring-white/10 [&>svg]:h-full [&>svg]:w-full",
         @spent && "opacity-25",
         @class
       ]}
@@ -199,9 +201,9 @@ defmodule LoopyardWeb.Flow do
   """
   def handoff(assigns) do
     ~H"""
-    <div id={@id} class={["pt-3", @spent && "pointer-events-none"]}>
+    <div id={@id} class={["pt-mid", @spent && "pointer-events-none"]}>
       <.qr id={@id <> "-qr"} link={@link} label={@label} spent={@spent} />
-      <div class={["flex flex-wrap gap-3 pt-3", @spent && "opacity-25"]}>
+      <div class={["flex flex-wrap gap-mid pt-mid", @spent && "opacity-25"]}>
         <button
           id={@id <> "-copy"}
           type="button"
@@ -227,7 +229,7 @@ defmodule LoopyardWeb.Flow do
           {@open}
         </a>
       </div>
-      <p class={["pt-3", @spent && "opacity-25"]}>{render_slot(@inner_block)}</p>
+      <p class={["pt-mid", @spent && "opacity-25"]}>{render_slot(@inner_block)}</p>
     </div>
     """
   end
@@ -242,9 +244,9 @@ defmodule LoopyardWeb.Flow do
   """
   def problem(assigns) do
     ~H"""
-    <div id={@id} role="status" class={["rounded-xl p-4", inset_class()]}>
+    <div id={@id} role="status" class={["rounded-xl p-mid", inset_class()]}>
       <p class="text-body font-semibold">{@title}</p>
-      <div class={["space-y-3 pt-1 text-body", quiet_class()]}>{render_slot(@inner_block)}</div>
+      <div class={["space-y-mid pt-minor text-body", quiet_class()]}>{render_slot(@inner_block)}</div>
     </div>
     """
   end

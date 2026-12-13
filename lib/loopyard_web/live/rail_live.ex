@@ -164,7 +164,7 @@ defmodule LoopyardWeb.RailLive do
     row for it is lit. --%>
     <nav
       aria-label="Agents"
-      class="flex flex-1 flex-col px-2"
+      class="flex flex-1 flex-col px-near"
       id={if @switcher, do: "switcher-nav"}
       phx-hook={if @switcher, do: "MainPane"}
     >
