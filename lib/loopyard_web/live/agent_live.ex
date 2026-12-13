@@ -1843,7 +1843,11 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   attr :at, :string, required: true, doc: "where this copy is: `panel` or `side`"
-  attr :pane, :boolean, default: false, doc: "a page of its own beside the main one, in the app's split"
+
+  attr :pane, :boolean,
+    default: false,
+    doc: "a page of its own beside the main one, in the app's split"
+
   attr :id, :string, required: true
   attr :agent, :map, required: true
   attr :accounts, :list, required: true

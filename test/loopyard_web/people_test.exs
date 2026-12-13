@@ -443,7 +443,9 @@ defmodule LoopyardWeb.PeopleTest do
       assert_redirect(on_phone, "/welcome?signed_out=1")
       assert People.authenticate(secret) == nil
       assert redirected_to(get(phone_conn, "/inference")) == "/welcome?signed_out=1"
-      assert {:error, {:redirect, %{to: "/welcome?signed_out=1"}}} = live(phone_conn, "/inference")
+
+      assert {:error, {:redirect, %{to: "/welcome?signed_out=1"}}} =
+               live(phone_conn, "/inference")
 
       {:ok, _view, html} = live(build_conn(), "/welcome?signed_out=1")
       assert html =~ "This browser was signed out"

@@ -254,12 +254,12 @@ defmodule LoopyardWeb.WelcomeLive do
       <div :if={@state == :waiting and @asked?} id="welcome-asked">
         <Flow.head title="Now allow this device">
           <p :if={!@app?}>
-            Go back to the screen that showed you the code to scan. It now shows the six digits below: check they match, then press
+            Go back to the screen that showed you the code to scan. Type the six digits below there, then press
             <strong>Allow</strong>
             there.
           </p>
           <p :if={@app?}>
-            On a device where you're already signed in, open <strong>Add a device</strong>. It shows the six digits below: check they match, then press
+            On a device where you're already signed in, open <strong>Add a device</strong>. Type the six digits below there, then press
             <strong>Allow</strong>
             there.
           </p>

@@ -40,7 +40,9 @@ defmodule LoopyardWeb.AccountsLive do
     do: {:noreply, assign(socket, page_title: title(socket.assigns.live_action))}
 
   # The page's title is what its heading says.
-  defp title(:new), do: if(setting_up?(), do: "Connect your Claude account", else: "Add an account")
+  defp title(:new),
+    do: if(setting_up?(), do: "Connect your Claude account", else: "Add an account")
+
   defp title(_), do: "Accounts"
 
   # Opening the page to add an account gets the sign-in ready at once, so

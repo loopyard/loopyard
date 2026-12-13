@@ -1112,7 +1112,11 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(side, "#side-account") or html =~ "Inference"
     # Its gear opens the settings, which are the main page's: it asks the
     # main page over the app's bus, as nothing here would open them.
-    assert has_element?(side, ~s|#column-settings[data-bus-to="main"][data-bus-name="agent-settings"]|)
+    assert has_element?(
+             side,
+             ~s|#column-settings[data-bus-to="main"][data-bus-name="agent-settings"]|
+           )
+
     refute has_element?(side, "#column-settings[phx-click]")
     assert has_element?(view, "#column-settings[phx-click=panel]")
   end
