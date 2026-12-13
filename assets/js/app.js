@@ -146,6 +146,14 @@ Hooks.Scroll = {
     el.addEventListener("scroll", () => {
       if (!scrolled) { scrolled = true; requestAnimationFrame(onScroll) }
     }, {passive: true})
+    // Where the reader is, measured again, as a scroll would: on coming back
+    // into view, and once the page is drawn again after the link came back.
+    // Out of view a page draws no frames, so what changed meanwhile (the
+    // server's newest window, drawn again on reconnecting) was never
+    // measured: the conversation came back half way up with no way down.
+    this.sync = onScroll
+    this.shown = () => { if (document.visibilityState === "visible") onScroll() }
+    document.addEventListener("visibilitychange", this.shown)
     // Once a frame at most: output arrives a few words at a time, and
     // measuring the page for each change kept a phone busy (and hot) while
     // an agent wrote.
@@ -205,8 +213,9 @@ Hooks.Scroll = {
   updated() { this.mark() },
   // Back after the link went: the page was drawn again from the server's
   // newest window, and what an ask was waiting for will not come.
-  reconnected() { this.rewatch() },
+  reconnected() { this.rewatch(); requestAnimationFrame(this.sync) },
   destroyed() {
+    document.removeEventListener("visibilitychange", this.shown)
     this.observer.disconnect()
     this.sized.disconnect()
     this.edges.disconnect()

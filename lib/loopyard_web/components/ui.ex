@@ -646,6 +646,7 @@ defmodule LoopyardWeb.UI do
         <div
           id="conversation"
           phx-hook={@follow && "Scroll"}
+          phx-mounted={@follow && Phoenix.LiveView.JS.ignore_attributes(["data-away", "data-fresh"])}
           class={[
             "pt-bar isolate min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
             @side != [] && "xl:!pt-0",
