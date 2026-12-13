@@ -46,18 +46,19 @@ defmodule Loopyard.Ports.Door do
 
   @doc """
   The same door for a visitor the relay carried, who comes from this
-  machine but is not on it: always TLS, and `find` is asked for the way
-  on by the name the visitor asked for (nil for none).
+  machine but is not on it: always TLS, shown the certificate Loopyard's
+  own pages show there (`Loopyard.Remote.certfile/0`), and only when the
+  name asked for is this server's at the relay.
   """
-  def run_sealed(client, find) when is_function(find, 1) do
-    with {:ok, {:ssl, tls} = visitor} <- handshake(client),
+  def run_sealed(client, forward) when is_function(forward, 1) do
+    with {:ok, {:ssl, tls} = visitor} <- handshake(client, Loopyard.Remote.certfile()),
          {:ok, [sni_hostname: name]} when is_list(name) <-
            :ssl.connection_information(tls, [:sni_hostname]),
-         forward when is_function(forward, 1) <- find.(name |> to_string() |> String.downcase()) do
+         true <- Loopyard.Remote.relayed?(to_string(name)) do
       through(visitor, forward)
     else
       {:ok, {:ssl, tls}} -> :ssl.close(tls)
-      nil -> :ok
+      false -> :ok
       _ -> close(client)
     end
   end
@@ -259,11 +260,11 @@ defmodule Loopyard.Ports.Door do
     end
   end
 
-  defp handshake(client) do
+  defp handshake(client, certfile \\ nil) do
     :ok = ServerKey.ensure!()
 
     options = [
-      certfile: String.to_charlist(ServerKey.certfile()),
+      certfile: String.to_charlist(certfile || ServerKey.certfile()),
       keyfile: String.to_charlist(ServerKey.keyfile()),
       versions: [:"tlsv1.3", :"tlsv1.2"],
       alpn_preferred_protocols: ["http/1.1"]
@@ -357,7 +358,7 @@ defmodule Loopyard.Ports.Door do
   end
 
   # The app's pass (`LoopyardWeb.Pass`): what signs it in at an address
-  # where it has no session yet, as a port's own name at the relay is.
+  # where it has no session yet.
   defp pass?(request) do
     with cookies when is_binary(cookies) <- header(request, "cookie"),
          %{} = jar <- Plug.Conn.Cookies.decode(cookies) do
@@ -435,15 +436,11 @@ defmodule Loopyard.Ports.Door do
     port = Application.get_env(:loopyard, :port, 4040)
     scheme = if match?({:ssl, _}, visitor), do: "https", else: "http"
 
-    # A port's own name at the relay: Loopyard is at the server's name there.
+    # At the relay Loopyard is at the server's name, at no port.
     to =
-      with [label, rest] <- String.split(host, ".", parts: 2),
-           {_listen, server} <- Relay.Protocol.port_of(label),
-           true <- Loopyard.Remote.relayed?(server <> "." <> rest) do
-        "https://#{server}.#{rest}/welcome"
-      else
-        _ -> "#{scheme}://#{host}:#{port}/welcome"
-      end
+      if Loopyard.Remote.relayed?(host),
+        do: "https://#{host}/welcome",
+        else: "#{scheme}://#{host}:#{port}/welcome"
 
     body = "Sign in to Loopyard first: #{to}\n"
 

@@ -215,27 +215,33 @@ ask for offered too, for a relay that answers to another.
 
 ## Forwarded ports through the relay
 
-A dev server an agent registered is reached on the server's own network
-at the same host and another port. Through the relay there is only one
-port, so each forwarded port has a name of its own there: the port, a
-hyphen, the server's name (`4113-studio.loopyard.link`,
-`Relay.Protocol.port_label/2`). The relay reads the name from the
-visitor's hello as it does any other, finds the server by the part after
-the hyphen, and tells it which port was asked for. What it carries is
-sealed to the server's key as ever.
+A dev server an agent registered is reached at the same host and another
+port, and that is so through the relay too: `https://studio.loopyard.link:4113`.
+The server picks the number, from its own range (`--ports`). The relay
+answers at a range of ports of its own choosing and says which when a
+server attaches (`Loopyard.Remote.ports/0`); a visitor who comes in at
+one of them is carried, sealed to the server's key as ever, to the server
+they named, which is told the port they came in by. The relay checks only
+that the port is in its range and that the server is one attached there,
+whose key it proved at attaching. It never sees the certificate a visitor
+is shown: in TLS 1.3 that is inside what it cannot read.
 
-The server takes such a visitor at one entrance on its own machine
-(`Loopyard.Ports.entrance/1`), which always ends TLS with the server's
-key, reads the port from the name asked for, and then is the same door
-as any port (`Loopyard.Ports.Door`): signed in or sent to Loopyard, and
-Loopyard's cookies taken off before the dev server sees the request. At
-a port's name there is no session, so the door also takes the app's pass.
+The server takes such a visitor at a second way in to that port, on its
+own machine only (`Loopyard.Ports.entrance/1`), which always ends TLS
+with the server's key, for the server's name at the relay and no other,
+and then is the same door as any port (`Loopyard.Ports.Door`): signed in
+or sent to Loopyard, and Loopyard's cookies taken off before the dev
+server sees the request. The name is the one Loopyard's pages have there,
+so the session and the app's pass both get through, and the certificate
+is the one shown for those pages: one name, one certificate, every port.
 
-Only the app is given these addresses (`Loopyard.Ports.reach/3`): the
-certificate a browser is shown is for the server's one name, and one for
-every port's name would need a certificate each. A page is written for
-whoever reads it, so the same link is the port's name at the relay for
-the app there, the host and port on the server's network, and nothing
-for a browser at the relay's name. The app does not know any of this: a
-link that leaves the server's address is asked for the server's key, and
-what presents it opens in the app (`PortBrowser` in the apps repository).
+A page is written for whoever reads it (`Loopyard.Ports.reach/3`): the
+host it was opened at, and the port. At the relay's name that is offered
+to the app, which knows the server by its key, and to a browser only
+while "Web browsers" is on; a port whose number the relay does not carry
+is offered to nobody there. The app does not know any of this: a link
+that leaves the server's address is asked for the server's key, and what
+presents it opens in the app (`PortBrowser` in the apps repository).
+
+An earlier form gave each port a name of its own (`4113-studio…`). It
+needed a certificate per port for a browser, so it was dropped.

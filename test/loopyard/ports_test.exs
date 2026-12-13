@@ -262,7 +262,7 @@ defmodule Loopyard.PortsTest do
     end
   end
 
-  test "a port has a name of its own at the relay, behind the same key and the app's pass",
+  test "a port is the same name at its own number at the relay, behind the same key and the app's pass",
        %{proc: proc} do
     {listener, port} = echo_server()
     assert {:ok, _} = register(proc, port, "web")
@@ -270,13 +270,26 @@ defmodule Loopyard.PortsTest do
 
     # This server is home.relay.test at a relay.
     :persistent_term.put({Loopyard.Remote, :host}, "home.relay.test")
-    on_exit(fn -> :persistent_term.erase({Loopyard.Remote, :host}) end)
-    name = "#{entry.listen}-home.relay.test"
+    name = "home.relay.test"
+    there = "https://home.relay.test:#{entry.listen}"
 
-    # The app is given the port's name there; a browser, whose certificate
-    # is for the server's one name, nothing.
-    assert Ports.reach("home.relay.test", entry.listen, true) == "https://" <> name
-    assert Ports.reach("home.relay.test", entry.listen, false) == nil
+    on_exit(fn ->
+      for key <- [:host, :ports, :browsers], do: :persistent_term.erase({Loopyard.Remote, key})
+    end)
+
+    # A relay that carries no ports, or not this one: nowhere there.
+    assert Ports.reach(name, entry.listen, true) == nil
+    :persistent_term.put({Loopyard.Remote, :ports}, (entry.listen + 1)..(entry.listen + 9))
+    assert Ports.reach(name, entry.listen, true) == nil
+
+    # The app is given the same name at the port's number; a browser only
+    # once browsers are let in there at all.
+    :persistent_term.put({Loopyard.Remote, :ports}, entry.listen..(entry.listen + 9))
+    assert Ports.reach(name, entry.listen, true) == there
+    assert Ports.reach(name, entry.listen, false) == nil
+    :persistent_term.put({Loopyard.Remote, :browsers}, true)
+    assert Ports.reach(name, entry.listen, false) == there
+    :persistent_term.put({Loopyard.Remote, :browsers}, false)
     assert Ports.reach("10.0.0.9", entry.listen, true) == "https://10.0.0.9:#{entry.listen}"
 
     # Where the relay's visitors for it are taken, and nowhere for a port not served.
@@ -301,7 +314,7 @@ defmodule Loopyard.PortsTest do
       # From this machine, and in TLS all the same, with the server's own key.
       {:ok, der} = :ssl.peercert(tls)
       assert Loopyard.Pin.matches?(der, Loopyard.ServerKey.pin())
-      :ssl.send(tls, "GET /page HTTP/1.1\r\nHost: #{name}\r\n#{headers}\r\n")
+      :ssl.send(tls, "GET /page HTTP/1.1\r\nHost: #{name}:#{entry.listen}\r\n#{headers}\r\n")
       tls
     end
 
@@ -311,12 +324,8 @@ defmodule Loopyard.PortsTest do
     assert answer =~ "HTTP/1.1 302" and answer =~ "Location: https://home.relay.test/welcome"
     assert {:error, :timeout} = :gen_tcp.accept(listener, 300)
 
-    # A name that is not one of its ports, or not this server's: closed, nothing said.
-    for other <- [
-          "#{entry.listen + 1}-home.relay.test",
-          "#{entry.listen}-other.relay.test",
-          "home.relay.test"
-        ] do
+    # A name that is not this server's: closed, nothing said.
+    for other <- ["other.relay.test", "#{entry.listen}-home.relay.test"] do
       tls = ask.(other, "")
       assert {:error, _} = :ssl.recv(tls, 0, 5_000)
     end

@@ -71,6 +71,7 @@ defmodule Relay.Client do
       sealed_port_target: Keyword.get(opts, :sealed_port_target),
       proof_target: Keyword.get(opts, :proof_target),
       web_origin: nil,
+      ports: nil,
       notify: Keyword.get(opts, :notify),
       socket: nil,
       origin: nil,
@@ -92,6 +93,8 @@ defmodule Relay.Client do
       up: state.socket != nil,
       origin: state.origin,
       web_origin: state.socket && state.web_origin,
+      # The ports the relay carries this server's forwarded ports at: `[first, last]`.
+      ports: state.socket && state.ports,
       error: state.error
     }
   end
@@ -99,7 +102,7 @@ defmodule Relay.Client do
   @impl true
   def handle_info(:connect, %{socket: nil} = state) do
     case attach(state) do
-      {:ok, socket, origin, web_origin} ->
+      {:ok, socket, origin, web_origin, ports} ->
         Logger.info("relay: reachable at #{origin}")
         :ssl.setopts(socket, active: :once)
 
@@ -109,6 +112,7 @@ defmodule Relay.Client do
            | socket: socket,
              origin: origin,
              web_origin: web_origin,
+             ports: ports,
              error: nil,
              backoff: @backoff_min
          })}
@@ -143,8 +147,8 @@ defmodule Relay.Client do
           %{"web" => true} ->
             state.web_target
 
-          # A sealed visitor asking for a forwarded port by its name: to
-          # where this server ends TLS for its ports, or nowhere.
+          # A sealed visitor who came to the relay at a forwarded port's
+          # number: to where this server ends TLS for that port, or nowhere.
           %{"port" => port} when is_integer(port) ->
             state.sealed_port_target && state.sealed_port_target.(port)
 
@@ -213,7 +217,13 @@ defmodule Relay.Client do
          {:ok, answer} <- Jason.decode(frame) do
       case answer do
         %{"ok" => true, "origin" => origin} ->
-          {:ok, socket, origin, answer["web_origin"]}
+          ports =
+            case answer["ports"] do
+              [first, last] when is_integer(first) and is_integer(last) -> [first, last]
+              _ -> nil
+            end
+
+          {:ok, socket, origin, answer["web_origin"], ports}
 
         %{"error" => reason} ->
           :ssl.close(socket)

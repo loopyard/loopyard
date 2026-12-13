@@ -55,20 +55,24 @@ defmodule Loopyard.Ports do
 
   @doc """
   Where someone who opened Loopyard at `host` finds the port served at
-  `listen`. On the server's own addresses it is the same host at that
-  port: beyond this machine a port speaks TLS (`Loopyard.Ports.Door`), so
-  only a page read on the machine itself gets plain http.
+  `listen`: the same host at that port, wherever they are. Beyond this
+  machine a port speaks TLS (`Loopyard.Ports.Door`), so only a page read
+  on the machine itself gets plain http.
 
-  At this server's name at the relay it is the port's own name there
-  (`4123-name.relay`), which the relay carries, sealed to this server's
-  key, to the same door (`entrance/1`). Only for the app (`app?`), which
-  knows the server by its key at any name; a browser's certificate is for
-  the server's one name, so a browser there gets nil.
+  At this server's name at the relay the relay carries a range of ports
+  (`Loopyard.Remote.ports/0`), sealed to this server's key, to the same
+  door (`entrance/1`). A port outside that range is not reachable there,
+  and gets nil. The app (`app?`) knows the server by its key; a browser
+  is only let in there while "Web browsers" is on, so until then a
+  browser gets nil too.
   """
   def reach(host, listen, app? \\ reader_app?()) when is_binary(host) do
     cond do
       Loopyard.Remote.relayed?(host) ->
-        if app?, do: "https://#{Relay.Protocol.port_label(listen, String.downcase(host))}"
+        carried = Loopyard.Remote.ports()
+
+        if carried != nil and listen in carried and (app? or Loopyard.Remote.browsers?()),
+          do: "https://#{String.downcase(host)}:#{listen}"
 
       host in ["localhost", "127.0.0.1", "[::1]"] ->
         "http://#{host}:#{listen}"
@@ -88,16 +92,14 @@ defmodule Loopyard.Ports do
   defp reader_app?, do: Process.get({__MODULE__, :app}, false)
 
   @doc """
-  Where a visitor the relay carried for the port at `listen` is taken: one
-  listener on this machine for all of them, which ends TLS with the
-  server's key and reads which port from the name asked for. Nil for a
-  port that is not served.
+  Where a visitor the relay carried for the port at `listen` is taken: a
+  second way in to that port, on this machine only, which always ends TLS
+  with the server's key (the visitor comes from this machine, by the
+  relay's client, but is not on it). Nil for a port that is not served.
   """
   def entrance(listen) do
-    with port when is_integer(port) <- :persistent_term.get({__MODULE__, :entrance}, nil),
-         %{} <- get(listen) do
-      {{127, 0, 0, 1}, port}
-    else
+    case get(listen) do
+      %{entrance: port} when is_integer(port) -> {{127, 0, 0, 1}, port}
       _ -> nil
     end
   end
@@ -171,7 +173,7 @@ defmodule Loopyard.Ports do
   def init(nil) do
     # An acceptor is linked to this process; this one outlives them.
     Process.flag(:trap_exit, true)
-    {:ok, %{ports: %{}, removed: MapSet.new(), entrance: entrance()}}
+    {:ok, %{ports: %{}, removed: MapSet.new()}}
   end
 
   @impl true
@@ -182,7 +184,7 @@ defmodule Loopyard.Ports do
       state.ports
       |> Map.values()
       |> Enum.filter(&MapSet.member?(known, &1.machine_id))
-      |> Enum.map(&Map.delete(&1, :acceptor))
+      |> Enum.map(&Map.drop(&1, [:acceptor, :sealed]))
       |> Enum.sort_by(&{&1.machine_id, &1.listen})
 
     {:reply, ports, state}
@@ -327,6 +329,7 @@ defmodule Loopyard.Ports do
       {listen, socket} ->
         keep(kept, kept_key(machine, agent.id, port), listen)
         acceptor = acceptor(socket, key)
+        {entrance, sealed} = sealed_entrance(key)
 
         entry =
           Map.merge(
@@ -338,6 +341,8 @@ defmodule Loopyard.Ports do
               listen: listen,
               urls: Loopyard.CLI.addresses(ip, listen),
               acceptor: acceptor,
+              entrance: entrance,
+              sealed: sealed,
               name: nil,
               pid: nil,
               command: nil
@@ -408,8 +413,11 @@ defmodule Loopyard.Ports do
         state
 
       {entry, ports} ->
-        Process.unlink(entry.acceptor)
-        Process.exit(entry.acceptor, :kill)
+        for pid <- [entry.acceptor, entry.sealed] do
+          Process.unlink(pid)
+          Process.exit(pid, :kill)
+        end
+
         %{state | ports: ports}
     end
   end
@@ -447,7 +455,15 @@ defmodule Loopyard.Ports do
 
   # Owns the listening socket, so ending it closes the port; the tunnels it
   # started are linked to it and end with it.
-  defp acceptor(socket, {machine, proc, port}) do
+  # The second way in to a port, for visitors the relay carried
+  # (`entrance/1`): loopback, a port of the system's choosing.
+  defp sealed_entrance(key) do
+    {:ok, socket} = :gen_tcp.listen(0, listen_options({127, 0, 0, 1}))
+    {:ok, port} = :inet.port(socket)
+    {port, acceptor(socket, key, true)}
+  end
+
+  defp acceptor(socket, {machine, proc, port}, sealed? \\ false) do
     parent = self()
 
     pid =
@@ -463,6 +479,7 @@ defmodule Loopyard.Ports do
           machine: machine,
           proc: proc,
           port: port,
+          sealed: sealed?,
           open: MapSet.new()
         })
       end)
@@ -487,7 +504,12 @@ defmodule Loopyard.Ports do
           door =
             spawn_link(fn ->
               receive do
-                :go -> Loopyard.Ports.Door.run(client, &carry(&1, runner, a))
+                :go ->
+                  forward = &carry(&1, runner, a)
+
+                  if a.sealed,
+                    do: Loopyard.Ports.Door.run_sealed(client, forward),
+                    else: Loopyard.Ports.Door.run(client, forward)
               end
             end)
 
@@ -501,61 +523,6 @@ defmodule Loopyard.Ports do
 
       {:error, _closed} ->
         exit(:shutdown)
-    end
-  end
-
-  # --- the entrance for visitors the relay carried ---
-
-  # They arrive from this machine (the relay's client dials it), so the
-  # port they came in by says nothing: all come in here, always in TLS,
-  # and the name each asked for says which port it is for.
-  defp entrance do
-    {:ok, socket} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, backlog: 128])
-    {:ok, port} = :inet.port(socket)
-    :persistent_term.put({__MODULE__, :entrance}, port)
-
-    pid =
-      spawn_link(fn ->
-        receive do
-          :go -> enter(socket)
-        end
-      end)
-
-    :ok = :gen_tcp.controlling_process(socket, pid)
-    send(pid, :go)
-    pid
-  end
-
-  defp enter(socket) do
-    case :gen_tcp.accept(socket) do
-      {:ok, client} ->
-        door =
-          spawn(fn ->
-            receive do
-              :go -> Loopyard.Ports.Door.run_sealed(client, &named/1)
-            end
-          end)
-
-        :gen_tcp.controlling_process(client, door)
-        send(door, :go)
-        enter(socket)
-
-      {:error, _closed} ->
-        exit(:shutdown)
-    end
-  end
-
-  # The way on for a visitor who asked for `name`, or nil: one of the
-  # ports served, by its name under this server's own at the relay.
-  defp named(name) do
-    with [label, rest] <- String.split(name, ".", parts: 2),
-         {listen, server} <- Relay.Protocol.port_of(label),
-         true <- Loopyard.Remote.relayed?(server <> "." <> rest),
-         %{machine_id: machine, proc: proc, port: port} <- get(listen),
-         runner when runner != nil <- Machines.runner(machine) do
-      &carry(&1, runner, %{machine: machine, proc: proc, port: port})
-    else
-      _ -> nil
     end
   end
 

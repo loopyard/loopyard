@@ -116,6 +116,20 @@ defmodule Loopyard.Remote do
   @doc "Stop carrying browsers, and show this server's own certificate again."
   def browser_off, do: GenServer.call(__MODULE__, {:browser, false})
 
+  @doc """
+  The ports the relay carries to this server's forwarded ports, at this
+  server's name there: a range, or nil when it carries none. The relay
+  says so each time this server attaches.
+  """
+  def ports, do: :persistent_term.get({__MODULE__, :ports}, nil)
+
+  @doc """
+  The certificate shown to visitors the relay carries: the signed one
+  while browsers are let in, otherwise this server's own. Both are for the
+  same key.
+  """
+  def certfile, do: :persistent_term.get({__MODULE__, :certfile}, nil) || ServerKey.certfile()
+
   @doc "Whether `host` is this server's name at the relay."
   def relayed?(host) when is_binary(host) do
     # Kept where any request can read it without waiting on this process,
@@ -253,6 +267,7 @@ defmodule Loopyard.Remote do
     shown = if(browser_wanted?(), do: signed(), else: nil)
     :persistent_term.put({__MODULE__, :browsers}, shown != nil)
     certfile = if(shown, do: shown.file, else: certfile)
+    :persistent_term.put({__MODULE__, :certfile}, certfile)
 
     # The listener visitors' sealed connections are handed to. Loopback, a
     # port of the system's choosing, TLS with this server's own key. HTTP/1.1
@@ -403,6 +418,15 @@ defmodule Loopyard.Remote do
          %URI{host: host} when is_binary(host) <- URI.parse(origin),
          false <- :persistent_term.get({__MODULE__, :host}, nil) == host,
          do: :persistent_term.put({__MODULE__, :host}, host)
+
+    ports =
+      case status[:ports] do
+        [first, last] -> first..last//1
+        _ -> nil
+      end
+
+    if :persistent_term.get({__MODULE__, :ports}, nil) != ports,
+      do: :persistent_term.put({__MODULE__, :ports}, ports)
 
     Loopyard.broadcast(@topic, :remote)
     {:noreply, %{state | status: Map.take(status, [:up, :origin, :error])}}

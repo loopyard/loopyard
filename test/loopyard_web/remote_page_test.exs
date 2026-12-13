@@ -36,6 +36,8 @@ defmodule LoopyardWeb.RemotePageTest do
            else: {Relay.Admission.Open, []}
          ),
        recheck_ms: 60_000,
+       ports: 4100..4199,
+       ports_port: 4996,
        dir: Path.join(dir, "relay"),
        ip: {127, 0, 0, 1}}
     )
@@ -197,10 +199,16 @@ defmodule LoopyardWeb.RemotePageTest do
     assert [{"https://studio.localhost:4993", "Anywhere"} | _] = Loopyard.Connect.addresses()
     refute Enum.any?(Loopyard.Connect.browser_addresses(), &(elem(&1, 1) == "Anywhere"))
 
-    # A dev server's port has a name of its own at the relay, for the app,
-    # which knows the server by its key; a browser is offered nothing there.
-    assert Loopyard.Ports.reach("studio.localhost", 4100, true) == "https://4100-studio.localhost"
-    assert Loopyard.Ports.reach("studio.localhost", 4100, false) == nil
+    # A dev server's port is the same name at the port's number, when the
+    # relay carries that port: for the app, which knows the server by its
+    # key. A browser is offered nothing there while browsers are off.
+    assert Loopyard.Remote.ports() == 4100..4199
+
+    for {listen, there} <- [{4100, "https://studio.localhost:4100"}, {4200, nil}] do
+      assert Loopyard.Ports.reach("studio.localhost", listen, true) == there
+      assert Loopyard.Ports.reach("studio.localhost", listen, false) == nil
+    end
+
     assert Loopyard.Ports.reach("10.0.1.20", 4100) == "https://10.0.1.20:4100"
 
     # Web browsers through the relay: off until the owner says, and the
