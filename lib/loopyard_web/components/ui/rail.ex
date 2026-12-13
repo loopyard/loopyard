@@ -113,7 +113,7 @@ defmodule LoopyardWeb.UI.Rail do
             {if @share, do: "#{round(@share * 100)}% used", else: "Inference"}
           </span>
           <span class={quiet_class()}>·</span>
-          <span class={if(headline_tone(@counts) == :ask, do: tone_class(:ask), else: quiet_class())}>
+          <span class={quiet_class()}>
             {short_headline(@counts, @all)}
           </span>
         </span>
@@ -171,17 +171,12 @@ defmodule LoopyardWeb.UI.Rail do
     """
   end
 
-  # The fleet's state in a few words, beside its name: "2 need you",
-  # "1 of 6 working", "6 quiet".
-  defp short_headline(%{ask: n}, _all) when n > 0, do: "#{n} need you"
+  # The fleet's state in a few words, beside its name: "1 of 6 working",
+  # "6 quiet". Never "needs you": the agents that need a person say so in
+  # their own rows just under it, and the badge says it again only as noise.
   defp short_headline(%{live: n}, all) when n > 0, do: "#{n} of #{all} working"
   defp short_headline(_counts, 0), do: "No agents yet"
   defp short_headline(_counts, all), do: "#{all} quiet"
-
-  defp headline_tone(%{ask: n}) when n > 0, do: :ask
-  defp headline_tone(%{bad: n}) when n > 0, do: :bad
-  defp headline_tone(%{live: n}) when n > 0, do: :live
-  defp headline_tone(_counts), do: :quiet
 
   attr :id, :string, default: "sound"
 
