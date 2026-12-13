@@ -79,7 +79,8 @@ defmodule LoopyardWeb.DesignSystemTest do
               not String.starts_with?(String.trim(line), ["#", "<%!--"]),
               do: "#{file}:#{n}: #{String.trim(line)}"
 
-        assert offences == [], "use UI.Frame (shell, focus, sheet):\n" <> Enum.join(offences, "\n")
+        assert offences == [],
+               "use UI.Frame (shell, focus, sheet):\n" <> Enum.join(offences, "\n")
       end
     end
   end
