@@ -1654,6 +1654,7 @@ defmodule LoopyardWeb.AgentLive do
         |> JS.hide(to: {:closest, "[data-attachment]"})
       }
       data-drop-name={@name}
+      data-drop-ref={@event == "drop_file" && @ref}
       class="focus-ring tap-target absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-neutral-800 text-white shadow ring-2 ring-white dark:bg-neutral-200 dark:text-neutral-900 dark:ring-brand-ink"
       aria-label={"Remove " <> @name}
       title="Remove"
