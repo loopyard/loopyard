@@ -879,6 +879,7 @@ defmodule LoopyardWeb.AgentLive do
     <div class="page-shade h-page overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top dark:bg-brand-ink-raised">
       <.about
         at="side"
+        pane
         socket={@socket}
         id={@id}
         agent={@agent}
@@ -1842,6 +1843,7 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   attr :at, :string, required: true, doc: "where this copy is: `panel` or `side`"
+  attr :pane, :boolean, default: false, doc: "a page of its own beside the main one, in the app's split"
   attr :id, :string, required: true
   attr :agent, :map, required: true
   attr :accounts, :list, required: true
@@ -1902,7 +1904,9 @@ defmodule LoopyardWeb.AgentLive do
           <button
             type="button"
             id="column-settings"
-            phx-click="panel"
+            phx-click={!@pane && "panel"}
+            data-bus-to={@pane && "main"}
+            data-bus-name={@pane && "agent-settings"}
             title="Agent settings"
             aria-label="Agent settings"
             class={[

@@ -370,8 +370,8 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(settings, ~s|main a[href="/inference"]|, "Inference")
     {:ok, adding, _html} = live(conn, "/machines/new")
     assert page_title(adding) == "Add a machine"
-    {:ok, machine, _html} = live(conn, "/machines/local")
-    refute page_title(machine) == "Machines"
+    {:ok, machine, _html} = live(conn, "/machines/#{ctx.machine.id}")
+    assert page_title(machine) =~ ctx.machine.name
 
     # An agent's bar: its name and facts as the marked words, the way back
     # and the settings as the app's own buttons.
@@ -1110,6 +1110,11 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(side, "#composer")
     refute html =~ "hello"
     assert has_element?(side, "#side-account") or html =~ "Inference"
+    # Its gear opens the settings, which are the main page's: it asks the
+    # main page over the app's bus, as nothing here would open them.
+    assert has_element?(side, ~s|#column-settings[data-bus-to="main"][data-bus-name="agent-settings"]|)
+    refute has_element?(side, "#column-settings[phx-click]")
+    assert has_element?(view, "#column-settings[phx-click=panel]")
   end
 
   test "where the app draws the columns as panes, the page's copies stay empty",
