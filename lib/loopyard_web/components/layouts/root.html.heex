@@ -5,9 +5,15 @@ browser bar to clear, and its page is pinned to the web view's own edges
 <html lang="en" class={LoopyardWeb.Shell.app?(@conn) && "app"}>
   <head>
     <meta charset="utf-8" />
+    <%!-- The app's pages are its screens, and a screen is never zoomed:
+    no pinch, no double tap, no field drawing the page in (it did, now and
+    then, after the message box was tapped). A browser keeps its zoom. --%>
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+      content={
+        "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" <>
+          if(LoopyardWeb.Shell.app?(@conn), do: ", maximum-scale=1, user-scalable=no", else: "")
+      }
     />
     <meta name="csrf-token" content={get_csrf_token()} />
     <%!-- In development the native app measures how each screen performs
