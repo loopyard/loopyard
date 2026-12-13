@@ -557,10 +557,12 @@ defmodule LoopyardWeb.UI.Display do
   attr :class, :any, default: nil
 
   @doc """
-  What was spent over the week, as a row of thin bars, one per six hours,
-  each rising from one baseline as far as that stretch cost. Each bar says
-  its stretch and figure to a pointer resting on it. A week of nothing is
-  the baseline alone.
+  What was spent over the week across the whole of its column: a bar for
+  each six hours, rising from one hairline as far as that stretch cost,
+  the most any stretch cost written over the tallest, a tick between days,
+  and under it all "7 days ago" and "Now". Each bar says its stretch and
+  figure to a pointer resting on it. A week of nothing is the hairline
+  alone.
   """
   def spend_bars(assigns) do
     points = assigns.points
@@ -574,14 +576,16 @@ defmodule LoopyardWeb.UI.Display do
             title: "#{stretch_name(p.at, end_at)}: #{money(p.usd)}"
           }
 
-    assigns = assign(assigns, bars: bars)
+    assigns = assign(assigns, bars: bars, peak: top > 0 && money(top))
 
     ~H"""
-    <.spark
+    <.timeline
       bars={@bars}
-      look={:vivid}
+      peak={@peak || nil}
+      from="7 days ago"
+      every={4}
       label={@label}
-      class={["h-8 w-full", @class]}
+      class={@class}
       data-spend-bars
     />
     """

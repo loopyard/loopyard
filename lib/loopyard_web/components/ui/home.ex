@@ -14,7 +14,9 @@ defmodule LoopyardWeb.UI.Home do
   import LoopyardWeb.UI.Words
   import LoopyardWeb.UI.Graph
   import LoopyardWeb.UI.Vitals, only: [storage: 1]
-  import LoopyardWeb.UI.Display, only: [line_icon: 1, used_tone: 1, week_used_share: 1]
+
+  import LoopyardWeb.UI.Display,
+    only: [line_icon: 1, spend_bars: 1, used_tone: 1, week_used_share: 1]
 
   attr :id, :string, required: true
   attr :label, :string, required: true
@@ -435,37 +437,29 @@ defmodule LoopyardWeb.UI.Home do
         <%!-- On a phone the figures and agents take the row's whole width,
         under the ring; beside a desk's, under the name. --%>
         <div class="col-span-2 min-w-0 md:col-span-1 md:col-start-2">
-          <div class="mt-3 flex flex-wrap items-end gap-x-6 gap-y-2">
-            <p class="flex flex-wrap gap-x-3 text-body tabular-nums">
-              <span class="whitespace-nowrap">
-                <span class="font-semibold">{money(row.spent.day)}</span>
-                <span class={quiet_class()}>today</span>
-              </span>
-              <span class="whitespace-nowrap">
-                <span class="font-semibold">{money(row.spent.week)}</span>
-                <span class={quiet_class()}>week</span>
-              </span>
-              <span class="whitespace-nowrap">
-                <span class="font-semibold">{row.agents}</span>
-                <span class={quiet_class()}>{if row.agents == 1, do: "agent", else: "agents"}</span>
-              </span>
-              <span :if={row.working > 0} class={["whitespace-nowrap", tone_class(:live)]}>
-                {row.working} working
-              </span>
-            </p>
-            <.spark
-              bars={
-                Enum.map(row.trend, & &1.usd)
-                |> then(fn xs ->
-                  m = Enum.max(xs, fn -> 0 end)
-                  Enum.map(xs, &if(m > 0, do: &1 / m, else: 0))
-                end)
-              }
-              look={:vivid}
-              label={"Spent on " <> row.account.name <> " over the last seven days"}
-              class="h-10 w-48"
-            />
-          </div>
+          <p class="mt-3 flex flex-wrap gap-x-3 text-body tabular-nums">
+            <span class="whitespace-nowrap">
+              <span class="font-semibold">{money(row.spent.day)}</span>
+              <span class={quiet_class()}>today</span>
+            </span>
+            <span class="whitespace-nowrap">
+              <span class="font-semibold">{money(row.spent.week)}</span>
+              <span class={quiet_class()}>week</span>
+            </span>
+            <span class="whitespace-nowrap">
+              <span class="font-semibold">{row.agents}</span>
+              <span class={quiet_class()}>{if row.agents == 1, do: "agent", else: "agents"}</span>
+            </span>
+            <span :if={row.working > 0} class={["whitespace-nowrap", tone_class(:live)]}>
+              {row.working} working
+            </span>
+          </p>
+          <.spend_bars
+            :if={Enum.any?(row.trend, &(&1.usd > 0))}
+            points={row.trend}
+            class="mt-4"
+            label={"Spent on " <> row.account.name <> " over the last 7 days"}
+          />
           <ul :if={mine != []} class="mt-3 divide-y divide-black/5 dark:divide-white/5">
             <li :for={a <- mine}>
               <% {doing, atone} = status_words(a.status) %>

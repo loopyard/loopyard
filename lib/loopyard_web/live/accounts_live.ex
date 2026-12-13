@@ -330,9 +330,6 @@ defmodule LoopyardWeb.AccountsLive do
           <.figure label="This week" value={money(@fleet.spent.week)} />
           <div :if={@fleet.spent.week > 0} class="col-span-2 pt-2">
             <.spend_bars points={@fleet.trend} />
-            <p class={["flex justify-between pt-1 text-meta", quiet_class()]}>
-              <span>7 days ago</span><span>Now</span>
-            </p>
           </div>
         </dl>
         <dl class="min-w-0">

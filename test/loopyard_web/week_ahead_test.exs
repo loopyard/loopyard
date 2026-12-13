@@ -87,4 +87,26 @@ defmodule LoopyardWeb.WeekAheadTest do
     html = render_component(&Home.account_rows/1, fleet: %{accounts: [row], agents: []})
     assert html =~ ~r/<text[^>]*font-size="8.5"[^>]*>\s*100<tspan[^>]*>%<\/tspan>/
   end
+
+  test "an account's week of spend runs the width of its column, and a week of nothing draws none" do
+    hour = 3_600_000
+    trend = for i <- 0..27, do: %{at: i * 6 * hour, usd: if(i == 20, do: 4.5, else: 0.0)}
+
+    spent =
+      row("w", "Work", :ok, 0.2, 7 * 3_600)
+      |> Map.merge(%{agents: 1, working: 0, spent: %{day: 4.5, week: 4.5}, trend: trend})
+      |> put_in([:account, :login], nil)
+
+    quiet =
+      row("q", "Quiet", :ok, 0.0, 7 * 3_600)
+      |> Map.merge(%{agents: 0, working: 0, spent: %{day: 0.0, week: 0.0}, trend: []})
+      |> put_in([:account, :login], nil)
+
+    html = render_component(&Home.account_rows/1, fleet: %{accounts: [spent, quiet], agents: []})
+
+    assert [chart] = Regex.scan(~r/<div class="w-full[^"]*"[^>]*data-spend-bars/, html)
+    assert hd(chart) =~ ~s(aria-label="Spent on Work over the last 7 days")
+    assert html =~ "$4.50"
+    refute html =~ "Spent on Quiet"
+  end
 end

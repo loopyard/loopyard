@@ -18,7 +18,7 @@ defmodule LoopyardWeb.UI.Graph do
   """
   use Phoenix.Component
 
-  import LoopyardWeb.UI.Look, only: [lamp_class: 1]
+  import LoopyardWeb.UI.Look, only: [lamp_class: 1, quiet_class: 0]
 
   @exceptional [:warn, :bad]
 
@@ -108,6 +108,99 @@ defmodule LoopyardWeb.UI.Graph do
         style={"height: max(#{if @live and i == @count - 1, do: "30%", else: "2px"}, #{Float.round(min(max((bar.h || 0) * 1.0, 0.0), 1.0) * 100, 1)}%)"}
       ></span>
     </span>
+    """
+  end
+
+  attr :bars, :list,
+    required: true,
+    doc: "`%{h: 0 to 1, title: words}`, oldest first, the newest ending now"
+
+  attr :peak, :string, default: nil, doc: "the tallest bar's figure, written over it"
+  attr :from, :string, required: true, doc: "when the first bar starts, in words"
+  attr :to, :string, default: "Now"
+  attr :every, :integer, default: nil, doc: "a tick on the baseline every so many bars, from now"
+  attr :tone, :atom, default: nil, doc: "only when exceptional: `:warn` or `:bad`"
+  attr :label, :string, required: true, doc: "what it shows, for a reader"
+  attr :class, :any, default: nil, doc: "where it sits: it is always as wide as its column"
+  attr :rest, :global
+
+  @doc """
+  A stretch of time as a chart across its column's whole width: a bar for
+  each reading, side by side, rising from one hairline as far as it went,
+  against the tallest, whose figure is written over it so the heights have
+  a scale. A reading of nothing is the hairline alone. Under it, when it
+  starts and now; on the hairline a tick between days. Each bar says its
+  stretch and figure to a pointer resting anywhere in its column.
+  """
+  def timeline(assigns) do
+    bars =
+      Enum.map(assigns.bars, fn bar ->
+        h = min(max((bar.h || 0) * 1.0, 0.0), 1.0)
+        %{bar | h: Float.round(h * 100, 1)}
+      end)
+
+    count = length(bars)
+    top = bars |> Enum.with_index() |> Enum.max_by(fn {b, i} -> {b.h, i} end, fn -> nil end)
+    peak_at = top && elem(top, 0).h > 0 && elem(top, 1)
+
+    ticks =
+      if assigns.every && count > 0,
+        do: for(k <- (count - assigns.every)..1//-assigns.every, k > 0, do: k / count),
+        else: []
+
+    assigns =
+      assign(assigns,
+        bars: bars,
+        count: count,
+        peak_at: assigns.peak && peak_at,
+        ticks: ticks
+      )
+
+    ~H"""
+    <div class={["w-full", @class]} role="img" aria-label={@label} {@rest}>
+      <%!-- The tallest bar's figure, over it: from its left edge when it is
+      in the left half, else to its right edge, so it never runs off. --%>
+      <p
+        :if={@peak_at}
+        aria-hidden="true"
+        class={[
+          "flex pb-1 text-meta tabular-nums leading-none",
+          quiet_class(),
+          @peak_at < @count / 2 && "justify-start",
+          @peak_at >= @count / 2 && "justify-end"
+        ]}
+        style={
+          if @peak_at < @count / 2,
+            do: "padding-left: #{at(@peak_at, @count)}",
+            else: "padding-right: #{at(@count - @peak_at - 1, @count)}"
+        }
+      >
+        {@peak}
+      </p>
+      <div class="flex h-10 items-end gap-0.5 md:h-12" aria-hidden="true">
+        <span
+          :for={bar <- @bars}
+          title={bar.title}
+          class="flex h-full min-w-0 flex-1 items-end justify-center"
+        >
+          <span
+            :if={bar.h > 0}
+            class={["w-full max-w-6 rounded-t-sm", ink(@tone, :vivid)]}
+            style={"height: max(2px, #{bar.h}%)"}
+          ></span>
+        </span>
+      </div>
+      <div class="relative h-px bg-black/15 dark:bg-white/20" aria-hidden="true">
+        <span
+          :for={x <- @ticks}
+          class="absolute top-0 h-1 w-px bg-black/15 dark:bg-white/20"
+          style={"left: calc(#{at_fraction(x)} - 1px)"}
+        ></span>
+      </div>
+      <p class={["flex justify-between pt-1.5 text-meta", quiet_class()]} aria-hidden="true">
+        <span>{@from}</span><span>{@to}</span>
+      </p>
+    </div>
     """
   end
 
@@ -205,6 +298,11 @@ defmodule LoopyardWeb.UI.Graph do
     </span>
     """
   end
+
+  # Where the `i`th of `n` bars starts across a row of them 2px apart
+  # (`gap-0.5`): exact at any width, without measuring it.
+  defp at(i, n), do: at_fraction(i / n)
+  defp at_fraction(f), do: "calc((100% + 2px) * #{Float.round(f * 1.0, 4)})"
 
   # The brand's ink, or the exception's colour.
   defp ink(tone, _look) when tone in @exceptional, do: lamp_class(tone)
