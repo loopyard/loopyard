@@ -37,7 +37,7 @@ defmodule Loopyard.RunnerLink do
     Hermetic.Listener.start_link(
       transport: :local,
       path: path(),
-      contracts: [Loopyard.Wire.Contract],
+      contract: Loopyard.Wire.Contract,
       router: __MODULE__,
       secret: File.read!(Machines.local_token_file()),
       authenticate: fn %{machine: _name} -> {:ok, machine.id, %{machine: machine.id}} end,

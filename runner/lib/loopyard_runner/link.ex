@@ -151,7 +151,7 @@ defmodule LoopyardRunner.Link do
         transport: :local,
         path: state.socket,
         secret: state.token,
-        contracts: [Loopyard.Wire.Contract],
+        contract: Loopyard.Wire.Contract,
         router: Router,
         hello: %{machine: state.machine},
         max_frame: @max_frame,

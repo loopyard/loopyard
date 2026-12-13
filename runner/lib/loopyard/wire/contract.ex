@@ -11,7 +11,7 @@ defmodule Loopyard.Wire.Contract do
   the WebSocket; the link it runs on now (a Unix socket on one machine)
   carries that in moments.
   """
-  use Hermetic.Contract, name: :loopyard_runner, version: 1
+  use Hermetic.Contract
 
   @proc {:string, max: 256}
   @ref {:string, max: 256}
