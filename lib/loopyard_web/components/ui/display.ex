@@ -1697,7 +1697,9 @@ defmodule LoopyardWeb.UI.Display do
       :plug,
       :lock,
       :copy,
-      :key
+      :key,
+      :folder,
+      :camera
     ]
 
   attr :class, :any, default: "h-6 w-6"
@@ -1726,6 +1728,15 @@ defmodule LoopyardWeb.UI.Display do
   defp line(:up), do: "m6 15 6-6 6 6"
   defp line(:cross), do: "M6 6l12 12M18 6 6 18"
   defp line(:plus), do: "M12 4.5v15M4.5 12h15"
+
+  defp line(:folder),
+    do:
+      "M3 7.5A1.5 1.5 0 0 1 4.5 6h4.4l1.8 2h8.8A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-10Z"
+
+  defp line(:camera),
+    do:
+      "M3 8.5A1.5 1.5 0 0 1 4.5 7h2.3l1.4-2h7.6l1.4 2h2.3A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-9ZM15.5 13a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z"
+
   defp line(:copy), do: "M9 9h10.5v10.5H9zM6 15H4.5V4.5H15V6"
   defp line(:lock), do: "M7.5 10.5V8a4.5 4.5 0 0 1 9 0v2.5M5.5 10.5h13v9.5h-13zM12 14.5v2"
   # A compass, as a browser is drawn.

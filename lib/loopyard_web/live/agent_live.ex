@@ -1013,32 +1013,22 @@ defmodule LoopyardWeb.AgentLive do
       </:cover>
       <:detail :if={@look}>
         <%!-- In the app this is a sheet, whose bar names it and closes it. --%>
-        <div
+        <.sheet_head
           :if={not @alone}
-          data-shell-chrome="detail"
-          class="flex h-14 flex-none items-center pl-5 pr-2"
+          id="close-turn"
+          title="What happened"
+          close={~p"/agents/#{@id}"}
+          patch
+          level="h2"
+          chrome="detail"
         >
-          <h2 class="min-w-0 flex-1 truncate text-body font-semibold">What happened</h2>
           <.share
             :if={@live_action == :picture}
             id="share-picture"
             agent={@id}
             sha={elem(@look.at, 1)}
           />
-          <.link
-            id="close-turn"
-            patch={~p"/agents/#{@id}"}
-            data-shell="dismiss"
-            aria-label="Close"
-            title="Close"
-            class={[
-              "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg",
-              hover_class()
-            ]}
-          >
-            <.line_icon name={:cross} class="h-6 w-6" weight="1.7" />
-          </.link>
-        </div>
+        </.sheet_head>
         <div id="look" class="flex min-h-0 flex-1 flex-col">
           <section
             :for={slide <- @look.slides}

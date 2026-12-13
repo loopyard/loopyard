@@ -73,22 +73,20 @@ defmodule LoopyardWeb.AgentAccountLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <%!-- The app draws its own title and close around it: nothing here
-    repeats them. Choosing an account closes it (`Dismiss`); in a browser
-    the same link goes back to the agent. --%>
-    <div
+    <%!-- Choosing an account closes it (`Dismiss`). --%>
+    <.sheet
       id="account-sheet"
-      data-shell-present="popover"
-      phx-hook="Dismiss"
-      class="mx-auto max-w-md px-2 pb-4 pt-2"
+      present="popover"
+      title="Account"
+      close={~p"/agents/#{@id}"}
+      class="px-2 pb-4"
     >
-      <a href={~p"/agents/#{@id}"} data-shell="dismiss" data-dismiss class="hidden" aria-hidden="true"></a>
       <p :if={@error} class={["px-3 pb-2 text-meta", tone_class(:bad)]}>{@error}</p>
       <.account_choices rows={@rows} current={@current} moving={@moving} />
       <p :if={@moving == nil} class={["px-3 pt-3 text-meta", quiet_class()]}>
         A move lets the agent finish its thought, then it carries on there.
       </p>
-    </div>
+    </.sheet>
     """
   end
 end

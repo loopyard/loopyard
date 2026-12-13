@@ -660,18 +660,78 @@ defmodule LoopyardWeb.UI.Frame do
     """
   end
 
-  attr :title, :string, required: true
-  attr :close, :string, required: true, doc: "where the cross leads: what this was opened over"
+  attr :id, :string, required: true
+
+  attr :present, :string,
+    default: "sheet",
+    doc: "how the app shows it: `sheet`, or `popover` off what opened it"
+
+  attr :title, :string, required: true, doc: "what it is: the app's sheet is titled so too"
+  attr :close, :string, required: true, doc: "what it was opened over, where closing it goes"
+
+  attr :class, :any,
+    default: "px-2 pb-6",
+    doc: "around what is under the head: rows keep the head's gutter"
+
+  slot :inner_block, required: true
 
   @doc """
-  The top of something opened over a page, a switcher say: what it is, and a
-  cross that goes back. As tall as a page's bar, on the column's gutter.
+  Something opened over a page, to choose or add something and go back: a
+  model, an account, files. In the app it is a sheet (or a popover), whose
+  own bar names it and closes it, so its head here is a browser's alone
+  (`data-shell-chrome`). Done (the server pushing `dismiss`) closes it in
+  either.
+  """
+  def sheet(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      data-shell-present={@present}
+      phx-hook="Dismiss"
+      class="mx-auto max-w-md"
+    >
+      <.sheet_head title={@title} close={@close} />
+      <div class={@class}>{render_slot(@inner_block)}</div>
+    </div>
+    """
+  end
+
+  attr :title, :string, required: true
+  attr :close, :string, required: true, doc: "where the cross leads: what this was opened over"
+  attr :patch, :boolean, default: false, doc: "the page it was opened over is this one"
+  attr :id, :string, default: "close"
+  attr :level, :string, default: "h1"
+
+  attr :chrome, :string,
+    default: "header",
+    doc: "what the app takes it for: the page's header, or another part of the page (`detail`)"
+
+  slot :inner_block, doc: "before the cross: what can be done with what is open"
+
+  @doc """
+  The top of something opened over a page: what it is, and a cross that
+  goes back. As tall as a page's bar. The app draws its own in its place.
   """
   def sheet_head(assigns) do
     ~H"""
-    <div class="flex h-14 flex-none items-center pl-5 pr-2">
-      <h1 class="min-w-0 flex-1 truncate text-body font-semibold">{@title}</h1>
-      <.icon_link id="close" to={@close} label="Close" icon={:cross} />
+    <div
+      data-shell-chrome={@chrome}
+      data-shell-title={@chrome == "header" && @title}
+      class="flex h-14 flex-none items-center pl-5 pr-2"
+    >
+      <.dynamic_tag tag_name={@level} class="min-w-0 flex-1 truncate text-body font-semibold">
+        {@title}
+      </.dynamic_tag>
+      {render_slot(@inner_block)}
+      <.icon_link
+        id={@id}
+        to={if(!@patch, do: @close)}
+        patch={if(@patch, do: @close)}
+        label="Close"
+        icon={:cross}
+        data-shell="dismiss"
+        data-dismiss
+      />
     </div>
     """
   end

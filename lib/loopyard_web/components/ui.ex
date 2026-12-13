@@ -14,7 +14,9 @@ defmodule LoopyardWeb.UI do
   import LoopyardWeb.UI.Display, only: [line_icon: 1]
   import LoopyardWeb.UI.Look
 
-  attr :to, :string, required: true
+  attr :to, :string, default: nil, doc: "a page to go to (`navigate`)"
+  attr :patch, :string, default: nil, doc: "the same page, another state of it"
+  attr :href, :string, default: nil, doc: "outside the app's pages: a download, another site"
   attr :label, :string, required: true, doc: "what it does, for a reader who cannot see the sign"
   attr :icon, :atom, required: true, doc: "a `line_icon`"
 
@@ -31,6 +33,8 @@ defmodule LoopyardWeb.UI do
     <.link
       id={@id}
       navigate={@to}
+      patch={@patch}
+      href={@href}
       title={@label}
       aria-label={@label}
       {@rest}

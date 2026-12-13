@@ -55,9 +55,7 @@ defmodule LoopyardWeb.ModelLive do
     <%!-- Not `shell:sheet` `fit` yet: Hyperkit 0.15.0 drew the page outside
     a fit sheet on a phone (the page at the top of the screen, the sheet
     empty below). A full sheet until that is fixed. --%>
-    <div id="model-sheet" data-shell-present="sheet" class="mx-auto max-w-md px-4 pb-6 pt-2">
-      <%!-- The app draws the sheet's title and its close: nothing here
-      repeats them. --%>
+    <.sheet id="model-sheet" title="Model" close={~p"/agents/#{@id}"}>
       <.menu_group>
         <.menu_choice
           :for={{name, value} <- AgentLive.model_choices(@models, @agent.model)}
@@ -78,7 +76,7 @@ defmodule LoopyardWeb.ModelLive do
           {AgentLive.effort_name(effort)}
         </.menu_choice>
       </.menu_group>
-    </div>
+    </.sheet>
     """
   end
 end
