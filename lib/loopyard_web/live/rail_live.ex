@@ -214,20 +214,22 @@ defmodule LoopyardWeb.RailLive do
   # that did something last first: what is pressing is up top, and an agent
   # being gone back and forth to does not jump about by name. Never heard
   # from, by name, last.
-  def listed(_attention, agents, statuses) do
-    ranked =
-      Enum.group_by(agents, fn agent ->
-        case status_words(statuses[agent.id] || %{}) do
-          {_word, tone} when tone in [:ask, :bad, :warn] -> 0
-          {_word, :live} -> 1
-          {_word, :good} -> 2
-          _ -> 3
-        end
-      end)
+  #
+  # One list with no headings, a strip board's order: each row already
+  # says its state twice (its mark and its word), so a heading over it
+  # said it a third time.
+  def listed(_attention, agents, statuses),
+    do: [{"", Enum.sort_by(agents, &{bay(statuses[&1.id] || %{}), recency(&1, statuses)})}]
 
-    for {rank, label} <- [{0, "Needs you"}, {1, "Working"}, {2, "Ready"}, {3, "Idle"}],
-        is_map_key(ranked, rank),
-        do: {label, Enum.sort_by(ranked[rank], &recency(&1, statuses))}
+  # Which bay a status is in: needs a person (asking, stuck), working,
+  # done and waiting for the next word, at rest.
+  defp bay(status) do
+    case status_words(status) do
+      {_word, tone} when tone in [:ask, :bad, :warn] -> 0
+      {_word, :live} -> 1
+      {_word, :good} -> 2
+      _ -> 3
+    end
   end
 
   defp recency(agent, statuses) do

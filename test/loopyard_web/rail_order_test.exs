@@ -1,21 +1,49 @@
 defmodule LoopyardWeb.RailOrderTest do
-  # By status, each section puts the agent that did something last first;
-  # an agent never heard from goes last, by name.
+  # By status the agents are one list with no headings, in a strip board's
+  # order: whoever needs a person, then working, ready, at rest; within each,
+  # the one that did something last first; never heard from, last, by name.
   use ExUnit.Case, async: true
 
   alias LoopyardWeb.RailLive
 
-  test "within a status, the most recent activity is first" do
-    agents = for n <- ~w(alpha beta gamma delta), do: %{id: n, name: n}
+  test "one list, the pressing first, then the most recent activity" do
+    agents = for n <- ~w(alpha beta gamma delta asker idle), do: %{id: n, name: n}
 
     statuses = %{
       "alpha" => %{phase: :working, waiting: false, at: 1_000},
       "beta" => %{phase: :working, waiting: false, at: 3_000},
       "gamma" => %{phase: :working, waiting: false, at: 2_000},
-      "delta" => %{phase: :working, waiting: false, at: nil}
+      "delta" => %{phase: :working, waiting: false, at: nil},
+      "asker" => %{phase: :ready, waiting: true, at: 500},
+      "idle" => %{phase: :idle, waiting: false, at: 9_000}
     }
 
-    assert [{"Working", listed}] = RailLive.listed("attention", agents, statuses)
-    assert Enum.map(listed, & &1.name) == ~w(beta gamma alpha delta)
+    assert [{"", listed}] = RailLive.listed("attention", agents, statuses)
+    assert Enum.map(listed, & &1.name) == ~w(asker beta gamma alpha delta idle)
+  end
+
+  test "by status there are no headings over the rows; by group there are" do
+    import Phoenix.LiveViewTest
+
+    agents = [%{id: "a", name: "alpha", group: "Ops"}]
+    statuses = %{"a" => %{phase: :working, waiting: false, at: 1}}
+
+    html =
+      render_component(&LoopyardWeb.UI.Rail.agent_list/1,
+        sections: RailLive.listed("attention", agents, statuses),
+        statuses: statuses
+      )
+
+    refute html =~ "<h2"
+    refute html =~ "Working</h2>"
+
+    html =
+      render_component(&LoopyardWeb.UI.Rail.agent_list/1,
+        sections: RailLive.listed("groups", agents, statuses),
+        statuses: statuses,
+        add: true
+      )
+
+    assert html =~ ~r/<h2[^>]*>Ops<\/h2>/
   end
 end

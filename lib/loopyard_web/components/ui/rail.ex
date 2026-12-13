@@ -288,7 +288,8 @@ defmodule LoopyardWeb.UI.Rail do
     <%!-- A heading belongs to the agents under it: close to them, with more
     room above it than between it and its first agent. --%>
     <section :for={{group, agents} <- @sections} class="pt-6 first:pt-0">
-      <.list_head label={if @add and group == "", do: "Agents", else: group}>
+      <%!-- No heading over a list without one (by status): its rows say it. --%>
+      <.list_head :if={@add or group != ""} label={if @add and group == "", do: "Agents", else: group}>
         <:action :if={@add}>
           <.icon_link
             to={
