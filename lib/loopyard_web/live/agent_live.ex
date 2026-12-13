@@ -2627,16 +2627,6 @@ defmodule LoopyardWeb.AgentLive do
     """
   end
 
-  # A window is quiet until it is nearly gone: then, and only then, its
-  # figure and bar take a colour.
-  defp window_alarm(window) do
-    cond do
-      window[:status] == "rejected" or window.used >= 1 -> :bad
-      window.used >= 0.9 -> :warn
-      true -> nil
-    end
-  end
-
   defp first_up(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
   defp first_up(other), do: other
 

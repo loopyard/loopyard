@@ -754,15 +754,6 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
-  # A limit window's tone, only when exceptional: out, or nine tenths used.
-  defp window_alarm(%{used: used} = window) do
-    cond do
-      window[:status] == "rejected" or used >= 1 -> :bad
-      used >= 0.9 -> :warn
-      true -> nil
-    end
-  end
-
   defp pool_parts(accounts) do
     Enum.map(accounts, fn account ->
       week = Enum.find(Loopyard.Accounts.windows(account), &(&1.name == "seven_day"))
@@ -771,19 +762,9 @@ defmodule LoopyardWeb.UI.Display do
       %{
         account: account,
         used: if(out, do: 1.0, else: week && min(max(week.used, 0.0), 1.0)),
-        out: out,
-        tone: if(out, do: :bad, else: week && window_tone(week))
+        out: out
       }
     end)
-  end
-
-  @doc "How full a limit window is, as a tone."
-  def window_tone(%{used: used} = window) do
-    cond do
-      window[:status] == "rejected" or used >= 1 -> :bad
-      used >= Loopyard.Fleet.low() -> :warn
-      true -> :good
-    end
   end
 
   attr :to, :string, required: true
@@ -1002,7 +983,7 @@ defmodule LoopyardWeb.UI.Display do
             <span :if={@used} class="flex items-center gap-2">
               <.fill
                 used={@used}
-                tone={@used && exceptional(busy_tone(@used))}
+                tone={exceptional(busy_tone(@used))}
                 look={:vivid}
                 label="Context"
                 class="w-16"
@@ -1058,9 +1039,6 @@ defmodule LoopyardWeb.UI.Display do
   end
 
   # Colour is for the exceptional: a calm state draws in the quiet ink.
-  defp exceptional(tone) when tone in [:warn, :bad, :ask], do: tone
-  defp exceptional(_tone), do: nil
-
   attr :id, :string, default: nil
   attr :row, :map, required: true, doc: "a `Loopyard.Fleet` account row"
   attr :agents, :list, required: true, doc: "the snapshot's agent rows; those on it are shown"

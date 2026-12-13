@@ -133,45 +133,15 @@ defmodule LoopyardWeb.UI.Rail do
   # Loopyard's mark in a ring of the week's inference: each account an
   # equal share of the ring, its used part in its shade, used parts first.
   defp dial(assigns) do
-    n = max(length(assigns.parts), 1)
-
-    {arcs, _} =
-      Enum.map_reduce(assigns.parts, 0.0, fn {used, i}, at ->
-        len = (used || 0) / n * 100
-        {%{at: at, len: len, i: i}, at + len}
-      end)
-
-    assigns = assign(assigns, arcs: Enum.filter(arcs, &(&1.len > 0)))
-
     ~H"""
-    <span class="relative flex h-8 w-8 flex-none items-center justify-center">
-      <svg
-        viewBox="0 0 32 32"
-        class="absolute inset-0 h-8 w-8 -rotate-90"
-        fill="none"
-        aria-hidden="true"
-      >
-        <circle
-          cx="16"
-          cy="16"
-          r="14"
-          stroke-width="2.5"
-          class="stroke-black/10 dark:stroke-white/15"
-        />
-        <circle
-          :for={arc <- @arcs}
-          cx="16"
-          cy="16"
-          r="14"
-          stroke-width="2.5"
-          pathLength="100"
-          stroke-dasharray={"#{Float.round(arc.len, 2)} 100"}
-          stroke-dashoffset={-Float.round(arc.at, 2)}
-          class={stroke_shade(arc.i)}
-        />
-      </svg>
+    <.donut
+      arcs={slices(for {used, i} <- @parts, do: {used, stroke_shade(i)})}
+      r={15.75}
+      width={2.8}
+      class="h-8 w-8"
+    >
       <Brand.mark class="h-4 w-4" />
-    </span>
+    </.donut>
     """
   end
 

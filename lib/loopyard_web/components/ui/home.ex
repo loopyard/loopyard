@@ -16,7 +16,7 @@ defmodule LoopyardWeb.UI.Home do
   import LoopyardWeb.UI.Vitals, only: [storage: 1]
 
   import LoopyardWeb.UI.Display,
-    only: [line_icon: 1, spend_bars: 1, used_tone: 1, week_used_share: 1]
+    only: [line_icon: 1, spend_bars: 1, used_tone: 1, busy_tone: 1, week_used_share: 1]
 
   attr :id, :string, required: true
   attr :label, :string, required: true
@@ -330,39 +330,24 @@ defmodule LoopyardWeb.UI.Home do
   # share of it, its used part in its white shade, the used parts first, so
   # what is left is the open track; what is left, in words, inside.
   defp burn_ring(assigns) do
-    n = max(length(assigns.rings), 1)
-
-    {arcs, _} =
-      Enum.map_reduce(assigns.rings, 0.0, fn r, at ->
-        len = min(max(r.used || 0, 0), 1) / n * 100
-        {%{at: at, len: len, i: r.i, out: (r.used || 0) >= 1}, at + len}
-      end)
-
-    assigns = assign(assigns, arcs: Enum.filter(arcs, &(&1.len > 0)))
-
     ~H"""
-    <span class="relative block h-32 w-32">
-      <svg viewBox="0 0 36 36" class="h-full w-full -rotate-90" fill="none" aria-hidden="true">
-        <circle cx="18" cy="18" r="15" stroke-width="4" class="stroke-white/20" />
-        <circle
-          :for={arc <- @arcs}
-          cx="18"
-          cy="18"
-          r="15"
-          stroke-width="4"
-          pathLength="100"
-          stroke-dasharray={"#{Float.round(arc.len, 2)} 100"}
-          stroke-dashoffset={-Float.round(arc.at, 2)}
-          class={if(arc.out, do: "stroke-rose-300", else: white_stroke(arc.i))}
-        />
-      </svg>
+    <.donut
+      arcs={
+        slices(
+          for r <- @rings,
+              do: {r.used, if((r.used || 0) >= 1, do: "stroke-rose-300", else: white_stroke(r.i))}
+        )
+      }
+      track="stroke-white/20"
+      class="h-32 w-32"
+    >
       <span class="absolute inset-0 flex flex-col items-center justify-center leading-tight">
         <span class="text-title font-semibold tabular-nums">
           {if @week, do: "#{percent_text(1 - @week)}%", else: "–"}
         </span>
         <span class="text-meta text-white/70">left</span>
       </span>
-    </span>
+    </.donut>
     """
   end
 
@@ -404,7 +389,7 @@ defmodule LoopyardWeb.UI.Home do
           <.ring
             class="h-16 w-16 md:h-24 md:w-24"
             used={used}
-            tone={used && used_tone(used) in [:warn, :bad] && used_tone(used)}
+            tone={exceptional(used_tone(used))}
             shade={i}
             label={"The week on " <> row.account.name}
           />
@@ -644,36 +629,20 @@ defmodule LoopyardWeb.UI.Home do
     assigns = assign(assigns, pct: assigns.used && min(max(assigns.used, 0), 1) * 100)
 
     ~H"""
-    <span
-      class={["relative block flex-none", @class]}
+    <.donut
+      arcs={[
+        {@pct || 0, if(@tone, do: ["stroke-current", tone_class(@tone)], else: stroke_shade(@shade))}
+      ]}
+      r={14.5}
+      width={5.5}
+      round
+      class={@class}
       role="meter"
       aria-label={@label}
       aria-valuenow={@pct && round(@pct)}
       aria-valuemin="0"
       aria-valuemax="100"
     >
-      <svg viewBox="0 0 36 36" class="h-full w-full -rotate-90" aria-hidden="true">
-        <circle
-          cx="18"
-          cy="18"
-          r="14.5"
-          fill="none"
-          stroke-width="5.5"
-          class="stroke-black/10 dark:stroke-white/15"
-        />
-        <circle
-          :if={@pct && @pct > 0}
-          cx="18"
-          cy="18"
-          r="14.5"
-          fill="none"
-          stroke-width="5.5"
-          stroke-linecap="round"
-          pathLength="100"
-          stroke-dasharray={"#{Float.round(@pct * 1.0, 1)} 100"}
-          class={if(@tone, do: ["stroke-current", tone_class(@tone)], else: stroke_shade(@shade))}
-        />
-      </svg>
       <%!-- The figure is drawn in the ring's own units, not the page's type:
       it grows and shrinks with the ring, so the most there can be (100%)
       fits the hole at any size the ring is drawn. The sign is smaller than
@@ -696,7 +665,7 @@ defmodule LoopyardWeb.UI.Home do
           {figure(@used)}
         </text>
       </svg>
-    </span>
+    </.donut>
     """
   end
 
@@ -919,7 +888,7 @@ defmodule LoopyardWeb.UI.Home do
                 class={[
                   "aspect-square rounded-sm",
                   if(i <= chip.lit,
-                    do: lamp_class(busy_tone(chip.busy)),
+                    do: lamp_class(exceptional(busy_tone(chip.busy)) || :live),
                     else: "bg-white/15"
                   )
                 ]}
@@ -968,10 +937,6 @@ defmodule LoopyardWeb.UI.Home do
   defp cols(n) when n <= 16, do: "grid-cols-4"
   defp cols(n) when n <= 25, do: "grid-cols-5"
   defp cols(_), do: "grid-cols-8"
-
-  defp busy_tone(share) when share >= 0.95, do: :bad
-  defp busy_tone(share) when share >= 0.8, do: :warn
-  defp busy_tone(_), do: :live
 
   attr :remote, :any, required: true
   attr :through?, :boolean, default: false, doc: "whether this page came through the relay"

@@ -98,6 +98,25 @@ defmodule LoopyardWeb.UI.Look do
   def tone_class(:bad), do: "text-brand-rose dark:text-brand-rose-bright"
   def tone_class(_), do: quiet_class()
 
+  @doc """
+  A tone only when it is the exception (a warning, trouble, a question):
+  otherwise none, and the thing stays calm. Colour is for the exceptional.
+  """
+  def exceptional(tone) when tone in [:warn, :bad, :ask], do: tone
+  def exceptional(_tone), do: nil
+
+  @doc """
+  A limit window's tone, only when exceptional: out (or refused), or nine
+  tenths used. The same on every page a window is shown.
+  """
+  def window_alarm(%{used: used} = window) do
+    cond do
+      window[:status] == "rejected" or used >= 1 -> :bad
+      used >= 0.9 -> :warn
+      true -> nil
+    end
+  end
+
   @doc "A state's colour as a lamp: a filled mark, not words."
   def lamp_class(:live), do: "bg-brand-iris dark:bg-brand-iris-bright"
   def lamp_class(:ask), do: "bg-brand-flame dark:bg-brand-flame-bright"

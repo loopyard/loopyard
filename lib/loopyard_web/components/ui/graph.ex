@@ -305,6 +305,67 @@ defmodule LoopyardWeb.UI.Graph do
   defp at_fraction(f), do: "calc((100% + 2px) * #{Float.round(f * 1.0, 4)})"
 
   # The brand's ink, or the exception's colour.
+  attr :arcs, :list,
+    required: true,
+    doc: "`{length out of 100, stroke class}`, laid end to end clockwise from the top"
+
+  attr :r, :any, default: 15, doc: "the radius, in a 36-unit square"
+  attr :width, :any, default: 4, doc: "the line's width, in the same units"
+  attr :track, :any, default: "stroke-black/10 dark:stroke-white/15"
+  attr :round, :boolean, default: false, doc: "round ends (one arc alone)"
+  attr :class, :any, default: nil, doc: "its size and place"
+  attr :rest, :global
+  slot :inner_block, doc: "in the hole, centred"
+
+  @doc """
+  A ring: its track, and arcs along it. The one drawing under every ring
+  (the week on Home, an account's week, the mark atop the agents); each
+  says what its arcs are.
+  """
+  def donut(assigns) do
+    {arcs, _} =
+      Enum.map_reduce(assigns.arcs, 0.0, fn {len, class}, at ->
+        {%{at: at, len: len, class: class}, at + len}
+      end)
+
+    assigns = assign(assigns, drawn: Enum.filter(arcs, &(&1.len > 0)))
+
+    ~H"""
+    <span class={["relative flex flex-none items-center justify-center", @class]} {@rest}>
+      <svg
+        viewBox="0 0 36 36"
+        class="absolute inset-0 h-full w-full -rotate-90"
+        fill="none"
+        aria-hidden="true"
+      >
+        <circle cx="18" cy="18" r={@r} stroke-width={@width} class={@track} />
+        <circle
+          :for={arc <- @drawn}
+          cx="18"
+          cy="18"
+          r={@r}
+          stroke-width={@width}
+          stroke-linecap={@round && "round"}
+          pathLength="100"
+          stroke-dasharray={"#{Float.round(arc.len * 1.0, 2)} 100"}
+          stroke-dashoffset={arc.at > 0 && -Float.round(arc.at, 2)}
+          class={arc.class}
+        />
+      </svg>
+      {render_slot(@inner_block)}
+    </span>
+    """
+  end
+
+  @doc """
+  Equal slices of a ring, one a part, each drawn as far as that part is
+  used (0 to 1): `{used, stroke class}` in, `donut` arcs out.
+  """
+  def slices(parts) do
+    n = max(length(parts), 1)
+    Enum.map(parts, fn {used, class} -> {min(max(used || 0, 0), 1) / n * 100, class} end)
+  end
+
   defp ink(tone, _look) when tone in @exceptional, do: lamp_class(tone)
   defp ink(_tone, :still), do: "bg-neutral-400 dark:bg-neutral-500"
   defp ink(_tone, _look), do: lamp_class(:live)
