@@ -621,31 +621,35 @@ Hooks.Composer = {
 // clipboard to give (a page not on https or localhost), the text is opened
 // instead, to be copied by hand.
 // Remote access is sold through the App Store, where there is one (the
-// app). This is glue only: it tells the page what the store sells, in the
-// store's own words, and hands on what Apple signed. The page believes
-// none of it; the relay checks the receipt.
+// app). This is a bridge only: it tells the page what the store sells, in the
+// store's own words, and hands on every subscription the customer has among
+// these ids, as Apple signed them, whenever that may have changed. The server
+// decides everything, and gives the token a purchase is made for.
 Hooks.Subscribe = {
   mounted() {
-    const ids = (this.el.dataset.plans || "").split(" ").filter(Boolean)
-    const hand = bought => bought && bought.receipt && this.pushEvent("receipt", {receipt: bought.receipt})
-    const newest = list => list.slice().sort((a, b) => (b.expires || 0) - (a.expires || 0))[0]
-
+    const ids = (this.el.dataset.products || "").split(" ").filter(Boolean)
     if (!purchases.available()) return this.pushEvent("store", {})
 
-    purchases.products(ids).then(plans => this.pushEvent("store", {plans}))
-    // A subscription that renewed has a newer receipt: handed on each time
-    // the page is opened, and as the store says so.
-    purchases.current(ids).then(list => hand(newest(list)))
-    this.stop = purchases.onPurchase(hand)
+    const hand = (list, more = {}) =>
+      this.pushEvent("receipts", {receipts: list.map(({id, receipt, expires}) => ({id, receipt, expires})), ...more})
+    this.ask = () => {
+      purchases.products(ids).then(products => this.pushEvent("store", {products}))
+      purchases.current(ids).then(list => hand(list))
+    }
+    this.ask()
+    this.stop = purchases.onPurchase(() => purchases.current(ids).then(list => hand(list)))
 
-    this.handleEvent("buy", ({id}) =>
-      purchases.buy(id).then(bought =>
-        bought.status === "bought" ? hand(bought) : this.pushEvent("bought", {status: bought.status})))
-    this.handleEvent("restore", () =>
-      purchases.restore(ids).then(list =>
-        list.length ? hand(newest(list)) : this.pushEvent("bought", {status: "none"})))
-    this.handleEvent("manage", () => purchases.manage().then(() => purchases.current(ids)).then(list => hand(newest(list))))
+    this.handleEvent("buy", ({id, account}) =>
+      purchases.buy(id, {account}).then(bought => {
+        if (bought.status !== "bought") return this.pushEvent("bought", {status: bought.status})
+        // The new one, with the rest, even if the store has not listed it yet.
+        purchases.current(ids).then(list => hand(list.some(p => p.id === bought.id) ? list : list.concat([bought])))
+      }))
+    this.handleEvent("restore", () => purchases.restore(ids).then(list => hand(list, {restored: true})))
+    this.handleEvent("manage", () => purchases.manage().then(() => purchases.current(ids)).then(list => hand(list)))
   },
+  // A new page process knows nothing yet: asked again.
+  reconnected() { this.ask && this.ask() },
   destroyed() { this.stop && this.stop() },
 }
 
