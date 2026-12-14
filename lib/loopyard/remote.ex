@@ -130,6 +130,9 @@ defmodule Loopyard.Remote do
   """
   def certfile, do: :persistent_term.get({__MODULE__, :certfile}, nil) || ServerKey.certfile()
 
+  @doc "This server's name at the relay, while the relay is used; else nil."
+  def host, do: :persistent_term.get({__MODULE__, :host}, nil)
+
   @doc "Whether `host` is this server's name at the relay."
   def relayed?(host) when is_binary(host) do
     # Kept where any request can read it without waiting on this process,

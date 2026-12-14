@@ -339,7 +339,7 @@ defmodule Loopyard.Ports do
               agent_id: agent.id,
               port: port,
               listen: listen,
-              urls: Loopyard.CLI.addresses(ip, listen),
+              urls: everywhere(listen) ++ Loopyard.CLI.addresses(ip, listen),
               acceptor: acceptor,
               entrance: entrance,
               sealed: sealed,
@@ -398,6 +398,16 @@ defmodule Loopyard.Ports do
 
   defp text(value) when is_binary(value) and value != "", do: String.slice(value, 0, 80)
   defp text(_), do: nil
+
+  # The address at the relay, first: the one that works wherever the person
+  # is, on the app (which knows this server by its key). The agent gives the
+  # person the first address it is handed.
+  defp everywhere(listen) do
+    case Loopyard.Remote.host() do
+      nil -> []
+      host -> List.wrap(reach(host, listen, true))
+    end
+  end
 
   defp ready(entry),
     do: Machines.send_to(entry.machine_id, {:port_ready, entry.proc, entry.port, entry.urls})
