@@ -373,9 +373,11 @@ defmodule LoopyardWeb.UI do
   attr :label, :string, required: true, doc: "said to a reader; the step above shows it"
   attr :name, :string, required: true
   attr :value, :any, default: nil
+
   attr :options, :list,
     required: true,
-    doc: "maps: `value`, `title`, and maybe `line`, `note`; an account's `used` (and `word`) draws its week"
+    doc:
+      "maps: `value`, `title`, and maybe `line`, `note`; an account's `used` (and `word`) draws its week"
 
   @doc """
   One of a few, as cards: each says what it is, a line about it and a note,
