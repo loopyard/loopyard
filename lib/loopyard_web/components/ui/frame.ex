@@ -448,7 +448,6 @@ defmodule LoopyardWeb.UI.Frame do
   attr :follow, :boolean, default: true, doc: "keep to the newest as it arrives"
   slot :status, doc: "beside the title"
   slot :action, doc: "at the end of the bar"
-  slot :cover, doc: "takes the conversation's place, and the foot's, until it is closed"
   slot :inner_block, required: true
   slot :foot, doc: "pinned to the bottom"
 
@@ -569,20 +568,6 @@ defmodule LoopyardWeb.UI.Frame do
             </div>
           </div>
         </.bar>
-        <%!-- What covers the conversation is the whole screen under the bar,
-        scrolling by itself. The conversation and the message box stay in the
-        page, unseen, so what was typed and where it was scrolled to are
-        there when the cover goes. --%>
-        <div
-          :if={@cover != []}
-          id="cover"
-          class={[
-            "pt-bar min-h-0 flex-1 overflow-y-auto overscroll-contain bg-brand-paper-shade pb-safe dark:bg-brand-ink-raised",
-            @side != [] && "xl:!pt-0"
-          ]}
-        >
-          {render_slot(@cover)}
-        </div>
         <%!-- Only the conversation scrolls; the foot is under it, in the
         column, not in what scrolls: a message box growing a line makes the
         conversation a line shorter and moves nothing in it. The reading
@@ -594,9 +579,8 @@ defmodule LoopyardWeb.UI.Frame do
           phx-hook={@follow && "Scroll"}
           phx-mounted={@follow && Phoenix.LiveView.JS.ignore_attributes(["data-away", "data-fresh"])}
           class={[
-            "pt-bar isolate min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
-            @side != [] && "xl:!pt-0",
-            if(@cover == [], do: "flex", else: "hidden")
+            "pt-bar isolate flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
+            @side != [] && "xl:!pt-0"
           ]}
         >
           <div class="mx-auto w-full max-w-3xl flex-1 px-mid pt-mid pb-major md:px-major">
@@ -608,14 +592,14 @@ defmodule LoopyardWeb.UI.Frame do
         to be watched), the way back to the latest stands over the end of the
         conversation itself, shown only while the reader is away from it. --%>
         <div
-          :if={@follow and @foot == [] and @cover == []}
+          :if={@follow and @foot == []}
           class="pointer-events-none relative z-10 h-0 flex-none"
         >
           <div class="to-latest">
             <.to_latest />
           </div>
         </div>
-        <div :if={@foot != []} class={["relative z-10 flex-none", @cover != [] && "hidden"]}>
+        <div :if={@foot != []} class="relative z-10 flex-none">
           <%!-- Shown only while the reader is away from the end (the Scroll
             hook marks the conversation `data-away`): back to the latest. --%>
           <div :if={@follow} class="absolute -top-14 left-1/2 -translate-x-1/2">

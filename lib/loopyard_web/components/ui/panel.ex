@@ -76,15 +76,9 @@ defmodule LoopyardWeb.UI.Panel do
           <LoopyardWeb.UI.Display.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
         </span>
       </button>
-      <div
-        :if={@popover != [] && @pop}
-        id={@pop}
-        popover
-        class="panel-popover"
-        style={"position-anchor: --#{@pop}"}
-      >
+      <.panel_popover :if={@popover != [] && @pop} id={@pop}>
         {render_slot(@popover)}
-      </div>
+      </.panel_popover>
       <.link
         :if={@navigate && (@popover == [] or !@pop)}
         navigate={@navigate}
@@ -234,6 +228,55 @@ defmodule LoopyardWeb.UI.Panel do
       <div :if={!@navigate} class="col-span-3 grid min-h-7 grid-cols-subgrid items-center">
         {render_slot(@inner_block)}
       </div>
+    </div>
+    """
+  end
+
+  attr :id, :string,
+    required: true,
+    doc: "its opener says `popovertarget` with it, and is anchored as `--<id>`"
+
+  attr :title, :string,
+    default: nil,
+    doc:
+      "a head that names it, with a cross: for a page of settings, which a choice does not close"
+
+  attr :up, :boolean,
+    default: false,
+    doc: "opens above its opener (the message box's), else below"
+
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  @doc """
+  What a tap opens over the page, to change something where it is: every
+  menu, and an agent's settings. The web's own popover (`popover`), so it is
+  shut by Escape, by a tap outside it, or by its opener again, with no
+  script; the page under it stays as it was. Where it is drawn is the
+  stylesheet's (`.panel-popover` in app.css): hung from its opener on a
+  screen with room, a sheet from the bottom edge on a phone's width. One
+  with a `title` is a page of settings: wider, taller, and a centred card in
+  the app's wide window, whose opener is the app's own toolbar.
+  """
+  def panel_popover(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      popover
+      class={["panel-popover", @up && "pop-up", @title && "pop-page"]}
+      style={"position-anchor: --#{@id}"}
+      {@rest}
+    >
+      <div :if={@title} class="flex items-center gap-near pl-mid">
+        <h2 class="min-w-0 flex-1 truncate text-body font-semibold">{@title}</h2>
+        <LoopyardWeb.UI.icon_button
+          label="Close"
+          icon={:cross}
+          popovertarget={@id}
+          popovertargetaction="hide"
+        />
+      </div>
+      {render_slot(@inner_block)}
     </div>
     """
   end

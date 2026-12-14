@@ -64,7 +64,7 @@ defmodule LoopyardWeb.UI do
   attr :label, :string, required: true, doc: "what it does, for a reader who cannot see the sign"
   attr :icon, :atom, required: true, doc: "a `line_icon`"
   attr :type, :string, default: "button"
-  attr :rest, :global, include: ~w(form name value disabled)
+  attr :rest, :global, include: ~w(form name value disabled popovertarget popovertargetaction)
 
   @doc "A button that is a sign alone: as `icon_link` is, for something done here."
   def icon_button(assigns) do
@@ -284,7 +284,7 @@ defmodule LoopyardWeb.UI do
 
   attr :rest, :global,
     include:
-      ~w(id disabled name value form data-earlier data-later data-url phx-hook phx-click phx-value-id phx-value-n phx-value-to phx-value-mode phx-value-answer phx-value-name data-confirm)
+      ~w(id disabled name value form data-earlier data-later data-url phx-hook phx-click phx-value-id phx-value-n phx-value-to phx-value-mode phx-value-answer phx-value-name data-confirm popovertarget popovertargetaction)
 
   slot :inner_block, required: true
 
