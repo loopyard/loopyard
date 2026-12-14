@@ -227,7 +227,8 @@ defmodule Loopyard.Remote do
       {:ok, {{_, 200, _}, _, _}} ->
         :ok
 
-      {:ok, {{_, 422, _}, _, body}} ->
+      # Refused, with the reason: not accepted (422) or too many tries (429).
+      {:ok, {{_, refused, _}, _, body}} when refused in [422, 429] ->
         case Jason.decode(body) do
           {:ok, %{"error" => text}} when is_binary(text) -> {:error, text}
           _ -> {:error, "The App Store's receipt was not accepted."}
