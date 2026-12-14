@@ -30,7 +30,7 @@ defmodule LoopyardWeb.TroubleController do
       allowed?: app? and People.allowed_install?(install),
       pass?: Enum.any?(Map.keys(conn.cookies), &String.contains?(&1, "loopyard_pass")),
       relay?: Loopyard.Remote.origin() != nil,
-      here?: Loopyard.Connect.loopback?("#{conn.scheme}://#{conn.host}")
+      here?: LoopyardWeb.Remote.here?(conn)
     )
   end
 end

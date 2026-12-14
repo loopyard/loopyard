@@ -28,6 +28,8 @@ defmodule Loopyard.Pairing do
   """
   use GenServer
 
+  require Logger
+
   alias Loopyard.{Links, Person}
 
   @ttl_ms 5 * 60_000
@@ -44,8 +46,8 @@ defmodule Loopyard.Pairing do
   (`%{name:, kind:, ip:}`). The calling process is told `{:paired, code}`
   with a one-time link's code when allowed. `{:ok, digits}` or `:busy`.
   """
-  def request(pid, info, ticket \\ nil) do
-    answer = GenServer.call(__MODULE__, {:request, pid, info, ticket})
+  def request(pid, info, ticket \\ nil, page \\ nil) do
+    answer = GenServer.call(__MODULE__, {:request, pid, info, ticket, page})
 
     Loopyard.SignInLog.note(
       if(answer == :busy, do: "code-busy", else: "code-asked"),
@@ -62,8 +64,9 @@ defmodule Loopyard.Pairing do
   digits, info}` (it is that request again, and is told what happens to it),
   `{:paired, code, digits}` (it was allowed while away), or `:none`.
   """
-  def resume(nil, _pid), do: :none
-  def resume(ticket, pid), do: GenServer.call(__MODULE__, {:resume, ticket, pid})
+  def resume(ticket, page \\ nil, pid)
+  def resume(nil, _page, _pid), do: :none
+  def resume(ticket, page, pid), do: GenServer.call(__MODULE__, {:resume, ticket, page, pid})
 
   @doc "The device waiting under `digits`, or nil."
   def waiting(digits), do: GenServer.call(__MODULE__, {:waiting, clean(digits)})
@@ -83,12 +86,13 @@ defmodule Loopyard.Pairing do
   end
 
   @doc """
-  Turn the device waiting under `digits` away. It is told `:refused`, and
-  its code stops meaning anything.
+  Turn the device waiting under `digits` away. It is told `{:refused,
+  why}` (`:denied`, or `:other_allowed` when another device was allowed
+  instead), and its code stops meaning anything.
   """
-  def refuse(digits) do
-    answer = GenServer.call(__MODULE__, {:refuse, clean(digits)})
-    Loopyard.SignInLog.note("code-refused", answer: answer)
+  def refuse(digits, why \\ :denied) when why in [:denied, :other_allowed] do
+    answer = GenServer.call(__MODULE__, {:refuse, clean(digits), why})
+    Loopyard.SignInLog.note("code-refused", why: why, answer: answer)
     answer
   end
 
@@ -104,7 +108,7 @@ defmodule Loopyard.Pairing do
   @paired_ms 60_000
 
   @impl true
-  def handle_call({:request, pid, info, ticket}, from, state) do
+  def handle_call({:request, pid, info, ticket, page}, from, state) do
     state = expire(state)
 
     # The same device asking again after its page went: the same request,
@@ -114,29 +118,33 @@ defmodule Loopyard.Pairing do
     # with its own code, and can never take the first one's Allow.
     case ticket && find_ticket(state, ticket) do
       {digits, %{info: _} = entry} when is_binary(digits) ->
-        if away?(entry),
-          do: {:reply, {:ok, digits}, rebind(state, digits, entry, pid)},
-          else: request(pid, info, nil, from, state)
+        if same_page?(entry, page) or away?(entry),
+          do: {:reply, {:ok, digits}, rebind(state, digits, entry, pid, page)},
+          else: request(pid, info, nil, page, from, state)
 
       _ ->
-        request(pid, info, ticket, from, state)
+        request(pid, info, ticket, page, from, state)
     end
   end
 
-  def handle_call({:resume, ticket, pid}, _from, state) do
+  def handle_call({:resume, ticket, page, pid}, _from, state) do
     state = expire(state)
 
     case find_ticket(state, ticket) do
-      # Allowed while its page was away: for the one page that comes back
-      # for it, once.
-      {key, %{code: code, digits: digits}} ->
-        {:reply, {:paired, code, digits}, Map.delete(state, key)}
+      # Allowed while its page was away: for that very page coming back
+      # (`page`, signed into it when it was first served), once. Another
+      # page with the same session, a copy of it included, is not given it.
+      {key, %{code: code, digits: digits} = paired} ->
+        if same_page?(paired, page),
+          do: {:reply, {:paired, code, digits}, Map.delete(state, key)},
+          else: {:reply, :none, state}
 
-      # Its page is gone: this one takes its place. While it is still
-      # open, this is another page, not that one back.
+      # The same page back (its connection dropped and came again: the old
+      # one may not have noticed yet), or its page is gone and this one
+      # takes its place. Another page while it is still open is not it.
       {digits, %{info: _} = entry} ->
-        if away?(entry),
-          do: {:reply, {:waiting, digits, entry.info}, rebind(state, digits, entry, pid)},
+        if same_page?(entry, page) or away?(entry),
+          do: {:reply, {:waiting, digits, entry.info}, rebind(state, digits, entry, pid, page)},
           else: {:reply, :none, state}
 
       nil ->
@@ -170,24 +178,31 @@ defmodule Loopyard.Pairing do
     state = expire(state)
 
     case Map.pop(state, digits) do
-      {%{pid: pid} = entry, state} when is_pid(pid) and not is_map_key(entry, :code) ->
-        Process.demonitor(entry.ref, [:flush])
-        code = Links.mint("device", %{person_id: person.id}, @paired_ms)
-        send(pid, {:paired, code})
+      {%{pid: pid} = entry, rest} when is_pid(pid) and not is_map_key(entry, :code) ->
+        case mint(person) do
+          nil ->
+            # Still waiting, to be allowed again.
+            {:reply, :error, state}
 
-        # Kept under its ticket, for its page if it is coming back.
-        state =
-          if entry.ticket,
-            do:
-              Map.put(state, {:paired, entry.ticket}, %{
-                code: code,
-                digits: digits,
-                ticket: entry.ticket,
-                until: Loopyard.now() + @paired_ms
-              }),
-            else: state
+          code ->
+            Process.demonitor(entry.ref, [:flush])
+            send(pid, {:paired, code})
 
-        {:reply, :ok, state}
+            # Kept under its ticket, for its own page if that is coming back.
+            rest =
+              if entry.ticket,
+                do:
+                  Map.put(rest, {:paired, entry.ticket}, %{
+                    code: code,
+                    digits: digits,
+                    ticket: entry.ticket,
+                    page: entry[:page],
+                    until: Loopyard.now() + @paired_ms
+                  }),
+                else: rest
+
+            {:reply, :ok, rest}
+        end
 
       {entry, _} when is_map(entry) ->
         # Its page is away: nobody is looking at its digits to compare.
@@ -198,11 +213,11 @@ defmodule Loopyard.Pairing do
     end
   end
 
-  def handle_call({:refuse, digits}, _from, state) do
+  def handle_call({:refuse, digits, why}, _from, state) do
     case Map.pop(state, digits) do
       {%{info: _} = entry, state} ->
         if entry.ref, do: Process.demonitor(entry.ref, [:flush])
-        if entry.pid, do: send(entry.pid, :refused)
+        if entry.pid, do: send(entry.pid, {:refused, why})
         {:reply, :ok, state}
 
       {_, state} ->
@@ -210,7 +225,7 @@ defmodule Loopyard.Pairing do
     end
   end
 
-  defp request(pid, info, ticket, _from, state) do
+  defp request(pid, info, ticket, page, _from, state) do
     state = expire(state)
 
     # Anyone on the internet can ask through the relay, so those asking
@@ -224,7 +239,16 @@ defmodule Loopyard.Pairing do
     else
       digits = fresh(state)
       ref = Process.monitor(pid)
-      entry = %{pid: pid, ref: ref, info: info, ticket: ticket, until: Loopyard.now() + @ttl_ms}
+
+      entry = %{
+        pid: pid,
+        ref: ref,
+        info: info,
+        ticket: ticket,
+        page: page,
+        until: Loopyard.now() + @ttl_ms
+      }
+
       {:reply, {:ok, digits}, Map.put(state, digits, entry)}
     end
   end
@@ -245,9 +269,21 @@ defmodule Loopyard.Pairing do
   end
 
   # A page (again) for a waiting request: told what happens to it.
-  defp rebind(state, digits, entry, pid) do
+  defp rebind(state, digits, entry, pid, page) do
     if entry.ref, do: Process.demonitor(entry.ref, [:flush])
-    Map.put(state, digits, %{entry | pid: pid, ref: Process.monitor(pid)})
+    Map.put(state, digits, Map.merge(entry, %{pid: pid, ref: Process.monitor(pid), page: page}))
+  end
+
+  defp same_page?(entry, page), do: page != nil and entry[:page] == page
+
+  # A failure to make the link (a full disk) answers :error rather than
+  # taking this process, and what restarts after it, down.
+  defp mint(person) do
+    Links.mint("device", %{person_id: person.id}, @paired_ms)
+  rescue
+    error ->
+      Logger.error("pairing: could not make a sign-in link: #{Exception.message(error)}")
+      nil
   end
 
   # Its page has gone, or is going (its :DOWN not read yet).

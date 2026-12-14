@@ -70,7 +70,13 @@ defmodule LoopyardWeb.TroubleHTML do
             You're reading this, so it does, at {@host}.
           </Flow.step>
           <Flow.step n={3} now={now(assigns)} title="It's your Loopyard">
-            On the computer Loopyard runs on, open <strong class="font-semibold">Add a device</strong>. The key it shows should end …{@key_tail}, like this one.
+            <%= if @app? do %>
+              The app checked this already: it only opens a Loopyard whose key it knows. The key ends …{@key_tail}; <strong class="font-semibold">Add a device</strong>, on the computer Loopyard runs on, shows the same.
+            <% else %>
+              A browser can't check this by itself, and a page can say anything, so compare at the source: on the computer Loopyard runs on,
+              <strong class="font-semibold">Add a device</strong>
+              shows its key. The Loopyard app checks it for you.
+            <% end %>
           </Flow.step>
           <Flow.step n={4} now={now(assigns)} title="This device is allowed">
             Go back, press Connect, and allow it from a device that's signed in.

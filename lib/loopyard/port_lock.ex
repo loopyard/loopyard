@@ -7,13 +7,16 @@ defmodule Loopyard.PortLock do
   on loopback and TLS everywhere else on one port), or one bound to a
   single address beside one bound to all of them, which then takes the
   connections. Neither can be refused by the listeners themselves. So a
-  Loopyard first holds the port at `[::1]` with nothing shared: the system
-  gives that to one socket only, and takes it back the moment the program
-  holding it ends, so a lock is never left behind by a crash. Every
-  Loopyard asks for it before it listens, and the second is refused.
+  Loopyard first holds the port at the loopback of the other family from
+  the one it serves on (`[::1]` for a server on IPv4, `127.0.0.1` for one
+  on IPv6), with nothing shared: the system gives that to one socket only,
+  and takes it back the moment the program holding it ends, so a lock is
+  never left behind by a crash. Every Loopyard asks for it before it
+  listens, and the second is refused. A server on the other family
+  already listens at that address itself, so it is refused all the same.
 
-  Loopyard never listens at `[::1]` otherwise. Where this machine has no
-  IPv6 loopback, a socket file in the shared temporary folder stands in.
+  Where this machine has no IPv6 loopback, a socket file in the shared
+  temporary folder stands in.
   """
 
   @ipv6_loopback {0, 0, 0, 0, 0, 0, 0, 1}
@@ -22,7 +25,7 @@ defmodule Loopyard.PortLock do
   Hold `port` for this program until it ends: `:ok`, or `{:error, why}`
   when another Loopyard holds it.
   """
-  def hold(port) do
+  def hold(port, ip \\ {0, 0, 0, 0}) do
     case Process.whereis(name(port)) do
       pid when is_pid(pid) ->
         :ok
@@ -32,7 +35,7 @@ defmodule Loopyard.PortLock do
 
         {holder, ref} =
           spawn_monitor(fn ->
-            case claim(port) do
+            case claim(port, ip) do
               {:ok, socket} ->
                 Process.register(self(), name(port))
                 send(parent, {self(), :held})
@@ -64,8 +67,8 @@ defmodule Loopyard.PortLock do
   end
 
   @doc "Whether some Loopyard on this machine holds `port`."
-  def held?(port) do
-    case claim(port) do
+  def held?(port, ip \\ {0, 0, 0, 0}) do
+    case claim(port, ip) do
       {:ok, socket} ->
         close(socket)
         false
@@ -88,7 +91,15 @@ defmodule Loopyard.PortLock do
     end
   end
 
-  defp claim(port) do
+  defp claim(port, ip) when tuple_size(ip) == 8 do
+    case :gen_tcp.listen(port, [:inet, ip: {127, 0, 0, 1}, reuseaddr: false, backlog: 1]) do
+      {:ok, socket} -> {:ok, {:tcp, socket}}
+      {:error, :eaddrinuse} -> {:error, :taken}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp claim(port, _ip) do
     case :gen_tcp.listen(port, [:inet6, ip: @ipv6_loopback, reuseaddr: false, backlog: 1]) do
       {:ok, socket} -> {:ok, {:tcp, socket}}
       {:error, :eaddrinuse} -> {:error, :taken}

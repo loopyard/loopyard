@@ -152,7 +152,8 @@ defmodule LoopyardWeb.SigninRacesReviewTest do
       # The phone's screen had locked: the diff never arrived, the socket
       # is closed, and the page joins again when it wakes.
       Process.exit(waiting.pid, :kill)
-      {:ok, _again, html} = live(page |> recycle(), "/welcome")
+      # The same page joining again: the same signed page it was served as.
+      {:ok, _again, html} = live(page)
 
       # The link that would sign it in is still good, and nobody has it.
       assert {:ok, %{"kind" => "device"}} = Links.peek(code)
@@ -237,5 +238,21 @@ defmodule LoopyardWeb.SigninRacesReviewTest do
     end
   rescue
     ErlangError -> :ok
+  end
+
+  # The Allow kept for a page coming back is for that page only: a new
+  # page with the same session (another tab, a copy of the cookie) is not
+  # handed the sign-in.
+  test "an Allow kept for its page is not handed to another page of the same session" do
+    Process.flag(:trap_exit, true)
+    {_conn, person, _device} = signed_in(unique("Eve"))
+    page = get(build_conn(), "/welcome")
+    {:ok, waiting, _html} = live(page)
+    html = waiting |> element("#welcome-start") |> render_click()
+    :ok = Pairing.allow(digits(html), person)
+    Process.exit(waiting.pid, :kill)
+
+    {:ok, _other, html} = live(page |> recycle(), "/welcome")
+    refute html =~ ~s(id="welcome-paired")
   end
 end

@@ -162,7 +162,7 @@ defmodule LoopyardWeb.AddDeviceLive do
 
             for other <- socket.assigns.asking,
                 other.digits != digits,
-                do: Pairing.refuse(other.digits)
+                do: Pairing.refuse(other.digits, :other_allowed)
 
             {:noreply, assign(socket, used: entry.name, asking: [], wrong: nil)}
 
@@ -178,7 +178,7 @@ defmodule LoopyardWeb.AddDeviceLive do
 
   # A device already on its sign-in page shows a code, typed here. What is
   # asking is shown before anything is allowed.
-  def handle_event("check", %{"digits" => digits}, socket) do
+  def handle_event("check", %{"digits" => digits}, socket) when is_binary(digits) do
     clean = String.replace(digits, ~r/\D/, "")
 
     case Pairing.waiting(clean) do
@@ -210,6 +210,9 @@ defmodule LoopyardWeb.AddDeviceLive do
          )}
     end
   end
+
+  # Anything else a page can send: nothing happens.
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   defp direct(at, code), do: at <> "/join/" <> code
 

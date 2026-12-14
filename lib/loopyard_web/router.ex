@@ -76,7 +76,9 @@ defmodule LoopyardWeb.Router do
     get "/join/:code/you", JoinController, :you, log: false
     post "/join/:code", JoinController, :redeem, log: false
 
-    live_session :welcome, on_mount: LoopyardWeb.Fresh do
+    live_session :welcome,
+      on_mount: LoopyardWeb.Fresh,
+      session: {LoopyardWeb.WelcomeLive, :page_session, []} do
       live "/welcome", WelcomeLive, :index
     end
 
@@ -155,7 +157,7 @@ defmodule LoopyardWeb.Router do
 
   # A device not signed in carries a ticket in its own session: what makes
   # its Connect the same request again when its page comes back after a
-  # lock or a network change (`Loopyard.Pairing.resume/2`). Random, and
+  # lock or a network change (`Loopyard.Pairing.resume/3`). Random, and
   # worth nothing to anyone else: it is never shown, and it lets nobody in.
   defp waiting_ticket(conn, _opts) do
     if get_session(conn, "device") || get_session(conn, "waiting"),

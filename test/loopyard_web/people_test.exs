@@ -399,7 +399,7 @@ defmodule LoopyardWeb.PeopleTest do
       view |> element("#asking-0-allow") |> render_click()
       assert render(view) =~ "Safari on iPhone is signed in as #{person.name}"
       assert render(waiting) =~ ~s(id="welcome-paired")
-      assert render(stranger) =~ "This device was not allowed"
+      assert render(stranger) =~ "Another device was allowed"
 
       # The link asks no more.
       assert :error = Links.peek(code)

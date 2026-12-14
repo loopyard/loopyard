@@ -17,6 +17,15 @@ defmodule LoopyardWeb.WelcomeLive do
 
   alias Loopyard.{Pairing, People}
 
+  @doc """
+  Signed into this page when it is served (`live_session :welcome`): which
+  page it is, the same each time its connection comes back, and another
+  for every page served. A request is resumed by its own page, never by
+  another one holding the same session (`Loopyard.Pairing.resume/3`).
+  """
+  def page_session(_conn),
+    do: %{"page" => Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)}
+
   @impl true
   def mount(params, session, socket) do
     # Sent here after being signed out, not arriving for the first time.
@@ -30,7 +39,10 @@ defmodule LoopyardWeb.WelcomeLive do
         info: nil,
         relayed?: false,
         lost?: false,
-        ticket: nil
+        ticket: nil,
+        page: nil,
+        refused: nil,
+        here?: LoopyardWeb.Remote.here?(socket)
       )
 
     cond do
@@ -77,13 +89,14 @@ defmodule LoopyardWeb.WelcomeLive do
             relayed?: relayed?,
             lost?: session["lost_pass"] == true,
             app?: app?,
-            ticket: session["waiting"]
+            ticket: session["waiting"],
+            page: session["page"]
           )
 
         # This device already asked, and its page went away (locked, a
         # network change, another tab): the same request, the same code,
         # and an Allow that came meanwhile signs it in now.
-        case Pairing.resume(session["waiting"], self()) do
+        case Pairing.resume(session["waiting"], session["page"], self()) do
           {:waiting, digits, asked} ->
             # Its card on Add a device went with its old page: put back,
             # wherever it was shown (by the link it came by, or to the app's).
@@ -128,13 +141,16 @@ defmodule LoopyardWeb.WelcomeLive do
 
   def handle_event("connect", _params, socket), do: {:noreply, socket}
 
+  # Anything else a page can send: nothing happens.
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
+
   # Ask for a code: shown here, and beside Allow on Add a device. By
   # Add a device's own link (`ask`) that page is told; from the app, every
   # Add a device page open is.
   defp connect(socket, ask) do
     %{info: info, app?: app?} = socket.assigns
 
-    case Pairing.request(self(), info, socket.assigns.ticket) do
+    case Pairing.request(self(), info, socket.assigns.ticket, socket.assigns.page) do
       {:ok, digits} ->
         linked? = ask(ask, digits, info)
         app(app? and not linked?, digits, info)
@@ -161,7 +177,6 @@ defmodule LoopyardWeb.WelcomeLive do
 
     {:noreply,
      assign(socket,
-       here?: Loopyard.Connect.loopback?("#{uri.scheme}://#{uri.host}"),
        host: "#{uri.host}#{port}"
      )}
   end
@@ -210,7 +225,9 @@ defmodule LoopyardWeb.WelcomeLive do
   # signs in at once, by the one-time link it was given.
   def handle_info({:paired, code}, socket), do: {:noreply, assign(socket, paired: code)}
 
-  def handle_info(:refused, socket), do: {:noreply, assign(socket, state: :refused, digits: nil)}
+  def handle_info({:refused, why}, socket),
+    do: {:noreply, assign(socket, state: :refused, refused: why, digits: nil)}
+
   def handle_info(:expired, socket), do: {:noreply, assign(socket, state: :expired, digits: nil)}
 
   def handle_info(_other, socket), do: {:noreply, socket}
@@ -293,7 +310,13 @@ defmodule LoopyardWeb.WelcomeLive do
       </div>
 
       <div :if={@state == :refused} id="welcome-refused">
-        <Flow.head title="This device was not allowed">
+        <Flow.head :if={@refused == :other_allowed} title="Another device was allowed">
+          <p>
+            Someone signed in allowed a different device just now, and every other request was closed with it. Nothing was changed here.
+          </p>
+          <p>If this device should be allowed too, ask again.</p>
+        </Flow.head>
+        <Flow.head :if={@refused != :other_allowed} title="This device was not allowed">
           <p>
             Someone signed in looked at this request and chose not to allow it. Nothing was changed.
           </p>

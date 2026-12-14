@@ -27,6 +27,38 @@ defmodule LoopyardWeb.Remote do
   end
 
   @doc """
+  Whether a request is from this computer itself: to a loopback name,
+  from a loopback address, and not through the relay (which reaches the
+  server from this computer too). Not the Host header alone: anyone can
+  write `Host: localhost`. Call on a socket only during mount.
+  """
+  def here?(%Plug.Conn{} = conn),
+    do:
+      Loopyard.Connect.loopback?("http://#{conn.host}") and loopback_ip?(conn.remote_ip) and
+        not relayed?(conn)
+
+  def here?(%Phoenix.LiveView.Socket{} = socket) do
+    host =
+      case Phoenix.LiveView.get_connect_info(socket, :uri) do
+        %URI{host: host} -> host
+        _ -> nil
+      end
+
+    peer =
+      case Phoenix.LiveView.get_connect_info(socket, :peer_data) do
+        %{address: address} -> address
+        _ -> nil
+      end
+
+    Loopyard.Connect.loopback?("http://#{host}") and loopback_ip?(peer) and not relayed?(socket)
+  end
+
+  defp loopback_ip?({127, _, _, _}), do: true
+  defp loopback_ip?({0, 0, 0, 0, 0, 0, 0, 1}), do: true
+  defp loopback_ip?({0, 0, 0, 0, 0, 0xFFFF, 0x7F00, _}), do: true
+  defp loopback_ip?(_), do: false
+
+  @doc """
   Where a request came from, for a device's record: its address, or
   `"relay"` when it came through the relay (which hands it over on this
   machine, so its own address would say nothing).

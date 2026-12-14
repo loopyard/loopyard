@@ -339,7 +339,9 @@ defmodule Loopyard.People do
             &is_nil/1
           )
 
-        :persistent_term.put({__MODULE__, :pass_keys}, {at, keys})
+        # Kept only when the key could be read: a passing failure to read
+        # it must not leave every pass given from then on of the old kind.
+        if length(keys) == 2, do: :persistent_term.put({__MODULE__, :pass_keys}, {at, keys})
         keys
     end
   end

@@ -67,35 +67,27 @@ defmodule Loopyard.ServerKey do
     key =
       case read_key() do
         {:ok, key} ->
-          # A copy beside it, for putting back by hand if the key is lost.
-          unless File.exists?(keyfile() <> ".1"),
-            do: Loopyard.write_private!(keyfile() <> ".1", File.read!(keyfile()))
-
+          backup(File.read!(keyfile()))
           key
 
-        # A key that is there but cannot be read is never replaced: every
-        # device knows this server by it, so a new one would turn every
-        # app away as a stranger. Stopping says what to look at instead.
-        :error ->
-          if File.exists?(keyfile()),
-            do:
-              raise(
-                "#{keyfile()} is there but is not a key this server can read. " <>
-                  "Every device knows this server by it, so it is not replaced. " <>
-                  "Put it back (#{keyfile()}.1 is a copy, if it is there), " <>
-                  "or move it away to start over with a new key."
-              )
-
+        # None yet: made. A key that is there but cannot be read is never
+        # replaced: every device knows this server by it, so a new one
+        # would turn every app away as a stranger. Stopping says what to
+        # look at instead.
+        {:error, :enoent} ->
           Loopyard.SignInLog.note("server-key-made", tail: "new")
           key = :public_key.generate_key({:namedCurve, @secp256r1})
           pem = :public_key.pem_encode([:public_key.pem_entry_encode(:ECPrivateKey, key)])
           Loopyard.write_private!(keyfile(), pem)
-          # A copy of an older key, if one is there, is not written over.
-          unless File.exists?(keyfile() <> ".1"),
-            do: Loopyard.write_private!(keyfile() <> ".1", pem)
-
+          backup(pem)
           File.rm(certfile())
           key
+
+        {:error, reason} ->
+          raise "#{keyfile()} could not be read (#{reason}). " <>
+                  "Every device knows this server by it, so it is not replaced. " <>
+                  "If it is damaged, #{keyfile()}.1 is a copy of the key this server last used; " <>
+                  "to start over with a new key (every device then has to be allowed again), move both away."
       end
 
     unless File.regular?(certfile()) and current?() do
@@ -276,7 +268,29 @@ defmodule Loopyard.ServerKey do
          ec_private_key() = key <- :public_key.pem_entry_decode(entry) do
       {:ok, key}
     else
-      _ -> :error
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, "not a key"}
+    end
+  rescue
+    _ -> {:error, "not a key"}
+  end
+
+  # `key.pem.1` is always the key in use, for putting back by hand. One
+  # that differs (the key was replaced on purpose) is kept aside, named by
+  # when it was moved, rather than written over.
+  defp backup(pem) do
+    copy = keyfile() <> ".1"
+
+    case File.read(copy) do
+      {:ok, ^pem} ->
+        :ok
+
+      {:ok, _older} ->
+        File.rename!(copy, keyfile() <> ".#{System.os_time(:second)}")
+        Loopyard.write_private!(copy, pem)
+
+      _ ->
+        Loopyard.write_private!(copy, pem)
     end
   end
 

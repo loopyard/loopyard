@@ -224,7 +224,7 @@ defmodule Loopyard.Application do
          :ok <- only_one(),
          # One Loopyard to a port on this machine, whatever its home: held
          # before anything listens, so two starting at once cannot both.
-         :ok <- Loopyard.PortLock.hold(port),
+         :ok <- Loopyard.PortLock.hold(port, ip),
          :ok <- Loopyard.Format.upgrade(Loopyard.home()),
          :ok <- free(ip, port),
          :ok <- if(CLI.exposed?(ip), do: free(loopback(ip), port), else: :ok),
@@ -336,7 +336,7 @@ defmodule Loopyard.Application do
     # starting at once never both take it.
     with true <- CLI.exposed?(ip),
          :ok <- free(ip, port + 1),
-         :ok <- Loopyard.PortLock.hold(port + 1) do
+         :ok <- Loopyard.PortLock.hold(port + 1, ip) do
       Application.put_env(:loopyard, :guide_port, port + 1)
       [{LoopyardWeb.Guide, {ip, port + 1}}]
     else
@@ -583,7 +583,7 @@ defmodule Loopyard.Application do
       # There but not whole: not replaced, since every session would end.
       {:ok, _} ->
         raise "#{file} is there but too short to be this server's signing secret. " <>
-                "Put it back, or move it away to sign every device out and start a new one."
+                "Put it back. Moving it away starts a new one and signs every browser out (the app signs itself back in)."
 
       {:error, reason} when reason != :enoent ->
         raise "#{file} could not be read (#{reason}). Not replaced, since every session would end."
