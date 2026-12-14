@@ -29,6 +29,14 @@ defmodule Loopyard.Ports.Door do
 
   @head_limit 64_000
   @timeout 10_000
+  # How long a dev server has to begin its answer before the visitor is
+  # told it is not answering, rather than left waiting on a blank page.
+  # Marks a page the door wrote itself, so a probe knows it from the dev
+  # server's own answer (`Loopyard.Ports.health/2`).
+  @said "X-Loopyard-Door"
+  def said, do: @said
+
+  defp answer_ms, do: Application.get_env(:loopyard, :port_answer_ms, 15_000)
 
   @doc """
   Take a visitor's connection through the door. `forward` is given a socket
@@ -185,12 +193,58 @@ defmodule Loopyard.Ports.Door do
           _ -> Relay.Splice.close(visitor, near)
         end
 
+      # The dev server's side went before a byte of an answer: nothing is
+      # listening there, or it fell over. Said so, not left blank.
+      {closed, ^n} when closed in [:tcp_closed, :ssl_closed] and head == "" ->
+        say(
+          visitor,
+          near,
+          "502 Bad Gateway",
+          "Nothing answered on this port",
+          "The dev server that was here isn't running. Ask the agent to start it again."
+        )
+
       {closed, socket} when closed in [:tcp_closed, :ssl_closed] and socket in [v, n] ->
         Relay.Splice.close(visitor, near)
 
       {error, socket, _reason} when error in [:tcp_error, :ssl_error] and socket in [v, n] ->
         Relay.Splice.close(visitor, near)
+    after
+      wait(head) ->
+        say(
+          visitor,
+          near,
+          "504 Gateway Timeout",
+          "This port isn't answering",
+          "The dev server here took more than #{div(answer_ms(), 1000)} seconds to answer. " <>
+            "It may be stuck, or still starting. Try again in a moment, or ask the agent to check it."
+        )
     end
+  end
+
+  # Waiting on the answer's first bytes is bounded; once it is coming it
+  # takes as long as it takes.
+  defp wait(""), do: answer_ms()
+  defp wait(_head), do: :infinity
+
+  # A short page of Loopyard's own, in place of an answer that never came.
+  defp say(visitor, near, status, title, words) do
+    page = """
+    <!doctype html><html><head><meta charset="utf-8">\
+    <meta name="viewport" content="width=device-width, initial-scale=1">\
+    <meta name="color-scheme" content="light dark"><title>#{title}</title>\
+    <style>body{font:17px/1.5 -apple-system,system-ui,sans-serif;max-width:32rem;\
+    margin:20vh auto 0;padding:0 1.5rem}h1{font-size:1.3rem;margin:0 0 .5rem}\
+    p{margin:0;opacity:.7}</style></head><body><h1>#{title}</h1><p>#{words}</p></body></html>
+    """
+
+    Relay.Splice.write(visitor, [
+      "HTTP/1.1 #{status}\r\nContent-Type: text/html; charset=utf-8\r\n#{@said}: #{status}\r\n",
+      "Content-Length: #{byte_size(page)}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+      page
+    ])
+
+    Relay.Splice.close(visitor, near)
   end
 
   defp once({:tcp, socket}), do: :inet.setopts(socket, active: :once)

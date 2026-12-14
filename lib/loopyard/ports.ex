@@ -124,9 +124,17 @@ defmodule Loopyard.Ports do
 
       # A server waiting for a request says nothing: that is one listening.
       case answer do
-        {:error, :timeout} -> :up
-        {:ok, _data} -> :up
-        {:error, _closed} -> :down
+        {:ok, "HTTP/1.1 502" <> _ = page} ->
+          if page =~ Loopyard.Ports.Door.said(), do: :down, else: :up
+
+        {:error, :timeout} ->
+          :up
+
+        {:ok, _data} ->
+          :up
+
+        {:error, _closed} ->
+          :down
       end
     else
       false -> :away

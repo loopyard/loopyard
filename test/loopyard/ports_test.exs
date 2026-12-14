@@ -98,7 +98,54 @@ defmodule Loopyard.PortsTest do
     :ok = :gen_tcp.send(client, Loopyard.Ports.Door.probe_request())
     {:ok, far} = :gen_tcp.accept(listener, 5_000)
     :gen_tcp.close(far)
+    # Gone before a word of an answer: told so, then closed.
+    assert {:ok, "HTTP/1.1 502" <> _} = :gen_tcp.recv(client, 0, 5_000)
     assert {:error, :closed} = :gen_tcp.recv(client, 0, 5_000)
+  end
+
+  test "a dev server that does not answer, or is not there, is said so rather than left hanging",
+       %{proc: proc} do
+    Application.put_env(:loopyard, :port_answer_ms, 300)
+    on_exit(fn -> Application.delete_env(:loopyard, :port_answer_ms) end)
+
+    {listener, port} = echo_server()
+    assert {:ok, _} = register(proc, port, "web")
+    [entry] = Ports.list()
+
+    page =
+      Phoenix.ConnTest.build_conn()
+      |> Loopyard.TestSession.conn()
+      |> Phoenix.ConnTest.dispatch(LoopyardWeb.Endpoint, :get, "/inference")
+
+    key = LoopyardWeb.Endpoint.session_options()[:key]
+    session = page.resp_cookies[key].value
+
+    ask = fn ->
+      {:ok, client} =
+        :gen_tcp.connect({127, 0, 0, 1}, entry.listen, [:binary, active: false], 5_000)
+
+      :ok =
+        :gen_tcp.send(
+          client,
+          "GET / HTTP/1.1\r\nHost: localhost:#{entry.listen}\r\nCookie: #{key}=#{session}\r\n\r\n"
+        )
+
+      client
+    end
+
+    # Taken in, and never answered: a page saying so, soon.
+    client = ask.()
+    {:ok, _far} = :gen_tcp.accept(listener, 5_000)
+    assert {:ok, answer} = :gen_tcp.recv(client, 0, 5_000)
+    assert answer =~ "HTTP/1.1 504"
+    assert answer =~ "isn't answering"
+
+    # Nothing listening there any more: a page saying that, at once.
+    :gen_tcp.close(listener)
+    client = ask.()
+    assert {:ok, answer} = :gen_tcp.recv(client, 0, 5_000)
+    assert answer =~ "HTTP/1.1 502"
+    assert answer =~ "Nothing answered"
   end
 
   test "a port lets in only a signed-in device, and the dev server never sees Loopyard's session",
