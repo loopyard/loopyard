@@ -332,8 +332,11 @@ defmodule Loopyard.Application do
   # on the next port up, only when other devices can reach this server. If
   # that port is taken, Add a device falls back to the guide on loopyard.ai.
   defp guide(ip, port) do
+    # Held like the main port (`Loopyard.PortLock`), so two servers
+    # starting at once never both take it.
     with true <- CLI.exposed?(ip),
-         :ok <- free(ip, port + 1) do
+         :ok <- free(ip, port + 1),
+         :ok <- Loopyard.PortLock.hold(port + 1) do
       Application.put_env(:loopyard, :guide_port, port + 1)
       [{LoopyardWeb.Guide, {ip, port + 1}}]
     else

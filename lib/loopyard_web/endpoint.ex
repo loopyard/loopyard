@@ -25,18 +25,22 @@ defmodule LoopyardWeb.Endpoint do
   end
 
   # `Plug.Session` with the name worked out as the server runs, since the
-  # port is not known when this is compiled.
+  # port is not known when this is compiled. Over https the cookie is
+  # `Secure`: a browser sends a cookie to every port of a host, so without
+  # it the device's secret would also go, readable, to any plain-http
+  # address on the same machine (the guide page next door, say).
   defp session(conn, _opts) do
     key = session_key()
+    secure? = conn.scheme == :https
 
     opts =
-      case :persistent_term.get({__MODULE__, :session}, nil) do
+      case :persistent_term.get({__MODULE__, :session, secure?}, nil) do
         {^key, opts} ->
           opts
 
         _ ->
-          opts = Plug.Session.init(session_options())
-          :persistent_term.put({__MODULE__, :session}, {key, opts})
+          opts = Plug.Session.init(Keyword.put(session_options(), :secure, secure?))
+          :persistent_term.put({__MODULE__, :session, secure?}, {key, opts})
           opts
       end
 

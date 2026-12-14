@@ -85,8 +85,18 @@ defmodule LoopyardWeb.WelcomeLive do
         # and an Allow that came meanwhile signs it in now.
         case Pairing.resume(session["waiting"], self()) do
           {:waiting, digits, asked} ->
-            app(app?, digits, asked)
-            {:ok, assign(socket, state: :waiting, digits: digits)}
+            # Its card on Add a device went with its old page: put back,
+            # wherever it was shown (by the link it came by, or to the app's).
+            linked? = ask(params["ask"], digits, asked)
+            app(app? and not linked?, digits, asked)
+
+            {:ok,
+             assign(socket,
+               state: :waiting,
+               digits: digits,
+               asked?: linked?,
+               app?: app? and not linked?
+             )}
 
           {:paired, code, digits} ->
             {:ok, assign(socket, state: :waiting, digits: digits, paired: code)}

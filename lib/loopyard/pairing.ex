@@ -105,11 +105,18 @@ defmodule Loopyard.Pairing do
 
   @impl true
   def handle_call({:request, pid, info, ticket}, from, state) do
-    # The same device asking again (a second tab, a page that came back):
-    # the same request, not another.
+    state = expire(state)
+
+    # The same device asking again after its page went: the same request,
+    # not another. While that page is still open, though, the request
+    # stays with it: a second page with the same ticket (another tab, or
+    # someone holding a copy of the session) gets a request of its own,
+    # with its own code, and can never take the first one's Allow.
     case ticket && find_ticket(state, ticket) do
-      {digits, entry} when is_map(entry) and not is_map_key(entry, :code) ->
-        {:reply, {:ok, digits}, rebind(state, digits, entry, pid)}
+      {digits, %{info: _} = entry} when is_binary(digits) ->
+        if away?(entry),
+          do: {:reply, {:ok, digits}, rebind(state, digits, entry, pid)},
+          else: request(pid, info, nil, from, state)
 
       _ ->
         request(pid, info, ticket, from, state)
@@ -120,11 +127,17 @@ defmodule Loopyard.Pairing do
     state = expire(state)
 
     case find_ticket(state, ticket) do
-      {_key, %{code: code, digits: digits}} ->
-        {:reply, {:paired, code, digits}, state}
+      # Allowed while its page was away: for the one page that comes back
+      # for it, once.
+      {key, %{code: code, digits: digits}} ->
+        {:reply, {:paired, code, digits}, Map.delete(state, key)}
 
-      {digits, entry} ->
-        {:reply, {:waiting, digits, entry.info}, rebind(state, digits, entry, pid)}
+      # Its page is gone: this one takes its place. While it is still
+      # open, this is another page, not that one back.
+      {digits, %{info: _} = entry} ->
+        if away?(entry),
+          do: {:reply, {:waiting, digits, entry.info}, rebind(state, digits, entry, pid)},
+          else: {:reply, :none, state}
 
       nil ->
         {:reply, :none, state}
@@ -236,6 +249,10 @@ defmodule Loopyard.Pairing do
     if entry.ref, do: Process.demonitor(entry.ref, [:flush])
     Map.put(state, digits, %{entry | pid: pid, ref: Process.monitor(pid)})
   end
+
+  # Its page has gone, or is going (its :DOWN not read yet).
+  defp away?(%{pid: nil}), do: true
+  defp away?(%{pid: pid}), do: not Process.alive?(pid)
 
   defp asking(state), do: Enum.filter(state, fn {_key, entry} -> is_map_key(entry, :info) end)
 
