@@ -50,7 +50,7 @@ defmodule LoopyardWeb.Router do
       live "/:token/tasks/:task", TaskLive, :watch
     end
 
-    get "/:token/artifacts/:sha", ArtifactController, :watch
+    get "/:token/artifacts/:sha", ArtifactController, :watch, log: false
   end
 
   # What another machine fetches to join: a script and the program. No
@@ -175,7 +175,14 @@ defmodule LoopyardWeb.Router do
   # same network or the same machine. The person's name rides in the session
   # for the pages, written again each time so a rename reaches every device.
   defp gate(conn, _opts) do
-    case Loopyard.People.authenticate(get_session(conn, "device")) do
+    # A browser at the relay's address is let in only while browser access
+    # is on: one signed in there before it was turned off is not carried on.
+    signed =
+      if LoopyardWeb.Remote.browser?(conn),
+        do: nil,
+        else: Loopyard.People.authenticate(get_session(conn, "device"))
+
+    case signed do
       {person, device} ->
         Loopyard.People.seen(device, LoopyardWeb.Remote.from(conn))
 
@@ -189,7 +196,10 @@ defmodule LoopyardWeb.Router do
         # A session that names a device which is no longer one: it was
         # signed in here and has been signed out. Said so, where a device
         # that was never signed in is only shown the way in.
-        to = if get_session(conn, "device"), do: "/welcome?signed_out=1", else: "/welcome"
+        to =
+          if get_session(conn, "device") && not LoopyardWeb.Remote.browser?(conn),
+            do: "/welcome?signed_out=1",
+            else: "/welcome"
 
         # A fresh session, but the same device asking: its waiting ticket
         # and its forgery token go on, so a page it already has open (a

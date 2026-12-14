@@ -24,7 +24,7 @@ defmodule LoopyardWeb.Trace do
       Plug.Conn.register_before_send(conn, fn conn ->
         Logger.info(
           "trace #{:inet.ntoa(conn.remote_ip)} #{conn.scheme} #{Plug.Conn.get_http_protocol(conn)} " <>
-            "#{conn.method} #{conn.request_path} -> #{conn.status} " <>
+            "#{conn.method} #{quiet(conn.request_path)} -> #{conn.status} " <>
             "#{System.monotonic_time(:millisecond) - started}ms dest=#{dest} mode=#{mode} #{agent}"
         )
 
@@ -43,4 +43,10 @@ defmodule LoopyardWeb.Trace do
       true -> String.slice(agent, 0, 24)
     end
   end
+
+  # A path that carries what lets someone in or lets them watch is not
+  # written out.
+  defp quiet("/join/" <> _), do: "/join/…"
+  defp quiet("/watch/" <> _), do: "/watch/…"
+  defp quiet(path), do: path
 end

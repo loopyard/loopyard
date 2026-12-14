@@ -27,6 +27,16 @@ defmodule LoopyardWeb.Remote do
   end
 
   @doc """
+  Really came in by the relay's door, whatever it names as its host: for
+  counting where requests come from, where saying "relay" must not be a
+  way to be counted apart. Call on a socket only during mount.
+  """
+  def by_relay?(%Plug.Conn{} = conn), do: Relayed.marked?(conn.req_headers)
+
+  def by_relay?(%Phoenix.LiveView.Socket{} = socket),
+    do: Relayed.marked?(Phoenix.LiveView.get_connect_info(socket, :x_headers))
+
+  @doc """
   Whether a request is from this computer itself: to a loopback name,
   from a loopback address, and not through the relay (which reaches the
   server from this computer too). Not the Host header alone: anyone can

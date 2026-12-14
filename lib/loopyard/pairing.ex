@@ -105,6 +105,9 @@ defmodule Loopyard.Pairing do
     {:ok, %{}}
   end
 
+  # How long a request waits for its page to come back.
+  @away_ms 90_000
+
   # Waiting at once from one address that is not the relay.
   @most_per_address 10
 
@@ -246,23 +249,50 @@ defmodule Loopyard.Pairing do
         info[:ip] not in [nil, "relay", "127.0.0.1", "::1"] and entry.info[:ip] == info[:ip]
       end)
 
-    if length(asking) >= @most or (info[:ip] == "relay" and relayed >= @most_relayed) or
-         same_ip >= @most_per_address do
-      {:reply, :busy, state}
-    else
-      digits = fresh(state)
-      ref = Process.monitor(pid)
+    # Which of the limits is met, if any, and so whose place would help.
+    crowd =
+      cond do
+        same_ip >= @most_per_address ->
+          fn entry -> entry.info[:ip] == info[:ip] end
 
-      entry = %{
-        pid: pid,
-        ref: ref,
-        info: info,
-        ticket: ticket,
-        page: page,
-        until: Loopyard.now() + @ttl_ms
-      }
+        info[:ip] == "relay" and relayed >= @most_relayed ->
+          fn entry -> entry.info[:ip] == "relay" end
 
-      {:reply, {:ok, digits}, Map.put(state, digits, entry)}
+        length(asking) >= @most ->
+          fn _entry -> true end
+
+        true ->
+          nil
+      end
+
+    # Full, but with a request whose page has left: the oldest of those
+    # gives up its place to a device that is here.
+    gone =
+      crowd &&
+        asking
+        |> Enum.filter(fn {_digits, entry} -> entry.pid == nil and crowd.(entry) end)
+        |> Enum.min_by(fn {_digits, entry} -> entry.until end, fn -> nil end)
+
+    cond do
+      gone ->
+        request(pid, info, ticket, page, nil, Map.delete(state, elem(gone, 0)))
+
+      crowd ->
+        {:reply, :busy, state}
+
+      true ->
+        digits = fresh(state)
+
+        entry = %{
+          pid: pid,
+          ref: Process.monitor(pid),
+          info: info,
+          ticket: ticket,
+          page: page,
+          until: Loopyard.now() + @ttl_ms
+        }
+
+        {:reply, {:ok, digits}, Map.put(state, digits, entry)}
     end
   end
 
@@ -310,9 +340,17 @@ defmodule Loopyard.Pairing do
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
     state =
       Enum.reduce(state, state, fn
-        {digits, %{ref: ^ref, ticket: nil}}, acc -> Map.delete(acc, digits)
-        {digits, %{ref: ^ref} = entry}, acc -> Map.put(acc, digits, %{entry | pid: nil, ref: nil})
-        _, acc -> acc
+        {digits, %{ref: ^ref, ticket: nil}}, acc ->
+          Map.delete(acc, digits)
+
+        {digits, %{ref: ^ref} = entry}, acc ->
+          # It keeps its place for a page coming back, but not for long:
+          # places held by pages that left are not kept from devices here.
+          until = min(entry.until, Loopyard.now() + @away_ms)
+          Map.put(acc, digits, %{entry | pid: nil, ref: nil, until: until})
+
+        _, acc ->
+          acc
       end)
 
     {:noreply, state}

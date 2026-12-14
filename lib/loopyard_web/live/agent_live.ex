@@ -48,7 +48,7 @@ defmodule LoopyardWeb.AgentLive do
             # the page took the whole window with no way back.
             # "native_sheets": true in settings.json turns them on.
             app: LoopyardWeb.Shell.app?(socket) and Loopyard.Settings.get("native_sheets", false),
-            attached: Loopyard.Attached.list(id, socket.assigns[:me]),
+            attached: Loopyard.Attached.list(id, attaching(socket)),
             # Sent while a file was still on its way up: the words, sent
             # once every file is up.
             send_waiting: nil,
@@ -516,7 +516,7 @@ defmodule LoopyardWeb.AgentLive do
   def handle_info({:attached, _id}, socket),
     do:
       {:noreply,
-       assign(socket, attached: Loopyard.Attached.list(socket.assigns.id, socket.assigns[:me]))}
+       assign(socket, attached: Loopyard.Attached.list(socket.assigns.id, attaching(socket)))}
 
   def handle_info({:ports, :changed}, socket),
     do: {:noreply, assign(socket, ports: Ports.for_agent(socket.assigns.id))}
@@ -621,7 +621,7 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   def handle_event("drop_attached", %{"ref" => ref}, socket) do
-    Loopyard.Attached.drop(socket.assigns.id, socket.assigns[:me], ref)
+    Loopyard.Attached.drop(socket.assigns.id, attaching(socket), ref)
     {:noreply, socket}
   end
 
@@ -811,7 +811,7 @@ defmodule LoopyardWeb.AgentLive do
       fitted ++
         Loopyard.Attached.take(
           socket.assigns.id,
-          socket.assigns[:me],
+          attaching(socket),
           &Loopyard.Attachments.fit/3
         )
 
@@ -2600,6 +2600,15 @@ defmodule LoopyardWeb.AgentLive do
       Accounts.out?(account) and Accounts.credit?(account) -> {"On credit", :warn}
       Accounts.out?(account) -> {"Plan used up", :bad}
       true -> nil
+    end
+  end
+
+  # Whose waiting files these are: the person, by the id they were given.
+  # A name is only a name, and another person may take it later.
+  defp attaching(socket) do
+    case socket.assigns[:person] do
+      %{id: id} -> id
+      _ -> socket.assigns[:me]
     end
   end
 end

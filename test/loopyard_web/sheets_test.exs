@@ -70,7 +70,8 @@ defmodule LoopyardWeb.SheetsTest do
       "the message carrying the file"
     )
 
-    assert Loopyard.Attached.list(agent.id, "Pat") == []
+    pat = Enum.find(Loopyard.People.list(), &(&1.name == "Pat"))
+    assert Loopyard.Attached.list(agent.id, pat.id) == []
   end
 
   test "the Model sheet ticks the model in force and changes it at once", %{conn: conn} = ctx do

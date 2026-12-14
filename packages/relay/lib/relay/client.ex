@@ -45,6 +45,10 @@ defmodule Relay.Client do
   @timeout 10_000
   @backoff_min 500
   @backoff_max 15_000
+  # Nothing heard from the relay for this long: the link is taken for dead.
+  @deaf_ms 50_000
+  # Attached for this long: the link is taken for steady.
+  @steady_ms 30_000
 
   def start_link(opts) do
     {name, opts} = Keyword.pop(opts, :process_name, __MODULE__)
@@ -76,7 +80,9 @@ defmodule Relay.Client do
       socket: nil,
       origin: nil,
       error: nil,
-      backoff: @backoff_min
+      backoff: @backoff_min,
+      heard: 0,
+      since: 0
     }
 
     send(self(), :connect)
@@ -114,7 +120,8 @@ defmodule Relay.Client do
              web_origin: web_origin,
              ports: ports,
              error: nil,
-             backoff: @backoff_min
+             heard: now(),
+             since: now()
          })}
 
       {:error, reason} ->
@@ -129,11 +136,27 @@ defmodule Relay.Client do
 
   def handle_info(:ping, state) do
     Process.send_after(self(), :ping, @ping_ms)
-    if state.socket, do: :ssl.send(state.socket, Jason.encode!(%{ping: true}))
-    {:noreply, state}
+
+    cond do
+      state.socket == nil ->
+        {:noreply, state}
+
+      # The relay answers every ping. Nothing heard for this long is a
+      # link that died without saying: said so, and dialled again.
+      now() - state.heard > @deaf_ms ->
+        {:noreply, dropped(state, "the relay stopped answering")}
+
+      true ->
+        :ssl.send(state.socket, Jason.encode!(%{ping: true}))
+        # Up long enough to be believed: the next drop starts from a short wait.
+        backoff = if now() - state.since > @steady_ms, do: @backoff_min, else: state.backoff
+        {:noreply, %{state | backoff: backoff}}
+    end
   end
 
   def handle_info({:ssl, socket, frame}, %{socket: socket} = state) do
+    state = %{state | heard: now()}
+
     with {:ok, %{"open" => id} = asked} when is_binary(id) <- Jason.decode(frame) do
       # A browser in the clear goes to the listener kept for that, and only
       # if this server has one: the relay's saying so is not enough.
@@ -186,11 +209,15 @@ defmodule Relay.Client do
 
   def handle_info(_other, state), do: {:noreply, state}
 
+  # A link that drops soon after it attached waits longer each time: a
+  # relay that lets in and lets go is not dialled twice a second for ever.
   defp dropped(state, reason) do
     if state.socket, do: :ssl.close(state.socket)
     Process.send_after(self(), :connect, state.backoff)
-    tell(%{state | socket: nil, error: reason})
+    tell(%{state | socket: nil, error: reason, backoff: min(state.backoff * 2, @backoff_max)})
   end
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   defp tell(state) do
     if state.notify, do: send(state.notify, {:relay, status_of(state)})

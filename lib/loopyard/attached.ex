@@ -1,7 +1,8 @@
 defmodule Loopyard.Attached do
   @moduledoc """
   Files a person chose for their next message to an agent somewhere other
-  than the message box: in the native app's Attach sheet (`AttachLive`), a
+  than the message box (`by` is the person's id, never their name, which
+  another person may take later): in the native app's Attach sheet (`AttachLive`), a
   page of its own, which a LiveView upload cannot hand to the message box's
   page. They wait here, one folder per agent and person, until that person
   sends (`take/2`) or takes one back (`drop/3`), and every page of the agent

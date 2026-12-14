@@ -98,7 +98,10 @@ defmodule Loopyard.Machines do
 
   @doc "The token a join code stands for: `{:ok, token}` once, `:error` after."
   def redeem_join(code) do
-    with {:ok, %{"kind" => "machine", "machine_id" => id, "token" => token}} <-
+    # Looked at before it is spent: a code of another kind (an invitation,
+    # a device asking) posted here is left as it was.
+    with {:ok, %{"kind" => "machine"}} <- Loopyard.Links.peek(code),
+         {:ok, %{"kind" => "machine", "machine_id" => id, "token" => token}} <-
            Loopyard.Links.redeem(code),
          %Machine{} <- get(id) do
       {:ok, token}
@@ -110,7 +113,7 @@ defmodule Loopyard.Machines do
   @doc """
   Give a machine a new token, for joining it again. The token is not kept
   here, so the old one cannot be shown: this replaces it, and a runner still
-  using the old one is turned away the next time it connects.
+  attached with the old one is let go at once and turned away after.
   """
   def rejoin(@local), do: {:error, "This machine is joined by Loopyard itself."}
 
@@ -119,6 +122,9 @@ defmodule Loopyard.Machines do
       %Machine{} = machine ->
         token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
         machine = Store.put(%{machine | token_hash: hash(token)})
+        # A runner attached with the old token is let go now, not whenever
+        # it next connects.
+        GenServer.call(__MODULE__, {:drop, id})
         Loopyard.broadcast(@topic, {:machines, :changed})
         {:ok, {machine, token}}
 

@@ -46,7 +46,7 @@ defmodule LoopyardWeb.AttachLive do
         {:ok,
          Attached.put(
            socket.assigns.id,
-           socket.assigns[:me],
+           attaching(socket),
            path,
            entry.client_name,
            entry.client_type
@@ -102,5 +102,14 @@ defmodule LoopyardWeb.AttachLive do
       </p>
     </.sheet>
     """
+  end
+
+  # Whose waiting files these are: the person, by the id they were given.
+  # A name is only a name, and another person may take it later.
+  defp attaching(socket) do
+    case socket.assigns[:person] do
+      %{id: id} -> id
+      _ -> socket.assigns[:me]
+    end
   end
 end

@@ -200,3 +200,13 @@ address) or over Tailscale.
   `connect-a-phone`, which redirects), `people`, `another-browser`, `vpn`,
   `troubleshooting`, `security`, `remote-access`, with pictures of the
   pages as they are.
+
+## A home restored from a backup
+
+Who may get in is kept in the home (`people/`, `devices/`, `links/`).
+Putting an older copy of it back puts back that day's answer: a device
+signed out since is signed in again, and an invitation used since works
+once more, until it runs out. Nothing in the home can tell it was
+restored, so nothing warns. After a restore, look over People and Devices
+and remove what should not be there; invitations run out a day after
+they were made.

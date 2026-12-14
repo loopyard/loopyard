@@ -84,7 +84,14 @@ defmodule Loopyard.Ports.Door do
           {near, far} = pair()
           forward.(far)
           :ok = :gen_tcp.send(near, [rewrite(request), rest])
-          Relay.Splice.run(visitor, {:tcp, near})
+          # Checked once, so it ends when its device is signed out.
+          until_signed_out(device(request))
+
+          # The answer to the upgrade is a head like any other: a cookie
+          # of Loopyard's own is taken out of it before the rest is carried.
+          once(visitor)
+          once({:tcp, near})
+          upgraded(visitor, {:tcp, near}, "")
 
         true ->
           case body_length(request) do
@@ -286,6 +293,60 @@ defmodule Loopyard.Ports.Door do
     end
   end
 
+  # An upgraded connection until the dev server's answer has gone to the
+  # visitor: what the visitor says is carried on as it comes, and the
+  # answer's head is held until it is whole, then sent with Loopyard's own
+  # cookies taken out. After that the two are one pipe. What does not
+  # begin as an HTTP answer is carried as it came.
+  defp upgraded({_, v} = visitor, {_, n} = near, head) do
+    receive do
+      {kind, ^v, data} when kind in [:tcp, :ssl] ->
+        with :ok <- Relay.Splice.write(near, data) do
+          once(visitor)
+          upgraded(visitor, near, head)
+        else
+          _ -> Relay.Splice.close(visitor, near)
+        end
+
+      {:tcp, ^n, data} ->
+        so_far = head <> data
+        http? = String.starts_with?("HTTP/", binary_part(so_far, 0, min(5, byte_size(so_far))))
+
+        case http? && :binary.split(so_far, "\r\n\r\n") do
+          [_one] when byte_size(so_far) <= 65_536 ->
+            once(near)
+            upgraded(visitor, near, so_far)
+
+          [text, rest] ->
+            [line | lines] = String.split(text, "\r\n")
+
+            kept =
+              Enum.reject(lines, fn text ->
+                case String.split(text, ":", parts: 2) do
+                  [name, value] ->
+                    String.downcase(String.trim(name)) == "set-cookie" and
+                      ours?(String.trim_leading(value))
+
+                  _ ->
+                    false
+                end
+              end)
+
+            out = [Enum.intersperse([line | kept], "\r\n"), "\r\n\r\n", rest]
+            with :ok <- Relay.Splice.write(visitor, out), do: Relay.Splice.run(visitor, near)
+
+          _ ->
+            with :ok <- Relay.Splice.write(visitor, so_far), do: Relay.Splice.run(visitor, near)
+        end
+
+      {closed, socket} when closed in [:tcp_closed, :ssl_closed] and socket in [v, n] ->
+        Relay.Splice.close(visitor, near)
+
+      {error, socket, _} when error in [:tcp_error, :ssl_error] and socket in [v, n] ->
+        Relay.Splice.close(visitor, near)
+    end
+  end
+
   defp ours?(cookie),
     do:
       String.starts_with?(cookie, "_loopyard") or String.starts_with?(cookie, "__Host-loopyard") or
@@ -399,17 +460,56 @@ defmodule Loopyard.Ports.Door do
     end
   end
 
-  defp session?(request) do
+  defp session?(request), do: session_device(request) != nil
+
+  defp session_device(request) do
     with cookies when is_binary(cookies) <- header(request, "cookie"),
          %{} = jar <- Plug.Conn.Cookies.decode(cookies),
          cookie when is_binary(cookie) <- jar[session_key()],
          %{"device" => secret} <- session(cookie),
-         {_person, _device} <- People.authenticate(secret) do
-      true
+         {_person, device} <- People.authenticate(secret) do
+      device
     else
-      _ -> false
+      _ -> nil
     end
   end
+
+  # The device a request is signed in as, by its session or its pass.
+  defp device(request) do
+    session_device(request) ||
+      with cookies when is_binary(cookies) <- header(request, "cookie"),
+           %{} = jar <- Plug.Conn.Cookies.decode(cookies) do
+        LoopyardWeb.Pass.holder(jar)
+      else
+        _ -> nil
+      end
+  end
+
+  # A connection that goes on past its one check (a WebSocket) is closed
+  # when its device is signed out, as that device's pages are
+  # (`People.remove_device/2` says so on the device's own topic). Watched
+  # from beside it: this process is busy carrying, and its sockets close
+  # with it.
+  defp until_signed_out(%{id: id}) do
+    carrying = self()
+
+    spawn(fn ->
+      ref = Process.monitor(carrying)
+      LoopyardWeb.Endpoint.subscribe(People.socket_id(id))
+      # Signed out between the check and here: said to nobody listening.
+      if People.device(id) == nil, do: Process.exit(carrying, :kill)
+
+      receive do
+        %Phoenix.Socket.Broadcast{event: "disconnect"} -> Process.exit(carrying, :kill)
+        {:DOWN, ^ref, :process, _, _} -> :ok
+      end
+    end)
+
+    :ok
+  end
+
+  # The probe, which is no device.
+  defp until_signed_out(_), do: :ok
 
   # The app's pass (`LoopyardWeb.Pass`): what signs it in at an address
   # where it has no session yet.

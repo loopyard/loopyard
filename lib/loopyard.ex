@@ -29,8 +29,10 @@ defmodule Loopyard do
   def write_private!(path, data) do
     File.mkdir_p!(Path.dirname(path))
     tmp = path <> ".tmp-" <> new_id()
-    File.write!(tmp, data)
+    # The owner's alone before anything is in it.
+    File.touch!(tmp)
     File.chmod!(tmp, 0o600)
+    File.write!(tmp, data)
     File.rename!(tmp, path)
   end
 end

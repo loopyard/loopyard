@@ -72,8 +72,10 @@ defmodule LoopyardWeb.WelcomeLive do
         # address would say "this computer", so that is said instead.
         relayed? = LoopyardWeb.Remote.relayed?(socket)
 
+        # Counted as the relay's only when it came in by the relay's door:
+        # naming the relay's address from the network gets no place apart.
         ip =
-          case {relayed?, get_connect_info(socket, :peer_data)} do
+          case {LoopyardWeb.Remote.by_relay?(socket), get_connect_info(socket, :peer_data)} do
             {true, _} -> "relay"
             {_, %{address: address}} -> address |> :inet.ntoa() |> to_string()
             _ -> nil

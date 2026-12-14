@@ -140,11 +140,23 @@ defmodule Loopyard.Remote do
     # link to the relay does not make its address an ordinary one.
     case :persistent_term.get({__MODULE__, :host}, nil) do
       nil -> false
-      name -> name == host |> String.downcase() |> String.trim_trailing(".")
+      # Never a name that means this machine, whatever was filed.
+      name -> relay_name?(name) and name == host |> String.downcase() |> String.trim_trailing(".")
     end
   end
 
   def relayed?(_host), do: false
+
+  # A name a relay can give: a host name with a dot in it that is not
+  # this machine's own, a loopback name or an address.
+  defp relay_name?(host) do
+    host = String.downcase(host)
+
+    String.contains?(host, ".") and not String.ends_with?(host, [".localhost", ".local"]) and
+      match?({:error, _}, :inet.parse_address(String.to_charlist(host))) and
+      not Loopyard.Connect.loopback?("https://" <> host) and
+      host != String.downcase(to_string(elem(:inet.gethostname(), 1)))
+  end
 
   @doc """
   Attach to a relay from now on, and after every restart. `relay` is
@@ -419,6 +431,10 @@ defmodule Loopyard.Remote do
   def handle_info({:relay, status}, %{client: client} = state) when client != nil do
     with origin when is_binary(origin) <- status[:origin],
          %URI{host: host} when is_binary(host) <- URI.parse(origin),
+         # The relay says what this server is called there, and is not
+         # taken at its word for a name that means this machine: that
+         # would make every request here look relayed.
+         true <- relay_name?(host),
          false <- :persistent_term.get({__MODULE__, :host}, nil) == host,
          do: :persistent_term.put({__MODULE__, :host}, host)
 

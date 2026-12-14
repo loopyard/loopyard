@@ -158,24 +158,22 @@ defmodule LoopyardWeb.Pass do
   end
 
   @doc """
-  Whether a request's cookies (by name) carry a pass that is still good,
-  for what reads a request without being a plug (`Loopyard.Ports.Door`).
+  The device whose pass a request's cookies (by name) carry, while that
+  device is still here, or nil: for what reads a request without being a
+  plug (`Loopyard.Ports.Door`).
   """
-  def held?(%{} = cookies) do
+  def holder(%{} = cookies) do
     install = cookies[@install]
 
-    Enum.any?(cookies, fn {name, value} ->
-      (String.starts_with?(name, "__Host-loopyard_pass") or
-         String.starts_with?(name, "_loopyard_pass")) and
-        held_by_device?(People.pass_of(token(value), install), install)
+    Enum.find_value(cookies, fn {name, value} ->
+      if String.starts_with?(name, "__Host-loopyard_pass") or
+           String.starts_with?(name, "_loopyard_pass"),
+         do: People.device_of_pass(token(value), install)
     end)
   end
 
-  # A pass counts only while the device it was given to is still here.
-  defp held_by_device?(nil, _install), do: false
-
-  defp held_by_device?(person, install),
-    do: Enum.any?(People.devices(person.id), &(&1.install == install))
+  @doc "Whether a request's cookies carry a pass that is still good (`holder/1`)."
+  def held?(%{} = cookies), do: holder(cookies) != nil
 
   @doc "Take the pass from the device being signed out, so it does not sign itself in again."
   def drop(conn) do
