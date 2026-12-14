@@ -227,15 +227,26 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(home, ~s|#home-devices a[href="/devices/new"]|)
   end
 
-  test "each account is a row to scan: its week as a ring, then the agents on it, each opening its conversation",
+  test "the accounts: the week used and the inference drawn on top, then each account a row with its bar",
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "billing"})
     {:ok, accounts, _html} = live(conn, "/accounts")
 
+    # The same figure as the badge atop the column.
+    figure = LoopyardWeb.UI.Display.week_used(Loopyard.Accounts.list()) || "Not read yet"
+    assert has_element?(accounts, "#accounts-week-title", figure)
+    assert has_element?(accounts, "#accounts-week [data-week-chart]")
+    refute has_element?(accounts, "#week-ahead")
+
     row = "#account-#{agent.account_id}"
+
+    assert has_element?(
+             accounts,
+             ~s|#{row} a[href="/accounts/#{agent.account_id}"] [data-account-use]|
+           )
+
     assert has_element?(accounts, ~s|#{row} [role="meter"]|)
-    assert has_element?(accounts, ~s|#{row} a[href="/accounts/#{agent.account_id}"]|)
-    assert has_element?(accounts, ~s|#{row} a[href="/agents/#{agent.id}"]|, "billing")
+    assert has_element?(accounts, row, "1 agent")
   end
 
   test "a machine whose disk is filling says so on Home's card and atop the column",
