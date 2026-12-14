@@ -267,6 +267,28 @@ defmodule LoopyardWeb.UI.Panel do
     """
   end
 
+  attr :class, :any, default: nil
+  slot :inner_block, required: true, doc: "what the column is about: its name"
+  slot :sub, doc: "what it is doing, under the name"
+  slot :action, doc: "at the right: a button for the column"
+
+  @doc """
+  The top of a column: a name, and under it, small, what it is doing, as
+  the agents' column's badge has it. The same in every column, close to
+  what it heads.
+  """
+  def column_head(assigns) do
+    ~H"""
+    <div class={["flex items-center gap-near px-mid py-near", @class]}>
+      <div class="min-w-0 flex-1">
+        <div class="truncate text-body font-semibold leading-tight">{render_slot(@inner_block)}</div>
+        <div :if={@sub != []} class="truncate pt-minor text-meta leading-4">{render_slot(@sub)}</div>
+      </div>
+      {render_slot(@action)}
+    </div>
+    """
+  end
+
   attr :id, :string, required: true
   attr :name, :string, required: true, doc: "the field's name in the form"
   attr :value, :string, required: true
