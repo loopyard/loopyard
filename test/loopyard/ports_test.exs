@@ -226,9 +226,7 @@ defmodule Loopyard.PortsTest do
 
     # A body goes to its stated length; one with no stated length is not carried.
     client =
-      ask.(
-        "Cookie: #{LoopyardWeb.Session.name(:http)}=#{session}\r\nContent-Length: 5\r\n"
-      )
+      ask.("Cookie: #{LoopyardWeb.Session.name(:http)}=#{session}\r\nContent-Length: 5\r\n")
 
     :gen_tcp.send(client, "helloGET /smuggled HTTP/1.1\r\n\r\n")
     {:ok, far} = :gen_tcp.accept(listener, 5_000)
