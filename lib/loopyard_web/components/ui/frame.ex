@@ -210,7 +210,7 @@ defmodule LoopyardWeb.UI.Frame do
           </main>
           <aside
             :if={@side != []}
-            class="px-mid pb-apart xl:w-96 xl:flex-none xl:overflow-y-auto xl:bg-brand-paper-shade xl:pt-major dark:xl:bg-brand-ink-raised"
+            class="px-mid pb-apart xl:w-[var(--side-w)] xl:flex-none xl:overflow-y-auto xl:bg-brand-paper-shade xl:pt-major dark:xl:bg-brand-ink-raised"
           >
             {render_slot(@side)}
           </aside>
@@ -386,7 +386,7 @@ defmodule LoopyardWeb.UI.Frame do
       data-shell-pane={!@page && "/agents"}
       data-list-first={@first}
       class={[
-        "flex-none md:flex md:w-72",
+        "relative flex-none md:flex md:w-[var(--rail-w)]",
         column_class(),
         if(@first or @page, do: "flex w-full", else: "hidden")
       ]}
@@ -398,7 +398,7 @@ defmodule LoopyardWeb.UI.Frame do
       <div
         :if={!@panes}
         class={[
-          "flex flex-none flex-col overflow-y-auto overscroll-contain safe-area-top md:w-72",
+          "flex flex-none flex-col overflow-y-auto overscroll-contain safe-area-top md:w-[var(--rail-w)]",
           if(@first or @page, do: "w-full", else: "w-72")
         ]}
       >
@@ -408,6 +408,7 @@ defmodule LoopyardWeb.UI.Frame do
           session: rail_session(assigns)
         )}
       </div>
+      <.resize_edge :if={!@page and !@panes} column="rail" label="Width of the agents" />
     </aside>
     """
   end
@@ -619,16 +620,17 @@ defmodule LoopyardWeb.UI.Frame do
         data-side
         data-shell-inspector
         data-shell-pane={@side_pane}
-        class="hidden w-80 flex-none bg-brand-paper-shade xl:flex dark:bg-brand-ink-raised"
+        class="relative hidden w-[var(--side-w)] flex-none bg-brand-paper-shade xl:flex dark:bg-brand-ink-raised"
       >
         <%!-- As wide as the column whatever the column is, and the part that
         scrolls: the column slides shut around it (app.css). --%>
         <div
           :if={!(@panes and @side_pane)}
-          class="flex w-80 flex-none flex-col overflow-y-auto overscroll-contain safe-area-top"
+          class="flex w-[var(--side-w)] flex-none flex-col overflow-y-auto overscroll-contain safe-area-top"
         >
           {render_slot(@side)}
         </div>
+        <.resize_edge :if={!(@panes and @side_pane)} column="side" label="Width of the details" />
       </aside>
       <.drawer_tab :if={@present != "sheet"} />
       <%!-- Laid over the whole page on every screen: a thing opened to look
@@ -795,6 +797,31 @@ defmodule LoopyardWeb.UI.Frame do
       data-shell-icon="plus"
       data-shell-label={@label}
     />
+    """
+  end
+
+  attr :column, :string, required: true, doc: "`rail` (its right edge) or `side` (its left)"
+  attr :label, :string, required: true
+
+  # A column's inner edge, dragged to make it wider or narrower, in a
+  # browser (the app's split has its own). Unseen until pointed at; arrow
+  # keys move it too, and a double click puts it back. app.js keeps the
+  # width per browser, and `Layouts.columns_style/1` draws it from there.
+  defp resize_edge(assigns) do
+    ~H"""
+    <div
+      data-resize={@column}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={@label}
+      tabindex="0"
+      title="Drag to resize. Double-click to reset."
+      class={[
+        "absolute inset-y-0 z-30 hidden w-1.5 cursor-col-resize md:block",
+        if(@column == "rail", do: "right-0", else: "left-0")
+      ]}
+    >
+    </div>
     """
   end
 

@@ -293,7 +293,7 @@ html.rail-folded [data-shell-sidebar] {
 }
 @media (min-width: 768px) and (max-width: 1279px) {
   html [data-side] { width: 0; }
-  html.side-flip [data-side] { display: flex; width: 20rem; }
+  html.side-flip [data-side] { display: flex; width: var(--side-w); }
   @starting-style {
     html.side-flip [data-side] { width: 0; }
   }
@@ -308,6 +308,24 @@ html.rail-folded [data-shell-sidebar] {
 @media (prefers-reduced-motion: reduce) {
   [data-shell-sidebar], [data-side] { transition: none !important; }
 }
+/* The columns' widths: as wide as this browser last dragged them (the
+ * server writes them on `<html>`, `Layouts.columns_style/1`), else these. */
+:root { --rail-w: 18rem; --side-w: 20rem; }
+/* The edge that drags them: unseen until pointed at, a hairline then. The
+ * app's split resizes its own panes, so it has none. While one is dragged
+ * nothing slides, and nothing under the pointer is selected. */
+[data-resize] { touch-action: none; }
+[data-resize]:hover, [data-resize]:focus-visible, html.resizing [data-resize] {
+  background: linear-gradient(to right, transparent 2px, rgb(0 0 0 / 0.15) 2px, rgb(0 0 0 / 0.15) 4px, transparent 4px);
+}
+@media (prefers-color-scheme: dark) {
+  [data-resize]:hover, [data-resize]:focus-visible, html.resizing [data-resize] {
+    background: linear-gradient(to right, transparent 2px, rgb(255 255 255 / 0.2) 2px, rgb(255 255 255 / 0.2) 4px, transparent 4px);
+  }
+}
+html.app [data-resize] { display: none !important; }
+html.resizing, html.resizing * { cursor: col-resize !important; user-select: none; }
+html.resizing [data-shell-sidebar], html.resizing [data-side] { transition: none !important; }
 /* The app's wide window draws a column that is a page of its own
  * (`data-shell-pane`) in the platform's split: this copy of it goes. */
 html.shell-panes [data-shell-sidebar][data-shell-pane],
