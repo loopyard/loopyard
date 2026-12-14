@@ -132,7 +132,7 @@ defmodule LoopyardRunner.Link do
   def handle_info({:redial, peer}, %{peer: peer} = state) do
     Process.unlink(peer)
     Process.exit(peer, :shutdown)
-    {:noreply, dial(%{state | peer: nil})}
+    {:noreply, dial(%{state | peer: nil}, rejoin: true)}
   end
 
   def handle_info({:redial, _peer}, state), do: {:noreply, state}
@@ -169,7 +169,14 @@ defmodule LoopyardRunner.Link do
 
   # Hermetic dials, and dials again whenever the link drops; this hears
   # about it through `monitor`.
-  defp dial(state) do
+  # `rejoin:` after this runner was replaced: the server lets it in only
+  # once the other has gone, and Hermetic keeps asking until then.
+  defp dial(state, opts \\ []) do
+    hello =
+      if opts[:rejoin],
+        do: %{machine: state.machine, rejoin: true},
+        else: %{machine: state.machine}
+
     {:ok, peer} =
       Hermetic.connect(
         transport: :local,
@@ -177,7 +184,7 @@ defmodule LoopyardRunner.Link do
         secret: state.token,
         contract: Loopyard.Wire.Contract,
         router: Router,
-        hello: %{machine: state.machine},
+        hello: hello,
         max_frame: @max_frame,
         max_casts: 50_000,
         backoff: {@backoff_min, @backoff_max}

@@ -165,10 +165,13 @@ defmodule Loopyard.Machines do
   def local_token do
     machine = local()
 
-    case File.read(local_token_file()) do
-      {:ok, token} when byte_size(token) >= 32 ->
-        token
-
+    # Trimmed as the runner reads it (`--token-file`), so a file someone
+    # ended with a newline is the same token on both sides.
+    with {:ok, raw} <- File.read(local_token_file()),
+         token = String.trim(raw),
+         true <- byte_size(token) >= 32 do
+      token
+    else
       _ ->
         token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
         Store.put(%{machine | token_hash: hash(token)})

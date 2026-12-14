@@ -57,7 +57,13 @@ defmodule Loopyard.RunnerLink do
       contract: Loopyard.Wire.Contract,
       router: __MODULE__,
       secret: Machines.local_token(),
-      authenticate: fn %{machine: _name} -> {:ok, machine.id, %{machine: machine.id}} end,
+      authenticate: fn hello ->
+        # A runner that was replaced by another comes back only to an
+        # empty seat (`LoopyardRunner.Link`): two would take it in turns.
+        if hello[:rejoin] == true and taken?(machine.id),
+          do: :error,
+          else: {:ok, machine.id, %{machine: machine.id}}
+      end,
       max_frame: @max_frame,
       max_casts: 50_000,
       max_peers: 4
@@ -68,17 +74,20 @@ defmodule Loopyard.RunnerLink do
     end)
   end
 
+  defp taken?(id) do
+    case listener() do
+      nil -> false
+      listener -> Hermetic.Listener.whereis(listener, id) != nil
+    end
+  catch
+    :exit, _ -> false
+  end
+
   @doc "Whether the local runner can reach this server through the socket."
   def listening?, do: listener() != nil
 
   @doc "The listener, for `Hermetic.peers/1` and `Hermetic.info/1`."
   def listener, do: Process.whereis(__MODULE__.Listener)
-
-  # What a runner must be able to send for its agents to work. A runner
-  # built from another Loopyard can share the hello and not these (Hermetic
-  # shares only messages both sides describe alike): it would show online
-  # and never be heard.
-  @needed ~w(started start_failed output taken exited gone)
 
   @doc false
   # Casts from one connection arrive one at a time in one process, made
@@ -86,18 +95,24 @@ defmodule Loopyard.RunnerLink do
   def arrived({:hello, _name, wire, procs, facts}, peer) do
     machine = peer.assigns.machine
 
-    if wire == Wire.version() and speaks?(peer.pid) do
-      Process.put(:loopyard_attached, true)
-      # The machine sends to its runner through a process of its own, which
-      # goes when the connection does: then the machine is detached.
-      Machines.attach(machine, bridge(peer.pid), facts, procs)
-    else
-      # A runner from another version, as over the WebSocket: the one this
-      # server started is replaced at once, and the Machines page says why.
-      Loopyard.LocalRunner.outdated(machine)
-      Machines.turned_away(machine, wire)
-      _ = Hermetic.cast(peer.pid, {:unwelcome, Wire.version()})
-      close(peer.pid)
+    case wire == Wire.version() and speaks(peer.pid) do
+      :all ->
+        Process.put(:loopyard_attached, true)
+        # The machine sends to its runner through a process of its own, which
+        # goes when the connection does: then the machine is detached.
+        Machines.attach(machine, bridge(peer.pid), facts, procs)
+
+      :unknown ->
+        # Not known to be outdated: the runner dials again and says hello.
+        close(peer.pid)
+
+      _outdated ->
+        # A runner from another version, as over the WebSocket: the one this
+        # server started is replaced at once, and the Machines page says why.
+        Loopyard.LocalRunner.outdated(machine)
+        Machines.turned_away(machine, wire)
+        _ = Hermetic.cast(peer.pid, {:unwelcome, Wire.version()})
+        close(peer.pid)
     end
   end
 
@@ -107,17 +122,19 @@ defmodule Loopyard.RunnerLink do
     :ok
   end
 
-  defp speaks?(peer) do
+  # The local runner is built from the same Loopyard as this server, so it
+  # shares every message. One that shares less (built from another
+  # checkout, or left from before a change) would be attached and then
+  # never hear `start`, or never be heard: it is outdated.
+  defp speaks(peer) do
     case Hermetic.info(peer) do
-      %{shared: :all} -> true
-      %{shared: shared} when is_list(shared) -> Enum.all?(@needed, &(&1 in names(shared)))
-      _ -> false
+      %{shared: :all} -> :all
+      %{shared: shared} when is_list(shared) -> :some
+      _ -> :unknown
     end
   catch
-    :exit, _ -> false
+    :exit, _ -> :unknown
   end
-
-  defp names(shared), do: Enum.map(shared, &to_string/1)
 
   # After the `unwelcome` has gone: a cast is sent in order, and stopping
   # the peer lets it finish writing first.

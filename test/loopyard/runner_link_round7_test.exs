@@ -64,7 +64,10 @@ defmodule Loopyard.RunnerLinkRound7Test do
   end
 
   defmodule StartDivergedRouter do
-    use Hermetic.Router, contract: Loopyard.RunnerLinkRound7Test.StartDivergedContract, role: :client
+    use Hermetic.Router,
+      contract: Loopyard.RunnerLinkRound7Test.StartDivergedContract,
+      role: :client
+
     cast(:start, __MODULE__, :start)
     cast(:stop, __MODULE__, :stop)
     def start(_proc, _spec), do: :ok
@@ -139,7 +142,7 @@ defmodule Loopyard.RunnerLinkRound7Test do
   # stop, ack, resume, files/file, unwelcome), or simply require
   # `shared: :all` (the local runner is always built from the same
   # Loopyard as this server; any divergence means it is outdated).
-  @tag :red
+
   test "a runner that cannot be sent start is not attached", ctx do
     {:ok, peer} =
       Hermetic.connect(
@@ -198,7 +201,7 @@ defmodule Loopyard.RunnerLinkRound7Test do
   # peer for the id is up (`Hermetic.whereis/2`), keep retrying slowly
   # until it is free; or have the replaced runner stop dialing and leave
   # it to LocalRunner, which knows which runner is its own.
-  @tag :red
+
   test "two runners for this machine settle; they do not swap every 10 s forever", ctx do
     start_supervised!({LoopyardRunner.Link, ctx.link})
     eventually(fn -> Machines.attached?(ctx.machine.id) end, "the first runner attached")
