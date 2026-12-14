@@ -552,77 +552,6 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
-  attr :points, :list,
-    required: true,
-    doc: "`[%{at, usd}]`, oldest first, as `Loopyard.Fleet.trend/2`"
-
-  attr :label, :string, default: "Spent over the last 7 days"
-  attr :class, :any, default: nil
-
-  @doc """
-  What was spent over the week across the whole of its column: a bar for
-  each six hours, rising from one hairline as far as that stretch cost,
-  the most any stretch cost written over the tallest, a tick between days,
-  and under it all "7 days ago" and "Now". Each bar says its stretch and
-  figure to a pointer resting on it. A week of nothing is the hairline
-  alone.
-  """
-  def spend_bars(assigns) do
-    points = assigns.points
-    top = points |> Enum.map(& &1.usd) |> Enum.max(fn -> 0 end)
-    end_at = if points != [], do: List.last(points).at + 6 * 3_600_000, else: 0
-
-    bars =
-      for p <- points,
-          do: %{
-            h: if(top > 0, do: p.usd / top, else: 0),
-            title: "#{stretch_name(p.at, end_at)}: #{money(p.usd)}"
-          }
-
-    assigns = assign(assigns, bars: bars, peak: top > 0 && money(top))
-
-    ~H"""
-    <.timeline
-      bars={@bars}
-      peak={@peak || nil}
-      from="7 days ago"
-      every={4}
-      label={@label}
-      class={@class}
-      data-spend-bars
-    />
-    """
-  end
-
-  # Where a stretch sits, counted back from the end of the newest one (now).
-  defp stretch_name(at, end_at) do
-    case div(end_at - at, 3_600_000) do
-      6 -> "Last 6 h"
-      from -> "#{from}–#{from - 6} h ago"
-    end
-  end
-
-  attr :label, :string, required: true
-  attr :value, :string, required: true
-  attr :note, :string, default: nil
-  attr :tone, :atom, default: nil
-  attr :class, :any, default: nil
-  slot :inner_block, doc: "a small picture of it under the figure"
-
-  @doc "One figure to read at a glance: what it is, small, over the number, big."
-  def figure(assigns) do
-    ~H"""
-    <div class={["min-w-0", @class]}>
-      <dt class={["truncate text-meta", quiet_class()]}>{@label}</dt>
-      <dd class={["truncate text-title font-semibold tabular-nums", @tone && tone_class(@tone)]}>
-        {@value}
-      </dd>
-      <dd :if={@note} class={["truncate text-meta", quiet_class()]}>{@note}</dd>
-      <dd :if={@inner_block != []} class="pt-minor">{render_slot(@inner_block)}</dd>
-    </div>
-    """
-  end
-
   attr :window, :map, required: true
 
   @doc """
@@ -679,15 +608,6 @@ defmodule LoopyardWeb.UI.Display do
   def week_used(accounts) do
     if share = week_used_share(accounts), do: "#{percent_text(share)}% used"
   end
-
-  @doc """
-  The tone of anything filled as it is used, the same on every bar: room,
-  then getting tight from three quarters, then nearly gone from nine tenths.
-  """
-  def used_tone(nil), do: nil
-  def used_tone(used) when used >= 0.9, do: :bad
-  def used_tone(used) when used >= 0.75, do: :warn
-  def used_tone(_used), do: :good
 
   attr :id, :string, default: nil
   attr :title, :string, required: true, doc: "what is not here yet, plainly"
@@ -1294,6 +1214,12 @@ defmodule LoopyardWeb.UI.Display do
     doc: "how it stands, when not a share: \"Used up\", \"Needs sign-in\""
 
   attr :strong, :boolean, default: false, doc: "the name in bold, as a card's title"
+
+  attr :shade, :any,
+    default: nil,
+    doc:
+      "the account's place (`shade/1`): a swatch of its shade before the name, as a key to a chart"
+
   attr :class, :any, default: nil
 
   @doc """
@@ -1319,6 +1245,7 @@ defmodule LoopyardWeb.UI.Display do
     ~H"""
     <span class={["block min-w-0", @class]} data-account-use>
       <span class="flex items-baseline gap-near">
+        <span :if={@shade} class={["size-2.5 flex-none self-center rounded-sm", shade(@shade)]}></span>
         <span class={["min-w-0 flex-1 truncate", @strong && "font-semibold"]}>{@name}</span>
         <span class={[
           "flex-none text-meta tabular-nums",
