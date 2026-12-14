@@ -61,6 +61,22 @@ defmodule Loopyard.ServerKey do
   pin does not change.
   """
   def ensure! do
+    # Nothing to make is the usual case, and takes no lock. Making is one
+    # at a time: two callers finding no key must not each make one (the
+    # second would replace the key the first's certificate was made for).
+    if ready?() do
+      backup(File.read!(keyfile()))
+      :ok
+    else
+      :global.trans({{__MODULE__, :make}, self()}, &make!/0, [node()])
+    end
+  end
+
+  defp ready? do
+    match?({:ok, _}, read_key()) and File.regular?(certfile()) and current?()
+  end
+
+  defp make! do
     File.mkdir_p!(dir())
     File.chmod!(dir(), 0o700)
 
