@@ -557,7 +557,11 @@ defmodule LoopyardWeb.MachinesLive do
         <.line_icon name={:laptop} class={["h-6 w-6 flex-none", quiet_class()]} weight="1.5" />
       </:mark>
       <:title>
-        <.link navigate={~p"/machines/#{@m.machine.id}"} class="focus-ring rounded hover:underline">
+        <.link
+          navigate={~p"/machines/#{@m.machine.id}"}
+          data-shell="push"
+          class="focus-ring rounded hover:underline"
+        >
           {@m.machine.name}
         </.link>
       </:title>
@@ -576,6 +580,7 @@ defmodule LoopyardWeb.MachinesLive do
       <:cell label="Agents">
         <.link
           navigate={~p"/machines/#{@m.machine.id}"}
+          data-shell="push"
           class="focus-ring block rounded hover:underline"
         >
           <span class="block truncate tabular-nums">{agents(@n)}</span>

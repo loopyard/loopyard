@@ -172,7 +172,11 @@ defmodule LoopyardWeb.PortsLive do
         />
       </:mark>
       <:title>
-        <.link navigate={~p"/ports/#{@port.listen}"} class="focus-ring rounded hover:underline">
+        <.link
+          navigate={~p"/ports/#{@port.listen}"}
+          data-shell="push"
+          class="focus-ring rounded hover:underline"
+        >
           {@port.name || "Port #{@port.port}"}
         </.link>
       </:title>
@@ -202,6 +206,7 @@ defmodule LoopyardWeb.PortsLive do
         <.link
           :if={@agent}
           navigate={~p"/agents/#{@agent.id}"}
+          data-shell="push"
           class="focus-ring block rounded hover:underline"
         >
           <span class="block truncate">{@agent.name}</span>
@@ -214,6 +219,7 @@ defmodule LoopyardWeb.PortsLive do
         <.link
           :if={@m}
           navigate={~p"/machines/#{@port.machine_id}"}
+          data-shell="push"
           class="focus-ring block rounded hover:underline"
         >
           <span class="block truncate">{@m.machine.name}</span>
