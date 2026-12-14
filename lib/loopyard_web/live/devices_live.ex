@@ -56,34 +56,14 @@ defmodule LoopyardWeb.DevicesLive do
           Add a device
         </.link>
       </:action>
-      <ul id="devices" class="grid gap-mid px-mid sm:grid-cols-2 xl:grid-cols-3">
-        <li :for={device <- @devices} id={"device-" <> device.id}>
-          <.device_card device={device} here?={device.id == @here} through?={@through?} />
-        </li>
-        <li>
-          <.link
-            id="devices-add"
-            navigate={~p"/devices/new"}
-            data-shell="push"
-            class={[
-              "focus-ring flex h-full min-h-28 items-center gap-mid rounded-2xl border border-dashed border-black/15 p-mid dark:border-white/15",
-              hover_class()
-            ]}
-          >
-            <span class={[
-              "flex h-12 w-12 flex-none items-center justify-center rounded-full",
-              inset_class(),
-              tone_class(:live)
-            ]}>
-              <.line_icon name={:plus} class="h-6 w-6" />
-            </span>
-            <span>
-              <span class="block text-body font-semibold">Add a device</span>
-              <span class={["block text-meta", quiet_class()]}>A phone, tablet or computer</span>
-            </span>
-          </.link>
-        </li>
-      </ul>
+      <.listing id="devices" lead="Device" cols={["Last used", "Uses", "Added"]}>
+        <.device_row
+          :for={device <- @devices}
+          device={device}
+          here?={device.id == @here}
+          through?={@through?}
+        />
+      </.listing>
     </.shell>
     """
   end
@@ -92,10 +72,11 @@ defmodule LoopyardWeb.DevicesLive do
   attr :here?, :boolean, default: false
   attr :through?, :boolean, default: false
 
-  # One device as a card: its picture, its name, and how it reaches this
-  # Loopyard: the one in hand by how this page came, the others by how
-  # they last did.
-  defp device_card(assigns) do
+  # One device in the list of them: what it is and how it reaches this
+  # Loopyard (the one in hand by how this page came, the others by how they
+  # last did), then when it was last used, what it uses, and when it was
+  # added. The one in hand is the only one in colour.
+  defp device_row(assigns) do
     route =
       if assigns.here?,
         do:
@@ -105,34 +86,37 @@ defmodule LoopyardWeb.DevicesLive do
           ),
         else: Devices.route(assigns.device)
 
-    assigns = assign(assigns, route: route)
+    assigns = assign(assigns, route: route, uses: Devices.uses(assigns.device))
 
     ~H"""
-    <.link
-      navigate={~p"/devices/#{@device.id}"}
-      data-shell="push"
-      class={["focus-ring flex items-center gap-mid rounded-2xl p-mid", surface_link_class()]}
-    >
-      <span class={["flex h-12 w-12 flex-none items-center justify-center rounded-xl", inset_class()]}>
-        <.line_icon name={Devices.icon(@device)} class="h-7 w-7" weight="1.4" />
-      </span>
-      <span class="min-w-0 flex-1">
-        <span class="block truncate text-body font-semibold">{@device.name}</span>
-        <span class={[
-          "block truncate text-meta",
-          if(@here?, do: tone_class(:good), else: quiet_class())
-        ]}>
-          {if @here?,
-            do: "This device",
-            else: "Active " <> String.downcase(Devices.seen(@device.last_seen_at))}
-        </span>
-        <span :if={@route} class={["flex items-center gap-minor truncate text-meta", quiet_class()]}>
-          <.line_icon :if={elem(@route, 0) == :relay} name={:lock} class="h-3.5 w-3.5" />
-          {elem(@route, 1)}
-        </span>
-      </span>
-      <span class={["text-title leading-none", quiet_class()]} aria-hidden="true">›</span>
-    </.link>
+    <.listing_row id={"device-" <> @device.id}>
+      <:mark>
+        <.line_icon
+          name={Devices.icon(@device)}
+          class={["h-6 w-6 flex-none", quiet_class()]}
+          weight="1.5"
+        />
+      </:mark>
+      <:title>
+        <.link
+          navigate={~p"/devices/#{@device.id}"}
+          data-shell="push"
+          class="focus-ring rounded hover:underline"
+        >
+          {@device.name}
+        </.link>
+      </:title>
+      <:sub :if={@route}>
+        <.line_icon :if={elem(@route, 0) == :relay} name={:lock} class="inline h-3.5 w-3.5" />
+        {elem(@route, 1)}
+      </:sub>
+      <:cell label="Last used">
+        <span :if={@here?} class={tone_class(:good)}>This one</span>
+        <span :if={!@here?}>{Devices.seen(@device.last_seen_at)}</span>
+      </:cell>
+      <:cell label="Uses" blank={!@uses}>{@uses}</:cell>
+      <:cell label="Added">{Devices.day(@device.created_at)}</:cell>
+    </.listing_row>
     """
   end
 end
