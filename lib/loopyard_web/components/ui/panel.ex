@@ -21,7 +21,7 @@ defmodule LoopyardWeb.UI.Panel do
 
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Graph
-  import LoopyardWeb.UI.Display, only: [line_icon: 1]
+  import LoopyardWeb.UI.Display, only: [line_icon: 1, account_use: 1]
 
   # word | picture | figure
   @grid "grid grid-cols-[4.5rem_minmax(0,1fr)_4.75rem] items-center gap-x-mid"
@@ -267,6 +267,43 @@ defmodule LoopyardWeb.UI.Panel do
     """
   end
 
+  attr :id, :string, required: true
+  attr :name, :string, required: true, doc: "the field's name in the form"
+  attr :value, :string, required: true
+  attr :event, :string, required: true, doc: "what the form sends, on Enter or on leaving it"
+  attr :label, :string, required: true, doc: "what it is, for a reader"
+  attr :class, :any, default: nil, doc: "its type: it looks like the text it stands for"
+  slot :inner_block, doc: "hidden fields sent with it"
+
+  @doc """
+  Text changed where it stands: it reads as the text itself until pointed
+  at (a soft ground), and pressed it is a field. Kept a moment after the
+  typing stops, so nothing is lost to a press that does not take the keys
+  (the app's toolbar Done); no button beside it.
+  """
+  def edit_in_place(assigns) do
+    ~H"""
+    <form id={@id} phx-submit={@event} phx-change={@event} class="min-w-0 flex-1">
+      {render_slot(@inner_block)}
+      <input
+        id={@id <> "-field"}
+        name={@name}
+        value={@value}
+        aria-label={@label}
+        phx-debounce="500"
+        autocomplete="off"
+        spellcheck="false"
+        required
+        class={[
+          "focus-ring -mx-minor w-full min-w-0 cursor-text truncate rounded-md border-0 bg-transparent px-minor py-0 text-inherit",
+          "[@media(hover:hover)]:hover:bg-black/5 focus:bg-black/5 dark:[@media(hover:hover)]:hover:bg-white/10 dark:focus:bg-white/10",
+          @class
+        ]}
+      />
+    </form>
+    """
+  end
+
   attr :on, :boolean, default: false, doc: "the choice in force: ticked"
   attr :sub, :string, default: nil, doc: "a line under it"
   attr :disabled, :boolean, default: false
@@ -328,7 +365,6 @@ defmodule LoopyardWeb.UI.Panel do
         <.menu_choice
           :for={row <- @rows}
           on={row.account.id == @current}
-          sub={if @moving == row.account.id, do: "Moving…", else: row.word || "Not read yet"}
           disabled={@moving != nil or row.account.id == @current}
           phx-click="move"
           phx-value-to={row.account.id}
@@ -337,7 +373,11 @@ defmodule LoopyardWeb.UI.Panel do
           popovertargetaction={@popover && "hide"}
           data-account-choice={row.account.id}
         >
-          <span class="capitalize">{row.account.name}</span>
+          <.account_use
+            name={row.account.name}
+            used={row.used}
+            word={if @moving == row.account.id, do: "Moving…", else: row.word}
+          />
         </.menu_choice>
       </.menu_group>
     </div>

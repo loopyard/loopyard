@@ -1286,6 +1286,52 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
+  attr :name, :string, required: true
+  attr :used, :any, required: true, doc: "the week used, 0 to 1, or nil before it is read"
+  attr :word, :string, default: nil, doc: "how it stands, when not a share: \"Used up\", \"Needs sign-in\""
+  attr :strong, :boolean, default: false, doc: "the name in bold, as a card's title"
+  attr :class, :any, default: nil
+
+  @doc """
+  An inference account wherever accounts are listed to choose from: its
+  name, how much of the week is used at the right, and the week as a bar
+  under both, amber from nine tenths and red when it is out. The same in
+  every list, so the one with room is seen before anything is read.
+  """
+  def account_use(assigns) do
+    assigns =
+      assign(assigns,
+        said: assigns.word || (assigns.used && "#{percent_text(assigns.used)}% used") || "Not read yet",
+        tone:
+          cond do
+            is_number(assigns.used) and assigns.used >= 1 -> :bad
+            is_number(assigns.used) and assigns.used >= 0.9 -> :warn
+            true -> nil
+          end
+      )
+
+    ~H"""
+    <span class={["block min-w-0", @class]} data-account-use>
+      <span class="flex items-baseline gap-near">
+        <span class={["min-w-0 flex-1 truncate", @strong && "font-semibold"]}>{@name}</span>
+        <span class={[
+          "flex-none text-meta tabular-nums",
+          if(@tone, do: tone_class(@tone), else: quiet_class())
+        ]}>
+          {@said}
+        </span>
+      </span>
+      <.fill
+        used={@used}
+        tone={@tone}
+        look={:vivid}
+        label={"The week on " <> @name}
+        class="mt-minor w-full"
+      />
+    </span>
+    """
+  end
+
   @app_store "https://apps.apple.com/app/id6843853281"
 
   @doc "Where the Loopyard app is in the App Store."
