@@ -48,6 +48,9 @@ defmodule Loopyard.RunnerLinkReviewTest do
   setup do
     start_supervised!(RunnerLink)
     machine = Machines.local()
+    # The local machine outlives every test, and a runner turned away here
+    # would leave it "Needs updating" on the Machines page of later tests.
+    on_exit(fn -> forget_turned_away(machine.id) end)
 
     link = [
       url: "http://127.0.0.1:1",
@@ -57,6 +60,17 @@ defmodule Loopyard.RunnerLinkReviewTest do
     ]
 
     {:ok, machine: machine, link: link}
+  end
+
+  # What `Machines` keeps of a runner turned away is cleared only when a
+  # runner attaches, or the machine is removed, which the local one never is.
+  # The table is the server's own, so it is cleared from inside it, after any
+  # `turned_away` cast still in its mailbox.
+  defp forget_turned_away(id) do
+    :sys.replace_state(Machines, fn state ->
+      :ets.delete(:loopyard_machines_live, {:turned_away, id})
+      state
+    end)
   end
 
   defp runner!(ctx) do

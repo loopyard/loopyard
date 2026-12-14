@@ -27,12 +27,18 @@ defmodule LoopyardWeb.SheetsTest do
 
     Loopyard.Settings.put("native_sheets", true)
     on_exit(fn -> Loopyard.Settings.put("native_sheets", false) end)
-    {:ok, _view, html} = live(app(conn), ~p"/agents/#{agent.id}")
+    {:ok, view, html} = live(app(conn), ~p"/agents/#{agent.id}")
     assert html =~ ~s(href="/agents/#{agent.id}/attach" data-shell="sheet")
     assert html =~ ~s(href="/agents/#{agent.id}/model" data-shell="sheet")
+    assert has_element?(view, ~s(a[href="/agents/#{agent.id}/attach"][data-shell="sheet"]))
+    assert has_element?(view, ~s(a[href="/agents/#{agent.id}/model"][data-shell="sheet"]))
 
-    {:ok, _view, html} = live(conn, ~p"/agents/#{agent.id}")
-    refute html =~ ~s(data-shell="sheet" class)
+    # By element, not by text: the order of attributes that pass through a
+    # component's `rest` (the rail's New agent: `data-shell="sheet"`) follows
+    # map key order, which differs from run to run.
+    {:ok, view, html} = live(conn, ~p"/agents/#{agent.id}")
+    refute has_element?(view, ~s(a[href="/agents/#{agent.id}/attach"][data-shell="sheet"]))
+    refute has_element?(view, ~s(a[href="/agents/#{agent.id}/model"][data-shell="sheet"]))
     assert html =~ ~s(id="attach")
   end
 

@@ -1421,9 +1421,11 @@ defmodule LoopyardWeb.PagesTest do
 
     # A runner that came with another version's words is said to need updating.
     refute html =~ "Needs updating"
-    Machines.turned_away(machine.id, 1)
+    # Listening first: the cast may be handled before a later subscribe.
     Machines.subscribe()
+    Machines.turned_away(machine.id, 1)
     assert_receive {:machines, :changed}, 1_000
+    eventually(fn -> Enum.find(Machines.list(), &(&1.machine.id == machine.id)).outdated end)
     {:ok, _view, html} = live(conn, "/machines")
     assert html =~ "Needs updating"
   end
