@@ -614,6 +614,8 @@ defmodule Loopyard.Application do
         {"\n" <> text, guide}
       end
 
+    if Loopyard.Demo.open?(), do: say(Loopyard.Demo.warning())
+
     say("""
     Loopyard is running. Open it at:
     #{Enum.map_join(CLI.addresses(ip, port), "\n", &("  " <> &1))}

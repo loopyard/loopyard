@@ -46,7 +46,9 @@ defmodule LoopyardWeb.WelcomeLive do
       )
 
     cond do
-      People.authenticate(session["device"]) ->
+      # The public demo has nobody to ask: its front door lets visitors in.
+      People.authenticate(session["device"]) ||
+          (Loopyard.Demo.open?() and not LoopyardWeb.Remote.browser?(socket)) ->
         {:ok, redirect(socket, to: ~p"/")}
 
       not People.any?() ->

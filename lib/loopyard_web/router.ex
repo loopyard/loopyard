@@ -194,30 +194,56 @@ defmodule LoopyardWeb.Router do
         |> assign(:device, device)
         |> put_session(:live_socket_id, Loopyard.People.socket_id(device.id))
 
+      # The public demo lets a stranger in as an owner of their own, with
+      # nobody to press Allow (`Loopyard.Demo`): only when it is started so.
       nil when conn.method == "GET" ->
-        # A session that names a device which is no longer one: it was
-        # signed in here and has been signed out. Said so, where a device
-        # that was never signed in is only shown the way in.
-        to =
-          if get_session(conn, "device") && not LoopyardWeb.Remote.browser?(conn),
-            do: "/welcome?signed_out=1",
-            else: "/welcome"
+        case demo_visitor(conn) do
+          secret when is_binary(secret) ->
+            # The same page again, now with a session: the app's pass and
+            # the page's own session are made as for anyone signed in.
+            conn
+            |> configure_session(renew: true)
+            |> clear_session()
+            |> put_session("device", secret)
+            |> Phoenix.Controller.redirect(to: Phoenix.Controller.current_path(conn))
+            |> halt()
 
-        # A fresh session, but the same device asking: its waiting ticket
-        # and its forgery token go on, so a page it already has open (a
-        # Connect waiting in another tab) still works once it is allowed.
-        kept = Map.take(get_session(conn), ["waiting", "_csrf_token"])
-
-        conn
-        |> configure_session(renew: true)
-        |> clear_session()
-        |> then(&Enum.reduce(kept, &1, fn {k, v}, conn -> put_session(conn, k, v) end))
-        |> put_session("back", Phoenix.Controller.current_path(conn))
-        |> Phoenix.Controller.redirect(to: to)
-        |> halt()
+          nil ->
+            shut_out(conn)
+        end
 
       nil ->
         conn |> send_resp(401, "Sign in first.\n") |> halt()
     end
+  end
+
+  defp demo_visitor(conn) do
+    if not LoopyardWeb.Remote.browser?(conn) do
+      ua = conn |> get_req_header("user-agent") |> List.first()
+      Loopyard.Demo.let_in(ua, LoopyardWeb.Remote.from(conn))
+    end
+  end
+
+  defp shut_out(conn) do
+    # A session that names a device which is no longer one: it was
+    # signed in here and has been signed out. Said so, where a device
+    # that was never signed in is only shown the way in.
+    to =
+      if get_session(conn, "device") && not LoopyardWeb.Remote.browser?(conn),
+        do: "/welcome?signed_out=1",
+        else: "/welcome"
+
+    # A fresh session, but the same device asking: its waiting ticket
+    # and its forgery token go on, so a page it already has open (a
+    # Connect waiting in another tab) still works once it is allowed.
+    kept = Map.take(get_session(conn), ["waiting", "_csrf_token"])
+
+    conn
+    |> configure_session(renew: true)
+    |> clear_session()
+    |> then(&Enum.reduce(kept, &1, fn {k, v}, conn -> put_session(conn, k, v) end))
+    |> put_session("back", Phoenix.Controller.current_path(conn))
+    |> Phoenix.Controller.redirect(to: to)
+    |> halt()
   end
 end
