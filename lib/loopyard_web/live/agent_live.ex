@@ -38,9 +38,9 @@ defmodule LoopyardWeb.AgentLive do
           |> assign(
             id: id,
             panel: false,
-            # The app shows a picture itself (Quick Look); a browser follows
-            # the link to the picture's page.
-            pictures: "preview",
+            # The app shows a picture itself (a picture alone, Hyperkit); a
+            # browser follows a link to the picture's page.
+            pictures: if(LoopyardWeb.Shell.app?(socket), do: "preview"),
             # In the native app + and the model open sheets the app draws
             # (`AttachLive`, `ModelLive`); in a browser, menus over the box.
             # Off until they are walked on a real phone and Mac: on 0.15–0.17

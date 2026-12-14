@@ -596,39 +596,76 @@ defmodule LoopyardWeb.Chat do
       data-pictures={length(@images)}
       class={["mt-near", @grid && "grid max-w-md grid-cols-3 gap-minor sm:grid-cols-4"]}
     >
+      <%!-- The app shows a picture itself: a picture alone is one to look
+      at (Hyperkit), so it is not a link there. A browser follows the link
+      to the picture's page. --%>
+      <div
+        :for={image <- @images}
+        :if={@shell == "preview"}
+        id={"#{@id}-#{image.sha}"}
+        class={["block rounded-lg", @grid && "aspect-square"]}
+      >
+        <.picture image={image} base={@base} grid={@grid} full />
+      </div>
       <.link
         :for={image <- @images}
+        :if={@shell != "preview"}
         id={"#{@id}-#{image.sha}"}
         patch={"#{@base}/pictures/#{image.sha}"}
         data-shell={@shell}
         data-shell-share={"#{@base}/artifacts/#{image.sha}"}
         class={["focus-ring block rounded-lg", @grid && "aspect-square"]}
       >
-        <img
-          src={"#{@base}/artifacts/#{image.sha}?w=960"}
-          srcset={Hyperkit.Images.srcset("#{@base}/artifacts/#{image.sha}")}
-          sizes={if @grid, do: "8rem", else: "(max-width: 767px) 100vw, 28rem"}
-          alt="Image from the conversation"
-          width={image.size && elem(image.size, 0)}
-          height={image.size && elem(image.size, 1)}
-          style={!@grid && room(image.size)}
-          loading="lazy"
-          decoding="async"
-          class={
-            [
-              # The picture is the link: held, it previews where it opens, and
-              # words in it are not picked up as text to select.
-              "select-none rounded-lg ring-1 ring-black/10 dark:ring-white/10",
-              cond do
-                @grid -> "h-full w-full object-cover"
-                image.size -> "h-auto max-w-full"
-                true -> "max-h-80 w-auto max-w-full"
-              end
-            ]
-          }
-        />
+        <.picture image={image} base={@base} grid={@grid} />
       </.link>
     </div>
+    """
+  end
+
+  attr :image, :map, required: true
+  attr :base, :string, required: true
+  attr :grid, :boolean, default: false
+  attr :full, :boolean, default: false, doc: "the file itself is the largest size offered"
+
+  defp picture(assigns) do
+    url = "#{assigns.base}/artifacts/#{assigns.image.sha}"
+    sizes = Hyperkit.Images.srcset(url)
+
+    # Offered whole as well, as wide as it is, for the app's viewer to load
+    # when the picture is opened (the largest size offered).
+    whole =
+      case assigns.image.size do
+        {w, _} when is_integer(w) and w > 960 -> ", #{url} #{w}w"
+        {_, _} -> ""
+        _ -> ", #{url} 4096w"
+      end
+
+    assigns = assign(assigns, url: url, srcset: if(assigns.full, do: sizes <> whole, else: sizes))
+
+    ~H"""
+    <img
+      src={"#{@url}?w=960"}
+      srcset={@srcset}
+      sizes={if @grid, do: "8rem", else: "(max-width: 767px) 100vw, 28rem"}
+      alt="Image from the conversation"
+      width={@image.size && elem(@image.size, 0)}
+      height={@image.size && elem(@image.size, 1)}
+      style={!@grid && room(@image.size)}
+      loading="lazy"
+      decoding="async"
+      class={
+        [
+          # Held or tapped, it is the picture that answers, and words in it
+          # are not picked up as text to select.
+          "select-none rounded-lg ring-1 ring-black/10 dark:ring-white/10",
+          cond do
+            @grid -> "h-full w-full object-cover"
+            @image.size -> "h-auto max-w-full"
+            true -> "max-h-80 w-auto max-w-full"
+          end
+        ]
+      }
+    />
     """
   end
 

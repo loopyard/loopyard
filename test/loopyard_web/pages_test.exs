@@ -927,7 +927,7 @@ defmodule LoopyardWeb.PagesTest do
              ~s|a[href="#{picture}"][data-shell-share="/agents/#{agent.id}/artifacts/#{sha}"]|
            )
 
-    assert has_element?(direct, ~s(#items a[href="#{picture}"][data-shell="preview"] img))
+    assert has_element?(direct, ~s(#items a[href="#{picture}"] img))
     direct |> element(~s(#items a[href="#{picture}"])) |> render_click()
     assert_patch(direct, picture)
 
@@ -987,10 +987,10 @@ defmodule LoopyardWeb.PagesTest do
     # browser follows the same link to the picture's page.
     {:ok, looks, _html} = live(app, agent_page)
 
-    assert has_element?(
-             looks,
-             ~s|#items a[href="#{picture}"][data-shell="preview"][data-shell-share="/agents/#{agent.id}/artifacts/#{sha}"]|
-           )
+    # A picture alone, not a link: Hyperkit opens it, at the largest size
+    # it offers.
+    refute has_element?(looks, ~s|#items a[href="#{picture}"]|)
+    assert has_element?(looks, ~s|#items [id$="-#{sha}"] > img[srcset]|)
 
     for item <- ["share", "browser"] do
       assert has_element?(
