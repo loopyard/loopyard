@@ -875,6 +875,24 @@ defmodule Loopyard.AgentsTest do
       refute out =~ "localhost"
     end
 
+    test "a link to this machine's own network address goes where the reader can reach it" do
+      # The address a forwarded port was given at home, read on the machine
+      # (or, the same way, over the relay at its name).
+      case Loopyard.CLI.reachable() do
+        [ip | _] ->
+          out = html("Open https://#{ip}:4114/home", {"localhost", []})
+          assert out =~ ~s(href="http://localhost:4114/home")
+          refute out =~ ip
+
+        [] ->
+          :ok
+      end
+
+      # Another machine's address is not this one's to move.
+      assert html("Open https://192.0.2.9:4114/home", {"localhost", []}) =~
+               ~s(href="https://192.0.2.9:4114/home")
+    end
+
     test "goes to Loopyard's port when Claude wrote the agent's own" do
       there = {"10.0.1.77", [%{port: 3000, listen: 4102}]}
 

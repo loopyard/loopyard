@@ -388,8 +388,8 @@ defmodule Loopyard.CLI do
     end)
   end
 
-  # This machine's own addresses on the networks it is joined to.
-  defp reachable do
+  @doc "This machine's own addresses on the networks it is joined to."
+  def reachable do
     with {:ok, interfaces} <- :inet.getifaddrs() do
       for {_name, facts} <- interfaces,
           {:addr, {a, _, _, _} = ip} <- facts,

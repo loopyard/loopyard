@@ -42,6 +42,50 @@ defmodule Loopyard.Agents.Log do
     File.open!(file(agent_id), [:append, :binary])
   end
 
+  @doc """
+  Whether an entry is the agent doing something: the person's message, or
+  Claude working (what it says, its tools and what they gave back, a turn's
+  end). Loopyard's own notes (starting, stopped, gone) and Claude's start-up
+  lines are not, so an agent waking or going to rest keeps its place in a
+  list ordered by when each last did something.
+  """
+  def activity?(%{"k" => "in"} = entry), do: entry["ly"] in [nil, false]
+  def activity?(%{"k" => "out", "m" => %{"type" => type}}), do: type in ~w(assistant user result)
+  def activity?(_entry), do: false
+
+  @doc "When the last of `entries` that is activity happened, or nil."
+  def last_activity(entries) do
+    Enum.find_value(Enum.reverse(entries), fn entry ->
+      activity?(entry) && is_integer(entry["t"]) && entry["t"]
+    end)
+  end
+
+  @doc """
+  The same from the record on disk, read from its end only: for an agent
+  saved before it kept this time itself. Nil when the end of the record
+  holds none.
+  """
+  def last_activity_on_disk(agent_id, bytes \\ 262_144) do
+    with {:ok, io} <- File.open(file(agent_id), [:read, :binary]),
+         {:ok, size} <- :file.position(io, :eof),
+         from = max(size - bytes, 0),
+         {:ok, data} <- :file.pread(io, from, size - from) do
+      File.close(io)
+
+      data
+      |> String.split("\n", trim: true)
+      |> Enum.flat_map(fn line ->
+        case Jason.decode(line) do
+          {:ok, %{} = entry} -> [entry]
+          _ -> []
+        end
+      end)
+      |> last_activity()
+    else
+      _ -> nil
+    end
+  end
+
   @doc "Append one entry."
   def append(device, %{} = entry), do: IO.binwrite(device, [Jason.encode_to_iodata!(entry), ?\n])
 end
