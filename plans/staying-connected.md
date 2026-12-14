@@ -50,7 +50,8 @@ What follows from that:
   the iCloud Keychain and any copy of the app could enter with it as a new
   device: a new iPad was in with nobody allowing it, and removing that
   device would not have kept it out. Now every device is allowed once, by
-  someone typing its six digits, and removing it takes back all it has.
+  someone comparing its six digits and pressing Allow, and removing it
+  takes back all it has.
 - A pass is only given to a copy of the app that says which copy it is,
   one pass a copy, ten copies a person at most: asking again and again
   fills nothing.
@@ -152,7 +153,9 @@ Not answering.
 
 The code a new device shows does not rotate, on purpose. It is not a
 secret: guessing one lets nobody in, and only a person already signed in
-can press Allow. It only names which waiting device is meant. Changing it
+can press Allow. It only names which waiting device is meant: Add a
+device shows it beside each device asking, and the person allows the one
+whose code matches the screen in their hand. Changing it
 every half minute would guard nothing and would move the digits while two
 screens are being compared. It is short-lived instead: five minutes, then
 the device asks again for a new one. At most fifty devices wait at once,

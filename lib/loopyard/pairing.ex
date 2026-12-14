@@ -38,7 +38,18 @@ defmodule Loopyard.Pairing do
   (`%{name:, kind:, ip:}`). The calling process is told `{:paired, code}`
   with a one-time link's code when allowed. `{:ok, digits}` or `:busy`.
   """
-  def request(pid, info), do: GenServer.call(__MODULE__, {:request, pid, info})
+  def request(pid, info) do
+    answer = GenServer.call(__MODULE__, {:request, pid, info})
+
+    Loopyard.SignInLog.note(
+      if(answer == :busy, do: "code-busy", else: "code-asked"),
+      name: info[:name],
+      from: info[:ip],
+      via: info[:via]
+    )
+
+    answer
+  end
 
   @doc "The device waiting under `digits`, or nil."
   def waiting(digits), do: GenServer.call(__MODULE__, {:waiting, clean(digits)})
@@ -51,14 +62,21 @@ defmodule Loopyard.Pairing do
   def from_app, do: GenServer.call(__MODULE__, :from_app)
 
   @doc "Let the device waiting under `digits` in as `person`. `:ok` or `:error`."
-  def allow(digits, %Person{} = person),
-    do: GenServer.call(__MODULE__, {:allow, clean(digits), person})
+  def allow(digits, %Person{} = person) do
+    answer = GenServer.call(__MODULE__, {:allow, clean(digits), person})
+    Loopyard.SignInLog.note("code-allowed", by: person.id, answer: answer)
+    answer
+  end
 
   @doc """
   Turn the device waiting under `digits` away. It is told `:refused`, and
   its code stops meaning anything.
   """
-  def refuse(digits), do: GenServer.call(__MODULE__, {:refuse, clean(digits)})
+  def refuse(digits) do
+    answer = GenServer.call(__MODULE__, {:refuse, clean(digits)})
+    Loopyard.SignInLog.note("code-refused", answer: answer)
+    answer
+  end
 
   defp clean(digits), do: digits |> to_string() |> String.replace(~r/\D/, "")
 

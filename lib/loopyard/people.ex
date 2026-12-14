@@ -162,7 +162,7 @@ defmodule Loopyard.People do
   def discard(%Person{} = person), do: drop(person)
 
   defp drop(person) do
-    for device <- devices(person.id), do: remove_device(device.id)
+    for device <- devices(person.id), do: remove_device(device.id, "person-removed")
     revoke_passes(person.id)
     Store.delete(Person, person.id)
     changed(:ok)
@@ -194,6 +194,13 @@ defmodule Loopyard.People do
       last_seen_at: Loopyard.now(),
       last_ip: address(ip)
     }
+
+    Loopyard.SignInLog.note("device-allowed",
+      device: device.id,
+      name: name,
+      person: person.id,
+      from: device.last_ip
+    )
 
     {changed(Store.put(device)), secret}
   end
@@ -257,8 +264,14 @@ defmodule Loopyard.People do
   must not sign out the phone that is away, with nobody there to let it
   back in.
   """
-  def remove_device(id) do
+  def remove_device(id, why \\ "removed") do
     if device = device(id) do
+      Loopyard.SignInLog.note("device-" <> why,
+        device: id,
+        name: device.name,
+        install: device.install
+      )
+
       if device.install do
         for pass <- Store.all(Pass),
             pass.person_id == device.person_id and pass.install == device.install,
@@ -342,7 +355,11 @@ defmodule Loopyard.People do
 
   @doc "Note which copy of the app a signed-in device is."
   def installed(%Device{install: nil} = device, install) when is_binary(install) do
-    if install?(install), do: Store.update(Device, device.id, &%{&1 | install: install})
+    if install?(install) do
+      Loopyard.SignInLog.note("device-is-app", device: device.id, install: install)
+      Store.update(Device, device.id, &%{&1 | install: install})
+    end
+
     :ok
   end
 

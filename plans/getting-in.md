@@ -57,8 +57,21 @@ and Remote access. Nothing else adds a device. `/connect` redirects to it.
    whether the other device is a phone or a computer. A line under it says
    it needs the app, with where to get it. The app asks before connecting
    and shows the end of the key; the page shows the same ending.
-2. Allow it here: the app shows six digits, the page shows them beside
-   Allow, with Not mine.
+2. Allow it here: the app shows six digits as tiles, and the page shows
+   the same tiles (`Flow.code`) beside Allow, with Not mine. The person
+   compares the two screens; nothing is typed. Allow waits a moment after
+   a code appears (`Asking.entry/3`), so it is looked at before it is
+   pressed.
+
+A device that is not signed in (`WelcomeLive`) says where it is
+connecting first: the address it used, direct or through the relay, and
+the end of the key that answered (`Flow.server`). It asks for a code only
+when the person presses Connect, and signs in by itself once allowed.
+Under it, Trouble connecting (`/welcome/trouble`) shows what the server
+sees of the device (for the app: whether it was allowed before and
+brought its saved sign-in), other ways to connect, and `loopyard open`.
+Every step of a device's way in is kept in `<home>/logs/sign-in.log`
+(`Loopyard.SignInLog`), with no pass, session or code in it.
 
 The link is `loopyard://connect` with the address and the key. The address
 is the relay's when remote access is on, else this network's. The app keeps

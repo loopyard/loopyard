@@ -16,7 +16,6 @@ defmodule LoopyardWeb.WelcomeLive do
   use LoopyardWeb, :live_view
 
   alias Loopyard.{Pairing, People}
-  alias LoopyardWeb.Asking
 
   @impl true
   def mount(params, session, socket) do
@@ -27,7 +26,10 @@ defmodule LoopyardWeb.WelcomeLive do
         asked?: params["ask"] != nil,
         app?: false,
         open: nil,
-        paired: nil
+        paired: nil,
+        info: nil,
+        relayed?: false,
+        lost?: false
       )
 
     cond do
@@ -55,8 +57,10 @@ defmodule LoopyardWeb.WelcomeLive do
 
         # Through the relay it is handed over on this machine: its own
         # address would say "this computer", so that is said instead.
+        relayed? = LoopyardWeb.Remote.relayed?(socket)
+
         ip =
-          case {LoopyardWeb.Remote.relayed?(socket), get_connect_info(socket, :peer_data)} do
+          case {relayed?, get_connect_info(socket, :peer_data)} do
             {true, _} -> "relay"
             {_, %{address: address}} -> address |> :inet.ntoa() |> to_string()
             _ -> nil
@@ -65,30 +69,61 @@ defmodule LoopyardWeb.WelcomeLive do
         app? = LoopyardWeb.Shell.app?(socket)
         info = %{name: name, kind: kind, ip: ip, via: if(app?, do: :app)}
 
-        case Pairing.request(self(), info) do
-          {:ok, digits} ->
-            # Opened from Add a device: that page is told this code, and
-            # shows it beside Allow. Neither the link nor the app's
-            # arriving lets anyone in by itself.
-            linked? = ask(params["ask"], digits, info)
-            asked? = linked? or app(app?, digits, info)
+        socket =
+          assign(socket,
+            page_title: "Connect",
+            info: info,
+            relayed?: relayed?,
+            lost?: session["lost_pass"] == true,
+            app?: app?
+          )
 
-            {:ok,
-             assign(socket,
-               page_title: "Sign in",
-               state: :waiting,
-               digits: digits,
-               asked?: asked?,
-               # By a link, there is a screen showing it to go back to.
-               app?: app? and not linked?
-             )}
-
-          :busy ->
-            {:ok, assign(socket, page_title: "Sign in", state: :busy, digits: nil)}
-        end
+        # Opened from Add a device, which is already waiting for it: the
+        # code is asked for at once. Anything else asks when the person
+        # presses Connect, so arriving here tells nobody anything.
+        if params["ask"],
+          do: {:ok, connect(socket, params["ask"])},
+          else: {:ok, assign(socket, state: :ready, digits: nil)}
 
       true ->
-        {:ok, assign(socket, page_title: "Sign in", state: :waiting, digits: nil)}
+        {:ok,
+         assign(socket,
+           page_title: "Connect",
+           state: :ready,
+           digits: nil,
+           relayed?: false,
+           lost?: session["lost_pass"] == true
+         )}
+    end
+  end
+
+  @impl true
+  def handle_event("connect", _params, %{assigns: %{state: :ready, info: _}} = socket),
+    do: {:noreply, connect(socket, nil)}
+
+  def handle_event("connect", _params, socket), do: {:noreply, socket}
+
+  # Ask for a code: shown here, and beside Allow on Add a device. By
+  # Add a device's own link (`ask`) that page is told; from the app, every
+  # Add a device page open is.
+  defp connect(socket, ask) do
+    %{info: info, app?: app?} = socket.assigns
+
+    case Pairing.request(self(), info) do
+      {:ok, digits} ->
+        linked? = ask(ask, digits, info)
+        app(app? and not linked?, digits, info)
+
+        assign(socket,
+          state: :waiting,
+          digits: digits,
+          asked?: linked?,
+          # By a link, there is a screen showing it to go back to.
+          app?: app? and not linked?
+        )
+
+      :busy ->
+        assign(socket, state: :busy, digits: nil)
     end
   end
 
@@ -146,14 +181,9 @@ defmodule LoopyardWeb.WelcomeLive do
   defp app(false, _digits, _info), do: false
 
   @impl true
-  # Asked for from Add a device, where the person already said who this
-  # is: allowed, it signs in at once. Otherwise straight to who it is
-  # being let in as.
-  def handle_info({:paired, code}, %{assigns: %{asked?: true}} = socket),
-    do: {:noreply, assign(socket, paired: code)}
-
-  def handle_info({:paired, code}, socket),
-    do: {:noreply, redirect(socket, to: ~p"/join/#{code}/you")}
+  # Allowed, by someone signed in who saw this device and its code: it
+  # signs in at once, by the one-time link it was given.
+  def handle_info({:paired, code}, socket), do: {:noreply, assign(socket, paired: code)}
 
   def handle_info(:refused, socket), do: {:noreply, assign(socket, state: :refused, digits: nil)}
   def handle_info(:expired, socket), do: {:noreply, assign(socket, state: :expired, digits: nil)}
@@ -249,82 +279,110 @@ defmodule LoopyardWeb.WelcomeLive do
         <a href={~p"/welcome"} class={[button_class(:primary), "mt-major w-full"]}>Ask again</a>
       </div>
 
-      <%!-- Asked for from Add a device, by its link or by the app: it is
-      allowed on the screen showing that page, so that is the one thing said. --%>
-      <div :if={@state == :waiting and @asked?} id="welcome-asked">
-        <Flow.head title="Now allow this device">
-          <p :if={!@app?}>
-            Go back to the screen that showed you the code to scan. Type the six digits below there, then press
-            <strong>Allow</strong>
-            there.
-          </p>
-          <p :if={@app?}>
-            On a device where you're already signed in, open <strong>Add a device</strong>. Type the six digits below there, then press
-            <strong>Allow</strong>
-            there.
-          </p>
-        </Flow.head>
-        <.digits digits={@digits} />
-        <.note class="pt-near" small quiet>This device signs in by itself once it's allowed.</.note>
-        <%!-- Allowed: the one-time link this page was given is used at once. --%>
-        <form
-          :if={@paired}
-          id="welcome-paired"
-          method="post"
-          action={~p"/join/#{@paired}"}
-          phx-trigger-action
+      <%!-- Not known here yet: where it is connecting, then Connect, which
+      asks for a code to compare on a device already signed in. --%>
+      <div :if={@state in [:ready, :waiting]} id="welcome-connect">
+        <Flow.head
+          :if={@signed_out}
+          id="welcome-signed-out"
+          title={"This #{thing(@info)} was signed out"}
         >
-          <input type="hidden" name="_csrf_token" value={Phoenix.Controller.get_csrf_token()} />
-        </form>
-      </div>
-
-      <div :if={@state == :waiting and !@asked?} id="welcome-code">
-        <Flow.head :if={@signed_out} id="welcome-signed-out" title="This browser was signed out">
-          <p>
-            Nothing was lost. Someone may have signed it out on the People page, or this browser's data was cleared. To sign in again:
-          </p>
+          <p>Nothing was lost. Someone signed it out, or its data was cleared.</p>
         </Flow.head>
-        <Flow.head :if={!@signed_out} title="Sign in to Loopyard" />
+        <Flow.head :if={!@signed_out} title={"Connect this #{thing(@info)}"} />
 
-        <%!-- On the computer Loopyard runs on: the command, as it is to be pasted. --%>
-        <div :if={@here?} id="welcome-here" class="pt-major">
-          <p class="text-body">
-            You're on the computer Loopyard runs on. Paste this into Terminal. It opens Loopyard here, signed in.
+        <Flow.server
+          id="welcome-where"
+          host={@host}
+          way={
+            cond do
+              @relayed? -> :relay
+              @here? -> :here
+              true -> :direct
+            end
+          }
+          key_tail={Loopyard.ServerKey.tail()}
+          class="mt-major"
+        />
+
+        <Flow.problem
+          :if={@lost?}
+          id="welcome-lost"
+          title="This app was allowed here before"
+          class="mt-mid"
+        >
+          <p>
+            It arrived without its saved sign-in, so it needs allowing once more. Nothing on your Loopyard was removed.
+          </p>
+        </Flow.problem>
+
+        <%!-- Before Connect: what is about to happen. --%>
+        <div :if={@state == :ready} id="welcome-ready">
+          <p class="pt-major text-body">
+            It doesn't know this {thing(@info)} yet. You allow it once from a device that's signed in, and from then on it signs in by itself.
+          </p>
+          <button
+            id="welcome-start"
+            type="button"
+            phx-click="connect"
+            class={[button_class(:primary), "mt-major w-full"]}
+          >
+            Connect
+          </button>
+        </div>
+
+        <%!-- After: the code, large, and the one thing to do with it. --%>
+        <div :if={@state == :waiting} id="welcome-waiting" class="pt-major">
+          <Flow.code id="welcome-digits" digits={@digits} />
+          <p :if={!@asked? or @app?} class="pt-major text-body">
+            On a device that's signed in, open <strong class="font-semibold">Add a device</strong>. This {thing(
+              @info
+            )} shows up there with the same code. Check it matches, then press <strong class="font-semibold">Allow</strong>.
+          </p>
+          <p :if={@asked? and !@app?} class="pt-major text-body">
+            Back on <strong class="font-semibold">Add a device</strong>, where you scanned the code, this {thing(
+              @info
+            )} shows up with the same code. Check it matches, then press <strong class="font-semibold">Allow</strong>.
+          </p>
+          <p class={["pt-mid text-body", quiet_class()]}>
+            {if @paired, do: "Allowed. Signing in…", else: "It signs in by itself once it's allowed."}
+          </p>
+          <%!-- Allowed: the one-time link this page was given is used at once. --%>
+          <form
+            :if={@paired}
+            id="welcome-paired"
+            method="post"
+            action={~p"/join/#{@paired}"}
+            phx-trigger-action
+          >
+            <input type="hidden" name="_csrf_token" value={Phoenix.Controller.get_csrf_token()} />
+          </form>
+        </div>
+
+        <%!-- On the computer Loopyard runs on: a command does it in one go. --%>
+        <div :if={@here?} id="welcome-here" class="pt-apart">
+          <p class={["text-body", quiet_class()]}>
+            Or, since this is the computer Loopyard runs on, paste this into Terminal. It opens Loopyard here, signed in.
           </p>
           <.code copy text={Loopyard.CLI.command("open")} class="mt-mid" />
         </div>
 
-        <%!-- The code: for someone signed in on another device to type. --%>
-        <div id="welcome-allow" class={if(@here?, do: "pt-apart", else: "pt-major")}>
-          <p class="text-body">
-            {if @here?,
-              do: "Or, on a device where you're signed in,",
-              else: "On a device where you're signed in,"} open <strong>Add a device</strong>, choose <strong>Enter a code</strong>, and type this one:
-          </p>
-          <.digits digits={@digits} />
-          <.note class="pt-near" small quiet>This device signs in by itself once it's allowed.</.note>
-        </div>
-
-        <.note :if={!@here?} class="pt-apart" small quiet>
-          Were you sent a link? Open that instead. Someone else's Loopyard? Read them the code.
-        </.note>
+        <a
+          href={~p"/welcome/trouble"}
+          id="welcome-trouble"
+          class={[
+            "mt-apart block text-center text-body underline-offset-4 hover:underline",
+            quiet_class()
+          ]}
+        >
+          Trouble connecting?
+        </a>
       </div>
     </Flow.page>
     """
   end
 
-  attr :digits, :string, default: nil
-
-  # The code this device shows, large, to be checked against another screen.
-  defp digits(assigns) do
-    ~H"""
-    <p
-      id="welcome-digits"
-      class="literal pt-major text-hero font-semibold tracking-[0.15em]"
-      aria-label={@digits && "Code " <> Asking.spaced(@digits)}
-    >
-      {if @digits, do: Asking.spaced(@digits), else: "··· ···"}
-    </p>
-    """
-  end
+  # What this device is, as the page talks about it.
+  defp thing(%{kind: kind}) when kind in ["phone", "tablet", "computer"], do: kind
+  defp thing(_info), do: "device"
 end

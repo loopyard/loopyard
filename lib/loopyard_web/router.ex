@@ -78,6 +78,8 @@ defmodule LoopyardWeb.Router do
     live_session :welcome, on_mount: LoopyardWeb.Fresh do
       live "/welcome", WelcomeLive, :index
     end
+
+    get "/welcome/trouble", TroubleController, :show
   end
 
   scope "/", LoopyardWeb do

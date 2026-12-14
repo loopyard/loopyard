@@ -51,7 +51,14 @@ defmodule LoopyardWeb.JoinHTML do
                   else: "This is the Loopyard on this computer."}
               </.note>
 
-              <.server_card server={@server} host={@host} secure?={@secure?} key_tail={@key_tail} />
+              <Flow.server
+                id="join-server"
+                name={@server}
+                host={@host}
+                way={if @secure?, do: :direct, else: :here}
+                key_tail={@key_tail}
+                class="mt-major"
+              />
               <.note :if={@secure?} small quiet class="pt-mid">
                 The same ending is printed where this Loopyard was started.
               </.note>
@@ -129,55 +136,6 @@ defmodule LoopyardWeb.JoinHTML do
         </div>
       </div>
     </main>
-    """
-  end
-
-  attr :server, :string, required: true
-  attr :host, :string, required: true
-  attr :secure?, :boolean, required: true
-  attr :key_tail, :string, required: true
-
-  @doc """
-  The server someone has reached, shown as a thing: what it is called, where
-  it is, and the end of the key that makes it this one and no other.
-  """
-  def server_card(assigns) do
-    ~H"""
-    <div id="join-server" class={["mt-major rounded-xl p-mid", inset_class()]}>
-      <div class="flex items-center gap-mid">
-        <svg
-          class={["h-10 w-10 flex-none", tone_class(:live)]}
-          viewBox="0 0 40 40"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <rect x="6" y="5" width="28" height="17" rx="3" />
-          <path d="M20 22v4" />
-          <rect x="4" y="26" width="32" height="10" rx="4" />
-          <path d="M11 31h.5M15 31h.5M24 31h6" />
-        </svg>
-        <div class="min-w-0">
-          <p class="truncate text-lead font-semibold">{@server}</p>
-          <p class={["literal text-meta", quiet_class()]}>{@host}</p>
-        </div>
-      </div>
-      <dl class="mt-mid space-y-near text-meta">
-        <div class="flex justify-between gap-mid">
-          <dt class={quiet_class()}>Connection</dt>
-          <dd class={["font-semibold", @secure? && tone_class(:good)]}>
-            {if @secure?, do: "Encrypted", else: "On this computer"}
-          </dd>
-        </div>
-        <div :if={@secure?} class="flex justify-between gap-mid">
-          <dt class={quiet_class()}>Its key ends</dt>
-          <dd class="literal font-semibold">…{@key_tail}</dd>
-        </div>
-      </dl>
-    </div>
     """
   end
 

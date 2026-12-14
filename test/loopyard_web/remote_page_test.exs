@@ -147,11 +147,13 @@ defmodule LoopyardWeb.RemotePageTest do
         "https://studio.localhost:#{@public}/welcome"
       )
 
-    [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(waiting))
-    assert render(waiting) =~ "Now allow this device"
+    assert render(waiting) =~ "Through the relay"
+    html = waiting |> element("#welcome-start") |> render_click()
+    [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, html)
     digits = String.replace(shown, " ", "")
     eventually(fn -> has_element?(add, "#asking-0") end, "the page showing the code")
-    add |> form("#asking-allow", %{digits: digits}) |> render_submit()
+    send(add.pid, {:asking_ready, digits})
+    add |> element("#asking-0-allow") |> render_click()
     assert has_element?(add, "#add-done")
     eventually(fn -> render(waiting) =~ "welcome-paired" end, "the app signing in")
 
@@ -191,8 +193,9 @@ defmodule LoopyardWeb.RemotePageTest do
     # A browser at this computer's own address is not shown there either:
     # its code is typed.
     {:ok, local, _html} = live(build_conn(), "/welcome")
-    [_, other] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(local))
-    refute has_element?(add, "#asking-#{String.replace(other, " ", "")}")
+    html = local |> element("#welcome-start") |> render_click()
+    [_, other] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, html)
+    refute render(add) =~ ~s(aria-label="Code #{other}")
 
     # The app's code offers the relay's address first; a browser's links do
     # not, since the relay carries no browser.

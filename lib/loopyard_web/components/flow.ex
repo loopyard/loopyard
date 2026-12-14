@@ -16,6 +16,7 @@ defmodule LoopyardWeb.Flow do
   use Phoenix.Component
 
   import LoopyardWeb.UI, only: [button_class: 1]
+  import LoopyardWeb.UI.Display, only: [line_icon: 1]
 
   import LoopyardWeb.UI.Look,
     only: [quiet_class: 0, faint_class: 0, lamp_class: 1, inset_class: 0]
@@ -234,8 +235,83 @@ defmodule LoopyardWeb.Flow do
     """
   end
 
+  attr :host, :string, required: true, doc: "the address used, as typed: `10.0.1.7:4040`"
+  attr :name, :string, default: nil, doc: "what it is called, once whoever reads it may know"
+  attr :way, :atom, required: true, values: [:direct, :relay, :here]
+  attr :key_tail, :string, default: nil, doc: "the end of the key that answered"
+  attr :id, :string, default: nil
+  attr :class, :any, default: nil, doc: "where it sits: margin only"
+
+  @doc """
+  The Loopyard a device is connecting to, as a thing: the address it used,
+  which way, and the end of the key that answered, the one fact that makes
+  it this Loopyard and no other. Its name only where the reader may know it.
+  """
+  def server(assigns) do
+    ~H"""
+    <div id={@id} class={["flex items-center gap-mid rounded-xl p-mid", inset_class(), @class]}>
+      <span class="flex h-10 w-10 flex-none items-center justify-center rounded-full bg-white/80 dark:bg-white/10">
+        <.line_icon name={:laptop} class="h-5 w-5" />
+      </span>
+      <div class="min-w-0">
+        <p class="truncate text-lead font-semibold">{@name || @host}</p>
+        <p class={["truncate text-meta", quiet_class()]}>
+          {if @name, do: @host <> " · "}{way(@way)}{if @key_tail && @way != :here,
+            do: " · key …" <> @key_tail}
+        </p>
+      </div>
+    </div>
+    """
+  end
+
+  defp way(:direct), do: "Direct, encrypted"
+  defp way(:relay), do: "Through the relay, encrypted"
+  defp way(:here), do: "On this computer"
+
+  attr :digits, :string, default: nil, doc: "six digits; none draws their empty places"
+  attr :id, :string, default: nil
+  attr :class, :any, default: nil, doc: "where it sits: margin only"
+
+  @doc """
+  A sign-in code, as six tiles in two threes. Drawn the same on the device
+  asking and on the one allowing it, so the two are compared at a glance.
+  """
+  def code(assigns) do
+    assigns =
+      assign(assigns,
+        groups:
+          case assigns.digits do
+            <<a::binary-size(3), b::binary-size(3)>> -> [String.graphemes(a), String.graphemes(b)]
+            _ -> [[nil, nil, nil], [nil, nil, nil]]
+          end
+      )
+
+    ~H"""
+    <div
+      id={@id}
+      class={["flex items-center gap-mid", @class]}
+      role="img"
+      aria-label={if @digits, do: "Code " <> LoopyardWeb.Asking.spaced(@digits), else: "No code yet"}
+    >
+      <div :for={group <- @groups} class="flex gap-minor">
+        <span
+          :for={digit <- group}
+          class={[
+            "flex h-14 w-11 items-center justify-center rounded-xl text-hero font-semibold tabular-nums",
+            inset_class(),
+            if(digit, do: "text-neutral-900 dark:text-white", else: faint_class())
+          ]}
+        >
+          {digit || "·"}
+        </span>
+      </div>
+    </div>
+    """
+  end
+
   attr :title, :string, required: true
   attr :id, :string, default: nil
+  attr :class, :any, default: nil, doc: "where it sits: margin only"
   slot :inner_block, required: true, doc: "what happened, then what to do about it"
 
   @doc """
@@ -244,7 +320,7 @@ defmodule LoopyardWeb.Flow do
   """
   def problem(assigns) do
     ~H"""
-    <div id={@id} role="status" class={["rounded-xl p-mid", inset_class()]}>
+    <div id={@id} role="status" class={["rounded-xl p-mid", inset_class(), @class]}>
       <p class="text-body font-semibold">{@title}</p>
       <div class={["space-y-mid pt-minor text-body", quiet_class()]}>{render_slot(@inner_block)}</div>
     </div>

@@ -28,9 +28,8 @@ defmodule LoopyardWeb.Pass do
   `plans/staying-connected.md` is the whole account.
   """
   import Plug.Conn
-  require Logger
 
-  alias Loopyard.People
+  alias Loopyard.{People, SignInLog}
 
   @install "_loopyard_install"
   @year 365 * 24 * 60 * 60
@@ -66,6 +65,13 @@ defmodule LoopyardWeb.Pass do
             # on the device as the copy it is: one device, one copy, so
             # removing the device takes exactly its pass back.
             People.install?(install) and mine? ->
+              SignInLog.note("pass-given",
+                device: device.id,
+                install: install,
+                at: at(conn),
+                had: if(token, do: "another", else: "none")
+              )
+
               conn |> give(person, install) |> places()
 
             true ->
@@ -73,10 +79,10 @@ defmodule LoopyardWeb.Pass do
           end
 
         nil when conn.method == "GET" and token != nil ->
-          diagnose(conn, token, install)
-
           case People.enter(token, install) do
             {:ok, secret} ->
+              SignInLog.note("pass-let-in", install: install, at: at(conn))
+
               # A session of its own, with nothing in it from before.
               conn
               |> configure_session(renew: true)
@@ -89,43 +95,58 @@ defmodule LoopyardWeb.Pass do
               # here: the app then stops showing it. A pass that opens
               # nothing for another reason is left alone, so nothing short
               # of removing the device can sign the app out for good.
-              if People.allowed_install?(install), do: conn, else: drop(conn)
+              allowed? = People.allowed_install?(install)
+
+              SignInLog.note("pass-refused",
+                install: install,
+                at: at(conn),
+                why: refusal(token, install),
+                pass: if(allowed?, do: "kept", else: "taken")
+              )
+
+              if allowed?, do: conn, else: drop(conn)
           end
 
+        nil when conn.method == "GET" ->
+          # An app that was allowed here arriving with no pass has lost it
+          # on the device: said in the log, and on the page it is shown,
+          # since nothing else here would show it.
+          lost? = People.allowed_install?(install)
+
+          if lost?,
+            do:
+              SignInLog.note("pass-missing",
+                install: install,
+                at: at(conn),
+                path: conn.request_path
+              )
+
+          put_session(conn, "lost_pass", lost?)
+
         nil ->
-          diagnose(conn, token, install)
           conn
       end
     else
       if Enum.any?(Map.keys(fetch_cookies(conn).cookies), &String.contains?(&1, "loopyard_pass")),
-        do:
-          Logger.warning(
-            "pass: #{conn.host} #{conn.request_path}: a pass from what is not taken for the app"
-          )
+        do: SignInLog.note("pass-not-from-app", at: at(conn), path: conn.request_path)
 
       conn
     end
   end
 
-  # Why an app that is not signed in at this address is or is not let in
-  # by its pass. Names no secret.
-  defp diagnose(conn, token, install) do
-    person = token && People.pass_of(token, install)
+  # Why a pass let nobody in. Names no secret.
+  defp refusal(token, install) do
+    cond do
+      not People.install?(install) -> "no-install"
+      People.pass_of(token, install) == nil -> "unknown-pass"
+      true -> "device-removed"
+    end
+  end
 
-    devices =
-      if person, do: Enum.count(People.devices(person.id), &(&1.install == install)), else: 0
-
-    Logger.warning(
-      "pass: #{conn.method} #{conn.scheme}://#{conn.host}#{conn.request_path}: " <>
-        "pass #{if token, do: "sent", else: "not sent"}, " <>
-        "install #{if install, do: "#{install}#{if People.install?(install), do: "", else: " (not an install)"}", else: "not sent"}, " <>
-        "pass #{cond do
-          token == nil -> "-"
-          person -> "known for this install"
-          true -> "UNKNOWN (no pass with this token for this install)"
-        end}, devices with this install: #{devices}, cookies: " <>
-        Enum.join(Map.keys(conn.cookies), " ")
-    )
+  # The address a request came to, and whether by the relay.
+  defp at(conn) do
+    "#{conn.scheme}://#{conn.host}:#{conn.port}" <>
+      if LoopyardWeb.Remote.relayed?(conn), do: "(relay)", else: ""
   end
 
   @doc """
@@ -149,8 +170,10 @@ defmodule LoopyardWeb.Pass do
     do: Enum.any?(People.devices(person.id), &(&1.install == install))
 
   @doc "Take the pass from the device being signed out, so it does not sign itself in again."
-  def drop(conn),
-    do: delete_resp_cookie(conn, name(conn, "pass"), path: "/", secure: conn.scheme == :https)
+  def drop(conn) do
+    SignInLog.note("pass-taken", at: at(conn))
+    delete_resp_cookie(conn, name(conn, "pass"), path: "/", secure: conn.scheme == :https)
+  end
 
   defp give(conn, person, install) do
     value = key() <> "." <> People.mint_pass(person, install)

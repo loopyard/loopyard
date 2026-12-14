@@ -130,14 +130,17 @@ defmodule LoopyardWeb.ConnectTest do
       )
 
     {:ok, waiting, html} = live(app, "/welcome")
-    assert html =~ "Now allow this device"
-    [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(waiting))
+    assert html =~ "Connect this phone"
+    html = waiting |> element("#welcome-start") |> render_click()
+    [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, html)
     digits = String.replace(shown, " ", "")
 
+    # Add a device shows it with the same code, to compare, and Allow.
     {:ok, view, _html} = live(conn(), "/devices/new")
-    assert has_element?(view, "#asking-0")
+    assert has_element?(view, ~s(#asking-0-digits[aria-label="Code #{shown}"]))
     assert has_element?(view, ~s(#add-steps li[aria-current="step"]), "Allow it here")
-    view |> form("#asking-allow", %{digits: digits}) |> render_submit()
+    send(view.pid, {:asking_ready, digits})
+    view |> element("#asking-0-allow") |> render_click()
     assert has_element?(view, "#add-done")
     assert render(waiting) =~ ~s(id="welcome-paired")
   end
@@ -205,11 +208,13 @@ defmodule LoopyardWeb.ConnectTest do
 
       # Its asking comes up on this page beside Allow, as on Add a device.
       {:ok, waiting, _html} = live(stranger, "/welcome")
-      [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(waiting))
+      html = waiting |> element("#welcome-start") |> render_click()
+      [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, html)
       digits = String.replace(shown, " ", "")
       assert has_element?(view, "#app-asking #asking-0")
       refute has_element?(view, "#app-get")
-      view |> form("#asking-allow", %{digits: digits}) |> render_submit()
+      send(view.pid, {:asking_ready, digits})
+      view |> element("#asking-0-allow") |> render_click()
       refute has_element?(view, "#app-asking")
 
       # Signed in, the app arrives: this page hears, and the app goes on to

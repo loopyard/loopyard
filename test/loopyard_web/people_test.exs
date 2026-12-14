@@ -79,7 +79,7 @@ defmodule LoopyardWeb.PeopleTest do
       assert html =~ "securely connected"
       assert html =~ ~s(id="join-server")
       assert html =~ "10.0.1.77:4040"
-      assert html =~ "Encrypted"
+      assert html =~ "Direct, encrypted"
       tail = Loopyard.ServerKey.pin() |> String.replace_suffix("=", "") |> String.slice(-8, 8)
       assert html =~ tail
       refute html =~ ~s(name="name")
@@ -248,11 +248,14 @@ defmodule LoopyardWeb.PeopleTest do
       signed_in(unique("Someone"))
       name = Loopyard.Machines.local().name
 
-      # From elsewhere: the code to type where someone is signed in.
+      # From elsewhere: where it is connecting, and Connect, which asks
+      # for a code to compare where someone is signed in.
       {:ok, _view, html} = live(build_conn(), "https://studio.example.test/welcome")
       refute html =~ name
       refute html =~ ~s(id="welcome-here")
-      assert html =~ ~s(id="welcome-allow")
+      assert html =~ "studio.example.test"
+      assert html =~ ~s(id="welcome-start")
+      assert html =~ ~s(href="/welcome/trouble")
       refute html =~ "loopyard open"
 
       # On the computer it runs on: first the command to paste, as it is.
@@ -268,10 +271,13 @@ defmodule LoopyardWeb.PeopleTest do
     test "a device with no link shows a code, and gets in when someone signed in allows it" do
       {conn, person, _device} = signed_in(unique("Lee"))
       {:ok, waiting, html} = live(build_conn(), "/welcome")
-      # It says where the device has arrived, then what to do, in order.
-      assert html =~ "Sign in to Loopyard"
+      # It says where the device has arrived, and asks for nothing until
+      # the person presses Connect.
+      assert html =~ "Connect this "
+      refute html =~ ~r/aria-label="Code \d/
+      html = waiting |> element("#welcome-start") |> render_click()
       assert html =~ "Add a device"
-      [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(waiting))
+      [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, html)
 
       # The code is typed on Add a device, one of the ways in there.
       {:ok, people, _html} = live(conn, "/devices/new?with=code")
@@ -283,11 +289,12 @@ defmodule LoopyardWeb.PeopleTest do
       # Typed, it is shown for what it is, with its own Allow.
       html = people |> form("#check", %{digits: shown}) |> render_submit()
       assert html =~ ~s(id="asking-0") and html =~ "Allow"
-      people |> element("#asking-0 button", "Allow") |> render_click()
+      people |> element("#asking-0-allow") |> render_click()
 
-      # The waiting page is sent on to a link that works once.
-      {path, _flash} = assert_redirect(waiting)
-      [_, code] = Regex.run(~r"^/join/([^/]+)/you$", path)
+      # The waiting page signs in at once, by a link that works once.
+      html = render(waiting)
+      assert html =~ "Allowed. Signing in"
+      [_, code] = Regex.run(~r{action="/join/([^"/]+)"}, html)
       assert {:ok, %{"kind" => "device", "person_id" => id}} = Links.peek(code)
       assert id == person.id
 
@@ -366,30 +373,30 @@ defmodule LoopyardWeb.PeopleTest do
       assert render(view) =~ "Opened on Safari on iPhone"
 
       {:ok, waiting, html} = live(phone, "/welcome?ask=#{code}")
-      assert html =~ "Now allow this device"
-      [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(waiting))
-      digits = String.replace(shown, " ", "")
+      assert html =~ "where you scanned the code"
+      [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, html)
 
-      # Someone else in the room scans it too: both show up, and neither
-      # code is on this page. A code is read off the device in your hand.
-      {:ok, stranger, _html} = live(build_conn(), "/welcome?ask=#{code}")
-      [_, other] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, render(stranger))
+      # Someone else in the room scans it too: both show up here, each
+      # with the code on its own screen, to be compared with the one in
+      # your hand.
+      {:ok, stranger, html} = live(build_conn(), "/welcome?ask=#{code}")
+      [_, other] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, html)
       html = render(view)
-      refute html =~ shown or html =~ other
-      refute html =~ digits or html =~ String.replace(other, " ", "")
+      assert html =~ ~s(aria-label="Code #{shown}") and html =~ ~s(aria-label="Code #{other}")
       assert html =~ "More than one device is asking"
-      # No button allows a device whose digits were not typed here.
-      refute has_element?(view, "#asking button", "Allow") and
-               not has_element?(view, "#asking-allow")
 
-      assert render_click(view, "allow", %{"n" => "1"}) =~
-               "not the digits on a device that is asking"
+      # Allow waits a moment after a code appears, so it is looked at
+      # before it is pressed: pressed sooner, it lets nobody in.
+      assert has_element?(view, "#asking-0-allow[disabled]")
+      render_click(view, "allow", %{"n" => "0"})
+      refute render(waiting) =~ ~s(id="welcome-paired")
 
-      assert view |> form("#asking-allow", %{digits: "000000"}) |> render_submit() =~
-               "not the digits on a device that is asking"
+      digits = String.replace(shown, " ", "")
+      send(view.pid, {:asking_ready, digits})
+      refute has_element?(view, "#asking-0-allow[disabled]")
 
       # Allowing the right one signs it in; the other is turned away.
-      view |> form("#asking-allow", %{digits: digits}) |> render_submit()
+      view |> element("#asking-0-allow") |> render_click()
       assert render(view) =~ "Safari on iPhone is signed in as #{person.name}"
       assert render(waiting) =~ ~s(id="welcome-paired")
       assert render(stranger) =~ "This device was not allowed"
@@ -448,9 +455,9 @@ defmodule LoopyardWeb.PeopleTest do
                live(phone_conn, "/inference")
 
       {:ok, _view, html} = live(build_conn(), "/welcome?signed_out=1")
-      assert html =~ "This browser was signed out"
-      assert html =~ "signed it out on the People page"
-      assert html =~ "Add a device"
+      assert html =~ "was signed out"
+      assert html =~ "Someone signed it out"
+      assert html =~ ~s(id="welcome-start")
 
       # Someone who was never signed in is not told they were signed out.
       assert redirected_to(get(build_conn(), "/inference")) == "/welcome"

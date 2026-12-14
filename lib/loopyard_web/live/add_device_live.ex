@@ -106,7 +106,7 @@ defmodule LoopyardWeb.AddDeviceLive do
 
   defp listed(socket, digits, info, pid) do
     if pid, do: Process.monitor(pid)
-    entry = Map.merge(info, %{digits: digits, pid: pid})
+    entry = Asking.entry(info, digits, pid)
     rest = Enum.reject(socket.assigns.asking, &(&1.digits == digits))
     assign(socket, asking: rest ++ [entry])
   end
@@ -122,6 +122,9 @@ defmodule LoopyardWeb.AddDeviceLive do
   # link, or the app. It is listed until it is answered or its page closes.
   def handle_info({:asking, digits, info, pid}, socket),
     do: {:noreply, listed(socket, digits, info, pid)}
+
+  def handle_info({:asking_ready, digits}, socket),
+    do: {:noreply, assign(socket, asking: Asking.ready(socket.assigns.asking, digits))}
 
   def handle_info({:DOWN, _ref, :process, pid, _reason}, socket),
     do: {:noreply, assign(socket, asking: Enum.reject(socket.assigns.asking, &(&1.pid == pid)))}
@@ -349,7 +352,7 @@ defmodule LoopyardWeb.AddDeviceLive do
                 </p>
               </Flow.step>
               <Flow.step n={2} now={@now} title="Allow it here">
-                The app shows six digits. Type them here, then press Allow.
+                The app shows a code, and it shows here too. Allow it once the two match.
                 <p
                   :if={@opened && @asking == [] && !@used}
                   id="add-opened"
@@ -394,7 +397,7 @@ defmodule LoopyardWeb.AddDeviceLive do
                 </p>
               </Flow.step>
               <Flow.step n={if @warns?, do: 3, else: 2} now={@now} title="Allow it here">
-                The other device shows six digits. Type them here, then press Allow.
+                The other device shows a code, and it shows here too. Allow it once the two match.
                 <p
                   :if={@opened && @asking == [] && !@used}
                   id="add-opened"

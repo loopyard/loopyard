@@ -114,7 +114,7 @@ defmodule LoopyardWeb.JoinController do
 
   @doc "Sign this device out: its secret stops working and it is taken off the person's list."
   def signout(conn, _params) do
-    People.remove_device(conn.assigns.device.id)
+    People.remove_device(conn.assigns.device.id, "signed-out")
 
     conn
     |> LoopyardWeb.Pass.drop()
