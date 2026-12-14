@@ -35,6 +35,9 @@ defmodule Loopyard.Agent do
     # Routine changes its Claude proposes (`Loopyard.Actions`) are made
     # without asking. What is not routine always asks.
     auto_approve: false,
+    # Its conversation shows every step written out, not each run of steps
+    # as one line. This agent's own: another's is as it was left.
+    every_step: false,
     # Links that let someone follow this agent without being signed in:
     # `%{"id" => id, "hash" => sha256 of the token, "at" => ms}`. The token
     # itself is shown once and never kept.
@@ -155,6 +158,9 @@ defmodule Loopyard.Agents do
 
   @doc "Whether routine proposals of its Claude's are made without asking."
   def set_auto_approve(id, on?) when is_boolean(on?), do: call(id, {:auto_approve, on?})
+
+  @doc "Whether its conversation shows every step, or each run of steps as one line."
+  def set_every_step(id, on?) when is_boolean(on?), do: call(id, {:every_step, on?})
 
   @doc """
   Make a link that lets someone follow this agent: read what it says and

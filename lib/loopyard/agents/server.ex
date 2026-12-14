@@ -304,6 +304,9 @@ defmodule Loopyard.Agents.Server do
   def handle_call({:auto_approve, on?}, _from, state),
     do: {:reply, :ok, publish(save(state, %{state.agent | auto_approve: on?}), true)}
 
+  def handle_call({:every_step, on?}, _from, state),
+    do: {:reply, :ok, publish(save(state, %{state.agent | every_step: on?}), true)}
+
   def handle_call({:rewind_scope, n}, _from, state), do: {:reply, rewind_scope(state, n), state}
 
   # Working or not: a rewind stops the process first (below), and what it

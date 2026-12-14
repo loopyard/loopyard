@@ -241,7 +241,6 @@ defmodule LoopyardWeb.TaskLive do
           items={@streams.items}
           base={@base}
           watching={@token != nil}
-          book
           pictures={@pictures}
         >
           {if @head.task.agent,
@@ -252,7 +251,7 @@ defmodule LoopyardWeb.TaskLive do
       <%!-- The command and what it printed, last: what grows is at the end,
       where the page keeps to. --%>
       <.section :if={!@head.task.agent} gutter label="Output">
-        <LoopyardWeb.Chat.Book.tool item={terminal(@head, @output)} />
+        <LoopyardWeb.Chat.Book.tool item={terminal(@head, @output)} head={false} />
         <.note :if={@output in [nil, ""]} small quiet class="pt-near">
           {if going?(@head), do: "Nothing printed yet.", else: "Nothing it printed was kept."}
         </.note>

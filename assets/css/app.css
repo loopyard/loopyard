@@ -538,29 +538,11 @@ html.shell-pane-sidebar main { display: none !important; }
   100% { outline-color: transparent; }
 }
 
-/* Tool calls one after another are one block: each row sits on the last with
- * a hairline between, and only the run's first and last corners are round.
- * The list's own gap stays between a run and anything else. */
 /* A person's message opens a turn: more room above it than between the
    things inside a turn, and a little more under it before the answer. */
 [data-kind] ~ [data-kind="user"] { margin-top: 2rem !important; }
 [data-kind="user"] + :not([data-kind="user"]) { margin-top: 1.5rem !important; }
 [data-kind="user"] + [data-kind="user"] { margin-top: 0.5rem !important; }
-[data-kind="tool"] + [data-kind="tool"] {
-  margin-top: 1px !important;
-}
-/* Written out as a book, each step is a block of its own, apart from the next. */
-[data-book-list] > [data-kind="tool"] + [data-kind="tool"] {
-  margin-top: var(--space-mid) !important;
-}
-[data-kind="tool"] + [data-kind="tool"] > div > details {
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-}
-[data-kind="tool"]:has(+ [data-kind="tool"]) > div > details {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
 
 /* A wide page has no bar of its own over it (its phone's bar is `md:hidden`):
  * it starts at the top. Last, so it outranks `pt-bar`. */
@@ -955,10 +937,13 @@ html.app .panel-popover.pop-page::backdrop { background: rgb(0 0 0 / 0.2); }
    from the bottom edge, the width of the screen, over the page dimmed a
    little: a thumb's reach, and the system's own way on a phone. */
 @media (max-width: 767px) {
-  .panel-popover,
-  .panel-popover.pop-up,
-  .panel-popover.pop-page,
-  html.app .panel-popover.pop-page {
+  /* Not in a column of a wide window (`data-pane-page`: the app's details
+     beside an agent), which is this narrow on a screen that is not: there
+     a menu hangs under its row, as on any wide screen. */
+  html:not(:has([data-pane-page])) .panel-popover,
+  html:not(:has([data-pane-page])) .panel-popover.pop-up,
+  html:not(:has([data-pane-page])) .panel-popover.pop-page,
+  html.app:not(:has([data-pane-page])) .panel-popover.pop-page {
     inset: auto 0 0 0;
     margin: 0;
     width: 100%;
@@ -968,8 +953,10 @@ html.app .panel-popover.pop-page::backdrop { background: rgb(0 0 0 / 0.2); }
     padding-bottom: max(0.75rem, var(--safe-bottom));
     position-try-fallbacks: none;
   }
-  .panel-popover::backdrop { background: rgb(0 0 0 / 0.2); }
+  html:not(:has([data-pane-page])) .panel-popover::backdrop { background: rgb(0 0 0 / 0.2); }
 }
+/* In such a column a menu is as wide as the column allows. */
+[data-pane-page] .panel-popover { width: min(22rem, calc(100vw - 2rem)); }
 
 /* A list of like things (`LoopyardWeb.UI.Listing`): on a wide screen its
    facts are columns across the whole width, the list's own, which every
