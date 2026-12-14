@@ -913,57 +913,31 @@ defmodule LoopyardWeb.PagesTest do
     assert_patch(direct, ~p"/agents/#{agent.id}")
     refute has_element?(direct, "#detail")
 
-    # A picture opens at a page of its own.
-    [_, sha] = Regex.run(~r|/agents/#{agent.id}/pictures/([0-9a-f]{64})|, render(direct))
+    # In a browser a picture is a link to the picture file, as any web page
+    # links an image: the browser shows it, and Back is back. No viewer of
+    # our own (Brad, 2026-12-13: "do NOT emulate the operating system").
+    [_, sha] = Regex.run(~r|/agents/#{agent.id}/artifacts/([0-9a-f]{64})"|, render(direct))
     picture = ~p"/agents/#{agent.id}/pictures/#{sha}"
+    file = ~p"/agents/#{agent.id}/artifacts/#{sha}"
 
     # Each picture keeps an id of its own, so the steps that follow it patch
     # around it rather than putting a fresh one in that loads again.
-    assert has_element?(direct, ~s|[id$="-pictures"] a[id$="-#{sha}"][href="#{picture}"]|)
+    assert has_element?(direct, ~s|[id$="-pictures"] a[id$="-#{sha}"][href="#{file}"]|)
+    assert has_element?(direct, ~s(#items a[href="#{file}"] img))
+    refute has_element?(direct, ~s(#items a[href="#{picture}"]))
 
-    # Held in the app, the picture's link offers its file to share.
-    assert has_element?(
-             direct,
-             ~s|a[href="#{picture}"][data-shell-share="/agents/#{agent.id}/artifacts/#{sha}"]|
-           )
-
-    assert has_element?(direct, ~s(#items a[href="#{picture}"] img))
-    direct |> element(~s(#items a[href="#{picture}"])) |> render_click()
-    assert_patch(direct, picture)
-
-    assert has_element?(
-             direct,
-             ~s([data-shell-present="sheet"] [data-shell-title]),
-             "What happened"
-           )
-
-    assert has_element?(direct, ~s(#look section#p-#{sha}[data-slide="picture"] img))
-    # It is a picture alone, to pinch larger; sharing it is in the bar, the page's
-    # and the app's: a link that downloads it, which the app hands to the share sheet.
-    assert has_element?(direct, ~s(#p-#{sha} [data-zoom] img))
-    refute has_element?(direct, ~s(#p-#{sha} a))
-
-    assert has_element?(
-             direct,
-             ~s(#share-picture[data-share][download][href="/agents/#{agent.id}/artifacts/#{sha}"])
-           )
-
-    # The picture alone: not the turn that made it beside it.
-    refute has_element?(direct, ~s(#look section[data-slide="turn"]))
-
-    # The app opens it as a sheet, a page that shows only this: the
-    # conversation under it is not drawn there, and is when the page is led to it.
-    assert has_element?(direct, ~s(#items [id^="i-"]))
+    # The picture's own address, in a browser, is the picture.
+    assert {:error, {:redirect, %{to: ^file}}} = live(conn, picture)
+    assert redirected_to(get(conn, picture)) == file
 
     # The app's pages are marked as such before anything is drawn, so they
-    # leave no room for a browser bar; a browser's are not.
+    # leave no room for a browser bar.
     app =
       build_conn()
       |> Loopyard.TestSession.conn()
       |> put_req_header("user-agent", "Mozilla/5.0 LoopyardShell/20")
 
     assert app |> get(picture) |> html_response(200) =~ ~s(<html lang="en" class="app">)
-    refute conn |> get(picture) |> html_response(200) =~ ~s(class="app")
 
     # The app's window for it shows only it: no columns, no box to write in
     # and no bar of buttons in the page. Its toolbar has Share
