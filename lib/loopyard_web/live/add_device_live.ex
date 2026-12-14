@@ -7,12 +7,15 @@ defmodule LoopyardWeb.AddDeviceLive do
   - **The Loopyard app.** A connect link (`Loopyard.Connect`) as a code to
     scan or a link to send. It carries this Loopyard's address and key, so
     the app knows what it is talking to: through the relay when remote
-    access is on, and on this network otherwise. The app keeps only the
-    address, so its asking is heard on `LoopyardWeb.Asking.topic/0`.
+    access is on, and on this network otherwise. An app that arrives by
+    this page's link asks on `LoopyardWeb.Asking.topic/1` (this person's
+    pages only); one that arrives by its kept address, with no link, on
+    `LoopyardWeb.Asking.topic/0`.
   - **A web browser**, on the same network. A link that only asks
     (`Loopyard.Links`, kind "ask"), by way of the page that explains the
     browser's certificate warning before it comes. Each step is ticked off
-    when it really happens (`LoopyardWeb.JoinController.topic/1`).
+    when it really happens (`LoopyardWeb.JoinController.topic/1`), and it
+    asks on `LoopyardWeb.Asking.topic/1` like the app.
   - **A code**, typed here, for a device already showing one.
 
   No link lets anyone in. Whatever arrives only shows a code, and is in

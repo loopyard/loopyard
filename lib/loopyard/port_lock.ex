@@ -16,7 +16,7 @@ defmodule Loopyard.PortLock do
   already listens at that address itself, so it is refused all the same.
 
   A server on every IPv6 address, and any machine with no IPv6 loopback,
-  holds a socket file in the temporary folder instead.
+  holds a socket file in `/tmp` instead (`claim_file/2`).
   """
 
   @ipv6_loopback {0, 0, 0, 0, 0, 0, 0, 1}
@@ -83,18 +83,29 @@ defmodule Loopyard.PortLock do
 
   defp name(port), do: :"loopyard_port_lock_#{port}"
 
-  # Nothing ever accepts on it: it is held, not served.
-  defp hold_forever(socket) do
-    receive do
-      :release ->
-        close(socket)
+  # Nothing is served on it: it is held. A socket file's callers are
+  # answered and let go, so knocking on it never fills its queue (a full
+  # queue refuses callers, which would look like nobody holding it).
+  defp hold_forever({:file, socket, _path} = held) do
+    spawn_link(fn -> answer(socket) end)
+    receive do: (:release -> close(held))
+  end
+
+  defp hold_forever(held) do
+    receive do: (:release -> close(held))
+  end
+
+  defp answer(socket) do
+    case :gen_tcp.accept(socket) do
+      {:ok, caller} ->
+        :gen_tcp.close(caller)
+        answer(socket)
+
+      {:error, _closed} ->
+        :ok
     end
   end
 
-  # A server on every IPv6 address is on every IPv4 one too on Linux (dual
-  # stack), where it would clash with a lock at 127.0.0.1: a socket file
-  # holds its port instead. A server on IPv4 still cannot start beside it,
-  # since its own loopback listener is refused by this one's.
   defp claim(port, {0, 0, 0, 0, 0, 0, 0, 0}), do: claim_file(port)
 
   defp claim(port, ip) when tuple_size(ip) == 8 do
@@ -113,15 +124,57 @@ defmodule Loopyard.PortLock do
     end
   end
 
-  # No IPv6 loopback: a socket file, taken by being the one listening on it.
-  defp claim_file(port) do
-    path = Path.join(System.tmp_dir!(), "loopyard-port-#{port}.sock")
+  # A socket file at one path for the whole machine (`/tmp`, not this
+  # account's own temporary folder: a port is the machine's). Listened on
+  # under a name of its own first, then linked into place: a link is made
+  # only where nothing is, so of two starting at once exactly one gets it.
+  # One there that nobody answers was left by a program that is gone, and
+  # is cleared, once, before trying again.
+  defp claim_file(port, tries \\ 2) do
+    path = "/tmp/loopyard-port-#{port}.sock"
+    mine = "#{path}.#{System.pid()}-#{System.unique_integer([:positive])}"
 
-    case LoopyardRunner.Single.claim(path) do
-      {:ok, socket} -> {:ok, {:file, socket}}
-      :taken -> {:error, :taken}
-      {:error, reason} -> {:error, reason}
+    with {:ok, socket} <- :gen_tcp.listen(0, [:binary, ifaddr: {:local, mine}, active: false]) do
+      result =
+        case File.ln(mine, path) do
+          :ok ->
+            {:ok, {:file, socket, path}}
+
+          {:error, :eexist} ->
+            :gen_tcp.close(socket)
+
+            cond do
+              answers?(path) -> {:error, :taken}
+              tries > 0 and File.rm(path) == :ok -> :retry
+              # Left by someone this account cannot clear: held, as far as
+              # can be told.
+              true -> {:error, :taken}
+            end
+
+          {:error, reason} ->
+            :gen_tcp.close(socket)
+            {:error, reason}
+        end
+
+      File.rm(mine)
+      if result == :retry, do: claim_file(port, tries - 1), else: result
     end
+  end
+
+  defp answers?(path) do
+    case :gen_tcp.connect({:local, path}, 0, [:binary, active: false], 1_000) do
+      {:ok, socket} ->
+        :gen_tcp.close(socket)
+        true
+
+      _ ->
+        false
+    end
+  end
+
+  defp close({:file, socket, path}) do
+    File.rm(path)
+    :gen_tcp.close(socket)
   end
 
   defp close({_, socket}), do: :gen_tcp.close(socket)

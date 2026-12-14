@@ -157,7 +157,10 @@ defmodule Loopyard.Pairing do
       state
       |> asking()
       |> Enum.filter(fn {_digits, entry} ->
-        (entry.info[:via] == :app or (person_id != nil and entry.info[:for] == person_id)) and
+        # The app's own asking is anyone's to see; one that came by a
+        # person's link is that person's only.
+        ((entry.info[:via] == :app and is_nil(entry.info[:for])) or
+           (person_id != nil and entry.info[:for] == person_id)) and
           entry.pid
       end)
       |> Enum.sort_by(fn {_digits, entry} -> entry.until end)
@@ -235,10 +238,12 @@ defmodule Loopyard.Pairing do
     asking = asking(state)
     relayed = Enum.count(asking, fn {_digits, entry} -> entry.info[:ip] == "relay" end)
 
-    # Nor can one address take them all: a few each.
+    # Nor can one address on the network take them all: a few each. Not
+    # this computer's own (a proxy in front, the relay's client), which
+    # every device behind it would share.
     same_ip =
       Enum.count(asking, fn {_digits, entry} ->
-        info[:ip] not in [nil, "relay"] and entry.info[:ip] == info[:ip]
+        info[:ip] not in [nil, "relay", "127.0.0.1", "::1"] and entry.info[:ip] == info[:ip]
       end)
 
     if length(asking) >= @most or (info[:ip] == "relay" and relayed >= @most_relayed) or
