@@ -58,7 +58,7 @@ defmodule LoopyardWeb.Pass do
           if match?(%{install: ^install}, device) and People.install?(install) do
             # Its pass is always the same one (`People.pass_for/1`): given
             # again only when what it showed is not that, so an app that
-            # kept an older kind, or none, ends up with it.
+            # kept another, or none, ends up with it.
             if token != nil and Plug.Crypto.secure_compare(token, People.pass_for(device)) do
               places(conn)
             else

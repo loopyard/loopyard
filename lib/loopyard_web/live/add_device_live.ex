@@ -453,9 +453,9 @@ defmodule LoopyardWeb.AddDeviceLive do
               {@used} is signed in as {@person.name}.
             </p>
             <p :if={@already} class="text-lead font-semibold">
-              {@used} was already signed in as {@already}.
+              {@used} was already signed in as {@already.name}.
             </p>
-            <.note :if={@already && @already != @person.name} class="pt-near">
+            <.note :if={@already && @already.id != @person.id} class="pt-near">
               To use it as {@person.name}, sign out on it first, then add it again.
             </.note>
             <div class="flex flex-wrap gap-mid pt-major">

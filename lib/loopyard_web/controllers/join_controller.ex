@@ -40,7 +40,7 @@ defmodule LoopyardWeb.JoinController do
           # that showed the code is told who it is, and this one goes home.
           {person, _device} ->
             {name, _kind} = People.describe(user_agent(conn))
-            Loopyard.broadcast(topic(code), {:link, :already, name, person.name})
+            Loopyard.broadcast(topic(code), {:link, :already, name, person})
             redirect(conn, to: ~p"/")
 
           nil ->

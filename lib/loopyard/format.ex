@@ -18,7 +18,8 @@ defmodule Loopyard.Format do
   @file_name "format"
 
   @doc "The steps, oldest first. Step n takes a home from format n to n + 1."
-  def steps, do: [&Loopyard.Format.PeopleAreTheirIds.run/1]
+  def steps,
+    do: [&Loopyard.Format.PeopleAreTheirIds.run/1, &Loopyard.Format.PassesAreWorkedOut.run/1]
 
   @doc "The format this build reads and writes."
   def current(steps \\ steps()), do: 1 + length(steps)

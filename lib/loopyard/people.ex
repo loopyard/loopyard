@@ -34,16 +34,6 @@ defmodule Loopyard.Device do
   ]
 end
 
-defmodule Loopyard.Pass do
-  @moduledoc """
-  What the Loopyard app holds for a person, to sign in again by itself at
-  any address this Loopyard is reached at (`Loopyard.People.enter/4`). Only
-  the hash of it is kept here.
-  """
-  @derive Jason.Encoder
-  defstruct [:id, :person_id, :token_hash, :created_at, :install]
-end
-
 defmodule Loopyard.People do
   @moduledoc """
   Who may use this Loopyard, and from which devices.
@@ -60,7 +50,7 @@ defmodule Loopyard.People do
   machine.
   """
 
-  alias Loopyard.{Device, Pass, Person, Store}
+  alias Loopyard.{Device, Person, Store}
 
   @topic "people"
   @touch_ms 60_000
@@ -165,7 +155,6 @@ defmodule Loopyard.People do
 
   defp drop(person) do
     for device <- devices(person.id), do: remove_device(device.id, "person-removed")
-    revoke_passes(person.id)
     Store.delete(Person, person.id)
     changed(:ok)
   end
@@ -277,12 +266,6 @@ defmodule Loopyard.People do
         install: device.install
       )
 
-      if device.install do
-        for pass <- Store.all(Pass),
-            pass.person_id == device.person_id and pass.install == device.install,
-            do: Store.delete(Pass, pass.id)
-      end
-
       Store.delete(Device, id)
       LoopyardWeb.Endpoint.broadcast(socket_id(id), "disconnect", %{})
       changed(:ok)
@@ -302,49 +285,30 @@ defmodule Loopyard.People do
   removed (allowing that copy again makes another device, and another
   pass) or when the secret is.
   """
-  def pass_for(%Device{} = device), do: pass_with(hd(pass_keys()), device)
-
-  defp pass_with(key, %Device{id: id, install: install}) when is_binary(install) do
+  def pass_for(%Device{id: id, install: install}) when is_binary(install) do
     :hmac
-    |> :crypto.mac(:sha256, key, "loopyard pass|" <> id <> "|" <> install)
+    |> :crypto.mac(:sha256, pass_key(), "loopyard pass|" <> id <> "|" <> install)
     |> Base.url_encode64(padding: false)
   end
 
-  # What a pass is worked out with, the one given now first. It comes from
-  # the server's key (`Loopyard.ServerKey.secret/1`): the app keeps its pass
-  # under that key, so the two are good together or not at all, and nothing
-  # else (the signing secret, a store moved elsewhere) can quietly make
-  # every pass worthless. Passes worked out from the signing secret, as
-  # they first were, are still taken; the app is given the new one the
-  # first time it shows one.
-  defp pass_keys do
-    pin =
-      try do
-        Loopyard.ServerKey.pin()
-      rescue
-        _ -> nil
-      end
+  # What a pass is worked out with: it comes from the server's key
+  # (`Loopyard.ServerKey.secret/1`). The app keeps its pass under that key,
+  # so the two are good together or not at all, and nothing else (the
+  # signing secret, a store moved elsewhere) can make a pass worthless.
+  defp pass_key do
+    pin = Loopyard.ServerKey.pin()
 
-    at = {pin, LoopyardWeb.Endpoint.config(:secret_key_base)}
-
-    case :persistent_term.get({__MODULE__, :pass_keys}, nil) do
-      {^at, keys} ->
-        keys
+    case :persistent_term.get({__MODULE__, :pass_key}, nil) do
+      {^pin, key} ->
+        key
 
       _ ->
-        keys =
-          Enum.reject(
-            [
-              Loopyard.ServerKey.secret("app pass"),
-              Plug.Crypto.KeyGenerator.generate(elem(at, 1), "loopyard app pass", length: 32)
-            ],
-            &is_nil/1
-          )
+        key =
+          Loopyard.ServerKey.secret("app pass") ||
+            raise "the server's key could not be read, so no pass can be worked out"
 
-        # Kept only when the key could be read: a passing failure to read
-        # it must not leave every pass given from then on of the old kind.
-        if length(keys) == 2, do: :persistent_term.put({__MODULE__, :pass_keys}, {at, keys})
-        keys
+        :persistent_term.put({__MODULE__, :pass_key}, {pin, key})
+        key
     end
   end
 
@@ -354,46 +318,23 @@ defmodule Loopyard.People do
   given to: shown by any other it is worth nothing, wherever that copy got
   it (the same person's other device included). So every device is let in
   once, by someone pressing Allow, and removing a device takes back its
-  pass. Passes given before they were worked out (kept, hashed, in the
-  store) still open the device of their copy until it is removed.
+  pass.
   """
   def device_of_pass(token, install)
       when is_binary(token) and byte_size(token) > 20 and is_binary(install) do
     if install?(install) do
-      mine = Enum.filter(Store.all(Device), &(&1.install == install))
-
-      keys = pass_keys()
-
-      Enum.find(mine, fn device ->
-        Enum.any?(keys, &Plug.Crypto.secure_compare(pass_with(&1, device), token))
-      end) ||
-        stored_pass(token, install, mine)
+      Device
+      |> Store.all()
+      |> Enum.filter(&(&1.install == install))
+      |> Enum.find(&Plug.Crypto.secure_compare(pass_for(&1), token))
     end
   end
 
   def device_of_pass(_, _), do: nil
 
-  defp stored_pass(token, install, devices) do
-    hashed = hash(token)
-
-    with %Pass{install: ^install} = pass <-
-           Enum.find(Store.all(Pass), &Plug.Crypto.secure_compare(&1.token_hash, hashed)) do
-      Enum.find(devices, &(&1.person_id == pass.person_id))
-    end
-  end
-
   @doc "Whose pass this is when the copy of the app called `install` shows it, or nil."
   def pass_of(token, install) do
     with %Device{person_id: id} <- device_of_pass(token, install), do: get(id)
-  end
-
-  @doc """
-  Drop the passes of a person kept from before passes were worked out.
-  A pass worked out from a device (`pass_for/1`) goes with the device.
-  """
-  def revoke_passes(person_id) do
-    for pass <- Store.all(Pass), pass.person_id == person_id, do: Store.delete(Pass, pass.id)
-    :ok
   end
 
   @doc "Note which copy of the app a signed-in device is."

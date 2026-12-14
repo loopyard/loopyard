@@ -10,7 +10,7 @@ defmodule Loopyard.Store do
   """
   use GenServer
 
-  alias Loopyard.{Account, Agent, Device, Machine, Pass, Person}
+  alias Loopyard.{Account, Agent, Device, Machine, Person}
 
   @table __MODULE__
   @kinds %{
@@ -18,8 +18,7 @@ defmodule Loopyard.Store do
     Machine => :machines,
     Agent => :agents,
     Person => :people,
-    Device => :devices,
-    Pass => :passes
+    Device => :devices
   }
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
