@@ -47,10 +47,16 @@ defmodule Loopyard.Markdown do
   def to_html(_, _), do: Phoenix.HTML.raw("")
 
   defp reach(html, {host, ports}) when is_binary(host) do
+    # This machine's own addresses on its networks count as here too: the
+    # addresses a forwarded port was given (`port_ready`) are on them, and
+    # one read from another network, or over the relay, cannot reach them.
+    here =
+      Enum.join([@local | Enum.map(Loopyard.CLI.reachable(), &Regex.escape/1)], "|")
+
     # The address in the link and, when the link's words are the address
     # itself, the same address at the start of the words.
     Regex.replace(
-      ~r/(<a href=")(https?:\/\/#{@local}:(\d{2,5}))(?=[\/"?#])([^"]*">)(\2(?=[\/<?#]))?/,
+      ~r/(<a href=")(https?:\/\/(?:#{here}):(\d{2,5}))(?=[\/"?#])([^"]*">)(\2(?=[\/<?#]))?/,
       html,
       fn all, open, _was, port, rest, words ->
         case Loopyard.Ports.reach(host, listen(ports, String.to_integer(port))) do
