@@ -126,6 +126,22 @@ defmodule LoopyardWeb.UI.Home do
       id="home-cards"
       class="-mx-mid flex snap-x snap-mandatory scroll-px-6 gap-mid overflow-x-auto px-major pb-near md:mx-0 md:grid md:grid-cols-2 md:overflow-visible md:px-mid xl:grid-cols-4"
     >
+      <%!-- First, and the same number as the badge atop the column: the
+      week's inference used, the anchor everything else is read against. --%>
+      <.big_card
+        id="card-inference"
+        to={~p"/accounts"}
+        eyebrow="Inference this week"
+        title={if @week, do: "#{percent_text(@week)}% used", else: "Not read yet"}
+        class="bg-gradient-to-br from-fuchsia-600 via-purple-700 to-violet-950"
+      >
+        <.burn_ring rings={@rings} week={@week} />
+        <:foot>
+          {length(@rings)} {if length(@rings) == 1, do: "account", else: "accounts"}<span :if={
+            @resets
+          }> · next reset {@resets}</span>
+        </:foot>
+      </.big_card>
       <.big_card
         id="card-activity"
         to={~p"/inference"}
@@ -144,20 +160,6 @@ defmodule LoopyardWeb.UI.Home do
         <p :if={@series == []} class="text-lead text-white/70">All quiet today.</p>
         <:foot>
           {money(@day)} spent<span :if={@leader}> · most by {@leader.agent.name}</span>
-        </:foot>
-      </.big_card>
-      <.big_card
-        id="card-inference"
-        to={~p"/accounts"}
-        eyebrow="Inference this week"
-        title={if @week, do: "#{percent_text(1 - @week)}% left", else: "Not read yet"}
-        class="bg-gradient-to-br from-fuchsia-600 via-purple-700 to-violet-950"
-      >
-        <.burn_ring rings={@rings} week={@week} />
-        <:foot>
-          {length(@rings)} {if length(@rings) == 1, do: "account", else: "accounts"}<span :if={
-            @resets
-          }> · next reset {@resets}</span>
         </:foot>
       </.big_card>
       <.big_card
@@ -336,7 +338,7 @@ defmodule LoopyardWeb.UI.Home do
 
   # All the inference as one ring on a coloured card: each account an equal
   # share of it, its used part in its white shade, the used parts first, so
-  # what is left is the open track; what is left, in words, inside.
+  # what is left is the open track; what is used, in words, inside.
   defp burn_ring(assigns) do
     ~H"""
     <.donut
@@ -351,9 +353,9 @@ defmodule LoopyardWeb.UI.Home do
     >
       <span class="absolute inset-0 flex flex-col items-center justify-center leading-tight">
         <span class="text-title font-semibold tabular-nums">
-          {if @week, do: "#{percent_text(1 - @week)}%", else: "–"}
+          {if @week, do: "#{percent_text(@week)}%", else: "–"}
         </span>
-        <span class="text-meta text-white/70">left</span>
+        <span class="text-meta text-white/70">used</span>
       </span>
     </.donut>
     """

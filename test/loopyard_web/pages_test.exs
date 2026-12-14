@@ -193,8 +193,13 @@ defmodule LoopyardWeb.PagesTest do
       assert has_element?(home, ~s|a##{card}[href="#{to}"]|)
     end
 
-    # Inference is one figure across the accounts: what is left.
-    assert has_element?(home, "#card-inference", "left")
+    # Inference is one figure across the accounts, what is used, and comes
+    # first: the same figure as the badge atop the column.
+    assert has_element?(home, "#card-inference", "used")
+
+    assert home
+           |> render()
+           |> then(&(:binary.match(&1, "card-inference") < :binary.match(&1, "card-activity")))
 
     for {section, to} <- [
           {"home-agents", "/inference"},
