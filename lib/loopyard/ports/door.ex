@@ -13,11 +13,17 @@ defmodule Loopyard.Ports.Door do
   1. **TLS**, with the server's own key (`Loopyard.ServerKey`), for anyone
      not on this machine. From this machine it is plain http, which never
      leaves it.
-  2. **Sign-in.** The request must carry the session of a signed-in device
-     (`Loopyard.People`). Otherwise it is sent to Loopyard to sign in, and
-     nothing is forwarded.
-  3. **The session is taken off.** Loopyard's cookie is removed from the
-     request before it is passed on, so the dev server never sees it.
+  2. **Something that lets it in.** The session of a signed-in device
+     (`Loopyard.People`) or the app's pass; or, for a browser that is not
+     signed in to Loopyard, a grant to this one port, given for a ticket
+     a signed-in person was handed (`Loopyard.Ports.Grants`, taken at
+     `/.loopyard/open` and never forwarded); or the port being open to
+     anyone for now. Otherwise the port is dead: a bare 404, nothing
+     forwarded, nothing that says Loopyard is here, and the address
+     counted towards being shut out for a while.
+  3. **Loopyard's cookies are taken off.** The session, the pass and every
+     port's grant are removed from the request before it is passed on, so
+     the dev server never sees them.
 
   It reads one request's head and then carries bytes, so it asks for the
   connection to close after each answer (`Connection: close`): the next
@@ -26,6 +32,7 @@ defmodule Loopyard.Ports.Door do
   """
 
   alias Loopyard.{People, ServerKey}
+  alias Loopyard.Ports.Grants
 
   @head_limit 64_000
   @timeout 10_000
@@ -39,14 +46,16 @@ defmodule Loopyard.Ports.Door do
   defp answer_ms, do: Application.get_env(:loopyard, :port_answer_ms, 15_000)
 
   @doc """
-  Take a visitor's connection through the door. `forward` is given a socket
-  to send the request on to (it becomes the tunnel's end); this process
-  then carries bytes until either side closes. Runs in, and ends with, the
-  calling process, which must own `client`.
+  Take a visitor's connection through the door to the port at `listen`.
+  `forward` is given a socket to send the request on to (it becomes the
+  tunnel's end); this process then carries bytes until either side closes.
+  Runs in, and ends with, the calling process, which must own `client`.
   """
-  def run(client, forward) when is_function(forward, 1) do
-    with {:ok, visitor} <- secure(client) do
-      through(visitor, forward)
+  def run(client, forward, listen \\ nil) when is_function(forward, 1) do
+    with {:ok, address} <- address(client),
+         false <- Grants.blocked?(address),
+         {:ok, visitor} <- secure(client, address) do
+      through(visitor, forward, %{listen: listen, address: address})
     else
       _ -> close(client)
     end
@@ -58,12 +67,12 @@ defmodule Loopyard.Ports.Door do
   own pages show there (`Loopyard.Remote.certfile/0`), and only when the
   name asked for is this server's at the relay.
   """
-  def run_sealed(client, forward) when is_function(forward, 1) do
+  def run_sealed(client, forward, listen \\ nil) when is_function(forward, 1) do
     with {:ok, {:ssl, tls} = visitor} <- handshake(client, Loopyard.Remote.certfile()),
          {:ok, [sni_hostname: name]} when is_list(name) <-
            :ssl.connection_information(tls, [:sni_hostname]),
          true <- Loopyard.Remote.relayed?(to_string(name)) do
-      through(visitor, forward)
+      through(visitor, forward, %{listen: listen, address: nil})
     else
       {:ok, {:ssl, tls}} -> :ssl.close(tls)
       false -> :ok
@@ -71,12 +80,19 @@ defmodule Loopyard.Ports.Door do
     end
   end
 
-  defp through(visitor, forward) do
+  defp through(visitor, forward, here) do
     with {:ok, head, rest} <- read_head(visitor, ""),
          {:ok, request} <- parse(head) do
+      # A ticket brought to the port is taken here, never forwarded.
+      ticket? = target_path(request) == Grants.path()
+      who = if not ticket?, do: who(request, here.listen)
+
       cond do
-        not signed_in?(request) ->
-          turn_away(visitor, request)
+        ticket? ->
+          take_ticket(visitor, request, here)
+
+        who == nil ->
+          dead(visitor, here)
 
         # An upgrade (a WebSocket) is checked once: what follows on the
         # connection is not requests, and carries no cookies.
@@ -84,8 +100,8 @@ defmodule Loopyard.Ports.Door do
           {near, far} = pair()
           forward.(far)
           :ok = :gen_tcp.send(near, [rewrite(request), rest])
-          # Checked once, so it ends when its device is signed out.
-          until_signed_out(device(request))
+          # Checked once, so it ends when what let it in ends.
+          until_let_out(who, here.listen)
 
           # The answer to the upgrade is a head like any other: a cookie
           # of Loopyard's own is taken out of it before the rest is carried.
@@ -358,19 +374,16 @@ defmodule Loopyard.Ports.Door do
     close(visitor)
   end
 
-  # TLS for anyone who is not on this machine.
-  defp secure(client) do
+  defp address(client) do
     case :inet.peername(client) do
-      {:ok, {address, _port}} ->
-        if loopback?(address) do
-          {:ok, {:tcp, client}}
-        else
-          handshake(client)
-        end
-
-      _ ->
-        :error
+      {:ok, {address, _port}} -> {:ok, address}
+      _ -> :error
     end
+  end
+
+  # TLS for anyone who is not on this machine.
+  defp secure(client, address) do
+    if loopback?(address), do: {:ok, {:tcp, client}}, else: handshake(client)
   end
 
   defp handshake(client, certfile \\ nil) do
@@ -450,35 +463,56 @@ defmodule Loopyard.Ports.Door do
   @doc "The head of the request Loopyard's own look at a port sends."
   def probe_request, do: "GET / HTTP/1.1\r\nHost: localhost\r\n#{@probe}: #{probe()}\r\n\r\n"
 
-  @doc "Whether a request carries the session of a device that is signed in."
-  def signed_in?(request) do
+  @doc """
+  What lets a request in to the port at `listen`, or nil: Loopyard's own
+  look (`:probe`), a grant to this port (`{:grant, expires_at}`), the port
+  being open to anyone (`{:anyone, until}`), or a signed-in device
+  (`{:device, device}`), by its session or the app's pass. The cheap,
+  stateless checks come first, so a request with nothing is turned away
+  having cost an HMAC or two.
+  """
+  def who(request, listen) do
+    jar = jar(request)
+
     case header(request, @probe) do
-      nil -> session?(request) or pass?(request)
-      given -> Plug.Crypto.secure_compare(given, probe())
+      nil ->
+        with nil <- listen && grant(jar, listen),
+             nil <- listen && anyone(listen),
+             nil <- session_device(jar),
+             nil <- LoopyardWeb.Pass.holder(jar) do
+          nil
+        else
+          %Loopyard.Device{} = device -> {:device, device}
+          other -> other
+        end
+
+      given ->
+        if Plug.Crypto.secure_compare(given, probe()), do: :probe
     end
   end
 
-  defp session?(request), do: session_device(request) != nil
+  defp grant(jar, listen) do
+    with exp when is_integer(exp) <- Grants.grant(jar, listen), do: {:grant, exp}
+  end
 
-  defp session_device(request) do
+  defp anyone(listen) do
+    with until when is_integer(until) <- Grants.public_until(listen), do: {:anyone, until}
+  end
+
+  defp jar(request) do
     with cookies when is_binary(cookies) <- header(request, "cookie"),
-         %{} = jar <- Plug.Conn.Cookies.decode(cookies),
-         {_person, device} <- Enum.find_value(LoopyardWeb.Session.names(), &signed_in(jar[&1])) do
-      device
+         %{} = jar <- Plug.Conn.Cookies.decode(cookies) do
+      jar
     else
+      _ -> %{}
+    end
+  end
+
+  defp session_device(jar) do
+    case Enum.find_value(LoopyardWeb.Session.names(), &signed_in(jar[&1])) do
+      {_person, device} -> device
       _ -> nil
     end
-  end
-
-  # The device a request is signed in as, by its session or its pass.
-  defp device(request) do
-    session_device(request) ||
-      with cookies when is_binary(cookies) <- header(request, "cookie"),
-           %{} = jar <- Plug.Conn.Cookies.decode(cookies) do
-        LoopyardWeb.Pass.holder(jar)
-      else
-        _ -> nil
-      end
   end
 
   # A connection that goes on past its one check (a WebSocket) is closed
@@ -486,6 +520,43 @@ defmodule Loopyard.Ports.Door do
   # (`People.remove_device/2` says so on the device's own topic). Watched
   # from beside it: this process is busy carrying, and its sockets close
   # with it.
+  defp until_let_out({:device, device}, _listen), do: until_signed_out(device)
+
+  # Let in by a grant or as anyone: until that ends, the port's sharing is
+  # stopped, or the port closes (which ends this process anyway).
+  defp until_let_out({kind, until}, listen) when kind in [:grant, :anyone] do
+    carrying = self()
+
+    spawn(fn ->
+      ref = Process.monitor(carrying)
+      Phoenix.PubSub.subscribe(Loopyard.PubSub, Grants.topic(listen))
+      left = max(until - System.os_time(:second), 0) * 1_000
+
+      ended? = fn
+        :all -> true
+        :anyone -> kind == :anyone
+      end
+
+      wait = fn wait ->
+        receive do
+          {:revoked, what} ->
+            if ended?.(what), do: Process.exit(carrying, :kill), else: wait.(wait)
+
+          {:DOWN, ^ref, :process, _, _} ->
+            :ok
+        after
+          left -> Process.exit(carrying, :kill)
+        end
+      end
+
+      wait.(wait)
+    end)
+
+    :ok
+  end
+
+  defp until_let_out(_probe, _listen), do: :ok
+
   defp until_signed_out(%{id: id}) do
     carrying = self()
 
@@ -506,17 +577,6 @@ defmodule Loopyard.Ports.Door do
 
   # The probe, which is no device.
   defp until_signed_out(_), do: :ok
-
-  # The app's pass (`LoopyardWeb.Pass`): what signs it in at an address
-  # where it has no session yet.
-  defp pass?(request) do
-    with cookies when is_binary(cookies) <- header(request, "cookie"),
-         %{} = jar <- Plug.Conn.Cookies.decode(cookies) do
-      LoopyardWeb.Pass.held?(jar)
-    else
-      _ -> false
-    end
-  end
 
   # Who a session cookie signs in, under either of its names (the door is
   # TLS for everyone but this machine, `LoopyardWeb.Session`).
@@ -584,31 +644,98 @@ defmodule Loopyard.Ports.Door do
     ])
   end
 
-  # Not signed in: sent to Loopyard itself, at the same host.
-  defp turn_away(visitor, request) do
-    host = (header(request, "host") || "localhost") |> String.split(":") |> hd()
-    port = Application.get_env(:loopyard, :port, 4040)
-    scheme = if match?({:ssl, _}, visitor), do: "https", else: "http"
-
-    # At the relay Loopyard is at the server's name, at no port.
-    to =
-      if Loopyard.Remote.relayed?(host),
-        do: "https://#{host}/welcome",
-        else: "#{scheme}://#{host}:#{port}/welcome"
-
-    body = "Sign in to Loopyard first: #{to}\n"
+  # Nothing that lets it in: a dead port. Not a word about Loopyard, no
+  # way to sign in; the same few bytes whatever was or was not brought.
+  defp dead(visitor, here) do
+    Grants.failed(here.address)
 
     Relay.Splice.write(visitor, [
-      "HTTP/1.1 302 Found\r\n",
-      "Location: #{to}\r\n",
-      "Content-Type: text/plain; charset=utf-8\r\n",
-      "Content-Length: #{byte_size(body)}\r\n",
-      "Cache-Control: no-store\r\n",
-      "Connection: close\r\n\r\n",
-      body
+      "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     ])
 
     close(visitor)
+  end
+
+  # `/.loopyard/open?ticket=…`: a ticket from a person signed in to
+  # Loopyard, taken once, for a grant to this port in a cookie of its own.
+  defp take_ticket(visitor, request, here) do
+    ticket = request |> target_query() |> Map.get("ticket")
+
+    case here.listen && is_binary(ticket) && Grants.redeem(ticket, here.listen) do
+      {:ok, grant, to, expires_at} ->
+        max_age = max(expires_at - System.os_time(:second), 0)
+        secure = if match?({:ssl, _}, visitor), do: "; Secure", else: ""
+
+        cookie =
+          "#{Grants.cookie_name(here.listen)}=#{grant}; Path=/; Max-Age=#{max_age}; " <>
+            "HttpOnly; SameSite=Lax" <> secure
+
+        Relay.Splice.write(visitor, [
+          "HTTP/1.1 303 See Other\r\n",
+          "Location: #{to}\r\n",
+          "Set-Cookie: #{cookie}\r\n",
+          "Cache-Control: no-store\r\n",
+          "Referrer-Policy: no-referrer\r\n",
+          "Content-Length: 0\r\n",
+          "Connection: close\r\n\r\n"
+        ])
+
+        close(visitor)
+
+      # A ticket this server signed, but spent, too old, or for another
+      # port: whoever has it was given it, so they are told what to do.
+      # Already let in some other way, they are simply let in.
+      {:error, why} when why in [:used, :expired, :elsewhere] ->
+        if who(request, here.listen) != nil do
+          Relay.Splice.write(visitor, [
+            "HTTP/1.1 303 See Other\r\nLocation: /\r\nCache-Control: no-store\r\n",
+            "Content-Length: 0\r\nConnection: close\r\n\r\n"
+          ])
+
+          close(visitor)
+        else
+          Grants.failed(here.address)
+          spent(visitor)
+        end
+
+      _ ->
+        dead(visitor, here)
+    end
+  end
+
+  defp spent(visitor) do
+    page = """
+    <!doctype html><html><head><meta charset="utf-8">\
+    <meta name="viewport" content="width=device-width, initial-scale=1">\
+    <meta name="color-scheme" content="light dark"><title>This link has been used</title>\
+    <style>body{font:17px/1.5 -apple-system,system-ui,sans-serif;max-width:32rem;\
+    margin:20vh auto 0;padding:0 1.5rem}h1{font-size:1.3rem;margin:0 0 .5rem}\
+    p{margin:0;opacity:.7}</style></head><body><h1>This link has been used</h1>\
+    <p>A link to open this page works once, for a few minutes. Open it again from \
+    where you found it.</p></body></html>
+    """
+
+    Relay.Splice.write(visitor, [
+      "HTTP/1.1 410 Gone\r\nContent-Type: text/html; charset=utf-8\r\n",
+      "Content-Length: #{byte_size(page)}\r\nCache-Control: no-store\r\n",
+      "Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
+      page
+    ])
+
+    close(visitor)
+  end
+
+  defp target(%{line: line}), do: line |> String.split(" ") |> Enum.at(1, "")
+
+  defp target_path(request), do: request |> target() |> String.split("?", parts: 2) |> hd()
+
+  defp target_query(request) do
+    case request |> target() |> String.split("?", parts: 2) do
+      [_, query] when byte_size(query) <= 2_048 -> URI.decode_query(query)
+      _ -> %{}
+    end
+  rescue
+    _ -> %{}
   end
 
   # Two ends of one connection on loopback: one for the tunnel, one this

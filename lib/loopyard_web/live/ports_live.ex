@@ -18,7 +18,14 @@ defmodule LoopyardWeb.PortsLive do
       Agents.subscribe()
     end
 
-    {:ok, socket |> assign(page_title: "Ports", host: "localhost") |> load()}
+    {:ok, socket |> assign(page_title: "Ports", host: "localhost") |> load() |> tick()}
+  end
+
+  # The ports' links carry a ticket good for a few minutes: made again
+  # every two, so one on the page is never close to running out.
+  defp tick(socket) do
+    if connected?(socket), do: Process.send_after(self(), :tick, 120_000)
+    assign(socket, tick: System.os_time(:second))
   end
 
   # A port opens on the host this page was reached at: the same machine
@@ -47,6 +54,7 @@ defmodule LoopyardWeb.PortsLive do
   end
 
   @impl true
+  def handle_info(:tick, socket), do: {:noreply, tick(socket)}
   def handle_info(_changed, socket), do: {:noreply, load(socket)}
 
   @impl true
@@ -64,7 +72,8 @@ defmodule LoopyardWeb.PortsLive do
       <:sub :if={@ports != []}>
         <.note class="pt-minor">
           Each opens an agent's dev server through Loopyard, from wherever this page opens.
-          They are as open as Loopyard itself: whoever can reach this page can reach them.
+          Only people signed in here can open one, or a browser you open it in from here.
+          Its address alone opens nothing.
         </.note>
       </:sub>
       <.empty :if={@ports == []} id="ports-empty" title="No ports open yet">
@@ -121,6 +130,8 @@ defmodule LoopyardWeb.PortsLive do
           agent={@agents[port.agent_id]}
           status={@statuses[port.agent_id] || %{}}
           m={@machines[port.machine_id]}
+          person={@person.id}
+          tick={@tick}
         />
       </.listing>
     </.shell>
@@ -132,6 +143,8 @@ defmodule LoopyardWeb.PortsLive do
   attr :agent, :map, default: nil
   attr :status, :map, required: true
   attr :m, :map, default: nil
+  attr :person, :string, required: true
+  attr :tick, :integer, required: true
 
   # A port in the list of them: its name, which opens its own page, and the
   # port it leads to on its machine; then where it opens from here, what
@@ -167,15 +180,17 @@ defmodule LoopyardWeb.PortsLive do
         <span :if={@away} class={tone_class(:bad)}>Unreachable · </span>Port {@port.port} on its machine
       </:sub>
       <:cell label="Opens at">
-        <a
-          :if={@at}
-          href={@at <> "/"}
-          target="_blank"
-          rel="noopener"
-          class="focus-ring literal block truncate rounded hover:underline"
-        >
-          {URI.parse(@at).authority} ↗
-        </a>
+        <span :if={@at} class="literal block truncate">{URI.parse(@at).authority}</span>
+        <div class="pt-near">
+          <.browser_actions
+            id={"port-#{@port.listen}-browser"}
+            host={@host}
+            listen={@port.listen}
+            person={@person}
+            tick={@tick}
+            public_until={@port.public_until}
+          />
+        </div>
         <span :if={!@at} class={["block truncate", quiet_class()]}>In the Loopyard app</span>
       </:cell>
       <:cell label="Serving">

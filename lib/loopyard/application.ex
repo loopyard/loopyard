@@ -273,6 +273,7 @@ defmodule Loopyard.Application do
           {Registry, keys: :unique, name: Loopyard.Agents.Registry},
           {DynamicSupervisor, name: Loopyard.Agents.Supervisor, strategy: :one_for_one},
           {Registry, keys: :unique, name: Loopyard.Ports.Registry},
+          Loopyard.Ports.Grants,
           Loopyard.Ports,
           Loopyard.SignIn,
           LoopyardWeb.Presence,

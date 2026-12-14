@@ -62,6 +62,7 @@ defmodule LoopyardWeb.AgentLive do
           )
           |> assign(open: Loopyard.Settings.get("open_tools", false))
           |> assign(links: %{}, looking: nil, ports: Ports.for_agent(id))
+          |> port_tick()
           |> summary(view)
           |> stream_configure(:items, dom_id: &dom_id/1)
           |> then(fn socket ->
@@ -419,6 +420,11 @@ defmodule LoopyardWeb.AgentLive do
   # (a dev server's "listening on http://localhost:3000"). While one is going
   # with no address found yet, the end of its output is asked for every few
   # seconds; found, it is a link beside the command.
+  defp port_tick(socket) do
+    if connected?(socket), do: Process.send_after(self(), :port_tick, 120_000)
+    assign(socket, port_tick: System.os_time(:second))
+  end
+
   defp look(socket) do
     missing? =
       Enum.any?(
@@ -488,6 +494,10 @@ defmodule LoopyardWeb.AgentLive do
 
   def handle_info({:accounts, _}, socket),
     do: {:noreply, assign(socket, accounts: Accounts.list())}
+
+  # A port's links carry a ticket good for a few minutes: made again every
+  # two, so one on the page is never close to running out.
+  def handle_info(:port_tick, socket), do: {:noreply, port_tick(socket)}
 
   def handle_info(:look, socket) do
     socket = assign(socket, looking: nil)
@@ -879,6 +889,8 @@ defmodule LoopyardWeb.AgentLive do
         spent={@spent}
         links={@links}
         ports={@ports}
+        person={@person.id}
+        tick={@port_tick}
         origin={@origin}
         watch_url={@watch_url}
         open={@open}
@@ -1012,6 +1024,8 @@ defmodule LoopyardWeb.AgentLive do
           spent={@spent}
           links={@links}
           ports={@ports}
+          person={@person.id}
+          tick={@port_tick}
           origin={@origin}
           watch_url={@watch_url}
           open={@open}
@@ -1338,6 +1352,8 @@ defmodule LoopyardWeb.AgentLive do
         spent={@spent}
         links={@links}
         ports={@ports}
+        person={@person.id}
+        tick={@port_tick}
         origin={@origin}
         watch_url={@watch_url}
         open={@open}
@@ -1740,6 +1756,8 @@ defmodule LoopyardWeb.AgentLive do
   attr :spent, :list, default: []
   attr :links, :map, default: %{}
   attr :ports, :list, default: []
+  attr :person, :string, default: nil, doc: "the reader's id: whom a port's links are for"
+  attr :tick, :integer, default: 0, doc: "when the ports' links were made"
   attr :origin, :string, default: ""
   attr :watch_url, :string, default: nil
   attr :open, :boolean, default: false
@@ -2230,21 +2248,33 @@ defmodule LoopyardWeb.AgentLive do
           </div>
         </div>
         <.rows>
-          <.row
-            :for={port <- @ports}
-            :if={Loopyard.Ports.reach(LoopyardWeb.PortsLive.host(@origin), port.listen)}
-            href={Loopyard.Ports.reach(LoopyardWeb.PortsLive.host(@origin), port.listen) <> "/"}
-            target="_blank"
-            rel="noopener"
-          >
-            <span class={["literal block truncate", tone_class(:live)]}>
-              {URI.parse(Loopyard.Ports.reach(LoopyardWeb.PortsLive.host(@origin), port.listen)).authority}
-            </span>
-            <span class={["block truncate text-meta", quiet_class()]}>
-              {port.name || "Port #{port.port}"} · port {port.port} there
-            </span>
-            <:trail><span aria-hidden="true">↗</span></:trail>
-          </.row>
+          <%= for port <- @ports, host = LoopyardWeb.PortsLive.host(@origin),
+                  at = Loopyard.Ports.reach(host, port.listen) do %>
+            <.row
+              href={Loopyard.Ports.open_link(host, port.listen, @person, @tick) || at <> "/"}
+              target="_blank"
+              rel="noopener"
+            >
+              <span class={["literal block truncate", tone_class(:live)]}>
+                {URI.parse(at).authority}
+              </span>
+              <span class={["block truncate text-meta", quiet_class()]}>
+                {port.name || "Port #{port.port}"} · port {port.port} there
+              </span>
+              <:trail><span aria-hidden="true">↗</span></:trail>
+            </.row>
+            <li :if={@person}>
+              <.browser_actions
+                id={"#{@at}-port-#{port.listen}-browser"}
+                host={host}
+                listen={port.listen}
+                person={@person}
+                tick={@tick}
+                public_until={port[:public_until]}
+                small
+              />
+            </li>
+          <% end %>
         </.rows>
       </.section>
     </div>

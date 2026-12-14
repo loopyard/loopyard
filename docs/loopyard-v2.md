@@ -1481,6 +1481,18 @@ picture is the picture's.
   it (Vite's `allowedHosts`; Rails' `config.hosts` for a name, not for an IP
   address), and a page that links or redirects to `localhost:3000` sends the
   browser there. Nothing is rewritten.
+- **A browser of the person's own gets in to one port by a ticket, then a
+  grant** (`Loopyard.Ports.Grants`): Open in browser carries a ticket good
+  once for five minutes; the port takes it at `/.loopyard/open` and gives
+  that browser a cookie for that port alone, for a day. Anything without a
+  session, a pass, a grant or the port open to anyone gets a bare 404.
+  Grants are tied to the port's registration id, kept in `grants.json` by
+  agent and port, so they outlive Loopyard starting again; they end when
+  the port is closed (by the agent, its process ending, or removal) or
+  sharing is stopped. Whether anyone may open a port is not kept: it is
+  off again after a restart. The app's in-app view of a port is the app's own
+  (`PortBrowser`), and an iPhone's "external" link opens Safari's sheet,
+  not Safari, until the app says otherwise.
 - **The process on a port is what `lsof` saw when it was registered.** A
   server registered before it listens shows "Not known"; one started again
   later keeps the old pid until registered again.

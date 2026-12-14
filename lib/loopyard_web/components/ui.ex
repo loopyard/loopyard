@@ -85,6 +85,78 @@ defmodule LoopyardWeb.UI do
       hover_class()
     ]
 
+  attr :id, :string, required: true
+  attr :host, :string, required: true, doc: "the host this page was reached at"
+  attr :listen, :integer, required: true, doc: "the port, by Loopyard's number"
+  attr :person, :string, required: true, doc: "whom its link is for: the reader's id"
+  attr :tick, :integer, required: true, doc: "when its link was made; a new one makes a new link"
+  attr :public_until, :integer, default: nil
+  attr :small, :boolean, default: false, doc: "under a row, rather than on the port's own page"
+
+  @doc """
+  A port opened in a browser of the person's own (Safari, Firefox) without
+  signing that browser in to Loopyard: a link the app hands to the system's
+  browser, carrying a ticket good once for a few minutes
+  (`Loopyard.Ports.Grants`), and the port's plain address to copy, which
+  opens for nobody without one. Says so when that browser will warn about
+  the certificate, and when the port is open to anyone.
+  """
+  def browser_actions(assigns) do
+    {shared, _} = Loopyard.Ports.shared(assigns.host, assigns.listen) || {nil, nil}
+    {_, cert} = Loopyard.Ports.browser(assigns.host, assigns.listen) || {nil, nil}
+
+    assigns =
+      assign(assigns,
+        open:
+          Loopyard.Ports.browser_link(assigns.host, assigns.listen, assigns.person, assigns.tick),
+        shared: shared,
+        cert: cert
+      )
+
+    ~H"""
+    <div :if={@open} id={@id} class={["space-y-near", @small && "px-mid pb-near"]}>
+      <div class="flex flex-wrap items-center gap-near">
+        <a
+          id={@id <> "-open"}
+          href={@open}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-shell="external"
+          class={[button_class(if(@small, do: :quiet, else: :plain)), "gap-near"]}
+        >
+          <.line_icon name={:browser} class="h-4 w-4" weight="2" /> Open in browser
+        </a>
+        <button
+          :if={@shared}
+          id={@id <> "-copy"}
+          type="button"
+          phx-hook="Copy"
+          data-text={@shared}
+          class={button_class(:quiet)}
+        >
+          Copy link
+        </button>
+      </div>
+      <p :if={@public_until} class={["text-meta", tone_class(:live)]}>
+        Anyone with the link can open it, for {ends_in(@public_until)} more.
+      </p>
+      <p :if={@cert == :own_key} class={["text-meta", quiet_class()]}>
+        Your browser will warn about this address: its certificate is this server's own, which
+        browsers don't know. Web browsers in Remote access gives it one they trust.
+      </p>
+    </div>
+    """
+  end
+
+  # How long something that lasts a day has left: "a day" until it is
+  # plainly less, then hours and minutes.
+  defp ends_in(until) do
+    case until - System.os_time(:second) do
+      s when s > 23 * 3_600 -> "a day"
+      s -> LoopyardWeb.UI.Words.lasting(s)
+    end
+  end
+
   attr :name, :string, required: true
   attr :href, :string, default: nil, doc: "where it opens, when it can be opened"
 
