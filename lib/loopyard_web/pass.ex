@@ -28,6 +28,7 @@ defmodule LoopyardWeb.Pass do
   `plans/staying-connected.md` is the whole account.
   """
   import Plug.Conn
+  require Logger
 
   alias Loopyard.People
 
@@ -72,6 +73,8 @@ defmodule LoopyardWeb.Pass do
           end
 
         nil when conn.method == "GET" and token != nil ->
+          diagnose(conn, token, install)
+
           case People.enter(token, install) do
             {:ok, secret} ->
               # A session of its own, with nothing in it from before.
@@ -86,11 +89,36 @@ defmodule LoopyardWeb.Pass do
           end
 
         nil ->
+          diagnose(conn, token, install)
           conn
       end
     else
+      if Enum.any?(Map.keys(fetch_cookies(conn).cookies), &String.contains?(&1, "loopyard_pass")),
+        do: Logger.warning("pass: #{conn.host} #{conn.request_path}: a pass from what is not taken for the app")
+
       conn
     end
+  end
+
+  # Why an app that is not signed in at this address is or is not let in
+  # by its pass. Names no secret.
+  defp diagnose(conn, token, install) do
+    person = token && People.pass_of(token, install)
+
+    devices =
+      if person, do: Enum.count(People.devices(person.id), &(&1.install == install)), else: 0
+
+    Logger.warning(
+      "pass: #{conn.method} #{conn.scheme}://#{conn.host}#{conn.request_path}: " <>
+        "pass #{if token, do: "sent", else: "not sent"}, " <>
+        "install #{if install, do: "#{install}#{if People.install?(install), do: "", else: " (not an install)"}", else: "not sent"}, " <>
+        "pass #{cond do
+          token == nil -> "-"
+          person -> "known for this install"
+          true -> "UNKNOWN (no pass with this token for this install)"
+        end}, devices with this install: #{devices}, cookies: " <>
+        Enum.join(Map.keys(conn.cookies), " ")
+    )
   end
 
   @doc """
