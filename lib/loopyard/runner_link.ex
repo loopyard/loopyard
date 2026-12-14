@@ -57,13 +57,7 @@ defmodule Loopyard.RunnerLink do
       contract: Loopyard.Wire.Contract,
       router: __MODULE__,
       secret: Machines.local_token(),
-      authenticate: fn hello ->
-        # A runner that was replaced by another comes back only to an
-        # empty seat (`LoopyardRunner.Link`): two would take it in turns.
-        if hello[:rejoin] == true and taken?(machine.id),
-          do: :error,
-          else: {:ok, machine.id, %{machine: machine.id}}
-      end,
+      authenticate: fn hello -> let_in(hello, machine.id) end,
       max_frame: @max_frame,
       max_casts: 50_000,
       max_peers: 4
@@ -73,6 +67,44 @@ defmodule Loopyard.RunnerLink do
       _ -> :ok
     end)
   end
+
+  # Who may take the seat. A run (one start of a runner, `run:` in its
+  # hello) turned away as outdated is not let in again: it would be told
+  # the same, and each time the local runner would be replaced. A runner
+  # coming back after another took its place (`rejoin:`) is let in only to
+  # an empty seat, or to one its own run holds (its own stale connection).
+  defp let_in(hello, id) do
+    run = hello[:run]
+
+    cond do
+      turned_away?(run) -> :error
+      hello[:rejoin] == true and taken?(id) and run != seated(id) -> :error
+      true -> seat(id, run)
+    end
+  end
+
+  defp seat(id, run) do
+    :persistent_term.put({__MODULE__, :seat, id}, run)
+    {:ok, id, %{machine: id, run: run}}
+  end
+
+  defp seated(id), do: :persistent_term.get({__MODULE__, :seat, id}, nil)
+
+  # Kept for as long as this server runs: a run is one process, which is
+  # not updated in place. A runner from before runs (`run: nil`) counts as
+  # one.
+  defp turned_away?(run), do: run in :persistent_term.get({__MODULE__, :turned_away}, [])
+
+  defp turn_away(run) do
+    runs = :persistent_term.get({__MODULE__, :turned_away}, [])
+
+    unless run in runs,
+      do: :persistent_term.put({__MODULE__, :turned_away}, Enum.take([run | runs], 64))
+  end
+
+  @doc false
+  # For tests: forget which runs were turned away.
+  def forget_turned_away, do: :persistent_term.erase({__MODULE__, :turned_away})
 
   defp taken?(id) do
     case listener() do
@@ -109,6 +141,7 @@ defmodule Loopyard.RunnerLink do
       _outdated ->
         # A runner from another version, as over the WebSocket: the one this
         # server started is replaced at once, and the Machines page says why.
+        turn_away(peer.assigns[:run])
         Loopyard.LocalRunner.outdated(machine)
         Machines.turned_away(machine, wire)
         _ = Hermetic.cast(peer.pid, {:unwelcome, Wire.version()})

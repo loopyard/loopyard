@@ -76,6 +76,7 @@ defmodule Loopyard.RunnerLinkRound7Test do
 
   setup do
     start_supervised!(RunnerLink)
+    on_exit(fn -> RunnerLink.forget_turned_away() end)
     machine = Machines.local()
     # The local machine outlives every test: a runner turned away here would
     # leave it "Needs updating" on the Machines page of later tests.

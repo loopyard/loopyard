@@ -38,7 +38,7 @@ defmodule Loopyard.LocalRunner do
     Machines.local()
     # A runner that outlived the last mothership needs a moment to reattach.
     Process.send_after(self(), :check, 3_000)
-    {:ok, %{unattached_since: nil}}
+    {:ok, %{unattached_since: nil, launched: nil}}
   end
 
   @impl true
@@ -61,7 +61,7 @@ defmodule Loopyard.LocalRunner do
 
         true ->
           launch()
-          %{state | unattached_since: now()}
+          %{state | unattached_since: now(), launched: alive()}
       end
 
     # Asked for only now: a launch can take a while (it builds the runner
@@ -72,8 +72,10 @@ defmodule Loopyard.LocalRunner do
 
   # The runner left over from an older Loopyard cannot be talked to. It is
   # ended here; the next look finds none and starts the current one.
+  # Only a runner this server did not start itself: one it started is
+  # from its own build, so whatever was outdated was something else.
   def handle_info(:replace, state) do
-    with pid when is_integer(pid) <- alive() do
+    with pid when is_integer(pid) <- alive(), false <- pid == state.launched do
       Logger.info("local runner #{pid} is from an older version; replacing it")
       System.cmd("kill", [Integer.to_string(pid)], stderr_to_stdout: true)
     end
@@ -84,7 +86,8 @@ defmodule Loopyard.LocalRunner do
   # Without the runner link (a home too long for a socket file), the
   # runner reaches this server over the WebSocket like any other.
   defp socket,
-    do: if(Loopyard.RunnerLink.listening?(), do: ["--socket", Loopyard.RunnerLink.path()], else: [])
+    do:
+      if(Loopyard.RunnerLink.listening?(), do: ["--socket", Loopyard.RunnerLink.path()], else: [])
 
   defp launch do
     machine = Machines.local()

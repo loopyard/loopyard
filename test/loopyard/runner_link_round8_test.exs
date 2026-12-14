@@ -44,6 +44,7 @@ defmodule Loopyard.RunnerLinkRound8Test do
 
   setup do
     start_supervised!(RunnerLink)
+    on_exit(fn -> RunnerLink.forget_turned_away() end)
     machine = Machines.local()
     # The local machine outlives every test: a runner turned away here would
     # leave it "Needs updating" on the Machines page of later tests.
@@ -158,7 +159,6 @@ defmodule Loopyard.RunnerLinkRound8Test do
   # holder's hello (`Hermetic.info(holder).hello`) has the same run; or,
   # once the rejoin connection is up, replace it with a plain
   # `Hermetic.connect` (no `rejoin:`).
-  @tag :red
   @tag timeout: 60_000
   test "a rejoined runner gets back in over its own stale connection", ctx do
     replaced_and_rejoined!(ctx)
@@ -208,7 +208,6 @@ defmodule Loopyard.RunnerLinkRound8Test do
   # a while) so it cannot take the seat again; or don't let a client the
   # server will turn away replace the attached runner at all (decide
   # `:all` in `authenticate:` before Hermetic registers it).
-  @tag :red
   @tag timeout: 60_000
   test "a stray runner from another build does not keep killing the current local runner", ctx do
     # Not started in tests, so loaded here for the trace to take.

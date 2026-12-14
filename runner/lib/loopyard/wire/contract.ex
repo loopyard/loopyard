@@ -25,9 +25,17 @@ defmodule Loopyard.Wire.Contract do
   @port {:integer, min: 0, max: 65_535}
   @conn :integer
 
-  # `rejoin`: a runner coming back after another took its place, which only
-  # an empty seat lets in.
-  hello([machine: {:string, max: 256}, rejoin: {:optional, :boolean}], from: :client)
+  # `run`: one start of a runner, made up when it starts. `rejoin`: a runner
+  # coming back after another took its place, which only an empty seat, or
+  # one its own run holds, lets in.
+  hello(
+    [
+      machine: {:string, max: 256},
+      run: {:optional, {:string, max: 64}},
+      rejoin: {:optional, :boolean}
+    ],
+    from: :client
+  )
 
   # --- mothership to runner ---
 

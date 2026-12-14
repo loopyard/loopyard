@@ -64,6 +64,8 @@ defmodule LoopyardRunner.Link do
       pin: Keyword.get(opts, :pin),
       machine: Keyword.fetch!(opts, :machine),
       socket: Keyword.get(opts, :socket),
+      # This start of the runner, as the server tells runs apart.
+      run: 12 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false),
       peer: nil,
       up: false,
       facts: facts(),
@@ -172,10 +174,8 @@ defmodule LoopyardRunner.Link do
   # `rejoin:` after this runner was replaced: the server lets it in only
   # once the other has gone, and Hermetic keeps asking until then.
   defp dial(state, opts \\ []) do
-    hello =
-      if opts[:rejoin],
-        do: %{machine: state.machine, rejoin: true},
-        else: %{machine: state.machine}
+    hello = %{machine: state.machine, run: state.run}
+    hello = if opts[:rejoin], do: Map.put(hello, :rejoin, true), else: hello
 
     {:ok, peer} =
       Hermetic.connect(
