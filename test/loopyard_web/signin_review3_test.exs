@@ -40,7 +40,10 @@ defmodule LoopyardWeb.SigninReview3Test do
 
   test "over http (this computer) the session cookie has its plain name" do
     conn = get(build_conn(), "/welcome")
-    names = conn |> Plug.Conn.get_resp_header("set-cookie") |> Enum.map(&hd(String.split(&1, "=")))
+
+    names =
+      conn |> Plug.Conn.get_resp_header("set-cookie") |> Enum.map(&hd(String.split(&1, "=")))
+
     assert LoopyardWeb.Session.name(:http) in names
     refute Enum.any?(names, &String.starts_with?(&1, "__Host-loopyard2"))
   end

@@ -754,6 +754,14 @@ defmodule LoopyardWeb.AgentLive do
         Agents.set_auto_approve(socket.assigns.id, auto == "true")
       )
 
+  # Kept as it is typed: a field emptied on the way to a new name is not
+  # a name, and is not kept.
+  def handle_event("rename", %{"name" => name} = params, socket) when is_binary(name) do
+    if String.trim(name) == "",
+      do: {:noreply, socket},
+      else: act(assign(socket, editing: nil), Agents.update(socket.assigns.id, params))
+  end
+
   def handle_event("rename", params, socket),
     do: act(assign(socket, editing: nil), Agents.update(socket.assigns.id, params))
 
@@ -2014,8 +2022,11 @@ defmodule LoopyardWeb.AgentLive do
 
       <.section :if={@at == "panel"} label="Settings">
         <div class={box_class()}>
-          <%!-- The name is changed where it stands: typed over, kept on
-          Enter or on leaving the field. No button beside it. --%>
+          <%!-- The name is changed where it stands: typed over, and kept a
+          moment after the typing stops, on Enter, or on leaving the field.
+          No button beside it. Kept only on leaving, a sheet closed by the
+          app's own Done went with the field still in focus, and the new
+          name with it. --%>
           <form
             id={"rename-" <> @at}
             phx-submit="rename"
@@ -2028,7 +2039,7 @@ defmodule LoopyardWeb.AgentLive do
               id={"name-" <> @at}
               name="name"
               value={@agent.name}
-              phx-debounce="blur"
+              phx-debounce="500"
               autocomplete="off"
               required
               class="focus-ring min-w-0 flex-1 rounded-sm bg-transparent px-minor py-minor text-right"

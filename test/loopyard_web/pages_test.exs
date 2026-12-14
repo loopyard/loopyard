@@ -1623,6 +1623,14 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(chat, "#panel #rename-panel input[name=name]")
     refute has_element?(chat, "#panel #rename-panel button")
 
+    # Kept as it is typed, so a sheet closed with the field still in focus
+    # keeps the new name; emptied on the way, the old one stays.
+    assert has_element?(chat, ~s(#rename-panel input[name=name][phx-debounce="500"]))
+    chat |> form("#rename-panel", %{name: ""}) |> render_change()
+    refute Agents.get(agent.id).name == ""
+    chat |> form("#rename-panel", %{name: "Typed over"}) |> render_change()
+    eventually(fn -> Agents.get(agent.id).name == "Typed over" end, "the name kept as typed")
+
     say(chat, "sent from the window")
     shows(chat, "sent from the window")
     shows(page, "sent from the window")
