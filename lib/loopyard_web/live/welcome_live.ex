@@ -100,7 +100,7 @@ defmodule LoopyardWeb.WelcomeLive do
           {:waiting, digits, asked} ->
             # Its card on Add a device went with its old page: put back,
             # wherever it was shown (by the link it came by, or to the app's).
-            linked? = ask(params["ask"], digits, asked)
+            linked? = ask(digits, asked)
             app(app? and not linked?, digits, asked)
 
             {:ok,
@@ -150,9 +150,16 @@ defmodule LoopyardWeb.WelcomeLive do
   defp connect(socket, ask) do
     %{info: info, app?: app?} = socket.assigns
 
+    # Asked by someone's Add a device link: theirs, wherever they look.
+    info =
+      case asker(ask) do
+        nil -> info
+        person_id -> Map.put(info, :for, person_id)
+      end
+
     case Pairing.request(self(), info, socket.assigns.ticket, socket.assigns.page) do
       {:ok, digits} ->
-        linked? = ask(ask, digits, info)
+        linked? = ask(digits, info)
         app(app? and not linked?, digits, info)
 
         assign(socket,
@@ -193,22 +200,24 @@ defmodule LoopyardWeb.WelcomeLive do
 
   defp open_link(_uri), do: nil
 
-  defp ask(code, digits, info) when is_binary(code) do
+  # Whose Add a device link this page was opened by, if one still asks.
+  defp asker(code) when is_binary(code) do
     case Loopyard.Links.peek(code) do
-      {:ok, %{"kind" => "ask"}} ->
-        Loopyard.broadcast(
-          LoopyardWeb.JoinController.topic(code),
-          {:asking, digits, info, self()}
-        )
-
-        true
-
-      _ ->
-        false
+      {:ok, %{"kind" => "ask", "person_id" => person_id}} -> person_id
+      _ -> nil
     end
   end
 
-  defp ask(_code, _digits, _info), do: false
+  defp asker(_code), do: nil
+
+  # Shown on every Add a device page of the person whose link it came by,
+  # including one opened, or come back, after it asked.
+  defp ask(digits, %{for: person_id} = info) do
+    Loopyard.broadcast(LoopyardWeb.Asking.topic(person_id), {:asking, digits, info, self()})
+    true
+  end
+
+  defp ask(_digits, _info), do: false
 
   # The Loopyard app keeps only an address from the link it opened, so it
   # arrives with no link to ask by. Add a device, open on a signed-in

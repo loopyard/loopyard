@@ -73,10 +73,11 @@ defmodule Loopyard.Pairing do
 
   @doc """
   The devices waiting that came by the Loopyard app (`info.via == :app`),
-  oldest first, as `{digits, info, pid}`: a page opened after they asked
-  shows them all the same.
+  and those that came by `person_id`'s own Add a device link, oldest
+  first, as `{digits, info, pid}`: a page opened after they asked shows
+  them all the same.
   """
-  def from_app, do: GenServer.call(__MODULE__, :from_app)
+  def from_app(person_id \\ nil), do: GenServer.call(__MODULE__, {:from_app, person_id})
 
   @doc "Let the device waiting under `digits` in as `person`. `:ok` or `:error`."
   def allow(digits, %Person{} = person) do
@@ -104,6 +105,9 @@ defmodule Loopyard.Pairing do
     {:ok, %{}}
   end
 
+  # Waiting at once from one address that is not the relay.
+  @most_per_address 10
+
   # Allowed while its page was away: kept for the page coming back.
   @paired_ms 60_000
 
@@ -111,54 +115,51 @@ defmodule Loopyard.Pairing do
   def handle_call({:request, pid, info, ticket, page}, from, state) do
     state = expire(state)
 
-    # The same device asking again after its page went: the same request,
-    # not another. While that page is still open, though, the request
-    # stays with it: a second page with the same ticket (another tab, or
-    # someone holding a copy of the session) gets a request of its own,
-    # with its own code, and can never take the first one's Allow.
-    case ticket && find_ticket(state, ticket) do
-      {digits, %{info: _} = entry} when is_binary(digits) ->
-        if same_page?(entry, page) or away?(entry),
-          do: {:reply, {:ok, digits}, rebind(state, digits, entry, pid, page)},
-          else: request(pid, info, nil, page, from, state)
-
-      _ ->
-        request(pid, info, ticket, page, from, state)
+    # The same page asking again, or the device asking again after its
+    # page went: the same request, not another. While its page is still
+    # open, though, the request stays with it: another page with the same
+    # ticket (another tab, a reload while the old one hangs on, someone
+    # holding a copy of the session) gets a request of its own.
+    case ticket && pick(state, ticket, page) do
+      {digits, entry} -> {:reply, {:ok, digits}, rebind(state, digits, entry, pid, page)}
+      nil -> request(pid, info, ticket, page, from, state)
     end
   end
 
   def handle_call({:resume, ticket, page, pid}, _from, state) do
     state = expire(state)
+    stash = {:paired, ticket, page}
 
-    case find_ticket(state, ticket) do
-      # Allowed while its page was away: for that very page coming back
-      # (`page`, signed into it when it was first served), once. Another
-      # page with the same session, a copy of it included, is not given it.
-      {key, %{code: code, digits: digits} = paired} ->
-        if same_page?(paired, page),
-          do: {:reply, {:paired, code, digits}, Map.delete(state, key)},
-          else: {:reply, :none, state}
+    cond do
+      # Allowed while it was away: for that very page coming back (`page`,
+      # signed into it when it was first served), once. Another page of
+      # the same session, a copy of it included, is not given it.
+      page != nil and is_map_key(state, stash) ->
+        %{code: code, digits: digits} = state[stash]
+        {:reply, {:paired, code, digits}, Map.delete(state, stash)}
 
       # The same page back (its connection dropped and came again: the old
       # one may not have noticed yet), or its page is gone and this one
-      # takes its place. Another page while it is still open is not it.
-      {digits, %{info: _} = entry} ->
-        if same_page?(entry, page) or away?(entry),
-          do: {:reply, {:waiting, digits, entry.info}, rebind(state, digits, entry, pid, page)},
-          else: {:reply, :none, state}
+      # takes its place.
+      found = pick(state, ticket, page) ->
+        {digits, entry} = found
+        {:reply, {:waiting, digits, entry.info}, rebind(state, digits, entry, pid, page)}
 
-      nil ->
+      true ->
         {:reply, :none, state}
     end
   end
 
-  def handle_call(:from_app, _from, state) do
+  def handle_call({:from_app, person_id}, _from, state) do
     state = expire(state)
 
     found =
       state
       |> asking()
-      |> Enum.filter(fn {_digits, entry} -> entry.info[:via] == :app and entry.pid end)
+      |> Enum.filter(fn {_digits, entry} ->
+        (entry.info[:via] == :app or (person_id != nil and entry.info[:for] == person_id)) and
+          entry.pid
+      end)
       |> Enum.sort_by(fn {_digits, entry} -> entry.until end)
       |> Enum.map(fn {digits, entry} -> {digits, entry.info, entry.pid} end)
 
@@ -190,9 +191,9 @@ defmodule Loopyard.Pairing do
 
             # Kept under its ticket, for its own page if that is coming back.
             rest =
-              if entry.ticket,
+              if entry.ticket && entry[:page],
                 do:
-                  Map.put(rest, {:paired, entry.ticket}, %{
+                  Map.put(rest, {:paired, entry.ticket, entry[:page]}, %{
                     code: code,
                     digits: digits,
                     ticket: entry.ticket,
@@ -234,7 +235,14 @@ defmodule Loopyard.Pairing do
     asking = asking(state)
     relayed = Enum.count(asking, fn {_digits, entry} -> entry.info[:ip] == "relay" end)
 
-    if length(asking) >= @most or (info[:ip] == "relay" and relayed >= @most_relayed) do
+    # Nor can one address take them all: a few each.
+    same_ip =
+      Enum.count(asking, fn {_digits, entry} ->
+        info[:ip] not in [nil, "relay"] and entry.info[:ip] == info[:ip]
+      end)
+
+    if length(asking) >= @most or (info[:ip] == "relay" and relayed >= @most_relayed) or
+         same_ip >= @most_per_address do
       {:reply, :busy, state}
     else
       digits = fresh(state)
@@ -253,19 +261,16 @@ defmodule Loopyard.Pairing do
     end
   end
 
-  # The request as `ticket` left it: `{digits, entry}` waiting, or
-  # `{key, %{code: ...}}` allowed while away.
-  defp find_ticket(state, ticket) do
-    case state[{:paired, ticket}] do
-      %{} = paired ->
-        {{:paired, ticket}, paired}
+  # The waiting request of `ticket` that `page` may take: its own, else
+  # one whose page has gone. Never one another open page is showing.
+  defp pick(state, ticket, page) do
+    mine =
+      Enum.filter(asking(state), fn {_digits, entry} ->
+        entry.ticket != nil and Plug.Crypto.secure_compare(entry.ticket, ticket)
+      end)
 
-      nil ->
-        Enum.find(state, fn {_key, entry} ->
-          is_map_key(entry, :info) and entry.ticket != nil and
-            Plug.Crypto.secure_compare(entry.ticket, ticket)
-        end)
-    end
+    Enum.find(mine, fn {_digits, entry} -> same_page?(entry, page) end) ||
+      Enum.find(mine, fn {_digits, entry} -> away?(entry) end)
   end
 
   # A page (again) for a waiting request: told what happens to it.

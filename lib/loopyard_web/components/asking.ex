@@ -18,6 +18,9 @@ defmodule LoopyardWeb.Asking do
   """
   def topic, do: "asking:app"
 
+  @doc "Where requests that came by `person_id`'s own Add a device link are announced."
+  def topic(person_id), do: "asking:for:" <> person_id
+
   @doc """
   How long a code is on the screen, where it is, before its Allow can be
   pressed: long enough to look from one screen to the other.

@@ -52,9 +52,11 @@ defmodule LoopyardWeb.AddDeviceLive do
     socket =
       if connected?(socket) do
         Loopyard.subscribe(Asking.topic())
+        Loopyard.subscribe(Asking.topic(socket.assigns.person.id))
         Loopyard.Remote.subscribe()
 
-        Enum.reduce(Pairing.from_app(), socket, fn {digits, info, pid}, socket ->
+        Enum.reduce(Pairing.from_app(socket.assigns.person.id), socket, fn {digits, info, pid},
+                                                                           socket ->
           listed(socket, digits, info, pid)
         end)
       else

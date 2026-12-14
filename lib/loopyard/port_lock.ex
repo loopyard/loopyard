@@ -15,8 +15,8 @@ defmodule Loopyard.PortLock do
   listens, and the second is refused. A server on the other family
   already listens at that address itself, so it is refused all the same.
 
-  Where this machine has no IPv6 loopback, a socket file in the shared
-  temporary folder stands in.
+  A server on every IPv6 address, and any machine with no IPv6 loopback,
+  holds a socket file in the temporary folder instead.
   """
 
   @ipv6_loopback {0, 0, 0, 0, 0, 0, 0, 1}
@@ -90,6 +90,12 @@ defmodule Loopyard.PortLock do
         close(socket)
     end
   end
+
+  # A server on every IPv6 address is on every IPv4 one too on Linux (dual
+  # stack), where it would clash with a lock at 127.0.0.1: a socket file
+  # holds its port instead. A server on IPv4 still cannot start beside it,
+  # since its own loopback listener is refused by this one's.
+  defp claim(port, {0, 0, 0, 0, 0, 0, 0, 0}), do: claim_file(port)
 
   defp claim(port, ip) when tuple_size(ip) == 8 do
     case :gen_tcp.listen(port, [:inet, ip: {127, 0, 0, 1}, reuseaddr: false, backlog: 1]) do
