@@ -237,8 +237,12 @@ defmodule Loopyard.Application do
       # A proxy in front passes its own name on; plain http answers to it
       # too (`LoopyardWeb.Hosts`).
       with url when is_binary(url) <- opts[:url],
-           %URI{host: host} when is_binary(host) <- URI.parse(url),
-           do: Application.put_env(:loopyard, :hosts, [String.downcase(host)])
+           %URI{host: host, scheme: scheme} when is_binary(host) <- URI.parse(url) do
+        Application.put_env(:loopyard, :hosts, [String.downcase(host)])
+        # What it passes on is https where the browser is (`LoopyardWeb.Hosts.proxied/2`).
+        if scheme == "https",
+          do: Application.put_env(:loopyard, :https_hosts, [String.downcase(host)])
+      end
 
       with text when is_binary(text) <- opts[:ports],
            {:ok, range} <- CLI.ports(text),

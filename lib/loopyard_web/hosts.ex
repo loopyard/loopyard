@@ -40,6 +40,23 @@ defmodule LoopyardWeb.Hosts do
 
   def call(conn, _opts), do: conn
 
+  @doc """
+  A request the proxy `--url` names passed on over plain http, when that
+  address is https: taken as the https it was where the browser is. Its
+  cookies are then the https ones (`__Host-`, `LoopyardWeb.Session`), as
+  its page's live socket (`/live/secure`, chosen by the page's own
+  `https:`) expects. Plain http is loopback only, so only the proxy on
+  this machine (or Fly's, through a forwarder) reaches it this way.
+  """
+  def proxied(%Plug.Conn{scheme: :http, host: host} = conn, _opts) do
+    if is_binary(host) and
+         String.downcase(host) in Application.get_env(:loopyard, :https_hosts, []),
+       do: %{conn | scheme: :https, port: 443},
+       else: conn
+  end
+
+  def proxied(conn, _opts), do: conn
+
   @doc "Whether `host` can only mean this machine (or the proxy `--url` names)."
   def allowed?(host) when is_binary(host) do
     host = host |> String.downcase() |> String.trim_trailing(".")
