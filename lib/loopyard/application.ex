@@ -284,6 +284,9 @@ defmodule Loopyard.Application do
       with {:ok, pid} <-
              Supervisor.start_link(children, strategy: :rest_for_one, name: Loopyard.Supervisor) do
         if commanded?, do: announce(ip, port, opts)
+        # The parsers code is most often in, ready before the first page
+        # with code on it (a test server has no need of them).
+        if commanded?, do: Loopyard.Code.warm()
         {:ok, pid}
       end
     else

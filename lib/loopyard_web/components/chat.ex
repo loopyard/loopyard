@@ -6,7 +6,7 @@ defmodule LoopyardWeb.Chat do
   """
   use LoopyardWeb, :html
 
-  alias LoopyardWeb.Chat.{Stack, Tools}
+  alias LoopyardWeb.Chat.{Book, Stack, Tools}
 
   attr :id, :string, required: true
   attr :items, :any, required: true, doc: "a LiveView stream of items"
@@ -15,12 +15,12 @@ defmodule LoopyardWeb.Chat do
   attr :accounts, :list, default: []
   attr :open, :boolean, default: false, doc: "show what each tool was given and gave back"
   attr :link, :boolean, default: false, doc: "each message and command links to itself"
-  attr :there, :any, default: nil, doc: "where the agent's localhost is: see `Markdown.to_html/2`"
 
-  attr :step, :string,
-    default: nil,
-    doc:
-      "how the native app opens a step's page (`data-shell`): `sheet` from the agent, as its Running now does; nothing from inside a step, which is a sheet already and opens the next in its place"
+  attr :book, :boolean,
+    default: false,
+    doc: "written out to be read (`Chat.Book`): every step drawn whole, nothing folded or boxed"
+
+  attr :there, :any, default: nil, doc: "where the agent's localhost is: see `Markdown.to_html/2`"
 
   attr :pictures, :string,
     default: nil,
@@ -32,7 +32,7 @@ defmodule LoopyardWeb.Chat do
   @doc "A run of items, newest last, kept up to date in place."
   def items(assigns) do
     ~H"""
-    <div id={@id} phx-update="stream" class="space-y-mid">
+    <div id={@id} phx-update="stream" class="space-y-mid" data-book-list={@book && ""}>
       <p
         id={@id <> "-empty"}
         class={["hidden text-body only:block", quiet_class()]}
@@ -55,8 +55,8 @@ defmodule LoopyardWeb.Chat do
           watching={@watching}
           accounts={@accounts}
           open={@open}
+          book={@book}
           there={@there}
-          step={@step}
           pictures={@pictures}
           at={@link && "#{@base}/items/#{String.replace_prefix(dom_id, "i-", "")}"}
         />
@@ -157,9 +157,9 @@ defmodule LoopyardWeb.Chat do
   attr :watching, :boolean, default: false
   attr :accounts, :list, default: []
   attr :open, :boolean, default: false
+  attr :book, :boolean, default: false, doc: "written out to be read: see `items/1`"
   attr :at, :any, default: nil, doc: "this item's own address, when it is to link to itself"
   attr :there, :any, default: nil, doc: "where the agent's localhost is: see `Markdown.to_html/2`"
-  attr :step, :string, default: nil, doc: "how the native app opens a step's page"
 
   attr :pictures, :string,
     default: nil,
@@ -219,6 +219,16 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
+  # Written out to be read, a thought is said, quietly, where it was had.
+  def item(%{item: %{kind: :thinking}, book: true} = assigns) do
+    ~H"""
+    <p
+      class={["whitespace-pre-wrap break-words text-meta", quiet_class(), nested(@item)]}
+      phx-no-format
+    >{@item.text}</p>
+    """
+  end
+
   def item(%{item: %{kind: :thinking}} = assigns) do
     ~H"""
     <details class={["text-meta", quiet_class(), nested(@item)]}>
@@ -254,8 +264,6 @@ defmodule LoopyardWeb.Chat do
         live={Stack.status(@item) == :running}
         tone={stack_tone(Stack.status(@item))}
         to={@to}
-        patch
-        shell="window"
       >
         <span class={["min-w-0 truncate", quiet_class()]}>{Stack.summary(@item)}</span>
       </.step_row>
@@ -266,14 +274,18 @@ defmodule LoopyardWeb.Chat do
       pictures after them are never moved as they do. --%>
       <div id={dom_id(@item) <> "-going"}>
         <div :for={step <- @running} id={"now-#{step.id}"} class="shows-late">
-          <.step_row icon={kind_icon(step.name)} live>
+          <.step_row
+            icon={kind_icon(step.name)}
+            live
+            to={@to && "#{@base}/items/#{String.replace_prefix(dom_id(step), "i-", "")}"}
+          >
             <span class="flex-none font-medium">{step.name}</span>
             <span class={["min-w-0 flex-1 truncate", quiet_class(), step.literal && "literal"]}>
               {step.gist}
             </span>
           </.step_row>
         </div>
-        <.task_row :for={step <- @tasks} id={step.id} task={step.task} base={@base} shell={@step} />
+        <.task_row :for={step <- @tasks} id={step.id} task={step.task} base={@base} />
       </div>
       <%!-- What the steps made, together: one grid, not a picture a step. --%>
       <.images
@@ -282,6 +294,23 @@ defmodule LoopyardWeb.Chat do
         base={@base}
         shell={@pictures}
       />
+    </div>
+    """
+  end
+
+  # Written out to be read: the step itself, unboxed (`Chat.Book`), then the
+  # way into a sub-agent or a command left running, and what it made.
+  def item(%{item: %{kind: :tool}, book: true} = assigns) do
+    ~H"""
+    <div class={nested(@item)}>
+      <Book.tool item={@item} />
+      <.task_row
+        :if={@item.task && @item.task[:shown] != false}
+        id={@item.id}
+        task={@item.task}
+        base={@base}
+      />
+      <.images id={dom_id(@item) <> "-pictures"} images={@item.images} base={@base} shell={@pictures} />
     </div>
     """
   end
@@ -323,7 +352,6 @@ defmodule LoopyardWeb.Chat do
         id={@item.id}
         task={@item.task}
         base={@base}
-        shell={@step}
       />
       <.images id={dom_id(@item) <> "-pictures"} images={@item.images} base={@base} shell={@pictures} />
     </div>
@@ -704,21 +732,25 @@ defmodule LoopyardWeb.Chat do
   attr :icon, :atom, required: true
   attr :live, :boolean, default: false
   attr :tone, :atom, default: nil
-  attr :to, :string, default: nil
-  attr :patch, :boolean, default: false, doc: "the link changes this page's address only"
-  attr :shell, :string, default: nil
+  attr :to, :string, default: nil, doc: "its own page, opened in a window of its own"
   attr :id, :string, default: nil
   slot :inner_block, required: true
   slot :trail
 
+  # With somewhere to go, a row is a way out to a window of its own, to watch
+  # it work: the app opens a window on a Mac, a sheet on a phone or an iPad
+  # (`data-shell="window"`); a browser a tab (`target`), as a web page opens
+  # anything meant to stand beside it. Every such row ends in the same
+  # sign, grey at rest and lit under the pointer.
   defp step_row(assigns) do
     ~H"""
-    <.link
+    <a
       :if={@to}
       id={@id}
-      navigate={!@patch && @to}
-      patch={@patch && @to}
-      data-shell={@shell}
+      href={@to}
+      target="_blank"
+      data-shell="window"
+      data-popout
       title="Open in a window of its own"
       class={[
         "focus-ring group -mx-near flex min-h-9 items-center gap-near rounded-lg px-near text-meta",
@@ -727,20 +759,11 @@ defmodule LoopyardWeb.Chat do
     >
       <.step_icon name={@icon} live={@live} tone={@tone} />
       {render_slot(@inner_block)}
-      <%!-- What a press does, shown only under the pointer: it opens in a
-      window of its own. --%>
       <span class="ml-auto flex flex-none items-center gap-near pl-near">
         {render_slot(@trail)}
-        <LoopyardWeb.UI.Display.line_icon
-          name={:window}
-          class={[
-            "h-4 w-4 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100",
-            tone_class(:live)
-          ]}
-          weight="2"
-        />
+        <.popout_sign />
       </span>
-    </.link>
+    </a>
     <div :if={!@to} id={@id} class="flex min-h-9 items-center gap-near text-meta">
       <.step_icon name={@icon} live={@live} tone={@tone} />
       {render_slot(@inner_block)}
@@ -770,7 +793,6 @@ defmodule LoopyardWeb.Chat do
   attr :id, :string, required: true
   attr :task, :map, required: true
   attr :base, :string, required: true
-  attr :shell, :string, default: nil
 
   # A sub-agent or a command left running: what it is, and while it runs
   # how long it has been at it, ticking; then the way in.
@@ -785,7 +807,6 @@ defmodule LoopyardWeb.Chat do
       live={@running}
       tone={@tone in [:bad] && :bad}
       to={"#{@base}/tasks/#{String.replace_prefix(@id, "t:", "")}"}
-      shell={@shell}
     >
       <span class="min-w-0 truncate">{@task[:summary] || @task[:description] || task_kind(@task)}</span>
       <span class={["flex-none max-md:hidden", quiet_class()]}>{task_kind(@task)}</span>

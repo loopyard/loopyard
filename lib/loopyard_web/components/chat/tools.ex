@@ -63,6 +63,7 @@ defmodule LoopyardWeb.Chat.Tools do
   # --- the body, by tool ---
 
   attr :item, :map, required: true
+  attr :flush, :boolean, default: false, doc: "on the page's own edge, with no frame around it"
 
   @doc "What a tool was given and gave back, drawn for that tool."
   def body(%{item: %{name: "Bash", input: %{"command" => command}}} = assigns)
@@ -102,7 +103,7 @@ defmodule LoopyardWeb.Chat.Tools do
       )
 
     ~H"""
-    <.panel>
+    <.panel flush={@flush}>
       <.web_link url={@url} />
       <p :if={@prompt} class={["whitespace-pre-wrap break-words", soft_class()]}>{@prompt}</p>
       <.out value={@out} status={@item.status} words />
@@ -120,7 +121,7 @@ defmodule LoopyardWeb.Chat.Tools do
       )
 
     ~H"""
-    <.panel>
+    <.panel flush={@flush}>
       <p class="break-words">
         {@query}<span
           :if={is_list(@domains) and @domains != []}
@@ -142,7 +143,7 @@ defmodule LoopyardWeb.Chat.Tools do
       )
 
     ~H"""
-    <.panel>
+    <.panel flush={@flush}>
       <.path path={@path} note={@range} />
       <.out value={@out} status={@item.status} class="[tab-size:4]" />
     </.panel>
@@ -159,7 +160,7 @@ defmodule LoopyardWeb.Chat.Tools do
       )
 
     ~H"""
-    <.panel>
+    <.panel flush={@flush}>
       <.path :if={@path} path={@path} note={@content && lines(@content)} />
       <div :if={@edits != []} class="literal max-h-96 space-y-near overflow-y-auto">
         <div :for={{old, new} <- @edits}>
@@ -189,7 +190,7 @@ defmodule LoopyardWeb.Chat.Tools do
       )
 
     ~H"""
-    <.panel>
+    <.panel flush={@flush}>
       <p class="literal break-all">
         {@pattern}<span :if={@where} class={quiet_class()}> in {@where}</span><span
           :if={@glob}
@@ -211,7 +212,7 @@ defmodule LoopyardWeb.Chat.Tools do
       )
 
     ~H"""
-    <.panel>
+    <.panel flush={@flush}>
       <p :if={@type} class="placard">{@type}</p>
       <p
         :if={@prompt}
@@ -239,7 +240,7 @@ defmodule LoopyardWeb.Chat.Tools do
           )
 
         ~H"""
-        <.panel>
+        <.panel flush={@flush}>
           <ul class="space-y-minor">
             <li :for={{text, state} <- @todos} class="flex min-w-0 items-baseline gap-near">
               <span class={["w-4 flex-none text-center", todo_tone(state)]} aria-label={state}>
@@ -271,7 +272,7 @@ defmodule LoopyardWeb.Chat.Tools do
       )
 
     ~H"""
-    <.panel>
+    <.panel flush={@flush}>
       <dl :if={@pairs != []} class="grid grid-cols-pairs items-baseline gap-x-mid gap-y-minor">
         <%= for {key, value, literal} <- @pairs do %>
           <dt class={["break-words", quiet_class()]}>{key}</dt>
@@ -313,13 +314,15 @@ defmodule LoopyardWeb.Chat.Tools do
   end
 
   attr :class, :any, default: nil
+  attr :flush, :boolean, default: false
   slot :inner_block, required: true
 
   # The inside of the frame, the same for every tool: on the frame's own fill,
-  # never a box of its own, on the line's left edge.
+  # never a box of its own, on the line's left edge. Flush, on a page that
+  # reads it (`Chat.Book`), with no frame: on the page's own edge.
   defp panel(assigns) do
     ~H"""
-    <div class={["min-w-0 space-y-near px-mid pb-mid text-meta", @class]}>
+    <div class={["min-w-0 space-y-near text-meta", !@flush && "px-mid pb-mid", @class]}>
       {render_slot(@inner_block)}
     </div>
     """
@@ -427,7 +430,8 @@ defmodule LoopyardWeb.Chat.Tools do
     if total == 0, do: 0, else: strange / total
   end
 
-  defp binary_line({:binary, bytes}), do: "Binary, not shown (#{size(bytes)} came back)"
+  @doc "What is said in place of output that is not text."
+  def binary_line({:binary, bytes}), do: "Binary, not shown (#{size(bytes)} came back)"
 
   defp size(bytes) when bytes >= 1_048_576, do: "#{Float.round(bytes / 1_048_576, 1)} MB"
   defp size(bytes) when bytes >= 1024, do: "#{div(bytes, 1024)} KB"
@@ -451,7 +455,8 @@ defmodule LoopyardWeb.Chat.Tools do
 
   defp string(_, _), do: nil
 
-  defp range(input) do
+  @doc "Which lines of a file a Read asked for, in words, or nil for all of it."
+  def range(input) do
     case {input["offset"], input["limit"]} do
       {from, count} when is_integer(from) and is_integer(count) ->
         "lines #{from}–#{from + count - 1}"

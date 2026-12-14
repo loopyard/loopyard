@@ -109,7 +109,7 @@ defmodule LoopyardWeb.Router do
       live "/agents/:id/process", ProcessLive, :show
       live "/agents/:id/files", FilesLive, :show
       live "/agents/:id/items/:item", ItemLive, :show
-      live "/agents/:id/turns/:item", AgentLive, :turn
+      live "/agents/:id/turns/:item", TurnLive, :show
       live "/agents/:id/pictures/:sha", AgentLive, :picture
       live "/agents/:id/attach", AttachLive, :show
       live "/agents/:id/model", ModelLive, :show

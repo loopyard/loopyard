@@ -58,6 +58,25 @@ native panes with a web view each. Safe because the columns show only at
 plans/hyperkit-seam.md for the cleaner signal. A browser still gets the
 columns.
 
+## Pop-outs (a turn, a step, a command, a sub-agent)
+
+- Every row that opens one is a link with `data-shell="window"`,
+  `target="_blank"` and `UI.popout_sign/1`: a window of its own on the Mac, a
+  sheet on a phone and an iPad, a tab in a browser. Never `sheet` for these
+  (that one is attached to the window), and never a bare `_blank` (the app
+  pushes it in the pane).
+- A pop-out page draws no rail. A page that declares a sidebar opens split on
+  the Mac. Hyperkit 0.36.5 opens a `window` page alone, never from the
+  remembered sidebar, so nothing folds after it shows.
+- The page is `TurnLive`, `TaskLive` or `ItemLive` with `items ... book`
+  (`Chat.Book`): every step written out, nothing folded or boxed. It follows
+  the end like the chat (`focus` with `follow`, the Scroll hook). With no
+  message box, the "Go to the latest" button sits past the text's right edge
+  when the window is wide, and centred when it is narrow (`.to-latest`).
+- Inside a `whitespace-pre*` block, every line is its own element and nothing
+  sits between them; text goes on the tag's line (`phx-no-format`).
+  Otherwise the page's own indenting shows in the block.
+
 ## The turn bar (`waiting/1` in agent_live.ex)
 
 - `busy` = Claude's turn is going **or** a sub-agent/background command is

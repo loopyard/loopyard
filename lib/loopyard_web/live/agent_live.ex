@@ -66,13 +66,14 @@ defmodule LoopyardWeb.AgentLive do
           |> summary(view)
           |> stream_configure(:items, dom_id: &dom_id/1)
           |> then(fn socket ->
-            # The app opens a turn or a picture as a sheet: a page of its own
-            # that shows only that. The conversation it would lie over is not
+            # The app opens a picture as a window or a sheet of its own that
+            # shows only that. The conversation it would lie over is not
             # drawn there, only counted, until the page is led somewhere else.
+            # (A turn has a page of its own, `TurnLive`.)
             # The right column alone (`:side`) draws no conversation at all.
             alone =
               socket.assigns.live_action == :side or
-                (socket.assigns.live_action in [:turn, :picture] and
+                (socket.assigns.live_action == :picture and
                    LoopyardWeb.Shell.app?(socket))
 
             socket
@@ -138,7 +139,7 @@ defmodule LoopyardWeb.AgentLive do
     # render: a stream drawn again keeps what was put in it before.)
     socket =
       cond do
-        socket.assigns.alone and socket.assigns.live_action not in [:turn, :picture, :side] ->
+        socket.assigns.alone and socket.assigns.live_action not in [:picture, :side] ->
           items = Agents.view(socket.assigns.id).items
           socket |> assign(alone: false) |> tail(items, opening(items, at))
 
@@ -153,70 +154,35 @@ defmodule LoopyardWeb.AgentLive do
           socket
       end
 
-    # A turn or a picture opened at its own address (`/agents/:id/turns/:item`,
-    # where the item is any one in the turn; `/agents/:id/pictures/:sha`):
-    # it, among what happened before and after.
+    # A picture opened at its own address (`/agents/:id/pictures/:sha`), in
+    # the app: it alone.
     socket =
       assign(socket,
         look:
-          case socket.assigns.live_action do
-            :turn -> look(socket.assigns.id, {:turn, params["item"]})
-            :picture -> look(socket.assigns.id, {:picture, params["sha"]})
-            _ -> nil
-          end
+          if(socket.assigns.live_action == :picture,
+            do: look(socket.assigns.id, {:picture, params["sha"]})
+          )
       )
 
     {:noreply, if(at, do: push_event(socket, "at", %{id: at}), else: socket)}
   end
 
-  # A turn (a person's message and all that followed it, up to the next) or
-  # a picture, at its own address: a page that shows it alone.
-  defp look(id, {kind, key} = at) when is_binary(key) do
-    slides =
-      Agents.view(id).items
-      |> Enum.reject(&(&1[:waiting] || &1[:gone]))
-      |> Enum.chunk_while([], &turn_chunk/2, fn
-        [] -> {:cont, []}
-        turn -> {:cont, Enum.reverse(turn), []}
-      end)
-      |> Enum.flat_map(&slides/1)
-
-    # The newest turn is the one still going while the agent works.
-    newest = slides |> Enum.filter(&(&1.kind == :turn)) |> List.last()
-
-    slide =
-      Enum.find(slides, fn
-        %{kind: :turn, keys: keys} -> kind == :turn and key in keys
-        %{kind: :picture, sha: sha} -> kind == :picture and sha == key
+  # A picture, at its own address: a page that shows it alone, when it is
+  # one the conversation has.
+  defp look(id, {:picture, sha} = at) when is_binary(sha) do
+    seen? =
+      Enum.any?(Agents.view(id).items, fn item ->
+        Enum.any?(item[:images] || [], &(&1.sha == sha))
       end)
 
-    slide && %{at: at, here: slide.id, slides: [Map.put(slide, :newest, slide == newest)]}
+    seen? && %{at: at, here: "p-" <> sha, slides: [%{kind: :picture, id: "p-" <> sha, sha: sha}]}
   end
 
   defp look(_id, _at), do: nil
 
-  defp turn_chunk(%{kind: :user} = item, []), do: {:cont, [item]}
-  defp turn_chunk(%{kind: :user} = item, turn), do: {:cont, Enum.reverse(turn), [item]}
-  defp turn_chunk(item, turn), do: {:cont, [item | turn]}
-
-  defp slides([first | rest] = turn) do
-    {sent, made} = if first.kind == :user, do: {[first], rest}, else: {[], turn}
-    keys = Enum.map(turn, &key/1)
-
-    pictures(sent) ++
-      [%{kind: :turn, id: "t-" <> hd(keys), keys: keys, items: turn}] ++ pictures(made)
-  end
-
-  defp pictures(items) do
-    for item <- items, image <- item[:images] || [] do
-      %{kind: :picture, id: "p-" <> image.sha, sha: image.sha}
-    end
-  end
+  defp slide_path(id, %{kind: :picture, sha: sha}), do: ~p"/agents/#{id}/pictures/#{sha}"
 
   defp key(item), do: String.replace_prefix(dom_id(item), "i-", "")
-
-  defp slide_path(id, %{kind: :turn, keys: [key | _]}), do: ~p"/agents/#{id}/turns/#{key}"
-  defp slide_path(id, %{kind: :picture, sha: sha}), do: ~p"/agents/#{id}/pictures/#{sha}"
 
   # The conversation moved while it is open: it is read again.
   defp look_changed(%{assigns: %{look: %{at: at} = look}} = socket),
@@ -933,7 +899,7 @@ defmodule LoopyardWeb.AgentLive do
       me={assigns[:person]}
       current={@id}
       add_label="New agent"
-      present={@live_action in [:turn, :picture] && "sheet"}
+      present={@live_action == :picture && "sheet"}
       side_pane={~p"/agents/#{@id}/side"}
       drop={!@alone && @uploads.files.ref}
       back={
@@ -945,11 +911,11 @@ defmodule LoopyardWeb.AgentLive do
         end
       }
       back_label={if @live_action == :chat, do: "Open in Loopyard", else: "Agents"}
-      title={if @live_action in [:turn, :picture], do: "What happened", else: @agent.name}
-      facts={@live_action not in [:turn, :picture] && elem(status_words(@status), 0)}
+      title={if @live_action == :picture, do: "What happened", else: @agent.name}
+      facts={@live_action != :picture && elem(status_words(@status), 0)}
       flash={@flash}
     >
-      <:mark :if={@live_action not in [:turn, :picture]}>
+      <:mark :if={@live_action != :picture}>
         <% {word, tone} = status_words(@status) %>
         <.agent_mark tone={tone} label={word} />
       </:mark>
@@ -981,7 +947,7 @@ defmodule LoopyardWeb.AgentLive do
           data-shell-label="Open in browser"
         ></button>
         <button
-          :if={@live_action not in [:turn, :picture]}
+          :if={@live_action != :picture}
           type="button"
           id="settings-open"
           phx-click="panel"
@@ -1032,77 +998,32 @@ defmodule LoopyardWeb.AgentLive do
         </div>
       </:cover>
       <:detail :if={@look}>
-        <%!-- In the app this is a sheet, whose bar names it and closes it. --%>
-        <.sheet_head
-          :if={not @alone}
-          id="close-turn"
-          title="What happened"
-          close={~p"/agents/#{@id}"}
-          patch
-          level="h2"
-          chrome="detail"
-        >
-          <.share
-            :if={@live_action == :picture}
-            id="share-picture"
-            agent={@id}
-            sha={elem(@look.at, 1)}
-          />
-        </.sheet_head>
+        <%!-- The app's window (a sheet on a phone) on one picture, whose bar
+        names it and closes it. A browser is shown the picture file. --%>
         <div id="look" class="flex min-h-0 flex-1 flex-col">
           <section
             :for={slide <- @look.slides}
             id={slide.id}
             data-slide={slide.kind}
-            phx-hook={slide.kind == :turn && "Tail"}
-            data-live={
-              slide.kind == :turn && slide.newest && @status[:phase] in [:working, :starting]
-            }
             class="min-h-0 w-full flex-1 overflow-y-auto overscroll-y-contain"
           >
-            <%!-- A page of its own, at an address that stays: shared as a
-            link, or opened in the browser. --%>
+            <%!-- A page of its own, at an address that stays: shared as the
+            file, or opened in the browser. --%>
             <.link_to_share
               id={"share-" <> slide.id}
               url={@origin <> slide_path(@id, slide)}
               app={@alone}
-              picture={slide.kind == :picture && ~p"/agents/#{@id}/artifacts/#{slide.sha}"}
+              picture={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
             />
             <%!-- A picture alone, to look at: pinched larger and dragged about
             (`data-zoom`). Its size is its layout, so moving over it is the
             browser's own scrolling. --%>
-            <div
-              :if={slide.kind == :picture}
-              data-zoom
-              class="flex h-full touch-pan-x touch-pan-y overflow-auto p-mid"
-            >
+            <div data-zoom class="flex h-full touch-pan-x touch-pan-y overflow-auto p-mid">
               <img
                 src={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
                 alt="Image from the conversation"
                 class="m-auto max-h-full max-w-full rounded-lg object-contain ring-1 ring-black/10 dark:ring-white/10"
               />
-            </div>
-            <%!-- Every step, drawn as itself. Ids differ from the conversation's,
-            which holds the same items stacked. --%>
-            <div
-              :if={slide.kind == :turn}
-              id={slide.id == @look.here && "turn"}
-              class={[
-                "mx-auto w-full max-w-3xl space-y-mid px-major pb-major",
-                if(@alone, do: "pt-mid", else: "pt-minor")
-              ]}
-            >
-              <div :for={item <- slide.items} id={"turn-" <> dom_id(item)} data-kind={item.kind}>
-                <.item
-                  item={item}
-                  base={~p"/agents/#{@id}"}
-                  accounts={@accounts}
-                  there={there(@origin, @ports)}
-                  pictures={@pictures}
-                  at={~p"/agents/#{@id}/items/#{key(item)}"}
-                  scope="turn"
-                />
-              </div>
             </div>
           </section>
         </div>
@@ -1139,7 +1060,6 @@ defmodule LoopyardWeb.AgentLive do
         items={@streams.items}
         base={~p"/agents/#{@id}"}
         link
-        step="window"
         pictures={@pictures}
         accounts={@accounts}
         open={@open}
@@ -2366,15 +2286,19 @@ defmodule LoopyardWeb.AgentLive do
 
   # One thing running now, as a line: what kind it is drawn at its head (a
   # sub-agent as the mark, a command as a prompt), what the agent said it
-  # was for, and the way in to watch it. Under it, the address it serves.
+  # was for, and the way in to watch it: a window of its own, as from its row
+  # in the conversation (`Chat.step_row`), with the same sign. Under it, the
+  # address it serves.
   defp going_row(assigns) do
     ~H"""
-    <.link
-      navigate={~p"/agents/#{@id}/tasks/#{@task.tool}"}
-      data-shell="sheet"
+    <a
+      href={~p"/agents/#{@id}/tasks/#{@task.tool}"}
+      target="_blank"
+      data-shell="window"
       data-going
+      title="Open in a window of its own"
       class={[
-        "focus-ring flex min-h-11 items-center gap-mid px-mid py-minor text-meta",
+        "focus-ring group flex min-h-11 items-center gap-mid px-mid py-minor text-meta",
         hover_class()
       ]}
     >
@@ -2396,8 +2320,8 @@ defmodule LoopyardWeb.AgentLive do
         <.line_icon name={:terminal} class={["h-4 w-4 flex-none", quiet_class()]} weight="2.16" />
       </span>
       <span class="min-w-0 flex-1 truncate">{@task.description}</span>
-      <span aria-hidden="true" class={faint_class()}>›</span>
-    </.link>
+      <.popout_sign />
+    </a>
     <a
       :if={@links[@task.tool]}
       href={link_to(@origin, @links[@task.tool])}
@@ -2538,37 +2462,12 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   attr :id, :string, required: true
-  attr :agent, :string, required: true
-
-  attr :sha, :string,
-    required: true,
-    doc: "the picture opened; the page points it at the one in view"
-
-  attr :rest, :global
-
-  # A picture is shared by a link that downloads it, as a link does: a browser
-  # keeps the file, and the app opens the system's share sheet with it.
-  defp share(assigns) do
-    ~H"""
-    <.icon_link
-      id={@id}
-      href={~p"/agents/#{@agent}/artifacts/#{@sha}"}
-      download={"loopyard-" <> String.slice(@sha, 0, 8)}
-      data-share
-      label="Share"
-      icon={:share}
-      {@rest}
-    />
-    """
-  end
-
-  attr :id, :string, required: true
   attr :url, :string, required: true
   attr :app, :boolean, default: false
   attr :picture, :any, default: false
 
-  # A turn or a picture at its own address: the link, to the system's share
-  # sheet, and in the app the way to the browser. In the app these are not
+  # A picture at its own address: the link, to the system's share sheet,
+  # and in the app the way to the browser. In the app these are not
   # seen: its toolbar's Share and browser buttons click the ones of the slide
   # in view (app.js), and a picture is shared as the file itself.
   defp link_to_share(assigns) do

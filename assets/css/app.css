@@ -2,6 +2,7 @@
 @import "tailwindcss/components";
 @import "tailwindcss/utilities";
 @import "../../packages/brand/assets/brand.css";
+@import "./code.css";
 
 /* THE TYPE SCALE'S ACTUAL SIZES — the one place they live.
  *
@@ -454,10 +455,30 @@ html.shell-pane-sidebar main { display: none !important; }
 [data-away] ~ :has([data-dropbox]) [data-bottom]:not([data-box-down]) { display: none; }
 [data-away] ~ * [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) [data-box-down] { display: inline-flex; }
 [data-away] ~ * [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) button[type="submit"] { display: none; }
+/* Something new came in below while away: the way down says so, "New ↓",
+ * wherever it stands (in the box, or over the end of a page with no box). */
 [data-fresh-label] { display: none; }
-[data-away][data-fresh] ~ * [data-box-down] { width: auto; padding-inline: 0.85rem 0.95rem; }
-[data-away][data-fresh] ~ * [data-box-down] [data-fresh-label] { display: inline; }
-[data-away][data-fresh] ~ * [data-box-down] svg { order: -1; }
+[data-away][data-fresh] ~ * [data-bottom] { width: auto; padding-inline: 0.95rem 0.85rem; }
+[data-away][data-fresh] ~ * [data-bottom] [data-fresh-label] { display: inline; }
+
+/* Where the way down stands on a page with no box (`UI.Frame.to_latest`):
+ * at the bottom, in the middle, on a window as narrow as the text; on a
+ * wider one, just past the text's right edge, where it covers none of it.
+ * The text is the column's 48rem less its gutter (`max-w-3xl px-major`). */
+.to-latest {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  display: flex;
+  justify-content: center;
+  padding-bottom: max(var(--space-mid), var(--safe-bottom));
+}
+@media (min-width: 62rem) {
+  .to-latest {
+    justify-content: flex-start;
+    padding-left: calc(50% + 24rem - var(--space-major) + var(--space-near));
+  }
+}
 
 
 /* A file held over the conversation: LiveView marks the drop target (the
@@ -527,6 +548,10 @@ html.shell-pane-sidebar main { display: none !important; }
 [data-kind="user"] + [data-kind="user"] { margin-top: 0.5rem !important; }
 [data-kind="tool"] + [data-kind="tool"] {
   margin-top: 1px !important;
+}
+/* Written out as a book, each step is a block of its own, apart from the next. */
+[data-book-list] > [data-kind="tool"] + [data-kind="tool"] {
+  margin-top: var(--space-mid) !important;
 }
 [data-kind="tool"] + [data-kind="tool"] > div > details {
   border-top-left-radius: 0;

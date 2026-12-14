@@ -881,42 +881,54 @@ defmodule LoopyardWeb.PagesTest do
 
     # The line leads to the turn: the message that began it and every step.
     [path] = Regex.run(~r|/agents/#{agent.id}/turns/[A-Za-z0-9_-]+|, html)
-    # In the app it opens as a sheet, whose bar says what the row is and closes it.
-    assert has_element?(view, ~s(#items a[href="#{path}"][data-shell="window"]))
-    # On its own page its link goes to the system's share sheet.
-    {:ok, turn, _html} = live(conn, path)
-
+    # It opens in a window of its own: the app's window (a sheet on a phone
+    # or an iPad), a browser's tab. Every way out to one wears the same sign.
     assert has_element?(
-             turn,
+             view,
+             ~s(#items a[href="#{path}"][data-shell="window"][target="_blank"][data-popout] svg)
+           )
+
+    {:ok, direct, _html} = live(conn, path)
+
+    # A page of the turn alone, written out like a programming book: what
+    # was asked, each step drawn whole (no card, nothing folded), what
+    # Claude said. No column beside it in a browser either: it stands in a
+    # tab of its own, with the way back to the agent.
+    assert has_element?(direct, "#turn [data-kind=user]", "shot please")
+    assert has_element?(direct, "#turn [data-kind=tool]", "shot.png")
+    refute has_element?(direct, "#turn details")
+    assert has_element?(direct, "#turn [data-kind=text]", "here is the screenshot")
+    refute has_element?(direct, "[data-shell-sidebar]")
+    refute has_element?(direct, "#composer")
+    assert has_element?(direct, ~s(a[data-shell-item="back"][href="/agents/#{agent.id}"]))
+    refute has_element?(direct, "[data-shell-present]")
+    assert page_title(direct) =~ "shot please"
+
+    # It opens on its end and keeps to it, as the conversation does, and
+    # scrolled away a button leads back down.
+    assert has_element?(direct, ~s(#conversation[phx-hook="Scroll"] #turn))
+    assert has_element?(direct, ".to-latest button[data-bottom] [data-fresh-label]", "New")
+
+    # On its own page its link goes to the system's share sheet.
+    assert has_element?(
+             direct,
              ~s(button[phx-hook="ShareLink"][data-url^="http://www.example.com/agents/#{agent.id}/turns/"])
            )
 
-    view |> element(~s(#items a[href="#{path}"])) |> render_click()
-    assert_patch(view, path)
+    # In the app: a window of its own (or a sheet, which each of its pages
+    # declares), with no column, no way back (the window closes, the sheet
+    # is put away), and Share and Open in browser in its toolbar.
+    app_turn =
+      build_conn()
+      |> Loopyard.TestSession.conn()
+      |> put_req_header("user-agent", "Mozilla/5.0 LoopyardShell/25")
 
-    assert has_element?(
-             view,
-             ~s([data-shell-present="sheet"] [data-shell-title]),
-             "What happened"
-           )
-
-    assert has_element?(view, ~s(#close-turn[data-shell="dismiss"]))
-    assert has_element?(view, "#turn [data-kind=user]", "shot please")
-    assert has_element?(view, "#turn [data-kind=tool] details", "Read")
-    assert has_element?(view, "#turn [data-kind=text]", "here is the screenshot")
-    # It is a page of that turn alone: nothing to swipe or step through.
-    assert has_element?(view, ~s(#look section[data-slide="turn"] #turn))
-    refute has_element?(view, "[data-look-step]")
-
-    # Opened at its address it is the same, and it closes back to the agent.
-    {:ok, direct, _html} = live(conn, path)
-    assert has_element?(direct, "#turn [data-kind=tool] details", "Read")
-    # A finished turn is tailed only while its agent works: it opens at its start.
-    assert has_element?(direct, ~s(#look section[data-slide="turn"][phx-hook="Tail"]))
-    refute has_element?(direct, ~s(#look section[data-live]))
-    direct |> element("#close-turn") |> render_click()
-    assert_patch(direct, ~p"/agents/#{agent.id}")
-    refute has_element?(direct, "#detail")
+    {:ok, in_app, _html} = live(app_turn, path)
+    assert has_element?(in_app, ~s([data-shell-present="sheet"] #turn))
+    refute has_element?(in_app, "[data-shell-sidebar]")
+    refute has_element?(in_app, ~s([data-shell-item="back"]))
+    assert has_element?(in_app, ~s(button[hidden][data-shell-item="share"][phx-hook="ShareLink"]))
+    assert has_element?(in_app, ~s(a[hidden][data-shell-item="browser"][data-shell="external"]))
 
     # In a browser a picture is a link to the picture file, as any web page
     # links an image: the browser shows it, and Back is back. No viewer of
@@ -928,8 +940,8 @@ defmodule LoopyardWeb.PagesTest do
     # Each picture keeps an id of its own, so the steps that follow it patch
     # around it rather than putting a fresh one in that loads again.
     assert has_element?(direct, ~s|[id$="-pictures"] a[id$="-#{sha}"][href="#{file}"]|)
-    assert has_element?(direct, ~s(#items a[href="#{file}"] img))
-    refute has_element?(direct, ~s(#items a[href="#{picture}"]))
+    assert has_element?(direct, ~s(#turn a[href="#{file}"] img))
+    refute has_element?(direct, ~s(#turn a[href="#{picture}"]))
 
     # The picture's own address, in a browser, is the picture.
     assert {:error, {:redirect, %{to: ^file}}} = live(conn, picture)
@@ -1648,23 +1660,40 @@ defmodule LoopyardWeb.PagesTest do
 
     {:ok, task, html} = live(conn, path)
     assert html =~ "builder · background command"
-    # It sits where the conversation does, beside the same left column. In
-    # the app it is a sheet over the agent, whose way back closes it, and so
-    # is every link to it from the agent.
-    assert has_element?(task, "[data-shell-sidebar]")
-    assert has_element?(task, ~s|[data-shell-present="sheet"]|)
-    assert has_element?(task, ~s|a[data-shell-item="back"][data-shell="dismiss"]|)
-    assert has_element?(view, ~s|a[data-going][href="#{path}"][data-shell="sheet"]|)
-    # From the conversation it opens in a window of its own, to follow alongside.
+    # A page of its own, with no column beside it: from the agent's list
+    # and from the conversation alike it opens in a window of its own (the
+    # app's window, a sheet on a phone; a browser's tab), with the same sign.
+    refute has_element?(task, "[data-shell-sidebar]")
+    assert has_element?(task, ~s|a[data-shell-item="back"][href="/agents/#{agent.id}"]|)
+
+    assert has_element?(
+             view,
+             ~s|a[data-going][href="#{path}"][data-shell="window"][target="_blank"] svg|
+           )
+
     assert has_element?(view, ~s|#items a[href="#{path}"][data-shell="window"]|)
+    refute has_element?(view, ~s|a[data-going] [aria-hidden]|, "›")
     # Its title is the agent switcher too, as the agent's name is.
     refute has_element?(task, "a#switch")
-    # What each step gave back is shown unless folded, and the choice is here.
-    assert task |> element("#open-steps") |> render() =~ "Fold what each step gave back"
-    task |> element("#open-steps") |> render_click()
-    assert_patch(task, path <> "?steps=folded")
-    assert task |> element("#open-steps") |> render() =~ "Show what each step gave back"
-    assert html =~ "$ sleep 600"
+    # Nothing is folded: there is no choice to make.
+    refute has_element?(task, "#open-steps")
+    # The command and what it prints are one block, as a terminal shows them,
+    # last on the page, which keeps to its end.
+    assert has_element?(task, ~s([data-book="terminal"]), "$ sleep 600")
+    assert has_element?(task, ~s(#conversation[phx-hook="Scroll"]))
+    assert has_element?(task, ".to-latest button[data-bottom]")
+
+    # In the app it is a sheet on a phone, which its page declares, with
+    # nothing beside it.
+    app =
+      build_conn()
+      |> Loopyard.TestSession.conn()
+      |> put_req_header("user-agent", "Mozilla/5.0 LoopyardShell/25")
+
+    {:ok, in_app, _html} = live(app, path)
+    assert has_element?(in_app, ~s|[data-shell-present="sheet"]|)
+    refute has_element?(in_app, "[data-shell-sidebar]")
+    refute has_element?(in_app, ~s|[data-shell-item="back"]|)
     assert page_title(task) =~ "sleep 600 · Running"
 
     # What the command prints is read from its machine while the page is open.
@@ -1755,8 +1784,8 @@ defmodule LoopyardWeb.PagesTest do
 
     # Its tasks have pages under the same link, with their output.
     [task_path] = Regex.run(~r"#{path}/tasks/tool_[A-Za-z0-9_]+", render(watcher))
-    {:ok, task, task_html} = live(conn, task_path)
-    assert task_html =~ "$ sleep 600"
+    {:ok, task, _task_html} = live(conn, task_path)
+    assert has_element?(task, ~s([data-book="terminal"]), "$ sleep 600")
     eventually(fn -> render(task) =~ "first line from the background" end, "the output")
 
     # The owner's addresses are not reachable through the token.

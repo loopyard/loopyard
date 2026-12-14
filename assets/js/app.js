@@ -288,13 +288,6 @@ addEventListener("shell:message", e => {
   else carried = {agent: detail.agent, files: detail.files}
 })
 
-// A sheet that is done closes itself (the server says when): its link back
-// says `data-shell="dismiss"`, which the app takes as closing the sheet, and
-// a browser as going back to the page.
-// A turn opened on its own while the agent is still working on it opens at
-// its newest step and keeps to it as steps and output arrive, like a log
-// being tailed. Scrolled up, it stays where it was put; scrolled back to
-// the end, it keeps to it again. A finished turn opens at its start.
 // How long Claude has been at its turn, from when it began (data-since, ms),
 // counted up each second: "12s", "4:05", "1:02:09".
 Hooks.Elapsed = {
@@ -309,26 +302,9 @@ Hooks.Elapsed = {
   }
 }
 
-Hooks.Tail = {
-  mounted() {
-    const el = this.el
-    const live = () => el.hasAttribute("data-live")
-    this.pinned = live()
-    const end = () => { el.scrollTop = el.scrollHeight }
-    if (this.pinned) end()
-    el.addEventListener("scroll", () => {
-      this.pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 48
-    }, {passive: true})
-    this.grew = new ResizeObserver(() => { if (this.pinned && live()) end() })
-    for (const child of el.children) this.grew.observe(child)
-  },
-  updated() {
-    for (const child of this.el.children) this.grew.observe(child)
-    if (this.pinned && this.el.hasAttribute("data-live")) this.el.scrollTop = this.el.scrollHeight
-  },
-  destroyed() { this.grew?.disconnect() }
-}
-
+// A sheet that is done closes itself (the server says when): its link back
+// says `data-shell="dismiss"`, which the app takes as closing the sheet, and
+// a browser as going back to the page.
 Hooks.Dismiss = {
   mounted() { this.handleEvent("dismiss", () => this.el.querySelector("[data-dismiss]")?.click()) }
 }
@@ -939,12 +915,6 @@ liveSocket.socket.onMessage(({event, payload}) => {
 
 liveSocket.connect()
 window.liveSocket = liveSocket
-
-// Escape closes a turn or a picture opened over the conversation.
-addEventListener("keydown", e => {
-  if (!document.getElementById("look") || e.target.closest?.("input, textarea, select, [contenteditable]")) return
-  if (e.key === "Escape" && !(e.metaKey || e.ctrlKey || e.altKey)) document.getElementById("close-turn")?.click()
-})
 
 // The app's window has Share and Open in browser in its toolbar: each clicks
 // the page's own (a picture is shared as the file).

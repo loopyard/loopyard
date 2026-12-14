@@ -604,18 +604,23 @@ defmodule LoopyardWeb.UI.Frame do
             {render_slot(@inner_block)}
           </div>
         </div>
+        <%!-- With no box at the foot (a turn, a command, a sub-agent, opened
+        to be watched), the way back to the latest stands over the end of the
+        conversation itself, shown only while the reader is away from it. --%>
+        <div
+          :if={@follow and @foot == [] and @cover == []}
+          class="pointer-events-none relative z-10 h-0 flex-none"
+        >
+          <div class="to-latest">
+            <.to_latest />
+          </div>
+        </div>
         <div :if={@foot != []} class={["relative z-10 flex-none", @cover != [] && "hidden"]}>
           <%!-- Shown only while the reader is away from the end (the Scroll
             hook marks the conversation `data-away`): back to the latest. --%>
-          <button
-            :if={@follow}
-            type="button"
-            data-bottom
-            aria-label="Go to the latest"
-            class="focus-ring absolute -top-14 left-1/2 hidden h-11 w-11 -translate-x-1/2 items-center justify-center rounded-full border border-black/10 bg-brand-paper/85 text-neutral-700 shadow-md backdrop-blur-md md:-top-12 md:h-9 md:w-9 dark:border-white/10 dark:bg-brand-ink-raised/85 dark:text-neutral-200"
-          >
-            <.line_icon name={:arrow_down} class="h-5 w-5" weight="2.16" />
-          </button>
+          <div :if={@follow} class="absolute -top-14 left-1/2 -translate-x-1/2">
+            <.to_latest />
+          </div>
           {render_slot(@foot)}
         </div>
       </div>
@@ -649,6 +654,27 @@ defmodule LoopyardWeb.UI.Frame do
         {render_slot(@detail)}
       </section>
     </div>
+    """
+  end
+
+  @doc """
+  The way back to the newest, for a conversation the reader has scrolled
+  away from (the `Scroll` hook marks it `data-away`; app.css shows this only
+  then). When something new came in below meanwhile (`data-fresh`) it says
+  so: New, then the arrow. Ink: conspicuous, and meaning nothing more.
+  """
+  def to_latest(assigns) do
+    ~H"""
+    <button
+      type="button"
+      data-bottom
+      aria-label="Go to the latest"
+      title="Go to the latest"
+      class={["pointer-events-auto hidden gap-minor", round_class(:ink)]}
+    >
+      <span data-fresh-label class="text-meta font-semibold">New</span>
+      <.line_icon name={:arrow_down} class="h-5 w-5" weight="2.4" />
+    </button>
     """
   end
 

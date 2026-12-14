@@ -634,18 +634,21 @@ defmodule LoopyardWeb.UI do
     """
   end
 
+  # A window of its own in the app (`data-shell="window"`), a tab in a
+  # browser: the same sign as every other way out to one (`popout_sign`).
   def setting(%{window: to} = assigns) when is_binary(to) do
     ~H"""
     <a
       href={@window}
       target="_blank"
       rel="noopener"
+      data-shell="window"
       id={"setting-#{@row}-#{@at}"}
-      class={setting_class()}
+      class={["group", setting_class()]}
     >
       <span class={["flex-none", quiet_class()]}>{@label}</span>
       <span class="min-w-0 flex-1 truncate text-right">{@value}</span>
-      <span aria-hidden="true" class={["w-3 flex-none text-center", faint_class()]}>↗</span>
+      <.popout_sign />
     </a>
     """
   end
@@ -680,6 +683,23 @@ defmodule LoopyardWeb.UI do
       hover_class()
     ]
 
+  @doc """
+  The sign at the end of anything that opens in a window of its own: grey
+  at rest, lit while its row is pointed at (`group`).
+  """
+  def popout_sign(assigns) do
+    ~H"""
+    <.line_icon
+      name={:window}
+      class={[
+        "h-4 w-4 transition-colors group-hover:text-brand-iris group-focus-visible:text-brand-iris dark:group-hover:text-brand-iris-bright dark:group-focus-visible:text-brand-iris-bright",
+        faint_class()
+      ]}
+      weight="2"
+    />
+    """
+  end
+
   attr :to, :string, required: true
 
   attr :what, :string,
@@ -689,26 +709,26 @@ defmodule LoopyardWeb.UI do
   attr :class, :any, default: nil
 
   @doc """
-  A link to one thing in a conversation, at its own address: a chain, as a
-  link is drawn everywhere. It goes there in this window, as any link does;
-  the address can be copied from it or opened elsewhere by the browser's own
-  means. Not on a phone, where the row has no room for it.
+  A link to one thing in a conversation, at its own address, opened in a
+  window of its own as every step's row is (`popout_sign`): the app's
+  window, a browser's tab. Not on a phone, where the row has no room for it.
   """
   def permalink(assigns) do
     ~H"""
-    <.link
-      navigate={@to}
+    <a
+      href={@to}
+      target="_blank"
       data-shell="window"
+      data-popout
       aria-label={"Open this " <> @what <> " in a window of its own"}
       title={"Open this " <> @what <> " in a window of its own"}
       class={[
-        "focus-ring tap-target hidden w-8 flex-none items-center justify-center md:inline-flex",
-        "text-neutral-400 hover:text-brand-iris dark:text-neutral-500 dark:hover:text-brand-iris-bright",
+        "focus-ring tap-target group hidden w-8 flex-none items-center justify-center md:inline-flex",
         @class
       ]}
     >
-      <.line_icon name={:window} class="h-4 w-4" weight="2" />
-    </.link>
+      <.popout_sign />
+    </a>
     """
   end
 end

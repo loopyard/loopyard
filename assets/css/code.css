@@ -1,0 +1,264 @@
+/* CODE IN COLOUR. Each part of a line of code is named by Lumis
+ * (`Loopyard.Code`): `l-keyword`, `l-string` and so on. These are the colours
+ * of GitHub's light and dark themes for them (Lumis's github_light and
+ * github_dark, MIT), the words only: the block under them is our own
+ * surface, so code sits on the page as the rest of it does. Made from
+ * those files; to change the theme, make it again from two others. */
+.l-attribute { color: #0550ae; }
+.l-attribute-builtin { color: #1f2328; }
+.l-boolean { color: #0550ae; }
+.l-character { color: #0a3069; }
+.l-character-special { color: #1f2328; }
+.l-comment { color: #57606a; }
+.l-comment-documentation { color: #57606a; }
+.l-comment-error { color: #ffffff; }
+.l-comment-hint { color: #ffffff; }
+.l-comment-note { color: #0969da; }
+.l-comment-todo { color: #ffffff; }
+.l-comment-warning { color: #ffffff; }
+.l-constant { color: #0550ae; }
+.l-constant-builtin { color: #0550ae; }
+.l-constant-builtin-rust { color: #953800; }
+.l-constant-html { color: #116329; }
+.l-constant-macro { color: #cf222e; }
+.l-constructor { color: #953800; }
+.l-constructor-lua { color: #1f2328; }
+.l-diff-delta { color: #9a6700; }
+.l-diff-minus { color: #d1242f; }
+.l-diff-plus { color: #1a7f37; }
+.l-function { color: #6639ba; }
+.l-function-builtin-bash { color: #cf222e; }
+.l-function-builtin-lua { color: #0550ae; }
+.l-function-builtin-make { color: #0550ae; }
+.l-function-call { color: #6639ba; }
+.l-function-call-bash { color: #0550ae; }
+.l-function-macro { color: #6639ba; }
+.l-function-method { color: #6639ba; }
+.l-function-method-call { color: #6639ba; }
+.l-keyword { color: #cf222e; }
+.l-keyword-conditional { color: #cf222e; }
+.l-keyword-conditional-ternary { color: #cf222e; }
+.l-keyword-coroutine { color: #cf222e; }
+.l-keyword-debug { color: #cf222e; }
+.l-keyword-directive { color: #cf222e; }
+.l-keyword-directive-define { color: #cf222e; }
+.l-keyword-directive-rust { color: #0550ae; }
+.l-keyword-exception { color: #0550ae; }
+.l-keyword-export { color: #cf222e; }
+.l-keyword-function { color: #cf222e; }
+.l-keyword-import { color: #cf222e; }
+.l-keyword-modifier { color: #cf222e; }
+.l-keyword-operator { color: #cf222e; }
+.l-keyword-repeat { color: #cf222e; }
+.l-keyword-return { color: #cf222e; }
+.l-keyword-type { color: #cf222e; }
+.l-label { color: #116329; }
+.l-label-ruby { color: #0550ae; }
+.l-line-number:not(.l-line-number-highlighted) { color: #6e7781; }
+.l-line-number-highlighted { color: #1f2328; }
+.l-markup { color: #1f2328; }
+.l-markup-environment { color: #cf222e; }
+.l-markup-environment-name { color: #6639ba; }
+.l-markup-heading { color: #0550ae; font-weight: bold; }
+.l-markup-heading-1 { color: #0550ae; font-weight: bold; }
+.l-markup-heading-2 { color: #0550ae; font-weight: bold; }
+.l-markup-heading-3 { color: #0550ae; font-weight: bold; }
+.l-markup-heading-4 { color: #0550ae; font-weight: bold; }
+.l-markup-heading-5 { color: #0550ae; font-weight: bold; }
+.l-markup-heading-6 { color: #0550ae; font-weight: bold; }
+.l-markup-heading-html { color: #1f2328; }
+.l-markup-italic { color: #1f2328; font-style: italic; }
+.l-markup-link { color: #1f2328; text-decoration: underline; }
+.l-markup-link-label { color: #1f2328; }
+.l-markup-link-url { color: #1f2328; text-decoration: underline; }
+.l-markup-list { color: #0550ae; }
+.l-markup-list-bash { color: #1f2328; }
+.l-markup-list-checked { color: #116329; }
+.l-markup-list-unchecked { color: #57606a; }
+.l-markup-math { color: #1f2328; }
+.l-markup-quote { color: #1f2328; }
+.l-markup-quote-markdown { color: #116329; }
+.l-markup-raw { color: #1f2328; font-style: italic; }
+.l-markup-raw-block { color: #1f2328; font-style: italic; }
+.l-markup-strikethrough { color: #1f2328; text-decoration: line-through; }
+.l-markup-strong { color: #1f2328; font-weight: bold; }
+.l-markup-underline { text-decoration: underline; }
+.l-module { color: #cf222e; }
+.l-module-builtin { color: #0550ae; }
+.l-module-c_sharp { color: #953800; }
+.l-module-elixir { color: #953800; }
+.l-module-php { color: #953800; }
+.l-number { color: #0550ae; }
+.l-number-float { color: #0550ae; }
+.l-operator { color: #0550ae; }
+.l-operator-bash { color: #cf222e; }
+.l-operator-lua { color: #cf222e; }
+.l-property { color: #0550ae; }
+.l-property-json { color: #116329; }
+.l-property-lua { color: #1f2328; }
+.l-property-yaml { color: #116329; }
+.l-punctuation-bracket { color: #1f2328; }
+.l-punctuation-delimiter { color: #1f2328; }
+.l-punctuation-delimiter-bash { color: #cf222e; }
+.l-punctuation-special { color: #1f2328; }
+.l-string { color: #0a3069; }
+.l-string-documentation { color: #0a3069; }
+.l-string-escape { color: #0a3069; font-weight: bold; }
+.l-string-regexp { color: #0a3069; }
+.l-string-special { color: #1f2328; }
+.l-string-special-path { color: #1f2328; }
+.l-string-special-path-gitignore { color: #6639ba; }
+.l-string-special-path-nix { color: #0a3069; }
+.l-string-special-symbol { color: #0550ae; }
+.l-string-special-symbol-make { color: #6639ba; }
+.l-string-special-url { color: #0550ae; font-style: italic; text-decoration: underline; }
+.l-tag { color: #116329; }
+.l-tag-attribute { color: #0550ae; }
+.l-tag-builtin { color: #116329; }
+.l-tag-delimiter-javascript { color: #0550ae; }
+.l-tag-delimiter-tsx { color: #0550ae; }
+.l-tag-javascript { color: #953800; }
+.l-tag-tsx { color: #953800; }
+.l-type { color: #953800; }
+.l-type-builtin { color: #cf222e; }
+.l-type-builtin-python { color: #0550ae; }
+.l-type-css { color: #116329; }
+.l-type-definition { color: #953800; }
+.l-type-sql { color: #1f2328; }
+.l-variable { color: #1f2328; }
+.l-variable-builtin { color: #0550ae; }
+.l-variable-member { color: #0550ae; }
+.l-variable-member-python { color: #1f2328; }
+.l-variable-parameter { color: #1f2328; }
+.l-variable-parameter-builtin { color: #0550ae; }
+.l-variable-sql { color: #0550ae; }
+@media (prefers-color-scheme: dark) {
+  .l-attribute { color: #79c0ff; }
+  .l-attribute-builtin { color: #e6edf3; }
+  .l-boolean { color: #79c0ff; }
+  .l-character { color: #a5d6ff; }
+  .l-character-special { color: #e6edf3; }
+  .l-comment { color: #8b949e; }
+  .l-comment-documentation { color: #8b949e; }
+  .l-comment-error { color: #0d1117; }
+  .l-comment-hint { color: #0d1117; }
+  .l-comment-note { color: #2f81f7; }
+  .l-comment-todo { color: #0d1117; }
+  .l-comment-warning { color: #0d1117; }
+  .l-constant { color: #79c0ff; }
+  .l-constant-builtin { color: #79c0ff; }
+  .l-constant-builtin-rust { color: #ffa657; }
+  .l-constant-html { color: #7ee787; }
+  .l-constant-macro { color: #ff7b72; }
+  .l-constructor { color: #ffa657; }
+  .l-constructor-lua { color: #e6edf3; }
+  .l-diff-delta { color: #d29922; }
+  .l-diff-minus { color: #f85149; }
+  .l-diff-plus { color: #3fb950; }
+  .l-function { color: #d2a8ff; }
+  .l-function-builtin-bash { color: #ff7b72; }
+  .l-function-builtin-lua { color: #79c0ff; }
+  .l-function-builtin-make { color: #79c0ff; }
+  .l-function-call { color: #d2a8ff; }
+  .l-function-call-bash { color: #79c0ff; }
+  .l-function-macro { color: #d2a8ff; }
+  .l-function-method { color: #d2a8ff; }
+  .l-function-method-call { color: #d2a8ff; }
+  .l-keyword { color: #ff7b72; }
+  .l-keyword-conditional { color: #ff7b72; }
+  .l-keyword-conditional-ternary { color: #ff7b72; }
+  .l-keyword-coroutine { color: #ff7b72; }
+  .l-keyword-debug { color: #ff7b72; }
+  .l-keyword-directive { color: #ff7b72; }
+  .l-keyword-directive-define { color: #ff7b72; }
+  .l-keyword-directive-rust { color: #79c0ff; }
+  .l-keyword-exception { color: #79c0ff; }
+  .l-keyword-export { color: #ff7b72; }
+  .l-keyword-function { color: #ff7b72; }
+  .l-keyword-import { color: #ff7b72; }
+  .l-keyword-modifier { color: #ff7b72; }
+  .l-keyword-operator { color: #ff7b72; }
+  .l-keyword-repeat { color: #ff7b72; }
+  .l-keyword-return { color: #ff7b72; }
+  .l-keyword-type { color: #ff7b72; }
+  .l-label { color: #7ee787; }
+  .l-label-ruby { color: #79c0ff; }
+  .l-line-number:not(.l-line-number-highlighted) { color: #6e7681; }
+  .l-line-number-highlighted { color: #e6edf3; }
+  .l-markup { color: #e6edf3; }
+  .l-markup-environment { color: #ff7b72; }
+  .l-markup-environment-name { color: #d2a8ff; }
+  .l-markup-heading { color: #79c0ff; font-weight: bold; }
+  .l-markup-heading-1 { color: #79c0ff; font-weight: bold; }
+  .l-markup-heading-2 { color: #79c0ff; font-weight: bold; }
+  .l-markup-heading-3 { color: #79c0ff; font-weight: bold; }
+  .l-markup-heading-4 { color: #79c0ff; font-weight: bold; }
+  .l-markup-heading-5 { color: #79c0ff; font-weight: bold; }
+  .l-markup-heading-6 { color: #79c0ff; font-weight: bold; }
+  .l-markup-heading-html { color: #e6edf3; }
+  .l-markup-italic { color: #e6edf3; font-style: italic; }
+  .l-markup-link { color: #e6edf3; text-decoration: underline; }
+  .l-markup-link-label { color: #e6edf3; }
+  .l-markup-link-url { color: #e6edf3; text-decoration: underline; }
+  .l-markup-list { color: #79c0ff; }
+  .l-markup-list-bash { color: #e6edf3; }
+  .l-markup-list-checked { color: #3fb950; }
+  .l-markup-list-unchecked { color: #6e7681; }
+  .l-markup-math { color: #e6edf3; }
+  .l-markup-quote { color: #e6edf3; }
+  .l-markup-quote-markdown { color: #7ee787; }
+  .l-markup-raw { color: #e6edf3; font-style: italic; }
+  .l-markup-raw-block { color: #e6edf3; font-style: italic; }
+  .l-markup-strikethrough { color: #e6edf3; text-decoration: line-through; }
+  .l-markup-strong { color: #e6edf3; font-weight: bold; }
+  .l-markup-underline { text-decoration: underline; }
+  .l-module { color: #ff7b72; }
+  .l-module-builtin { color: #79c0ff; }
+  .l-module-c_sharp { color: #ffa657; }
+  .l-module-elixir { color: #ffa657; }
+  .l-module-php { color: #ffa657; }
+  .l-number { color: #79c0ff; }
+  .l-number-float { color: #79c0ff; }
+  .l-operator { color: #79c0ff; }
+  .l-operator-bash { color: #ff7b72; }
+  .l-operator-lua { color: #ff7b72; }
+  .l-property { color: #79c0ff; }
+  .l-property-json { color: #7ee787; }
+  .l-property-lua { color: #e6edf3; }
+  .l-property-yaml { color: #7ee787; }
+  .l-punctuation-bracket { color: #e6edf3; }
+  .l-punctuation-delimiter { color: #e6edf3; }
+  .l-punctuation-delimiter-bash { color: #ff7b72; }
+  .l-punctuation-special { color: #e6edf3; }
+  .l-string { color: #a5d6ff; }
+  .l-string-documentation { color: #a5d6ff; }
+  .l-string-escape { color: #a5d6ff; font-weight: bold; }
+  .l-string-regexp { color: #a5d6ff; }
+  .l-string-special { color: #e6edf3; }
+  .l-string-special-path { color: #e6edf3; }
+  .l-string-special-path-gitignore { color: #d2a8ff; }
+  .l-string-special-path-nix { color: #a5d6ff; }
+  .l-string-special-symbol { color: #79c0ff; }
+  .l-string-special-symbol-make { color: #d2a8ff; }
+  .l-string-special-url { color: #79c0ff; font-style: italic; text-decoration: underline; }
+  .l-tag { color: #7ee787; }
+  .l-tag-attribute { color: #79c0ff; }
+  .l-tag-builtin { color: #7ee787; }
+  .l-tag-delimiter-javascript { color: #79c0ff; }
+  .l-tag-delimiter-tsx { color: #79c0ff; }
+  .l-tag-javascript { color: #ffa657; }
+  .l-tag-tsx { color: #ffa657; }
+  .l-type { color: #ffa657; }
+  .l-type-builtin { color: #ff7b72; }
+  .l-type-builtin-python { color: #79c0ff; }
+  .l-type-css { color: #7ee787; }
+  .l-type-definition { color: #ffa657; }
+  .l-type-sql { color: #e6edf3; }
+  .l-variable { color: #e6edf3; }
+  .l-variable-builtin { color: #79c0ff; }
+  .l-variable-member { color: #79c0ff; }
+  .l-variable-member-python { color: #e6edf3; }
+  .l-variable-parameter { color: #e6edf3; }
+  .l-variable-parameter-builtin { color: #79c0ff; }
+  .l-variable-sql { color: #79c0ff; }
+}
