@@ -590,11 +590,10 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "beam.smp"
     # A port that can be reached is quiet: no colour, no "Offline".
     refute html =~ "Unreachable" or html =~ "Offline"
-    # And opens from the list, at the host the page was reached at.
-    assert has_element?(
-             view,
-             ~s|#port-#{listen} a[href="https://www.example.com:#{listen}/"][target="_blank"]|
-           )
+    # It shows where it opens, at the host the page was reached at, but
+    # that address is no link: alone it opens nothing.
+    assert has_element?(view, ~s|#port-#{listen}|, "www.example.com:#{listen}")
+    refute has_element?(view, ~s|#port-#{listen} a[href="https://www.example.com:#{listen}/"]|)
 
     # And opens in a browser of the person's own: a link the app hands to
     # the system's browser, with a ticket in it, and the plain address to
