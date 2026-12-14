@@ -115,7 +115,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, view, html} = live(conn, "/agents/#{agent.id}")
     refute html =~ "Stop the process"
     # With no process up, the way there is in its settings.
-    view |> element("header button[phx-click=panel]") |> render_click()
+    assert has_element?(view, "header button[popovertarget=panel]")
     assert has_element?(view, ~s|#panel a[href="/agents/#{agent.id}/process"]|)
 
     {:ok, process, html} = live(conn, "/agents/#{agent.id}/process")
@@ -396,9 +396,13 @@ defmodule LoopyardWeb.PagesTest do
              bar <> ~s| button[data-shell-item="action"][data-shell-icon="gear"]|
            )
 
-    render_click(view, "panel")
-    assert has_element?(view, ~s|button[data-shell-item="action"][data-shell-label="Done"]|)
-    refute has_element?(view, ~s|button[data-shell-item="action"][data-shell-icon]|)
+    # The gear opens the settings over the conversation, which stays put: a
+    # popover, not a page in its place, so it is the gear always.
+    assert has_element?(view, ~s|button[data-shell-item="action"][popovertarget="panel"]|)
+    assert has_element?(view, "#panel[popover]")
+    assert has_element?(view, "#conversation")
+    # Not in the bar, which the app does not draw: the app's own gear opens it.
+    refute has_element?(view, "[data-shell-chrome] #panel")
 
     # The name is only a name: the agents are to the left, not under it.
     refute has_element?(view, "[data-shell-menu]")
@@ -513,7 +517,6 @@ defmodule LoopyardWeb.PagesTest do
     agent = agent(ctx, %{"name" => "loose"})
     {:ok, view, _html} = live(conn, "/agents/#{agent.id}")
 
-    view |> element("#column-settings") |> render_click()
     view |> element("#setting-group-panel") |> render_click()
     assert has_element?(view, ~s|#groups-panel button[name="group"][value="shop"]|)
     view |> form("#groups-panel") |> render_submit(%{"group" => "shop"})
@@ -852,7 +855,6 @@ defmodule LoopyardWeb.PagesTest do
     # output are folded until the owner says to always show them.
     assert has_element?(view, ~s(nav[aria-label=Agents] a[aria-current=page]), name)
     refute has_element?(view, "#items details[open]")
-    view |> element("#column-settings") |> render_click()
     view |> element("#setting-tools-panel") |> render_click()
     view |> form("#open-tools-panel", %{open: "true"}) |> render_change()
     assert Loopyard.Settings.get("open_tools") == true
@@ -1103,7 +1105,7 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(side, "#side-account") or html =~ "Inference"
     # No gear of its own: the app's toolbar has the agent's settings.
     refute has_element?(side, "#column-settings")
-    assert has_element?(view, "#column-settings[phx-click=panel]")
+    assert has_element?(view, "#column-settings[popovertarget=panel]")
   end
 
   test "where the app draws the columns as panes, the page's copies stay empty",
@@ -1254,22 +1256,21 @@ defmodule LoopyardWeb.PagesTest do
     say(view, "slow build")
     shows(view, "A long build")
 
-    refute has_element?(view, "#panel")
-    view |> element("header button[phx-click=panel]") |> render_click()
-    assert has_element?(view, "#panel")
+    # The settings are a popover over the conversation, opened by the gear.
+    assert has_element?(view, "header button[popovertarget=panel]")
     view |> element("#setting-account-panel") |> render_click()
     assert render(view) =~ "Move now"
 
     view
     |> element(
-      "#panel button[phx-value-to='#{ctx.b.id}'][phx-value-mode=drain]:not([data-account-choice])"
+      "#panel button[phx-value-to='#{ctx.b.id}'][phx-value-mode=drain][popovertarget=panel][popovertargetaction=hide]:not([data-account-choice])"
     )
     |> render_click()
 
     shows(view, "Moved from #{ctx.a.name} to #{ctx.b.name}.")
     shows(view, "token sk-ant-tok-b-")
     assert Agents.get(agent.id).account_id == ctx.b.id
-    refute has_element?(view, "#panel")
+    refute has_element?(view, "#setting-account-panel[aria-expanded=true]")
   end
 
   test "the agent is moved from the account sheet, which says so until it lands",
@@ -1603,8 +1604,6 @@ defmodule LoopyardWeb.PagesTest do
     {agent, page, _html} = open_agent(conn, ctx, %{"name" => "torn"})
 
     # The agent's page links to it, for a new window.
-    page |> element("#column-settings") |> render_click()
-
     assert has_element?(
              page,
              ~s|a#setting-window-panel[href="/agents/#{agent.id}/chat"][target="_blank"]|
@@ -1630,7 +1629,7 @@ defmodule LoopyardWeb.PagesTest do
     )
 
     # What is set is behind its gear.
-    chat |> element("header button[phx-click=panel]") |> render_click()
+    assert has_element?(chat, "header button[popovertarget=panel]")
     assert has_element?(chat, "#panel button[phx-value-row=group]")
     assert has_element?(chat, "#panel #rename-panel input[name=name]")
     refute has_element?(chat, "#panel #rename-panel button")
@@ -1760,7 +1759,6 @@ defmodule LoopyardWeb.PagesTest do
     shows(owner, "it runs in the background")
 
     # The owner makes a link in the agent's panel. It is shown once.
-    render_click(owner, "panel")
     render_click(owner, "watch_link")
     [url] = Regex.run(~r"http://[^\"]+/watch/[A-Za-z0-9_-]{43}", render(owner))
     path = URI.parse(url).path
@@ -1996,13 +1994,12 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, "#composer button#using", "Opus")
     # A menu over the box, not the settings: nothing else on the page opens.
     assert has_element?(view, "#composer #using-menu[role=menu]")
-    refute has_element?(view, "#panel")
+    refute has_element?(view, "#panel #using-menu")
     # A model goes by its name; "default" names nothing and is never shown.
     refute render(view) =~ ~r/default/i
 
     view |> element("#using-menu button", "Extra high") |> render_click()
     assert Loopyard.Agents.get(agent.id).effort == "xhigh"
-    refute has_element?(view, "#panel")
     assert has_element?(view, "#composer button#using", "Extra high")
     assert has_element?(view, ~s|#using-menu button[aria-checked="true"]|, "Extra high")
   end

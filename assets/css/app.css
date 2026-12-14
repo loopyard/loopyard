@@ -908,16 +908,24 @@ html:not([data-hearing]) .dictation-mark {
 
 
 
-/* A panel group's popover (`LoopyardWeb.UI.Panel.panel_group/1`): the web's
-   own, under the line that opened it where the browser can anchor it, else
-   in the middle of the window. A card, not a window: no backdrop. */
+/* What a tap opens over the page (`LoopyardWeb.UI.Panel.panel_popover/1`):
+   every menu, and an agent's settings. The web's own popover, under the
+   line that opened it where the browser can anchor it, else in the middle
+   of the window. A card, not a window: no backdrop. */
 .panel-popover {
   @apply rounded-xl border-0 bg-white p-minor text-inherit shadow-xl ring-1 ring-black/5 dark:bg-neutral-800 dark:ring-white/10;
   width: min(22rem, calc(100vw - 2rem));
   max-height: min(28rem, calc(100vh - 4rem));
   overflow: auto;
+  overscroll-behavior: contain;
 }
 .panel-popover::backdrop { background: transparent; }
+/* A page of settings (one with a head): room for a row's word and its value
+   side by side, and for a row opened under it. */
+.panel-popover.pop-page {
+  width: min(26rem, calc(100vw - 2rem));
+  max-height: min(40rem, calc(100dvh - 5rem));
+}
 @supports (anchor-name: --a) {
   .panel-popover {
     margin: 0.25rem 0 0;
@@ -934,6 +942,33 @@ html:not([data-hearing]) .dictation-mark {
     bottom: anchor(top);
     left: anchor(left);
   }
+}
+/* In the app's wide window the settings are opened from its own toolbar,
+   which the page cannot hang anything from: a card in the middle of the
+   window, the page dimmed a little behind it. */
+html.app .panel-popover.pop-page {
+  inset: 0;
+  margin: auto;
+}
+html.app .panel-popover.pop-page::backdrop { background: rgb(0 0 0 / 0.2); }
+/* At a phone's width, in a browser or the app, every one is a sheet up
+   from the bottom edge, the width of the screen, over the page dimmed a
+   little: a thumb's reach, and the system's own way on a phone. */
+@media (max-width: 767px) {
+  .panel-popover,
+  .panel-popover.pop-up,
+  .panel-popover.pop-page,
+  html.app .panel-popover.pop-page {
+    inset: auto 0 0 0;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+    max-height: 85dvh;
+    border-radius: 1rem 1rem 0 0;
+    padding-bottom: max(0.75rem, var(--safe-bottom));
+    position-try-fallbacks: none;
+  }
+  .panel-popover::backdrop { background: rgb(0 0 0 / 0.2); }
 }
 
 /* A rewind being looked at (`Chat.rewind_here`): the message it goes back

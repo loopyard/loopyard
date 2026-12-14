@@ -37,7 +37,6 @@ defmodule LoopyardWeb.AgentLive do
           socket
           |> assign(
             id: id,
-            panel: false,
             # The app shows a picture itself (a picture alone, Hyperkit); a
             # browser opens the picture file, as any web page links an image.
             pictures: if(LoopyardWeb.Shell.app?(socket), do: "preview"),
@@ -655,9 +654,7 @@ defmodule LoopyardWeb.AgentLive do
     do: act(socket, Agents.interrupt(socket.assigns.id))
 
   def handle_event("stop", _params, socket),
-    do: act(assign(socket, panel: false), Agents.stop(socket.assigns.id))
-
-  def handle_event("panel", _params, socket), do: {:noreply, update(socket, :panel, &(not &1))}
+    do: act(socket, Agents.stop(socket.assigns.id))
 
   # One row of the settings is open at a time; pressing the open one shuts it.
   def handle_event("edit", %{"row" => row}, socket),
@@ -699,7 +696,7 @@ defmodule LoopyardWeb.AgentLive do
   def handle_event("move", %{"to" => to, "mode" => mode}, socket) when mode in ["drain", "now"],
     do:
       act(
-        assign(socket, panel: false, editing: nil),
+        assign(socket, editing: nil),
         Agents.move(socket.assigns.id, to, String.to_existing_atom(mode))
       )
 
@@ -946,57 +943,25 @@ defmodule LoopyardWeb.AgentLive do
           data-shell-icon="safari"
           data-shell-label="Open in browser"
         ></button>
+        <%!-- It opens the settings over the conversation, which stays where
+        it was (`panel_popover`); pressed again, or Escape, or a tap outside,
+        shuts them. The app's toolbar gear presses this one. --%>
         <button
           :if={@live_action != :picture}
           type="button"
           id="settings-open"
-          phx-click="panel"
+          popovertarget="panel"
+          style="anchor-name: --panel"
           data-shell-item="action"
-          data-shell-icon={!@panel && "gear"}
-          data-shell-label={if @panel, do: "Done", else: "Agent settings"}
-          aria-expanded={to_string(@panel)}
-          aria-controls="panel"
+          data-shell-icon="gear"
+          data-shell-label="Agent settings"
+          title="Agent settings"
+          aria-label="Agent settings"
           class="focus-ring tap-target inline-flex min-h-11 min-w-8 items-center justify-end text-lead"
-          aria-label={if @panel, do: "Back to the conversation", else: "Agent settings"}
         >
-          <.gear_icon :if={!@panel} class="h-6 w-6" />
-          <span :if={@panel} class={["text-body", tone_class(:live)]}>Done</span>
+          <.gear_icon class="h-6 w-6" />
         </button>
       </:action>
-      <%!-- On a small screen the agent's settings take the screen over; on a
-      wide one they are the right column, always there. --%>
-      <:cover :if={@panel}>
-        <div id="panel" class="mx-auto max-w-3xl">
-          <%!-- On a wide screen the bar with its Done is not there (the right
-          column says what it would), so the way back is here. The app's
-          toolbar has its Done (`in-toolbar`). --%>
-          <div class="flex items-center gap-mid px-major pt-major">
-            <h2 class="min-w-0 flex-1 text-title font-semibold">Agent settings</h2>
-            <span class="in-toolbar hidden xl:block">
-              <.button id="settings-done" phx-click="panel">Done</.button>
-            </span>
-          </div>
-          <.about
-            at="panel"
-            lone={@live_action == :chat}
-            id={@id}
-            agent={@agent}
-            accounts={@accounts}
-            status={@status}
-            models={@models}
-            model_now={@model_now}
-            effort_now={@effort_now}
-            going={@going}
-            spent={@spent}
-            links={@links}
-            ports={@ports}
-            origin={@origin}
-            watch_url={@watch_url}
-            open={@open}
-            editing={@editing}
-          />
-        </div>
-      </:cover>
       <:detail :if={@look}>
         <%!-- The app's window (a sheet on a phone) on one picture, whose bar
         names it and closes it. A browser is shown the picture file. --%>
@@ -1351,6 +1316,30 @@ defmodule LoopyardWeb.AgentLive do
         </form>
       </:foot>
     </.focus>
+    <%!-- The agent's settings, over the conversation: hung from the gear that
+    opened them where there is room, a sheet from the bottom on a phone. The
+    conversation, the box and what was typed in it stay as they were. --%>
+    <.panel_popover :if={@live_action != :picture} id="panel" title="Agent settings">
+      <.about
+        at="panel"
+        lone={@live_action == :chat}
+        id={@id}
+        agent={@agent}
+        accounts={@accounts}
+        status={@status}
+        models={@models}
+        model_now={@model_now}
+        effort_now={@effort_now}
+        going={@going}
+        spent={@spent}
+        links={@links}
+        ports={@ports}
+        origin={@origin}
+        watch_url={@watch_url}
+        open={@open}
+        editing={@editing}
+      />
+    </.panel_popover>
     """
   end
 
@@ -1780,7 +1769,7 @@ defmodule LoopyardWeb.AgentLive do
       )
 
     ~H"""
-    <div class={[if(@at == "panel", do: "px-mid md:px-major", else: "px-mid"), "pb-major pt-mid"]}>
+    <div class={if(@at == "panel", do: "px-minor pb-near pt-minor", else: "px-mid pb-major pt-mid")}>
       <%!-- The column is one set of parts (`LoopyardWeb.UI.Panel`): groups
       that say what they are on their first line, rows of word | picture |
       figure, grey and calm unless something needs a person, and every
@@ -1807,7 +1796,8 @@ defmodule LoopyardWeb.AgentLive do
             :if={!@pane}
             type="button"
             id="column-settings"
-            phx-click="panel"
+            popovertarget="panel"
+            style="anchor-name: --panel"
             title="Agent settings"
             aria-label="Agent settings"
             class={[
@@ -1920,14 +1910,7 @@ defmodule LoopyardWeb.AgentLive do
           {if @open, do: "Every step", else: "Summarised"}
         </.panel_fact>
       </.panel_group>
-      <div
-        :if={@at != "panel"}
-        id="steps-pop"
-        popover
-        role="menu"
-        class="panel-popover"
-        style="position-anchor: --steps-pop"
-      >
+      <.panel_popover :if={@at != "panel"} id="steps-pop" role="menu">
         <.menu_group label="Steps">
           <.menu_choice
             on={!@open}
@@ -1948,7 +1931,7 @@ defmodule LoopyardWeb.AgentLive do
             Every step
           </.menu_choice>
         </.menu_group>
-      </div>
+      </.panel_popover>
 
       <.section :if={@at == "panel"} label="Settings">
         <div class={box_class()}>
@@ -2044,12 +2027,16 @@ defmodule LoopyardWeb.AgentLive do
                     phx-click="move"
                     phx-value-to={account.id}
                     phx-value-mode="drain"
+                    popovertarget="panel"
+                    popovertargetaction="hide"
                   >Move here</.button>
                   <.button
                     :if={@status.phase == :working}
                     phx-click="move"
                     phx-value-to={account.id}
                     phx-value-mode="now"
+                    popovertarget="panel"
+                    popovertargetaction="hide"
                   >Move now</.button>
                 </.actions>
               </li>
@@ -2428,13 +2415,7 @@ defmodule LoopyardWeb.AgentLive do
   # made and the menu shuts. The same everywhere, so the two never differ.
   defp model_menu(assigns) do
     ~H"""
-    <div
-      id={@id}
-      popover
-      role="menu"
-      class={["panel-popover", @up && "pop-up"]}
-      style={"position-anchor: --#{@id}"}
-    >
+    <.panel_popover id={@id} up={@up} role="menu">
       <.menu_group label="Model">
         <.menu_choice
           :for={{name, value} <- model_choices(@models, @agent.model)}
@@ -2457,7 +2438,7 @@ defmodule LoopyardWeb.AgentLive do
           {effort_name(effort)}
         </.menu_choice>
       </.menu_group>
-    </div>
+    </.panel_popover>
     """
   end
 
