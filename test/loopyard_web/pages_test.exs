@@ -225,10 +225,11 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(home, "#home-agents", "Quiet for the last 24 hours")
     refute has_element?(home, ~s|#home-agents a[href="/agents/#{agent.id}"]|)
 
+    # The way on from the line of devices: with only this one, adding the
+    # next; with more, all of them.
     assert has_element?(
              home,
-             ~s|#home-devices a#home-devices-all[href="/devices"]|,
-             "All devices"
+             ~s|#home-devices a#home-devices-add[href="/devices/new"], #home-devices a#home-devices-all[href="/devices"]|
            )
   end
 
