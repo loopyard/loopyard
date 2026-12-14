@@ -26,7 +26,11 @@ defmodule Loopyard.Device do
     :last_ip,
     # The Loopyard app's own name for the copy of it on one device, so the
     # app at another address is the same device here, not a second one.
-    :install
+    :install,
+    # The app's sessions at its other addresses (one at home, one through
+    # the relay), each signed in by its pass: hashes, newest first. Signing
+    # in at one address leaves the others signed in.
+    sessions: []
   ]
 end
 
@@ -198,8 +202,7 @@ defmodule Loopyard.People do
   def authenticate(secret) when is_binary(secret) and byte_size(secret) > 20 do
     hashed = hash(secret)
 
-    with %Device{} = device <-
-           Enum.find(Store.all(Device), &Plug.Crypto.secure_compare(&1.token_hash, hashed)),
+    with %Device{} = device <- Enum.find(Store.all(Device), &holds?(&1, hashed)),
          %Person{} = person <- get(device.person_id) do
       {person, device}
     else
@@ -208,6 +211,16 @@ defmodule Loopyard.People do
   end
 
   def authenticate(_), do: nil
+
+  defp holds?(device, hashed) do
+    Enum.any?([device.token_hash | device.sessions || []], fn held ->
+      is_binary(held) and Plug.Crypto.secure_compare(held, hashed)
+    end)
+  end
+
+  # Sessions a device keeps at once: enough for every address it is reached
+  # at and every window and pane it has open there.
+  @most_sessions 8
 
   @doc """
   Note that a device was just here, and from where: an address, or
@@ -265,6 +278,8 @@ defmodule Loopyard.People do
   # How many passes a person may have at once: one for each copy of the
   # app, and no more than this many copies.
   @most_passes 10
+  # A copy's passes good at once (`mint_pass/2`).
+  @passes_per_copy 4
 
   @doc """
   A pass for `person`, for the copy of the app called `install` to keep.
@@ -277,10 +292,15 @@ defmodule Loopyard.People do
     mine = Enum.filter(Store.all(Pass), &(&1.person_id == person.id))
 
     # A pass from before passes said whose copy they were for is worth
-    # nothing now (`pass_of/2`), and goes with this copy's old one.
-    {same, others} = Enum.split_with(mine, &(&1.install in [install, nil]))
+    # nothing now (`pass_of/2`). This copy's last few stay good: requests
+    # in flight together (panes, a reconnect) each get one, and the app
+    # keeps whichever it saw last, which need not be the newest. Taking
+    # that one back would leave the app with a pass that opens nothing.
+    {legacy, mine} = Enum.split_with(mine, &(&1.install == nil))
+    {same, others} = Enum.split_with(mine, &(&1.install == install))
+    stale = same |> Enum.sort_by(& &1.created_at, :desc) |> Enum.drop(@passes_per_copy - 1)
     old = others |> Enum.sort_by(& &1.created_at, :desc) |> Enum.drop(@most_passes - 1)
-    for pass <- same ++ old, do: Store.delete(Pass, pass.id)
+    for pass <- legacy ++ stale ++ old, do: Store.delete(Pass, pass.id)
 
     Store.put(%Pass{
       id: Loopyard.new_id(),
@@ -345,17 +365,29 @@ defmodule Loopyard.People do
           :error
 
         device ->
+          # A session of its own for this address. The ones it has at its
+          # other addresses, and in its other panes, keep working: the app
+          # comes back to one after a restart or a change of network, and
+          # several panes sign in at the same moment.
           secret = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
-          Store.update(Device, device.id, &%{&1 | token_hash: hash(secret)})
-          # What the device had open under its old secret is closed: it is
-          # one device, at one address at a time.
-          LoopyardWeb.Endpoint.broadcast(socket_id(device.id), "disconnect", %{})
+
+          Store.update(Device, device.id, fn device ->
+            %{
+              device
+              | sessions: Enum.take([hash(secret) | device.sessions || []], @most_sessions)
+            }
+          end)
+
           {:ok, secret}
       end
     else
       _ -> :error
     end
   end
+
+  @doc "Whether a device is allowed here as the copy of the app called `install`."
+  def allowed_install?(install),
+    do: install?(install) and Enum.any?(Store.all(Device), &(&1.install == install))
 
   @doc "Whether `install` is a name a copy of the app could give itself."
   def install?(install), do: is_binary(install) and install =~ ~r/\A[A-Za-z0-9-]{16,64}\z/

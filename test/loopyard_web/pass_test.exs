@@ -118,7 +118,7 @@ defmodule LoopyardWeb.PassTest do
     assert gone.resp_cookies[cookie].max_age == 0
   end
 
-  test "removing another device leaves the app its pass, removing the app's takes it back, and asking again and again keeps one pass a copy" do
+  test "removing another device leaves the app its pass, removing the app's takes it back, and asking again and again keeps a copy a few passes, never more" do
     name = "Keeper #{System.unique_integer([:positive])}"
     signed = build_conn() |> Loopyard.TestSession.conn(name)
     person = Enum.find(People.list(), &(&1.name == name))
@@ -129,11 +129,12 @@ defmodule LoopyardWeb.PassTest do
 
     passes = fn -> Enum.count(Loopyard.Store.all(Loopyard.Pass), &(&1.person_id == person.id)) end
 
-    for _ <- 1..3 do
+    for _ <- 1..10 do
       signed |> app() |> put_req_cookie("_loopyard_install", @install) |> get("/people/me")
     end
 
-    assert passes.() == 1
+    # Its last few stay good, for requests in flight together; no more.
+    assert passes.() == 4
 
     {cookie, value} =
       signed
@@ -147,7 +148,7 @@ defmodule LoopyardWeb.PassTest do
     {_device, _secret} = People.add_device(person, "Mozilla/5.0 Safari/605", {127, 0, 0, 1})
     other = Enum.find(People.devices(person.id), &(&1.install == nil))
     People.remove_device(other.id)
-    assert passes.() == 1
+    assert passes.() == 4
 
     # The app's own device is removed: its pass goes with it.
     mine = Enum.find(People.devices(person.id), &(&1.install == @install))
@@ -162,6 +163,71 @@ defmodule LoopyardWeb.PassTest do
       |> get("/people/me")
 
     assert redirected_to(gone) =~ "/welcome"
+  end
+
+  # What locked every app out on 2026-12-13: after restarts, the app's
+  # requests in flight together were each given a new pass, each taking
+  # the last one back; the app kept one the server no longer had, and at
+  # its next address that pass opened nothing and was taken from it.
+  test "an app that kept an older of the passes given together still gets in, at every address" do
+    install = "C0FFEE00-" <> Integer.to_string(System.unique_integer([:positive])) <> "-4B7E-9E63"
+    name = "Racer #{System.unique_integer([:positive])}"
+    signed = build_conn() |> Loopyard.TestSession.conn(name)
+    ask = fn -> signed |> app() |> put_req_cookie("_loopyard_install", install) end
+
+    # Two requests given passes one after the other; the app keeps the first.
+    {cookie, kept} = ask.() |> get("/people/me") |> pass()
+    {_cookie, _newer} = ask.() |> get("/people/me") |> pass()
+
+    # At another address (the relay, or home again after a restart) it
+    # has no session there, only the pass it kept.
+    there = fn ->
+      build_conn()
+      |> app()
+      |> put_req_cookie(cookie, kept)
+      |> put_req_cookie("_loopyard_install", install)
+      |> get("/people/me")
+    end
+
+    first = there.()
+    assert first.status == 200, "the kept pass did not sign the app in"
+
+    # A second address, and the first still works: signing in at one does
+    # not sign it out at another.
+    second = there.()
+    assert second.status == 200
+
+    again =
+      build_conn()
+      |> app()
+      |> Plug.Test.recycle_cookies(first)
+      |> put_req_cookie("_loopyard_install", install)
+      |> get("/people/me")
+
+    assert again.status == 200, "signing in at the second address signed out the first"
+  end
+
+  test "a pass that opens nothing for an app still allowed here is not taken from it" do
+    install = "C0FFEE00-" <> Integer.to_string(System.unique_integer([:positive])) <> "-4B7E-9E63"
+    name = "Unlucky #{System.unique_integer([:positive])}"
+    signed = build_conn() |> Loopyard.TestSession.conn(name)
+
+    {cookie, _value} =
+      signed
+      |> app()
+      |> put_req_cookie("_loopyard_install", install)
+      |> get("/people/me")
+      |> pass()
+
+    conn =
+      build_conn()
+      |> app()
+      |> put_req_cookie(cookie, "a2V5.not-a-pass-this-server-gave-anyone-at-all")
+      |> put_req_cookie("_loopyard_install", install)
+      |> get("/people/me")
+
+    assert redirected_to(conn) =~ "/welcome"
+    refute Map.has_key?(conn.resp_cookies, cookie), "the app's pass was taken back"
   end
 
   test "a browser is never given a pass" do

@@ -85,7 +85,11 @@ defmodule LoopyardWeb.Pass do
 
             # A pass that was taken back: dropped, so the app forgets it.
             :error ->
-              drop(conn)
+              # Taken from the app only when its copy is no longer allowed
+              # here: the app then stops showing it. A pass that opens
+              # nothing for another reason is left alone, so nothing short
+              # of removing the device can sign the app out for good.
+              if People.allowed_install?(install), do: conn, else: drop(conn)
           end
 
         nil ->
@@ -94,7 +98,10 @@ defmodule LoopyardWeb.Pass do
       end
     else
       if Enum.any?(Map.keys(fetch_cookies(conn).cookies), &String.contains?(&1, "loopyard_pass")),
-        do: Logger.warning("pass: #{conn.host} #{conn.request_path}: a pass from what is not taken for the app")
+        do:
+          Logger.warning(
+            "pass: #{conn.host} #{conn.request_path}: a pass from what is not taken for the app"
+          )
 
       conn
     end
