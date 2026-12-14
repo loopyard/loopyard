@@ -10,12 +10,10 @@ defmodule LoopyardWeb.HelloController do
   def ask(conn, params), do: page(conn, params, nil)
 
   def name(conn, %{"name" => name} = params) do
-    was = conn.assigns.person.name
-
     case Loopyard.People.rename(conn.assigns.person.id, name) do
-      {:ok, _person} ->
+      {:ok, person} ->
         # Pages this person has open show the old name: each loads again.
-        LoopyardWeb.Me.renamed(was)
+        LoopyardWeb.Me.renamed(person.id)
         from = LoopyardWeb.Local.path(params["from"])
         said = if from, do: [saved: 1, from: from], else: [saved: 1]
         redirect(conn, to: ~p"/hello?#{said}")

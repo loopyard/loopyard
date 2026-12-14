@@ -54,7 +54,10 @@ defmodule LoopyardWeb.ItemLive do
   defp named(%{kind: :tool} = item),
     do: [Tools.name(item), Tools.gist(item)] |> Enum.reject(&is_nil/1) |> Enum.join(" · ")
 
-  defp named(%{kind: :user} = item), do: "Message from " <> (item[:by] || "you")
+  defp named(%{kind: :user, by: by}) when is_binary(by),
+    do: "Message from " <> LoopyardWeb.Chat.author(by)
+
+  defp named(%{kind: :user}), do: "Message from you"
   defp named(_item), do: "From the conversation"
 
   @impl true

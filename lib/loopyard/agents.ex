@@ -146,7 +146,10 @@ defmodule Loopyard.Agents do
   def update(id, attrs),
     do: call(id, {:update, %{name: clean(attrs["name"]), group: clean(attrs["group"])}})
 
-  @doc "Answer a proposal of its Claude's (`Loopyard.Actions`): approved or declined."
+  @doc """
+  Answer a proposal of its Claude's (`Loopyard.Actions`): approved or
+  declined, `by` the id of the person who answered.
+  """
   def decide(id, ref, approved?, by \\ nil) when is_boolean(approved?),
     do: call(id, {:decide, ref, approved?, by})
 
@@ -250,7 +253,11 @@ defmodule Loopyard.Agents do
   """
   def rewind_scope(id, n), do: call(id, {:rewind_scope, n})
 
-  @doc "Say something to an agent. `images` are what `Loopyard.Attachments.fit/3` gives."
+  @doc """
+  Say something to an agent, `by` the id of the person saying it (kept with
+  the message; their name is looked up as it is shown). `images` are what
+  `Loopyard.Attachments.fit/3` gives.
+  """
   def send_message(id, text, images \\ [], by \\ nil, stamp \\ nil),
     do: call(id, {:send, text, images, by, stamp})
 

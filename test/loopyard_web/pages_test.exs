@@ -1154,16 +1154,18 @@ defmodule LoopyardWeb.PagesTest do
 
   test "the column's foot: the app in a browser, and anyone else here; never an empty band in the app" do
     render = fn people ->
-      render_component(&LoopyardWeb.UI.Rail.rail_foot/1, me: "Brad", people: people, agents: [])
+      render_component(&LoopyardWeb.UI.Rail.rail_foot/1, me: "b1", people: people, agents: [])
     end
 
+    brad = %{id: "b1", name: "Brad", agents: []}
+
     # Only me: the way to the app, and nothing at all in the app itself.
-    alone = render.([{"Brad", []}])
+    alone = render.([brad])
     assert alone =~ ~s(id="rail-app")
     assert alone =~ ~r/class="[^"]*sticky[^"]*browser-only/
     refute alone =~ ~s(id="people")
 
-    with_pat = render.([{"Brad", []}, {"Pat", []}])
+    with_pat = render.([brad, %{id: "p1", name: "Pat", agents: []}])
     refute with_pat =~ ~r/class="[^"]*sticky[^"]*browser-only/
     assert with_pat =~ "Pat"
     refute with_pat =~ ">Brad<"
@@ -1563,23 +1565,23 @@ defmodule LoopyardWeb.PagesTest do
     eventually(fn -> page_title(second) =~ "watched · Ready" end, "the tab's title")
   end
 
-  test "one name from two devices is one person, however it is typed" do
+  test "one person on two devices is one person" do
     alias LoopyardWeb.Presence
-    name = "Dev #{System.unique_integer([:positive])}"
+    {:ok, person} = Loopyard.People.create("Dev #{System.unique_integer([:positive])}", "member")
     me = self()
 
     other =
       spawn(fn ->
-        Presence.here("  " <> String.upcase(name), nil)
+        Presence.here(person.id, nil)
         send(me, :there)
         Process.sleep(:infinity)
       end)
 
     assert_receive :there
-    Presence.here(name, "a1")
+    Presence.here(person.id, "a1")
 
-    assert [{_, ["a1"]}] =
-             Enum.filter(Presence.people(), fn {n, _} -> Presence.same?(n, name) end)
+    assert [%{name: name, agents: ["a1"]}] = Enum.filter(Presence.people(), &(&1.id == person.id))
+    assert name == person.name
 
     Process.exit(other, :kill)
   end
@@ -1609,7 +1611,9 @@ defmodule LoopyardWeb.PagesTest do
 
     # Whoever has it open is here, looking at that agent.
     eventually(
-      fn -> {"Ana", [agent.id]} in LoopyardWeb.Presence.people() end,
+      fn ->
+        Enum.any?(LoopyardWeb.Presence.people(), &(&1.name == "Ana" and &1.agents == [agent.id]))
+      end,
       "the viewer counted as on the agent"
     )
 

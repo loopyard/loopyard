@@ -14,9 +14,7 @@ defmodule LoopyardWeb.UI.Rail do
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Graph
 
-  alias LoopyardWeb.Presence
-
-  attr :me, :any, default: nil, doc: "the name this browser goes by"
+  attr :me, :any, default: nil, doc: "the id of the person this page is for"
   attr :people, :list, required: true, doc: "who has Loopyard open, and the agents each is on"
   attr :agents, :list, required: true
 
@@ -24,7 +22,7 @@ defmodule LoopyardWeb.UI.Rail do
   def rail_foot(assigns) do
     assigns =
       assign(assigns,
-        others: Enum.reject(assigns.people, fn {name, _} -> Presence.same?(name, assigns.me) end)
+        others: Enum.reject(assigns.people, &(&1.id == assigns.me))
       )
 
     # Drawn only with someone in it: held to the bottom on a solid ground,
@@ -39,7 +37,7 @@ defmodule LoopyardWeb.UI.Rail do
       <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
       <p :if={@others != []} id="people" class="flex flex-wrap gap-minor px-mid pb-near">
         <span
-          :for={{name, ids} <- @others}
+          :for={%{name: name, agents: ids} <- @others}
           title={name <> " · " <> looking_at(ids, @agents)}
           class={[
             "inline-flex h-7 max-w-24 items-center rounded-full px-near text-meta",
@@ -65,7 +63,6 @@ defmodule LoopyardWeb.UI.Rail do
     """
   end
 
-  attr :me, :any, default: nil, doc: "the name this browser goes by"
   attr :statuses, :map, required: true, doc: "every agent's status, by id"
   attr :on, :boolean, default: false, doc: "the page is the overview, or a page under it"
   attr :beside, :boolean, default: false, doc: "beside an agent: the server replaces it"

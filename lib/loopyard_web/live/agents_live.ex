@@ -433,7 +433,7 @@ defmodule LoopyardWeb.AgentsLive do
       panes={assigns[:panes] == true}
       active={:agents}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       narrow
       centered={@agents == []}
@@ -507,7 +507,7 @@ defmodule LoopyardWeb.AgentsLive do
       panes={assigns[:panes] == true}
       active={:agents}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title={loopyard_name()}
       display
@@ -559,7 +559,7 @@ defmodule LoopyardWeb.AgentsLive do
           through?={@through?}
           ports={@ports}
         />
-        <.home_agents :if={@accounts != []} fleet={@fleet} people={@people} me={assigns[:me]} />
+        <.home_agents :if={@accounts != []} fleet={@fleet} people={@people} me={assigns[:person]} />
         <.home_machines :if={@accounts != [] and length(@fleet.machines) > 1} fleet={@fleet} />
         <.home_apps :if={!@app?} />
         <.home_reach

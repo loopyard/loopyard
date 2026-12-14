@@ -81,6 +81,8 @@ defmodule Loopyard.People do
   @doc """
   Add a person. Names are kept apart, since a name is how people here tell
   each other apart: `{:error, text}` for an empty one or one already taken.
+  Nothing is found or kept by a name, though: everything refers to the id,
+  so one person taking a name another gave up takes nothing else of theirs.
   """
   def create(name, role) when role in ["owner", "member"] do
     # One at a time: two people asking for one name at the same moment do

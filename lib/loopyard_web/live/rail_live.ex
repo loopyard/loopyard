@@ -15,6 +15,7 @@ defmodule LoopyardWeb.RailLive do
 
   @impl true
   def mount(_params, session, socket) do
+    # The person this page is for, by id (`LoopyardWeb.Me`).
     me = session["me"]
 
     if connected?(socket) do
@@ -121,7 +122,7 @@ defmodule LoopyardWeb.RailLive do
     {:noreply, assign(socket, order: by)}
   end
 
-  defp order_key(me), do: "agents_order:" <> String.downcase(me)
+  defp order_key(me), do: "agents_order:" <> me
 
   defp order(me) when is_binary(me) do
     case Loopyard.Settings.get(order_key(me)) do
@@ -225,7 +226,6 @@ defmodule LoopyardWeb.RailLive do
       are listed and a new one, then whoever needs a person first or the
       groups they were filed in. --%>
       <.rail_badge
-        me={@me}
         statuses={@statuses}
         accounts={@accounts}
         name={@name}

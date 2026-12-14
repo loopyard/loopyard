@@ -64,7 +64,7 @@ defmodule LoopyardWeb.FilesLive do
       panes={assigns[:panes] == true}
       active={:agents}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title="Files"
       back={~p"/"}
@@ -81,7 +81,7 @@ defmodule LoopyardWeb.FilesLive do
       panes={assigns[:panes] == true}
       active={:agents}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title={@agent.name <> " · Files"}
       back={~p"/agents/#{@id}"}

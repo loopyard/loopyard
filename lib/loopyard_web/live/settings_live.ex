@@ -67,7 +67,7 @@ defmodule LoopyardWeb.SettingsLive do
       panes={assigns[:panes] == true}
       active={:settings}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title="Settings"
     >
@@ -135,7 +135,7 @@ defmodule LoopyardWeb.SettingsLive do
         <div class="flex flex-wrap items-center gap-near px-minor">
           <LoopyardWeb.UI.Rail.sound_toggle id="sound" />
           <a
-            :if={assigns[:me]}
+            :if={assigns[:person]}
             href="/hello"
             data-shell="sheet"
             class={[
@@ -143,7 +143,7 @@ defmodule LoopyardWeb.SettingsLive do
               hover_class()
             ]}
           >
-            You are {assigns[:me]}. Change your name
+            You are {@person.name}. Change your name
           </a>
         </div>
       </.section>

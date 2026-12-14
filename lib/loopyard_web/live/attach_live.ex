@@ -109,7 +109,7 @@ defmodule LoopyardWeb.AttachLive do
   defp attaching(socket) do
     case socket.assigns[:person] do
       %{id: id} -> id
-      _ -> socket.assigns[:me]
+      _ -> nil
     end
   end
 end

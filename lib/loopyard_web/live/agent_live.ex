@@ -27,8 +27,8 @@ defmodule LoopyardWeb.AgentLive do
           Ports.subscribe()
 
           # With no left column to say so, the page itself says who is here.
-          if socket.assigns.live_action == :chat and socket.assigns[:me],
-            do: LoopyardWeb.Presence.here(socket.assigns.me, id)
+          if socket.assigns.live_action == :chat and socket.assigns[:person],
+            do: LoopyardWeb.Presence.here(socket.assigns.person.id, id)
         end
 
         view = Agents.view(id)
@@ -745,7 +745,7 @@ defmodule LoopyardWeb.AgentLive do
 
   def handle_event("decide", %{"ref" => ref, "answer" => answer}, socket)
       when answer in ["yes", "no"],
-      do: act(socket, Agents.decide(socket.assigns.id, ref, answer == "yes", socket.assigns[:me]))
+      do: act(socket, Agents.decide(socket.assigns.id, ref, answer == "yes", person_id(socket)))
 
   def handle_event("auto_approve", %{"auto" => auto}, socket),
     do:
@@ -836,7 +836,7 @@ defmodule LoopyardWeb.AgentLive do
         if is_binary(socket.assigns[:stamp]) and socket.assigns.stamp != "",
           do: socket.assigns.stamp
 
-      Agents.send_message(socket.assigns.id, text, files, socket.assigns.me, stamp)
+      Agents.send_message(socket.assigns.id, text, files, person_id(socket), stamp)
       {:noreply, push_event(socket, "sent", %{files: names})}
     end
   end
@@ -920,7 +920,7 @@ defmodule LoopyardWeb.AgentLive do
     <.focus
       socket={@live_action != :chat && !@alone && @socket}
       panes={assigns[:panes] == true}
-      me={assigns[:me]}
+      me={assigns[:person]}
       current={@id}
       add_label="New agent"
       present={@live_action in [:turn, :picture] && "sheet"}
@@ -2605,10 +2605,14 @@ defmodule LoopyardWeb.AgentLive do
 
   # Whose waiting files these are: the person, by the id they were given.
   # A name is only a name, and another person may take it later.
-  defp attaching(socket) do
+  defp attaching(socket), do: person_id(socket)
+
+  # Who did something here: the person's id, what is kept (a message's
+  # author, a decision's). Their name is looked up as it is drawn.
+  defp person_id(socket) do
     case socket.assigns[:person] do
       %{id: id} -> id
-      _ -> socket.assigns[:me]
+      _ -> nil
     end
   end
 end

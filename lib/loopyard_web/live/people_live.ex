@@ -95,7 +95,7 @@ defmodule LoopyardWeb.PeopleLive do
       panes={assigns[:panes] == true}
       active={:people}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title="People"
       tabs

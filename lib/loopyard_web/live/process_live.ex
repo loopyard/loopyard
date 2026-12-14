@@ -65,7 +65,7 @@ defmodule LoopyardWeb.ProcessLive do
       panes={assigns[:panes] == true}
       active={:agents}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title="Process"
       back={~p"/"}
@@ -85,7 +85,7 @@ defmodule LoopyardWeb.ProcessLive do
       panes={assigns[:panes] == true}
       active={:agents}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title={@row.agent.name <> " · Process"}
       back={~p"/agents/#{@id}"}

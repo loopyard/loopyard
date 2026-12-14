@@ -9,6 +9,7 @@ defmodule LoopyardWeb.Shell do
   @doc "Whether this page is being drawn for the app: asked of a live socket, or of the request."
   def app?(conn_or_socket), do: Hyperkit.Shell.app?(conn_or_socket)
 
-  @doc "Who sent a probe report (`Hyperkit.Probe.Plug`): the name this browser gave."
-  def who(conn), do: Plug.Conn.get_session(conn, "name")
+  @doc "Who sent a probe report (`Hyperkit.Probe.Plug`): the person's id, behind the front door."
+  def who(%Plug.Conn{assigns: %{person: %{id: id}}}), do: id
+  def who(_conn), do: nil
 end

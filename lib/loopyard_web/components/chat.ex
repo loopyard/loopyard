@@ -196,7 +196,7 @@ defmodule LoopyardWeb.Chat do
         <.permalink to={@at} what="message" class="h-8" />
       </div>
       <p :if={@item[:by]} class="placard pb-minor">
-        {@item.by}
+        {author(@item.by)}
       </p>
       <p :if={@item.text != ""} class="whitespace-pre-wrap break-words text-body">{@item.text}</p>
       <.images id={dom_id(@item) <> "-pictures"} images={@item.images} base={@base} shell={@pictures} />
@@ -525,8 +525,8 @@ defmodule LoopyardWeb.Chat do
         <p class={["text-meta", quiet_class()]}>
           {cond do
             @item.auto -> "Made without asking"
-            @item.approved -> "Approved" <> if(@item.by, do: " by #{@item.by}", else: "")
-            true -> "Declined" <> if(@item.by, do: " by #{@item.by}", else: "")
+            @item.approved -> "Approved" <> if(@item.by, do: " by #{author(@item.by)}", else: "")
+            true -> "Declined" <> if(@item.by, do: " by #{author(@item.by)}", else: "")
           end}
         </p>
       </div>
@@ -893,4 +893,16 @@ defmodule LoopyardWeb.Chat do
 
   defp name(accounts, id),
     do: Enum.find_value(accounts, "an account that was removed", &(&1.id == id && &1.name))
+
+  @doc """
+  Who wrote a message or made a decision, by the person's id kept with it:
+  the name they have now, so a rename reaches every message they wrote, and
+  a name another person takes later never claims them.
+  """
+  def author(id) do
+    case Loopyard.People.get(id) do
+      %{name: name} -> name
+      nil -> "Someone no longer here"
+    end
+  end
 end

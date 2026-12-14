@@ -285,7 +285,7 @@ defmodule LoopyardWeb.AddDeviceLive do
       panes={assigns[:panes] == true}
       active={:devices}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title="Add a device"
       back={~p"/devices"}

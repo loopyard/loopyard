@@ -172,8 +172,7 @@ defmodule LoopyardWeb.Router do
 
   # The one front door. A request gets in when its session holds a device's
   # secret (`Loopyard.People`): no password, and nothing for being on the
-  # same network or the same machine. The person's name rides in the session
-  # for the pages, written again each time so a rename reaches every device.
+  # same network or the same machine.
   defp gate(conn, _opts) do
     # A browser at the relay's address is let in only while browser access
     # is on: one signed in there before it was turned off is not carried on.
@@ -189,7 +188,6 @@ defmodule LoopyardWeb.Router do
         conn
         |> assign(:person, person)
         |> assign(:device, device)
-        |> put_session("name", person.name)
         |> put_session(:live_socket_id, Loopyard.People.socket_id(device.id))
 
       nil when conn.method == "GET" ->

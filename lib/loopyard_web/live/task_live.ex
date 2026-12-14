@@ -219,7 +219,7 @@ defmodule LoopyardWeb.TaskLive do
     <.focus
       socket={@token == nil && @socket}
       panes={assigns[:panes] == true}
-      me={assigns[:me]}
+      me={assigns[:person]}
       current={@id}
       present={@token == nil && "sheet"}
       back={@base}

@@ -82,7 +82,7 @@ defmodule LoopyardWeb.DeviceLive do
       panes={assigns[:panes] == true}
       active={:devices}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title={@shown && Devices.what(@shown)}
       back={~p"/devices"}

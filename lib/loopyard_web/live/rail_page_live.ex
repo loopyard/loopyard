@@ -18,7 +18,7 @@ defmodule LoopyardWeb.RailPageLive do
   def render(assigns) do
     ~H"""
     <div class="page-shade flex h-page">
-      <.agents_column socket={@socket} me={assigns[:me]} page />
+      <.agents_column socket={@socket} me={assigns[:person]} page />
       <main class="hidden min-w-0 flex-1 items-center justify-center md:flex">
         <.note>Choose an agent on the left.</.note>
       </main>

@@ -138,7 +138,7 @@ defmodule LoopyardWeb.AccountLive do
       panes={assigns[:panes] == true}
       active={:accounts}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title={@account.name}
       hero

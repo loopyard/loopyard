@@ -262,7 +262,7 @@ defmodule LoopyardWeb.RemoteLive do
       panes={assigns[:panes] == true}
       active={:settings}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title="Remote access"
       back={~p"/settings"}

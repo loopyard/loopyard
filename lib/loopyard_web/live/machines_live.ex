@@ -288,7 +288,7 @@ defmodule LoopyardWeb.MachinesLive do
       panes={assigns[:panes] == true}
       active={:machines}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title={@m && @m.machine.name}
       hero
@@ -461,7 +461,7 @@ defmodule LoopyardWeb.MachinesLive do
       panes={assigns[:panes] == true}
       active={:machines}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       narrow
       title="Add a machine"
@@ -508,7 +508,7 @@ defmodule LoopyardWeb.MachinesLive do
       panes={assigns[:panes] == true}
       active={:machines}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title="Machines"
       tabs

@@ -55,7 +55,7 @@ defmodule LoopyardWeb.PortsLive do
       panes={assigns[:panes] == true}
       active={:ports}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title="Ports"
       tabs

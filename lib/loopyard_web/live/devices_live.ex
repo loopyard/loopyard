@@ -40,7 +40,7 @@ defmodule LoopyardWeb.DevicesLive do
       panes={assigns[:panes] == true}
       active={:devices}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title="Devices"
       tabs

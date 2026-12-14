@@ -5,14 +5,18 @@ defmodule LoopyardWeb.ProbeTest do
   @endpoint LoopyardWeb.Endpoint
 
   setup do
-    {:ok, conn: Loopyard.TestSession.conn(build_conn())}
+    {person, _device, secret} = Loopyard.TestSession.device()
+    {:ok, conn: Plug.Test.init_test_session(build_conn(), %{"device" => secret}), person: person}
   end
 
   defp report(url, nodes) do
     %{"v" => 1, "url" => url, "dom" => %{"nodes" => nodes}, "hotspots" => []}
   end
 
-  test "the app's probe reports are kept without a forgery token, newest per page", %{conn: conn} do
+  test "the app's probe reports are kept without a forgery token, newest per page", %{
+    conn: conn,
+    person: person
+  } do
     conn = put_req_header(conn, "content-type", "application/json")
     assert post(conn, "/probe", Jason.encode!(report("http://x/agents/a?x=1", 100))).status == 204
     assert post(conn, "/probe", Jason.encode!(report("http://x/agents/a", 900))).status == 204
@@ -21,7 +25,8 @@ defmodule LoopyardWeb.ProbeTest do
 
     latest = json_response(get(conn, "/probe"), 200)
     assert Enum.map(latest, &get_in(&1, ["dom", "nodes"])) == [50, 900]
-    assert hd(latest)["by"] == "Pat"
+    # Who sent it, by the person's id: a name is only a name.
+    assert hd(latest)["by"] == person.id
   end
 
   test "a page tells the app where to send them only while developing", %{conn: conn} do

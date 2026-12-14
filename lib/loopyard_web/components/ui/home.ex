@@ -488,7 +488,7 @@ defmodule LoopyardWeb.UI.Home do
 
   attr :fleet, :map, required: true
   attr :people, :list, default: []
-  attr :me, :any, default: nil
+  attr :me, :any, default: nil, doc: "the person this page is for (`Loopyard.Person`)"
 
   @doc """
   The agents as one picture of the last day: hour by hour, what their turns
@@ -611,10 +611,14 @@ defmodule LoopyardWeb.UI.Home do
     do: lists |> Enum.zip() |> Enum.map(fn t -> t |> Tuple.to_list() |> Enum.sum() end)
 
   # Who is here and what they have open, when anyone but you is.
+  # A person is known by their id, never by a name another may have had.
   defp here(people, me, agents) do
-    if Enum.any?(people, fn {name, _} -> not LoopyardWeb.Presence.same?(name, me) end) do
-      for {name, ids} <- people do
-        if LoopyardWeb.Presence.same?(name, me) do
+    my_id = me && me.id
+    mine? = &(&1.id == my_id)
+
+    if Enum.any?(people, &(not mine?.(&1))) do
+      for %{name: name, agents: ids} = person <- people do
+        if mine?.(person) do
           {name, "you"}
         else
           case for(row <- agents, row.agent.id in ids, do: row.agent.name) do

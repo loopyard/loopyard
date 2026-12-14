@@ -24,7 +24,7 @@ defmodule LoopyardWeb.UI.Frame do
 
   attr :active, :atom, required: true
   attr :socket, :any, required: true
-  attr :me, :any, default: nil, doc: "the name this browser goes by"
+  attr :me, :any, default: nil, doc: "the person this page is for (`Loopyard.Person`)"
   attr :flash, :map, default: %{}
   attr :narrow, :boolean, default: false, doc: "a form: lines no longer than reading width"
 
@@ -233,11 +233,11 @@ defmodule LoopyardWeb.UI.Frame do
     <a
       :if={@me}
       href="/people/me"
-      title={"You are " <> @me <> ". Your devices and name"}
+      title={"You are " <> @me.name <> ". Your devices and name"}
       class={[face_class(), "focus-ring tap-target", tone_class(:live)]}
     >
-      <span aria-hidden="true">{String.first(@me)}</span>
-      <span class="sr-only">You are {@me}. Your devices and name</span>
+      <span aria-hidden="true">{String.first(@me.name)}</span>
+      <span class="sr-only">You are {@me.name}. Your devices and name</span>
     </a>
     """
   end
@@ -414,16 +414,20 @@ defmodule LoopyardWeb.UI.Frame do
   end
 
   defp rail_session(%{page: true} = assigns),
-    do: %{"active" => nil, "current" => nil, "me" => assigns.me, "switcher" => true}
+    do: %{"active" => nil, "current" => nil, "me" => me_id(assigns), "switcher" => true}
 
   defp rail_session(assigns) do
     %{
       "active" => assigns.active && to_string(assigns.active),
       "current" => assigns.current,
-      "me" => assigns.me,
+      "me" => me_id(assigns),
       "home" => if(assigns.first, do: "/home", else: "/")
     }
   end
+
+  # The rail is told who it is for by id: a name is only a name.
+  defp me_id(%{me: %{id: id}}), do: id
+  defp me_id(_assigns), do: nil
 
   attr :back, :string, default: nil, doc: "where the ‹ goes; none for a page with nowhere back"
   attr :back_label, :string, default: "Back"
@@ -453,7 +457,7 @@ defmodule LoopyardWeb.UI.Frame do
     doc: "an upload's ref: files dropped anywhere in the middle go to it"
 
   attr :socket, :any, default: nil, doc: "given, the rail is the left column"
-  attr :me, :any, default: nil, doc: "the name this browser goes by"
+  attr :me, :any, default: nil, doc: "the person this page is for (`Loopyard.Person`)"
   attr :current, :string, default: nil, doc: "the agent this page is about, for the rail"
 
   attr :panes, :boolean,

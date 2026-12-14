@@ -942,7 +942,8 @@ defmodule Loopyard.Agents.Server do
     end
   end
 
-  # Who sent it, and the stamp it was sent with, as the entry keeps them.
+  # Who sent it (a person's id, never their name), and the stamp it was
+  # sent with, as the entry keeps them.
   defp by_extra(%{} = extra), do: extra
   defp by_extra(by) when is_binary(by), do: %{"by" => by}
   defp by_extra(_by), do: %{}
@@ -1088,8 +1089,8 @@ defmodule Loopyard.Agents.Server do
   defp done({:reply, {:error, why}, state}), do: {state, {:error, why}}
 
   # What was decided goes into the conversation where Claude asked: what,
-  # before → after, and who decided (`:auto` for a routine change made
-  # without asking).
+  # before → after, and who decided (a person's id; `:auto` for a routine
+  # change made without asking).
   defp decided(state, plan, approved?, by) do
     record(
       state,

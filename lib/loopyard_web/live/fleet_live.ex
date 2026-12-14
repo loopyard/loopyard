@@ -71,7 +71,7 @@ defmodule LoopyardWeb.FleetLive do
       panes={assigns[:panes] == true}
       active={:fleet}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title="Inference"
       tabs

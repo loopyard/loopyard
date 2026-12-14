@@ -138,7 +138,7 @@ defmodule LoopyardWeb.AppLive do
       panes={assigns[:panes] == true}
       active={:settings}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title="The Loopyard app"
       centered

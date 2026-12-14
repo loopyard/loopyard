@@ -3,8 +3,6 @@ defmodule LoopyardWeb.Me do
   import Phoenix.Component, only: [assign: 2]
   import Phoenix.LiveView
 
-  alias LoopyardWeb.Presence
-
   def on_mount(:default, _params, session, socket) do
     # Asked again as each page opens: a device removed since the session was
     # written gets no page.
@@ -15,8 +13,8 @@ defmodule LoopyardWeb.Me do
 
         {:cont,
          socket
-         |> assign(me: person.name, person: person, device: device, panes: panes?(socket))
-         |> follow(person.name)
+         |> assign(person: person, device: device, panes: panes?(socket))
+         |> follow(person.id)
          |> leave_with(device)
          |> LoopyardWeb.Fresh.watch()}
 
@@ -52,15 +50,16 @@ defmodule LoopyardWeb.Me do
   # first, unconnected render has them; CSS hides them there.
   defp panes?(socket), do: connected?(socket) and get_connect_params(socket)["panes"] == true
 
-  @doc "Tell the pages open under a name that it has been changed."
-  def renamed(was), do: Phoenix.PubSub.broadcast(Loopyard.PubSub, topic(was), :renamed)
+  @doc "Tell the pages open for the person `id` that their name has changed."
+  def renamed(id), do: Phoenix.PubSub.broadcast(Loopyard.PubSub, topic(id), :renamed)
 
-  defp topic(name), do: "me:" <> Presence.key(name)
+  # By the person's id: a name is only a name, and another may take it.
+  defp topic(id), do: "me:" <> id
 
-  # A page holds the name it was given when it loaded. When the person
-  # changes it, the page loads again where it is and is given the new one.
-  defp follow(socket, name) do
-    if connected?(socket), do: Phoenix.PubSub.subscribe(Loopyard.PubSub, topic(name))
+  # A page holds the name the person had when it loaded. When they change
+  # it, the page loads again where it is and is given the new one.
+  defp follow(socket, id) do
+    if connected?(socket), do: Phoenix.PubSub.subscribe(Loopyard.PubSub, topic(id))
 
     socket
     |> attach_hook(:me_at, :handle_params, fn _params, uri, socket ->

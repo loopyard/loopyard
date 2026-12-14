@@ -177,7 +177,7 @@ defmodule LoopyardWeb.AccountsLive do
       panes={assigns[:panes] == true}
       active={:accounts}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       narrow
       centered={setting_up?()}
@@ -294,7 +294,7 @@ defmodule LoopyardWeb.AccountsLive do
       panes={assigns[:panes] == true}
       active={:accounts}
       socket={@socket}
-      me={assigns[:me]}
+      me={assigns[:person]}
       flash={@flash}
       title="Accounts"
       tabs
