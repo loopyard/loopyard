@@ -634,54 +634,6 @@ Hooks.Composer = {
   reconnected() {}
 }
 
-// LAUNCH. The Loopyard app is opened by its link (`data-link`) as the page
-// that carries it appears. A browser cannot say whether the app is there,
-// so the server is told what really happens: the window losing the keys
-// ("away": the app, or the browser asking leave) and getting them back.
-// Safari shows an error for a link nothing answers unless it is opened in
-// a frame; elsewhere a frame may not launch an app, and the page itself
-// does, silently when nothing answers.
-Hooks.Launch = {
-  mounted() {
-    this.away = () => this.pushEvent("away", {})
-    this.back = () => this.pushEvent("back", {})
-    this.seen = () => (document.hidden ? this.away() : this.back())
-    window.addEventListener("blur", this.away)
-    window.addEventListener("focus", this.back)
-    document.addEventListener("visibilitychange", this.seen)
-    this.launch()
-  },
-  updated() { this.launch() },
-  destroyed() {
-    window.removeEventListener("blur", this.away)
-    window.removeEventListener("focus", this.back)
-    document.removeEventListener("visibilitychange", this.seen)
-    this.frame?.remove()
-  },
-  launch() {
-    const link = this.el.dataset.link
-    if (!link || link === this.tried) return
-    this.tried = link
-    // Once in a tab: a page that comes back after the server restarted, or
-    // the laptop woke, does not launch the app again by itself.
-    const once = "launched:" + location.pathname + location.search
-    try {
-      if (sessionStorage.getItem(once)) return
-      sessionStorage.setItem(once, "1")
-    } catch (_) {}
-    const ua = navigator.userAgent
-    if (/Safari\//.test(ua) && !/Chrom(e|ium)\//.test(ua)) {
-      this.frame?.remove()
-      this.frame = document.createElement("iframe")
-      this.frame.hidden = true
-      this.frame.src = link
-      document.body.appendChild(this.frame)
-    } else {
-      window.location.href = link
-    }
-  }
-}
-
 // COPY. The text is asked of the server when the button is pressed (it is
 // not in the page), and goes to the clipboard. Where the browser has no
 // clipboard to give (a page not on https or localhost), the text is opened

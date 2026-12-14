@@ -1147,17 +1147,19 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(view, "#asks")
   end
 
-  test "the column's foot is there only when someone else is: empty, it covered the last agent" do
+  test "the column's foot: the app in a browser, and anyone else here; never an empty band in the app" do
     render = fn people ->
       render_component(&LoopyardWeb.UI.Rail.rail_foot/1, me: "Brad", people: people, agents: [])
     end
 
-    # Only me: no foot at all, so no band over the bottom row.
-    refute render.([{"Brad", []}]) =~ "sticky"
-    refute render.([]) =~ "sticky"
+    # Only me: the way to the app, and nothing at all in the app itself.
+    alone = render.([{"Brad", []}])
+    assert alone =~ ~s(id="rail-app")
+    assert alone =~ ~r/class="[^"]*sticky[^"]*browser-only/
+    refute alone =~ ~s(id="people")
 
     with_pat = render.([{"Brad", []}, {"Pat", []}])
-    assert with_pat =~ "sticky"
+    refute with_pat =~ ~r/class="[^"]*sticky[^"]*browser-only/
     assert with_pat =~ "Pat"
     refute with_pat =~ ">Brad<"
   end

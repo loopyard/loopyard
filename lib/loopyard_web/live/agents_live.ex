@@ -561,6 +561,7 @@ defmodule LoopyardWeb.AgentsLive do
         />
         <.home_agents :if={@accounts != []} fleet={@fleet} people={@people} me={assigns[:me]} />
         <.home_machines :if={@accounts != [] and length(@fleet.machines) > 1} fleet={@fleet} />
+        <.home_apps :if={!@app?} />
         <.home_reach
           remote={@remote}
           through?={@through?}

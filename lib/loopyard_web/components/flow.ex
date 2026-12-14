@@ -18,7 +18,7 @@ defmodule LoopyardWeb.Flow do
   import LoopyardWeb.UI, only: [button_class: 1]
 
   import LoopyardWeb.UI.Look,
-    only: [quiet_class: 0, faint_class: 0, lamp_class: 1, inset_class: 0]
+    only: [quiet_class: 0, faint_class: 0, lamp_class: 1, inset_class: 0, text_link: 1]
 
   @doc "What this Loopyard is called: the name its owner gave the computer it runs on."
   def name, do: Loopyard.Machines.local().name
@@ -248,6 +248,30 @@ defmodule LoopyardWeb.Flow do
       <p class="text-body font-semibold">{@title}</p>
       <div class={["space-y-mid pt-minor text-body", quiet_class()]}>{render_slot(@inner_block)}</div>
     </div>
+    """
+  end
+
+  attr :id, :string, default: "made-unreachable"
+  attr :name, :string, required: true
+
+  attr :app, :boolean,
+    default: false,
+    doc: "it is the app that cannot reach it: remote access too"
+
+  @doc "No other device can reach this Loopyard: why, and the ways to fix it."
+  def unreachable(assigns) do
+    ~H"""
+    <.problem id={@id} title={"Other devices can't reach #{@name} yet"}>
+      <p>
+        Loopyard is listening only on the computer it runs on. To let devices on your network
+        in, stop it there and start it again with:
+      </p>
+      <LoopyardWeb.UI.Display.code copy text="loopyard server start --lan" />
+      <p :if={@app}>
+        Or <.text_link navigate="/remote">turn on remote access</.text_link>, and the app
+        reaches {@name} from any network with nothing else to set up.
+      </p>
+    </.problem>
     """
   end
 end

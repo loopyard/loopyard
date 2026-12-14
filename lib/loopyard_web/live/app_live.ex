@@ -1,29 +1,23 @@
 defmodule LoopyardWeb.AppLive do
   @moduledoc """
-  This browser's Loopyard, opened in the Loopyard app instead, on the page
-  the person was looking at (`at`).
+  The Loopyard app, offered from a browser: what it is, where to get it,
+  and a button that opens this Loopyard in it, on the page the person was
+  looking at (`at`).
 
-  A browser cannot say whether the app is on the device, so the page tries:
-  it launches the app as it opens (`Launch`, app.js) and goes by what
-  really happens. The window losing the keys means something took over
-  (the app, or the browser asking leave to open it); the app arriving is
-  heard from the server. When neither has happened in a few seconds, the
-  app is taken not to be there, and the page says how to get it, with the
-  button to launch it by hand.
+  Nothing happens by itself. A browser cannot say whether the app is on
+  the device, so the page does not guess: it shows the App Store and the
+  button, and changes only on what is heard from the server. The app
+  arriving says it opened; an app new to this Loopyard shows six digits,
+  and they come up here beside Allow, as on Add a device.
 
-  The link it launches says where this Loopyard is, which key proves it,
-  and which page to start at. It signs nobody in: whatever answers a
-  `loopyard://` link on a device is not known to be the app. An app
-  already signed in arrives where the person was. One that is not shows
-  its six digits, and they come up here beside Allow, as on Add a device.
+  The link the button opens says where this Loopyard is, which key proves
+  it, and which page to start at. It signs nobody in: whatever answers a
+  `loopyard://` link on a device is not known to be the app.
   """
   use LoopyardWeb, :live_view
 
   alias Loopyard.{Connect, Pairing}
   alias LoopyardWeb.{Asking, Local}
-
-  # How long the app is given to take over before it is taken to be missing.
-  @wait 3_000
 
   @doc "Where the app's arriving at `mark` is said."
   def topic(mark), do: "app:" <> mark
@@ -43,13 +37,11 @@ defmodule LoopyardWeb.AppLive do
 
       socket =
         assign(socket,
-          page_title: "Launch the app",
+          page_title: "The Loopyard app",
           name: Flow.name(),
           at: at,
           mark: mark,
           app_at: nil,
-          stage: :launching,
-          away: false,
           opened: nil,
           asking: [],
           wrong: nil
@@ -58,7 +50,6 @@ defmodule LoopyardWeb.AppLive do
       if connected?(socket) do
         Loopyard.subscribe(topic(mark))
         Loopyard.subscribe(Asking.topic())
-        Process.send_after(self(), :not_yet, @wait)
       end
 
       {:ok, socket}
@@ -75,18 +66,7 @@ defmodule LoopyardWeb.AppLive do
     {:noreply, assign(socket, app_at: found.app)}
   end
 
-  # The window lost the keys: something took over. Nothing is concluded
-  # while it is away.
   @impl true
-  def handle_event("away", _params, socket), do: {:noreply, assign(socket, away: true)}
-
-  # Back, and the app has not been heard from: a little longer for it to
-  # arrive, then it is taken to be missing (or the browser was not let).
-  def handle_event("back", _params, socket) do
-    Process.send_after(self(), :not_yet, @wait)
-    {:noreply, assign(socket, away: false)}
-  end
-
   def handle_event("allow", params, socket) do
     entry = Asking.pick(socket.assigns.asking, params, :allow)
     digits = entry && entry.digits
@@ -132,17 +112,11 @@ defmodule LoopyardWeb.AppLive do
     if pid, do: Process.monitor(pid)
     entry = Map.merge(info, %{digits: digits, pid: pid})
     rest = Enum.reject(socket.assigns.asking, &(&1.digits == digits))
-    {:noreply, assign(socket, asking: rest ++ [entry], stage: :launching)}
+    {:noreply, assign(socket, asking: rest ++ [entry])}
   end
 
   def handle_info({:DOWN, _ref, :process, pid, _reason}, socket),
     do: {:noreply, assign(socket, asking: Enum.reject(socket.assigns.asking, &(&1.pid == pid)))}
-
-  def handle_info(
-        :not_yet,
-        %{assigns: %{stage: :launching, away: false, asking: [], opened: nil}} = socket
-      ),
-      do: {:noreply, assign(socket, stage: :steps)}
 
   def handle_info(_other, socket), do: {:noreply, socket}
 
@@ -162,27 +136,21 @@ defmodule LoopyardWeb.AppLive do
       socket={@socket}
       me={assigns[:me]}
       flash={@flash}
-      title="Launch the app"
+      title="The Loopyard app"
       centered
     >
-      <:sub>
-        {@name} in a window of its own, with notifications.
-      </:sub>
-
       <div class="max-w-2xl px-mid">
-        <Flow.problem
-          :if={!@app_at}
-          id="app-unreachable"
-          title="The app cannot reach this Loopyard yet"
-        >
-          <p>
-            It is listening on this computer only, and the app needs a secure address.
-            Turn on remote access and come back here.
-          </p>
-          <.link navigate={~p"/remote"} class={button_class(:primary)}>Remote access</.link>
-        </Flow.problem>
+        <div class="flex items-start gap-major">
+          <.app_icon />
+          <div>
+            <p class="text-lead font-semibold">Loopyard for iPhone, iPad and Mac</p>
+            <p class="pt-near">
+              Your agents in your pocket. It taps you when one needs an answer, and you reply by voice, photo or file. Free, and it talks only to {@name}.
+            </p>
+          </div>
+        </div>
 
-        <div :if={@opened} id="app-opened">
+        <div :if={@opened} id="app-opened" class="pt-apart">
           <p class="text-lead font-semibold">Open in the app</p>
           <.note class="pt-near">
             {@opened} has {@name} open. You can close this tab; it also stays signed in.
@@ -194,7 +162,7 @@ defmodule LoopyardWeb.AppLive do
 
         <%!-- The app is there and new to this Loopyard: it asks, as any
         device does, and is allowed here. --%>
-        <div :if={@app_at && !@opened && @asking != []} id="app-asking">
+        <div :if={@app_at && !@opened && @asking != []} id="app-asking" class="pt-apart">
           <p class="text-lead font-semibold">Now allow the app</p>
           <.note class="pt-near">
             It is showing six digits. Type them here to allow it: it signs in as {@person.name}.
@@ -202,52 +170,26 @@ defmodule LoopyardWeb.AppLive do
           <Asking.cards entries={@asking} wrong={@wrong} />
         </div>
 
-        <%!-- Tried as the page opens; what is said next is what happened. --%>
-        <div
-          :if={@app_at && !@opened && @asking == [] && @stage == :launching}
-          id="app-launching"
-          phx-hook="Launch"
-          data-link={link(@app_at, @name, @mark, @at)}
-        >
-          <p class="text-lead font-semibold">Launching the app</p>
-          <.note class="pt-near">
-            If your browser asks whether this page may open Loopyard, allow it.
+        <div :if={!@opened && @asking == []} id="app-get-it" class="pt-apart">
+          <div class="flex flex-wrap items-center gap-mid">
+            <.app_store_badge id="app-get" />
+            <a
+              :if={@app_at}
+              id="app-open"
+              href={link(@app_at, @name, @mark, @at)}
+              class={[button_class(:plain), "min-h-12 md:min-h-12"]}
+            >
+              Open in the app
+            </a>
+          </div>
+          <.note :if={@app_at} class="pt-mid">
+            Already have it? Open in the app. The first time, it asks you to check {@name}'s key, which ends <span class="literal">…{Loopyard.ServerKey.tail()}</span>, then shows six digits that come up here to allow.
           </.note>
         </div>
 
-        <p
-          :if={@app_at && !@opened && @asking == [] && @stage == :steps}
-          id="app-missing"
-          class="pb-major text-lead font-semibold"
-        >
-          The app did not open
-        </p>
-        <Flow.steps :if={@app_at && !@opened && @asking == [] && @stage == :steps} id="app-steps">
-          <Flow.step n={1} title="Get the Loopyard app">
-            <a
-              id="app-get"
-              href="https://loopyard.ai/apps"
-              target="_blank"
-              rel="noopener"
-              class={[button_class(:plain), "mt-near"]}
-            >
-              Get the app
-            </a>
-            <p class="pt-mid">For Mac, iPhone and iPad. Already have it? Go on to step 2.</p>
-          </Flow.step>
-          <Flow.step n={2} title={"Launch it with #{@name}"}>
-            <a
-              id="app-open"
-              href={link(@app_at, @name, @mark, @at)}
-              class={[button_class(:primary), "mt-near"]}
-            >
-              Launch the app
-            </a>
-            <p class="pt-mid">
-              The first time, the app asks you to check {@name}'s key. It ends <span class="literal">…{Loopyard.ServerKey.tail()}</span>. Then it shows six digits, which come up here to allow.
-            </p>
-          </Flow.step>
-        </Flow.steps>
+        <div :if={!@app_at} class="pt-apart">
+          <Flow.unreachable id="app-unreachable" name={@name} app />
+        </div>
       </div>
     </.shell>
     """

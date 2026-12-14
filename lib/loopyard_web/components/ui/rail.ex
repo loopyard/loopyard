@@ -9,7 +9,7 @@ defmodule LoopyardWeb.UI.Rail do
 
   import LoopyardWeb.UI, only: [icon_link: 1, button_class: 1]
 
-  import LoopyardWeb.UI.Display, only: [week_used_share: 1, empty: 1]
+  import LoopyardWeb.UI.Display, only: [week_used_share: 1, empty: 1, apple_logo: 1]
 
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Graph
@@ -30,13 +30,14 @@ defmodule LoopyardWeb.UI.Rail do
     # Drawn only with someone in it: held to the bottom on a solid ground,
     # an empty foot was a band over the last agent in the column (CSS's
     # `:empty` never matched it, for the list inside).
+    # In a browser it always has the app in it, calmly, at the very bottom.
     ~H"""
-    <div
-      :if={@others != []}
-      class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-[max(0.5rem,var(--safe-bottom))] pt-mid dark:bg-brand-ink-raised"
-    >
+    <div class={[
+      "sticky bottom-0 mt-auto bg-brand-paper-shade pb-[max(0.5rem,var(--safe-bottom))] pt-mid dark:bg-brand-ink-raised",
+      @others == [] && "browser-only"
+    ]}>
       <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
-      <p id="people" class="flex flex-wrap gap-minor px-mid">
+      <p :if={@others != []} id="people" class="flex flex-wrap gap-minor px-mid pb-near">
         <span
           :for={{name, ids} <- @others}
           title={name <> " · " <> looking_at(ids, @agents)}
@@ -49,6 +50,17 @@ defmodule LoopyardWeb.UI.Rail do
           <span class="sr-only">, {looking_at(ids, @agents)}</span>
         </span>
       </p>
+      <a
+        href="/app/here"
+        id="rail-app"
+        class={[
+          "browser-only focus-ring flex items-center gap-near rounded-lg px-mid py-minor text-meta",
+          quiet_class(),
+          "hover:text-neutral-900 dark:hover:text-neutral-100"
+        ]}
+      >
+        <.apple_logo class="size-4" /> Get the app
+      </a>
     </div>
     """
   end

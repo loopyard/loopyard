@@ -314,7 +314,7 @@ defmodule LoopyardWeb.AddDeviceLive do
         <div class="pt-apart">
           <%!-- The app. --%>
           <div :if={@with == :app}>
-            <.unreachable :if={!@app_link} name={@name} app />
+            <Flow.unreachable :if={!@app_link} name={@name} app />
             <Flow.steps :if={@app_link} id="add-steps">
               <Flow.step n={1} now={@now} title="Connect the Loopyard app on another device">
                 <Flow.handoff
@@ -364,7 +364,7 @@ defmodule LoopyardWeb.AddDeviceLive do
 
           <%!-- A browser. --%>
           <div :if={@with == :browser}>
-            <.unreachable :if={!@at} name={@name} />
+            <Flow.unreachable :if={!@at} name={@name} />
             <Flow.steps :if={@at} id="add-steps">
               <Flow.step n={1} now={@now} title="Open the link on the other device">
                 <Flow.handoff
@@ -450,26 +450,6 @@ defmodule LoopyardWeb.AddDeviceLive do
         </div>
       </div>
     </.shell>
-    """
-  end
-
-  attr :name, :string, required: true
-  attr :app, :boolean, default: false
-
-  # No other device can reach this Loopyard: why, and the two ways to fix it.
-  defp unreachable(assigns) do
-    ~H"""
-    <Flow.problem id="made-unreachable" title={"Other devices can't reach #{@name} yet"}>
-      <p>
-        Loopyard is listening only on the computer it runs on. To let devices on your network
-        in, stop it there and start it again with:
-      </p>
-      <.code copy text="loopyard server start --lan" />
-      <p :if={@app}>
-        Or <.text_link navigate={~p"/remote"}>turn on remote access</.text_link>, and the app
-        reaches {@name} from any network with nothing else to set up.
-      </p>
-    </Flow.problem>
     """
   end
 end
