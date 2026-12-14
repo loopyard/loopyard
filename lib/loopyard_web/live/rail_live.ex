@@ -263,7 +263,7 @@ defmodule LoopyardWeb.RailLive do
   # person (public for its test).
   def listed("groups", agents, _statuses), do: groups(agents)
 
-  # Whoever needs a person first: asking or stuck. Then those working, by
+  # A decision waiting on the person first, then trouble. Then those working, by
   # when each last did something, newest first. Then those done, the one
   # that finished last first: a finished agent never sits above one still
   # working, and sinks as others finish after it. Then those at rest, by
@@ -277,16 +277,20 @@ defmodule LoopyardWeb.RailLive do
   def listed(_attention, agents, statuses),
     do: [{"", Enum.sort_by(agents, &{bay(statuses[&1.id] || %{}), recency(&1, statuses)})}]
 
-  # Which bay a status is in: needs a person (asking, stuck), working,
+  # Which bay a status is in: a decision waiting on the person, trouble
+  # (offline, stuck, moving), working,
   # done and waiting for the next word, at rest. One that finished does not
   # go above those still working: it sinks under them, then among the done
   # by when each finished.
   defp bay(status) do
     case status_words(status) do
-      {_word, tone} when tone in [:ask, :bad, :warn] -> 0
-      {_word, :live} -> 1
-      {_word, :good} -> 2
-      _ -> 3
+      # A decision first, above everything: the agent has stopped and waits
+      # on the person.
+      {_word, :ask} -> 0
+      {_word, tone} when tone in [:bad, :warn] -> 1
+      {_word, :live} -> 2
+      {_word, :good} -> 3
+      _ -> 4
     end
   end
 

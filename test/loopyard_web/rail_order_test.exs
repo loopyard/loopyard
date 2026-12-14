@@ -6,6 +6,19 @@ defmodule LoopyardWeb.RailOrderTest do
 
   alias LoopyardWeb.RailLive
 
+  test "a decision waiting goes above everything, trouble included" do
+    agents = for n <- ~w(offline asker busy), do: %{id: n, name: n}
+
+    statuses = %{
+      "offline" => %{phase: :ready, waiting: false, online: false, at: 9_000},
+      "asker" => %{phase: :working, waiting: true, online: true, at: 1_000},
+      "busy" => %{phase: :working, waiting: false, online: true, at: 8_000}
+    }
+
+    assert [{"", listed}] = RailLive.listed("attention", agents, statuses)
+    assert Enum.map(listed, & &1.name) == ~w(asker offline busy)
+  end
+
   test "working above done, however recently it finished; each by time; at rest below" do
     agents =
       for n <- ~w(churning finished older asleep_new asleep_old never), do: %{id: n, name: n}
