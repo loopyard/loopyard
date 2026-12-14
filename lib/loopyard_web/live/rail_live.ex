@@ -263,13 +263,13 @@ defmodule LoopyardWeb.RailLive do
   # person (public for its test).
   def listed("groups", agents, _statuses), do: groups(agents)
 
-  # Whoever needs a person first: asking or stuck. Then every running agent,
-  # working or done, by when it last did something, newest first: one
-  # churning stays near the top, one that finished sinks slowly as others
-  # work. Then those at rest, by the same time. Starting, stopping and
-  # going to rest do not count as doing something (`Log.activity?/1`), so
-  # an agent going idle is not thrown back to the top. Never heard from,
-  # by name, last.
+  # Whoever needs a person first: asking or stuck. Then those working, by
+  # when each last did something, newest first. Then those done, the one
+  # that finished last first: a finished agent never sits above one still
+  # working, and sinks as others finish after it. Then those at rest, by
+  # the same time. Starting, stopping and going to rest do not count as
+  # doing something (`Log.activity?/1`), so an agent going idle is not
+  # thrown back to the top. Never heard from, by name, last.
   #
   # One list with no headings, a strip board's order: each row already
   # says its state twice (its mark and its word), so a heading over it
@@ -277,13 +277,16 @@ defmodule LoopyardWeb.RailLive do
   def listed(_attention, agents, statuses),
     do: [{"", Enum.sort_by(agents, &{bay(statuses[&1.id] || %{}), recency(&1, statuses)})}]
 
-  # Which bay a status is in: needs a person (asking, stuck), running
-  # (working, or done and waiting for the next word), at rest.
+  # Which bay a status is in: needs a person (asking, stuck), working,
+  # done and waiting for the next word, at rest. One that finished does not
+  # go above those still working: it sinks under them, then among the done
+  # by when each finished.
   defp bay(status) do
     case status_words(status) do
       {_word, tone} when tone in [:ask, :bad, :warn] -> 0
-      {_word, tone} when tone in [:live, :good] -> 1
-      _ -> 2
+      {_word, :live} -> 1
+      {_word, :good} -> 2
+      _ -> 3
     end
   end
 
