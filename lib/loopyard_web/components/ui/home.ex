@@ -1106,8 +1106,8 @@ defmodule LoopyardWeb.UI.Home do
         most lately used first and as many as the width holds (the rest are
         cut off whole, never wrapped), then the way to all of them, where
         one is added. --%>
-        <div class="flex min-h-16 items-center gap-major px-mid">
-          <div class="flex h-12 min-w-0 flex-wrap items-center gap-x-major overflow-hidden">
+        <div class="flex min-h-16 items-center gap-mid px-mid">
+          <div class="flex h-12 min-w-0 flex-wrap items-center gap-x-mid overflow-hidden">
             <.link
               :for={device <- @shown}
               navigate={~p"/devices/#{device.id}"}
@@ -1124,7 +1124,7 @@ defmodule LoopyardWeb.UI.Home do
                   {short_device(device.name)}
                 </span>
                 <span class={[
-                  "block truncate text-meta",
+                  "block whitespace-nowrap text-meta",
                   if(@here && @here.id == device.id, do: tone_class(:good), else: quiet_class())
                 ]}>
                   {if @here && @here.id == device.id,
@@ -1134,14 +1134,31 @@ defmodule LoopyardWeb.UI.Home do
               </span>
             </.link>
           </div>
+          <%!-- With only this device there is nothing more to see: the way
+          on is to add the next one. --%>
           <.link
-            id="home-devices-all"
-            navigate={~p"/devices"}
+            :if={length(@devices) <= 1}
+            id="home-devices-add"
+            navigate={~p"/devices/new"}
             data-shell="push"
             class={[
               "focus-ring flex h-12 flex-none items-center gap-near rounded-xl",
-              hover_class()
+              tone_class(:live)
             ]}
+          >
+            <.line_icon
+              name={:plus}
+              class="h-8 w-8 flex-none rounded-lg border border-dashed border-current p-minor"
+              weight="1.5"
+            />
+            <span class="text-body font-semibold">Add a device</span>
+          </.link>
+          <.link
+            :if={length(@devices) > 1}
+            id="home-devices-all"
+            navigate={~p"/devices"}
+            data-shell="push"
+            class={["focus-ring flex h-12 flex-none items-center gap-near rounded-xl", hover_class()]}
           >
             <span class={[
               "flex h-8 w-8 flex-none items-center justify-center rounded-lg text-meta font-semibold tabular-nums",

@@ -132,37 +132,46 @@ defmodule LoopyardWeb.UI.Rail do
       <%!-- The week's inference: each account's used part in its shade,
       used parts first, and what is used across them inside, as on Home. --%>
       <.dial parts={@parts} share={@share} />
-      <%!-- Whose Loopyard this is, and how many of its agents are at it. --%>
-      <span class="min-w-0 flex-1">
-        <span id="rail-name" class="block truncate text-body font-semibold leading-5">{@name}</span>
-        <span
-          :if={@disk}
-          id="rail-disk"
-          class={["block truncate text-meta font-semibold leading-4", tone_class(elem(@disk, 1).tone)]}
-        >
-          Disk {if elem(@disk, 1).tone == :bad, do: "almost full", else: "running low"} on {elem(
-            @disk,
-            0
-          )}
+      <%!-- The name and the count always; the ten minutes drawn only where
+      there is room beside them. In a column too narrow for both, the
+      drawing goes to a second line, which is cut off: the words are never
+      squeezed to make room for it. --%>
+      <span class="flex h-9 min-w-0 flex-1 flex-wrap content-start items-center gap-x-mid overflow-hidden">
+        <%!-- Whose Loopyard this is, and how many of its agents are at it. --%>
+        <span class="min-w-28 flex-1">
+          <span id="rail-name" class="block truncate text-body font-semibold leading-5">{@name}</span>
+          <span
+            :if={@disk}
+            id="rail-disk"
+            class={[
+              "block truncate text-meta font-semibold leading-4",
+              tone_class(elem(@disk, 1).tone)
+            ]}
+          >
+            Disk {if elem(@disk, 1).tone == :bad, do: "almost full", else: "running low"} on {elem(
+              @disk,
+              0
+            )}
+          </span>
+          <span
+            :if={!@disk}
+            id="rail-said"
+            class={["block truncate text-meta leading-4", quiet_class()]}
+          >
+            {short_headline(@counts, @all)}
+          </span>
         </span>
-        <span
-          :if={!@disk}
-          id="rail-said"
-          class={["block truncate text-meta leading-4", quiet_class()]}
-        >
-          {short_headline(@counts, @all)}
-        </span>
-      </span>
-      <%!-- The last ten minutes, agent by agent: the rows' ten minutes under
+        <%!-- The last ten minutes, agent by agent: the rows' ten minutes under
       it, added up, in bars as narrow as theirs. --%>
-      <.stack_spark
-        :if={@series != []}
-        series={@series}
-        keys={@keys}
-        names={@names}
-        label="What the agents did over the last ten minutes, minute by minute"
-        class="h-8 w-12 flex-none"
-      />
+        <.stack_spark
+          :if={@series != []}
+          series={@series}
+          keys={@keys}
+          names={@names}
+          label="What the agents did over the last ten minutes, minute by minute"
+          class="h-8 w-12 flex-none self-center"
+        />
+      </span>
       <%!-- Into the next level: all of the fleet, on Home. --%>
       <span class={["flex-none text-title leading-none", quiet_class()]} aria-hidden="true">›</span>
     </.link>
