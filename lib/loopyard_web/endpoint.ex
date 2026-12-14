@@ -52,6 +52,8 @@ defmodule LoopyardWeb.Endpoint do
   plug Plug.Static, at: "/", from: :loopyard, gzip: false, only: LoopyardWeb.static_paths()
   # The app's icons are the brand's own, served from where they are kept.
   plug Plug.Static, at: "/icons", from: {:brand, "priv/icons"}, gzip: false
+  # Pictures of the app, for the page that offers it.
+  plug Plug.Static, at: "/shots", from: {:brand, "priv/shots"}, gzip: false
 
   if code_reloading? do
     socket "/phoenix/live_reload/socket", Phoenix.LiveReloader.Socket

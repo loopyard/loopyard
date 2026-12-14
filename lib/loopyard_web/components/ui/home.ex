@@ -1119,7 +1119,7 @@ defmodule LoopyardWeb.UI.Home do
       ]}>
         <.app_icon class="size-16" />
         <div class="min-w-0 flex-1">
-          <p class="text-lead font-semibold">Loopyard for iPhone, iPad and Mac</p>
+          <p class="text-lead font-semibold">Loopyard on macOS, iOS and iPadOS</p>
           <p class={["pt-minor text-body", soft_class()]}>
             Your agents in your pocket. It taps you when one needs an answer, and you reply by voice, photo or file.
           </p>
@@ -1131,7 +1131,7 @@ defmodule LoopyardWeb.UI.Home do
             id="home-open-app"
             class={["focus-ring text-body font-semibold", tone_class(:live)]}
           >
-            Open in the app
+            Launch the app
           </a>
         </div>
       </div>
