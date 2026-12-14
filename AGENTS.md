@@ -66,6 +66,13 @@ Hyperkit has its own (`~/Projects/hyperkit-split/skills/`): load
 - **Plain HTML first.** A browser feature before a hook; a hook before a
   workaround. Web pages behave as web pages; anything that should feel
   native comes from the shell, never JS imitating it.
+- **Web and native flow into each other.** A person moves from a native
+  screen (connecting, a key check) to a page and back without noticing a
+  seam: each hands over to the other and says what comes next. They share
+  a look as an inspiration and a mood (calm, grey at rest, colour for the
+  exceptional, the same words for the same things), not as a measurement:
+  a page does not copy a native sheet's metrics, and a native screen does
+  not redraw a page. Each is built the way its own platform builds things.
 - **Hyperkit stays generic.** Move into it only what any app in the shell
   would want; nothing about agents, ports, people or the relay, and no
   Loopyard name in its code, docs or commits. No feature flags: derive what
