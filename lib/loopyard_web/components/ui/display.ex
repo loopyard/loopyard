@@ -13,20 +13,6 @@ defmodule LoopyardWeb.UI.Display do
   import LoopyardWeb.UI.Graph
   import LoopyardWeb.UI.Listing
 
-  # --- grids of tiles ---
-
-  attr :rest, :global
-  slot :inner_block, required: true
-
-  @doc "A grid of tiles: as many columns as fit at a tile's least width, on any screen."
-  def tiles(assigns) do
-    ~H"""
-    <ul class="grid grid-cols-tiles gap-mid" {@rest}>
-      {render_slot(@inner_block)}
-    </ul>
-    """
-  end
-
   @doc """
   The tone of anything filled as it is used, the same on every bar: room,
   then getting tight from three quarters, then nearly gone from nine tenths.

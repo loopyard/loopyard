@@ -557,7 +557,7 @@ defmodule LoopyardWeb.PagesTest do
   test "the ports page says how ports get there, then lists one that opens it; so does its agent's page",
        %{conn: conn} = ctx do
     {:ok, view, html} = live(conn, "/ports")
-    # Shown, not told: the tile one becomes, and a line.
+    # Shown, not told: what one becomes, and a line.
     assert html =~ "No ports open yet" and html =~ "dev server shows up here"
     assert has_element?(view, "#ports-empty", "npm run dev")
     assert has_element?(view, ~s|a[href="/ports"]|)
@@ -582,13 +582,19 @@ defmodule LoopyardWeb.PagesTest do
     [%{listen: listen}] = Loopyard.Ports.list()
     html = render(view)
     refute html =~ "An agent registers a dev server it starts"
-    # The tile opens the port's own page.
+    # Its name opens the port's own page.
     assert has_element?(view, ~s|#port-#{listen} a[href="/ports/#{listen}"]|)
 
     assert has_element?(view, ~s|#port-#{listen} a[href="/agents/#{agent.id}"]|, "shop")
     assert has_element?(view, ~s|#port-#{listen} a[href="/machines/#{ctx.machine.id}"]|)
     assert html =~ "beam.smp"
-    assert html =~ "Attached"
+    # A port that can be reached is quiet: no colour, no "Offline".
+    refute html =~ "Unreachable" or html =~ "Offline"
+    # And opens from the list, at the host the page was reached at.
+    assert has_element?(
+             view,
+             ~s|#port-#{listen} a[href="https://www.example.com:#{listen}/"][target="_blank"]|
+           )
 
     # Its own page: what it is, a way to open it on the host the page was
     # reached at, and whether anything answers, found by connecting through.
