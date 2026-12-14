@@ -365,7 +365,8 @@ defmodule Loopyard.Ports do
     case Enum.find(state.ports, fn {_key, entry} -> entry.acceptor == pid end) do
       {key, entry} ->
         Logger.warning("port #{elem(key, 2)} of #{elem(key, 1)} stopped: #{inspect(reason)}")
-        Grants.forget(entry.listen)
+        # Not closed by anyone: registered again, it is the same port.
+        Grants.forget(entry.listen, false)
         {:noreply, %{state | ports: Map.delete(state.ports, key)} |> changed()}
 
       nil ->
@@ -434,9 +435,10 @@ defmodule Loopyard.Ports do
 
       {listen, socket} ->
         keep(kept, kept_key(machine, agent.id, port), listen)
-        # A registration of its own: nothing given for whatever served
-        # this number before is honoured.
-        Grants.register(listen)
+        # Its registration: the one this agent's port had before Loopyard
+        # started again, or a new one if it was closed since. Nothing given
+        # for whatever else served this number is honoured.
+        Grants.register(listen, kept_key(machine, agent.id, port))
         acceptor = acceptor(socket, key, listen)
         {entrance, sealed} = sealed_entrance(key, listen)
 

@@ -216,6 +216,69 @@ defmodule Loopyard.PortGrantsTest do
     refute let_in?.(grant)
   end
 
+  test "a grant still opens the port after Loopyard's port registry starts again and the runner says its ports again",
+       %{proc: proc, person: person} = ctx do
+    {listener, port} = server()
+    listen = register(proc, port, "web").listen
+
+    let_in? = fn grant ->
+      Task.async(fn ->
+        ask(listen, "/", "Cookie: _loopyard_port_#{listen}=#{grant}\r\n", 1_000)
+      end)
+
+      case :gen_tcp.accept(listener, 1_000) do
+        {:ok, far} ->
+          :gen_tcp.close(far)
+          true
+
+        _ ->
+          false
+      end
+    end
+
+    grant = grant_from(ask(listen, ticket_path(Grants.ticket(listen, person.id))), listen)
+    unused = Grants.ticket(listen, person.id)
+    assert let_in?.(grant)
+
+    # The ports and their registrations go, memory and all, as when
+    # Loopyard stops; the port stops answering.
+    :ok = Supervisor.terminate_child(Loopyard.Supervisor, Loopyard.Ports)
+    :ok = Supervisor.terminate_child(Loopyard.Supervisor, Grants)
+
+    eventually(
+      fn ->
+        match?(
+          {:error, _},
+          :gen_tcp.connect({127, 0, 0, 1}, listen, [:binary, active: false], 200)
+        )
+      end,
+      "the port closing"
+    )
+
+    {:ok, _} = Supervisor.restart_child(Loopyard.Supervisor, Grants)
+    {:ok, _} = Supervisor.restart_child(Loopyard.Supervisor, Loopyard.Ports)
+
+    # The runner says its ports again: the same number, the same registration.
+    Ports.from_runner(ctx.machine.id, {:ports, LoopyardRunner.Ports.rows()})
+    eventually(fn -> Ports.get(listen) != nil end, "the port served again")
+    assert let_in?.(grant)
+    assert {:ok, _, "/", _} = Grants.redeem(unused, listen)
+
+    # Said again by the runner while it is served: still the same.
+    Ports.from_runner(ctx.machine.id, {:ports, LoopyardRunner.Ports.rows()})
+    assert let_in?.(grant)
+
+    # Closed by the agent and registered again: a new registration.
+    {:ok, _} = LoopyardRunner.Ports.close(proc, port)
+    eventually(fn -> Ports.get(listen) == nil end, "the port closing")
+    assert register(proc, port, "web").listen == listen
+    refute let_in?.(grant)
+
+    # The ids are kept where only the owner can read them.
+    {:ok, %{mode: mode}} = File.stat(Loopyard.path("grants.json"))
+    assert Bitwise.band(mode, 0o777) == 0o600
+  end
+
   test "a connection carried by a grant ends when sharing stops", %{proc: proc, person: person} do
     {listener, port} = server()
     listen = register(proc, port, "web").listen
@@ -304,7 +367,7 @@ defmodule Loopyard.PortGrantsTest do
 
     # Used tickets: only ones that verified are kept, and no more than the
     # limit; past it a ticket is refused rather than an old one forgotten.
-    :ok = Grants.register(64_999)
+    :ok = Grants.register(64_999, "test/bounded/1")
     {person, _, _} = Loopyard.TestSession.device()
 
     results =

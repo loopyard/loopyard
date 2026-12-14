@@ -1486,10 +1486,11 @@ picture is the picture's.
   once for five minutes; the port takes it at `/.loopyard/open` and gives
   that browser a cookie for that port alone, for a day. Anything without a
   session, a pass, a grant or the port open to anyone gets a bare 404.
-  Grants are tied to the port's registration, which is new each time the
-  port is registered, so they end when the port closes, when sharing is
-  stopped, and also when Loopyard starts again (the runner registers its
-  ports anew). The app's in-app view of a port is the app's own
+  Grants are tied to the port's registration id, kept in `grants.json` by
+  agent and port, so they outlive Loopyard starting again; they end when
+  the port is closed (by the agent, its process ending, or removal) or
+  sharing is stopped. Whether anyone may open a port is not kept: it is
+  off again after a restart. The app's in-app view of a port is the app's own
   (`PortBrowser`), and an iPhone's "external" link opens Safari's sheet,
   not Safari, until the app says otherwise.
 - **The process on a port is what `lsof` saw when it was registered.** A
