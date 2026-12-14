@@ -36,9 +36,10 @@ defmodule LoopyardWeb.RailLive do
 
   defp refresh(socket) do
     agents = Agents.list()
+    statuses = Map.new(agents, &{&1.id, Agents.status(&1)})
 
     socket
-    |> assign(agents: agents, statuses: Map.new(agents, &{&1.id, Agents.status(&1)}))
+    |> assign(agents: agents, statuses: statuses, sorted: sorted(socket, statuses))
     |> assign(accounts: Loopyard.Accounts.list())
     |> assign(name: loopyard_name())
     |> machine()
@@ -139,7 +140,17 @@ defmodule LoopyardWeb.RailLive do
         kind -> push_event(socket, "chime", %{kind: kind})
       end
 
-    {:noreply, update(socket, :statuses, &Map.put(&1, id, status))}
+    {:noreply, socket |> update(:statuses, &Map.put(&1, id, status)) |> resort(id, status)}
+  end
+
+  # The rest wait was over: what changed meanwhile is sorted in, and the
+  # next wait begins; nothing changed, and the next change sorts at once.
+  def handle_info(:resort, socket) do
+    socket = assign(socket, resort: nil)
+
+    if socket.assigns[:owed],
+      do: {:noreply, socket |> assign(sorted: socket.assigns.statuses, owed: false) |> rest()},
+      else: {:noreply, socket}
   end
 
   def handle_info(%{event: "presence_diff"}, socket),
@@ -148,6 +159,48 @@ defmodule LoopyardWeb.RailLive do
   def handle_info({:vitals, _id}, socket), do: {:noreply, machine(socket)}
 
   def handle_info(_changed, socket), do: {:noreply, refresh(socket)}
+
+  # The order the rows are in moves at once, then rests a few seconds
+  # (a little more or less each time, so two pages do not move in step)
+  # before it moves again for activity alone: two agents both busy would
+  # otherwise swap places at every step either takes. What changes an
+  # agent's place in a bigger way (it needs the person, it finished, it
+  # went to rest) moves it at once, rest or not.
+  @rest_ms 8_000
+  @jitter_ms 4_000
+
+  defp resort(socket, id, status) do
+    was = socket.assigns.sorted[id]
+
+    cond do
+      was == nil or bay(was) != bay(status) ->
+        assign(socket, sorted: Map.put(socket.assigns.sorted, id, status))
+
+      socket.assigns[:resort] ->
+        assign(socket, owed: true)
+
+      true ->
+        socket |> assign(sorted: socket.assigns.statuses) |> rest()
+    end
+  end
+
+  defp rest(socket) do
+    ms = @rest_ms + :rand.uniform(@jitter_ms)
+    assign(socket, resort: Process.send_after(self(), :resort, ms))
+  end
+
+  # Read afresh, an agent keeps the place it was sorted at while it is in
+  # the same bay: a refresh is not a reason to move rows.
+  defp sorted(socket, statuses) do
+    was = socket.assigns[:sorted] || %{}
+
+    Map.new(statuses, fn {id, status} ->
+      case was[id] do
+        %{} = old -> if bay(old) == bay(status), do: {id, old}, else: {id, status}
+        _ -> {id, status}
+      end
+    end)
+  end
 
   defp chime(nil, _now), do: nil
   defp chime(%{waiting: false}, %{waiting: true}), do: "ask"
@@ -193,7 +246,7 @@ defmodule LoopyardWeb.RailLive do
       <.rail_empty :if={@agents == []} need={if @accounts == [], do: :account, else: :agent} />
       <.agent_list
         :if={@agents != []}
-        sections={listed(@order, @agents, @statuses)}
+        sections={listed(@order, @agents, @sorted)}
         statuses={@statuses}
         current={@current}
         beside={@current != nil and not @pane}
