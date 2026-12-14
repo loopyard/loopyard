@@ -443,12 +443,18 @@ Hooks.Composer = {
     // the words and files stay, and go again if the link went first.
     // Only the files the message took are let go: one given while it was
     // on its way, or not yet up when it went, stays for the next.
-    this.handleEvent("sent", ({files} = {}) => {
+    this.handleEvent("sent", ({files, refs} = {}) => {
       const sent = this.sending
       this.sending = null
       try { localStorage.removeItem("sending:" + form.dataset.agent) } catch (_) {}
       form.querySelector("[data-stamp]").value = ""
-      for (const name of files || []) {
+      // Known by the upload's ref first: a pasted picture has no name, and
+      // kept here it was given to the server again at its next restart
+      // (`fresh`) and came back in the box.
+      const gone = new Set(refs || [])
+      this.held = this.held.filter(f => !gone.has(f._phxRef))
+      // A server from before refs: by name.
+      if (!refs) for (const name of files || []) {
         const i = this.held.findIndex(f => f.name === name)
         if (i >= 0) this.held.splice(i, 1)
       }

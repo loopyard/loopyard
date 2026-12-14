@@ -27,7 +27,10 @@ defmodule LoopyardWeb.SendWhileUploadingTest do
     assert Process.alive?(chat.pid)
 
     render_upload(file, "notes.md", 50)
-    assert_push_event(chat, "sent", %{})
+    # The page is told which files went by their upload's ref, not only
+    # their name: a pasted picture has none.
+    assert_push_event(chat, "sent", %{files: ["notes.md"], refs: [ref]})
+    assert is_binary(ref) and ref != ""
 
     eventually(
       fn ->
