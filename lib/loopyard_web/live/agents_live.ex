@@ -160,15 +160,25 @@ defmodule LoopyardWeb.AgentsLive do
       String.starts_with?(typed, ["~", "/"]) ->
         full = typed |> Loopyard.Claude.expand(home()) |> Path.expand()
 
+        # As any autocomplete: what is typed after the last / narrows the
+        # folders beside it, those that start with it first; a folder's own
+        # are listed once its / is typed (or it is picked). A whole name
+        # typed used to list what is inside it instead, and the list seemed
+        # not to follow the typing at all.
         {dir, rest} =
-          if File.dir?(full) or String.ends_with?(typed, "/"),
+          if String.ends_with?(typed, "/") or typed == "~",
             do: {full, ""},
             else: {Path.dirname(full), Path.basename(full)}
+
+        part = String.downcase(rest)
 
         kids =
           dir
           |> Folders.inside(roots)
-          |> Enum.filter(&String.contains?(String.downcase(&1), String.downcase(rest)))
+          |> Enum.filter(&String.contains?(String.downcase(&1), part))
+          |> Enum.sort_by(
+            &{not String.starts_with?(String.downcase(&1), part), String.downcase(&1)}
+          )
 
         %{
           mode: :path,
@@ -357,15 +367,6 @@ defmodule LoopyardWeb.AgentsLive do
           phx-debounce="80"
         />
       </span>
-      <p
-        :if={@place.mode != :far}
-        class={["hidden pt-near text-meta [@media(pointer:fine)]:block", quiet_class()]}
-      >
-        A folder on {@machine}. Type a few letters of its name: <kbd class="literal">Tab</kbd>
-        takes the first match, <kbd class="literal">↓</kbd>
-        moves through the list, <kbd class="literal">Esc</kbd>
-        closes it.
-      </p>
       <p :if={@place.mode == :far} class={["pt-near text-meta", quiet_class()]}>
         Folders on another machine cannot be looked through from here. Type the path.
       </p>
