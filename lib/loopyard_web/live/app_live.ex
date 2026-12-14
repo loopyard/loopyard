@@ -140,16 +140,29 @@ defmodule LoopyardWeb.AppLive do
       socket={@socket}
       me={assigns[:me]}
       flash={@flash}
-      title="The Loopyard app"
     >
-      <div class="max-w-2xl px-mid pb-apart">
-        <.app_icon class="size-14" />
-        <h2 class="pt-major text-hero font-semibold">Loopyard on macOS, iOS and iPadOS</h2>
-        <p class={["pt-near text-lead", soft_class()]}>
-          Your agents in a window of their own, with a notification the moment one needs you. Reply by voice, photo or file, and keep two agents side by side on a Mac or an iPad. Free, and it talks only to {@name}.
-        </p>
+      <div class="mx-auto max-w-4xl px-mid pb-apart pt-apart">
+        <%!-- What it is, large and centred: the page is an offer. --%>
+        <div class="mx-auto max-w-2xl pt-major text-center">
+          <%!-- The app among the screens it runs on: a Mac, an iPad and an
+          iPhone drawn in line, the icon large between them. --%>
+          <div class="flex items-end justify-center gap-major" aria-hidden="true">
+            <.line_icon name={:laptop} class={["size-12", faint_class()]} weight="1.2" />
+            <.app_icon class="size-24 shadow-xl shadow-brand-iris/30" />
+            <span class="flex items-end gap-near">
+              <.line_icon name={:tablet} class={["size-10", faint_class()]} weight="1.2" />
+              <.line_icon name={:phone} class={["size-8", faint_class()]} weight="1.3" />
+            </span>
+          </div>
+          <h2 class="pt-major text-display font-semibold tracking-tight">
+            Loopyard, on every screen you own
+          </h2>
+          <p class={["pt-mid text-lead", soft_class()]}>
+            On your Mac, iPhone and iPad. It tells you the moment an agent needs you, takes a reply by voice, photo or file, and puts agents side by side. Free, and it talks only to {@name}.
+          </p>
+        </div>
 
-        <div :if={@opened} id="app-opened" class="pt-apart">
+        <div :if={@opened} id="app-opened" class="mx-auto max-w-2xl pt-apart text-center">
           <p class="text-lead font-semibold">Open in the app</p>
           <.note class="pt-near">
             {@opened} has {@name} open. You can close this tab; it also stays signed in.
@@ -159,41 +172,79 @@ defmodule LoopyardWeb.AppLive do
           </.link>
         </div>
 
-        <%!-- Three steps, in the order they are done; the third is where the
-        app's six digits come up when it asks. --%>
-        <div :if={!@opened} class="pt-apart">
-          <Flow.steps id="app-steps">
-            <Flow.step n={1} title="Get the app">
-              <p>Free in the App Store, for Mac, iPhone and iPad.</p>
-              <div class="pt-mid"><.app_store_badge id="app-get" /></div>
-            </Flow.step>
-            <Flow.step n={2} title="Launch it">
-              <p :if={@app_at}>It opens {@name} in the app, on the page you were on.</p>
-              <div :if={!@app_at} class="pt-mid">
-                <Flow.unreachable id="app-unreachable" name={@name} app />
-              </div>
-              <div :if={@app_at} class="pt-mid">
-                <a
-                  id="app-open"
-                  href={link(@app_at, @name, @mark, @at)}
-                  class={button_class(:primary)}
-                >
-                  Launch the app
-                </a>
-              </div>
-            </Flow.step>
-            <Flow.step :if={@app_at} n={3} title="Allow it">
-              <p>
-                The first time, the app shows {@name}'s key. Check that it ends <span class="literal">…{Loopyard.ServerKey.tail()}</span>, then allow the six digits it shows, here.
-              </p>
-              <div :if={@asking != []} id="app-asking" class="pt-mid">
-                <Asking.cards entries={@asking} wrong={@wrong} />
-              </div>
-            </Flow.step>
-          </Flow.steps>
+        <%!-- Three steps side by side, each with its one action at its
+        foot; under them, what the third needs when the app asks. --%>
+        <ol :if={!@opened} id="app-steps" class="grid gap-mid pt-apart md:grid-cols-3">
+          <.offer_step n={1} icon={:arrow_down} title="Get the app">
+            Free in the App Store, for Mac, iPhone and iPad.
+            <:action><.app_store_badge id="app-get" /></:action>
+          </.offer_step>
+          <.offer_step n={2} icon={:window} title="Launch it">
+            {if @app_at,
+              do: "It opens #{@name} in the app, on the page you were on.",
+              else: "Once the app can reach #{@name}: see below."}
+            <:action>
+              <a
+                :if={@app_at}
+                id="app-open"
+                href={link(@app_at, @name, @mark, @at)}
+                class={button_class(:primary)}
+              >
+                Launch the app
+              </a>
+            </:action>
+          </.offer_step>
+          <.offer_step n={3} icon={:key} title="Allow it">
+            The first time, check that {@name}'s key ends <span class="literal">…{Loopyard.ServerKey.tail()}</span>, then allow the six digits it shows, here.
+          </.offer_step>
+        </ol>
+
+        <div :if={@app_at && !@opened && @asking != []} id="app-asking" class="pt-major">
+          <Asking.cards entries={@asking} wrong={@wrong} />
+        </div>
+
+        <%!-- Why step 2 waits, said plainly under the steps. --%>
+        <div :if={!@app_at} id="app-unreachable" class="mx-auto max-w-2xl pt-apart">
+          <p class="text-lead font-semibold">The app cannot reach {@name} yet</p>
+          <p class={["pt-near text-body", soft_class()]}>
+            Loopyard is listening only on this computer. Start it again so devices on your network can reach it:
+          </p>
+          <div class="pt-mid"><.code copy text="loopyard server start --lan" /></div>
+          <p class={["pt-mid text-body", soft_class()]}>
+            Or <.text_link navigate={~p"/remote"}>turn on remote access</.text_link>, and the app reaches {@name} from any network.
+          </p>
         </div>
       </div>
     </.shell>
+    """
+  end
+
+  attr :n, :integer, required: true
+  attr :icon, :atom, required: true
+  attr :title, :string, required: true
+  slot :inner_block, required: true
+  slot :action
+
+  # One step of three, in order: its sign, what to do, a line, and its
+  # button at the foot, so the three buttons stand level.
+  defp offer_step(assigns) do
+    ~H"""
+    <li class="flex flex-col rounded-2xl border border-black/10 bg-white p-major shadow-sm shadow-black/5 dark:border-white/10 dark:bg-white/5">
+      <span class="flex items-center justify-between">
+        <span class={[
+          "flex size-10 items-center justify-center rounded-xl bg-brand-iris/10 dark:bg-brand-iris-bright/15",
+          tone_class(:live)
+        ]}>
+          <.line_icon name={@icon} class="size-5" />
+        </span>
+        <span class={["text-meta font-medium uppercase tracking-wide", quiet_class()]}>
+          Step {@n}
+        </span>
+      </span>
+      <span class="pt-mid text-lead font-semibold">{@title}</span>
+      <span class={["pt-minor text-body", soft_class()]}>{render_slot(@inner_block)}</span>
+      <span :if={@action != []} class="mt-auto pt-major">{render_slot(@action)}</span>
+    </li>
     """
   end
 end
