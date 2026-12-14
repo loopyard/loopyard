@@ -1070,7 +1070,7 @@ defmodule LoopyardWeb.UI.Home do
         shown:
           assigns.devices
           |> Enum.sort_by(&{&1.id != (assigns.here && assigns.here.id), -(&1.last_seen_at || 0)})
-          |> Enum.take(4)
+          |> Enum.take(8)
       )
 
     ~H"""
@@ -1101,42 +1101,50 @@ defmodule LoopyardWeb.UI.Home do
         </.link>
       </.home_section>
       <.home_section id="home-devices" label="Your devices" to={~p"/devices"}>
-        <div class="flex flex-wrap items-start gap-mid px-mid">
+        <%!-- One line of them, the most lately used first and as many as
+        the width holds (the rest are cut off whole, never wrapped), then the
+        way to all of them, where one is added. --%>
+        <div class="flex items-start gap-mid px-mid">
+          <div class="flex h-24 min-w-0 flex-wrap items-start gap-mid overflow-hidden">
+            <.link
+              :for={device <- @shown}
+              navigate={~p"/devices/#{device.id}"}
+              data-shell="push"
+              title={device.name}
+              class={[
+                "focus-ring flex h-24 w-20 flex-col items-center gap-minor rounded-xl p-minor text-center",
+                hover_class()
+              ]}
+            >
+              <.line_icon name={device_kind(device.name)} class="h-10 w-10" weight="1.3" />
+              <span class="w-full truncate text-meta font-medium">{short_device(device.name)}</span>
+              <span class={[
+                "w-full truncate text-meta",
+                if(@here && @here.id == device.id, do: tone_class(:good), else: quiet_class())
+              ]}>
+                {if @here && @here.id == device.id,
+                  do: "This one",
+                  else: ago(device.last_seen_at) || "–"}
+              </span>
+            </.link>
+          </div>
           <.link
-            :for={device <- @shown}
-            navigate={~p"/devices/#{device.id}"}
+            id="home-devices-all"
+            navigate={~p"/devices"}
             data-shell="push"
-            title={device.name}
             class={[
-              "focus-ring flex w-20 flex-col items-center gap-minor rounded-xl p-minor text-center",
+              "focus-ring flex h-24 w-20 flex-none flex-col items-center gap-minor rounded-xl p-minor text-center",
               hover_class()
             ]}
           >
-            <.line_icon name={device_kind(device.name)} class="h-10 w-10" weight="1.3" />
-            <span class="w-full truncate text-meta font-medium">{short_device(device.name)}</span>
             <span class={[
-              "w-full truncate text-meta",
-              if(@here && @here.id == device.id, do: tone_class(:good), else: quiet_class())
+              "flex h-10 w-10 items-center justify-center rounded-xl text-body font-semibold tabular-nums",
+              inset_class()
             ]}>
-              {if @here && @here.id == device.id,
-                do: "This one",
-                else: ago(device.last_seen_at) || "–"}
+              {length(@devices)}
             </span>
-          </.link>
-          <.link
-            navigate={~p"/devices/new"}
-            data-shell="push"
-            class={[
-              "focus-ring flex w-20 flex-col items-center gap-minor rounded-xl p-minor text-center",
-              tone_class(:live)
-            ]}
-          >
-            <.line_icon
-              name={:plus}
-              class="h-10 w-10 rounded-xl border border-dashed border-current p-near"
-              weight="1.5"
-            />
-            <span class="text-meta font-semibold">Add</span>
+            <span class="w-full truncate text-meta font-medium">All devices</span>
+            <span class={["w-full truncate text-meta", quiet_class()]}>Manage</span>
           </.link>
         </div>
         <p

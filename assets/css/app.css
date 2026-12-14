@@ -971,6 +971,25 @@ html.app .panel-popover.pop-page::backdrop { background: rgb(0 0 0 / 0.2); }
   .panel-popover::backdrop { background: rgb(0 0 0 / 0.2); }
 }
 
+/* A list of like things (`LoopyardWeb.UI.Listing`): on a wide screen its
+   facts are columns across the whole width, the list's own, which every
+   row takes from it, so one fact is read down the page. Narrower, a row is
+   its name over its facts, two abreast. */
+@media (min-width: 768px) {
+  .listing {
+    display: grid;
+    grid-template-columns: minmax(12rem, 2fr) repeat(var(--listing-cols, 1), minmax(0, 1fr));
+    column-gap: 2rem;
+  }
+  .listing > li {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    column-gap: 2rem;
+    align-items: start;
+  }
+}
+
 /* A rewind being looked at (`Chat.rewind_here`): the message it goes back
  * to before and everything after it are one striped block with a heavy
  * edge, under the line that asks. Stripes and edge read without colour;

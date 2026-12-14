@@ -11,6 +11,7 @@ defmodule LoopyardWeb.UI.Display do
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Words
   import LoopyardWeb.UI.Graph
+  import LoopyardWeb.UI.Listing
 
   # --- grids of tiles ---
 
@@ -839,7 +840,16 @@ defmodule LoopyardWeb.UI.Display do
     assigns = assign(assigns, biggest: biggest)
 
     ~H"""
-    <ul :if={@rows != []} class="px-mid">
+    <.listing
+      :if={@rows != []}
+      lead="Agent"
+      cols={
+        ["Context", "Process"] ++
+          if(@accounts != [], do: ["Account"], else: []) ++
+          if(@machines != [], do: ["Machine"], else: []) ++ ["24 hours"]
+      }
+      ends={["24 hours"]}
+    >
       <.board_tile
         :for={row <- @rows}
         id={@prefix <> row.agent.id}
@@ -848,9 +858,10 @@ defmodule LoopyardWeb.UI.Display do
         biggest={@biggest}
         account={Enum.find(@accounts, &(&1.account.id == row.agent.account_id))}
         accounts?={@accounts != []}
+        machines?={@machines != []}
         machine={Enum.find(@machines, &(&1.machine.id == row.agent.machine_id))}
       />
-    </ul>
+    </.listing>
     """
   end
 
@@ -860,6 +871,7 @@ defmodule LoopyardWeb.UI.Display do
   attr :biggest, :integer, required: true
   attr :account, :map, default: nil
   attr :accounts?, :boolean, required: true
+  attr :machines?, :boolean, required: true
   attr :machine, :map, default: nil
 
   defp board_tile(assigns) do
@@ -867,7 +879,6 @@ defmodule LoopyardWeb.UI.Display do
     {word, tone} = status_words(row.status)
     {pword, ptone} = process_state(Map.put(row, :fleet_at, assigns.at))
     kb = Loopyard.Fleet.footprint(row.proc)
-    used = context_used(row.meter)
 
     assigns =
       assign(assigns,
@@ -875,9 +886,7 @@ defmodule LoopyardWeb.UI.Display do
         tone: tone,
         pword: pword,
         ptone: ptone,
-        kb: kb,
-        share: kb && assigns.biggest > 0 && kb / assigns.biggest,
-        used: used,
+        used: context_used(row.meter),
         about:
           [model_name(row.model), row.going > 0 && "#{row.going} inside"]
           |> Enum.filter(& &1)
@@ -885,90 +894,74 @@ defmodule LoopyardWeb.UI.Display do
         size:
           [memory(kb), child_processes(row.proc || %{}), cpu(row.proc || %{})]
           |> Enum.filter(& &1)
+          |> Enum.join(" · ")
       )
 
     ~H"""
-    <li id={@id} class="border-t border-black/5 py-mid first:border-t-0 dark:border-white/10">
-      <div class="flex items-start gap-mid">
-        <LoopyardWeb.UI.Rail.agent_mark tone={@tone} label={@word} />
-        <div class="min-w-0 flex-1">
-          <div class="flex items-baseline gap-mid">
-            <.link
-              navigate={~p"/agents/#{@row.agent.id}"}
-              class="focus-ring min-w-0 flex-1 truncate text-body font-semibold hover:underline"
-            >
-              {@row.agent.name}
-            </.link>
-            <span class="flex-none text-body font-semibold tabular-nums" title="Spent in 24 h">
-              {money(@row.spent.day)}
+    <.listing_row id={@id}>
+      <:mark><LoopyardWeb.UI.Rail.agent_mark tone={@tone} label={@word} /></:mark>
+      <:title>
+        <.link navigate={~p"/agents/#{@row.agent.id}"} class="focus-ring rounded hover:underline">
+          {@row.agent.name}
+        </.link>
+      </:title>
+      <:sub>
+        <span class={tone_class(exceptional(@tone) || (@tone == :live && :live))}>{@word}</span><span :if={
+          @about != ""
+        }> · {@about}</span>
+      </:sub>
+      <%!-- How full its context is. --%>
+      <:cell label="Context" blank={!@used}>
+        <.listing_meter
+          :if={@used}
+          used={@used}
+          tone={exceptional(busy_tone(@used))}
+          label="Context"
+        >
+          {percent_text(@used)}%
+        </.listing_meter>
+      </:cell>
+      <%!-- What its process takes. --%>
+      <:cell label="Process">
+        <.link
+          navigate={~p"/agents/#{@row.agent.id}/process"}
+          class="focus-ring block rounded hover:underline"
+        >
+          <span class={["block truncate", tone_class(exceptional(@ptone))]}>{@pword}</span>
+          <.listing_note :if={@size != ""}>{@size}</.listing_note>
+        </.link>
+      </:cell>
+      <%!-- Where it runs: its account, then its machine. --%>
+      <:cell :if={@accounts?} label="Account" blank={!@account}>
+        <.link
+          :if={@account}
+          navigate={~p"/accounts/#{@account.account.id}"}
+          class="focus-ring block rounded hover:underline"
+        >
+          <span class="block truncate">{@account.account.name}</span>
+          <.listing_note :if={exceptional(elem(account_state(@account.state), 1))}>
+            <span class={tone_class(elem(account_state(@account.state), 1))}>
+              {elem(account_state(@account.state), 0)}
             </span>
-          </div>
-          <p class="flex items-baseline gap-mid text-meta">
-            <span class="min-w-0 flex-1 truncate">
-              <span class={tone_class(@tone)}>{@word}</span><span
-                :if={@about != ""}
-                class={quiet_class()}
-              > · {@about}</span>
-            </span>
-            <span class={["flex-none", quiet_class()]}>24 h</span>
-          </p>
-          <%!-- How full its context is, and what its process takes. --%>
-          <div class="mt-near flex flex-wrap items-center gap-x-mid gap-y-minor text-meta">
-            <span :if={@used} class="flex items-center gap-near">
-              <.fill
-                used={@used}
-                tone={exceptional(busy_tone(@used))}
-                look={:vivid}
-                label="Context"
-                class="w-16"
-              />
-              <span class={quiet_class()}>{percent_text(@used)}% context</span>
-            </span>
-            <.link
-              navigate={~p"/agents/#{@row.agent.id}/process"}
-              class={["focus-ring rounded hover:underline", quiet_class()]}
-            >
-              <span class={tone_class(exceptional(@ptone))}>{@pword}</span><span :for={bit <- @size}> · {bit}</span>
-            </.link>
-          </div>
-          <%!-- Where it runs: the account by a key, the machine by a
-          computer, so the two never read as one kind of thing. --%>
-          <div class="mt-minor flex flex-wrap items-center gap-x-mid text-meta">
-            <.link
-              :if={@account}
-              navigate={~p"/accounts/#{@account.account.id}"}
-              title={"Account: " <> elem(account_state(@account.state), 0)}
-              class={[
-                "focus-ring inline-flex min-h-8 items-center gap-minor rounded hover:underline",
-                tone_class(exceptional(elem(account_state(@account.state), 1)))
-              ]}
-            >
-              <.line_icon name={:key} class="h-4 w-4" />
-              {@account.account.name}
-            </.link>
-            <span
-              :if={@accounts? and !@account}
-              class={["inline-flex min-h-8 items-center", quiet_class()]}
-            >
-              No account
-            </span>
-            <.link
-              :if={@machine}
-              navigate={~p"/machines/#{@machine.machine.id}"}
-              title={if @machine.attached, do: "Machine: attached", else: "Machine: offline"}
-              class={[
-                "focus-ring inline-flex min-h-8 items-center gap-minor rounded hover:underline",
-                tone_class(if(@machine.attached, do: nil, else: :bad))
-              ]}
-            >
-              <.line_icon name={:laptop} class="h-4 w-4" />
-              {@machine.machine.name}
-              <span :if={!@machine.attached}>· offline</span>
-            </.link>
-          </div>
-        </div>
-      </div>
-    </li>
+          </.listing_note>
+        </.link>
+      </:cell>
+      <:cell :if={@machines?} label="Machine" blank={!@machine}>
+        <.link
+          :if={@machine}
+          navigate={~p"/machines/#{@machine.machine.id}"}
+          class="focus-ring block rounded hover:underline"
+        >
+          <span class="block truncate">{@machine.machine.name}</span>
+          <.listing_note :if={!@machine.attached}>
+            <span class={tone_class(:bad)}>Offline</span>
+          </.listing_note>
+        </.link>
+      </:cell>
+      <:cell label="24 hours" end>
+        <span class="font-semibold tabular-nums">{money(@row.spent.day)}</span>
+      </:cell>
+    </.listing_row>
     """
   end
 

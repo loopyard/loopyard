@@ -224,7 +224,12 @@ defmodule LoopyardWeb.PagesTest do
     # The agents are the last day's work, not a list of them: none yet.
     assert has_element?(home, "#home-agents", "Quiet for the last 24 hours")
     refute has_element?(home, ~s|#home-agents a[href="/agents/#{agent.id}"]|)
-    assert has_element?(home, ~s|#home-devices a[href="/devices/new"]|)
+
+    assert has_element?(
+             home,
+             ~s|#home-devices a#home-devices-all[href="/devices"]|,
+             "All devices"
+           )
   end
 
   test "the accounts: the week used and the inference drawn on top, then each account a row with its bar",
@@ -1885,17 +1890,11 @@ defmodule LoopyardWeb.PagesTest do
       assert has_element?(fleet, ~s|#fleet-agent-#{agent.id} a[href="#{to}"]|)
     end
 
-    # The account and the machine are told apart by their signs and names,
-    # not two grey chips alike; no box around the row.
-    assert has_element?(
-             fleet,
-             ~s|#fleet-agent-#{agent.id} a[href="/accounts/#{ctx.a.id}"][title^="Account"] svg|
-           )
-
-    assert has_element?(
-             fleet,
-             ~s|#fleet-agent-#{agent.id} a[href="/machines/#{ctx.machine.id}"][title^="Machine"] svg|
-           )
+    # The account and the machine are told apart by their columns, each
+    # under its heading; no box around the row.
+    assert has_element?(fleet, "ul.listing li.listing-head", "Account")
+    assert has_element?(fleet, "ul.listing li.listing-head", "Machine")
+    assert has_element?(fleet, "ul.listing > li#fleet-agent-#{agent.id}")
 
     # Only the agents: the accounts and machines have pages of their own.
     refute has_element?(fleet, "#fleet-account-#{ctx.a.id}")
