@@ -81,7 +81,11 @@ defmodule LoopyardWeb.Pass do
         nil when conn.method == "GET" and token != nil ->
           case People.enter(token, install) do
             {:ok, secret} ->
-              SignInLog.note("pass-let-in", install: install, at: at(conn))
+              SignInLog.note("pass-let-in",
+                install: install,
+                at: at(conn),
+                path: conn.request_path
+              )
 
               # A session of its own, with nothing in it from before.
               conn
@@ -101,7 +105,8 @@ defmodule LoopyardWeb.Pass do
                 install: install,
                 at: at(conn),
                 why: refusal(token, install),
-                pass: if(allowed?, do: "kept", else: "taken")
+                pass: if(allowed?, do: "kept", else: "taken"),
+                path: conn.request_path
               )
 
               if allowed?, do: conn, else: drop(conn)
