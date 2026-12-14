@@ -41,7 +41,8 @@ it signs itself in again at any address that presents this server's key.
   machine. It is the owner's to run: never open or redeem a sign-in link the
   server prints, on :4040 or anywhere the owner uses.
 - A page test signs in with `Loopyard.TestSession.conn(build_conn())`, and
-  a page has `@person` and `@device` as well as `@me` (`LoopyardWeb.Me`).
+  a page has `@person` and `@device` (`LoopyardWeb.Me`). A person is their
+  id; the name is only a name: key nothing by it.
 - Remote access goes through a relay that is closed source
   (`~/Projects/loopyard/relay`, private). Only its client is here
   (`packages/relay`). Never copy the relay's server into this repository,

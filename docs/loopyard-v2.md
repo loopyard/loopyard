@@ -693,7 +693,7 @@ home.
 
 **The agents column lists whoever needs a person first.** A toggle at the
 top of the list, "Attention" or "Group", kept per person
-(`Settings`, key `agents_order:<name>`). Attention is four sections,
+(`Settings`, key `agents_order:<person id>`). Attention is four sections,
 each by name: Needs you (asking, stuck, offline), Working, Ready (done,
 waiting for the next word), Idle (no process). Group is the groups as
 filed, with each group's plus. On a phone the agents are a page of their
@@ -1205,19 +1205,23 @@ messages and each tool row carries a `#` that goes to that address, so the
 address bar holds the link to send; nothing is copied by script. A sub-agent
 or background command still has its fuller page at `/agents/:id/tasks/:tool`.
 
-**People are a name, not an account.** The first time a browser comes in
-(past the password, if one is set) it is asked what to call its person, on
-`/hello`, a plain form that puts the name in the browser's session. There is
-nothing to sign up for and nothing to check: the front door decides who gets
-in, the name only says who is who among them. Every page gets it as `@me`
-(`LoopyardWeb.Me`, an `on_mount` of the live session).
+**A person is their id; the name is only a name.** A person
+(`Loopyard.Person`) is given an id when they are let in, and everything
+refers to it. The name is asked for once and can be changed on `/hello`;
+names are kept apart because people here tell each other apart by them, but
+nothing is found or kept by one, so a person who takes a name another gave
+up takes nothing else of theirs. Every page gets the person as `@person`
+(`LoopyardWeb.Me`, an `on_mount` of the live session), and a rename reloads
+that person's pages, told on a topic of their id.
 
 **Who is here is Phoenix Presence.** Each page's left column (`RailLive`)
-tracks its browser's name with the agent it has open, and shows "Here now":
-everyone with Loopyard open and the agents they are looking at. A message
-sent from the page is logged with who typed it (`"by"` in the log entry, never
-sent to Claude) and shown with that name. Sharing an agent is sharing its
-address.
+tracks its person's id with the agent it has open, and shows "Here now":
+everyone with Loopyard open, under the name they have now, and the agents
+they are looking at. A message sent from the page is logged with the id of
+who typed it (`"by"` in the log entry, never sent to Claude) and shown with
+the name they have now. Homes from before this were converted once, as the
+server started (`Loopyard.Format.PeopleAreTheirIds`). Sharing an agent is
+sharing its address.
 
 **The look is a panel of instruments, in daylight.** Linear's structure (a
 quiet left column, dense rows, one accent) with the conventions of a flight
