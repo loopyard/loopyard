@@ -222,6 +222,9 @@ defmodule Loopyard.Application do
 
     with :ok <- short_home(),
          :ok <- only_one(),
+         # One Loopyard to a port on this machine, whatever its home: held
+         # before anything listens, so two starting at once cannot both.
+         :ok <- Loopyard.PortLock.hold(port),
          :ok <- Loopyard.Format.upgrade(Loopyard.home()),
          :ok <- free(ip, port),
          :ok <- if(CLI.exposed?(ip), do: free(loopback(ip), port), else: :ok),
