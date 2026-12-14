@@ -339,8 +339,10 @@ defmodule LoopyardRunner.Ports do
   defp words(port, {:ok, urls}),
     do:
       {:ok,
-       "Loopyard serves port #{port} at #{Enum.join(urls, " or ")}. " <>
-         "Give the person that address; Loopyard's Ports page lists it too."}
+       "Loopyard serves port #{port} at #{Enum.join(urls, " or ")}, behind its sign-in: " <>
+         "the address opens it only for people signed in to Loopyard. The person opens it " <>
+         "from Loopyard, on this agent's page or the Ports page, in Loopyard or in their own " <>
+         "browser. Tell them it is there and what it is."}
 
   defp words(port, {:error, why}), do: {:error, "Loopyard will not serve port #{port}: #{why}"}
 

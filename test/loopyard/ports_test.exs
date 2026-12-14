@@ -167,10 +167,10 @@ defmodule Loopyard.PortsTest do
       client
     end
 
-    # Nobody: sent to sign in, and nothing reaches the dev server.
+    # Nobody: a dead port, and nothing reaches the dev server.
     client = ask.("")
     assert {:ok, answer} = :gen_tcp.recv(client, 0, 5_000)
-    assert answer =~ "HTTP/1.1 302" and answer =~ "/welcome"
+    assert answer == "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     assert {:error, :timeout} = :gen_tcp.accept(listener, 300)
 
     # A cookie that is not a session of ours: the same.
@@ -178,7 +178,7 @@ defmodule Loopyard.PortsTest do
       ask.("Cookie: #{LoopyardWeb.Session.name(:http)}=made-up; theme=dark\r\n")
 
     assert {:ok, answer} = :gen_tcp.recv(client, 0, 5_000)
-    assert answer =~ "HTTP/1.1 302"
+    assert answer =~ "HTTP/1.1 404"
     assert {:error, :timeout} = :gen_tcp.accept(listener, 300)
 
     # A signed-in browser: let through, with Loopyard's cookie taken off and
@@ -254,7 +254,7 @@ defmodule Loopyard.PortsTest do
     Loopyard.People.remove_device(device.id)
     client = ask.("Cookie: #{LoopyardWeb.Session.name(:http)}=#{cookie}\r\n")
     assert {:ok, answer} = :gen_tcp.recv(client, 0, 5_000)
-    assert answer =~ "HTTP/1.1 302"
+    assert answer =~ "HTTP/1.1 404"
   end
 
   test "from another address the door speaks TLS with the server's key before anything else" do
@@ -289,10 +289,10 @@ defmodule Loopyard.PortsTest do
       {:ok, der} = :ssl.peercert(tls)
       assert Loopyard.Pin.matches?(der, Loopyard.ServerKey.pin())
 
-      # Not signed in: turned away over https, and nothing is forwarded.
+      # Not signed in: a dead port over https, and nothing is forwarded.
       :ok = :ssl.send(tls, "GET / HTTP/1.1\r\nHost: 10.0.0.9:4100\r\n\r\n")
       assert {:ok, answer} = :ssl.recv(tls, 0, 5_000)
-      assert answer =~ "302" and answer =~ "Location: https://10.0.0.9:"
+      assert answer =~ "HTTP/1.1 404" and not (answer =~ "Location")
       refute_received {:forwarded, _}
       assert_receive {:DOWN, ^ref, :process, _, _}, 5_000
 
@@ -363,10 +363,10 @@ defmodule Loopyard.PortsTest do
       tls
     end
 
-    # Nobody: sent to Loopyard at the server's own name, and nothing is carried.
+    # Nobody: a dead port, and nothing is carried.
     tls = ask.(name, "")
     assert {:ok, answer} = :ssl.recv(tls, 0, 5_000)
-    assert answer =~ "HTTP/1.1 302" and answer =~ "Location: https://home.relay.test/welcome"
+    assert answer =~ "HTTP/1.1 404" and not (answer =~ "Location")
     assert {:error, :timeout} = :gen_tcp.accept(listener, 300)
 
     # A name that is not this server's: closed, nothing said.
@@ -393,7 +393,7 @@ defmodule Loopyard.PortsTest do
       )
 
     assert {:ok, answer} = :ssl.recv(tls, 0, 5_000)
-    assert answer =~ "HTTP/1.1 302"
+    assert answer =~ "HTTP/1.1 404"
     _tls = ask.(name, "Cookie: theme=dark; #{cookie}\r\n")
     {:ok, far} = :gen_tcp.accept(listener, 5_000)
     {:ok, head} = :gen_tcp.recv(far, 0, 5_000)
@@ -405,7 +405,7 @@ defmodule Loopyard.PortsTest do
     Loopyard.People.remove_device(device.id)
     tls = ask.(name, "Cookie: #{cookie}\r\n")
     assert {:ok, answer} = :ssl.recv(tls, 0, 5_000)
-    assert answer =~ "HTTP/1.1 302"
+    assert answer =~ "HTTP/1.1 404"
   end
 
   test "a port is given the number it had before Loopyard started again",

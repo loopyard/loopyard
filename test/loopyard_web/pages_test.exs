@@ -596,6 +596,22 @@ defmodule LoopyardWeb.PagesTest do
              ~s|#port-#{listen} a[href="https://www.example.com:#{listen}/"][target="_blank"]|
            )
 
+    # And opens in a browser of the person's own: a link the app hands to
+    # the system's browser, with a ticket in it, and the plain address to
+    # copy, with none. That browser will warn about the certificate here.
+    assert has_element?(
+             view,
+             ~s|#port-#{listen}-browser-open[data-shell="external"][href^="https://www.example.com:#{listen}/.loopyard/open?ticket="]|,
+             "Open in browser"
+           )
+
+    assert has_element?(
+             view,
+             ~s|#port-#{listen}-browser-copy[data-text="https://www.example.com:#{listen}"]|
+           )
+
+    assert html =~ "Your browser will warn about this address"
+
     # Its own page: what it is, a way to open it on the host the page was
     # reached at, and whether anything answers, found by connecting through.
     {:ok, one, html} = live(conn, "/ports/#{listen}")
@@ -603,8 +619,27 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(
              one,
-             ~s|a#open[href="https://www.example.com:#{listen}/"][target="_blank"]|
+             ~s|a#open[href^="https://www.example.com:#{listen}/.loopyard/open?ticket="][target="_blank"]|
            )
+
+    # Open to anyone with the link, for a day, said while it is; then not.
+    one |> element("#anyone-on") |> render_click()
+    assert render(one) =~ "Anyone with the link can open it"
+    assert Loopyard.Ports.Grants.public?(listen)
+    one |> element("#anyone-off") |> render_click()
+    refute Loopyard.Ports.Grants.public?(listen)
+    refute render(one) =~ "Anyone with the link can open it"
+
+    # Stopping sharing ends the links already given.
+    {:ok, ticket} =
+      one
+      |> element("#browser-open")
+      |> render()
+      |> then(&Regex.run(~r/ticket=([^"&]+)/, &1, capture: :all_but_first))
+      |> then(&{:ok, hd(&1)})
+
+    one |> element("#stop-sharing") |> render_click()
+    assert {:error, :elsewhere} = Loopyard.Ports.Grants.redeem(ticket, listen)
 
     assert has_element?(one, ~s|#port a[href="/agents/#{agent.id}"]|, "shop")
     shows(one, "Answering")
@@ -632,8 +667,14 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(
              page,
-             ~s|#side-ports a[href="https://www.example.com:#{listen}/"]|,
+             ~s|#side-ports a[href^="https://www.example.com:#{listen}/.loopyard/open?ticket="]|,
              "Rails app"
+           )
+
+    assert has_element?(
+             page,
+             ~s|#side-ports a[data-shell="external"][href*=":#{listen}/.loopyard/open?ticket="]|,
+             "Open in browser"
            )
 
     # It goes when its agent's process does.
