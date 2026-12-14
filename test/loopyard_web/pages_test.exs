@@ -158,7 +158,7 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(home, "#home-empty h2", "No agents yet")
     assert has_element?(home, ~s|#home-empty a[href="/agents/new"][data-shell="sheet"]|)
 
-    {:ok, fleet, _html} = live(conn, "/inference")
+    {:ok, fleet, _html} = live(conn, "/activity")
     assert has_element?(fleet, ~s|#fleet-empty a[href="/agents/new"]|)
   end
 
@@ -168,8 +168,8 @@ defmodule LoopyardWeb.PagesTest do
     for {path, expected} <- [
           {"/", "billing"},
           {"/agents/new", "Create agent"},
-          {"/inference", "billing"},
-          {"/accounts", ctx.a.name},
+          {"/activity", "billing"},
+          {"/inference", ctx.a.name},
           {"/machines", ctx.machine.name},
           {"/ports", "Ports"}
         ] do
@@ -185,8 +185,8 @@ defmodule LoopyardWeb.PagesTest do
 
     # A large card for each part of the fleet, the whole card the way in.
     for {card, to} <- [
-          {"card-activity", "/inference"},
-          {"card-inference", "/accounts"},
+          {"card-activity", "/activity"},
+          {"card-inference", "/inference"},
           {"card-machines", "/machines"},
           {"card-reach", "/remote"}
         ] do
@@ -202,7 +202,7 @@ defmodule LoopyardWeb.PagesTest do
            |> then(&(:binary.match(&1, "card-inference") < :binary.match(&1, "card-activity")))
 
     for {section, to} <- [
-          {"home-agents", "/inference"},
+          {"home-agents", "/activity"},
           {"home-devices", "/devices"},
           {"home-people", "/people"}
         ] do
@@ -230,7 +230,7 @@ defmodule LoopyardWeb.PagesTest do
   test "the accounts: the week used and the inference drawn on top, then each account a row with its bar",
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "billing"})
-    {:ok, accounts, _html} = live(conn, "/accounts")
+    {:ok, accounts, _html} = live(conn, "/inference")
 
     # The same figure as the badge atop the column.
     figure = LoopyardWeb.UI.Display.week_used(Loopyard.Accounts.list()) || "Not read yet"
@@ -240,13 +240,17 @@ defmodule LoopyardWeb.PagesTest do
 
     row = "#account-#{agent.account_id}"
 
-    assert has_element?(
-             accounts,
-             ~s|#{row} a[href="/accounts/#{agent.account_id}"] [data-account-use]|
-           )
-
+    # Each account: its ring, its figures and its own fourteen days; its
+    # agents are on its own page, not listed here.
+    assert has_element?(accounts, ~s|#{row} a[href="/accounts/#{agent.account_id}"]|)
     assert has_element?(accounts, ~s|#{row} [role="meter"]|)
-    assert has_element?(accounts, row, "1 agent")
+    assert has_element?(accounts, ~s|#{row} [data-week-chart]|)
+    assert has_element?(accounts, row, "agent")
+    refute has_element?(accounts, ~s|#{row} a[href="/agents/#{agent.id}"]|)
+
+    # It is the page Home's "Inference this week" opens, and says so.
+    assert page_title(accounts) =~ "Inference"
+    assert has_element?(accounts, "#accounts-week", "Inference this week")
   end
 
   test "a machine whose disk is filling says so on Home's card and atop the column",
@@ -343,7 +347,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, home, _html} = live(conn, "/")
     assert has_element?(home, tab)
     assert home |> render() |> String.split("data-shell-tab=") |> length() == 2
-    {:ok, fleet, _html} = live(conn, "/inference")
+    {:ok, fleet, _html} = live(conn, "/activity")
     assert has_element?(fleet, tab)
     {:ok, chat, _html} = live(conn, "/agents/#{agent.id}")
     assert has_element?(chat, tab)
@@ -363,26 +367,27 @@ defmodule LoopyardWeb.PagesTest do
     # The settings: a phone's way to the places, each pushed.
     {:ok, settings, _html} = live(conn, "/settings")
 
-    for place <- ~w(/inference /accounts /machines /ports) do
+    for place <- ~w(/activity /inference /machines /ports) do
       assert has_element?(settings, ~s|main a[href="#{place}"][data-shell="push"]|)
     end
 
-    assert has_element?(settings, ~s|main a[href="/inference"]|, "All quiet")
+    assert has_element?(settings, ~s|main a[href="/activity"]|, "All quiet")
 
     # A page of places is titled as the page is, with the column of agents
     # beside it as beside an agent: without it Home was a dead end.
-    assert has_element?(fleet, ~s|header[data-shell-title="Inference"]|)
+    assert has_element?(fleet, ~s|header[data-shell-title="Agents"]|)
     assert has_element?(fleet, "aside[data-shell-sidebar]")
     # Home's places are tabs across the page, the one in force marked.
     assert has_element?(
              fleet,
-             ~s|nav[aria-label="Home"] a[href="/inference"][aria-current="page"]|
+             ~s|nav[aria-label="Home"] a[href="/activity"][aria-current="page"]|
            )
 
-    assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/accounts"]|)
+    assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/inference"]|, "Inference")
 
     # Every page's title says what its heading says, and the tab that opens it.
-    assert page_title(fleet) =~ "Inference"
+    assert page_title(fleet) =~ "Agents"
+    assert has_element?(settings, ~s|main a[href="/activity"]|, "Agents")
     assert has_element?(settings, ~s|main a[href="/inference"]|, "Inference")
     {:ok, adding, _html} = live(conn, "/machines/new")
     assert page_title(adding) == "Add a machine"
@@ -746,7 +751,7 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "Press again to remove"
     assert Accounts.get(account.id)
     view |> element("button[phx-click=remove]") |> render_click()
-    assert_redirect(view, "/accounts")
+    assert_redirect(view, "/inference")
     refute Accounts.get(account.id)
   end
 
@@ -1833,7 +1838,7 @@ defmodule LoopyardWeb.PagesTest do
   test "the fleet page follows an agent: its status, its process, what it spent",
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "watched"})
-    {:ok, fleet, html} = live(conn, "/inference")
+    {:ok, fleet, html} = live(conn, "/activity")
     row = fn -> fleet |> element("#fleet-agent-#{agent.id}") |> render() end
 
     # Every row opens the thing it is about at that thing's own address.
@@ -1892,14 +1897,9 @@ defmodule LoopyardWeb.PagesTest do
              ~s|#fleet-agent-#{agent.id} a[href="/machines/#{ctx.machine.id}"][title^="Machine"] svg|
            )
 
-    accounts = fleet |> element("#fleet-account-#{ctx.a.id}") |> render()
-    assert accounts =~ "50%"
-    assert accounts =~ "The week"
-    # The account's agents are chips, each opening its agent.
-    assert has_element?(fleet, ~s|#fleet-account-#{ctx.a.id} a[href="/agents/#{agent.id}"]|)
-    machine = fleet |> element("#fleet-machine-#{ctx.machine.id}") |> render()
-    assert machine =~ "1 running"
-    assert machine =~ "2.0 on 10 cores"
+    # Only the agents: the accounts and machines have pages of their own.
+    refute has_element?(fleet, "#fleet-account-#{ctx.a.id}")
+    refute has_element?(fleet, "#fleet-machine-#{ctx.machine.id}")
 
     # A newer runner counts the whole tree and the machine's memory.
     tree = Map.merge(proc, %{"tree_rss_kb" => 409_600, "tree_procs" => 3, "tree_cpu" => 12.0})
@@ -1974,9 +1974,11 @@ defmodule LoopyardWeb.PagesTest do
 
     # Fleet is figures and rows to compare, with no sentence of advice
     # under them; the advice is Home's (`fleet_advice`, shown with agents).
-    {:ok, fleet, _html} = live(conn, "/inference")
+    {:ok, fleet, _html} = live(conn, "/activity")
     refute has_element?(fleet, "#fleet-advice")
-    assert render(fleet) =~ "Fullest limit"
+    assert has_element?(fleet, "#agents-day")
+    refute has_element?(fleet, "#fleet-accounts")
+    refute has_element?(fleet, "#fleet-machines")
 
     advice =
       render_component(&LoopyardWeb.UI.Display.fleet_advice/1,
@@ -1986,7 +1988,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert advice =~ "Every account is at its limit."
     assert advice =~ "The first one resets in 2 h."
-    assert advice =~ ~s(href="/accounts")
+    assert advice =~ ~s(href="/inference")
   end
 
   test "a token typed into a form is never written to a log" do

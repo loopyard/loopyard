@@ -78,23 +78,23 @@ defmodule LoopyardWeb.AccountsWeekTest do
     assert html =~ "Now"
     assert html =~ "7 days ahead"
     refute html =~ "The week ahead"
+    # Under the chart, each pin said in words.
+    assert html =~ ~r/id="accounts-resets"/
+    assert html =~ "starts a new week"
   end
 
-  test "every account is a row with its name, its week used and its bar, opening its page" do
-    rows = [row("a", "Work", 0.4, 2 * 86_400), row("b", "Home", 0.95, 5 * 86_400)]
-
-    html =
-      render_component(&Home.account_list/1,
-        fleet: %{accounts: rows},
-        uses: %{"b" => %{used: 1.0, word: "Used up"}}
-      )
+  test "every account is a row: its ring, its figures and its own fourteen days, opening its page" do
+    rows = [row("a", "Work", 0.4, 2 * 86_400, 4.5), row("b", "Home", 0.95, 9 * 86_400)]
+    html = render_component(&Home.account_rows/1, fleet: %{accounts: rows, agents: []})
 
     assert html =~ ~s(href="/accounts/a")
     assert html =~ ~s(href="/accounts/b")
-    assert length(Regex.scan(~r/data-account-use/, html)) == 2
-    assert html =~ "40% used"
-    assert html =~ "Used up"
     assert length(Regex.scan(~r/role="meter"/, html)) == 2
-    assert html =~ ~r/Resets in \d+ (d|h)/
+    # Each on the chart's own axis; a pin only where the week resets within it.
+    assert length(Regex.scan(~r/data-week-chart/, html)) == 2
+    assert length(Regex.scan(~r/data-reset-mark/, html)) == 1
+    assert html =~ ~r/Week resets in \d+ (d|h)/
+    # The agents are on the account's own page, not listed here.
+    refute html =~ ~s(href="/agents/)
   end
 end

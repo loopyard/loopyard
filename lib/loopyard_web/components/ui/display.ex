@@ -26,6 +26,15 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
+  @doc """
+  The tone of anything filled as it is used, the same on every bar: room,
+  then getting tight from three quarters, then nearly gone from nine tenths.
+  """
+  def used_tone(nil), do: nil
+  def used_tone(used) when used >= 0.9, do: :bad
+  def used_tone(used) when used >= 0.75, do: :warn
+  def used_tone(_used), do: :good
+
   attr :id, :string, default: nil
   attr :to, :string, default: nil, doc: "the thing's page; the whole tile opens it"
   attr :href, :string, default: nil, doc: "an address elsewhere, opened in a new window"
@@ -464,7 +473,7 @@ defmodule LoopyardWeb.UI.Display do
     >
       {elem(@advice, 1)}
       <%!-- Underlined in the sentence's own colour: here colour is the state. --%>
-      <.link :if={elem(@advice, 2)} navigate={~p"/accounts"} class="underline">
+      <.link :if={elem(@advice, 2)} navigate={~p"/inference"} class="underline">
         Add an account
       </.link>
     </p>

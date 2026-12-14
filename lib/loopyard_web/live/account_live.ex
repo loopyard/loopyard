@@ -28,14 +28,14 @@ defmodule LoopyardWeb.AccountLive do
          |> load()}
 
       _ ->
-        {:ok, push_navigate(socket, to: ~p"/accounts")}
+        {:ok, push_navigate(socket, to: ~p"/inference")}
     end
   end
 
   defp load(socket) do
     case Accounts.get(socket.assigns.id) do
       nil ->
-        push_navigate(socket, to: ~p"/accounts")
+        push_navigate(socket, to: ~p"/inference")
 
       account ->
         fleet = Fleet.snapshot()
@@ -97,7 +97,7 @@ defmodule LoopyardWeb.AccountLive do
        put_flash(socket, :error, "Agents still use this account. Move them to another first.")}
     else
       Accounts.remove(socket.assigns.id)
-      {:noreply, push_navigate(socket, to: ~p"/accounts")}
+      {:noreply, push_navigate(socket, to: ~p"/inference")}
     end
   end
 
@@ -142,8 +142,8 @@ defmodule LoopyardWeb.AccountLive do
       flash={@flash}
       title={@account.name}
       hero
-      back={~p"/accounts"}
-      back_label="Accounts"
+      back={~p"/inference"}
+      back_label="Inference"
     >
       <:sub>
         <%!-- One line: a long login ends in an ellipsis, and is whole under This account. --%>

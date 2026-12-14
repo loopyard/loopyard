@@ -2012,7 +2012,7 @@ defmodule LoopyardWeb.AgentLive do
             at={@at}
           >
             <.note :if={length(@accounts) < 2}>
-              <.text_link navigate={~p"/accounts"}>Add a second account</.text_link>
+              <.text_link navigate={~p"/inference"}>Add a second account</.text_link>
               to move this agent when one runs low.
             </.note>
             <ul class="space-y-mid">

@@ -5,7 +5,7 @@ defmodule LoopyardWeb.AccountsLive do
   """
   use LoopyardWeb, :live_view
 
-  import LoopyardWeb.UI.Home, only: [account_list: 1, inference_week: 1]
+  import LoopyardWeb.UI.Home, only: [account_rows: 1, inference_week: 1]
 
   alias Loopyard.{Accounts, Agents, Fleet, SignIn}
 
@@ -43,7 +43,7 @@ defmodule LoopyardWeb.AccountsLive do
   defp title(:new),
     do: if(setting_up?(), do: "Connect your Claude account", else: "Add an account")
 
-  defp title(_), do: "Accounts"
+  defp title(_), do: "Inference"
 
   # Opening the page to add an account gets the sign-in ready at once, so
   # the first thing pressed is the link to Claude itself and not a button
@@ -137,7 +137,7 @@ defmodule LoopyardWeb.AccountsLive do
     {:noreply,
      socket
      |> put_flash(:info, "Signed in to #{name}.")
-     |> push_navigate(to: after_adding(~p"/accounts"))}
+     |> push_navigate(to: after_adding(~p"/inference"))}
   end
 
   # The sign-in address, the moment Claude gives it: opened at once in the
@@ -183,8 +183,8 @@ defmodule LoopyardWeb.AccountsLive do
       narrow
       centered={setting_up?()}
       title={if setting_up?(), do: "Connect your Claude account", else: "Add an account"}
-      back={!setting_up?() && ~p"/accounts"}
-      back_label="Accounts"
+      back={!setting_up?() && ~p"/inference"}
+      back_label="Inference"
     >
       <LoopyardWeb.JoinHTML.setup show={setting_up?() and Loopyard.Accounts.list() == []} at={3}>
         <div class="space-y-mid px-mid">
@@ -297,7 +297,7 @@ defmodule LoopyardWeb.AccountsLive do
       socket={@socket}
       me={assigns[:person]}
       flash={@flash}
-      title="Accounts"
+      title="Inference"
       tabs
       add={~p"/accounts/new"}
       add_label="Add an account"
@@ -324,9 +324,10 @@ defmodule LoopyardWeb.AccountsLive do
       </.empty>
       <%!-- The whole of it first: the week used across every account, and
       the inference drawn, the last seven days stacked by account and the
-      seven ahead marked where each week resets; then each account. --%>
+      seven ahead pinned where each week resets; then each account, its own
+      fourteen days on the same axis. --%>
       <.inference_week :if={@fleet.accounts != []} fleet={@fleet} />
-      <.account_list :if={@fleet.accounts != []} fleet={@fleet} uses={@uses} />
+      <.account_rows :if={@fleet.accounts != []} fleet={@fleet} />
     </.shell>
     """
   end
