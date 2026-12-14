@@ -1059,3 +1059,64 @@ addEventListener("dblclick", e => {
   const box = e.target.closest("[data-zoom]")
   if (box && !matchMedia("(pointer: coarse)").matches) zoom(box, box.zoom ? 1 : 3, e.clientX, e.clientY)
 })
+
+// A column's edge (`data-resize`, UI.Frame), dragged to make the agents or the
+// details wider in a browser. The width is a CSS variable on <html>, kept in a
+// cookie for this browser, from which the server writes it on every page
+// (Layouts.columns_style/1): a page opens at its widths with nothing moving.
+// The bounds are the server's too.
+const columns = {
+  rail: {cookie: "ly-rail-w", prop: "--rail-w", min: 200, max: 440, grows: 1},
+  side: {cookie: "ly-side-w", prop: "--side-w", min: 260, max: 560, grows: -1}
+}
+
+const setColumn = (col, px) => {
+  const width = Math.round(Math.min(col.max, Math.max(col.min, px)))
+  document.documentElement.style.setProperty(col.prop, width + "px")
+  return width
+}
+
+const keepColumn = (col, width) => {
+  const age = width == null ? 0 : 60 * 60 * 24 * 365
+  document.cookie = `${col.cookie}=${width ?? ""}; path=/; max-age=${age}; samesite=lax`
+}
+
+document.addEventListener("pointerdown", (e) => {
+  const edge = e.target.closest?.("[data-resize]")
+  if (!edge || e.button !== 0) return
+  const col = columns[edge.dataset.resize]
+  const start = e.clientX
+  const from = edge.parentElement.getBoundingClientRect().width
+  let width = from
+  e.preventDefault()
+  edge.setPointerCapture(e.pointerId)
+  document.documentElement.classList.add("resizing")
+  const move = (m) => { width = setColumn(col, from + col.grows * (m.clientX - start)) }
+  const end = () => {
+    edge.removeEventListener("pointermove", move)
+    document.documentElement.classList.remove("resizing")
+    if (width !== from) keepColumn(col, width)
+  }
+  edge.addEventListener("pointermove", move)
+  edge.addEventListener("pointerup", end, {once: true})
+  edge.addEventListener("pointercancel", end, {once: true})
+})
+
+// A double click puts the column back as it was drawn.
+document.addEventListener("dblclick", (e) => {
+  const edge = e.target.closest?.("[data-resize]")
+  if (!edge) return
+  const col = columns[edge.dataset.resize]
+  document.documentElement.style.removeProperty(col.prop)
+  keepColumn(col, null)
+})
+
+// From the keyboard: the arrows move the edge as a pointer would.
+document.addEventListener("keydown", (e) => {
+  const edge = e.target.closest?.("[data-resize]")
+  if (!edge || !["ArrowLeft", "ArrowRight"].includes(e.key)) return
+  e.preventDefault()
+  const col = columns[edge.dataset.resize]
+  const step = (e.key === "ArrowRight" ? 16 : -16) * col.grows
+  keepColumn(col, setColumn(col, edge.parentElement.getBoundingClientRect().width + step))
+})
