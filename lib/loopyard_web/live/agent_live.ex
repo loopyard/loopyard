@@ -1865,24 +1865,21 @@ defmodule LoopyardWeb.AgentLive do
       that say what they are on their first line, rows of word | picture |
       figure, grey and calm unless something needs a person, and every
       value that can be changed a tap that opens where it is changed. --%>
-      <div :if={@at != "panel"} class="px-mid pb-mid">
-        <%!-- The name is the column's title and the state stands under it in
-        its own colour: the two things looked for first. Over the
-        conversation the bar above already says both. --%>
-        <div class="flex items-start gap-near">
-          <%!-- Renamed where it stands: pressed, the name is a field. --%>
-          <h2 class="min-w-0 flex-1 text-title font-semibold">
-            <.edit_in_place
-              id={"title-rename-" <> @at}
-              name="name"
-              value={@agent.name}
-              event="rename"
-              label="Agent name"
-              class="text-title font-semibold"
-            >
-              <input type="hidden" name="group" value={@agent.group} />
-            </.edit_in_place>
-          </h2>
+      <%!-- The name is the column's title, renamed where it stands, and the
+      state under it in its own colour, as every column's head has it. --%>
+      <.column_head :if={@at != "panel"} class="pb-mid">
+        <.edit_in_place
+          id={"title-rename-" <> @at}
+          name="name"
+          value={@agent.name}
+          event="rename"
+          label="Agent name"
+          class="text-body font-semibold"
+        >
+          <input type="hidden" name="group" value={@agent.group} />
+        </.edit_in_place>
+        <:sub><.status status={@status} /></:sub>
+        <:action>
           <%!-- Its settings, from the column's top right corner. The app has
           the gear in its toolbar instead (`in-toolbar` hides this one there),
           and its column of details is a page that draws none. --%>
@@ -1901,9 +1898,8 @@ defmodule LoopyardWeb.AgentLive do
           >
             <.gear_icon class="h-5 w-5" />
           </button>
-        </div>
-        <p class="pt-minor"><.status status={@status} /></p>
-      </div>
+        </:action>
+      </.column_head>
       <%!-- The machine it runs on, and where on it (its path), then what its
       process takes now: redrawn on its own (AgentVitalsLive). In the panel,
       the path alone. --%>
