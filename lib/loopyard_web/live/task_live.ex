@@ -35,6 +35,9 @@ defmodule LoopyardWeb.TaskLive do
        # What each step was given and gave back is shown here unless folded:
        # this page is for reading what was done.
        |> assign(open: params["steps"] != "folded")
+       # The app opens a picture in a window of its own; a browser opens the
+       # picture itself.
+       |> assign(pictures: if(LoopyardWeb.Shell.app?(socket), do: "window"))
        |> head(view.head)
        |> stream_configure(:items, dom_id: &dom_id/1)
        |> stream(:items, Enum.map(view.items, &flat/1))}
@@ -264,6 +267,7 @@ defmodule LoopyardWeb.TaskLive do
           base={@base}
           watching={@token != nil}
           open={@open}
+          pictures={@pictures}
         >
           {if @head.task.agent,
             do: "Nothing yet.",

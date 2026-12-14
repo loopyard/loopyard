@@ -163,8 +163,10 @@ defmodule LoopyardWeb.ConnectTest do
       assert redirected_to(page) == "/app?at=%2Finference"
       assert redirected_to(get(conn(), "/app/here")) == "/app"
 
-      {:ok, _home, html} = live(conn(), "/")
+      {:ok, home, html} = live(conn(), "/")
       assert html =~ ~s(id="home-open-app")
+      assert html =~ ~s(id="home-app-store")
+      assert render(find_live_child(home, "rail")) =~ ~s(id="rail-app")
     end
 
     test "with no address the app can reach, it says to turn on remote access" do
@@ -178,9 +180,11 @@ defmodule LoopyardWeb.ConnectTest do
       [{first, _} | _] = Connect.addresses()
       {:ok, view, _html} = live(conn(), "/app?at=/inference")
 
-      # Tried as the page opens; with no word of the app, the steps.
+      # Nothing happens by itself: the App Store, and the button.
+      assert has_element?(view, "a#app-get[href^='https://apps.apple.com/']")
+
       [_, href] =
-        Regex.run(~r/data-link="([^"]+)"/, view |> element("#app-launching") |> render())
+        Regex.run(~r/href="([^"]+)"/, view |> element("a#app-open") |> render())
 
       "loopyard://connect?" <> query = String.replace(href, "&amp;", "&")
       said = URI.decode_query(query)
@@ -191,10 +195,6 @@ defmodule LoopyardWeb.ConnectTest do
       refute said["page"] =~ "/join/"
       [_, mark] = Regex.run(~r"/app/arrived/([\w-]+)\?", said["page"])
 
-      refute has_element?(view, "#app-get")
-      send(view.pid, :not_yet)
-      assert has_element?(view, "#app-missing")
-      assert has_element?(view, "a#app-get[href='https://loopyard.ai/apps']")
       assert has_element?(view, "a#app-open[href^='loopyard://connect?']")
 
       # An app that is not signed in gets nothing from that page: the front
@@ -228,15 +228,7 @@ defmodule LoopyardWeb.ConnectTest do
     test "a link does not send the app anywhere but this server" do
       listening_on_network()
       {:ok, view, _html} = live(conn(), "/app?at=//evil.example/x")
-      refute view |> element("#app-launching") |> render() =~ "evil"
-
-      # While the window is away nothing is concluded; back, it is.
-      render_hook(view, "away", %{})
-      send(view.pid, :not_yet)
-      assert has_element?(view, "#app-launching")
-      render_hook(view, "back", %{})
-      send(view.pid, :not_yet)
-      assert has_element?(view, "#app-steps")
+      refute view |> element("a#app-open") |> render() =~ "evil"
 
       # Nor does arriving lead off it, with a tab or anything else a
       # redirect cannot carry.

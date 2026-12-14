@@ -23,9 +23,9 @@ defmodule LoopyardWeb.Chat do
       "how the native app opens a step's page (`data-shell`): `sheet` from the agent, as its Running now does; nothing from inside a step, which is a sheet already and opens the next in its place"
 
   attr :pictures, :string,
-    default: "window",
+    default: nil,
     doc:
-      "how the native app opens a picture (`data-shell`): `preview` where it shows files itself (Quick Look), else a window on the picture's page"
+      "how the native app opens a picture: `preview` where it shows files itself (Quick Look), `window` for a window on the picture's page; nothing in a browser, where a picture links to its file, as any web page links an image"
 
   slot :inner_block, doc: "what to say while there is nothing"
 
@@ -160,7 +160,11 @@ defmodule LoopyardWeb.Chat do
   attr :at, :any, default: nil, doc: "this item's own address, when it is to link to itself"
   attr :there, :any, default: nil, doc: "where the agent's localhost is: see `Markdown.to_html/2`"
   attr :step, :string, default: nil, doc: "how the native app opens a step's page"
-  attr :pictures, :string, default: "window", doc: "how the native app opens a picture"
+
+  attr :pictures, :string,
+    default: nil,
+    doc: "how the native app opens a picture; nothing in a browser"
+
   attr :scope, :string, default: "c", doc: "where on the page it is drawn, for ids of its own"
 
   def item(%{item: %{kind: :user}} = assigns) do
@@ -597,8 +601,10 @@ defmodule LoopyardWeb.Chat do
       class={["mt-near", @grid && "grid max-w-md grid-cols-3 gap-minor sm:grid-cols-4"]}
     >
       <%!-- The app shows a picture itself: a picture alone is one to look
-      at (Hyperkit), so it is not a link there. A browser follows the link
-      to the picture's page. --%>
+      at (Hyperkit), so it is not a link there, or opens it in a window
+      (`window`). In a browser it is a link to the picture file: the
+      browser shows an image as it shows any, and Back is back. No viewer
+      of our own. --%>
       <div
         :for={image <- @images}
         :if={@shell == "preview"}
@@ -609,7 +615,7 @@ defmodule LoopyardWeb.Chat do
       </div>
       <.link
         :for={image <- @images}
-        :if={@shell != "preview"}
+        :if={@shell == "window"}
         id={"#{@id}-#{image.sha}"}
         patch={"#{@base}/pictures/#{image.sha}"}
         data-shell={@shell}
@@ -618,6 +624,15 @@ defmodule LoopyardWeb.Chat do
       >
         <.picture image={image} base={@base} grid={@grid} />
       </.link>
+      <a
+        :for={image <- @images}
+        :if={is_nil(@shell)}
+        id={"#{@id}-#{image.sha}"}
+        href={"#{@base}/artifacts/#{image.sha}"}
+        class={["focus-ring block rounded-lg", @grid && "aspect-square"]}
+      >
+        <.picture image={image} base={@base} grid={@grid} />
+      </a>
     </div>
     """
   end

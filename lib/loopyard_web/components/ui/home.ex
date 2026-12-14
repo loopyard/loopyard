@@ -16,7 +16,15 @@ defmodule LoopyardWeb.UI.Home do
   import LoopyardWeb.UI.Vitals, only: [storage: 1]
 
   import LoopyardWeb.UI.Display,
-    only: [line_icon: 1, spend_bars: 1, used_tone: 1, busy_tone: 1, week_used_share: 1]
+    only: [
+      line_icon: 1,
+      spend_bars: 1,
+      used_tone: 1,
+      busy_tone: 1,
+      week_used_share: 1,
+      app_icon: 1,
+      app_store_badge: 1
+    ]
 
   attr :id, :string, required: true
   attr :label, :string, required: true
@@ -1045,15 +1053,6 @@ defmodule LoopyardWeb.UI.Home do
         >
           Use Loopyard on your other devices: a phone signs in as you in about a minute.
         </p>
-        <p class="px-mid pt-mid text-meta">
-          <a
-            href="/app/here"
-            id="home-open-app"
-            class={["browser-only focus-ring font-semibold", tone_class(:live)]}
-          >
-            Launch the app
-          </a>
-        </p>
       </.home_section>
       <.home_section id="home-people" label="People" to={~p"/people"}>
         <.link
@@ -1102,6 +1101,39 @@ defmodule LoopyardWeb.UI.Home do
         </.link>
       </.home_section>
     </div>
+    """
+  end
+
+  @doc """
+  The Loopyard app, offered on Home in a browser (never in the app): its
+  icon, what it does, the App Store, and the page that opens it.
+  """
+  def home_apps(assigns) do
+    ~H"""
+    <.home_section id="home-apps" label="Apps" to="/app/here">
+      <div class={[
+        "mx-mid flex flex-col gap-major rounded-2xl p-major sm:flex-row sm:items-center",
+        inset_class()
+      ]}>
+        <.app_icon class="size-16" />
+        <div class="min-w-0 flex-1">
+          <p class="text-lead font-semibold">Loopyard for iPhone, iPad and Mac</p>
+          <p class={["pt-minor text-body", soft_class()]}>
+            Your agents in your pocket. It taps you when one needs an answer, and you reply by voice, photo or file.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-mid">
+          <.app_store_badge id="home-app-store" />
+          <a
+            href="/app/here"
+            id="home-open-app"
+            class={["focus-ring text-body font-semibold", tone_class(:live)]}
+          >
+            Open in the app
+          </a>
+        </div>
+      </div>
+    </.home_section>
     """
   end
 

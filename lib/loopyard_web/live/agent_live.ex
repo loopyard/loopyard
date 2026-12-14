@@ -39,7 +39,7 @@ defmodule LoopyardWeb.AgentLive do
             id: id,
             panel: false,
             # The app shows a picture itself (a picture alone, Hyperkit); a
-            # browser follows a link to the picture's page.
+            # browser opens the picture file, as any web page links an image.
             pictures: if(LoopyardWeb.Shell.app?(socket), do: "preview"),
             # In the native app + and the model open sheets the app draws
             # (`AttachLive`, `ModelLive`); in a browser, menus over the box.
@@ -117,6 +117,15 @@ defmodule LoopyardWeb.AgentLive do
   # The address this page was opened at, so a link made here works from
   # wherever the person is (this Mac's name, a Tailscale address).
   @impl true
+  # A picture's own address, in a browser: the picture itself, as any web
+  # page shows an image. Only the app has a viewer, its own.
+  def handle_params(
+        %{"sha" => sha},
+        _uri,
+        %{assigns: %{live_action: :picture, pictures: nil}} = socket
+      ),
+      do: {:noreply, redirect(socket, to: ~p"/agents/#{socket.assigns.id}/artifacts/#{sha}")}
+
   def handle_params(params, uri, socket) do
     %URI{scheme: scheme, authority: authority} = URI.parse(uri)
 

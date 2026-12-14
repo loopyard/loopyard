@@ -269,7 +269,14 @@ defmodule LoopyardWeb.RemoteLive do
       back_label="Settings"
       centered
     >
-      <:sub>Use {@name} from any network, in the Loopyard app.</:sub>
+      <:sub>
+        Use {@name} from any network, in the
+        <span :if={@app?}>Loopyard app</span><.text_link
+          :if={!@app?}
+          href="/app?at=/remote"
+          id="remote-get-app"
+        >Loopyard app</.text_link>.
+      </:sub>
 
       <div class="max-w-2xl space-y-major px-mid">
         <.way
@@ -376,11 +383,14 @@ defmodule LoopyardWeb.RemoteLive do
           <%!-- No store here (a browser), or one that has nothing to sell yet. --%>
           <div :if={kind == :subscribe and @store == false} id="remote-in-app">
             <p>
-              It is bought in the Loopyard app, on iPhone, iPad or Mac. Open this page there.
+              It is bought in the Loopyard app, on iPhone, iPad or Mac. Get it, then open this page there.
             </p>
-            <.link navigate={~p"/app?at=/remote"} class={[button_class(:primary), "browser-only"]}>
-              Launch the app
-            </.link>
+            <div class="browser-only flex flex-wrap items-center gap-mid pt-mid">
+              <.app_store_badge id="remote-app-store" />
+              <.link navigate={~p"/app?at=/remote"} class={button_class(:plain)}>
+                Open in the app
+              </.link>
+            </div>
           </div>
           <div :if={kind == :subscribe and @store == true and @plans == []} id="remote-no-plans">
             <p>
