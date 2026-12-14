@@ -449,12 +449,15 @@ html.shell-pane-sidebar main { display: none !important; }
  * the button widens to say so. */
 [data-box-down] { display: none; }
 /* The way down lives in the box, in Send's place, and only where Send would
- * do nothing: an empty box, no files, not dictating. Never beside Send (two
- * arrows read as a puzzle), and nothing floats over the conversation where
- * there is a box: while typing or talking there is no way down. */
+ * do nothing: an empty box with no files. The microphone on does not take it
+ * away: with nothing said yet the box is still empty, and the way down is
+ * wanted then as much as before (turning the microphone off to go down, and
+ * on again, was the complaint). Once words are in the box, Send is back.
+ * Never beside Send (two arrows read as a puzzle), and nothing floats over
+ * the conversation where there is a box. */
 [data-away] ~ :has([data-dropbox]) [data-bottom]:not([data-box-down]) { display: none; }
-[data-away] ~ * [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) [data-box-down] { display: inline-flex; }
-[data-away] ~ * [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) button[type="submit"] { display: none; }
+[data-away] ~ * [data-dropbox]:not([data-files]):has(textarea:placeholder-shown) [data-box-down] { display: inline-flex; }
+[data-away] ~ * [data-dropbox]:not([data-files]):has(textarea:placeholder-shown) button[type="submit"] { display: none; }
 /* Something new came in below while away: the way down says so, "New ↓",
  * wherever it stands (in the box, or over the end of a page with no box). */
 [data-fresh-label] { display: none; }
