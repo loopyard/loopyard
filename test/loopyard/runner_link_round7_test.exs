@@ -77,6 +77,14 @@ defmodule Loopyard.RunnerLinkRound7Test do
   setup do
     start_supervised!(RunnerLink)
     machine = Machines.local()
+    # The local machine outlives every test: a runner turned away here would
+    # leave it "Needs updating" on the Machines page of later tests.
+    on_exit(fn ->
+      :sys.replace_state(Machines, fn state ->
+        :ets.delete(:loopyard_machines_live, {:turned_away, machine.id})
+        state
+      end)
+    end)
 
     link = [
       url: "http://127.0.0.1:1",
