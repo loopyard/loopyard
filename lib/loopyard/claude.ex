@@ -42,7 +42,9 @@ defmodule Loopyard.Claude do
   lists them); never change Loopyard's files or server another way. Before anything \
   outside Loopyard that reaches other people or cannot be undone (a deploy, a push, \
   publishing, deleting), ask with Loopyard's confirm tool and do it only if approved. \
-  Both wait until the person answers."
+  Both wait until the person answers. Before something heavy (a large build or \
+  download, a long test run, sub-agents), Loopyard's health tool says how the \
+  machines and accounts you share are doing."
 
   # Said too when the runner keeps what the person attaches.
   defp files_brief(dir),
@@ -55,7 +57,8 @@ defmodule Loopyard.Claude do
   # Allowed without Claude Code's own prompt: do_action and confirm are the
   # person's approval already, shown by Loopyard.
   @tools ~w(mcp__loopyard__open_port mcp__loopyard__close_port mcp__loopyard__list_ports
-            mcp__loopyard__list_actions mcp__loopyard__do_action mcp__loopyard__confirm)
+            mcp__loopyard__list_actions mcp__loopyard__do_action mcp__loopyard__confirm
+            mcp__loopyard__health)
 
   # How long Claude Code lets one Loopyard tool call run: do_action and
   # confirm wait for the person, who may be away for hours. Both of its

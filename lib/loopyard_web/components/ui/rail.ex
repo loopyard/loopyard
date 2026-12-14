@@ -57,7 +57,7 @@ defmodule LoopyardWeb.UI.Rail do
           "hover:text-neutral-900 dark:hover:text-neutral-100"
         ]}
       >
-        <.apple_logo class="size-4" /> Get the app
+        <.apple_logo class="size-4" /> Launch the app
       </a>
     </div>
     """
@@ -70,18 +70,39 @@ defmodule LoopyardWeb.UI.Rail do
   attr :name, :string, default: "Loopyard", doc: "this Loopyard's name"
   attr :disk, :any, default: nil, doc: "`{machine, disk}` when a machine's disk is low"
   attr :to, :string, default: "/", doc: "where Home is: `/home` where the agents are the start"
+  attr :agents, :list, default: [], doc: "every agent: the names for what the work is"
 
   @doc """
-  The column's top: this Loopyard, by its mark, how many agents are working, and
-  inference, the thing being burned down: this week's tokens, account by
-  account. Pressed, the overview.
+  The column's top, Home made small: the agents' last ten minutes stacked
+  agent by agent, a line saying what that is, and the week's inference used,
+  the number inside its ring, as Home's first card has it. Only what Home
+  shows; pressed, Home.
   """
   def rail_badge(assigns) do
     counts =
       Enum.frequencies(Enum.map(assigns.statuses, fn {_id, st} -> elem(status_words(st), 1) end))
 
+    # Each agent's steps a minute, the last ten: the busiest four in their
+    # own shades, the rest as one, as Home stacks the day.
+    busy =
+      assigns.statuses
+      |> Enum.map(fn {id, st} -> {id, st[:activity] || []} end)
+      |> Enum.filter(fn {_, steps} -> length(steps) == 10 and Enum.sum(steps) > 0 end)
+      |> Enum.sort_by(fn {_, steps} -> -Enum.sum(steps) end)
+
+    {top, rest} = Enum.split(busy, 4)
+
+    rest_steps =
+      if rest != [], do: [rest |> Enum.map(&elem(&1, 1)) |> Enum.zip_with(&Enum.sum/1)], else: []
+
+    names = Map.new(assigns.agents, &{&1.id, &1.name})
+
     assigns =
       assign(assigns,
+        series: Enum.map(top, &elem(&1, 1)) ++ rest_steps,
+        keys: Enum.to_list(0..(length(top) - 1)//1) ++ if(rest != [], do: [:rest], else: []),
+        names: Enum.map(top, &names[elem(&1, 0)]) ++ if(rest != [], do: ["Others"], else: []),
+        most: ((top != [] and length(busy) > 1) && names[elem(hd(top), 0)]) || nil,
         counts: counts,
         all: map_size(assigns.statuses),
         busy: (counts[:live] || 0) > 0,
@@ -108,30 +129,43 @@ defmodule LoopyardWeb.UI.Rail do
         ]
       }
     >
-      <%!-- The fleet's sign: Loopyard's mark inside the week's inference,
-      a ring burning down, each account's used part in its own shade, the
-      used parts first, as on Home. --%>
-      <.dial parts={@parts} />
+      <%!-- The week's inference: each account's used part in its shade,
+      used parts first, and what is used across them inside, as on Home. --%>
+      <.dial parts={@parts} share={@share} />
+      <%!-- The last ten minutes, agent by agent, and how many are at it. --%>
       <span class="min-w-0 flex-1">
-        <span class="block truncate text-body font-semibold">{@name}</span>
+        <.stack_spark
+          :if={@series != []}
+          series={@series}
+          keys={@keys}
+          names={@names}
+          label="What the agents did over the last ten minutes, minute by minute"
+          class="h-7 w-full"
+        />
+        <span
+          :if={@series == []}
+          class="block h-7 border-b border-black/10 dark:border-white/15"
+          aria-hidden="true"
+        ></span>
         <span
           :if={@disk}
           id="rail-disk"
-          class={["block truncate text-meta font-semibold leading-4", tone_class(elem(@disk, 1).tone)]}
+          class={[
+            "block truncate pt-minor text-meta font-semibold leading-4",
+            tone_class(elem(@disk, 1).tone)
+          ]}
         >
           Disk {if elem(@disk, 1).tone == :bad, do: "almost full", else: "running low"} on {elem(
             @disk,
             0
           )}
         </span>
-        <span :if={!@disk} class="block truncate text-meta leading-4">
-          <span class={quiet_class()}>
-            {if @share, do: "#{LoopyardWeb.UI.Words.percent_text(@share)}% used", else: "Inference"}
-          </span>
-          <span class={quiet_class()}>·</span>
-          <span class={quiet_class()}>
-            {short_headline(@counts, @all)}
-          </span>
+        <span
+          :if={!@disk}
+          id="rail-said"
+          class={["block truncate pt-minor text-meta leading-4", quiet_class()]}
+        >
+          {short_headline(@counts, @all)}
         </span>
       </span>
       <%!-- Into the next level: all of the fleet, on Home. --%>
@@ -141,29 +175,43 @@ defmodule LoopyardWeb.UI.Rail do
   end
 
   attr :parts, :list, required: true, doc: "`{used or nil, index}`, an account each"
+  attr :share, :any, required: true, doc: "the week used across them, or nil before any is read"
 
-  # Loopyard's mark in a ring of the week's inference: each account an
-  # equal share of the ring, its used part in its shade, used parts first.
+  # A ring of the week's inference, each account an equal share of it, its
+  # used part in its shade, used parts first; what is used, inside.
   defp dial(assigns) do
     ~H"""
     <.donut
+      id="rail-week"
       arcs={slices(for {used, i} <- @parts, do: {used, stroke_shade(i)})}
       r={15.75}
       width={2.8}
-      class="h-8 w-8"
+      class="h-14 w-14 flex-none"
+      aria-label={
+        if @share, do: "#{LoopyardWeb.UI.Words.percent_text(@share)}% of the week's inference used"
+      }
     >
-      <Brand.mark class="h-4 w-4" />
+      <span class="absolute inset-0 flex items-center justify-center text-meta font-semibold tabular-nums">
+        {if @share, do: "#{LoopyardWeb.UI.Words.percent_text(@share)}%", else: "–"}
+      </span>
     </.donut>
     """
   end
 
-  # The fleet's state in a few words, beside its name: "5 working",
-  # "All quiet". Never "needs you": the agents that need a person say so in
+  # The fleet's state in a few words, under its last ten minutes: how many
+  # are working and how many have finished and wait ("2 working · 3
+  # ready"). Never "needs you": the agents that need a person say so in
   # their own rows just under it, and the badge says it again only as noise.
-  # How many are working, not out of how many: the total says nothing.
-  defp short_headline(%{live: n}, _all) when n > 0, do: "#{n} working"
   defp short_headline(_counts, 0), do: "No agents yet"
-  defp short_headline(_counts, _all), do: "All quiet"
+
+  defp short_headline(counts, _all) do
+    case Enum.reject([{counts[:live], "working"}, {counts[:good], "ready"}], fn {n, _} ->
+           (n || 0) == 0
+         end) do
+      [] -> "All quiet"
+      parts -> Enum.map_join(parts, " · ", fn {n, word} -> "#{n} #{word}" end)
+    end
+  end
 
   attr :id, :string, default: "sound"
 

@@ -754,16 +754,15 @@ defmodule LoopyardWeb.AgentLive do
         Agents.set_auto_approve(socket.assigns.id, auto == "true")
       )
 
-  # Kept as it is typed: a field emptied on the way to a new name is not
-  # a name, and is not kept.
+  # Sent as the name is typed: a name cleared on the way to another is not
+  # one, and waits for the next.
   def handle_event("rename", %{"name" => name} = params, socket) when is_binary(name) do
     if String.trim(name) == "",
       do: {:noreply, socket},
-      else: act(assign(socket, editing: nil), Agents.update(socket.assigns.id, params))
+      else: rename(socket, Map.put_new(params, "group", socket.assigns.agent.group))
   end
 
-  def handle_event("rename", params, socket),
-    do: act(assign(socket, editing: nil), Agents.update(socket.assigns.id, params))
+  def handle_event("rename", params, socket), do: rename(socket, params)
 
   # The token is shown once, here, and kept nowhere.
   def handle_event("watch_link", _params, socket) do
@@ -867,6 +866,9 @@ defmodule LoopyardWeb.AgentLive do
       _ -> {:noreply, socket}
     end
   end
+
+  defp rename(socket, params),
+    do: act(assign(socket, editing: nil), Agents.update(socket.assigns.id, params))
 
   defp act(socket, :ok), do: {:noreply, socket}
   defp act(socket, {:error, text}), do: {:noreply, put_flash(socket, :error, text)}
@@ -1868,7 +1870,19 @@ defmodule LoopyardWeb.AgentLive do
         its own colour: the two things looked for first. Over the
         conversation the bar above already says both. --%>
         <div class="flex items-start gap-near">
-          <h2 class="min-w-0 flex-1 truncate text-title font-semibold">{@agent.name}</h2>
+          <%!-- Renamed where it stands: pressed, the name is a field. --%>
+          <h2 class="min-w-0 flex-1 text-title font-semibold">
+            <.edit_in_place
+              id={"title-rename-" <> @at}
+              name="name"
+              value={@agent.name}
+              event="rename"
+              label="Agent name"
+              class="text-title font-semibold"
+            >
+              <input type="hidden" name="group" value={@agent.group} />
+            </.edit_in_place>
+          </h2>
           <%!-- Its settings, from the column's top right corner. The app has
           the gear in its toolbar instead (`in-toolbar` hides this one there),
           and its column of details is a page that draws none. --%>

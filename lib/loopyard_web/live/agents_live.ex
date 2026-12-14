@@ -160,15 +160,25 @@ defmodule LoopyardWeb.AgentsLive do
       String.starts_with?(typed, ["~", "/"]) ->
         full = typed |> Loopyard.Claude.expand(home()) |> Path.expand()
 
+        # As any autocomplete: what is typed after the last / narrows the
+        # folders beside it, those that start with it first; a folder's own
+        # are listed once its / is typed (or it is picked). A whole name
+        # typed used to list what is inside it instead, and the list seemed
+        # not to follow the typing at all.
         {dir, rest} =
-          if File.dir?(full) or String.ends_with?(typed, "/"),
+          if String.ends_with?(typed, "/") or typed == "~",
             do: {full, ""},
             else: {Path.dirname(full), Path.basename(full)}
+
+        part = String.downcase(rest)
 
         kids =
           dir
           |> Folders.inside(roots)
-          |> Enum.filter(&String.contains?(String.downcase(&1), String.downcase(rest)))
+          |> Enum.filter(&String.contains?(String.downcase(&1), part))
+          |> Enum.sort_by(
+            &{not String.starts_with?(String.downcase(&1), part), String.downcase(&1)}
+          )
 
         %{
           mode: :path,
@@ -310,26 +320,21 @@ defmodule LoopyardWeb.AgentsLive do
     end
   end
 
-  defp account_options(accounts),
-    do:
-      for(
-        account <- accounts,
-        do: %{value: account.id, title: account.name, line: plan_left(account)}
-      )
+  # Each account as every list of them shows it (`account_use`): the week
+  # used, as a bar; when it starts again under it.
+  defp account_options(accounts) do
+    for %{account: account, used: used, word: word} <- LoopyardWeb.AgentAccountLive.choices(),
+        Enum.any?(accounts, &(&1.id == account.id)) do
+      %{value: account.id, title: account.name, used: used, word: word, line: resets(account)}
+    end
+  end
 
-  # What is left on an account's plan, for choosing between them: the week
-  # if Claude has said, else its fullest window. One that has not run a turn
-  # has nothing to report yet, and says so.
-  defp plan_left(account) do
-    windows = Accounts.windows(account)
-
-    case Enum.find(windows, &(&1.name == "seven_day")) || List.first(windows) do
-      %{name: name, used: used, resets_at: resets} ->
-        left = "#{max(round((1 - used) * 100), 0)}% of #{window_name(name)} left"
-        if at = until(resets), do: "#{left}, resets #{at}", else: left
-
-      nil ->
-        "Claude subscription. What is left shows after its first turn."
+  defp resets(account) do
+    with %{resets_at: at} <- Enum.find(Accounts.windows(account), &(&1.name == "seven_day")),
+         at when at != nil <- until(at) do
+      "Resets " <> at
+    else
+      _ -> nil
     end
   end
 
@@ -362,15 +367,6 @@ defmodule LoopyardWeb.AgentsLive do
           phx-debounce="80"
         />
       </span>
-      <p
-        :if={@place.mode != :far}
-        class={["hidden pt-near text-meta [@media(pointer:fine)]:block", quiet_class()]}
-      >
-        A folder on {@machine}. Type a few letters of its name: <kbd class="literal">Tab</kbd>
-        takes the first match, <kbd class="literal">↓</kbd>
-        moves through the list, <kbd class="literal">Esc</kbd>
-        closes it.
-      </p>
       <p :if={@place.mode == :far} class={["pt-near text-meta", quiet_class()]}>
         Folders on another machine cannot be looked through from here. Type the path.
       </p>
@@ -454,23 +450,29 @@ defmodule LoopyardWeb.AgentsLive do
           class="space-y-apart"
         >
           <.alert :if={@error}>{@error}</.alert>
-          <.step n={1} label="Machine" hint="Where Claude runs.">
+          <%!-- Where first (the machine, then the folder on it), then who
+          thinks, then whose subscription pays: each account with its week as
+          a bar, as every list of accounts shows it. --%>
+          <.step n={1} label="Where" hint="The machine Claude runs on, and the folder it works in.">
             <.pick
               label="Machine"
               name="agent[machine_id]"
               value={@form["machine_id"]}
               options={machine_options(@machines)}
             />
+            <div class="pt-mid">
+              <.folder_step
+                form={@form}
+                place={@place}
+                roots={@roots}
+                machine={machine_name(@form, @machines)}
+              />
+            </div>
           </.step>
-          <.step n={2} label="Folder" hint="Where on that machine Claude works.">
-            <.folder_step
-              form={@form}
-              place={@place}
-              roots={@roots}
-              machine={machine_name(@form, @machines)}
-            />
+          <.step n={2} label="Model" hint="Which Claude does the work. It can be changed later.">
+            <.pick label="Model" name="agent[model]" value={@form["model"]} options={@models} />
           </.step>
-          <.step n={3} label="Claude account" hint="The subscription this agent uses.">
+          <.step n={3} label="Account" hint="The subscription it runs on. It can be moved later.">
             <.pick
               label="Account"
               name="agent[account_id]"
@@ -485,9 +487,6 @@ defmodule LoopyardWeb.AgentsLive do
             >
               Use a different account
             </.text_link>
-          </.step>
-          <.step n={4} label="Model" hint="Which Claude does the work. It can be changed later.">
-            <.pick label="Model" name="agent[model]" value={@form["model"]} options={@models} />
           </.step>
           <.actions>
             <.button type="submit" kind={:primary}>Create agent</.button>

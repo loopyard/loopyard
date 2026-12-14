@@ -1286,6 +1286,58 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
+  attr :name, :string, required: true
+  attr :used, :any, required: true, doc: "the week used, 0 to 1, or nil before it is read"
+
+  attr :word, :string,
+    default: nil,
+    doc: "how it stands, when not a share: \"Used up\", \"Needs sign-in\""
+
+  attr :strong, :boolean, default: false, doc: "the name in bold, as a card's title"
+  attr :class, :any, default: nil
+
+  @doc """
+  An inference account wherever accounts are listed to choose from: its
+  name, how much of the week is used at the right, and the week as a bar
+  under both, amber from nine tenths and red when it is out. The same in
+  every list, so the one with room is seen before anything is read.
+  """
+  def account_use(assigns) do
+    assigns =
+      assign(assigns,
+        said:
+          assigns.word || (assigns.used && "#{percent_text(assigns.used)}% used") ||
+            "Not read yet",
+        tone:
+          cond do
+            is_number(assigns.used) and assigns.used >= 1 -> :bad
+            is_number(assigns.used) and assigns.used >= 0.9 -> :warn
+            true -> nil
+          end
+      )
+
+    ~H"""
+    <span class={["block min-w-0", @class]} data-account-use>
+      <span class="flex items-baseline gap-near">
+        <span class={["min-w-0 flex-1 truncate", @strong && "font-semibold"]}>{@name}</span>
+        <span class={[
+          "flex-none text-meta tabular-nums",
+          if(@tone, do: tone_class(@tone), else: quiet_class())
+        ]}>
+          {@said}
+        </span>
+      </span>
+      <.fill
+        used={@used}
+        tone={@tone}
+        look={:vivid}
+        label={"The week on " <> @name}
+        class="mt-minor w-full"
+      />
+    </span>
+    """
+  end
+
   @app_store "https://apps.apple.com/app/id6843853281"
 
   @doc "Where the Loopyard app is in the App Store."
@@ -1314,7 +1366,7 @@ defmodule LoopyardWeb.UI.Display do
       href={@to}
       target="_blank"
       rel="noopener"
-      class="focus-ring inline-flex min-h-12 flex-none items-center gap-near rounded-xl bg-black px-mid text-white ring-1 ring-white/15 hover:bg-neutral-800"
+      class="focus-ring inline-flex min-h-12 flex-none items-center gap-near rounded-xl bg-black px-mid text-white ring-1 ring-neutral-500 hover:bg-neutral-900"
     >
       <.apple_logo />
       <span class="flex flex-col text-left leading-tight">
@@ -1367,7 +1419,9 @@ defmodule LoopyardWeb.UI.Display do
       :camera,
       :arrow_down,
       :arrow_up,
-      :reply
+      :reply,
+      :bell,
+      :mic
     ]
 
   attr :class, :any, default: "h-6 w-6"
@@ -1396,6 +1450,11 @@ defmodule LoopyardWeb.UI.Display do
   defp line(:arrow_down), do: "M12 5v14M5.5 12.5 12 19l6.5-6.5"
   defp line(:arrow_up), do: "M12 19V5M5.5 11.5 12 5l6.5 6.5"
   defp line(:reply), do: "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"
+  defp line(:bell), do: "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"
+
+  defp line(:mic),
+    do: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM19 11a7 7 0 0 1-14 0M12 18v3"
+
   defp line(:up), do: "m6 15 6-6 6 6"
   defp line(:cross), do: "M6 6l12 12M18 6 6 18"
   defp line(:plus), do: "M12 4.5v15M4.5 12h15"

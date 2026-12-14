@@ -11,7 +11,7 @@ defmodule LoopyardWeb.UI do
   """
   use Phoenix.Component
 
-  import LoopyardWeb.UI.Display, only: [line_icon: 1]
+  import LoopyardWeb.UI.Display, only: [line_icon: 1, account_use: 1]
   import LoopyardWeb.UI.Look
 
   attr :to, :string, default: nil, doc: "a page to go to (`navigate`)"
@@ -373,7 +373,11 @@ defmodule LoopyardWeb.UI do
   attr :label, :string, required: true, doc: "said to a reader; the step above shows it"
   attr :name, :string, required: true
   attr :value, :any, default: nil
-  attr :options, :list, required: true, doc: "maps: `value`, `title`, and maybe `line`, `note`"
+
+  attr :options, :list,
+    required: true,
+    doc:
+      "maps: `value`, `title`, and maybe `line`, `note`; an account's `used` (and `word`) draws its week"
 
   @doc """
   One of a few, as cards: each says what it is, a line about it and a note,
@@ -400,7 +404,15 @@ defmodule LoopyardWeb.UI do
             checked={to_string(option.value) == to_string(@value || "")}
             class="sr-only"
           />
-          <span class="flex items-baseline gap-near">
+          <.account_use
+            :if={Map.has_key?(option, :used)}
+            name={option.title}
+            used={option.used}
+            word={option[:word]}
+            strong
+            class="text-body"
+          />
+          <span :if={!Map.has_key?(option, :used)} class="flex items-baseline gap-near">
             <span class="min-w-0 flex-1 truncate text-body font-semibold">{option.title}</span>
             <span :if={option[:note]} class={["placard flex-none", tone_class(:live)]}>
               {option.note}

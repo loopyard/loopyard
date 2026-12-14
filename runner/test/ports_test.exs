@@ -87,7 +87,7 @@ defmodule LoopyardRunner.PortsTest do
     tools = MCP.handle(%{"jsonrpc" => "2.0", "id" => 2, "method" => "tools/list"}, ask)
 
     assert Enum.map(tools["result"]["tools"], & &1["name"]) ==
-             ~w(open_port close_port list_actions do_action confirm list_ports)
+             ~w(open_port close_port list_actions do_action confirm health list_ports)
 
     assert hd(tools["result"]["tools"])["description"] =~ "running under Loopyard"
 
@@ -96,6 +96,17 @@ defmodule LoopyardRunner.PortsTest do
 
     assert MCP.handle(%{"jsonrpc" => "2.0", "id" => 4, "method" => "nope"}, ask)["error"]["code"] ==
              -32_601
+  end
+
+  test "health is the fleet's figures from the mothership, and this folder's size from here" do
+    ask = fn
+      {:propose, %{"kind" => "health"}} -> {:ok, "Inference: 40% of the week used across 2 accounts."}
+    end
+
+    reply = MCP.handle(call(1, "health", %{}), ask)
+    refute reply["result"]["isError"]
+    assert text(reply) =~ "Inference: 40% of the week used"
+    assert text(reply) =~ ~r/This folder: [\d.]+ (MB|GB)/
   end
 
   test "an agent's Claude registers, lists and closes a port through the runner", ctx do

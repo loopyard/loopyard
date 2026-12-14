@@ -16,11 +16,15 @@ defmodule LoopyardWeb.RailBadgeTest do
 
     html = render_component(&Rail.rail_badge/1, statuses: statuses, accounts: [])
     refute html =~ ~r/need/i
-    assert html =~ "1 working"
+    assert html =~ "1 working · 1 ready"
     refute html =~ " of 3"
 
-    quiet = render_component(&Rail.rail_badge/1, statuses: %{"c" => statuses["c"]}, accounts: [])
-    assert quiet =~ "All quiet"
+    ready = render_component(&Rail.rail_badge/1, statuses: %{"c" => statuses["c"]}, accounts: [])
+    assert ready =~ "1 ready"
+    refute ready =~ "working"
+
+    idle = %{"d" => %{phase: :idle, waiting: false}}
+    assert render_component(&Rail.rail_badge/1, statuses: idle, accounts: []) =~ "All quiet"
   end
 
   test "the badge is plain at rest, shaded only while Home is open" do

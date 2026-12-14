@@ -228,6 +228,7 @@ defmodule LoopyardWeb.RailLive do
       <.rail_badge
         statuses={@statuses}
         accounts={@accounts}
+        agents={@agents}
         name={@name}
         disk={assigns[:disk]}
         on={@current == nil and @active not in [nil, "new"]}

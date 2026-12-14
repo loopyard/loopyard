@@ -102,6 +102,9 @@ defmodule Loopyard.Agents.Server do
       # (`Loopyard.Actions`): ref => %{proc, plan}. Kept only here: the
       # runner says each again after it reconnects, until it is answered.
       proposals: %{},
+      # What Claude has been told is past a line (`Loopyard.Health.alarms/1`):
+      # each is told once, and again only after it cleared and came back.
+      told: [],
       models: [],
       model_now: model,
       # The effort Claude says is in force, once it has been asked.
@@ -250,7 +253,7 @@ defmodule Loopyard.Agents.Server do
         _ -> state
       end
 
-    deliver(text, images, by, state)
+    state |> tell_health() |> then(&deliver(text, images, by, &1))
   end
 
   # A message still kept here is taken back: it is never sent.
@@ -549,6 +552,10 @@ defmodule Loopyard.Agents.Server do
   def handle_cast({:runner, {:propose, proc, ref, request}}, %{proc: proc} = state) do
     cond do
       Map.has_key?(state.proposals, ref) ->
+        {:noreply, state}
+
+      request["kind"] == "health" ->
+        send_runner(state, {:proposed, proc, ref, {:ok, Loopyard.Health.summary(state.agent)}})
         {:noreply, state}
 
       request["kind"] == "list" ->
@@ -854,6 +861,20 @@ defmodule Loopyard.Agents.Server do
   defp turn_closed(state), do: ask(state, "get_context_usage", %{}, :context)
 
   # --- writing to Claude ---
+
+  # With the person's message, what has gone past a line since Claude was
+  # last told (its machine's disk, its account's week): said once, quietly
+  # in the conversation, never every turn.
+  defp tell_health(state) do
+    alarms = Loopyard.Health.alarms(state.agent)
+    new = Enum.reject(alarms, fn {key, _} -> key in state.told end)
+    state = %{state | told: Enum.map(alarms, &elem(&1, 0))}
+
+    case Loopyard.Health.note(new) do
+      nil -> state
+      note -> say(state, Claude.user(note), %{"ly" => "health"})
+    end
+  end
 
   # Asked of the machines themselves, not of what this server last heard: a
   # link can have dropped a moment ago.
