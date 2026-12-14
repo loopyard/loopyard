@@ -30,6 +30,9 @@ defmodule LoopyardWeb.Router do
   # Everyone's pages, behind the front door (`gate/2`).
   pipeline :owner do
     plug :gate
+    # Through the relay, a person whose remote access is not paid for
+    # reaches only the page that sells it.
+    plug LoopyardWeb.RemoteGate
   end
 
   # What a program posts to with a one-time code and no browser: a runner
@@ -96,7 +99,7 @@ defmodule LoopyardWeb.Router do
     get "/app/here", AppController, :here
     get "/app/arrived/:mark", AppController, :arrived
 
-    live_session :app, on_mount: LoopyardWeb.Me do
+    live_session :app, on_mount: [LoopyardWeb.Me, LoopyardWeb.RemoteGate] do
       live "/", AgentsLive, :index
       live "/home", AgentsLive, :home
       live "/agents", RailPageLive, :index
@@ -117,6 +120,8 @@ defmodule LoopyardWeb.Router do
       live "/agents/:id/tasks/:task", TaskLive, :show
       live "/settings", SettingsLive, :index
       live "/remote", RemoteLive, :index
+      # What a subscription to remote access gets, and buying one.
+      live "/remote/subscription", RemoteSubscriptionLive, :show
       # Being tried out, and linked from nowhere: browsers through the relay.
       live "/remote/browser", RemoteLive, :browser
       live "/app", AppLive, :index

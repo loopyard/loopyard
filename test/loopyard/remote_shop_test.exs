@@ -1,50 +1,30 @@
 defmodule Loopyard.RemoteShopTest do
-  # What this server knows of the subscriptions that pay for a place on
-  # Loopyard's relay: the App Store's ids, the token a purchase carries for
-  # this server, and handing every receipt to the shop, which decides.
+  # What this server knows of the subscription that pays for remote access:
+  # the App Store's two ids, and handing every receipt to the shop, which
+  # decides.
   # The shop is a stand-in in this VM.
   use ExUnit.Case, async: false
 
-  alias Loopyard.{Remote, ServerKey, Settings}
+  alias Loopyard.{ServerKey, Settings}
+  alias Loopyard.Remote.{Paid, Shop}
 
   @shop 4998
 
-  test "five slots, each a monthly and a yearly product, and the slot of an id" do
-    assert [
-             {1, ["ai.loopyard.app.remote.monthly", "ai.loopyard.app.remote.yearly"]},
-             {2, ["ai.loopyard.app.remote2.monthly", "ai.loopyard.app.remote2.yearly"]},
-             {3, _},
-             {4, _},
-             {5, ["ai.loopyard.app.remote5.monthly", "ai.loopyard.app.remote5.yearly"]}
-           ] = Remote.slots()
-
-    assert length(Remote.products()) == 10
-    assert Remote.slot("ai.loopyard.app.remote.yearly") == 1
-    assert Remote.slot("ai.loopyard.app.remote3.monthly") == 3
-    assert Remote.slot("ai.loopyard.app.remote6.monthly") == nil
-    assert Remote.slot("something.else") == nil
-  end
-
-  test "the token a purchase carries for a server is a version 4 UUID made from its pin" do
-    # The shop makes the same one from the same pin: this vector is checked
-    # against it.
-    assert Remote.account("sha256//yDfTGW7TXFszhqLmj0ByZKqgGTDCoqqVbaM6p/igVp0=") ==
-             "cb1b0b11-1919-4bef-a96e-3f77fda4cdc0"
-
-    assert Remote.account() == Remote.account(ServerKey.pin())
-
-    assert Remote.account() =~
-             ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/
-
-    refute Remote.account("sha256//other") == Remote.account()
+  test "one subscription, monthly or yearly: the two products the app is asked about" do
+    assert Shop.products() == ["ai.loopyard.app.remote.monthly", "ai.loopyard.app.remote.yearly"]
+    assert Shop.product?("ai.loopyard.app.remote.yearly")
+    refute Shop.product?("ai.loopyard.app.remote2.monthly")
+    refute Shop.product?("something.else")
+    refute Shop.product?(nil)
   end
 
   describe "the shop" do
     setup do
       test = self()
 
-      # Answers by the first receipt's first letter: h here, e elsewhere,
-      # r refused, s slow down, x a sentence it will not take.
+      # Answers by the first receipt's first letter: h the person's own
+      # place here, n no place with the shop's reason, s slow down, x a
+      # sentence it will not take; none, a place for everyone.
       shop = fn conn, _opts ->
         {:ok, body, conn} = Plug.Conn.read_body(conn)
         asked = Jason.decode!(body)
@@ -55,37 +35,16 @@ defmodule Loopyard.RemoteShopTest do
             ["h" <> _ | _] ->
               {200,
                %{
-                 place: %{product: "ai.loopyard.app.remote.monthly", until: 1_800_000_000_000},
-                 subscriptions: [
-                   %{
-                     product: "ai.loopyard.app.remote.monthly",
-                     state: "here",
-                     until: 1_800_000_000_000,
-                     reason: nil
-                   },
-                   %{product: "not.ours", state: "here", until: nil, reason: nil}
-                 ]
+                 place: %{
+                   product: "ai.loopyard.app.remote.monthly",
+                   until: 1_800_000_000_000,
+                   for: "subscriber"
+                 },
+                 reason: nil
                }}
 
-            ["e" <> _ | _] ->
-              {200,
-               %{
-                 place: nil,
-                 subscriptions: [
-                   %{
-                     product: "ai.loopyard.app.remote.yearly",
-                     state: "elsewhere",
-                     until: 1_800_000_000_000,
-                     reason: nil
-                   },
-                   %{
-                     product: "ai.loopyard.app.remote2.monthly",
-                     state: "refused",
-                     until: nil,
-                     reason: "That subscription was refunded."
-                   }
-                 ]
-               }}
+            ["n" <> _ | _] ->
+              {200, %{place: nil, reason: "That subscription already covers enough servers."}}
 
             ["s" <> _ | _] ->
               {429, %{error: "Too many tries."}}
@@ -93,8 +52,11 @@ defmodule Loopyard.RemoteShopTest do
             ["x" <> _ | _] ->
               {422, %{error: "That is not a receipt we know."}}
 
+            [] ->
+              {200, %{place: %{product: nil, until: 1_800_000_000_000, for: "everyone"}}}
+
             _ ->
-              {200, %{place: nil, subscriptions: []}}
+              {200, %{place: nil, reason: nil}}
           end
 
         conn
@@ -113,68 +75,70 @@ defmodule Loopyard.RemoteShopTest do
       on_exit(fn ->
         Application.delete_env(:loopyard, :gateway)
         Settings.put("remote_place", nil)
+        Settings.put("remote_paid", nil)
       end)
     end
 
     defp receipt(letter), do: letter <> String.duplicate("a", 299)
 
-    test "every receipt goes with this server's pin, and the shop's answer is what is said" do
-      assert {:ok, said} = Remote.subscribed([receipt("h"), receipt("b")])
+    test "every receipt goes with this server's pin; the person's own place is kept on them" do
+      refute Shop.heard?()
+      assert {:ok, said} = Shop.subscribed([receipt("h"), receipt("b")], "p1")
 
       assert_receive {:shop, "/commerce/apple/receipts", asked}
       assert asked == %{"pin" => ServerKey.pin(), "receipts" => [receipt("h"), receipt("b")]}
 
-      assert said.place == %{product: "ai.loopyard.app.remote.monthly", until: 1_800_000_000_000}
+      place = %{product: "ai.loopyard.app.remote.monthly", until: 1_800_000_000_000}
+      assert said == %{place: Map.put(place, :for, :subscriber), reason: nil}
 
-      # Only what is sold here is shown.
-      assert [%{product: "ai.loopyard.app.remote.monthly", state: :here, reason: nil}] =
-               said.subscriptions
-
-      # What the page shows between visits: the place, and no receipt.
-      assert Remote.place() == said.place
+      # On the person, by id; the server's half for showing; no receipt.
+      assert Paid.get("p1") == place
+      assert Paid.now?("p1")
+      assert Paid.get("p2") == nil
+      assert Shop.heard?()
+      refute Shop.everyone?()
       refute Settings.all() |> Jason.encode!() =~ receipt("h")
     end
 
-    test "a move names the one to use here; no place is kept when the shop gives none" do
-      Settings.put("remote_place", %{"product" => "ai.loopyard.app.remote.yearly", "until" => 1})
+    test "no place for the person's receipts: the shop's reason, and they are not paid" do
+      Paid.put("p1", "ai.loopyard.app.remote.yearly", 1_800_000_000_000)
 
-      assert {:ok, said} =
-               Remote.subscribed([receipt("e")], "ai.loopyard.app.remote.yearly")
+      assert {:ok, %{place: nil, reason: "That subscription already covers enough servers."}} =
+               Shop.subscribed([receipt("n")], "p1")
 
-      assert_receive {:shop, _, %{"move" => "ai.loopyard.app.remote.yearly"}}
-      assert said.place == nil
+      assert Paid.get("p1") == nil
+      assert Shop.place() == nil
+      assert Shop.heard?()
+    end
 
-      assert [
-               %{product: "ai.loopyard.app.remote.yearly", state: :elsewhere},
-               %{product: "ai.loopyard.app.remote2.monthly", state: :refused, reason: reason}
-             ] = said.subscriptions
-
-      assert reason == "That subscription was refunded."
-      assert Remote.place() == nil
-
-      # None at all: the shop is still asked, for this server's place.
-      assert {:ok, %{place: nil, subscriptions: []}} = Remote.subscribed([])
-      assert_receive {:shop, _, %{"receipts" => []} = asked}
-      refute Map.has_key?(asked, "move")
+    test "a place for everyone: every person here is covered, whoever asked" do
+      Paid.put("p1", "ai.loopyard.app.remote.yearly", 1_800_000_000_000)
+      assert {:ok, %{place: %{for: :everyone, product: nil}}} = Shop.subscribed([], "p2")
+      assert_receive {:shop, _, %{"receipts" => []}}
+      assert Shop.everyone?()
+      # Whoever asked is not made to have paid, and no one else is touched.
+      assert Paid.get("p2") == nil
+      assert Paid.now?("p1")
     end
 
     test "refused, slowed down, or not reached: a sentence" do
-      assert {:error, "That is not a receipt we know."} = Remote.subscribed([receipt("x")])
-      assert {:error, text} = Remote.subscribed([receipt("s")])
+      assert {:error, "That is not a receipt we know."} = Shop.subscribed([receipt("x")])
+      assert {:error, text} = Shop.subscribed([receipt("s")])
       assert text =~ "Too many tries."
       assert text =~ "tried again when this page is opened"
 
       Application.put_env(:loopyard, :gateway, %{relay: "127.0.0.1:1", shop: "http://127.0.0.1:1"})
 
-      assert {:error, text} = Remote.subscribed([receipt("h")])
+      assert {:error, text} = Shop.subscribed([receipt("h")], "p1")
       assert text =~ "could not be reached"
+      # Not heard: nothing kept, nobody's paid changed.
+      refute Shop.heard?()
       assert text =~ "tried again when this page is opened"
     end
 
-    test "what is not a receipt, or not ours to move, never leaves" do
-      assert {:error, _} = Remote.subscribed(["short"])
-      assert {:error, _} = Remote.subscribed([receipt("h")], "something.else")
-      assert {:error, _} = Remote.subscribed(List.duplicate(receipt("h"), 11))
+    test "what is not a receipt never leaves" do
+      assert {:error, _} = Shop.subscribed(["short"])
+      assert {:error, _} = Shop.subscribed(List.duplicate(receipt("h"), 5))
       refute_receive {:shop, _, _}, 200
     end
   end

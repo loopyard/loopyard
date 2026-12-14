@@ -624,7 +624,7 @@ Hooks.Composer = {
 // app). This is a bridge only: it tells the page what the store sells, in the
 // store's own words, and hands on every subscription the customer has among
 // these ids, as Apple signed them, whenever that may have changed. The server
-// decides everything, and gives the token a purchase is made for.
+// decides everything.
 Hooks.Subscribe = {
   mounted() {
     const ids = (this.el.dataset.products || "").split(" ").filter(Boolean)
@@ -639,8 +639,8 @@ Hooks.Subscribe = {
     this.ask()
     this.stop = purchases.onPurchase(() => purchases.current(ids).then(list => hand(list)))
 
-    this.handleEvent("buy", ({id, account}) =>
-      purchases.buy(id, {account}).then(bought => {
+    this.handleEvent("buy", ({id}) =>
+      purchases.buy(id).then(bought => {
         if (bought.status !== "bought") return this.pushEvent("bought", {status: bought.status})
         // The new one, with the rest, even if the store has not listed it yet.
         purchases.current(ids).then(list => hand(list.some(p => p.id === bought.id) ? list : list.concat([bought])))

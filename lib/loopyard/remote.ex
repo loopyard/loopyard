@@ -31,7 +31,6 @@ defmodule Loopyard.Remote do
   owner": the front door is the same for it as for the network.
   """
   use GenServer
-  import Bitwise
 
   alias Loopyard.{ServerKey, Settings}
 
@@ -57,46 +56,6 @@ defmodule Loopyard.Remote do
         key: @gateway_key,
         shop: "https://loopyard.ai"
       })
-
-  @doc """
-  What a place on Loopyard's relay is sold as in the App Store: five slots,
-  each a subscription group of its own with a monthly and a yearly product,
-  so that one Apple Account can pay for up to five servers (Apple allows
-  one subscription a group). `[{slot, [monthly, yearly]}]`. The shop knows
-  the same ones.
-  """
-  def slots do
-    for slot <- 1..5 do
-      base = if slot == 1, do: "ai.loopyard.app.remote", else: "ai.loopyard.app.remote#{slot}"
-      {slot, [base <> ".monthly", base <> ".yearly"]}
-    end
-  end
-
-  @doc "Every product id sold for remote access: the app is asked about these."
-  def products, do: Enum.flat_map(slots(), &elem(&1, 1))
-
-  @doc "The slot a product id is in, 1 to 5, or nil when it is not one of ours."
-  def slot(id), do: Enum.find_value(slots(), fn {slot, ids} -> id in ids && slot end)
-
-  @doc """
-  The token a purchase carries for a server (Apple's appAccountToken): a
-  version 4 UUID made from the server's pin, so that the shop, which makes
-  the same one, knows a subscription was bought for this server. Not a
-  secret: it says only which server.
-  """
-  def account(pin \\ ServerKey.pin()) do
-    <<head::binary-6, b6, b7, b8, tail::binary-7, _::binary>> =
-      :crypto.hash(:sha256, "loopyard remote access|" <> pin)
-
-    hex =
-      Base.encode16(
-        <<head::binary, (b6 &&& 0x0F) ||| 0x40, b7, (b8 &&& 0x3F) ||| 0x80, tail::binary>>,
-        case: :lower
-      )
-
-    <<a::binary-8, b::binary-4, c::binary-4, d::binary-4, e::binary-12>> = hex
-    Enum.join([a, b, c, d, e], "-")
-  end
 
   @doc "Whether `config` (as `config/0` gives it) is Loopyard's own relay, the one that is sold."
   def gateway?(nil), do: false
@@ -217,136 +176,12 @@ defmodule Loopyard.Remote do
   end
 
   @doc """
-  Hand every subscription the App Store says this customer has (among
-  `products/0`, as the app gave them to the page: what Apple signed) to
-  Loopyard's shop, with this server's pin, and say what it answered. The
-  shop decides everything: it gives this server a place with a subscription
-  that already pays for it, or one that is free and was bought for it
-  (`account/1`), or the one `move` names, taken from another server.
-
-  `{:ok, %{place: %{product:, until:} | nil, subscriptions: [%{product:,
-  state: :here | :free | :elsewhere | :ended | :refused, until:, reason:}]}}`,
-  times in milliseconds; or `{:error, text}`, the shop's own sentence or
-  that it could not be reached.
-
-  Only the place is kept (`place/0`), for the page to show between visits
-  and where there is no store; receipts are never kept.
+  Something changed at the relay in this server's favour (the shop gave it
+  a place): not attached, it tries again now, not at its next turn.
   """
-  def subscribed(receipts, move \\ nil)
-
-  def subscribed(receipts, move) when is_list(receipts) and length(receipts) <= 10 do
-    cond do
-      not Enum.all?(receipts, &(is_binary(&1) and byte_size(&1) in 100..20_000)) ->
-        {:error, "That is not a receipt."}
-
-      move != nil and slot(move) == nil ->
-        {:error, "That is not a subscription for remote access."}
-
-      true ->
-        with %{shop: shop} when is_binary(shop) <- gateway(),
-             {:ok, said} <- claim(shop, receipts, move) do
-          Settings.put(
-            "remote_place",
-            said.place && %{"product" => said.place.product, "until" => said.place.until}
-          )
-
-          if said.place && Process.whereis(__MODULE__),
-            do: GenServer.call(__MODULE__, :again, 15_000)
-
-          {:ok, said}
-        else
-          {:error, text} -> {:error, text}
-          _ -> {:error, "This relay is not one a subscription is for."}
-        end
-    end
+  def again do
+    if Process.whereis(__MODULE__), do: GenServer.call(__MODULE__, :again, 15_000), else: :ok
   end
-
-  def subscribed(_receipts, _move), do: {:error, "That is not a receipt."}
-
-  @doc """
-  This server's place on Loopyard's relay as the shop last said it,
-  `%{product:, until:}` (milliseconds), or nil. For showing only: the relay
-  is what lets it in.
-  """
-  def place do
-    case Settings.get("remote_place") do
-      %{"product" => product, "until" => until} -> %{product: product, until: until}
-      _ -> nil
-    end
-  end
-
-  @again "It is tried again when this page is opened."
-
-  defp claim(shop, receipts, move) do
-    asked = %{pin: ServerKey.pin(), receipts: receipts}
-    body = Jason.encode!(if move, do: Map.put(asked, :move, move), else: asked)
-    url = String.to_charlist(shop <> "/commerce/apple/receipts")
-
-    ssl = [
-      verify: :verify_peer,
-      cacerts: :public_key.cacerts_get(),
-      customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]
-    ]
-
-    case :httpc.request(
-           :post,
-           {url, [], ~c"application/json", body},
-           [timeout: 30_000, connect_timeout: 10_000, ssl: ssl],
-           body_format: :binary
-         ) do
-      {:ok, {{_, 200, _}, _, body}} ->
-        with {:ok, %{"subscriptions" => list} = answer} when is_list(list) <- Jason.decode(body) do
-          {:ok, %{place: placed(answer["place"]), subscriptions: Enum.flat_map(list, &held/1)}}
-        else
-          _ -> {:error, "Loopyard's answer could not be read. " <> @again}
-        end
-
-      # Not accepted (422), or too many tries (429), with the reason.
-      {:ok, {{_, refused, _}, _, body}} when refused in [422, 429] ->
-        text =
-          case Jason.decode(body) do
-            {:ok, %{"error" => text}} when is_binary(text) -> text
-            _ -> "The App Store's receipt was not accepted."
-          end
-
-        {:error, if(refused == 429, do: text <> " " <> @again, else: text)}
-
-      _ ->
-        {:error, "Loopyard could not be reached to check the subscription. " <> @again}
-    end
-  end
-
-  defp placed(%{"product" => product, "until" => until}) when is_integer(until) do
-    if slot(product), do: %{product: product, until: until}
-  end
-
-  defp placed(_), do: nil
-
-  @states %{
-    "here" => :here,
-    "free" => :free,
-    "elsewhere" => :elsewhere,
-    "ended" => :ended,
-    "refused" => :refused
-  }
-
-  # One the shop said of, when it is one of ours in a state this knows.
-  defp held(%{"product" => product, "state" => state} = held) do
-    with slot when slot != nil <- slot(product), {:ok, state} <- Map.fetch(@states, state) do
-      [
-        %{
-          product: product,
-          state: state,
-          until: if(is_integer(held["until"]), do: held["until"]),
-          reason: if(is_binary(held["reason"]), do: held["reason"])
-        }
-      ]
-    else
-      _ -> []
-    end
-  end
-
-  defp held(_), do: []
 
   @doc "Leave the relay, and stay off it after a restart."
   def turn_off, do: GenServer.call(__MODULE__, :off, 15_000)
