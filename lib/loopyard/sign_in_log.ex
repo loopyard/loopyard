@@ -102,32 +102,47 @@ defmodule Loopyard.SignInLog do
   defp format(value) when is_atom(value) or is_number(value), do: format(to_string(value))
   defp format(value), do: format(inspect(value))
 
-  # One writer at a time, so two lines never race the move to `.1`.
+  # One writer: lines go through this process's mailbox in the order they
+  # were noted, so two never race the move to `.1`, and nobody waits on a
+  # lock. Outside the running server (a command line) the caller writes.
   defp write(line) do
-    :global.trans(
-      {__MODULE__, self()},
-      fn ->
-        file = path()
-        File.mkdir_p!(Path.dirname(file))
-        File.chmod(Path.dirname(file), 0o700)
-
-        with {:ok, %{size: size}} when size > @most <- File.stat(file),
-             do: File.rename(file, file <> ".1")
-
-        # Readable by this account before anything is in it.
-        unless File.exists?(file) do
-          File.touch!(file)
-          File.chmod!(file, 0o600)
-        end
-
-        File.write!(file, line <> "\n", [:append])
-      end,
-      [node()]
-    )
+    case Process.whereis(__MODULE__) do
+      nil -> append(line)
+      writer -> GenServer.call(writer, {:write, line})
+    end
 
     :ok
-  rescue
+  catch
     # A log that cannot be written never keeps anyone out.
+    :exit, reason -> Logger.warning("sign-in log: #{inspect(reason)}")
+  end
+
+  use GenServer
+
+  def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
+
+  @impl true
+  def init(nil), do: {:ok, nil}
+
+  @impl true
+  def handle_call({:write, line}, _from, state), do: {:reply, append(line), state}
+
+  defp append(line) do
+    file = path()
+    File.mkdir_p!(Path.dirname(file))
+    File.chmod(Path.dirname(file), 0o700)
+
+    with {:ok, %{size: size}} when size > @most <- File.stat(file),
+         do: File.rename(file, file <> ".1")
+
+    # Readable by this account before anything is in it.
+    unless File.exists?(file) do
+      File.touch!(file)
+      File.chmod!(file, 0o600)
+    end
+
+    File.write!(file, line <> "\n", [:append])
+  rescue
     error -> Logger.warning("sign-in log: #{Exception.message(error)}")
   end
 

@@ -267,6 +267,7 @@ defmodule Loopyard.Application do
           {Phoenix.PubSub, name: Loopyard.PubSub},
           Loopyard.Store,
           Loopyard.Vitals,
+          Loopyard.SignInLog,
           Loopyard.Pairing,
           Loopyard.Machines,
           {Registry, keys: :unique, name: Loopyard.Agents.Registry},
