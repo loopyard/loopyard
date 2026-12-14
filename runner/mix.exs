@@ -22,7 +22,7 @@ defmodule LoopyardRunner.MixProject do
       # The link to a mothership on the same machine (`Loopyard.Wire.Contract`).
       {:hermetic,
        git: "https://github.com/loopyard/hermetic.git",
-       ref: "8d0536e1c5795be82bfb19d12deed8bcc625dd1c"}
+       ref: "07da4c649c0b101e5b8dffbc9987601751e0ac39"}
     ]
   end
 end

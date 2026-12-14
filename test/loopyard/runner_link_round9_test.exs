@@ -84,7 +84,6 @@ defmodule Loopyard.RunnerLinkRound9Test do
   # (e.g. on `:up` in the router, or compare against the holder's own
   # hello: `Hermetic.info(whereis(id)).hello[:run]` instead of a separate
   # record), so the record cannot disagree with who is in the seat.
-  @tag :red
   @tag timeout: 60_000
   test "a run refused at registration is not then recorded as holding the seat", ctx do
     x = client(ctx, %{run: "x"}, {3_000, 3_000})

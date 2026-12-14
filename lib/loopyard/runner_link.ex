@@ -79,14 +79,14 @@ defmodule Loopyard.RunnerLink do
     cond do
       turned_away?(run) -> :error
       hello[:rejoin] == true and taken?(id) and run != seated(id) -> :error
-      true -> seat(id, run)
+      true -> {:ok, id, %{machine: id, run: run}}
     end
   end
 
-  defp seat(id, run) do
-    :persistent_term.put({__MODULE__, :seat, id}, run)
-    {:ok, id, %{machine: id, run: run}}
-  end
+  # Who holds the seat, recorded once a run is in and attached (its hello
+  # taken), not when it authenticates: Hermetic can still refuse it after
+  # that (a run it already replaced), and then it holds nothing.
+  defp seat(id, run), do: :persistent_term.put({__MODULE__, :seat, id}, run)
 
   defp seated(id), do: :persistent_term.get({__MODULE__, :seat, id}, nil)
 
@@ -130,6 +130,7 @@ defmodule Loopyard.RunnerLink do
     case wire == Wire.version() and speaks(peer.pid) do
       :all ->
         Process.put(:loopyard_attached, true)
+        seat(machine, peer.assigns[:run])
         # The machine sends to its runner through a process of its own, which
         # goes when the connection does: then the machine is detached.
         Machines.attach(machine, bridge(peer.pid), facts, procs)
