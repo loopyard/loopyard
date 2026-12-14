@@ -16,7 +16,7 @@ COPY . .
 RUN mix setup && mix package && cp dist/loopyard-* /loopyard && /loopyard version
 
 FROM docker.io/debian:${DEBIAN_VERSION}
-RUN apt-get update -y && apt-get install -y python3 socat libstdc++6 openssl libncurses6 locales ca-certificates \
+RUN apt-get update -y && apt-get install -y python3 socat procps libstdc++6 openssl libncurses6 locales ca-certificates \
   && rm -rf /var/lib/apt/lists/* && sed -i '/en_US.UTF-8/s/^# //g' /etc/locale.gen && locale-gen
 ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 TERM=xterm
 COPY --from=builder /loopyard /usr/local/bin/loopyard
