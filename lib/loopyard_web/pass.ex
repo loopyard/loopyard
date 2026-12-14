@@ -51,20 +51,17 @@ defmodule LoopyardWeb.Pass do
         end
 
       case People.authenticate(get_session(conn, "device")) do
-        {person, device} ->
+        {_person, device} ->
           People.installed(device, install)
-          holder = People.pass_of(token, install)
-          mine? = match?(%{install: ^install}, People.device(device.id))
+          device = People.device(device.id)
 
-          cond do
-            # Its own pass, of the copy of the app this device is.
-            is_map(holder) and holder.id == person.id and mine? ->
+          if match?(%{install: ^install}, device) and People.install?(install) do
+            # Its pass is always the same one (`People.pass_for/1`): given
+            # again only when what it showed is not that, so an app that
+            # kept an older kind, or none, ends up with it.
+            if token != nil and Plug.Crypto.secure_compare(token, People.pass_for(device)) do
               places(conn)
-
-            # A pass is for a copy of the app that says which it is, kept
-            # on the device as the copy it is: one device, one copy, so
-            # removing the device takes exactly its pass back.
-            People.install?(install) and mine? ->
+            else
               SignInLog.note("pass-given",
                 device: device.id,
                 install: install,
@@ -72,10 +69,13 @@ defmodule LoopyardWeb.Pass do
                 had: if(token, do: "another", else: "none")
               )
 
-              conn |> give(person, install) |> places()
-
-            true ->
-              conn
+              conn |> give(device) |> places()
+            end
+          else
+            # A pass is for a copy of the app that says which it is, kept
+            # on the device as the copy it is: one device, one copy, so
+            # removing the device takes exactly its pass back.
+            conn
           end
 
         nil when conn.method == "GET" and token != nil ->
@@ -175,9 +175,8 @@ defmodule LoopyardWeb.Pass do
     delete_resp_cookie(conn, name(conn, "pass"), path: "/", secure: conn.scheme == :https)
   end
 
-  defp give(conn, person, install) do
-    value = key() <> "." <> People.mint_pass(person, install)
-    put(conn, name(conn, "pass"), value)
+  defp give(conn, device) do
+    put(conn, name(conn, "pass"), key() <> "." <> People.pass_for(device))
   end
 
   # What this computer is called and every address it is reached at, for

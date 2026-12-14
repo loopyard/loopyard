@@ -118,7 +118,7 @@ defmodule LoopyardWeb.PassTest do
     assert gone.resp_cookies[cookie].max_age == 0
   end
 
-  test "removing another device leaves the app its pass, removing the app's takes it back, and asking again and again keeps a copy a few passes, never more" do
+  test "a copy's pass is the same every time it is given; removing another device leaves it, removing the app's takes it back" do
     name = "Keeper #{System.unique_integer([:positive])}"
     signed = build_conn() |> Loopyard.TestSession.conn(name)
     person = Enum.find(People.list(), &(&1.name == name))
@@ -127,42 +127,45 @@ defmodule LoopyardWeb.PassTest do
     nameless = signed |> app() |> get("/people/me")
     refute Enum.any?(nameless.resp_cookies, fn {name, _} -> name =~ "loopyard_pass" end)
 
-    passes = fn -> Enum.count(Loopyard.Store.all(Loopyard.Pass), &(&1.person_id == person.id)) end
-
-    for _ <- 1..10 do
+    ask = fn ->
       signed |> app() |> put_req_cookie("_loopyard_install", @install) |> get("/people/me")
     end
 
-    # Its last few stay good, for requests in flight together; no more.
-    assert passes.() == 4
+    # Asked again and again, at once or apart, it is one pass: nothing is
+    # kept of it here, and there is no older one to be left holding.
+    stored = fn -> Enum.count(Loopyard.Store.all(Loopyard.Pass), &(&1.person_id == person.id)) end
 
-    {cookie, value} =
-      signed
-      |> app()
-      |> put_req_cookie("_loopyard_install", @install)
-      |> get("/people/me")
-      |> pass()
+    passes =
+      1..10 |> Task.async_stream(fn _ -> pass(ask.()) end) |> Enum.map(fn {:ok, p} -> p end)
+
+    assert [{cookie, value}] = Enum.uniq(passes)
+    assert stored.() == 0
+
+    # Shown back, it is not given again.
+    shown = signed |> app() |> put_req_cookie("_loopyard_install", @install)
+    shown = shown |> put_req_cookie(cookie, value) |> get("/people/me")
+    refute Map.has_key?(shown.resp_cookies, cookie)
 
     # Another device of theirs is removed (a browser, say): the app, which
     # may be away with nobody to let it back in, keeps its pass.
     {_device, _secret} = People.add_device(person, "Mozilla/5.0 Safari/605", {127, 0, 0, 1})
     other = Enum.find(People.devices(person.id), &(&1.install == nil))
     People.remove_device(other.id)
-    assert passes.() == 4
 
-    # The app's own device is removed: its pass goes with it.
-    mine = Enum.find(People.devices(person.id), &(&1.install == @install))
-    People.remove_device(mine.id)
-    assert passes.() == 0
-
-    gone =
+    there = fn ->
       build_conn()
       |> app()
       |> put_req_cookie(cookie, value)
       |> put_req_cookie("_loopyard_install", @install)
       |> get("/people/me")
+    end
 
-    assert redirected_to(gone) =~ "/welcome"
+    assert there.().status == 200
+
+    # The app's own device is removed: its pass opens nothing any more.
+    mine = Enum.find(People.devices(person.id), &(&1.install == @install))
+    People.remove_device(mine.id)
+    assert redirected_to(there.()) =~ "/welcome"
   end
 
   # What locked every app out on 2026-12-13: after restarts, the app's
@@ -175,9 +178,11 @@ defmodule LoopyardWeb.PassTest do
     signed = build_conn() |> Loopyard.TestSession.conn(name)
     ask = fn -> signed |> app() |> put_req_cookie("_loopyard_install", install) end
 
-    # Two requests given passes one after the other; the app keeps the first.
+    # Two requests given passes one after the other: the same pass, so
+    # whichever the app keeps is good.
     {cookie, kept} = ask.() |> get("/people/me") |> pass()
-    {_cookie, _newer} = ask.() |> get("/people/me") |> pass()
+    {_cookie, newer} = ask.() |> get("/people/me") |> pass()
+    assert kept == newer
 
     # At another address (the relay, or home again after a restart) it
     # has no session there, only the pass it kept.

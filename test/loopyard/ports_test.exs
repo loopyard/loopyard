@@ -336,7 +336,8 @@ defmodule Loopyard.PortsTest do
 
     install = String.duplicate("a", 32)
     Loopyard.People.installed(device, install)
-    pass = Loopyard.People.mint_pass(person, install)
+    _ = person
+    pass = Loopyard.People.pass_for(Loopyard.People.device(device.id))
     cookie = "__Host-loopyard_pass=key.#{pass}; _loopyard_install=#{install}"
 
     # Shown by another copy of the app, it is nobody's.
@@ -355,8 +356,8 @@ defmodule Loopyard.PortsTest do
     assert head =~ "Cookie: theme=dark\r\n"
     refute head =~ pass
 
-    # A pass taken back is worth nothing.
-    Loopyard.People.revoke_passes(person.id)
+    # The device removed, its pass is worth nothing.
+    Loopyard.People.remove_device(device.id)
     tls = ask.(name, "Cookie: #{cookie}\r\n")
     assert {:ok, answer} = :ssl.recv(tls, 0, 5_000)
     assert answer =~ "HTTP/1.1 302"

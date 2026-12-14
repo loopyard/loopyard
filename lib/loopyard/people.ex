@@ -288,66 +288,75 @@ defmodule Loopyard.People do
 
   # --- passes: how the app signs in again by itself ---
 
-  # How many passes a person may have at once: one for each copy of the
-  # app, and no more than this many copies.
-  @most_passes 10
-  # A copy's passes good at once (`mint_pass/2`).
-  @passes_per_copy 4
-
   @doc """
-  A pass for `person`, for the copy of the app called `install` to keep.
-  Given once; only its hash is kept here. It takes the place of the pass
-  that copy had, and the oldest go when there are too many, so asking
-  again and again fills nothing.
+  The pass of the copy of the app that `device` is: worked out, never
+  stored, from this Loopyard's secret, the device and the copy. So it is
+  the same pass every time it is given, at every address and from every
+  request at once: there is no older one for the app to be left holding,
+  and nothing to go stale. It stops opening anything when the device is
+  removed (allowing that copy again makes another device, and another
+  pass) or when the secret is.
   """
-  def mint_pass(%Person{} = person, install) when is_binary(install) do
-    token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
-    mine = Enum.filter(Store.all(Pass), &(&1.person_id == person.id))
+  def pass_for(%Device{id: id, install: install}) when is_binary(install) do
+    :hmac
+    |> :crypto.mac(:sha256, pass_key(), "loopyard pass|" <> id <> "|" <> install)
+    |> Base.url_encode64(padding: false)
+  end
 
-    # A pass from before passes said whose copy they were for is worth
-    # nothing now (`pass_of/2`). This copy's last few stay good: requests
-    # in flight together (panes, a reconnect) each get one, and the app
-    # keeps whichever it saw last, which need not be the newest. Taking
-    # that one back would leave the app with a pass that opens nothing.
-    {legacy, mine} = Enum.split_with(mine, &(&1.install == nil))
-    {same, others} = Enum.split_with(mine, &(&1.install == install))
-    stale = same |> Enum.sort_by(& &1.created_at, :desc) |> Enum.drop(@passes_per_copy - 1)
-    old = others |> Enum.sort_by(& &1.created_at, :desc) |> Enum.drop(@most_passes - 1)
-    for pass <- legacy ++ stale ++ old, do: Store.delete(Pass, pass.id)
+  # Kept once worked out: the key changes only with the signing secret.
+  defp pass_key do
+    secret = LoopyardWeb.Endpoint.config(:secret_key_base)
 
-    Store.put(%Pass{
-      id: Loopyard.new_id(),
-      person_id: person.id,
-      token_hash: hash(token),
-      created_at: Loopyard.now(),
-      install: install
-    })
+    case :persistent_term.get({__MODULE__, :pass_key}, nil) do
+      {^secret, key} ->
+        key
 
-    token
+      _ ->
+        key = Plug.Crypto.KeyGenerator.generate(secret, "loopyard app pass", length: 32)
+        :persistent_term.put({__MODULE__, :pass_key}, {secret, key})
+        key
+    end
   end
 
   @doc """
-  Whose pass this is when the copy of the app called `install` shows it,
-  or nil. A pass is for one copy of the app, the one it was given to:
-  shown by any other it is worth nothing, wherever that copy got it (the
-  same person's other device included). So every device is let in once,
-  by someone pressing Allow, and removing a device takes back all it has.
+  The device a pass signs in, when the copy of the app called `install`
+  shows it, or nil. A pass is for one copy of the app, the one it was
+  given to: shown by any other it is worth nothing, wherever that copy got
+  it (the same person's other device included). So every device is let in
+  once, by someone pressing Allow, and removing a device takes back its
+  pass. Passes given before they were worked out (kept, hashed, in the
+  store) still open the device of their copy until it is removed.
   """
-  def pass_of(token, install)
+  def device_of_pass(token, install)
       when is_binary(token) and byte_size(token) > 20 and is_binary(install) do
+    if install?(install) do
+      mine = Enum.filter(Store.all(Device), &(&1.install == install))
+
+      Enum.find(mine, &Plug.Crypto.secure_compare(pass_for(&1), token)) ||
+        stored_pass(token, install, mine)
+    end
+  end
+
+  def device_of_pass(_, _), do: nil
+
+  defp stored_pass(token, install, devices) do
     hashed = hash(token)
 
     with %Pass{install: ^install} = pass <-
            Enum.find(Store.all(Pass), &Plug.Crypto.secure_compare(&1.token_hash, hashed)) do
-      get(pass.person_id)
-    else
-      _ -> nil
+      Enum.find(devices, &(&1.person_id == pass.person_id))
     end
   end
 
-  def pass_of(_, _), do: nil
+  @doc "Whose pass this is when the copy of the app called `install` shows it, or nil."
+  def pass_of(token, install) do
+    with %Device{person_id: id} <- device_of_pass(token, install), do: get(id)
+  end
 
-  @doc "Make every pass of a person worthless."
+  @doc """
+  Drop the passes of a person kept from before passes were worked out.
+  A pass worked out from a device (`pass_for/1`) goes with the device.
+  """
   def revoke_passes(person_id) do
     for pass <- Store.all(Pass), pass.person_id == person_id, do: Store.delete(Pass, pass.id)
     :ok
@@ -370,35 +379,29 @@ defmodule Loopyard.People do
   device already here. Only the copy of the app the pass was given to
   (`pass_of/2`), and only as the device it was allowed as: a pass never
   makes a device. One that was removed stays out, and a copy of the app
-  nobody allowed shows its code and waits like anything else. The device
-  is given a new secret and the old one stops working, so one device is
-  never two here for having been reached at two addresses.
+  nobody allowed shows its code and waits like anything else. Each
+  address gets a session of its own, and the device stays one device.
   """
   def enter(token, install) do
-    with true <- install?(install),
-         %Person{} = person <- pass_of(token, install) do
-      case Enum.find(devices(person.id), &(&1.install == install)) do
-        nil ->
-          :error
+    case device_of_pass(token, install) do
+      nil ->
+        :error
 
-        device ->
-          # A session of its own for this address. The ones it has at its
-          # other addresses, and in its other panes, keep working: the app
-          # comes back to one after a restart or a change of network, and
-          # several panes sign in at the same moment.
-          secret = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+      device ->
+        # A session of its own for this address. The ones it has at its
+        # other addresses, and in its other panes, keep working: the app
+        # comes back to one after a restart or a change of network, and
+        # several panes sign in at the same moment.
+        secret = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 
-          Store.update(Device, device.id, fn device ->
-            %{
-              device
-              | sessions: Enum.take([hash(secret) | device.sessions || []], @most_sessions)
-            }
-          end)
+        Store.update(Device, device.id, fn device ->
+          %{
+            device
+            | sessions: Enum.take([hash(secret) | device.sessions || []], @most_sessions)
+          }
+        end)
 
-          {:ok, secret}
-      end
-    else
-      _ -> :error
+        {:ok, secret}
     end
   end
 

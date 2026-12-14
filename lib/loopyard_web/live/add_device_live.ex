@@ -415,13 +415,19 @@ defmodule LoopyardWeb.AddDeviceLive do
             <form :if={!@used} id="check" phx-submit="check">
               <.field label="The six digits on the other device">
                 <div class="flex items-end gap-mid">
+                  <%!-- One box for the whole code, so it pastes, autofills and
+                  reads as one thing. A space between the threes is fine. --%>
                   <.input
                     name="digits"
+                    literal
                     inputmode="numeric"
-                    autocomplete="off"
+                    autocomplete="one-time-code"
+                    pattern="[0-9]{3} ?[0-9]{3}"
                     maxlength="7"
+                    required
+                    title="The six digits the other device shows"
                     placeholder="000 000"
-                    aria-label="Code"
+                    class="tracking-[0.15em]"
                   />
                   <.button type="submit" kind={:primary}>Find it</.button>
                 </div>

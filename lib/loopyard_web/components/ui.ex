@@ -440,7 +440,7 @@ defmodule LoopyardWeb.UI do
 
   attr :rest, :global,
     include:
-      ~w(placeholder autocomplete maxlength required readonly form phx-debounce aria-label autofocus)
+      ~w(placeholder autocomplete maxlength required readonly form phx-debounce aria-label autofocus pattern inputmode)
 
   @doc "A box to type in. Every one on every page is this."
   def input(assigns) do
