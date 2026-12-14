@@ -577,7 +577,15 @@ defmodule Loopyard.Application do
       {:ok, secret} when byte_size(secret) >= 64 ->
         String.trim(secret)
 
-      _ ->
+      # There but not whole: not replaced, since every session would end.
+      {:ok, _} ->
+        raise "#{file} is there but too short to be this server's signing secret. " <>
+                "Put it back, or move it away to sign every device out and start a new one."
+
+      {:error, reason} when reason != :enoent ->
+        raise "#{file} could not be read (#{reason}). Not replaced, since every session would end."
+
+      {:error, :enoent} ->
         secret = 48 |> :crypto.strong_rand_bytes() |> Base.url_encode64()
         Loopyard.write_private!(file, secret)
         secret

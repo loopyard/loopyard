@@ -25,3 +25,7 @@ config :phoenix, :plug_init_mode, :runtime
 
 # Opening the page to add an account does not start `claude setup-token`.
 config :loopyard, sign_in_on_open: false
+
+# Allow waits this long after a card appears (`LoopyardWeb.Asking`), so a
+# card that moves under a finger is not allowed by it. Short in tests.
+config :loopyard, asking_hold_ms: 50

@@ -75,6 +75,13 @@ defmodule LoopyardWeb.Pass do
             # A pass is for a copy of the app that says which it is, kept
             # on the device as the copy it is: one device, one copy, so
             # removing the device takes exactly its pass back.
+            SignInLog.note("pass-withheld",
+              device: device && device.id,
+              install: install,
+              why: if(People.install?(install), do: "other-copy", else: "no-install"),
+              at: at(conn)
+            )
+
             conn
           end
 
@@ -93,23 +100,19 @@ defmodule LoopyardWeb.Pass do
               |> clear_session()
               |> put_session("device", secret)
 
-            # A pass that was taken back: dropped, so the app forgets it.
+            # A pass that opens nothing is left where it is: only signing
+            # out takes it (`drop/1`), so nothing a request carries (an
+            # address it was not given at, another copy's cookie) can sign
+            # the app out for good. Said in the log, with why.
             :error ->
-              # Taken from the app only when its copy is no longer allowed
-              # here: the app then stops showing it. A pass that opens
-              # nothing for another reason is left alone, so nothing short
-              # of removing the device can sign the app out for good.
-              allowed? = People.allowed_install?(install)
-
               SignInLog.note("pass-refused",
                 install: install,
                 at: at(conn),
                 why: refusal(token, install),
-                pass: if(allowed?, do: "kept", else: "taken"),
                 path: conn.request_path
               )
 
-              if allowed?, do: conn, else: drop(conn)
+              conn
           end
 
         nil when conn.method == "GET" ->

@@ -16,9 +16,15 @@ defmodule Loopyard.Pairing do
   signed in can allow one) and would move the digits while two screens are
   being compared. What limits a request is that it is short-lived.
 
-  Nothing is kept on disk. A request ends when its page closes, when it is
-  allowed, or after five minutes; at most fifty wait at once, so a stranger
-  opening sign-in pages cannot fill memory.
+  Nothing is kept on disk. A request ends when it is allowed, or after
+  five minutes; at most fifty wait at once, so a stranger opening sign-in
+  pages cannot fill memory.
+
+  A page's connection comes and goes (a phone locks, a network changes),
+  so a request is the device's, not the page's: it carries a `ticket`
+  kept in the device's own session. A page that comes back with that
+  ticket (`resume/2`) is the same request, with the same digits, and an
+  Allow that came while it was away is kept for it for a minute.
   """
   use GenServer
 
@@ -38,8 +44,8 @@ defmodule Loopyard.Pairing do
   (`%{name:, kind:, ip:}`). The calling process is told `{:paired, code}`
   with a one-time link's code when allowed. `{:ok, digits}` or `:busy`.
   """
-  def request(pid, info) do
-    answer = GenServer.call(__MODULE__, {:request, pid, info})
+  def request(pid, info, ticket \\ nil) do
+    answer = GenServer.call(__MODULE__, {:request, pid, info, ticket})
 
     Loopyard.SignInLog.note(
       if(answer == :busy, do: "code-busy", else: "code-asked"),
@@ -50,6 +56,14 @@ defmodule Loopyard.Pairing do
 
     answer
   end
+
+  @doc """
+  The page `pid` came back with the `ticket` of a request: `{:waiting,
+  digits, info}` (it is that request again, and is told what happens to it),
+  `{:paired, code, digits}` (it was allowed while away), or `:none`.
+  """
+  def resume(nil, _pid), do: :none
+  def resume(ticket, pid), do: GenServer.call(__MODULE__, {:resume, ticket, pid})
 
   @doc "The device waiting under `digits`, or nil."
   def waiting(digits), do: GenServer.call(__MODULE__, {:waiting, clean(digits)})
@@ -86,22 +100,34 @@ defmodule Loopyard.Pairing do
     {:ok, %{}}
   end
 
+  # Allowed while its page was away: kept for the page coming back.
+  @paired_ms 60_000
+
   @impl true
-  def handle_call({:request, pid, info}, _from, state) do
+  def handle_call({:request, pid, info, ticket}, from, state) do
+    # The same device asking again (a second tab, a page that came back):
+    # the same request, not another.
+    case ticket && find_ticket(state, ticket) do
+      {digits, entry} when is_map(entry) and not is_map_key(entry, :code) ->
+        {:reply, {:ok, digits}, rebind(state, digits, entry, pid)}
+
+      _ ->
+        request(pid, info, ticket, from, state)
+    end
+  end
+
+  def handle_call({:resume, ticket, pid}, _from, state) do
     state = expire(state)
 
-    # Anyone on the internet can ask through the relay, so those asking
-    # that way share part of the places: they cannot take them all from a
-    # device at home.
-    relayed = Enum.count(state, fn {_digits, entry} -> entry.info[:ip] == "relay" end)
+    case find_ticket(state, ticket) do
+      {_key, %{code: code, digits: digits}} ->
+        {:reply, {:paired, code, digits}, state}
 
-    if map_size(state) >= @most or (info[:ip] == "relay" and relayed >= @most_relayed) do
-      {:reply, :busy, state}
-    else
-      digits = fresh(state)
-      ref = Process.monitor(pid)
-      entry = %{pid: pid, ref: ref, info: info, until: Loopyard.now() + @ttl_ms}
-      {:reply, {:ok, digits}, Map.put(state, digits, entry)}
+      {digits, entry} ->
+        {:reply, {:waiting, digits, entry.info}, rebind(state, digits, entry, pid)}
+
+      nil ->
+        {:reply, :none, state}
     end
   end
 
@@ -110,7 +136,8 @@ defmodule Loopyard.Pairing do
 
     found =
       state
-      |> Enum.filter(fn {_digits, entry} -> entry.info[:via] == :app end)
+      |> asking()
+      |> Enum.filter(fn {_digits, entry} -> entry.info[:via] == :app and entry.pid end)
       |> Enum.sort_by(fn {_digits, entry} -> entry.until end)
       |> Enum.map(fn {digits, entry} -> {digits, entry.info, entry.pid} end)
 
@@ -119,39 +146,114 @@ defmodule Loopyard.Pairing do
 
   def handle_call({:waiting, digits}, _from, state) do
     state = expire(state)
-    {:reply, state[digits] && state[digits].info, state}
+
+    case state[digits] do
+      %{pid: pid, info: info} when is_pid(pid) -> {:reply, info, state}
+      _ -> {:reply, nil, state}
+    end
   end
 
   def handle_call({:allow, digits, person}, _from, state) do
     state = expire(state)
 
     case Map.pop(state, digits) do
-      {nil, state} ->
+      {%{pid: pid} = entry, state} when is_pid(pid) and not is_map_key(entry, :code) ->
+        Process.demonitor(entry.ref, [:flush])
+        code = Links.mint("device", %{person_id: person.id}, @paired_ms)
+        send(pid, {:paired, code})
+
+        # Kept under its ticket, for its page if it is coming back.
+        state =
+          if entry.ticket,
+            do:
+              Map.put(state, {:paired, entry.ticket}, %{
+                code: code,
+                digits: digits,
+                ticket: entry.ticket,
+                until: Loopyard.now() + @paired_ms
+              }),
+            else: state
+
+        {:reply, :ok, state}
+
+      {entry, _} when is_map(entry) ->
+        # Its page is away: nobody is looking at its digits to compare.
         {:reply, :error, state}
 
-      {entry, state} ->
-        Process.demonitor(entry.ref, [:flush])
-        code = Links.mint("device", %{person_id: person.id}, 60_000)
-        send(entry.pid, {:paired, code})
-        {:reply, :ok, state}
+      {nil, state} ->
+        {:reply, :error, state}
     end
   end
 
   def handle_call({:refuse, digits}, _from, state) do
     case Map.pop(state, digits) do
-      {nil, state} ->
-        {:reply, :error, state}
-
-      {entry, state} ->
-        Process.demonitor(entry.ref, [:flush])
-        send(entry.pid, :refused)
+      {%{info: _} = entry, state} ->
+        if entry.ref, do: Process.demonitor(entry.ref, [:flush])
+        if entry.pid, do: send(entry.pid, :refused)
         {:reply, :ok, state}
+
+      {_, state} ->
+        {:reply, :error, state}
     end
   end
 
+  defp request(pid, info, ticket, _from, state) do
+    state = expire(state)
+
+    # Anyone on the internet can ask through the relay, so those asking
+    # that way share part of the places: they cannot take them all from a
+    # device at home.
+    asking = asking(state)
+    relayed = Enum.count(asking, fn {_digits, entry} -> entry.info[:ip] == "relay" end)
+
+    if length(asking) >= @most or (info[:ip] == "relay" and relayed >= @most_relayed) do
+      {:reply, :busy, state}
+    else
+      digits = fresh(state)
+      ref = Process.monitor(pid)
+      entry = %{pid: pid, ref: ref, info: info, ticket: ticket, until: Loopyard.now() + @ttl_ms}
+      {:reply, {:ok, digits}, Map.put(state, digits, entry)}
+    end
+  end
+
+  # The request as `ticket` left it: `{digits, entry}` waiting, or
+  # `{key, %{code: ...}}` allowed while away.
+  defp find_ticket(state, ticket) do
+    case state[{:paired, ticket}] do
+      %{} = paired ->
+        {{:paired, ticket}, paired}
+
+      nil ->
+        Enum.find(state, fn {_key, entry} ->
+          is_map_key(entry, :info) and entry.ticket != nil and
+            Plug.Crypto.secure_compare(entry.ticket, ticket)
+        end)
+    end
+  end
+
+  # A page (again) for a waiting request: told what happens to it.
+  defp rebind(state, digits, entry, pid) do
+    if entry.ref, do: Process.demonitor(entry.ref, [:flush])
+    Map.put(state, digits, %{entry | pid: pid, ref: Process.monitor(pid)})
+  end
+
+  defp asking(state), do: Enum.filter(state, fn {_key, entry} -> is_map_key(entry, :info) end)
+
   @impl true
-  def handle_info({:DOWN, ref, :process, _pid, _reason}, state),
-    do: {:noreply, Map.reject(state, fn {_digits, entry} -> entry.ref == ref end)}
+  # Its page went: the request waits for it to come back (it keeps its
+  # place and its digits until it runs out), but nobody can allow it
+  # meanwhile, since nobody is looking at its digits. Without a ticket
+  # nothing could bring it back, so it ends.
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
+    state =
+      Enum.reduce(state, state, fn
+        {digits, %{ref: ^ref, ticket: nil}}, acc -> Map.delete(acc, digits)
+        {digits, %{ref: ^ref} = entry}, acc -> Map.put(acc, digits, %{entry | pid: nil, ref: nil})
+        _, acc -> acc
+      end)
+
+    {:noreply, state}
+  end
 
   def handle_info(:sweep, state) do
     Process.send_after(self(), :sweep, @sweep_ms)
@@ -163,12 +265,12 @@ defmodule Loopyard.Pairing do
   defp expire(state) do
     now = Loopyard.now()
 
-    {gone, kept} = Enum.split_with(state, fn {_digits, entry} -> entry.until <= now end)
+    {gone, kept} = Enum.split_with(state, fn {_key, entry} -> entry.until <= now end)
 
     # Its page is told, so it does not go on showing digits nobody can allow.
-    for {_digits, entry} <- gone do
-      Process.demonitor(entry.ref, [:flush])
-      send(entry.pid, :expired)
+    for {_key, %{info: _} = entry} <- gone do
+      if entry.ref, do: Process.demonitor(entry.ref, [:flush])
+      if entry.pid, do: send(entry.pid, :expired)
     end
 
     Map.new(kept)

@@ -227,7 +227,10 @@ defmodule Loopyard.People do
 
   # Sessions a device keeps at once: enough for every address it is reached
   # at and every window and pane it has open there.
-  @most_sessions 8
+  # Every address and pane the app signs in at holds one: enough that a
+  # phone moving between home, the relay and several panes never pushes
+  # out a session still in use.
+  @most_sessions 32
 
   @doc """
   Note that a device was just here, and from where: an address, or
@@ -297,24 +300,47 @@ defmodule Loopyard.People do
   removed (allowing that copy again makes another device, and another
   pass) or when the secret is.
   """
-  def pass_for(%Device{id: id, install: install}) when is_binary(install) do
+  def pass_for(%Device{} = device), do: pass_with(hd(pass_keys()), device)
+
+  defp pass_with(key, %Device{id: id, install: install}) when is_binary(install) do
     :hmac
-    |> :crypto.mac(:sha256, pass_key(), "loopyard pass|" <> id <> "|" <> install)
+    |> :crypto.mac(:sha256, key, "loopyard pass|" <> id <> "|" <> install)
     |> Base.url_encode64(padding: false)
   end
 
-  # Kept once worked out: the key changes only with the signing secret.
-  defp pass_key do
-    secret = LoopyardWeb.Endpoint.config(:secret_key_base)
+  # What a pass is worked out with, the one given now first. It comes from
+  # the server's key (`Loopyard.ServerKey.secret/1`): the app keeps its pass
+  # under that key, so the two are good together or not at all, and nothing
+  # else (the signing secret, a store moved elsewhere) can quietly make
+  # every pass worthless. Passes worked out from the signing secret, as
+  # they first were, are still taken; the app is given the new one the
+  # first time it shows one.
+  defp pass_keys do
+    pin =
+      try do
+        Loopyard.ServerKey.pin()
+      rescue
+        _ -> nil
+      end
 
-    case :persistent_term.get({__MODULE__, :pass_key}, nil) do
-      {^secret, key} ->
-        key
+    at = {pin, LoopyardWeb.Endpoint.config(:secret_key_base)}
+
+    case :persistent_term.get({__MODULE__, :pass_keys}, nil) do
+      {^at, keys} ->
+        keys
 
       _ ->
-        key = Plug.Crypto.KeyGenerator.generate(secret, "loopyard app pass", length: 32)
-        :persistent_term.put({__MODULE__, :pass_key}, {secret, key})
-        key
+        keys =
+          Enum.reject(
+            [
+              Loopyard.ServerKey.secret("app pass"),
+              Plug.Crypto.KeyGenerator.generate(elem(at, 1), "loopyard app pass", length: 32)
+            ],
+            &is_nil/1
+          )
+
+        :persistent_term.put({__MODULE__, :pass_keys}, {at, keys})
+        keys
     end
   end
 
@@ -332,7 +358,11 @@ defmodule Loopyard.People do
     if install?(install) do
       mine = Enum.filter(Store.all(Device), &(&1.install == install))
 
-      Enum.find(mine, &Plug.Crypto.secure_compare(pass_for(&1), token)) ||
+      keys = pass_keys()
+
+      Enum.find(mine, fn device ->
+        Enum.any?(keys, &Plug.Crypto.secure_compare(pass_with(&1, device), token))
+      end) ||
         stored_pass(token, install, mine)
     end
   end
@@ -394,14 +424,17 @@ defmodule Loopyard.People do
         # several panes sign in at the same moment.
         secret = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 
-        Store.update(Device, device.id, fn device ->
-          %{
-            device
-            | sessions: Enum.take([hash(secret) | device.sessions || []], @most_sessions)
-          }
-        end)
+        # Written to the device as it is now: one removed a moment ago
+        # stays removed, and lets nobody in.
+        updated =
+          Store.update(Device, device.id, fn device ->
+            %{
+              device
+              | sessions: Enum.take([hash(secret) | device.sessions || []], @most_sessions)
+            }
+          end)
 
-        {:ok, secret}
+        if updated, do: {:ok, secret}, else: :error
     end
   end
 

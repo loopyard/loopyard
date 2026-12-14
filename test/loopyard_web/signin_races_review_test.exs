@@ -50,8 +50,7 @@ defmodule LoopyardWeb.SigninRacesReviewTest do
       my_digits = digits(html)
       {:ok, stranger, html} = live(build_conn(), "/welcome?ask=#{code}")
       their_digits = digits(html)
-      send(view.pid, {:asking_ready, my_digits})
-      send(view.pid, {:asking_ready, their_digits})
+      Process.sleep(120)
 
       html = render(view)
       assert html =~ ~s(id="asking-0-digits")

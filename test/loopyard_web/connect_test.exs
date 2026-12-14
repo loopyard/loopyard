@@ -139,7 +139,7 @@ defmodule LoopyardWeb.ConnectTest do
     {:ok, view, _html} = live(conn(), "/devices/new")
     assert has_element?(view, ~s(#asking-0-digits[aria-label="Code #{shown}"]))
     assert has_element?(view, ~s(#add-steps li[aria-current="step"]), "Allow it here")
-    send(view.pid, {:asking_ready, digits})
+    Process.sleep(120)
     view |> element("#asking-0-allow") |> render_click()
     assert has_element?(view, "#add-done")
     assert render(waiting) =~ ~s(id="welcome-paired")
@@ -213,7 +213,7 @@ defmodule LoopyardWeb.ConnectTest do
       digits = String.replace(shown, " ", "")
       assert has_element?(view, "#app-asking #asking-0")
       refute has_element?(view, "#app-get")
-      send(view.pid, {:asking_ready, digits})
+      Process.sleep(120)
       view |> element("#asking-0-allow") |> render_click()
       refute has_element?(view, "#app-asking")
 

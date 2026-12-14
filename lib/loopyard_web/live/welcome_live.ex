@@ -29,7 +29,8 @@ defmodule LoopyardWeb.WelcomeLive do
         paired: nil,
         info: nil,
         relayed?: false,
-        lost?: false
+        lost?: false,
+        ticket: nil
       )
 
     cond do
@@ -75,15 +76,29 @@ defmodule LoopyardWeb.WelcomeLive do
             info: info,
             relayed?: relayed?,
             lost?: session["lost_pass"] == true,
-            app?: app?
+            app?: app?,
+            ticket: session["waiting"]
           )
 
-        # Opened from Add a device, which is already waiting for it: the
-        # code is asked for at once. Anything else asks when the person
-        # presses Connect, so arriving here tells nobody anything.
-        if params["ask"],
-          do: {:ok, connect(socket, params["ask"])},
-          else: {:ok, assign(socket, state: :ready, digits: nil)}
+        # This device already asked, and its page went away (locked, a
+        # network change, another tab): the same request, the same code,
+        # and an Allow that came meanwhile signs it in now.
+        case Pairing.resume(session["waiting"], self()) do
+          {:waiting, digits, asked} ->
+            app(app?, digits, asked)
+            {:ok, assign(socket, state: :waiting, digits: digits)}
+
+          {:paired, code, digits} ->
+            {:ok, assign(socket, state: :waiting, digits: digits, paired: code)}
+
+          # Opened from Add a device, which is already waiting for it: the
+          # code is asked for at once. Anything else asks when the person
+          # presses Connect, so arriving here tells nobody anything.
+          :none ->
+            if params["ask"],
+              do: {:ok, connect(socket, params["ask"])},
+              else: {:ok, assign(socket, state: :ready, digits: nil)}
+        end
 
       true ->
         {:ok,
@@ -109,7 +124,7 @@ defmodule LoopyardWeb.WelcomeLive do
   defp connect(socket, ask) do
     %{info: info, app?: app?} = socket.assigns
 
-    case Pairing.request(self(), info) do
+    case Pairing.request(self(), info, socket.assigns.ticket) do
       {:ok, digits} ->
         linked? = ask(ask, digits, info)
         app(app? and not linked?, digits, info)

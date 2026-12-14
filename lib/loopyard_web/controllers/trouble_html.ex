@@ -103,7 +103,8 @@ defmodule LoopyardWeb.TroubleHTML do
           <strong class="font-semibold">Add a device</strong>
           lets this one in.
         </p>
-        <.code text={Loopyard.CLI.command("open")} class="mt-mid" />
+        <%!-- Where this Loopyard keeps its files is said only on its own computer. --%>
+        <.code text={Loopyard.CLI.command("open", home?: @here?)} class="mt-mid" />
       </section>
 
       <a href={~p"/welcome"} id="trouble-back" class={[button_class(:primary), "mt-apart w-full"]}>

@@ -12,6 +12,7 @@ defmodule LoopyardWeb.Router do
     plug :fetch_session
     # The app's pass: a session where it has none, a pass where it has a session.
     plug LoopyardWeb.Pass
+    plug :waiting_ticket
     plug :fetch_live_flash
     plug :put_root_layout, html: {LoopyardWeb.Layouts, :root}
     plug :protect_from_forgery
@@ -152,6 +153,21 @@ defmodule LoopyardWeb.Router do
     forward "/aural", Aural.Plug
   end
 
+  # A device not signed in carries a ticket in its own session: what makes
+  # its Connect the same request again when its page comes back after a
+  # lock or a network change (`Loopyard.Pairing.resume/2`). Random, and
+  # worth nothing to anyone else: it is never shown, and it lets nobody in.
+  defp waiting_ticket(conn, _opts) do
+    if get_session(conn, "device") || get_session(conn, "waiting"),
+      do: conn,
+      else:
+        put_session(
+          conn,
+          "waiting",
+          Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
+        )
+  end
+
   # The one front door. A request gets in when its session holds a device's
   # secret (`Loopyard.People`): no password, and nothing for being on the
   # same network or the same machine. The person's name rides in the session
@@ -173,9 +189,15 @@ defmodule LoopyardWeb.Router do
         # that was never signed in is only shown the way in.
         to = if get_session(conn, "device"), do: "/welcome?signed_out=1", else: "/welcome"
 
+        # A fresh session, but the same device asking: its waiting ticket
+        # and its forgery token go on, so a page it already has open (a
+        # Connect waiting in another tab) still works once it is allowed.
+        kept = Map.take(get_session(conn), ["waiting", "_csrf_token"])
+
         conn
         |> configure_session(renew: true)
         |> clear_session()
+        |> then(&Enum.reduce(kept, &1, fn {k, v}, conn -> put_session(conn, k, v) end))
         |> put_session("back", Phoenix.Controller.current_path(conn))
         |> Phoenix.Controller.redirect(to: to)
         |> halt()

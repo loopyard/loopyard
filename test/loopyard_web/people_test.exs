@@ -392,7 +392,7 @@ defmodule LoopyardWeb.PeopleTest do
       refute render(waiting) =~ ~s(id="welcome-paired")
 
       digits = String.replace(shown, " ", "")
-      send(view.pid, {:asking_ready, digits})
+      Process.sleep(120)
       refute has_element?(view, "#asking-0-allow[disabled]")
 
       # Allowing the right one signs it in; the other is turned away.

@@ -49,6 +49,9 @@ start() {
   # Kept across starts, so what happened before a deploy can still be read
   # after it; a long one starts again, keeping the last as .1.
   if [ -f "$LOG" ] && [ "$(wc -c <"$LOG")" -gt 50000000 ]; then mv "$LOG" "$LOG.1"; fi
+  # Readable by this account only: it says who signed in from where.
+  (umask 077; touch "$LOG")
+  chmod 600 "$LOG" "$LOG.1" 2>/dev/null || true
   printf '\n=== started %s ===\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" >>"$LOG"
   # Clear of mix's and this shell's Erlang: the packed program brings its own.
   (nohup "$BIN" --lan >>"$LOG" 2>&1 &)

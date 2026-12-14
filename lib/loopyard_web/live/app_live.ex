@@ -110,16 +110,17 @@ defmodule LoopyardWeb.AppLive do
   # The app is there and not signed in: it shows a code and waits.
   def handle_info({:asking, digits, info, pid}, socket) do
     if pid, do: Process.monitor(pid)
-    entry = Asking.entry(info, digits, pid)
-    rest = Enum.reject(socket.assigns.asking, &(&1.digits == digits))
-    {:noreply, assign(socket, asking: rest ++ [entry])}
+
+    {:noreply,
+     assign(socket, asking: Asking.add(socket.assigns.asking, Asking.entry(info, digits, pid)))}
   end
 
-  def handle_info({:asking_ready, digits}, socket),
-    do: {:noreply, assign(socket, asking: Asking.ready(socket.assigns.asking, digits))}
+  def handle_info({:asking_ready, digits, mark}, socket),
+    do: {:noreply, assign(socket, asking: Asking.ready(socket.assigns.asking, digits, mark))}
 
+  # A card went: the ones below it moved up, and wait again.
   def handle_info({:DOWN, _ref, :process, pid, _reason}, socket),
-    do: {:noreply, assign(socket, asking: Enum.reject(socket.assigns.asking, &(&1.pid == pid)))}
+    do: {:noreply, assign(socket, asking: Asking.gone(socket.assigns.asking, pid))}
 
   def handle_info(_other, socket), do: {:noreply, socket}
 

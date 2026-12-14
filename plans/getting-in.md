@@ -59,19 +59,27 @@ and Remote access. Nothing else adds a device. `/connect` redirects to it.
    and shows the end of the key; the page shows the same ending.
 2. Allow it here: the app shows six digits as tiles, and the page shows
    the same tiles (`Flow.code`) beside Allow, with Not mine. The person
-   compares the two screens; nothing is typed. Allow waits a moment after
-   a code appears (`Asking.entry/3`), so it is looked at before it is
-   pressed.
+   compares the two screens; nothing is typed. Allow names the card's own
+   code, never its place in the list, and waits a moment after a card
+   appears or moves (`Asking.entry/3`, `Asking.gone/2`), so a card that
+   slides under a finger is not the one allowed.
 
 A device that is not signed in (`WelcomeLive`) says where it is
 connecting first: the address it used, direct or through the relay, and
 the end of the key that answered (`Flow.server`). It asks for a code only
 when the person presses Connect, and signs in by itself once allowed.
+The request is the device's, not the page's: a ticket in its session
+(`waiting`) makes a page that comes back after a lock, a network change or
+a second tab the same request with the same code, and an Allow that came
+while it was away signs it in when it returns (`Pairing.resume/2`).
 Under it, Trouble connecting (`/welcome/trouble`) shows what the server
 sees of the device (for the app: whether it was allowed before and
 brought its saved sign-in), other ways to connect, and `loopyard open`.
 Every step of a device's way in is kept in `<home>/logs/sign-in.log`
-(`Loopyard.SignInLog`), with no pass, session or code in it.
+(`Loopyard.SignInLog`), with no pass, session or code in it. What
+strangers can cause (a refused pass, a code asked for) is cut short and
+written at most 120 a minute, so nobody can flush the log by sending
+requests.
 
 The link is `loopyard://connect` with the address and the key. The address
 is the relay's when remote access is on, else this network's. The app keeps

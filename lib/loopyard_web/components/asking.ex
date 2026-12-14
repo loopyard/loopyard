@@ -18,24 +18,57 @@ defmodule LoopyardWeb.Asking do
   """
   def topic, do: "asking:app"
 
-  # How long a device's code is on the screen before Allow can be pressed:
-  # long enough to look from one screen to the other.
-  @hold 2_500
+  @doc """
+  How long a code is on the screen, where it is, before its Allow can be
+  pressed: long enough to look from one screen to the other.
+  """
+  def hold, do: Application.get_env(:loopyard, :asking_hold_ms, 2_500)
 
   @doc """
   A device asking, to be listed: `info` (`name`, `kind`, `ip`), its digits
-  and the page waiting for it. Its Allow waits `#{@hold}` ms: the process
-  listing it is sent `{:asking_ready, digits}` then, and passes it to
-  `ready/2`.
+  and the page waiting for it. Its Allow waits `hold/0`: the process
+  listing it is sent `{:asking_ready, digits, mark}`, to pass to `ready/3`.
   """
-  def entry(info, digits, pid) do
-    Process.send_after(self(), {:asking_ready, digits}, @hold)
-    Map.merge(info, %{digits: digits, pid: pid, ready: false})
+  def entry(info, digits, pid), do: arm(Map.merge(info, %{digits: digits, pid: pid}))
+
+  @doc """
+  `entries` with `new` listed at the end, or without the card of `pid`
+  gone. A new card goes at the bottom, which moves no other. A card that
+  goes moves every one below it up, under a different finger: each of
+  those waits again before its Allow can be pressed. (Only those: a
+  stranger asking and going again and again keeps no other card waiting.)
+  """
+  def add(entries, new) do
+    entries |> drop(&(&1.digits == new.digits)) |> Kernel.++([new])
   end
 
-  @doc "The entries, with the one showing `digits` now able to be allowed."
-  def ready(entries, digits),
-    do: Enum.map(entries, &if(&1.digits == digits, do: Map.put(&1, :ready, true), else: &1))
+  def gone(entries, pid), do: drop(entries, &(&1.pid == pid))
+
+  defp drop(entries, gone?) do
+    case Enum.find_index(entries, gone?) do
+      nil ->
+        entries
+
+      at ->
+        {above, [_ | below]} = Enum.split(entries, at)
+        above ++ Enum.map(below, &if(&1[:typed], do: &1, else: arm(&1)))
+    end
+  end
+
+  defp arm(entry) do
+    mark = make_ref()
+    Process.send_after(self(), {:asking_ready, entry.digits, mark}, hold())
+    Map.merge(entry, %{ready: false, mark: mark})
+  end
+
+  @doc "The entries, with the one showing `digits` able to be allowed, if `mark` is its latest wait."
+  def ready(entries, digits, mark) do
+    Enum.map(entries, fn entry ->
+      if entry.digits == digits and entry[:mark] == mark,
+        do: Map.put(entry, :ready, true),
+        else: entry
+    end)
+  end
 
   attr :entries, :list,
     required: true,
@@ -82,13 +115,15 @@ defmodule LoopyardWeb.Asking do
           <.button
             kind={:primary}
             phx-click="allow"
-            phx-value-n={n}
+            phx-value-code={entry.digits}
             disabled={!ready?(entry)}
             id={"asking-#{n}-allow"}
           >
             Allow
           </.button>
-          <.button phx-click="deny" phx-value-n={n} id={"asking-#{n}-deny"}>Not mine</.button>
+          <.button phx-click="deny" phx-value-code={entry.digits} id={"asking-#{n}-deny"}>
+            Not mine
+          </.button>
         </div>
       </div>
       <p :if={@wrong} id="asking-wrong" class={["text-meta", tone_class(:warn)]}>{@wrong}</p>
@@ -103,23 +138,18 @@ defmodule LoopyardWeb.Asking do
   def wrong, do: "That device is no longer asking. Have it ask again."
 
   @doc """
-  Which of `entries` an Allow or a Not mine is for: the one at `n` (its own
-  button), or the one showing the digits typed. An Allow only once its
-  code has been on the screen a moment (or was typed here).
+  Which of `entries` an Allow or a Not mine is for: the card showing the
+  code its button names, never a position in the list, which a card
+  coming or going would move under the finger. An Allow only once that
+  card has been where it is a moment (`hold/0`), or was typed here.
   """
-  def pick(entries, %{"n" => n}, kind) do
-    with {n, ""} <- Integer.parse(to_string(n)),
-         %{} = entry <- Enum.at(entries, n),
+  def pick(entries, %{"code" => code}, kind) when is_binary(code) do
+    with %{} = entry <- Enum.find(entries, &(&1.digits == code)),
          true <- kind == :deny or ready?(entry) do
       entry
     else
       _ -> nil
     end
-  end
-
-  def pick(entries, %{"digits" => typed}, _kind) do
-    clean = String.replace(to_string(typed), ~r/\D/, "")
-    Enum.find(entries, &(&1.digits == clean))
   end
 
   def pick(_entries, _params, _kind), do: nil

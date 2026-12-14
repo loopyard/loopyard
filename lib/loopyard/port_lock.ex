@@ -15,7 +15,6 @@ defmodule Loopyard.PortLock do
   Loopyard never listens at `[::1]` otherwise. Where this machine has no
   IPv6 loopback, a socket file in the shared temporary folder stands in.
   """
-  require Logger
 
   @ipv6_loopback {0, 0, 0, 0, 0, 0, 0, 1}
 

@@ -67,12 +67,33 @@ defmodule Loopyard.ServerKey do
     key =
       case read_key() do
         {:ok, key} ->
+          # A copy beside it, for putting back by hand if the key is lost.
+          unless File.exists?(keyfile() <> ".1"),
+            do: Loopyard.write_private!(keyfile() <> ".1", File.read!(keyfile()))
+
           key
 
+        # A key that is there but cannot be read is never replaced: every
+        # device knows this server by it, so a new one would turn every
+        # app away as a stranger. Stopping says what to look at instead.
         :error ->
+          if File.exists?(keyfile()),
+            do:
+              raise(
+                "#{keyfile()} is there but is not a key this server can read. " <>
+                  "Every device knows this server by it, so it is not replaced. " <>
+                  "Put it back (#{keyfile()}.1 is a copy, if it is there), " <>
+                  "or move it away to start over with a new key."
+              )
+
+          Loopyard.SignInLog.note("server-key-made", tail: "new")
           key = :public_key.generate_key({:namedCurve, @secp256r1})
           pem = :public_key.pem_encode([:public_key.pem_entry_encode(:ECPrivateKey, key)])
           Loopyard.write_private!(keyfile(), pem)
+          # A copy of an older key, if one is there, is not written over.
+          unless File.exists?(keyfile() <> ".1"),
+            do: Loopyard.write_private!(keyfile() <> ".1", pem)
+
           File.rm(certfile())
           key
       end
@@ -186,6 +207,23 @@ defmodule Loopyard.ServerKey do
     info = seq(<<2, 1, 0>> <> seq("") <> spki <> attributes)
     signature = :public_key.sign(info, :sha256, key)
     seq(info <> seq(@oid_ecdsa_sha256) <> der(0x03, <<0, signature::binary>>))
+  end
+
+  @doc """
+  A secret worked out from this server's key for `purpose`, or nil when
+  there is no key. It goes with the key: what it vouches for is good
+  exactly while the server is the one the app knows by that key, and a
+  new key (a new server, as far as the app goes) makes a new secret.
+  Never written anywhere; nothing about the key can be learnt from it.
+  """
+  def secret(purpose) when is_binary(purpose) do
+    with {:ok, key} <- read_key() do
+      Plug.Crypto.KeyGenerator.generate(ec_private_key(key, :privateKey), "loopyard " <> purpose,
+        length: 32
+      )
+    else
+      _ -> nil
+    end
   end
 
   @doc "This server's key, for signing with."

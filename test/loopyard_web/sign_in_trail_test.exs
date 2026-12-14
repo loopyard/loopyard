@@ -17,6 +17,12 @@ defmodule LoopyardWeb.SignInTrailTest do
   defp app(conn), do: put_req_header(conn, "user-agent", @app)
   defp install, do: "5161A111-#{System.unique_integer([:positive])}-4B7E-9E63"
 
+  # Strangers' events are written only so many a minute: start each test
+  # with the minute's count at nothing.
+  setup do
+    SignInLog.new_minute()
+  end
+
   defp lines_since(n), do: SignInLog.tail(10_000) |> Enum.drop(n)
 
   test "a pass given, let in, missing and refused is each logged, without the pass" do
@@ -67,7 +73,7 @@ defmodule LoopyardWeb.SignInTrailTest do
     assert log =~ ~r/pass-given .*install=#{install}/
     assert log =~ ~r/pass-let-in install=#{install}/
     assert log =~ ~r/pass-missing install=#{install}/
-    assert log =~ ~r/pass-refused install=#{install} .*why=unknown-pass pass=kept/
+    assert log =~ ~r/pass-refused install=#{install} .*why=unknown-pass/
     refute log =~ token
 
     # Removing the device is logged too, with its name.

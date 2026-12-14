@@ -72,7 +72,8 @@ defmodule LoopyardWeb.PassTest do
       |> get("/people/me")
 
     assert redirected_to(other) =~ "/welcome"
-    assert other.resp_cookies[cookie].max_age == 0
+    # Its pass is left with it: only signing out takes a pass.
+    refute other.resp_cookies[cookie]
     assert length(People.devices(person.id)) == 1
 
     # Nor a pass from before passes said whose copy they were for.
@@ -104,7 +105,8 @@ defmodule LoopyardWeb.PassTest do
 
     assert redirected_to(browser) =~ "/welcome"
 
-    # Signing the app's device out takes the pass back: it does not sign itself in again.
+    # Removing the app's device leaves it a pass that opens nothing: it
+    # does not sign itself in again, and asks like a new device.
     People.remove_device(device.id)
 
     gone =
@@ -115,10 +117,10 @@ defmodule LoopyardWeb.PassTest do
       |> get("/people/me")
 
     assert redirected_to(gone) =~ "/welcome"
-    assert gone.resp_cookies[cookie].max_age == 0
+    refute get_session(gone, "device")
   end
 
-  test "a copy's pass is the same every time it is given; removing another device leaves it, removing the app's takes it back" do
+  test "a copy's pass is the same every time it is given; removing another device leaves it, removing the app's makes it open nothing" do
     name = "Keeper #{System.unique_integer([:positive])}"
     signed = build_conn() |> Loopyard.TestSession.conn(name)
     person = Enum.find(People.list(), &(&1.name == name))
@@ -243,5 +245,38 @@ defmodule LoopyardWeb.PassTest do
 
     assert conn.status == 200
     refute Enum.any?(conn.resp_cookies, fn {name, _} -> name =~ "loopyard_pass" end)
+  end
+
+  # Passes were first worked out from the signing secret; they are now
+  # worked out from the server's key. An app holding one of the first
+  # kind still gets in, and is handed the new kind as it does.
+  test "a pass of the first kind still signs the app in, and it is given the new one" do
+    install = "0E1B6E0C-#{System.unique_integer([:positive])}-4B7E-9E63-2F1E7B5A9C11"
+    name = "Older #{System.unique_integer([:positive])}"
+
+    build_conn()
+    |> Loopyard.TestSession.conn(name)
+    |> app()
+    |> put_req_cookie("_loopyard_install", install)
+    |> get("/people/me")
+
+    device = Enum.find(Loopyard.Store.all(Loopyard.Device), &(&1.install == install))
+
+    old_key =
+      Plug.Crypto.KeyGenerator.generate(
+        LoopyardWeb.Endpoint.config(:secret_key_base),
+        "loopyard app pass",
+        length: 32
+      )
+
+    old =
+      :hmac
+      |> :crypto.mac(:sha256, old_key, "loopyard pass|" <> device.id <> "|" <> install)
+      |> Base.url_encode64(padding: false)
+
+    assert {:ok, _secret} = People.enter(old, install)
+
+    if Loopyard.ServerKey.secret("app pass"),
+      do: refute(old == People.pass_for(device))
   end
 end

@@ -22,13 +22,20 @@ browser access on (the last section, being tried out).
 | The pass | The app, in that device's keychain only, filed by the server's key | **Yes.** The one secret the app keeps |
 | The session | A cookie in the app's web views, one per address | Yes, and never moved |
 
-## The pass (`LoopyardWeb.Pass`, `Loopyard.People.enter/4`)
+## The pass (`LoopyardWeb.Pass`, `Loopyard.People.enter/2`)
 
 A session cookie belongs to one address, so an app signed in at home
 arrives at the relay with nothing. Nothing is carried across. Instead:
 
 1. A signed-in app is given a pass: a cookie whose value is
-   `<the server's key>.<a random token>`. The server keeps only its hash.
+   `<the server's key>.<the pass>`. The pass is worked out, never stored:
+   an HMAC of the device and its copy of the app, under a secret worked
+   out from the server's private key (`People.pass_for/1`,
+   `ServerKey.secret/1`). So it is the same pass every time it is given
+   (requests at once can never leave the app holding an old one), and it
+   is good exactly while the server is the one with that key. Passes
+   worked out from the signing secret, as they first were, are still
+   taken, and the app is given the new kind as it shows one.
 2. The app reads the cookie and keeps it in the device's own keychain
    under that key: not synchronised, and not in a backup another device
    is set up from.
@@ -38,8 +45,8 @@ arrives at the relay with nothing. Nothing is carried across. Instead:
    new session for that address.
 4. The app says which copy of itself it is (`_loopyard_install`, a random
    name, not a secret), so the same phone at two addresses is one device
-   on the People page. Its device secret is made anew each time it enters
-   by pass; the old one stops working.
+   on the People page. Each address and pane it enters at gets a session
+   of its own (the last 32 are kept), and the others keep working.
 
 What follows from that:
 
@@ -52,19 +59,20 @@ What follows from that:
   device would not have kept it out. Now every device is allowed once, by
   someone comparing its six digits and pressing Allow, and removing it
   takes back all it has.
-- A pass is only given to a copy of the app that says which copy it is,
-  one pass a copy, ten copies a person at most: asking again and again
-  fills nothing.
+- A pass is only given to a copy of the app that says which copy it is;
+  nothing is stored for it, so asking again and again fills nothing.
 - A pass is given to a device only as the copy of the app it is recorded
-  as, and removing a device takes back that copy's pass
+  as, and removing a device makes its pass open nothing
   (`People.remove_device/1`), so a removed device holds no way back. The
   person's other devices keep theirs: removing an old browser at home
   must not sign out the phone that is away, with nobody to let it back in.
-- Signing out in the app stays signed out on that device: the app keeps a
-  mark of its own, not synchronised, and does not show a pass for that
-  server again until the person signs in there by hand. (Without it, the
-  pass their other device is given next would come back through the
-  keychain and walk it in.)
+- **The server alone decides who is signed out.** A pass that opens
+  nothing is left with the app (the sign-in log says why); only signing
+  out (`/signout`) takes it. The app never forgets a pass because a cookie
+  went missing at some address: on 2026-12-13 a stray Loopyard answering
+  at the LAN address, and the app treating a missing cookie as a sign-out,
+  locked every app out at once. Forget, on the app's address screen, is
+  the only way the app drops one by itself.
 - A browser is never given a pass and one it sends is not looked at.
 - The pass goes only over https, only to an address whose kept key the
   connection was checked against. It is never sent in the open, and never

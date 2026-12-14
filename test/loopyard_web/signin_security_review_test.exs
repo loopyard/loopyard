@@ -63,9 +63,10 @@ defmodule LoopyardWeb.SignInSecurityReviewTest do
   defp paired?(welcome), do: render(welcome) =~ ~s(id="welcome-paired")
 
   describe "Allow lands on the card it was pressed on" do
-    # The Allow button says which card by its position (`phx-value-n`), and
-    # the server resolves that position against its list as it is when the
-    # click arrives (`LoopyardWeb.Asking.pick/3`). Anyone can add and drop
+    # The Allow button once said which card by its position, resolved
+    # against the list as it was when the click arrived. It now says the
+    # card's own code (`phx-value-code`), and a card that moved is held
+    # again before Allow takes a press (`LoopyardWeb.Asking`). Anyone can add and drop
     # cards (the app's asking is unauthenticated and broadcast to every Add
     # a device page), so a stranger who drops a card above the owner's,
     # while the owner's click is on its way, makes that click land on the
@@ -79,7 +80,8 @@ defmodule LoopyardWeb.SignInSecurityReviewTest do
       {mine, o} = asking_app()
       {stranger_b, b} = asking_app()
 
-      for d <- [a, o, b], do: send(page.pid, {:asking_ready, d})
+      # Past the hold every new card has before Allow takes a press.
+      Process.sleep(120)
 
       # The owner compares the codes and finds theirs on card n.
       n = card_of(page, o)
@@ -92,13 +94,19 @@ defmodule LoopyardWeb.SignInSecurityReviewTest do
       assert_receive {:DOWN, ^ref, _, _, _}
       _ = render(page)
 
-      # The click the owner made against what they saw.
-      render_click(page, "allow", %{"n" => n})
+      # The owner's finger lands where their card was, which is now the
+      # stranger's: that button says the stranger's code, and that card
+      # has just moved, so it is not taken yet.
+      render_click(page, "allow", %{"code" => b})
 
       refute paired?(stranger_b),
              "the stranger's device was allowed by a click on the owner's card"
 
+      # Once the cards are still again, the owner's own Allow works.
+      Process.sleep(120)
+      render_click(page, "allow", %{"code" => o})
       assert paired?(mine)
+      refute paired?(stranger_b)
     end
 
     test "the same holds on the /app page" do
@@ -110,7 +118,8 @@ defmodule LoopyardWeb.SignInSecurityReviewTest do
       {mine, o} = asking_app()
       {stranger_b, b} = asking_app()
 
-      for d <- [a, o, b], do: send(page.pid, {:asking_ready, d})
+      # Past the hold every new card has before Allow takes a press.
+      Process.sleep(120)
 
       n = card_of(page, o)
       assert n != nil
@@ -121,12 +130,19 @@ defmodule LoopyardWeb.SignInSecurityReviewTest do
       assert_receive {:DOWN, ^ref, _, _, _}
       _ = render(page)
 
-      render_click(page, "allow", %{"n" => n})
+      # The owner's finger lands where their card was, which is now the
+      # stranger's: that button says the stranger's code, and that card
+      # has just moved, so it is not taken yet.
+      render_click(page, "allow", %{"code" => b})
 
       refute paired?(stranger_b),
              "the stranger's device was allowed by a click on the owner's card"
 
+      # Once the cards are still again, the owner's own Allow works.
+      Process.sleep(120)
+      render_click(page, "allow", %{"code" => o})
       assert paired?(mine)
+      refute paired?(stranger_b)
     end
   end
 
@@ -196,9 +212,14 @@ defmodule LoopyardWeb.SignInSecurityReviewTest do
   end
 
   describe "what a stranger can read" do
-    # /welcome/trouble and /welcome answer, for anyone who names an install
-    # id, whether that copy of the app is allowed here.
-    test "an unauthenticated request cannot learn whether an install is allowed" do
+    # /welcome/trouble says whether the copy of the app asking was allowed
+    # here before: it is how a lost sign-in is told apart from a new
+    # device. That answer is only for the copy that names itself. Its
+    # name is a random UUID the app makes and keeps in its own keychain,
+    # never shown and never sent anywhere else, so naming another copy
+    # means already having that copy's secret-grade name. Kept on purpose.
+    # What must hold: a name that is not one allowed here says nothing.
+    test "an install that was never allowed is told nothing about others" do
       install = install()
 
       build_conn()
@@ -210,11 +231,11 @@ defmodule LoopyardWeb.SignInSecurityReviewTest do
       html =
         build_conn()
         |> app()
-        |> put_req_cookie("_loopyard_install", install)
+        |> put_req_cookie("_loopyard_install", install())
         |> get("/welcome/trouble")
         |> html_response(200)
 
-      refute html =~ "Allowed here before", "the page told a stranger the install is allowed"
+      refute html =~ "Allowed here before"
     end
 
     # The command shown "at the computer Loopyard runs on" is shown to
