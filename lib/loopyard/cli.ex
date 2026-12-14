@@ -57,7 +57,8 @@ defmodule Loopyard.CLI do
                       started with until it starts again (server stop --agents).
       --ports FROM-TO where Loopyard gives each dev server an agent registers
                       a port of its own (default 4100-4199), on the address
-                      it listens on. They are as open as Loopyard itself.
+                      it listens on. Only people signed in to Loopyard, and
+                      browsers they open one in from it, get in.
       --url URL       the address people open Loopyard at, when something in
                       front of it (a proxy that speaks https for it) gives it
                       a different one than it listens on, such as

@@ -463,9 +463,6 @@ defmodule Loopyard.Ports.Door do
   @doc "The head of the request Loopyard's own look at a port sends."
   def probe_request, do: "GET / HTTP/1.1\r\nHost: localhost\r\n#{@probe}: #{probe()}\r\n\r\n"
 
-  @doc "Whether a request carries the session of a device that is signed in."
-  def signed_in?(request), do: who(request, nil) != nil
-
   @doc """
   What lets a request in to the port at `listen`, or nil: Loopyard's own
   look (`:probe`), a grant to this port (`{:grant, expires_at}`), the port

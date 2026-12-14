@@ -140,6 +140,9 @@ defmodule LoopyardWeb.Router do
 
     get "/agents/:id/artifacts/:sha", ArtifactController, :show
     get "/agents/:id/items/:item/raw", ItemController, :raw
+    # The port at `listen` in a browser of the person's own: a redirect to
+    # it with a ticket, for the app's own view of a port to hand on.
+    get "/ports/:listen/browser", PortController, :browser
   end
 
   scope "/" do

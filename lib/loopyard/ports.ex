@@ -126,12 +126,12 @@ defmodule Loopyard.Ports do
   @doc """
   The address that opens the port at `listen` in a system browser for the
   person `person_id`: `browser/2`'s, with a ticket (`Grants.ticket/4`),
-  good once, for a few minutes from `now`.
+  good once, for a few minutes from `now`, which lands on `to`.
   """
-  def browser_link(host, listen, person_id, now \\ nil) do
+  def browser_link(host, listen, person_id, now \\ nil, to \\ "/") do
     with {url, _cert} <- browser(host, listen),
          ticket when is_binary(ticket) <-
-           Grants.ticket(listen, person_id, "/", if(now, do: [now: now], else: [])) do
+           Grants.ticket(listen, person_id, to, if(now, do: [now: now], else: [])) do
       url <> Grants.path() <> "?ticket=" <> ticket
     end
   end

@@ -435,4 +435,39 @@ defmodule Loopyard.PortGrantsTest do
     :persistent_term.put({Loopyard.Remote, :browsers}, false)
     assert Ports.browser("10.0.0.9", listen) == {"https://10.0.0.9:#{listen}", :own_key}
   end
+
+  test "the app's own view of a port asks for a browser link, signed in; nobody else gets one",
+       %{proc: proc} do
+    {_listener, port} = server()
+    listen = register(proc, port, "web").listen
+
+    conn =
+      Phoenix.ConnTest.build_conn()
+      |> Loopyard.TestSession.conn()
+      |> Phoenix.ConnTest.dispatch(LoopyardWeb.Endpoint, :get, "/ports/#{listen}/browser",
+        to: "/docs/orders"
+      )
+
+    at = Phoenix.ConnTest.redirected_to(conn, 302)
+    prefix = "https://www.example.com:#{listen}/.loopyard/open?ticket="
+    assert String.starts_with?(at, prefix)
+
+    assert {:ok, _, "/docs/orders", _} =
+             Grants.redeem(String.replace_prefix(at, prefix, ""), listen)
+
+    # Not signed in: the way in to Loopyard, and no ticket.
+    conn =
+      Phoenix.ConnTest.build_conn()
+      |> Phoenix.ConnTest.dispatch(LoopyardWeb.Endpoint, :get, "/ports/#{listen}/browser")
+
+    refute Phoenix.ConnTest.redirected_to(conn, 302) =~ "ticket"
+
+    # A port that is not served: nothing.
+    conn =
+      Phoenix.ConnTest.build_conn()
+      |> Loopyard.TestSession.conn()
+      |> Phoenix.ConnTest.dispatch(LoopyardWeb.Endpoint, :get, "/ports/1/browser")
+
+    assert conn.status == 404
+  end
 end

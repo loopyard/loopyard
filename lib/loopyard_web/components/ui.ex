@@ -138,7 +138,7 @@ defmodule LoopyardWeb.UI do
         </button>
       </div>
       <p :if={@public_until} class={["text-meta", tone_class(:live)]}>
-        Anyone with the link can open it. That ends {LoopyardWeb.UI.Words.until(@public_until)}.
+        Anyone with the link can open it, for {ends_in(@public_until)} more.
       </p>
       <p :if={@cert == :own_key} class={["text-meta", quiet_class()]}>
         Your browser will warn about this address: its certificate is this server's own, which
@@ -146,6 +146,15 @@ defmodule LoopyardWeb.UI do
       </p>
     </div>
     """
+  end
+
+  # How long something that lasts a day has left: "a day" until it is
+  # plainly less, then hours and minutes.
+  defp ends_in(until) do
+    case until - System.os_time(:second) do
+      s when s > 23 * 3_600 -> "a day"
+      s -> LoopyardWeb.UI.Words.lasting(s)
+    end
   end
 
   attr :name, :string, required: true
