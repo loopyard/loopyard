@@ -18,8 +18,10 @@ defmodule Loopyard.Wire.Contract do
   @text {:string, max: 65_536}
   @path {:string, max: 4_096}
   # Lines in and out are a process's own: a line of stream-json can hold a
-  # picture, so they are allowed most of a frame.
-  @line {:binary, max: 33_554_432}
+  # picture, and a message in can carry attached files inline, so they are
+  # allowed what a WebSocket frame is (96 MB), as over the WebSocket. Both
+  # sides' `max_frame:` leave room for the envelope.
+  @line {:binary, max: 96_000_000}
   @port {:integer, min: 0, max: 65_535}
   @conn :integer
 

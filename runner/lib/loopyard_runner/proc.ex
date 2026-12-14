@@ -376,22 +376,34 @@ defmodule LoopyardRunner.Proc do
 
   defp trim(state), do: state
 
-  defp too_long,
+  @doc "What stands for a line too long to send."
+  def too_long,
     do:
       ~s({"type":"loopyard","subtype":"line_dropped","reason":"line exceeded #{@max_line} bytes"})
 
-  defp stderr_tail(path) do
+  # Text, as the mothership shows it: the last 4,000 bytes, starting on a
+  # character, with anything that is not UTF-8 replaced.
+  @doc false
+  def stderr_tail(path) do
     case File.read(path) do
       {:ok, data} when byte_size(data) > 4_000 ->
-        binary_part(data, byte_size(data) - 4_000, 4_000)
+        data |> binary_part(byte_size(data) - 4_000, 4_000) |> whole_char() |> text()
 
       {:ok, data} ->
-        data
+        text(data)
 
       _ ->
         ""
     end
   end
+
+  # Up to three bytes that continue a character cut in two.
+  defp whole_char(<<0b10::2, _::6, rest::binary>> = data) when byte_size(data) > 4_000 - 3,
+    do: whole_char(rest)
+
+  defp whole_char(data), do: data
+
+  defp text(data), do: String.replace_invalid(data, "?")
 
   # A folder that is not there yet is a new project: it is made.
   defp folder(cwd) do

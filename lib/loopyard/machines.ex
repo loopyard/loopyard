@@ -156,6 +156,27 @@ defmodule Loopyard.Machines do
 
   def local_token_file, do: Loopyard.path(["machines", "local.token"])
 
+  @doc """
+  The local machine's join token, as its runner reads it from
+  `local_token_file/0`. A file that is gone or too short to be one (a home
+  restored without it, a write cut short) is replaced by a new token, so
+  the local runner can always be let in.
+  """
+  def local_token do
+    machine = local()
+
+    case File.read(local_token_file()) do
+      {:ok, token} when byte_size(token) >= 32 ->
+        token
+
+      _ ->
+        token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+        Store.put(%{machine | token_hash: hash(token)})
+        Loopyard.write_private!(local_token_file(), token)
+        token
+    end
+  end
+
   defp save(id, name, local) do
     token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 

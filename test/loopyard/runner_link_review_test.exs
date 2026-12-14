@@ -133,7 +133,6 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # `String.replace_invalid/2` it in `Proc.stderr_tail/1`. Audit every
   # `@text`/`:string` the runner fills from bytes it did not make
   # (`start_failed`'s reason too).
-  @tag :red
   test "an agent whose process ends with a stderr tail starting mid-character is told", ctx do
     runner!(ctx)
     dir = Path.join(System.tmp_dir!(), "review-#{System.unique_integer([:positive])}")
@@ -190,7 +189,6 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # close); and pin the version in the contract
   # (`use Hermetic.Contract, pins: [wire: 3]`) so a bump refuses at the
   # handshake.
-  @tag :red
   test "a runner speaking another wire version is turned away, as over the WebSocket", ctx do
     peer = dial(ctx)
     old = Wire.version() - 1
@@ -212,7 +210,6 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # Fix: on hello, check `Hermetic.info(peer).shared` is `:all` (or holds
   # every message the runner must send); if not, treat it as an outdated
   # runner (turned_away + LocalRunner.outdated + close).
-  @tag :red
   test "a runner whose contract has diverged is not attached", ctx do
     peer = dial(ctx, DivergedContract, DivergedRouter)
     assert {:error, :not_shared} = Hermetic.cast(peer, {:output, "p", 1, "x", 0})
@@ -234,7 +231,6 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # Severity: LOW.
   # Fix: keep `attached?` in `peer.assigns` (Hermetic assigns, or a
   # process-dictionary flag in the inbox) and drop terms until hello attached.
-  @tag :red
   test "nothing from a runner that has not said hello is acted on", ctx do
     watch({RunnerLink, :deliver, 2})
     peer = dial(ctx)
@@ -259,7 +255,6 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # can make (and `max_frame` with it), or cap inline attachments per
   # message below 32 MB in `Attachments.fit`; and have the bridge tell the
   # agent when a cast is refused rather than only logging.
-  @tag :red
   test "a message with attachments of 35 MB reaches the runner, as over the WebSocket", ctx do
     runner!(ctx)
     watch({LoopyardRunner.Link, :arrived, 2})
@@ -281,7 +276,6 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # Severity: LOW.
   # Fix: make the runner's @max_line and the contract's @line the same
   # number (and below max_frame with room for the envelope).
-  @tag :red
   test "a 40 MB line is delivered or replaced by the marker, never lost", ctx do
     runner!(ctx)
     watch({RunnerLink, :deliver, 2})
@@ -306,7 +300,6 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # Fix: when the file is missing or short, give the local machine a new
   # token (as `Machines.local/0` does for a new one) and write the file,
   # or start without the listener and say why, rather than crash.
-  @tag :red
   test "a missing local token file does not stop the link from starting", ctx do
     file = Machines.local_token_file()
     token = ctx.link[:token]
@@ -316,7 +309,6 @@ defmodule Loopyard.RunnerLinkReviewTest do
     assert {:ok, _} = start_supervised(RunnerLink)
   end
 
-  @tag :red
   test "an empty local token file does not stop the link from starting", ctx do
     file = Machines.local_token_file()
     token = ctx.link[:token]
@@ -339,7 +331,6 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # Fix: keep the socket at a short path that does not depend on the home
   # (a 0700 folder under /tmp or $XDG_RUNTIME_DIR named by a hash of the
   # home), or check the length and say so.
-  @tag :red
   test "a home with a long path does not stop the link from starting", ctx do
     home = Loopyard.home()
     on_exit(fn -> Application.put_env(:loopyard, :home, home) end)
@@ -367,7 +358,6 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # Fix: handle `{:hermetic, peer, :replaced}` in the runner's Link: mark it
   # down, and dial again later (a fresh Hermetic.connect, with backoff), as
   # the WebSocket path does.
-  @tag :red
   test "a runner whose connection was replaced comes back when the other goes", ctx do
     runner!(ctx)
     runner_peer = :sys.get_state(LoopyardRunner.Link).peer

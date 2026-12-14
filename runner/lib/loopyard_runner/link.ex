@@ -40,8 +40,8 @@ defmodule LoopyardRunner.Link do
   @backoff_max 10_000
   # A link that has held this long is taken to be a good one.
   @steady_ms 10_000
-  # A file a person attached is one message (up to 40 MB) over the socket.
-  @max_frame 67_108_864
+  # The largest line (`Loopyard.Wire.Contract`, 96 MB) and its envelope.
+  @max_frame 100_663_296
 
   def start_link(opts) do
     {name, opts} = Keyword.pop(opts, :name, __MODULE__)
@@ -111,7 +111,31 @@ defmodule LoopyardRunner.Link do
     {:noreply, %{state | up: false}}
   end
 
+  # Another client came in as this machine, and Hermetic gave it this
+  # runner's place; that connection is over and is not made again. This one
+  # stays away for a while, then dials afresh: when the other has gone, it
+  # is back.
+  def handle_info({:hermetic, peer, :replaced}, %{peer: peer} = state) do
+    Logger.warning(
+      "runner: another runner attached as #{state.machine}; trying again in #{div(@backoff_max, 1000)} s"
+    )
+
+    if state.up, do: Ports.link_down()
+    Process.send_after(self(), {:redial, peer}, @backoff_max)
+    {:noreply, %{state | up: false}}
+  end
+
   def handle_info({:hermetic, _peer, _status}, state), do: {:noreply, state}
+
+  # The replaced connection is kept until now, so what it says of itself
+  # (`Hermetic.info/1`) is true while this waits.
+  def handle_info({:redial, peer}, %{peer: peer} = state) do
+    Process.unlink(peer)
+    Process.exit(peer, :shutdown)
+    {:noreply, dial(%{state | peer: nil})}
+  end
+
+  def handle_info({:redial, _peer}, state), do: {:noreply, state}
 
   def handle_info(:connect, %{conn: nil} = state), do: {:noreply, connect(state)}
   def handle_info(:connect, state), do: {:noreply, state}
@@ -355,12 +379,22 @@ defmodule LoopyardRunner.Link do
   defp send_term(%{peer: peer, up: up} = state, term) when peer != nil do
     with true <- up, {:error, reason} <- Hermetic.cast(peer, term) do
       Logger.warning("runner: could not send #{elem(term, 0)}: #{inspect(reason)}")
+      instead(state, term)
     end
 
     state
   end
 
   defp send_term(state, term), do: send_frame(state, {:binary, Wire.encode(term)})
+
+  # A line the link would not take is replaced by the marker a process uses
+  # for one too long to keep, so the gap is said, not silent.
+  defp instead(state, {:output, id, seq, _line}) do
+    with {:error, reason} <- Hermetic.cast(state.peer, {:output, id, seq, Proc.too_long()}),
+         do: Logger.warning("runner: could not send output: #{inspect(reason)}")
+  end
+
+  defp instead(_state, _term), do: :ok
 
   defp send_frame(%{ws: nil} = state, _frame), do: state
 

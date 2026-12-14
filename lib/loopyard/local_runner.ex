@@ -81,6 +81,11 @@ defmodule Loopyard.LocalRunner do
     {:noreply, %{state | unattached_since: nil}}
   end
 
+  # Without the runner link (a home too long for a socket file), the
+  # runner reaches this server over the WebSocket like any other.
+  defp socket,
+    do: if(Loopyard.RunnerLink.listening?(), do: ["--socket", Loopyard.RunnerLink.path()], else: [])
+
   defp launch do
     machine = Machines.local()
     log = Loopyard.path("runner.log")
@@ -90,13 +95,11 @@ defmodule Loopyard.LocalRunner do
       "http://127.0.0.1:#{Application.fetch_env!(:loopyard, :port)}",
       "--token-file",
       Machines.local_token_file(),
-      "--socket",
-      Loopyard.RunnerLink.path(),
       "--name",
       machine.name,
       "--home",
       Loopyard.path("runner")
-      | Enum.flat_map(paths(), &["--path", &1])
+      | socket() ++ Enum.flat_map(paths(), &["--path", &1])
     ]
 
     with {:ok, command, opts} <- command(flags) do

@@ -14,7 +14,7 @@ defmodule LoopyardRunner.Procs do
   def start(id, spec, opts \\ []) do
     case Roots.check(Keyword.get(opts, :roots, LoopyardRunner.roots()), spec.cwd) do
       :ok -> launch(id, spec, opts)
-      {:error, reason} -> {:start_failed, id, reason}
+      {:error, reason} -> failed(id, reason)
     end
   end
 
@@ -22,10 +22,17 @@ defmodule LoopyardRunner.Procs do
     case DynamicSupervisor.start_child(LoopyardRunner.ProcSupervisor, {Proc, {id, spec, opts}}) do
       {:ok, pid} -> started(id, pid)
       {:error, {:already_started, pid}} -> started(id, pid)
-      {:error, {:shutdown, {:start_failed, reason}}} -> {:start_failed, id, reason}
-      {:error, reason} -> {:start_failed, id, inspect(reason)}
+      {:error, {:shutdown, {:start_failed, reason}}} -> failed(id, reason)
+      {:error, reason} -> failed(id, inspect(reason))
     end
   end
+
+  # Said as text: a reason can hold bytes from the system (a path, an
+  # error) that are not UTF-8, and the link carries only text here.
+  defp failed(id, reason) when is_binary(reason),
+    do: {:start_failed, id, reason |> String.replace_invalid("?") |> String.slice(0, 8_000)}
+
+  defp failed(id, reason), do: failed(id, inspect(reason))
 
   defp started(id, pid) do
     case Proc.row(pid) do
