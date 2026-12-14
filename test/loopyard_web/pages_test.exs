@@ -115,7 +115,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, view, html} = live(conn, "/agents/#{agent.id}")
     refute html =~ "Stop the process"
     # With no process up, the way there is in its settings.
-    view |> element("header button[phx-click=panel]") |> render_click()
+    assert has_element?(view, "header button[popovertarget=panel]")
     assert has_element?(view, ~s|#panel a[href="/agents/#{agent.id}/process"]|)
 
     {:ok, process, html} = live(conn, "/agents/#{agent.id}/process")
@@ -158,7 +158,7 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(home, "#home-empty h2", "No agents yet")
     assert has_element?(home, ~s|#home-empty a[href="/agents/new"][data-shell="sheet"]|)
 
-    {:ok, fleet, _html} = live(conn, "/inference")
+    {:ok, fleet, _html} = live(conn, "/activity")
     assert has_element?(fleet, ~s|#fleet-empty a[href="/agents/new"]|)
   end
 
@@ -168,8 +168,8 @@ defmodule LoopyardWeb.PagesTest do
     for {path, expected} <- [
           {"/", "billing"},
           {"/agents/new", "Create agent"},
-          {"/inference", "billing"},
-          {"/accounts", ctx.a.name},
+          {"/activity", "billing"},
+          {"/inference", ctx.a.name},
           {"/machines", ctx.machine.name},
           {"/ports", "Ports"}
         ] do
@@ -185,8 +185,8 @@ defmodule LoopyardWeb.PagesTest do
 
     # A large card for each part of the fleet, the whole card the way in.
     for {card, to} <- [
-          {"card-activity", "/inference"},
-          {"card-inference", "/accounts"},
+          {"card-activity", "/activity"},
+          {"card-inference", "/inference"},
           {"card-machines", "/machines"},
           {"card-reach", "/remote"}
         ] do
@@ -202,7 +202,7 @@ defmodule LoopyardWeb.PagesTest do
            |> then(&(:binary.match(&1, "card-inference") < :binary.match(&1, "card-activity")))
 
     for {section, to} <- [
-          {"home-agents", "/inference"},
+          {"home-agents", "/activity"},
           {"home-devices", "/devices"},
           {"home-people", "/people"}
         ] do
@@ -224,18 +224,39 @@ defmodule LoopyardWeb.PagesTest do
     # The agents are the last day's work, not a list of them: none yet.
     assert has_element?(home, "#home-agents", "Quiet for the last 24 hours")
     refute has_element?(home, ~s|#home-agents a[href="/agents/#{agent.id}"]|)
-    assert has_element?(home, ~s|#home-devices a[href="/devices/new"]|)
+
+    # The way on from the line of devices: with only this one, adding the
+    # next; with more, all of them.
+    assert has_element?(
+             home,
+             ~s|#home-devices a#home-devices-add[href="/devices/new"], #home-devices a#home-devices-all[href="/devices"]|
+           )
   end
 
-  test "each account is a row to scan: its week as a ring, then the agents on it, each opening its conversation",
+  test "the accounts: the week used and the inference drawn on top, then each account a row with its bar",
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "billing"})
-    {:ok, accounts, _html} = live(conn, "/accounts")
+    {:ok, accounts, _html} = live(conn, "/inference")
+
+    # The same figure as the badge atop the column.
+    figure = LoopyardWeb.UI.Display.week_used(Loopyard.Accounts.list()) || "Not read yet"
+    assert has_element?(accounts, "#accounts-week-title", figure)
+    assert has_element?(accounts, "#accounts-week [data-week-chart]")
+    refute has_element?(accounts, "#week-ahead")
 
     row = "#account-#{agent.account_id}"
-    assert has_element?(accounts, ~s|#{row} [role="meter"]|)
+
+    # Each account: its ring, its figures and its own fourteen days; its
+    # agents are on its own page, not listed here.
     assert has_element?(accounts, ~s|#{row} a[href="/accounts/#{agent.account_id}"]|)
-    assert has_element?(accounts, ~s|#{row} a[href="/agents/#{agent.id}"]|, "billing")
+    assert has_element?(accounts, ~s|#{row} [role="meter"]|)
+    assert has_element?(accounts, ~s|#{row} [data-week-chart]|)
+    assert has_element?(accounts, row, "agent")
+    refute has_element?(accounts, ~s|#{row} a[href="/agents/#{agent.id}"]|)
+
+    # It is the page Home's "Inference this week" opens, and says so.
+    assert page_title(accounts) =~ "Inference"
+    assert has_element?(accounts, "#accounts-week", "Inference this week")
   end
 
   test "a machine whose disk is filling says so on Home's card and atop the column",
@@ -332,7 +353,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, home, _html} = live(conn, "/")
     assert has_element?(home, tab)
     assert home |> render() |> String.split("data-shell-tab=") |> length() == 2
-    {:ok, fleet, _html} = live(conn, "/inference")
+    {:ok, fleet, _html} = live(conn, "/activity")
     assert has_element?(fleet, tab)
     {:ok, chat, _html} = live(conn, "/agents/#{agent.id}")
     assert has_element?(chat, tab)
@@ -352,26 +373,27 @@ defmodule LoopyardWeb.PagesTest do
     # The settings: a phone's way to the places, each pushed.
     {:ok, settings, _html} = live(conn, "/settings")
 
-    for place <- ~w(/inference /accounts /machines /ports) do
+    for place <- ~w(/activity /inference /machines /ports) do
       assert has_element?(settings, ~s|main a[href="#{place}"][data-shell="push"]|)
     end
 
-    assert has_element?(settings, ~s|main a[href="/inference"]|, "All quiet")
+    assert has_element?(settings, ~s|main a[href="/activity"]|, "All quiet")
 
     # A page of places is titled as the page is, with the column of agents
     # beside it as beside an agent: without it Home was a dead end.
-    assert has_element?(fleet, ~s|header[data-shell-title="Inference"]|)
+    assert has_element?(fleet, ~s|header[data-shell-title="Agents"]|)
     assert has_element?(fleet, "aside[data-shell-sidebar]")
     # Home's places are tabs across the page, the one in force marked.
     assert has_element?(
              fleet,
-             ~s|nav[aria-label="Home"] a[href="/inference"][aria-current="page"]|
+             ~s|nav[aria-label="Home"] a[href="/activity"][aria-current="page"]|
            )
 
-    assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/accounts"]|)
+    assert has_element?(fleet, ~s|nav[aria-label="Home"] a[href="/inference"]|, "Inference")
 
     # Every page's title says what its heading says, and the tab that opens it.
-    assert page_title(fleet) =~ "Inference"
+    assert page_title(fleet) =~ "Agents"
+    assert has_element?(settings, ~s|main a[href="/activity"]|, "Agents")
     assert has_element?(settings, ~s|main a[href="/inference"]|, "Inference")
     {:ok, adding, _html} = live(conn, "/machines/new")
     assert page_title(adding) == "Add a machine"
@@ -396,9 +418,13 @@ defmodule LoopyardWeb.PagesTest do
              bar <> ~s| button[data-shell-item="action"][data-shell-icon="gear"]|
            )
 
-    render_click(view, "panel")
-    assert has_element?(view, ~s|button[data-shell-item="action"][data-shell-label="Done"]|)
-    refute has_element?(view, ~s|button[data-shell-item="action"][data-shell-icon]|)
+    # The gear opens the settings over the conversation, which stays put: a
+    # popover, not a page in its place, so it is the gear always.
+    assert has_element?(view, ~s|button[data-shell-item="action"][popovertarget="panel"]|)
+    assert has_element?(view, "#panel[popover]")
+    assert has_element?(view, "#conversation")
+    # Not in the bar, which the app does not draw: the app's own gear opens it.
+    refute has_element?(view, "[data-shell-chrome] #panel")
 
     # The name is only a name: the agents are to the left, not under it.
     refute has_element?(view, "[data-shell-menu]")
@@ -513,7 +539,6 @@ defmodule LoopyardWeb.PagesTest do
     agent = agent(ctx, %{"name" => "loose"})
     {:ok, view, _html} = live(conn, "/agents/#{agent.id}")
 
-    view |> element("#column-settings") |> render_click()
     view |> element("#setting-group-panel") |> render_click()
     assert has_element?(view, ~s|#groups-panel button[name="group"][value="shop"]|)
     view |> form("#groups-panel") |> render_submit(%{"group" => "shop"})
@@ -533,7 +558,7 @@ defmodule LoopyardWeb.PagesTest do
   test "the ports page says how ports get there, then lists one that opens it; so does its agent's page",
        %{conn: conn} = ctx do
     {:ok, view, html} = live(conn, "/ports")
-    # Shown, not told: the tile one becomes, and a line.
+    # Shown, not told: what one becomes, and a line.
     assert html =~ "No ports open yet" and html =~ "dev server shows up here"
     assert has_element?(view, "#ports-empty", "npm run dev")
     assert has_element?(view, ~s|a[href="/ports"]|)
@@ -558,13 +583,34 @@ defmodule LoopyardWeb.PagesTest do
     [%{listen: listen}] = Loopyard.Ports.list()
     html = render(view)
     refute html =~ "An agent registers a dev server it starts"
-    # The tile opens the port's own page.
+    # Its name opens the port's own page.
     assert has_element?(view, ~s|#port-#{listen} a[href="/ports/#{listen}"]|)
 
     assert has_element?(view, ~s|#port-#{listen} a[href="/agents/#{agent.id}"]|, "shop")
     assert has_element?(view, ~s|#port-#{listen} a[href="/machines/#{ctx.machine.id}"]|)
     assert html =~ "beam.smp"
-    assert html =~ "Attached"
+    # A port that can be reached is quiet: no colour, no "Offline".
+    refute html =~ "Unreachable" or html =~ "Offline"
+    # It shows where it opens, at the host the page was reached at, but
+    # that address is no link: alone it opens nothing.
+    assert has_element?(view, ~s|#port-#{listen}|, "www.example.com:#{listen}")
+    refute has_element?(view, ~s|#port-#{listen} a[href="https://www.example.com:#{listen}/"]|)
+
+    # And opens in a browser of the person's own: a link the app hands to
+    # the system's browser, with a ticket in it, and the plain address to
+    # copy, with none. That browser will warn about the certificate here.
+    assert has_element?(
+             view,
+             ~s|#port-#{listen}-browser-open[data-shell="external"][href^="https://www.example.com:#{listen}/.loopyard/open?ticket="]|,
+             "Open in browser"
+           )
+
+    assert has_element?(
+             view,
+             ~s|#port-#{listen}-browser-copy[data-text="https://www.example.com:#{listen}"]|
+           )
+
+    assert html =~ "Your browser will warn about this address"
 
     # Its own page: what it is, a way to open it on the host the page was
     # reached at, and whether anything answers, found by connecting through.
@@ -573,8 +619,27 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(
              one,
-             ~s|a#open[href="https://www.example.com:#{listen}/"][target="_blank"]|
+             ~s|a#open[href^="https://www.example.com:#{listen}/.loopyard/open?ticket="][target="_blank"]|
            )
+
+    # Open to anyone with the link, for a day, said while it is; then not.
+    one |> element("#anyone-on") |> render_click()
+    assert render(one) =~ "Anyone with the link can open it"
+    assert Loopyard.Ports.Grants.public?(listen)
+    one |> element("#anyone-off") |> render_click()
+    refute Loopyard.Ports.Grants.public?(listen)
+    refute render(one) =~ "Anyone with the link can open it"
+
+    # Stopping sharing ends the links already given.
+    {:ok, ticket} =
+      one
+      |> element("#browser-open")
+      |> render()
+      |> then(&Regex.run(~r/ticket=([^"&]+)/, &1, capture: :all_but_first))
+      |> then(&{:ok, hd(&1)})
+
+    one |> element("#stop-sharing") |> render_click()
+    assert {:error, :elsewhere} = Loopyard.Ports.Grants.redeem(ticket, listen)
 
     assert has_element?(one, ~s|#port a[href="/agents/#{agent.id}"]|, "shop")
     shows(one, "Answering")
@@ -602,8 +667,14 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(
              page,
-             ~s|#side-ports a[href="https://www.example.com:#{listen}/"]|,
+             ~s|#side-ports a[href^="https://www.example.com:#{listen}/.loopyard/open?ticket="]|,
              "Rails app"
+           )
+
+    assert has_element?(
+             page,
+             ~s|#side-ports a[data-shell="external"][href*=":#{listen}/.loopyard/open?ticket="]|,
+             "Open in browser"
            )
 
     # It goes when its agent's process does.
@@ -732,7 +803,7 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "Press again to remove"
     assert Accounts.get(account.id)
     view |> element("button[phx-click=remove]") |> render_click()
-    assert_redirect(view, "/accounts")
+    assert_redirect(view, "/inference")
     refute Accounts.get(account.id)
   end
 
@@ -848,15 +919,17 @@ defmodule LoopyardWeb.PagesTest do
     say(view, "hello from the page")
     shows(view, "hello from the page")
 
-    # The other agents are down the left, this one marked; a tool's input and
-    # output are folded until the owner says to always show them.
+    # The other agents are down the left, this one marked; a run of steps is
+    # one line until the owner says to show every step, which is this
+    # agent's own choice: kept with it, and no other agent's.
     assert has_element?(view, ~s(nav[aria-label=Agents] a[aria-current=page]), name)
-    refute has_element?(view, "#items details[open]")
-    view |> element("#column-settings") |> render_click()
+    refute has_element?(view, "#items [data-step-head]")
+    refute Agents.get(id).every_step
     view |> element("#setting-tools-panel") |> render_click()
     view |> form("#open-tools-panel", %{open: "true"}) |> render_change()
-    assert Loopyard.Settings.get("open_tools") == true
-    on_exit(fn -> Loopyard.Settings.put("open_tools", false) end)
+    assert Agents.get(id).every_step
+    assert Loopyard.Settings.get("open_tools") == nil
+    refute Enum.any?(Agents.list(), &(&1.id != id and &1.every_step))
     shows(view, "echo: token sk-ant-tok-a-")
     shows(view, ctx.a.name)
 
@@ -878,45 +951,71 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "Read 1 file" and html =~ ~s(<img src="/agents/#{agent.id}/artifacts/)
     refute has_element?(view, "#items details")
     refute has_element?(view, "#detail")
+    refute has_element?(view, "#items [data-step-head]")
+
+    # Told to show every step from another page of the agent (the app's
+    # details are one), this page draws each: a line saying what it was,
+    # drawn as its own window draws it, with no card around it. Told back,
+    # the run is one line again.
+    Agents.set_every_step(agent.id, true)
+    assert render(view) =~ "data-step-head"
+    assert has_element?(view, "#items [data-step-head]", "Read")
+    refute has_element?(view, "#items details[open]")
+    Agents.set_every_step(agent.id, false)
+    html = render(view)
+    assert html =~ "Read 1 file"
+    refute html =~ "data-step-head"
 
     # The line leads to the turn: the message that began it and every step.
     [path] = Regex.run(~r|/agents/#{agent.id}/turns/[A-Za-z0-9_-]+|, html)
-    # In the app it opens as a sheet, whose bar says what the row is and closes it.
-    assert has_element?(view, ~s(#items a[href="#{path}"][data-shell="window"]))
-    # On its own page its link goes to the system's share sheet.
-    {:ok, turn, _html} = live(conn, path)
-
+    # It opens in a window of its own: the app's window (a sheet on a phone
+    # or an iPad), a browser's tab. Every way out to one wears the same sign.
     assert has_element?(
-             turn,
+             view,
+             ~s(#items a[href="#{path}"][data-shell="window"][target="_blank"][data-popout] svg)
+           )
+
+    {:ok, direct, _html} = live(conn, path)
+
+    # A page of the turn alone, written out like a programming book: what
+    # was asked, each step drawn whole (no card, nothing folded), what
+    # Claude said. No column beside it in a browser either: it stands in a
+    # tab of its own, with the way back to the agent.
+    assert has_element?(direct, "#turn [data-kind=user]", "shot please")
+    assert has_element?(direct, "#turn [data-kind=tool]", "shot.png")
+    refute has_element?(direct, "#turn details")
+    assert has_element?(direct, "#turn [data-kind=text]", "here is the screenshot")
+    refute has_element?(direct, "[data-shell-sidebar]")
+    refute has_element?(direct, "#composer")
+    assert has_element?(direct, ~s(a[data-shell-item="back"][href="/agents/#{agent.id}"]))
+    refute has_element?(direct, "[data-shell-present]")
+    assert page_title(direct) =~ "shot please"
+
+    # It opens on its end and keeps to it, as the conversation does, and
+    # scrolled away a button leads back down.
+    assert has_element?(direct, ~s(#conversation[phx-hook="Scroll"] #turn))
+    assert has_element?(direct, ".to-latest button[data-bottom] [data-fresh-label]", "New")
+
+    # On its own page its link goes to the system's share sheet.
+    assert has_element?(
+             direct,
              ~s(button[phx-hook="ShareLink"][data-url^="http://www.example.com/agents/#{agent.id}/turns/"])
            )
 
-    view |> element(~s(#items a[href="#{path}"])) |> render_click()
-    assert_patch(view, path)
+    # In the app: a window of its own (or a sheet, which each of its pages
+    # declares), with no column, no way back (the window closes, the sheet
+    # is put away), and Share and Open in browser in its toolbar.
+    app_turn =
+      build_conn()
+      |> Loopyard.TestSession.conn()
+      |> put_req_header("user-agent", "Mozilla/5.0 LoopyardShell/25")
 
-    assert has_element?(
-             view,
-             ~s([data-shell-present="sheet"] [data-shell-title]),
-             "What happened"
-           )
-
-    assert has_element?(view, ~s(#close-turn[data-shell="dismiss"]))
-    assert has_element?(view, "#turn [data-kind=user]", "shot please")
-    assert has_element?(view, "#turn [data-kind=tool] details", "Read")
-    assert has_element?(view, "#turn [data-kind=text]", "here is the screenshot")
-    # It is a page of that turn alone: nothing to swipe or step through.
-    assert has_element?(view, ~s(#look section[data-slide="turn"] #turn))
-    refute has_element?(view, "[data-look-step]")
-
-    # Opened at its address it is the same, and it closes back to the agent.
-    {:ok, direct, _html} = live(conn, path)
-    assert has_element?(direct, "#turn [data-kind=tool] details", "Read")
-    # A finished turn is tailed only while its agent works: it opens at its start.
-    assert has_element?(direct, ~s(#look section[data-slide="turn"][phx-hook="Tail"]))
-    refute has_element?(direct, ~s(#look section[data-live]))
-    direct |> element("#close-turn") |> render_click()
-    assert_patch(direct, ~p"/agents/#{agent.id}")
-    refute has_element?(direct, "#detail")
+    {:ok, in_app, _html} = live(app_turn, path)
+    assert has_element?(in_app, ~s([data-shell-present="sheet"] #turn))
+    refute has_element?(in_app, "[data-shell-sidebar]")
+    refute has_element?(in_app, ~s([data-shell-item="back"]))
+    assert has_element?(in_app, ~s(button[hidden][data-shell-item="share"][phx-hook="ShareLink"]))
+    assert has_element?(in_app, ~s(a[hidden][data-shell-item="browser"][data-shell="external"]))
 
     # In a browser a picture is a link to the picture file, as any web page
     # links an image: the browser shows it, and Back is back. No viewer of
@@ -928,8 +1027,8 @@ defmodule LoopyardWeb.PagesTest do
     # Each picture keeps an id of its own, so the steps that follow it patch
     # around it rather than putting a fresh one in that loads again.
     assert has_element?(direct, ~s|[id$="-pictures"] a[id$="-#{sha}"][href="#{file}"]|)
-    assert has_element?(direct, ~s(#items a[href="#{file}"] img))
-    refute has_element?(direct, ~s(#items a[href="#{picture}"]))
+    assert has_element?(direct, ~s(#turn a[href="#{file}"] img))
+    refute has_element?(direct, ~s(#turn a[href="#{picture}"]))
 
     # The picture's own address, in a browser, is the picture.
     assert {:error, {:redirect, %{to: ^file}}} = live(conn, picture)
@@ -1091,7 +1190,7 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(side, "#side-account") or html =~ "Inference"
     # No gear of its own: the app's toolbar has the agent's settings.
     refute has_element?(side, "#column-settings")
-    assert has_element?(view, "#column-settings[phx-click=panel]")
+    assert has_element?(view, "#column-settings[popovertarget=panel]")
   end
 
   test "where the app draws the columns as panes, the page's copies stay empty",
@@ -1242,22 +1341,21 @@ defmodule LoopyardWeb.PagesTest do
     say(view, "slow build")
     shows(view, "A long build")
 
-    refute has_element?(view, "#panel")
-    view |> element("header button[phx-click=panel]") |> render_click()
-    assert has_element?(view, "#panel")
+    # The settings are a popover over the conversation, opened by the gear.
+    assert has_element?(view, "header button[popovertarget=panel]")
     view |> element("#setting-account-panel") |> render_click()
     assert render(view) =~ "Move now"
 
     view
     |> element(
-      "#panel button[phx-value-to='#{ctx.b.id}'][phx-value-mode=drain]:not([data-account-choice])"
+      "#panel button[phx-value-to='#{ctx.b.id}'][phx-value-mode=drain][popovertarget=panel][popovertargetaction=hide]:not([data-account-choice])"
     )
     |> render_click()
 
     shows(view, "Moved from #{ctx.a.name} to #{ctx.b.name}.")
     shows(view, "token sk-ant-tok-b-")
     assert Agents.get(agent.id).account_id == ctx.b.id
-    refute has_element?(view, "#panel")
+    refute has_element?(view, "#setting-account-panel[aria-expanded=true]")
   end
 
   test "the agent is moved from the account sheet, which says so until it lands",
@@ -1591,8 +1689,6 @@ defmodule LoopyardWeb.PagesTest do
     {agent, page, _html} = open_agent(conn, ctx, %{"name" => "torn"})
 
     # The agent's page links to it, for a new window.
-    page |> element("#column-settings") |> render_click()
-
     assert has_element?(
              page,
              ~s|a#setting-window-panel[href="/agents/#{agent.id}/chat"][target="_blank"]|
@@ -1618,7 +1714,7 @@ defmodule LoopyardWeb.PagesTest do
     )
 
     # What is set is behind its gear.
-    chat |> element("header button[phx-click=panel]") |> render_click()
+    assert has_element?(chat, "header button[popovertarget=panel]")
     assert has_element?(chat, "#panel button[phx-value-row=group]")
     assert has_element?(chat, "#panel #rename-panel input[name=name]")
     refute has_element?(chat, "#panel #rename-panel button")
@@ -1648,23 +1744,40 @@ defmodule LoopyardWeb.PagesTest do
 
     {:ok, task, html} = live(conn, path)
     assert html =~ "builder · background command"
-    # It sits where the conversation does, beside the same left column. In
-    # the app it is a sheet over the agent, whose way back closes it, and so
-    # is every link to it from the agent.
-    assert has_element?(task, "[data-shell-sidebar]")
-    assert has_element?(task, ~s|[data-shell-present="sheet"]|)
-    assert has_element?(task, ~s|a[data-shell-item="back"][data-shell="dismiss"]|)
-    assert has_element?(view, ~s|a[data-going][href="#{path}"][data-shell="sheet"]|)
-    # From the conversation it opens in a window of its own, to follow alongside.
+    # A page of its own, with no column beside it: from the agent's list
+    # and from the conversation alike it opens in a window of its own (the
+    # app's window, a sheet on a phone; a browser's tab), with the same sign.
+    refute has_element?(task, "[data-shell-sidebar]")
+    assert has_element?(task, ~s|a[data-shell-item="back"][href="/agents/#{agent.id}"]|)
+
+    assert has_element?(
+             view,
+             ~s|a[data-going][href="#{path}"][data-shell="window"][target="_blank"] svg|
+           )
+
     assert has_element?(view, ~s|#items a[href="#{path}"][data-shell="window"]|)
+    refute has_element?(view, ~s|a[data-going] [aria-hidden]|, "›")
     # Its title is the agent switcher too, as the agent's name is.
     refute has_element?(task, "a#switch")
-    # What each step gave back is shown unless folded, and the choice is here.
-    assert task |> element("#open-steps") |> render() =~ "Fold what each step gave back"
-    task |> element("#open-steps") |> render_click()
-    assert_patch(task, path <> "?steps=folded")
-    assert task |> element("#open-steps") |> render() =~ "Show what each step gave back"
-    assert html =~ "$ sleep 600"
+    # Nothing is folded: there is no choice to make.
+    refute has_element?(task, "#open-steps")
+    # The command and what it prints are one block, as a terminal shows them,
+    # last on the page, which keeps to its end.
+    assert has_element?(task, ~s([data-book="terminal"]), "$ sleep 600")
+    assert has_element?(task, ~s(#conversation[phx-hook="Scroll"]))
+    assert has_element?(task, ".to-latest button[data-bottom]")
+
+    # In the app it is a sheet on a phone, which its page declares, with
+    # nothing beside it.
+    app =
+      build_conn()
+      |> Loopyard.TestSession.conn()
+      |> put_req_header("user-agent", "Mozilla/5.0 LoopyardShell/25")
+
+    {:ok, in_app, _html} = live(app, path)
+    assert has_element?(in_app, ~s|[data-shell-present="sheet"]|)
+    refute has_element?(in_app, "[data-shell-sidebar]")
+    refute has_element?(in_app, ~s|[data-shell-item="back"]|)
     assert page_title(task) =~ "sleep 600 · Running"
 
     # What the command prints is read from its machine while the page is open.
@@ -1731,7 +1844,6 @@ defmodule LoopyardWeb.PagesTest do
     shows(owner, "it runs in the background")
 
     # The owner makes a link in the agent's panel. It is shown once.
-    render_click(owner, "panel")
     render_click(owner, "watch_link")
     [url] = Regex.run(~r"http://[^\"]+/watch/[A-Za-z0-9_-]{43}", render(owner))
     path = URI.parse(url).path
@@ -1755,8 +1867,8 @@ defmodule LoopyardWeb.PagesTest do
 
     # Its tasks have pages under the same link, with their output.
     [task_path] = Regex.run(~r"#{path}/tasks/tool_[A-Za-z0-9_]+", render(watcher))
-    {:ok, task, task_html} = live(conn, task_path)
-    assert task_html =~ "$ sleep 600"
+    {:ok, task, _task_html} = live(conn, task_path)
+    assert has_element?(task, ~s([data-book="terminal"]), "$ sleep 600")
     eventually(fn -> render(task) =~ "first line from the background" end, "the output")
 
     # The owner's addresses are not reachable through the token.
@@ -1795,7 +1907,7 @@ defmodule LoopyardWeb.PagesTest do
   test "the fleet page follows an agent: its status, its process, what it spent",
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "watched"})
-    {:ok, fleet, html} = live(conn, "/inference")
+    {:ok, fleet, html} = live(conn, "/activity")
     row = fn -> fleet |> element("#fleet-agent-#{agent.id}") |> render() end
 
     # Every row opens the thing it is about at that thing's own address.
@@ -1842,26 +1954,15 @@ defmodule LoopyardWeb.PagesTest do
       assert has_element?(fleet, ~s|#fleet-agent-#{agent.id} a[href="#{to}"]|)
     end
 
-    # The account and the machine are told apart by their signs and names,
-    # not two grey chips alike; no box around the row.
-    assert has_element?(
-             fleet,
-             ~s|#fleet-agent-#{agent.id} a[href="/accounts/#{ctx.a.id}"][title^="Account"] svg|
-           )
+    # The account and the machine are told apart by their columns, each
+    # under its heading; no box around the row.
+    assert has_element?(fleet, "ul.listing li.listing-head", "Account")
+    assert has_element?(fleet, "ul.listing li.listing-head", "Machine")
+    assert has_element?(fleet, "ul.listing > li#fleet-agent-#{agent.id}")
 
-    assert has_element?(
-             fleet,
-             ~s|#fleet-agent-#{agent.id} a[href="/machines/#{ctx.machine.id}"][title^="Machine"] svg|
-           )
-
-    accounts = fleet |> element("#fleet-account-#{ctx.a.id}") |> render()
-    assert accounts =~ "50%"
-    assert accounts =~ "The week"
-    # The account's agents are chips, each opening its agent.
-    assert has_element?(fleet, ~s|#fleet-account-#{ctx.a.id} a[href="/agents/#{agent.id}"]|)
-    machine = fleet |> element("#fleet-machine-#{ctx.machine.id}") |> render()
-    assert machine =~ "1 running"
-    assert machine =~ "2.0 on 10 cores"
+    # Only the agents: the accounts and machines have pages of their own.
+    refute has_element?(fleet, "#fleet-account-#{ctx.a.id}")
+    refute has_element?(fleet, "#fleet-machine-#{ctx.machine.id}")
 
     # A newer runner counts the whole tree and the machine's memory.
     tree = Map.merge(proc, %{"tree_rss_kb" => 409_600, "tree_procs" => 3, "tree_cpu" => 12.0})
@@ -1936,9 +2037,11 @@ defmodule LoopyardWeb.PagesTest do
 
     # Fleet is figures and rows to compare, with no sentence of advice
     # under them; the advice is Home's (`fleet_advice`, shown with agents).
-    {:ok, fleet, _html} = live(conn, "/inference")
+    {:ok, fleet, _html} = live(conn, "/activity")
     refute has_element?(fleet, "#fleet-advice")
-    assert render(fleet) =~ "Fullest limit"
+    assert has_element?(fleet, "#agents-day")
+    refute has_element?(fleet, "#fleet-accounts")
+    refute has_element?(fleet, "#fleet-machines")
 
     advice =
       render_component(&LoopyardWeb.UI.Display.fleet_advice/1,
@@ -1947,8 +2050,8 @@ defmodule LoopyardWeb.PagesTest do
       )
 
     assert advice =~ "Every account is at its limit."
-    assert advice =~ "The first one resets in 2 h."
-    assert advice =~ ~s(href="/accounts")
+    assert advice =~ "The first one resets in 2 hours."
+    assert advice =~ ~s(href="/inference")
   end
 
   test "a token typed into a form is never written to a log" do
@@ -1967,13 +2070,12 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, "#composer button#using", "Opus")
     # A menu over the box, not the settings: nothing else on the page opens.
     assert has_element?(view, "#composer #using-menu[role=menu]")
-    refute has_element?(view, "#panel")
+    refute has_element?(view, "#panel #using-menu")
     # A model goes by its name; "default" names nothing and is never shown.
     refute render(view) =~ ~r/default/i
 
     view |> element("#using-menu button", "Extra high") |> render_click()
     assert Loopyard.Agents.get(agent.id).effort == "xhigh"
-    refute has_element?(view, "#panel")
     assert has_element?(view, "#composer button#using", "Extra high")
     assert has_element?(view, ~s|#using-menu button[aria-checked="true"]|, "Extra high")
   end

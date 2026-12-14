@@ -18,9 +18,8 @@ defmodule LoopyardWeb.UI.Home do
   import LoopyardWeb.UI.Display,
     only: [
       line_icon: 1,
-      spend_bars: 1,
-      used_tone: 1,
       busy_tone: 1,
+      used_tone: 1,
       week_used_share: 1,
       app_icon: 1,
       app_store_badge: 1
@@ -130,7 +129,7 @@ defmodule LoopyardWeb.UI.Home do
       week's inference used, the anchor everything else is read against. --%>
       <.big_card
         id="card-inference"
-        to={~p"/accounts"}
+        to={~p"/inference"}
         eyebrow="Inference this week"
         title={if @week, do: "#{percent_text(@week)}% used", else: "Not read yet"}
         class="bg-gradient-to-br from-fuchsia-600 via-purple-700 to-violet-950"
@@ -144,7 +143,7 @@ defmodule LoopyardWeb.UI.Home do
       </.big_card>
       <.big_card
         id="card-activity"
-        to={~p"/inference"}
+        to={~p"/activity"}
         eyebrow="Last 24 hours"
         title={"#{@working} working" <> if(@asking > 0, do: " · #{@asking} need you", else: "")}
         class="bg-gradient-to-br from-violet-500 via-brand-iris to-indigo-900"
@@ -371,36 +370,186 @@ defmodule LoopyardWeb.UI.Home do
   end
 
   attr :fleet, :map, required: true
+  attr :now, :integer, default: nil, doc: "unix seconds; now when not given"
 
   @doc """
-  Every account as a row to scan: its week as a ring, its name, when it
-  starts again and its short window, what it cost and what runs on it, the
-  week's spend drawn; then the agents on it, a line each, whoever needs a
-  person first.
+  The inference of every account as one chart: the last seven days of
+  spend stacked by account, each in its own shade (as the column's ring and
+  Home draw them), then "Now", then the seven days ahead, empty but for a
+  pin in each account's shade where its week starts again, and under it a
+  line for each pin saying whose it is and when. Nothing is guessed about
+  the days ahead. Over it, the week used across the accounts: the same
+  figure as the badge atop the column and Home's first card.
+  """
+  def inference_week(assigns) do
+    now = assigns.now || System.system_time(:second)
+    rows = assigns.fleet.accounts
+    used = week_used_share(Enum.map(rows, & &1.account))
+    marks = for {row, i} <- Enum.with_index(rows), m = reset_mark(row, i, now), do: m
+    with_spend = for {row, i} <- Enum.with_index(rows), (row[:trend] || []) != [], do: {row, i}
+
+    assigns =
+      assign(assigns,
+        said: if(used, do: "#{percent_text(used)}% used", else: "Not read yet"),
+        count: length(rows),
+        series: Enum.map(with_spend, fn {row, _} -> Enum.map(row.trend, & &1.usd) end),
+        keys: Enum.map(with_spend, &elem(&1, 1)),
+        names: Enum.map(with_spend, fn {row, _} -> row.account.name end),
+        spent: assigns.fleet.spent.week,
+        marks: marks
+      )
+
+    ~H"""
+    <section id="accounts-week" class="mx-mid mb-major" aria-labelledby="accounts-week-title">
+      <%!-- Home's first card, said again where it leads: the same words
+      over the same figure. --%>
+      <p class={["text-meta font-medium", quiet_class()]}>Inference this week</p>
+      <h2 id="accounts-week-title" class="text-hero font-semibold tabular-nums">{@said}</h2>
+      <p class={["text-meta", quiet_class()]}>
+        {@count} {if @count == 1, do: "account", else: "accounts"} · {money(@spent)} spent in 7 days
+      </p>
+      <.week_chart
+        series={@series}
+        keys={@keys}
+        names={@names}
+        marks={@marks}
+        label="Spent on each account over the last 7 days, six hours a bar"
+        class="mt-mid h-24"
+        axis
+      />
+      <%!-- What the pins are: whose week starts again, and when. --%>
+      <ul
+        :if={@marks != []}
+        id="accounts-resets"
+        class="flex flex-wrap gap-x-major gap-y-minor pt-mid text-meta"
+      >
+        <li :for={m <- @marks} class="flex items-center gap-near">
+          <span class={["size-2 flex-none rounded-full", shade(m.i)]}></span>
+          <span class="font-medium">{m.name}</span>
+          <span class={quiet_class()}>starts a new week {m.day} {m.time}</span>
+        </li>
+      </ul>
+    </section>
+    """
+  end
+
+  # Where an account's week starts again, when that is within the seven
+  # days the chart draws ahead: how far across the half ahead, and its words.
+  defp reset_mark(row, i, now) do
+    week = 7 * 86_400
+    window = Enum.find(row.windows, &(&1.name == "seven_day"))
+
+    if window && is_integer(window.resets_at) && window.resets_at > now &&
+         window.resets_at <= now + week do
+      {day, time} = when_words(window.resets_at, now)
+
+      %{
+        i: i,
+        name: row.account.name,
+        day: day,
+        time: time,
+        x: Float.round((window.resets_at - now) / week * 100, 2),
+        title: "#{row.account.name} resets #{day} #{time}"
+      }
+    end
+  end
+
+  attr :series, :list, required: true, doc: "a list of readings per account, six hours each"
+  attr :keys, :list, required: true, doc: "each series' shade"
+  attr :names, :list, default: []
+  attr :marks, :list, default: [], doc: "`reset_mark/3`s: a pin each in the days ahead"
+  attr :label, :string, required: true
+  attr :axis, :boolean, default: false, doc: "the words under it: 7 days ago, Now, 7 days ahead"
+  attr :class, :any, default: "h-12"
+
+  # Fourteen days around now: the seven behind as bars of what was spent,
+  # a hairline at now, and the seven ahead empty but for a pin where a week
+  # starts again. The whole page reads on this one axis: every account's
+  # row is drawn on it under the chart of them all, so now lines up.
+  defp week_chart(assigns) do
+    ~H"""
+    <div>
+      <div class={["relative flex items-end", @class]} data-week-chart>
+        <.stack_spark
+          :if={@series != []}
+          series={@series}
+          keys={@keys}
+          names={@names}
+          label={@label}
+          class="h-full w-1/2 pr-px"
+        />
+        <span :if={@series == []} class="h-full w-1/2"></span>
+        <span class="relative h-full w-1/2" data-week-ahead>
+          <span
+            :for={m <- @marks}
+            role="img"
+            aria-label={m.title}
+            title={m.title}
+            data-reset-mark
+            class="absolute bottom-0 flex h-3/5 w-3 -translate-x-1/2 flex-col items-center"
+            style={"left: #{m.x}%"}
+          >
+            <span class={["size-2 flex-none rounded-full", shade(m.i)]}></span>
+            <span class={["w-0.5 flex-1", shade(m.i)]}></span>
+          </span>
+        </span>
+        <span
+          class="absolute inset-y-0 left-1/2 w-px bg-black/30 dark:bg-white/40"
+          aria-hidden="true"
+        ></span>
+      </div>
+      <div class="relative h-px bg-black/15 dark:bg-white/20" aria-hidden="true">
+        <span
+          :for={k <- 1..13}
+          class="absolute top-0 h-1 w-px bg-black/15 dark:bg-white/20"
+          style={"left: #{Float.round(k / 14 * 100, 2)}%"}
+        ></span>
+      </div>
+      <p :if={@axis} class={["grid grid-cols-3 pt-minor text-meta", quiet_class()]} aria-hidden="true">
+        <span>7 days ago</span>
+        <span class="text-center font-medium text-neutral-900 dark:text-neutral-100">Now</span>
+        <span class="text-right">7 days ahead</span>
+      </p>
+    </div>
+    """
+  end
+
+  attr :fleet, :map, required: true
+  attr :now, :integer, default: nil, doc: "unix seconds; now when not given"
+
+  @doc """
+  Every account as a row to scan: its week as a ring in its shade, its
+  name, when it starts again and its short window, what it cost and what
+  runs on it; then its own fourteen days on the axis of the chart over the
+  rows, what it spent behind now and the pin where its week starts again
+  ahead. Each opens the account, where its agents are.
   """
   def account_rows(assigns) do
+    assigns = assign(assigns, now: assigns.now || System.system_time(:second))
+
     ~H"""
     <ul id="account-rows" class="px-mid">
       <li
         :for={{row, i} <- Enum.with_index(@fleet.accounts)}
         id={"account-" <> row.account.id}
-        class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-mid border-t border-black/5 py-major first:border-t-0 first:pt-near dark:border-white/10 md:items-start md:gap-x-major"
+        class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-mid border-t border-black/5 py-major first:border-t-0 dark:border-white/10 md:items-start md:gap-x-major"
       >
         <% week = Enum.find(row.windows, &(&1.name == "seven_day")) || List.first(row.windows)
         short = Enum.find(row.windows, &(&1.name == "five_hour"))
         used = week && week.used
         {word, tone} = account_state(row.state)
-        mine = Enum.filter(@fleet.agents, &(&1.agent.account_id == row.account.id)) %>
+        mark = reset_mark(row, i, @now) %>
         <.link
           navigate={"/accounts/" <> row.account.id}
           data-shell="push"
           class="focus-ring rounded-full md:row-span-2"
+          aria-label={row.account.name}
         >
           <.ring
             class="h-16 w-16 md:h-24 md:w-24"
             used={used}
-            tone={exceptional(used_tone(used))}
             shade={i}
+            tone={exceptional(used_tone(used))}
             label={"The week on " <> row.account.name}
           />
         </.link>
@@ -429,8 +578,8 @@ defmodule LoopyardWeb.UI.Home do
             )}
           </p>
         </div>
-        <%!-- On a phone the figures and agents take the row's whole width,
-        under the ring; beside a desk's, under the name. --%>
+        <%!-- On a phone the figures and the chart take the row's whole
+        width, under the ring; beside a desk's, under the name. --%>
         <div class="col-span-2 min-w-0 md:col-span-1 md:col-start-2">
           <p class="mt-mid flex flex-wrap gap-x-mid text-body tabular-nums">
             <span class="whitespace-nowrap">
@@ -449,40 +598,172 @@ defmodule LoopyardWeb.UI.Home do
               {row.working} working
             </span>
           </p>
-          <.spend_bars
-            :if={Enum.any?(row.trend, &(&1.usd > 0))}
-            points={row.trend}
-            class="mt-mid"
-            label={"Spent on " <> row.account.name <> " over the last 7 days"}
+          <.week_chart
+            series={if (row[:trend] || []) != [], do: [Enum.map(row.trend, & &1.usd)], else: []}
+            keys={[i]}
+            names={[row.account.name]}
+            marks={List.wrap(mark)}
+            label={"Spent on " <> row.account.name <> " over the last 7 days, and when its week starts again"}
+            class="mt-mid h-12"
           />
-          <ul :if={mine != []} class="mt-mid divide-y divide-black/5 dark:divide-white/5">
-            <li :for={a <- mine}>
-              <% {doing, atone} = status_words(a.status) %>
-              <.link
-                navigate={"/agents/" <> a.agent.id}
-                data-shell="push"
-                class={[
-                  "focus-ring -mx-near grid min-h-10 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-mid rounded-lg px-near text-body",
-                  hover_class()
-                ]}
-              >
-                <.lamp tone={atone != :quiet && atone} />
-                <span class="truncate font-medium">{a.agent.name}</span>
-                <span class={[
-                  "truncate text-meta",
-                  if(atone in [:live, :ask, :bad, :warn], do: tone_class(atone), else: quiet_class())
-                ]}>
-                  {doing}
-                </span>
-                <span class={["w-16 text-right text-meta tabular-nums", quiet_class()]}>
-                  {if a.spent.day > 0, do: money(a.spent.day), else: ""}
-                </span>
-              </.link>
-            </li>
-          </ul>
         </div>
       </li>
     </ul>
+    """
+  end
+
+  attr :used, :any, required: true
+  attr :tone, :any, default: nil
+  attr :shade, :integer, default: 0, doc: "the account's place: its shade, as on the bar"
+  attr :label, :string, required: true
+  attr :class, :any, default: "h-24 w-24"
+
+  # A fuel ring: the track, and the arc as far as is used, its figure inside.
+  defp ring(assigns) do
+    assigns = assign(assigns, pct: assigns.used && min(max(assigns.used, 0), 1) * 100)
+
+    ~H"""
+    <.donut
+      arcs={[
+        {@pct || 0, if(@tone, do: ["stroke-current", tone_class(@tone)], else: stroke_shade(@shade))}
+      ]}
+      r={14.5}
+      width={5.5}
+      round
+      class={@class}
+      role="meter"
+      aria-label={@label}
+      aria-valuenow={@pct && round(@pct)}
+      aria-valuemin="0"
+      aria-valuemax="100"
+    >
+      <%!-- The figure is drawn in the ring's own units, not the page's type:
+      it grows and shrinks with the ring, so the most there can be (100%)
+      fits the hole at any size the ring is drawn. The sign is smaller than
+      the figure, and three figures are set a size down. --%>
+      <svg
+        viewBox="0 0 36 36"
+        class={["absolute inset-0 h-full w-full", @tone && tone_class(@tone)]}
+        aria-hidden="true"
+      >
+        <text
+          x="18"
+          y="18"
+          text-anchor="middle"
+          dominant-baseline="central"
+          fill="currentColor"
+          font-weight="600"
+          font-size={figure_size(@used)}
+          style="font-variant-numeric: tabular-nums"
+        >
+          {figure(@used)}
+        </text>
+      </svg>
+    </.donut>
+    """
+  end
+
+  # In the ring's units (36 across, a hole 23.5 wide): three figures and
+  # the sign take about 20 at 8.5.
+  defp figure_size(used) when is_number(used) do
+    if String.length(percent_text(used)) > 2, do: 8.5, else: 10.5
+  end
+
+  defp figure_size(_), do: 10.5
+
+  # The figure and its smaller sign as one run: a line break between the
+  # two would draw a space in SVG text ("100 %").
+  defp figure(used) when is_number(used) do
+    {:safe, digits} = Phoenix.HTML.html_escape(percent_text(used))
+    size = to_string(figure_size(used) * 0.6)
+    {:safe, [digits, ~s(<tspan font-size="), size, ~s(">%</tspan>)]}
+  end
+
+  defp figure(_), do: "–"
+
+  attr :fleet, :map, required: true
+
+  @doc """
+  The agents as one picture, over the list of them: how many are working
+  and how many need a person, said large; the last 24 hours of what their
+  turns cost, hour by hour, stacked by agent, the four that did the most in
+  their own shades and the rest together in grey; and under it which shade
+  is whose, with what each spent.
+  """
+  def agents_day(assigns) do
+    agents = assigns.fleet.agents
+    tone = fn row -> row.status |> status_words() |> elem(1) end
+    busy = agents |> Enum.filter(&(&1.spent.day > 0)) |> Enum.sort_by(&(-&1.spent.day))
+    {top, rest} = Enum.split(busy, 4)
+    rest_hours = rest |> Enum.map(& &1.hours) |> sum_hours()
+    working = Enum.count(agents, &(tone.(&1) == :live))
+    asking = Enum.count(agents, &(tone.(&1) == :ask))
+
+    assigns =
+      assign(assigns,
+        all: length(agents),
+        said:
+          cond do
+            agents == [] -> "No agents yet"
+            asking > 0 and working > 0 -> "#{working} working · #{asking} need you"
+            asking == 1 -> "1 needs you"
+            asking > 0 -> "#{asking} need you"
+            working > 0 -> "#{working} working"
+            true -> "All quiet"
+          end,
+        asking: asking,
+        series: Enum.map(top, & &1.hours) ++ if(rest != [], do: [rest_hours], else: []),
+        keys: Enum.to_list(0..(length(top) - 1)//1) ++ if(rest != [], do: [:rest], else: []),
+        names:
+          Enum.map(top, & &1.agent.name) ++
+            if(rest != [], do: ["#{length(rest)} others"], else: []),
+        top: Enum.with_index(top),
+        rest: rest,
+        rest_day: Enum.sum(Enum.map(rest, & &1.spent.day))
+      )
+
+    ~H"""
+    <section id="agents-day" class="mx-mid mb-major" aria-labelledby="agents-day-title">
+      <p class={["text-meta font-medium", quiet_class()]}>Agents now</p>
+      <h2
+        id="agents-day-title"
+        class={["text-hero font-semibold tabular-nums", @asking > 0 && tone_class(:ask)]}
+      >
+        {@said}
+      </h2>
+      <p class={["text-meta", quiet_class()]}>
+        {@all} {if @all == 1, do: "agent", else: "agents"} · {money(@fleet.spent.day)} spent in 24 hours · {money(
+          @fleet.spent.hour
+        )} in the last hour
+      </p>
+      <div :if={@series != []} class="mt-mid">
+        <.stack_spark
+          series={@series}
+          keys={@keys}
+          names={@names}
+          label="What the agents spent over the last 24 hours, hour by hour"
+          class="h-24 w-full"
+        />
+        <div class="h-px bg-black/15 dark:bg-white/20" aria-hidden="true"></div>
+        <p class={["flex justify-between pt-minor text-meta", quiet_class()]} aria-hidden="true">
+          <span>24 hours ago</span>
+          <span class="font-medium text-neutral-900 dark:text-neutral-100">Now</span>
+        </p>
+        <%!-- Which shade is whose. --%>
+        <ul class="flex flex-wrap gap-x-major gap-y-minor pt-mid text-meta">
+          <li :for={{row, i} <- @top} class="flex items-center gap-near">
+            <span class={["size-2 flex-none rounded-sm", shade(i)]}></span>
+            <span class="font-medium">{row.agent.name}</span>
+            <span class={["tabular-nums", quiet_class()]}>{money(row.spent.day)}</span>
+          </li>
+          <li :if={@rest != []} class="flex items-center gap-near">
+            <span class={["size-2 flex-none rounded-sm", shade(:rest)]}></span>
+            <span class="font-medium">{length(@rest)} others</span>
+            <span class={["tabular-nums", quiet_class()]}>{money(@rest_day)}</span>
+          </li>
+        </ul>
+      </div>
+    </section>
     """
   end
 
@@ -538,7 +819,7 @@ defmodule LoopyardWeb.UI.Home do
       )
 
     ~H"""
-    <.home_section id="home-agents" label="Top agents today" to={~p"/inference"}>
+    <.home_section id="home-agents" label="Top agents today" to={~p"/activity"}>
       <div :if={@series != []} class="px-mid">
         <ul class="space-y-minor">
           <li :for={l <- @leaders}>
@@ -566,7 +847,7 @@ defmodule LoopyardWeb.UI.Home do
           </li>
           <li :if={@rest != []} class={["flex items-center gap-mid px-0 text-meta", quiet_class()]}>
             <span class={["h-2.5 w-2.5 flex-none rounded-sm", shade(:rest)]}></span>
-            <.link navigate={~p"/inference"} class="focus-ring flex-1 hover:underline">
+            <.link navigate={~p"/activity"} class="focus-ring flex-1 hover:underline">
               {length(@rest)} more
             </.link>
             <span class="w-16 text-right tabular-nums">{money(@rest_day)}</span>
@@ -631,200 +912,6 @@ defmodule LoopyardWeb.UI.Home do
       []
     end
   end
-
-  attr :used, :any, required: true
-  attr :tone, :any, default: nil
-  attr :shade, :integer, default: 0, doc: "the account's place: its shade, as on the bar"
-  attr :label, :string, required: true
-  attr :class, :any, default: "h-24 w-24"
-
-  # A fuel ring: the track, and the arc as far as is used, its figure inside.
-  defp ring(assigns) do
-    assigns = assign(assigns, pct: assigns.used && min(max(assigns.used, 0), 1) * 100)
-
-    ~H"""
-    <.donut
-      arcs={[
-        {@pct || 0, if(@tone, do: ["stroke-current", tone_class(@tone)], else: stroke_shade(@shade))}
-      ]}
-      r={14.5}
-      width={5.5}
-      round
-      class={@class}
-      role="meter"
-      aria-label={@label}
-      aria-valuenow={@pct && round(@pct)}
-      aria-valuemin="0"
-      aria-valuemax="100"
-    >
-      <%!-- The figure is drawn in the ring's own units, not the page's type:
-      it grows and shrinks with the ring, so the most there can be (100%)
-      fits the hole at any size the ring is drawn. The sign is smaller than
-      the figure, and three figures are set a size down. --%>
-      <svg
-        viewBox="0 0 36 36"
-        class={["absolute inset-0 h-full w-full", @tone && tone_class(@tone)]}
-        aria-hidden="true"
-      >
-        <text
-          x="18"
-          y="18"
-          text-anchor="middle"
-          dominant-baseline="central"
-          fill="currentColor"
-          font-weight="600"
-          font-size={figure_size(@used)}
-          style="font-variant-numeric: tabular-nums"
-        >
-          {figure(@used)}
-        </text>
-      </svg>
-    </.donut>
-    """
-  end
-
-  attr :fleet, :map, required: true
-  attr :now, :integer, default: nil, doc: "unix seconds; now when not given"
-
-  @doc """
-  When capacity comes back, as an agenda: each account's weekly reset, the
-  soonest first, on the day and at the time it falls, with how the account
-  stands until then. An account at its limit "is back" then; the rest start
-  a new week. A signed-out account gets nothing back from a reset, so it is
-  said last. A line over it says the one thing that matters most.
-  """
-  def week_ahead(assigns) do
-    now = assigns.now || System.system_time(:second)
-
-    entries =
-      assigns.fleet.accounts
-      |> Enum.map(fn row ->
-        window = Enum.find(row.windows, &(&1.name == "seven_day"))
-
-        resets =
-          window && is_integer(window.resets_at) && window.resets_at > now && window.resets_at
-
-        %{
-          name: row.account.name,
-          id: row.account.id,
-          resets: resets,
-          used: window && window.used,
-          refused: row.state == :refused,
-          tone:
-            cond do
-              row.state == :refused -> :bad
-              row.state == :out -> :bad
-              window && is_number(window.used) && window.used >= 0.9 -> :warn
-              true -> nil
-            end,
-          out: row.state == :out
-        }
-      end)
-
-    {coming, rest} = Enum.split_with(entries, &(&1.resets && not &1.refused))
-
-    coming =
-      coming
-      |> Enum.sort_by(& &1.resets)
-      |> Enum.map(&Map.put(&1, :when, when_words(&1.resets, now)))
-
-    back = Enum.find(coming, & &1.out) || Enum.find(coming, &(&1.tone == :warn))
-
-    assigns =
-      assign(assigns,
-        coming: coming,
-        rest: rest,
-        back: back,
-        signed_out: Enum.find(rest, & &1.refused)
-      )
-
-    ~H"""
-    <section id="week-ahead" class="mx-mid mb-major" aria-labelledby="week-ahead-title">
-      <h2 id="week-ahead-title" class="text-lead font-semibold">The week ahead</h2>
-      <p class={["text-meta", quiet_class()]}>
-        {cond do
-          @back && @back.out -> "#{@back.name} is back #{until(@back.resets)}."
-          @back -> "#{@back.name} starts a new week #{until(@back.resets)}."
-          @signed_out -> "#{@signed_out.name} needs signing in again."
-          true -> "Every account has room."
-        end}
-      </p>
-      <ol class="mt-mid">
-        <li :for={e <- @coming} class="border-t border-black/5 first:border-t-0 dark:border-white/10">
-          <.link
-            navigate={"/accounts/" <> e.id}
-            data-shell="push"
-            class={[
-              "focus-ring -mx-mid flex items-baseline gap-mid rounded-lg px-mid py-mid",
-              hover_class()
-            ]}
-          >
-            <span class="w-24 flex-none">
-              <span class="block text-body font-semibold">{elem(e.when, 0)}</span>
-              <span class={["block text-meta tabular-nums", quiet_class()]}>{elem(e.when, 1)}</span>
-            </span>
-            <span class="min-w-0 flex-1">
-              <span class="block truncate text-body">
-                <span class="font-semibold">{e.name}</span>
-                {if e.out, do: "is back", else: "starts a new week"}
-              </span>
-              <span class={["block text-meta", (e.tone && tone_class(e.tone)) || quiet_class()]}>
-                {cond do
-                  e.out -> "At its limit until then"
-                  is_number(e.used) -> "#{percent_text(e.used)}% used until then"
-                  true -> "Until then, as it is"
-                end}
-              </span>
-            </span>
-          </.link>
-        </li>
-        <li :for={e <- @rest} class="border-t border-black/5 first:border-t-0 dark:border-white/10">
-          <.link
-            navigate={"/accounts/" <> e.id}
-            data-shell="push"
-            class={[
-              "focus-ring -mx-mid flex items-baseline gap-mid rounded-lg px-mid py-mid",
-              hover_class()
-            ]}
-          >
-            <span class={[
-              "w-24 flex-none text-body font-semibold",
-              (e.refused && tone_class(:bad)) || quiet_class()
-            ]}>
-              {if e.refused, do: "Signed out", else: "Not read"}
-            </span>
-            <span class="min-w-0 flex-1">
-              <span class="block truncate text-body font-semibold">{e.name}</span>
-              <span class={["block text-meta", quiet_class()]}>
-                {if e.refused,
-                  do: "Nothing comes back until it signs in again",
-                  else: "Its limits are not read yet"}
-              </span>
-            </span>
-          </.link>
-        </li>
-      </ol>
-    </section>
-    """
-  end
-
-  # In the ring's units (36 across, a hole 23.5 wide): three figures and
-  # the sign take about 20 at 8.5.
-  defp figure_size(used) when is_number(used) do
-    if String.length(percent_text(used)) > 2, do: 8.5, else: 10.5
-  end
-
-  defp figure_size(_), do: 10.5
-
-  # The figure and its smaller sign as one run: a line break between the
-  # two would draw a space in SVG text ("100 %").
-  defp figure(used) when is_number(used) do
-    {:safe, digits} = Phoenix.HTML.html_escape(percent_text(used))
-    size = to_string(figure_size(used) * 0.6)
-    {:safe, [digits, ~s(<tspan font-size="), size, ~s(">%</tspan>)]}
-  end
-
-  defp figure(_), do: "–"
 
   # When a reset falls, as a person says it: "Today", "Tomorrow" or the
   # weekday, and the clock time, in this machine's time.
@@ -983,7 +1070,7 @@ defmodule LoopyardWeb.UI.Home do
         shown:
           assigns.devices
           |> Enum.sort_by(&{&1.id != (assigns.here && assigns.here.id), -(&1.last_seen_at || 0)})
-          |> Enum.take(4)
+          |> Enum.take(8)
       )
 
     ~H"""
@@ -1014,42 +1101,75 @@ defmodule LoopyardWeb.UI.Home do
         </.link>
       </.home_section>
       <.home_section id="home-devices" label="Your devices" to={~p"/devices"}>
-        <div class="flex flex-wrap items-start gap-mid px-mid">
+        <%!-- One line of them, as tall as the sections beside this one: each
+        its sign with its name and when it was last used to the right, the
+        most lately used first and as many as the width holds (the rest are
+        cut off whole, never wrapped), then the way to all of them, where
+        one is added. --%>
+        <div class="flex min-h-16 items-center gap-mid px-mid">
+          <div class="flex h-12 min-w-0 flex-wrap items-center gap-x-mid overflow-hidden">
+            <.link
+              :for={device <- @shown}
+              navigate={~p"/devices/#{device.id}"}
+              data-shell="push"
+              title={device.name}
+              class={[
+                "focus-ring flex h-12 flex-none items-center gap-near rounded-xl",
+                hover_class()
+              ]}
+            >
+              <.line_icon name={device_kind(device.name)} class="h-8 w-8 flex-none" weight="1.3" />
+              <span>
+                <span class="block whitespace-nowrap text-body font-semibold">
+                  {short_device(device.name)}
+                </span>
+                <span class={[
+                  "block whitespace-nowrap text-meta",
+                  if(@here && @here.id == device.id, do: tone_class(:good), else: quiet_class())
+                ]}>
+                  {if @here && @here.id == device.id,
+                    do: "This one",
+                    else: ago(device.last_seen_at) || "–"}
+                </span>
+              </span>
+            </.link>
+          </div>
+          <%!-- With only this device there is nothing more to see: the way
+          on is to add the next one. --%>
           <.link
-            :for={device <- @shown}
-            navigate={~p"/devices/#{device.id}"}
-            data-shell="push"
-            title={device.name}
-            class={[
-              "focus-ring flex w-20 flex-col items-center gap-minor rounded-xl p-minor text-center",
-              hover_class()
-            ]}
-          >
-            <.line_icon name={device_kind(device.name)} class="h-10 w-10" weight="1.3" />
-            <span class="w-full truncate text-meta font-medium">{short_device(device.name)}</span>
-            <span class={[
-              "w-full truncate text-meta",
-              if(@here && @here.id == device.id, do: tone_class(:good), else: quiet_class())
-            ]}>
-              {if @here && @here.id == device.id,
-                do: "This one",
-                else: ago(device.last_seen_at) || "–"}
-            </span>
-          </.link>
-          <.link
+            :if={length(@devices) <= 1}
+            id="home-devices-add"
             navigate={~p"/devices/new"}
             data-shell="push"
             class={[
-              "focus-ring flex w-20 flex-col items-center gap-minor rounded-xl p-minor text-center",
+              "focus-ring flex h-12 flex-none items-center gap-near rounded-xl",
               tone_class(:live)
             ]}
           >
             <.line_icon
               name={:plus}
-              class="h-10 w-10 rounded-xl border border-dashed border-current p-near"
+              class="h-8 w-8 flex-none rounded-lg border border-dashed border-current p-minor"
               weight="1.5"
             />
-            <span class="text-meta font-semibold">Add</span>
+            <span class="text-body font-semibold">Add a device</span>
+          </.link>
+          <.link
+            :if={length(@devices) > 1}
+            id="home-devices-all"
+            navigate={~p"/devices"}
+            data-shell="push"
+            class={["focus-ring flex h-12 flex-none items-center gap-near rounded-xl", hover_class()]}
+          >
+            <span class={[
+              "flex h-8 w-8 flex-none items-center justify-center rounded-lg text-meta font-semibold tabular-nums",
+              inset_class()
+            ]}>
+              {length(@devices)}
+            </span>
+            <span>
+              <span class="block text-body font-semibold">All devices</span>
+              <span class={["block text-meta", quiet_class()]}>Manage</span>
+            </span>
           </.link>
         </div>
         <p

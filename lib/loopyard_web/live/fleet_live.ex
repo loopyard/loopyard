@@ -35,10 +35,10 @@ defmodule LoopyardWeb.FleetLive do
   # What a tab left in the background says about the fleet.
   defp title(agents) do
     case {waiting(agents), working(agents)} do
-      {0, 0} -> "Inference"
-      {0, n} -> "Inference · #{n} working"
-      {1, _} -> "Inference · 1 needs you"
-      {n, _} -> "Inference · #{n} need you"
+      {0, 0} -> "Agents"
+      {0, n} -> "Agents · #{n} working"
+      {1, _} -> "Agents · 1 needs you"
+      {n, _} -> "Agents · #{n} need you"
     end
   end
 
@@ -73,10 +73,10 @@ defmodule LoopyardWeb.FleetLive do
       socket={@socket}
       me={assigns[:person]}
       flash={@flash}
-      title="Inference"
+      title="Agents"
       tabs
     >
-      <.fleet_figures id="fleet-figures" fleet={@fleet} />
+      <LoopyardWeb.UI.Home.agents_day fleet={@fleet} />
 
       <.section id="fleet-agents" label="Agents">
         <.empty :if={@fleet.agents == []} id="fleet-empty" title="Nothing running yet">
@@ -95,28 +95,6 @@ defmodule LoopyardWeb.FleetLive do
           accounts={@fleet.accounts}
           machines={@fleet.machines}
         />
-      </.section>
-
-      <.section :if={@fleet.accounts != []} id="fleet-accounts" label="Accounts">
-        <.tiles>
-          <.account_tile
-            :for={row <- @fleet.accounts}
-            id={"fleet-account-" <> row.account.id}
-            row={row}
-            agents={@fleet.agents}
-          />
-        </.tiles>
-      </.section>
-
-      <.section id="fleet-machines" label="Machines">
-        <.tiles>
-          <.machine_tile
-            :for={m <- @fleet.machines}
-            id={"fleet-machine-" <> m.machine.id}
-            m={m}
-            fleet={@fleet}
-          />
-        </.tiles>
       </.section>
 
       <.section gutter>

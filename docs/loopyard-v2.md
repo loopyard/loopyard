@@ -702,11 +702,17 @@ home, a plus for a new agent, a gear for Settings, the agents, no places).
 It is one address for every agent, so it marks none as the one it was
 opened from. An agent's back arrow leads there.
 
-**On a phone the agent's settings take the screen over.** The gear in the bar
-swaps the conversation for the settings, full height, and becomes Done; the
-conversation and what was typed are kept underneath. It used to drop down
-over the top half of the chat (Brad, 2026-12-05: "yuck"; it should take the
-screen over). On a wide screen the same settings are the right column.
+**The agent's settings open over the conversation, never in its place.**
+The gear (in the bar, or at the top of the right column) opens them as the
+same popover every menu is (`UI.Panel.panel_popover`): on a screen with
+room it hangs from the gear and the conversation stays where it was; at a
+phone's width it is a sheet up from the bottom edge, as every menu is
+there; in the app's wide window, whose gear is its own toolbar's, a card in
+the middle. Escape, a tap outside, the cross or the gear again shut it.
+They used to drop down over the top half of the chat (Brad, 2026-12-05:
+"yuck"), then took the middle over, full height, which on a desktop
+whisked the conversation away (Brad, 2026-12-14: "Clicking on 'Settings'
+sucks so bad on desktop").
 
 **A run of steps is one line, and a turn has an address.** Between what
 Claude says, it thinks and uses tools, often many in a row. In the
@@ -1475,6 +1481,18 @@ picture is the picture's.
   it (Vite's `allowedHosts`; Rails' `config.hosts` for a name, not for an IP
   address), and a page that links or redirects to `localhost:3000` sends the
   browser there. Nothing is rewritten.
+- **A browser of the person's own gets in to one port by a ticket, then a
+  grant** (`Loopyard.Ports.Grants`): Open in browser carries a ticket good
+  once for five minutes; the port takes it at `/.loopyard/open` and gives
+  that browser a cookie for that port alone, for a day. Anything without a
+  session, a pass, a grant or the port open to anyone gets a bare 404.
+  Grants are tied to the port's registration id, kept in `grants.json` by
+  agent and port, so they outlive Loopyard starting again; they end when
+  the port is closed (by the agent, its process ending, or removal) or
+  sharing is stopped. Whether anyone may open a port is not kept: it is
+  off again after a restart. The app's in-app view of a port is the app's own
+  (`PortBrowser`), and an iPhone's "external" link opens Safari's sheet,
+  not Safari, until the app says otherwise.
 - **The process on a port is what `lsof` saw when it was registered.** A
   server registered before it listens shows "Not known"; one started again
   later keeps the old pid until registered again.

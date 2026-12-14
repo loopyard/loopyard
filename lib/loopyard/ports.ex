@@ -26,12 +26,14 @@ defmodule Loopyard.Ports do
   require Logger
 
   alias Loopyard.{Agent, Agents, Machines}
+  alias Loopyard.Ports.Grants
   alias LoopyardRunner.Tunnel
 
   @topic "ports"
   @registry Loopyard.Ports.Registry
   @max_ports 16
   @max_conns 64
+  @loopback ["localhost", "127.0.0.1", "[::1]"]
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
   def subscribe, do: Loopyard.subscribe(@topic)
@@ -74,13 +76,93 @@ defmodule Loopyard.Ports do
         if carried != nil and listen in carried and (app? or Loopyard.Remote.browsers?()),
           do: "https://#{String.downcase(host)}:#{listen}"
 
-      host in ["localhost", "127.0.0.1", "[::1]"] ->
+      host in @loopback ->
         "http://#{host}:#{listen}"
 
       true ->
         "https://#{host}:#{listen}"
     end
   end
+
+  @doc """
+  Where a system browser (Safari, Firefox: one not signed in to Loopyard)
+  opens the port at `listen`, for someone who reached Loopyard at `host`,
+  and what its certificate will be to that browser: `{url, :trusted}` or
+  `{url, :own_key}` (the server's own key, which a browser does not know
+  and will warn about). Nil when there is nowhere a browser can reach it.
+
+  On this machine, plain http at `host`. Elsewhere the relay's address
+  while "Web browsers" is on there (a certificate browsers trust), else
+  this server's address on its network: the one the page was reached at,
+  or, read through the relay, the first the port is served at.
+  """
+  def browser(host, listen) when is_binary(host) do
+    cond do
+      host in @loopback -> {"http://#{host}:#{listen}", :trusted}
+      trusted = relay_for_browsers(listen) -> {trusted, :trusted}
+      Loopyard.Remote.relayed?(host) -> on_network(listen)
+      true -> {"https://#{host}:#{listen}", :own_key}
+    end
+  end
+
+  @doc """
+  The port's plain address to give someone else, with nothing in it that
+  lets them in (`Loopyard.Ports.Grants`): the same as `browser/2`, but from
+  this machine an address that works from another one.
+  """
+  def shared(host, listen) when is_binary(host) do
+    cond do
+      trusted = relay_for_browsers(listen) ->
+        {trusted, :trusted}
+
+      host in @loopback or Loopyard.Remote.relayed?(host) ->
+        on_network(listen) || browser(host, listen)
+
+      true ->
+        browser(host, listen)
+    end
+  end
+
+  @doc """
+  The address that opens the port at `listen` in a system browser for the
+  person `person_id`: `browser/2`'s, with a ticket (`Grants.ticket/4`),
+  good once, for a few minutes from `now`, which lands on `to`.
+  """
+  def browser_link(host, listen, person_id, now \\ nil, to \\ "/") do
+    with {url, _cert} <- browser(host, listen),
+         ticket when is_binary(ticket) <-
+           Grants.ticket(listen, person_id, to, if(now, do: [now: now], else: [])) do
+      url <> Grants.path() <> "?ticket=" <> ticket
+    end
+  end
+
+  @doc """
+  `reach/3`'s address for the port at `listen`, with a ticket for the
+  person `person_id`, so it opens wherever it ends up: in Loopyard's own
+  view of the port, or a browser the app hands it to.
+  """
+  def open_link(host, listen, person_id, now \\ nil) do
+    with url when is_binary(url) <- reach(host, listen),
+         ticket when is_binary(ticket) <-
+           Grants.ticket(listen, person_id, "/", if(now, do: [now: now], else: [])) do
+      url <> Grants.path() <> "?ticket=" <> ticket
+    end
+  end
+
+  defp relay_for_browsers(listen) do
+    with host when is_binary(host) <- Loopyard.Remote.host(),
+         true <- Loopyard.Remote.browsers?(),
+         do: reach(host, listen, false)
+  end
+
+  defp on_network(listen) do
+    with %{urls: urls} <- get(listen),
+         "https://" <> _ = url <-
+           Enum.find(urls, &(String.starts_with?(&1, "https://") and not relay_url?(&1))),
+         do: {url, :own_key}
+  end
+
+  defp relay_url?(url), do: Loopyard.Remote.relayed?(URI.parse(url).host || "")
 
   @doc """
   Say that this process draws its pages for the app (`LoopyardWeb.Me`,
@@ -157,6 +239,20 @@ defmodule Loopyard.Ports do
   """
   def remove(listen), do: GenServer.call(__MODULE__, {:remove, listen})
 
+  @doc """
+  Stop sharing the port at `listen` in browsers: every link and grant given
+  for it ends, and it is no longer open to anyone (`Grants.revoke/1`).
+  """
+  def stop_sharing(listen), do: Grants.revoke(listen)
+
+  @doc "Open the port at `listen` to anyone with its address, for a day, or `ttl` seconds."
+  def open_to_anyone(listen, ttl \\ 24 * 60 * 60) do
+    if get(listen), do: Grants.open_to_anyone(listen, ttl), else: :ok
+  end
+
+  @doc "Only those given a link may open the port at `listen` again."
+  def close_to_anyone(listen), do: Grants.close_to_anyone(listen)
+
   @doc "A port message from the runner on `machine_id`."
   def from_runner(machine_id, message), do: GenServer.cast(__MODULE__, {machine_id, message})
 
@@ -193,6 +289,7 @@ defmodule Loopyard.Ports do
       |> Map.values()
       |> Enum.filter(&MapSet.member?(known, &1.machine_id))
       |> Enum.map(&Map.drop(&1, [:acceptor, :sealed]))
+      |> Enum.map(&Map.put(&1, :public_until, Grants.public_until(&1.listen)))
       |> Enum.sort_by(&{&1.machine_id, &1.listen})
 
     {:reply, ports, state}
@@ -266,8 +363,10 @@ defmodule Loopyard.Ports do
   def handle_info({:EXIT, pid, reason}, state) do
     # An acceptor that ended by itself: its port no longer works, so it goes.
     case Enum.find(state.ports, fn {_key, entry} -> entry.acceptor == pid end) do
-      {key, _} ->
+      {key, entry} ->
         Logger.warning("port #{elem(key, 2)} of #{elem(key, 1)} stopped: #{inspect(reason)}")
+        # Not closed by anyone: registered again, it is the same port.
+        Grants.forget(entry.listen, false)
         {:noreply, %{state | ports: Map.delete(state.ports, key)} |> changed()}
 
       nil ->
@@ -336,8 +435,12 @@ defmodule Loopyard.Ports do
 
       {listen, socket} ->
         keep(kept, kept_key(machine, agent.id, port), listen)
-        acceptor = acceptor(socket, key)
-        {entrance, sealed} = sealed_entrance(key)
+        # Its registration: the one this agent's port had before Loopyard
+        # started again, or a new one if it was closed since. Nothing given
+        # for whatever else served this number is honoured.
+        Grants.register(listen, kept_key(machine, agent.id, port))
+        acceptor = acceptor(socket, key, listen)
+        {entrance, sealed} = sealed_entrance(key, listen)
 
         entry =
           Map.merge(
@@ -436,6 +539,8 @@ defmodule Loopyard.Ports do
           Process.exit(pid, :kill)
         end
 
+        Grants.forget(entry.listen)
+
         %{state | ports: ports}
     end
   end
@@ -475,13 +580,13 @@ defmodule Loopyard.Ports do
   # started are linked to it and end with it.
   # The second way in to a port, for visitors the relay carried
   # (`entrance/1`): loopback, a port of the system's choosing.
-  defp sealed_entrance(key) do
+  defp sealed_entrance(key, listen) do
     {:ok, socket} = :gen_tcp.listen(0, listen_options({127, 0, 0, 1}))
     {:ok, port} = :inet.port(socket)
-    {port, acceptor(socket, key, true)}
+    {port, acceptor(socket, key, listen, true)}
   end
 
-  defp acceptor(socket, {machine, proc, port}, sealed? \\ false) do
+  defp acceptor(socket, {machine, proc, port}, listen, sealed? \\ false) do
     parent = self()
 
     pid =
@@ -497,6 +602,7 @@ defmodule Loopyard.Ports do
           machine: machine,
           proc: proc,
           port: port,
+          listen: listen,
           sealed: sealed?,
           open: MapSet.new()
         })
@@ -526,8 +632,8 @@ defmodule Loopyard.Ports do
                   forward = &carry(&1, runner, a)
 
                   if a.sealed,
-                    do: Loopyard.Ports.Door.run_sealed(client, forward),
-                    else: Loopyard.Ports.Door.run(client, forward)
+                    do: Loopyard.Ports.Door.run_sealed(client, forward, a.listen),
+                    else: Loopyard.Ports.Door.run(client, forward, a.listen)
               end
             end)
 

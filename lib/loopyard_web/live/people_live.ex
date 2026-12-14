@@ -14,6 +14,7 @@ defmodule LoopyardWeb.PeopleLive do
   use LoopyardWeb, :live_view
 
   alias Loopyard.{Connect, Links, People}
+  alias LoopyardWeb.UI.Devices
 
   @invite_ttl 24 * 60 * 60_000
 
@@ -100,42 +101,24 @@ defmodule LoopyardWeb.PeopleLive do
       title="People"
       tabs
     >
+      <:action :if={@owner? and !@made}>
+        <button type="button" phx-click="invite" class={button_class(:primary)}>
+          Invite someone
+        </button>
+      </:action>
       <%!-- Everyone who can use this Loopyard, you first. Each opens to
       their devices. --%>
-      <.section id="people-list" label="Everyone">
-        <.rows>
-          <.row
-            :for={{person, devices} <- ordered(@people, @person)}
-            id={"person-" <> person.id}
-            navigate={if person.id == @person.id, do: ~p"/people/me", else: ~p"/people/#{person.id}"}
-            chevron
-          >
-            <:icon>
-              <span class={[
-                "inline-flex h-8 w-8 flex-none items-center justify-center rounded-full text-meta font-semibold uppercase",
-                inset_class(),
-                person.id == @person.id && tone_class(:live)
-              ]}>
-                {String.first(person.name)}
-              </span>
-            </:icon>
-            {person.name}
-            <span :if={person.id == @person.id} class={["text-meta", quiet_class()]}>· you</span>
-            <:trail>
-              <span class={["text-meta", quiet_class()]}>
-                {if person.role == "owner", do: "Owner · "}{devices_line(devices)}
-              </span>
-            </:trail>
-          </.row>
-          <.row :if={@owner? and !@made} id="invite" phx-click="invite" tone={:link}>
-            <:icon><.line_icon name={:plus} class="h-6 w-6 flex-none" /></:icon>
-            Invite someone
-          </.row>
-        </.rows>
-        <.note :if={@owner? and !@made} class="px-mid pt-mid" small quiet>
-          An invitation is a link that lets one new person in, once, within a day.
-        </.note>
-      </.section>
+      <.listing id="people-list" lead="Person" cols={["Role", "Devices", "Last seen"]}>
+        <.person_row
+          :for={{person, devices} <- ordered(@people, @person)}
+          person={person}
+          devices={devices}
+          me?={person.id == @person.id}
+        />
+      </.listing>
+      <.note :if={@owner? and !@made} class="px-mid pt-major" small quiet>
+        An invitation is a link that lets one new person in, once, within a day.
+      </.note>
 
       <.section :if={@made} id="made" label="Invite someone" gutter>
         <Flow.problem
@@ -194,7 +177,55 @@ defmodule LoopyardWeb.PeopleLive do
     mine ++ Enum.sort_by(others, fn {person, _} -> String.downcase(person.name) end)
   end
 
-  defp devices_line([]), do: "not signed in"
-  defp devices_line([_]), do: "1 device"
-  defp devices_line(devices), do: "#{length(devices)} devices"
+  attr :person, :map, required: true
+  attr :devices, :list, required: true
+  attr :me?, :boolean, default: false
+
+  # One person in the list of them: their initial and name, then their
+  # role, how many devices they are signed in on, and when one of them was
+  # last here.
+  defp person_row(assigns) do
+    seen =
+      assigns.devices
+      |> Enum.map(& &1.last_seen_at)
+      |> Enum.reject(&is_nil/1)
+      |> Enum.max(fn -> nil end)
+
+    assigns = assign(assigns, seen: seen)
+
+    ~H"""
+    <.listing_row id={"person-" <> @person.id}>
+      <:mark>
+        <span
+          class={[
+            "inline-flex h-6 w-6 flex-none items-center justify-center rounded-full text-meta font-semibold uppercase",
+            inset_class(),
+            quiet_class()
+          ]}
+          aria-hidden="true"
+        >
+          {String.first(@person.name)}
+        </span>
+      </:mark>
+      <:title>
+        <.link
+          navigate={if @me?, do: ~p"/people/me", else: ~p"/people/#{@person.id}"}
+          class="focus-ring rounded hover:underline"
+        >
+          {@person.name}
+        </.link>
+      </:title>
+      <:sub>{if @me?, do: "You · "}Joined {Devices.day(@person.created_at)}</:sub>
+      <:cell label="Role">{if @person.role == "owner", do: "Owner", else: "Member"}</:cell>
+      <:cell label="Devices">
+        <span class="tabular-nums">{devices_count(@devices)}</span>
+      </:cell>
+      <:cell label="Last seen">{Devices.seen(@seen)}</:cell>
+    </.listing_row>
+    """
+  end
+
+  defp devices_count([]), do: "Not signed in"
+  defp devices_count([_]), do: "1 device"
+  defp devices_count(devices), do: "#{length(devices)} devices"
 end

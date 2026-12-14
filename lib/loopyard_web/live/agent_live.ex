@@ -37,7 +37,6 @@ defmodule LoopyardWeb.AgentLive do
           socket
           |> assign(
             id: id,
-            panel: false,
             # The app shows a picture itself (a picture alone, Hyperkit); a
             # browser opens the picture file, as any web page links an image.
             pictures: if(LoopyardWeb.Shell.app?(socket), do: "preview"),
@@ -61,18 +60,20 @@ defmodule LoopyardWeb.AgentLive do
             watch_url: nil,
             origin: ""
           )
-          |> assign(open: Loopyard.Settings.get("open_tools", false))
+          |> assign(open: view.agent.every_step == true)
           |> assign(links: %{}, looking: nil, ports: Ports.for_agent(id))
+          |> port_tick()
           |> summary(view)
           |> stream_configure(:items, dom_id: &dom_id/1)
           |> then(fn socket ->
-            # The app opens a turn or a picture as a sheet: a page of its own
-            # that shows only that. The conversation it would lie over is not
+            # The app opens a picture as a window or a sheet of its own that
+            # shows only that. The conversation it would lie over is not
             # drawn there, only counted, until the page is led somewhere else.
+            # (A turn has a page of its own, `TurnLive`.)
             # The right column alone (`:side`) draws no conversation at all.
             alone =
               socket.assigns.live_action == :side or
-                (socket.assigns.live_action in [:turn, :picture] and
+                (socket.assigns.live_action == :picture and
                    LoopyardWeb.Shell.app?(socket))
 
             socket
@@ -138,7 +139,7 @@ defmodule LoopyardWeb.AgentLive do
     # render: a stream drawn again keeps what was put in it before.)
     socket =
       cond do
-        socket.assigns.alone and socket.assigns.live_action not in [:turn, :picture, :side] ->
+        socket.assigns.alone and socket.assigns.live_action not in [:picture, :side] ->
           items = Agents.view(socket.assigns.id).items
           socket |> assign(alone: false) |> tail(items, opening(items, at))
 
@@ -153,70 +154,35 @@ defmodule LoopyardWeb.AgentLive do
           socket
       end
 
-    # A turn or a picture opened at its own address (`/agents/:id/turns/:item`,
-    # where the item is any one in the turn; `/agents/:id/pictures/:sha`):
-    # it, among what happened before and after.
+    # A picture opened at its own address (`/agents/:id/pictures/:sha`), in
+    # the app: it alone.
     socket =
       assign(socket,
         look:
-          case socket.assigns.live_action do
-            :turn -> look(socket.assigns.id, {:turn, params["item"]})
-            :picture -> look(socket.assigns.id, {:picture, params["sha"]})
-            _ -> nil
-          end
+          if(socket.assigns.live_action == :picture,
+            do: look(socket.assigns.id, {:picture, params["sha"]})
+          )
       )
 
     {:noreply, if(at, do: push_event(socket, "at", %{id: at}), else: socket)}
   end
 
-  # A turn (a person's message and all that followed it, up to the next) or
-  # a picture, at its own address: a page that shows it alone.
-  defp look(id, {kind, key} = at) when is_binary(key) do
-    slides =
-      Agents.view(id).items
-      |> Enum.reject(&(&1[:waiting] || &1[:gone]))
-      |> Enum.chunk_while([], &turn_chunk/2, fn
-        [] -> {:cont, []}
-        turn -> {:cont, Enum.reverse(turn), []}
-      end)
-      |> Enum.flat_map(&slides/1)
-
-    # The newest turn is the one still going while the agent works.
-    newest = slides |> Enum.filter(&(&1.kind == :turn)) |> List.last()
-
-    slide =
-      Enum.find(slides, fn
-        %{kind: :turn, keys: keys} -> kind == :turn and key in keys
-        %{kind: :picture, sha: sha} -> kind == :picture and sha == key
+  # A picture, at its own address: a page that shows it alone, when it is
+  # one the conversation has.
+  defp look(id, {:picture, sha} = at) when is_binary(sha) do
+    seen? =
+      Enum.any?(Agents.view(id).items, fn item ->
+        Enum.any?(item[:images] || [], &(&1.sha == sha))
       end)
 
-    slide && %{at: at, here: slide.id, slides: [Map.put(slide, :newest, slide == newest)]}
+    seen? && %{at: at, here: "p-" <> sha, slides: [%{kind: :picture, id: "p-" <> sha, sha: sha}]}
   end
 
   defp look(_id, _at), do: nil
 
-  defp turn_chunk(%{kind: :user} = item, []), do: {:cont, [item]}
-  defp turn_chunk(%{kind: :user} = item, turn), do: {:cont, Enum.reverse(turn), [item]}
-  defp turn_chunk(item, turn), do: {:cont, [item | turn]}
-
-  defp slides([first | rest] = turn) do
-    {sent, made} = if first.kind == :user, do: {[first], rest}, else: {[], turn}
-    keys = Enum.map(turn, &key/1)
-
-    pictures(sent) ++
-      [%{kind: :turn, id: "t-" <> hd(keys), keys: keys, items: turn}] ++ pictures(made)
-  end
-
-  defp pictures(items) do
-    for item <- items, image <- item[:images] || [] do
-      %{kind: :picture, id: "p-" <> image.sha, sha: image.sha}
-    end
-  end
+  defp slide_path(id, %{kind: :picture, sha: sha}), do: ~p"/agents/#{id}/pictures/#{sha}"
 
   defp key(item), do: String.replace_prefix(dom_id(item), "i-", "")
-
-  defp slide_path(id, %{kind: :turn, keys: [key | _]}), do: ~p"/agents/#{id}/turns/#{key}"
-  defp slide_path(id, %{kind: :picture, sha: sha}), do: ~p"/agents/#{id}/pictures/#{sha}"
 
   # The conversation moved while it is open: it is read again.
   defp look_changed(%{assigns: %{look: %{at: at} = look}} = socket),
@@ -454,6 +420,11 @@ defmodule LoopyardWeb.AgentLive do
   # (a dev server's "listening on http://localhost:3000"). While one is going
   # with no address found yet, the end of its output is asked for every few
   # seconds; found, it is a link beside the command.
+  defp port_tick(socket) do
+    if connected?(socket), do: Process.send_after(self(), :port_tick, 120_000)
+    assign(socket, port_tick: System.os_time(:second))
+  end
+
   defp look(socket) do
     missing? =
       Enum.any?(
@@ -494,6 +465,26 @@ defmodule LoopyardWeb.AgentLive do
     if host in ["localhost", "127.0.0.1", "[::1]"], do: nil, else: {host, ports}
   end
 
+  # The agent's choice of every step or a line a run changed, here or on
+  # another page of it (the app's details are a page of their own): what is
+  # on the page is drawn again with it, where it was.
+  defp steps(socket) do
+    open = socket.assigns.agent.every_step == true
+
+    cond do
+      open == socket.assigns.open ->
+        socket
+
+      socket.assigns.alone ->
+        assign(socket, open: open)
+
+      true ->
+        items = Agents.view(socket.assigns.id).items
+        {from, to} = bounds(socket, said(items))
+        socket |> assign(open: open) |> tail(items, from, to)
+    end
+  end
+
   # --- from the agent ---
 
   @impl true
@@ -507,7 +498,7 @@ defmodule LoopyardWeb.AgentLive do
 
   def handle_info({:agent_view, id}, socket) do
     case Agents.summary(id) do
-      %{agent: _} = view -> {:noreply, summary(socket, view)}
+      %{agent: _} = view -> {:noreply, socket |> summary(view) |> steps()}
       _ -> {:noreply, push_navigate(socket, to: ~p"/")}
     end
   end
@@ -523,6 +514,10 @@ defmodule LoopyardWeb.AgentLive do
 
   def handle_info({:accounts, _}, socket),
     do: {:noreply, assign(socket, accounts: Accounts.list())}
+
+  # A port's links carry a ticket good for a few minutes: made again every
+  # two, so one on the page is never close to running out.
+  def handle_info(:port_tick, socket), do: {:noreply, port_tick(socket)}
 
   def handle_info(:look, socket) do
     socket = assign(socket, looking: nil)
@@ -549,17 +544,12 @@ defmodule LoopyardWeb.AgentLive do
   @impl true
   def handle_event("validate", _params, socket), do: {:noreply, socket}
 
-  # Whether every tool's input and output is shown without being asked for.
-  # It is the owner's choice for every agent, so it is kept, and what is on
-  # the page is drawn again with it.
+  # Whether this agent's conversation shows every step or each run of steps
+  # as one line. The agent's own, so it is kept with it; every page open on
+  # the agent hears of it and draws its conversation again (`steps/1`).
   def handle_event("open_tools", %{"open" => open}, socket) do
-    open = open == "true"
-    Loopyard.Settings.put("open_tools", open)
-
-    items = Agents.view(socket.assigns.id).items
-    {from, to} = bounds(socket, said(items))
-
-    {:noreply, socket |> assign(open: open) |> tail(items, from, to)}
+    Agents.set_every_step(socket.assigns.id, open == "true")
+    {:noreply, socket}
   end
 
   # The piece before what is on the page, put above it; as much comes off
@@ -689,9 +679,7 @@ defmodule LoopyardWeb.AgentLive do
     do: act(socket, Agents.interrupt(socket.assigns.id))
 
   def handle_event("stop", _params, socket),
-    do: act(assign(socket, panel: false), Agents.stop(socket.assigns.id))
-
-  def handle_event("panel", _params, socket), do: {:noreply, update(socket, :panel, &(not &1))}
+    do: act(socket, Agents.stop(socket.assigns.id))
 
   # One row of the settings is open at a time; pressing the open one shuts it.
   def handle_event("edit", %{"row" => row}, socket),
@@ -733,7 +721,7 @@ defmodule LoopyardWeb.AgentLive do
   def handle_event("move", %{"to" => to, "mode" => mode}, socket) when mode in ["drain", "now"],
     do:
       act(
-        assign(socket, panel: false, editing: nil),
+        assign(socket, editing: nil),
         Agents.move(socket.assigns.id, to, String.to_existing_atom(mode))
       )
 
@@ -804,15 +792,19 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   defp send_message(socket, text) do
-    # The names of the box's files this message takes: the page lets go of
-    # those only. A file still coming up stays in the box for the next one.
-    {names, fitted} =
+    # The box's files this message takes, by the upload's ref (a pasted
+    # picture has no name) and by name: the page lets go of those only. A
+    # file still coming up stays in the box for the next one.
+    {taken, fitted} =
       socket
       |> consume_uploaded_entries(:files, fn %{path: path}, entry ->
         {:ok,
-         {entry.client_name, Loopyard.Attachments.fit(path, entry.client_type, entry.client_name)}}
+         {{entry.ref, entry.client_name},
+          Loopyard.Attachments.fit(path, entry.client_type, entry.client_name)}}
       end)
       |> Enum.unzip()
+
+    {refs, names} = Enum.unzip(taken)
 
     fitted =
       fitted ++
@@ -844,7 +836,7 @@ defmodule LoopyardWeb.AgentLive do
           do: socket.assigns.stamp
 
       Agents.send_message(socket.assigns.id, text, files, person_id(socket), stamp)
-      {:noreply, push_event(socket, "sent", %{files: names})}
+      {:noreply, push_event(socket, "sent", %{files: names, refs: refs})}
     end
   end
 
@@ -896,7 +888,13 @@ defmodule LoopyardWeb.AgentLive do
   def render(%{live_action: :side} = assigns) do
     ~H"""
     <meta name="shell:title" content={@agent.name} />
-    <div class="page-shade h-page overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top dark:bg-brand-ink-raised">
+    <%!-- `data-pane-page`: a column of a wide window, however narrow it is
+    itself, so a menu hangs under its row here and is no phone's sheet
+    (`.panel-popover`, app.css). --%>
+    <div
+      data-pane-page
+      class="page-shade h-page overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top dark:bg-brand-ink-raised"
+    >
       <.about
         at="side"
         pane
@@ -912,6 +910,8 @@ defmodule LoopyardWeb.AgentLive do
         spent={@spent}
         links={@links}
         ports={@ports}
+        person={@person.id}
+        tick={@port_tick}
         origin={@origin}
         watch_url={@watch_url}
         open={@open}
@@ -933,7 +933,7 @@ defmodule LoopyardWeb.AgentLive do
       me={assigns[:person]}
       current={@id}
       add_label="New agent"
-      present={@live_action in [:turn, :picture] && "sheet"}
+      present={@live_action == :picture && "sheet"}
       side_pane={~p"/agents/#{@id}/side"}
       drop={!@alone && @uploads.files.ref}
       back={
@@ -945,11 +945,11 @@ defmodule LoopyardWeb.AgentLive do
         end
       }
       back_label={if @live_action == :chat, do: "Open in Loopyard", else: "Agents"}
-      title={if @live_action in [:turn, :picture], do: "What happened", else: @agent.name}
-      facts={@live_action not in [:turn, :picture] && elem(status_words(@status), 0)}
+      title={if @live_action == :picture, do: "What happened", else: @agent.name}
+      facts={@live_action != :picture && elem(status_words(@status), 0)}
       flash={@flash}
     >
-      <:mark :if={@live_action not in [:turn, :picture]}>
+      <:mark :if={@live_action != :picture}>
         <% {word, tone} = status_words(@status) %>
         <.agent_mark tone={tone} label={word} />
       </:mark>
@@ -980,129 +980,52 @@ defmodule LoopyardWeb.AgentLive do
           data-shell-icon="safari"
           data-shell-label="Open in browser"
         ></button>
+        <%!-- It opens the settings over the conversation, which stays where
+        it was (`panel_popover`); pressed again, or Escape, or a tap outside,
+        shuts them. The app's toolbar gear presses this one. --%>
         <button
-          :if={@live_action not in [:turn, :picture]}
+          :if={@live_action != :picture}
           type="button"
           id="settings-open"
-          phx-click="panel"
+          popovertarget="panel"
+          style="anchor-name: --panel"
           data-shell-item="action"
-          data-shell-icon={!@panel && "gear"}
-          data-shell-label={if @panel, do: "Done", else: "Agent settings"}
-          aria-expanded={to_string(@panel)}
-          aria-controls="panel"
+          data-shell-icon="gear"
+          data-shell-label="Agent settings"
+          title="Agent settings"
+          aria-label="Agent settings"
           class="focus-ring tap-target inline-flex min-h-11 min-w-8 items-center justify-end text-lead"
-          aria-label={if @panel, do: "Back to the conversation", else: "Agent settings"}
         >
-          <.gear_icon :if={!@panel} class="h-6 w-6" />
-          <span :if={@panel} class={["text-body", tone_class(:live)]}>Done</span>
+          <.gear_icon class="h-6 w-6" />
         </button>
       </:action>
-      <%!-- On a small screen the agent's settings take the screen over; on a
-      wide one they are the right column, always there. --%>
-      <:cover :if={@panel}>
-        <div id="panel" class="mx-auto max-w-3xl">
-          <%!-- On a wide screen the bar with its Done is not there (the right
-          column says what it would), so the way back is here. The app's
-          toolbar has its Done (`in-toolbar`). --%>
-          <div class="flex items-center gap-mid px-major pt-major">
-            <h2 class="min-w-0 flex-1 text-title font-semibold">Agent settings</h2>
-            <span class="in-toolbar hidden xl:block">
-              <.button id="settings-done" phx-click="panel">Done</.button>
-            </span>
-          </div>
-          <.about
-            at="panel"
-            lone={@live_action == :chat}
-            id={@id}
-            agent={@agent}
-            accounts={@accounts}
-            status={@status}
-            models={@models}
-            model_now={@model_now}
-            effort_now={@effort_now}
-            going={@going}
-            spent={@spent}
-            links={@links}
-            ports={@ports}
-            origin={@origin}
-            watch_url={@watch_url}
-            open={@open}
-            editing={@editing}
-          />
-        </div>
-      </:cover>
       <:detail :if={@look}>
-        <%!-- In the app this is a sheet, whose bar names it and closes it. --%>
-        <.sheet_head
-          :if={not @alone}
-          id="close-turn"
-          title="What happened"
-          close={~p"/agents/#{@id}"}
-          patch
-          level="h2"
-          chrome="detail"
-        >
-          <.share
-            :if={@live_action == :picture}
-            id="share-picture"
-            agent={@id}
-            sha={elem(@look.at, 1)}
-          />
-        </.sheet_head>
+        <%!-- The app's window (a sheet on a phone) on one picture, whose bar
+        names it and closes it. A browser is shown the picture file. --%>
         <div id="look" class="flex min-h-0 flex-1 flex-col">
           <section
             :for={slide <- @look.slides}
             id={slide.id}
             data-slide={slide.kind}
-            phx-hook={slide.kind == :turn && "Tail"}
-            data-live={
-              slide.kind == :turn && slide.newest && @status[:phase] in [:working, :starting]
-            }
             class="min-h-0 w-full flex-1 overflow-y-auto overscroll-y-contain"
           >
-            <%!-- A page of its own, at an address that stays: shared as a
-            link, or opened in the browser. --%>
+            <%!-- A page of its own, at an address that stays: shared as the
+            file, or opened in the browser. --%>
             <.link_to_share
               id={"share-" <> slide.id}
               url={@origin <> slide_path(@id, slide)}
               app={@alone}
-              picture={slide.kind == :picture && ~p"/agents/#{@id}/artifacts/#{slide.sha}"}
+              picture={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
             />
             <%!-- A picture alone, to look at: pinched larger and dragged about
             (`data-zoom`). Its size is its layout, so moving over it is the
             browser's own scrolling. --%>
-            <div
-              :if={slide.kind == :picture}
-              data-zoom
-              class="flex h-full touch-pan-x touch-pan-y overflow-auto p-mid"
-            >
+            <div data-zoom class="flex h-full touch-pan-x touch-pan-y overflow-auto p-mid">
               <img
                 src={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
                 alt="Image from the conversation"
                 class="m-auto max-h-full max-w-full rounded-lg object-contain ring-1 ring-black/10 dark:ring-white/10"
               />
-            </div>
-            <%!-- Every step, drawn as itself. Ids differ from the conversation's,
-            which holds the same items stacked. --%>
-            <div
-              :if={slide.kind == :turn}
-              id={slide.id == @look.here && "turn"}
-              class={[
-                "mx-auto w-full max-w-3xl space-y-mid px-major pb-major",
-                if(@alone, do: "pt-mid", else: "pt-minor")
-              ]}
-            >
-              <div :for={item <- slide.items} id={"turn-" <> dom_id(item)} data-kind={item.kind}>
-                <.item
-                  item={item}
-                  base={~p"/agents/#{@id}"}
-                  accounts={@accounts}
-                  there={there(@origin, @ports)}
-                  pictures={@pictures}
-                  at={~p"/agents/#{@id}/items/#{key(item)}"}
-                  scope="turn"
-                />
-              </div>
             </div>
           </section>
         </div>
@@ -1122,6 +1045,8 @@ defmodule LoopyardWeb.AgentLive do
           spent={@spent}
           links={@links}
           ports={@ports}
+          person={@person.id}
+          tick={@port_tick}
           origin={@origin}
           watch_url={@watch_url}
           open={@open}
@@ -1139,10 +1064,8 @@ defmodule LoopyardWeb.AgentLive do
         items={@streams.items}
         base={~p"/agents/#{@id}"}
         link
-        step="window"
         pictures={@pictures}
         accounts={@accounts}
-        open={@open}
         there={there(@origin, @ports)}
       >
         Nothing yet. Claude starts in <span class="literal">{Agents.full_folder(@agent)}</span>
@@ -1431,6 +1354,32 @@ defmodule LoopyardWeb.AgentLive do
         </form>
       </:foot>
     </.focus>
+    <%!-- The agent's settings, over the conversation: hung from the gear that
+    opened them where there is room, a sheet from the bottom on a phone. The
+    conversation, the box and what was typed in it stay as they were. --%>
+    <.panel_popover :if={@live_action != :picture} id="panel" title="Agent settings">
+      <.about
+        at="panel"
+        lone={@live_action == :chat}
+        id={@id}
+        agent={@agent}
+        accounts={@accounts}
+        status={@status}
+        models={@models}
+        model_now={@model_now}
+        effort_now={@effort_now}
+        going={@going}
+        spent={@spent}
+        links={@links}
+        ports={@ports}
+        person={@person.id}
+        tick={@port_tick}
+        origin={@origin}
+        watch_url={@watch_url}
+        open={@open}
+        editing={@editing}
+      />
+    </.panel_popover>
     """
   end
 
@@ -1827,6 +1776,8 @@ defmodule LoopyardWeb.AgentLive do
   attr :spent, :list, default: []
   attr :links, :map, default: %{}
   attr :ports, :list, default: []
+  attr :person, :string, default: nil, doc: "the reader's id: whom a port's links are for"
+  attr :tick, :integer, default: 0, doc: "when the ports' links were made"
   attr :origin, :string, default: ""
   attr :watch_url, :string, default: nil
   attr :open, :boolean, default: false
@@ -1860,7 +1811,7 @@ defmodule LoopyardWeb.AgentLive do
       )
 
     ~H"""
-    <div class={[if(@at == "panel", do: "px-mid md:px-major", else: "px-mid"), "pb-major pt-mid"]}>
+    <div class={if(@at == "panel", do: "px-minor pb-near pt-minor", else: "px-mid pb-major pt-mid")}>
       <%!-- The column is one set of parts (`LoopyardWeb.UI.Panel`): groups
       that say what they are on their first line, rows of word | picture |
       figure, grey and calm unless something needs a person, and every
@@ -1887,7 +1838,8 @@ defmodule LoopyardWeb.AgentLive do
             :if={!@pane}
             type="button"
             id="column-settings"
-            phx-click="panel"
+            popovertarget="panel"
+            style="anchor-name: --panel"
             title="Agent settings"
             aria-label="Agent settings"
             class={[
@@ -2000,14 +1952,7 @@ defmodule LoopyardWeb.AgentLive do
           {if @open, do: "Every step", else: "Summarised"}
         </.panel_fact>
       </.panel_group>
-      <div
-        :if={@at != "panel"}
-        id="steps-pop"
-        popover
-        role="menu"
-        class="panel-popover"
-        style="position-anchor: --steps-pop"
-      >
+      <.panel_popover :if={@at != "panel"} id="steps-pop" role="menu">
         <.menu_group label="Steps">
           <.menu_choice
             on={!@open}
@@ -2028,7 +1973,7 @@ defmodule LoopyardWeb.AgentLive do
             Every step
           </.menu_choice>
         </.menu_group>
-      </div>
+      </.panel_popover>
 
       <.section :if={@at == "panel"} label="Settings">
         <div class={box_class()}>
@@ -2109,7 +2054,7 @@ defmodule LoopyardWeb.AgentLive do
             at={@at}
           >
             <.note :if={length(@accounts) < 2}>
-              <.text_link navigate={~p"/accounts"}>Add a second account</.text_link>
+              <.text_link navigate={~p"/inference"}>Add a second account</.text_link>
               to move this agent when one runs low.
             </.note>
             <ul class="space-y-mid">
@@ -2124,12 +2069,16 @@ defmodule LoopyardWeb.AgentLive do
                     phx-click="move"
                     phx-value-to={account.id}
                     phx-value-mode="drain"
+                    popovertarget="panel"
+                    popovertargetaction="hide"
                   >Move here</.button>
                   <.button
                     :if={@status.phase == :working}
                     phx-click="move"
                     phx-value-to={account.id}
                     phx-value-mode="now"
+                    popovertarget="panel"
+                    popovertargetaction="hide"
                   >Move now</.button>
                 </.actions>
               </li>
@@ -2184,18 +2133,18 @@ defmodule LoopyardWeb.AgentLive do
           </.setting>
           <.setting
             row="tools"
-            label="Tool output"
-            value={if @open, do: "Always shown", else: "Folded"}
+            label="Steps"
+            value={if @open, do: "Every step", else: "Summarised"}
             editing={@editing}
             at={@at}
           >
             <form id={"open-tools-" <> @at} phx-change="open_tools">
               <.choice
                 quiet
-                label="Tool output, for every agent"
+                label="Steps"
                 name="open"
                 value={to_string(@open)}
-                options={[{"Folded", "false"}, {"Always shown", "true"}]}
+                options={[{"Summarised", "false"}, {"Every step", "true"}]}
               />
             </form>
           </.setting>
@@ -2319,21 +2268,33 @@ defmodule LoopyardWeb.AgentLive do
           </div>
         </div>
         <.rows>
-          <.row
-            :for={port <- @ports}
-            :if={Loopyard.Ports.reach(LoopyardWeb.PortsLive.host(@origin), port.listen)}
-            href={Loopyard.Ports.reach(LoopyardWeb.PortsLive.host(@origin), port.listen) <> "/"}
-            target="_blank"
-            rel="noopener"
-          >
-            <span class={["literal block truncate", tone_class(:live)]}>
-              {URI.parse(Loopyard.Ports.reach(LoopyardWeb.PortsLive.host(@origin), port.listen)).authority}
-            </span>
-            <span class={["block truncate text-meta", quiet_class()]}>
-              {port.name || "Port #{port.port}"} · port {port.port} there
-            </span>
-            <:trail><span aria-hidden="true">↗</span></:trail>
-          </.row>
+          <%= for port <- @ports, host = LoopyardWeb.PortsLive.host(@origin),
+                  at = Loopyard.Ports.reach(host, port.listen) do %>
+            <.row
+              href={Loopyard.Ports.open_link(host, port.listen, @person, @tick) || at <> "/"}
+              target="_blank"
+              rel="noopener"
+            >
+              <span class={["literal block truncate", tone_class(:live)]}>
+                {URI.parse(at).authority}
+              </span>
+              <span class={["block truncate text-meta", quiet_class()]}>
+                {port.name || "Port #{port.port}"} · port {port.port} there
+              </span>
+              <:trail><span aria-hidden="true">↗</span></:trail>
+            </.row>
+            <li :if={@person}>
+              <.browser_actions
+                id={"#{@at}-port-#{port.listen}-browser"}
+                host={host}
+                listen={port.listen}
+                person={@person}
+                tick={@tick}
+                public_until={port[:public_until]}
+                small
+              />
+            </li>
+          <% end %>
         </.rows>
       </.section>
     </div>
@@ -2366,15 +2327,19 @@ defmodule LoopyardWeb.AgentLive do
 
   # One thing running now, as a line: what kind it is drawn at its head (a
   # sub-agent as the mark, a command as a prompt), what the agent said it
-  # was for, and the way in to watch it. Under it, the address it serves.
+  # was for, and the way in to watch it: a window of its own, as from its row
+  # in the conversation (`Chat.step_row`), with the same sign. Under it, the
+  # address it serves.
   defp going_row(assigns) do
     ~H"""
-    <.link
-      navigate={~p"/agents/#{@id}/tasks/#{@task.tool}"}
-      data-shell="sheet"
+    <a
+      href={~p"/agents/#{@id}/tasks/#{@task.tool}"}
+      target="_blank"
+      data-shell="window"
       data-going
+      title="Open in a window of its own"
       class={[
-        "focus-ring flex min-h-11 items-center gap-mid px-mid py-minor text-meta",
+        "focus-ring group flex min-h-11 items-center gap-mid px-mid py-minor text-meta",
         hover_class()
       ]}
     >
@@ -2396,8 +2361,8 @@ defmodule LoopyardWeb.AgentLive do
         <.line_icon name={:terminal} class={["h-4 w-4 flex-none", quiet_class()]} weight="2.16" />
       </span>
       <span class="min-w-0 flex-1 truncate">{@task.description}</span>
-      <span aria-hidden="true" class={faint_class()}>›</span>
-    </.link>
+      <.popout_sign />
+    </a>
     <a
       :if={@links[@task.tool]}
       href={link_to(@origin, @links[@task.tool])}
@@ -2504,13 +2469,7 @@ defmodule LoopyardWeb.AgentLive do
   # made and the menu shuts. The same everywhere, so the two never differ.
   defp model_menu(assigns) do
     ~H"""
-    <div
-      id={@id}
-      popover
-      role="menu"
-      class={["panel-popover", @up && "pop-up"]}
-      style={"position-anchor: --#{@id}"}
-    >
+    <.panel_popover id={@id} up={@up} role="menu">
       <.menu_group label="Model">
         <.menu_choice
           :for={{name, value} <- model_choices(@models, @agent.model)}
@@ -2533,32 +2492,7 @@ defmodule LoopyardWeb.AgentLive do
           {effort_name(effort)}
         </.menu_choice>
       </.menu_group>
-    </div>
-    """
-  end
-
-  attr :id, :string, required: true
-  attr :agent, :string, required: true
-
-  attr :sha, :string,
-    required: true,
-    doc: "the picture opened; the page points it at the one in view"
-
-  attr :rest, :global
-
-  # A picture is shared by a link that downloads it, as a link does: a browser
-  # keeps the file, and the app opens the system's share sheet with it.
-  defp share(assigns) do
-    ~H"""
-    <.icon_link
-      id={@id}
-      href={~p"/agents/#{@agent}/artifacts/#{@sha}"}
-      download={"loopyard-" <> String.slice(@sha, 0, 8)}
-      data-share
-      label="Share"
-      icon={:share}
-      {@rest}
-    />
+    </.panel_popover>
     """
   end
 
@@ -2567,8 +2501,8 @@ defmodule LoopyardWeb.AgentLive do
   attr :app, :boolean, default: false
   attr :picture, :any, default: false
 
-  # A turn or a picture at its own address: the link, to the system's share
-  # sheet, and in the app the way to the browser. In the app these are not
+  # A picture at its own address: the link, to the system's share sheet,
+  # and in the app the way to the browser. In the app these are not
   # seen: its toolbar's Share and browser buttons click the ones of the slide
   # in view (app.js), and a picture is shared as the file itself.
   defp link_to_share(assigns) do

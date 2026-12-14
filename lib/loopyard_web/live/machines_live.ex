@@ -71,6 +71,7 @@ defmodule LoopyardWeb.MachinesLive do
       fleet: fleet,
       machines: fleet.machines,
       agents: Enum.map(fleet.agents, & &1.agent),
+      ports: Loopyard.Ports.list(),
       due: false
     )
   end
@@ -516,15 +517,113 @@ defmodule LoopyardWeb.MachinesLive do
       <:action>
         <.link navigate={~p"/machines/new"} class={button_class(:primary)}>Add a machine</.link>
       </:action>
-      <.tiles>
-        <.machine_tile
+      <.listing
+        id="machines"
+        lead="Machine"
+        cols={["Agents", "Load", "Memory", "Disk", "Ports"]}
+      >
+        <.machine_row
           :for={m <- @machines}
-          id={"machine-" <> m.machine.id}
           m={m}
-          fleet={@fleet}
+          use={Fleet.machine(@fleet, m)}
+          ports={Enum.count(@ports, &(&1.machine_id == m.machine.id))}
         />
-      </.tiles>
+      </.listing>
     </.shell>
+    """
+  end
+
+  attr :m, :map, required: true, doc: "a machine, as `Loopyard.Fleet.snapshot/0` gives it"
+  attr :use, :map, required: true, doc: "`Loopyard.Fleet.machine/2`"
+  attr :ports, :integer, required: true, doc: "how many ports its agents have open"
+
+  # A machine in the list of them: whether its runner is attached, how many
+  # agents are on it and what they are at (a count, never one mark each: a
+  # hundred of them is still one line), then how full it is, and its ports.
+  # Its agents themselves are on its own page.
+  defp machine_row(assigns) do
+    states =
+      assigns.use.agents
+      |> Enum.map(&elem(status_words(&1.status), 0))
+      |> Enum.frequencies()
+      |> Enum.sort_by(fn {_, n} -> -n end)
+      |> Enum.map_join(" · ", fn {word, n} -> "#{n} #{String.downcase(word)}" end)
+
+    assigns = assign(assigns, states: states, n: length(assigns.use.agents))
+
+    ~H"""
+    <.listing_row id={"machine-" <> @m.machine.id}>
+      <:mark>
+        <.line_icon name={:laptop} class={["h-6 w-6 flex-none", quiet_class()]} weight="1.5" />
+      </:mark>
+      <:title>
+        <.link
+          navigate={~p"/machines/#{@m.machine.id}"}
+          data-shell="push"
+          class="focus-ring rounded hover:underline"
+        >
+          {@m.machine.name}
+        </.link>
+      </:title>
+      <:sub>
+        <span class={!@m.attached && tone_class(:bad)}>{cond do
+          @m.attached -> "Attached"
+          @m.outdated -> "Needs updating"
+          true -> "Offline"
+        end}</span>{[
+          @m.machine.local && "this machine",
+          @m.attached && machine_kind(@m.facts)
+        ]
+        |> Enum.filter(& &1)
+        |> Enum.map_join(&(" · " <> &1))}
+      </:sub>
+      <:cell label="Agents">
+        <.link
+          navigate={~p"/machines/#{@m.machine.id}"}
+          data-shell="push"
+          class="focus-ring block rounded hover:underline"
+        >
+          <span class="block truncate tabular-nums">{agents(@n)}</span>
+          <.listing_note :if={@states != ""}>{@states}</.listing_note>
+        </.link>
+      </:cell>
+      <:cell label="Load" blank={!(@m.attached and @use.load)}>
+        <.listing_meter
+          :if={@m.attached and @use.load}
+          used={@use.cores && min(@use.load / @use.cores, 1.0)}
+          tone={@use.cores && exceptional(busy_tone(@use.load / @use.cores))}
+          label="Load"
+        >
+          {load_average(@use.load)}{@use.cores && " on #{@use.cores} cores"}
+        </.listing_meter>
+      </:cell>
+      <:cell label="Memory" blank={!((@m.attached and @use.total_kb) && @use.used_kb)}>
+        <.listing_meter
+          :if={(@m.attached and @use.total_kb) && @use.used_kb}
+          used={@use.used_kb / @use.total_kb}
+          tone={exceptional(busy_tone(@use.used_kb / @use.total_kb))}
+          label="Memory"
+        >
+          {memory(@use.used_kb)} of {memory(@use.total_kb)}
+        </.listing_meter>
+      </:cell>
+      <:cell label="Disk" blank={!(@m.attached and @use.disk)}>
+        <.listing_meter
+          :if={@m.attached and @use.disk}
+          used={@use.disk}
+          tone={exceptional(@use[:disk_tone])}
+          label="Disk"
+        >
+          {round(@use.disk * 100)}% used
+        </.listing_meter>
+      </:cell>
+      <:cell label="Ports">
+        <.link :if={@ports > 0} navigate={~p"/ports"} class="focus-ring rounded hover:underline">
+          {@ports} open
+        </.link>
+        <span :if={@ports == 0} class={quiet_class()}>None</span>
+      </:cell>
+    </.listing_row>
     """
   end
 end

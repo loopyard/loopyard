@@ -273,6 +273,7 @@ defmodule Loopyard.Application do
           {Registry, keys: :unique, name: Loopyard.Agents.Registry},
           {DynamicSupervisor, name: Loopyard.Agents.Supervisor, strategy: :one_for_one},
           {Registry, keys: :unique, name: Loopyard.Ports.Registry},
+          Loopyard.Ports.Grants,
           Loopyard.Ports,
           Loopyard.SignIn,
           LoopyardWeb.Presence,
@@ -284,6 +285,9 @@ defmodule Loopyard.Application do
       with {:ok, pid} <-
              Supervisor.start_link(children, strategy: :rest_for_one, name: Loopyard.Supervisor) do
         if commanded?, do: announce(ip, port, opts)
+        # The parsers code is most often in, ready before the first page
+        # with code on it (a test server has no need of them).
+        if commanded?, do: Loopyard.Code.warm()
         {:ok, pid}
       end
     else

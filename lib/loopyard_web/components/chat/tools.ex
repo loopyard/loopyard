@@ -1,13 +1,14 @@
 defmodule LoopyardWeb.Chat.Tools do
   @moduledoc """
-  What a tool use shows when it is opened: one small renderer per tool,
-  chosen by the tool's name, each drawing inside the frame `LoopyardWeb.Chat`
-  gives every tool (its line, its mark, its link). A tool nobody wrote one
-  for gets the plain one: what it was given as names and values, and what it
-  gave back as text.
+  What is said of a tool use in a line (its name, its server, its gist), and
+  what the tools with no code or terminal to show were given and gave back:
+  one small renderer per tool, chosen by the tool's name, drawn under the
+  step's line by `LoopyardWeb.Chat.Book`, which draws a command, a file and
+  a change itself. A tool nobody wrote one for gets the plain one: what it
+  was given as names and values, and what it gave back as text.
 
-  Every renderer draws inside the same `panel`, so a tool card's padding and
-  spacing are one decision. Words are sans; only machine text (a command, a
+  Every renderer draws inside the same `panel`, on the page's own edge with
+  no box, so their spacing is one decision. Words are sans; only machine text (a command, a
   path, code, what a command printed) is `.literal`. Nothing a tool printed is trusted: it is
   only ever interpolated, never marked safe, and output that is not text
   (an image read as bytes, a binary) is never printed.
@@ -65,34 +66,6 @@ defmodule LoopyardWeb.Chat.Tools do
   attr :item, :map, required: true
 
   @doc "What a tool was given and gave back, drawn for that tool."
-  def body(%{item: %{name: "Bash", input: %{"command" => command}}} = assigns)
-      when is_binary(command) do
-    assigns =
-      assign(assigns,
-        command: clip(command),
-        background: assigns.item.input["run_in_background"] == true,
-        out: printable(assigns.item.output)
-      )
-
-    ~H"""
-    <.panel class="terminal literal rounded-b-lg bg-black/[.05] pt-near dark:bg-black/40">
-      <pre class="whitespace-pre-wrap break-words"><span class={prompt_class(@item.status)}>$ </span>{@command}</pre>
-      <p :if={@background} class={quiet_class()}># left running in the background</p>
-      <pre
-        :if={match?({:text, _}, @out)}
-        class={[
-          "max-h-96 overflow-y-auto whitespace-pre-wrap break-words",
-          terminal_out(@item.status)
-        ]}
-      >{elem(@out, 1)}</pre>
-      <p :if={match?({:binary, _}, @out)} class={["font-sans", quiet_class()]}>
-        {binary_line(@out)}
-      </p>
-      <span :if={@item.status == :running} class="terminal-cursor" aria-hidden="true"></span>
-    </.panel>
-    """
-  end
-
   def body(%{item: %{name: "WebFetch", input: %{"url" => url}}} = assigns) when is_binary(url) do
     assigns =
       assign(assigns,
@@ -132,23 +105,6 @@ defmodule LoopyardWeb.Chat.Tools do
     """
   end
 
-  def body(%{item: %{name: "Read", input: %{"file_path" => path}}} = assigns)
-      when is_binary(path) do
-    assigns =
-      assign(assigns,
-        path: path,
-        range: range(assigns.item.input),
-        out: if(assigns.item.images == [], do: printable(assigns.item.output), else: :none)
-      )
-
-    ~H"""
-    <.panel>
-      <.path path={@path} note={@range} />
-      <.out value={@out} status={@item.status} class="[tab-size:4]" />
-    </.panel>
-    """
-  end
-
   def body(%{item: %{name: name, input: input}} = assigns) when name in @edits do
     assigns =
       assign(assigns,
@@ -171,31 +127,6 @@ defmodule LoopyardWeb.Chat.Tools do
         :if={@content}
         class="literal max-h-96 overflow-y-auto whitespace-pre-wrap break-words"
       >{clip(@content)}</pre>
-      <.out value={@out} status={@item.status} />
-    </.panel>
-    """
-  end
-
-  def body(%{item: %{name: name, input: %{"pattern" => pattern}}} = assigns)
-      when name in ["Grep", "Glob"] and is_binary(pattern) do
-    input = assigns.item.input
-
-    assigns =
-      assign(assigns,
-        pattern: pattern,
-        where: string(input, "path"),
-        glob: string(input, "glob") || string(input, "type"),
-        out: printable(assigns.item.output)
-      )
-
-    ~H"""
-    <.panel>
-      <p class="literal break-all">
-        {@pattern}<span :if={@where} class={quiet_class()}> in {@where}</span><span
-          :if={@glob}
-          class={quiet_class()}
-        > · {@glob}</span>
-      </p>
       <.out value={@out} status={@item.status} />
     </.panel>
     """
@@ -275,12 +206,13 @@ defmodule LoopyardWeb.Chat.Tools do
       <dl :if={@pairs != []} class="grid grid-cols-pairs items-baseline gap-x-mid gap-y-minor">
         <%= for {key, value, literal} <- @pairs do %>
           <dt class={["break-words", quiet_class()]}>{key}</dt>
-          <dd class={[
-            "max-h-48 min-w-0 overflow-y-auto whitespace-pre-wrap break-words text-body",
-            literal && "literal"
-          ]}>
-            {value}
-          </dd>
+          <dd
+            class={[
+              "max-h-48 min-w-0 overflow-y-auto whitespace-pre-wrap break-words",
+              literal && "literal"
+            ]}
+            phx-no-format
+          >{value}</dd>
         <% end %>
       </dl>
       <.out value={@out} status={@item.status} />
@@ -315,11 +247,16 @@ defmodule LoopyardWeb.Chat.Tools do
   attr :class, :any, default: nil
   slot :inner_block, required: true
 
-  # The inside of the frame, the same for every tool: on the frame's own fill,
-  # never a box of its own, on the line's left edge.
+  # What a tool was given and gave back, the same for every tool: one block
+  # under the step's line, on the fill a command's and a file's block has
+  # (`Chat.Book`), so every step is a line and a block.
   defp panel(assigns) do
     ~H"""
-    <div class={["min-w-0 space-y-near px-mid pb-mid text-meta", @class]}>
+    <div class={[
+      "min-w-0 space-y-near rounded-lg px-mid py-near text-meta",
+      inset_class(),
+      @class
+    ]}>
       {render_slot(@inner_block)}
     </div>
     """
@@ -427,7 +364,8 @@ defmodule LoopyardWeb.Chat.Tools do
     if total == 0, do: 0, else: strange / total
   end
 
-  defp binary_line({:binary, bytes}), do: "Binary, not shown (#{size(bytes)} came back)"
+  @doc "What is said in place of output that is not text."
+  def binary_line({:binary, bytes}), do: "Binary, not shown (#{size(bytes)} came back)"
 
   defp size(bytes) when bytes >= 1_048_576, do: "#{Float.round(bytes / 1_048_576, 1)} MB"
   defp size(bytes) when bytes >= 1024, do: "#{div(bytes, 1024)} KB"
@@ -451,7 +389,8 @@ defmodule LoopyardWeb.Chat.Tools do
 
   defp string(_, _), do: nil
 
-  defp range(input) do
+  @doc "Which lines of a file a Read asked for, in words, or nil for all of it."
+  def range(input) do
     case {input["offset"], input["limit"]} do
       {from, count} when is_integer(from) and is_integer(count) ->
         "lines #{from}–#{from + count - 1}"
@@ -575,12 +514,4 @@ defmodule LoopyardWeb.Chat.Tools do
 
   defp clip(text) when byte_size(text) > @clip, do: String.slice(text, 0, @clip) <> "\n…"
   defp clip(text), do: text
-
-  defp prompt_class(:running), do: tone_class(:live)
-  defp prompt_class(:ok), do: tone_class(:good)
-  defp prompt_class(:error), do: tone_class(:bad)
-  defp prompt_class(_), do: quiet_class()
-
-  defp terminal_out(:error), do: tone_class(:bad)
-  defp terminal_out(_), do: soft_class()
 end

@@ -439,7 +439,7 @@ defmodule LoopyardWeb.AgentsLive do
       <LoopyardWeb.JoinHTML.setup show={@agents == [] and @accounts != []} at={4}>
         <p :if={@accounts == []} class="mb-major px-mid text-body">
           An agent runs on a Claude account.
-          <.text_link navigate={~p"/accounts"}>Add an account</.text_link>
+          <.text_link navigate={~p"/inference"}>Add an account</.text_link>
           first.
         </p>
         <form
@@ -482,7 +482,7 @@ defmodule LoopyardWeb.AgentsLive do
             <%!-- Not while setting up: the one account there is was just made. --%>
             <.text_link
               :if={@agents != []}
-              navigate={~p"/accounts"}
+              navigate={~p"/inference"}
               class="mt-mid inline-flex min-h-11 items-center px-mid md:min-h-9"
             >
               Use a different account

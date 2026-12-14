@@ -5,7 +5,7 @@ defmodule LoopyardWeb.AccountsLive do
   """
   use LoopyardWeb, :live_view
 
-  import LoopyardWeb.UI.Home, only: [account_rows: 1, week_ahead: 1]
+  import LoopyardWeb.UI.Home, only: [account_rows: 1, inference_week: 1]
 
   alias Loopyard.{Accounts, Agents, Fleet, SignIn}
 
@@ -43,7 +43,7 @@ defmodule LoopyardWeb.AccountsLive do
   defp title(:new),
     do: if(setting_up?(), do: "Connect your Claude account", else: "Add an account")
 
-  defp title(_), do: "Accounts"
+  defp title(_), do: "Inference"
 
   # Opening the page to add an account gets the sign-in ready at once, so
   # the first thing pressed is the link to Claude itself and not a button
@@ -65,6 +65,7 @@ defmodule LoopyardWeb.AccountsLive do
 
     assign(socket,
       fleet: fleet,
+      uses: Map.new(LoopyardWeb.AgentAccountLive.choices(), &{&1.account.id, &1}),
       due: false
     )
   end
@@ -136,7 +137,7 @@ defmodule LoopyardWeb.AccountsLive do
     {:noreply,
      socket
      |> put_flash(:info, "Signed in to #{name}.")
-     |> push_navigate(to: after_adding(~p"/accounts"))}
+     |> push_navigate(to: after_adding(~p"/inference"))}
   end
 
   # The sign-in address, the moment Claude gives it: opened at once in the
@@ -182,8 +183,8 @@ defmodule LoopyardWeb.AccountsLive do
       narrow
       centered={setting_up?()}
       title={if setting_up?(), do: "Connect your Claude account", else: "Add an account"}
-      back={!setting_up?() && ~p"/accounts"}
-      back_label="Accounts"
+      back={!setting_up?() && ~p"/inference"}
+      back_label="Inference"
     >
       <LoopyardWeb.JoinHTML.setup show={setting_up?() and Loopyard.Accounts.list() == []} at={3}>
         <div class="space-y-mid px-mid">
@@ -296,7 +297,7 @@ defmodule LoopyardWeb.AccountsLive do
       socket={@socket}
       me={assigns[:person]}
       flash={@flash}
-      title="Accounts"
+      title="Inference"
       tabs
       add={~p"/accounts/new"}
       add_label="Add an account"
@@ -321,46 +322,13 @@ defmodule LoopyardWeb.AccountsLive do
           </.link>
         </:action>
       </.empty>
-      <%!-- The whole of it first: what every account together has cost,
-      today and over the week, with the week drawn; what is running; how many
-      accounts still have room. --%>
-      <section
-        :if={@fleet.accounts != []}
-        id="accounts-total"
-        aria-label="Across every account"
-        class="mx-mid mb-mid grid gap-x-major gap-y-mid rounded-lg bg-black/[0.03] px-mid py-mid dark:bg-white/[0.04] sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]"
-      >
-        <dl class="grid min-w-0 grid-cols-2 gap-x-major">
-          <.figure label="Today" value={money(@fleet.spent.day)} />
-          <.figure label="This week" value={money(@fleet.spent.week)} />
-          <div :if={@fleet.spent.week > 0} class="col-span-2 pt-near">
-            <.spend_bars points={@fleet.trend} />
-          </div>
-        </dl>
-        <dl class="min-w-0">
-          <.figure
-            label="Agents"
-            value={thousands(length(@fleet.agents))}
-            note={"#{working(@fleet.agents)} working"}
-          />
-        </dl>
-        <dl class="min-w-0">
-          <.figure
-            label="Accounts with room"
-            value={"#{roomy(@fleet.accounts)} of #{length(@fleet.accounts)}"}
-            tone={if roomy(@fleet.accounts) == 0, do: :bad}
-          />
-        </dl>
-      </section>
-      <.week_ahead :if={@fleet.accounts != []} fleet={@fleet} />
+      <%!-- The whole of it first: the week used across every account, and
+      the inference drawn, the last seven days stacked by account and the
+      seven ahead pinned where each week resets; then each account, its own
+      fourteen days on the same axis. --%>
+      <.inference_week :if={@fleet.accounts != []} fleet={@fleet} />
       <.account_rows :if={@fleet.accounts != []} fleet={@fleet} />
     </.shell>
     """
   end
-
-  defp working(agents), do: Enum.count(agents, &(&1.status.phase in [:working, :starting]))
-
-  # An account has room when it is neither out nor running low, and its plan
-  # was read.
-  defp roomy(accounts), do: Enum.count(accounts, &(&1.state == :ok))
 end

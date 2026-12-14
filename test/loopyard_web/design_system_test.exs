@@ -24,6 +24,27 @@ defmodule LoopyardWeb.DesignSystemTest do
      "a space by number: use minor, near, mid, major or apart"}
   ]
 
+  # A link to a record (an agent, an account, a machine, a port, a device, a
+  # person) says it is pushed. The app pushes a link with no word only when
+  # it leads beneath the page it is on, so one from another place (Agents to
+  # a machine, a machine to its account) took that page's screen instead,
+  # and back skipped it (2026-12-14). Said on every one, nothing depends on
+  # where the link happens to be.
+  test "a link to a record is pushed in the app" do
+    record =
+      ~r/<\.link\b[^>]*?navigate=\{~p"\/(agents|accounts|machines|ports|devices|people)\/#\{[^>]*?>/s
+
+    missing =
+      for path <- @sources,
+          # A step's page links back to its place in the conversation: not a drill.
+          not String.ends_with?(path, "item_live.ex"),
+          [tag | _] <- Regex.scan(record, File.read!(path)),
+          not String.contains?(tag, "data-shell="),
+          do: {path, tag |> String.split("\n") |> Enum.take(3) |> Enum.join(" ")}
+
+    assert missing == []
+  end
+
   # A single-line label ends in an ellipsis: it never wraps, pushes what is
   # at the end of its row away, or widens the page. The shared components
   # hold it, so no page has to.

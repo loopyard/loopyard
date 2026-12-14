@@ -2,7 +2,9 @@ defmodule LoopyardWeb.TaskLive do
   @moduledoc """
   One sub-agent or background command of an agent, at its own address: what
   it was asked, what it did, how it ended. To be left open in a window of its
-  own, or sent to someone following along.
+  own, or sent to someone following along. It reads like a turn does
+  (`LoopyardWeb.TurnLive`): written out, opened on its end and kept to it as
+  it goes on; a command's output is its block, the newest line last.
 
   It is a reading of the agent's conversation (`Loopyard.Agents.task/2`) and
   follows the same messages the agent's own page does; nothing is kept for it.
@@ -29,15 +31,10 @@ defmodule LoopyardWeb.TaskLive do
 
       {:ok,
        socket
-       # Something still going is followed; something over is read from the top.
        |> assign(id: id, base: base, token: token, tool: tool, agent: view.agent, output: nil)
-       |> assign(follow: going?(view.head), timer: nil)
-       # What each step was given and gave back is shown here unless folded:
-       # this page is for reading what was done.
-       |> assign(open: params["steps"] != "folded")
-       # The app opens a picture in a window of its own; a browser opens the
-       # picture itself.
-       |> assign(pictures: if(LoopyardWeb.Shell.app?(socket), do: "window"))
+       |> assign(timer: nil, app: LoopyardWeb.Shell.app?(socket))
+       # The app shows a picture itself; a browser opens the picture file.
+       |> assign(pictures: if(LoopyardWeb.Shell.app?(socket), do: "preview"))
        |> head(view.head)
        |> stream_configure(:items, dom_id: &dom_id/1)
        |> stream(:items, Enum.map(view.items, &flat/1))}
@@ -183,64 +180,55 @@ defmodule LoopyardWeb.TaskLive do
     ]
   end
 
-  # What it was asked: a sub-agent's prompt, a command's line.
+  # What a sub-agent was asked.
   defp asked(%{task: %{prompt: prompt}}) when is_binary(prompt) and prompt != "", do: prompt
   defp asked(%{input: %{"prompt" => prompt}}) when is_binary(prompt), do: prompt
-  defp asked(%{input: %{"command" => command}}) when is_binary(command), do: "$ " <> command
   defp asked(%{task: task}), do: task[:description] || ""
 
-  # Shown or folded is an option of the address (`?steps=folded`), so the page
-  # takes no event: someone watching by a link has the same choice and can
-  # change nothing but what they see.
-  @impl true
-  def handle_params(params, _uri, socket) do
-    open = params["steps"] != "folded"
+  # A command as a terminal shows it (`Chat.Book`): its line, and what it
+  # has printed so far, read from its machine.
+  defp terminal(head, output) do
+    command =
+      case head do
+        %{input: %{"command" => command}} when is_binary(command) -> command
+        %{task: task} -> task[:description] || ""
+      end
 
-    if open == socket.assigns[:open] or not Map.has_key?(socket.assigns, :tool) do
-      {:noreply, socket}
-    else
-      %{id: id, tool: tool} = socket.assigns
-
-      items =
-        case Agents.task(id, tool) do
-          %{items: items} -> Enum.map(items, &flat/1)
-          _ -> []
+    %{
+      id: head.id,
+      name: "Bash",
+      input: %{"command" => command},
+      output: output,
+      images: [],
+      status:
+        case head.task[:status] do
+          status when status in ["running", "pending"] -> :running
+          status when status in ["failed", "killed", "error"] -> :error
+          _ -> :ok
         end
-
-      {:noreply, socket |> assign(open: open) |> stream(:items, items, reset: true)}
-    end
+    }
   end
 
   @impl true
   def render(assigns) do
     ~H"""
-    <%!-- Where the conversation sits, beside the same left column: a step of
-    the agent's, not another place. Someone watching by a link has no column. --%>
+    <%!-- A window of its own in the app (a sheet on a phone or an iPad,
+    which every page of it declares), with no column beside it: the task
+    alone. A browser's tab has the way back to the agent. --%>
     <.focus
-      socket={@token == nil && @socket}
-      panes={assigns[:panes] == true}
-      me={assigns[:person]}
-      current={@id}
-      present={@token == nil && "sheet"}
-      back={@base}
+      present={@app && "sheet"}
+      back={!@app && @base}
       back_label={"Back to " <> @agent.name}
       title={title(@head)}
       facts={facts(@agent, @head)}
-      follow={@follow}
       flash={@flash}
     >
       <:status>
         <% {label, tone} = task_words(@head.task) %>
         <.state label={label} tone={tone} />
       </:status>
-      <.section gutter label="Asked">
-        <p :if={@head.task.agent} class="whitespace-pre-wrap break-words text-body">{asked(@head)}</p>
-        <.code :if={!@head.task.agent} kind={:bare} max={:mid} text={asked(@head)} />
-      </.section>
-      <.section :if={@output} gutter label="Output">
-        <.note :if={@output == ""} quiet>Nothing printed yet.</.note>
-        <%!-- Not a box that scrolls by itself: the page follows the newest line. --%>
-        <.code :if={@output != ""} id="output" kind={:output} text={@output} />
+      <.section :if={@head.task.agent} gutter label="Asked">
+        <p class="whitespace-pre-wrap break-words text-body">{asked(@head)}</p>
       </.section>
       <%!-- Where a command runs, for its owner only: a watch link shows
       what happened, never where on whose machine. --%>
@@ -248,31 +236,25 @@ defmodule LoopyardWeb.TaskLive do
         <.facts facts={where(@agent, @head)} />
       </.section>
       <.section gutter label={if @head.task.agent, do: "What it did", else: "Claude's checks on it"}>
-        <p class="pb-mid text-meta">
-          <.link
-            id="open-steps"
-            patch={"#{@base}/tasks/#{@tool}" <> if(@open, do: "?steps=folded", else: "")}
-            class={[
-              "focus-ring inline-flex min-h-11 items-center rounded md:min-h-8",
-              quiet_class(),
-              "hover:underline"
-            ]}
-          >
-            {if @open, do: "Fold what each step gave back", else: "Show what each step gave back"}
-          </.link>
-        </p>
         <.items
           id="items"
           items={@streams.items}
           base={@base}
           watching={@token != nil}
-          open={@open}
           pictures={@pictures}
         >
           {if @head.task.agent,
             do: "Nothing yet.",
             else: "Claude has not looked at it since it started."}
         </.items>
+      </.section>
+      <%!-- The command and what it printed, last: what grows is at the end,
+      where the page keeps to. --%>
+      <.section :if={!@head.task.agent} gutter label="Output">
+        <LoopyardWeb.Chat.Book.tool item={terminal(@head, @output)} head={false} />
+        <.note :if={@output in [nil, ""]} small quiet class="pt-near">
+          {if going?(@head), do: "Nothing printed yet.", else: "Nothing it printed was kept."}
+        </.note>
       </.section>
       <%!-- A sub-agent ends with its own last words, already above. --%>
       <.section
@@ -290,7 +272,11 @@ defmodule LoopyardWeb.TaskLive do
           </summary>
           <p class="whitespace-pre-wrap break-words pb-near">{@head.output}</p>
         </details>
-        <.code :if={!@head.task.agent} kind={:bare} max={:tall} text={@head.output} />
+        <p
+          :if={!@head.task.agent}
+          class={["literal whitespace-pre-wrap break-words text-meta", soft_class()]}
+          phx-no-format
+        >{@head.output}</p>
       </.section>
     </.focus>
     """

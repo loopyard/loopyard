@@ -11,20 +11,16 @@ defmodule LoopyardWeb.UI.Display do
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Words
   import LoopyardWeb.UI.Graph
+  import LoopyardWeb.UI.Listing
 
-  # --- grids of tiles ---
-
-  attr :rest, :global
-  slot :inner_block, required: true
-
-  @doc "A grid of tiles: as many columns as fit at a tile's least width, on any screen."
-  def tiles(assigns) do
-    ~H"""
-    <ul class="grid grid-cols-tiles gap-mid" {@rest}>
-      {render_slot(@inner_block)}
-    </ul>
-    """
-  end
+  @doc """
+  The tone of anything filled as it is used, the same on every bar: room,
+  then getting tight from three quarters, then nearly gone from nine tenths.
+  """
+  def used_tone(nil), do: nil
+  def used_tone(used) when used >= 0.9, do: :bad
+  def used_tone(used) when used >= 0.75, do: :warn
+  def used_tone(_used), do: :good
 
   attr :id, :string, default: nil
   attr :to, :string, default: nil, doc: "the thing's page; the whole tile opens it"
@@ -464,7 +460,7 @@ defmodule LoopyardWeb.UI.Display do
     >
       {elem(@advice, 1)}
       <%!-- Underlined in the sentence's own colour: here colour is the state. --%>
-      <.link :if={elem(@advice, 2)} navigate={~p"/accounts"} class="underline">
+      <.link :if={elem(@advice, 2)} navigate={~p"/inference"} class="underline">
         Add an account
       </.link>
     </p>
@@ -552,77 +548,6 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
-  attr :points, :list,
-    required: true,
-    doc: "`[%{at, usd}]`, oldest first, as `Loopyard.Fleet.trend/2`"
-
-  attr :label, :string, default: "Spent over the last 7 days"
-  attr :class, :any, default: nil
-
-  @doc """
-  What was spent over the week across the whole of its column: a bar for
-  each six hours, rising from one hairline as far as that stretch cost,
-  the most any stretch cost written over the tallest, a tick between days,
-  and under it all "7 days ago" and "Now". Each bar says its stretch and
-  figure to a pointer resting on it. A week of nothing is the hairline
-  alone.
-  """
-  def spend_bars(assigns) do
-    points = assigns.points
-    top = points |> Enum.map(& &1.usd) |> Enum.max(fn -> 0 end)
-    end_at = if points != [], do: List.last(points).at + 6 * 3_600_000, else: 0
-
-    bars =
-      for p <- points,
-          do: %{
-            h: if(top > 0, do: p.usd / top, else: 0),
-            title: "#{stretch_name(p.at, end_at)}: #{money(p.usd)}"
-          }
-
-    assigns = assign(assigns, bars: bars, peak: top > 0 && money(top))
-
-    ~H"""
-    <.timeline
-      bars={@bars}
-      peak={@peak || nil}
-      from="7 days ago"
-      every={4}
-      label={@label}
-      class={@class}
-      data-spend-bars
-    />
-    """
-  end
-
-  # Where a stretch sits, counted back from the end of the newest one (now).
-  defp stretch_name(at, end_at) do
-    case div(end_at - at, 3_600_000) do
-      6 -> "Last 6 h"
-      from -> "#{from}–#{from - 6} h ago"
-    end
-  end
-
-  attr :label, :string, required: true
-  attr :value, :string, required: true
-  attr :note, :string, default: nil
-  attr :tone, :atom, default: nil
-  attr :class, :any, default: nil
-  slot :inner_block, doc: "a small picture of it under the figure"
-
-  @doc "One figure to read at a glance: what it is, small, over the number, big."
-  def figure(assigns) do
-    ~H"""
-    <div class={["min-w-0", @class]}>
-      <dt class={["truncate text-meta", quiet_class()]}>{@label}</dt>
-      <dd class={["truncate text-title font-semibold tabular-nums", @tone && tone_class(@tone)]}>
-        {@value}
-      </dd>
-      <dd :if={@note} class={["truncate text-meta", quiet_class()]}>{@note}</dd>
-      <dd :if={@inner_block != []} class="pt-minor">{render_slot(@inner_block)}</dd>
-    </div>
-    """
-  end
-
   attr :window, :map, required: true
 
   @doc """
@@ -679,15 +604,6 @@ defmodule LoopyardWeb.UI.Display do
   def week_used(accounts) do
     if share = week_used_share(accounts), do: "#{percent_text(share)}% used"
   end
-
-  @doc """
-  The tone of anything filled as it is used, the same on every bar: room,
-  then getting tight from three quarters, then nearly gone from nine tenths.
-  """
-  def used_tone(nil), do: nil
-  def used_tone(used) when used >= 0.9, do: :bad
-  def used_tone(used) when used >= 0.75, do: :warn
-  def used_tone(_used), do: :good
 
   attr :id, :string, default: nil
   attr :title, :string, required: true, doc: "what is not here yet, plainly"
@@ -910,7 +826,16 @@ defmodule LoopyardWeb.UI.Display do
     assigns = assign(assigns, biggest: biggest)
 
     ~H"""
-    <ul :if={@rows != []} class="px-mid">
+    <.listing
+      :if={@rows != []}
+      lead="Agent"
+      cols={
+        ["Context", "Process"] ++
+          if(@accounts != [], do: ["Account"], else: []) ++
+          if(@machines != [], do: ["Machine"], else: []) ++ ["24 hours"]
+      }
+      ends={["24 hours"]}
+    >
       <.board_tile
         :for={row <- @rows}
         id={@prefix <> row.agent.id}
@@ -919,9 +844,10 @@ defmodule LoopyardWeb.UI.Display do
         biggest={@biggest}
         account={Enum.find(@accounts, &(&1.account.id == row.agent.account_id))}
         accounts?={@accounts != []}
+        machines?={@machines != []}
         machine={Enum.find(@machines, &(&1.machine.id == row.agent.machine_id))}
       />
-    </ul>
+    </.listing>
     """
   end
 
@@ -931,6 +857,7 @@ defmodule LoopyardWeb.UI.Display do
   attr :biggest, :integer, required: true
   attr :account, :map, default: nil
   attr :accounts?, :boolean, required: true
+  attr :machines?, :boolean, required: true
   attr :machine, :map, default: nil
 
   defp board_tile(assigns) do
@@ -938,7 +865,6 @@ defmodule LoopyardWeb.UI.Display do
     {word, tone} = status_words(row.status)
     {pword, ptone} = process_state(Map.put(row, :fleet_at, assigns.at))
     kb = Loopyard.Fleet.footprint(row.proc)
-    used = context_used(row.meter)
 
     assigns =
       assign(assigns,
@@ -946,9 +872,7 @@ defmodule LoopyardWeb.UI.Display do
         tone: tone,
         pword: pword,
         ptone: ptone,
-        kb: kb,
-        share: kb && assigns.biggest > 0 && kb / assigns.biggest,
-        used: used,
+        used: context_used(row.meter),
         about:
           [model_name(row.model), row.going > 0 && "#{row.going} inside"]
           |> Enum.filter(& &1)
@@ -956,90 +880,81 @@ defmodule LoopyardWeb.UI.Display do
         size:
           [memory(kb), child_processes(row.proc || %{}), cpu(row.proc || %{})]
           |> Enum.filter(& &1)
+          |> Enum.join(" · ")
       )
 
     ~H"""
-    <li id={@id} class="border-t border-black/5 py-mid first:border-t-0 dark:border-white/10">
-      <div class="flex items-start gap-mid">
-        <LoopyardWeb.UI.Rail.agent_mark tone={@tone} label={@word} />
-        <div class="min-w-0 flex-1">
-          <div class="flex items-baseline gap-mid">
-            <.link
-              navigate={~p"/agents/#{@row.agent.id}"}
-              class="focus-ring min-w-0 flex-1 truncate text-body font-semibold hover:underline"
-            >
-              {@row.agent.name}
-            </.link>
-            <span class="flex-none text-body font-semibold tabular-nums" title="Spent in 24 h">
-              {money(@row.spent.day)}
+    <.listing_row id={@id}>
+      <:mark><LoopyardWeb.UI.Rail.agent_mark tone={@tone} label={@word} /></:mark>
+      <:title>
+        <.link
+          navigate={~p"/agents/#{@row.agent.id}"}
+          data-shell="push"
+          class="focus-ring rounded hover:underline"
+        >
+          {@row.agent.name}
+        </.link>
+      </:title>
+      <:sub>
+        <span class={tone_class(exceptional(@tone) || (@tone == :live && :live))}>{@word}</span><span :if={
+          @about != ""
+        }> · {@about}</span>
+      </:sub>
+      <%!-- How full its context is. --%>
+      <:cell label="Context" blank={!@used}>
+        <.listing_meter
+          :if={@used}
+          used={@used}
+          tone={exceptional(busy_tone(@used))}
+          label="Context"
+        >
+          {percent_text(@used)}%
+        </.listing_meter>
+      </:cell>
+      <%!-- What its process takes. --%>
+      <:cell label="Process">
+        <.link
+          navigate={~p"/agents/#{@row.agent.id}/process"}
+          data-shell="push"
+          class="focus-ring block rounded hover:underline"
+        >
+          <span class={["block truncate", tone_class(exceptional(@ptone))]}>{@pword}</span>
+          <.listing_note :if={@size != ""}>{@size}</.listing_note>
+        </.link>
+      </:cell>
+      <%!-- Where it runs: its account, then its machine. --%>
+      <:cell :if={@accounts?} label="Account" blank={!@account}>
+        <.link
+          :if={@account}
+          navigate={~p"/accounts/#{@account.account.id}"}
+          data-shell="push"
+          class="focus-ring block rounded hover:underline"
+        >
+          <span class="block truncate">{@account.account.name}</span>
+          <.listing_note :if={exceptional(elem(account_state(@account.state), 1))}>
+            <span class={tone_class(elem(account_state(@account.state), 1))}>
+              {elem(account_state(@account.state), 0)}
             </span>
-          </div>
-          <p class="flex items-baseline gap-mid text-meta">
-            <span class="min-w-0 flex-1 truncate">
-              <span class={tone_class(@tone)}>{@word}</span><span
-                :if={@about != ""}
-                class={quiet_class()}
-              > · {@about}</span>
-            </span>
-            <span class={["flex-none", quiet_class()]}>24 h</span>
-          </p>
-          <%!-- How full its context is, and what its process takes. --%>
-          <div class="mt-near flex flex-wrap items-center gap-x-mid gap-y-minor text-meta">
-            <span :if={@used} class="flex items-center gap-near">
-              <.fill
-                used={@used}
-                tone={exceptional(busy_tone(@used))}
-                look={:vivid}
-                label="Context"
-                class="w-16"
-              />
-              <span class={quiet_class()}>{percent_text(@used)}% context</span>
-            </span>
-            <.link
-              navigate={~p"/agents/#{@row.agent.id}/process"}
-              class={["focus-ring rounded hover:underline", quiet_class()]}
-            >
-              <span class={tone_class(exceptional(@ptone))}>{@pword}</span><span :for={bit <- @size}> · {bit}</span>
-            </.link>
-          </div>
-          <%!-- Where it runs: the account by a key, the machine by a
-          computer, so the two never read as one kind of thing. --%>
-          <div class="mt-minor flex flex-wrap items-center gap-x-mid text-meta">
-            <.link
-              :if={@account}
-              navigate={~p"/accounts/#{@account.account.id}"}
-              title={"Account: " <> elem(account_state(@account.state), 0)}
-              class={[
-                "focus-ring inline-flex min-h-8 items-center gap-minor rounded hover:underline",
-                tone_class(exceptional(elem(account_state(@account.state), 1)))
-              ]}
-            >
-              <.line_icon name={:key} class="h-4 w-4" />
-              {@account.account.name}
-            </.link>
-            <span
-              :if={@accounts? and !@account}
-              class={["inline-flex min-h-8 items-center", quiet_class()]}
-            >
-              No account
-            </span>
-            <.link
-              :if={@machine}
-              navigate={~p"/machines/#{@machine.machine.id}"}
-              title={if @machine.attached, do: "Machine: attached", else: "Machine: offline"}
-              class={[
-                "focus-ring inline-flex min-h-8 items-center gap-minor rounded hover:underline",
-                tone_class(if(@machine.attached, do: nil, else: :bad))
-              ]}
-            >
-              <.line_icon name={:laptop} class="h-4 w-4" />
-              {@machine.machine.name}
-              <span :if={!@machine.attached}>· offline</span>
-            </.link>
-          </div>
-        </div>
-      </div>
-    </li>
+          </.listing_note>
+        </.link>
+      </:cell>
+      <:cell :if={@machines?} label="Machine" blank={!@machine}>
+        <.link
+          :if={@machine}
+          navigate={~p"/machines/#{@machine.machine.id}"}
+          data-shell="push"
+          class="focus-ring block rounded hover:underline"
+        >
+          <span class="block truncate">{@machine.machine.name}</span>
+          <.listing_note :if={!@machine.attached}>
+            <span class={tone_class(:bad)}>Offline</span>
+          </.listing_note>
+        </.link>
+      </:cell>
+      <:cell label="24 hours" end>
+        <span class="font-semibold tabular-nums">{money(@row.spent.day)}</span>
+      </:cell>
+    </.listing_row>
     """
   end
 
@@ -1294,6 +1209,12 @@ defmodule LoopyardWeb.UI.Display do
     doc: "how it stands, when not a share: \"Used up\", \"Needs sign-in\""
 
   attr :strong, :boolean, default: false, doc: "the name in bold, as a card's title"
+
+  attr :shade, :any,
+    default: nil,
+    doc:
+      "the account's place (`shade/1`): a swatch of its shade before the name, as a key to a chart"
+
   attr :class, :any, default: nil
 
   @doc """
@@ -1319,6 +1240,7 @@ defmodule LoopyardWeb.UI.Display do
     ~H"""
     <span class={["block min-w-0", @class]} data-account-use>
       <span class="flex items-baseline gap-near">
+        <span :if={@shade} class={["size-2.5 flex-none self-center rounded-sm", shade(@shade)]}></span>
         <span class={["min-w-0 flex-1 truncate", @strong && "font-semibold"]}>{@name}</span>
         <span class={[
           "flex-none text-meta tabular-nums",
@@ -1356,7 +1278,11 @@ defmodule LoopyardWeb.UI.Display do
 
   attr :id, :string, default: nil
 
-  @doc "The App Store's own button: black, its logo, Download on the App Store."
+  @doc """
+  The way to the app in the App Store: a button like any other beside it,
+  Apple's logo and the store's name. Not a copy of Apple's badge, which
+  never sat right beside the page's own buttons.
+  """
   def app_store_badge(assigns) do
     assigns = assign(assigns, to: @app_store)
 
@@ -1366,13 +1292,9 @@ defmodule LoopyardWeb.UI.Display do
       href={@to}
       target="_blank"
       rel="noopener"
-      class="focus-ring inline-flex min-h-12 flex-none items-center gap-near rounded-xl bg-black px-mid text-white ring-1 ring-neutral-500 hover:bg-neutral-900"
+      class={[LoopyardWeb.UI.button_class(:plain), "gap-near"]}
     >
-      <.apple_logo />
-      <span class="flex flex-col text-left leading-tight">
-        <span class="text-meta">Download on the</span>
-        <span class="text-lead font-semibold">App Store</span>
-      </span>
+      <.apple_logo class="size-4 -mt-px" /> App Store
     </a>
     """
   end

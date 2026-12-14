@@ -212,7 +212,6 @@ defmodule LoopyardWeb.ConnectTest do
       [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, html)
       digits = String.replace(shown, " ", "")
       assert has_element?(view, "#app-asking #asking-0")
-      refute has_element?(view, "#app-get")
       Process.sleep(120)
       view |> element("#asking-0-allow") |> render_click()
       refute has_element?(view, "#app-asking")

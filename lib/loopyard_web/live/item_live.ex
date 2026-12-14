@@ -27,6 +27,7 @@ defmodule LoopyardWeb.ItemLive do
          key: key,
          agent: agent,
          item: item,
+         app: LoopyardWeb.Shell.app?(socket),
          accounts: Accounts.list(),
          page_title: agent.name <> " · " <> named(item)
        )}
@@ -63,10 +64,11 @@ defmodule LoopyardWeb.ItemLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <%!-- A window of its own, like a turn's: no column beside it. --%>
+    <%!-- A window of its own, like a turn's (a sheet on a phone or an
+    iPad): no column beside it. A browser's tab has the way back. --%>
     <.focus
-      present="sheet"
-      back={~p"/agents/#{@id}"}
+      present={@app && "sheet"}
+      back={!@app && ~p"/agents/#{@id}"}
       back_label={@agent.name}
       title={named(@item)}
       facts={@agent.name}
@@ -84,9 +86,9 @@ defmodule LoopyardWeb.ItemLive do
           View in chat
         </.link>
       </:action>
-      <%!-- On its own page nothing is cut short: the caps on height are lifted. --%>
-      <div class="[&_.max-h-96]:max-h-none [&_.max-h-48]:max-h-none">
-        <.item item={@item} base={~p"/agents/#{@id}"} accounts={@accounts} open />
+      <%!-- Written out, as a turn's page has it (`Chat.Book`). --%>
+      <div id="item" data-kind={@item.kind}>
+        <.item item={@item} base={~p"/agents/#{@id}"} accounts={@accounts} />
       </div>
     </.focus>
     """

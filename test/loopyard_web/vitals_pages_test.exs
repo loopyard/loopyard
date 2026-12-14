@@ -135,8 +135,8 @@ defmodule LoopyardWeb.VitalsPagesTest do
 
     assert chips =~ "Disk 400 GB free"
 
-    {:ok, fleet, _html} = live(conn, ~p"/inference")
-    assert render(fleet) =~ "60% used"
+    {:ok, machines, _html} = live(conn, ~p"/machines")
+    assert render(machines) =~ "60% used"
 
     assert Loopyard.Vitals.disk_used(%{disk_total_kb: 1000, disk_free_kb: 200}) == 0.8
     assert Loopyard.Vitals.disk_used(%{disk_total_kb: nil, disk_free_kb: 200}) == nil

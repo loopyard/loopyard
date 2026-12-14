@@ -6,21 +6,18 @@ defmodule LoopyardWeb.Chat do
   """
   use LoopyardWeb, :html
 
-  alias LoopyardWeb.Chat.{Stack, Tools}
+  import LoopyardWeb.Chat.Book, only: [step_icon: 1, kind_icon: 1]
+
+  alias LoopyardWeb.Chat.{Book, Stack, Tools}
 
   attr :id, :string, required: true
   attr :items, :any, required: true, doc: "a LiveView stream of items"
   attr :base, :string, required: true, doc: "the address everything here hangs off"
   attr :watching, :boolean, default: false, doc: "show, with nothing to press"
   attr :accounts, :list, default: []
-  attr :open, :boolean, default: false, doc: "show what each tool was given and gave back"
   attr :link, :boolean, default: false, doc: "each message and command links to itself"
-  attr :there, :any, default: nil, doc: "where the agent's localhost is: see `Markdown.to_html/2`"
 
-  attr :step, :string,
-    default: nil,
-    doc:
-      "how the native app opens a step's page (`data-shell`): `sheet` from the agent, as its Running now does; nothing from inside a step, which is a sheet already and opens the next in its place"
+  attr :there, :any, default: nil, doc: "where the agent's localhost is: see `Markdown.to_html/2`"
 
   attr :pictures, :string,
     default: nil,
@@ -40,7 +37,7 @@ defmodule LoopyardWeb.Chat do
         {render_slot(@inner_block)}
       </p>
       <%!-- A message taken back before it was sent keeps its place, unseen. --%>
-      <%!-- `data-kind` lets the stylesheet join a run of tool calls into one block. --%>
+      <%!-- `data-kind` lets the stylesheet space a turn: room over a person's message. --%>
       <div
         :for={{dom_id, item} <- @items}
         id={dom_id}
@@ -54,9 +51,7 @@ defmodule LoopyardWeb.Chat do
           base={@base}
           watching={@watching}
           accounts={@accounts}
-          open={@open}
           there={@there}
-          step={@step}
           pictures={@pictures}
           at={@link && "#{@base}/items/#{String.replace_prefix(dom_id, "i-", "")}"}
         />
@@ -156,10 +151,8 @@ defmodule LoopyardWeb.Chat do
   attr :base, :string, required: true
   attr :watching, :boolean, default: false
   attr :accounts, :list, default: []
-  attr :open, :boolean, default: false
   attr :at, :any, default: nil, doc: "this item's own address, when it is to link to itself"
   attr :there, :any, default: nil, doc: "where the agent's localhost is: see `Markdown.to_html/2`"
-  attr :step, :string, default: nil, doc: "how the native app opens a step's page"
 
   attr :pictures, :string,
     default: nil,
@@ -219,12 +212,14 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
+  # A thought is said, quietly, where it was had. (Summarised, it is one of
+  # the steps a run's line counts.)
   def item(%{item: %{kind: :thinking}} = assigns) do
     ~H"""
-    <details class={["text-meta", quiet_class(), nested(@item)]}>
-      <summary class="focus-ring inline-flex min-h-11 cursor-pointer items-center">Thought</summary>
-      <p class="whitespace-pre-wrap break-words pb-near">{@item.text}</p>
-    </details>
+    <p
+      class={["whitespace-pre-wrap break-words text-meta", quiet_class(), nested(@item)]}
+      phx-no-format
+    >{@item.text}</p>
     """
   end
 
@@ -254,8 +249,6 @@ defmodule LoopyardWeb.Chat do
         live={Stack.status(@item) == :running}
         tone={stack_tone(Stack.status(@item))}
         to={@to}
-        patch
-        shell="window"
       >
         <span class={["min-w-0 truncate", quiet_class()]}>{Stack.summary(@item)}</span>
       </.step_row>
@@ -266,14 +259,18 @@ defmodule LoopyardWeb.Chat do
       pictures after them are never moved as they do. --%>
       <div id={dom_id(@item) <> "-going"}>
         <div :for={step <- @running} id={"now-#{step.id}"} class="shows-late">
-          <.step_row icon={kind_icon(step.name)} live>
+          <.step_row
+            icon={kind_icon(step.name)}
+            live
+            to={@to && "#{@base}/items/#{String.replace_prefix(dom_id(step), "i-", "")}"}
+          >
             <span class="flex-none font-medium">{step.name}</span>
             <span class={["min-w-0 flex-1 truncate", quiet_class(), step.literal && "literal"]}>
               {step.gist}
             </span>
           </.step_row>
         </div>
-        <.task_row :for={step <- @tasks} id={step.id} task={step.task} base={@base} shell={@step} />
+        <.task_row :for={step <- @tasks} id={step.id} task={step.task} base={@base} />
       </div>
       <%!-- What the steps made, together: one grid, not a picture a step. --%>
       <.images
@@ -286,44 +283,18 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
-  # Every tool shares one frame: a line saying what it was, then what it was
-  # given and gave back, drawn by that tool's renderer (`Chat.Tools`). The
-  # frame is the one fill; nothing inside it is a box of its own.
+  # A step, drawn the one way a step is (`Chat.Book`): a line saying what
+  # it was, then what it did, written out with no box around it. Then the
+  # way into a sub-agent or a command left running, and what it made.
   def item(%{item: %{kind: :tool}} = assigns) do
     ~H"""
     <div class={nested(@item)}>
-      <details
-        open={assigns[:open]}
-        class={["group", card_class()]}
-      >
-        <summary class="focus-ring flex min-h-11 cursor-pointer list-none items-center gap-near px-mid text-meta">
-          <.step_icon
-            name={kind_icon(@item.name)}
-            live={@item.status == :running}
-            tone={stack_tone(@item.status)}
-          />
-          <span class="min-w-0 truncate font-semibold">{Tools.name(@item)}</span>
-          <span :if={Tools.server(@item)} class={["min-w-0 truncate", quiet_class()]}>
-            {Tools.server(@item)}
-          </span>
-          <span class={[
-            "min-w-0 flex-1 truncate",
-            quiet_class(),
-            Tools.literal_gist?(@item) && "literal"
-          ]}>
-            {Tools.gist(@item)}
-          </span>
-          <.permalink :if={assigns[:at]} to={@at} what="command" class="-mr-near min-h-11" />
-        </summary>
-        <Tools.body item={@item} />
-      </details>
-      <%!-- A sub-agent or a background command has a page of its own. --%>
+      <Book.tool item={@item} at={assigns[:at]} />
       <.task_row
         :if={@item.task && @item.task[:shown] != false}
         id={@item.id}
         task={@item.task}
         base={@base}
-        shell={@step}
       />
       <.images id={dom_id(@item) <> "-pictures"} images={@item.images} base={@base} shell={@pictures} />
     </div>
@@ -704,21 +675,25 @@ defmodule LoopyardWeb.Chat do
   attr :icon, :atom, required: true
   attr :live, :boolean, default: false
   attr :tone, :atom, default: nil
-  attr :to, :string, default: nil
-  attr :patch, :boolean, default: false, doc: "the link changes this page's address only"
-  attr :shell, :string, default: nil
+  attr :to, :string, default: nil, doc: "its own page, opened in a window of its own"
   attr :id, :string, default: nil
   slot :inner_block, required: true
   slot :trail
 
+  # With somewhere to go, a row is a way out to a window of its own, to watch
+  # it work: the app opens a window on a Mac, a sheet on a phone or an iPad
+  # (`data-shell="window"`); a browser a tab (`target`), as a web page opens
+  # anything meant to stand beside it. Every such row ends in the same
+  # sign, grey at rest and lit under the pointer.
   defp step_row(assigns) do
     ~H"""
-    <.link
+    <a
       :if={@to}
       id={@id}
-      navigate={!@patch && @to}
-      patch={@patch && @to}
-      data-shell={@shell}
+      href={@to}
+      target="_blank"
+      data-shell="window"
+      data-popout
       title="Open in a window of its own"
       class={[
         "focus-ring group -mx-near flex min-h-9 items-center gap-near rounded-lg px-near text-meta",
@@ -727,20 +702,11 @@ defmodule LoopyardWeb.Chat do
     >
       <.step_icon name={@icon} live={@live} tone={@tone} />
       {render_slot(@inner_block)}
-      <%!-- What a press does, shown only under the pointer: it opens in a
-      window of its own. --%>
       <span class="ml-auto flex flex-none items-center gap-near pl-near">
         {render_slot(@trail)}
-        <LoopyardWeb.UI.Display.line_icon
-          name={:window}
-          class={[
-            "h-4 w-4 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100",
-            tone_class(:live)
-          ]}
-          weight="2"
-        />
+        <.popout_sign />
       </span>
-    </.link>
+    </a>
     <div :if={!@to} id={@id} class="flex min-h-9 items-center gap-near text-meta">
       <.step_icon name={@icon} live={@live} tone={@tone} />
       {render_slot(@inner_block)}
@@ -751,26 +717,9 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
-  attr :name, :atom, required: true
-  attr :live, :boolean, default: false
-  attr :tone, :atom, default: nil
-
-  defp step_icon(assigns) do
-    ~H"""
-    <span class={[
-      "flex h-4 w-4 flex-none items-center justify-center",
-      @live && ["step-live", tone_class(:live)],
-      !@live && ((@tone && tone_class(@tone)) || faint_class())
-    ]}>
-      <LoopyardWeb.UI.Display.line_icon name={@name} class="h-4 w-4" weight="2" />
-    </span>
-    """
-  end
-
   attr :id, :string, required: true
   attr :task, :map, required: true
   attr :base, :string, required: true
-  attr :shell, :string, default: nil
 
   # A sub-agent or a command left running: what it is, and while it runs
   # how long it has been at it, ticking; then the way in.
@@ -785,7 +734,6 @@ defmodule LoopyardWeb.Chat do
       live={@running}
       tone={@tone in [:bad] && :bad}
       to={"#{@base}/tasks/#{String.replace_prefix(@id, "t:", "")}"}
-      shell={@shell}
     >
       <span class="min-w-0 truncate">{@task[:summary] || @task[:description] || task_kind(@task)}</span>
       <span class={["flex-none max-md:hidden", quiet_class()]}>{task_kind(@task)}</span>
@@ -811,16 +759,6 @@ defmodule LoopyardWeb.Chat do
   defp stack_tone(_), do: nil
 
   # What a step is, as an icon: from its tool's name.
-  defp kind_icon(name) when name in ~w(Bash BashOutput KillShell KillBash), do: :terminal
-  defp kind_icon(name) when name in ~w(Task Agent), do: :agent
-
-  defp kind_icon(name) when name in ~w(Read Edit Write MultiEdit NotebookEdit NotebookRead),
-    do: :file
-
-  defp kind_icon(name) when name in ~w(Grep Glob LS), do: :search
-  defp kind_icon(name) when name in ~w(WebFetch WebSearch), do: :globe
-  defp kind_icon(_), do: :steps
-
   @doc "An item's plain text, as it would be pasted: what was said, or a command and what it gave back."
   def raw(%{kind: :tool} = item) do
     asked =
@@ -839,8 +777,11 @@ defmodule LoopyardWeb.Chat do
   def raw(%{text: text}) when is_binary(text), do: text
   def raw(_item), do: ""
 
-  # What a sub-agent did sits under the call that started it, set in.
-  defp nested(%{parent: parent}) when is_binary(parent), do: "pl-mid md:pl-major"
+  # What a sub-agent did is as wide as everything else, and starts where
+  # everything else does: a hairline in the margin beside it says whose it is.
+  defp nested(%{parent: parent}) when is_binary(parent),
+    do:
+      "relative before:absolute before:inset-y-0 before:-left-near before:w-0.5 before:rounded-full before:bg-black/15 dark:before:bg-white/20"
 
   defp nested(_), do: nil
 

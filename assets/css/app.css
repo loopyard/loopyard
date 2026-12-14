@@ -2,6 +2,7 @@
 @import "tailwindcss/components";
 @import "tailwindcss/utilities";
 @import "../../packages/brand/assets/brand.css";
+@import "./code.css";
 
 /* THE TYPE SCALE'S ACTUAL SIZES — the one place they live.
  *
@@ -454,10 +455,30 @@ html.shell-pane-sidebar main { display: none !important; }
 [data-away] ~ :has([data-dropbox]) [data-bottom]:not([data-box-down]) { display: none; }
 [data-away] ~ * [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) [data-box-down] { display: inline-flex; }
 [data-away] ~ * [data-dropbox]:not([data-files]):not([data-dictating]):has(textarea:placeholder-shown) button[type="submit"] { display: none; }
+/* Something new came in below while away: the way down says so, "New ↓",
+ * wherever it stands (in the box, or over the end of a page with no box). */
 [data-fresh-label] { display: none; }
-[data-away][data-fresh] ~ * [data-box-down] { width: auto; padding-inline: 0.85rem 0.95rem; }
-[data-away][data-fresh] ~ * [data-box-down] [data-fresh-label] { display: inline; }
-[data-away][data-fresh] ~ * [data-box-down] svg { order: -1; }
+[data-away][data-fresh] ~ * [data-bottom] { width: auto; padding-inline: 0.95rem 0.85rem; }
+[data-away][data-fresh] ~ * [data-bottom] [data-fresh-label] { display: inline; }
+
+/* Where the way down stands on a page with no box (`UI.Frame.to_latest`):
+ * at the bottom, in the middle, on a window as narrow as the text; on a
+ * wider one, just past the text's right edge, where it covers none of it.
+ * The text is the column's 48rem less its gutter (`max-w-3xl px-major`). */
+.to-latest {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  display: flex;
+  justify-content: center;
+  padding-bottom: max(var(--space-mid), var(--safe-bottom));
+}
+@media (min-width: 62rem) {
+  .to-latest {
+    justify-content: flex-start;
+    padding-left: calc(50% + 24rem - var(--space-major) + var(--space-near));
+  }
+}
 
 
 /* A file held over the conversation: LiveView marks the drop target (the
@@ -517,25 +538,11 @@ html.shell-pane-sidebar main { display: none !important; }
   100% { outline-color: transparent; }
 }
 
-/* Tool calls one after another are one block: each row sits on the last with
- * a hairline between, and only the run's first and last corners are round.
- * The list's own gap stays between a run and anything else. */
 /* A person's message opens a turn: more room above it than between the
    things inside a turn, and a little more under it before the answer. */
 [data-kind] ~ [data-kind="user"] { margin-top: 2rem !important; }
 [data-kind="user"] + :not([data-kind="user"]) { margin-top: 1.5rem !important; }
 [data-kind="user"] + [data-kind="user"] { margin-top: 0.5rem !important; }
-[data-kind="tool"] + [data-kind="tool"] {
-  margin-top: 1px !important;
-}
-[data-kind="tool"] + [data-kind="tool"] > div > details {
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-}
-[data-kind="tool"]:has(+ [data-kind="tool"]) > div > details {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
 
 /* A wide page has no bar of its own over it (its phone's bar is `md:hidden`):
  * it starts at the top. Last, so it outranks `pt-bar`. */
@@ -883,16 +890,24 @@ html:not([data-hearing]) .dictation-mark {
 
 
 
-/* A panel group's popover (`LoopyardWeb.UI.Panel.panel_group/1`): the web's
-   own, under the line that opened it where the browser can anchor it, else
-   in the middle of the window. A card, not a window: no backdrop. */
+/* What a tap opens over the page (`LoopyardWeb.UI.Panel.panel_popover/1`):
+   every menu, and an agent's settings. The web's own popover, under the
+   line that opened it where the browser can anchor it, else in the middle
+   of the window. A card, not a window: no backdrop. */
 .panel-popover {
   @apply rounded-xl border-0 bg-white p-minor text-inherit shadow-xl ring-1 ring-black/5 dark:bg-neutral-800 dark:ring-white/10;
   width: min(22rem, calc(100vw - 2rem));
   max-height: min(28rem, calc(100vh - 4rem));
   overflow: auto;
+  overscroll-behavior: contain;
 }
 .panel-popover::backdrop { background: transparent; }
+/* A page of settings (one with a head): room for a row's word and its value
+   side by side, and for a row opened under it. */
+.panel-popover.pop-page {
+  width: min(26rem, calc(100vw - 2rem));
+  max-height: min(40rem, calc(100dvh - 5rem));
+}
 @supports (anchor-name: --a) {
   .panel-popover {
     margin: 0.25rem 0 0;
@@ -908,6 +923,57 @@ html:not([data-hearing]) .dictation-mark {
     right: auto;
     bottom: anchor(top);
     left: anchor(left);
+  }
+}
+/* In the app's wide window the settings are opened from its own toolbar,
+   which the page cannot hang anything from: a card in the middle of the
+   window, the page dimmed a little behind it. */
+html.app .panel-popover.pop-page {
+  inset: 0;
+  margin: auto;
+}
+html.app .panel-popover.pop-page::backdrop { background: rgb(0 0 0 / 0.2); }
+/* At a phone's width, in a browser or the app, every one is a sheet up
+   from the bottom edge, the width of the screen, over the page dimmed a
+   little: a thumb's reach, and the system's own way on a phone. */
+@media (max-width: 767px) {
+  /* Not in a column of a wide window (`data-pane-page`: the app's details
+     beside an agent), which is this narrow on a screen that is not: there
+     a menu hangs under its row, as on any wide screen. */
+  html:not(:has([data-pane-page])) .panel-popover,
+  html:not(:has([data-pane-page])) .panel-popover.pop-up,
+  html:not(:has([data-pane-page])) .panel-popover.pop-page,
+  html.app:not(:has([data-pane-page])) .panel-popover.pop-page {
+    inset: auto 0 0 0;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+    max-height: 85dvh;
+    border-radius: 1rem 1rem 0 0;
+    padding-bottom: max(0.75rem, var(--safe-bottom));
+    position-try-fallbacks: none;
+  }
+  html:not(:has([data-pane-page])) .panel-popover::backdrop { background: rgb(0 0 0 / 0.2); }
+}
+/* In such a column a menu is as wide as the column allows. */
+[data-pane-page] .panel-popover { width: min(22rem, calc(100vw - 2rem)); }
+
+/* A list of like things (`LoopyardWeb.UI.Listing`): on a wide screen its
+   facts are columns across the whole width, the list's own, which every
+   row takes from it, so one fact is read down the page. Narrower, a row is
+   its name over its facts, two abreast. */
+@media (min-width: 768px) {
+  .listing {
+    display: grid;
+    grid-template-columns: minmax(12rem, 2fr) repeat(var(--listing-cols, 1), minmax(0, 1fr));
+    column-gap: 2rem;
+  }
+  .listing > li {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    column-gap: 2rem;
+    align-items: start;
   }
 }
 

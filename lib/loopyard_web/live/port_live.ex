@@ -29,7 +29,15 @@ defmodule LoopyardWeb.PortLive do
      socket
      |> assign(listen: listen, host: "localhost", health: nil, checked: nil)
      |> load()
+     |> tick()
      |> check()}
+  end
+
+  # The port's links carry a ticket good for a few minutes: made again
+  # every two, so one on the page is never close to running out.
+  defp tick(socket) do
+    if connected?(socket), do: Process.send_after(self(), :tick, 120_000)
+    assign(socket, tick: System.os_time(:second))
   end
 
   @impl true
@@ -73,6 +81,21 @@ defmodule LoopyardWeb.PortLive do
   def handle_event("check", _params, socket),
     do: {:noreply, socket |> assign(health: nil) |> check()}
 
+  def handle_event("anyone", %{"on" => on}, socket) do
+    if on == "true",
+      do: Ports.open_to_anyone(socket.assigns.listen),
+      else: Ports.close_to_anyone(socket.assigns.listen)
+
+    {:noreply, load(socket)}
+  end
+
+  def handle_event("stop_sharing", _params, socket) do
+    Ports.stop_sharing(socket.assigns.listen)
+
+    {:noreply,
+     socket |> load() |> put_flash(:info, "Every link to this port has stopped working.")}
+  end
+
   def handle_event("remove", _params, socket) do
     Ports.remove(socket.assigns.listen)
     {:noreply, push_navigate(socket, to: ~p"/ports")}
@@ -80,6 +103,7 @@ defmodule LoopyardWeb.PortLive do
 
   @impl true
   def handle_info(:check, socket), do: {:noreply, check(socket)}
+  def handle_info(:tick, socket), do: {:noreply, tick(socket)}
   def handle_info(_changed, socket), do: {:noreply, load(socket)}
 
   defp health_words(nil), do: {"Checking", :quiet}
@@ -130,7 +154,7 @@ defmodule LoopyardWeb.PortLive do
             <a
               :if={Loopyard.Ports.reach(@host, @listen)}
               id="open"
-              href={Loopyard.Ports.reach(@host, @listen) <> "/"}
+              href={Loopyard.Ports.open_link(@host, @listen, @person.id, @tick)}
               target="_blank"
               rel="noopener"
               class={button_class(:primary)}
@@ -138,6 +162,60 @@ defmodule LoopyardWeb.PortLive do
               Open ↗
             </a>
             <.button id="check" phx-click="check">Check again</.button>
+          </div>
+        </.section>
+
+        <.section label="In a browser" gutter>
+          <.note>
+            Open it in Safari, Firefox or any browser without signing that browser in to Loopyard.
+            The browser can open this port only, for a day. Its plain address, copied, opens
+            nothing for anyone else.
+          </.note>
+          <div class="pt-mid">
+            <.browser_actions
+              id="browser"
+              host={@host}
+              listen={@listen}
+              person={@person.id}
+              tick={@tick}
+              public_until={@port.public_until}
+            />
+          </div>
+          <div id="anyone" class="pt-mid">
+            <.button
+              :if={!@port.public_until}
+              id="anyone-on"
+              phx-click="anyone"
+              phx-value-on="true"
+              data-confirm={"Let anyone with the address #{@host}:#{@listen} open it for a day?"}
+            >
+              Let anyone with the link open it
+            </.button>
+            <.button
+              :if={@port.public_until}
+              id="anyone-off"
+              phx-click="anyone"
+              phx-value-on="false"
+            >
+              Stop letting anyone open it
+            </.button>
+          </div>
+        </.section>
+
+        <.section label="Stop sharing" gutter>
+          <.note>
+            Ends every browser's way in to this port, and every link to it given out so far.
+            Loopyard's own pages and the app still open it.
+          </.note>
+          <div class="pt-mid">
+            <.button
+              id="stop-sharing"
+              kind={:danger}
+              phx-click="stop_sharing"
+              data-confirm="Stop every browser opening this port?"
+            >
+              Stop sharing in browsers
+            </.button>
           </div>
         </.section>
 

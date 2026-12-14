@@ -64,7 +64,7 @@ defmodule LoopyardWeb.UI do
   attr :label, :string, required: true, doc: "what it does, for a reader who cannot see the sign"
   attr :icon, :atom, required: true, doc: "a `line_icon`"
   attr :type, :string, default: "button"
-  attr :rest, :global, include: ~w(form name value disabled)
+  attr :rest, :global, include: ~w(form name value disabled popovertarget popovertargetaction)
 
   @doc "A button that is a sign alone: as `icon_link` is, for something done here."
   def icon_button(assigns) do
@@ -84,6 +84,78 @@ defmodule LoopyardWeb.UI do
       "focus-ring inline-flex h-11 w-11 flex-none items-center justify-center rounded-lg",
       hover_class()
     ]
+
+  attr :id, :string, required: true
+  attr :host, :string, required: true, doc: "the host this page was reached at"
+  attr :listen, :integer, required: true, doc: "the port, by Loopyard's number"
+  attr :person, :string, required: true, doc: "whom its link is for: the reader's id"
+  attr :tick, :integer, required: true, doc: "when its link was made; a new one makes a new link"
+  attr :public_until, :integer, default: nil
+  attr :small, :boolean, default: false, doc: "under a row, rather than on the port's own page"
+
+  @doc """
+  A port opened in a browser of the person's own (Safari, Firefox) without
+  signing that browser in to Loopyard: a link the app hands to the system's
+  browser, carrying a ticket good once for a few minutes
+  (`Loopyard.Ports.Grants`), and the port's plain address to copy, which
+  opens for nobody without one. Says so when that browser will warn about
+  the certificate, and when the port is open to anyone.
+  """
+  def browser_actions(assigns) do
+    {shared, _} = Loopyard.Ports.shared(assigns.host, assigns.listen) || {nil, nil}
+    {_, cert} = Loopyard.Ports.browser(assigns.host, assigns.listen) || {nil, nil}
+
+    assigns =
+      assign(assigns,
+        open:
+          Loopyard.Ports.browser_link(assigns.host, assigns.listen, assigns.person, assigns.tick),
+        shared: shared,
+        cert: cert
+      )
+
+    ~H"""
+    <div :if={@open} id={@id} class={["space-y-near", @small && "px-mid pb-near"]}>
+      <div class="flex flex-wrap items-center gap-near">
+        <a
+          id={@id <> "-open"}
+          href={@open}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-shell="external"
+          class={[button_class(if(@small, do: :quiet, else: :plain)), "gap-near"]}
+        >
+          <.line_icon name={:browser} class="h-4 w-4" weight="2" /> Open in browser
+        </a>
+        <button
+          :if={@shared}
+          id={@id <> "-copy"}
+          type="button"
+          phx-hook="Copy"
+          data-text={@shared}
+          class={button_class(:quiet)}
+        >
+          Copy link
+        </button>
+      </div>
+      <p :if={@public_until} class={["text-meta", tone_class(:live)]}>
+        Anyone with the link can open it, for {ends_in(@public_until)} more.
+      </p>
+      <p :if={@cert == :own_key} class={["text-meta", quiet_class()]}>
+        Your browser will warn about this address: its certificate is this server's own, which
+        browsers don't know. Web browsers in Remote access gives it one they trust.
+      </p>
+    </div>
+    """
+  end
+
+  # How long something that lasts a day has left: "a day" until it is
+  # plainly less, then hours and minutes.
+  defp ends_in(until) do
+    case until - System.os_time(:second) do
+      s when s > 23 * 3_600 -> "a day"
+      s -> LoopyardWeb.UI.Words.lasting(s)
+    end
+  end
 
   attr :name, :string, required: true
   attr :href, :string, default: nil, doc: "where it opens, when it can be opened"
@@ -284,7 +356,7 @@ defmodule LoopyardWeb.UI do
 
   attr :rest, :global,
     include:
-      ~w(id disabled name value form data-earlier data-later data-url phx-hook phx-click phx-value-id phx-value-n phx-value-to phx-value-mode phx-value-answer phx-value-name data-confirm)
+      ~w(id disabled name value form data-earlier data-later data-url phx-hook phx-click phx-value-id phx-value-n phx-value-to phx-value-mode phx-value-answer phx-value-name data-confirm popovertarget popovertargetaction)
 
   slot :inner_block, required: true
 
@@ -634,18 +706,21 @@ defmodule LoopyardWeb.UI do
     """
   end
 
+  # A window of its own in the app (`data-shell="window"`), a tab in a
+  # browser: the same sign as every other way out to one (`popout_sign`).
   def setting(%{window: to} = assigns) when is_binary(to) do
     ~H"""
     <a
       href={@window}
       target="_blank"
       rel="noopener"
+      data-shell="window"
       id={"setting-#{@row}-#{@at}"}
-      class={setting_class()}
+      class={["group", setting_class()]}
     >
       <span class={["flex-none", quiet_class()]}>{@label}</span>
       <span class="min-w-0 flex-1 truncate text-right">{@value}</span>
-      <span aria-hidden="true" class={["w-3 flex-none text-center", faint_class()]}>↗</span>
+      <.popout_sign />
     </a>
     """
   end
@@ -680,6 +755,23 @@ defmodule LoopyardWeb.UI do
       hover_class()
     ]
 
+  @doc """
+  The sign at the end of anything that opens in a window of its own: grey
+  at rest, lit while its row is pointed at (`group`).
+  """
+  def popout_sign(assigns) do
+    ~H"""
+    <.line_icon
+      name={:window}
+      class={[
+        "h-4 w-4 transition-colors group-hover:text-brand-iris group-focus-visible:text-brand-iris dark:group-hover:text-brand-iris-bright dark:group-focus-visible:text-brand-iris-bright",
+        faint_class()
+      ]}
+      weight="2"
+    />
+    """
+  end
+
   attr :to, :string, required: true
 
   attr :what, :string,
@@ -689,26 +781,26 @@ defmodule LoopyardWeb.UI do
   attr :class, :any, default: nil
 
   @doc """
-  A link to one thing in a conversation, at its own address: a chain, as a
-  link is drawn everywhere. It goes there in this window, as any link does;
-  the address can be copied from it or opened elsewhere by the browser's own
-  means. Not on a phone, where the row has no room for it.
+  A link to one thing in a conversation, at its own address, opened in a
+  window of its own as every step's row is (`popout_sign`): the app's
+  window, a browser's tab. Not on a phone, where the row has no room for it.
   """
   def permalink(assigns) do
     ~H"""
-    <.link
-      navigate={@to}
+    <a
+      href={@to}
+      target="_blank"
       data-shell="window"
+      data-popout
       aria-label={"Open this " <> @what <> " in a window of its own"}
       title={"Open this " <> @what <> " in a window of its own"}
       class={[
-        "focus-ring tap-target hidden w-8 flex-none items-center justify-center md:inline-flex",
-        "text-neutral-400 hover:text-brand-iris dark:text-neutral-500 dark:hover:text-brand-iris-bright",
+        "focus-ring tap-target group hidden w-8 flex-none items-center justify-center md:inline-flex",
         @class
       ]}
     >
-      <.line_icon name={:window} class="h-4 w-4" weight="2" />
-    </.link>
+      <.popout_sign />
+    </a>
     """
   end
 end

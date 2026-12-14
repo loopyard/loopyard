@@ -33,7 +33,7 @@ defmodule Loopyard.MixProject do
       # The server's side of the native app (Hyperkit): telling the app from
       # a browser, its screens' performance reports, pictures at the size
       # the screen needs.
-      {:hyperkit, github: "gbrainio/hyperkit", sparse: "elixir", tag: "0.36.4"},
+      {:hyperkit, github: "gbrainio/hyperkit", sparse: "elixir", tag: "0.36.5"},
       {:phoenix_live_reload, "~> 1.5", only: :dev},
       {:bandit, "~> 1.6"},
       {:jason, "~> 1.4"},
@@ -41,6 +41,26 @@ defmodule Loopyard.MixProject do
       # the terminal at start-up. Pure Elixir, no dependencies of its own.
       {:eqrcode, "~> 0.2"},
       {:mdex, "~> 0.11"},
+      # Code in colour (a block in what Claude writes, a file it wrote or
+      # changed): Lumis on its own, with a parser for each language it is to
+      # know. MDEx's own build with Lumis inside is 150 MB; this is 12, and
+      # the parsers are small (`Loopyard.Code`).
+      {:lumis, "~> 0.10"},
+      {:lumis_wasm_bundle_web, "~> 0.1"},
+      {:lumis_wasm_elixir, "~> 0.26"},
+      {:lumis_wasm_heex, "~> 0.26"},
+      {:lumis_wasm_bash, "~> 0.26"},
+      {:lumis_wasm_diff, "~> 0.26"},
+      {:lumis_wasm_python, "~> 0.26"},
+      {:lumis_wasm_ruby, "~> 0.26"},
+      {:lumis_wasm_rust, "~> 0.26"},
+      {:lumis_wasm_go, "~> 0.26"},
+      {:lumis_wasm_swift, "~> 0.26"},
+      {:lumis_wasm_yaml, "~> 0.26"},
+      {:lumis_wasm_toml, "~> 0.26"},
+      {:lumis_wasm_markdown, "~> 0.26"},
+      {:lumis_wasm_make, "~> 0.26"},
+      {:lumis_wasm_dockerfile, "~> 0.26"},
       {:tailwind, "~> 0.2", runtime: Mix.env() == :dev},
       {:esbuild, "~> 0.8", runtime: Mix.env() == :dev},
       {:lazy_html, ">= 0.1.0", only: :test},

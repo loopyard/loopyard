@@ -76,15 +76,9 @@ defmodule LoopyardWeb.UI.Panel do
           <LoopyardWeb.UI.Display.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
         </span>
       </button>
-      <div
-        :if={@popover != [] && @pop}
-        id={@pop}
-        popover
-        class="panel-popover"
-        style={"position-anchor: --#{@pop}"}
-      >
+      <.panel_popover :if={@popover != [] && @pop} id={@pop}>
         {render_slot(@popover)}
-      </div>
+      </.panel_popover>
       <.link
         :if={@navigate && (@popover == [] or !@pop)}
         navigate={@navigate}
@@ -238,6 +232,55 @@ defmodule LoopyardWeb.UI.Panel do
     """
   end
 
+  attr :id, :string,
+    required: true,
+    doc: "its opener says `popovertarget` with it, and is anchored as `--<id>`"
+
+  attr :title, :string,
+    default: nil,
+    doc:
+      "a head that names it, with a cross: for a page of settings, which a choice does not close"
+
+  attr :up, :boolean,
+    default: false,
+    doc: "opens above its opener (the message box's), else below"
+
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  @doc """
+  What a tap opens over the page, to change something where it is: every
+  menu, and an agent's settings. The web's own popover (`popover`), so it is
+  shut by Escape, by a tap outside it, or by its opener again, with no
+  script; the page under it stays as it was. Where it is drawn is the
+  stylesheet's (`.panel-popover` in app.css): hung from its opener on a
+  screen with room, a sheet from the bottom edge on a phone's width. One
+  with a `title` is a page of settings: wider, taller, and a centred card in
+  the app's wide window, whose opener is the app's own toolbar.
+  """
+  def panel_popover(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      popover
+      class={["panel-popover", @up && "pop-up", @title && "pop-page"]}
+      style={"position-anchor: --#{@id}"}
+      {@rest}
+    >
+      <div :if={@title} class="flex items-center gap-near pl-mid">
+        <h2 class="min-w-0 flex-1 truncate text-body font-semibold">{@title}</h2>
+        <LoopyardWeb.UI.icon_button
+          label="Close"
+          icon={:cross}
+          popovertarget={@id}
+          popovertargetaction="hide"
+        />
+      </div>
+      {render_slot(@inner_block)}
+    </div>
+    """
+  end
+
   attr :label, :string, default: nil, doc: "what the choices are of (a heading over them)"
   attr :class, :any, default: nil
   slot :inner_block, required: true
@@ -298,8 +341,8 @@ defmodule LoopyardWeb.UI.Panel do
   slot :inner_block, doc: "hidden fields sent with it"
 
   @doc """
-  Text changed where it stands: it reads as the text itself until pointed
-  at (a soft ground), and pressed it is a field. Kept a moment after the
+  Text changed where it stands: it reads as the text itself, and pressed
+  it is a field with only the caret to say so: no box, no ring. Kept a moment after the
   typing stops, so nothing is lost to a press that does not take the keys
   (the app's toolbar Done); no button beside it.
   """
@@ -317,8 +360,7 @@ defmodule LoopyardWeb.UI.Panel do
         spellcheck="false"
         required
         class={[
-          "focus-ring -mx-minor w-full min-w-0 cursor-text truncate rounded-md border-0 bg-transparent px-minor py-0 text-inherit",
-          "[@media(hover:hover)]:hover:bg-black/5 focus:bg-black/5 dark:[@media(hover:hover)]:hover:bg-white/10 dark:focus:bg-white/10",
+          "w-full min-w-0 cursor-text truncate border-0 bg-transparent p-0 text-inherit outline-none focus:outline-none focus:ring-0",
           @class
         ]}
       />

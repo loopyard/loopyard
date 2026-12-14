@@ -36,8 +36,10 @@ defmodule LoopyardWeb.ChatToolsTest do
       )
 
     assert html =~ "terminal"
+    # Its line says what it was for; the command and what it printed follow.
+    assert words(html) =~ "Bash List files"
     assert words(html) =~ "$ ls -la"
-    assert html =~ "a.txt\nb.txt"
+    assert words(html) =~ "a.txt" and words(html) =~ "b.txt"
     refute html =~ "{"
     refute html =~ "&quot;command&quot;"
   end
@@ -107,7 +109,7 @@ defmodule LoopyardWeb.ChatToolsTest do
     refute html =~ "the text of the read"
   end
 
-  test "a Read of text keeps its line numbers and says the range" do
+  test "a Read of text is the file's own lines, in colour, and says the range" do
     html =
       draw(
         tool("Read", %{"file_path" => "/a/b/c/d/e.ex", "offset" => 10, "limit" => 5}, %{
@@ -115,7 +117,9 @@ defmodule LoopyardWeb.ChatToolsTest do
         })
       )
 
-    assert html =~ "    10\tdefmodule E do"
+    # The numbers Read put before each line are not the file's: the range says where.
+    assert words(html) =~ "defmodule E do"
+    refute html =~ "10\t"
     assert html =~ "lines 10–14"
     assert html =~ ~s(title="/a/b/c/d/e.ex")
   end

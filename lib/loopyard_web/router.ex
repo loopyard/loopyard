@@ -109,7 +109,7 @@ defmodule LoopyardWeb.Router do
       live "/agents/:id/process", ProcessLive, :show
       live "/agents/:id/files", FilesLive, :show
       live "/agents/:id/items/:item", ItemLive, :show
-      live "/agents/:id/turns/:item", AgentLive, :turn
+      live "/agents/:id/turns/:item", TurnLive, :show
       live "/agents/:id/pictures/:sha", AgentLive, :picture
       live "/agents/:id/attach", AttachLive, :show
       live "/agents/:id/model", ModelLive, :show
@@ -120,7 +120,8 @@ defmodule LoopyardWeb.Router do
       # Being tried out, and linked from nowhere: browsers through the relay.
       live "/remote/browser", RemoteLive, :browser
       live "/app", AppLive, :index
-      live "/inference", FleetLive, :index
+      live "/activity", FleetLive, :index
+      live "/inference", AccountsLive, :index
       live "/accounts", AccountsLive, :index
       live "/accounts/new", AccountsLive, :new
       live "/accounts/:id", AccountLive, :show
@@ -139,6 +140,9 @@ defmodule LoopyardWeb.Router do
 
     get "/agents/:id/artifacts/:sha", ArtifactController, :show
     get "/agents/:id/items/:item/raw", ItemController, :raw
+    # The port at `listen` in a browser of the person's own: a redirect to
+    # it with a ticket, for the app's own view of a port to hand on.
+    get "/ports/:listen/browser", PortController, :browser
   end
 
   scope "/" do

@@ -5,6 +5,7 @@ defmodule Loopyard.Markdown do
   Raw HTML inside the Markdown is shown as the text it is, never passed
   through (`escape`), and links to anything but ordinary addresses are emptied
   (`unsafe` off). That is the security boundary for what an agent writes.
+  A code block that names its language is in colour (`Loopyard.Code`).
   """
 
   @opts [
@@ -33,6 +34,7 @@ defmodule Loopyard.Markdown do
     case MDEx.to_html(text, @opts) do
       {:ok, html} ->
         html
+        |> Loopyard.Code.blocks()
         |> reach(there)
         |> String.replace("<a href=", ~s(<a target="_blank" rel="noopener noreferrer" href=))
         |> Phoenix.HTML.raw()

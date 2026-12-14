@@ -141,6 +141,7 @@ defmodule LoopyardWeb.UI.Frame do
             <.link
               :if={@home or @settings}
               navigate="/settings"
+              data-shell="push"
               title="Settings"
               aria-label="Settings"
               data-shell-item="settings"
@@ -259,6 +260,11 @@ defmodule LoopyardWeb.UI.Frame do
   the machines and the ports are one place seen four ways, so they are
   tabs across its top and the tab in force is the page's title. A phone
   has the settings for this. Drawn as `segmented` is.
+
+  A tab switches the place, it does not go anywhere: it takes the page's
+  entry in the history (`replace`) rather than adding one, so back from a
+  place is where the reader was before the places, however many tabs were
+  looked at. The app switches in place for the same reason.
   """
   def place_tabs(assigns) do
     ~H"""
@@ -269,6 +275,7 @@ defmodule LoopyardWeb.UI.Frame do
       <.link
         :for={{key, label, to, _} <- places()}
         navigate={to}
+        replace
         aria-current={to_string(@active) == key && "page"}
         class={[
           "focus-ring -mb-px inline-flex min-h-9 items-center border-b-2 text-meta font-semibold",
@@ -321,10 +328,10 @@ defmodule LoopyardWeb.UI.Frame do
   @places [
     {"agents", "Home", "/",
      "M3 4.5A1.5 1.5 0 0 1 4.5 3h3A1.5 1.5 0 0 1 9 4.5v3A1.5 1.5 0 0 1 7.5 9h-3A1.5 1.5 0 0 1 3 7.5v-3Zm8 0A1.5 1.5 0 0 1 12.5 3h3A1.5 1.5 0 0 1 17 4.5v3A1.5 1.5 0 0 1 15.5 9h-3A1.5 1.5 0 0 1 11 7.5v-3Zm-8 8A1.5 1.5 0 0 1 4.5 11h3A1.5 1.5 0 0 1 9 12.5v3A1.5 1.5 0 0 1 7.5 17h-3A1.5 1.5 0 0 1 3 15.5v-3Zm8 0a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-3Z"},
-    {"fleet", "Inference", "/inference",
+    {"accounts", "Inference", "/inference",
      "M3 11a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5Zm5.5-4a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1V7ZM14 4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2Z"},
-    {"accounts", "Accounts", "/accounts",
-     "M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6.5 6.2c0-2.9 2.9-4.7 6.5-4.7s6.5 1.8 6.5 4.7c0 .4-.4.8-.8.8H4.3c-.4 0-.8-.4-.8-.8Z"},
+    {"fleet", "Agents", "/activity",
+     "M11.983 1.907a.75.75 0 0 0-1.292-.657l-8.5 9.5A.75.75 0 0 0 2.75 12h6.572l-1.305 6.093a.75.75 0 0 0 1.292.657l8.5-9.5A.75.75 0 0 0 17.25 8h-6.572l1.305-6.093Z"},
     {"machines", "Machines", "/machines",
      "M3.5 4A1.5 1.5 0 0 0 2 5.5v7A1.5 1.5 0 0 0 3.5 14H8v1.5H6.5a.75.75 0 0 0 0 1.5h7a.75.75 0 0 0 0-1.5H12V14h4.5a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 16.5 4h-13Z"},
     {"ports", "Ports", "/ports",
@@ -448,7 +455,6 @@ defmodule LoopyardWeb.UI.Frame do
   attr :follow, :boolean, default: true, doc: "keep to the newest as it arrives"
   slot :status, doc: "beside the title"
   slot :action, doc: "at the end of the bar"
-  slot :cover, doc: "takes the conversation's place, and the foot's, until it is closed"
   slot :inner_block, required: true
   slot :foot, doc: "pinned to the bottom"
 
@@ -569,20 +575,6 @@ defmodule LoopyardWeb.UI.Frame do
             </div>
           </div>
         </.bar>
-        <%!-- What covers the conversation is the whole screen under the bar,
-        scrolling by itself. The conversation and the message box stay in the
-        page, unseen, so what was typed and where it was scrolled to are
-        there when the cover goes. --%>
-        <div
-          :if={@cover != []}
-          id="cover"
-          class={[
-            "pt-bar min-h-0 flex-1 overflow-y-auto overscroll-contain bg-brand-paper-shade pb-safe dark:bg-brand-ink-raised",
-            @side != [] && "xl:!pt-0"
-          ]}
-        >
-          {render_slot(@cover)}
-        </div>
         <%!-- Only the conversation scrolls; the foot is under it, in the
         column, not in what scrolls: a message box growing a line makes the
         conversation a line shorter and moves nothing in it. The reading
@@ -594,9 +586,8 @@ defmodule LoopyardWeb.UI.Frame do
           phx-hook={@follow && "Scroll"}
           phx-mounted={@follow && Phoenix.LiveView.JS.ignore_attributes(["data-away", "data-fresh"])}
           class={[
-            "pt-bar isolate min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
-            @side != [] && "xl:!pt-0",
-            if(@cover == [], do: "flex", else: "hidden")
+            "pt-bar isolate flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
+            @side != [] && "xl:!pt-0"
           ]}
         >
           <div class="mx-auto w-full max-w-3xl flex-1 px-mid pt-mid pb-major md:px-major">
@@ -604,18 +595,23 @@ defmodule LoopyardWeb.UI.Frame do
             {render_slot(@inner_block)}
           </div>
         </div>
-        <div :if={@foot != []} class={["relative z-10 flex-none", @cover != [] && "hidden"]}>
+        <%!-- With no box at the foot (a turn, a command, a sub-agent, opened
+        to be watched), the way back to the latest stands over the end of the
+        conversation itself, shown only while the reader is away from it. --%>
+        <div
+          :if={@follow and @foot == []}
+          class="pointer-events-none relative z-10 h-0 flex-none"
+        >
+          <div class="to-latest">
+            <.to_latest />
+          </div>
+        </div>
+        <div :if={@foot != []} class="relative z-10 flex-none">
           <%!-- Shown only while the reader is away from the end (the Scroll
             hook marks the conversation `data-away`): back to the latest. --%>
-          <button
-            :if={@follow}
-            type="button"
-            data-bottom
-            aria-label="Go to the latest"
-            class="focus-ring absolute -top-14 left-1/2 hidden h-11 w-11 -translate-x-1/2 items-center justify-center rounded-full border border-black/10 bg-brand-paper/85 text-neutral-700 shadow-md backdrop-blur-md md:-top-12 md:h-9 md:w-9 dark:border-white/10 dark:bg-brand-ink-raised/85 dark:text-neutral-200"
-          >
-            <.line_icon name={:arrow_down} class="h-5 w-5" weight="2.16" />
-          </button>
+          <div :if={@follow} class="absolute -top-14 left-1/2 -translate-x-1/2">
+            <.to_latest />
+          </div>
           {render_slot(@foot)}
         </div>
       </div>
@@ -649,6 +645,27 @@ defmodule LoopyardWeb.UI.Frame do
         {render_slot(@detail)}
       </section>
     </div>
+    """
+  end
+
+  @doc """
+  The way back to the newest, for a conversation the reader has scrolled
+  away from (the `Scroll` hook marks it `data-away`; app.css shows this only
+  then). When something new came in below meanwhile (`data-fresh`) it says
+  so: New, then the arrow. Ink: conspicuous, and meaning nothing more.
+  """
+  def to_latest(assigns) do
+    ~H"""
+    <button
+      type="button"
+      data-bottom
+      aria-label="Go to the latest"
+      title="Go to the latest"
+      class={["pointer-events-auto hidden gap-minor", round_class(:ink)]}
+    >
+      <span data-fresh-label class="text-meta font-semibold">New</span>
+      <.line_icon name={:arrow_down} class="h-5 w-5" weight="2.4" />
+    </button>
     """
   end
 
