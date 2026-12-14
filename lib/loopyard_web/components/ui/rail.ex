@@ -9,7 +9,7 @@ defmodule LoopyardWeb.UI.Rail do
 
   import LoopyardWeb.UI, only: [icon_link: 1, button_class: 1]
 
-  import LoopyardWeb.UI.Display, only: [week_used_share: 1, empty: 1, apple_logo: 1]
+  import LoopyardWeb.UI.Display, only: [week_used_share: 1, empty: 1, line_icon: 1]
 
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Graph
@@ -57,7 +57,7 @@ defmodule LoopyardWeb.UI.Rail do
           "hover:text-neutral-900 dark:hover:text-neutral-100"
         ]}
       >
-        <.apple_logo class="size-4" /> Launch the app
+        <.line_icon name={:window} class="size-4" /> Launch the app
       </a>
     </div>
     """
@@ -122,7 +122,7 @@ defmodule LoopyardWeb.UI.Rail do
       title={@name <> ": the agents, inference, machines and devices"}
       class={
         [
-          "focus-ring mt-near flex items-center gap-mid rounded-xl px-mid py-near transition-colors",
+          "focus-ring mt-near md:mt-major flex items-center gap-mid rounded-xl px-mid py-near transition-colors",
           # Shaded only while Home is the page open, as a row is for the agent
           # open; at rest it is plain, a pointer's hover aside.
           if(@on, do: "bg-black/10 dark:bg-white/15", else: hover_class())

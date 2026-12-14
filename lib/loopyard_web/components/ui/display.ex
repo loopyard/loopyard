@@ -1356,7 +1356,11 @@ defmodule LoopyardWeb.UI.Display do
 
   attr :id, :string, default: nil
 
-  @doc "The App Store's own button: black, its logo, Download on the App Store."
+  @doc """
+  The way to the app in the App Store: a button like any other beside it,
+  Apple's logo and the store's name. Not a copy of Apple's badge, which
+  never sat right beside the page's own buttons.
+  """
   def app_store_badge(assigns) do
     assigns = assign(assigns, to: @app_store)
 
@@ -1366,13 +1370,9 @@ defmodule LoopyardWeb.UI.Display do
       href={@to}
       target="_blank"
       rel="noopener"
-      class="focus-ring inline-flex min-h-12 flex-none items-center gap-near rounded-xl bg-black px-mid text-white ring-1 ring-neutral-500 hover:bg-neutral-900"
+      class={[LoopyardWeb.UI.button_class(:plain), "gap-near"]}
     >
-      <.apple_logo />
-      <span class="flex flex-col text-left leading-tight">
-        <span class="text-meta">Download on the</span>
-        <span class="text-lead font-semibold">App Store</span>
-      </span>
+      <.apple_logo class="size-4 -mt-px" /> App Store
     </a>
     """
   end

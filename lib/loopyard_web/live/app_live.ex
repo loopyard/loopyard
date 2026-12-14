@@ -138,103 +138,62 @@ defmodule LoopyardWeb.AppLive do
       panes={assigns[:panes] == true}
       active={:settings}
       socket={@socket}
-      me={assigns[:person]}
+      me={assigns[:me]}
       flash={@flash}
       title="The Loopyard app"
-      centered
     >
-      <div class="max-w-4xl px-mid">
-        <%!-- What it is and the way to it, beside a picture of it. --%>
-        <div class="grid items-center gap-apart md:grid-cols-[1fr_auto]">
-          <div class="min-w-0">
-            <.app_icon class="size-20" />
-            <h2 class="pt-major text-hero font-semibold">Loopyard on macOS, iOS and iPadOS</h2>
-            <p class={["pt-near text-lead", soft_class()]}>
-              Your agents in a window of their own on your Mac, and in your pocket everywhere else. Free, and it talks only to {@name}.
-            </p>
+      <div class="max-w-2xl px-mid pb-apart">
+        <.app_icon class="size-14" />
+        <h2 class="pt-major text-hero font-semibold">Loopyard on macOS, iOS and iPadOS</h2>
+        <p class={["pt-near text-lead", soft_class()]}>
+          Your agents in a window of their own, with a notification the moment one needs you. Reply by voice, photo or file, and keep two agents side by side on a Mac or an iPad. Free, and it talks only to {@name}.
+        </p>
 
-            <div :if={!@opened && @asking == []} id="app-get-it" class="pt-major">
-              <div class="flex flex-wrap items-center gap-mid">
+        <div :if={@opened} id="app-opened" class="pt-apart">
+          <p class="text-lead font-semibold">Open in the app</p>
+          <.note class="pt-near">
+            {@opened} has {@name} open. You can close this tab; it also stays signed in.
+          </.note>
+          <.link navigate={~p"/devices/new"} class={[button_class(:plain), "mt-mid"]}>
+            Add a phone or another device
+          </.link>
+        </div>
+
+        <%!-- Three steps, in the order they are done; the third is where the
+        app's six digits come up when it asks. --%>
+        <div :if={!@opened} class="pt-apart">
+          <Flow.steps id="app-steps">
+            <Flow.step n={1} title="Get the app">
+              <p>Free in the App Store, for Mac, iPhone and iPad.</p>
+              <div class="pt-mid"><.app_store_badge id="app-get" /></div>
+            </Flow.step>
+            <Flow.step n={2} title="Launch it">
+              <p :if={@app_at}>It opens {@name} in the app, on the page you were on.</p>
+              <div :if={!@app_at} class="pt-mid">
+                <Flow.unreachable id="app-unreachable" name={@name} app />
+              </div>
+              <div :if={@app_at} class="pt-mid">
                 <a
-                  :if={@app_at}
                   id="app-open"
                   href={link(@app_at, @name, @mark, @at)}
-                  class={[button_class(:primary), "min-h-12 px-major md:min-h-12"]}
+                  class={button_class(:primary)}
                 >
                   Launch the app
                 </a>
-                <.app_store_badge id="app-get" />
               </div>
-              <.note :if={@app_at} class="pt-mid">
-                The first time, the app asks you to check {@name}'s key, which ends <span class="literal">…{Loopyard.ServerKey.tail()}</span>, then shows six digits that come up here to allow.
-              </.note>
-            </div>
-
-            <div :if={@opened} id="app-opened" class="pt-major">
-              <p class="text-lead font-semibold">Open in the app</p>
-              <.note class="pt-near">
-                {@opened} has {@name} open. You can close this tab; it also stays signed in.
-              </.note>
-              <.link navigate={~p"/devices/new"} class={[button_class(:plain), "mt-mid"]}>
-                Add a phone or another device
-              </.link>
-            </div>
-
-            <%!-- The app is there and new to this Loopyard: it asks, as any
-            device does, and is allowed here. --%>
-            <div :if={@app_at && !@opened && @asking != []} id="app-asking" class="pt-major">
-              <p class="text-lead font-semibold">Now allow the app</p>
-              <.note class="pt-near">
-                It is showing six digits. Type them here to allow it: it signs in as {@person.name}.
-              </.note>
-              <Asking.cards entries={@asking} wrong={@wrong} />
-            </div>
-          </div>
-
-          <picture class="hidden justify-self-center md:block">
-            <source srcset="/shots/iphone-chat-dark.webp" media="(prefers-color-scheme: dark)" />
-            <img
-              src="/shots/iphone-chat.webp"
-              alt="An agent's conversation in the Loopyard app on an iPhone"
-              width="240"
-              height="521"
-              class="w-60 rounded-[2.25rem] shadow-2xl shadow-black/30 ring-1 ring-black/10 dark:ring-white/15"
-            />
-          </picture>
-        </div>
-
-        <%!-- What it does that a tab does not. --%>
-        <div id="app-good-for" class="grid gap-major pt-apart sm:grid-cols-2">
-          <div :for={{icon, title, line} <- good_for()} class="flex gap-mid">
-            <span class={[
-              "flex size-10 flex-none items-center justify-center rounded-xl",
-              inset_class(),
-              tone_class(:live)
-            ]}>
-              <.line_icon name={icon} class="size-5" />
-            </span>
-            <span class="min-w-0">
-              <span class="block text-body font-semibold">{title}</span>
-              <span class={["block text-body", soft_class()]}>{line}</span>
-            </span>
-          </div>
-        </div>
-
-        <div :if={!@app_at} class="pt-apart">
-          <Flow.unreachable id="app-unreachable" name={@name} app />
+            </Flow.step>
+            <Flow.step :if={@app_at} n={3} title="Allow it">
+              <p>
+                The first time, the app shows {@name}'s key. Check that it ends <span class="literal">…{Loopyard.ServerKey.tail()}</span>, then allow the six digits it shows, here.
+              </p>
+              <div :if={@asking != []} id="app-asking" class="pt-mid">
+                <Asking.cards entries={@asking} wrong={@wrong} />
+              </div>
+            </Flow.step>
+          </Flow.steps>
         </div>
       </div>
     </.shell>
     """
-  end
-
-  defp good_for do
-    [
-      {:bell, "It taps you on the shoulder",
-       "A notification the moment an agent needs an answer, so you can walk away."},
-      {:mic, "Talk instead of type", "Dictate a reply and keep going while it listens."},
-      {:camera, "Photos and files", "Send a screenshot, a photo or a file with your message."},
-      {:window, "Side by side", "On a Mac or an iPad, agents open next to each other."}
-    ]
   end
 end

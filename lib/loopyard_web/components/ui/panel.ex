@@ -298,8 +298,8 @@ defmodule LoopyardWeb.UI.Panel do
   slot :inner_block, doc: "hidden fields sent with it"
 
   @doc """
-  Text changed where it stands: it reads as the text itself until pointed
-  at (a soft ground), and pressed it is a field. Kept a moment after the
+  Text changed where it stands: it reads as the text itself, and pressed
+  it is a field with only the caret to say so: no box, no ring. Kept a moment after the
   typing stops, so nothing is lost to a press that does not take the keys
   (the app's toolbar Done); no button beside it.
   """
@@ -317,8 +317,7 @@ defmodule LoopyardWeb.UI.Panel do
         spellcheck="false"
         required
         class={[
-          "focus-ring -mx-minor w-full min-w-0 cursor-text truncate rounded-md border-0 bg-transparent px-minor py-0 text-inherit",
-          "[@media(hover:hover)]:hover:bg-black/5 focus:bg-black/5 dark:[@media(hover:hover)]:hover:bg-white/10 dark:focus:bg-white/10",
+          "w-full min-w-0 cursor-text truncate border-0 bg-transparent p-0 text-inherit outline-none focus:outline-none focus:ring-0",
           @class
         ]}
       />
