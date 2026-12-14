@@ -919,14 +919,17 @@ defmodule LoopyardWeb.PagesTest do
     say(view, "hello from the page")
     shows(view, "hello from the page")
 
-    # The other agents are down the left, this one marked; a tool's input and
-    # output are folded until the owner says to always show them.
+    # The other agents are down the left, this one marked; a run of steps is
+    # one line until the owner says to show every step, which is this
+    # agent's own choice: kept with it, and no other agent's.
     assert has_element?(view, ~s(nav[aria-label=Agents] a[aria-current=page]), name)
-    refute has_element?(view, "#items details[open]")
+    refute has_element?(view, "#items [data-step-head]")
+    refute Agents.get(id).every_step
     view |> element("#setting-tools-panel") |> render_click()
     view |> form("#open-tools-panel", %{open: "true"}) |> render_change()
-    assert Loopyard.Settings.get("open_tools") == true
-    on_exit(fn -> Loopyard.Settings.put("open_tools", false) end)
+    assert Agents.get(id).every_step
+    assert Loopyard.Settings.get("open_tools") == nil
+    refute Enum.any?(Agents.list(), &(&1.id != id and &1.every_step))
     shows(view, "echo: token sk-ant-tok-a-")
     shows(view, ctx.a.name)
 
@@ -948,6 +951,20 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "Read 1 file" and html =~ ~s(<img src="/agents/#{agent.id}/artifacts/)
     refute has_element?(view, "#items details")
     refute has_element?(view, "#detail")
+    refute has_element?(view, "#items [data-step-head]")
+
+    # Told to show every step from another page of the agent (the app's
+    # details are one), this page draws each: a line saying what it was,
+    # drawn as its own window draws it, with no card around it. Told back,
+    # the run is one line again.
+    Agents.set_every_step(agent.id, true)
+    assert render(view) =~ "data-step-head"
+    assert has_element?(view, "#items [data-step-head]", "Read")
+    refute has_element?(view, "#items details[open]")
+    Agents.set_every_step(agent.id, false)
+    html = render(view)
+    assert html =~ "Read 1 file"
+    refute html =~ "data-step-head"
 
     # The line leads to the turn: the message that began it and every step.
     [path] = Regex.run(~r|/agents/#{agent.id}/turns/[A-Za-z0-9_-]+|, html)

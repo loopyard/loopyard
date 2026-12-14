@@ -60,7 +60,7 @@ defmodule LoopyardWeb.AgentLive do
             watch_url: nil,
             origin: ""
           )
-          |> assign(open: Loopyard.Settings.get("open_tools", false))
+          |> assign(open: view.agent.every_step == true)
           |> assign(links: %{}, looking: nil, ports: Ports.for_agent(id))
           |> port_tick()
           |> summary(view)
@@ -465,6 +465,26 @@ defmodule LoopyardWeb.AgentLive do
     if host in ["localhost", "127.0.0.1", "[::1]"], do: nil, else: {host, ports}
   end
 
+  # The agent's choice of every step or a line a run changed, here or on
+  # another page of it (the app's details are a page of their own): what is
+  # on the page is drawn again with it, where it was.
+  defp steps(socket) do
+    open = socket.assigns.agent.every_step == true
+
+    cond do
+      open == socket.assigns.open ->
+        socket
+
+      socket.assigns.alone ->
+        assign(socket, open: open)
+
+      true ->
+        items = Agents.view(socket.assigns.id).items
+        {from, to} = bounds(socket, said(items))
+        socket |> assign(open: open) |> tail(items, from, to)
+    end
+  end
+
   # --- from the agent ---
 
   @impl true
@@ -478,7 +498,7 @@ defmodule LoopyardWeb.AgentLive do
 
   def handle_info({:agent_view, id}, socket) do
     case Agents.summary(id) do
-      %{agent: _} = view -> {:noreply, summary(socket, view)}
+      %{agent: _} = view -> {:noreply, socket |> summary(view) |> steps()}
       _ -> {:noreply, push_navigate(socket, to: ~p"/")}
     end
   end
@@ -524,17 +544,12 @@ defmodule LoopyardWeb.AgentLive do
   @impl true
   def handle_event("validate", _params, socket), do: {:noreply, socket}
 
-  # Whether every tool's input and output is shown without being asked for.
-  # It is the owner's choice for every agent, so it is kept, and what is on
-  # the page is drawn again with it.
+  # Whether this agent's conversation shows every step or each run of steps
+  # as one line. The agent's own, so it is kept with it; every page open on
+  # the agent hears of it and draws its conversation again (`steps/1`).
   def handle_event("open_tools", %{"open" => open}, socket) do
-    open = open == "true"
-    Loopyard.Settings.put("open_tools", open)
-
-    items = Agents.view(socket.assigns.id).items
-    {from, to} = bounds(socket, said(items))
-
-    {:noreply, socket |> assign(open: open) |> tail(items, from, to)}
+    Agents.set_every_step(socket.assigns.id, open == "true")
+    {:noreply, socket}
   end
 
   # The piece before what is on the page, put above it; as much comes off
@@ -873,7 +888,13 @@ defmodule LoopyardWeb.AgentLive do
   def render(%{live_action: :side} = assigns) do
     ~H"""
     <meta name="shell:title" content={@agent.name} />
-    <div class="page-shade h-page overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top dark:bg-brand-ink-raised">
+    <%!-- `data-pane-page`: a column of a wide window, however narrow it is
+    itself, so a menu hangs under its row here and is no phone's sheet
+    (`.panel-popover`, app.css). --%>
+    <div
+      data-pane-page
+      class="page-shade h-page overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top dark:bg-brand-ink-raised"
+    >
       <.about
         at="side"
         pane
@@ -1045,7 +1066,6 @@ defmodule LoopyardWeb.AgentLive do
         link
         pictures={@pictures}
         accounts={@accounts}
-        open={@open}
         there={there(@origin, @ports)}
       >
         Nothing yet. Claude starts in <span class="literal">{Agents.full_folder(@agent)}</span>
@@ -2113,18 +2133,18 @@ defmodule LoopyardWeb.AgentLive do
           </.setting>
           <.setting
             row="tools"
-            label="Tool output"
-            value={if @open, do: "Always shown", else: "Folded"}
+            label="Steps"
+            value={if @open, do: "Every step", else: "Summarised"}
             editing={@editing}
             at={@at}
           >
             <form id={"open-tools-" <> @at} phx-change="open_tools">
               <.choice
                 quiet
-                label="Tool output, for every agent"
+                label="Steps"
                 name="open"
                 value={to_string(@open)}
-                options={[{"Folded", "false"}, {"Always shown", "true"}]}
+                options={[{"Summarised", "false"}, {"Every step", "true"}]}
               />
             </form>
           </.setting>

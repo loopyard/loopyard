@@ -7,9 +7,11 @@ defmodule LoopyardWeb.Chat.Book do
   colour, a file changed is the change, in colour, the lines that went
   marked `-` and the lines that came `+`.
 
-  Used where a step is opened on its own (a turn, a sub-agent, a command, one
-  item): the conversation itself keeps each run of steps to one line
-  (`LoopyardWeb.Chat`). A long block shows its first lines (code) or its last
+  This is the one way a step is drawn, wherever it is: in the conversation
+  when every step is shown, and on a page of its own (a turn, a sub-agent, a
+  command, one item). Each has a line saying what it was (`head`), then what
+  it did. Summarised, the conversation keeps a run of steps to one line
+  instead (`LoopyardWeb.Chat.Stack`). A long block shows its first lines (code) or its last
   (what a command printed, whose end is what matters) and keeps the rest a
   press away, in the page, with no script.
 
@@ -19,6 +21,7 @@ defmodule LoopyardWeb.Chat.Book do
   use Phoenix.Component
 
   import LoopyardWeb.UI.Look
+  import LoopyardWeb.UI, only: [permalink: 1]
 
   alias LoopyardWeb.Chat.Tools
 
@@ -29,6 +32,14 @@ defmodule LoopyardWeb.Chat.Book do
   @most 2_000
 
   attr :item, :map, required: true
+
+  attr :at, :string,
+    default: nil,
+    doc: "the step's own address: its line ends in the way out to it"
+
+  attr :head, :boolean,
+    default: true,
+    doc: "false where the page has already said what it is (a command's own page)"
 
   @doc "A tool use, written out for reading."
   def tool(%{item: %{name: "Bash", input: %{"command" => command}}} = assigns)
@@ -52,6 +63,7 @@ defmodule LoopyardWeb.Chat.Book do
       )
 
     ~H"""
+    <.head :if={@head} item={@item} at={@at} gist={@item.input["description"]} />
     <div class={block_class()} data-book="terminal">
       <div class="break-words">
         <div :for={{line, i} <- Enum.with_index(@command)} class="whitespace-pre-wrap" phx-no-format><span :if={i == 0} class={["select-none", prompt_class(@item.status)]}>$ </span><span :if={i > 0} class="select-none">{"  "}</span>{line}</div>
@@ -86,7 +98,7 @@ defmodule LoopyardWeb.Chat.Book do
 
     ~H"""
     <div>
-      <.caption path={@path} note={"wrote " <> lines(@count)} status={@item.status} />
+      <.head :if={@head} item={@item} at={@at} path={@path} note={"wrote " <> lines(@count)} />
       <div class={[block_class(), "overflow-x-auto"]} data-book="code">
         <.capped lines={@lines} keep={:head} class="w-max min-w-full" wrap={false} />
       </div>
@@ -105,10 +117,12 @@ defmodule LoopyardWeb.Chat.Book do
 
     ~H"""
     <div>
-      <.caption
+      <.head
+        :if={@head}
+        item={@item}
+        at={@at}
         path={@path}
         note={if length(@changes) == 1, do: "changed", else: "#{length(@changes)} changes"}
-        status={@item.status}
       />
       <div class="space-y-near">
         <div
@@ -133,14 +147,17 @@ defmodule LoopyardWeb.Chat.Book do
 
   def tool(%{item: %{name: "Read", input: %{"file_path" => path}}} = assigns)
       when is_binary(path) do
+    out = if assigns.item.images == [], do: Tools.printable(assigns.item.output), else: :none
+
     text =
-      case Tools.printable(assigns.item.output) do
-        {:text, text} when assigns.item.images == [] -> read_text(text)
+      case out do
+        {:text, text} -> read_text(text)
         _ -> nil
       end
 
     assigns =
       assign(assigns,
+        out: out,
         path: path,
         range: Tools.range(assigns.item.input),
         lines: text && Loopyard.Code.lines(text, path)
@@ -148,7 +165,7 @@ defmodule LoopyardWeb.Chat.Book do
 
     ~H"""
     <div>
-      <.caption path={@path} note={@range || "read"} status={@item.status} />
+      <.head :if={@head} item={@item} at={@at} path={@path} note={@range} />
       <div
         :if={@lines && @item.status != :error}
         class={[block_class(), "overflow-x-auto"]}
@@ -156,6 +173,10 @@ defmodule LoopyardWeb.Chat.Book do
       >
         <.capped lines={@lines} keep={:head} class="w-max min-w-full" wrap={false} />
       </div>
+      <%!-- A file that is not text (a picture read as bytes) is never printed. --%>
+      <p :if={match?({:binary, _}, @out)} class={["text-meta", quiet_class()]}>
+        {Tools.binary_line(@out)}
+      </p>
       <.failed item={@item} />
     </div>
     """
@@ -167,10 +188,7 @@ defmodule LoopyardWeb.Chat.Book do
 
     ~H"""
     <div>
-      <.caption
-        status={@item.status}
-        words={Tools.name(@item) <> " " <> Tools.gist(@item)}
-      />
+      <.head :if={@head} item={@item} at={@at} gist={Tools.gist(@item)} literal />
       <div :if={match?({:text, _}, @out)} class={block_class()} data-book="terminal">
         <.capped
           lines={@out |> elem(1) |> String.split("\n")}
@@ -187,12 +205,14 @@ defmodule LoopyardWeb.Chat.Book do
   def tool(assigns) do
     ~H"""
     <div>
-      <.caption
-        note={Tools.server(@item)}
-        status={@item.status}
-        words={Enum.join(Enum.reject([Tools.name(@item), Tools.gist(@item)], &is_nil/1), " · ")}
+      <.head
+        :if={@head}
+        item={@item}
+        at={@at}
+        gist={Tools.gist(@item)}
+        literal={Tools.literal_gist?(@item)}
       />
-      <Tools.body item={@item} flush />
+      <Tools.body item={@item} />
     </div>
     """
   end
@@ -254,26 +274,68 @@ defmodule LoopyardWeb.Chat.Book do
   defp line(""), do: "\n"
   defp line(text), do: text
 
+  attr :item, :map, required: true
+  attr :at, :string, default: nil
   attr :path, :any, default: nil, doc: "the file, when it is about one"
-  attr :note, :any, default: nil
-  attr :status, :atom, required: true
-  attr :words, :string, default: nil, doc: "what to say when there is no file"
+  attr :gist, :any, default: nil, doc: "what it was about, when not a file"
+  attr :literal, :boolean, default: false, doc: "the gist is machine text"
+  attr :note, :any, default: nil, doc: "what was done, said last"
 
-  # The line over a block: the file (its last parts, the whole on hover) and
-  # what was done to it. A file still being written says so by its colour.
-  defp caption(assigns) do
+  # The line over every step, the same for all of them: its kind's icon
+  # (which breathes while it runs, and is red when it failed), its name,
+  # what it was about, what was done, and where it has an address of its
+  # own the way out to it.
+  defp head(assigns) do
     ~H"""
-    <p class={["flex min-w-0 items-baseline gap-near pb-near text-meta", quiet_class()]}>
-      <span
-        :if={@path}
-        class={["literal min-w-0 truncate", @status == :running && tone_class(:live)]}
-        title={@path}
-      >{short(@path)}</span>
-      <span :if={@words} class="literal min-w-0 truncate">{@words}</span>
-      <span :if={@note} class="flex-none">{@note}</span>
-    </p>
+    <div class="flex min-h-9 min-w-0 items-center gap-near text-meta" data-step-head>
+      <.step_icon
+        name={kind_icon(@item.name)}
+        live={@item.status == :running}
+        tone={@item.status == :error && :bad}
+      />
+      <span class="flex-none font-semibold">{Tools.name(@item)}</span>
+      <span :if={Tools.server(@item)} class={["flex-none", quiet_class()]}>
+        {Tools.server(@item)}
+      </span>
+      <span :if={@path} class={["literal min-w-0 truncate", quiet_class()]} title={@path}>
+        {short(@path)}
+      </span>
+      <span :if={!@path and @gist} class={["min-w-0 truncate", quiet_class(), @literal && "literal"]}>
+        {@gist}
+      </span>
+      <span :if={@note} class={["flex-none", quiet_class()]}>{@note}</span>
+      <.permalink :if={@at} to={@at} what="step" class="-mr-near ml-auto min-h-9" />
+    </div>
     """
   end
+
+  attr :name, :atom, required: true
+  attr :live, :boolean, default: false
+  attr :tone, :any, default: nil
+
+  @doc "A step's icon: it breathes while the step runs, and takes a tone when it ended badly."
+  def step_icon(assigns) do
+    ~H"""
+    <span class={[
+      "flex h-4 w-4 flex-none items-center justify-center",
+      @live && ["step-live", tone_class(:live)],
+      !@live && ((@tone && tone_class(@tone)) || faint_class())
+    ]}>
+      <LoopyardWeb.UI.Display.line_icon name={@name} class="h-4 w-4" weight="2" />
+    </span>
+    """
+  end
+
+  @doc "The icon for a kind of tool."
+  def kind_icon(name) when name in ~w(Bash BashOutput KillShell KillBash), do: :terminal
+  def kind_icon(name) when name in ~w(Task Agent), do: :agent
+
+  def kind_icon(name) when name in ~w(Read Edit Write MultiEdit NotebookEdit NotebookRead),
+    do: :file
+
+  def kind_icon(name) when name in ~w(Grep Glob LS), do: :search
+  def kind_icon(name) when name in ~w(WebFetch WebSearch), do: :globe
+  def kind_icon(_), do: :steps
 
   attr :item, :map, required: true
 

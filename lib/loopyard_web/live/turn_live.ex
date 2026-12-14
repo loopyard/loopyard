@@ -188,7 +188,6 @@ defmodule LoopyardWeb.TurnLive do
         id="turn"
         items={@streams.items}
         base={~p"/agents/#{@id}"}
-        book
         pictures={@pictures}
         accounts={@accounts}
         there={there(@origin, @ports)}

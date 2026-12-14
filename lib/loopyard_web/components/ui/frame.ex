@@ -141,6 +141,7 @@ defmodule LoopyardWeb.UI.Frame do
             <.link
               :if={@home or @settings}
               navigate="/settings"
+              data-shell="push"
               title="Settings"
               aria-label="Settings"
               data-shell-item="settings"
@@ -259,6 +260,11 @@ defmodule LoopyardWeb.UI.Frame do
   the machines and the ports are one place seen four ways, so they are
   tabs across its top and the tab in force is the page's title. A phone
   has the settings for this. Drawn as `segmented` is.
+
+  A tab switches the place, it does not go anywhere: it takes the page's
+  entry in the history (`replace`) rather than adding one, so back from a
+  place is where the reader was before the places, however many tabs were
+  looked at. The app switches in place for the same reason.
   """
   def place_tabs(assigns) do
     ~H"""
@@ -269,6 +275,7 @@ defmodule LoopyardWeb.UI.Frame do
       <.link
         :for={{key, label, to, _} <- places()}
         navigate={to}
+        replace
         aria-current={to_string(@active) == key && "page"}
         class={[
           "focus-ring -mb-px inline-flex min-h-9 items-center border-b-2 text-meta font-semibold",

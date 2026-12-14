@@ -88,7 +88,7 @@ defmodule LoopyardWeb.ItemLive do
       </:action>
       <%!-- Written out, as a turn's page has it (`Chat.Book`). --%>
       <div id="item" data-kind={@item.kind}>
-        <.item item={@item} base={~p"/agents/#{@id}"} accounts={@accounts} book />
+        <.item item={@item} base={~p"/agents/#{@id}"} accounts={@accounts} />
       </div>
     </.focus>
     """

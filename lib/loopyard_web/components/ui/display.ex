@@ -887,7 +887,11 @@ defmodule LoopyardWeb.UI.Display do
     <.listing_row id={@id}>
       <:mark><LoopyardWeb.UI.Rail.agent_mark tone={@tone} label={@word} /></:mark>
       <:title>
-        <.link navigate={~p"/agents/#{@row.agent.id}"} class="focus-ring rounded hover:underline">
+        <.link
+          navigate={~p"/agents/#{@row.agent.id}"}
+          data-shell="push"
+          class="focus-ring rounded hover:underline"
+        >
           {@row.agent.name}
         </.link>
       </:title>
@@ -911,6 +915,7 @@ defmodule LoopyardWeb.UI.Display do
       <:cell label="Process">
         <.link
           navigate={~p"/agents/#{@row.agent.id}/process"}
+          data-shell="push"
           class="focus-ring block rounded hover:underline"
         >
           <span class={["block truncate", tone_class(exceptional(@ptone))]}>{@pword}</span>
@@ -922,6 +927,7 @@ defmodule LoopyardWeb.UI.Display do
         <.link
           :if={@account}
           navigate={~p"/accounts/#{@account.account.id}"}
+          data-shell="push"
           class="focus-ring block rounded hover:underline"
         >
           <span class="block truncate">{@account.account.name}</span>
@@ -936,6 +942,7 @@ defmodule LoopyardWeb.UI.Display do
         <.link
           :if={@machine}
           navigate={~p"/machines/#{@machine.machine.id}"}
+          data-shell="push"
           class="focus-ring block rounded hover:underline"
         >
           <span class="block truncate">{@machine.machine.name}</span>
