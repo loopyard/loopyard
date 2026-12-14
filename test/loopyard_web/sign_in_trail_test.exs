@@ -106,7 +106,12 @@ defmodule LoopyardWeb.SignInTrailTest do
     assert html =~ "Allowed here before"
     assert html =~ "Missing"
     assert html =~ ~s(id="trouble-lost")
-    assert html =~ "loopyard://route?mode=relay" or html =~ "loopyard://route?mode=direct"
+    # Trying a way is once: it never says a mode for the app to keep.
+    assert html =~ "loopyard://route?page=%2Fwelcome&amp;try=direct"
+    refute html =~ "mode="
+    # Where it stops: reached, and the key checked by the app; allowing is next.
+    assert html =~ "Where it stops"
+    assert html =~ ~s(aria-current="step")
     assert html =~ "loopyard open"
     refute html =~ Loopyard.Machines.local().name
 

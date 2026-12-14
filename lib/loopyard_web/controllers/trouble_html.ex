@@ -57,29 +57,43 @@ defmodule LoopyardWeb.TroubleHTML do
         </p>
       </Flow.problem>
 
+      <%!-- Where it stops, step by step. This page loading is itself the
+      proof of the first two; the app checks the key before anything is
+      sent, so in the app the third is proven too. --%>
+      <section id="trouble-steps" class="pt-apart">
+        <h2 class="text-lead font-semibold">Where it stops</h2>
+        <Flow.steps class="pt-mid">
+          <Flow.step n={1} now={now(assigns)} title="This device is online">
+            Open any website. If none loads, fix this device's network first.
+          </Flow.step>
+          <Flow.step n={2} now={now(assigns)} title="It reaches your Loopyard">
+            You're reading this, so it does, at {@host}.
+          </Flow.step>
+          <Flow.step n={3} now={now(assigns)} title="It's your Loopyard">
+            On the computer Loopyard runs on, open <strong class="font-semibold">Add a device</strong>. The key it shows should end …{@key_tail}, like this one.
+          </Flow.step>
+          <Flow.step n={4} now={now(assigns)} title="This device is allowed">
+            Go back, press Connect, and allow it from a device that's signed in.
+          </Flow.step>
+        </Flow.steps>
+        <p :if={@app?} class={["pt-major text-body", quiet_class()]}>
+          If this page won't load at all, the app's <strong class="font-semibold">Check connection</strong>, beside this Loopyard in the list of servers, tries each of its addresses in turn and says where it stops.
+        </p>
+      </section>
+
       <section :if={@app?} id="trouble-ways" class="pt-apart">
         <h2 class="text-lead font-semibold">Try another way</h2>
         <p class={["pt-minor text-body", quiet_class()]}>
-          Direct works on the same network as the computer Loopyard runs on. The relay works from anywhere, once remote access is on.
+          Directly works on the same network as the computer Loopyard runs on. The relay works from anywhere, once remote access is on. Trying one doesn't change how the app connects next time.
         </p>
         <div class="flex flex-wrap gap-mid pt-mid">
-          <a id="trouble-direct" href={route("direct")} class={button_class(:plain)}>
-            Connect directly
+          <a id="trouble-direct" href={try_way("direct")} class={button_class(:plain)}>
+            Try directly
           </a>
-          <a :if={@relay?} id="trouble-relay" href={route("relay")} class={button_class(:plain)}>
-            Connect through the relay
-          </a>
-          <a id="trouble-auto" href={route("auto")} class={button_class(:plain)}>
-            Let the app choose
+          <a :if={@relay?} id="trouble-relay" href={try_way("relay")} class={button_class(:plain)}>
+            Try the relay
           </a>
         </div>
-      </section>
-
-      <section id="trouble-reach" class="pt-apart">
-        <h2 class="text-lead font-semibold">If nothing loads</h2>
-        <p class={["pt-minor text-body", quiet_class()]}>
-          This page loading means this device reaches your Loopyard. When it doesn't, check that this device is online, that it's on the same Wi-Fi to connect directly, and that the computer Loopyard runs on is awake.
-        </p>
       </section>
 
       <section id="trouble-computer" class="pt-apart">
@@ -99,9 +113,16 @@ defmodule LoopyardWeb.TroubleHTML do
     """
   end
 
-  # Said to the app, which keeps how to reach this Loopyard and comes back
-  # here: it already knows this Loopyard's addresses and key, and uses any
-  # of them only where that key answers.
-  defp route(mode),
-    do: "loopyard://route?" <> URI.encode_query(%{"mode" => mode, "page" => "/welcome"})
+  # Said to the app, which looks for that way once, without keeping it as
+  # how to reach this Loopyard, and comes back here: it already knows this
+  # Loopyard's addresses and key, and uses any of them only where that key
+  # answers.
+  defp try_way(way),
+    do: "loopyard://route?" <> URI.encode_query(%{"try" => way, "page" => "/welcome"})
+
+  # The step it stops at. Reading this page proves the first two; in the
+  # app, which refuses any other key before sending anything, the third.
+  defp now(%{signed_in?: true}), do: 5
+  defp now(%{app?: true, secure?: true}), do: 4
+  defp now(_assigns), do: 3
 end

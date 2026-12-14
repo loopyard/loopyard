@@ -506,12 +506,27 @@ defmodule Loopyard.Application do
     [origin]
   end
 
-  defp free(ip, port) do
+  @doc false
+  # Whether this server may listen at `ip`:`port`: `:ok`, or why not.
+  def free(ip, port) do
     family = if tuple_size(ip) == 8, do: [:inet6], else: []
 
     case :gen_tcp.listen(port, family ++ [ip: ip, reuseaddr: true]) do
       {:ok, socket} ->
         :gen_tcp.close(socket)
+
+        # A listen can be allowed beside one already there: one bound to a
+        # single address (or saying `reuseport`) shares the port, and takes
+        # the connections meant for this server. So anything answering at
+        # the port, at any address it would be reached at, is in use too.
+        case Enum.find(reached_at(ip), &answers?(&1, port)) do
+          nil ->
+            :ok
+
+          taken ->
+            {:error,
+             "Port #{port} is already answering at #{:inet.ntoa(taken)}. Is another Loopyard running? Choose another: --port"}
+        end
 
       {:error, :eaddrinuse} ->
         {:error, "Port #{port} is in use. Is Loopyard already running? Choose another: --port"}
@@ -521,6 +536,33 @@ defmodule Loopyard.Application do
 
       {:error, reason} ->
         {:error, "Cannot listen on port #{port}: #{:inet.format_error(reason)}"}
+    end
+  end
+
+  # The addresses a server listening at `ip` is reached at: every address of
+  # this machine for an address that is all of them.
+  defp reached_at({0, 0, 0, 0}) do
+    case :inet.getifaddrs() do
+      {:ok, ifs} ->
+        for {_name, opts} <- ifs, {:addr, {_, _, _, _} = addr} <- opts, uniq: true, do: addr
+
+      _ ->
+        [{127, 0, 0, 1}]
+    end
+  end
+
+  defp reached_at(ip), do: [ip]
+
+  @doc false
+  # Whether something accepts connections at `ip`:`port` right now.
+  def answers?(ip, port) do
+    case :gen_tcp.connect(ip, port, [:binary, active: false], 300) do
+      {:ok, socket} ->
+        :gen_tcp.close(socket)
+        true
+
+      _ ->
+        false
     end
   end
 
