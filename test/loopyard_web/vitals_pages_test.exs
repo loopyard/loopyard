@@ -50,9 +50,13 @@ defmodule LoopyardWeb.VitalsPagesTest do
     report(ctx, agent, %{"tree_cpu" => 30.0})
     report(ctx, agent, %{})
 
+    # Both reports are casts: the page is read once the second has landed.
     eventually(
-      fn -> has_element?(page, ~s|#users-cpu a[href="/agents/#{agent.id}/process"]|) end,
-      "the agents"
+      fn ->
+        has_element?(page, ~s|#users-cpu a[href="/agents/#{agent.id}/process"]|) and
+          page |> element("#machine-cpu") |> render() =~ "1.2%"
+      end,
+      "the agents, from both reports"
     )
 
     # CPU over the half hour, as a share of the whole machine: the agents'
