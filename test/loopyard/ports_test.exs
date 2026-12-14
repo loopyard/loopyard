@@ -117,7 +117,7 @@ defmodule Loopyard.PortsTest do
       |> Loopyard.TestSession.conn()
       |> Phoenix.ConnTest.dispatch(LoopyardWeb.Endpoint, :get, "/inference")
 
-    key = LoopyardWeb.Endpoint.session_options()[:key]
+    key = LoopyardWeb.Session.name(:http)
     session = page.resp_cookies[key].value
 
     ask = fn ->
@@ -175,7 +175,7 @@ defmodule Loopyard.PortsTest do
 
     # A cookie that is not a session of ours: the same.
     client =
-      ask.("Cookie: #{LoopyardWeb.Endpoint.session_options()[:key]}=made-up; theme=dark\r\n")
+      ask.("Cookie: #{LoopyardWeb.Session.name(:http)}=made-up; theme=dark\r\n")
 
     assert {:ok, answer} = :gen_tcp.recv(client, 0, 5_000)
     assert answer =~ "HTTP/1.1 302"
@@ -188,16 +188,16 @@ defmodule Loopyard.PortsTest do
       |> Loopyard.TestSession.conn()
       |> Phoenix.ConnTest.dispatch(LoopyardWeb.Endpoint, :get, "/inference")
 
-    session = page.resp_cookies[LoopyardWeb.Endpoint.session_options()[:key]].value
+    session = page.resp_cookies[LoopyardWeb.Session.name(:http)].value
 
     client =
-      ask.("Cookie: theme=dark; #{LoopyardWeb.Endpoint.session_options()[:key]}=#{session}\r\n")
+      ask.("Cookie: theme=dark; #{LoopyardWeb.Session.name(:http)}=#{session}\r\n")
 
     {:ok, far} = :gen_tcp.accept(listener, 5_000)
     {:ok, head} = :gen_tcp.recv(far, 0, 5_000)
     assert head =~ "GET /page HTTP/1.1"
     assert head =~ "Cookie: theme=dark\r\n"
-    refute head =~ "_loopyard2"
+    refute head =~ "loopyard2"
     refute head =~ session
 
     # The dev server would keep the connection open, and set a cookie of
@@ -206,7 +206,7 @@ defmodule Loopyard.PortsTest do
       :gen_tcp.send(
         far,
         "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n" <>
-          "Set-Cookie: #{LoopyardWeb.Endpoint.session_options()[:key]}=theirs; Path=/\r\n" <>
+          "Set-Cookie: #{LoopyardWeb.Session.name(:http)}=theirs; Path=/\r\n" <>
           "Set-Cookie: __Host-loopyard_pass=theirs\r\nSet-Cookie: mine=1\r\n\r\nok"
       )
 
@@ -219,7 +219,7 @@ defmodule Loopyard.PortsTest do
     # read, never reaches the dev server: the connection ends instead.
     :gen_tcp.send(
       client,
-      "GET /again HTTP/1.1\r\nHost: x\r\nCookie: #{LoopyardWeb.Endpoint.session_options()[:key]}=#{session}\r\n\r\n"
+      "GET /again HTTP/1.1\r\nHost: x\r\nCookie: #{LoopyardWeb.Session.name(:http)}=#{session}\r\n\r\n"
     )
 
     assert {:error, _} = :gen_tcp.recv(far, 0, 500)
@@ -227,7 +227,7 @@ defmodule Loopyard.PortsTest do
     # A body goes to its stated length; one with no stated length is not carried.
     client =
       ask.(
-        "Cookie: #{LoopyardWeb.Endpoint.session_options()[:key]}=#{session}\r\nContent-Length: 5\r\n"
+        "Cookie: #{LoopyardWeb.Session.name(:http)}=#{session}\r\nContent-Length: 5\r\n"
       )
 
     :gen_tcp.send(client, "helloGET /smuggled HTTP/1.1\r\n\r\n")
@@ -238,7 +238,7 @@ defmodule Loopyard.PortsTest do
 
     client =
       ask.(
-        "Cookie: #{LoopyardWeb.Endpoint.session_options()[:key]}=#{session}\r\nTransfer-Encoding: chunked\r\n"
+        "Cookie: #{LoopyardWeb.Session.name(:http)}=#{session}\r\nTransfer-Encoding: chunked\r\n"
       )
 
     assert {:ok, "HTTP/1.1 411" <> _} = :gen_tcp.recv(client, 0, 5_000)
@@ -252,9 +252,9 @@ defmodule Loopyard.PortsTest do
       |> Plug.Test.init_test_session(%{"device" => secret})
       |> Phoenix.ConnTest.dispatch(LoopyardWeb.Endpoint, :get, "/inference")
 
-    cookie = gone.resp_cookies[LoopyardWeb.Endpoint.session_options()[:key]].value
+    cookie = gone.resp_cookies[LoopyardWeb.Session.name(:http)].value
     Loopyard.People.remove_device(device.id)
-    client = ask.("Cookie: #{LoopyardWeb.Endpoint.session_options()[:key]}=#{cookie}\r\n")
+    client = ask.("Cookie: #{LoopyardWeb.Session.name(:http)}=#{cookie}\r\n")
     assert {:ok, answer} = :gen_tcp.recv(client, 0, 5_000)
     assert answer =~ "HTTP/1.1 302"
   end

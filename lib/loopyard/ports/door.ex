@@ -348,9 +348,7 @@ defmodule Loopyard.Ports.Door do
   end
 
   defp ours?(cookie),
-    do:
-      String.starts_with?(cookie, "_loopyard") or String.starts_with?(cookie, "__Host-loopyard") or
-        String.starts_with?(cookie, session_key() <> "=")
+    do: String.starts_with?(cookie, "_loopyard") or String.starts_with?(cookie, "__Host-loopyard")
 
   defp refuse(visitor, status) do
     Relay.Splice.write(visitor, [
@@ -465,9 +463,7 @@ defmodule Loopyard.Ports.Door do
   defp session_device(request) do
     with cookies when is_binary(cookies) <- header(request, "cookie"),
          %{} = jar <- Plug.Conn.Cookies.decode(cookies),
-         cookie when is_binary(cookie) <- jar[session_key()],
-         %{"device" => secret} <- session(cookie),
-         {_person, device} <- People.authenticate(secret) do
+         {_person, device} <- Enum.find_value(LoopyardWeb.Session.names(), &signed_in(jar[&1])) do
       device
     else
       _ -> nil
@@ -522,13 +518,19 @@ defmodule Loopyard.Ports.Door do
     end
   end
 
-  defp session_key, do: Keyword.fetch!(LoopyardWeb.Endpoint.session_options(), :key)
+  # Who a session cookie signs in, under either of its names (the door is
+  # TLS for everyone but this machine, `LoopyardWeb.Session`).
+  defp signed_in(cookie) when is_binary(cookie) do
+    with %{"device" => secret} <- session(cookie), do: People.authenticate(secret)
+  end
+
+  defp signed_in(_), do: nil
 
   # The session as Loopyard's own pages read it: the same store, the same
   # secret, so a cookie it would not take is not taken here either.
   defp session(cookie) do
-    options = LoopyardWeb.Endpoint.session_options()
-    store = Plug.Session.COOKIE.init(Keyword.drop(options, [:store, :key]))
+    options = LoopyardWeb.Session.options(:https)
+    store = Plug.Session.COOKIE.init(Keyword.drop(options, [:store, :key, :secure]))
     conn = %Plug.Conn{secret_key_base: LoopyardWeb.Endpoint.config(:secret_key_base)}
 
     case Plug.Session.COOKIE.get(conn, cookie, store) do
@@ -544,7 +546,6 @@ defmodule Loopyard.Ports.Door do
   """
   def rewrite(request) do
     upgrade? = header(request, "upgrade") != nil
-    key = session_key()
 
     headers =
       Enum.flat_map(request.headers, fn {name, value} ->
@@ -556,8 +557,7 @@ defmodule Loopyard.Ports.Door do
               |> Enum.map(&String.trim/1)
               # Nor anything else of Loopyard's own (the app's pass).
               |> Enum.reject(
-                &(&1 == "" or String.starts_with?(&1, key <> "=") or
-                    String.starts_with?(&1, "_loopyard") or
+                &(&1 == "" or String.starts_with?(&1, "_loopyard") or
                     String.starts_with?(&1, "__Host-loopyard"))
               )
 

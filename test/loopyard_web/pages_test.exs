@@ -36,13 +36,13 @@ defmodule LoopyardWeb.PagesTest do
     assert html_response(conn, 200)
 
     assert %{max_age: 31_536_000} =
-             conn.resp_cookies[LoopyardWeb.Endpoint.session_options()[:key]]
+             conn.resp_cookies[LoopyardWeb.Session.name(:http)]
 
     conn = get(recycle(conn), "/inference")
     assert html_response(conn, 200)
 
     assert %{max_age: 31_536_000} =
-             conn.resp_cookies[LoopyardWeb.Endpoint.session_options()[:key]]
+             conn.resp_cookies[LoopyardWeb.Session.name(:http)]
   end
 
   test "a name is changed over the page it was opened from, and the pages open under it load again",

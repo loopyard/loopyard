@@ -914,7 +914,9 @@ window.addEventListener("phx:open_url", ({detail}) => openOutside(detail?.url))
 // loud the voice is) the server knows nothing of: a patch keeps them
 // (Hyperkit's keepListening).
 
-const liveSocket = new LiveSocket("/live", Socket, {
+// The socket for the scheme the page came over: each reads the session
+// cookie kept for that scheme (LoopyardWeb.Session).
+const liveSocket = new LiveSocket(location.protocol === "https:" ? "/live/secure" : "/live", Socket, {
   // The app draws the page's columns as panes of their own (Hyperkit's
   // split, whose pages talk over `shellBus`): the server leaves its copies
   // empty (LoopyardWeb.Me).

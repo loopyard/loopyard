@@ -19,19 +19,35 @@ defmodule LoopyardWeb.SigninReview3Test do
     String.replace(shown, " ", "")
   end
 
-  test "the session cookie is Secure over https (it carries the device secret and the ticket)" do
+  test "over https the session cookie is this host's alone and never sent in the open" do
     conn = get(build_conn(), "https://localhost:4040/welcome")
 
     cookie =
       conn
       |> Plug.Conn.get_resp_header("set-cookie")
-      |> Enum.find(&String.starts_with?(&1, "_loopyard2"))
+      |> Enum.find(&String.starts_with?(&1, "__Host-loopyard2"))
 
     assert cookie,
            "no session cookie set: #{inspect(Plug.Conn.get_resp_header(conn, "set-cookie"))}"
 
     assert cookie =~ ~r/;\s*secure/i,
            "session cookie sent in the clear to any http port: #{cookie}"
+
+    # What a browser asks of a `__Host-` cookie: every path, no Domain.
+    assert cookie =~ ~r/;\s*path=\/(;|$)/i
+    refute cookie =~ ~r/;\s*domain=/i
+  end
+
+  test "over http (this computer) the session cookie has its plain name" do
+    conn = get(build_conn(), "/welcome")
+    names = conn |> Plug.Conn.get_resp_header("set-cookie") |> Enum.map(&hd(String.split(&1, "=")))
+    assert LoopyardWeb.Session.name(:http) in names
+    refute Enum.any?(names, &String.starts_with?(&1, "__Host-loopyard2"))
+  end
+
+  test "a page's live socket is mounted once for each scheme's session" do
+    paths = for {path, _module, _opts} <- LoopyardWeb.Endpoint.__sockets__(), do: path
+    assert "/live" in paths and "/live/secure" in paths
   end
 
   test "a copy of a waiting device's session takes its Allow: the owner sees matching digits" do
