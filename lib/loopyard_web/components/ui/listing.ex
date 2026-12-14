@@ -9,7 +9,9 @@ defmodule LoopyardWeb.UI.Listing do
   same order. On a wide screen the facts are columns across the whole
   width, each under its heading, so one fact is read down the page; on a
   phone the name is over its facts, each under its own small label. A
-  hairline is between rows and nothing else. Colour is for the fact that is
+  hairline is between rows and nothing else. Rows stand a major space
+  apart, and what is inside a row is a near or minor space apart, so each
+  row reads as one thing and never as a line of a table. Colour is for the fact that is
   out of the ordinary, which is what a person is looking for.
 
   The columns are the list's (`.listing` in app.css) and every row takes
@@ -64,7 +66,7 @@ defmodule LoopyardWeb.UI.Listing do
     ~H"""
     <li
       id={@id}
-      class="grid grid-cols-2 gap-x-mid gap-y-near border-t border-black/5 py-mid dark:border-white/10"
+      class="grid grid-cols-2 gap-x-mid gap-y-near border-t border-black/5 py-major dark:border-white/10"
       {@rest}
     >
       <div class="col-span-2 flex min-w-0 items-start gap-mid md:col-span-1">

@@ -2033,7 +2033,7 @@ defmodule LoopyardWeb.PagesTest do
       )
 
     assert advice =~ "Every account is at its limit."
-    assert advice =~ "The first one resets in 2 h."
+    assert advice =~ "The first one resets in 2 hours."
     assert advice =~ ~s(href="/inference")
   end
 

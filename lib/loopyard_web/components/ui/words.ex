@@ -59,29 +59,39 @@ defmodule LoopyardWeb.UI.Words do
 
   def window_name(other), do: String.replace(other, "_", " ")
 
-  @doc "When a limit window resets, as `in 3 h` or `in 2 d`."
+  @doc """
+  When a limit window resets, spelled out: `in 3 hours`, `in 2 days`. Words
+  for time are written whole wherever there is a line to write them on;
+  only `lasting/1`, set among other figures, is abbreviated.
+  """
   def until(unix_seconds) when is_integer(unix_seconds) do
     case unix_seconds - System.system_time(:second) do
       s when s <= 0 -> "now"
-      s when s < 3_600 -> "in #{div(s, 60) + 1} min"
-      s when s < 172_800 -> "in #{div(s, 3_600) + 1} h"
-      s -> "in #{div(s, 86_400)} d"
+      s when s < 3_600 -> "in " <> count(div(s, 60) + 1, "minute")
+      s when s < 172_800 -> "in " <> count(div(s, 3_600) + 1, "hour")
+      s -> "in " <> count(div(s, 86_400), "day")
     end
   end
 
   def until(_), do: nil
 
-  @doc "How long ago a time in milliseconds was."
+  @doc "How long ago a time in milliseconds was, spelled out: `3 hours ago`, `2 months ago`."
   def ago(nil), do: nil
 
   def ago(ms) do
     case div(Loopyard.now() - ms, 1000) do
       s when s < 60 -> "just now"
-      s when s < 3_600 -> "#{div(s, 60)} min ago"
-      s when s < 86_400 -> "#{div(s, 3_600)} h ago"
-      s -> "#{div(s, 86_400)} d ago"
+      s when s < 3_600 -> count(div(s, 60), "minute") <> " ago"
+      s when s < 86_400 -> count(div(s, 3_600), "hour") <> " ago"
+      s when s < 60 * 86_400 -> count(div(s, 86_400), "day") <> " ago"
+      s when s < 730 * 86_400 -> count(div(s, 30 * 86_400), "month") <> " ago"
+      s -> count(div(s, 365 * 86_400), "year") <> " ago"
     end
   end
+
+  # "1 day", "3 days".
+  defp count(1, word), do: "1 " <> word
+  defp count(n, word), do: "#{n} #{word}s"
 
   @doc "How full the context is, 0 to 1, or nil before Claude has said."
   def context_used(%{context: used, window: window})
