@@ -44,7 +44,12 @@ const drawHere = agent => {
   if (agent) rules.push(
     `[data-dictation-mark="${CSS.escape(agent)}"] { display: inline-flex !important; }`,
     `[data-draft-mark="${CSS.escape(agent)}"] { display: none !important; }`,
-    `[data-drop-agent="${CSS.escape(agent)}"] { background-color: var(--listening-row) !important; }`)
+    `[data-drop-agent="${CSS.escape(agent)}"] { background-color: var(--listening-row) !important; }`,
+    // One row is lit at a time: dictation follows the person to the agent
+    // they are on, so that row is theirs, in the voice colour. Another row
+    // still lit as the page open (the column told late, or the press that
+    // moved there not yet answered) is not lit beside it.
+    `[data-drop-agent]:not([data-drop-agent="${CSS.escape(agent)}"])[aria-current] { background-color: transparent !important; }`)
   const text = rules.join("\n")
   if (hereRule.textContent !== text) hereRule.textContent = text
 }

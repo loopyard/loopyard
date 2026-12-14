@@ -767,15 +767,19 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   defp send_message(socket, text) do
-    # The names of the box's files this message takes: the page lets go of
-    # those only. A file still coming up stays in the box for the next one.
-    {names, fitted} =
+    # The box's files this message takes, by the upload's ref (a pasted
+    # picture has no name) and by name: the page lets go of those only. A
+    # file still coming up stays in the box for the next one.
+    {taken, fitted} =
       socket
       |> consume_uploaded_entries(:files, fn %{path: path}, entry ->
         {:ok,
-         {entry.client_name, Loopyard.Attachments.fit(path, entry.client_type, entry.client_name)}}
+         {{entry.ref, entry.client_name},
+          Loopyard.Attachments.fit(path, entry.client_type, entry.client_name)}}
       end)
       |> Enum.unzip()
+
+    {refs, names} = Enum.unzip(taken)
 
     fitted =
       fitted ++
@@ -807,7 +811,7 @@ defmodule LoopyardWeb.AgentLive do
           do: socket.assigns.stamp
 
       Agents.send_message(socket.assigns.id, text, files, person_id(socket), stamp)
-      {:noreply, push_event(socket, "sent", %{files: names})}
+      {:noreply, push_event(socket, "sent", %{files: names, refs: refs})}
     end
   end
 

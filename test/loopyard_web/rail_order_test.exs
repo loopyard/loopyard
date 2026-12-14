@@ -6,7 +6,20 @@ defmodule LoopyardWeb.RailOrderTest do
 
   alias LoopyardWeb.RailLive
 
-  test "working and done are one list by when each last did something; at rest below, by time" do
+  test "a decision waiting goes above everything, trouble included" do
+    agents = for n <- ~w(offline asker busy), do: %{id: n, name: n}
+
+    statuses = %{
+      "offline" => %{phase: :ready, waiting: false, online: false, at: 9_000},
+      "asker" => %{phase: :working, waiting: true, online: true, at: 1_000},
+      "busy" => %{phase: :working, waiting: false, online: true, at: 8_000}
+    }
+
+    assert [{"", listed}] = RailLive.listed("attention", agents, statuses)
+    assert Enum.map(listed, & &1.name) == ~w(asker offline busy)
+  end
+
+  test "working above done, however recently it finished; each by time; at rest below" do
     agents =
       for n <- ~w(churning finished older asleep_new asleep_old never), do: %{id: n, name: n}
 
@@ -20,7 +33,7 @@ defmodule LoopyardWeb.RailOrderTest do
     }
 
     assert [{"", listed}] = RailLive.listed("attention", agents, statuses)
-    assert Enum.map(listed, & &1.name) == ~w(finished churning older asleep_new asleep_old never)
+    assert Enum.map(listed, & &1.name) == ~w(churning older finished asleep_new asleep_old never)
   end
 
   test "one list, the pressing first, then the most recent activity" do
