@@ -129,7 +129,7 @@ defmodule LoopyardWeb.UI.Rail do
         </span>
         <span :if={!@disk} class="block truncate text-meta leading-4">
           <span class={quiet_class()}>
-            {if @share, do: "#{round(@share * 100)}% used", else: "Inference"}
+            {if @share, do: "#{LoopyardWeb.UI.Words.percent_text(@share)}% used", else: "Inference"}
           </span>
           <span class={quiet_class()}>·</span>
           <span class={quiet_class()}>
