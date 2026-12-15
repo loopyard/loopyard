@@ -380,7 +380,7 @@ defmodule LoopyardWeb.WelcomeLive do
         <%!-- Before Connect: what is about to happen. --%>
         <div :if={@state == :ready} id="welcome-ready">
           <p class="pt-major text-body">
-            It doesn't know this {thing(@info)} yet. You allow it once from a device that's signed in, and from then on it signs in by itself.
+            This {thing(@info)} isn't signed in here. You allow it once from a device that is, and from then on it signs in by itself.
           </p>
           <button
             id="welcome-start"
@@ -395,10 +395,15 @@ defmodule LoopyardWeb.WelcomeLive do
         <%!-- After: the code, large, and the one thing to do with it. --%>
         <div :if={@state == :waiting} id="welcome-waiting" class="pt-major">
           <Flow.code id="welcome-digits" digits={@digits} />
-          <p :if={!@asked? or @app} class="pt-major text-body">
+          <p :if={!@asked? and !@app} class="pt-major text-body">
             On a device that's signed in, open <strong class="font-semibold">Add a device</strong>. This {thing(
               @info
             )} shows up there with the same code. Check it matches, then press <strong class="font-semibold">Allow</strong>.
+          </p>
+          <p :if={@app} id="welcome-how" class="pt-major text-body">
+            Every device that's signed in now shows
+            <strong class="font-semibold">“{@info.name} is asking to connect”</strong>
+            at the top of Loopyard. Open that, check it shows this code, and press <strong class="font-semibold">Allow</strong>.
           </p>
           <p :if={@asked? and !@app} class="pt-major text-body">
             Back on <strong class="font-semibold">Add a device</strong>, where you scanned the code, this {thing(

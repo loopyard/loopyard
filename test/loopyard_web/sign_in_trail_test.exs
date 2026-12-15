@@ -109,16 +109,22 @@ defmodule LoopyardWeb.SignInTrailTest do
 
     assert html =~ "10.0.1.77:4040"
     assert html =~ "Direct, encrypted"
+    # What is so, in a sentence, and why.
+    assert html =~ "reaches your Loopyard, but isn't signed in at this address"
+    assert html =~ "arrived without its saved sign-in"
+    # The ways back in, one thing to do each: a device that's signed in,
+    # and the computer itself. No relay here, so no other way to offer.
+    assert html =~ "Ways back in"
+    assert html =~ ~s(id="trouble-back")
+    assert html =~ "is asking to connect"
+    assert html =~ "loopyard open"
+    refute html =~ "loopyard://route"
+    # What it saw, folded away: for working out why.
+    assert html =~ ~s(<details id="trouble-details")
     assert html =~ "Allowed here before"
     assert html =~ "Missing"
-    assert html =~ ~s(id="trouble-lost")
-    # Trying a way is once: it never says a mode for the app to keep.
-    assert html =~ "loopyard://route?page=%2Fwelcome&amp;try=direct"
-    refute html =~ "mode="
-    # Where it stops: reached, and the key checked by the app; allowing is next.
-    assert html =~ "Where it stops"
+    assert html =~ "This is where it stops"
     assert html =~ ~s(aria-current="step")
-    assert html =~ "loopyard open"
     refute html =~ Loopyard.Machines.local().name
 
     # A browser is told the same, without what only the app has.
