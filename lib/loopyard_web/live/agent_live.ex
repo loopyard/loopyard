@@ -973,6 +973,7 @@ defmodule LoopyardWeb.AgentLive do
     browser tab's) keeps both. --%>
     <.focus
       named={@agent.name}
+      done="/"
       socket={@live_action != :chat && !@alone && @socket}
       panes={assigns[:panes] == true}
       me={assigns[:person]}

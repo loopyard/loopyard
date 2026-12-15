@@ -1009,6 +1009,10 @@ defmodule LoopyardWeb.PagesTest do
     # became a second main window, 2026-12-14).
     assert_push_event(settings, "dismiss", %{})
     assert_push_event(chat, "dismiss", %{})
+    # With nothing holding the conversation (a Mac's main window) its way
+    # out is Home, never the list of agents, which is the sidebar's own
+    # page and left the window with no sidebar.
+    assert has_element?(chat, ~s|#done a[data-dismiss][href="/"]|)
     refute_redirected(settings, "/")
     refute_redirected(chat, "/")
     # A browser has nothing to close: it goes to the list.

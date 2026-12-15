@@ -32,7 +32,14 @@ defmodule LoopyardWeb.ProcessLive do
   @impl true
   def handle_info(:look, socket) do
     Process.send_after(self(), :look, @every)
-    {:noreply, load(socket)}
+    was = socket.assigns.row
+    socket = load(socket)
+
+    # Its agent went while this was open (archived from its settings): a
+    # page of a place goes home rather than stand saying there is none.
+    if was && !socket.assigns.row,
+      do: {:noreply, push_navigate(socket, to: ~p"/")},
+      else: {:noreply, socket}
   end
 
   def handle_info(_other, socket), do: {:noreply, socket}

@@ -106,11 +106,9 @@ defmodule LoopyardWeb.AskingLive do
       centered
     >
       <div id="asking-page" class="mx-auto max-w-md">
-        <Flow.head :if={@asking != []} title="Asking to connect">
-          <p>
-            Allow a device only if it is yours and its screen shows the same code. Allowing signs it in as {@person.name}.
-          </p>
-        </Flow.head>
+        <p :if={@asking != []} id="asking-lead" class="text-body">
+          Allow a device only if it is yours and its screen shows the same code. Allowing signs it in as {@person.name}.
+        </p>
         <Asking.cards entries={@asking} wrong={@wrong} />
 
         <Flow.head :if={@asking == [] and @let_in} id="asking-done" title={"#{@let_in} is signed in"}>
