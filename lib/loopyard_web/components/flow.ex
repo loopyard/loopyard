@@ -149,6 +149,62 @@ defmodule LoopyardWeb.Flow do
     """
   end
 
+  attr :id, :string, default: "this-app"
+  attr :thing, :string, default: "device", doc: "what the app is on: phone, tablet, computer"
+  attr :servers, :boolean, default: false, doc: "this build has the screen (`Shell.servers?/1`)"
+  attr :class, :any, default: nil
+
+  @doc """
+  The app's own screens about connecting, asked for from a page: the
+  servers it knows, and how it is reaching this one. They are the app's
+  because only it knows them (the addresses it keeps, which it tried, what
+  answered). On every page where a person is working out a connection,
+  so there is one place to look from wherever they are.
+  """
+  def this_app(assigns) do
+    ~H"""
+    <nav id={@id} aria-label="In this app" class={@class}>
+      <h2 class="text-lead font-semibold">In this app</h2>
+      <ul class="pt-near">
+        <.app_screen
+          :if={@servers}
+          id={@id <> "-servers"}
+          href="loopyard://route?show=servers"
+          title="Servers"
+        >
+          Every Loopyard this {@thing} knows. Go to another, add one, or forget one.
+        </.app_screen>
+        <.app_screen
+          id={@id <> "-connection"}
+          href="loopyard://route?show=connection"
+          title="This connection"
+        >
+          How this {@thing} is reaching your Loopyard right now, each way checked, and what happened lately.
+        </.app_screen>
+      </ul>
+    </nav>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :href, :string, required: true
+  attr :title, :string, required: true
+  slot :inner_block, required: true
+
+  defp app_screen(assigns) do
+    ~H"""
+    <li class="border-t border-black/5 first:border-t-0 dark:border-white/10">
+      <a id={@id} href={@href} class="focus-ring flex min-h-11 items-center gap-mid py-mid">
+        <span class="min-w-0 flex-1">
+          <span class="block text-body font-semibold">{@title}</span>
+          <span class={["block text-meta", quiet_class()]}>{render_slot(@inner_block)}</span>
+        </span>
+        <span class={["text-lead", faint_class()]} aria-hidden="true">›</span>
+      </a>
+    </li>
+    """
+  end
+
   attr :link, :string, default: nil, doc: "what the code says; none draws its empty place"
 
   attr :label, :string,

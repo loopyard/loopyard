@@ -985,6 +985,40 @@ defmodule LoopyardWeb.PagesTest do
     assert Agents.get(agent.id).archived
   end
 
+  test "archived from its settings in the app, every page of the agent says it is done and none goes anywhere",
+       %{conn: conn} = ctx do
+    {agent, browser, _html} = open_agent(conn, ctx)
+    app = put_req_header(conn, "user-agent", "Mozilla/5.0 LoopyardShell/133")
+    {:ok, chat, _html} = live(app, "/agents/#{agent.id}")
+    {:ok, settings, html} = live(app, "/agents/#{agent.id}/settings")
+
+    # The window's page: its name, its flow, and the way out the server presses.
+    assert html =~ ~s(<meta name="shell:title" content="#{agent.name} settings")
+    assert html =~ ~s(data-shell-present="sheet")
+
+    assert has_element?(
+             settings,
+             ~s|#done[phx-hook="Dismiss"] a[data-dismiss][data-shell="dismiss"]|
+           )
+
+    settings |> element("#archive-panel") |> render_click()
+    assert Agents.get(agent.id).archived
+
+    # The settings' window closes, and so does what holds the conversation:
+    # neither turns into another page (a settings window went to Home and
+    # became a second main window, 2026-12-14).
+    assert_push_event(settings, "dismiss", %{})
+    assert_push_event(chat, "dismiss", %{})
+    # With nothing holding the conversation (a Mac's main window) its way
+    # out is Home, never the list of agents, which is the sidebar's own
+    # page and left the window with no sidebar.
+    assert has_element?(chat, ~s|#done a[data-dismiss][href="/"]|)
+    refute_redirected(settings, "/")
+    refute_redirected(chat, "/")
+    # A browser has nothing to close: it goes to the list.
+    assert_redirect(browser, "/")
+  end
+
   test "a run of steps is one line that opens the turn it is in", %{conn: conn} = ctx do
     {agent, view, _html} = open_agent(conn, ctx)
     say(view, "shot please")

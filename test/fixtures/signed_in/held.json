@@ -1,0 +1,26 @@
+{
+  "session": {
+    "http": {
+      "name": "_loopyard2",
+      "value": "SFMyNTY.g3QAAAABbQAAAAZkZXZpY2VtAAAAK1VsNXBGN3BtNUJWbTNjdnRXTGRZNUNEenE4cENmQW5ET05ldTVpZmFMUGM.iaZS4JhJpmEITdIzTMTBqhhdZk8xiAjFW7CImeZ0CuI"
+    },
+    "https": {
+      "name": "__Host-loopyard2",
+      "value": "SFMyNTY.g3QAAAABbQAAAAZkZXZpY2VtAAAAK1VsNXBGN3BtNUJWbTNjdnRXTGRZNUNEenE4cENmQW5ET05ldTVpZmFMUGM.iaZS4JhJpmEITdIzTMTBqhhdZk8xiAjFW7CImeZ0CuI"
+    }
+  },
+  "device": "zkxz5xp4ne",
+  "pass": {
+    "http": {
+      "name": "_loopyard_pass",
+      "value": "c2hhMjU2Ly9PSCtlZ3kxR0grNklDaENXLzdBQ1psWXl4ZnNlKy80RnRmekE1VVZxLzBvPQ.nLH6qo0Hl-i-0vgG2ZM-rB2L8cIWAD0LH8wh8nxAVaE"
+    },
+    "https": {
+      "name": "__Host-loopyard_pass",
+      "value": "c2hhMjU2Ly9PSCtlZ3kxR0grNklDaENXLzdBQ1psWXl4ZnNlKy80RnRmekE1VVZxLzBvPQ.nLH6qo0Hl-i-0vgG2ZM-rB2L8cIWAD0LH8wh8nxAVaE"
+    }
+  },
+  "key": "c2hhMjU2Ly9PSCtlZ3kxR0grNklDaENXLzdBQ1psWXl4ZnNlKy80RnRmekE1VVZxLzBvPQ",
+  "install": "5C2D7E0A-91B4-4F3E-A6C8-0D1E2F3A4B5C",
+  "person": "cd2ne7qlti"
+}

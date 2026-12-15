@@ -30,7 +30,7 @@ defmodule LoopyardWeb.RemoteSubscriptionLive do
       socket
       |> assign(page_title: "Remote access", name: Flow.name())
       |> assign(owner?: People.owner?(person))
-      |> assign(app?: LoopyardWeb.Shell.app?(socket))
+      |> assign(app: LoopyardWeb.Shell.app?(socket))
       # Brought here by the gate: away, and not covered.
       |> assign(away?: LoopyardWeb.Remote.relayed?(socket) and not RemoteGate.covered?(person))
       |> RemoteStore.init()
@@ -168,14 +168,14 @@ defmodule LoopyardWeb.RemoteSubscriptionLive do
 
             <%!-- No store here: a browser, or an app that cannot buy. --%>
             <div :if={@store == false} id="subscribe-in-app" class="space-y-mid">
-              <p :if={!@app?}>
+              <p :if={!@app}>
                 Subscribe in the Loopyard app, on iPhone, iPad or Mac: open this page there.
               </p>
-              <p :if={@app?}>
+              <p :if={@app}>
                 This copy of the app cannot buy from the App Store. It is bought in the Loopyard app from the App Store, on iPhone, iPad or Mac.
               </p>
               <div class="flex flex-wrap items-center gap-near">
-                <a :if={!@app?} href="/app/here" id="subscribe-launch" class={button_class(:primary)}>
+                <a :if={!@app} href="/app/here" id="subscribe-launch" class={button_class(:primary)}>
                   Launch the app
                 </a>
                 <.app_store_badge id="subscribe-app-store" />

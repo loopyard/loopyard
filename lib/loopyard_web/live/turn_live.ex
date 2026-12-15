@@ -88,19 +88,23 @@ defmodule LoopyardWeb.TurnLive do
          socket |> assign(ids: ids(items)) |> named(items) |> stream(:items, items, reset: true)}
 
       _ ->
-        {:noreply, push_navigate(socket, to: ~p"/agents/#{id}")}
+        {:noreply, LoopyardWeb.Shell.done(socket, ~p"/agents/#{id}")}
     end
   end
 
   def handle_info({:agent_view, id}, socket) do
     case Agents.get(id) do
       %{archived: false} = agent -> {:noreply, assign(socket, agent: agent)}
-      _ -> {:noreply, push_navigate(socket, to: ~p"/")}
+      _ -> {:noreply, LoopyardWeb.Shell.done(socket)}
     end
   end
 
   def handle_info({:ports, :changed}, socket),
     do: {:noreply, assign(socket, ports: Ports.for_agent(socket.assigns.id))}
+
+  # Its agent was archived: nothing here is of anything now.
+  def handle_info({:agent_archived, _id}, socket),
+    do: {:noreply, LoopyardWeb.Shell.done(socket)}
 
   def handle_info(_other, socket), do: {:noreply, socket}
 
@@ -145,13 +149,10 @@ defmodule LoopyardWeb.TurnLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <meta name="shell:title" content={@title} />
-    <%!-- A window of its own in the app (a sheet on a phone or an iPad,
-    which every page of it declares), with no column beside it: a page of
-    the turn alone. A browser's tab has the way back to the agent. --%>
-    <.focus
-      present={@app && "sheet"}
-      back={!@app && ~p"/agents/#{@id}"}
+    <%!-- A page of the turn alone (`window`). --%>
+    <.window
+      app={@app}
+      back={~p"/agents/#{@id}"}
       back_label={@agent.name}
       title={@title}
       facts={@agent.name}
@@ -194,7 +195,7 @@ defmodule LoopyardWeb.TurnLive do
       >
         Nothing in this turn yet.
       </.items>
-    </.focus>
+    </.window>
     """
   end
 end

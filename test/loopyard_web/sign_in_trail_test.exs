@@ -89,6 +89,27 @@ defmodule LoopyardWeb.SignInTrailTest do
     assert Bitwise.band(mode, 0o077) == 0
   end
 
+  test "the app's own screens are asked for from the page: its servers, and this connection" do
+    at = fn build ->
+      build_conn()
+      |> put_req_header("user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/#{build}")
+      |> get("/welcome/trouble")
+      |> html_response(200)
+    end
+
+    html = at.(135)
+    assert html =~ ~s(id="trouble-this-app-servers" href="loopyard://route?show=servers")
+    assert html =~ ~s(id="trouble-this-app-connection" href="loopyard://route?show=connection")
+
+    # A build without the screen is not given a link that would do nothing.
+    old = at.(134)
+    refute old =~ "show=servers"
+    assert old =~ ~s(id="trouble-this-app-connection")
+
+    # A browser has no such screens.
+    refute build_conn() |> get("/welcome/trouble") |> html_response(200) =~ "trouble-this-app"
+  end
+
   test "Trouble connecting says what this Loopyard sees, and the ways back in" do
     install = install()
     name = "Lost #{System.unique_integer([:positive])}"
@@ -109,16 +130,22 @@ defmodule LoopyardWeb.SignInTrailTest do
 
     assert html =~ "10.0.1.77:4040"
     assert html =~ "Direct, encrypted"
+    # What is so, in a sentence, and why.
+    assert html =~ "reaches your Loopyard, but isn't signed in at this address"
+    assert html =~ "arrived without its saved sign-in"
+    # The ways back in, one thing to do each: a device that's signed in,
+    # and the computer itself. No relay here, so no other way to offer.
+    assert html =~ "Ways back in"
+    assert html =~ ~s(id="trouble-back")
+    assert html =~ "is asking to connect"
+    assert html =~ "loopyard open"
+    refute html =~ "loopyard://route?try="
+    # What it saw, folded away: for working out why.
+    assert html =~ ~s(<details id="trouble-details")
     assert html =~ "Allowed here before"
     assert html =~ "Missing"
-    assert html =~ ~s(id="trouble-lost")
-    # Trying a way is once: it never says a mode for the app to keep.
-    assert html =~ "loopyard://route?page=%2Fwelcome&amp;try=direct"
-    refute html =~ "mode="
-    # Where it stops: reached, and the key checked by the app; allowing is next.
-    assert html =~ "Where it stops"
+    assert html =~ "This is where it stops"
     assert html =~ ~s(aria-current="step")
-    assert html =~ "loopyard open"
     refute html =~ Loopyard.Machines.local().name
 
     # A browser is told the same, without what only the app has.
