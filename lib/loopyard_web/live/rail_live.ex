@@ -272,7 +272,7 @@ defmodule LoopyardWeb.RailLive do
         add={elem(@order, 1) == "group"}
         tags={elem(@order, 1) != "group"}
       />
-      <.rail_foot me={@me} people={@people} agents={@agents} />
+      <.rail_foot me={@me} people={@people} agents={@agents} switcher={@switcher} />
     </nav>
     """
   end

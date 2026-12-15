@@ -1296,21 +1296,21 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(view, "#asks")
   end
 
-  test "the column's foot: the app in a browser, and anyone else here; never an empty band in the app" do
+  test "the column's foot: a new agent in words, the app in a browser, and anyone else here" do
     render = fn people ->
       render_component(&LoopyardWeb.UI.Rail.rail_foot/1, me: "b1", people: people, agents: [])
     end
 
     brad = %{id: "b1", name: "Brad", agents: []}
 
-    # Only me: the way to the app, and nothing at all in the app itself.
+    # Only me: a new agent, always, and the way to the app (a browser's only).
     alone = render.([brad])
+    assert alone =~ ~s(id="rail-new-agent") and alone =~ "New agent"
     assert alone =~ ~s(id="rail-app")
-    assert alone =~ ~r/class="[^"]*sticky[^"]*browser-only/
+    assert alone =~ ~r/id="rail-app"[^>]*browser-only/
     refute alone =~ ~s(id="people")
 
     with_pat = render.([brad, %{id: "p1", name: "Pat", agents: []}])
-    refute with_pat =~ ~r/class="[^"]*sticky[^"]*browser-only/
     assert with_pat =~ "Pat"
     refute with_pat =~ ">Brad<"
   end

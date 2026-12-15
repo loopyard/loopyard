@@ -17,23 +17,34 @@ defmodule LoopyardWeb.UI.Rail do
   attr :me, :any, default: nil, doc: "the id of the person this page is for"
   attr :people, :list, required: true, doc: "who has Loopyard open, and the agents each is on"
   attr :agents, :list, required: true
+  attr :switcher, :boolean, default: false, doc: "a phone's page of agents, or the app's sidebar"
 
-  @doc "The column's foot, held to the bottom: anyone else here."
+  @doc """
+  The column's foot, held to the bottom: a new agent, said in words and as
+  wide as the column, so it is found without looking; then anyone else here.
+  """
   def rail_foot(assigns) do
     assigns =
       assign(assigns,
         others: Enum.reject(assigns.people, &(&1.id == assigns.me))
       )
 
-    # Drawn only with someone in it: held to the bottom on a solid ground,
-    # an empty foot was a band over the last agent in the column (CSS's
-    # `:empty` never matched it, for the list inside).
-    # In a browser it always has the app in it, calmly, at the very bottom.
+    # Held to the bottom on a solid ground, and never empty: a new agent is
+    # always in it. In a browser the app is under that, calmly.
     ~H"""
-    <div class={[
-      "sticky bottom-0 mt-auto bg-brand-paper-shade pb-[max(0.5rem,var(--safe-bottom))] pt-mid dark:bg-brand-ink-raised",
-      @others == [] && "browser-only"
-    ]}>
+    <div class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-[max(0.5rem,var(--safe-bottom))] pt-mid dark:bg-brand-ink-raised">
+      <.link
+        id={if @switcher, do: "new-agent", else: "rail-new-agent"}
+        navigate="/agents/new"
+        title="New agent"
+        data-shell="sheet"
+        class={[
+          "focus-ring rail-tool mx-near mb-near flex h-10 items-center justify-center gap-near rounded-lg text-body font-medium transition-colors",
+          surface_link_class()
+        ]}
+      >
+        <.line_icon name={:plus} class="h-5 w-5" weight="2" /> New agent
+      </.link>
       <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
       <p :if={@others != []} id="people" class="flex flex-wrap gap-minor px-mid pb-near">
         <span
@@ -318,8 +329,8 @@ defmodule LoopyardWeb.UI.Rail do
 
   @doc """
   The top of the column, the same on every screen: how the agents are
-  listed, and a new one. Nothing else: the way home and everything that is
-  not an agent is at the foot.
+  listed, and nothing else. A new agent is not one of those choices, and is
+  at the foot (`rail_foot/1`) in words.
   """
   def rail_head(assigns) do
     ~H"""
@@ -327,19 +338,6 @@ defmodule LoopyardWeb.UI.Rail do
       "rail-tool mb-minor mt-major flex h-9 flex-none items-center pl-mid pr-minor"
     ]}>
       <div class="min-w-0 flex-1">{render_slot(@inner_block)}</div>
-      <.link
-        id={if @switcher, do: "new-agent", else: "rail-new-agent"}
-        navigate="/agents/new"
-        title="New agent"
-        aria-label="New agent"
-        data-shell="sheet"
-        class={[
-          "focus-ring rail-tool rail-square ml-near inline-flex h-9 w-9 flex-none items-center justify-center rounded-full transition-colors",
-          "bg-brand-ink text-brand-paper hover:bg-neutral-800 dark:bg-brand-paper dark:text-brand-ink dark:hover:bg-white"
-        ]}
-      >
-        <.line_icon name={:plus} class="h-5 w-5" weight="2" />
-      </.link>
     </div>
     """
   end
