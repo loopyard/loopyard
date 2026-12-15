@@ -303,7 +303,7 @@ defmodule LoopyardWeb.ConnectTest do
       Plug.Conn.put_req_header(conn, "user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/#{build}")
     end
 
-    conn = Phoenix.ConnTest.build_conn() |> Loopyard.TestSession.conn(name) |> app.(136)
+    conn = Phoenix.ConnTest.build_conn() |> Loopyard.TestSession.conn(name) |> app.(137)
     {:ok, _view, html} = live(conn, "https://10.0.1.77:4040/devices")
     assert html =~ ~s(id="devices-connection" href="loopyard://route?show=connection")
 

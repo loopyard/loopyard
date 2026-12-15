@@ -97,7 +97,7 @@ defmodule LoopyardWeb.SignInTrailTest do
       |> html_response(200)
     end
 
-    html = at.(135)
+    html = at.(136)
     assert html =~ ~s(id="trouble-server-connection" href="loopyard://route?show=connection")
     assert html =~ ~s(id="trouble-server-servers" href="loopyard://route?show=servers")
     # Up top, not folded away with what the Loopyard saw.
@@ -106,7 +106,7 @@ defmodule LoopyardWeb.SignInTrailTest do
     refute html =~ "In this app"
 
     # A build without the servers screen is not given a link that would do nothing.
-    old = at.(134)
+    old = at.(135)
     refute old =~ "show=servers"
     assert old =~ ~s(id="trouble-server-connection")
 
