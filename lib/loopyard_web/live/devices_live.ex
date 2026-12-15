@@ -15,6 +15,7 @@ defmodule LoopyardWeb.DevicesLive do
     {:ok,
      socket
      |> assign(page_title: "Devices", through?: LoopyardWeb.Remote.relayed?(socket))
+     |> assign(screens: LoopyardWeb.Shell.screens(socket))
      |> load()}
   end
 
@@ -62,6 +63,7 @@ defmodule LoopyardWeb.DevicesLive do
           device={device}
           here?={device.id == @here}
           through?={@through?}
+          connection?={!!(device.id == @here && @screens && @screens.connection)}
         />
       </.listing>
     </.shell>
@@ -71,6 +73,7 @@ defmodule LoopyardWeb.DevicesLive do
   attr :device, :map, required: true
   attr :here?, :boolean, default: false
   attr :through?, :boolean, default: false
+  attr :connection?, :boolean, default: false, doc: "in the app: the way to its connection screen"
 
   # One device in the list of them: what it is and how it reaches this
   # Loopyard (the one in hand by how this page came, the others by how they
@@ -109,6 +112,15 @@ defmodule LoopyardWeb.DevicesLive do
       <:sub :if={@route}>
         <.line_icon :if={elem(@route, 0) == :relay} name={:lock} class="inline h-3.5 w-3.5" />
         {elem(@route, 1)}
+        <%!-- The one in hand, in the app: on to the app's connection screen. --%>
+        <a
+          :if={@connection?}
+          id="devices-connection"
+          href="loopyard://route?show=connection"
+          class="focus-ring rounded text-brand-iris hover:underline dark:text-brand-iris-bright"
+        >
+          · Connection ›
+        </a>
       </:sub>
       <:cell label="Last used">
         <span :if={@here?} class={tone_class(:good)}>This one</span>

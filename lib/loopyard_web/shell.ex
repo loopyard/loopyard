@@ -18,6 +18,30 @@ defmodule LoopyardWeb.Shell do
   def servers?(conn_or_socket), do: (Hyperkit.Shell.build(conn_or_socket) || 0) >= 135
 
   @doc """
+  Whether this app chooses the way it connects (by itself, only directly,
+  only through the relay) on its own connection screen, from build 136. A
+  page offers the choice only to an earlier build, which has it nowhere
+  else: how a device connects is the device's, and remote access is only
+  whether the relay is there to use.
+  """
+  def chooses_way?(conn_or_socket), do: (Hyperkit.Shell.build(conn_or_socket) || 0) >= 136
+
+  @doc """
+  The app's own screens a page of this request can ask for, or nil in a
+  browser: `connection` (how it reaches this server, of a server it holds
+  by key, so over https) and `servers` (`servers?/1`). Asked at mount.
+  """
+  def screens(%Phoenix.LiveView.Socket{} = socket) do
+    if app?(socket) do
+      %{
+        connection:
+          match?(%URI{scheme: "https"}, Phoenix.LiveView.get_connect_info(socket, :uri)),
+        servers: servers?(socket)
+      }
+    end
+  end
+
+  @doc """
   This page is finished (what it was about is gone, its work is done). It
   never says where to go: that is right in a tab and wrong in a window or
   a sheet. In the app whatever holds the page closes (its window, its

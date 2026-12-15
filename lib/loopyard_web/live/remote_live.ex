@@ -34,7 +34,7 @@ defmodule LoopyardWeb.RemoteLive do
      |> assign(page_title: "Remote access", error: nil, form: nil)
      |> assign(owner?: People.owner?(socket.assigns.person))
      |> assign(app: LoopyardWeb.Shell.app?(socket))
-     |> assign(servers?: LoopyardWeb.Shell.servers?(socket))
+     |> assign(chooses?: LoopyardWeb.Shell.chooses_way?(socket))
      # The store's half (the `Subscribe` hook): whether there is one, what
      # it sells, the customer's receipts, and what the shop said of them.
      |> RemoteStore.init()
@@ -393,10 +393,10 @@ defmodule LoopyardWeb.RemoteLive do
           <span class="literal block break-all pt-minor">{URI.parse(@status.origin).host}</span>
         </p>
 
-        <%!-- In the app, which way this device takes: by itself, only ever
-        direct, or always the relay. An app that does not say it knows of
-        the choice is not offered it. --%>
-        <section :if={@stage == :on and @app and @route != nil} id="remote-route">
+        <%!-- Which way this device takes is the device's to choose, on the
+        app's own connection screen (Devices, this device). Only an app
+        from before it had that (`Shell.chooses_way?/1`) is offered it here. --%>
+        <section :if={@stage == :on and @app and @route != nil and !@chooses?} id="remote-route">
           <h2 class="pb-mid text-lead font-semibold">This device connects</h2>
           <div
             role="group"
@@ -439,14 +439,6 @@ defmodule LoopyardWeb.RemoteLive do
             end}
           </p>
         </section>
-
-        <%!-- The app's own screens: its servers, and this connection. --%>
-        <LoopyardWeb.Flow.this_app
-          :if={@app}
-          id="remote-this-app"
-          servers={@servers?}
-          class="pt-apart"
-        />
 
         <%!-- Each person's own: given to everyone here, paid until when
         with the system's page to change it, or the way to subscribe. --%>

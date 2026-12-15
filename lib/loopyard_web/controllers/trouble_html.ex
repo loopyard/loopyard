@@ -25,6 +25,22 @@ defmodule LoopyardWeb.TroubleHTML do
           This {@thing} reaches your Loopyard, but isn't signed in at this address. {why(assigns)}
         </p>
       </Flow.head>
+      <%!-- The connection itself: in the app, the way to all it knows of it. --%>
+      <Flow.server
+        id="trouble-server"
+        host={@host}
+        way={
+          cond do
+            @relayed? -> :relay
+            @here? -> :here
+            true -> :direct
+          end
+        }
+        key_tail={@secure? && @key_tail}
+        connection={@app and @secure?}
+        servers={@app and @servers?}
+        class="mt-major"
+      />
       <a
         :if={@signed_in?}
         href={~p"/"}
@@ -76,31 +92,9 @@ defmodule LoopyardWeb.TroubleHTML do
         </Flow.steps>
       </section>
 
-      <%!-- What only the app knows: its servers, and how it reaches this one. --%>
-      <Flow.this_app
-        :if={@app}
-        id="trouble-this-app"
-        thing={@thing}
-        servers={@servers?}
-        class="pt-apart"
-      />
-
       <%!-- For working out why: what arrived, as this Loopyard saw it. --%>
       <details id="trouble-details" class="pt-apart">
         <summary class={["cursor-pointer text-body", quiet_class()]}>What your Loopyard sees</summary>
-        <Flow.server
-          id="trouble-server"
-          host={@host}
-          way={
-            cond do
-              @relayed? -> :relay
-              @here? -> :here
-              true -> :direct
-            end
-          }
-          key_tail={@secure? && @key_tail}
-          class="mt-mid"
-        />
         <dl
           :if={@app}
           id="trouble-app"
