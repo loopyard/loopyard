@@ -208,8 +208,11 @@ defmodule LoopyardWeb.RemoteLive do
       text =~ "not let in" and own? ->
         {:subscribe, "Remote access is not on yet",
          case Regex.run(~r/; its place here ended on (\d{4}-\d{2}-\d{2})/, text) do
-           [_, day] -> "Its subscription ended on #{day}."
-           _ -> "It is a subscription, from the App Store in the Loopyard app."
+           [_, day] ->
+             "Its subscription ended on #{day}."
+
+           _ ->
+             "Each person who uses it away from its network subscribes for themselves, in the Loopyard app."
          end}
 
       text =~ "not let in" ->
@@ -385,7 +388,8 @@ defmodule LoopyardWeb.RemoteLive do
 
         <%!-- On: the address the app reaches it at, away from home. --%>
         <p :if={@stage == :on and @status.origin} id="remote-address" class="text-body">
-          On. Away from {@name}'s network, the Loopyard app reaches it at <span class="literal break-all">{URI.parse(@status.origin).host}</span>.
+          On. Away from {@name}'s network, the Loopyard app reaches it at
+          <span class="literal block break-all pt-minor">{URI.parse(@status.origin).host}</span>
         </p>
 
         <%!-- In the app, which way this device takes: by itself, only ever
@@ -434,6 +438,47 @@ defmodule LoopyardWeb.RemoteLive do
             end}
           </p>
         </section>
+
+        <%!-- Each person's own: given to everyone here, paid until when
+        with the system's page to change it, or the way to subscribe. --%>
+        <.ruled
+          :if={@gateway? and @stage != :off and !@unpaid?}
+          id="remote-paid"
+          title="Your remote access"
+        >
+          <p class={["pt-minor text-meta", quiet_class()]}>
+            {case @yours do
+              {:everyone, _} ->
+                "Given to everyone who uses #{@name}: nothing to pay."
+
+              {:paid, %{until: until}} ->
+                if(RemoteStore.future?(until),
+                  do: "Paid until #{RemoteStore.date(until)}.",
+                  else: "Your subscription ended on #{RemoteStore.date(until)}."
+                ) <>
+                  if(@store == false, do: " Change or cancel it in the Loopyard app.", else: "")
+
+              nil ->
+                "Away from #{@name}'s network, each person subscribes for themselves, in the Loopyard app."
+            end}
+          </p>
+          <.button
+            :if={match?({:paid, _}, @yours) and @store == true}
+            id="remote-manage"
+            class="mt-mid"
+            phx-click="manage"
+          >
+            Manage subscription
+          </.button>
+          <.link
+            :if={@yours == nil or (match?({:paid, _}, @yours) and !RemoteStore.yours?(@person))}
+            navigate={~p"/remote/subscription"}
+            id="remote-subscribe"
+            class={[button_class(:plain), "mt-mid"]}
+          >
+            Subscribe
+          </.link>
+        </.ruled>
 
         <%!-- Browsers through the relay: off until the owner says. The
         name to ask for is only offered at /remote/browser, for a relay
@@ -491,47 +536,6 @@ defmodule LoopyardWeb.RemoteLive do
               Turn off web browsers
             </.button>
           </div>
-        </.ruled>
-
-        <%!-- Each person's own: given to everyone here, paid until when
-        with the system's page to change it, or the way to subscribe. --%>
-        <.ruled
-          :if={@gateway? and @stage != :off and !@unpaid?}
-          id="remote-paid"
-          title="Your remote access"
-        >
-          <p class={["pt-minor text-meta", quiet_class()]}>
-            {case @yours do
-              {:everyone, _} ->
-                "Given to everyone who uses #{@name}: nothing to pay."
-
-              {:paid, %{until: until}} ->
-                if(RemoteStore.future?(until),
-                  do: "Paid until #{RemoteStore.date(until)}.",
-                  else: "Your subscription ended on #{RemoteStore.date(until)}."
-                ) <>
-                  if(@store == false, do: " Change or cancel it in the Loopyard app.", else: "")
-
-              nil ->
-                "Away from #{@name}'s network, each person subscribes for themselves, in the Loopyard app."
-            end}
-          </p>
-          <.button
-            :if={match?({:paid, _}, @yours) and @store == true}
-            id="remote-manage"
-            class="mt-mid"
-            phx-click="manage"
-          >
-            Manage subscription
-          </.button>
-          <.link
-            :if={@yours == nil or (match?({:paid, _}, @yours) and !RemoteStore.yours?(@person))}
-            navigate={~p"/remote/subscription"}
-            id="remote-subscribe"
-            class={[button_class(:plain), "mt-mid"]}
-          >
-            Subscribe
-          </.link>
         </.ruled>
 
         <%!-- Off again: its own place, said plainly, away from what to do next. --%>

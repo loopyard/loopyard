@@ -188,10 +188,10 @@ defmodule LoopyardWeb.RemoteBuyTest do
     view = sell()
     html = render(view)
     name = LoopyardWeb.Flow.name()
-    assert has_element?(view, "#subscribe-head", "Work from anywhere")
-    assert html =~ "Connect to #{name} from any network, on your phone, tablet and Mac."
+    assert has_element?(view, "#subscribe-head", "Code with your agents from anywhere")
+    assert html =~ "the Loopyard app connects to #{name} from any network"
     assert has_element?(view, "#remote-way")
-    assert has_element?(view, "#subscribe-offer", "Everyone else who uses #{name} subscribes")
+    assert has_element?(view, "#subscribe-what", "Everyone else on #{name} subscribes")
     # Not brought here by the gate: no word about being away.
     refute has_element?(view, "#subscribe-away")
 
@@ -212,7 +212,7 @@ defmodule LoopyardWeb.RemoteBuyTest do
     refute has_element?(view, "#subscribe-in-app")
 
     view |> element("#remote-store") |> render_hook("store", %{})
-    assert has_element?(view, "#subscribe-in-app", "bought in the Loopyard app")
+    assert has_element?(view, "#subscribe-in-app", "Subscribe in the Loopyard app")
     assert has_element?(view, ~s(#subscribe-in-app a#subscribe-launch[href="/app/here"]))
     assert has_element?(view, "#subscribe-in-app a#subscribe-app-store")
     refute has_element?(view, "#subscribe-in-app button")
@@ -252,6 +252,8 @@ defmodule LoopyardWeb.RemoteBuyTest do
            |> length() == 2
 
     assert has_element?(view, "#subscribe-buy", "Subscribe")
+    # How it renews, right under the button; the rest below.
+    assert has_element?(view, "#subscribe-renews", "Renews every month until you cancel it")
     assert has_element?(view, "#subscribe-small", "until you cancel it")
     assert has_element?(view, ~s(#subscribe-small a[href="https://loopyard.ai/terms"]))
     assert has_element?(view, ~s(#subscribe-small a[href="https://loopyard.ai/privacy"]))

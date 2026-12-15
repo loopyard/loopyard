@@ -120,6 +120,11 @@ defmodule LoopyardWeb.RemoteStore do
     end
   end
 
+  @doc "How often a product renews, in the store's words: `every month`."
+  def every(%{"period" => %{"unit" => unit, "count" => 1}}), do: "every " <> unit
+  def every(%{"period" => %{"unit" => unit, "count" => n}}), do: "every #{n} #{unit}s"
+  def every(_product), do: "automatically"
+
   @doc "The free start the store offers this customer, as `a week`, or nil."
   def free(%{"intro" => %{"kind" => "free_trial", "period" => %{"unit" => unit, "count" => n}}}),
     do: if(n == 1, do: "a " <> unit, else: "#{n} #{unit}s")

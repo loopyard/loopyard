@@ -140,160 +140,121 @@ defmodule LoopyardWeb.RemoteSubscriptionLive do
       back={~p"/remote"}
       back_label="Remote access"
     >
-      <div class="mx-auto max-w-4xl px-mid pb-apart md:pt-major">
-        <p :if={@away?} id="subscribe-away" class="mx-auto max-w-2xl pb-major text-center text-body">
-          You are away from {@name}'s network. To use it from here, subscribe to remote access.
-        </p>
-
-        <%!-- What it is, large: the page is an offer. --%>
-        <header class="mx-auto max-w-2xl text-center">
-          <h1 id="subscribe-head" class="text-display font-semibold tracking-tight">
-            Work from anywhere
-          </h1>
-          <p class={["pt-mid text-lead", soft_class()]}>
-            Connect to {@name} from any network, on your phone, tablet and Mac.
-          </p>
-        </header>
-
-        <div class="mx-auto max-w-2xl pt-major">
-          <RemoteLive.way
-            promise
-            stage={:on}
-            name={@name}
-            device={assigns[:device]}
-            relay="Loopyard"
-          />
-        </div>
-
-        <div class="grid gap-apart pt-apart md:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] md:items-start">
-          <ul id="subscribe-what" class="space-y-major">
-            <.good icon={:globe} title="Any network">
-              Mobile data, a hotel's Wi-Fi, an office.
-            </.good>
-            <.good icon={:phone} title="All your devices">
-              Every phone, tablet and Mac you sign in to {@name} with.
-            </.good>
-            <.good icon={:plug} title="Nothing to set up">
-              No router settings, no ports to open.
-            </.good>
-            <.good icon={:lock} title="Private">
-              Sealed between your device and {@name}. Loopyard carries it and cannot read it.
-            </.good>
-            <.good icon={:check} title="Cancel any time">
-              In your App Store account.
-            </.good>
-          </ul>
-
-          <section
-            id="subscribe-offer"
-            class="rounded-2xl border border-black/10 bg-white p-major shadow-sm shadow-black/5 dark:border-white/10 dark:bg-white/5"
+      <div class="mx-auto max-w-4xl px-mid pb-apart md:pt-apart">
+        <%!-- What it is and how to get it, together at the top: the
+        purchase is seen as the page opens, on a phone too. --%>
+        <div id="subscribe-top" class="mx-auto max-w-xl">
+          <p
+            :if={@away?}
+            id="subscribe-away"
+            class={["pb-mid text-body md:text-center", soft_class()]}
           >
-            <h2 class="text-lead font-semibold">Remote access</h2>
-            <p class={["pt-minor text-body", soft_class()]}>
-              Yours, on all your devices and your other Loopyard servers. Everyone else who uses {@name} subscribes for themselves.
+            You are away from {@name}'s network. To use it from here, subscribe.
+          </p>
+          <h1 id="subscribe-head" class="text-display font-semibold tracking-tight md:text-center">
+            Code with your agents from anywhere
+          </h1>
+          <p class={["pt-near text-lead md:text-center", soft_class()]}>
+            Subscribe, and the Loopyard app connects to {@name} from any network.
+          </p>
+
+          <%!-- The store, where there is one (the app). Draws nothing. --%>
+          <RemoteStore.hook />
+
+          <div id="subscribe-offer" class="space-y-mid pt-major text-body">
+            <p :if={@store == nil} id="subscribe-checking" role="status">
+              Asking the App Store…
             </p>
 
-            <%!-- The store, where there is one (the app). Draws nothing. --%>
-            <RemoteStore.hook />
+            <%!-- No store here: a browser, or an app that cannot buy. --%>
+            <div :if={@store == false} id="subscribe-in-app" class="space-y-mid">
+              <p :if={!@app?}>
+                Subscribe in the Loopyard app, on iPhone, iPad or Mac: open this page there.
+              </p>
+              <p :if={@app?}>
+                This copy of the app cannot buy from the App Store. It is bought in the Loopyard app from the App Store, on iPhone, iPad or Mac.
+              </p>
+              <div class="flex flex-wrap items-center gap-near">
+                <a :if={!@app?} href="/app/here" id="subscribe-launch" class={button_class(:primary)}>
+                  Launch the app
+                </a>
+                <.app_store_badge id="subscribe-app-store" />
+              </div>
+            </div>
 
-            <div class="space-y-mid pt-major text-body">
-              <p :if={@store == nil} id="subscribe-checking" role="status">
-                Asking the App Store…
+            <%= if @store == true do %>
+              <p :if={@asking or @buying} id="subscribe-waiting" role="status">
+                {case {@buying, @asking} do
+                  {"buy", false} -> "Subscribe in the App Store to finish."
+                  {"buy", true} -> "Subscribed. Turning on remote access…"
+                  {"restore", false} -> "Asking the App Store…"
+                  _ -> "Checking with Loopyard…"
+                end}
               </p>
 
-              <%!-- No store here: a browser, or an app that cannot buy. --%>
-              <div :if={@store == false} id="subscribe-in-app" class="space-y-mid">
-                <p :if={!@app?}>
-                  It is bought in the Loopyard app, on iPhone, iPad or Mac. Open this page there.
+              <p :if={@bought == "cancelled"} id="subscribe-bought" role="status">
+                Nothing was bought.
+              </p>
+              <p :if={@bought == "pending"} id="subscribe-bought" role="status">
+                The App Store is waiting on an approval. This page carries on by itself once it is given.
+              </p>
+              <p :if={@bought == "failed"} id="subscribe-bought" role="status">
+                The App Store could not finish that. Nothing was charged. Try again in a moment.
+              </p>
+              <p :if={@bought == "none"} id="subscribe-bought" role="status">
+                This Apple Account has nothing to restore.
+              </p>
+
+              <p :if={@error} id="subscribe-said">{@error}</p>
+
+              <%!-- A subscription already, that does not cover this
+              Loopyard: the shop's reason, and the system's page for it. --%>
+              <div :if={@said && @receipts != []} class="space-y-mid">
+                <p id="subscribe-said">
+                  {@said.reason || "Your subscription does not cover #{@name}."}
                 </p>
-                <p :if={@app?}>
-                  This copy of the app cannot buy from the App Store. It is bought in the Loopyard app from the App Store, on iPhone, iPad or Mac.
-                </p>
-                <div class="flex flex-wrap items-center gap-near">
-                  <a
-                    :if={!@app?}
-                    href="/app/here"
-                    id="subscribe-launch"
-                    class={button_class(:primary)}
-                  >
-                    Launch the app
-                  </a>
-                  <.app_store_badge id="subscribe-app-store" />
-                </div>
+                <.button id="subscribe-manage" phx-click="manage">Manage subscription</.button>
               </div>
 
-              <%= if @store == true do %>
-                <p :if={@asking or @buying} id="subscribe-waiting" role="status">
-                  {case {@buying, @asking} do
-                    {"buy", false} -> "Subscribe in the App Store to finish."
-                    {"buy", true} -> "Subscribed. Turning on remote access…"
-                    {"restore", false} -> "Asking the App Store…"
-                    _ -> "Checking with Loopyard…"
-                  end}
-                </p>
+              <p :if={@said && @receipts == [] && @products == []} id="subscribe-none">
+                The App Store has nothing to offer here yet. Try again later.
+              </p>
 
-                <p :if={@bought == "cancelled"} id="subscribe-bought" role="status">
-                  Nothing was bought.
-                </p>
-                <p :if={@bought == "pending"} id="subscribe-bought" role="status">
-                  The App Store is waiting on an approval. This page carries on by itself once it is given.
-                </p>
-                <p :if={@bought == "failed"} id="subscribe-bought" role="status">
-                  The App Store could not finish that. Nothing was charged. Try again in a moment.
-                </p>
-                <p :if={@bought == "none"} id="subscribe-bought" role="status">
-                  This Apple Account has nothing to restore.
-                </p>
-
-                <p :if={@error} id="subscribe-said">{@error}</p>
-
-                <%!-- A subscription already, that does not cover this
-                Loopyard: the shop's reason, and the system's page for it. --%>
-                <div :if={@said && @receipts != []} class="space-y-mid">
-                  <p id="subscribe-said">
-                    {@said.reason || "Your subscription does not cover #{@name}."}
-                  </p>
-                  <.button id="subscribe-manage" phx-click="manage">Manage subscription</.button>
-                </div>
-
-                <p :if={@said && @receipts == [] && @products == []} id="subscribe-none">
-                  The App Store has nothing to offer here yet. Try again later.
-                </p>
-
-                <form
-                  :if={@said && @receipts == [] && @products != []}
-                  id="subscribe-form"
-                  phx-change="choose"
-                  phx-submit="buy"
-                  class="space-y-mid"
-                >
-                  <fieldset id="subscribe-plans" class="space-y-near">
-                    <legend class="sr-only">How often to pay</legend>
-                    <label
-                      :for={product <- @products}
-                      id={"subscribe-plan-" <> product["id"]}
-                      class={[
-                        "flex cursor-pointer items-start gap-mid rounded-xl border p-mid",
-                        "border-black/10 has-[:checked]:border-brand-iris has-[:checked]:bg-brand-iris/5",
-                        "dark:border-white/15 dark:has-[:checked]:border-brand-iris-bright dark:has-[:checked]:bg-brand-iris-bright/10"
-                      ]}
-                    >
-                      <input
-                        type="radio"
-                        name="plan"
-                        value={product["id"]}
-                        checked={product["id"] == @plan["id"]}
-                        disabled={@buying != nil}
-                        class="mt-minor size-4 flex-none accent-brand-iris"
-                      />
-                      <span class="min-w-0">
-                        <span class="block font-semibold">{product["name"]}</span>
-                        <span class={["block text-meta", soft_class()]}>
-                          {RemoteStore.terms(product)}
-                        </span>
+              <form
+                :if={@said && @receipts == [] && @products != []}
+                id="subscribe-form"
+                phx-change="choose"
+                phx-submit="buy"
+                class="space-y-mid"
+              >
+                <fieldset id="subscribe-plans" class="grid gap-near sm:grid-cols-2">
+                  <legend class="sr-only">How often to pay</legend>
+                  <label
+                    :for={product <- @products}
+                    id={"subscribe-plan-" <> product["id"]}
+                    class={[
+                      "flex cursor-pointer items-start gap-mid rounded-xl border p-mid",
+                      "border-black/10 has-[:checked]:border-brand-iris has-[:checked]:bg-brand-iris/5",
+                      "dark:border-white/15 dark:has-[:checked]:border-brand-iris-bright dark:has-[:checked]:bg-brand-iris-bright/10"
+                    ]}
+                  >
+                    <input
+                      type="radio"
+                      name="plan"
+                      value={product["id"]}
+                      checked={product["id"] == @plan["id"]}
+                      disabled={@buying != nil}
+                      class="mt-minor size-4 flex-none accent-brand-iris"
+                    />
+                    <span class="min-w-0">
+                      <span class="block font-semibold">{product["name"]}</span>
+                      <span class={["block text-meta", soft_class()]}>
+                        {RemoteStore.terms(product)}
                       </span>
-                    </label>
-                  </fieldset>
+                    </span>
+                  </label>
+                </fieldset>
+                <div>
                   <.button
                     type="submit"
                     kind={:primary}
@@ -303,27 +264,72 @@ defmodule LoopyardWeb.RemoteSubscriptionLive do
                   >
                     Subscribe
                   </.button>
-                  <p id="subscribe-small" class={["text-meta", quiet_class()]}>
-                    It renews at the same price until you cancel it in your App Store account, at least a day before it renews.
-                    <a href="https://loopyard.ai/terms" class="underline">Terms</a>
-                    and <a href="https://loopyard.ai/privacy" class="underline">privacy</a>.
+                  <p id="subscribe-renews" class={["pt-near text-meta md:text-center", quiet_class()]}>
+                    Renews {@plan && RemoteStore.every(@plan)} until you cancel it in the App Store.
                   </p>
-                  <button
-                    type="button"
-                    id="subscribe-restore"
-                    phx-click="restore"
-                    disabled={@buying != nil}
-                    class={[
-                      "focus-ring inline-flex min-h-11 items-center text-meta underline md:min-h-9",
-                      quiet_class()
-                    ]}
-                  >
-                    Restore a purchase
-                  </button>
-                </form>
-              <% end %>
-            </div>
-          </section>
+                </div>
+              </form>
+            <% end %>
+          </div>
+        </div>
+
+        <%!-- Then what backs it up: what you get, the way it goes, the
+        small print. --%>
+        <ul
+          id="subscribe-what"
+          class="mx-auto grid max-w-xl gap-major pt-apart md:max-w-3xl md:grid-cols-2"
+        >
+          <.good icon={:globe} title="Any network">
+            Mobile data, a hotel's Wi-Fi, an office.
+          </.good>
+          <.good icon={:phone} title="All your devices">
+            Every phone, tablet and Mac you use Loopyard on.
+          </.good>
+          <.good icon={:plug} title="Nothing to set up">
+            No router settings, no ports to open.
+          </.good>
+          <.good icon={:lock} title="Private">
+            Loopyard carries what you do, sealed, and cannot read it.
+          </.good>
+          <.good icon={:key} title="Yours">
+            It covers you on your other Loopyard servers too. Everyone else on {@name} subscribes for themselves.
+          </.good>
+          <.good icon={:check} title="Cancel any time">
+            In your App Store account.
+          </.good>
+        </ul>
+
+        <div class="mx-auto max-w-2xl pt-apart">
+          <RemoteLive.way
+            promise
+            stage={:on}
+            name={@name}
+            device={assigns[:device]}
+            relay="Loopyard"
+          />
+        </div>
+
+        <div
+          :if={(@store == true and @said) && @receipts == [] && @products != []}
+          class="mx-auto max-w-xl pt-major"
+        >
+          <p id="subscribe-small" class={["text-meta", quiet_class()]}>
+            It renews at the same price until you cancel it in your App Store account, at least a day before it renews.
+            <a href="https://loopyard.ai/terms" class="underline">Terms</a>
+            and <a href="https://loopyard.ai/privacy" class="underline">privacy</a>.
+          </p>
+          <button
+            type="button"
+            id="subscribe-restore"
+            phx-click="restore"
+            disabled={@buying != nil}
+            class={[
+              "focus-ring inline-flex min-h-11 items-center text-meta underline md:min-h-9",
+              quiet_class()
+            ]}
+          >
+            Restore a purchase
+          </button>
         </div>
       </div>
     </.shell>
