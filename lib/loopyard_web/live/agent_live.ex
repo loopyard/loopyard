@@ -40,6 +40,9 @@ defmodule LoopyardWeb.AgentLive do
             # The app shows a picture itself (a picture alone, Hyperkit); a
             # browser opens the picture file, as any web page links an image.
             pictures: if(LoopyardWeb.Shell.app?(socket), do: "preview"),
+            # The app draws the bar and what opens from it: the gear there
+            # opens the settings as a page the app shows its own way.
+            shell: LoopyardWeb.Shell.app?(socket),
             # In the native app + and the model open sheets the app draws
             # (`AttachLive`, `ModelLive`); in a browser, menus over the box.
             # Off until they are walked on a real phone and Mac: on 0.15–0.17
@@ -70,9 +73,10 @@ defmodule LoopyardWeb.AgentLive do
             # shows only that. The conversation it would lie over is not
             # drawn there, only counted, until the page is led somewhere else.
             # (A turn has a page of its own, `TurnLive`.)
-            # The right column alone (`:side`) draws no conversation at all.
+            # The right column alone (`:side`) draws no conversation at all,
+            # and neither does a page of its settings (`:settings`).
             alone =
-              socket.assigns.live_action == :side or
+              socket.assigns.live_action in [:side, :settings] or
                 (socket.assigns.live_action == :picture and
                    LoopyardWeb.Shell.app?(socket))
 
@@ -139,7 +143,7 @@ defmodule LoopyardWeb.AgentLive do
     # render: a stream drawn again keeps what was put in it before.)
     socket =
       cond do
-        socket.assigns.alone and socket.assigns.live_action not in [:picture, :side] ->
+        socket.assigns.alone and socket.assigns.live_action not in [:picture, :side, :settings] ->
           items = Agents.view(socket.assigns.id).items
           socket |> assign(alone: false) |> tail(items, opening(items, at))
 
@@ -883,6 +887,48 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   @impl true
+  # The agent's settings as a page of their own. The app shows it its own
+  # way: a window on a Mac, a sheet on a phone or an iPad (every page of a
+  # sheet declares it), so nothing of the page imitates one. A browser that
+  # opens the address has the way back to the agent.
+  def render(%{live_action: :settings} = assigns) do
+    ~H"""
+    <meta name="shell:title" content={@agent.name <> " settings"} />
+    <.focus
+      present={@shell && "sheet"}
+      back={!@shell && ~p"/agents/#{@id}"}
+      back_label={@agent.name}
+      title="Agent settings"
+      facts={@agent.name}
+      flash={@flash}
+    >
+      <div class="mx-auto max-w-xl" data-pane-page>
+        <.about
+          at="panel"
+          lone
+          id={@id}
+          agent={@agent}
+          accounts={@accounts}
+          status={@status}
+          models={@models}
+          model_now={@model_now}
+          effort_now={@effort_now}
+          going={@going}
+          spent={@spent}
+          links={@links}
+          ports={@ports}
+          person={@person.id}
+          tick={@port_tick}
+          origin={@origin}
+          watch_url={@watch_url}
+          open={@open}
+          editing={@editing}
+        />
+      </div>
+    </.focus>
+    """
+  end
+
   # The right column as a page of its own: what the agent page's column
   # shows, and nothing else, for the app's split to stand beside it.
   def render(%{live_action: :side} = assigns) do
@@ -983,15 +1029,27 @@ defmodule LoopyardWeb.AgentLive do
         <%!-- It opens the settings over the conversation, which stays where
         it was (`panel_popover`); pressed again, or Escape, or a tap outside,
         shuts them. The app's toolbar gear presses this one. --%>
+        <%!-- In the app the settings are a page the app shows its own way,
+        a window on a Mac and a sheet on a phone or an iPad
+        (`data-shell="window"`): the toolbar's gear follows this link, and
+        nothing of the web imitates a window there. --%>
+        <a
+          :if={@shell and @live_action != :picture}
+          hidden
+          id="settings-window"
+          href={~p"/agents/#{@id}/settings"}
+          target="_blank"
+          data-shell="window"
+          data-shell-item="action"
+          data-shell-icon="gear"
+          data-shell-label="Agent settings"
+        ></a>
         <button
-          :if={@live_action != :picture}
+          :if={!@shell and @live_action != :picture}
           type="button"
           id="settings-open"
           popovertarget="panel"
           style="anchor-name: --panel"
-          data-shell-item="action"
-          data-shell-icon="gear"
-          data-shell-label="Agent settings"
           title="Agent settings"
           aria-label="Agent settings"
           class="focus-ring tap-target inline-flex min-h-11 min-w-8 items-center justify-end text-lead"
@@ -1357,7 +1415,7 @@ defmodule LoopyardWeb.AgentLive do
     <%!-- The agent's settings, over the conversation: hung from the gear that
     opened them where there is room, a sheet from the bottom on a phone. The
     conversation, the box and what was typed in it stay as they were. --%>
-    <.panel_popover :if={@live_action != :picture} id="panel" title="Agent settings">
+    <.panel_popover :if={!@shell and @live_action != :picture} id="panel" title="Agent settings">
       <.about
         at="panel"
         lone={@live_action == :chat}
