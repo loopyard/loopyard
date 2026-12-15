@@ -627,8 +627,8 @@ defmodule LoopyardWeb.UI.Home do
       arcs={[
         {@pct || 0, if(@tone, do: ["stroke-current", tone_class(@tone)], else: stroke_shade(@shade))}
       ]}
-      r={14.5}
-      width={5.5}
+      r={16}
+      width={3}
       round
       class={@class}
       role="meter"
@@ -663,7 +663,7 @@ defmodule LoopyardWeb.UI.Home do
     """
   end
 
-  # In the ring's units (36 across, a hole 23.5 wide): three figures and
+  # In the ring's units (36 across, a hole 29 wide): three figures and
   # the sign take about 20 at 8.5.
   defp figure_size(used) when is_number(used) do
     if String.length(percent_text(used)) > 2, do: 8.5, else: 10.5
