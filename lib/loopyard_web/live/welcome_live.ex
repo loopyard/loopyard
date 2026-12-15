@@ -34,7 +34,7 @@ defmodule LoopyardWeb.WelcomeLive do
         signed_out: params["signed_out"] == "1" and People.any?(),
         asked?: params["ask"] != nil,
         app: false,
-        # The app's own screens this page can ask for (`Flow.this_app/1`).
+        # The app's own screens this page can ask for (`Flow.server/1`).
         screens: nil,
         open: nil,
         paired: nil,
@@ -95,7 +95,7 @@ defmodule LoopyardWeb.WelcomeLive do
             relayed?: relayed?,
             lost?: session["lost_pass"] == true,
             app: app?,
-            screens: app? && %{servers: LoopyardWeb.Shell.servers?(socket)},
+            screens: LoopyardWeb.Shell.screens(socket),
             ticket: session["waiting"],
             page: session["page"]
           )
@@ -366,6 +366,8 @@ defmodule LoopyardWeb.WelcomeLive do
             end
           }
           key_tail={Loopyard.ServerKey.tail()}
+          connection={@screens && @screens.connection}
+          servers={@screens && @screens.servers}
           class="mt-major"
         />
 
@@ -383,7 +385,7 @@ defmodule LoopyardWeb.WelcomeLive do
         <%!-- Before Connect: what is about to happen. --%>
         <div :if={@state == :ready} id="welcome-ready">
           <p class="pt-major text-body">
-            This {thing(@info)} isn't signed in here. You allow it once from a device that is, and from then on it signs in by itself.
+            Press Connect, then allow this {thing(@info)} on a device that's already signed in. You do this once.
           </p>
           <button
             id="welcome-start"
@@ -404,9 +406,9 @@ defmodule LoopyardWeb.WelcomeLive do
             )} shows up there with the same code. Check it matches, then press <strong class="font-semibold">Allow</strong>.
           </p>
           <p :if={@app} id="welcome-how" class="pt-major text-body">
-            Every device that's signed in now shows
-            <strong class="font-semibold">“{@info.name} is asking to connect”</strong>
-            at the top of Loopyard. Open that, check it shows this code, and press <strong class="font-semibold">Allow</strong>.
+            On a device that's signed in, tap
+            <strong class="font-semibold">“{short(@info)} is asking to connect”</strong>
+            at the top of Loopyard, then <strong class="font-semibold">Allow</strong>.
           </p>
           <p :if={@asked? and !@app} class="pt-major text-body">
             Back on <strong class="font-semibold">Add a device</strong>, where you scanned the code, this {thing(
@@ -436,14 +438,6 @@ defmodule LoopyardWeb.WelcomeLive do
           <.code copy text={Loopyard.CLI.command("open")} class="mt-mid" />
         </div>
 
-        <Flow.this_app
-          :if={@screens}
-          id="welcome-this-app"
-          thing={thing(@info)}
-          servers={@screens.servers}
-          class="pt-apart text-left"
-        />
-
         <a
           href={~p"/welcome/trouble"}
           id="welcome-trouble"
@@ -458,6 +452,10 @@ defmodule LoopyardWeb.WelcomeLive do
     </Flow.page>
     """
   end
+
+  # What a device that is signed in calls this one where it says it is
+  # asking (`UI.Rail.rail_asking/1`).
+  defp short(%{name: name}), do: String.replace_prefix(name, "Loopyard app on ", "")
 
   # What this device is, as the page talks about it.
   defp thing(%{kind: kind}) when kind in ["phone", "tablet", "computer"], do: kind

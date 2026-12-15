@@ -68,4 +68,32 @@ defmodule LoopyardWeb.SendWhileUploadingTest do
     refute has_element?(chat, "[data-upload-entry]")
     assert Process.alive?(chat.pid)
   end
+
+  # 2026-12-15: three pictures the phone could no longer read sat in the
+  # box, never came up, and the message sent with them waited for them for
+  # good. Taken off, the message goes with what it has.
+  test "a message waiting for a file that never comes up goes once the file is taken off", ctx do
+    conn = Loopyard.TestSession.conn(build_conn())
+    agent = agent(ctx)
+    {:ok, chat, _html} = live(conn, ~p"/agents/#{agent.id}")
+
+    file =
+      file_input(chat, "#composer", :files, [
+        %{name: "dead.png", content: String.duplicate("x", 200_000), type: "image/png"}
+      ])
+
+    render_upload(file, "dead.png", 10)
+    chat |> form("#composer", %{text: "Logo ideas?"}) |> render_submit()
+    refute_push_event(chat, "sent", %{})
+
+    chat |> element(~s|[data-upload-entry] button[data-drop-name="dead.png"]|) |> render_click()
+    assert_push_event(chat, "sent", %{})
+
+    eventually(
+      fn ->
+        Enum.any?(Agents.view(agent.id).items, &(&1.kind == :user and &1[:text] =~ "Logo ideas?"))
+      end,
+      "the message, without the file"
+    )
+  end
 end

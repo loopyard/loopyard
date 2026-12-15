@@ -295,4 +295,24 @@ defmodule LoopyardWeb.ConnectTest do
       assert {:error, {:live_redirect, %{to: "/inference"}}} = live(app, "/app?at=/inference")
     end
   end
+
+  test "how this device connects is the device's: on Devices in the app, not on Remote access" do
+    name = "Wayfarer #{System.unique_integer([:positive])}"
+
+    app = fn conn, build ->
+      Plug.Conn.put_req_header(conn, "user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/#{build}")
+    end
+
+    conn = Phoenix.ConnTest.build_conn() |> Loopyard.TestSession.conn(name) |> app.(137)
+    {:ok, _view, html} = live(conn, "https://10.0.1.77:4040/devices")
+    assert html =~ ~s(id="devices-connection" href="loopyard://route?show=connection")
+
+    {:ok, _view, html} = live(conn, "https://10.0.1.77:4040/remote")
+    refute html =~ "loopyard://route"
+
+    # A browser has no such screen.
+    browser = Phoenix.ConnTest.build_conn() |> Loopyard.TestSession.conn(name)
+    {:ok, _view, html} = live(browser, "/devices")
+    refute html =~ "loopyard://route"
+  end
 end

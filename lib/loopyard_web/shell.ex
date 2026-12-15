@@ -12,10 +12,34 @@ defmodule LoopyardWeb.Shell do
   @doc """
   Whether this app has its own screen of the servers it knows, which a
   page can ask it to show (`loopyard://route?show=servers`, from build
-  135). An earlier build would do nothing with the link, so it is not
+  136). An earlier build would do nothing with the link, so it is not
   shown one.
   """
-  def servers?(conn_or_socket), do: (Hyperkit.Shell.build(conn_or_socket) || 0) >= 135
+  def servers?(conn_or_socket), do: (Hyperkit.Shell.build(conn_or_socket) || 0) >= 136
+
+  @doc """
+  Whether this app chooses the way it connects (by itself, only directly,
+  only through the relay) on its own connection screen, from build 137. A
+  page offers the choice only to an earlier build, which has it nowhere
+  else: how a device connects is the device's, and remote access is only
+  whether the relay is there to use.
+  """
+  def chooses_way?(conn_or_socket), do: (Hyperkit.Shell.build(conn_or_socket) || 0) >= 137
+
+  @doc """
+  The app's own screens a page of this request can ask for, or nil in a
+  browser: `connection` (how it reaches this server, of a server it holds
+  by key, so over https) and `servers` (`servers?/1`). Asked at mount.
+  """
+  def screens(%Phoenix.LiveView.Socket{} = socket) do
+    if app?(socket) do
+      %{
+        connection:
+          match?(%URI{scheme: "https"}, Phoenix.LiveView.get_connect_info(socket, :uri)),
+        servers: servers?(socket)
+      }
+    end
+  end
 
   @doc """
   This page is finished (what it was about is gone, its work is done). It

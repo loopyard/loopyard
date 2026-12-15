@@ -149,62 +149,6 @@ defmodule LoopyardWeb.Flow do
     """
   end
 
-  attr :id, :string, default: "this-app"
-  attr :thing, :string, default: "device", doc: "what the app is on: phone, tablet, computer"
-  attr :servers, :boolean, default: false, doc: "this build has the screen (`Shell.servers?/1`)"
-  attr :class, :any, default: nil
-
-  @doc """
-  The app's own screens about connecting, asked for from a page: the
-  servers it knows, and how it is reaching this one. They are the app's
-  because only it knows them (the addresses it keeps, which it tried, what
-  answered). On every page where a person is working out a connection,
-  so there is one place to look from wherever they are.
-  """
-  def this_app(assigns) do
-    ~H"""
-    <nav id={@id} aria-label="In this app" class={@class}>
-      <h2 class="text-lead font-semibold">In this app</h2>
-      <ul class="pt-near">
-        <.app_screen
-          :if={@servers}
-          id={@id <> "-servers"}
-          href="loopyard://route?show=servers"
-          title="Servers"
-        >
-          Every Loopyard this {@thing} knows. Go to another, add one, or forget one.
-        </.app_screen>
-        <.app_screen
-          id={@id <> "-connection"}
-          href="loopyard://route?show=connection"
-          title="This connection"
-        >
-          How this {@thing} is reaching your Loopyard right now, each way checked, and what happened lately.
-        </.app_screen>
-      </ul>
-    </nav>
-    """
-  end
-
-  attr :id, :string, required: true
-  attr :href, :string, required: true
-  attr :title, :string, required: true
-  slot :inner_block, required: true
-
-  defp app_screen(assigns) do
-    ~H"""
-    <li class="border-t border-black/5 first:border-t-0 dark:border-white/10">
-      <a id={@id} href={@href} class="focus-ring flex min-h-11 items-center gap-mid py-mid">
-        <span class="min-w-0 flex-1">
-          <span class="block text-body font-semibold">{@title}</span>
-          <span class={["block text-meta", quiet_class()]}>{render_slot(@inner_block)}</span>
-        </span>
-        <span class={["text-lead", faint_class()]} aria-hidden="true">›</span>
-      </a>
-    </li>
-    """
-  end
-
   attr :link, :string, default: nil, doc: "what the code says; none draws its empty place"
 
   attr :label, :string,
@@ -296,29 +240,87 @@ defmodule LoopyardWeb.Flow do
   attr :way, :atom, required: true, values: [:direct, :relay, :here]
   attr :key_tail, :string, default: nil, doc: "the end of the key that answered"
   attr :id, :string, default: nil
+
+  attr :connection, :boolean,
+    default: false,
+    doc:
+      "in the app, at an address it holds by key: pressing it opens the app's connection screen"
+
+  attr :servers, :boolean,
+    default: false,
+    doc:
+      "in an app that has the screen (`Shell.servers?/1`): the way to its other servers, under it"
+
   attr :class, :any, default: nil, doc: "where it sits: margin only"
 
   @doc """
   The Loopyard a device is connecting to, as a thing: the address it used,
   which way, and the end of the key that answered, the one fact that makes
   it this Loopyard and no other. Its name only where the reader may know it.
+
+  It is the connection, so in the app it is also the way to everything the
+  app knows of it: pressed, it opens the app's own connection screen (each
+  address checked, the way chosen, what happened lately), and under it is
+  the way to the other servers the app knows. Only the app knows those, so
+  a browser is shown the card alone.
   """
   def server(assigns) do
     ~H"""
-    <div id={@id} class={["flex items-center gap-mid rounded-xl p-mid", inset_class(), @class]}>
-      <span class="flex h-10 w-10 flex-none items-center justify-center rounded-full bg-white/80 dark:bg-white/10">
-        <.line_icon name={:laptop} class="h-5 w-5" />
-      </span>
-      <div class="min-w-0">
-        <p class="truncate text-lead font-semibold">{@name || @host}</p>
-        <p class={["truncate text-meta", quiet_class()]}>
-          {if @name, do: @host <> " · "}{way(@way)}{if @key_tail && @way != :here,
-            do: " · key …" <> @key_tail}
-        </p>
+    <div id={@id} class={@class}>
+      <a
+        :if={@connection}
+        id={@id && @id <> "-connection"}
+        href="loopyard://route?show=connection"
+        class={["focus-ring flex items-center gap-mid rounded-xl p-mid", inset_class()]}
+      >
+        <.server_face {assigns} />
+        <span class="sr-only">Connection details</span>
+        <span class={["ml-auto flex-none text-lead", faint_class()]} aria-hidden="true">›</span>
+      </a>
+      <div :if={!@connection} class={["flex items-center gap-mid rounded-xl p-mid", inset_class()]}>
+        <.server_face {assigns} />
       </div>
+      <a
+        :if={@servers}
+        id={@id && @id <> "-servers"}
+        href="loopyard://route?show=servers"
+        class={[
+          "focus-ring flex min-h-11 items-center justify-end gap-minor text-meta font-medium",
+          quiet_class()
+        ]}
+      >
+        Other servers <span aria-hidden="true">›</span>
+      </a>
     </div>
     """
   end
+
+  # In the app's own hands (`connection`) it is said in words: the app
+  # checked the key and keeps the addresses, and shows both on its
+  # connection screen for whoever wants them. A browser is shown them here,
+  # having nowhere else to look.
+  defp server_face(assigns) do
+    ~H"""
+    <span class="flex h-10 w-10 flex-none items-center justify-center rounded-full bg-white/80 dark:bg-white/10">
+      <.line_icon name={:laptop} class="h-5 w-5" />
+    </span>
+    <span :if={@connection} class="block min-w-0">
+      <span class="block truncate text-lead font-semibold">{@name || "Your Loopyard"}</span>
+      <span class={["block truncate text-meta", quiet_class()]}>{reached(@way)}</span>
+    </span>
+    <span :if={!@connection} class="block min-w-0">
+      <span class="block truncate text-lead font-semibold">{@name || @host}</span>
+      <span class={["block truncate text-meta", quiet_class()]}>
+        {if @name, do: @host <> " · "}{way(@way)}{if @key_tail && @way != :here,
+          do: " · key …" <> @key_tail}
+      </span>
+    </span>
+    """
+  end
+
+  defp reached(:direct), do: "Reached directly"
+  defp reached(:relay), do: "Reached through the relay"
+  defp reached(:here), do: "On this device"
 
   defp way(:direct), do: "Direct, encrypted"
   defp way(:relay), do: "Through the relay, encrypted"
