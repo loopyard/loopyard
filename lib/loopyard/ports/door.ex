@@ -72,7 +72,7 @@ defmodule Loopyard.Ports.Door do
          {:ok, [sni_hostname: name]} when is_list(name) <-
            :ssl.connection_information(tls, [:sni_hostname]),
          true <- Loopyard.Remote.relayed?(to_string(name)) do
-      through(visitor, forward, %{listen: listen, address: nil})
+      through(visitor, forward, %{listen: listen, address: nil, relayed: true})
     else
       {:ok, {:ssl, tls}} -> :ssl.close(tls)
       false -> :ok
@@ -93,6 +93,11 @@ defmodule Loopyard.Ports.Door do
 
         who == nil ->
           dead(visitor, here)
+
+        # Through the relay, a person whose remote access is not paid for
+        # is let in nowhere (`LoopyardWeb.RemoteGate`).
+        not admit?(who, here) ->
+          uncovered(visitor)
 
         # An upgrade (a WebSocket) is checked once: what follows on the
         # connection is not requests, and carries no cookies.
@@ -252,6 +257,46 @@ defmodule Loopyard.Ports.Door do
 
   # A short page of Loopyard's own, in place of an answer that never came.
   defp say(visitor, near, status, title, words) do
+    page(visitor, status, title, words)
+    Relay.Splice.close(visitor, near)
+  end
+
+  @doc """
+  Whether what let a request in (`who/2`) may go on to the port: through
+  the relay (`here.relayed`), a signed-in person must be covered
+  (`LoopyardWeb.RemoteGate.covered?/1`). A grant or the port being open to
+  anyone was given by a person who was let in to give it.
+  """
+  def admit?(who, here), do: here[:relayed] != true or covered?(who)
+
+  defp covered?({:device, device}),
+    do: LoopyardWeb.RemoteGate.covered?(People.get(device.person_id))
+
+  defp covered?(_grant_or_probe), do: true
+
+  # Said where the port would be, with the way to the page that sells it.
+  defp uncovered(visitor) do
+    name =
+      Phoenix.HTML.html_escape(Loopyard.Machines.local().name) |> Phoenix.HTML.safe_to_string()
+
+    host = Loopyard.Remote.host()
+
+    to =
+      if host,
+        do: ~s( <a href="https://#{host}/remote/subscription">See remote access</a>.),
+        else: ""
+
+    page(
+      visitor,
+      "402 Payment Required",
+      "You are away from #{name}'s network",
+      "Reaching #{name} from anywhere is a subscription of your own, in the Loopyard app." <> to
+    )
+
+    close(visitor)
+  end
+
+  defp page(visitor, status, title, words) do
     page = """
     <!doctype html><html><head><meta charset="utf-8">\
     <meta name="viewport" content="width=device-width, initial-scale=1">\
@@ -266,8 +311,6 @@ defmodule Loopyard.Ports.Door do
       "Content-Length: #{byte_size(page)}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
       page
     ])
-
-    Relay.Splice.close(visitor, near)
   end
 
   defp once({:tcp, socket}), do: :inet.setopts(socket, active: :once)

@@ -42,11 +42,15 @@ defmodule LoopyardWeb.Endpoint do
 
   defp loopyard(conn, _opts), do: Plug.Conn.put_resp_header(conn, "x-loopyard", "2")
 
+  # Behind an https proxy (`--url https://…`), what it passes on is https.
+  defp proxied(conn, opts), do: LoopyardWeb.Hosts.proxied(conn, opts)
+
   # Says what was asked for, when asked to (`LOOPYARD_TRACE`).
   plug LoopyardWeb.Trace
 
   # Before anything is given out: plain http only under a name that can only
   # mean this machine (`LoopyardWeb.Hosts`).
+  plug :proxied
   plug LoopyardWeb.Hosts
 
   plug Plug.Static, at: "/", from: :loopyard, gzip: false, only: LoopyardWeb.static_paths()

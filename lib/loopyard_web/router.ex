@@ -30,6 +30,9 @@ defmodule LoopyardWeb.Router do
   # Everyone's pages, behind the front door (`gate/2`).
   pipeline :owner do
     plug :gate
+    # Through the relay, a person whose remote access is not paid for
+    # reaches only the page that sells it.
+    plug LoopyardWeb.RemoteGate
   end
 
   # What a program posts to with a one-time code and no browser: a runner
@@ -96,7 +99,7 @@ defmodule LoopyardWeb.Router do
     get "/app/here", AppController, :here
     get "/app/arrived/:mark", AppController, :arrived
 
-    live_session :app, on_mount: LoopyardWeb.Me do
+    live_session :app, on_mount: [LoopyardWeb.Me, LoopyardWeb.RemoteGate] do
       live "/", AgentsLive, :index
       live "/home", AgentsLive, :home
       live "/agents", RailPageLive, :index
@@ -106,6 +109,9 @@ defmodule LoopyardWeb.Router do
       # The right column alone: the app's wide window shows it as the
       # split's inspector beside the agent (`data-shell-pane`).
       live "/agents/:id/side", AgentLive, :side
+      # The agent's settings as a page of their own: the app opens it in a
+      # window on a Mac and a sheet on a phone or an iPad.
+      live "/agents/:id/settings", AgentLive, :settings
       live "/agents/:id/process", ProcessLive, :show
       live "/agents/:id/files", FilesLive, :show
       live "/agents/:id/items/:item", ItemLive, :show
@@ -117,6 +123,8 @@ defmodule LoopyardWeb.Router do
       live "/agents/:id/tasks/:task", TaskLive, :show
       live "/settings", SettingsLive, :index
       live "/remote", RemoteLive, :index
+      # What a subscription to remote access gets, and buying one.
+      live "/remote/subscription", RemoteSubscriptionLive, :show
       # Being tried out, and linked from nowhere: browsers through the relay.
       live "/remote/browser", RemoteLive, :browser
       live "/app", AppLive, :index
@@ -194,30 +202,56 @@ defmodule LoopyardWeb.Router do
         |> assign(:device, device)
         |> put_session(:live_socket_id, Loopyard.People.socket_id(device.id))
 
+      # The public demo lets a stranger in as an owner of their own, with
+      # nobody to press Allow (`Loopyard.Demo`): only when it is started so.
       nil when conn.method == "GET" ->
-        # A session that names a device which is no longer one: it was
-        # signed in here and has been signed out. Said so, where a device
-        # that was never signed in is only shown the way in.
-        to =
-          if get_session(conn, "device") && not LoopyardWeb.Remote.browser?(conn),
-            do: "/welcome?signed_out=1",
-            else: "/welcome"
+        case demo_visitor(conn) do
+          secret when is_binary(secret) ->
+            # The same page again, now with a session: the app's pass and
+            # the page's own session are made as for anyone signed in.
+            conn
+            |> configure_session(renew: true)
+            |> clear_session()
+            |> put_session("device", secret)
+            |> Phoenix.Controller.redirect(to: Phoenix.Controller.current_path(conn))
+            |> halt()
 
-        # A fresh session, but the same device asking: its waiting ticket
-        # and its forgery token go on, so a page it already has open (a
-        # Connect waiting in another tab) still works once it is allowed.
-        kept = Map.take(get_session(conn), ["waiting", "_csrf_token"])
-
-        conn
-        |> configure_session(renew: true)
-        |> clear_session()
-        |> then(&Enum.reduce(kept, &1, fn {k, v}, conn -> put_session(conn, k, v) end))
-        |> put_session("back", Phoenix.Controller.current_path(conn))
-        |> Phoenix.Controller.redirect(to: to)
-        |> halt()
+          nil ->
+            shut_out(conn)
+        end
 
       nil ->
         conn |> send_resp(401, "Sign in first.\n") |> halt()
     end
+  end
+
+  defp demo_visitor(conn) do
+    if not LoopyardWeb.Remote.browser?(conn) do
+      ua = conn |> get_req_header("user-agent") |> List.first()
+      Loopyard.Demo.let_in(ua, LoopyardWeb.Remote.from(conn))
+    end
+  end
+
+  defp shut_out(conn) do
+    # A session that names a device which is no longer one: it was
+    # signed in here and has been signed out. Said so, where a device
+    # that was never signed in is only shown the way in.
+    to =
+      if get_session(conn, "device") && not LoopyardWeb.Remote.browser?(conn),
+        do: "/welcome?signed_out=1",
+        else: "/welcome"
+
+    # A fresh session, but the same device asking: its waiting ticket
+    # and its forgery token go on, so a page it already has open (a
+    # Connect waiting in another tab) still works once it is allowed.
+    kept = Map.take(get_session(conn), ["waiting", "_csrf_token"])
+
+    conn
+    |> configure_session(renew: true)
+    |> clear_session()
+    |> then(&Enum.reduce(kept, &1, fn {k, v}, conn -> put_session(conn, k, v) end))
+    |> put_session("back", Phoenix.Controller.current_path(conn))
+    |> Phoenix.Controller.redirect(to: to)
+    |> halt()
   end
 end

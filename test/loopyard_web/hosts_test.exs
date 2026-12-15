@@ -59,4 +59,17 @@ defmodule LoopyardWeb.HostsTest do
 
     assert conn.status == 200
   end
+
+  test "behind an https proxy (--url), what it passes on over plain http is https" do
+    Application.put_env(:loopyard, :https_hosts, ["demo.example"])
+    on_exit(fn -> Application.delete_env(:loopyard, :https_hosts) end)
+
+    proxied = Hosts.proxied(%{build_conn() | host: "demo.example"}, [])
+    assert proxied.scheme == :https and proxied.port == 443
+
+    # Any other name is what it was, and so is https already.
+    assert Hosts.proxied(%{build_conn() | host: "localhost"}, []).scheme == :http
+    https = %{build_conn() | scheme: :https, host: "other.example"}
+    assert Hosts.proxied(https, []) == https
+  end
 end

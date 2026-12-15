@@ -11,10 +11,16 @@ defmodule LoopyardWeb.RemoteLive do
   on, or what the relay said when it would not have it and what to do
   then. Devices are added on their own page (`LoopyardWeb.AddDeviceLive`).
   A browser cannot check this Loopyard's key, so the relay carries none.
+
+  On Loopyard's own relay it is a subscription. Turned on with none, the
+  relay does not let this Loopyard in, and the page goes on to its own page
+  that says what a subscription gets and buys one
+  (`LoopyardWeb.RemoteSubscriptionLive`); nothing is sold here.
   """
   use LoopyardWeb, :live_view
 
   alias Loopyard.{People, Remote}
+  alias LoopyardWeb.RemoteStore
   alias LoopyardWeb.UI.Devices
 
   @impl true
@@ -30,8 +36,10 @@ defmodule LoopyardWeb.RemoteLive do
      |> assign(app?: LoopyardWeb.Shell.app?(socket))
      # The store's half (the `Subscribe` hook): whether there is one, what
      # it sells, the customer's receipts, and what the shop said of them.
-     |> assign(store: nil, products: %{}, receipts: [], shop: nil, asking: false)
-     |> assign(buying: nil, bought: nil, moving: nil, kept: Remote.place())
+     |> RemoteStore.init()
+     # Turned on just now: once the relay says it has no place, the page
+     # goes on to the subscription.
+     |> assign(turning: false)
      # How the app was told to reach this Loopyard, as it says itself
      # (`LoopyardWeb.Pass`), and the page's own address for it to come back to.
      |> assign(route: session["route"], here: nil)
@@ -72,14 +80,27 @@ defmodule LoopyardWeb.RemoteLive do
   end
 
   @impl true
-  def handle_info({:shop, said}, socket) do
-    {:noreply,
-     socket
-     |> assign(shop: said, asking: false, buying: nil, kept: Remote.place())
-     |> load()}
-  end
+  def handle_info({:shop, said}, socket),
+    do: {:noreply, socket |> RemoteStore.heard(said) |> load()}
 
-  def handle_info(_changed, socket), do: {:noreply, load(socket)}
+  def handle_info(_changed, socket) do
+    socket = load(socket)
+
+    cond do
+      not socket.assigns.turning ->
+        {:noreply, socket}
+
+      unpaid?(socket.assigns) ->
+        {:noreply,
+         socket |> assign(turning: false) |> push_navigate(to: ~p"/remote/subscription")}
+
+      stage(socket.assigns.config, socket.assigns.status) == :on ->
+        {:noreply, assign(socket, turning: false)}
+
+      true ->
+        {:noreply, socket}
+    end
+  end
 
   @impl true
   def handle_event("typed", params, socket),
@@ -102,86 +123,10 @@ defmodule LoopyardWeb.RemoteLive do
         else: Remote.turn_on(relay.relay, form["name"] || "", relay.key)
 
     case result do
-      :ok -> {:noreply, socket |> assign(form: form, error: nil) |> load()}
+      :ok -> {:noreply, socket |> assign(form: form, error: nil, turning: !own?) |> load()}
       {:error, text} -> {:noreply, assign(socket, form: form, error: text)}
     end
   end
-
-  # The app's half of the page (the `Subscribe` hook) says whether there is
-  # a store here and what it sells: the names and prices are the App Store's
-  # own words for this customer, never ours.
-  def handle_event("store", %{"products" => list}, socket) when is_list(list) do
-    products = for %{"id" => id} = product <- list, Remote.slot(id), into: %{}, do: {id, product}
-    {:noreply, assign(socket, store: true, products: products)}
-  end
-
-  def handle_event("store", _none, socket),
-    do: {:noreply, assign(socket, store: false, products: %{})}
-
-  # Every subscription the customer has among ours, as Apple signed them:
-  # on opening, after buying, restoring or managing, and when the store says
-  # something changed. All of them go to the shop together, which decides.
-  def handle_event(
-        "receipts",
-        %{"receipts" => list} = params,
-        %{assigns: %{owner?: true}} = socket
-      )
-      when is_list(list) do
-    receipts =
-      for %{"id" => id, "receipt" => receipt} <- list,
-          Remote.slot(id) && is_binary(receipt),
-          uniq: true,
-          do: receipt
-
-    bought =
-      if params["restored"] == true and receipts == [], do: "none", else: socket.assigns.bought
-
-    {:noreply,
-     socket
-     |> assign(store: true, receipts: receipts, bought: bought)
-     |> ask(nil)}
-  end
-
-  # The purchase sheet is the system's: the page names the product, and the
-  # token that says it is for this server goes with it into Apple's receipt.
-  def handle_event("buy", %{"id" => id}, %{assigns: %{owner?: true}} = socket) do
-    if Remote.slot(id),
-      do:
-        {:noreply,
-         socket
-         |> assign(buying: id, bought: nil)
-         |> push_event("buy", %{id: id, account: Remote.account()})},
-      else: {:noreply, socket}
-  end
-
-  def handle_event("restore", _params, %{assigns: %{owner?: true}} = socket),
-    do: {:noreply, socket |> assign(buying: "restore", bought: nil) |> push_event("restore", %{})}
-
-  def handle_event("manage", _params, socket), do: {:noreply, push_event(socket, "manage", %{})}
-
-  # How a purchase that gave no receipt ended: cancelled, pending or failed.
-  def handle_event("bought", %{"status" => status}, socket)
-      when status in ~w(cancelled pending failed),
-      do: {:noreply, assign(socket, buying: nil, bought: status)}
-
-  # A subscription another server has: asked about first, since that
-  # server loses its place. One that is free is used at once.
-  def handle_event("move", %{"id" => id}, %{assigns: %{owner?: true}} = socket) do
-    case Enum.find(subscriptions(socket.assigns.shop), &(&1.product == id)) do
-      %{state: :elsewhere} -> {:noreply, assign(socket, moving: id)}
-      %{state: :free} -> {:noreply, socket |> assign(buying: "move") |> ask(id)}
-      _ -> {:noreply, socket}
-    end
-  end
-
-  def handle_event("move-keep", _params, socket), do: {:noreply, assign(socket, moving: nil)}
-
-  def handle_event(
-        "move-confirmed",
-        %{"id" => id},
-        %{assigns: %{owner?: true, moving: id}} = socket
-      ),
-      do: {:noreply, socket |> assign(buying: "move") |> ask(id)}
 
   # Turning it off while devices are using it is asked about first: it
   # cannot be undone from away. Not connected, there is nothing to lose.
@@ -221,18 +166,25 @@ defmodule LoopyardWeb.RemoteLive do
     end
   end
 
-  def handle_event(_event, _params, socket), do: {:noreply, socket}
-
-  # Asked of the shop away from the page, which is told when it answers.
-  defp ask(socket, move) do
-    page = self()
-    receipts = socket.assigns.receipts
-    Task.start(fn -> send(page, {:shop, Remote.subscribed(receipts, move)}) end)
-    assign(socket, asking: true, moving: nil)
+  # The store's events (the `Subscribe` hook).
+  def handle_event(event, params, socket) do
+    case RemoteStore.event(event, params, socket) do
+      :pass -> {:noreply, socket}
+      done -> done
+    end
   end
 
-  defp subscriptions({:ok, %{subscriptions: list}}), do: list
-  defp subscriptions(_shop), do: []
+  # On Loopyard's relay, which has no place for this Loopyard: not on yet,
+  # for want of a subscription. One paid for that the relay has not heard
+  # of yet is only waiting.
+  defp unpaid?(assigns), do: refused?(assigns) and not paid?(assigns)
+
+  defp refused?(assigns) do
+    stage(assigns.config, assigns.status) == :trouble and
+      match?({:subscribe, _, _}, why(assigns.status.error, Remote.gateway?(assigns.config)))
+  end
+
+  defp paid?(assigns), do: RemoteStore.yours?(assigns[:person])
 
   @word "disconnect"
   defp sure_word, do: @word
@@ -254,13 +206,13 @@ defmodule LoopyardWeb.RemoteLive do
       # Loopyard's own relay is a subscription; when a place it had ran out,
       # the relay says the day.
       text =~ "not let in" and own? ->
-        {:subscribe, "Remote access is a subscription",
+        {:subscribe, "Remote access is not on yet",
          case Regex.run(~r/; its place here ended on (\d{4}-\d{2}-\d{2})/, text) do
            [_, day] ->
-             "This Loopyard's place on the relay ended on #{day}. Start it again to reach it from anywhere."
+             "Its subscription ended on #{day}."
 
            _ ->
-             "It keeps this Loopyard reachable from any network. One subscription is for one Loopyard server, on every device of everyone who uses it."
+             "Each person who uses it away from its network subscribes for themselves, in the Loopyard app."
          end}
 
       text =~ "not let in" ->
@@ -304,10 +256,11 @@ defmodule LoopyardWeb.RemoteLive do
     assigns =
       assign(assigns,
         stage: stage(assigns.config, assigns.status),
-        sub: sub(assigns),
-        paying?:
-          stage(assigns.config, assigns.status) == :trouble and
-            match?({:subscribe, _, _}, why(assigns.status.error, Remote.gateway?(assigns.config))),
+        gateway?: Remote.gateway?(assigns.config),
+        refused?: refused?(assigns),
+        unpaid?: unpaid?(assigns),
+        paid?: paid?(assigns),
+        yours: RemoteStore.yours(assigns[:person]),
         name: Flow.name(),
         own_relay?: String.trim(assigns.form["relay"] || "") != ""
       )
@@ -325,7 +278,7 @@ defmodule LoopyardWeb.RemoteLive do
       centered
     >
       <:sub>
-        Use {@name} from any network, in the
+        Reach {@name} from your phone, tablet or Mac when you are away from its network, in the
         <span :if={@app?}>Loopyard app</span><.text_link
           :if={!@app?}
           href="/app?at=/remote"
@@ -335,7 +288,7 @@ defmodule LoopyardWeb.RemoteLive do
 
       <div class="max-w-2xl space-y-major px-mid">
         <.way
-          stage={@stage}
+          stage={if @unpaid?, do: :off, else: @stage}
           name={@name}
           through?={@through?}
           device={assigns[:device]}
@@ -358,7 +311,7 @@ defmodule LoopyardWeb.RemoteLive do
         >
           <div id="remote-off" class="space-y-mid">
             <.note>
-              {@name} connects out to a relay and waits there. The Loopyard app reaches it through the relay, sealed with {@name}'s own key, so the relay cannot read anything. Nothing is opened on your router.
+              Nothing is opened on your router, and what you do stays sealed between your device and {@name}. Each person who uses it away from its network subscribes for themselves, in the Loopyard app.
             </.note>
             <.alert :if={@error}>{@error}</.alert>
             <.button type="submit" kind={:primary} id="remote-on">Turn on remote access</.button>
@@ -388,49 +341,56 @@ defmodule LoopyardWeb.RemoteLive do
           </details>
         </form>
 
-        <%!-- The store, where there is one (the app): asked what it sells, and
-        for the newest receipt, whenever an owner has this page open on
-        Loopyard's own relay. Draws nothing. --%>
-        <div
-          :if={@owner? and Remote.gateway?(@config)}
-          id="remote-store"
-          phx-hook="Subscribe"
-          phx-update="ignore"
-          data-products={Enum.join(Remote.products(), " ")}
-          hidden
-        >
+        <%!-- The store, where there is one (the app): asked what it sells,
+        and for the customer's subscriptions, whenever an owner has this page
+        open on Loopyard's own relay. Draws nothing. --%>
+        <RemoteStore.hook :if={@gateway?} />
+
+        <%!-- On, and Loopyard's relay has no place for it: not on yet. The
+        one way on is the page that says what a subscription gets. --%>
+        <div :if={@owner? and @unpaid?} id="remote-unpaid" class="space-y-mid">
+          <% {_kind, title, line} = why(@status.error, true) %>
+          <div>
+            <p class="text-body font-semibold">{title}</p>
+            <p class={["text-body", quiet_class()]}>{line}</p>
+          </div>
+          <div class="flex flex-wrap gap-near">
+            <.link navigate={~p"/remote/subscription"} id="remote-on" class={button_class(:primary)}>
+              Turn on remote access
+            </.link>
+            <.button id="remote-leave-off" phx-click="off">Leave it off</.button>
+          </div>
         </div>
 
         <%!-- Turned on, not there yet: how it stands, and what to do if anything. --%>
-        <p :if={@owner? and @stage == :connecting} id="remote-status" role="status" class="text-body">
+        <p
+          :if={@owner? and (@stage == :connecting or (@refused? and @paid?))}
+          id="remote-status"
+          role="status"
+          class="text-body"
+        >
           Connecting to {host(@config)}…
         </p>
 
         <Flow.problem
-          :if={@owner? and @stage == :trouble}
+          :if={@owner? and @stage == :trouble and !@refused?}
           id="remote-status"
-          title={elem(why(@status.error, Remote.gateway?(@config)), 1)}
+          title={elem(why(@status.error, @gateway?), 1)}
         >
-          <% {kind, _title, line} = why(@status.error, Remote.gateway?(@config)) %>
+          <% {kind, _title, line} = why(@status.error, @gateway?) %>
           <p id="remote-error">{line}</p>
           <.code :if={kind == :waiting} copy id="remote-key" text={Loopyard.ServerKey.pin()} />
           <p :if={kind in [:away, :waiting]}>
             Nothing to do here: it keeps trying, and connects by itself.
           </p>
-          <.subscription
-            :if={kind == :subscribe}
-            sub={@sub}
-            store={@store}
-            app?={@app?}
-            name={@name}
-            buying={@buying}
-            asking={@asking}
-            bought={@bought}
-            moving={@moving}
-            offer
-          />
           <p :if={kind == :name}>Turn it off below, then turn it on again with another.</p>
         </Flow.problem>
+
+        <%!-- On: the address the app reaches it at, away from home. --%>
+        <p :if={@stage == :on and @status.origin} id="remote-address" class="text-body">
+          On. Away from {@name}'s network, the Loopyard app reaches it at
+          <span class="literal block break-all pt-minor">{URI.parse(@status.origin).host}</span>
+        </p>
 
         <%!-- In the app, which way this device takes: by itself, only ever
         direct, or always the relay. An app that does not say it knows of
@@ -478,6 +438,47 @@ defmodule LoopyardWeb.RemoteLive do
             end}
           </p>
         </section>
+
+        <%!-- Each person's own: given to everyone here, paid until when
+        with the system's page to change it, or the way to subscribe. --%>
+        <.ruled
+          :if={@gateway? and @stage != :off and !@unpaid?}
+          id="remote-paid"
+          title="Your remote access"
+        >
+          <p class={["pt-minor text-meta", quiet_class()]}>
+            {case @yours do
+              {:everyone, _} ->
+                "Given to everyone who uses #{@name}: nothing to pay."
+
+              {:paid, %{until: until}} ->
+                if(RemoteStore.future?(until),
+                  do: "Paid until #{RemoteStore.date(until)}.",
+                  else: "Your subscription ended on #{RemoteStore.date(until)}."
+                ) <>
+                  if(@store == false, do: " Change or cancel it in the Loopyard app.", else: "")
+
+              nil ->
+                "Away from #{@name}'s network, each person subscribes for themselves, in the Loopyard app."
+            end}
+          </p>
+          <.button
+            :if={match?({:paid, _}, @yours) and @store == true}
+            id="remote-manage"
+            class="mt-mid"
+            phx-click="manage"
+          >
+            Manage subscription
+          </.button>
+          <.link
+            :if={@yours == nil or (match?({:paid, _}, @yours) and !RemoteStore.yours?(@person))}
+            navigate={~p"/remote/subscription"}
+            id="remote-subscribe"
+            class={[button_class(:plain), "mt-mid"]}
+          >
+            Subscribe
+          </.link>
+        </.ruled>
 
         <%!-- Browsers through the relay: off until the owner says. The
         name to ask for is only offered at /remote/browser, for a relay
@@ -537,32 +538,9 @@ defmodule LoopyardWeb.RemoteLive do
           </div>
         </.ruled>
 
-        <%!-- Paid for and not in trouble: that it is, until when, and the
-        system's page to change it. --%>
-        <.ruled
-          :if={
-            @owner? and @stage != :off and !@paying? and @sub.place != nil and
-              Remote.gateway?(@config)
-          }
-          id="remote-subscription"
-          title="Subscription"
-        >
-          <.subscription
-            sub={@sub}
-            store={@store}
-            app?={@app?}
-            name={@name}
-            buying={@buying}
-            asking={@asking}
-            bought={@bought}
-            moving={@moving}
-            class="pt-minor"
-          />
-        </.ruled>
-
         <%!-- Off again: its own place, said plainly, away from what to do next. --%>
         <.ruled
-          :if={@owner? and @stage != :off}
+          :if={@owner? and @stage != :off and !@unpaid?}
           id="remote-turn-off"
         >
           <div :if={!@closing}>
@@ -615,313 +593,30 @@ defmodule LoopyardWeb.RemoteLive do
     """
   end
 
-  # What the purchase part shows, from what the store and the shop said:
-  # the place this server has (the shop's answer, or the one kept from the
-  # last), the person's subscriptions by what they do, and the next slot's
-  # products when one is free.
-  defp sub(assigns) do
-    said = with {:ok, said} <- assigns.shop, do: said, else: (_ -> nil)
-    held = subscriptions(assigns.shop)
-    place = if said, do: said.place, else: assigns.kept
-
-    taken =
-      for %{state: state, product: id} <- held,
-          state in [:here, :free, :elsewhere],
-          do: Remote.slot(id)
-
-    free = Enum.find(Remote.slots(), fn {slot, _ids} -> slot not in taken end)
-    named = fn id -> assigns.products[id] || %{"id" => id, "name" => nil} end
-
-    %{
-      answered?: said != nil,
-      error: with({:error, text} <- assigns.shop, do: text, else: (_ -> nil)),
-      place: place,
-      product: place && named.(place.product),
-      mine?: Enum.any?(held, &(&1.state == :here)),
-      others:
-        for(
-          %{state: state} = one <- held,
-          state in [:elsewhere, :free],
-          do: Map.put(one, :named, named.(one.product))
-        ),
-      notes:
-        for(
-          %{state: state} = one <- held,
-          state in [:ended, :refused],
-          do: Map.put(one, :named, named.(one.product))
-        ),
-      offer:
-        if(free,
-          do: for(id <- elem(free, 1), product = assigns.products[id], do: product),
-          else: []
-        ),
-      full?: said != nil and free == nil
-    }
-  end
-
-  attr :sub, :map, required: true
-  attr :store, :any, required: true, doc: "nil until the app says; false where there is no store"
-  attr :app?, :boolean, required: true
-  attr :name, :string, required: true
-  attr :buying, :string, default: nil
-  attr :asking, :boolean, default: false
-  attr :bought, :string, default: nil
-  attr :moving, :string, default: nil
-  attr :offer, :boolean, default: false, doc: "this server has no place: what to buy"
-  attr :class, :any, default: nil
-
-  # The purchase part: the place this server has, or what to buy for it in
-  # the App Store's words, the subscriptions that pay for other servers,
-  # and what the shop said. The sheet that buys is the system's; this leads
-  # into it and picks up after it.
-  defp subscription(assigns) do
-    # Inside a problem's quiet words, a button keeps its own ink.
-    assigns = assign(assigns, ink: "text-neutral-900 dark:text-neutral-100")
-
-    ~H"""
-    <div id="remote-buy" class={["space-y-major text-body", @class]}>
-      <div
-        :if={@buying || (@asking and !@sub.answered?) || @bought || @sub.error}
-        class="space-y-near"
-      >
-        <p :if={@buying || (@asking and !@sub.answered?)} id="remote-checking" role="status">
-          {cond do
-            @buying in [nil, "move"] or @asking -> "Checking with Loopyard…"
-            true -> "Waiting for the App Store…"
-          end}
-        </p>
-
-        <p :if={@bought == "cancelled"} id="remote-bought" role="status">Nothing was bought.</p>
-        <p :if={@bought == "pending"} id="remote-bought" role="status">
-          The App Store is waiting on an approval. This page carries on by itself once it is given.
-        </p>
-        <p :if={@bought == "failed"} id="remote-bought" role="status">
-          The App Store could not finish that. Nothing was charged. Try again in a moment.
-        </p>
-        <p :if={@bought == "none"} id="remote-bought" role="status">
-          The App Store has no subscription to restore for this Apple Account.
-        </p>
-
-        <p :if={@sub.error} id="remote-shop-said">{@sub.error}</p>
-      </div>
-
-      <div :if={@sub.place} id="remote-place" class="space-y-near">
-        <p class="font-semibold text-neutral-900 dark:text-neutral-100">
-          {if future?(@sub.place.until),
-            do: "#{@name} has a place on the relay, paid until #{date(@sub.place.until)}.",
-            else: "#{@name} has a place on the relay, paid through the App Store."}
-        </p>
-        <p :if={@sub.product["name"]} id="remote-place-product" class={["text-meta", quiet_class()]}>
-          {@sub.product["name"]}{if @sub.product["price"],
-            do: ", #{@sub.product["price"]} #{per(@sub.product["period"])}"}
-        </p>
-        <p :if={@store == false} class={["text-meta", quiet_class()]}>
-          Change or cancel it in the Loopyard app, on the Apple Account that pays for it.
-        </p>
-        <p
-          :if={@store == true and @sub.answered? and !@sub.mine?}
-          class={["text-meta", quiet_class()]}
-        >
-          Another Apple Account pays for it.
-        </p>
-        <.button
-          :if={@store == true and @sub.mine?}
-          id="remote-manage"
-          class={@ink}
-          phx-click="manage"
-        >
-          Manage subscription
-        </.button>
-      </div>
-
-      <%!-- Nothing here yet: the next free slot, monthly first. --%>
-      <div
-        :if={@offer and @store == true and @sub.answered? and !@sub.place and @sub.offer != []}
-        id="remote-offer"
-        class="space-y-mid"
-      >
-        <div class="grid gap-near sm:grid-cols-2">
-          <.button
-            :for={{product, at} <- Enum.with_index(@sub.offer)}
-            id={"remote-buy-" <> product["id"]}
-            kind={if at == 0, do: :primary, else: :plain}
-            class={if at == 0, do: "w-full py-near", else: "w-full py-near #{@ink}"}
-            phx-click="buy"
-            phx-value-id={product["id"]}
-            disabled={@buying != nil}
-          >
-            <span class="flex w-full flex-col items-start whitespace-normal text-left">
-              <span class="font-semibold">{product["name"]}</span>
-              <span class="text-meta">{terms(product)}</span>
-            </span>
-          </.button>
-        </div>
-        <p class="text-meta">
-          It renews at the same price until cancelled, which you do in your App Store account at least a day before it renews.
-          <a href="https://loopyard.ai/terms" class="underline">Terms</a>
-          and <a href="https://loopyard.ai/privacy" class="underline">privacy</a>.
-        </p>
-        <button
-          type="button"
-          id="remote-restore"
-          phx-click="restore"
-          disabled={@buying != nil}
-          class="focus-ring inline-flex min-h-11 items-center text-meta underline md:min-h-9"
-        >
-          Restore a purchase
-        </button>
-      </div>
-
-      <%!-- A slot is free, and the App Store sells nothing for it here. --%>
-      <div
-        :if={
-          @offer and @store == true and @sub.answered? and !@sub.place and !@sub.full? and
-            @sub.offer == []
-        }
-        id="remote-no-products"
-        class="space-y-mid"
-      >
-        <p>
-          The App Store has nothing to offer here yet. To ask for a place, send this key to support@loopyard.ai:
-        </p>
-        <.code copy id="remote-key" text={Loopyard.ServerKey.pin()} />
-      </div>
-
-      <p :if={@offer and !@sub.place and @sub.full?} id="remote-full">
-        All five subscriptions this Apple Account can have are in use for other servers. More can be arranged: write to <.text_link href="mailto:support@loopyard.ai">support@loopyard.ai</.text_link>.
-      </p>
-
-      <div :if={@sub.others != []} id="remote-others" class="space-y-near">
-        <p class={["text-meta", quiet_class()]}>{others(@sub.others)}</p>
-        <ul :if={!@sub.place} class="space-y-near">
-          <li :for={one <- @sub.others} id={"remote-other-" <> one.product}>
-            <div
-              :if={@moving != one.product}
-              class="flex flex-wrap items-center justify-between gap-near"
-            >
-              <span class="min-w-0">
-                <span class="block text-neutral-900 dark:text-neutral-100">{label(one.named)}</span>
-                <span :if={one.until && future?(one.until)} class={["block text-meta", quiet_class()]}>
-                  {if one.state == :free, do: "Not in use", else: "In use"}, paid until {date(
-                    one.until
-                  )}
-                </span>
-              </span>
-              <.button
-                id={"remote-move-" <> one.product}
-                class={@ink}
-                phx-click="move"
-                phx-value-id={one.product}
-                disabled={@buying != nil}
-              >
-                {if one.state == :free,
-                  do: "Use it for this server",
-                  else: "Use it for this server instead"}
-              </.button>
-            </div>
-            <div
-              :if={@moving == one.product}
-              id="remote-move-confirm"
-              class={["space-y-mid rounded-xl p-mid", inset_class()]}
-            >
-              <p class="font-semibold text-neutral-900 dark:text-neutral-100">
-                Use {label(one.named)} for {@name}?
-              </p>
-              <p>The server it pays for now loses remote access at once.</p>
-              <div class="flex flex-wrap gap-mid">
-                <.button kind={:primary} id="remote-move-keep" phx-click="move-keep">
-                  Keep it there
-                </.button>
-                <.button
-                  id="remote-move-sure"
-                  class={@ink}
-                  phx-click="move-confirmed"
-                  phx-value-id={one.product}
-                >
-                  Use it for {@name}
-                </.button>
-              </div>
-            </div>
-          </li>
-        </ul>
-      </div>
-
-      <div :if={@sub.notes != []} id="remote-notes" class="space-y-minor">
-        <p
-          :for={one <- @sub.notes}
-          id={"remote-note-" <> one.product}
-          class={["text-meta", quiet_class()]}
-        >
-          <span class="text-neutral-900 dark:text-neutral-100">{label(one.named)}:</span>
-          {one.reason ||
-            if(one.state == :ended, do: "it has ended.", else: "it was not accepted.")}
-        </p>
-      </div>
-
-      <%!-- No store here: a browser, or an app that cannot buy. --%>
-      <div :if={@offer and @store == false and !@sub.place} id="remote-in-app" class="space-y-mid">
-        <p :if={!@app?}>
-          It is bought in the Loopyard app, on iPhone, iPad or Mac. Get it, then open this page there.
-        </p>
-        <p :if={@app?}>
-          This copy of the app cannot buy from the App Store. It is bought in the Loopyard app from the App Store, on iPhone, iPad or Mac.
-        </p>
-        <div class="flex flex-wrap items-center gap-mid">
-          <.app_store_badge id="remote-app-store" />
-          <a :if={!@app?} href="/app/here" id="remote-launch" class={button_class(:plain)}>
-            Launch the app
-          </a>
-        </div>
-      </div>
-    </div>
-    """
-  end
-
-  defp label(%{"name" => name}) when is_binary(name), do: name
-
-  defp label(%{"id" => id}),
-    do:
-      "Remote access " <> if(String.ends_with?(id, ".yearly"), do: "(yearly)", else: "(monthly)")
-
-  defp others([_one]), do: "You have one subscription in use for another server."
-  defp others(list), do: "You have #{length(list)} subscriptions in use for other servers."
-
-  defp future?(ms), do: is_integer(ms) and ms > System.os_time(:millisecond)
-
-  defp date(ms), do: ms |> DateTime.from_unix!(:millisecond) |> Calendar.strftime("%-d %b %Y")
-
-  # The App Store's own words for what it costs this customer: the free
-  # start first when it offers one.
-  defp terms(product) do
-    price = "#{product["price"]} #{per(product["period"])}" |> String.trim()
-
-    case product["intro"] do
-      %{"kind" => "free_trial", "period" => %{"unit" => unit, "count" => count}} ->
-        "Free for #{if count == 1, do: "a " <> unit, else: "#{count} #{unit}s"}, then #{price}"
-
-      _ ->
-        price
-    end
-  end
-
-  defp per(%{"unit" => unit, "count" => 1}), do: "a " <> unit
-  defp per(%{"unit" => unit, "count" => count}), do: "every #{count} #{unit}s"
-  defp per(_), do: ""
-
   attr :stage, :atom, required: true
   attr :name, :string, required: true
   attr :relay, :string, required: true
   attr :through?, :boolean, default: false
   attr :device, :any, default: nil
 
-  # The picture: the device in hand, the relay, this Loopyard, and the way
-  # between them now. Direct, an arc goes over the relay from the device to
-  # Loopyard; through the relay, the line runs through it. The relay's own
-  # line to Loopyard says whether it is there: lit on, grey off. It is the
-  # page's status too, so it is said to a reader in words.
-  defp way(assigns) do
+  attr :promise, :boolean,
+    default: false,
+    doc: "what remote access does, not how it stands now: the way from anywhere, sealed"
+
+  @doc """
+  The picture: the device in hand, the relay, this Loopyard, and the way
+  between them now. Direct, an arc goes over the relay from the device to
+  Loopyard; through the relay, the line runs through it. The relay's own
+  line to Loopyard says whether it is there: lit on, grey off. It is the
+  page's status too, so it is said to a reader in words. As a `promise`
+  (the subscription's page) it draws the way from anywhere, as it will be.
+  """
+  def way(assigns) do
+    assigns = if assigns.promise, do: assign(assigns, stage: :on, through?: true), else: assigns
+
     relay_said =
       case assigns.stage do
+        _ when assigns.promise -> "Sealed between your device and #{assigns.name}"
         :off -> "Relay off"
         :connecting -> "Relay connecting"
         :trouble -> "Relay not connected"
@@ -932,7 +627,12 @@ defmodule LoopyardWeb.RemoteLive do
       assign(assigns,
         what: if(assigns.device, do: Devices.what(assigns.device), else: "This device"),
         icon: if(assigns.device, do: Devices.icon(assigns.device), else: :laptop),
-        said: if(assigns.through?, do: "Through the relay", else: "Direct"),
+        said:
+          cond do
+            assigns.promise -> "From anywhere"
+            assigns.through? -> "Through the relay"
+            true -> "Direct"
+          end,
         relay_said: relay_said,
         lit: "bg-brand-moss dark:bg-brand-moss-bright",
         relay_line:
@@ -966,7 +666,11 @@ defmodule LoopyardWeb.RemoteLive do
           "mt-major h-0.5 min-w-4 flex-1 rounded-full",
           if(@through?, do: @lit, else: "bg-black/10 dark:bg-white/15")
         ]}></span>
-        <.place label="The relay" sub={@relay} on={@through?}>
+        <.place
+          label={if @promise, do: "Loopyard", else: "The relay"}
+          sub={if @promise, do: "carries it", else: @relay}
+          on={@through?}
+        >
           <circle cx="20" cy="20" r="12" />
           <path d="M8 20h24M20 8c4 3.5 4 20.5 0 24M20 8c-4 3.5-4 20.5 0 24" />
         </.place>

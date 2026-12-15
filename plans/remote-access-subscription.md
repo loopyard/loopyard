@@ -1,76 +1,89 @@
-# Paying for remote access (decided 2026-12-11, five servers 2026-12-14)
+# Paying for remote access (decided 2026-12-11, per person 2026-12-14)
 
-A place on Loopyard's relay is an App Store subscription: monthly or
-yearly, a week free for someone new, one subscription for one Loopyard
-server. Bought in the app; a browser says so and offers Launch the app.
+Remote access is each person's own: an App Store subscription, monthly or
+yearly, a week free for someone new, that lets the person who bought it
+(their Apple Account) reach this Loopyard from other networks on all their
+devices, and covers them on their other Loopyard servers too (the shop
+decides how many; the page promises no number). Everyone else on a server
+subscribes for themselves. Bought in the app; a browser says so and offers
+Launch the app. The App Store calls it "Server Pack"; the page's own words
+are remote access, working from anywhere.
 
-One Apple Account can pay for up to five servers. Apple allows one active
-subscription per group, so there are five groups ("slots"), each with a
-monthly and a yearly product:
+One product pair, one subscription group: `ai.loopyard.app.remote.monthly`,
+`ai.loopyard.app.remote.yearly` (`Loopyard.Remote.Shop.products/0`). No
+slots, no moving a subscription between servers, no purchase token.
 
-| slot | products |
+## Who does what, one job each
+
+| Part | Job |
 |---|---|
-| 1 | `ai.loopyard.app.remote.monthly`, `ai.loopyard.app.remote.yearly` |
-| 2 to 5 | `ai.loopyard.app.remoteN.monthly`, `ai.loopyard.app.remoteN.yearly` |
+| The app (Hyperkit `shellPurchases`) | the App Store: products in its own words, the purchase sheet, the customer's current subscriptions as Apple signed them. |
+| `Subscribe` hook (app.js) | a bridge only: says whether there is a store and what it sells, hands on every receipt on opening, after buying, restoring or managing, and when the store says something changed. |
+| `LoopyardWeb.RemoteStore` | the hook's events for both pages: receipts go to the shop as the signed-in person's. |
+| `Loopyard.Remote.Shop` | the shop's client: hands receipts and the pin to loopyard.ai, keeps what it said. |
+| `Loopyard.Remote.Paid` | until when each person (by id) is paid, from the shop's answer only. Settings `remote_paid`. |
+| `LoopyardWeb.RemoteGate` | who may use this Loopyard through the relay: `covered?/1`, the plug, the on_mount; the ports' door asks it. |
+| `LoopyardWeb.RemoteLive` (`/remote`) | the connection: off, on with its address, or not on yet for want of a subscription; one action, Turn on remote access. Each person's own state under "Your remote access". |
+| `LoopyardWeb.RemoteSubscriptionLive` (`/remote/subscription`) | the page that sells it: headline, plans and Subscribe above the fold, then what you get, the drawing, the small print, Restore. |
+| The shop (loopyard.ai, private) | all commerce: checks Apple's signature, decides who and which servers are covered, hears renewals from Apple, tells the relay. |
+| The relay (private) | entitlements only. No commerce. |
 
-`Loopyard.Remote.slots/0` owns that list (`products/0`, `slot/1` read it).
-More than five is arranged by writing to support@loopyard.ai.
+## The shop's contract
 
-Who does what:
-
-| Part | Knows |
-|---|---|
-| The app (Hyperkit `shellPurchases`) | the App Store: products in its own words, the purchase sheet, the customer's current subscriptions as Apple signed them. No product ids, nothing about Loopyard. |
-| This server (`Loopyard.Remote.subscribed/2`, the `Subscribe` hook, `RemoteLive`) | the product ids, and the token a purchase carries for this server. It hands the shop every receipt and shows what the shop said. It judges nothing. |
-| The shop (loopyard.ai, `/commerce/apple/*`, private repo) | all commerce: checks Apple's signature, decides which subscription pays for which server, hears renewals and refunds from Apple, and tells the relay. No database yet. |
-| The relay (private repo) | entitlements only: "this pin has a place until T". No commerce. |
-
-The exchange, whenever an owner has Remote access open in the app (on
-opening, after buying, restoring or managing, and when the store says
-something changed):
-
-    POST <shop>/commerce/apple/receipts
-    {"pin": "<this server's pin>", "receipts": ["<JWS>", …], "move": "<product id>"}
-
-`receipts` are all the customer's current subscriptions among the ten ids.
-`move` is only sent when the owner chose to take a subscription from the
-server it pays for. The answer:
-
-    200 {"place": {"product", "until"} | null,
-         "subscriptions": [{"product", "state": "here" | "free" | "elsewhere" | "ended" | "refused",
-                            "until", "reason"}]}
+    POST <shop>/commerce/apple/receipts  {"pin": "<this server's pin>", "receipts": ["<JWS>", …]}
+    200 {"place": {"product": id | null, "until": ms, "for": "everyone" | "subscriber"} | null,
+         "reason": sentence | null}
     422, 429 {"error": "<sentence>"}
 
-The shop binds a subscription to the pin when one already pays for it,
-when `move` names one paying for another server, or when one is free and
-was bought for this server. "Bought for this server" is Apple's
-appAccountToken: the page passes `account` to `buy`, a UUID made from the
-pin (`Loopyard.Remote.account/1`: sha256 of `"loopyard remote access|" <>
-pin`, first 16 bytes, version 4 and variant bits set). The shop makes the
-same one.
+`receipts` are the person's current subscriptions among the two ids (may
+be empty). `for: subscriber` is that person's own subscription covering
+them here: kept on them (`Paid`). `for: everyone` is a place the operator
+gave the server (the owner's own servers have these): everyone on it is
+covered. `place: null` with a receipt: the shop's `reason` is shown calmly
+with Manage. The server's half of the last answer is kept as
+`remote_place` (`%{product, until, for}`, or `false` for "answered, no
+place"); receipts are never kept.
 
-What the page shows, from that answer: the place this server has and until
-when, with Manage (the system's page) when this Apple Account pays for it;
-otherwise the next free slot's two products in the App Store's words; the
-subscriptions paying for other servers, each with "Use it for this server
-instead" behind a confirmation; "all five in use" with the address to write
-to; the shop's sentence for refused and ended ones, and when it could not
-be reached or asked to slow down.
+## The gate
 
-Kept in settings: only `remote_place` (`%{product, until}`, from the last
-answer), so a browser and the next visit can say the server is paid for.
-Receipts are never kept. The old `remote_receipt` key is no longer read.
+Through the relay (`LoopyardWeb.Remote.relayed?`), a signed-in person who
+is not covered is taken to `/remote/subscription` from every page (the
+plug after the front door, an on_mount in the `:app` live session, so live
+navigation too) and refused at forwarded ports (`Ports.Door.admit?/2`, a
+402 page with the way to the subscription). Covered means: the server has
+never heard from the shop (fails open in that one case only), or its
+place is for everyone, or the person's own paid-until is less than three
+days gone (a renewal not heard of yet). Direct access is never gated, and
+the owner is not special.
 
-Rules the owner set: the relay holds no commerce; a place lasts the paid
-period plus 15 days; a refund ends it at once; prices are never written in
-this repository (the page shows the App Store's own words).
+Still reachable uncovered through the relay: everything outside the front
+door (`/welcome`, `/join/…`, `/watch/…`, static files), and
+`/remote/subscription`, `/signout`, `/hello`, `/devices/new`,
+`/people/devices/new`, `/app/arrived/…`, `/probe`.
+
+Paid-until is refreshed whenever the person's app opens Remote access or
+the subscription page (the hook hands their receipts on mount), which is
+where the gate sends an uncovered person.
+
+## The flow
+
+Remote access, off: Turn on remote access. On Loopyard's relay with no
+place, the relay says "not let in" and the page goes on to
+`/remote/subscription`. Back returns to Remote access, which then says
+"Remote access is not on yet" with the same action (a link to the
+subscription page) and Leave it off. Subscribe opens the system's sheet
+("Subscribe in the App Store to finish."); the receipt goes to the shop
+("Subscribed. Turning on remote access…"); given a place the page turns
+remote access on if it was off (an owner only) and goes back to Remote
+access, now on with its address and "Paid until …" with Manage.
+
+Rules the owner set: the relay holds no commerce; a refund ends it at
+once; prices are never written in this repository (the page shows the App
+Store's own words); the purchase is above the fold on a phone.
 
 Still open:
 
-- **Signing in at loopyard.ai** with a list of your servers: wanted, with
-  Stripe, later. That is when the shop gets a database.
-- **Renewals reach the relay from Apple**, not from this server. The page
-  also hands the shop every receipt whenever an owner opens Remote access
-  in the app.
-- Hand-granted servers (`mix relay.grant`) stay let in without paying; the
-  page offers nothing to buy while the relay lets a server in.
+- **Signing in at loopyard.ai** with a list of your servers: later, with
+  Stripe. That is when the shop gets a database.
+- Hand-granted servers (`mix relay.grant`) are let in by the relay; the
+  shop should answer `for: everyone` for them, or their people are gated.
