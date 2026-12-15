@@ -24,7 +24,7 @@ defmodule LoopyardWeb.TroubleHTML do
       />
 
       <dl
-        :if={@app?}
+        :if={@app}
         id="trouble-app"
         class="mt-mid space-y-near rounded-xl p-mid text-body ring-1 ring-black/10 dark:ring-white/15"
       >
@@ -44,7 +44,7 @@ defmodule LoopyardWeb.TroubleHTML do
 
       <%!-- The one case the facts above explain by themselves. --%>
       <Flow.problem
-        :if={@app? and @allowed? and !@pass? and !@signed_in?}
+        :if={@app and @allowed? and !@pass? and !@signed_in?}
         id="trouble-lost"
         title="This app lost its saved sign-in"
         class="mt-major"
@@ -70,7 +70,7 @@ defmodule LoopyardWeb.TroubleHTML do
             You're reading this, so it does, at {@host}.
           </Flow.step>
           <Flow.step n={3} now={now(assigns)} title="It's your Loopyard">
-            <%= if @app? do %>
+            <%= if @app do %>
               The app checked this already: it only opens a Loopyard whose key it knows. The key ends …{@key_tail}; <strong class="font-semibold">Add a device</strong>, on the computer Loopyard runs on, shows the same.
             <% else %>
               A browser can't check this by itself, and a page can say anything, so compare at the source: on the computer Loopyard runs on,
@@ -82,12 +82,12 @@ defmodule LoopyardWeb.TroubleHTML do
             Go back, press Connect, and allow it from a device that's signed in.
           </Flow.step>
         </Flow.steps>
-        <p :if={@app?} class={["pt-major text-body", quiet_class()]}>
+        <p :if={@app} class={["pt-major text-body", quiet_class()]}>
           If this page won't load at all, the app's <strong class="font-semibold">Check connection</strong>, beside this Loopyard in the list of servers, tries each of its addresses in turn and says where it stops.
         </p>
       </section>
 
-      <section :if={@app?} id="trouble-ways" class="pt-apart">
+      <section :if={@app} id="trouble-ways" class="pt-apart">
         <h2 class="text-lead font-semibold">Try another way</h2>
         <p class={["pt-minor text-body", quiet_class()]}>
           Directly works on the same network as the computer Loopyard runs on. The relay works from anywhere, once remote access is on. Trying one doesn't change how the app connects next time.
@@ -130,6 +130,6 @@ defmodule LoopyardWeb.TroubleHTML do
   # The step it stops at. Reading this page proves the first two; in the
   # app, which refuses any other key before sending anything, the third.
   defp now(%{signed_in?: true}), do: 5
-  defp now(%{app?: true, secure?: true}), do: 4
+  defp now(%{app: true, secure?: true}), do: 4
   defp now(_assigns), do: 3
 end

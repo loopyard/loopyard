@@ -26,7 +26,7 @@ defmodule LoopyardWeb.TroubleController do
       secure?: conn.scheme == :https,
       key_tail: Loopyard.ServerKey.tail(),
       signed_in?: People.authenticate(get_session(conn, "device")) != nil,
-      app?: app?,
+      app: app?,
       allowed?: app? and People.allowed_install?(install),
       pass?: Enum.any?(Map.keys(conn.cookies), &String.contains?(&1, "loopyard_pass")),
       relay?: Loopyard.Remote.origin() != nil,

@@ -40,7 +40,7 @@ defmodule LoopyardWeb.AgentsLive do
      # A browser starts on the agents, as the app's sidebar is (on a phone
      # the column is the whole page); Home is `/home`, one step in from
      # their top. The app keeps Home as its start, with its own switcher.
-     |> assign(app?: LoopyardWeb.Shell.app?(socket))
+     |> assign(app: LoopyardWeb.Shell.app?(socket))
      |> assign(
        page_title: if(socket.assigns.live_action == :new, do: "New agent", else: loopyard_name()),
        people: LoopyardWeb.Presence.people()
@@ -510,11 +510,11 @@ defmodule LoopyardWeb.AgentsLive do
       flash={@flash}
       title={loopyard_name()}
       display
-      home={@app? or @live_action != :home}
-      list_first={not @app? and @live_action == :index}
+      home={@app or @live_action != :home}
+      list_first={not @app and @live_action == :index}
       settings
-      back={if not @app? and @live_action == :home, do: "/"}
-      back_label={if not @app? and @live_action == :home, do: "Agents"}
+      back={if not @app and @live_action == :home, do: "/"}
+      back_label={if not @app and @live_action == :home, do: "Agents"}
       add={
         # Beside the app's sidebar a new agent is in the toolbar over that
         # column (`RailLive`): a second plus at the window's far end said
@@ -566,7 +566,7 @@ defmodule LoopyardWeb.AgentsLive do
         />
         <.home_agents :if={@accounts != []} fleet={@fleet} people={@people} me={assigns[:person]} />
         <.home_machines :if={@accounts != [] and length(@fleet.machines) > 1} fleet={@fleet} />
-        <.home_apps :if={!@app?} />
+        <.home_apps :if={!@app} />
         <.home_reach
           remote={@remote}
           through?={@through?}

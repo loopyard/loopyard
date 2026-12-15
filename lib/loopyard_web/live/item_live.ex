@@ -50,6 +50,10 @@ defmodule LoopyardWeb.ItemLive do
     end
   end
 
+  # Its agent was archived: nothing here is of anything now.
+  def handle_info({:agent_archived, _id}, socket),
+    do: {:noreply, LoopyardWeb.Shell.done(socket)}
+
   def handle_info(_other, socket), do: {:noreply, socket}
 
   defp named(%{kind: :tool} = item),
@@ -64,11 +68,10 @@ defmodule LoopyardWeb.ItemLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <%!-- A window of its own, like a turn's (a sheet on a phone or an
-    iPad): no column beside it. A browser's tab has the way back. --%>
-    <.focus
-      present={@app && "sheet"}
-      back={!@app && ~p"/agents/#{@id}"}
+    <%!-- One thing from the conversation alone (`window`). --%>
+    <.window
+      app={@app}
+      back={~p"/agents/#{@id}"}
       back_label={@agent.name}
       title={named(@item)}
       facts={@agent.name}
@@ -90,7 +93,7 @@ defmodule LoopyardWeb.ItemLive do
       <div id="item" data-kind={@item.kind}>
         <.item item={@item} base={~p"/agents/#{@id}"} accounts={@accounts} />
       </div>
-    </.focus>
+    </.window>
     """
   end
 end

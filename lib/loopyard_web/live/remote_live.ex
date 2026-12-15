@@ -33,7 +33,7 @@ defmodule LoopyardWeb.RemoteLive do
      socket
      |> assign(page_title: "Remote access", error: nil, form: nil)
      |> assign(owner?: People.owner?(socket.assigns.person))
-     |> assign(app?: LoopyardWeb.Shell.app?(socket))
+     |> assign(app: LoopyardWeb.Shell.app?(socket))
      # The store's half (the `Subscribe` hook): whether there is one, what
      # it sells, the customer's receipts, and what the shop said of them.
      |> RemoteStore.init()
@@ -279,8 +279,8 @@ defmodule LoopyardWeb.RemoteLive do
     >
       <:sub>
         Reach {@name} from your phone, tablet or Mac when you are away from its network, in the
-        <span :if={@app?}>Loopyard app</span><.text_link
-          :if={!@app?}
+        <span :if={@app}>Loopyard app</span><.text_link
+          :if={!@app}
           href="/app?at=/remote"
           id="remote-get-app"
         >Loopyard app</.text_link>.
@@ -395,7 +395,7 @@ defmodule LoopyardWeb.RemoteLive do
         <%!-- In the app, which way this device takes: by itself, only ever
         direct, or always the relay. An app that does not say it knows of
         the choice is not offered it. --%>
-        <section :if={@stage == :on and @app? and @route != nil} id="remote-route">
+        <section :if={@stage == :on and @app and @route != nil} id="remote-route">
           <h2 class="pb-mid text-lead font-semibold">This device connects</h2>
           <div
             role="group"
