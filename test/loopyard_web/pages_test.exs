@@ -514,7 +514,7 @@ defmodule LoopyardWeb.PagesTest do
     rail = find_live_child(column, "rail")
 
     assert render(rail) =~ "Idle" and
-             has_element?(rail, "#rail-order-open", "By status")
+             has_element?(rail, "#rail-sort-open", "Status")
 
     # A row says whose it is, for files dropped on it (app.js takes them there).
     assert has_element?(rail, ~s|a[href="/agents/#{other.id}"][data-drop-agent="#{other.id}"]|)
@@ -522,8 +522,9 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(rail, ~s|a[title^="New agent"]:not(#new-agent):not(#rail-new-agent)|)
     rail |> element(~s|button[phx-click="group_by"][phx-value-by="group"]|) |> render_click()
     assert has_element?(rail, ~s|button[phx-value-by="group"][aria-checked="true"]|, "Group")
-    # Grouped, the rows are still sorted as chosen: both are said.
-    assert has_element?(rail, "#rail-order-open", "By status")
+    # Grouped, the rows are still sorted as chosen: each says its own.
+    assert has_element?(rail, "#rail-group-open", "Group")
+    assert has_element?(rail, "#rail-sort-open", "Status")
     assert has_element?(rail, ~s|a[title^="New agent"]:not(#new-agent):not(#rail-new-agent)|)
     {:ok, again, _html} = live(conn, "/agents")
 

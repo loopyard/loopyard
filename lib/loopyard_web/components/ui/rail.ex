@@ -250,17 +250,17 @@ defmodule LoopyardWeb.UI.Rail do
   attr :group, :string, required: true, doc: "what they are under: none, group, machine, account"
 
   @doc """
-  How the agents are listed, said as a heading that can be pressed, and
-  changed in what it opens (a menu on a screen with room, a sheet on a
-  phone): what the rows are sorted by, and what they are grouped under, two
-  choices apart. Grouped or not, the rows keep their order.
+  How the agents are listed, as two things to press, side by side: what the
+  rows are sorted by, and what they are grouped under. Each says its own
+  choice and opens its own short menu (a sheet on a phone), so neither is
+  read as part of the other. Grouped or not, the rows keep their order.
   """
   def rail_order(assigns) do
     assigns =
       assign(assigns,
         sorts: [{"status", "Status"}, {"name", "Name"}],
         groups: [
-          {"none", "No groups"},
+          {"none", "None"},
           {"group", "Group"},
           {"machine", "Machine"},
           {"account", "Account"}
@@ -268,46 +268,47 @@ defmodule LoopyardWeb.UI.Rail do
       )
 
     ~H"""
+    <div class="flex min-w-0 items-center gap-mid">
+      <.order_menu id="rail-sort" word="Sort" event="sort_by" value={@sort} options={@sorts} />
+      <.order_menu id="rail-group" word="Group" event="group_by" value={@group} options={@groups} />
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :word, :string, required: true, doc: "what is chosen: Sort, Group"
+  attr :event, :string, required: true
+  attr :value, :string, required: true
+  attr :options, :list, required: true, doc: "`{value, label}`, in order"
+
+  # One of the two: the word for what it chooses, quiet, then the choice in
+  # force, and the menu of its choices under it.
+  defp order_menu(assigns) do
+    ~H"""
     <button
       type="button"
-      id="rail-order-open"
-      popovertarget="rail-order"
+      id={@id <> "-open"}
+      popovertarget={@id}
       aria-haspopup="menu"
-      style="anchor-name: --rail-order"
-      title="How the agents are listed"
+      style={"anchor-name: --#{@id}"}
+      title={@word <> " by"}
       class={[
-        "focus-ring -ml-near flex min-h-11 max-w-full items-center gap-minor rounded-lg px-near text-meta font-semibold md:min-h-9",
+        "focus-ring -mx-near flex min-h-11 min-w-0 items-center gap-minor rounded-lg px-near text-meta md:min-h-9",
         hover_class()
       ]}
     >
-      <span class="truncate">
-        By {String.downcase(label_of(@sorts, @sort))}
-        <span :if={@group != "none"} class={quiet_class()}>
-          · {String.downcase(label_of(@groups, @group))}s
-        </span>
-      </span>
+      <span class={["flex-none", quiet_class()]}>{@word}</span>
+      <span class="truncate font-semibold">{label_of(@options, @value)}</span>
       <.line_icon name={:down} class={["h-3.5 w-3.5 flex-none", quiet_class()]} weight="2" />
     </button>
-    <LoopyardWeb.UI.Panel.panel_popover id="rail-order" start>
-      <LoopyardWeb.UI.Panel.menu_group label="Sort by">
+    <LoopyardWeb.UI.Panel.panel_popover id={@id} start>
+      <LoopyardWeb.UI.Panel.menu_group label={@word <> " by"}>
         <LoopyardWeb.UI.Panel.menu_choice
-          :for={{value, label} <- @sorts}
-          on={@sort == value}
-          phx-click="sort_by"
+          :for={{value, label} <- @options}
+          on={@value == value}
+          phx-click={@event}
           phx-value-by={value}
-          popovertarget="rail-order"
-          popovertargetaction="hide"
-        >
-          {label}
-        </LoopyardWeb.UI.Panel.menu_choice>
-      </LoopyardWeb.UI.Panel.menu_group>
-      <LoopyardWeb.UI.Panel.menu_group label="Group by">
-        <LoopyardWeb.UI.Panel.menu_choice
-          :for={{value, label} <- @groups}
-          on={@group == value}
-          phx-click="group_by"
-          phx-value-by={value}
-          popovertarget="rail-order"
+          popovertarget={@id}
           popovertargetaction="hide"
         >
           {label}
