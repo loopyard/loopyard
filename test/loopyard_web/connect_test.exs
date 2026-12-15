@@ -168,8 +168,8 @@ defmodule LoopyardWeb.ConnectTest do
     # Said where they are looking, with its code, leading to where it is allowed.
     assert has_element?(
              rail,
-             ~s|a#rail-asking-#{digits}[href="/devices/new"]|,
-             "is asking to connect"
+             ~s|a#rail-asking-#{digits}[href="/devices/asking"]|,
+             "iPhone is asking to connect"
            )
 
     assert render(rail) =~ shown
@@ -178,13 +178,22 @@ defmodule LoopyardWeb.ConnectTest do
     {:ok, later, _html} = live(conn(), "/ports")
     assert has_element?(find_live_child(later, "rail"), "#rail-asking-#{digits}")
 
-    # Allowed: it stops being said, with nothing to press.
-    {:ok, add, _html} = live(conn(), "/devices/new")
+    # Where it leads is that device alone: what it is, its code, and Allow.
+    {:ok, asking, _html} = live(conn(), "/devices/asking")
+    assert has_element?(asking, ~s(#asking-0-digits[aria-label="Code #{shown}"]))
+    assert has_element?(asking, "#asking-0", "Loopyard app on iPhone")
     Process.sleep(120)
-    add |> element("#asking-0-allow") |> render_click()
+    asking |> element("#asking-0-allow") |> render_click()
+    assert has_element?(asking, "#asking-done", "is signed in")
     assert render(waiting) =~ ~s(id="welcome-paired")
     send(rail.pid, :asking)
     refute has_element?(rail, "#rail-asking-#{digits}")
+  end
+
+  test "with nothing asking, the page of what is asking says so and how a device gets there" do
+    {:ok, view, _html} = live(conn(), "/devices/asking")
+    assert has_element?(view, "#asking-none", "No device is asking")
+    refute has_element?(view, "#asking")
   end
 
   test "a new Loopyard's home page leads to Add a device" do

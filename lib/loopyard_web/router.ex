@@ -141,6 +141,7 @@ defmodule LoopyardWeb.Router do
       live "/people", PeopleLive, :index
       live "/devices", DevicesLive, :index
       live "/devices/new", AddDeviceLive, :new
+      live "/devices/asking", AskingLive, :index
       live "/devices/:id", DeviceLive, :show
       live "/people/devices/new", AddDeviceLive, :new
       live "/people/:id", PersonLive, :show
