@@ -2225,6 +2225,19 @@ defmodule LoopyardWeb.AgentLive do
             at={@at}
           />
         </div>
+        <%!-- The way to be rid of the agent, at the end of its settings where
+        it is looked for, apart from the rows and asked about before it is
+        done. (It is on the process's page too.) --%>
+        <div class="pt-major">
+          <.button
+            id={"archive-" <> @at}
+            kind={:danger}
+            phx-click="archive"
+            data-confirm={"Archive #{@agent.name}? Its process is stopped and it leaves the list."}
+          >
+            Archive agent
+          </.button>
+        </div>
       </.section>
 
       <%!-- Last, because it comes and goes: nothing under it to push about. --%>

@@ -940,6 +940,15 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "50%")
   end
 
+  test "an agent is archived from the end of its own settings", %{conn: conn} = ctx do
+    {agent, view, _html} = open_agent(conn, ctx)
+
+    assert has_element?(view, "#archive-panel[data-confirm]", "Archive agent")
+    view |> element("#archive-panel") |> render_click()
+    assert_redirect(view, "/")
+    assert Agents.get(agent.id).archived
+  end
+
   test "a run of steps is one line that opens the turn it is in", %{conn: conn} = ctx do
     {agent, view, _html} = open_agent(conn, ctx)
     say(view, "shot please")
