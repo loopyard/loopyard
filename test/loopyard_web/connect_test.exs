@@ -145,6 +145,48 @@ defmodule LoopyardWeb.ConnectTest do
     assert render(waiting) =~ ~s(id="welcome-paired")
   end
 
+  test "a device asking to be let in is said at the top of the column on every signed-in page, while it waits" do
+    listening_on_network()
+
+    # Someone signed in, on a page that has nothing to do with devices.
+    {:ok, page, _html} = live(conn(), "/machines")
+    rail = find_live_child(page, "rail")
+    refute render(rail) =~ "is asking to connect"
+
+    app =
+      Plug.Conn.put_req_header(
+        build_conn(),
+        "user-agent",
+        "Mozilla/5.0 (iPhone) LoopyardShell/133"
+      )
+
+    {:ok, waiting, _html} = live(app, "/welcome")
+    html = waiting |> element("#welcome-start") |> render_click()
+    [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, html)
+    digits = String.replace(shown, " ", "")
+
+    # Said where they are looking, with its code, leading to where it is allowed.
+    assert has_element?(
+             rail,
+             ~s|a#rail-asking-#{digits}[href="/devices/new"]|,
+             "is asking to connect"
+           )
+
+    assert render(rail) =~ shown
+
+    # A page opened after it asked says it too.
+    {:ok, later, _html} = live(conn(), "/ports")
+    assert has_element?(find_live_child(later, "rail"), "#rail-asking-#{digits}")
+
+    # Allowed: it stops being said, with nothing to press.
+    {:ok, add, _html} = live(conn(), "/devices/new")
+    Process.sleep(120)
+    add |> element("#asking-0-allow") |> render_click()
+    assert render(waiting) =~ ~s(id="welcome-paired")
+    send(rail.pid, :asking)
+    refute has_element?(rail, "#rail-asking-#{digits}")
+  end
+
   test "a new Loopyard's home page leads to Add a device" do
     # Someone new, so with the one device: the card is for exactly them.
     one = Loopyard.TestSession.conn(build_conn(), "Solo #{System.unique_integer([:positive])}")

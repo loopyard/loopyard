@@ -24,6 +24,10 @@ defmodule LoopyardWeb.RailLive do
       Presence.subscribe()
       Loopyard.Vitals.subscribe()
       if me, do: Presence.here(me, session["current"])
+      # A device asking to be let in is said here, on every page of
+      # everyone signed in: nobody has to know where to look for it.
+      Loopyard.subscribe(LoopyardWeb.Asking.topic())
+      if me, do: Loopyard.subscribe(LoopyardWeb.Asking.topic(me))
     end
 
     {:ok,
@@ -32,7 +36,26 @@ defmodule LoopyardWeb.RailLive do
      |> assign(home: session["home"] || "/")
      |> assign(switcher: session["switcher"] == true, pane: false)
      |> assign(people: Presence.people(), order: order(me))
+     |> asking()
      |> refresh(), layout: false}
+  end
+
+  # The devices waiting to be let in, as they are now (`Loopyard.Pairing`):
+  # read again whenever one asks or goes, and every few seconds while any
+  # waits, since a code that runs out is told only to its own page.
+  defp asking(socket) do
+    waiting =
+      if connected?(socket) do
+        for {digits, info, pid} <- Loopyard.Pairing.from_app(socket.assigns.me) do
+          if pid, do: Process.monitor(pid)
+          %{digits: digits, name: info[:name] || "A device", relayed: info[:ip] == "relay"}
+        end
+      else
+        []
+      end
+
+    if waiting != [] and connected?(socket), do: Process.send_after(self(), :asking, 5_000)
+    assign(socket, asking: waiting)
   end
 
   defp refresh(socket) do
@@ -180,6 +203,11 @@ defmodule LoopyardWeb.RailLive do
 
   def handle_info({:vitals, _id}, socket), do: {:noreply, machine(socket)}
 
+  def handle_info({:asking, _digits, _info, _pid}, socket), do: {:noreply, asking(socket)}
+  def handle_info(:asking, socket), do: {:noreply, asking(socket)}
+  def handle_info({:asking_ready, _digits, _mark}, socket), do: {:noreply, socket}
+  def handle_info({:DOWN, _ref, :process, _pid, _why}, socket), do: {:noreply, asking(socket)}
+
   def handle_info(_changed, socket), do: {:noreply, refresh(socket)}
 
   # The order the rows are in moves at once, then rests a few seconds
@@ -267,6 +295,7 @@ defmodule LoopyardWeb.RailLive do
         to={@home}
         beside={@current != nil and not @pane}
       />
+      <.rail_asking :for={device <- @asking} device={device} />
       <.rail_head switcher={@switcher}>
         <.rail_order sort={elem(@order, 0)} group={elem(@order, 1)} />
       </.rail_head>

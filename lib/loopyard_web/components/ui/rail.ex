@@ -74,6 +74,43 @@ defmodule LoopyardWeb.UI.Rail do
     """
   end
 
+  attr :device, :map,
+    required: true,
+    doc: "`%{digits:, name:, relayed:}`: one waiting to be let in"
+
+  @doc """
+  A device asking to be let in, said at the top of the column on every
+  page of everyone signed in, for as long as it waits: the one thing here
+  that is not about an agent, and coloured for it. It leads to Add a
+  device, where what is asking and its code are shown in full before
+  anything is allowed; the code is said here too, so the two screens can
+  be matched at a glance.
+  """
+  def rail_asking(assigns) do
+    ~H"""
+    <.link
+      id={"rail-asking-" <> @device.digits}
+      navigate="/devices/new"
+      data-shell="push"
+      class="focus-ring tap-target mt-near flex min-h-14 items-center gap-mid rounded-lg bg-brand-flame/10 px-mid py-near ring-1 ring-brand-flame/30 hover:bg-brand-flame/15"
+    >
+      <.line_icon name={:phone} class={["size-5 flex-none", tone_class(:ask)]} />
+      <span class="min-w-0 flex-1">
+        <span class="block truncate text-body font-semibold leading-5">
+          {@device.name} is asking to connect
+        </span>
+        <span class={["block truncate text-meta leading-4", quiet_class()]}>
+          Shows {spaced(@device.digits)}{if @device.relayed, do: " · through the relay"}. Check it and allow it
+        </span>
+      </span>
+      <.line_icon name={:back} class="size-4 flex-none rotate-180 opacity-50" />
+    </.link>
+    """
+  end
+
+  defp spaced(<<a::binary-size(3), b::binary>>), do: a <> " " <> b
+  defp spaced(digits), do: digits
+
   attr :statuses, :map, required: true, doc: "every agent's status, by id"
   attr :on, :boolean, default: false, doc: "the page is the overview, or a page under it"
   attr :beside, :boolean, default: false, doc: "beside an agent: the server replaces it"
