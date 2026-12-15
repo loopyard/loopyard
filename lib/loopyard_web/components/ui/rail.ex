@@ -427,7 +427,7 @@ defmodule LoopyardWeb.UI.Rail do
             status={@statuses[agent.id] || %{}}
             on={agent.id == @current}
             beside={@beside}
-            tag={@tags && Map.get(agent, :group)}
+            tag={if @tags, do: Map.get(agent, :group)}
           />
         </li>
       </ul>
@@ -458,7 +458,7 @@ defmodule LoopyardWeb.UI.Rail do
   attr :on, :boolean, default: false, doc: "the page is about this agent"
 
   attr :beside, :boolean, default: false, doc: "beside an agent: a row replaces it"
-  attr :tag, :string, default: nil, doc: "its group, said after its name where no heading does"
+  attr :tag, :any, default: nil, doc: "its group, said after its name where no heading does"
 
   @doc "An agent as a row that leads to it: its mark, its name, what it is doing."
   def agent_row(assigns) do
@@ -489,7 +489,7 @@ defmodule LoopyardWeb.UI.Rail do
           two agents named alike are told apart by it. Quiet, and the first
           to give way when the line is short. --%>
           <span
-            :if={@tag not in [nil, ""]}
+            :if={is_binary(@tag) and @tag != ""}
             data-row-group
             class={["max-w-24 flex-none truncate", quiet_class()]}
           >

@@ -75,6 +75,9 @@ defmodule LoopyardWeb.RailOrderTest do
       )
 
     assert html =~ ~r/<h2[^>]*>Ops<\/h2>/
+    # Under its group's heading a row does not say its group again, nor "false".
+    refute html =~ "data-row-group"
+    refute html =~ "false"
   end
 
   test "sorting and grouping are two choices: grouped, the rows keep the order chosen" do
