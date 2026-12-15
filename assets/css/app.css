@@ -240,6 +240,10 @@ html:has(.h-page) { overflow: hidden; }
 html.app { --bar: 0px; }
 /* What only a browser is offered (the way into the app): not drawn in the app. */
 html.app .browser-only { display: none; }
+/* The app's sidebar has a new agent in the toolbar over it, drawn by the
+   app from the page's own header (Hyperkit's `shell-pane-items`): the
+   column's own button would be a second one. */
+html.shell-pane-items .rail-add { display: none; }
 html.app .h-page { position: fixed; inset: 0; height: auto; }
 .pb-safe { padding-bottom: max(0.75rem, var(--safe-bottom), var(--bar)); }
 @media (min-width: 768px) {

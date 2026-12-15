@@ -821,6 +821,30 @@ defmodule LoopyardWeb.UI.Frame do
     """
   end
 
+  attr :to, :string, required: true
+  attr :label, :string, required: true
+
+  @doc """
+  A plus in the app's toolbar over a column that is a page of its own (the
+  sidebar): declared as a page's header is, nothing of it drawn here, and
+  pressed for the person by the app (Hyperkit's pane items). A browser, and
+  an app too old to draw it, see nothing, and keep the column's own button.
+  """
+  def pane_add(assigns) do
+    ~H"""
+    <header hidden data-shell-chrome="header">
+      <a
+        hidden
+        href={@to}
+        data-shell={add_shell(@to)}
+        data-shell-item="add"
+        data-shell-icon="plus"
+        data-shell-label={@label}
+      ></a>
+    </header>
+    """
+  end
+
   attr :column, :string, required: true, doc: "`rail` (its right edge) or `side` (its left)"
   attr :label, :string, required: true
 

@@ -39,7 +39,7 @@ defmodule LoopyardWeb.UI.Rail do
         title="New agent"
         data-shell="sheet"
         class={[
-          "focus-ring rail-tool mx-near mb-near flex h-10 items-center justify-center gap-near rounded-lg text-body font-medium transition-colors",
+          "focus-ring rail-tool rail-add mx-near mb-near flex h-10 items-center justify-center gap-near rounded-lg text-body font-medium transition-colors",
           surface_link_class()
         ]}
       >

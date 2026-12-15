@@ -515,7 +515,13 @@ defmodule LoopyardWeb.AgentsLive do
       settings
       back={if not @app? and @live_action == :home, do: "/"}
       back_label={if not @app? and @live_action == :home, do: "Agents"}
-      add={if @accounts == [], do: ~p"/accounts/new", else: ~p"/agents/new"}
+      add={
+        # Beside the app's sidebar a new agent is in the toolbar over that
+        # column (`RailLive`): a second plus at the window's far end said
+        # the same thing.
+        if assigns[:panes] != true,
+          do: if(@accounts == [], do: ~p"/accounts/new", else: ~p"/agents/new")
+      }
       add_label={if @accounts == [], do: "Add an account", else: "New agent"}
     >
       <:action>

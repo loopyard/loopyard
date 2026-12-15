@@ -246,6 +246,14 @@ defmodule LoopyardWeb.RailLive do
       phx-hook={if @switcher, do: "MainPane"}
       data-pane-page={@pane}
     >
+      <%!-- In the app's sidebar a new agent is the app's own button, in
+      the toolbar over the column (`Frame.pane_add`). The foot's
+      button goes then (`shell-pane-items` in app.css). --%>
+      <LoopyardWeb.UI.Frame.pane_add
+        :if={@pane}
+        to={if @accounts == [], do: "/accounts/new", else: "/agents/new"}
+        label={if @accounts == [], do: "Add an account", else: "New agent"}
+      />
       <%!-- You and the server up top, then the agents, always: how they
       are listed and a new one, then whoever needs a person first or the
       groups they were filed in. --%>
