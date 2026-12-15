@@ -141,7 +141,6 @@ defmodule LoopyardWeb.AccountLive do
       me={assigns[:person]}
       flash={@flash}
       title={@account.name}
-      hero
       back={~p"/inference"}
       back_label="Inference"
     >

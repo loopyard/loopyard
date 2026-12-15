@@ -292,7 +292,6 @@ defmodule LoopyardWeb.MachinesLive do
       me={assigns[:person]}
       flash={@flash}
       title={@m && @m.machine.name}
-      hero
       back={~p"/machines"}
       back_label="Machines"
     >

@@ -509,7 +509,6 @@ defmodule LoopyardWeb.AgentsLive do
       me={assigns[:person]}
       flash={@flash}
       title={loopyard_name()}
-      display
       home={@app or @live_action != :home}
       list_first={not @app and @live_action == :index}
       settings

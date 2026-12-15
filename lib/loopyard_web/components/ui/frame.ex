@@ -34,14 +34,6 @@ defmodule LoopyardWeb.UI.Frame do
 
   attr :title, :string, default: nil, doc: "the page's heading"
 
-  attr :hero, :boolean,
-    default: false,
-    doc: "the title is the name of the one thing the page is about"
-
-  attr :display, :boolean,
-    default: false,
-    doc: "the title is the page's identity, at the largest size: Home, named for this Loopyard"
-
   attr :back, :any, default: nil, doc: "the page this one is inside, for the ‹ above the title"
   attr :back_label, :string, default: nil, doc: "that page's name"
 
@@ -180,15 +172,14 @@ defmodule LoopyardWeb.UI.Frame do
                 <div class="flex flex-wrap items-center gap-x-mid gap-y-near">
                   <h1
                     data-shell-heading
-                    class={[
-                      "min-w-0 grow basis-1/2 break-words font-semibold",
-                      cond do
-                        @display -> "text-display tracking-tight"
-                        @hero -> "text-hero"
-                        true -> "text-title"
-                      end,
-                      @tabs && "md:hidden"
-                    ]}
+                    class={
+                      [
+                        # Every page's title is Home's size: one size for a
+                        # page's name, so no page has a small one under the bar.
+                        "min-w-0 grow basis-1/2 break-words font-semibold text-display tracking-tight",
+                        @tabs && "md:hidden"
+                      ]
+                    }
                   >
                     {@title}
                   </h1>
