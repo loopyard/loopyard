@@ -1198,12 +1198,23 @@ defmodule LoopyardWeb.AgentLive do
                 class="flex flex-wrap gap-near px-minor pb-minor pt-minor"
               >
                 <%!-- From the Attach sheet, waiting for this message. --%>
-                <div :for={file <- @attached} class="relative min-w-0 max-w-full" data-attachment>
+                <%!-- Each has an id of its own: without one the page reused a
+                file's box for the next file when one was taken off, and the
+                ✕'s own hiding (below) stayed on it, so a file still attached
+                was not shown, could not be taken off, and came back with every
+                reload. --%>
+                <div
+                  :for={file <- @attached}
+                  id={"attached-" <> file.ref}
+                  class="relative min-w-0 max-w-full"
+                  data-attachment
+                >
                   <.file_chip name={file.name} />
                   <.unattach event="drop_attached" ref={file.ref} name={file.name} />
                 </div>
                 <div
                   :for={entry <- @uploads.files.entries}
+                  id={"file-" <> entry.ref}
                   class="relative min-w-0 max-w-full"
                   data-upload-entry
                   data-attachment
