@@ -276,7 +276,7 @@ defmodule LoopyardWeb.UI.Rail do
         phx-value-by={@next}
         title={"Sorted by #{@sort}. Press to sort by #{@next}."}
         class={[
-          "focus-ring -ml-near flex h-9 min-w-0 items-center gap-minor rounded-lg px-near text-body font-medium",
+          "focus-ring rail-tool -ml-near flex h-9 min-w-0 items-center gap-minor rounded-lg px-near text-body font-medium",
           hover_class(),
           quiet_class()
         ]}
@@ -298,7 +298,7 @@ defmodule LoopyardWeb.UI.Rail do
             if @group == by, do: "Grouped by #{word}. Press to ungroup.", else: "Group by #{word}"
           }
           class={[
-            "focus-ring inline-flex h-9 w-9 flex-none items-center justify-center rounded-lg",
+            "focus-ring rail-tool rail-square inline-flex h-9 w-9 flex-none items-center justify-center rounded-lg",
             hover_class(),
             if(@group == by, do: [inset_class(), tone_class(:live)], else: quiet_class())
           ]}
@@ -324,7 +324,7 @@ defmodule LoopyardWeb.UI.Rail do
   def rail_head(assigns) do
     ~H"""
     <div class={[
-      "mb-minor mt-major flex h-9 flex-none items-center pl-mid pr-minor"
+      "rail-tool mb-minor mt-major flex h-9 flex-none items-center pl-mid pr-minor"
     ]}>
       <div class="min-w-0 flex-1">{render_slot(@inner_block)}</div>
       <.link
@@ -334,8 +334,8 @@ defmodule LoopyardWeb.UI.Rail do
         aria-label="New agent"
         data-shell="sheet"
         class={[
-          "focus-ring ml-near inline-flex h-9 w-9 flex-none items-center justify-center rounded-full",
-          surface_link_class()
+          "focus-ring rail-tool rail-square ml-near inline-flex h-9 w-9 flex-none items-center justify-center rounded-full transition-colors",
+          "bg-brand-ink text-brand-paper hover:bg-neutral-800 dark:bg-brand-paper dark:text-brand-ink dark:hover:bg-white"
         ]}
       >
         <.line_icon name={:plus} class="h-5 w-5" weight="2" />

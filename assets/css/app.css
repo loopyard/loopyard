@@ -110,6 +110,11 @@ label.focus-ring:has(input:focus-visible) {
 /* A compact control keeps its drawn size and gets a finger's hit area on a
  * touch screen. */
 @media (pointer: coarse) {
+  /* The top of the agents' column (how they are listed, a new one): under
+   * a finger its signs are a finger's size, drawn larger to match. */
+  .rail-tool { height: 2.75rem; }
+  .rail-tool.rail-square { width: 2.75rem; }
+  .rail-tool > svg { height: 1.5rem; width: 1.5rem; }
   /* Placed controls keep their place: unlayered, this beat Tailwind's
    * `absolute`, and a corner ✕ fell under its attachment on a phone. */
   .tap-target:not(.absolute, .fixed, .sticky) {
