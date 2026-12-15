@@ -100,6 +100,62 @@ defmodule LoopyardWeb.PassTest do
     refute get_session(gone, "device")
   end
 
+  test "a signed-in app that became another copy is recorded as it, and its new pass gets it in elsewhere" do
+    name = "Recopied #{System.unique_integer([:positive])}"
+    n = Integer.to_string(System.unique_integer([:positive]))
+    was = "C0FFEE00-" <> n <> "-4B7E-0000"
+    now = "C0FFEE00-" <> n <> "-4B7E-1111"
+
+    signed = build_conn() |> Loopyard.TestSession.conn(name) |> app()
+    first = signed |> put_req_cookie("_loopyard_install", was) |> get("/people/me")
+    {cookie, old} = pass(first)
+
+    person = Enum.find(People.list(), &(&1.name == name))
+    assert [%{install: ^was} = device] = People.devices(person.id)
+
+    # The app made itself a new name (an update, a restore). Its session
+    # is still this device's: recorded as the new copy, and given its pass.
+    again = signed |> put_req_cookie("_loopyard_install", now) |> get("/people/me")
+    assert again.status == 200
+    {^cookie, new} = pass(again)
+    assert new != old
+    assert [%{install: ^now, id: id}] = People.devices(person.id)
+    assert id == device.id
+
+    # With it alone, in at another address, as the same device.
+    away =
+      build_conn()
+      |> app()
+      |> put_req_cookie(cookie, new)
+      |> put_req_cookie("_loopyard_install", now)
+      |> get("/people/me")
+
+    assert away.status == 200
+    assert {_, %{id: ^id}} = People.authenticate(get_session(away, "device"))
+
+    # The old pass opens nothing now, as the old copy or the new.
+    for install <- [was, now] do
+      stale =
+        build_conn()
+        |> app()
+        |> put_req_cookie(cookie, old)
+        |> put_req_cookie("_loopyard_install", install)
+        |> get("/people/me")
+
+      assert redirected_to(stale) =~ "/welcome"
+    end
+
+    # A copy another device is already recorded as is not taken from it.
+    other = build_conn() |> Loopyard.TestSession.conn(name <> " two") |> app()
+    theirs = "C0FFEE00-" <> n <> "-4B7E-2222"
+    other |> put_req_cookie("_loopyard_install", theirs) |> get("/people/me")
+
+    kept = signed |> put_req_cookie("_loopyard_install", theirs) |> get("/people/me")
+    assert kept.status == 200
+    refute Enum.any?(kept.resp_cookies, fn {name, _} -> name =~ "loopyard_pass" end)
+    assert [%{install: ^now}] = People.devices(person.id)
+  end
+
   test "a copy's pass is the same every time it is given; removing another device leaves it, removing the app's makes it open nothing" do
     name = "Keeper #{System.unique_integer([:positive])}"
     signed = build_conn() |> Loopyard.TestSession.conn(name)

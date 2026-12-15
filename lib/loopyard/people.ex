@@ -347,6 +347,24 @@ defmodule Loopyard.People do
     :ok
   end
 
+  # A signed-in app that says it is another copy than the one recorded:
+  # the app made itself a new name (an update that lost the old one, the
+  # phone set up again from a backup). Its session is what says it is
+  # this device, and a session never leaves the device, so the device is
+  # recorded as the copy it now is. Its old pass then opens nothing and it
+  # is given the new one: still one device, one copy, one pass. Without
+  # this it would be given no pass, quietly, and be locked out at the next
+  # address it came by. Not when another device is already that copy.
+  def installed(%Device{install: was} = device, install)
+      when is_binary(was) and is_binary(install) and was != install do
+    if install?(install) and not allowed_install?(install) do
+      Loopyard.SignInLog.note("device-recopied", device: device.id, was: was, install: install)
+      Store.update(Device, device.id, &%{&1 | install: install})
+    end
+
+    :ok
+  end
+
   def installed(_device, _install), do: :ok
 
   @doc """
