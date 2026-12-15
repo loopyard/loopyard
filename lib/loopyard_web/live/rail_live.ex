@@ -236,12 +236,15 @@ defmodule LoopyardWeb.RailLive do
     ~H"""
     <%!-- As the app's sidebar beside the main screen (the switcher's page
     in the split), the app says where that screen is (`MainPane`), and the
-    row for it is lit. --%>
+    row for it is lit. There it is a column of a wide window
+    (`data-pane-page`), so its menus hang under what opened them and are
+    not a phone's sheet. --%>
     <nav
       aria-label="Agents"
       class="flex flex-1 flex-col px-near"
       id={if @switcher, do: "switcher-nav"}
       phx-hook={if @switcher, do: "MainPane"}
+      data-pane-page={@pane}
     >
       <%!-- You and the server up top, then the agents, always: how they
       are listed and a new one, then whoever needs a person first or the

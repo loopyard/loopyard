@@ -250,76 +250,65 @@ defmodule LoopyardWeb.UI.Rail do
   attr :group, :string, required: true, doc: "what they are under: none, group, machine, account"
 
   @doc """
-  How the agents are listed, as two things to press, side by side: what the
-  rows are sorted by, and what they are grouped under. Each says its own
-  choice and opens its own short menu (a sheet on a phone), so neither is
-  read as part of the other. Grouped or not, the rows keep their order.
+  How the agents are listed, with no menu to open: the order is a word that
+  a press turns to the other one (status, name), and each thing they can be
+  gathered under is a small sign that a press turns on, and a press again
+  turns off (their group, their machine, their account). The list answers at
+  once, which says what a sign is better than a label would.
   """
   def rail_order(assigns) do
     assigns =
       assign(assigns,
-        sorts: [{"status", "Status"}, {"name", "Name"}],
-        groups: [
-          {"none", "None"},
-          {"group", "Group"},
-          {"machine", "Machine"},
-          {"account", "Account"}
+        next: if(assigns.sort == "name", do: "status", else: "name"),
+        unders: [
+          {"group", "group", :folder},
+          {"machine", "machine", :laptop},
+          {"account", "account", :person}
         ]
       )
 
     ~H"""
-    <div class="flex min-w-0 items-center gap-mid">
-      <.order_menu id="rail-sort" word="Sort" event="sort_by" value={@sort} options={@sorts} />
-      <.order_menu id="rail-group" word="Group" event="group_by" value={@group} options={@groups} />
+    <div class="flex min-w-0 items-center gap-minor">
+      <button
+        type="button"
+        id="rail-sort"
+        phx-click="sort_by"
+        phx-value-by={@next}
+        title={"Sorted by #{@sort}. Press to sort by #{@next}."}
+        class={[
+          "focus-ring -ml-near flex h-9 min-w-0 items-center gap-minor rounded-lg px-near text-meta font-medium",
+          hover_class(),
+          quiet_class()
+        ]}
+      >
+        <.line_icon name={:sort} class="h-4 w-4" weight="2" />
+        <span class="truncate">{String.capitalize(@sort)}</span>
+      </button>
+      <span class="flex-1"></span>
+      <div role="group" aria-label="Group by" class="flex flex-none items-center">
+        <button
+          :for={{by, word, icon} <- @unders}
+          type="button"
+          id={"rail-group-" <> by}
+          phx-click="group_by"
+          phx-value-by={if @group == by, do: "none", else: by}
+          aria-pressed={to_string(@group == by)}
+          aria-label={"Group by " <> word}
+          title={
+            if @group == by, do: "Grouped by #{word}. Press to ungroup.", else: "Group by #{word}"
+          }
+          class={[
+            "focus-ring inline-flex h-9 w-9 flex-none items-center justify-center rounded-lg",
+            hover_class(),
+            if(@group == by, do: [inset_class(), tone_class(:live)], else: quiet_class())
+          ]}
+        >
+          <.line_icon name={icon} class="h-4 w-4" weight="2" />
+        </button>
+      </div>
     </div>
     """
   end
-
-  attr :id, :string, required: true
-  attr :word, :string, required: true, doc: "what is chosen: Sort, Group"
-  attr :event, :string, required: true
-  attr :value, :string, required: true
-  attr :options, :list, required: true, doc: "`{value, label}`, in order"
-
-  # One of the two: the word for what it chooses, quiet, then the choice in
-  # force, and the menu of its choices under it.
-  defp order_menu(assigns) do
-    ~H"""
-    <button
-      type="button"
-      id={@id <> "-open"}
-      popovertarget={@id}
-      aria-haspopup="menu"
-      style={"anchor-name: --#{@id}"}
-      title={@word <> " by"}
-      class={[
-        "focus-ring -mx-near flex min-h-11 min-w-0 items-center gap-minor rounded-lg px-near text-meta md:min-h-9",
-        hover_class()
-      ]}
-    >
-      <span class={["flex-none", quiet_class()]}>{@word}</span>
-      <span class="truncate font-semibold">{label_of(@options, @value)}</span>
-      <.line_icon name={:down} class={["h-3.5 w-3.5 flex-none", quiet_class()]} weight="2" />
-    </button>
-    <LoopyardWeb.UI.Panel.panel_popover id={@id} start>
-      <LoopyardWeb.UI.Panel.menu_group label={@word <> " by"}>
-        <LoopyardWeb.UI.Panel.menu_choice
-          :for={{value, label} <- @options}
-          on={@value == value}
-          phx-click={@event}
-          phx-value-by={value}
-          popovertarget={@id}
-          popovertargetaction="hide"
-        >
-          {label}
-        </LoopyardWeb.UI.Panel.menu_choice>
-      </LoopyardWeb.UI.Panel.menu_group>
-    </LoopyardWeb.UI.Panel.panel_popover>
-    """
-  end
-
-  defp label_of(options, value),
-    do: Enum.find_value(options, "", fn {v, label} -> v == value && label end)
 
   attr :switcher, :boolean,
     default: false,
@@ -335,18 +324,23 @@ defmodule LoopyardWeb.UI.Rail do
   def rail_head(assigns) do
     ~H"""
     <div class={[
-      "mb-minor mt-major flex flex-none items-center gap-near pl-mid pr-minor",
-      if(@switcher, do: "h-11", else: "h-9")
+      "mb-minor mt-major flex h-9 flex-none items-center pl-mid pr-minor"
     ]}>
       <div class="min-w-0 flex-1">{render_slot(@inner_block)}</div>
-      <.icon_link
+      <.link
         id={if @switcher, do: "new-agent", else: "rail-new-agent"}
-        to="/agents/new"
-        label="New agent"
-        icon={:plus}
-        small={!@switcher}
+        navigate="/agents/new"
+        title="New agent"
+        aria-label="New agent"
         data-shell="sheet"
-      />
+        class={[
+          "focus-ring inline-flex h-9 w-9 flex-none items-center justify-center rounded-lg",
+          hover_class(),
+          quiet_class()
+        ]}
+      >
+        <.line_icon name={:plus} class="h-4 w-4" weight="2" />
+      </.link>
     </div>
     """
   end

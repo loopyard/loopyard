@@ -58,14 +58,14 @@ defmodule LoopyardWeb.PersonIsTheirIdTest do
     # Order: Bo's choice stayed with her, not with her old name.
     assert has_element?(
              find_live_child(ana_page, "rail"),
-             ~s|button[phx-click="group_by"][phx-value-by="none"][aria-checked="true"]|
+             ~s|#rail-group-group[aria-pressed="false"]|
            )
 
     {:ok, bea_again, _html} = live(bo_conn, ~p"/agents/#{agent.id}")
 
     assert has_element?(
              find_live_child(bea_again, "rail"),
-             ~s|button[phx-click="group_by"][phx-value-by="group"][aria-checked="true"]|
+             ~s|#rail-group-group[aria-pressed="true"]|
            )
 
     # Presence: two people, each under the name they have now.
