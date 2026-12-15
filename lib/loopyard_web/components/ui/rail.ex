@@ -29,24 +29,19 @@ defmodule LoopyardWeb.UI.Rail do
         others: Enum.reject(assigns.people, &(&1.id == assigns.me))
       )
 
-    # Held to the bottom on a solid ground, and never empty: a new agent is
-    # always in it. In a browser the app is under that, calmly.
+    # Held to the bottom, and never empty: a new agent floats at its corner,
+    # a small filled pill that says what it is, where a phone's own apps
+    # keep the button that makes a new one. The list fades out under the
+    # foot rather than ending at a band. In a browser the app is beside it,
+    # calmly.
     ~H"""
-    <div class="sticky bottom-0 mt-auto bg-brand-paper-shade pb-[max(0.5rem,var(--safe-bottom))] pt-mid dark:bg-brand-ink-raised">
-      <.link
-        id={if @switcher, do: "new-agent", else: "rail-new-agent"}
-        navigate="/agents/new"
-        title="New agent"
-        data-shell="sheet"
-        class={[
-          "focus-ring rail-tool rail-add mx-near mb-near flex h-10 items-center justify-center gap-near rounded-lg text-body font-medium transition-colors",
-          surface_link_class()
-        ]}
-      >
-        <.line_icon name={:plus} class="h-5 w-5" weight="2" /> New agent
-      </.link>
+    <div class="pointer-events-none sticky bottom-0 mt-auto bg-gradient-to-t from-brand-paper-shade from-60% to-transparent pb-[max(0.75rem,var(--safe-bottom))] pt-apart dark:from-brand-ink-raised">
       <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
-      <p :if={@others != []} id="people" class="flex flex-wrap gap-minor px-mid pb-near">
+      <p
+        :if={@others != []}
+        id="people"
+        class="pointer-events-auto flex flex-wrap gap-minor px-mid pb-near"
+      >
         <span
           :for={%{name: name, agents: ids} <- @others}
           title={name <> " · " <> looking_at(ids, @agents)}
@@ -59,17 +54,32 @@ defmodule LoopyardWeb.UI.Rail do
           <span class="sr-only">, {looking_at(ids, @agents)}</span>
         </span>
       </p>
-      <a
-        href="/app/here"
-        id="rail-app"
-        class={[
-          "browser-only focus-ring flex items-center gap-near rounded-lg px-mid py-minor text-meta",
-          quiet_class(),
-          "hover:text-neutral-900 dark:hover:text-neutral-100"
-        ]}
-      >
-        <.line_icon name={:window} class="size-4" /> Launch the app
-      </a>
+      <div class="flex items-center gap-near pr-near">
+        <a
+          href="/app/here"
+          id="rail-app"
+          class={[
+            "browser-only focus-ring pointer-events-auto flex min-w-0 items-center gap-near rounded-lg px-mid py-minor text-meta",
+            quiet_class(),
+            "hover:text-neutral-900 dark:hover:text-neutral-100"
+          ]}
+        >
+          <.line_icon name={:window} class="size-4" />
+          <span class="truncate">Launch app</span>
+        </a>
+        <.link
+          id={if @switcher, do: "new-agent", else: "rail-new-agent"}
+          navigate="/agents/new"
+          title="New agent"
+          data-shell="sheet"
+          class={[
+            "focus-ring rail-tool rail-add pointer-events-auto ml-auto inline-flex h-10 flex-none items-center gap-minor rounded-full pl-near pr-mid text-body font-medium shadow-lg transition-colors",
+            "bg-brand-ink text-brand-paper hover:bg-neutral-800 dark:bg-brand-paper dark:text-brand-ink dark:hover:bg-white"
+          ]}
+        >
+          <.line_icon name={:plus} class="h-5 w-5" weight="2" /> New agent
+        </.link>
+      </div>
     </div>
     """
   end
