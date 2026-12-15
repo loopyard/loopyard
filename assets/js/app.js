@@ -322,11 +322,28 @@ const tray = {
       r.onerror = () => no(r.error)
     })
   },
+  // Kept, or if they cannot be (a file that can no longer be read, no
+  // room), forgotten: never left as they were before, which gave a file
+  // taken off back to the box at the next load.
   async put(agent, files) {
     try {
-      const store = (await this.open()).transaction("files", "readwrite").objectStore("files")
-      files.length ? store.put(files, agent) : store.delete(agent)
+      const db = await this.open()
+      const write = f => new Promise(ok => {
+        const t = db.transaction("files", "readwrite")
+        f(t.objectStore("files"))
+        t.oncomplete = () => ok(true)
+        t.onerror = t.onabort = () => ok(false)
+      })
+      const kept = files.length && await write(s => s.put(files, agent)).catch(() => false)
+      if (!kept) await write(s => s.delete(agent))
     } catch (_) {}
+  },
+  // The files that can still be read. A file kept across a restart of the
+  // app can have lost what it holds: it drew as a broken picture, never
+  // went up, and was given to the box again at every load.
+  async readable(files) {
+    const ok = await Promise.all(files.map(f => f.slice(0, 1).arrayBuffer().then(() => true, () => false)))
+    return files.filter((_, i) => ok[i])
   },
   async get(agent) {
     try {
@@ -421,14 +438,15 @@ Hooks.Composer = {
     this.handleEvent("fresh", async ({build}) => {
       const mine = document.querySelector("script[phx-track-static]")?.getAttribute("src")
       if (build && mine && build !== mine) { location.reload(); return }
-      if (!this.held.length) this.held = await tray.get(form.dataset.agent)
+      if (!this.held.length) this.held = await tray.readable(await tray.get(form.dataset.agent))
       for (const f of this.carried || []) if (!this.held.some(h => h.name === f.name && h.size === f.size)) this.held.push(f)
       this.carried = null
       // Copies: LiveView skips a file it already took on this input, though
       // the process that took it is gone.
       this.held = this.held.map(f => new File([f], f.name, {type: f.type, lastModified: f.lastModified}))
+      // Written either way: a tray that held only files that cannot be read is emptied.
+      tray.put(form.dataset.agent, this.held)
       if (this.held.length) {
-        tray.put(form.dataset.agent, this.held)
         try { this.upload("files", this.held) } catch (e) { console.error(e) }
       }
       // A message that was on its way when the page or the link went: sent
