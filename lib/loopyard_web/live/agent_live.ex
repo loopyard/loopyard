@@ -1328,9 +1328,9 @@ defmodule LoopyardWeb.AgentLive do
                   >
                     <.line_icon name={:arrow_up} class="h-5 w-5" weight="2.4" />
                   </button>
-                  <%!-- Away from the end with the box not in use, Send's place is
-                  the way back to the latest (app.css; the Scroll hook takes the
-                  press). The microphone stays, so dictation starts from anywhere. --%>
+                  <%!-- Away from the end with the box empty, Send's place is the
+                  way back to the latest (app.css; the Scroll hook takes the
+                  press), with the microphone on or off. --%>
                   <button
                     type="button"
                     data-bottom
