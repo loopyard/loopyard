@@ -341,8 +341,13 @@ const tray = {
   // The files that can still be read. A file kept across a restart of the
   // app can have lost what it holds: it drew as a broken picture, never
   // went up, and was given to the box again at every load.
+  // Read whole: WebKit can give back a file whose first byte reads and
+  // whose rest is gone (an app updated or restarted), or one with nothing
+  // in it at all. Those drew as broken pictures that never went up, held
+  // the message waiting, and came back at every load (2026-12-15).
   async readable(files) {
-    const ok = await Promise.all(files.map(f => f.slice(0, 1).arrayBuffer().then(() => true, () => false)))
+    const ok = await Promise.all(files.map(f =>
+      f.size > 0 ? f.arrayBuffer().then(b => b.byteLength === f.size, () => false) : false))
     return files.filter((_, i) => ok[i])
   },
   async get(agent) {
@@ -424,9 +429,16 @@ Hooks.Composer = {
     // (`fresh`) gave it to the server again and it came back. Known by the
     // upload's own ref, not its name: a pasted picture has no name, and two
     // can share one.
+    // By name too, where no file held here has that ref (a copy made since
+    // it went up): a file taken off is gone from the tray, whatever else.
     form.addEventListener("click", e => {
-      const ref = e.target.closest("[data-drop-ref]")?.dataset.dropRef
-      if (ref) { this.held = this.held.filter(f => f._phxRef !== ref); keep() }
+      const button = e.target.closest("[data-drop-ref]")
+      const ref = button?.dataset.dropRef
+      if (!ref) return
+      const by = this.held.findIndex(f => f._phxRef === ref)
+      const i = by >= 0 ? by : this.held.findIndex(f => f.name === button.dataset.dropName)
+      if (i >= 0) this.held.splice(i, 1)
+      keep()
     })
     // The server's page process is new (this page's first, or one after a
     // restart) and holds no files: give it every file held here, or kept

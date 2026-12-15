@@ -626,8 +626,23 @@ defmodule LoopyardWeb.AgentLive do
     {:noreply, socket}
   end
 
-  def handle_event("drop_file", %{"ref" => ref}, socket),
-    do: {:noreply, cancel_upload(socket, :files, ref)}
+  # Taken off: and a message that was waiting for it goes now, with what
+  # is up. A file that never came up (one the device could no longer read)
+  # kept the message waiting for good.
+  def handle_event("drop_file", %{"ref" => ref}, socket) do
+    socket = cancel_upload(socket, :files, ref)
+
+    # A cancelled entry stays listed until the page lets go of it.
+    {_done, coming} = uploaded_entries(socket, :files)
+
+    case {socket.assigns.send_waiting, Enum.reject(coming, & &1.cancelled?)} do
+      {text, []} when is_binary(text) ->
+        send_message(assign(socket, send_waiting: nil), text)
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
 
   # Sent with a file still on its way up (a busy machine, a slow link):
   # the message waits for it, with its words, and goes when it is up.
@@ -806,12 +821,18 @@ defmodule LoopyardWeb.AgentLive do
     # The box's files this message takes, by the upload's ref (a pasted
     # picture has no name) and by name: the page lets go of those only. A
     # file still coming up stays in the box for the next one.
+    # Each file that is up, one by one: one taken off a moment ago is
+    # still listed, and taking them all at once refused while it was.
+    {done, _coming} = uploaded_entries(socket, :files)
+
     {taken, fitted} =
-      socket
-      |> consume_uploaded_entries(:files, fn %{path: path}, entry ->
-        {:ok,
-         {{entry.ref, entry.client_name},
-          Loopyard.Attachments.fit(path, entry.client_type, entry.client_name)}}
+      done
+      |> Enum.map(fn entry ->
+        consume_uploaded_entry(socket, entry, fn %{path: path} ->
+          {:ok,
+           {{entry.ref, entry.client_name},
+            Loopyard.Attachments.fit(path, entry.client_type, entry.client_name)}}
+        end)
       end)
       |> Enum.unzip()
 
