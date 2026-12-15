@@ -475,22 +475,29 @@ defmodule LoopyardWeb.UI.Rail do
       <.agent_mark tone={tone} />
       <span class="min-w-0 flex-1">
         <%!-- The names are a sidebar's size, as the system's are (on a phone that size is the body's). --%>
-        <span class="flex items-baseline gap-near text-meta leading-5">
-          <span class={["truncate", if(@on, do: "font-semibold", else: "font-medium")]}>{@agent.name}</span>
-          <%!-- Which group it is filed in, where no heading over it says so:
-          two agents named alike are told apart by it. Quiet, and the first
-          to give way when the line is short. --%>
+        <span class={[
+          "block truncate text-meta leading-5",
+          if(@on, do: "font-semibold", else: "font-medium")
+        ]}>
+          {@agent.name}
+        </span>
+        <%!-- Which group it is filed in, where no heading over it says so,
+        leads the second line: every row's begins at the same place, so the
+        groups read straight down the column as one, and what it is doing
+        follows. After the name they began wherever each name ended. --%>
+        <span class={["flex items-baseline gap-minor text-meta leading-4", quiet_class()]}>
           <span
             :if={is_binary(@tag) and @tag != ""}
             data-row-group
-            class={["max-w-24 flex-none truncate", quiet_class()]}
+            class={["max-w-28 flex-none truncate", soft_class()]}
           >
             {@tag}
           </span>
-        </span>
-        <span class={["block truncate text-meta leading-4", quiet_class()]}>
-          {(tone == :live && @status[:doing] && going_words(@status) == nil && @status[:doing]) ||
-            doing}
+          <span :if={is_binary(@tag) and @tag != ""} class="flex-none" aria-hidden="true">·</span>
+          <span class="min-w-0 truncate">
+            {(tone == :live && @status[:doing] && going_words(@status) == nil && @status[:doing]) ||
+              doing}
+          </span>
         </span>
       </span>
       <%!-- Words in this agent's box not yet sent (a draft): a small dot in the
