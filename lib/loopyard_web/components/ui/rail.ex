@@ -246,6 +246,80 @@ defmodule LoopyardWeb.UI.Rail do
     """
   end
 
+  attr :sort, :string, required: true, doc: "what the rows are sorted by: status or name"
+  attr :group, :string, required: true, doc: "what they are under: none, group, machine, account"
+
+  @doc """
+  How the agents are listed, said as a heading that can be pressed, and
+  changed in what it opens (a menu on a screen with room, a sheet on a
+  phone): what the rows are sorted by, and what they are grouped under, two
+  choices apart. Grouped or not, the rows keep their order.
+  """
+  def rail_order(assigns) do
+    assigns =
+      assign(assigns,
+        sorts: [{"status", "Status"}, {"name", "Name"}],
+        groups: [
+          {"none", "No groups"},
+          {"group", "Group"},
+          {"machine", "Machine"},
+          {"account", "Account"}
+        ]
+      )
+
+    ~H"""
+    <button
+      type="button"
+      id="rail-order-open"
+      popovertarget="rail-order"
+      aria-haspopup="menu"
+      style="anchor-name: --rail-order"
+      title="How the agents are listed"
+      class={[
+        "focus-ring -ml-near flex min-h-11 max-w-full items-center gap-minor rounded-lg px-near text-meta font-semibold md:min-h-9",
+        hover_class()
+      ]}
+    >
+      <span class="truncate">
+        By {String.downcase(label_of(@sorts, @sort))}
+        <span :if={@group != "none"} class={quiet_class()}>
+          · {String.downcase(label_of(@groups, @group))}s
+        </span>
+      </span>
+      <.line_icon name={:down} class={["h-3.5 w-3.5 flex-none", quiet_class()]} weight="2" />
+    </button>
+    <LoopyardWeb.UI.Panel.panel_popover id="rail-order" start>
+      <LoopyardWeb.UI.Panel.menu_group label="Sort by">
+        <LoopyardWeb.UI.Panel.menu_choice
+          :for={{value, label} <- @sorts}
+          on={@sort == value}
+          phx-click="sort_by"
+          phx-value-by={value}
+          popovertarget="rail-order"
+          popovertargetaction="hide"
+        >
+          {label}
+        </LoopyardWeb.UI.Panel.menu_choice>
+      </LoopyardWeb.UI.Panel.menu_group>
+      <LoopyardWeb.UI.Panel.menu_group label="Group by">
+        <LoopyardWeb.UI.Panel.menu_choice
+          :for={{value, label} <- @groups}
+          on={@group == value}
+          phx-click="group_by"
+          phx-value-by={value}
+          popovertarget="rail-order"
+          popovertargetaction="hide"
+        >
+          {label}
+        </LoopyardWeb.UI.Panel.menu_choice>
+      </LoopyardWeb.UI.Panel.menu_group>
+    </LoopyardWeb.UI.Panel.panel_popover>
+    """
+  end
+
+  defp label_of(options, value),
+    do: Enum.find_value(options, "", fn {v, label} -> v == value && label end)
+
   attr :switcher, :boolean,
     default: false,
     doc: "a phone's page of agents: targets sized for a finger"
@@ -320,6 +394,10 @@ defmodule LoopyardWeb.UI.Rail do
 
   attr :add, :boolean, default: false, doc: "each heading is a group, with a plus that adds to it"
 
+  attr :tags, :boolean,
+    default: false,
+    doc: "each row says its group: the headings are not groups"
+
   @doc "The agents under their headings."
   def agent_list(assigns) do
     ~H"""
@@ -349,6 +427,7 @@ defmodule LoopyardWeb.UI.Rail do
             status={@statuses[agent.id] || %{}}
             on={agent.id == @current}
             beside={@beside}
+            tag={@tags && Map.get(agent, :group)}
           />
         </li>
       </ul>
@@ -379,6 +458,7 @@ defmodule LoopyardWeb.UI.Rail do
   attr :on, :boolean, default: false, doc: "the page is about this agent"
 
   attr :beside, :boolean, default: false, doc: "beside an agent: a row replaces it"
+  attr :tag, :string, default: nil, doc: "its group, said after its name where no heading does"
 
   @doc "An agent as a row that leads to it: its mark, its name, what it is doing."
   def agent_row(assigns) do
@@ -403,10 +483,19 @@ defmodule LoopyardWeb.UI.Rail do
       <.agent_mark tone={tone} />
       <span class="min-w-0 flex-1">
         <%!-- The names are a sidebar's size, as the system's are (on a phone that size is the body's). --%>
-        <span class={[
-          "block truncate text-meta leading-5",
-          if(@on, do: "font-semibold", else: "font-medium")
-        ]}>{@agent.name}</span>
+        <span class="flex items-baseline gap-near text-meta leading-5">
+          <span class={["truncate", if(@on, do: "font-semibold", else: "font-medium")]}>{@agent.name}</span>
+          <%!-- Which group it is filed in, where no heading over it says so:
+          two agents named alike are told apart by it. Quiet, and the first
+          to give way when the line is short. --%>
+          <span
+            :if={@tag not in [nil, ""]}
+            data-row-group
+            class={["max-w-24 flex-none truncate", quiet_class()]}
+          >
+            {@tag}
+          </span>
+        </span>
         <span class={["block truncate text-meta leading-4", quiet_class()]}>
           {(tone == :live && @status[:doing] && going_words(@status) == nil && @status[:doing]) ||
             doing}

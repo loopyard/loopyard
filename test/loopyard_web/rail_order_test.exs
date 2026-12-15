@@ -76,4 +76,42 @@ defmodule LoopyardWeb.RailOrderTest do
 
     assert html =~ ~r/<h2[^>]*>Ops<\/h2>/
   end
+
+  test "sorting and grouping are two choices: grouped, the rows keep the order chosen" do
+    agents = [
+      %{id: "a", name: "zeta", group: "Ops", machine_id: "m1", account_id: "x"},
+      %{id: "b", name: "alpha", group: "Ops", machine_id: "m2", account_id: "x"},
+      %{id: "c", name: "mid", group: nil, machine_id: "m1", account_id: nil}
+    ]
+
+    statuses = %{
+      "a" => %{phase: :working, waiting: false, at: 3},
+      "b" => %{phase: :idle, waiting: false, at: 2},
+      "c" => %{phase: :ready, waiting: true, at: 1}
+    }
+
+    ids = fn sections ->
+      for {heading, rows} <- sections, do: {heading, Enum.map(rows, & &1.id)}
+    end
+
+    # One list, no heading, by status or by name.
+    assert [{"", ~w(c a b)}] = ids.(RailLive.listed({"status", "none"}, agents, statuses))
+    assert [{"", ~w(b c a)}] = ids.(RailLive.listed({"name", "none"}, agents, statuses))
+
+    # Under their groups, still by status (the working one over the idle).
+    assert [{"", ["c"]}, {"Ops", ~w(a b)}] =
+             ids.(RailLive.listed({"status", "group"}, agents, statuses))
+
+    assert [{"", ["c"]}, {"Ops", ~w(b a)}] =
+             ids.(RailLive.listed({"name", "group"}, agents, statuses))
+
+    # Under their machines or accounts, by name; one with neither, last.
+    names = %{{:machine, "m1"} => "Studio", {:machine, "m2"} => "Mini", {:account, "x"} => "Work"}
+
+    assert [{"Mini", ["b"]}, {"Studio", ~w(c a)}] =
+             ids.(RailLive.listed({"status", "machine"}, agents, statuses, names))
+
+    assert [{"Work", ~w(a b)}, {"No account", ["c"]}] =
+             ids.(RailLive.listed({"status", "account"}, agents, statuses, names))
+  end
 end

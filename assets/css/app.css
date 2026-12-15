@@ -919,6 +919,12 @@ html:not([data-hearing]) .dictation-mark {
     right: anchor(right);
     position-try-fallbacks: flip-block;
   }
+  /* Opened from the left of the page (the column's head): from its
+     opener's leading edge, so it is not hung off the screen. */
+  .panel-popover.pop-start {
+    right: auto;
+    left: anchor(left);
+  }
   /* Opened from the message box: above it, from its leading edge. */
   .panel-popover.pop-up {
     margin: 0 0 0.5rem;

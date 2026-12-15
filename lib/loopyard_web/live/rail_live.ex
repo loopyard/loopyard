@@ -116,22 +116,43 @@ defmodule LoopyardWeb.RailLive do
     {:noreply, socket |> assign(pane: true, current: current, active: active) |> machine()}
   end
 
-  # How the agents are listed is this person's choice, kept between visits.
-  def handle_event("order", %{"by" => by}, socket) when by in ["attention", "groups"] do
-    if socket.assigns.me, do: Loopyard.Settings.put(order_key(socket.assigns.me), by)
-    {:noreply, assign(socket, order: by)}
+  # How the agents are listed is this person's choice, kept between visits:
+  # what they are sorted by (status, name), and what they are grouped by
+  # (nothing, their group, their machine, their account). The two are apart:
+  # grouped or not, the rows keep the order chosen.
+  @sorts ~w(status name)
+  @groupings ~w(none group machine account)
+
+  def handle_event("sort_by", %{"by" => by}, socket) when by in @sorts,
+    do: {:noreply, keep(socket, {by, elem(socket.assigns.order, 1)})}
+
+  def handle_event("group_by", %{"by" => by}, socket) when by in @groupings,
+    do: {:noreply, keep(socket, {elem(socket.assigns.order, 0), by})}
+
+  defp keep(socket, {sort, group} = order) do
+    if socket.assigns.me,
+      do: Loopyard.Settings.put(order_key(socket.assigns.me), sort <> "/" <> group)
+
+    assign(socket, order: order)
   end
 
   defp order_key(me), do: "agents_order:" <> me
 
-  defp order(me) when is_binary(me) do
-    case Loopyard.Settings.get(order_key(me)) do
-      "groups" -> "groups"
-      _ -> "attention"
+  defp order(me) when is_binary(me), do: read_order(Loopyard.Settings.get(order_key(me)))
+  defp order(_me), do: {"status", "none"}
+
+  # What was kept before the two were apart: "groups" was the groups, each
+  # by name; "attention" one list by status.
+  defp read_order("groups"), do: {"status", "group"}
+
+  defp read_order(kept) when is_binary(kept) do
+    case String.split(kept, "/") do
+      [sort, group] when sort in @sorts and group in @groupings -> {sort, group}
+      _ -> {"status", "none"}
     end
   end
 
-  defp order(_me), do: "attention"
+  defp read_order(_), do: {"status", "none"}
 
   @impl true
   def handle_info({:agent_status, id, status}, socket) do
@@ -236,22 +257,17 @@ defmodule LoopyardWeb.RailLive do
         beside={@current != nil and not @pane}
       />
       <.rail_head switcher={@switcher}>
-        <.segmented
-          label="List agents by"
-          event="order"
-          name="by"
-          value={@order}
-          options={[{"attention", "Status"}, {"groups", "Group"}]}
-        />
+        <.rail_order sort={elem(@order, 0)} group={elem(@order, 1)} />
       </.rail_head>
       <.rail_empty :if={@agents == []} need={if @accounts == [], do: :account, else: :agent} />
       <.agent_list
         :if={@agents != []}
-        sections={listed(@order, @agents, @sorted)}
+        sections={listed(@order, @agents, @sorted, names(@agents, @accounts))}
         statuses={@statuses}
         current={@current}
         beside={@current != nil and not @pane}
-        add={@order == "groups"}
+        add={elem(@order, 1) == "group"}
+        tags={elem(@order, 1) != "group"}
       />
       <.rail_foot me={@me} people={@people} agents={@agents} />
     </nav>
@@ -259,23 +275,68 @@ defmodule LoopyardWeb.RailLive do
   end
 
   @doc false
-  # The sections the list shows, in order: by group, or by what needs a
-  # person (public for its test).
-  def listed("groups", agents, _statuses), do: groups(agents)
-
-  # A decision waiting on the person first, then trouble. Then those working, by
-  # when each last did something, newest first. Then those done, the one
-  # that finished last first: a finished agent never sits above one still
-  # working, and sinks as others finish after it. Then those at rest, by
-  # the same time. Starting, stopping and going to rest do not count as
-  # doing something (`Log.activity?/1`), so an agent going idle is not
+  # The sections the list shows, in order (public for its test): the agents
+  # under what they are grouped by, or one list with no heading; in each,
+  # sorted as chosen.
+  #
+  # By status: a decision waiting on the person first, then trouble. Then
+  # those working, by when each last did something, newest first. Then those
+  # done, the one that finished last first: a finished agent never sits above
+  # one still working, and sinks as others finish after it. Then those at
+  # rest, by the same time. Starting, stopping and going to rest do not count
+  # as doing something (`Log.activity?/1`), so an agent going idle is not
   # thrown back to the top. Never heard from, by name, last.
   #
-  # One list with no headings, a strip board's order: each row already
-  # says its state twice (its mark and its word), so a heading over it
-  # said it a third time.
-  def listed(_attention, agents, statuses),
-    do: [{"", Enum.sort_by(agents, &{bay(statuses[&1.id] || %{}), recency(&1, statuses)})}]
+  # With nothing to group by it is one list with no headings, a strip
+  # board's order: each row already says its state twice (its mark and its
+  # word), so a heading over it said it a third time.
+  def listed(order, agents, statuses, names \\ %{})
+
+  def listed("attention", agents, statuses, names),
+    do: listed({"status", "none"}, agents, statuses, names)
+
+  def listed("groups", agents, statuses, names),
+    do: listed({"status", "group"}, agents, statuses, names)
+
+  def listed({sort, group}, agents, statuses, names) do
+    in_order =
+      case sort do
+        "name" -> &Enum.sort_by(&1, fn a -> String.downcase(a.name) end)
+        _ -> &Enum.sort_by(&1, fn a -> {bay(statuses[a.id] || %{}), recency(a, statuses)} end)
+      end
+
+    case group do
+      "none" ->
+        [{"", in_order.(agents)}]
+
+      "group" ->
+        for {heading, members} <- groups(agents), do: {heading, in_order.(members)}
+
+      by ->
+        # By machine or account: under each one's name, those with none last.
+        agents
+        |> Enum.group_by(&heading(by, &1, names))
+        |> Enum.sort_by(fn {heading, _} -> {heading == nil, String.downcase(heading || "")} end)
+        |> Enum.map(fn {heading, members} ->
+          {heading || if(by == "machine", do: "No machine", else: "No account"),
+           in_order.(members)}
+        end)
+    end
+  end
+
+  defp heading("machine", agent, names), do: names[{:machine, Map.get(agent, :machine_id)}]
+  defp heading("account", agent, names), do: names[{:account, Map.get(agent, :account_id)}]
+
+  # The names the agents are grouped under: each machine's and account's.
+  defp names(agents, accounts) do
+    machines =
+      for id <- agents |> Enum.map(& &1.machine_id) |> Enum.uniq(),
+          %{name: name} <- [Loopyard.Machines.get(id)],
+          into: %{},
+          do: {{:machine, id}, name}
+
+    Enum.into(accounts, machines, &{{:account, &1.id}, &1.name})
+  end
 
   # Which bay a status is in: a decision waiting on the person, trouble
   # (offline, stuck, moving), working,

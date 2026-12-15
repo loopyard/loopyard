@@ -245,6 +245,11 @@ defmodule LoopyardWeb.UI.Panel do
     default: false,
     doc: "opens above its opener (the message box's), else below"
 
+  attr :start, :boolean,
+    default: false,
+    doc:
+      "hangs from its opener's leading edge (an opener at the left of the page), else its trailing"
+
   attr :rest, :global
   slot :inner_block, required: true
 
@@ -263,7 +268,7 @@ defmodule LoopyardWeb.UI.Panel do
     <div
       id={@id}
       popover
-      class={["panel-popover", @up && "pop-up", @title && "pop-page"]}
+      class={["panel-popover", @up && "pop-up", @start && "pop-start", @title && "pop-page"]}
       style={"position-anchor: --#{@id}"}
       {@rest}
     >
