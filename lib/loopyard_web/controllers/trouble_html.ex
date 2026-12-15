@@ -76,6 +76,15 @@ defmodule LoopyardWeb.TroubleHTML do
         </Flow.steps>
       </section>
 
+      <%!-- What only the app knows: its servers, and how it reaches this one. --%>
+      <Flow.this_app
+        :if={@app}
+        id="trouble-this-app"
+        thing={@thing}
+        servers={@servers?}
+        class="pt-apart"
+      />
+
       <%!-- For working out why: what arrived, as this Loopyard saw it. --%>
       <details id="trouble-details" class="pt-apart">
         <summary class={["cursor-pointer text-body", quiet_class()]}>What your Loopyard sees</summary>

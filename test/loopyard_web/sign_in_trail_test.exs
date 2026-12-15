@@ -89,6 +89,27 @@ defmodule LoopyardWeb.SignInTrailTest do
     assert Bitwise.band(mode, 0o077) == 0
   end
 
+  test "the app's own screens are asked for from the page: its servers, and this connection" do
+    at = fn build ->
+      build_conn()
+      |> put_req_header("user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/#{build}")
+      |> get("/welcome/trouble")
+      |> html_response(200)
+    end
+
+    html = at.(135)
+    assert html =~ ~s(id="trouble-this-app-servers" href="loopyard://route?show=servers")
+    assert html =~ ~s(id="trouble-this-app-connection" href="loopyard://route?show=connection")
+
+    # A build without the screen is not given a link that would do nothing.
+    old = at.(134)
+    refute old =~ "show=servers"
+    assert old =~ ~s(id="trouble-this-app-connection")
+
+    # A browser has no such screens.
+    refute build_conn() |> get("/welcome/trouble") |> html_response(200) =~ "trouble-this-app"
+  end
+
   test "Trouble connecting says what this Loopyard sees, and the ways back in" do
     install = install()
     name = "Lost #{System.unique_integer([:positive])}"
@@ -118,7 +139,7 @@ defmodule LoopyardWeb.SignInTrailTest do
     assert html =~ ~s(id="trouble-back")
     assert html =~ "is asking to connect"
     assert html =~ "loopyard open"
-    refute html =~ "loopyard://route"
+    refute html =~ "loopyard://route?try="
     # What it saw, folded away: for working out why.
     assert html =~ ~s(<details id="trouble-details")
     assert html =~ "Allowed here before"

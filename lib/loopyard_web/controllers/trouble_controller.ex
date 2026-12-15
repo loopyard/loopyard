@@ -31,6 +31,7 @@ defmodule LoopyardWeb.TroubleController do
       key_tail: Loopyard.ServerKey.tail(),
       signed_in?: People.authenticate(get_session(conn, "device")) != nil,
       app: app?,
+      servers?: LoopyardWeb.Shell.servers?(conn),
       allowed?: app? and People.allowed_install?(install),
       pass?: Enum.any?(Map.keys(conn.cookies), &String.contains?(&1, "loopyard_pass")),
       relay?: Loopyard.Remote.origin() != nil,

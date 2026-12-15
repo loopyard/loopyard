@@ -34,6 +34,7 @@ defmodule LoopyardWeb.RemoteLive do
      |> assign(page_title: "Remote access", error: nil, form: nil)
      |> assign(owner?: People.owner?(socket.assigns.person))
      |> assign(app: LoopyardWeb.Shell.app?(socket))
+     |> assign(servers?: LoopyardWeb.Shell.servers?(socket))
      # The store's half (the `Subscribe` hook): whether there is one, what
      # it sells, the customer's receipts, and what the shop said of them.
      |> RemoteStore.init()
@@ -438,6 +439,14 @@ defmodule LoopyardWeb.RemoteLive do
             end}
           </p>
         </section>
+
+        <%!-- The app's own screens: its servers, and this connection. --%>
+        <LoopyardWeb.Flow.this_app
+          :if={@app}
+          id="remote-this-app"
+          servers={@servers?}
+          class="pt-apart"
+        />
 
         <%!-- Each person's own: given to everyone here, paid until when
         with the system's page to change it, or the way to subscribe. --%>

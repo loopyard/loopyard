@@ -10,6 +10,14 @@ defmodule LoopyardWeb.Shell do
   def app?(conn_or_socket), do: Hyperkit.Shell.app?(conn_or_socket)
 
   @doc """
+  Whether this app has its own screen of the servers it knows, which a
+  page can ask it to show (`loopyard://route?show=servers`, from build
+  135). An earlier build would do nothing with the link, so it is not
+  shown one.
+  """
+  def servers?(conn_or_socket), do: (Hyperkit.Shell.build(conn_or_socket) || 0) >= 135
+
+  @doc """
   This page is finished (what it was about is gone, its work is done). It
   never says where to go: that is right in a tab and wrong in a window or
   a sheet. In the app whatever holds the page closes (its window, its

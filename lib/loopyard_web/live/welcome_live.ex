@@ -34,6 +34,8 @@ defmodule LoopyardWeb.WelcomeLive do
         signed_out: params["signed_out"] == "1" and People.any?(),
         asked?: params["ask"] != nil,
         app: false,
+        # The app's own screens this page can ask for (`Flow.this_app/1`).
+        screens: nil,
         open: nil,
         paired: nil,
         info: nil,
@@ -93,6 +95,7 @@ defmodule LoopyardWeb.WelcomeLive do
             relayed?: relayed?,
             lost?: session["lost_pass"] == true,
             app: app?,
+            screens: app? && %{servers: LoopyardWeb.Shell.servers?(socket)},
             ticket: session["waiting"],
             page: session["page"]
           )
@@ -432,6 +435,14 @@ defmodule LoopyardWeb.WelcomeLive do
           </p>
           <.code copy text={Loopyard.CLI.command("open")} class="mt-mid" />
         </div>
+
+        <Flow.this_app
+          :if={@screens}
+          id="welcome-this-app"
+          thing={thing(@info)}
+          servers={@screens.servers}
+          class="pt-apart text-left"
+        />
 
         <a
           href={~p"/welcome/trouble"}
