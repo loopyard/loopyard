@@ -507,6 +507,22 @@ defmodule LoopyardWeb.AgentLive do
     end
   end
 
+  # Archived, here or from another window: this page has nothing to show.
+  def handle_info({:agent_archived, _id}, socket), do: {:noreply, leave(socket)}
+
+  # In the app whatever holds the page closes (the settings' window or
+  # sheet, the screen pushed for the chat), and a page with nothing over it
+  # goes home; a browser goes to the list.
+  defp leave(%{assigns: %{left: true}} = socket), do: socket
+
+  defp leave(socket) do
+    socket = assign(socket, left: true)
+
+    if socket.assigns[:shell],
+      do: push_event(socket, "dismiss", %{}),
+      else: push_navigate(socket, to: ~p"/")
+  end
+
   # What the Attach sheet kept for this person's next message.
   def handle_info({:attached, _id}, socket),
     do:
@@ -772,7 +788,7 @@ defmodule LoopyardWeb.AgentLive do
 
   def handle_event("archive", _params, socket) do
     Agents.archive(socket.assigns.id)
-    {:noreply, push_navigate(socket, to: ~p"/")}
+    {:noreply, leave(socket)}
   end
 
   defp up(:files, _entry, %{assigns: %{send_waiting: text}} = socket) when is_binary(text) do
