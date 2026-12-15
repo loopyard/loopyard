@@ -276,12 +276,12 @@ defmodule LoopyardWeb.UI.Rail do
         phx-value-by={@next}
         title={"Sorted by #{@sort}. Press to sort by #{@next}."}
         class={[
-          "focus-ring -ml-near flex h-9 min-w-0 items-center gap-minor rounded-lg px-near text-meta font-medium",
+          "focus-ring -ml-near flex h-9 min-w-0 items-center gap-minor rounded-lg px-near text-body font-medium",
           hover_class(),
           quiet_class()
         ]}
       >
-        <.line_icon name={:sort} class="h-4 w-4" weight="2" />
+        <.line_icon name={:sort} class="h-5 w-5" />
         <span class="truncate">{String.capitalize(@sort)}</span>
       </button>
       <span class="flex-1"></span>
@@ -303,7 +303,7 @@ defmodule LoopyardWeb.UI.Rail do
             if(@group == by, do: [inset_class(), tone_class(:live)], else: quiet_class())
           ]}
         >
-          <.line_icon name={icon} class="h-4 w-4" weight="2" />
+          <.line_icon name={icon} class="h-5 w-5" />
         </button>
       </div>
     </div>
@@ -334,12 +334,11 @@ defmodule LoopyardWeb.UI.Rail do
         aria-label="New agent"
         data-shell="sheet"
         class={[
-          "focus-ring inline-flex h-9 w-9 flex-none items-center justify-center rounded-lg",
-          hover_class(),
-          quiet_class()
+          "focus-ring ml-near inline-flex h-9 w-9 flex-none items-center justify-center rounded-full",
+          surface_link_class()
         ]}
       >
-        <.line_icon name={:plus} class="h-4 w-4" weight="2" />
+        <.line_icon name={:plus} class="h-5 w-5" weight="2" />
       </.link>
     </div>
     """
