@@ -405,7 +405,7 @@ defmodule Loopyard.Claude.ReaderTest do
     assert [%{kind: :note, tone: :error, text: text}] = items
 
     assert text ==
-             "You've hit your Fable limit · resets Dec 12 at 6am. Pick another model or account to go on now."
+             "You've hit your Fable limit · resets Dec 12 at 6am."
 
     assert %{resets: 1_797_084_000_000} = reader.limited
 

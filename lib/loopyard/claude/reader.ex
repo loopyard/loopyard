@@ -65,6 +65,21 @@ defmodule Loopyard.Claude.Reader do
             limited: nil,
             # The turn being read has said so in the conversation already.
             limit_said: false,
+            # Refusals at a limit, the agent's own, counted: a wait starts
+            # for one it has not waited for (`wait_seen`).
+            refusals: 0,
+            # Waiting for the limit to reset, then going on by itself: when
+            # (ms). Nil when not waiting.
+            waiting_until: nil,
+            # The refusals there were when the last wait began.
+            wait_seen: 0,
+            # How many times it has gone on and been refused again since a
+            # reply last came through: each waits longer.
+            wait_tries: 0,
+            # It went on by itself and no reply has come since.
+            resumed: false,
+            # The person said not to wait: no wait until a reply comes.
+            wait_stopped: false,
             # The last message of Claude's own (not a sub-agent's) in the
             # session, by its id there: where a rewind to the next message
             # of the person's resumes.
@@ -301,6 +316,7 @@ defmodule Loopyard.Claude.Reader do
 
   defp ly("drain"), do: "Asked Claude for a note of where it is, before moving."
   defp ly("continue"), do: "Asked Claude to continue."
+  defp ly("resume"), do: "The limit reset. Asked Claude to go on."
   defp ly("rebuild"), do: "Gave Claude the record of this conversation to continue from."
   defp ly("rewound"), do: "Told Claude about the rewind, and what was changed after it."
   defp ly("health"), do: "Told Claude how its machine and account are doing."
@@ -446,14 +462,16 @@ defmodule Loopyard.Claude.Reader do
         {r, []}
 
       true ->
-        text = m |> get_in(["message", "content"]) |> text() |> limit_text()
-        said? = r.limit_said or match?(%{text: ^text}, r.limited)
         resets = get_in(m, ["api_error_params", "rate_limit_info", "resetsAt"])
+        # A reset known is waited for, and the wait says what else there is.
+        text = m |> get_in(["message", "content"]) |> text() |> limit_text(is_integer(resets))
+        said? = r.limit_said or match?(%{text: ^text}, r.limited)
 
         r = %{
           r
           | limited: %{text: text, resets: if(is_integer(resets), do: resets * 1_000)},
-            limit_said: true
+            limit_said: true,
+            refusals: r.refusals + 1
         }
 
         id = "limit:" <> (get_in(m, ["message", "id"]) || "#{r.at}")
@@ -468,8 +486,12 @@ defmodule Loopyard.Claude.Reader do
        )
        when is_list(content) do
     parent = m["parent_tool_use_id"]
-    # A reply of the agent's own: whatever limit it was at is behind it.
-    r = if parent == nil and m["error"] == nil, do: %{r | limited: nil}, else: r
+    # A reply of the agent's own: whatever limit it was at is behind it, and
+    # a wait for it is over.
+    {r, passed} =
+      if parent == nil and m["error"] == nil,
+        do: wait_passed(%{r | limited: nil}),
+        else: {r, []}
 
     {r, ops} =
       Enum.reduce(content, {r, []}, fn block, {r, ops} ->
@@ -481,7 +503,7 @@ defmodule Loopyard.Claude.Reader do
         {r, ops ++ more}
       end)
 
-    {r, ops ++ usage(message["usage"], parent) ++ api_error(m["error"])}
+    {r, passed ++ ops ++ usage(message["usage"], parent) ++ api_error(m["error"])}
   end
 
   defp out(r, %{"type" => "user", "message" => %{"content" => content}} = m)
@@ -752,12 +774,23 @@ defmodule Loopyard.Claude.Reader do
     if fields == %{}, do: [], else: [{:meter, fields}]
   end
 
+  # A reply came through: any wait is over (the person moved the agent to
+  # another model or account), and the next limit starts afresh.
+  defp wait_passed(r) do
+    ops =
+      if r.waiting_until, do: [{:patch, "wait:#{r.waiting_until}", %{status: :passed}}], else: []
+
+    {%{r | waiting_until: nil, wait_tries: 0, resumed: false, wait_stopped: false}, ops}
+  end
+
   defp limit?(m),
     do: m["api_error_type"] == "rate_limit_error" or m["api_error"] == "usage_limit_reached"
 
   # Claude's words for a limit, without the way to buy more or the time zone:
   # "You've hit your Fable limit · resets Dec 12 at 6am." and what to do here.
-  defp limit_text(text) when is_binary(text) do
+  defp limit_text(text, waits? \\ false)
+
+  defp limit_text(text, waits?) when is_binary(text) do
     said =
       text
       |> String.split(~r/\.\s+(Switch|Upgrade|Manage|Wait|Try)\b/, parts: 2)
@@ -765,10 +798,11 @@ defmodule Loopyard.Claude.Reader do
       |> String.replace(~r/\s*\([A-Za-z_]+\/[A-Za-z_\/]+\)/, "")
       |> String.trim_trailing(".")
 
-    said <> ". Pick another model or account to go on now."
+    if waits?, do: said <> ".", else: said <> ". Pick another model or account to go on now."
   end
 
-  defp limit_text(_), do: "Claude's limit is reached. Pick another model or account to go on now."
+  defp limit_text(_, _),
+    do: "Claude's limit is reached. Pick another model or account to go on now."
 
   defp error_text(m) do
     case m["result"] do
@@ -839,6 +873,33 @@ defmodule Loopyard.Claude.Reader do
            entry
          )}
       ])
+
+  # Refused at a limit that resets at a known time: the agent waits for it,
+  # then goes on by itself, unless the person says not to.
+  # `try` is 0 for a reset Claude named, and counts the tries after going on
+  # was refused again.
+  defp note(r, %{"e" => "wait", "until" => until} = entry) when is_integer(until) do
+    try = entry["try"] || 0
+
+    item = %{
+      id: "wait:#{until}",
+      kind: :wait,
+      until: until,
+      try: try,
+      status: :waiting,
+      at: entry["t"]
+    }
+
+    {%{r | waiting_until: until, wait_seen: r.refusals, wait_tries: try}, [{:put, item}]}
+  end
+
+  # The wait is over: `how` is "resumed" (the time came) or "cancelled".
+  defp note(r, %{"e" => "wait_over", "until" => until, "how" => how}) do
+    status = if how == "resumed", do: :resumed, else: :cancelled
+    r = if r.waiting_until == until, do: %{r | waiting_until: nil}, else: r
+    r = if how == "resumed", do: %{r | resumed: true}, else: %{r | wait_stopped: true}
+    {r, [{:patch, "wait:#{until}", %{status: status}}]}
+  end
 
   defp note(r, %{"e" => "moved"} = entry) do
     item =

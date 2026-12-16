@@ -126,11 +126,13 @@ defmodule Loopyard.Agents.Server do
       # what it last wrote), and when the turn began: what says it is not
       # stuck when nothing else on screen moves.
       doing: nil,
-      since: nil
+      since: nil,
+      # The timer for a wait on a limit: `{until, ref}`.
+      wait: nil
     }
 
     schedule_minute()
-    {:noreply, state |> away() |> reconcile() |> publish()}
+    {:noreply, state |> away() |> reconcile() |> start_wait() |> arm_wait() |> publish()}
   end
 
   # The conversation, the meter and the model Claude last said it is, as the
@@ -265,6 +267,14 @@ defmodule Loopyard.Agents.Server do
 
     {:reply, :ok, state}
   end
+
+  def handle_call(:dont_wait, _from, %{reader: %{waiting_until: until}} = state)
+      when is_integer(until) do
+    state = record(state, note("wait_over", %{"until" => until, "how" => "cancelled"}))
+    {:reply, :ok, publish(state)}
+  end
+
+  def handle_call(:dont_wait, _from, state), do: {:reply, :ok, state}
 
   def handle_call({:send_now, n}, _from, state) do
     state =
@@ -682,7 +692,83 @@ defmodule Loopyard.Agents.Server do
 
   # --- timers ---
 
+  # How long after a limit's reset the agent goes on: the reset is the
+  # service's, and a moment past it the first try is not refused again.
+  defp wait_slack, do: Application.get_env(:loopyard, :wait_slack, 60_000)
+
+  # Refused at a limit and not yet waited for: it waits for the reset Claude
+  # named, or, refused again after going on by itself, a little longer each
+  # time (`retry/0`), then gives up. An entry of its record, so a restart
+  # keeps it; the person can say not to wait.
+  defp retry,
+    do:
+      Application.get_env(:loopyard, :wait_retry, [
+        60_000,
+        120_000,
+        240_000,
+        600_000,
+        600_000,
+        600_000
+      ])
+
+  @stale_reset 10 * 60_000
+
+  defp start_wait(%{reader: %{limited: %{resets: resets}, waiting_until: nil} = r} = state)
+       when r.refusals > r.wait_seen and not r.wait_stopped do
+    now = Loopyard.now()
+
+    cond do
+      # The reset Claude named; one just past goes on now. One long past is
+      # an old refusal read back from the record (a limit hit before waits
+      # were kept): nobody is waiting on it, and going on would spend.
+      is_integer(resets) and not r.resumed and resets > now - @stale_reset ->
+        record(state, note("wait", %{"until" => max(resets, now - wait_slack()), "try" => 0}))
+
+      # Refused again after going on: soon, then less often.
+      r.resumed and r.wait_tries < length(retry()) ->
+        until = now + Enum.at(retry(), r.wait_tries) - wait_slack()
+        record(state, note("wait", %{"until" => until, "try" => r.wait_tries + 1}))
+
+      true ->
+        state
+    end
+  end
+
+  defp start_wait(state), do: state
+
+  # The timer for the wait in the record, set once.
+  defp arm_wait(%{reader: %{waiting_until: nil}, wait: {_, ref}} = state) do
+    Process.cancel_timer(ref)
+    %{state | wait: nil}
+  end
+
+  defp arm_wait(%{reader: %{waiting_until: until}, wait: wait} = state)
+       when is_integer(until) do
+    case wait do
+      {^until, _} ->
+        state
+
+      _ ->
+        if wait, do: Process.cancel_timer(elem(wait, 1))
+        after_ms = max(until + wait_slack() - Loopyard.now(), 0)
+        %{state | wait: {until, Process.send_after(self(), {:wait_over, until}, after_ms)}}
+    end
+  end
+
+  defp arm_wait(state), do: state
+
   @impl true
+  def handle_info({:wait_over, until}, %{reader: %{waiting_until: until}} = state) do
+    state =
+      %{state | wait: nil}
+      |> record(note("wait_over", %{"until" => until, "how" => "resumed"}))
+      |> say(Claude.user(Claude.resume_prompt()), %{"ly" => "resume"})
+
+    {:noreply, publish(state)}
+  end
+
+  def handle_info({:wait_over, _until}, state), do: {:noreply, state}
+
   def handle_info(:settled, state), do: {:noreply, publish(state)}
 
   # Once a minute the screens hear the last ten minutes of steps (and only
@@ -739,7 +825,7 @@ defmodule Loopyard.Agents.Server do
     {reader, ops} = Reader.read(state.reader, entry)
     state = Enum.reduce(ops, %{state | reader: reader}, &apply_op/2)
 
-    %{state | steps: count(state.steps, entry, ops)}
+    %{state | steps: count(state.steps, entry, ops)} |> start_wait() |> arm_wait()
   end
 
   defp minute, do: div(System.system_time(:second), 60)
@@ -1487,6 +1573,8 @@ defmodule Loopyard.Agents.Server do
       waiting: MapSet.size(state.reader.asks) > 0 or state.proposals != %{},
       # Refused for a plan's limit and not past its reset.
       limited: limited(state.reader.limited),
+      # Waiting for the limit to reset, then going on: whole minutes left.
+      resumes_in: resumes_in(state.reader.waiting_until),
       online: state.online,
       settling: settling?(state),
       moving: state.move && state.move.to,
@@ -1563,6 +1651,9 @@ defmodule Loopyard.Agents.Server do
     do: if(resets > Loopyard.now(), do: limit)
 
   defp limited(limit), do: limit
+
+  defp resumes_in(nil), do: nil
+  defp resumes_in(until), do: max(div(until + wait_slack() - Loopyard.now(), 60_000), 0)
 
   defp publish(state, force \\ false) do
     status = status(state)

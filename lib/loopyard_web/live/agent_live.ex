@@ -698,6 +698,9 @@ defmodule LoopyardWeb.AgentLive do
     end
   end
 
+  def handle_event("dont_wait", _params, socket),
+    do: act(socket, Agents.dont_wait(socket.assigns.id))
+
   def handle_event("rewind_cancel", _params, socket),
     do: {:noreply, unask_rewind(socket)}
 

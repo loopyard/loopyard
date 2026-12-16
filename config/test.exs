@@ -26,6 +26,9 @@ config :phoenix, :plug_init_mode, :runtime
 # Opening the page to add an account does not start `claude setup-token`.
 config :loopyard, sign_in_on_open: false
 
+# A wait for a limit goes on the moment it resets, and tries again soon.
+config :loopyard, wait_slack: 0, wait_retry: [300, 300]
+
 # Allow waits this long after a card appears (`LoopyardWeb.Asking`), so a
 # card that moves under a finger is not allowed by it. Short in tests.
 config :loopyard, asking_hold_ms: 50

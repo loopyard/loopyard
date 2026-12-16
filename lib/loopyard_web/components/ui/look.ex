@@ -223,6 +223,14 @@ defmodule LoopyardWeb.UI.Look do
   def status_words(%{online: false}, _), do: {"Machine offline", :bad}
   def status_words(%{moving: to}, _) when is_binary(to), do: {"Moving account", :warn}
   def status_words(%{waiting: true}, _), do: {"Needs you", :ask}
+  # Waiting for the limit to reset, then going on: which limit, and when.
+  def status_words(%{resumes_in: min} = status, _) when is_integer(min) do
+    case status[:limited] do
+      %{} = limit -> {limit_words(limit) <> " · goes on in " <> wait_left(min), :warn}
+      _ -> {"Goes on in " <> wait_left(min), :warn}
+    end
+  end
+
   def status_words(%{limited: %{} = limit}, _), do: {limit_words(limit), :bad}
 
   def status_words(%{phase: :working} = status, _),
@@ -276,4 +284,11 @@ defmodule LoopyardWeb.UI.Look do
 
   defp join_going(word, nil), do: word
   defp join_going(word, going), do: word <> " · " <> going
+
+  # Time left on a wait, in whole minutes, as the status says it.
+
+  defp wait_left(min) when min < 1, do: "under a minute"
+  defp wait_left(min) when min < 60, do: "#{min}m"
+  defp wait_left(min) when min < 1440, do: "#{div(min, 60)}h #{rem(min, 60)}m"
+  defp wait_left(min), do: "#{div(min, 1440)}d #{div(rem(min, 1440), 60)}h"
 end

@@ -343,6 +343,12 @@ defmodule Loopyard.Claude do
       "and the exact next step, so the work can be picked up from this note."
   end
 
+  @doc "What Claude is told when the limit it waited for has reset."
+  def resume_prompt,
+    do:
+      "Loopyard: your plan's limit has reset, so this conversation can go on now. " <>
+        "Carry on from where you stopped."
+
   @doc """
   What Claude is told once it is running on the other account. `how` is how the
   move found it: `:drained` (it left a note), `:cut` (stopped mid-turn, no

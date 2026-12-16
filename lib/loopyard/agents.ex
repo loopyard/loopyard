@@ -313,6 +313,9 @@ defmodule Loopyard.Agents do
   """
   def rewind(id, n) when is_integer(n), do: call(id, {:rewind, n})
 
+  @doc "Stop waiting for a limit to reset: the agent will not go on by itself."
+  def dont_wait(id), do: call(id, :dont_wait)
+
   def set_model(id, model), do: call(id, {:model, clean(model)})
 
   @efforts ~w(low medium high xhigh max)

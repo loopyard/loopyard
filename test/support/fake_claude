@@ -11,6 +11,8 @@
 #   shot ...   read an image
 #   bg ...     leave a command running in the background and end the turn
 #   refuse ... refuse the turn as an account at its limit does
+#   resets N   the same, at a limit that resets N seconds later (1 if no N)
+#   resets-always N   the same, and every turn after it refused too
 #   sub ...    start a sub-agent and leave the turn open on it (until interrupted)
 #   anything else: answer at once
 
@@ -82,6 +84,9 @@ while IFS= read -r line; do
       text=$(printf '%s' "$line" | sed 's/.*"text":"\([^"]*\)".*/\1/')
       printf '{"type":"system","subtype":"init","session_id":"%s","model":"fake-model","cwd":"%s"}\n' "$sid" "$PWD"
       printf '{"type":"rate_limit_event","rate_limit_info":{"status":"%s","resetsAt":1900000000,"rateLimitType":"seven_day","unifiedWindows":{"seven_day":{"utilization":0.5,"resetsAt":1900000000,"status":"%s"}}},"session_id":"%s"}\n' "$limit" "$limit" "$sid"
+      # Still at the limit: every turn after "resets-always" is refused, at
+      # a reset already past.
+      [ "$always" = 1 ] && text="stillrefused"
       case "$text" in
         slow*)
           busy=1
@@ -129,6 +134,17 @@ while IFS= read -r line; do
           printf '{"type":"assistant","message":{"id":"msg_%s_%s_t","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"Read","input":{"file_path":"/tmp/shot.png"}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
           printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_%s_%s","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"%s"}}]}]},"parent_tool_use_id":null,"session_id":"%s","tool_use_result":{"type":"image","file":{"base64":"%s"}}}\n' "$$" "$turn" "$png" "$sid" "$png"
           say "here is the screenshot"
+          done_ok ;;
+        resets*)
+          # Refused at a limit that resets in a second, or as many as the
+          # message says ("resets 5"), as Claude says it.
+          case "$text" in resets-always*) always=1 ;; esac
+          secs=$(printf '%s' "$text" | awk '{print ($2 ~ /^-?[0-9]+$/) ? $2 : 1}')
+          at=$(( $(date +%s) + secs ))
+          printf '{"type":"assistant","is_api_error_message":true,"error":"rate_limit","api_error_params":{"rate_limit_info":{"resetsAt":%s}},"uuid":"uu_%s_%s","message":{"id":"msg_%s_%s","role":"assistant","content":[{"type":"text","text":"You have hit your 5-hour limit"}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$at" "$$" "$turn" "$$" "$turn" "$sid"
+          done_ok ;;
+        stillrefused)
+          printf '{"type":"assistant","is_api_error_message":true,"error":"rate_limit","api_error_params":{"rate_limit_info":{"resetsAt":%s}},"uuid":"uu_%s_%s","message":{"id":"msg_%s_%s","role":"assistant","content":[{"type":"text","text":"You have hit your 5-hour limit"}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$(date +%s)" "$$" "$turn" "$$" "$turn" "$sid"
           done_ok ;;
         refuse*)
           # An account at its limit refuses the turn, as Claude does.

@@ -755,6 +755,104 @@ defmodule Loopyard.AgentsTest do
            )
   end
 
+  describe "a limit with a known reset" do
+    defp waits(id), do: items(id, :wait)
+
+    test "is waited for, and the agent goes on by itself when it resets", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "resets 1")
+
+      eventually(fn -> match?([%{status: :waiting, try: 0}], waits(agent.id)) end, "the wait")
+      assert is_integer(Agents.status(Agents.get(agent.id)).resumes_in)
+
+      eventually(fn -> match?([%{status: :resumed}], waits(agent.id)) end, "going on")
+
+      eventually(
+        fn -> answers(agent.id, "echo: ") |> Enum.any?() end,
+        "Claude answering the turn it was refused"
+      )
+
+      assert Enum.any?(notes(agent.id), &(&1.text == "The limit reset. Asked Claude to go on."))
+      assert Agents.status(Agents.get(agent.id)).resumes_in == nil
+    end
+
+    test "is still waited for after the agent's server restarts", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "resets 2")
+      eventually(fn -> match?([%{status: :waiting}], waits(agent.id)) end, "the wait")
+
+      [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+      Process.exit(pid, :kill)
+
+      eventually(
+        fn ->
+          match?([{new, _}] when new != pid, Registry.lookup(Loopyard.Agents.Registry, agent.id))
+        end,
+        "a new server"
+      )
+
+      assert [%{status: :waiting}] = waits(agent.id)
+      eventually(fn -> match?([%{status: :resumed}], waits(agent.id)) end, "going on")
+      eventually(fn -> answers(agent.id, "echo: ") != [] end, "Claude answering")
+    end
+
+    test "is not waited for once the person says not to", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "resets 2")
+      eventually(fn -> match?([%{status: :waiting}], waits(agent.id)) end, "the wait")
+
+      :ok = Agents.dont_wait(agent.id)
+      assert [%{status: :cancelled}] = waits(agent.id)
+      assert Agents.status(Agents.get(agent.id)).resumes_in == nil
+
+      Process.sleep(2_500)
+      assert answers(agent.id, "echo: ") == []
+      refute Enum.any?(notes(agent.id), &(&1.text =~ "Asked Claude to go on"))
+    end
+
+    test "long past, read back from the record, is not gone on with", ctx do
+      agent = agent(ctx)
+      # Refused at a limit that reset a day ago.
+      :ok = Agents.send_message(agent.id, "resets -86400")
+
+      eventually(
+        fn -> Enum.any?(notes(agent.id), &(&1.text =~ "5-hour limit")) end,
+        "the refusal"
+      )
+
+      eventually(fn -> phase(agent.id) == :ready end, "the turn ending")
+      assert waits(agent.id) == []
+      [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+
+      Process.exit(pid, :kill)
+
+      eventually(
+        fn ->
+          match?([{new, _}] when new != pid, Registry.lookup(Loopyard.Agents.Registry, agent.id))
+        end,
+        "a new server"
+      )
+
+      Process.sleep(500)
+      assert waits(agent.id) == []
+    end
+
+    test "refused again after going on, tries a few more times, then stops", ctx do
+      agent = agent(ctx)
+      # Every turn is refused, the ones it goes on with too.
+      :ok = Agents.send_message(agent.id, "resets-always 1")
+
+      eventually(
+        fn -> Enum.map(waits(agent.id), & &1.status) == [:resumed, :resumed, :resumed] end,
+        "the reset, then two tries"
+      )
+
+      Process.sleep(1_000)
+      assert length(waits(agent.id)) == 3
+      assert Agents.status(Agents.get(agent.id)).resumes_in == nil
+    end
+  end
+
   test "a session that cannot be resumed is started over from Loopyard's own record", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "first thing")

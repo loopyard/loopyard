@@ -458,6 +458,31 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
+  # Refused at a plan's limit: the agent waits for it to reset and goes on
+  # by itself; the time left is on its status. Red while it waits, quiet once
+  # it is over.
+  def item(%{item: %{kind: :wait}} = assigns) do
+    ~H"""
+    <div class="flex flex-wrap items-center gap-near text-meta" data-wait>
+      <p class={["mr-auto", if(@item.status == :waiting, do: tone_class(:warn), else: quiet_class())]}>
+        {wait_text(@item)}
+      </p>
+      <%!-- Never moved by itself: another account is the person's to pick. --%>
+      <.link
+        :if={@item.status == :waiting and not @watching}
+        navigate={@base <> "/account"}
+        data-shell="sheet"
+        class={button_class(:quiet)}
+      >
+        Use another account
+      </.link>
+      <.button :if={@item.status == :waiting and not @watching} phx-click="dont_wait">
+        Don't wait
+      </.button>
+    </div>
+    """
+  end
+
   def item(%{item: %{kind: :note}} = assigns) do
     ~H"""
     <div class={["text-meta", note_tone(@item.tone)]}>
@@ -831,6 +856,14 @@ defmodule LoopyardWeb.Chat do
     do: "Moved from #{name(accounts, from)} to #{name(accounts, to)}."
 
   defp note_text(%{text: text}, _accounts), do: text
+
+  defp wait_text(%{status: :waiting, try: 0}),
+    do: "Waiting for the limit to reset, then going on by itself."
+
+  defp wait_text(%{status: :waiting}), do: "Still at the limit. Trying again in a few minutes."
+  defp wait_text(%{status: :resumed}), do: "Waited for the limit to reset."
+  defp wait_text(%{status: :cancelled}), do: "Didn't wait for the limit."
+  defp wait_text(%{status: :passed}), do: "Went on before the limit reset."
 
   defp name(accounts, id),
     do: Enum.find_value(accounts, "an account that was removed", &(&1.id == id && &1.name))
