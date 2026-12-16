@@ -22,4 +22,24 @@ defmodule Loopyard.HealthTest do
     assert is_binary(text)
     assert text =~ "working"
   end
+
+  test "the other agents are one line each, never this one, and no conversation" do
+    a = %Loopyard.Agent{
+      id: "ag-mail-#{System.unique_integer([:positive])}",
+      name: "Email",
+      group: "Boringware",
+      folder: "~/Projects/email",
+      machine_id: "none"
+    }
+
+    Loopyard.Store.put(a)
+    me = %Loopyard.Agent{id: "me", machine_id: "none"}
+    text = Health.others(me)
+    assert text =~ "- Email (Boringware), ~/Projects/email: idle."
+    refute Health.others(a) =~ "- Email"
+  after
+    for a <- Loopyard.Agents.list(),
+        a.name == "Email",
+        do: Loopyard.Store.delete(Loopyard.Agent, a.id)
+  end
 end

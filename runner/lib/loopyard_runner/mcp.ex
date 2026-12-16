@@ -11,7 +11,8 @@ defmodule LoopyardRunner.MCP do
   program is part of the process it names. Nothing here keeps state.
 
   The tools are `open_port`, `close_port` and `list_ports`; `health`, the
-  fleet's figures from the mothership and this folder's size from here; and
+  fleet's figures from the mothership and this folder's size from here;
+  `list_agents`, the person's other agents from the mothership; and
   `list_actions`, `do_action` and `confirm`, which ask the person through
   Loopyard and wait for the answer (`Loopyard.Actions` on the mothership).
   `do_action` and `confirm` are answered in a process of their own, so one
@@ -129,6 +130,14 @@ defmodule LoopyardRunner.MCP do
       "inputSchema" => %{"type" => "object", "properties" => %{}}
     },
     %{
+      "name" => "list_agents",
+      "description" =>
+        "The person's other agents in Loopyard, one line each: name, group, folder, " <>
+          "machine and what it is doing. Use it when a message seems meant for another " <>
+          "agent, then ask the person which they meant.",
+      "inputSchema" => %{"type" => "object", "properties" => %{}}
+    },
+    %{
       "name" => "list_ports",
       "description" =>
         @intro <>
@@ -242,6 +251,7 @@ defmodule LoopyardRunner.MCP do
       case {name, args["port"]} do
         {"list_ports", _} -> ask.({:list})
         {"health", _} -> with({:ok, text} <- ask.({:propose, %{"kind" => "health"}}), do: {:ok, text <> footprint()})
+        {"list_agents", _} -> ask.({:propose, %{"kind" => "agents"}})
         {"list_actions", _} -> ask.({:propose, %{"kind" => "list"}})
         {"do_action", _} -> ask.({:propose, action(args)})
         {"confirm", _} -> ask.({:propose, confirm(args)})
