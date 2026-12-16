@@ -432,8 +432,10 @@ defmodule Loopyard.Claude.Reader do
 
   # A limit's refusal comes as a message of Claude's, from the agent and again
   # from each of its sub-agents, and once more as the turn's result. It is
-  # said once a turn, as a line of its own; the agent is limited until a
-  # reply comes through again (`limited`), which its state shows.
+  # said once, as a line of its own; the agent is limited until a reply comes
+  # through again (`limited`), which its state shows. Each turn that follows
+  # (a message and a note sent together are two) is refused in the same
+  # words, and those are not said again.
   defp out(
          r,
          %{"type" => "assistant", "is_api_error_message" => true, "error" => "rate_limit"} = m
@@ -444,8 +446,8 @@ defmodule Loopyard.Claude.Reader do
         {r, []}
 
       true ->
-        said? = r.limit_said
         text = m |> get_in(["message", "content"]) |> text() |> limit_text()
+        said? = r.limit_said or match?(%{text: ^text}, r.limited)
         resets = get_in(m, ["api_error_params", "rate_limit_info", "resetsAt"])
 
         r = %{

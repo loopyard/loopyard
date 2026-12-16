@@ -409,7 +409,24 @@ defmodule Loopyard.Claude.ReaderTest do
 
     assert %{resets: 1_797_084_000_000} = reader.limited
 
-    {reader, _ops} = Reader.read(reader, %{"k" => "out", "n" => 5, "t" => 5, "m" => reply})
+    # The next turn, refused the same way, says nothing more.
+    {reader, transcript} =
+      [refusal.("m3", nil), %{result | "uuid" => "r2"}]
+      |> Enum.with_index(5)
+      |> Enum.reduce({reader, transcript}, fn {m, n}, {reader, transcript} ->
+        {reader, ops} = Reader.read(reader, %{"k" => "out", "n" => n, "t" => n, "m" => m})
+        {reader, Enum.reduce(ops, transcript, &Transcript.change(&2, &1))}
+      end)
+
+    assert length(Transcript.list(transcript)) == 1
+
+    {reader, _ops} = Reader.read(reader, %{"k" => "out", "n" => 7, "t" => 7, "m" => reply})
     assert reader.limited == nil
+
+    # Once a reply has come, a limit reached again is said again.
+    {_reader, ops} =
+      Reader.read(reader, %{"k" => "out", "n" => 8, "t" => 8, "m" => refusal.("m4", nil)})
+
+    assert Enum.any?(ops, &match?({:put, %{kind: :note, tone: :error}}, &1))
   end
 end
