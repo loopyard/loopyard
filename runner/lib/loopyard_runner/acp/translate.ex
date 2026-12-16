@@ -43,7 +43,9 @@ defmodule LoopyardRunner.Acp.Translate do
             asks: %{},
             config: %{},
             models: [],
-            usage: nil
+            usage: nil,
+            # The agent's own version, as it said when it started.
+            version: nil
 
   @protocol 1
 
@@ -205,7 +207,9 @@ defmodule LoopyardRunner.Acp.Translate do
 
   def from_agent(t, _other), do: {t, []}
 
-  defp answered(t, :initialize, %{"result" => _}) do
+  defp answered(t, :initialize, %{"result" => result}) do
+    t = %{t | version: get_in(result, ["agentInfo", "version"])}
+
     params =
       %{
         "cwd" => t.opts.cwd,
@@ -232,7 +236,8 @@ defmodule LoopyardRunner.Acp.Translate do
       "subtype" => "init",
       "session_id" => session,
       "model" => t.config["model"],
-      "cwd" => t.opts.cwd
+      "cwd" => t.opts.cwd,
+      "agent_version" => t.version
     }
 
     {t, out} = replay(%{t | early: []}, t.early)

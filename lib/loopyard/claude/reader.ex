@@ -327,7 +327,11 @@ defmodule Loopyard.Claude.Reader do
   defp out(r, %{"type" => "system", "subtype" => "init"} = m) do
     {r,
      for(
-       {key, value} <- [session: m["session_id"], model: m["model"]],
+       {key, value} <- [
+         session: m["session_id"],
+         model: m["model"],
+         version: m["claude_code_version"] || m["agent_version"]
+       ],
        is_binary(value),
        do: {key, value}
      )}
@@ -914,6 +918,10 @@ defmodule Loopyard.Claude.Reader do
 
     {r, [{:put, item}]}
   end
+
+  # Agents went back to an older version of their CLI, or forward again.
+  defp note(r, %{"e" => "rolled_back"} = entry),
+    do: {r, [{:put, note_item("n:#{entry["n"]}", :info, entry["text"], nil, entry)}]}
 
   defp note(r, %{"e" => "error"} = entry),
     do:

@@ -81,7 +81,7 @@ defmodule Loopyard.CodexSignIn do
 
         {:ok, pid} =
           Task.start_link(fn ->
-            send(me, {:installed, Tools.install("codex", fn _ -> :ok end)})
+            send(me, {:installed, Tools.ensure("codex", nil, fn _ -> :ok end)})
           end)
 
         {:reply, :ok, tell(%{state | phase: :installing, target: target, installer: pid})}
@@ -205,8 +205,15 @@ defmodule Loopyard.CodexSignIn do
 
   @doc "The codex program to sign in with, or nil."
   def codex do
-    own = Path.join([Tools.dir(), "codex-acp", "node_modules", ".bin", "codex"])
-    if File.exists?(own), do: own, else: Tools.find("codex")
+    # Codex comes inside codex-acp, beside it in node_modules/.bin.
+    own =
+      with path when is_binary(path) <- Tools.find("codex-acp"),
+           codex = Path.join(Path.dirname(path), "codex"),
+           true <- File.exists?(codex),
+           do: codex,
+           else: (_ -> nil)
+
+    own || Tools.find("codex")
   end
 
   defp valid?({:new, _}), do: true

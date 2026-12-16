@@ -21,20 +21,21 @@ defmodule Loopyard.Codex do
 
   @doc """
   What a runner needs to start a Codex agent, like `Loopyard.Claude.start_spec/5`.
-  `acp` is the machine's "acp" fact: how to start its bridge and where the
-  agents it has are. Nil when the machine cannot run one.
+  `acp` is the machine's "acp" fact: how to start its bridge. `version` is
+  the codex-acp to run (`Loopyard.AgentVersions`), nil for the newest; the
+  bridge installs it there when it is missing. Nil when the machine cannot
+  run one.
   """
-  def start_spec(%Agent{} = agent, credential, home, acp, tools, files)
+  def start_spec(%Agent{} = agent, credential, home, acp, tools, files, version \\ nil)
       when is_binary(credential) do
     with %{"command" => command, "args" => args} <- acp do
-      agents = acp["agents"] || %{}
-      program = agents[@agent] || @agent
       mcp = mcp_servers(tools)
       cwd = Claude.expand(agent.folder, home)
 
       flags =
         ["--cwd", cwd, "--codex-account", agent.account_id] ++
           resume(agent) ++
+          opt("--agent-version", version) ++
           opt("--model", agent.model) ++
           opt("--effort", agent.effort) ++
           if(mcp == [], do: [], else: ["--mcp", Jason.encode!(mcp)]) ++
@@ -42,7 +43,7 @@ defmodule Loopyard.Codex do
 
       %{
         cmd: command,
-        args: args ++ flags ++ ["--", program],
+        args: args ++ flags ++ ["--", @agent],
         cwd: cwd,
         env: Map.merge(acp["env"] || %{}, %{"LOOPYARD_CODEX_AUTH" => auth_json(credential)})
       }

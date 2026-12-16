@@ -48,8 +48,8 @@ defmodule LoopyardRunner do
   @doc """
   How to start an agent that speaks the Agent Client Protocol
   (`LoopyardRunner.Acp`) on this machine: `"command"`, `"args"` and `"env"`,
-  to which the mothership adds its flags, `--` and the agent. `"agents"`
-  says where each agent Loopyard installed here is (`LoopyardRunner.Tools`).
+  to which the mothership adds its flags, `--` and the agent. `"versions"`
+  says which versions of each agent are here (`LoopyardRunner.Tools`).
   Nil when the runner was not told what program it is.
   """
   def acp do
@@ -59,7 +59,7 @@ defmodule LoopyardRunner do
           "command" => command,
           "args" => args ++ ["acp", "--home", state_dir()],
           "env" => env,
-          "agents" => LoopyardRunner.Tools.installed()
+          "versions" => LoopyardRunner.Tools.installed()
         }
 
       nil ->

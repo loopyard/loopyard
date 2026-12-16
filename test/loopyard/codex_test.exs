@@ -48,7 +48,8 @@ defmodule Loopyard.CodexTest do
       assert spec.cmd == "/usr/local/bin/loopyard"
       assert spec.cwd == "/h/code"
       {flags, ["--", program]} = Enum.split_while(spec.args, &(&1 != "--"))
-      assert program == @acp["agents"]["codex-acp"]
+      # The bridge finds (or installs) the version asked for, else the newest.
+      assert program == "codex-acp"
       assert ["runner", "acp", "--home", _ | _] = flags
       assert "--codex-account" in flags and "acc1" in flags
       assert Enum.at(flags, Enum.find_index(flags, &(&1 == "--cwd")) + 1) == "/h/code"
@@ -88,18 +89,12 @@ defmodule Loopyard.CodexTest do
       assert args =~ "--effort high"
     end
 
-    test "uses a codex-acp on the PATH when Loopyard installed none" do
-      spec =
-        Codex.start_spec(
-          agent(),
-          "sk-proj-0123456789abcdefghijkl",
-          "/h",
-          Map.delete(@acp, "agents"),
-          {nil, "p"},
-          nil
-        )
-
-      assert List.last(spec.args) == "codex-acp"
+    test "asks for the pinned version when agents are pinned, else none" do
+      key = "sk-proj-0123456789abcdefghijkl"
+      pinned = Codex.start_spec(agent(), key, "/h", @acp, {nil, "p"}, nil, "2.16.0")
+      assert Enum.join(pinned.args, " ") =~ "--agent-version 2.16.0 "
+      rolling = Codex.start_spec(agent(), key, "/h", @acp, {nil, "p"}, nil)
+      refute Enum.join(rolling.args, " ") =~ "--agent-version"
     end
 
     test "a machine whose runner has no bridge cannot start one" do

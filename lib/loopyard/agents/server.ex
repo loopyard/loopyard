@@ -27,8 +27,10 @@ defmodule Loopyard.Agents.Server do
     Agent,
     Agents,
     Artifacts,
+    AgentVersions,
     Claude,
     Codex,
+    Installs,
     Machines,
     Store,
     Transcript,
@@ -129,7 +131,11 @@ defmodule Loopyard.Agents.Server do
       doing: nil,
       since: nil,
       # The timer for a wait on a limit: `{until, ref}`.
-      wait: nil
+      wait: nil,
+      # The version of its CLI asked for at the last start (a pin), and the
+      # one it said it is once up (`Loopyard.AgentVersions`).
+      trying: nil,
+      version_now: nil
     }
 
     schedule_minute()
@@ -876,6 +882,13 @@ defmodule Loopyard.Agents.Server do
       )
 
   defp apply_op({:model, model}, state), do: %{state | model_now: model}
+
+  # It came up on this version: one that works.
+  defp apply_op({:version, version}, state) do
+    AgentVersions.worked(kind(state), version)
+    %{state | version_now: version}
+  end
+
   defp apply_op({:meter, fields}, state), do: %{state | meter: Map.merge(state.meter, fields)}
 
   defp apply_op({:limits, info}, state) do
@@ -1257,13 +1270,16 @@ defmodule Loopyard.Agents.Server do
             phase: :starting
         }
 
+        {version, state} = version_to_run(state)
+
         state =
           record(
-            state,
+            %{state | trying: version},
             note("starting", %{
               "i" => agent.incarnation,
               "account" => agent.account_id,
-              "resume" => agent.session_id != nil
+              "resume" => agent.session_id != nil,
+              "version" => version
             })
           )
 
@@ -1290,14 +1306,27 @@ defmodule Loopyard.Agents.Server do
     tools = {facts["mcp"], Agents.proc_id(agent)}
 
     spec =
-      if Accounts.codex?(Accounts.get(agent.account_id)),
-        do: Codex.start_spec(agent, token, facts["home"], facts["acp"], tools, files),
-        else: Claude.start_spec(agent, token, facts["home"], tools, files)
+      case kind(state) do
+        "codex" ->
+          Codex.start_spec(agent, token, facts["home"], facts["acp"], tools, files, state.trying)
+
+        "claude" ->
+          claude_program(
+            agent.machine_id,
+            facts,
+            state.trying,
+            Claude.start_spec(agent, token, facts["home"], tools, files)
+          )
+      end
 
     case spec do
-      nil ->
+      {:wait, why} ->
         # The runner answers a start it cannot make with `start_failed`; this
-        # one is known here already.
+        # one is known here already. The agent starts by itself once the
+        # install is done (`Loopyard.Installs`).
+        GenServer.cast(self(), {:runner, {:start_failed, state.proc, why}})
+
+      nil ->
         GenServer.cast(
           self(),
           {:runner,
@@ -1307,6 +1336,117 @@ defmodule Loopyard.Agents.Server do
 
       spec ->
         send_runner(state, {:start, state.proc, spec})
+    end
+  end
+
+  # Claude Code as the machine has it: the `claude` its updater keeps
+  # current, or the version agents are pinned at. Either is installed first
+  # where it is missing, and the start waits for that.
+  defp claude_program(machine_id, facts, version, spec) do
+    versions = get_in(facts, ["acp", "versions", "claude"]) || %{}
+    installs? = Installs.spec(facts, "claude") != nil
+    own_cmd? = Application.get_env(:loopyard, :claude_cmd) != nil
+
+    cond do
+      version && is_binary(versions[version]) ->
+        %{spec | cmd: versions[version]}
+
+      version && installs? ->
+        Installs.start(machine_id, "claude@" <> version)
+
+        {:wait,
+         "Fetching Claude Code #{version} on this machine first; the agent starts by itself when it is there."}
+
+      version == nil and not own_cmd? and facts["claude"] == nil and versions == %{} and
+          installs? ->
+        Installs.start(machine_id, "claude")
+
+        {:wait,
+         "Installing Claude Code on this machine first; the agent starts by itself when it is there."}
+
+      true ->
+        spec
+    end
+  end
+
+  defp kind(state), do: AgentVersions.kind(Accounts.get(state.agent.account_id))
+
+  # The pinned version, if any. A pin Loopyard made itself, going back from
+  # a version that did not start, lasts until a newer one than that is on
+  # the machine: the newer one may be the fix, so agents roll forward again.
+  defp version_to_run(state) do
+    kind = kind(state)
+
+    case AgentVersions.info(kind) do
+      %{pin: pin, auto: true, from: from} when is_binary(from) ->
+        now = current_version(state)
+
+        if now && LoopyardRunner.Tools.compare(now, from) == :gt do
+          AgentVersions.unpin(kind)
+          name = if kind == "codex", do: "Codex", else: "Claude Code"
+
+          text =
+            "#{name} #{now} is here, newer than #{from}, which did not start. Agents roll forward onto it."
+
+          {nil, record(state, note("rolled_back", %{"text" => text, "from" => pin, "to" => now}))}
+        else
+          {pin, state}
+        end
+
+      %{pin: pin} ->
+        {pin, state}
+    end
+  end
+
+  # The version a start that asked for none would have run: the newest the
+  # machine said it has.
+  defp current_version(state) do
+    facts = Machines.facts(state.agent.machine_id)
+
+    case kind(state) do
+      "claude" ->
+        with v when is_binary(v) <- facts["claude"],
+             [version] <- Regex.run(~r/\d+\.\d+\.\d+/, v),
+             do: version,
+             else: (_ -> nil)
+
+      "codex" ->
+        case Map.keys(get_in(facts, ["acp", "versions", "codex-acp"]) || %{}) do
+          [] -> nil
+          vs -> Enum.max(vs, &(LoopyardRunner.Tools.compare(&1, &2) != :lt))
+        end
+    end
+  end
+
+  # It did not come up. If the version is what changed, agents go back to
+  # the last one that worked and it starts again there.
+  defp roll_back(state, status, tail) do
+    name = if kind(state) == "codex", do: "Codex", else: "Claude Code"
+    tried = state.trying || current_version(state)
+    exited = note("exited", %{"why" => "unexpected", "status" => status, "tail" => tail})
+
+    case AgentVersions.roll_back(kind(state), tried) do
+      {:rolled_back, to} ->
+        text =
+          "#{name}#{if tried, do: " " <> tried, else: ""} did not start. Went back to #{to}, " <>
+            "the last version that worked; agents stay on it until it is unpinned on the machine's page."
+
+        state
+        |> record(exited)
+        |> record(note("rolled_back", %{"text" => text, "from" => tried, "to" => to}))
+        |> start()
+
+      :unpinned ->
+        text =
+          "#{name} #{tried} did not start either, so the version was not the problem. " <>
+            "Agents roll forward again."
+
+        state
+        |> record(exited)
+        |> record(note("rolled_back", %{"text" => text, "from" => tried, "to" => nil}))
+
+      :none ->
+        nil
     end
   end
 
@@ -1335,9 +1475,14 @@ defmodule Loopyard.Agents.Server do
       why == "unexpected" and state.phase == :starting and state.agent.session_id != nil and
         tail =~ ~r/No conversation found/i
 
+    never_up? = why == "unexpected" and state.phase == :starting and not lost_session?
     state = %{state | proc: nil, os_pid: nil, phase: :idle, stopping: nil, ack: cancel(state.ack)}
+    rolled = never_up? && roll_back(%{state | move: nil}, status, tail)
 
     cond do
+      rolled ->
+        rolled
+
       lost_session? ->
         state =
           record(

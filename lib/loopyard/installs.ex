@@ -27,10 +27,11 @@ defmodule Loopyard.Installs do
   def proc?(proc), do: is_binary(proc) and String.starts_with?(proc, @prefix)
 
   @doc "Install `name` (`claude` or `codex`) on a machine."
-  def start(machine_id, name) when name in ["claude", "codex"],
-    do: GenServer.call(__MODULE__, {:start, machine_id, name})
-
-  def start(_machine_id, _name), do: {:error, "Loopyard installs Claude Code and Codex."}
+  def start(machine_id, name) do
+    if name in ["claude", "codex"] or name =~ ~r/\A(claude|codex)@\d+\.\d+\.\d+(-[\w.]+)?\z/,
+      do: GenServer.call(__MODULE__, {:start, machine_id, name}),
+      else: {:error, "Loopyard installs Claude Code and Codex."}
+  end
 
   @doc "Where installing `name` on a machine stands, or nil."
   def state(machine_id, name), do: GenServer.call(__MODULE__, {:state, machine_id, name})
@@ -95,6 +96,8 @@ defmodule Loopyard.Installs do
     install =
       if status == 0 do
         learned(machine_id, name, install.lines)
+        # An agent that was waiting for it starts now.
+        Loopyard.Agents.machine_attached(machine_id, [])
         %{install | phase: :done}
       else
         lines =
@@ -142,24 +145,53 @@ defmodule Loopyard.Installs do
   defp disown(state, _machine_id, _message), do: state
 
   # What the machine has now, until its runner next says so itself.
-  defp learned(machine_id, "claude", _lines),
-    do: Machines.learned(machine_id, &Map.put(&1, "claude", &1["claude"] || "Claude Code"))
-
-  defp learned(machine_id, "codex", lines) do
-    path =
+  defp learned(machine_id, "claude" <> _, lines) do
+    found =
       Enum.find_value(
         lines,
-        &Regex.run(~r/^Codex is installed: (.+)$/, &1, capture: :all_but_first)
+        &Regex.run(~r/^Claude Code (\S+) is installed: (.+)$/, &1, capture: :all_but_first)
       )
 
     Machines.learned(machine_id, fn facts ->
-      case {facts["acp"], path} do
-        {%{} = acp, [path]} ->
-          Map.put(
-            facts,
-            "acp",
-            Map.update(acp, "agents", %{"codex-acp" => path}, &Map.put(&1, "codex-acp", path))
-          )
+      facts = Map.put(facts, "claude", facts["claude"] || "Claude Code")
+
+      case {facts["acp"], found} do
+        {%{} = acp, [version, path]} ->
+          versions =
+            Map.update(
+              acp["versions"] || %{},
+              "claude",
+              %{version => path},
+              &Map.put(&1, version, path)
+            )
+
+          Map.put(facts, "acp", Map.put(acp, "versions", versions))
+
+        _ ->
+          facts
+      end
+    end)
+  end
+
+  defp learned(machine_id, "codex" <> _, lines) do
+    version =
+      Enum.find_value(
+        lines,
+        &Regex.run(~r/^Codex (\S+) is installed: (.+)$/, &1, capture: :all_but_first)
+      )
+
+    Machines.learned(machine_id, fn facts ->
+      case {facts["acp"], version} do
+        {%{} = acp, [version, path]} ->
+          versions =
+            Map.update(
+              acp["versions"] || %{},
+              "codex-acp",
+              %{version => path},
+              &Map.put(&1, version, path)
+            )
+
+          Map.put(facts, "acp", Map.put(acp, "versions", versions))
 
         _ ->
           facts

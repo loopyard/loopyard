@@ -22,6 +22,7 @@ defmodule LoopyardWeb.MachinesLive do
       Agents.subscribe()
       Vitals.subscribe()
       Loopyard.Installs.subscribe()
+      Loopyard.AgentVersions.subscribe()
     end
 
     {:ok,
@@ -105,6 +106,18 @@ defmodule LoopyardWeb.MachinesLive do
 
   # A new join line for a machine already added: its token is replaced, since
   # the old one was never kept and cannot be shown.
+  # Agents of that kind stay on this version, or roll forward again.
+  def handle_event("pin", %{"name" => name, "version" => version}, socket)
+      when name in ["claude", "codex"] do
+    Loopyard.AgentVersions.pin(name, version |> String.split(" ") |> hd())
+    {:noreply, load(socket)}
+  end
+
+  def handle_event("unpin", %{"name" => name}, socket) when name in ["claude", "codex"] do
+    Loopyard.AgentVersions.unpin(name)
+    {:noreply, load(socket)}
+  end
+
   def handle_event("install", %{"id" => id, "name" => name}, socket) do
     case Loopyard.Installs.start(id, name) do
       :ok -> {:noreply, socket}
@@ -240,25 +253,41 @@ defmodule LoopyardWeb.MachinesLive do
   defp coding_agents(m, installs) do
     for {name, title, have} <- [
           {"claude", "Claude Code", m.facts["claude"]},
-          {"codex", "Codex", get_in(m.facts, ["acp", "agents", "codex-acp"])}
+          {"codex", "Codex", newest(get_in(m.facts, ["acp", "versions", "codex-acp"]))}
         ] do
       install = installs[{m.machine.id, name}] || Loopyard.Installs.state(m.machine.id, name)
+
+      version = if is_binary(have), do: agent_version(name, have)
 
       %{
         name: name,
         title: title,
-        have: if(is_binary(have), do: agent_version(name, have)),
+        have: version,
         phase: install && install.phase,
-        line: install && List.last(install.lines)
+        line: install && List.last(install.lines),
+        pin: Loopyard.AgentVersions.info(name)
       }
     end
   end
 
+  defp pinned_line(%{auto: true, pin: pin, from: from}) when is_binary(from),
+    do: "Pinned to #{pin}: #{from} did not start, so agents went back"
+
+  defp pinned_line(%{pin: pin}), do: "Pinned to #{pin}. Agents stay on it until unpinned"
+
+  defp version?(text), do: text =~ ~r/\A\d+\.\d+\.\d+/
+
+  defp newest(%{} = versions) when versions != %{},
+    do: versions |> Map.keys() |> Enum.max(&(LoopyardRunner.Tools.compare(&1, &2) != :lt))
+
+  defp newest(_), do: nil
+
   defp agent_version("claude", version), do: version |> String.replace(" (Claude Code)", "")
-  defp agent_version("codex", _path), do: "Installed by Loopyard"
+  defp agent_version("codex", version), do: version
 
   defp installed(facts) do
-    [{"Claude Code", facts["claude"]}, {"Codex", facts["codex"]}, {"Xcode", facts["xcode"]}]
+    # The coding agents have a section of their own; this is the rest.
+    [{"Xcode", facts["xcode"]}]
     |> Enum.filter(fn {_name, version} -> is_binary(version) end)
     |> Enum.map_join(" · ", fn {name, version} ->
       "#{name} #{version |> String.replace(~r/^(Xcode|codex-cli)\s*/i, "") |> String.replace(" (Claude Code)", "")}"
@@ -470,11 +499,23 @@ defmodule LoopyardWeb.MachinesLive do
               <span :if={a.phase == :failed} class="block text-meta">
                 {a.line || "The install did not finish."}
               </span>
+              <span :if={a.phase != :running and a.pin.pin} class={["block text-meta", quiet_class()]}>
+                {pinned_line(a.pin)}
+              </span>
               <:trail>
                 <span :if={a.phase == :running} class={["text-body", quiet_class()]}>Installing…</span>
                 <span :if={a.phase != :running and a.have} class={["text-body", quiet_class()]}>
-                  {a.have}
+                  {a.pin.pin || a.have}
                 </span>
+                <.button :if={a.pin.pin} phx-click="unpin" phx-value-name={a.name}>Unpin</.button>
+                <.button
+                  :if={!a.pin.pin and a.phase != :running and is_binary(a.have) and version?(a.have)}
+                  phx-click="pin"
+                  phx-value-name={a.name}
+                  phx-value-version={a.have}
+                >
+                  Pin
+                </.button>
                 <.button
                   :if={a.phase != :running and !a.have}
                   phx-click="install"

@@ -24,7 +24,8 @@ defmodule LoopyardRunner.Acp do
     mcp: :string,
     home: :string,
     cwd: :string,
-    codex_account: :string
+    codex_account: :string,
+    agent_version: :string
   ]
 
   @doc "Run until the agent ends. Answers the exit status."
@@ -32,7 +33,7 @@ defmodule LoopyardRunner.Acp do
     with {flags, [cmd | cmd_args]} <- split(args),
          {opts, [], []} <- OptionParser.parse(flags, strict: @flags),
          _ = opts[:home] && Application.put_env(:loopyard_runner, :state_dir, opts[:home]),
-         {:ok, exe} <- find(cmd),
+         {:ok, exe} <- find(cmd, opts[:agent_version]),
          {:ok, mcp} <- mcp(opts[:mcp]),
          {:ok, env} <- codex_home(opts) do
       # The folder is said: started through `mix runner`, this program runs
@@ -58,19 +59,26 @@ defmodule LoopyardRunner.Acp do
     end
   end
 
-  # A path, or a name: one Loopyard installed (`LoopyardRunner.Tools`) or
-  # one on the PATH.
-  defp find(cmd) do
+  # A path, or an agent Loopyard installs (`LoopyardRunner.Tools`): the
+  # version asked for, else the newest here, installed first when there is
+  # none. With no version asked for it rolls forward: the newest is
+  # installed in the background once a day, for the next start.
+  defp find(cmd, version) do
+    say = &IO.puts(:stderr, &1)
+
     cond do
-      String.contains?(cmd, "/") and File.regular?(cmd) ->
-        {:ok, cmd}
+      String.contains?(cmd, "/") ->
+        if File.regular?(cmd), do: {:ok, cmd}, else: {:error, "#{cmd} is not there"}
+
+      version ->
+        LoopyardRunner.Tools.ensure(cmd, version, say)
 
       exe = LoopyardRunner.Tools.find(cmd) ->
+        LoopyardRunner.Tools.roll_forward(cmd)
         {:ok, exe}
 
       true ->
-        {:error,
-         "#{cmd} is not installed on this machine. Install it with: loopyard install codex"}
+        LoopyardRunner.Tools.ensure(cmd, nil, say)
     end
   end
 

@@ -1,0 +1,5 @@
+#!/bin/sh
+# A stand-in for a Claude Code update that does not work: it ends as it
+# starts, before saying anything, as a broken release would.
+echo "fake claude: this version is broken" >&2
+exit 3

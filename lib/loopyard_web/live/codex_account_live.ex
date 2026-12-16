@@ -153,27 +153,27 @@ defmodule LoopyardWeb.CodexAccountLive do
             </p>
           </.step>
         </div>
-
-        <.section label="Or use an API key">
-          <form id="codex-key" phx-submit="key" class="flex gap-near">
-            <.input
-              name="key"
-              type="password"
-              literal
-              aria-label="OpenAI API key"
-              placeholder="sk-…"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-            />
-            <.button type="submit" kind={:primary}>Add</.button>
-          </form>
-          <.alert :if={@error} class="mt-mid">{@error}</.alert>
-          <.note small quiet class="pt-near">
-            Billed by OpenAI for what it uses, rather than your ChatGPT plan.
-          </.note>
-        </.section>
       </div>
+
+      <.section label="Or use an API key" gutter>
+        <form id="codex-key" phx-submit="key" class="flex gap-near">
+          <.input
+            name="key"
+            type="password"
+            literal
+            aria-label="OpenAI API key"
+            placeholder="sk-…"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+          />
+          <.button type="submit" kind={:primary}>Add</.button>
+        </form>
+        <.alert :if={@error} class="mt-mid">{@error}</.alert>
+        <.note small quiet class="pt-near">
+          Billed by OpenAI for what it uses, rather than your ChatGPT plan.
+        </.note>
+      </.section>
     </.shell>
     """
   end

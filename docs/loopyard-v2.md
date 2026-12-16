@@ -1030,6 +1030,46 @@ that it opens such a file later without asking was not run; the fake Claude
 of the demo got the note and the files were on disk. Pictures a step made
 (screenshots Claude read) are not on this page and cannot be removed yet.
 
+**Codex agents, over ACP (2026-12-16).** An account is Claude's or Codex's
+(`Account.kind`). A Codex agent runs `codex-acp` (the npm package
+`@agentclientprotocol/codex-acp`, with Codex inside it) behind the runner's
+ACP bridge, `loopyard runner acp`: a program between the runner and the
+agent that turns Loopyard's stream-json into ACP and back
+(`LoopyardRunner.Acp.Translate`, a pure state machine, tested against a
+recorded Codex turn in `runner/test/fixtures/acp`). So the rest of Loopyard
+reads Codex with the reader it reads Claude with: text, commands with
+their output, permission cards, interrupt, models, effort, context and the
+week's limit (Codex's `quota/status_update`, as a `rate_limit_event`).
+Zed's `codex-acp` was archived and its last release (0.16, a bundled Codex
+0.137) is refused by OpenAI for ChatGPT sign-ins; the maintained package is
+the one used. Each Codex account has a Codex home of its own on each
+machine (`RUNNER_HOME/codex/<account>`), given its `auth.json` from the
+process's environment; a ChatGPT sign-in renews itself there, and the copy
+is kept when it is fresher than the one the mothership holds. Not sent
+back to the mothership yet: one account on two machines at once can end up
+with one of them signed out. Signing in is Codex's own device sign-in run
+on the server's machine in a throwaway home (`Loopyard.CodexSignIn`,
+`/accounts/new/codex`), or an API key. Moving an agent between kinds starts
+a new session from Loopyard's record.
+
+**Installing agents, and rolling back (2026-12-16).** `loopyard install
+claude|codex[@VERSION]` installs either on any machine, into
+`~/.local/share/loopyard-tools` with versions side by side
+(`LoopyardRunner.Tools`); a machine's page has an Install button that runs
+the same command through its runner as an ordinary process (an `install-`
+proc, `Loopyard.Installs`), so the wire did not change. An agent whose CLI
+is missing installs it first and starts when it is there. Agents roll
+forward: Claude Code updates itself (Loopyard never fights its updater),
+and the newest codex-acp is installed beside the others once a day as
+agents start. Every version an agent came up on is remembered
+(`Loopyard.AgentVersions`); an agent that does not come up on a newer one
+goes back to the newest that worked, pinned, and says so in the
+conversation. The pin lifts by itself when it did not help, or when a
+version newer than the failing one arrives; the person can pin and unpin on
+a machine's page. Claude at a pinned version runs from its updater's own
+`~/.local/share/claude/versions` or, when that has let it go, a copy
+fetched from Anthropic's release server and checked against its checksum.
+
 ## The native app
 
 Loopyard runs as an iPhone, iPad and Mac app made with
