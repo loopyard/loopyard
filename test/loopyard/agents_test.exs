@@ -755,6 +755,24 @@ defmodule Loopyard.AgentsTest do
            )
   end
 
+  test "a model Claude refuses to change to (at its limit) is not shown as the one set", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+    :ok = Agents.set_model(agent.id, "opus")
+    eventually(fn -> Agents.get(agent.id).model == "opus" end, "the first switch")
+
+    :ok = Agents.set_model(agent.id, "limited-model")
+
+    eventually(
+      fn -> Enum.any?(items(agent.id, :note), &(&1[:refused] == "limited-model")) end,
+      "the refusal said"
+    )
+
+    assert Agents.get(agent.id).model == "opus"
+    assert [%{why: "its limit is reached"}] = Enum.filter(items(agent.id, :note), & &1[:refused])
+  end
+
   describe "a limit with a known reset" do
     defp waits(id), do: items(id, :wait)
 

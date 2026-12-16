@@ -73,6 +73,9 @@ while IFS= read -r line; do
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$(rid "$line")" ;;
     *'"subtype":"get_settings"'*)
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"applied":{"model":"fake-model","effort":"%s"}}}}\n' "$(rid "$line")" "$effort" ;;
+    *'"subtype":"set_model"'*'"model":"limited'*|*'"model":"limited'*'"subtype":"set_model"'*)
+      # A model at its limit: refused, as Claude does, and nothing changes.
+      printf '{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"API error: 429 This request would exceed your account'"'"'s rate limit. Please try again later · model not changed","error_code":"rate_limit","model":"opus"}}\n' "$(rid "$line")" ;;
     *'"subtype":"set_model"'*)
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"model":"opus"}}}\n' "$(rid "$line")" ;;
     *'"type":"control_response"'*)

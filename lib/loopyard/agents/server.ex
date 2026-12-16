@@ -394,11 +394,14 @@ defmodule Loopyard.Agents.Server do
   end
 
   def handle_call({:model, model}, _from, state) do
+    was = state.agent.model
     state = save(state, %{state.agent | model: model})
 
+    # Claude may refuse (that model at its limit): the setting goes back to
+    # what was in force, and the conversation says so.
     state =
       if model && alive?(state),
-        do: ask(state, "set_model", %{"model" => model}, :model),
+        do: ask(state, "set_model", %{"model" => model}, {:model, was, model}),
         else: state
 
     {:reply, :ok, publish(state, true)}
@@ -896,7 +899,7 @@ defmodule Loopyard.Agents.Server do
     state
   end
 
-  defp apply_op({:response, request_id, _subtype, body}, state) do
+  defp apply_op({:response, request_id, subtype, body}, state) do
     {kind, requests} = Map.pop(state.requests, request_id)
     state = %{state | requests: requests}
 
@@ -904,8 +907,20 @@ defmodule Loopyard.Agents.Server do
       :initialize ->
         applied(%{state | models: with([] <- models(body), do: state.models)})
 
+      # Refused: still on the model in force, and the setting says so again.
+      {:model, was, wanted} when subtype == "error" ->
+        now = body["model"] || state.model_now
+
+        state
+        |> save(%{state.agent | model: was})
+        |> Map.put(:model_now, now)
+        |> record(
+          note("model_refused", %{"wanted" => wanted, "now" => now, "why" => body["error"]})
+        )
+        |> publish(true)
+
       # A model may not take the effort the last one did: ask what holds now.
-      kind when kind in [:model, :effort] ->
+      kind when kind in [:model, :effort] or (is_tuple(kind) and elem(kind, 0) == :model) ->
         applied(state)
 
       :settings ->

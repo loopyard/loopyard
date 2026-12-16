@@ -583,8 +583,15 @@ defmodule Loopyard.Claude.Reader do
     do:
       {%{r | asks: MapSet.delete(r.asks, rid)}, [{:patch, "ask:" <> rid, %{status: :cancelled}}]}
 
+  # A refusal's words and what still holds are beside its subtype, not in a
+  # `response` of their own.
   defp out(r, %{"type" => "control_response", "response" => %{"request_id" => rid} = response}),
-    do: {r, [{:response, rid, response["subtype"], response["response"] || %{}}]}
+    do:
+      {r,
+       [
+         {:response, rid, response["subtype"],
+          response["response"] || Map.drop(response, ["request_id", "subtype"])}
+       ]}
 
   defp out(r, _other), do: {r, []}
 
@@ -913,6 +920,20 @@ defmodule Loopyard.Claude.Reader do
     r = if r.waiting_until == until, do: %{r | waiting_until: nil}, else: r
     r = if how == "resumed", do: %{r | resumed: true}, else: %{r | wait_stopped: true}
     {r, [{:patch, "wait:#{until}", %{status: status}}]}
+  end
+
+  # The person picked a model and Claude would not change to it.
+  defp note(r, %{"e" => "model_refused"} = entry) do
+    why =
+      if (entry["why"] || "") =~ ~r/rate limit|429/i,
+        do: "its limit is reached",
+        else: "Claude would not change to it"
+
+    item =
+      note_item("n:#{entry["n"]}", :error, nil, nil, entry)
+      |> Map.merge(%{refused: entry["wanted"], still: entry["now"], why: why})
+
+    {r, [{:put, item}]}
   end
 
   defp note(r, %{"e" => "moved"} = entry) do
