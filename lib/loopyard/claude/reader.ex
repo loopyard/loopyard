@@ -65,6 +65,8 @@ defmodule Loopyard.Claude.Reader do
             limited: nil,
             # The turn being read has said so in the conversation already.
             limit_said: false,
+            # The line that said the last limit: a wait for it takes its place.
+            limit_note: nil,
             # Refusals at a limit, the agent's own, counted: a wait starts
             # for one it has not waited for (`wait_seen`).
             refusals: 0,
@@ -469,13 +471,19 @@ defmodule Loopyard.Claude.Reader do
 
         r = %{
           r
-          | limited: %{text: text, resets: if(is_integer(resets), do: resets * 1_000)},
+          | limited: %{
+              text: text,
+              resets: if(is_integer(resets), do: resets * 1_000),
+              # When it was hit: a wait's bar fills from here.
+              at: (r.limited && r.limited[:at]) || r.at
+            },
             limit_said: true,
             refusals: r.refusals + 1
         }
 
         id = "limit:" <> (get_in(m, ["message", "id"]) || "#{r.at}")
         said = if said?, do: [], else: [{:put, note_item(id, :error, text, nil, %{"t" => r.at})}]
+        r = if said?, do: r, else: %{r | limit_note: id}
         {r, said ++ api_error(m["error"])}
     end
   end
@@ -887,10 +895,16 @@ defmodule Loopyard.Claude.Reader do
       until: until,
       try: try,
       status: :waiting,
+      # Which limit, in Claude's words, for the card to say.
+      limit: r.limited && r.limited.text,
+      since: (r.limited && r.limited[:at]) || entry["t"],
       at: entry["t"]
     }
 
-    {%{r | waiting_until: until, wait_seen: r.refusals, wait_tries: try}, [{:put, item}]}
+    # The wait says the limit itself: the line that said it is folded away.
+    fold = if r.limit_note, do: [{:patch, r.limit_note, %{folded: true}}], else: []
+
+    {%{r | waiting_until: until, wait_seen: r.refusals, wait_tries: try}, fold ++ [{:put, item}]}
   end
 
   # The wait is over: `how` is "resumed" (the time came) or "cancelled".

@@ -751,11 +751,24 @@ defmodule Loopyard.Agents.Server do
       _ ->
         if wait, do: Process.cancel_timer(elem(wait, 1))
         after_ms = max(until + wait_slack() - Loopyard.now(), 0)
+
         %{state | wait: {until, Process.send_after(self(), {:wait_over, until}, after_ms)}}
+        |> tick_wait()
     end
   end
 
   defp arm_wait(state), do: state
+
+  # A wait's card counts down from what the server says the time is: told
+  # once a minute, and as the wait starts or the server does.
+  defp tick_wait(%{reader: %{waiting_until: until}} = state) when is_integer(until),
+    do:
+      apply_op(
+        {:patch, "wait:#{until}", %{now: Loopyard.now(), ends: until + wait_slack()}},
+        state
+      )
+
+  defp tick_wait(state), do: state
 
   @impl true
   def handle_info({:wait_over, until}, %{reader: %{waiting_until: until}} = state) do
@@ -775,6 +788,7 @@ defmodule Loopyard.Agents.Server do
   # then): the bars move a minute at a time.
   def handle_info(:minute, state) do
     schedule_minute()
+    state = tick_wait(state)
     cutoff = minute() - 11
     steps = Map.reject(state.steps, fn {m, _} -> m < cutoff end)
     {:noreply, publish(%{state | steps: steps, activity: activity(steps)})}

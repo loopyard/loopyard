@@ -41,7 +41,7 @@ defmodule LoopyardWeb.Chat do
       <div
         :for={{dom_id, item} <- @items}
         id={dom_id}
-        hidden={item[:gone]}
+        hidden={item[:gone] || item[:folded]}
         data-kind={item.kind}
         data-rewind-start={item[:rewind_ask] && ""}
       >
@@ -459,27 +459,32 @@ defmodule LoopyardWeb.Chat do
   end
 
   # Refused at a plan's limit: the agent waits for it to reset and goes on
-  # by itself; the time left is on its status. Red while it waits, quiet once
-  # it is over.
+  # by itself. While it waits, a card: which limit, the time left, a bar
+  # filling from when it was hit to when it resets (the server's clock, told
+  # each minute), and what else there is. Once over, a quiet line.
+  def item(%{item: %{kind: :wait, status: :waiting}} = assigns) do
+    assigns = assign(assigns, wait_card(assigns.item))
+
+    ~H"""
+    <div class="rounded-xl bg-brand-amber/10 p-mid dark:bg-brand-amber-bright/10" data-wait>
+      <p class={["placard", tone_class(:warn)]}>{@title}</p>
+      <p class="pt-minor text-title font-semibold tabular-nums">{@headline}</p>
+      <.gauge :if={@done} used={@done} tone={:warn} label="Time to the reset" class="mt-near" />
+      <p class={["pt-near text-meta", quiet_class()]}>{@detail}</p>
+      <div :if={!@watching} class="flex flex-wrap items-center gap-near pt-mid">
+        <%!-- Never moved by itself: another account is the person's to pick. --%>
+        <.link navigate={@base <> "/account"} data-shell="sheet" class={button_class()}>
+          Use another account
+        </.link>
+        <.button phx-click="dont_wait">Don't wait</.button>
+      </div>
+    </div>
+    """
+  end
+
   def item(%{item: %{kind: :wait}} = assigns) do
     ~H"""
-    <div class="flex flex-wrap items-center gap-near text-meta" data-wait>
-      <p class={["mr-auto", if(@item.status == :waiting, do: tone_class(:warn), else: quiet_class())]}>
-        {wait_text(@item)}
-      </p>
-      <%!-- Never moved by itself: another account is the person's to pick. --%>
-      <.link
-        :if={@item.status == :waiting and not @watching}
-        navigate={@base <> "/account"}
-        data-shell="sheet"
-        class={button_class(:quiet)}
-      >
-        Use another account
-      </.link>
-      <.button :if={@item.status == :waiting and not @watching} phx-click="dont_wait">
-        Don't wait
-      </.button>
-    </div>
+    <p class={["text-meta", quiet_class()]} data-wait>{wait_text(@item)}</p>
     """
   end
 
@@ -857,13 +862,50 @@ defmodule LoopyardWeb.Chat do
 
   defp note_text(%{text: text}, _accounts), do: text
 
-  defp wait_text(%{status: :waiting, try: 0}),
-    do: "Waiting for the limit to reset, then going on by itself."
+  defp wait_card(item) do
+    which = limit_words(%{text: item[:limit]})
+    left = if item[:ends] && item[:now], do: max(div(item.ends - item.now, 60_000), 0)
 
-  defp wait_text(%{status: :waiting}), do: "Still at the limit. Trying again in a few minutes."
-  defp wait_text(%{status: :resumed}), do: "Waited for the limit to reset."
-  defp wait_text(%{status: :cancelled}), do: "Didn't wait for the limit."
-  defp wait_text(%{status: :passed}), do: "Went on before the limit reset."
+    done =
+      if item[:ends] && item[:now] && item.ends > item.since,
+        do: min(max((item.now - item.since) / (item.ends - item.since), 0.0), 1.0)
+
+    {title, headline, detail} =
+      if item.try == 0 do
+        {which, left && "Goes on in " <> wait_left(left),
+         join(resets_words(item[:limit]), "Then it carries on by itself. Nothing to do.")}
+      else
+        {"Still at the " <> String.downcase(which), left && "Trying again in " <> wait_left(left),
+         "It went on and was turned away again. It tries a few more times."}
+      end
+
+    %{title: title, headline: headline || "Waiting for the reset", done: done, detail: detail}
+  end
+
+  # "Resets Dec 19 at 6am." from Claude's words.
+  defp resets_words(text) when is_binary(text) do
+    case Regex.run(~r/resets ([^.]+)/, text) do
+      [_, at] -> "Resets " <> String.trim(at) <> "."
+      _ -> nil
+    end
+  end
+
+  defp resets_words(_), do: nil
+
+  defp join(nil, b), do: b
+  defp join(a, b), do: a <> " " <> b
+
+  defp wait_text(%{status: :resumed} = item),
+    do: "#{limit_words(%{text: item[:limit]})} reset. It went on by itself."
+
+  defp wait_text(%{status: :cancelled} = item),
+    do:
+      join(
+        "#{limit_words(%{text: item[:limit]})}. Not waiting for it.",
+        resets_words(item[:limit])
+      )
+
+  defp wait_text(item), do: "#{limit_words(%{text: item[:limit]})}. Went on before it reset."
 
   defp name(accounts, id),
     do: Enum.find_value(accounts, "an account that was removed", &(&1.id == id && &1.name))
