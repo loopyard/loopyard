@@ -89,6 +89,33 @@ defmodule LoopyardWeb.SignInTrailTest do
     assert Bitwise.band(mode, 0o077) == 0
   end
 
+  test "in the app the connection at the top is the way to its connection screen and its servers" do
+    at = fn build ->
+      build_conn()
+      |> put_req_header("user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/#{build}")
+      |> get("https://10.0.1.77:4040/welcome/trouble")
+      |> html_response(200)
+    end
+
+    html = at.(136)
+    assert html =~ ~s(id="trouble-server-connection" href="loopyard://route?show=connection")
+    assert html =~ ~s(id="trouble-server-servers" href="loopyard://route?show=servers")
+    # Up top, not folded away with what the Loopyard saw.
+    [top, _] = String.split(html, ~s(id="trouble-details"), parts: 2)
+    assert top =~ ~s(id="trouble-server")
+    refute html =~ "In this app"
+
+    # A build without the servers screen is not given a link that would do nothing.
+    old = at.(135)
+    refute old =~ "show=servers"
+    assert old =~ ~s(id="trouble-server-connection")
+
+    # A browser has no such screens: the card alone.
+    browser = build_conn() |> get("/welcome/trouble") |> html_response(200)
+    assert browser =~ ~s(id="trouble-server")
+    refute browser =~ "loopyard://route"
+  end
+
   test "Trouble connecting says what this Loopyard sees, and the ways back in" do
     install = install()
     name = "Lost #{System.unique_integer([:positive])}"
@@ -107,18 +134,26 @@ defmodule LoopyardWeb.SignInTrailTest do
       |> get("https://10.0.1.77:4040/welcome/trouble")
       |> html_response(200)
 
-    assert html =~ "10.0.1.77:4040"
-    assert html =~ "Direct, encrypted"
+    # In the app the connection is said in words: the address and the key
+    # are on the app's own connection screen, which the card opens.
+    assert html =~ "Reached directly"
+    assert html =~ ~s(id="trouble-server-connection")
+    # What is so, in a sentence, and why.
+    assert html =~ "reaches your Loopyard, but isn't signed in at this address"
+    assert html =~ "arrived without its saved sign-in"
+    # The ways back in, one thing to do each: a device that's signed in,
+    # and the computer itself. No relay here, so no other way to offer.
+    assert html =~ "Ways back in"
+    assert html =~ ~s(id="trouble-back")
+    assert html =~ "is asking to connect"
+    assert html =~ "loopyard open"
+    refute html =~ "loopyard://route?try="
+    # What it saw, folded away: for working out why.
+    assert html =~ ~s(<details id="trouble-details")
     assert html =~ "Allowed here before"
     assert html =~ "Missing"
-    assert html =~ ~s(id="trouble-lost")
-    # Trying a way is once: it never says a mode for the app to keep.
-    assert html =~ "loopyard://route?page=%2Fwelcome&amp;try=direct"
-    refute html =~ "mode="
-    # Where it stops: reached, and the key checked by the app; allowing is next.
-    assert html =~ "Where it stops"
+    assert html =~ "This is where it stops"
     assert html =~ ~s(aria-current="step")
-    assert html =~ "loopyard open"
     refute html =~ Loopyard.Machines.local().name
 
     # A browser is told the same, without what only the app has.

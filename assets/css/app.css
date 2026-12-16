@@ -110,6 +110,11 @@ label.focus-ring:has(input:focus-visible) {
 /* A compact control keeps its drawn size and gets a finger's hit area on a
  * touch screen. */
 @media (pointer: coarse) {
+  /* The top of the agents' column (how they are listed, a new one): under
+   * a finger its signs are a finger's size, drawn larger to match. */
+  .rail-tool { height: 2.75rem; }
+  .rail-tool.rail-square { width: 2.75rem; }
+  .rail-tool > svg { height: 1.5rem; width: 1.5rem; }
   /* Placed controls keep their place: unlayered, this beat Tailwind's
    * `absolute`, and a corner ✕ fell under its attachment on a phone. */
   .tap-target:not(.absolute, .fixed, .sticky) {
@@ -235,6 +240,10 @@ html:has(.h-page) { overflow: hidden; }
 html.app { --bar: 0px; }
 /* What only a browser is offered (the way into the app): not drawn in the app. */
 html.app .browser-only { display: none; }
+/* The app's sidebar has a new agent in the toolbar over it, drawn by the
+   app from the page's own header (Hyperkit's `shell-pane-items`): the
+   column's own button would be a second one. */
+html.shell-pane-items .rail-add { display: none; }
 html.app .h-page { position: fixed; inset: 0; height: auto; }
 .pb-safe { padding-bottom: max(0.75rem, var(--safe-bottom), var(--bar)); }
 @media (min-width: 768px) {
@@ -918,6 +927,12 @@ html:not([data-hearing]) .dictation-mark {
     top: anchor(bottom);
     right: anchor(right);
     position-try-fallbacks: flip-block;
+  }
+  /* Opened from the left of the page (the column's head): from its
+     opener's leading edge, so it is not hung off the screen. */
+  .panel-popover.pop-start {
+    right: auto;
+    left: anchor(left);
   }
   /* Opened from the message box: above it, from its leading edge. */
   .panel-popover.pop-up {

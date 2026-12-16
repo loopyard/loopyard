@@ -66,6 +66,18 @@ What follows from that:
   (`People.remove_device/1`), so a removed device holds no way back. The
   person's other devices keep theirs: removing an old browser at home
   must not sign out the phone that is away, with nobody to let it back in.
+- **A signed-in app that became another copy is recorded as that copy.**
+  The app names itself (its install), and that name can change under a
+  device that did nothing wrong: build 125 stopped reading where older
+  builds kept it, and a phone set up from a backup makes a new one. A
+  device whose session is good but whose copy is not the one recorded was
+  given no pass, with only a log line, and was locked out at the next
+  address it reached (2026-12-14: the owner's phone, on changing how it
+  connects). Now the session decides: it never leaves the device, so the
+  device is recorded as the copy it says it is (`People.installed/2`,
+  `device-recopied` in the sign-in log), its old pass opens nothing and
+  it is given the new one. A pass alone never does this: one shown by
+  another copy with no session is still refused.
 - **The server alone decides who is signed out.** A pass that opens
   nothing is left with the app (the sign-in log says why); only signing
   out (`/signout`) takes it. The app never forgets a pass because a cookie

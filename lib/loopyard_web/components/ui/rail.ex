@@ -17,25 +17,31 @@ defmodule LoopyardWeb.UI.Rail do
   attr :me, :any, default: nil, doc: "the id of the person this page is for"
   attr :people, :list, required: true, doc: "who has Loopyard open, and the agents each is on"
   attr :agents, :list, required: true
+  attr :switcher, :boolean, default: false, doc: "a phone's page of agents, or the app's sidebar"
 
-  @doc "The column's foot, held to the bottom: anyone else here."
+  @doc """
+  The column's foot, held to the bottom: a new agent, said in words and as
+  wide as the column, so it is found without looking; then anyone else here.
+  """
   def rail_foot(assigns) do
     assigns =
       assign(assigns,
         others: Enum.reject(assigns.people, &(&1.id == assigns.me))
       )
 
-    # Drawn only with someone in it: held to the bottom on a solid ground,
-    # an empty foot was a band over the last agent in the column (CSS's
-    # `:empty` never matched it, for the list inside).
-    # In a browser it always has the app in it, calmly, at the very bottom.
+    # Held to the bottom, and never empty: a new agent floats at its corner,
+    # a small filled pill that says what it is, where a phone's own apps
+    # keep the button that makes a new one. The list fades out under the
+    # foot rather than ending at a band. In a browser the app is beside it,
+    # calmly.
     ~H"""
-    <div class={[
-      "sticky bottom-0 mt-auto bg-brand-paper-shade pb-[max(0.5rem,var(--safe-bottom))] pt-mid dark:bg-brand-ink-raised",
-      @others == [] && "browser-only"
-    ]}>
+    <div class="pointer-events-none sticky bottom-0 mt-auto bg-gradient-to-t from-brand-paper-shade from-60% to-transparent pb-[max(0.75rem,var(--safe-bottom))] pt-apart dark:from-brand-ink-raised">
       <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
-      <p :if={@others != []} id="people" class="flex flex-wrap gap-minor px-mid pb-near">
+      <p
+        :if={@others != []}
+        id="people"
+        class="pointer-events-auto flex flex-wrap gap-minor px-mid pb-near"
+      >
         <span
           :for={%{name: name, agents: ids} <- @others}
           title={name <> " · " <> looking_at(ids, @agents)}
@@ -48,20 +54,76 @@ defmodule LoopyardWeb.UI.Rail do
           <span class="sr-only">, {looking_at(ids, @agents)}</span>
         </span>
       </p>
-      <a
-        href="/app/here"
-        id="rail-app"
-        class={[
-          "browser-only focus-ring flex items-center gap-near rounded-lg px-mid py-minor text-meta",
-          quiet_class(),
-          "hover:text-neutral-900 dark:hover:text-neutral-100"
-        ]}
-      >
-        <.line_icon name={:window} class="size-4" /> Launch the app
-      </a>
+      <div class="flex items-center gap-near pr-near">
+        <a
+          href="/app/here"
+          id="rail-app"
+          class={[
+            "browser-only focus-ring pointer-events-auto flex min-w-0 items-center gap-near rounded-lg px-mid py-minor text-meta",
+            quiet_class(),
+            "hover:text-neutral-900 dark:hover:text-neutral-100"
+          ]}
+        >
+          <.line_icon name={:window} class="size-4" />
+          <span class="truncate">Launch app</span>
+        </a>
+        <.link
+          id={if @switcher, do: "new-agent", else: "rail-new-agent"}
+          navigate="/agents/new"
+          title="New agent"
+          data-shell="sheet"
+          class={[
+            "focus-ring rail-tool rail-add pointer-events-auto ml-auto inline-flex h-10 flex-none items-center gap-minor rounded-full pl-near pr-mid text-body font-medium shadow-lg transition-colors",
+            "bg-brand-ink text-brand-paper hover:bg-neutral-800 dark:bg-brand-paper dark:text-brand-ink dark:hover:bg-white"
+          ]}
+        >
+          <.line_icon name={:plus} class="h-5 w-5" weight="2" /> New agent
+        </.link>
+      </div>
     </div>
     """
   end
+
+  attr :device, :map,
+    required: true,
+    doc: "`%{digits:, name:, relayed:}`: one waiting to be let in"
+
+  @doc """
+  A device asking to be let in, said at the top of the column on every
+  page of everyone signed in, for as long as it waits: the one thing here
+  that is not about an agent, and coloured for it. It leads to the page
+  of what is asking (`AskingLive`), where it and its code are shown in
+  full before anything is allowed; the code is said here too, so the two screens can
+  be matched at a glance.
+  """
+  def rail_asking(assigns) do
+    ~H"""
+    <.link
+      id={"rail-asking-" <> @device.digits}
+      navigate="/devices/asking"
+      data-shell="push"
+      class="focus-ring tap-target mt-near flex min-h-14 items-center gap-mid rounded-lg bg-brand-flame/10 px-mid py-near ring-1 ring-brand-flame/30 hover:bg-brand-flame/15"
+    >
+      <.line_icon name={:phone} class={["size-5 flex-none", tone_class(:ask)]} />
+      <span class="min-w-0 flex-1">
+        <span class="block truncate text-body font-semibold leading-5">
+          {short(@device.name)} is asking to connect
+        </span>
+        <span class={["block truncate text-meta leading-4", quiet_class()]}>
+          Code {spaced(@device.digits)}{if @device.relayed, do: " · through the relay"}
+        </span>
+      </span>
+      <.line_icon name={:back} class="size-4 flex-none rotate-180 opacity-50" />
+    </.link>
+    """
+  end
+
+  # "Loopyard app on iPhone" is "iPhone" here: the column is narrow.
+  defp short("Loopyard app on " <> what), do: what
+  defp short(name), do: name
+
+  defp spaced(<<a::binary-size(3), b::binary>>), do: a <> " " <> b
+  defp spaced(digits), do: digits
 
   attr :statuses, :map, required: true, doc: "every agent's status, by id"
   attr :on, :boolean, default: false, doc: "the page is the overview, or a page under it"
@@ -246,6 +308,70 @@ defmodule LoopyardWeb.UI.Rail do
     """
   end
 
+  attr :sort, :string, required: true, doc: "what the rows are sorted by: status or name"
+  attr :group, :string, required: true, doc: "what they are under: none, group, machine, account"
+
+  @doc """
+  How the agents are listed, with no menu to open: the order is a word that
+  a press turns to the other one (status, name), and each thing they can be
+  gathered under is a small sign that a press turns on, and a press again
+  turns off (their group, their machine, their account). The list answers at
+  once, which says what a sign is better than a label would.
+  """
+  def rail_order(assigns) do
+    assigns =
+      assign(assigns,
+        next: if(assigns.sort == "name", do: "status", else: "name"),
+        unders: [
+          {"group", "group", :folder},
+          {"machine", "machine", :laptop},
+          {"account", "account", :person}
+        ]
+      )
+
+    ~H"""
+    <div class="flex min-w-0 items-center gap-minor">
+      <button
+        type="button"
+        id="rail-sort"
+        phx-click="sort_by"
+        phx-value-by={@next}
+        title={"Sorted by #{@sort}. Press to sort by #{@next}."}
+        class={[
+          "focus-ring rail-tool -ml-near flex h-9 min-w-0 items-center gap-minor rounded-lg px-near text-body font-medium",
+          hover_class(),
+          quiet_class()
+        ]}
+      >
+        <.line_icon name={:sort} class="h-5 w-5" />
+        <span class="truncate">{String.capitalize(@sort)}</span>
+      </button>
+      <span class="flex-1"></span>
+      <div role="group" aria-label="Group by" class="flex flex-none items-center">
+        <button
+          :for={{by, word, icon} <- @unders}
+          type="button"
+          id={"rail-group-" <> by}
+          phx-click="group_by"
+          phx-value-by={if @group == by, do: "none", else: by}
+          aria-pressed={to_string(@group == by)}
+          aria-label={"Group by " <> word}
+          title={
+            if @group == by, do: "Grouped by #{word}. Press to ungroup.", else: "Group by #{word}"
+          }
+          class={[
+            "focus-ring rail-tool rail-square inline-flex h-9 w-9 flex-none items-center justify-center rounded-lg",
+            hover_class(),
+            if(@group == by, do: [inset_class(), tone_class(:live)], else: quiet_class())
+          ]}
+        >
+          <.line_icon name={icon} class="h-5 w-5" />
+        </button>
+      </div>
+    </div>
+    """
+  end
+
   attr :switcher, :boolean,
     default: false,
     doc: "a phone's page of agents: targets sized for a finger"
@@ -254,24 +380,15 @@ defmodule LoopyardWeb.UI.Rail do
 
   @doc """
   The top of the column, the same on every screen: how the agents are
-  listed, and a new one. Nothing else: the way home and everything that is
-  not an agent is at the foot.
+  listed, and nothing else. A new agent is not one of those choices, and is
+  at the foot (`rail_foot/1`) in words.
   """
   def rail_head(assigns) do
     ~H"""
     <div class={[
-      "mb-minor mt-major flex flex-none items-center gap-near pl-mid pr-minor",
-      if(@switcher, do: "h-11", else: "h-9")
+      "rail-tool mb-minor mt-major flex h-9 flex-none items-center pl-mid pr-minor"
     ]}>
       <div class="min-w-0 flex-1">{render_slot(@inner_block)}</div>
-      <.icon_link
-        id={if @switcher, do: "new-agent", else: "rail-new-agent"}
-        to="/agents/new"
-        label="New agent"
-        icon={:plus}
-        small={!@switcher}
-        data-shell="sheet"
-      />
     </div>
     """
   end
@@ -320,6 +437,10 @@ defmodule LoopyardWeb.UI.Rail do
 
   attr :add, :boolean, default: false, doc: "each heading is a group, with a plus that adds to it"
 
+  attr :tags, :boolean,
+    default: false,
+    doc: "each row says its group: the headings are not groups"
+
   @doc "The agents under their headings."
   def agent_list(assigns) do
     ~H"""
@@ -349,6 +470,7 @@ defmodule LoopyardWeb.UI.Rail do
             status={@statuses[agent.id] || %{}}
             on={agent.id == @current}
             beside={@beside}
+            tag={if @tags, do: Map.get(agent, :group)}
           />
         </li>
       </ul>
@@ -379,6 +501,7 @@ defmodule LoopyardWeb.UI.Rail do
   attr :on, :boolean, default: false, doc: "the page is about this agent"
 
   attr :beside, :boolean, default: false, doc: "beside an agent: a row replaces it"
+  attr :tag, :any, default: nil, doc: "its group, said after its name where no heading does"
 
   @doc "An agent as a row that leads to it: its mark, its name, what it is doing."
   def agent_row(assigns) do
@@ -406,10 +529,26 @@ defmodule LoopyardWeb.UI.Rail do
         <span class={[
           "block truncate text-meta leading-5",
           if(@on, do: "font-semibold", else: "font-medium")
-        ]}>{@agent.name}</span>
-        <span class={["block truncate text-meta leading-4", quiet_class()]}>
-          {(tone == :live && @status[:doing] && going_words(@status) == nil && @status[:doing]) ||
-            doing}
+        ]}>
+          {@agent.name}
+        </span>
+        <%!-- Which group it is filed in, where no heading over it says so,
+        leads the second line: every row's begins at the same place, so the
+        groups read straight down the column as one, and what it is doing
+        follows. After the name they began wherever each name ended. --%>
+        <span class={["flex items-baseline gap-minor text-meta leading-4", quiet_class()]}>
+          <span
+            :if={is_binary(@tag) and @tag != ""}
+            data-row-group
+            class={["max-w-28 flex-none truncate", soft_class()]}
+          >
+            {@tag}
+          </span>
+          <span :if={is_binary(@tag) and @tag != ""} class="flex-none" aria-hidden="true">·</span>
+          <span class="min-w-0 truncate">
+            {(tone == :live && @status[:doing] && going_words(@status) == nil && @status[:doing]) ||
+              doing}
+          </span>
         </span>
       </span>
       <%!-- Words in this agent's box not yet sent (a draft): a small dot in the

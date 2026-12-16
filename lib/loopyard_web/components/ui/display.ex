@@ -1343,7 +1343,9 @@ defmodule LoopyardWeb.UI.Display do
       :arrow_up,
       :reply,
       :bell,
-      :mic
+      :mic,
+      :sort,
+      :person
     ]
 
   attr :class, :any, default: "h-6 w-6"
@@ -1441,4 +1443,11 @@ defmodule LoopyardWeb.UI.Display do
 
   defp line(:share),
     do: "M12 15V3.5m0 0L8 7.5m4-4 4 4M6 11.5v7a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-7"
+
+  defp line(:sort),
+    do: "M8 4.5v15m0 0-3.5-3.5M8 19.5l3.5-3.5M16 19.5v-15m0 0-3.5 3.5M16 4.5 19.5 8"
+
+  defp line(:person),
+    do:
+      "M12 12a3.75 3.75 0 1 0 0-7.5 3.75 3.75 0 0 0 0 7.5ZM4.5 19.5c1-3 4-4.5 7.5-4.5s6.5 1.5 7.5 4.5"
 end

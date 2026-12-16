@@ -413,14 +413,13 @@ defmodule LoopyardWeb.PagesTest do
     # No plus on an agent: a new agent is made from the agents, one swipe left.
     refute has_element?(view, bar <> ~s| a[data-shell-item="add"]|)
 
-    assert has_element?(
-             view,
-             bar <> ~s| button[data-shell-item="action"][data-shell-icon="gear"]|
-           )
+    # A browser's gear opens the settings over the conversation; the app's
+    # toolbar has its own, a link to their page (the settings test below).
+    assert has_element?(view, bar <> ~s| button#settings-open[popovertarget="panel"]|)
 
     # The gear opens the settings over the conversation, which stays put: a
     # popover, not a page in its place, so it is the gear always.
-    assert has_element?(view, ~s|button[data-shell-item="action"][popovertarget="panel"]|)
+    assert has_element?(view, ~s|button#settings-open[popovertarget="panel"]|)
     assert has_element?(view, "#panel[popover]")
     assert has_element?(view, "#conversation")
     # Not in the bar, which the app does not draw: the app's own gear opens it.
@@ -515,21 +514,22 @@ defmodule LoopyardWeb.PagesTest do
     rail = find_live_child(column, "rail")
 
     assert render(rail) =~ "Idle" and
-             has_element?(rail, ~s|button[aria-pressed="true"]|, "Status")
+             has_element?(rail, "#rail-sort", "Status")
 
     # A row says whose it is, for files dropped on it (app.js takes them there).
     assert has_element?(rail, ~s|a[href="/agents/#{other.id}"][data-drop-agent="#{other.id}"]|)
 
     refute has_element?(rail, ~s|a[title^="New agent"]:not(#new-agent):not(#rail-new-agent)|)
-    rail |> element("button", "Group") |> render_click()
-    assert has_element?(rail, ~s|button[aria-pressed="true"]|, "Group")
+    rail |> element(~s|button[phx-click="group_by"][phx-value-by="group"]|) |> render_click()
+    assert has_element?(rail, ~s|#rail-group-group[aria-pressed="true"]|)
+    # Grouped, the rows are still sorted as chosen: each says its own.
+    assert has_element?(rail, "#rail-sort", "Status")
     assert has_element?(rail, ~s|a[title^="New agent"]:not(#new-agent):not(#rail-new-agent)|)
     {:ok, again, _html} = live(conn, "/agents")
 
     assert has_element?(
              find_live_child(again, "rail"),
-             ~s|button[aria-pressed="true"]|,
-             "Group"
+             ~s|#rail-group-group[aria-pressed="true"]|
            )
   end
 
@@ -940,6 +940,85 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "50%")
   end
 
+  test "in the app an agent's settings are a page the app opens its own way",
+       %{conn: conn} = ctx do
+    {agent, browser, _html} = open_agent(conn, ctx)
+
+    # A browser has them over the conversation, hung from the gear.
+    assert has_element?(browser, "#settings-open[popovertarget=panel]")
+    assert has_element?(browser, "#panel[popover]")
+    refute has_element?(browser, "#settings-window")
+
+    # The app's gear follows a link to their own page, a window on a Mac and
+    # a sheet on a phone, and no card of the web's imitates one.
+    app = put_req_header(conn, "user-agent", "Mozilla/5.0 LoopyardShell/126")
+    {:ok, view, _html} = live(app, "/agents/#{agent.id}")
+
+    assert has_element?(
+             view,
+             ~s|a#settings-window[hidden][data-shell="window"][data-shell-item="action"][href="/agents/#{agent.id}/settings"]|
+           )
+
+    refute has_element?(view, "#panel[popover]")
+    refute has_element?(view, "#settings-open")
+
+    # The page itself: the settings, no conversation, every page of it a sheet.
+    {:ok, page, html} = live(app, "/agents/#{agent.id}/settings")
+    assert html =~ ~s(data-shell-present="sheet")
+    assert has_element?(page, "#setting-tools-panel")
+    assert has_element?(page, "#archive-panel", "Archive agent")
+    refute has_element?(page, "#items")
+    refute has_element?(page, "form#box")
+
+    # A choice made there is the agent's, and the conversation hears of it.
+    page |> element("#setting-tools-panel") |> render_click()
+    page |> form("#open-tools-panel", %{open: "true"}) |> render_change()
+    assert Agents.get(agent.id).every_step
+  end
+
+  test "an agent is archived from the end of its own settings", %{conn: conn} = ctx do
+    {agent, view, _html} = open_agent(conn, ctx)
+
+    assert has_element?(view, "#archive-panel[data-confirm]", "Archive agent")
+    view |> element("#archive-panel") |> render_click()
+    assert_redirect(view, "/")
+    assert Agents.get(agent.id).archived
+  end
+
+  test "archived from its settings in the app, every page of the agent says it is done and none goes anywhere",
+       %{conn: conn} = ctx do
+    {agent, browser, _html} = open_agent(conn, ctx)
+    app = put_req_header(conn, "user-agent", "Mozilla/5.0 LoopyardShell/133")
+    {:ok, chat, _html} = live(app, "/agents/#{agent.id}")
+    {:ok, settings, html} = live(app, "/agents/#{agent.id}/settings")
+
+    # The window's page: its name, its flow, and the way out the server presses.
+    assert html =~ ~s(<meta name="shell:title" content="#{agent.name} settings")
+    assert html =~ ~s(data-shell-present="sheet")
+
+    assert has_element?(
+             settings,
+             ~s|#done[phx-hook="Dismiss"] a[data-dismiss][data-shell="dismiss"]|
+           )
+
+    settings |> element("#archive-panel") |> render_click()
+    assert Agents.get(agent.id).archived
+
+    # The settings' window closes, and so does what holds the conversation:
+    # neither turns into another page (a settings window went to Home and
+    # became a second main window, 2026-12-14).
+    assert_push_event(settings, "dismiss", %{})
+    assert_push_event(chat, "dismiss", %{})
+    # With nothing holding the conversation (a Mac's main window) its way
+    # out is Home, never the list of agents, which is the sidebar's own
+    # page and left the window with no sidebar.
+    assert has_element?(chat, ~s|#done a[data-dismiss][href="/"]|)
+    refute_redirected(settings, "/")
+    refute_redirected(chat, "/")
+    # A browser has nothing to close: it goes to the list.
+    assert_redirect(browser, "/")
+  end
+
   test "a run of steps is one line that opens the turn it is in", %{conn: conn} = ctx do
     {agent, view, _html} = open_agent(conn, ctx)
     say(view, "shot please")
@@ -1092,7 +1171,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(wide, ~s(button[hidden][data-shell-item="sidebar"]))
     assert has_element?(wide, ~s(button[hidden][data-shell-item="inspector"]))
-    assert has_element?(wide, ~s(button[data-shell-item="action"]))
+    assert has_element?(wide, ~s(a[hidden][data-shell-item="action"][data-shell="window"]))
     refute has_element?(wide, ~s([data-shell-item="home"]))
     assert has_element?(wide, ~s(aside[data-side]))
 
@@ -1251,21 +1330,21 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(view, "#asks")
   end
 
-  test "the column's foot: the app in a browser, and anyone else here; never an empty band in the app" do
+  test "the column's foot: a new agent in words, the app in a browser, and anyone else here" do
     render = fn people ->
       render_component(&LoopyardWeb.UI.Rail.rail_foot/1, me: "b1", people: people, agents: [])
     end
 
     brad = %{id: "b1", name: "Brad", agents: []}
 
-    # Only me: the way to the app, and nothing at all in the app itself.
+    # Only me: a new agent, always, and the way to the app (a browser's only).
     alone = render.([brad])
+    assert alone =~ ~s(id="rail-new-agent") and alone =~ "New agent"
     assert alone =~ ~s(id="rail-app")
-    assert alone =~ ~r/class="[^"]*sticky[^"]*browser-only/
+    assert alone =~ ~r/id="rail-app"[^>]*browser-only/
     refute alone =~ ~s(id="people")
 
     with_pat = render.([brad, %{id: "p1", name: "Pat", agents: []}])
-    refute with_pat =~ ~r/class="[^"]*sticky[^"]*browser-only/
     assert with_pat =~ "Pat"
     refute with_pat =~ ">Brad<"
   end

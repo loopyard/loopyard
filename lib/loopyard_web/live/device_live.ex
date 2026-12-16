@@ -17,6 +17,8 @@ defmodule LoopyardWeb.DeviceLive do
      assign(socket,
        owner?: People.owner?(socket.assigns.person),
        through?: LoopyardWeb.Remote.relayed?(socket),
+       # The app's own screens, for the device in hand (`Shell.screens/1`).
+       screens: LoopyardWeb.Shell.screens(socket),
        shown: nil,
        renaming?: false
      )}
@@ -124,7 +126,14 @@ defmodule LoopyardWeb.DeviceLive do
 
         <.section id="device-connection" label="Connection">
           <.rows>
-            <.row>
+            <%!-- The device in hand, in the app: how it is connected now is
+            the way to the app's own connection screen, where each address
+            is checked and the way is chosen. --%>
+            <.row
+              id="device-connection-now"
+              href={@here? && @screens && @screens.connection && "loopyard://route?show=connection"}
+              chevron={!!(@here? && @screens && @screens.connection)}
+            >
               <span class="flex items-center gap-near">
                 <.line_icon :if={@route && elem(@route, 0) == :relay} name={:lock} class="h-4 w-4" />
                 {if @here?, do: "Now", else: "Last"}
@@ -138,6 +147,14 @@ defmodule LoopyardWeb.DeviceLive do
             <.row :if={Devices.uses(@shown)}>
               Signed in with
               <:trail>{Devices.uses(@shown)}</:trail>
+            </.row>
+            <.row
+              :if={@here? && @screens && @screens.servers}
+              id="device-servers"
+              href="loopyard://route?show=servers"
+              chevron
+            >
+              Other servers
             </.row>
           </.rows>
         </.section>

@@ -33,7 +33,9 @@ defmodule LoopyardWeb.WelcomeLive do
       assign(socket,
         signed_out: params["signed_out"] == "1" and People.any?(),
         asked?: params["ask"] != nil,
-        app?: false,
+        app: false,
+        # The app's own screens this page can ask for (`Flow.server/1`).
+        screens: nil,
         open: nil,
         paired: nil,
         info: nil,
@@ -92,7 +94,8 @@ defmodule LoopyardWeb.WelcomeLive do
             info: info,
             relayed?: relayed?,
             lost?: session["lost_pass"] == true,
-            app?: app?,
+            app: app?,
+            screens: LoopyardWeb.Shell.screens(socket),
             ticket: session["waiting"],
             page: session["page"]
           )
@@ -112,7 +115,7 @@ defmodule LoopyardWeb.WelcomeLive do
                state: :waiting,
                digits: digits,
                asked?: linked?,
-               app?: app? and not linked?
+               app: app? and not linked?
              )}
 
           {:paired, code, digits} ->
@@ -152,7 +155,7 @@ defmodule LoopyardWeb.WelcomeLive do
   # Add a device's own link (`ask`) that page is told; from the app, every
   # Add a device page open is.
   defp connect(socket, ask) do
-    %{info: info, app?: app?} = socket.assigns
+    %{info: info, app: app?} = socket.assigns
 
     # Asked by someone's Add a device link: theirs, wherever they look.
     info =
@@ -171,7 +174,7 @@ defmodule LoopyardWeb.WelcomeLive do
           digits: digits,
           asked?: linked?,
           # By a link, there is a screen showing it to go back to.
-          app?: app? and not linked?
+          app: app? and not linked?
         )
 
       :busy ->
@@ -363,6 +366,8 @@ defmodule LoopyardWeb.WelcomeLive do
             end
           }
           key_tail={Loopyard.ServerKey.tail()}
+          connection={@screens && @screens.connection}
+          servers={@screens && @screens.servers}
           class="mt-major"
         />
 
@@ -380,7 +385,7 @@ defmodule LoopyardWeb.WelcomeLive do
         <%!-- Before Connect: what is about to happen. --%>
         <div :if={@state == :ready} id="welcome-ready">
           <p class="pt-major text-body">
-            It doesn't know this {thing(@info)} yet. You allow it once from a device that's signed in, and from then on it signs in by itself.
+            Press Connect, then allow this {thing(@info)} on a device that's already signed in. You do this once.
           </p>
           <button
             id="welcome-start"
@@ -395,12 +400,17 @@ defmodule LoopyardWeb.WelcomeLive do
         <%!-- After: the code, large, and the one thing to do with it. --%>
         <div :if={@state == :waiting} id="welcome-waiting" class="pt-major">
           <Flow.code id="welcome-digits" digits={@digits} />
-          <p :if={!@asked? or @app?} class="pt-major text-body">
+          <p :if={!@asked? and !@app} class="pt-major text-body">
             On a device that's signed in, open <strong class="font-semibold">Add a device</strong>. This {thing(
               @info
             )} shows up there with the same code. Check it matches, then press <strong class="font-semibold">Allow</strong>.
           </p>
-          <p :if={@asked? and !@app?} class="pt-major text-body">
+          <p :if={@app} id="welcome-how" class="pt-major text-body">
+            On a device that's signed in, tap
+            <strong class="font-semibold">“{short(@info)} is asking to connect”</strong>
+            at the top of Loopyard, then <strong class="font-semibold">Allow</strong>.
+          </p>
+          <p :if={@asked? and !@app} class="pt-major text-body">
             Back on <strong class="font-semibold">Add a device</strong>, where you scanned the code, this {thing(
               @info
             )} shows up with the same code. Check it matches, then press <strong class="font-semibold">Allow</strong>.
@@ -442,6 +452,10 @@ defmodule LoopyardWeb.WelcomeLive do
     </Flow.page>
     """
   end
+
+  # What a device that is signed in calls this one where it says it is
+  # asking (`UI.Rail.rail_asking/1`).
+  defp short(%{name: name}), do: String.replace_prefix(name, "Loopyard app on ", "")
 
   # What this device is, as the page talks about it.
   defp thing(%{kind: kind}) when kind in ["phone", "tablet", "computer"], do: kind

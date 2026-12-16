@@ -100,12 +100,12 @@ defmodule LoopyardWeb.TaskLive do
         {:noreply, assign(socket, agent: agent)}
 
       _ when token == nil ->
-        {:noreply, push_navigate(socket, to: ~p"/")}
+        {:noreply, LoopyardWeb.Shell.done(socket)}
 
       _ ->
         case Agents.watched(token) do
           %{id: ^id} = agent -> {:noreply, assign(socket, agent: agent)}
-          _ -> {:noreply, push_navigate(socket, to: base)}
+          _ -> {:noreply, LoopyardWeb.Shell.done(socket, base)}
         end
     end
   end
@@ -128,6 +128,10 @@ defmodule LoopyardWeb.TaskLive do
   def handle_info({:task_output, tool, tail}, %{assigns: %{tool: tool}} = socket)
       when is_binary(tail),
       do: {:noreply, assign(socket, output: plain(tail))}
+
+  # Its agent was archived: nothing here is of anything now.
+  def handle_info({:agent_archived, _id}, socket),
+    do: {:noreply, LoopyardWeb.Shell.done(socket)}
 
   def handle_info(_other, socket), do: {:noreply, socket}
 
@@ -212,12 +216,10 @@ defmodule LoopyardWeb.TaskLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <%!-- A window of its own in the app (a sheet on a phone or an iPad,
-    which every page of it declares), with no column beside it: the task
-    alone. A browser's tab has the way back to the agent. --%>
-    <.focus
-      present={@app && "sheet"}
-      back={!@app && @base}
+    <%!-- The task alone (`window`). --%>
+    <.window
+      app={@app}
+      back={@base}
       back_label={"Back to " <> @agent.name}
       title={title(@head)}
       facts={facts(@agent, @head)}
@@ -278,7 +280,7 @@ defmodule LoopyardWeb.TaskLive do
           phx-no-format
         >{@head.output}</p>
       </.section>
-    </.focus>
+    </.window>
     """
   end
 end

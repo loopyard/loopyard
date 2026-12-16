@@ -40,13 +40,17 @@ defmodule LoopyardWeb.AgentLive do
             # The app shows a picture itself (a picture alone, Hyperkit); a
             # browser opens the picture file, as any web page links an image.
             pictures: if(LoopyardWeb.Shell.app?(socket), do: "preview"),
+            # The app draws the bar and what opens from it: the gear there
+            # opens the settings as a page the app shows its own way.
+            app: LoopyardWeb.Shell.app?(socket),
             # In the native app + and the model open sheets the app draws
             # (`AttachLive`, `ModelLive`); in a browser, menus over the box.
             # Off until they are walked on a real phone and Mac: on 0.15–0.17
             # a fit sheet drew its page outside it on a phone, and on a Mac
             # the page took the whole window with no way back.
             # "native_sheets": true in settings.json turns them on.
-            app: LoopyardWeb.Shell.app?(socket) and Loopyard.Settings.get("native_sheets", false),
+            native_sheets:
+              LoopyardWeb.Shell.app?(socket) and Loopyard.Settings.get("native_sheets", false),
             attached: Loopyard.Attached.list(id, attaching(socket)),
             # Sent while a file was still on its way up: the words, sent
             # once every file is up.
@@ -56,7 +60,6 @@ defmodule LoopyardWeb.AgentLive do
             # and what would go, said in the message box's place.
             rewinding: nil,
             accounts: Accounts.list(),
-            in_app: LoopyardWeb.Shell.app?(socket),
             watch_url: nil,
             origin: ""
           )
@@ -70,9 +73,10 @@ defmodule LoopyardWeb.AgentLive do
             # shows only that. The conversation it would lie over is not
             # drawn there, only counted, until the page is led somewhere else.
             # (A turn has a page of its own, `TurnLive`.)
-            # The right column alone (`:side`) draws no conversation at all.
+            # The right column alone (`:side`) draws no conversation at all,
+            # and neither does a page of its settings (`:settings`).
             alone =
-              socket.assigns.live_action == :side or
+              socket.assigns.live_action in [:side, :settings] or
                 (socket.assigns.live_action == :picture and
                    LoopyardWeb.Shell.app?(socket))
 
@@ -139,7 +143,7 @@ defmodule LoopyardWeb.AgentLive do
     # render: a stream drawn again keeps what was put in it before.)
     socket =
       cond do
-        socket.assigns.alone and socket.assigns.live_action not in [:picture, :side] ->
+        socket.assigns.alone and socket.assigns.live_action not in [:picture, :side, :settings] ->
           items = Agents.view(socket.assigns.id).items
           socket |> assign(alone: false) |> tail(items, opening(items, at))
 
@@ -485,6 +489,10 @@ defmodule LoopyardWeb.AgentLive do
     end
   end
 
+  # Once: archiving here and hearing of it are the same leaving.
+  defp leave(%{assigns: %{left: true}} = socket), do: socket
+  defp leave(socket), do: socket |> assign(left: true) |> LoopyardWeb.Shell.done()
+
   # --- from the agent ---
 
   @impl true
@@ -499,9 +507,12 @@ defmodule LoopyardWeb.AgentLive do
   def handle_info({:agent_view, id}, socket) do
     case Agents.summary(id) do
       %{agent: _} = view -> {:noreply, socket |> summary(view) |> steps()}
-      _ -> {:noreply, push_navigate(socket, to: ~p"/")}
+      _ -> {:noreply, leave(socket)}
     end
   end
+
+  # Archived, here or from another window: this page has nothing to show.
+  def handle_info({:agent_archived, _id}, socket), do: {:noreply, leave(socket)}
 
   # What the Attach sheet kept for this person's next message.
   def handle_info({:attached, _id}, socket),
@@ -615,8 +626,23 @@ defmodule LoopyardWeb.AgentLive do
     {:noreply, socket}
   end
 
-  def handle_event("drop_file", %{"ref" => ref}, socket),
-    do: {:noreply, cancel_upload(socket, :files, ref)}
+  # Taken off: and a message that was waiting for it goes now, with what
+  # is up. A file that never came up (one the device could no longer read)
+  # kept the message waiting for good.
+  def handle_event("drop_file", %{"ref" => ref}, socket) do
+    socket = cancel_upload(socket, :files, ref)
+
+    # A cancelled entry stays listed until the page lets go of it.
+    {_done, coming} = uploaded_entries(socket, :files)
+
+    case {socket.assigns.send_waiting, Enum.reject(coming, & &1.cancelled?)} do
+      {text, []} when is_binary(text) ->
+        send_message(assign(socket, send_waiting: nil), text)
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
 
   # Sent with a file still on its way up (a busy machine, a slow link):
   # the message waits for it, with its words, and goes when it is up.
@@ -768,7 +794,7 @@ defmodule LoopyardWeb.AgentLive do
 
   def handle_event("archive", _params, socket) do
     Agents.archive(socket.assigns.id)
-    {:noreply, push_navigate(socket, to: ~p"/")}
+    {:noreply, leave(socket)}
   end
 
   defp up(:files, _entry, %{assigns: %{send_waiting: text}} = socket) when is_binary(text) do
@@ -795,12 +821,18 @@ defmodule LoopyardWeb.AgentLive do
     # The box's files this message takes, by the upload's ref (a pasted
     # picture has no name) and by name: the page lets go of those only. A
     # file still coming up stays in the box for the next one.
+    # Each file that is up, one by one: one taken off a moment ago is
+    # still listed, and taking them all at once refused while it was.
+    {done, _coming} = uploaded_entries(socket, :files)
+
     {taken, fitted} =
-      socket
-      |> consume_uploaded_entries(:files, fn %{path: path}, entry ->
-        {:ok,
-         {{entry.ref, entry.client_name},
-          Loopyard.Attachments.fit(path, entry.client_type, entry.client_name)}}
+      done
+      |> Enum.map(fn entry ->
+        consume_uploaded_entry(socket, entry, fn %{path: path} ->
+          {:ok,
+           {{entry.ref, entry.client_name},
+            Loopyard.Attachments.fit(path, entry.client_type, entry.client_name)}}
+        end)
       end)
       |> Enum.unzip()
 
@@ -883,18 +915,52 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   @impl true
+  # The agent's settings as a page of their own. The app shows it its own
+  # way: a window on a Mac, a sheet on a phone or an iPad (every page of a
+  # sheet declares it), so nothing of the page imitates one. A browser that
+  # opens the address has the way back to the agent.
+  def render(%{live_action: :settings} = assigns) do
+    ~H"""
+    <.window
+      app={@app}
+      back={~p"/agents/#{@id}"}
+      back_label={@agent.name}
+      title="Agent settings"
+      named={@agent.name <> " settings"}
+      facts={@agent.name}
+      flash={@flash}
+      column
+    >
+      <.about
+        at="panel"
+        lone
+        id={@id}
+        agent={@agent}
+        accounts={@accounts}
+        status={@status}
+        models={@models}
+        model_now={@model_now}
+        effort_now={@effort_now}
+        going={@going}
+        spent={@spent}
+        links={@links}
+        ports={@ports}
+        person={@person.id}
+        tick={@port_tick}
+        origin={@origin}
+        watch_url={@watch_url}
+        open={@open}
+        editing={@editing}
+      />
+    </.window>
+    """
+  end
+
   # The right column as a page of its own: what the agent page's column
   # shows, and nothing else, for the app's split to stand beside it.
   def render(%{live_action: :side} = assigns) do
     ~H"""
-    <meta name="shell:title" content={@agent.name} />
-    <%!-- `data-pane-page`: a column of a wide window, however narrow it is
-    itself, so a menu hangs under its row here and is no phone's sheet
-    (`.panel-popover`, app.css). --%>
-    <div
-      data-pane-page
-      class="page-shade h-page overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top dark:bg-brand-ink-raised"
-    >
+    <.pane named={@agent.name}>
       <.about
         at="side"
         pane
@@ -917,7 +983,7 @@ defmodule LoopyardWeb.AgentLive do
         open={@open}
         editing={@editing}
       />
-    </div>
+    </.pane>
     """
   end
 
@@ -926,8 +992,9 @@ defmodule LoopyardWeb.AgentLive do
     <%!-- The native app's bar says the agent's name alone; its state is in
     the column of agents and the right column. The window's title (a
     browser tab's) keeps both. --%>
-    <meta name="shell:title" content={@agent.name} />
     <.focus
+      named={@agent.name}
+      done="/"
       socket={@live_action != :chat && !@alone && @socket}
       panes={assigns[:panes] == true}
       me={assigns[:person]}
@@ -939,7 +1006,7 @@ defmodule LoopyardWeb.AgentLive do
       back={
         cond do
           @live_action == :chat -> ~p"/agents/#{@id}"
-          @in_app -> ~p"/agents"
+          @app -> ~p"/agents"
           # In a browser the agents are where it starts (`/`).
           true -> ~p"/"
         end
@@ -983,15 +1050,27 @@ defmodule LoopyardWeb.AgentLive do
         <%!-- It opens the settings over the conversation, which stays where
         it was (`panel_popover`); pressed again, or Escape, or a tap outside,
         shuts them. The app's toolbar gear presses this one. --%>
+        <%!-- In the app the settings are a page the app shows its own way,
+        a window on a Mac and a sheet on a phone or an iPad
+        (`data-shell="window"`): the toolbar's gear follows this link, and
+        nothing of the web imitates a window there. --%>
+        <a
+          :if={@app and @live_action != :picture}
+          hidden
+          id="settings-window"
+          href={~p"/agents/#{@id}/settings"}
+          target="_blank"
+          data-shell="window"
+          data-shell-item="action"
+          data-shell-icon="gear"
+          data-shell-label="Agent settings"
+        ></a>
         <button
-          :if={@live_action != :picture}
+          :if={!@app and @live_action != :picture}
           type="button"
           id="settings-open"
           popovertarget="panel"
           style="anchor-name: --panel"
-          data-shell-item="action"
-          data-shell-icon="gear"
-          data-shell-label="Agent settings"
           title="Agent settings"
           aria-label="Agent settings"
           class="focus-ring tap-target inline-flex min-h-11 min-w-8 items-center justify-end text-lead"
@@ -1140,12 +1219,23 @@ defmodule LoopyardWeb.AgentLive do
                 class="flex flex-wrap gap-near px-minor pb-minor pt-minor"
               >
                 <%!-- From the Attach sheet, waiting for this message. --%>
-                <div :for={file <- @attached} class="relative min-w-0 max-w-full" data-attachment>
+                <%!-- Each has an id of its own: without one the page reused a
+                file's box for the next file when one was taken off, and the
+                ✕'s own hiding (below) stayed on it, so a file still attached
+                was not shown, could not be taken off, and came back with every
+                reload. --%>
+                <div
+                  :for={file <- @attached}
+                  id={"attached-" <> file.ref}
+                  class="relative min-w-0 max-w-full"
+                  data-attachment
+                >
                   <.file_chip name={file.name} />
                   <.unattach event="drop_attached" ref={file.ref} name={file.name} />
                 </div>
                 <div
                   :for={entry <- @uploads.files.entries}
+                  id={"file-" <> entry.ref}
                   class="relative min-w-0 max-w-full"
                   data-upload-entry
                   data-attachment
@@ -1235,7 +1325,7 @@ defmodule LoopyardWeb.AgentLive do
                 Mac, an iPad) the menu over the box and the system's file
                 panel, as in a browser. --%>
                 <a
-                  :if={@app}
+                  :if={@native_sheets}
                   href={~p"/agents/#{@id}/attach"}
                   data-shell="sheet"
                   class={[round_class(:plain), "md:!hidden"]}
@@ -1249,7 +1339,7 @@ defmodule LoopyardWeb.AgentLive do
                 Choose File menu). Files can be pasted or dropped as well. --%>
                 <label
                   id="attach"
-                  class={[round_class(:plain), "cursor-pointer", @app && "max-md:!hidden"]}
+                  class={[round_class(:plain), "cursor-pointer", @native_sheets && "max-md:!hidden"]}
                   title="Attach files, or drop them here"
                 >
                   <.line_icon name={:plus} class="h-5 w-5" weight="2" />
@@ -1258,7 +1348,7 @@ defmodule LoopyardWeb.AgentLive do
                 </label>
                 <.using_menu
                   :if={@live_action != :chat}
-                  app={@app}
+                  native_sheets={@native_sheets}
                   id={@id}
                   models={@models}
                   agent={@agent}
@@ -1357,7 +1447,7 @@ defmodule LoopyardWeb.AgentLive do
     <%!-- The agent's settings, over the conversation: hung from the gear that
     opened them where there is room, a sheet from the bottom on a phone. The
     conversation, the box and what was typed in it stay as they were. --%>
-    <.panel_popover :if={@live_action != :picture} id="panel" title="Agent settings">
+    <.panel_popover :if={!@app and @live_action != :picture} id="panel" title="Agent settings">
       <.about
         at="panel"
         lone={@live_action == :chat}
@@ -2225,6 +2315,19 @@ defmodule LoopyardWeb.AgentLive do
             at={@at}
           />
         </div>
+        <%!-- The way to be rid of the agent, at the end of its settings where
+        it is looked for, apart from the rows and asked about before it is
+        done. (It is on the process's page too.) --%>
+        <div class="pt-major">
+          <.button
+            id={"archive-" <> @at}
+            kind={:danger}
+            phx-click="archive"
+            data-confirm={"Archive #{@agent.name}? Its process is stopped and it leaves the list."}
+          >
+            Archive agent
+          </.button>
+        </div>
       </.section>
 
       <%!-- Last, because it comes and goes: nothing under it to push about. --%>
@@ -2398,7 +2501,7 @@ defmodule LoopyardWeb.AgentLive do
     end
   end
 
-  attr :app, :boolean, default: false
+  attr :native_sheets, :boolean, default: false
   attr :id, :string, default: nil
   attr :models, :list, required: true
   attr :agent, :map, required: true
@@ -2418,7 +2521,7 @@ defmodule LoopyardWeb.AgentLive do
     ~H"""
     <%!-- In the native app, a sheet of its own (`ModelLive`). --%>
     <a
-      :if={@app}
+      :if={@native_sheets}
       href={~p"/agents/#{@id}/model"}
       data-shell="sheet"
       title="Model and effort"
@@ -2431,7 +2534,7 @@ defmodule LoopyardWeb.AgentLive do
       <span class="truncate">{using(@models, @agent, @model_now, @effort_now)}</span>
       <.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
     </a>
-    <div class={["mr-auto min-w-0", @app && "max-md:!hidden"]}>
+    <div class={["mr-auto min-w-0", @native_sheets && "max-md:!hidden"]}>
       <button
         type="button"
         id="using"

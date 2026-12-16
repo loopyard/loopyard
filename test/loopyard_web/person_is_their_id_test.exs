@@ -34,7 +34,7 @@ defmodule LoopyardWeb.PersonIsTheirIdTest do
 
     bo_page
     |> find_live_child("rail")
-    |> element(~s|button[phx-value-by="groups"]|)
+    |> element(~s|button[phx-click="group_by"][phx-value-by="group"]|)
     |> render_click()
 
     bo_page |> form("#composer", %{text: "written by bo"}) |> render_submit()
@@ -58,14 +58,14 @@ defmodule LoopyardWeb.PersonIsTheirIdTest do
     # Order: Bo's choice stayed with her, not with her old name.
     assert has_element?(
              find_live_child(ana_page, "rail"),
-             ~s|button[phx-value-by="attention"][aria-pressed="true"]|
+             ~s|#rail-group-group[aria-pressed="false"]|
            )
 
     {:ok, bea_again, _html} = live(bo_conn, ~p"/agents/#{agent.id}")
 
     assert has_element?(
              find_live_child(bea_again, "rail"),
-             ~s|button[phx-value-by="groups"][aria-pressed="true"]|
+             ~s|#rail-group-group[aria-pressed="true"]|
            )
 
     # Presence: two people, each under the name they have now.

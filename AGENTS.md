@@ -63,6 +63,15 @@ Hyperkit has its own (`~/Projects/hyperkit-split/skills/`): load
 
 ## Rules
 
+- **Never sign a device out by surprise.** A device that was signed in
+  before a change is signed in after it. `stay_signed_in_test.exs` holds a
+  phone's cookies and a server's files as an earlier build left them, and
+  fails when a change would turn that phone away (the app's half is
+  `StaySignedInTests`). A failure there is not fixed by remaking the
+  fixture: stop, tell the owner what breaks and how each device gets back
+  in, and go on only with his yes. The same for anything else that could
+  sign out or strand a device (the session, the pass, the app's own id,
+  the server's key, cookie names, how the app chooses its way).
 - **Plain HTML first.** A browser feature before a hook; a hook before a
   workaround. Web pages behave as web pages; anything that should feel
   native comes from the shell, never JS imitating it.

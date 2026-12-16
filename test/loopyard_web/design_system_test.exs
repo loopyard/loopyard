@@ -111,6 +111,53 @@ defmodule LoopyardWeb.DesignSystemTest do
     end
   end
 
+  # What a page is to the app (its window's name, the flow it is a page of)
+  # is its frame's to say. Written by hand in a page it was said four ways
+  # and forgotten in two.
+  test "only a frame says what a page is to the app" do
+    offences =
+      for file <- @sources,
+          file != "lib/loopyard_web/components/ui/frame.ex",
+          # The page before sign-in is a controller's, with no frame yet.
+          not String.ends_with?(file, "hello_html.ex"),
+          {line, n} <- file |> File.read!() |> String.split("\n") |> Enum.with_index(1),
+          Regex.match?(~r/name="shell:|data-shell-present=/, line),
+          not String.starts_with?(String.trim(line), ["#", "<%!--"]),
+          do: "#{file}:#{n}: #{String.trim(line)}"
+
+    assert offences == [],
+           "use UI.Frame (window, focus, sheet, pane):\n" <> Enum.join(offences, "\n")
+  end
+
+  # A page that stands by itself (`window`) is finished with
+  # `LoopyardWeb.Shell.done/2`, never by going somewhere: "go to /" is right
+  # in a tab and turned a settings window into a second main window.
+  test "a page in a window of its own never navigates away when it is finished" do
+    offences =
+      for file <- @sources,
+          source = File.read!(file),
+          String.contains?(source, "<.window"),
+          {line, n} <- source |> String.split("\n") |> Enum.with_index(1),
+          Regex.match?(~r/push_navigate\(socket\b/, line),
+          do: "#{file}:#{n}: #{String.trim(line)}"
+
+    assert offences == [], "use LoopyardWeb.Shell.done/2:\n" <> Enum.join(offences, "\n")
+  end
+
+  # Drawn for the app or for a browser: one name, `@app`.
+  test "the app has one name in a page" do
+    offences =
+      for file <- @sources,
+          {line, n} <- file |> File.read!() |> String.split("\n") |> Enum.with_index(1),
+          Regex.match?(
+            ~r/@app\?|@in_app\b|\bapp\?: |\bin_app: |\bshell: LoopyardWeb\.Shell\.app\?/,
+            line
+          ),
+          do: "#{file}:#{n}: #{String.trim(line)}"
+
+    assert offences == [], Enum.join(offences, "\n")
+  end
+
   # A tone is one of five (`Look.tone_class`); any other falls to quiet, and
   # once a link asked for one that never was and looked wrong for weeks.
   test "every tone asked for is one there is" do

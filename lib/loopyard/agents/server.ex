@@ -438,6 +438,8 @@ defmodule Loopyard.Agents.Server do
     if state.proc, do: send_runner(state, {:stop, state.proc})
     save(state, %{state.agent | archived: true})
     Loopyard.broadcast("agents", {:agents, :changed})
+    # Every page open on it leaves: none is left showing an agent that is gone.
+    Loopyard.broadcast("agent:" <> state.id, {:agent_archived, state.id})
     {:stop, :normal, :ok, state}
   end
 

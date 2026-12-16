@@ -145,6 +145,57 @@ defmodule LoopyardWeb.ConnectTest do
     assert render(waiting) =~ ~s(id="welcome-paired")
   end
 
+  test "a device asking to be let in is said at the top of the column on every signed-in page, while it waits" do
+    listening_on_network()
+
+    # Someone signed in, on a page that has nothing to do with devices.
+    {:ok, page, _html} = live(conn(), "/machines")
+    rail = find_live_child(page, "rail")
+    refute render(rail) =~ "is asking to connect"
+
+    app =
+      Plug.Conn.put_req_header(
+        build_conn(),
+        "user-agent",
+        "Mozilla/5.0 (iPhone) LoopyardShell/133"
+      )
+
+    {:ok, waiting, _html} = live(app, "/welcome")
+    html = waiting |> element("#welcome-start") |> render_click()
+    [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, html)
+    digits = String.replace(shown, " ", "")
+
+    # Said where they are looking, with its code, leading to where it is allowed.
+    assert has_element?(
+             rail,
+             ~s|a#rail-asking-#{digits}[href="/devices/asking"]|,
+             "iPhone is asking to connect"
+           )
+
+    assert render(rail) =~ shown
+
+    # A page opened after it asked says it too.
+    {:ok, later, _html} = live(conn(), "/ports")
+    assert has_element?(find_live_child(later, "rail"), "#rail-asking-#{digits}")
+
+    # Where it leads is that device alone: what it is, its code, and Allow.
+    {:ok, asking, _html} = live(conn(), "/devices/asking")
+    assert has_element?(asking, ~s(#asking-0-digits[aria-label="Code #{shown}"]))
+    assert has_element?(asking, "#asking-0", "Loopyard app on iPhone")
+    Process.sleep(120)
+    asking |> element("#asking-0-allow") |> render_click()
+    assert has_element?(asking, "#asking-done", "is signed in")
+    assert render(waiting) =~ ~s(id="welcome-paired")
+    send(rail.pid, :asking)
+    refute has_element?(rail, "#rail-asking-#{digits}")
+  end
+
+  test "with nothing asking, the page of what is asking says so and how a device gets there" do
+    {:ok, view, _html} = live(conn(), "/devices/asking")
+    assert has_element?(view, "#asking-none", "No device is asking")
+    refute has_element?(view, "#asking")
+  end
+
   test "a new Loopyard's home page leads to Add a device" do
     # Someone new, so with the one device: the card is for exactly them.
     one = Loopyard.TestSession.conn(build_conn(), "Solo #{System.unique_integer([:positive])}")
@@ -243,5 +294,25 @@ defmodule LoopyardWeb.ConnectTest do
 
       assert {:error, {:live_redirect, %{to: "/inference"}}} = live(app, "/app?at=/inference")
     end
+  end
+
+  test "how this device connects is the device's: on Devices in the app, not on Remote access" do
+    name = "Wayfarer #{System.unique_integer([:positive])}"
+
+    app = fn conn, build ->
+      Plug.Conn.put_req_header(conn, "user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/#{build}")
+    end
+
+    conn = Phoenix.ConnTest.build_conn() |> Loopyard.TestSession.conn(name) |> app.(137)
+    {:ok, _view, html} = live(conn, "https://10.0.1.77:4040/devices")
+    assert html =~ ~s(id="devices-connection" href="loopyard://route?show=connection")
+
+    {:ok, _view, html} = live(conn, "https://10.0.1.77:4040/remote")
+    refute html =~ "loopyard://route"
+
+    # A browser has no such screen.
+    browser = Phoenix.ConnTest.build_conn() |> Loopyard.TestSession.conn(name)
+    {:ok, _view, html} = live(browser, "/devices")
+    refute html =~ "loopyard://route"
   end
 end

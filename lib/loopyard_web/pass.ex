@@ -66,6 +66,7 @@ defmodule LoopyardWeb.Pass do
                 device: device.id,
                 install: install,
                 at: at(conn),
+                app: build(conn),
                 had: if(token, do: "another", else: "none")
               )
 
@@ -79,7 +80,8 @@ defmodule LoopyardWeb.Pass do
               device: device && device.id,
               install: install,
               why: if(People.install?(install), do: "other-copy", else: "no-install"),
-              at: at(conn)
+              at: at(conn),
+              app: build(conn)
             )
 
             conn
@@ -91,6 +93,7 @@ defmodule LoopyardWeb.Pass do
               SignInLog.note("pass-let-in",
                 install: install,
                 at: at(conn),
+                app: build(conn),
                 path: conn.request_path
               )
 
@@ -108,6 +111,7 @@ defmodule LoopyardWeb.Pass do
               SignInLog.note("pass-refused",
                 install: install,
                 at: at(conn),
+                app: build(conn),
                 why: refusal(token, install),
                 path: conn.request_path
               )
@@ -126,6 +130,7 @@ defmodule LoopyardWeb.Pass do
               SignInLog.note("pass-missing",
                 install: install,
                 at: at(conn),
+                app: build(conn),
                 path: conn.request_path
               )
 
@@ -136,7 +141,12 @@ defmodule LoopyardWeb.Pass do
       end
     else
       if Enum.any?(Map.keys(fetch_cookies(conn).cookies), &String.contains?(&1, "loopyard_pass")),
-        do: SignInLog.note("pass-not-from-app", at: at(conn), path: conn.request_path)
+        do:
+          SignInLog.note("pass-not-from-app",
+            at: at(conn),
+            app: build(conn),
+            path: conn.request_path
+          )
 
       conn
     end
@@ -150,6 +160,10 @@ defmodule LoopyardWeb.Pass do
       true -> "device-removed"
     end
   end
+
+  # The app's build, as it says it: so the log answers "which build was
+  # that device on" when something went wrong on it.
+  defp build(conn), do: Hyperkit.Shell.build(conn)
 
   # The address a request came to, and whether by the relay.
   defp at(conn) do
@@ -177,7 +191,7 @@ defmodule LoopyardWeb.Pass do
 
   @doc "Take the pass from the device being signed out, so it does not sign itself in again."
   def drop(conn) do
-    SignInLog.note("pass-taken", at: at(conn))
+    SignInLog.note("pass-taken", at: at(conn), app: build(conn))
     delete_resp_cookie(conn, name(conn, "pass"), path: "/", secure: conn.scheme == :https)
   end
 

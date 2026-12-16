@@ -36,7 +36,7 @@ defmodule LoopyardWeb.AddDeviceLive do
       assign(socket,
         page_title: "Add a device",
         name: Flow.name(),
-        app?: LoopyardWeb.Shell.app?(socket),
+        app: LoopyardWeb.Shell.app?(socket),
         with: :app,
         code: nil,
         at: nil,
@@ -332,8 +332,8 @@ defmodule LoopyardWeb.AddDeviceLive do
                   link={@app_link}
                   label={"QR code that opens #{@name} in the Loopyard app"}
                   spent={@used != nil}
-                  open={!@app? && "Open in the app on this device"}
-                  share={@app?}
+                  open={!@app && "Open in the app on this device"}
+                  share={@app}
                 >
                   Scan this code with the other device, or send it the link.
                 </Flow.handoff>

@@ -34,14 +34,6 @@ defmodule LoopyardWeb.UI.Frame do
 
   attr :title, :string, default: nil, doc: "the page's heading"
 
-  attr :hero, :boolean,
-    default: false,
-    doc: "the title is the name of the one thing the page is about"
-
-  attr :display, :boolean,
-    default: false,
-    doc: "the title is the page's identity, at the largest size: Home, named for this Loopyard"
-
   attr :back, :any, default: nil, doc: "the page this one is inside, for the ‹ above the title"
   attr :back_label, :string, default: nil, doc: "that page's name"
 
@@ -180,15 +172,14 @@ defmodule LoopyardWeb.UI.Frame do
                 <div class="flex flex-wrap items-center gap-x-mid gap-y-near">
                   <h1
                     data-shell-heading
-                    class={[
-                      "min-w-0 grow basis-1/2 break-words font-semibold",
-                      cond do
-                        @display -> "text-display tracking-tight"
-                        @hero -> "text-hero"
-                        true -> "text-title"
-                      end,
-                      @tabs && "md:hidden"
-                    ]}
+                    class={
+                      [
+                        # Every page's title is Home's size: one size for a
+                        # page's name, so no page has a small one under the bar.
+                        "min-w-0 grow basis-1/2 break-words font-semibold text-display tracking-tight",
+                        @tabs && "md:hidden"
+                      ]
+                    }
                   >
                     {@title}
                   </h1>
@@ -436,7 +427,109 @@ defmodule LoopyardWeb.UI.Frame do
   defp me_id(%{me: %{id: id}}), do: id
   defp me_id(_assigns), do: nil
 
+  attr :to, :string, default: "/"
+
+  @doc """
+  The way out of a page that is finished, pressed by the server
+  (`LoopyardWeb.Shell.done/2`): in the app it closes whatever holds the page
+  (`data-shell="dismiss"`: a page's own window, a sheet, a pushed screen),
+  and where nothing holds it, it is a link to `to`. Never seen.
+  """
+  def done(assigns) do
+    ~H"""
+    <div id="done" phx-hook="Dismiss" hidden>
+      <a data-dismiss data-shell="dismiss" href={@to}></a>
+    </div>
+    """
+  end
+
+  attr :named, :string, required: true, doc: "the pane's name, for the window's title"
+  slot :inner_block, required: true
+
+  @doc """
+  A column of the app's wide window as a page of its own (the page the
+  main one names as its `side_pane`): what the column shows and nothing
+  else. However narrow, it is no phone: its menus hang under what opened
+  them (`data-pane-page`, app.css).
+  """
+  def pane(assigns) do
+    ~H"""
+    <meta name="shell:title" content={@named} />
+    <div
+      data-pane-page
+      class="page-shade h-page overflow-y-auto overscroll-contain bg-brand-paper-shade safe-area-top dark:bg-brand-ink-raised"
+    >
+      {render_slot(@inner_block)}
+    </div>
+    """
+  end
+
+  attr :app, :boolean,
+    required: true,
+    doc: "drawn for the native app (`LoopyardWeb.Shell.app?/1`)"
+
+  attr :back, :string, required: true, doc: "what the page is of: a browser's way back"
+  attr :back_label, :string, default: "Back"
+  attr :title, :string, required: true
+  attr :named, :string, default: nil, doc: "the window's name where it differs from the title"
+  attr :facts, :any, default: nil
+  attr :flash, :map, default: %{}
+  attr :follow, :boolean, default: true
+  attr :column, :boolean, default: false, doc: "what is in it is one narrow column (settings)"
+  slot :mark
+  slot :status
+  slot :action
+  slot :inner_block, required: true
+  slot :foot
+
+  @doc """
+  A page that stands by itself: an agent's settings, a turn, a command's
+  output. The one frame for every such page, so each is the same thing in
+  each place: in the app a window of its own on a Mac and a sheet on a
+  phone or an iPad (its link says `data-shell="window"`; every page of it
+  declares the flow, which is what a sheet needs and what makes a link out
+  of it land where it was opened from), with no column beside it; in a
+  browser a page with the way back to what it is of.
+
+  It never navigates away when it is finished: `LoopyardWeb.Shell.done/2`.
+  """
+  def window(assigns) do
+    ~H"""
+    <.focus
+      named={@named || @title}
+      present={@app && "sheet"}
+      back={!@app && @back}
+      done={@back}
+      back_label={@back_label}
+      title={@title}
+      facts={@facts}
+      flash={@flash}
+      follow={@follow}
+    >
+      <:mark :if={@mark != []}>{render_slot(@mark)}</:mark>
+      <:status :if={@status != []}>{render_slot(@status)}</:status>
+      <:action :if={@action != []}>{render_slot(@action)}</:action>
+      <%!-- A column of settings: narrow in the middle, and its menus hang
+      under what opened them at any width (`data-pane-page`, app.css). --%>
+      <div :if={@column} class="mx-auto max-w-xl" data-pane-page>{render_slot(@inner_block)}</div>
+      <%= if !@column do %>
+        {render_slot(@inner_block)}
+      <% end %>
+      <:foot :if={@foot != []}>{render_slot(@foot)}</:foot>
+    </.focus>
+    """
+  end
+
   attr :back, :string, default: nil, doc: "where the ‹ goes; none for a page with nowhere back"
+
+  attr :done, :string,
+    default: nil,
+    doc: "where a finished page leads when nothing holds it (`done/1`); the way back, else home"
+
+  attr :named, :string,
+    default: nil,
+    doc: "the window's name in the app (and a browser tab's), where the page has one of its own"
+
   attr :back_label, :string, default: "Back"
   attr :title, :string, required: true
   attr :facts, :any, default: nil
@@ -497,7 +590,9 @@ defmodule LoopyardWeb.UI.Frame do
     <%!-- One, two or three columns by width. A phone has the middle only: its
     way to the left column is the ‹, its way to the right one is the page's
     own. Each column scrolls by itself; the window never does. --%>
+    <meta :if={@named} name="shell:title" content={@named} />
     <div class="relative flex h-page" data-shell-present={@present}>
+      <.done to={@done || @back || "/"} />
       <.agents_column :if={@socket} socket={@socket} me={@me} current={@current} panes={@panes} />
       <%!-- The whole column takes a dropped file; only the message box
       lights up while one is held over it (`[data-dropbox]` in app.css). --%>
@@ -818,6 +913,30 @@ defmodule LoopyardWeb.UI.Frame do
       data-shell-icon="plus"
       data-shell-label={@label}
     />
+    """
+  end
+
+  attr :to, :string, required: true
+  attr :label, :string, required: true
+
+  @doc """
+  A plus in the app's toolbar over a column that is a page of its own (the
+  sidebar): declared as a page's header is, nothing of it drawn here, and
+  pressed for the person by the app (Hyperkit's pane items). A browser, and
+  an app too old to draw it, see nothing, and keep the column's own button.
+  """
+  def pane_add(assigns) do
+    ~H"""
+    <header hidden data-shell-chrome="header">
+      <a
+        hidden
+        href={@to}
+        data-shell={add_shell(@to)}
+        data-shell-item="add"
+        data-shell-icon="plus"
+        data-shell-label={@label}
+      ></a>
+    </header>
     """
   end
 
