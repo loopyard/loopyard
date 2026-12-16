@@ -253,6 +253,8 @@ defmodule Loopyard.CLI do
   def parse(["runner", "uninstall"]), do: :runner_uninstall
   # Started by Claude Code, not a person: the Loopyard tools on stdio.
   def parse(["runner", "mcp" | rest]), do: {:mcp, rest}
+  # Started by the runner, not a person: an ACP agent spoken to as Claude is.
+  def parse(["runner", "acp" | rest]), do: {:acp, rest}
 
   def parse(["server" | _]),
     do: {:error, "Say what to do with the server: start, stop, link, install or uninstall."}

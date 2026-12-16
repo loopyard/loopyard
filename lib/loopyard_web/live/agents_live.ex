@@ -20,8 +20,18 @@ defmodule LoopyardWeb.AgentsLive do
     %{value: "haiku", title: "Haiku 5.5", line: "Fastest for quick answers"}
   ]
 
+  # The same for a Codex account, before Codex has listed its own.
+  @codex_models [
+    %{value: "gpt-6.3-astra", title: "GPT-6.3 Astra", line: "Most capable, for complex work"},
+    %{value: "gpt-6.2-sol", title: "GPT-6.2 Sol", line: "Fast, for everyday coding"}
+  ]
+
   @doc "The models offered before Claude has listed its own."
   def models, do: @models
+
+  @doc "The models offered before an account's agent has listed its own."
+  def models(account),
+    do: if(Accounts.codex?(account), do: @codex_models, else: @models)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -144,7 +154,7 @@ defmodule LoopyardWeb.AgentsLive do
         }
       end
 
-    if options == [], do: @models, else: options
+    if options == [], do: models(Accounts.get(account_id || "")), else: options
   end
 
   # Where the folder box has got to. A path is followed a folder at a time:

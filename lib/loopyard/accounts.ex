@@ -1,14 +1,18 @@
 defmodule Loopyard.Account do
   @moduledoc """
-  A Claude subscription. The record holds what can be shown; the token is in a
-  separate owner-only file and is read only at the moment a process starts.
+  A subscription an agent runs on: Claude's (`kind` nil or "claude") or
+  OpenAI's Codex ("codex"). The record holds what can be shown; the
+  credential is in a separate owner-only file and is read only at the
+  moment a process starts.
   """
   @derive Jason.Encoder
   # `login` is the owner's own note of which Claude login this is (Claude does
   # not say whose a long-lived token is); `signed_at` is when its token came.
   # `check` is how Claude last answered a test of the token:
   # `%{"ok" => bool, "at" => ms, "error" => text}`.
-  defstruct [:id, :name, :created_at, :limits, :limits_at, :login, :signed_at, :check]
+  # `kind` says which agent it runs: nil is Claude, as every account was
+  # before there were others.
+  defstruct [:id, :name, :kind, :created_at, :limits, :limits_at, :login, :signed_at, :check]
 end
 
 defmodule Loopyard.Accounts do
@@ -50,17 +54,90 @@ defmodule Loopyard.Accounts do
   # What an account nobody named is called: Claude, then Claude 2, and so
   # on. Claude does not say whose a long-lived token is, so there is nothing
   # better to call it by until its owner renames it.
-  defp free_name do
+  defp free_name(base \\ "Claude") do
     taken = MapSet.new(list(), & &1.name)
 
     Stream.iterate(1, &(&1 + 1))
-    |> Stream.map(&if(&1 == 1, do: "Claude", else: "Claude #{&1}"))
+    |> Stream.map(&if(&1 == 1, do: base, else: "#{base} #{&1}"))
     |> Enum.find(&(&1 not in taken))
   end
 
-  defp create(name, token) do
+  @doc """
+  Add a Codex account, with what `codex login` keeps for a sign-in (its
+  `auth.json`, from ChatGPT) or an OpenAI API key. With no name it is called
+  Codex, or Codex 2 and so on.
+  """
+  def add_codex(name, credential) when is_binary(name) and is_binary(credential) do
+    name = String.trim(name)
+
+    case codex_credential(credential) do
+      {:ok, credential, login} ->
+        name = if name == "", do: free_name("Codex"), else: name
+        account = create(name, credential, "codex")
+        if login, do: note(account.id, login), else: {:ok, account}
+
+      :error ->
+        {:error, "That is neither a Codex sign-in nor an OpenAI API key."}
+    end
+  end
+
+  @doc "A Codex account's new sign-in (or key). Its name and agents stay."
+  def renew_codex(id, credential) do
+    with %Account{kind: "codex"} = account <- get(id),
+         {:ok, credential, _login} <- codex_credential(credential) do
+      Loopyard.write_private!(token_file(id), credential)
+      {:ok, changed(Store.put(%{account | signed_at: Loopyard.now(), check: nil}))}
+    else
+      _ -> :error
+    end
+  end
+
+  # A sign-in as `codex login` writes it (with the address it was made for,
+  # when its id token says), or an API key.
+  defp codex_credential(text) do
+    text = String.trim(text)
+
+    case Jason.decode(text) do
+      {:ok, %{"tokens" => %{"refresh_token" => r} = tokens}} when is_binary(r) ->
+        {:ok, text, email(tokens["id_token"])}
+
+      {:ok, %{"OPENAI_API_KEY" => key}} when is_binary(key) ->
+        {:ok, text, nil}
+
+      _ ->
+        if text =~ ~r/\Ask-[A-Za-z0-9_-]{20,}\z/, do: {:ok, text, nil}, else: :error
+    end
+  end
+
+  # The email an OpenAI id token was issued for. Read, not verified: it is
+  # only a label for the owner.
+  defp email(jwt) when is_binary(jwt) do
+    with [_, body, _] <- String.split(jwt, "."),
+         {:ok, json} <- Base.url_decode64(body, padding: false),
+         {:ok, %{"email" => email}} when is_binary(email) <- Jason.decode(json) do
+      email
+    else
+      _ -> nil
+    end
+  end
+
+  defp email(_), do: nil
+
+  @doc "Whether an account runs Codex rather than Claude."
+  def codex?(%Account{kind: "codex"}), do: true
+  def codex?(_), do: false
+
+  defp create(name, token, kind \\ nil) do
     now = Loopyard.now()
-    account = %Account{id: Loopyard.new_id(), name: name, created_at: now, signed_at: now}
+
+    account = %Account{
+      id: Loopyard.new_id(),
+      name: name,
+      kind: kind,
+      created_at: now,
+      signed_at: now
+    }
+
     Loopyard.write_private!(token_file(account.id), token)
     changed(Store.put(account))
   end
@@ -136,6 +213,13 @@ defmodule Loopyard.Accounts do
   else. Recorded on the account; answers `:ok` or `{:error, text}`.
   """
   def check(id) do
+    case get(id) do
+      %Account{kind: "codex"} -> :ok
+      _ -> check_claude(id)
+    end
+  end
+
+  defp check_claude(id) do
     with %Account{} = account <- get(id) do
       {result, info} =
         case token(id) do

@@ -76,7 +76,14 @@ defmodule LoopyardRunner.OS do
       "/sbin"
     ]
 
-    (String.split(System.get_env("PATH", ""), ":", trim: true) ++ extra)
+    # The Node Loopyard fetched for the agents it installs, last: the
+    # machine's own comes first.
+    own =
+      if File.dir?(LoopyardRunner.Tools.node_bin()),
+        do: [LoopyardRunner.Tools.node_bin()],
+        else: []
+
+    (String.split(System.get_env("PATH", ""), ":", trim: true) ++ extra ++ own)
     |> Enum.uniq()
     |> Enum.join(":")
   end

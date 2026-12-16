@@ -110,6 +110,18 @@ defmodule Loopyard.Claude do
     }
   end
 
+  @doc """
+  What any agent Loopyard runs is told on top of its own system prompt:
+  that the person reads a chat, the Loopyard tools when it has them
+  (`tools?`), and where attached files are kept (`files`). `rm_note?` adds
+  how to write a deletion Claude Code can check, which only Claude needs.
+  """
+  def brief(tools?, files, rm_note? \\ false) do
+    base = if rm_note?, do: @brief, else: String.replace(@brief, ~r/ Write deletions.*\z/s, "")
+    base = if tools?, do: base <> @ports_brief, else: base
+    if files, do: base <> files_brief(files), else: base
+  end
+
   defp named(%Agent{} = agent), do: ["--name", session_name(agent)]
 
   @doc """

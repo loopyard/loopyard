@@ -1,0 +1,380 @@
+defmodule LoopyardRunner.AcpTest do
+  use ExUnit.Case, async: true
+
+  alias LoopyardRunner.Acp
+  alias LoopyardRunner.Acp.Translate
+
+  # A turn of codex-acp 2.16.0 driving Codex: two commands, one of which
+  # failed, the agent's own review of the second (not a step of its own),
+  # limits, context use, and the end of the turn.
+  @fixture Path.expand("fixtures/acp/codex.jsonl", __DIR__)
+
+  defp recorded do
+    @fixture
+    |> File.read!()
+    |> String.split("\n", trim: true)
+    |> Enum.map(&JSON.decode!/1)
+    |> Enum.filter(&(&1["dir"] == "out"))
+    |> Enum.map(& &1["msg"])
+  end
+
+  # Start, let the agent answer `initialize` and `session/new`, and have the
+  # person say something: as the runner sees it.
+  defp started(opts \\ %{}) do
+    {t, [{:agent, init}]} = Translate.start(Map.merge(%{cwd: "/work", brief: "Be brief."}, opts))
+    assert init["method"] == "initialize"
+    [init_reply | more] = recorded()
+    {before, [session_reply | rest]} = Enum.split_while(more, &(&1["id"] != 2))
+    # What comes before the session's answer (the sign-in it found) says nothing.
+    assert {_, []} = Enum.reduce(before, {t, []}, fn m, {t, _} -> Translate.from_agent(t, m) end)
+    {t, [{:agent, new}]} = Translate.from_agent(t, init_reply)
+    {t, new, session_reply, rest}
+  end
+
+  defp to_loopyard(out), do: for({:loopyard, m} <- out, do: m)
+  defp to_agent(out), do: for({:agent, m} <- out, do: m)
+
+  test "a new session carries the folder, the brief and the agent's tools" do
+    mcp = [%{"name" => "loopyard", "command" => "loopyard", "args" => [], "env" => []}]
+    {_t, new, _, _} = started(%{mcp: mcp, model: "gpt-6.2-sol"})
+
+    assert new["method"] == "session/new"
+    assert new["params"]["cwd"] == "/work"
+    assert new["params"]["mcpServers"] == mcp
+
+    assert new["params"]["systemPrompt"] == %{
+             "mode" => "append",
+             "content" => [%{"type" => "text", "text" => "Be brief."}]
+           }
+
+    assert new["params"]["configOptions"] == [%{"configId" => "model", "value" => "gpt-6.2-sol"}]
+  end
+
+  test "a session to go on from is resumed, not started again" do
+    {t, _} = Translate.start(%{cwd: "/work", resume: "s-1"})
+    {_t, [{:agent, resume}]} = Translate.from_agent(t, hd(recorded()))
+    assert resume["method"] == "session/resume"
+    assert resume["params"]["sessionId"] == "s-1"
+  end
+
+  test "a session that cannot be resumed ends saying so, as Claude Code does" do
+    {t, _} = Translate.start(%{cwd: "/work", resume: "s-1"})
+    {t, _} = Translate.from_agent(t, hd(recorded()))
+    error = %{"jsonrpc" => "2.0", "id" => 2, "error" => %{"code" => -32002, "message" => "gone"}}
+    {_t, [{:exit, 1, why}]} = Translate.from_agent(t, error)
+    # What the agent's server looks for to start over from its own record.
+    assert why =~ ~r/No conversation found/i
+  end
+
+  test "what the person says before the session is there waits for it" do
+    {t, _new, session_reply, _rest} = started()
+    user = %{"type" => "user", "message" => %{"content" => "hello"}}
+    {t, []} = Translate.from_loopyard(t, user)
+    {_t, out} = Translate.from_agent(t, session_reply)
+
+    assert [%{"type" => "system", "subtype" => "init", "model" => "gpt-6.3-astra"}] =
+             to_loopyard(out)
+
+    assert [%{"method" => "session/prompt", "params" => %{"prompt" => [%{"text" => "hello"}]}}] =
+             to_agent(out)
+  end
+
+  test "a turn reads as Claude's: text, commands with their output, limits, and its end" do
+    {t, _new, session_reply, rest} = started()
+    {t, _} = Translate.from_agent(t, session_reply)
+
+    {t, _} =
+      Translate.from_loopyard(t, %{
+        "type" => "user",
+        "message" => %{"content" => [%{"type" => "text", "text" => "go"}]}
+      })
+
+    {_t, out} =
+      Enum.reduce(rest, {t, []}, fn m, {t, acc} ->
+        {t, more} = Translate.from_agent(t, m)
+        {t, acc ++ more}
+      end)
+
+    said = to_loopyard(out)
+    types = said |> Enum.map(& &1["type"]) |> Enum.reject(&(&1 == "stream_event")) |> Enum.dedup()
+
+    assert types == [
+             "rate_limit_event",
+             "assistant",
+             "user",
+             "rate_limit_event",
+             "assistant",
+             "user",
+             "rate_limit_event",
+             "assistant",
+             "result"
+           ]
+
+    uses =
+      for %{"type" => "assistant"} = m <- said,
+          %{"type" => "tool_use"} = b <- m["message"]["content"],
+          do: b
+
+    assert [
+             %{"name" => "Bash", "input" => %{"command" => "ls -la && " <> _}},
+             %{"name" => "Bash"}
+           ] = uses
+
+    results = for %{"type" => "user"} = m <- said, b <- m["message"]["content"], do: b
+
+    assert [%{"is_error" => true, "content" => failed}, %{"is_error" => false, "content" => page}] =
+             results
+
+    assert failed =~ "Could not resolve host"
+    assert page =~ "<title>Example Domain</title>"
+
+    # The agent's review of a step is not shown as one.
+    refute Enum.any?(uses, &(&1["name"] == "Guardian Review"))
+
+    # Streamed text settles into the message it was part of.
+    streamed = for %{"type" => "stream_event"} = m <- said, do: m["api_message_id"]
+
+    texts =
+      for %{"type" => "assistant"} = m <- said,
+          %{"type" => "text"} = b <- m["message"]["content"],
+          do: {m["message"]["id"], b["text"]}
+
+    assert {last_id, last} = List.last(texts)
+    assert last_id in streamed
+    assert last =~ "Example Domain"
+
+    assert %{
+             "rate_limit_info" => %{
+               "unifiedWindows" => %{"seven_day" => %{"utilization" => +0.0}}
+             }
+           } =
+             Enum.find(said, &(&1["type"] == "rate_limit_event"))
+
+    assert %{"is_error" => false, "terminal_reason" => "completed", "queued_turn_count" => 0} =
+             List.last(said)
+  end
+
+  test "Loopyard's own requests are answered as Claude Code answers them" do
+    {t, _new, session_reply, rest} = started()
+    {t, _} = Translate.from_agent(t, session_reply)
+
+    request = fn t, rid, req ->
+      Translate.from_loopyard(t, %{
+        "type" => "control_request",
+        "request_id" => rid,
+        "request" => req
+      })
+    end
+
+    {t, [{:loopyard, %{"response" => %{"response" => %{"models" => models}}}}]} =
+      request.(t, "a", %{"subtype" => "initialize"})
+
+    assert %{"value" => "gpt-6.3-astra", "description" => "6.3 Astra · " <> _} = hd(models)
+
+    {t, [{:loopyard, %{"response" => %{"response" => %{"applied" => %{"effort" => "medium"}}}}}]} =
+      request.(t, "b", %{"subtype" => "get_settings"})
+
+    {t, [{:agent, set}]} = request.(t, "c", %{"subtype" => "set_model", "model" => "gpt-6.2-sol"})
+    assert set["method"] == "session/set_config_option"
+    assert set["params"]["configId"] == "model"
+
+    {t, out} = Translate.from_agent(t, %{"jsonrpc" => "2.0", "id" => set["id"], "result" => %{}})
+
+    assert [
+             %{"response" => %{"request_id" => "c", "subtype" => "success"}},
+             %{"subtype" => "init", "model" => "gpt-6.2-sol"}
+           ] = to_loopyard(out)
+
+    usage =
+      Enum.find(
+        rest,
+        &match?(%{"params" => %{"update" => %{"sessionUpdate" => "usage_update"}}}, &1)
+      )
+
+    {t, []} = Translate.from_agent(t, usage)
+
+    {_t,
+     [
+       {:loopyard,
+        %{"response" => %{"response" => %{"totalTokens" => used, "maxTokens" => 258_400}}}}
+     ]} =
+      request.(t, "d", %{"subtype" => "get_context_usage"})
+
+    assert is_integer(used)
+  end
+
+  test "an interrupt cancels the turn, and the turn ends as one that was stopped" do
+    {t, _new, session_reply, _rest} = started()
+    {t, _} = Translate.from_agent(t, session_reply)
+
+    {t, [{:agent, prompt}]} =
+      Translate.from_loopyard(t, %{"type" => "user", "message" => %{"content" => "go"}})
+
+    {t, out} =
+      Translate.from_loopyard(t, %{
+        "type" => "control_request",
+        "request_id" => "i",
+        "request" => %{"subtype" => "interrupt"}
+      })
+
+    assert [%{"method" => "session/cancel"}] = to_agent(out)
+
+    {_t, out} =
+      Translate.from_agent(t, %{
+        "jsonrpc" => "2.0",
+        "id" => prompt["id"],
+        "result" => %{"stopReason" => "cancelled"}
+      })
+
+    assert [%{"type" => "result", "terminal_reason" => "aborted" <> _}] = to_loopyard(out)
+  end
+
+  test "a message sent during a turn waits for it, and the turn says one is waiting" do
+    {t, _new, session_reply, _rest} = started()
+    {t, _} = Translate.from_agent(t, session_reply)
+
+    {t, [{:agent, first}]} =
+      Translate.from_loopyard(t, %{"type" => "user", "message" => %{"content" => "one"}})
+
+    {t, []} = Translate.from_loopyard(t, %{"type" => "user", "message" => %{"content" => "two"}})
+
+    {_t, out} =
+      Translate.from_agent(t, %{
+        "jsonrpc" => "2.0",
+        "id" => first["id"],
+        "result" => %{"stopReason" => "end_turn"}
+      })
+
+    assert [%{"type" => "result", "queued_turn_count" => 1}] = to_loopyard(out)
+
+    assert [%{"method" => "session/prompt", "params" => %{"prompt" => [%{"text" => "two"}]}}] =
+             to_agent(out)
+  end
+
+  test "a permission is asked as Claude Code asks, and the answer picks the agent's option" do
+    {t, _new, session_reply, _rest} = started()
+    {t, _} = Translate.from_agent(t, session_reply)
+
+    ask = %{
+      "jsonrpc" => "2.0",
+      "id" => 7,
+      "method" => "session/request_permission",
+      "params" => %{
+        "sessionId" => "s",
+        "toolCall" => %{
+          "toolCallId" => "exec-1",
+          "kind" => "execute",
+          "title" => "curl example.com",
+          "rawInput" => %{"command" => "curl example.com"}
+        },
+        "options" => [
+          %{"optionId" => "yes", "kind" => "allow_once", "name" => "Yes"},
+          %{"optionId" => "no", "kind" => "reject_once", "name" => "No"}
+        ]
+      }
+    }
+
+    {t, out} = Translate.from_agent(t, ask)
+
+    assert [
+             %{
+               "type" => "control_request",
+               "request_id" => rid,
+               "request" => %{
+                 "subtype" => "can_use_tool",
+                 "tool_name" => "Bash",
+                 "input" => %{"command" => "curl example.com"}
+               }
+             }
+           ] = to_loopyard(out)
+
+    deny = %{
+      "type" => "control_response",
+      "response" => %{
+        "subtype" => "success",
+        "request_id" => rid,
+        "response" => %{"behavior" => "deny", "message" => "no"}
+      }
+    }
+
+    {_t, [{:agent, reply}]} = Translate.from_loopyard(t, deny)
+
+    assert reply == %{
+             "jsonrpc" => "2.0",
+             "id" => 7,
+             "result" => %{"outcome" => %{"outcome" => "selected", "optionId" => "no"}}
+           }
+  end
+
+  test "requests for files or terminals are refused, so the agent does not wait" do
+    {t, _, _, _} = started()
+
+    {_t, [{:agent, reply}]} =
+      Translate.from_agent(t, %{
+        "jsonrpc" => "2.0",
+        "id" => 9,
+        "method" => "fs/read_text_file",
+        "params" => %{}
+      })
+
+    assert %{"id" => 9, "error" => %{"code" => -32601}} = reply
+  end
+
+  test "a picture the person sends goes as an ACP image" do
+    content = [
+      %{"type" => "text", "text" => "look"},
+      %{
+        "type" => "image",
+        "source" => %{"type" => "base64", "media_type" => "image/png", "data" => "AAAA"}
+      }
+    ]
+
+    assert Translate.prompt_blocks(content) == [
+             %{"type" => "text", "text" => "look"},
+             %{"type" => "image", "mimeType" => "image/png", "data" => "AAAA"}
+           ]
+  end
+
+  describe "an account's Codex home" do
+    setup do
+      home = Path.join(System.tmp_dir!(), "acp-home-#{System.unique_integer([:positive])}")
+      on_exit(fn -> File.rm_rf!(home) end)
+      %{home: home}
+    end
+
+    defp signin(refreshed),
+      do:
+        JSON.encode!(%{
+          "tokens" => %{"account_id" => "acct", "refresh_token" => refreshed},
+          "last_refresh" => refreshed
+        })
+
+    test "is the account's own, private, holding its sign-in", %{home: home} do
+      System.put_env("LOOPYARD_CODEX_AUTH", signin("2026-12-01"))
+      {:ok, env} = Acp.codex_home(%{home: home, codex_account: "a1"})
+      dir = Path.join([home, "codex", "a1"])
+      assert {~c"CODEX_HOME", String.to_charlist(dir)} in env
+      # Not handed on to the agent.
+      assert {~c"LOOPYARD_CODEX_AUTH", false} in env
+      assert File.read!(Path.join(dir, "auth.json")) == signin("2026-12-01")
+      assert File.stat!(Path.join(dir, "auth.json")).mode |> Bitwise.band(0o077) == 0
+    after
+      System.delete_env("LOOPYARD_CODEX_AUTH")
+    end
+
+    test "keeps a sign-in Codex refreshed since over the older one it is given", %{home: home} do
+      dir = Path.join([home, "codex", "a1"])
+      File.mkdir_p!(dir)
+      File.write!(Path.join(dir, "auth.json"), signin("2026-12-10"))
+      System.put_env("LOOPYARD_CODEX_AUTH", signin("2026-12-01"))
+      {:ok, _} = Acp.codex_home(%{home: home, codex_account: "a1"})
+      assert File.read!(Path.join(dir, "auth.json")) == signin("2026-12-10")
+    after
+      System.delete_env("LOOPYARD_CODEX_AUTH")
+    end
+
+    test "takes no account id that could leave its folder", %{home: home} do
+      assert {:error, _} = Acp.codex_home(%{home: home, codex_account: "../x"})
+    end
+  end
+end

@@ -28,6 +28,7 @@ defmodule Loopyard.Agents.Server do
     Agents,
     Artifacts,
     Claude,
+    Codex,
     Machines,
     Store,
     Transcript,
@@ -1286,17 +1287,27 @@ defmodule Loopyard.Agents.Server do
     files = Uploads.dir(agent)
     if files, do: send_runner(state, {:files, agent.id})
     facts = Machines.facts(agent.machine_id)
+    tools = {facts["mcp"], Agents.proc_id(agent)}
 
     spec =
-      Claude.start_spec(
-        agent,
-        token,
-        facts["home"],
-        {facts["mcp"], Agents.proc_id(agent)},
-        files
-      )
+      if Accounts.codex?(Accounts.get(agent.account_id)),
+        do: Codex.start_spec(agent, token, facts["home"], facts["acp"], tools, files),
+        else: Claude.start_spec(agent, token, facts["home"], tools, files)
 
-    send_runner(state, {:start, state.proc, spec})
+    case spec do
+      nil ->
+        # The runner answers a start it cannot make with `start_failed`; this
+        # one is known here already.
+        GenServer.cast(
+          self(),
+          {:runner,
+           {:start_failed, state.proc,
+            "This machine's Loopyard is too old to run Codex. Run its install line again."}}
+        )
+
+      spec ->
+        send_runner(state, {:start, state.proc, spec})
+    end
   end
 
   # A message's files go to the agent's machine just ahead of the message,
@@ -1474,9 +1485,17 @@ defmodule Loopyard.Agents.Server do
         do: "",
         else: " Stopped in the background: #{Enum.join(move.background, "; ")}."
 
+    # Claude's session means nothing to Codex, nor its model: moved from one
+    # to the other, the agent starts a session of its new kind, handed
+    # Loopyard's record of the conversation (`rebuild_prompt/1`).
+    agent =
+      if Accounts.codex?(Accounts.get(from)) == Accounts.codex?(Accounts.get(move.to)),
+        do: %{state.agent | account_id: move.to},
+        else: %{state.agent | account_id: move.to, session_id: nil, resume_at: nil, model: nil}
+
     state =
       state
-      |> save(%{state.agent | account_id: move.to})
+      |> save(agent)
       |> record(
         note("moved", %{
           "from" => from,

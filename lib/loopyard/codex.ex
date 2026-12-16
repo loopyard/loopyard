@@ -1,0 +1,85 @@
+defmodule Loopyard.Codex do
+  @moduledoc """
+  How a Codex agent is started: OpenAI's Codex, spoken to over the Agent
+  Client Protocol through `codex-acp`, with the runner's ACP bridge
+  (`loopyard runner acp`, `LoopyardRunner.Acp`) in between so the rest of
+  Loopyard reads it as it reads Claude Code.
+
+  An account's credential is the `auth.json` Codex keeps for a sign-in: a
+  ChatGPT sign-in's tokens, or an API key (`Loopyard.Accounts`). It rides
+  in the process's environment (`LOOPYARD_CODEX_AUTH`), and the bridge puts
+  it in a Codex home of the account's own on that machine, which Codex then
+  keeps fresh.
+  """
+
+  alias Loopyard.{Agent, Claude}
+
+  @agent "codex-acp"
+
+  @doc "The program each machine runs for a Codex agent."
+  def agent_program, do: @agent
+
+  @doc """
+  What a runner needs to start a Codex agent, like `Loopyard.Claude.start_spec/5`.
+  `acp` is the machine's "acp" fact: how to start its bridge and where the
+  agents it has are. Nil when the machine cannot run one.
+  """
+  def start_spec(%Agent{} = agent, credential, home, acp, tools, files)
+      when is_binary(credential) do
+    with %{"command" => command, "args" => args} <- acp do
+      agents = acp["agents"] || %{}
+      program = agents[@agent] || @agent
+      mcp = mcp_servers(tools)
+      cwd = Claude.expand(agent.folder, home)
+
+      flags =
+        ["--cwd", cwd, "--codex-account", agent.account_id] ++
+          resume(agent) ++
+          opt("--model", agent.model) ++
+          opt("--effort", agent.effort) ++
+          if(mcp == [], do: [], else: ["--mcp", Jason.encode!(mcp)]) ++
+          ["--brief", Claude.brief(mcp != [], files)]
+
+      %{
+        cmd: command,
+        args: args ++ flags ++ ["--", program],
+        cwd: cwd,
+        env: Map.merge(acp["env"] || %{}, %{"LOOPYARD_CODEX_AUTH" => auth_json(credential)})
+      }
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
+  A credential as Codex's `auth.json`: kept as given when it is one already
+  (a ChatGPT sign-in), or made from an API key.
+  """
+  def auth_json("{" <> _ = json), do: json
+
+  def auth_json(key),
+    do: Jason.encode!(%{"auth_mode" => "apikey", "OPENAI_API_KEY" => String.trim(key)})
+
+  defp resume(%Agent{session_id: id}) when is_binary(id) and id != "", do: ["--resume", id]
+  defp resume(_), do: []
+
+  defp opt(_flag, value) when value in [nil, ""], do: []
+  defp opt(flag, value), do: [flag, value]
+
+  # The Loopyard tools, as ACP names an MCP server.
+  defp mcp_servers({%{"command" => command, "args" => args} = mcp, proc})
+       when is_binary(command) and is_list(args) and is_binary(proc) do
+    env = for {k, v} <- mcp["env"] || %{}, do: %{"name" => k, "value" => v}
+
+    [
+      %{
+        "name" => "loopyard",
+        "command" => command,
+        "args" => args ++ ["--agent", proc],
+        "env" => env
+      }
+    ]
+  end
+
+  defp mcp_servers(_), do: []
+end

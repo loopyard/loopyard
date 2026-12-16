@@ -21,6 +21,13 @@ defmodule Mix.Tasks.Runner do
     LoopyardRunner.MCP.main(args)
   end
 
+  def run(["acp" | args]) do
+    # stdout is the agent's stream to Loopyard: nothing else may be written to it.
+    Mix.shell(Mix.Shell.Quiet)
+    :logger.remove_handler(:default)
+    System.halt(LoopyardRunner.Acp.main(args))
+  end
+
   def run(args) do
     Mix.Task.run("app.start")
     Application.put_env(:loopyard_runner, :program, program())

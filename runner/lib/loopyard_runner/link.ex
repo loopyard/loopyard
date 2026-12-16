@@ -464,6 +464,7 @@ defmodule LoopyardRunner.Link do
     OS.facts()
     |> put_fact("roots", LoopyardRunner.roots())
     |> put_fact("mcp", LoopyardRunner.mcp())
+    |> put_fact("acp", LoopyardRunner.acp())
     |> put_fact("files", Files.dir())
   end
 
