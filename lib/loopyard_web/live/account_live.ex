@@ -1,6 +1,6 @@
 defmodule LoopyardWeb.AccountLive do
   @moduledoc """
-  One Claude account: how full it is, what was spent on it, the agents on it
+  One account, Claude or Codex: how full it is, what was spent on it, the agents on it
   and what each spent, its name, signing it in again.
   """
   use LoopyardWeb, :live_view
@@ -147,7 +147,9 @@ defmodule LoopyardWeb.AccountLive do
       <:sub>
         <%!-- One line: a long login ends in an ellipsis, and is whole under This account. --%>
         <.note class="truncate pt-minor">
-          {[@account.login || "Claude subscription", signed(@account)] |> Enum.join(" · ")}
+          {[Accounts.agent_name(@account), @account.login, signed(@account)]
+          |> Enum.reject(&is_nil/1)
+          |> Enum.join(" · ")}
         </.note>
         <p
           :if={Accounts.out?(@account) and not Accounts.credit?(@account)}
@@ -217,11 +219,11 @@ defmodule LoopyardWeb.AccountLive do
             </.setting>
             <.setting
               row="login"
-              label="Claude login"
+              label={Accounts.agent_name(@account) <> " login"}
               value={@account.login || "Not noted"}
               editing={@editing}
             >
-              <.note small class="pb-near">
+              <.note :if={!Accounts.codex?(@account)} small class="pb-near">
                 Claude does not say whose a sign-in token is, so note it here: the email you signed in to Claude with.
               </.note>
               <form id="note-account" phx-submit="note" class="flex gap-near">
@@ -241,12 +243,24 @@ defmodule LoopyardWeb.AccountLive do
               value={signed(@account)}
               editing={@editing}
             >
-              <.note small class="pb-mid">
+              <.note :if={!Accounts.codex?(@account)} small class="pb-mid">
                 A sign-in lasts about a year. If Claude says it has expired, sign in again; the agents and the name stay.
               </.note>
-              <.button :if={!mine?(@sign_in, @id)} phx-click="sign_in">
+              <.note :if={Accounts.codex?(@account)} small class="pb-mid">
+                Codex keeps a ChatGPT sign-in fresh by itself. If OpenAI ends it, sign in again; the agents and the name stay.
+              </.note>
+              <.button :if={!Accounts.codex?(@account) and !mine?(@sign_in, @id)} phx-click="sign_in">
                 Sign in again
               </.button>
+              <.link
+                :if={Accounts.codex?(@account)}
+                id="codex-sign-in-again"
+                navigate={~p"/accounts/#{@id}/codex"}
+                data-shell="push"
+                class={button_class()}
+              >
+                Sign in again
+              </.link>
             </.setting>
           </div>
           <.button

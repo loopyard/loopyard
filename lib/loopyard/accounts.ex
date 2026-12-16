@@ -17,7 +17,8 @@ end
 
 defmodule Loopyard.Accounts do
   @moduledoc """
-  The Claude accounts Loopyard can run agents on.
+  The accounts Loopyard can run agents on: Claude subscriptions from
+  Anthropic, Codex from OpenAI.
 
   An account is added once, with the long-lived token `claude setup-token`
   prints for it. From then on no machine is signed in to Claude: the token is
@@ -126,6 +127,21 @@ defmodule Loopyard.Accounts do
   @doc "Whether an account runs Codex rather than Claude."
   def codex?(%Account{kind: "codex"}), do: true
   def codex?(_), do: false
+
+  @doc """
+  The providers an account can come from, in the order they are offered:
+  `{kind, agent, maker}`. The kind is the account's own (nil for Claude).
+  """
+  def providers, do: [{nil, "Claude", "Anthropic"}, {"codex", "Codex", "OpenAI"}]
+
+  @doc "The coding agent an account runs: \"Claude\" or \"Codex\"."
+  def agent_name(account), do: account |> provider() |> elem(1)
+
+  @doc "Who makes it, and so whose sign-in it is: \"Anthropic\" or \"OpenAI\"."
+  def maker(account), do: account |> provider() |> elem(2)
+
+  defp provider(account),
+    do: List.keyfind(providers(), if(codex?(account), do: "codex"), 0)
 
   defp create(name, token, kind \\ nil) do
     now = Loopyard.now()

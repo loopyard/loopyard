@@ -480,7 +480,9 @@ defmodule LoopyardWeb.UI.Display do
 
   # Whether another account is needed, in a sentence. `{tone, text, link?}`.
   defp advice(:none), do: nil
-  defp advice(:first), do: {:quiet, "No accounts yet. An agent runs on a Claude account.", true}
+
+  defp advice(:first),
+    do: {:quiet, "No accounts yet. An agent runs on a Claude or Codex account.", true}
 
   defp advice({:all_out, resets_at}) do
     wait = if resets_at, do: " The first one resets #{until(resets_at)}.", else: ""

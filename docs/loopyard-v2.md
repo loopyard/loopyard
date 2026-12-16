@@ -14,7 +14,7 @@ conversation that runs out of quota is stuck with the account it started on.
 
 Loopyard 2 fixes that:
 
-- Add each Claude account once.
+- Add each Claude or Codex account once.
 - Start agents (real Claude Code, with its sub-agents, skills and models) in any
   folder, each on a chosen account, several at the same time.
 - Talk to them from a phone or a desktop browser. See screenshots of what they
@@ -101,7 +101,8 @@ shown.
   mothership every machine is remote, including the one it runs on. A VM, a
   Linux server, a Fly machine or a Docker container is another machine with a
   runner in it.
-- **Account**: a Claude subscription, signed in once on the mothership.
+- **Account**: a subscription agents run on, Claude (Anthropic) or Codex
+  (OpenAI), signed in once on the mothership.
 - **Agent**: one conversation with Claude Code. It has a folder, a machine, an
   account and a model. Its identity is Loopyard's, not Claude's session id.
 - **Group**: a label the owner makes up ("Boringware"). An agent carries at most
@@ -1050,7 +1051,9 @@ back to the mothership yet: one account on two machines at once can end up
 with one of them signed out. Signing in is Codex's own device sign-in run
 on the server's machine in a throwaway home (`Loopyard.CodexSignIn`,
 `/accounts/new/codex`), or an API key. Moving an agent between kinds starts
-a new session from Loopyard's record.
+a new session from Loopyard's record. Adding an account starts with whose
+it is (`/accounts/new`: Claude by Anthropic, or Codex by OpenAI), in setup
+too; a Codex account signs in again at `/accounts/:id/codex`.
 
 **Installing agents, and rolling back (2026-12-16).** `loopyard install
 claude|codex[@VERSION]` installs either on any machine, into

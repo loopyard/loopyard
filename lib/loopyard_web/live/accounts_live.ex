@@ -1,7 +1,8 @@
 defmodule LoopyardWeb.AccountsLive do
   @moduledoc """
-  The Claude accounts: what each has left, what was spent on it, the agents on
-  it; adding one, removing one.
+  The accounts: what each has left, what was spent on it, the agents on it;
+  adding one (first choosing whose: Claude by Anthropic, or Codex by OpenAI,
+  which is `LoopyardWeb.CodexAccountLive`), removing one.
   """
   use LoopyardWeb, :live_view
 
@@ -40,15 +41,15 @@ defmodule LoopyardWeb.AccountsLive do
     do: {:noreply, assign(socket, page_title: title(socket.assigns.live_action))}
 
   # The page's title is what its heading says.
-  defp title(:new),
-    do: if(setting_up?(), do: "Connect your Claude account", else: "Add an account")
+  defp title(:new), do: if(setting_up?(), do: "Connect an account", else: "Add an account")
+  defp title(:claude), do: "Add a Claude account"
 
   defp title(_), do: "Inference"
 
   # Opening the page to add an account gets the sign-in ready at once, so
   # the first thing pressed is the link to Claude itself and not a button
   # that then shows another button. Left alone when one is already under way.
-  defp ready(%{assigns: %{live_action: :new, sign_in: %{phase: phase}}} = socket)
+  defp ready(%{assigns: %{live_action: :claude, sign_in: %{phase: phase}}} = socket)
        when phase in [:idle, :failed, :done] do
     if connected?(socket) and Application.get_env(:loopyard, :sign_in_on_open, true) do
       SignIn.start({:new, ""})
@@ -146,7 +147,7 @@ defmodule LoopyardWeb.AccountsLive do
   def handle_info({:sign_in, %{phase: :awaiting_code, url: url} = state}, socket)
       when is_binary(url) do
     socket =
-      if socket.assigns.sign_in.url != url and socket.assigns.live_action == :new,
+      if socket.assigns.sign_in.url != url and socket.assigns.live_action == :claude,
         do: push_event(socket, "open_url", %{url: url}),
         else: socket
 
@@ -169,6 +170,48 @@ defmodule LoopyardWeb.AccountsLive do
 
   @impl true
   def render(%{live_action: :new} = assigns) do
+    ~H"""
+    <.shell
+      panes={assigns[:panes] == true}
+      active={:accounts}
+      socket={@socket}
+      me={assigns[:person]}
+      flash={@flash}
+      narrow
+      centered={setting_up?()}
+      title={title(:new)}
+      back={!setting_up?() && ~p"/inference"}
+      back_label="Inference"
+    >
+      <LoopyardWeb.JoinHTML.setup show={setting_up?() and Loopyard.Accounts.list() == []} at={3}>
+        <div class="space-y-mid px-mid">
+          <.note>
+            Agents run on a subscription you already have. Which is it? You can add the other later,
+            and run agents on both.
+          </.note>
+          <.rows id="providers">
+            <.row
+              :for={{kind, agent, maker} <- Accounts.providers()}
+              id={"provider-#{String.downcase(agent)}"}
+              navigate={if kind, do: ~p"/accounts/new/codex", else: ~p"/accounts/new/claude"}
+              data-shell="push"
+              chevron
+            >
+              <span class="min-w-0 grow">
+                <span class="block font-semibold">{agent}</span>
+                <span class={["block text-meta", quiet_class()]}>
+                  {maker} · {if kind, do: "ChatGPT plan or API key", else: "Claude Pro or Max plan"}
+                </span>
+              </span>
+            </.row>
+          </.rows>
+        </div>
+      </LoopyardWeb.JoinHTML.setup>
+    </.shell>
+    """
+  end
+
+  def render(%{live_action: :claude} = assigns) do
     # A sign-in for a new account, as against one renewing an account on
     # its own page, which this page leaves alone.
     assigns = assign(assigns, new?: match?({:new, _}, assigns.sign_in.target))
@@ -182,14 +225,14 @@ defmodule LoopyardWeb.AccountsLive do
       flash={@flash}
       narrow
       centered={setting_up?()}
-      title={if setting_up?(), do: "Connect your Claude account", else: "Add an account"}
-      back={!setting_up?() && ~p"/inference"}
-      back_label="Inference"
+      title={title(:claude)}
+      back={~p"/accounts/new"}
+      back_label={title(:new)}
     >
       <LoopyardWeb.JoinHTML.setup show={setting_up?() and Loopyard.Accounts.list() == []} at={3}>
         <div class="space-y-mid px-mid">
           <.note>
-            Loopyard runs agents on your Claude subscription. Connecting it takes a minute and three steps:
+            Loopyard runs Claude agents on your Claude subscription. Connecting it takes a minute and three steps:
           </.note>
           <div id="sign-in" class="space-y-major pt-near">
             <.step
@@ -283,10 +326,6 @@ defmodule LoopyardWeb.AccountsLive do
               </.note>
             </.step>
           </div>
-          <.note id="add-codex" class="pt-major">
-            Running agents on OpenAI's Codex instead?
-            <.text_link navigate={~p"/accounts/new/codex"}>Add a Codex account</.text_link>
-          </.note>
         </div>
       </LoopyardWeb.JoinHTML.setup>
     </.shell>
@@ -318,8 +357,8 @@ defmodule LoopyardWeb.AccountsLive do
         </.link>
       </:action>
       <.empty :if={@fleet.accounts == []} id="accounts-empty" title="No accounts yet">
-        Each Claude subscription you add here can run agents. Add one to start; add more and
-        an agent can move to another when one runs out for the week.
+        Each subscription you add here, Claude or Codex, can run agents. Add one to start; add
+        more and an agent can move to another when one runs out for the week.
         <:action>
           <.link navigate={~p"/accounts/new"} data-shell="push" class={button_class(:primary)}>
             Add an account

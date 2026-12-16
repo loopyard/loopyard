@@ -136,11 +136,6 @@ defmodule LoopyardWeb.InstallController do
     mv "$dir/loopyard.new" "$dir/loopyard"
     echo "Installed $dir/loopyard"
 
-    if ! command -v claude >/dev/null 2>&1; then
-      echo "Claude Code is not installed here yet. Agents on this machine need it:"
-      echo "  curl -fsSL https://claude.ai/install.sh | bash"
-    fi
-
     if [ -n "$code" ]; then
       if [ "$os" = macos ]; then
         echo "Joining as \\"$name\\" and keeping the runner going on this Mac."

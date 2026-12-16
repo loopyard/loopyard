@@ -13,9 +13,13 @@ defmodule LoopyardWeb.CodexPagesTest do
     {:ok, conn: Loopyard.TestSession.conn(build_conn())}
   end
 
-  test "adding an account offers Codex, whose page takes an API key", %{conn: conn} do
-    {:ok, new, _html} = live(conn, ~p"/accounts/new")
-    assert has_element?(new, ~s|#add-codex a[href="/accounts/new/codex"]|)
+  test "adding an account starts with whose it is, and Codex's page takes an API key", %{
+    conn: conn
+  } do
+    {:ok, new, html} = live(conn, ~p"/accounts/new")
+    assert has_element?(new, ~s|#providers a#provider-claude[href="/accounts/new/claude"]|)
+    assert has_element?(new, ~s|#providers a#provider-codex[href="/accounts/new/codex"]|)
+    assert html =~ "Anthropic" and html =~ "OpenAI"
 
     {:ok, codex, html} = live(conn, ~p"/accounts/new/codex")
     # The steps, each named for where it happens.
@@ -33,6 +37,26 @@ defmodule LoopyardWeb.CodexPagesTest do
     # The key itself is never on a page.
     {:ok, _view, html} = live(conn, ~p"/inference")
     refute html =~ key
+
+    # Its own page says it is Codex, and signs it in again with OpenAI's
+    # steps, not Claude's.
+    {:ok, page, html} = live(conn, ~p"/accounts/#{account.id}")
+    assert html =~ "Codex login"
+    render_click(page, "edit", %{"row" => "sign_in"})
+    assert has_element?(page, ~s|#codex-sign-in-again[href="/accounts/#{account.id}/codex"]|)
+
+    {:ok, again, html} = live(conn, ~p"/accounts/#{account.id}/codex")
+    assert html =~ "Sign in to #{account.name} again"
+    assert html =~ "Enter this code there"
+    refute has_element?(again, "#codex-key")
+  end
+
+  test "signing in again is only for a Codex account that is there", %{conn: conn} do
+    {:ok, claude} = Accounts.add("Claude test", "sk-ant-oat01-" <> String.duplicate("b", 40))
+    on_exit(fn -> Accounts.remove(claude.id) end)
+
+    assert {:error, {:live_redirect, %{to: "/inference"}}} =
+             live(conn, ~p"/accounts/#{claude.id}/codex")
   end
 
   test "a machine says which coding agents it has, and installs one it lacks", ctx do

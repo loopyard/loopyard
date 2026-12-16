@@ -1389,7 +1389,7 @@ defmodule LoopyardWeb.UI.Home do
         <.link
           :for={
             {to, sign, title, note} <- [
-              {~p"/accounts/new", :plus, "Add a Claude account", "More inference to burn"},
+              {~p"/accounts/new", :plus, "Add an account", "More inference to burn"},
               {~p"/machines/new", :laptop, "Add a machine", "More cores for more agents"},
               {~p"/devices/new", :phone, "Add a device", "Follow along from anywhere"}
             ]

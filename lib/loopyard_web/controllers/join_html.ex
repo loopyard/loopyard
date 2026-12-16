@@ -9,8 +9,8 @@ defmodule LoopyardWeb.JoinHTML do
      name, its address, the end of its key), with one button to go on.
   2. **You.** A new person says their name; a device being added to someone
      already here is told who it is.
-  3. For the first owner, setup goes on to their Claude account, which is
-     the Accounts page's to do.
+  3. For the first owner, setup goes on to an account for agents to run
+     on (Claude or Codex), which is the Accounts page's to do.
 
   The steps are drawn at the top so it reads as one short thing with an end.
   """
@@ -152,7 +152,7 @@ defmodule LoopyardWeb.JoinHTML do
   Accounts and New agent pages, which draw the same steps while the
   Loopyard is still new (`setup_steps/1`).
   """
-  def owner_steps, do: ["Reach your Loopyard", "Your name", "Claude account", "First agent"]
+  def owner_steps, do: ["Reach your Loopyard", "Your name", "An account", "First agent"]
 
   # What the list is a list of, by what the link is for.
   defp list_title(:owner, _server), do: "Set up Loopyard"

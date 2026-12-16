@@ -396,15 +396,15 @@ defmodule LoopyardWeb.UI.Rail do
   attr :need, :atom, required: true, doc: "`:account` before any agent can be, else `:agent`"
 
   @doc """
-  The list with no agents in it: what to do first. Claude needs an account
-  before an agent can run on it, so with none that is the step offered.
+  The list with no agents in it: what to do first. An agent needs an account
+  to run on, so with none that is the step offered.
   """
   def rail_empty(assigns) do
     ~H"""
     <.empty id="rail-empty" title="No agents yet" small>
       {if @need == :account,
-        do: "Connect a Claude account, then start an agent on it.",
-        else: "An agent is Claude Code at work in a folder on one of your machines."}
+        do: "Connect a Claude or Codex account, then start an agent on it.",
+        else: "An agent is Claude or Codex at work in a folder on one of your machines."}
       <:action>
         <.link
           :if={@need == :account}

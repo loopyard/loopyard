@@ -99,12 +99,12 @@ defmodule LoopyardWeb.PeopleTest do
       assert html =~ ~s(name="name")
       refute html =~ ~s(id="join-server")
 
-      # The first owner is shown that their Claude account comes next.
+      # The first owner is shown that an account comes next.
       owner = Links.mint("owner", 60_000)
       # (Only on a Loopyard with no account yet.)
       shown = html_response(get(build_conn(), "https://10.0.1.77:4040/join/#{owner}"), 200)
       assert shown =~ "Your name"
-      assert shown =~ "Claude account" == (Loopyard.Accounts.list() == [])
+      assert shown =~ "An account" == (Loopyard.Accounts.list() == [])
       Links.cancel(owner)
 
       # A link that no longer works shows no steps and no server.
@@ -221,7 +221,7 @@ defmodule LoopyardWeb.PeopleTest do
       assert html_response(get(build_conn(), "/join/#{code}/you"), 200) =~
                "this Loopyard is yours"
 
-      # The first owner's setup goes on to their Claude account.
+      # The first owner's setup goes on to an account.
       # (Unless this Loopyard has one already.)
       next = if Loopyard.Accounts.list() == [], do: "/accounts/new", else: "/"
       assert redirected_to(post(build_conn(), "/join/#{code}", %{"name" => name})) == next
@@ -229,19 +229,21 @@ defmodule LoopyardWeb.PeopleTest do
       assert %{role: "owner"} = Enum.find(People.list(), &(&1.name == name))
     end
 
-    test "a new Loopyard leads its owner on: the Claude account, then the first agent" do
+    test "a new Loopyard leads its owner on: an account, then the first agent" do
       {conn, _person, _device} = signed_in(unique("Founder"))
 
       # Only while nothing has been made yet; the test server may not be new.
       if Loopyard.Agents.list() == [] and Loopyard.Accounts.list() == [] do
         {:ok, _view, html} = live(conn, "/accounts/new")
         assert html =~ "Set up Loopyard"
-        assert html =~ ~s(aria-current="step") and html =~ "Claude account"
+        assert html =~ ~s(aria-current="step") and html =~ "An account"
+        # Whose account is the first thing asked.
+        assert html =~ ~s(id="provider-claude") and html =~ ~s(id="provider-codex")
       end
 
       # The steps name all four, start to finish.
       assert LoopyardWeb.JoinHTML.owner_steps() ==
-               ["Reach your Loopyard", "Your name", "Claude account", "First agent"]
+               ["Reach your Loopyard", "Your name", "An account", "First agent"]
     end
 
     test "the sign-in page says the one thing to do for where it was opened, and no machine's name" do

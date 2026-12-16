@@ -480,7 +480,7 @@ defmodule LoopyardWeb.MachinesLive do
           </.rows>
           <.note :if={machine_folders(@m.machine)} small quiet class="px-mid">
             Agents can be started in these folders and the folders inside them. This is where they
-            start, not a fence: Claude Code can still reach other folders, asking first as it always does.
+            start, not a fence: an agent can still reach other folders, asking first as it always does.
           </.note>
           <.note :if={!machine_folders(@m.machine)} class="px-mid">
             {machine_folders_unknown()}.
@@ -586,8 +586,8 @@ defmodule LoopyardWeb.MachinesLive do
       <div class="px-mid">
         <.note class="pb-mid">
           A machine is anything a runner runs on: another Mac, a Linux server, a VM. Name it here and
-          you get one line to run there, which installs Loopyard and joins it. It needs Claude Code,
-          and does not need to be signed in to Claude.
+          you get one line to run there, which installs Loopyard and joins it. Loopyard installs
+          Claude Code and Codex there when an agent first needs one; neither needs signing in there.
         </.note>
         <form id="add-machine" phx-submit="add" class="space-y-mid">
           <.alert :if={@error}>{@error}</.alert>

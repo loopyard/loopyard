@@ -79,7 +79,7 @@ defmodule LoopyardWeb.JoinController do
           {:ok, person} ->
             case Links.redeem(code) do
               {:ok, _link} ->
-                # The first owner's setup carries on to their Claude account,
+                # The first owner's setup carries on to an account,
                 # unless this Loopyard has one already (it was in use before
                 # anyone signed in this way).
                 new? = kind == "owner" and Loopyard.Accounts.list() == []

@@ -699,7 +699,7 @@ defmodule LoopyardWeb.PagesTest do
     end)
 
     before = MapSet.new(Accounts.list(), & &1.id)
-    {:ok, view, html} = live(conn, "/accounts/new")
+    {:ok, view, html} = live(conn, "/accounts/new/claude")
     # Nothing is asked: no name, only the three steps and where they lead.
     refute html =~ ~s(name="name")
     assert html =~ "Copy the code Claude gives you" and html =~ "Paste the code here"
@@ -736,7 +736,7 @@ defmodule LoopyardWeb.PagesTest do
 
   test "a token pasted into the one box adds an account with no sign-in running, and there is no second token box",
        %{conn: conn} do
-    {:ok, view, html} = live(conn, "/accounts/new")
+    {:ok, view, html} = live(conn, "/accounts/new/claude")
     refute html =~ "account-token"
     refute html =~ "Paste a token instead"
     before = MapSet.new(Accounts.list(), & &1.id)
@@ -822,7 +822,7 @@ defmodule LoopyardWeb.PagesTest do
     end)
 
     before = MapSet.new(Accounts.list(), & &1.id)
-    {:ok, view, _html} = live(conn, "/accounts/new")
+    {:ok, view, _html} = live(conn, "/accounts/new/claude")
     view |> form("#sign-in-start") |> render_submit()
     shows(view, "Sign in with Claude ↗")
 
@@ -840,7 +840,7 @@ defmodule LoopyardWeb.PagesTest do
 
   test "an account is added by pasting its token, which is never shown back", %{conn: conn} do
     before = MapSet.new(Accounts.list(), & &1.id)
-    {:ok, view, html} = live(conn, "/accounts/new")
+    {:ok, view, html} = live(conn, "/accounts/new/claude")
     # One box takes the code or a token: there is no second form for it.
     refute html =~ "add-account"
     token = "sk-ant-oat01-" <> String.duplicate("z", 40)

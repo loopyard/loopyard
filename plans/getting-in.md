@@ -38,7 +38,7 @@ direct or through the relay, the six digits) is `plans/staying-connected.md`.
 
 | # | Who | Starts at | Ends with |
 |---|---|---|---|
-| 1 | First owner | The link printed in the terminal | Name, Claude account, first agent |
+| 1 | First owner | The link printed in the terminal | Name, an account (Claude or Codex), first agent |
 | 2 | You, another device, with the app | Add a device, **Loopyard app** | Allow, on Add a device |
 | 3 | You, another device, in a browser | Add a device, **Web browser** | Allow, on Add a device |
 | 4 | A device already showing a code | Add a device, **Enter a code** | Allow, on Add a device |

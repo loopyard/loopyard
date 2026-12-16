@@ -448,7 +448,7 @@ defmodule LoopyardWeb.AgentsLive do
     >
       <LoopyardWeb.JoinHTML.setup show={@agents == [] and @accounts != []} at={4}>
         <p :if={@accounts == []} class="mb-major px-mid text-body">
-          An agent runs on a Claude account.
+          An agent runs on a Claude or Codex account.
           <.text_link navigate={~p"/inference"}>Add an account</.text_link>
           first.
         </p>
@@ -545,8 +545,8 @@ defmodule LoopyardWeb.AgentsLive do
         </.link>
       </:action>
       <%!-- Nothing here yet: what Loopyard is for, and the one next step. --%>
-      <.empty :if={@accounts == []} id="home-empty" title="Connect your Claude account">
-        Agents run on your Claude subscription.
+      <.empty :if={@accounts == []} id="home-empty" title="Connect an account">
+        Agents run on your Claude or ChatGPT subscription.
         <:action>
           <.link navigate={~p"/accounts/new"} data-shell="push" class={button_class(:primary)}>
             Connect
@@ -554,7 +554,7 @@ defmodule LoopyardWeb.AgentsLive do
         </:action>
       </.empty>
       <.empty :if={@accounts != [] and @agents == []} id="home-empty" title="No agents yet">
-        An agent is one conversation with Claude Code, working in a folder on this machine.
+        An agent is one conversation with Claude or Codex, working in a folder on this machine.
         Give it something to do, then put the phone down: it keeps going, and asks here when
         it needs you.
         <:action>

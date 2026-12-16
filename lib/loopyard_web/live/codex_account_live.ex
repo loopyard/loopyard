@@ -2,6 +2,7 @@ defmodule LoopyardWeb.CodexAccountLive do
   @moduledoc """
   Adding a Codex account: signing in with ChatGPT (`Loopyard.CodexSignIn`,
   Codex's own device sign-in, run on this machine), or an OpenAI API key.
+  At `/accounts/:id/codex`, the same steps sign an account in again.
 
   Three steps, as the Claude sign-in has: open OpenAI's page, enter the
   code shown here, approve. Nothing is pasted back: the page goes on by
@@ -12,31 +13,55 @@ defmodule LoopyardWeb.CodexAccountLive do
   alias Loopyard.{Accounts, CodexSignIn}
 
   @impl true
-  def mount(_params, _session, socket) do
-    if connected?(socket) do
-      CodexSignIn.subscribe()
-      ready(CodexSignIn.state())
-    end
+  def mount(params, _session, socket) do
+    case target(params) do
+      nil ->
+        {:ok, push_navigate(socket, to: ~p"/inference")}
 
-    {:ok,
-     assign(socket,
-       page_title: "Add a Codex account",
-       sign_in: CodexSignIn.state(),
-       error: nil
-     )}
+      target ->
+        if connected?(socket) do
+          CodexSignIn.subscribe()
+          ready(CodexSignIn.state(), target)
+        end
+
+        {:ok,
+         assign(socket,
+           page_title: title(target),
+           target: target,
+           sign_in: CodexSignIn.state(),
+           error: nil
+         )}
+    end
   end
+
+  # A new account, or signing one in again: only a Codex account, and one
+  # that is there.
+  defp target(%{"id" => id}) do
+    case Loopyard.id?(id) && Accounts.get(id) do
+      %{kind: "codex"} -> {:account, id}
+      _ -> nil
+    end
+  end
+
+  defp target(_params), do: {:new, ""}
+
+  defp title({:new, _}), do: "Add a Codex account"
+  defp title({:account, id}), do: "Sign in to #{Accounts.get(id).name} again"
 
   # The code is made ready the moment the page opens, so the first thing to
-  # do is open OpenAI's page. One already under way is left as it is.
-  defp ready(%{phase: phase}) when phase in [:idle, :failed, :done] do
-    if Application.get_env(:loopyard, :sign_in_on_open, true), do: CodexSignIn.start({:new, ""})
-  end
+  # do is open OpenAI's page. One already under way for this same thing is
+  # left as it is.
+  defp ready(%{phase: phase, target: target}, target)
+       when phase in [:starting, :installing, :awaiting],
+       do: :ok
 
-  defp ready(_state), do: :ok
+  defp ready(_state, target) do
+    if Application.get_env(:loopyard, :sign_in_on_open, true), do: CodexSignIn.start(target)
+  end
 
   @impl true
   def handle_event("start", _params, socket) do
-    case CodexSignIn.start({:new, ""}) do
+    case CodexSignIn.start(socket.assigns.target) do
       :ok -> {:noreply, assign(socket, error: nil)}
       {:error, text} -> {:noreply, assign(socket, error: text)}
     end
@@ -68,15 +93,30 @@ defmodule LoopyardWeb.CodexAccountLive do
      |> push_navigate(to: after_adding())}
   end
 
+  def handle_info({:codex_sign_in, %{phase: :done, target: {:account, id}}}, socket) do
+    CodexSignIn.cancel()
+
+    {:noreply,
+     socket
+     |> put_flash(:info, "Signed in again. Agents use the new sign-in from their next start.")
+     |> push_navigate(to: ~p"/accounts/#{id}")}
+  end
+
   def handle_info({:codex_sign_in, state}, socket), do: {:noreply, assign(socket, sign_in: state)}
   def handle_info(_other, socket), do: {:noreply, socket}
 
-  defp after_adding,
-    do: if(Loopyard.Agents.list() == [], do: ~p"/agents/new", else: ~p"/inference")
+  defp after_adding, do: if(setting_up?(), do: ~p"/agents/new", else: ~p"/inference")
+
+  # As on the Claude page: before the first agent, this is a step of setup.
+  defp setting_up?, do: Loopyard.Agents.list() == []
+
+  defp back({:new, _}), do: ~p"/accounts/new"
+  defp back({:account, id}), do: ~p"/accounts/#{id}"
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, new?: match?({:new, _}, assigns.sign_in.target))
+    # Whether what the sign-in is doing is this page's.
+    assigns = assign(assigns, new?: assigns.sign_in.target == assigns.target)
 
     ~H"""
     <.shell
@@ -86,94 +126,103 @@ defmodule LoopyardWeb.CodexAccountLive do
       me={assigns[:person]}
       flash={@flash}
       narrow
-      title="Add a Codex account"
-      back={~p"/accounts/new"}
-      back_label="Add an account"
+      centered={setting_up?()}
+      title={@page_title}
+      back={back(@target)}
+      back_label={
+        cond do
+          not match?({:new, _}, @target) -> "Account"
+          setting_up?() -> "Connect an account"
+          true -> "Add an account"
+        end
+      }
     >
-      <div class="space-y-mid px-mid">
-        <.note>
-          Loopyard runs Codex agents on your ChatGPT subscription. Signing in takes three steps:
-        </.note>
-        <div id="codex-sign-in" class="space-y-major pt-near">
-          <.step
-            n={1}
-            label="Open OpenAI's sign-in page"
-            hint="On any device. Sign in with your ChatGPT account there."
-          >
-            <a
-              :if={@new? and @sign_in.phase == :awaiting}
-              id="codex-sign-in-open"
-              href={@sign_in.url}
-              target="_blank"
-              rel="noopener"
-              data-shell="external"
-              class={button_class(:primary)}
+      <LoopyardWeb.JoinHTML.setup show={setting_up?() and Accounts.list() == []} at={3}>
+        <div class="space-y-mid px-mid">
+          <.note>
+            Loopyard runs Codex agents on your ChatGPT subscription. Signing in takes three steps:
+          </.note>
+          <div id="codex-sign-in" class="space-y-major pt-near">
+            <.step
+              n={1}
+              label="Open OpenAI's sign-in page"
+              hint="On any device. Sign in with your ChatGPT account there."
             >
-              Open OpenAI ↗
-            </a>
-            <.button :if={@new? and @sign_in.phase == :installing} kind={:primary} disabled>
-              Installing Codex on this machine…
-            </.button>
-            <.button :if={@new? and @sign_in.phase == :starting} kind={:primary} disabled>
-              Getting the sign-in ready…
-            </.button>
-            <form
-              :if={!@new? or @sign_in.phase in [:idle, :failed, :done]}
-              id="codex-sign-in-start"
-              phx-submit="start"
-            >
-              <.alert :if={@new? and @sign_in.phase == :failed} class="mb-mid">
-                {@sign_in.error}
-              </.alert>
-              <.button type="submit" kind={:primary}>
-                {if @new? and @sign_in.phase == :failed, do: "Try again", else: "Get a code"}
+              <a
+                :if={@new? and @sign_in.phase == :awaiting}
+                id="codex-sign-in-open"
+                href={@sign_in.url}
+                target="_blank"
+                rel="noopener"
+                data-shell="external"
+                class={button_class(:primary)}
+              >
+                Open OpenAI ↗
+              </a>
+              <.button :if={@new? and @sign_in.phase == :installing} kind={:primary} disabled>
+                Installing Codex on this machine…
               </.button>
-            </form>
-          </.step>
-          <.step n={2} label="Enter this code there" hint="It works once, for fifteen minutes.">
-            <.code
-              :if={@new? and @sign_in.phase == :awaiting}
-              id="codex-code"
-              copy
-              text={@sign_in.code}
-            />
-          </.step>
-          <.step
-            n={3}
-            label="Approve, and come back"
-            hint="This page goes on by itself once OpenAI says yes. Loopyard keeps the sign-in on this machine."
-          >
-            <p
-              :if={@new? and @sign_in.phase == :awaiting}
-              id="codex-waiting"
-              role="status"
-              class={["text-body", quiet_class()]}
+              <.button :if={@new? and @sign_in.phase == :starting} kind={:primary} disabled>
+                Getting the sign-in ready…
+              </.button>
+              <form
+                :if={!@new? or @sign_in.phase in [:idle, :failed, :done]}
+                id="codex-sign-in-start"
+                phx-submit="start"
+              >
+                <.alert :if={@new? and @sign_in.phase == :failed} class="mb-mid">
+                  {@sign_in.error}
+                </.alert>
+                <.button type="submit" kind={:primary}>
+                  {if @new? and @sign_in.phase == :failed, do: "Try again", else: "Get a code"}
+                </.button>
+              </form>
+            </.step>
+            <.step n={2} label="Enter this code there" hint="It works once, for fifteen minutes.">
+              <.code
+                :if={@new? and @sign_in.phase == :awaiting}
+                id="codex-code"
+                copy
+                text={@sign_in.code}
+              />
+            </.step>
+            <.step
+              n={3}
+              label="Approve, and come back"
+              hint="This page goes on by itself once OpenAI says yes. Loopyard keeps the sign-in on this machine."
             >
-              Waiting for your approval…
-            </p>
-          </.step>
+              <p
+                :if={@new? and @sign_in.phase == :awaiting}
+                id="codex-waiting"
+                role="status"
+                class={["text-body", quiet_class()]}
+              >
+                Waiting for your approval…
+              </p>
+            </.step>
+          </div>
         </div>
-      </div>
 
-      <.section label="Or use an API key" gutter>
-        <form id="codex-key" phx-submit="key" class="flex gap-near">
-          <.input
-            name="key"
-            type="password"
-            literal
-            aria-label="OpenAI API key"
-            placeholder="sk-…"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-          />
-          <.button type="submit" kind={:primary}>Add</.button>
-        </form>
-        <.alert :if={@error} class="mt-mid">{@error}</.alert>
-        <.note small quiet class="pt-near">
-          Billed by OpenAI for what it uses, rather than your ChatGPT plan.
-        </.note>
-      </.section>
+        <.section :if={match?({:new, _}, @target)} label="Or use an API key" gutter>
+          <form id="codex-key" phx-submit="key" class="flex gap-near">
+            <.input
+              name="key"
+              type="password"
+              literal
+              aria-label="OpenAI API key"
+              placeholder="sk-…"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+            />
+            <.button type="submit" kind={:primary}>Add</.button>
+          </form>
+          <.alert :if={@error} class="mt-mid">{@error}</.alert>
+          <.note small quiet class="pt-near">
+            Billed by OpenAI for what it uses, rather than your ChatGPT plan.
+          </.note>
+        </.section>
+      </LoopyardWeb.JoinHTML.setup>
     </.shell>
     """
   end
