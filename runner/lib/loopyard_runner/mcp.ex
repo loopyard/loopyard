@@ -249,16 +249,38 @@ defmodule LoopyardRunner.MCP do
 
     reply =
       case {name, args["port"]} do
-        {"list_ports", _} -> ask.({:list})
-        {"health", _} -> with({:ok, text} <- ask.({:propose, %{"kind" => "health"}}), do: {:ok, text <> footprint()})
-        {"list_agents", _} -> ask.({:propose, %{"kind" => "agents"}})
-        {"list_actions", _} -> ask.({:propose, %{"kind" => "list"}})
-        {"do_action", _} -> ask.({:propose, action(args)})
-        {"confirm", _} -> ask.({:propose, confirm(args)})
-        {_, port} when not is_integer(port) or port < 1 or port > 65_535 -> port_error()
-        {"open_port", port} -> ask.({:open, port, name(args["name"])})
-        {"close_port", port} -> ask.({:close, port})
-        _ -> {:error, "There is no tool called #{name}."}
+        {"list_ports", _} ->
+          ask.({:list})
+
+        {"health", _} ->
+          with(
+            {:ok, text} <- ask.({:propose, %{"kind" => "health"}}),
+            do: {:ok, text <> footprint()}
+          )
+
+        {"list_agents", _} ->
+          ask.({:propose, %{"kind" => "agents"}})
+
+        {"list_actions", _} ->
+          ask.({:propose, %{"kind" => "list"}})
+
+        {"do_action", _} ->
+          ask.({:propose, action(args)})
+
+        {"confirm", _} ->
+          ask.({:propose, confirm(args)})
+
+        {_, port} when not is_integer(port) or port < 1 or port > 65_535 ->
+          port_error()
+
+        {"open_port", port} ->
+          ask.({:open, port, name(args["name"])})
+
+        {"close_port", port} ->
+          ask.({:close, port})
+
+        _ ->
+          {:error, "There is no tool called #{name}."}
       end
 
     {error?, text} =
