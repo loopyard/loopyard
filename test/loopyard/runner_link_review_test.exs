@@ -217,7 +217,7 @@ defmodule Loopyard.RunnerLinkReviewTest do
     on_exit(fn -> Process.exit(peer, :kill) end)
 
     eventually(
-      fn -> match?({:ok, %{dial_error: {:refused, :no_common_version}}}, Hermetic.info(peer)) end,
+      fn -> match?({:ok, %{dial_error: {:no_common_version, _, _}}}, Hermetic.info(peer)) end,
       "the runner refused for its version"
     )
 
