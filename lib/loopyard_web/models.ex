@@ -69,4 +69,18 @@ defmodule LoopyardWeb.Models do
       |> then(&if(&1 == "", do: model.name, else: &1))
 
   defp listed_name(model), do: model.name
+
+  @doc """
+  A model at a limit of its own on the agent's account, said for a picker:
+  "Limit reached · back in 3 days". Nil when it is free to pick.
+  """
+  def model_out(agent, name) do
+    with id when is_binary(id) <- agent.account_id,
+         %Loopyard.Account{} = account <- Loopyard.Accounts.get(id),
+         at when is_integer(at) <- Loopyard.Accounts.model_back(account, name) do
+      "Limit reached · back " <> LoopyardWeb.UI.Words.until(div(at, 1000))
+    else
+      _ -> nil
+    end
+  end
 end

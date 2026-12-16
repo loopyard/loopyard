@@ -860,6 +860,11 @@ defmodule LoopyardWeb.Chat do
   defp note_text(%{from: from, to: to}, accounts) when is_binary(to),
     do: "Moved from #{name(accounts, from)} to #{name(accounts, to)}."
 
+  defp note_text(%{refused: wanted, still: now, why: why}, _accounts),
+    do:
+      "Couldn't switch to #{model_name(wanted)}: #{why}. " <>
+        "Still on #{model_name(now)}."
+
   defp note_text(%{text: text}, _accounts), do: text
 
   defp wait_card(item) do

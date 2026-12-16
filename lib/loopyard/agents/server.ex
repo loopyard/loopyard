@@ -132,6 +132,12 @@ defmodule Loopyard.Agents.Server do
     }
 
     schedule_minute()
+    # A model's own limit read back from the record, still holding: the
+    # account keeps it (one said before Loopyard kept them, too).
+    with {family, resets} <- state.reader.model_out,
+         true <- resets > Loopyard.now(),
+         do: Loopyard.Accounts.model_out(state.agent.account_id, family, resets)
+
     {:noreply, state |> away() |> reconcile() |> start_wait() |> arm_wait() |> publish()}
   end
 
@@ -394,11 +400,14 @@ defmodule Loopyard.Agents.Server do
   end
 
   def handle_call({:model, model}, _from, state) do
+    was = state.agent.model
     state = save(state, %{state.agent | model: model})
 
+    # Claude may refuse (that model at its limit): the setting goes back to
+    # what was in force, and the conversation says so.
     state =
       if model && alive?(state),
-        do: ask(state, "set_model", %{"model" => model}, :model),
+        do: ask(state, "set_model", %{"model" => model}, {:model, was, model}),
         else: state
 
     {:reply, :ok, publish(state, true)}
@@ -836,8 +845,13 @@ defmodule Loopyard.Agents.Server do
   end
 
   defp fold(state, entry) do
+    model_out = state.reader.model_out
     {reader, ops} = Reader.read(state.reader, entry)
     state = Enum.reduce(ops, %{state | reader: reader}, &apply_op/2)
+
+    with {family, resets} <- reader.model_out,
+         true <- reader.model_out != model_out,
+         do: Loopyard.Accounts.model_out(state.agent.account_id, family, resets)
 
     %{state | steps: count(state.steps, entry, ops)} |> start_wait() |> arm_wait()
   end
@@ -896,7 +910,7 @@ defmodule Loopyard.Agents.Server do
     state
   end
 
-  defp apply_op({:response, request_id, _subtype, body}, state) do
+  defp apply_op({:response, request_id, subtype, body}, state) do
     {kind, requests} = Map.pop(state.requests, request_id)
     state = %{state | requests: requests}
 
@@ -904,8 +918,20 @@ defmodule Loopyard.Agents.Server do
       :initialize ->
         applied(%{state | models: with([] <- models(body), do: state.models)})
 
+      # Refused: still on the model in force, and the setting says so again.
+      {:model, was, wanted} when subtype == "error" ->
+        now = body["model"] || state.model_now
+
+        state
+        |> save(%{state.agent | model: was})
+        |> Map.put(:model_now, now)
+        |> record(
+          note("model_refused", %{"wanted" => wanted, "now" => now, "why" => body["error"]})
+        )
+        |> publish(true)
+
       # A model may not take the effort the last one did: ask what holds now.
-      kind when kind in [:model, :effort] ->
+      kind when kind in [:model, :effort] or (is_tuple(kind) and elem(kind, 0) == :model) ->
         applied(state)
 
       :settings ->
