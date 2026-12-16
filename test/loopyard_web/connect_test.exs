@@ -296,6 +296,21 @@ defmodule LoopyardWeb.ConnectTest do
     end
   end
 
+  test "the device in hand, in the app: its page opens, and Now leads to the app's connection screen" do
+    {_person, device, secret} =
+      Loopyard.TestSession.device("Rover #{System.unique_integer([:positive])}")
+
+    conn =
+      Phoenix.ConnTest.build_conn()
+      |> Plug.Test.init_test_session(%{"device" => secret})
+      |> Plug.Conn.put_req_header("user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/137")
+
+    # It once raised: `<.link>` refuses a loopyard:// string.
+    {:ok, _view, html} = live(conn, "https://10.0.1.77:4040/devices/#{device.id}")
+    assert html =~ ~s(id="device-connection-now")
+    assert html =~ ~s(href="loopyard://route?show=connection")
+  end
+
   test "how this device connects is the device's: on Devices in the app, not on Remote access" do
     name = "Wayfarer #{System.unique_integer([:positive])}"
 
