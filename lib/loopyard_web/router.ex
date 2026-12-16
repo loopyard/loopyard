@@ -132,6 +132,7 @@ defmodule LoopyardWeb.Router do
       live "/inference", AccountsLive, :index
       live "/accounts", AccountsLive, :index
       live "/accounts/new", AccountsLive, :new
+      live "/accounts/new/codex", CodexAccountLive, :new
       live "/accounts/:id", AccountLive, :show
       live "/machines", MachinesLive, :index
       live "/machines/new", MachinesLive, :new

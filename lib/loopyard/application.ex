@@ -76,6 +76,14 @@ defmodule Loopyard.Application do
 
         Supervisor.start_link([], strategy: :one_for_one)
 
+      {:install_agent, args} ->
+        spawn(fn ->
+          Process.group_leader(self(), Process.whereis(:user))
+          System.halt(LoopyardRunner.Tools.main(args))
+        end)
+
+        Supervisor.start_link([], strategy: :one_for_one)
+
       {:acp, args} ->
         # stdout is the agent's stream to Loopyard, so nothing else may be written to it.
         :logger.remove_handler(:default)
@@ -291,6 +299,8 @@ defmodule Loopyard.Application do
           Loopyard.Ports.Grants,
           Loopyard.Ports,
           Loopyard.SignIn,
+          Loopyard.CodexSignIn,
+          Loopyard.Installs,
           LoopyardWeb.Presence,
           LoopyardWeb.Endpoint
         ] ++ guide(ip, port) ++ remote(opts) ++ local_runner()

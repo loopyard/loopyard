@@ -21,6 +21,12 @@ defmodule Mix.Tasks.Runner do
     LoopyardRunner.MCP.main(args)
   end
 
+  def run(["install-agent" | args]) do
+    Mix.shell(Mix.Shell.Quiet)
+    :logger.remove_handler(:default)
+    System.halt(LoopyardRunner.Tools.main(args))
+  end
+
   def run(["acp" | args]) do
     # stdout is the agent's stream to Loopyard: nothing else may be written to it.
     Mix.shell(Mix.Shell.Quiet)

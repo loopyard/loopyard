@@ -241,6 +241,13 @@ defmodule Loopyard.Machines do
     GenServer.cast(__MODULE__, {:vitals, id, report})
   end
 
+  @doc """
+  What changed about a machine since its runner said hello, as learned here
+  (an agent installed on it): merged into its facts until it says hello again.
+  """
+  def learned(id, fun) when is_function(fun, 1),
+    do: GenServer.cast(__MODULE__, {:learned, id, fun})
+
   @doc "A runner for `id` spoke vocabulary version `wire`, not ours, and was refused."
   def turned_away(id, wire), do: GenServer.cast(__MODULE__, {:turned_away, id, wire})
 
@@ -293,6 +300,15 @@ defmodule Loopyard.Machines do
   def handle_cast({:turned_away, id, wire}, state) do
     if live({:turned_away, id}) != wire do
       :ets.insert(@live, {{:turned_away, id}, wire})
+      Loopyard.broadcast(@topic, {:machines, :changed})
+    end
+
+    {:noreply, state}
+  end
+
+  def handle_cast({:learned, id, fun}, state) do
+    with %{facts: facts} = attached <- live(id) do
+      :ets.insert(@live, {id, %{attached | facts: fun.(facts)}})
       Loopyard.broadcast(@topic, {:machines, :changed})
     end
 

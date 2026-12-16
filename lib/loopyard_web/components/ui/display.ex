@@ -194,7 +194,7 @@ defmodule LoopyardWeb.UI.Display do
       >
         <.row_inside icon={@icon} trail={@trail} chevron={@chevron} tone={@tone} inner={@inner_block} />
       </button>
-      <div :if={!@link? and !@press?} class={row_class(@small, @tone)}>
+      <div :if={!@link? and !@press?} class={row_class(@small, @tone)} {@rest}>
         <.row_inside icon={@icon} trail={@trail} chevron={@chevron} tone={@tone} inner={@inner_block} />
       </div>
     </li>

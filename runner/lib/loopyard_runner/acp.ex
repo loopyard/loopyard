@@ -31,6 +31,7 @@ defmodule LoopyardRunner.Acp do
   def main(args) do
     with {flags, [cmd | cmd_args]} <- split(args),
          {opts, [], []} <- OptionParser.parse(flags, strict: @flags),
+         _ = opts[:home] && Application.put_env(:loopyard_runner, :state_dir, opts[:home]),
          {:ok, exe} <- find(cmd),
          {:ok, mcp} <- mcp(opts[:mcp]),
          {:ok, env} <- codex_home(opts) do
@@ -57,11 +58,19 @@ defmodule LoopyardRunner.Acp do
     end
   end
 
+  # A path, or a name: one Loopyard installed (`LoopyardRunner.Tools`) or
+  # one on the PATH.
   defp find(cmd) do
     cond do
-      String.contains?(cmd, "/") and File.regular?(cmd) -> {:ok, cmd}
-      exe = System.find_executable(cmd) -> {:ok, exe}
-      true -> {:error, "#{cmd} is not installed on this machine"}
+      String.contains?(cmd, "/") and File.regular?(cmd) ->
+        {:ok, cmd}
+
+      exe = LoopyardRunner.Tools.find(cmd) ->
+        {:ok, exe}
+
+      true ->
+        {:error,
+         "#{cmd} is not installed on this machine. Install it with: loopyard install codex"}
     end
   end
 

@@ -255,6 +255,9 @@ defmodule Loopyard.CLI do
   def parse(["runner", "mcp" | rest]), do: {:mcp, rest}
   # Started by the runner, not a person: an ACP agent spoken to as Claude is.
   def parse(["runner", "acp" | rest]), do: {:acp, rest}
+  # A coding agent onto this machine: by hand, or started by the mothership.
+  def parse(["install" | rest]), do: {:install_agent, rest}
+  def parse(["runner", "install-agent" | rest]), do: {:install_agent, rest}
 
   def parse(["server" | _]),
     do: {:error, "Say what to do with the server: start, stop, link, install or uninstall."}

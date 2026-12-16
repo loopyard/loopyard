@@ -21,11 +21,20 @@ defmodule LoopyardWeb.MachinesLive do
       Machines.subscribe()
       Agents.subscribe()
       Vitals.subscribe()
+      Loopyard.Installs.subscribe()
     end
 
     {:ok,
      socket
-     |> assign(page_title: "Machines", error: nil, made: nil, added: 0, address: nil, due: false)
+     |> assign(
+       page_title: "Machines",
+       error: nil,
+       made: nil,
+       added: 0,
+       address: nil,
+       due: false,
+       installs: %{}
+     )
      |> load()}
   end
 
@@ -96,6 +105,13 @@ defmodule LoopyardWeb.MachinesLive do
 
   # A new join line for a machine already added: its token is replaced, since
   # the old one was never kept and cannot be shown.
+  def handle_event("install", %{"id" => id, "name" => name}, socket) do
+    case Loopyard.Installs.start(id, name) do
+      :ok -> {:noreply, socket}
+      {:error, text} -> {:noreply, put_flash(socket, :error, text)}
+    end
+  end
+
   def handle_event("rejoin", %{"id" => id}, socket) do
     case Machines.rejoin(id) do
       {:ok, {machine, token}} ->
@@ -123,6 +139,12 @@ defmodule LoopyardWeb.MachinesLive do
   end
 
   @impl true
+  # An install's next line: shown at once, however busy the rest is.
+  def handle_info({:install, {machine_id, name}, install}, socket),
+    do:
+      {:noreply,
+       assign(socket, installs: Map.put(socket.assigns.installs, {machine_id, name}, install))}
+
   def handle_info(:look, socket), do: {:noreply, load(socket)}
   def handle_info(_changed, %{assigns: %{due: true}} = socket), do: {:noreply, socket}
 
@@ -212,6 +234,28 @@ defmodule LoopyardWeb.MachinesLive do
     do: LoopyardWeb.UI.Words.percent_text(kb / total) <> "%"
 
   defp disk_percent(_kb, _total), do: ""
+
+  # The coding agents Loopyard runs, each as this machine has it: its
+  # version, or a button to install it, or the install going on.
+  defp coding_agents(m, installs) do
+    for {name, title, have} <- [
+          {"claude", "Claude Code", m.facts["claude"]},
+          {"codex", "Codex", get_in(m.facts, ["acp", "agents", "codex-acp"])}
+        ] do
+      install = installs[{m.machine.id, name}] || Loopyard.Installs.state(m.machine.id, name)
+
+      %{
+        name: name,
+        title: title,
+        have: if(is_binary(have), do: agent_version(name, have)),
+        phase: install && install.phase,
+        line: install && List.last(install.lines)
+      }
+    end
+  end
+
+  defp agent_version("claude", version), do: version |> String.replace(" (Claude Code)", "")
+  defp agent_version("codex", _path), do: "Installed by Loopyard"
 
   defp installed(facts) do
     [{"Claude Code", facts["claude"]}, {"Codex", facts["codex"]}, {"Xcode", facts["xcode"]}]
@@ -412,6 +456,36 @@ defmodule LoopyardWeb.MachinesLive do
           <.note :if={!machine_folders(@m.machine)} class="px-mid">
             {machine_folders_unknown()}.
           </.note>
+        </div>
+      </.section>
+
+      <.section :if={@m && @m.attached} id="machine-coding-agents" label="Coding agents">
+        <div class="max-w-2xl">
+          <.rows>
+            <.row :for={a <- coding_agents(@m, @installs)} id={"coding-agent-#{a.name}"}>
+              {a.title}
+              <span :if={a.phase == :running} class={["block text-meta", quiet_class()]}>
+                {a.line || "Installing…"}
+              </span>
+              <span :if={a.phase == :failed} class="block text-meta">
+                {a.line || "The install did not finish."}
+              </span>
+              <:trail>
+                <span :if={a.phase == :running} class={["text-body", quiet_class()]}>Installing…</span>
+                <span :if={a.phase != :running and a.have} class={["text-body", quiet_class()]}>
+                  {a.have}
+                </span>
+                <.button
+                  :if={a.phase != :running and !a.have}
+                  phx-click="install"
+                  phx-value-id={@m.machine.id}
+                  phx-value-name={a.name}
+                >
+                  {if a.phase == :failed, do: "Try again", else: "Install"}
+                </.button>
+              </:trail>
+            </.row>
+          </.rows>
         </div>
       </.section>
 

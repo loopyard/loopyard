@@ -357,6 +357,12 @@ defmodule Loopyard.Agents do
 
   @doc "A runner said something about a process. Its name says whose it is."
   def from_runner(machine_id, message) do
+    if Loopyard.Installs.proc?(elem(message, 1)),
+      do: Loopyard.Installs.from_runner(machine_id, message),
+      else: for_agent(machine_id, message)
+  end
+
+  defp for_agent(machine_id, message) do
     proc = elem(message, 1)
     # A process's ports end with it, whoever it belonged to.
     if elem(message, 0) == :exited, do: Loopyard.Ports.proc_ended(machine_id, proc)
@@ -385,7 +391,7 @@ defmodule Loopyard.Agents do
 
   @doc "A machine's runner attached and is running `procs` (`{proc, seq, os_pid}`)."
   def machine_attached(machine_id, procs) do
-    for {proc, _seq, _os_pid} <- procs do
+    for {proc, _seq, _os_pid} <- procs, not Loopyard.Installs.proc?(proc) do
       case parse(proc) do
         {:ok, agent_id, incarnation} ->
           case get(agent_id) do

@@ -283,6 +283,10 @@ defmodule LoopyardWeb.AccountsLive do
               </.note>
             </.step>
           </div>
+          <.note id="add-codex" class="pt-major">
+            Running agents on OpenAI's Codex instead?
+            <.text_link navigate={~p"/accounts/new/codex"}>Add a Codex account</.text_link>
+          </.note>
         </div>
       </LoopyardWeb.JoinHTML.setup>
     </.shell>
