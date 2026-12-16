@@ -224,23 +224,24 @@ defmodule LoopyardWeb.UI.Graph do
   Rings and bars draw them in this order, outermost and topmost first.
   """
   def limits(windows) do
-    windows
-    |> Enum.reject(&(&1.name == "seven_day_overage_included" or not is_number(&1.used)))
-    |> Enum.sort_by(fn w ->
-      case w.name do
-        "seven_day" -> {0, ""}
-        "five_hour" -> {1, ""}
-        name -> {2, name}
-      end
-    end)
+    known =
+      Enum.reject(windows, &(&1.name == "seven_day_overage_included" or not is_number(&1.used)))
+
+    set =
+      for name <- ~w(seven_day five_hour),
+          do: Enum.find(known, &(&1.name == name)) || %{name: name, used: nil, resets_at: nil}
+
+    set ++
+      (known
+       |> Enum.reject(&(&1.name in ~w(seven_day five_hour)))
+       |> Enum.sort_by(& &1.name))
   end
 
   @doc """
-  The colour of a kind of limit, the same in every ring and bar, so one is
-  told from another before anything is read: the week iris, the 5 hours
-  sky, a model's own week fuchsia, a model's own 5 hours teal. Nearly
-  spent it is amber, and spent red, whichever it is. `:stroke` for a ring,
-  `:fill` for a bar or a swatch.
+  The colour of a limit, the same in every ring and bar: grey while there
+  is room, amber nearly spent, red spent. Limits are told apart by where
+  they sit (the week outermost or first), so only the one that matters
+  stands out. `:stroke` for a ring, `:fill` for a bar.
   """
   def limit_color(name, used, kind \\ :fill)
 
@@ -260,26 +261,12 @@ defmodule LoopyardWeb.UI.Graph do
         "bg-brand-amber dark:bg-brand-amber-bright"
       )
 
-  def limit_color("seven_day", _used, kind),
-    do:
-      pick(
-        kind,
-        "stroke-brand-iris dark:stroke-brand-iris-bright",
-        "bg-brand-iris dark:bg-brand-iris-bright"
-      )
-
-  def limit_color("five_hour", _used, kind),
-    do: pick(kind, "stroke-sky-500 dark:stroke-sky-400", "bg-sky-500 dark:bg-sky-400")
-
-  def limit_color("five_hour_" <> _, _used, kind),
-    do: pick(kind, "stroke-teal-500 dark:stroke-teal-400", "bg-teal-500 dark:bg-teal-400")
-
   def limit_color(_name, _used, kind),
     do:
       pick(
         kind,
-        "stroke-fuchsia-500 dark:stroke-fuchsia-400",
-        "bg-fuchsia-500 dark:bg-fuchsia-400"
+        "stroke-neutral-500 dark:stroke-neutral-400",
+        "bg-neutral-500 dark:bg-neutral-400"
       )
 
   attr :name, :string, required: true, doc: "the limit's name: its colour"

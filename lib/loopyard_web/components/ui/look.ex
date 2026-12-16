@@ -244,24 +244,16 @@ defmodule LoopyardWeb.UI.Look do
   def status_words(_, _), do: {"Idle", :quiet}
 
   @doc """
-  Which limit stopped an agent, from Claude's own words, and when it can go
-  on: "5-hour limit · back in 2 hours".
+  Which limit stopped an agent, from Claude's own words, short enough for
+  a row: "5-hour limit". When it goes on is said in its conversation.
   """
   def limit_words(limit) do
-    text = String.downcase(limit[:text] || "")
+    case Regex.run(~r/hit your ([\w -]{1,30}?) limit/i, limit[:text] || "") do
+      [_, which] ->
+        String.capitalize(String.first(which)) <> String.slice(which, 1..-1//1) <> " limit"
 
-    which =
-      cond do
-        text =~ ~r/5-hour|five.hour|session/ -> "5-hour limit"
-        text =~ "opus" -> "Opus limit"
-        text =~ "sonnet" -> "Sonnet limit"
-        text =~ "week" -> "Weekly limit"
-        true -> "Plan limit reached"
-      end
-
-    case is_integer(limit[:resets]) && LoopyardWeb.UI.Words.until(div(limit[:resets], 1000)) do
-      back when is_binary(back) -> which <> " · back " <> back
-      _ -> which
+      _ ->
+        "Plan limit reached"
     end
   end
 

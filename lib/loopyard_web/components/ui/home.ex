@@ -19,7 +19,6 @@ defmodule LoopyardWeb.UI.Home do
     only: [
       line_icon: 1,
       busy_tone: 1,
-      used_tone: 1,
       week_used_share: 1,
       app_icon: 1,
       app_store_badge: 1
@@ -559,7 +558,10 @@ defmodule LoopyardWeb.UI.Home do
             >
               {row.account.name}
             </.link>
-            <span class={["flex-none text-meta", tone_class(tone)]}>
+            <span class={[
+              "flex-none text-meta",
+              if(exceptional(tone), do: tone_class(tone), else: quiet_class())
+            ]}>
               {limit_word(word, row.state, week, short)}
             </span>
           </div>
@@ -622,19 +624,12 @@ defmodule LoopyardWeb.UI.Home do
   # the bar a list draws for it, curved round, in its own colour. The
   # week's figure in the middle while there is room for it (two rings).
   defp ring(assigns) do
-    n = length(assigns.limits)
-    width = if n > 2, do: 2.4, else: 3
+    width = 3
     step = width + 1.1
 
-    # Nothing heard yet: the week's ring, empty, still says what goes here.
-    shown =
-      if assigns.limits == [],
-        do: [%{name: "seven_day", used: nil, resets_at: nil}],
-        else: assigns.limits
-
     rings =
-      shown
-      |> Enum.take(4)
+      assigns.limits
+      |> Enum.filter(&(&1.name in ~w(seven_day five_hour)))
       |> Enum.with_index()
       |> Enum.map(fn {w, k} ->
         Map.merge(w, %{
@@ -650,7 +645,7 @@ defmodule LoopyardWeb.UI.Home do
         rings: rings,
         width: width,
         week: week && week.used,
-        figure?: n <= 2
+        figure?: true
       )
 
     ~H"""
@@ -694,10 +689,7 @@ defmodule LoopyardWeb.UI.Home do
       <svg
         :if={@figure?}
         viewBox="0 0 36 36"
-        class={[
-          "absolute inset-0 h-full w-full",
-          exceptional(used_tone(@week)) && tone_class(exceptional(used_tone(@week)))
-        ]}
+        class="absolute inset-0 h-full w-full"
         aria-hidden="true"
       >
         <text
@@ -751,22 +743,35 @@ defmodule LoopyardWeb.UI.Home do
   def limit_key(assigns) do
     ~H"""
     <span class="flex flex-wrap gap-x-mid gap-y-minor">
-      <span :for={w <- @limits} class="inline-flex items-center gap-minor whitespace-nowrap">
-        <span class={["size-2 flex-none rounded-full", limit_color(w.name, w.used)]}></span>
-        <span>{key_words(w)}</span>
+      <span
+        :for={w <- @limits}
+        class={[
+          "whitespace-nowrap",
+          key_tone(w.used) && tone_class(key_tone(w.used))
+        ]}
+      >
+        {key_words(w)}
       </span>
       <span :if={@login not in [nil, ""]} class="truncate">{@login}</span>
     </span>
     """
   end
 
+  # The same steps as the rings' colour (`Graph.limit_color/3`).
+  defp key_tone(used) when is_number(used) and used >= 1, do: :bad
+  defp key_tone(used) when is_number(used) and used >= 0.9, do: :warn
+  defp key_tone(_), do: nil
+
   # The week always says when it starts again; a shorter limit only once
   # it is close, when that is the thing to know.
   defp key_words(w) do
-    said = first_cap(window_name(w.name)) <> " " <> percent_text(w.used) <> "%"
+    said =
+      first_cap(window_name(w.name)) <>
+        if(is_number(w.used), do: " " <> percent_text(w.used) <> "%", else: " not heard yet")
+
     reset = until(w.resets_at)
 
-    if reset && (w.name == "seven_day" or w.used >= 0.75),
+    if reset && is_number(w.used) && (w.name == "seven_day" or w.used >= 0.75),
       do: said <> ", resets " <> reset,
       else: said
   end

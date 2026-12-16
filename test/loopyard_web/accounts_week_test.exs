@@ -89,7 +89,8 @@ defmodule LoopyardWeb.AccountsWeekTest do
 
     assert html =~ ~s(href="/accounts/a")
     assert html =~ ~s(href="/accounts/b")
-    assert length(Regex.scan(~r/role="meter"/, html)) == 2
+    # Every account the same two rings: the week and the 5 hours.
+    assert length(Regex.scan(~r/role="meter"/, html)) == 4
     # Each on the chart's own axis; a pin only where the week resets within it.
     assert length(Regex.scan(~r/data-week-chart/, html)) == 2
     assert length(Regex.scan(~r/data-reset-mark/, html)) == 1
