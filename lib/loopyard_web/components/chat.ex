@@ -402,7 +402,7 @@ defmodule LoopyardWeb.Chat do
       <%!-- Whom: the name the other Claude session goes by on this computer. --%>
       <p :if={@item.status != :open or @watching} class="pt-minor text-body">
         <span class={quiet_class()}>To</span>
-        <span class="literal font-semibold">{handoff_to(@item)}</span>
+        <span class="font-semibold">{handoff_to(@item)}</span>
       </p>
       <%!-- Still waiting: whom it goes to is the person's to change, from
       every agent here, before it goes. --%>
@@ -422,7 +422,7 @@ defmodule LoopyardWeb.Chat do
             hover_class()
           ]}
         >
-          <span class="literal font-semibold">{handoff_to(@item)}</span>
+          <span class="font-semibold">{handoff_to(@item)}</span>
           <.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
         </button>
         <.panel_popover id={"to-menu-" <> @item.request_id} start role="menu">
