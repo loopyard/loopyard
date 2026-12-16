@@ -553,8 +553,8 @@ defmodule LoopyardWeb.UI.Display do
 
   @doc """
   One limit window of an account, to take in at a glance: its name, how
-  much of it is used, when it starts again, and a calm bar filled as far as
-  is used. The same wherever a window is shown; no warning colours.
+  much of it is used, when it starts again, and a bar in that limit's
+  colour (`Graph.limit_color/3`), the same as in every ring and list.
   """
   def meter(assigns) do
     ~H"""
@@ -568,12 +568,11 @@ defmodule LoopyardWeb.UI.Display do
           {percent_text(@window.used)}%
         </span>
       </p>
-      <.fill
+      <.limit_bar
+        name={@window.name}
         used={@window.used}
-        tone={window_alarm(@window)}
-        look={:vivid}
         label={window_name(@window.name) <> " used"}
-        class="mt-minor"
+        class="mt-minor h-1.5"
       />
     </div>
     """
@@ -583,12 +582,15 @@ defmodule LoopyardWeb.UI.Display do
   defp first_up(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
   defp first_up(other), do: other
 
-  @doc "An account's windows in the order they are read: the short one, the week, then any other."
+  @doc """
+  An account's windows in the order every ring and bar draws them
+  (`Graph.limits/1`): the week, the 5 hours, then any other, the credit last.
+  """
   def windows_in_order(windows) do
     Enum.sort_by(windows, fn w ->
       case w.name do
-        "five_hour" -> {0, w.name}
-        "seven_day" -> {1, w.name}
+        "seven_day" -> {0, w.name}
+        "five_hour" -> {1, w.name}
         "seven_day_overage_included" -> {3, w.name}
         name -> {2, name}
       end
@@ -1211,6 +1213,10 @@ defmodule LoopyardWeb.UI.Display do
 
   attr :strong, :boolean, default: false, doc: "the name in bold, as a card's title"
 
+  attr :limits, :list,
+    default: [],
+    doc: "`Graph.limits/1`: with more than one, a thin bar for each, in its colour"
+
   attr :shade, :any,
     default: nil,
     doc:
@@ -1251,12 +1257,24 @@ defmodule LoopyardWeb.UI.Display do
         </span>
       </span>
       <.fill
+        :if={length(@limits) < 2}
         used={@used}
         tone={@tone}
         look={:vivid}
         label={"The week on " <> @name}
         class="mt-minor w-full"
       />
+      <%!-- Each limit its own thin bar, the week on top: the same colours
+      as the rings, so the 5 hours is seen as soon as it runs out. --%>
+      <span :if={length(@limits) > 1} class="mt-minor flex flex-col gap-0.5">
+        <.limit_bar
+          :for={w <- @limits}
+          name={w.name}
+          used={w.used}
+          label={window_name(w.name) <> " on " <> @name}
+          class="h-1"
+        />
+      </span>
     </span>
     """
   end

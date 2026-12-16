@@ -181,6 +181,7 @@ defmodule LoopyardWeb.UI.Panel do
   attr :bars, :list, default: nil, doc: "readings over time, as `bars/2` makes them"
   attr :used, :any, default: nil, doc: "0 to 1: how much is used, as a bar"
   attr :tone, :atom, default: nil, doc: "only when it is exceptional: `:warn` or `:bad`"
+  attr :limit, :string, default: nil, doc: "a limit's name: its bar in that limit's colour"
   attr :title, :string, default: nil, doc: "more about it, for a pointer resting on it"
   attr :rest, :global
 
@@ -194,7 +195,13 @@ defmodule LoopyardWeb.UI.Panel do
       <dt class={["truncate", quiet_class()]}>{@label}</dt>
       <dd class="min-w-0">
         <.spark :if={@bars} bars={@bars} tone={@tone} />
-        <.fill :if={is_number(@used)} used={@used} tone={@tone} label={@label} />
+        <.fill :if={is_number(@used) and !@limit} used={@used} tone={@tone} label={@label} />
+        <LoopyardWeb.UI.Graph.limit_bar
+          :if={is_number(@used) and @limit}
+          name={@limit}
+          used={@used}
+          label={@label}
+        />
       </dd>
       <dd class={["truncate text-right tabular-nums", @tone && tone_class(@tone)]}>
         {@figure || "–"}
@@ -445,6 +452,7 @@ defmodule LoopyardWeb.UI.Panel do
           <.account_use
             name={row.account.name}
             used={row.used}
+            limits={row[:limits] || []}
             word={if @moving == row.account.id, do: "Moving…", else: row.word}
           />
         </.menu_choice>

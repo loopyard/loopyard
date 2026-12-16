@@ -137,9 +137,16 @@ def play(turn):
          "rate_limit_info": {
              "status": "allowed", "resetsAt": int(time.time()) + 3 * 86400,
              "rateLimitType": "seven_day", "isUsingOverage": False,
-             "unifiedWindows": {"seven_day": {
-                 "utilization": used, "resetsAt": int(time.time()) + 3 * 86400,
-                 "status": "allowed"}}}})
+             "unifiedWindows": {
+                 "seven_day": {
+                     "utilization": used, "resetsAt": int(time.time()) + 3 * 86400,
+                     "status": "allowed"},
+                 "five_hour": {
+                     "utilization": min(1.0, round(used * 1.6, 2)),
+                     "resetsAt": int(time.time()) + 3 * 3600, "status": "allowed"},
+                 "seven_day_opus": {
+                     "utilization": round(used * 0.5, 2),
+                     "resetsAt": int(time.time()) + 3 * 86400, "status": "allowed"}}}})
     for step in turn["steps"]:
         time.sleep(pace(turn))
         kind = step[0]

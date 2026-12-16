@@ -43,15 +43,18 @@ defmodule LoopyardWeb.AgentAccountLive do
 
   defp account_choice(account) do
     week = Enum.find(Accounts.windows(account), &(&1.name == "seven_day"))
+    short = Enum.find(Accounts.windows(account), &(&1.name == "five_hour"))
     out = Accounts.out?(account)
 
     %{
       account: account,
+      limits: LoopyardWeb.UI.Graph.limits(Accounts.windows(account)),
       used: if(out, do: 1.0, else: week && min(max(week.used, 0.0), 1.0)),
       word:
         cond do
           Accounts.refused?(account) -> "Needs sign-in"
           out and Accounts.credit?(account) -> "On credit"
+          (out and short) && short.used >= 1 -> "5-hour limit"
           out -> "Used up"
           week -> "#{round(week.used * 100)}% used"
           true -> nil

@@ -217,6 +217,97 @@ defmodule LoopyardWeb.UI.Graph do
   def shade(:rest), do: "bg-neutral-400/60 dark:bg-neutral-500/60"
   def shade(n), do: shade(rem(n, 4))
 
+  @doc """
+  An account's limits as they are shown wherever its use is: the week, the
+  5 hours, then any a model has of its own (a new model's week), each
+  `%{name, used, resets_at}`. The credit past the plan is not one of them.
+  Rings and bars draw them in this order, outermost and topmost first.
+  """
+  def limits(windows) do
+    windows
+    |> Enum.reject(&(&1.name == "seven_day_overage_included" or not is_number(&1.used)))
+    |> Enum.sort_by(fn w ->
+      case w.name do
+        "seven_day" -> {0, ""}
+        "five_hour" -> {1, ""}
+        name -> {2, name}
+      end
+    end)
+  end
+
+  @doc """
+  The colour of a kind of limit, the same in every ring and bar, so one is
+  told from another before anything is read: the week iris, the 5 hours
+  sky, a model's own week fuchsia, a model's own 5 hours teal. Nearly
+  spent it is amber, and spent red, whichever it is. `:stroke` for a ring,
+  `:fill` for a bar or a swatch.
+  """
+  def limit_color(name, used, kind \\ :fill)
+
+  def limit_color(_name, used, kind) when is_number(used) and used >= 1,
+    do:
+      pick(
+        kind,
+        "stroke-brand-rose dark:stroke-brand-rose-bright",
+        "bg-brand-rose dark:bg-brand-rose-bright"
+      )
+
+  def limit_color(_name, used, kind) when is_number(used) and used >= 0.9,
+    do:
+      pick(
+        kind,
+        "stroke-brand-amber dark:stroke-brand-amber-bright",
+        "bg-brand-amber dark:bg-brand-amber-bright"
+      )
+
+  def limit_color("seven_day", _used, kind),
+    do:
+      pick(
+        kind,
+        "stroke-brand-iris dark:stroke-brand-iris-bright",
+        "bg-brand-iris dark:bg-brand-iris-bright"
+      )
+
+  def limit_color("five_hour", _used, kind),
+    do: pick(kind, "stroke-sky-500 dark:stroke-sky-400", "bg-sky-500 dark:bg-sky-400")
+
+  def limit_color("five_hour_" <> _, _used, kind),
+    do: pick(kind, "stroke-teal-500 dark:stroke-teal-400", "bg-teal-500 dark:bg-teal-400")
+
+  def limit_color(_name, _used, kind),
+    do:
+      pick(
+        kind,
+        "stroke-fuchsia-500 dark:stroke-fuchsia-400",
+        "bg-fuchsia-500 dark:bg-fuchsia-400"
+      )
+
+  attr :name, :string, required: true, doc: "the limit's name: its colour"
+  attr :used, :any, required: true, doc: "0 to 1"
+  attr :label, :string, required: true
+  attr :class, :any, default: "h-1.5"
+
+  @doc "One limit as a bar in its colour (`limit_color/3`), filled as far as is used."
+  def limit_bar(assigns) do
+    assigns = assign(assigns, pct: Float.round(min(max(assigns.used || 0, 0), 1) * 100.0, 1))
+
+    ~H"""
+    <span
+      role="meter"
+      aria-label={@label}
+      aria-valuenow={round(@pct)}
+      aria-valuemin="0"
+      aria-valuemax="100"
+      class={["block w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/15", @class]}
+    >
+      <span class={["block h-full rounded-full", limit_color(@name, @used)]} style={"width: #{@pct}%"}></span>
+    </span>
+    """
+  end
+
+  defp pick(:stroke, stroke, _fill), do: stroke
+  defp pick(_kind, _stroke, fill), do: fill
+
   @doc "The shades on a coloured card: white, thinning."
   def white_shade(0), do: "bg-white"
   def white_shade(1), do: "bg-white/70"

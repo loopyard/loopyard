@@ -2012,6 +2012,7 @@ defmodule LoopyardWeb.AgentLive do
           used={if Accounts.out?(@account), do: 1.0, else: window.used}
           figure={"#{percent_text(window.used)}%"}
           tone={window_alarm(window)}
+          limit={window.name}
           title={until(window.resets_at) && "Resets " <> until(window.resets_at)}
           data-window={window.name}
         />

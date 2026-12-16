@@ -536,7 +536,6 @@ defmodule LoopyardWeb.UI.Home do
       >
         <% week = Enum.find(row.windows, &(&1.name == "seven_day")) || List.first(row.windows)
         short = Enum.find(row.windows, &(&1.name == "five_hour"))
-        used = week && week.used
         {word, tone} = account_state(row.state)
         mark = reset_mark(row, i, @now) %>
         <.link
@@ -547,10 +546,8 @@ defmodule LoopyardWeb.UI.Home do
         >
           <.ring
             class="h-16 w-16 md:h-24 md:w-24"
-            used={used}
-            shade={i}
-            tone={exceptional(used_tone(used))}
-            label={"The week on " <> row.account.name}
+            limits={limits(row.windows)}
+            label={"The limits on " <> row.account.name}
           />
         </.link>
         <div class="min-w-0">
@@ -562,20 +559,12 @@ defmodule LoopyardWeb.UI.Home do
             >
               {row.account.name}
             </.link>
-            <span class={["flex-none text-meta", tone_class(tone)]}>{word}</span>
+            <span class={["flex-none text-meta", tone_class(tone)]}>
+              {limit_word(word, row.state, week, short)}
+            </span>
           </div>
-          <p class={["truncate text-meta", quiet_class()]}>
-            {Enum.join(
-              Enum.reject(
-                [
-                  week && until(week.resets_at) && "Week resets #{until(week.resets_at)}",
-                  short && "5 h window #{percent_text(short.used)}%",
-                  row.account.login not in [nil, ""] && row.account.login
-                ],
-                &(!&1)
-              ),
-              " · "
-            )}
+          <p class={["text-meta", quiet_class()]}>
+            <.limit_key limits={limits(row.windows)} login={row.account.login} />
           </p>
         </div>
         <%!-- On a phone the figures and the chart take the row's whole
@@ -612,38 +601,103 @@ defmodule LoopyardWeb.UI.Home do
     """
   end
 
-  attr :used, :any, required: true
-  attr :tone, :any, default: nil
-  attr :shade, :integer, default: 0, doc: "the account's place: its shade, as on the bar"
+  # Which limit an account is at, where it is at one: the 5 hours pass,
+  # the week does not, and the two are not the same wait.
+  defp limit_word(_word, :out, _week, %{used: u}) when is_number(u) and u >= 1,
+    do: "At its 5-hour limit"
+
+  defp limit_word(_word, :out, %{used: u}, _short) when is_number(u) and u >= 1,
+    do: "At its weekly limit"
+
+  defp limit_word(word, _state, _week, _short), do: word
+
+  attr :limits, :list,
+    required: true,
+    doc: "`Graph.limits/1`: the week, the 5 hours, a model's own"
+
   attr :label, :string, required: true
   attr :class, :any, default: "h-24 w-24"
 
-  # A fuel ring: the track, and the arc as far as is used, its figure inside.
+  # The limits as rings, one inside another, the outermost the week: each
+  # the bar a list draws for it, curved round, in its own colour. The
+  # week's figure in the middle while there is room for it (two rings).
   defp ring(assigns) do
-    assigns = assign(assigns, pct: assigns.used && min(max(assigns.used, 0), 1) * 100)
+    n = length(assigns.limits)
+    width = if n > 2, do: 2.4, else: 3
+    step = width + 1.1
+
+    # Nothing heard yet: the week's ring, empty, still says what goes here.
+    shown =
+      if assigns.limits == [],
+        do: [%{name: "seven_day", used: nil, resets_at: nil}],
+        else: assigns.limits
+
+    rings =
+      shown
+      |> Enum.take(4)
+      |> Enum.with_index()
+      |> Enum.map(fn {w, k} ->
+        Map.merge(w, %{
+          r: 16.5 - k * step,
+          pct: if(is_number(w.used), do: min(max(w.used, 0), 1) * 100, else: 0)
+        })
+      end)
+
+    week = Enum.find(assigns.limits, &(&1.name == "seven_day"))
+
+    assigns =
+      assign(assigns,
+        rings: rings,
+        width: width,
+        week: week && week.used,
+        figure?: n <= 2
+      )
 
     ~H"""
-    <.donut
-      arcs={[
-        {@pct || 0, if(@tone, do: ["stroke-current", tone_class(@tone)], else: stroke_shade(@shade))}
-      ]}
-      r={16}
-      width={3}
-      round
-      class={@class}
-      role="meter"
+    <span
+      class={["relative flex flex-none items-center justify-center", @class]}
+      role="group"
       aria-label={@label}
-      aria-valuenow={@pct && round(@pct)}
-      aria-valuemin="0"
-      aria-valuemax="100"
     >
+      <svg viewBox="0 0 36 36" class="absolute inset-0 h-full w-full -rotate-90" fill="none">
+        <g
+          :for={ring <- @rings}
+          role="meter"
+          aria-label={window_name(ring.name)}
+          aria-valuenow={ring.used && round(ring.pct)}
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
+          <circle
+            cx="18"
+            cy="18"
+            r={ring.r}
+            stroke-width={@width}
+            class="stroke-black/10 dark:stroke-white/15"
+          />
+          <circle
+            :if={ring.pct > 0}
+            cx="18"
+            cy="18"
+            r={ring.r}
+            stroke-width={@width}
+            stroke-linecap="round"
+            pathLength="100"
+            stroke-dasharray={"#{Float.round(ring.pct * 1.0, 2)} 100"}
+            class={limit_color(ring.name, ring.used, :stroke)}
+          />
+        </g>
+      </svg>
       <%!-- The figure is drawn in the ring's own units, not the page's type:
       it grows and shrinks with the ring, so the most there can be (100%)
-      fits the hole at any size the ring is drawn. The sign is smaller than
-      the figure, and three figures are set a size down. --%>
+      fits the hole at any size the ring is drawn. --%>
       <svg
+        :if={@figure?}
         viewBox="0 0 36 36"
-        class={["absolute inset-0 h-full w-full", @tone && tone_class(@tone)]}
+        class={[
+          "absolute inset-0 h-full w-full",
+          exceptional(used_tone(@week)) && tone_class(exceptional(used_tone(@week)))
+        ]}
         aria-hidden="true"
       >
         <text
@@ -653,33 +707,72 @@ defmodule LoopyardWeb.UI.Home do
           dominant-baseline="central"
           fill="currentColor"
           font-weight="600"
-          font-size={figure_size(@used)}
+          font-size={figure_size(@week, length(@rings) > 1)}
           style="font-variant-numeric: tabular-nums"
         >
-          {figure(@used)}
+          {figure(@week, length(@rings) > 1)}
         </text>
       </svg>
-    </.donut>
+    </span>
     """
   end
 
-  # In the ring's units (36 across, a hole 29 wide): three figures and
-  # the sign take about 20 at 8.5.
-  defp figure_size(used) when is_number(used) do
-    if String.length(percent_text(used)) > 2, do: 8.5, else: 10.5
+  # In the ring's units (36 across, a hole 29 wide, 20 inside a second
+  # ring): three figures and the sign take about 20 at 8.5.
+  defp figure_size(used, inner) when is_number(used) do
+    case {String.length(percent_text(used)) > 2, inner} do
+      {true, true} -> 6.5
+      {false, true} -> 8
+      {true, false} -> 8.5
+      {false, false} -> 10.5
+    end
   end
 
-  defp figure_size(_), do: 10.5
+  defp figure_size(_, inner), do: if(inner, do: 8, else: 10.5)
 
   # The figure and its smaller sign as one run: a line break between the
   # two would draw a space in SVG text ("100 %").
-  defp figure(used) when is_number(used) do
+  defp figure(used, inner) when is_number(used) do
     {:safe, digits} = Phoenix.HTML.html_escape(percent_text(used))
-    size = to_string(figure_size(used) * 0.6)
+    size = to_string(figure_size(used, inner) * 0.6)
     {:safe, [digits, ~s(<tspan font-size="), size, ~s(">%</tspan>)]}
   end
 
-  defp figure(_), do: "–"
+  defp figure(_, _), do: "–"
+
+  attr :limits, :list, required: true
+  attr :login, :string, default: nil, doc: "who the account signs in as, said after them"
+
+  @doc """
+  An account's limits in words, each after a swatch of its colour, so the
+  rings and bars are read by them: "Week 62%, resets in 2 days · 5 hours
+  100%, resets in 3 hours". A reset is said where the limit is nearly spent.
+  """
+  def limit_key(assigns) do
+    ~H"""
+    <span class="flex flex-wrap gap-x-mid gap-y-minor">
+      <span :for={w <- @limits} class="inline-flex items-center gap-minor whitespace-nowrap">
+        <span class={["size-2 flex-none rounded-full", limit_color(w.name, w.used)]}></span>
+        <span>{key_words(w)}</span>
+      </span>
+      <span :if={@login not in [nil, ""]} class="truncate">{@login}</span>
+    </span>
+    """
+  end
+
+  # The week always says when it starts again; a shorter limit only once
+  # it is close, when that is the thing to know.
+  defp key_words(w) do
+    said = first_cap(window_name(w.name)) <> " " <> percent_text(w.used) <> "%"
+    reset = until(w.resets_at)
+
+    if reset && (w.name == "seven_day" or w.used >= 0.75),
+      do: said <> ", resets " <> reset,
+      else: said
+  end
+
+  defp first_cap("the week" <> rest), do: "Week" <> rest
+  defp first_cap(<<c::utf8, rest::binary>>), do: String.upcase(<<c::utf8>>) <> rest
 
   attr :fleet, :map, required: true
 

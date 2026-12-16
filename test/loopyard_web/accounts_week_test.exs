@@ -93,7 +93,7 @@ defmodule LoopyardWeb.AccountsWeekTest do
     # Each on the chart's own axis; a pin only where the week resets within it.
     assert length(Regex.scan(~r/data-week-chart/, html)) == 2
     assert length(Regex.scan(~r/data-reset-mark/, html)) == 1
-    assert html =~ ~r/Week resets in \d+ (day|hour)/
+    assert html =~ ~r/Week \d+%, resets in \d+ (day|hour)/
     # The agents are on the account's own page, not listed here.
     refute html =~ ~s(href="/agents/)
   end

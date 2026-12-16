@@ -223,7 +223,7 @@ defmodule LoopyardWeb.UI.Look do
   def status_words(%{online: false}, _), do: {"Machine offline", :bad}
   def status_words(%{moving: to}, _) when is_binary(to), do: {"Moving account", :warn}
   def status_words(%{waiting: true}, _), do: {"Needs you", :ask}
-  def status_words(%{limited: %{}}, _), do: {"Plan limit reached", :bad}
+  def status_words(%{limited: %{} = limit}, _), do: {limit_words(limit), :bad}
 
   def status_words(%{phase: :working} = status, _),
     do: {join_going("Working", going_words(status)), :live}
@@ -242,6 +242,28 @@ defmodule LoopyardWeb.UI.Look do
 
   def status_words(%{queued: n}, _) when n > 0, do: {"Waiting to start", :warn}
   def status_words(_, _), do: {"Idle", :quiet}
+
+  @doc """
+  Which limit stopped an agent, from Claude's own words, and when it can go
+  on: "5-hour limit · back in 2 hours".
+  """
+  def limit_words(limit) do
+    text = String.downcase(limit[:text] || "")
+
+    which =
+      cond do
+        text =~ ~r/5-hour|five.hour|session/ -> "5-hour limit"
+        text =~ "opus" -> "Opus limit"
+        text =~ "sonnet" -> "Sonnet limit"
+        text =~ "week" -> "Weekly limit"
+        true -> "Plan limit reached"
+      end
+
+    case is_integer(limit[:resets]) && LoopyardWeb.UI.Words.until(div(limit[:resets], 1000)) do
+      back when is_binary(back) -> which <> " · back " <> back
+      _ -> which
+    end
+  end
 
   @doc "Sub-agents and background commands going now, counted; nil when none."
   def going_words(status) do

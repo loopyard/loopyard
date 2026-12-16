@@ -13,4 +13,17 @@ defmodule LoopyardWeb.StatusWordsTest do
     assert status_words(%{phase: :ready, agents: 0, commands: 0, background: 0}) ==
              {"Ready", :good}
   end
+
+  test "an agent stopped by a limit says which and when it goes on" do
+    soon = (System.system_time(:second) + 2 * 3_600 - 60) * 1_000
+
+    assert status_words(%{limited: %{text: "You've hit your session limit", resets: soon}}) ==
+             {"5-hour limit · back in 2 hours", :bad}
+
+    assert status_words(%{limited: %{text: "You've hit your weekly limit", resets: nil}}) ==
+             {"Weekly limit", :bad}
+
+    assert status_words(%{limited: %{text: "Claude's limit is reached.", resets: nil}}) ==
+             {"Plan limit reached", :bad}
+  end
 end
