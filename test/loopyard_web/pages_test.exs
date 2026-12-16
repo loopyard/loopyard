@@ -1330,6 +1330,33 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(view, "#asks")
   end
 
+  test "a hand-off can be sent to another agent than the one Claude named", %{conn: conn} = ctx do
+    other = agent(ctx, %{"name" => "Design"})
+    {agent, view, _html} = open_agent(conn, ctx, %{"name" => "Remote"})
+
+    say(view, "handoff")
+    shows(view, "Claude wants to send a message to another agent")
+
+    # The menu lists the agents here, never the one sending it.
+    [rid] = for %{kind: :permission, request_id: rid} <- Agents.view(agent.id).items, do: rid
+    assert has_element?(view, "#to-menu-#{rid} [role=menuitemradio], #to-menu-#{rid} button", "Design")
+    refute has_element?(view, "#to-menu-#{rid}", "Remote")
+
+    render_hook(view, "readdress", %{"id" => rid, "to" => Loopyard.Claude.session_name(other)})
+    shows(view, "Send to Design")
+
+    view |> element("[data-handoff] button[phx-value-answer=allow]") |> render_click()
+    shows(view, "Sent.")
+
+    # What went to Claude: the message, addressed to the agent picked.
+    sent =
+      Loopyard.Agents.Log.read(agent.id)
+      |> Enum.find_value(fn e -> get_in(e, ["m", "response", "response", "updatedInput"]) end)
+
+    assert sent["to"] == Loopyard.Claude.session_name(other)
+    assert sent["message"] =~ "Keep the hosts in iCloud Keychain."
+  end
+
   test "the column's foot: a new agent in words, the app in a browser, and anyone else here" do
     render = fn people ->
       render_component(&LoopyardWeb.UI.Rail.rail_foot/1, me: "b1", people: people, agents: [])

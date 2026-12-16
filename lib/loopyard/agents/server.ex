@@ -379,8 +379,12 @@ defmodule Loopyard.Agents.Server do
   def handle_call({:answer, request_id, answer}, _from, state) do
     reply =
       case {Transcript.get(state.transcript, "ask:" <> request_id), answer} do
-        {%{status: :open, kind: :permission, input: input}, :allow} ->
-          Claude.allow(request_id, input)
+        {%{status: :open, kind: :permission, input: input} = item, :allow} ->
+          # A hand-off the person sent elsewhere goes there.
+          Claude.allow(
+            request_id,
+            if(item[:to], do: Map.put(input, "to", item[:to]), else: input)
+          )
 
         {%{status: :open, kind: :question, input: input}, {:answers, %{} = answers}} ->
           Claude.allow(request_id, Map.put(input, "answers", answers))
@@ -396,6 +400,17 @@ defmodule Loopyard.Agents.Server do
       reply == nil -> {:reply, {:error, "That is no longer waiting for an answer."}, state}
       not alive?(state) -> {:reply, {:error, "The agent is not running."}, state}
       true -> {:reply, :ok, state |> tell(reply) |> publish()}
+    end
+  end
+
+  def handle_call({:readdress, request_id, to}, _from, state) do
+    case Transcript.get(state.transcript, "ask:" <> request_id) do
+      %{status: :open, kind: :permission, tool: "SendMessage"} ->
+        state = record(state, note("readdressed", %{"of" => request_id, "to" => to}))
+        {:reply, :ok, publish(state)}
+
+      _ ->
+        {:reply, {:error, "That is no longer waiting for an answer."}, state}
     end
   end
 

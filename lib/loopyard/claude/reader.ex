@@ -956,6 +956,10 @@ defmodule Loopyard.Claude.Reader do
     {r, [{:put, item}]}
   end
 
+  # The person sent a hand-off Claude asked about to another agent.
+  defp note(r, %{"e" => "readdressed", "of" => rid, "to" => to}),
+    do: {r, [{:patch, "ask:" <> rid, %{to: to}}]}
+
   defp note(r, %{"e" => "moved"} = entry) do
     item =
       note_item(

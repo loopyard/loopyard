@@ -714,6 +714,9 @@ defmodule LoopyardWeb.AgentLive do
   def handle_event("edit", %{"row" => row}, socket),
     do: {:noreply, update(socket, :editing, &if(&1 == row, do: nil, else: row))}
 
+  def handle_event("readdress", %{"id" => request_id, "to" => to}, socket),
+    do: act(socket, Agents.readdress(socket.assigns.id, request_id, to))
+
   def handle_event("answer", %{"id" => request_id, "answer" => answer}, socket)
       when answer in ["allow", "deny"],
       do:

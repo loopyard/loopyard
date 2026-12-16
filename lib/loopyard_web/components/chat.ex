@@ -400,10 +400,45 @@ defmodule LoopyardWeb.Chat do
     >
       <p class="text-body font-semibold">Claude wants to send a message to another agent</p>
       <%!-- Whom: the name the other Claude session goes by on this computer. --%>
-      <p class="pt-minor text-body">
+      <p :if={@item.status != :open or @watching} class="pt-minor text-body">
         <span class={quiet_class()}>To</span>
         <span class="literal font-semibold">{handoff_to(@item)}</span>
       </p>
+      <%!-- Still waiting: whom it goes to is the person's to change, from
+      every agent here, before it goes. --%>
+      <div
+        :if={@item.status == :open and not @watching}
+        class="flex items-center gap-minor pt-minor text-body"
+      >
+        <span class={quiet_class()}>To</span>
+        <button
+          type="button"
+          id={"to-" <> @item.request_id}
+          aria-haspopup="menu"
+          popovertarget={"to-menu-" <> @item.request_id}
+          style={"anchor-name: --to-menu-" <> @item.request_id}
+          class={[
+            "focus-ring -mx-minor flex min-h-11 items-center gap-minor rounded-lg px-minor",
+            hover_class()
+          ]}
+        >
+          <span class="literal font-semibold">{handoff_to(@item)}</span>
+          <.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
+        </button>
+        <.panel_popover id={"to-menu-" <> @item.request_id} start role="menu">
+          <.menu_group label="Send to">
+            <.menu_choice
+              :for={{name, address} <- handoff_choices(@item, @base)}
+              on={name == handoff_to(@item)}
+              phx-click={JS.push("readdress", value: %{"id" => @item.request_id, "to" => address})}
+              popovertarget={"to-menu-" <> @item.request_id}
+              popovertargetaction="hide"
+            >
+              {name}
+            </.menu_choice>
+          </.menu_group>
+        </.panel_popover>
+      </div>
       <%!-- Every word of it, as it will be read; a long one scrolls in its
       own box so the answer stays in reach. --%>
       <blockquote class={[
@@ -826,6 +861,9 @@ defmodule LoopyardWeb.Chat do
   end
 
   @doc "Whom a hand-off (SendMessage) goes to, as the person knows it."
+  def handoff_to(%{to: to} = item) when is_binary(to),
+    do: handoff_to(%{item | input: Map.put(item.input || %{}, "to", to)} |> Map.delete(:to))
+
   def handoff_to(%{input: %{"to" => to}}) when is_binary(to) and to != "" do
     # One of this Loopyard's agents is said by the name it has now; anything
     # else (a session Loopyard did not start) by what Claude addressed.
@@ -839,6 +877,26 @@ defmodule LoopyardWeb.Chat do
   end
 
   def handoff_to(_item), do: "another agent"
+
+  # Every agent here a hand-off could go to, by name, with the address
+  # Claude would use (`Claude.session_name/1`); not the agent sending it.
+  # What Claude addressed stays first when it is not one of them.
+  defp handoff_choices(item, base) do
+    self = base |> String.split("/") |> List.last()
+
+    agents =
+      for agent <- Loopyard.Agents.list(),
+          agent.id != self,
+          is_binary(agent.name) and agent.name != "",
+          do: {agent.name, Loopyard.Claude.session_name(agent)}
+
+    agents = Enum.sort_by(agents, &String.downcase(elem(&1, 0)))
+    current = handoff_to(item)
+
+    if Enum.any?(agents, &(elem(&1, 0) == current)),
+      do: agents,
+      else: [{current, item[:to] || item.input["to"]} | agents]
+  end
 
   defp handoff_closed(:allowed), do: "Sent."
   defp handoff_closed(:denied), do: "Not sent."
