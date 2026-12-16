@@ -1048,13 +1048,17 @@ defmodule LoopyardWeb.UI.Home do
   attr :remote, :any, required: true
   attr :through?, :boolean, default: false, doc: "whether this page came through the relay"
   attr :here, :any, default: nil, doc: "the device in hand"
+  attr :screens, :map, default: nil, doc: "the app's own screens, in the app (`Shell.screens/1`)"
   attr :devices, :list, required: true
   attr :ports, :integer, default: 0
   attr :others, :integer, default: 0, doc: "how many other people use this Loopyard"
 
   @doc """
-  How this Loopyard is reached: remote access, on or off, and where; your
+  How this Loopyard is reached: the device in hand, how it is connected
+  now (direct, or through the relay) and whether remote access is on; your
   devices, each drawn as what it is; and the ports open to the agents' work.
+  In the app the device in hand opens the app's connection screen, where
+  each address is checked and the way chosen; in a browser, Remote access.
   """
   def home_reach(assigns) do
     origin =
@@ -1067,6 +1071,11 @@ defmodule LoopyardWeb.UI.Home do
       assign(assigns,
         up: match?(%{up: true}, assigns.remote),
         origin: origin && String.replace(origin, ~r{^https?://}, ""),
+        connection:
+          if(assigns.screens && assigns.screens.connection,
+            do: {:loopyard, "//route?show=connection"},
+            else: ~p"/remote"
+          ),
         shown:
           assigns.devices
           |> Enum.sort_by(&{&1.id != (assigns.here && assigns.here.id), -(&1.last_seen_at || 0)})
@@ -1076,26 +1085,37 @@ defmodule LoopyardWeb.UI.Home do
     ~H"""
     <div class="grid gap-apart md:grid-cols-2 xl:grid-cols-4">
       <.home_section id="home-remote" label="Remote access" to={~p"/remote"}>
+        <%!-- The device in hand and its connection: one thing, not two. --%>
         <.link
-          navigate={~p"/remote"}
-          data-shell="push"
+          id="home-this-device"
+          href={@connection}
+          data-shell={if is_binary(@connection), do: "push"}
           class={["focus-ring mx-mid flex items-center gap-mid rounded-2xl p-minor", hover_class()]}
         >
           <span class={[
             "flex h-16 w-16 flex-none items-center justify-center rounded-full",
-            if(@up,
+            if(@through?,
               do: ["bg-brand-moss/15 dark:bg-brand-moss-bright/15", tone_class(:good)],
               else: [inset_class(), quiet_class()]
             )
           ]}>
-            <.line_icon name={:lock} class="h-8 w-8" weight="1.5" />
+            <.line_icon
+              name={if @here, do: device_kind(@here.name), else: :lock}
+              class="h-8 w-8"
+              weight="1.5"
+            />
           </span>
           <span class="min-w-0">
-            <span class="block text-lead font-semibold">
-              {if @through?, do: "Through the relay", else: "Direct"}
+            <span class="block truncate text-lead font-semibold">
+              {if @here, do: short_device(@here.name), else: "This device"}
             </span>
-            <span class={["block truncate text-meta", quiet_class()]}>
-              {if @up, do: "Relay on", else: "Relay off"}{@origin && " · " <> @origin}
+            <span class={["flex min-w-0 items-center gap-near text-meta", quiet_class()]}>
+              <.line_icon :if={@through?} name={:lock} class="h-3.5 w-3.5 flex-none" />
+              <span class="truncate">
+                {if @through?, do: "Relay", else: "Direct"} · {if @up,
+                  do: "remote access on",
+                  else: "remote access off"}
+              </span>
             </span>
           </span>
         </.link>
