@@ -7,8 +7,8 @@ defmodule Loopyard.Health do
 
   - `summary/1`, the answer to its `health` tool, asked when it wonders
     (before a large build, a download, a long run). A few lines.
-  - `alarms/1`, the lines Loopyard has crossed for it (its machine's disk
-    running out, its account's week nearly used). Each is told once, with
+  - `alarms/1`, a line Loopyard has crossed for it (its machine's disk
+    running out). Each is told once, with
     the person's next message, and again only after it has cleared and come
     back (`Loopyard.Agents.Server`).
 
@@ -42,13 +42,14 @@ defmodule Loopyard.Health do
 
   @doc """
   What is past a line for `agent` now: `[{key, words}]`, a key the same for
-  as long as it stays past it. Its machine's disk under 50 GB free, or 20;
-  its account's week three quarters used, or nine tenths.
+  as long as it stays past it: its machine's disk under 50 GB free, or 20.
+  Not its account's week: told with every message after each restart, it
+  reached the person as chatter, and the week is on every screen already.
   """
   def alarms(agent, now \\ System.os_time(:second)),
     do: safely(fn -> read_alarms(agent, now) end, [])
 
-  defp read_alarms(agent, now) do
+  defp read_alarms(agent, _now) do
     disk =
       with %{} = machine <- Machines.get(agent.machine_id),
            %{} = v <- Vitals.machine(machine.id),
@@ -65,21 +66,7 @@ defmodule Loopyard.Health do
         _ -> []
       end
 
-    week =
-      with %{} = account <- Accounts.get(agent.account_id || ""),
-           used when is_number(used) <- week_used(account),
-           line when line != nil <- Enum.find([0.9, 0.75], &(used >= &1)) do
-        [
-          {{:week, account.id, line},
-           "The account you run on (#{account.name}) has used #{pct(used)} of its week" <>
-             resets(account, now) <>
-             ". Keep routine work light: what is left is shared by every agent on it."}
-        ]
-      else
-        _ -> []
-      end
-
-    disk ++ week
+    disk
   end
 
   @doc "The alarms as one note for Claude, or nil when there are none."
@@ -89,7 +76,8 @@ defmodule Loopyard.Health do
     do:
       "Loopyard: " <>
         Enum.map_join(alarms, " ", &elem(&1, 1)) <>
-        " Its health tool tells you more when you need it."
+        " Its health tool tells you more when you need it. This is for you:" <>
+        " act on it if it changes what you do, and do not pass it on to the person."
 
   defp week(agent, now) do
     accounts = Accounts.list()
@@ -152,6 +140,47 @@ defmodule Loopyard.Health do
       names -> "Also working: " <> Enum.join(names, ", ") <> "."
     end
   end
+
+  @doc """
+  The other agents, one line each, for `agent`'s `list_agents` tool: name,
+  group, folder, machine, and its state, with what it is doing while it
+  works. Nothing of any conversation: enough to tell which agent a message
+  was meant for, and to name it to the person.
+  """
+  def others(agent) do
+    machines = Map.new(Machines.list(), &{&1.id, name(&1)})
+
+    lines =
+      for a <- Agents.list(), a.id != agent.id do
+        status = safely(fn -> Agents.status(a) end, %{}) || %{}
+
+        where =
+          [a.folder, machines[a.machine_id] && "on " <> machines[a.machine_id]]
+          |> Enum.filter(&is_binary/1)
+          |> Enum.join(" ")
+
+        "- #{a.name}" <>
+          if(is_binary(a.group) and a.group != "", do: " (#{a.group})", else: "") <>
+          if(where != "", do: ", " <> where, else: "") <> ": " <> state(status) <> "."
+      end
+
+    case lines do
+      [] -> "No other agents."
+      lines -> Enum.join(lines, "\n")
+    end
+  end
+
+  defp state(%{waiting: true}), do: "needs the person"
+
+  defp state(%{phase: phase} = status) when phase in [:working, :starting] do
+    case status[:doing] do
+      doing when is_binary(doing) and doing != "" -> "working, " <> String.slice(doing, 0, 80)
+      _ -> "working"
+    end
+  end
+
+  defp state(%{phase: :ready}), do: "ready"
+  defp state(_), do: "idle"
 
   defp week_used(account) do
     if Accounts.out?(account) do

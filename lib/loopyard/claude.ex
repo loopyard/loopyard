@@ -44,7 +44,8 @@ defmodule Loopyard.Claude do
   publishing, deleting), ask with Loopyard's confirm tool and do it only if approved. \
   Both wait until the person answers. Before something heavy (a large build or \
   download, a long test run, sub-agents), Loopyard's health tool says how the \
-  machines and accounts you share are doing."
+  machines and accounts you share are doing. If a message seems meant for another \
+  agent, list_agents names them; ask the person which they meant."
 
   # Said too when the runner keeps what the person attaches.
   defp files_brief(dir),
@@ -58,7 +59,7 @@ defmodule Loopyard.Claude do
   # person's approval already, shown by Loopyard.
   @tools ~w(mcp__loopyard__open_port mcp__loopyard__close_port mcp__loopyard__list_ports
             mcp__loopyard__list_actions mcp__loopyard__do_action mcp__loopyard__confirm
-            mcp__loopyard__health)
+            mcp__loopyard__health mcp__loopyard__list_agents)
 
   # How long Claude Code lets one Loopyard tool call run: do_action and
   # confirm wait for the person, who may be away for hours. Both of its

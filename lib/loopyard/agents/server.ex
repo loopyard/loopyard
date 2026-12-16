@@ -563,6 +563,10 @@ defmodule Loopyard.Agents.Server do
         send_runner(state, {:proposed, proc, ref, {:ok, Loopyard.Health.summary(state.agent)}})
         {:noreply, state}
 
+      request["kind"] == "agents" ->
+        send_runner(state, {:proposed, proc, ref, {:ok, Loopyard.Health.others(state.agent)}})
+        {:noreply, state}
+
       request["kind"] == "list" ->
         send_runner(
           state,
