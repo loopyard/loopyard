@@ -1,7 +1,7 @@
 defmodule Loopyard.RunnerLink do
   @moduledoc """
   The runner on this machine, linked through a Unix socket with Hermetic
-  (`Loopyard.Wire.Contract`), instead of the WebSocket remote runners use.
+  (`Loopyard.Wire.Shapes`), instead of the WebSocket remote runners use.
 
   The socket file is in a folder of the home only its owner can open, so
   the operating system is what keeps other users out; the runner also
@@ -9,21 +9,22 @@ defmodule Loopyard.RunnerLink do
   sending it. Nothing is encrypted: nothing leaves the machine.
 
   What arrives is the same `Loopyard.Wire` term the WebSocket carries, and
-  goes to the same place (`deliver/2`). Only the local machine is reached
+  goes to the same place (`deliver/2`). This module is the listener's
+  handler: a clause for each message a runner sends, its guards the shape
+  of each field (`Loopyard.Wire.Shapes`); a message none matches is not
+  understood, and dropped. Only the local machine is reached
   this way; a runner elsewhere still dials `/runner/websocket`.
   """
-  use Hermetic.Router, contract: Loopyard.Wire.Contract, role: :server
-  require Loopyard.Wire.Contract
+  @behaviour Hermetic.Handler
+
+  import Loopyard.Wire.Shapes
   require Logger
 
   alias Loopyard.{Agents, Machines, Wire}
+  alias Loopyard.Wire.Shapes
 
-  # Room for the largest line (`Loopyard.Wire.Contract`) and its envelope.
-  @max_frame 100_663_296
   # The system caps a socket file's whole path at about a hundred bytes.
   @socket_path_limit 103
-
-  Loopyard.Wire.Contract.routes(:server, &Loopyard.RunnerLink.arrived/2)
 
   @doc "Where the socket is."
   def path, do: Loopyard.path(["link", "runner.sock"])
@@ -54,11 +55,12 @@ defmodule Loopyard.RunnerLink do
     Hermetic.Listener.start_link(
       transport: :local,
       path: path(),
-      contract: Loopyard.Wire.Contract,
-      router: __MODULE__,
+      protocol: Shapes.protocol(),
+      versions: Shapes.versions(),
+      handler: __MODULE__,
       secret: Machines.local_token(),
       authenticate: fn hello -> let_in(hello, machine.id) end,
-      max_frame: @max_frame,
+      max_frame_bytes: Shapes.max_frame_bytes(),
       max_casts: 50_000,
       max_peers: 4
     )
@@ -73,12 +75,15 @@ defmodule Loopyard.RunnerLink do
   # the same, and each time the local runner would be replaced. A runner
   # coming back after another took its place (`rejoin:`) is let in only to
   # an empty seat, or to one its own run holds (its own stale connection).
+  # The hello is the client's word, so it is checked first: a machine, and
+  # perhaps a run and `rejoin`, nothing else (`Loopyard.Wire.Shapes.hello?/1`).
   defp let_in(hello, id) do
     run = hello[:run]
 
     cond do
-      turned_away?(run) -> :error
-      hello[:rejoin] == true and taken?(id) and run != seated(id) -> :error
+      not Shapes.hello?(hello) -> {:error, :bad_hello}
+      turned_away?(run) -> {:error, :turned_away}
+      hello[:rejoin] == true and taken?(id) and run != seated(id) -> {:error, :taken}
       true -> {:ok, id, %{machine: id, run: run}}
     end
   end
@@ -121,53 +126,93 @@ defmodule Loopyard.RunnerLink do
   @doc "The listener, for `Hermetic.peers/1` and `Hermetic.info/1`."
   def listener, do: Process.whereis(__MODULE__.Listener)
 
-  @doc false
+  # --- what a runner sends (`Hermetic.Handler`) ---
+
+  @impl true
+  def handle_cast({:hello, machine, wire, procs, facts} = m, peer)
+      when machine(machine) and int(wire) and list(procs, 10_000) and is_map(facts),
+      do: take(m, peer, utf8?([machine]) and proc_rows?(procs) and plain?(facts))
+
+  def handle_cast({:started, proc, os_pid} = m, peer) when proc(proc) and int(os_pid),
+    do: take(m, peer, utf8?([proc]))
+
+  def handle_cast({:start_failed, proc, reason} = m, peer) when proc(proc) and text(reason),
+    do: take(m, peer, utf8?([proc, reason]))
+
+  def handle_cast({:output, proc, seq, line} = m, peer)
+      when proc(proc) and int(seq) and line(line),
+      do: take(m, peer, utf8?([proc]))
+
+  def handle_cast({:taken, proc, n} = m, peer) when proc(proc) and int(n, 0),
+    do: take(m, peer, utf8?([proc]))
+
+  def handle_cast({:exited, proc, seq, status, tail} = m, peer)
+      when proc(proc) and int(seq) and int(status) and text(tail),
+      do: take(m, peer, utf8?([proc, tail]))
+
+  def handle_cast({:gone, proc} = m, peer) when proc(proc), do: take(m, peer, utf8?([proc]))
+
+  def handle_cast({:peeked, proc, ref, nil} = m, peer) when proc(proc) and ref(ref),
+    do: take(m, peer, utf8?([proc, ref]))
+
+  def handle_cast({:peeked, proc, ref, tail} = m, peer)
+      when proc(proc) and ref(ref) and bytes(tail, 1_048_576),
+      do: take(m, peer, utf8?([proc, ref, tail]))
+
+  def handle_cast({:vitals, report} = m, peer), do: take(m, peer, plain?(report))
+
+  def handle_cast({:ports, rows} = m, peer) when list(rows, 10_000),
+    do: take(m, peer, port_rows?(rows))
+
+  def handle_cast({:port_opened, proc, port, info} = m, peer) when proc(proc) and port(port),
+    do: take(m, peer, utf8?([proc]) and plain?(info))
+
+  def handle_cast({:port_closed, proc, port} = m, peer) when proc(proc) and port(port),
+    do: take(m, peer, utf8?([proc]))
+
+  def handle_cast({:propose, proc, ref, request} = m, peer) when proc(proc) and ref(ref),
+    do: take(m, peer, utf8?([proc, ref]) and plain?(request))
+
+  def handle_cast({:tcp_data, conn, bytes} = m, peer) when conn(conn) and bytes(bytes, 1_048_576),
+    do: take(m, peer, true)
+
+  def handle_cast({:tcp_ack, conn} = m, peer) when conn(conn), do: take(m, peer, true)
+  def handle_cast({:tcp_close, conn} = m, peer) when conn(conn), do: take(m, peer, true)
+
+  # A message whose guards held but whose strings or items did not is
+  # dropped here, as one no clause matched is by Hermetic.
+  defp take(message, peer, true), do: arrived(message, peer)
+  defp take(_message, _peer, false), do: :dropped
+
   # Casts from one connection arrive one at a time in one process, made
   # for that connection, so whether it said hello is kept there.
-  def arrived({:hello, _name, wire, procs, facts}, peer) do
+  defp arrived({:hello, _name, wire, procs, facts}, peer) do
     machine = peer.assigns.machine
 
-    case wire == Wire.version() and speaks(peer.pid) do
-      :all ->
-        Process.put(:loopyard_attached, true)
-        seat(machine, peer.assigns[:run])
-        # The machine sends to its runner through a process of its own, which
-        # goes when the connection does: then the machine is detached.
-        Machines.attach(machine, bridge(peer.pid), facts, procs)
-
-      :unknown ->
-        # Not known to be outdated: the runner dials again and says hello.
-        close(peer.pid)
-
-      _outdated ->
-        # A runner from another version, as over the WebSocket: the one this
-        # server started is replaced at once, and the Machines page says why.
-        turn_away(peer.assigns[:run])
-        Loopyard.LocalRunner.outdated(machine)
-        Machines.turned_away(machine, wire)
-        _ = Hermetic.cast(peer.pid, {:unwelcome, Wire.version()})
-        close(peer.pid)
+    if wire == Wire.version() do
+      Process.put(:loopyard_attached, true)
+      seat(machine, peer.assigns[:run])
+      # The machine sends to its runner through a process of its own, which
+      # goes when the connection does: then the machine is detached.
+      Machines.attach(machine, bridge(peer.pid), facts, procs)
+    else
+      # A runner from another version, as over the WebSocket: the one this
+      # server started is replaced at once, and the Machines page says why.
+      # A runner whose messages changed shape without the Wire version
+      # moving speaks another `Loopyard.Wire.Shapes.versions/0`, and
+      # Hermetic refuses it before it gets here.
+      turn_away(peer.assigns[:run])
+      Loopyard.LocalRunner.outdated(machine)
+      Machines.turned_away(machine, wire)
+      _ = Hermetic.cast(peer.pid, {:unwelcome, Wire.version()})
+      close(peer.pid)
     end
   end
 
   # Nothing is acted on from a runner that has not said hello.
-  def arrived(term, peer) do
+  defp arrived(term, peer) do
     if Process.get(:loopyard_attached), do: deliver(peer.assigns.machine, term)
     :ok
-  end
-
-  # The local runner is built from the same Loopyard as this server, so it
-  # shares every message. One that shares less (built from another
-  # checkout, or left from before a change) would be attached and then
-  # never hear `start`, or never be heard: it is outdated.
-  defp speaks(peer) do
-    case Hermetic.info(peer) do
-      %{shared: :all} -> :all
-      %{shared: shared} when is_list(shared) -> :some
-      _ -> :unknown
-    end
-  catch
-    :exit, _ -> :unknown
   end
 
   # After the `unwelcome` has gone: a cast is sent in order, and stopping

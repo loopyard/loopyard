@@ -7,9 +7,10 @@ defmodule LoopyardRunner.Link do
   `Loopyard.Wire` terms, one per binary WebSocket frame.
 
   A mothership on the same machine is reached instead through a Unix socket
-  (`socket:`), with Hermetic: the same terms, as `Loopyard.Wire.Contract`,
+  (`socket:`), with Hermetic: the same terms, as `Loopyard.Wire.Shapes`,
   in a folder only this user can open, the join token proven as the shared
-  secret without being sent. Hermetic keeps that link up (heartbeats,
+  secret without being sent. What arrives is checked by
+  `LoopyardRunner.Link.Handler` against `Loopyard.Wire.Shapes`. Hermetic keeps that link up (heartbeats,
   reconnects); this module only acts on what arrives, as it does for the
   WebSocket.
 
@@ -29,7 +30,8 @@ defmodule LoopyardRunner.Link do
   require Logger
 
   alias Loopyard.Wire
-  alias LoopyardRunner.Link.Router
+  alias Loopyard.Wire.Shapes
+  alias LoopyardRunner.Link.Handler
   alias LoopyardRunner.{Files, OS, Peek, Ports, Proc, Procs}
 
   @ping_ms 15_000
@@ -40,8 +42,6 @@ defmodule LoopyardRunner.Link do
   @backoff_max 10_000
   # A link that has held this long is taken to be a good one.
   @steady_ms 10_000
-  # The largest line (`Loopyard.Wire.Contract`, 96 MB) and its envelope.
-  @max_frame 100_663_296
 
   def start_link(opts) do
     {name, opts} = Keyword.pop(opts, :name, __MODULE__)
@@ -67,6 +67,8 @@ defmodule LoopyardRunner.Link do
       # This start of the runner, as the server tells runs apart.
       run: 12 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false),
       peer: nil,
+      # The `Hermetic.watch/1` of `peer`: its messages carry this.
+      watch: nil,
       up: false,
       facts: facts(),
       conn: nil,
@@ -91,7 +93,7 @@ defmodule LoopyardRunner.Link do
   def handle_call(:up?, _from, state), do: {:reply, state.ws != nil or state.up, state}
 
   @doc false
-  # What arrived over Hermetic, from `LoopyardRunner.Link.Router`.
+  # What arrived over Hermetic, from `LoopyardRunner.Link.Handler`.
   def arrived(term, _peer), do: GenServer.cast(__MODULE__, {:arrived, term})
 
   @impl true
@@ -104,10 +106,10 @@ defmodule LoopyardRunner.Link do
 
   def handle_info(:connect, %{socket: path} = state) when is_binary(path), do: {:noreply, state}
 
-  def handle_info({:hermetic, peer, :up}, %{peer: peer} = state),
+  def handle_info({:hermetic, ref, :up}, %{watch: ref} = state),
     do: {:noreply, attached(%{state | up: true}, state.socket)}
 
-  def handle_info({:hermetic, peer, :down}, %{peer: peer, up: true} = state) do
+  def handle_info({:hermetic, ref, :down}, %{watch: ref, up: true} = state) do
     Logger.warning("runner: link down (the socket closed); processes keep running")
     Ports.link_down()
     {:noreply, %{state | up: false}}
@@ -117,7 +119,7 @@ defmodule LoopyardRunner.Link do
   # runner's place; that connection is over and is not made again. This one
   # stays away for a while, then dials afresh: when the other has gone, it
   # is back.
-  def handle_info({:hermetic, peer, :replaced}, %{peer: peer} = state) do
+  def handle_info({:hermetic, ref, :replaced}, %{watch: ref, peer: peer} = state) do
     Logger.warning(
       "runner: another runner attached as #{state.machine}; trying again in #{div(@backoff_max, 1000)} s"
     )
@@ -127,14 +129,15 @@ defmodule LoopyardRunner.Link do
     {:noreply, %{state | up: false}}
   end
 
-  def handle_info({:hermetic, _peer, _status}, state), do: {:noreply, state}
+  def handle_info({:hermetic, _ref, _status}, state), do: {:noreply, state}
 
   # The replaced connection is kept until now, so what it says of itself
   # (`Hermetic.info/1`) is true while this waits.
   def handle_info({:redial, peer}, %{peer: peer} = state) do
+    Hermetic.unwatch(state.watch)
     Process.unlink(peer)
     Process.exit(peer, :shutdown)
-    {:noreply, dial(%{state | peer: nil}, rejoin: true)}
+    {:noreply, dial(%{state | peer: nil, watch: nil}, rejoin: true)}
   end
 
   def handle_info({:redial, _peer}, state), do: {:noreply, state}
@@ -170,7 +173,7 @@ defmodule LoopyardRunner.Link do
   # --- connecting ---
 
   # Hermetic dials, and dials again whenever the link drops; this hears
-  # about it through `monitor`.
+  # about it through `watch`.
   # `rejoin:` after this runner was replaced: the server lets it in only
   # once the other has gone, and Hermetic keeps asking until then.
   defp dial(state, opts \\ []) do
@@ -182,16 +185,16 @@ defmodule LoopyardRunner.Link do
         transport: :local,
         path: state.socket,
         secret: state.token,
-        contract: Loopyard.Wire.Contract,
-        router: Router,
+        protocol: Shapes.protocol(),
+        versions: Shapes.versions(),
+        handler: Handler,
         hello: hello,
-        max_frame: @max_frame,
+        max_frame_bytes: Shapes.max_frame_bytes(),
         max_casts: 50_000,
-        backoff: {@backoff_min, @backoff_max}
+        backoff_ms: {@backoff_min, @backoff_max}
       )
 
-    :ok = Hermetic.monitor(peer)
-    %{state | peer: peer}
+    %{state | peer: peer, watch: Hermetic.watch(peer)}
   end
 
   defp connect(state) do

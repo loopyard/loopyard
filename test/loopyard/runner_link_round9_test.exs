@@ -8,17 +8,16 @@ defmodule Loopyard.RunnerLinkRound9Test do
   # async.
   use ExUnit.Case, async: false
 
-  import Loopyard.Case, only: [eventually: 2]
+  import Loopyard.Case, only: [eventually: 2, link_status: 1]
 
   alias Loopyard.{Machines, RunnerLink}
+  alias Loopyard.Wire.Shapes
 
-  defmodule Router do
-    use Hermetic.Router, contract: Loopyard.Wire.Contract, role: :client
-    require Loopyard.Wire.Contract
-
-    Loopyard.Wire.Contract.routes(:client, &Loopyard.RunnerLinkRound9Test.Router.arrived/2)
-
-    def arrived(_term, _peer), do: :ok
+  # A runner's handler that takes what the server sends and does nothing.
+  defmodule Handler do
+    @behaviour Hermetic.Handler
+    @impl true
+    def handle_cast(_message, _peer), do: :ok
   end
 
   setup do
@@ -44,11 +43,12 @@ defmodule Loopyard.RunnerLinkRound9Test do
         transport: :local,
         path: RunnerLink.path(),
         secret: ctx.token,
-        contract: Loopyard.Wire.Contract,
-        router: Router,
+        protocol: Shapes.protocol(),
+        versions: Shapes.versions(),
+        handler: Handler,
         hello: Map.put(hello, :machine, ctx.machine.name),
-        max_frame: 100_663_296,
-        backoff: backoff
+        max_frame_bytes: Shapes.max_frame_bytes(),
+        backoff_ms: backoff
       )
 
     Process.unlink(peer)
@@ -87,32 +87,32 @@ defmodule Loopyard.RunnerLinkRound9Test do
   @tag timeout: 60_000
   test "a run refused at registration is not then recorded as holding the seat", ctx do
     x = client(ctx, %{run: "x"}, {3_000, 3_000})
-    eventually(fn -> Hermetic.info(x).status == :up end, "x in")
+    eventually(fn -> link_status(x) == :up end, "x in")
     stale = seat(ctx)
 
     # The server's end of X is stuck; X's write to it times out.
     :sys.suspend(stale)
     on_exit(fn -> if Process.alive?(stale), do: :sys.resume(stale) end)
     send(x, {:hermetic_send_failed, :sys.get_state(x).transport, :timeout})
-    eventually(fn -> Hermetic.info(x).status == :down end, "x's link dropped")
+    eventually(fn -> link_status(x) == :down end, "x's link dropped")
 
     # Y takes the seat before X redials (X waits 1.5 to 3 s).
     y = client(ctx, %{run: "y"})
-    eventually(fn -> Hermetic.info(y).status == :up end, "y in")
+    eventually(fn -> link_status(y) == :up end, "y in")
     holder = seat(ctx)
     assert holder != stale
 
     # X redials with its retired instance and is refused as replaced.
-    eventually(fn -> Hermetic.info(x).status == :replaced end, "x told it was replaced")
+    eventually(fn -> link_status(x) == :replaced end, "x told it was replaced")
     assert seat(ctx) == holder
 
     # X comes back as LoopyardRunner.Link does after being replaced.
     x_again = client(ctx, %{run: "x", rejoin: true})
     Process.sleep(2_000)
 
-    assert Hermetic.info(y).status == :up and seat(ctx) == holder,
+    assert link_status(y) == :up and seat(ctx) == holder,
            "the replaced run x was let back in over y, which holds the seat " <>
-             "(x status: #{inspect(Hermetic.info(x_again).status)}, " <>
-             "y status: #{inspect(Hermetic.info(y).status)})"
+             "(x status: #{inspect(link_status(x_again))}, " <>
+             "y status: #{inspect(link_status(y))})"
   end
 end

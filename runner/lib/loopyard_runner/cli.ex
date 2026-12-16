@@ -51,7 +51,7 @@ defmodule LoopyardRunner.CLI do
     --home DIR         where the runner keeps its files (default: ~/.loopyard-runner)
     --token-file FILE  read the join token from FILE instead of asking for it
     --socket FILE      a server on this machine: reach it through this socket
-                       file (Hermetic, `Loopyard.Wire.Contract`) instead of
+                       file (Hermetic, `Loopyard.Wire.Shapes`) instead of
                        --url. Loopyard passes it to the runner it starts itself.
   """
 

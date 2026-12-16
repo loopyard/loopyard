@@ -79,7 +79,7 @@ defmodule Loopyard.MixProject do
       # well as in runner/ so the relay's tests, which bring their own, use it.
       {:hermetic,
        git: "https://github.com/loopyard/hermetic.git",
-       ref: "07da4c649c0b101e5b8dffbc9987601751e0ac39",
+       ref: "688b3d2d1ecb0ef696db02fb16588448ba0f5d9c",
        override: true}
     ] ++ relay_for_tests()
   end

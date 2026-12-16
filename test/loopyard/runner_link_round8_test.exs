@@ -6,41 +6,10 @@ defmodule Loopyard.RunnerLinkRound8Test do
   # :red while it fails. One runner link per VM, so not async.
   use ExUnit.Case, async: false
 
-  import Loopyard.Case, only: [eventually: 2, eventually: 3]
+  import Loopyard.Case, only: [eventually: 2, eventually: 3, link_status: 1]
 
   alias Loopyard.{Machines, RunnerLink}
-
-  # The runner as built from 1d0234ef, the commit before 9eb129c4: the same
-  # contract with the hello as it was then (no `rejoin`). Same Wire version,
-  # every message the same.
-  source =
-    File.read!(Path.expand("../../runner/lib/loopyard/wire/contract.ex", __DIR__))
-    |> String.replace(
-      "defmodule Loopyard.Wire.Contract do",
-      "defmodule Loopyard.RunnerLinkRound8Test.BeforeContract do"
-    )
-    |> String.replace(
-      "use Hermetic.Contract\n",
-      "use Hermetic.Contract, name: \"Loopyard.Wire.Contract\"\n"
-    )
-    |> String.replace(
-      "hello([machine: {:string, max: 256}, rejoin: {:optional, :boolean}], from: :client)",
-      "hello([machine: {:string, max: 256}], from: :client)"
-    )
-
-  Code.compile_string(source)
-
-  defmodule BeforeRouter do
-    use Hermetic.Router, contract: Loopyard.RunnerLinkRound8Test.BeforeContract, role: :client
-    require Loopyard.RunnerLinkRound8Test.BeforeContract
-
-    Loopyard.RunnerLinkRound8Test.BeforeContract.routes(
-      :client,
-      &Loopyard.RunnerLinkRound8Test.BeforeRouter.arrived/2
-    )
-
-    def arrived(_term, _peer), do: :ok
-  end
+  alias Loopyard.Wire.Shapes
 
   setup do
     start_supervised!(RunnerLink)
@@ -116,14 +85,14 @@ defmodule Loopyard.RunnerLinkRound8Test do
       )
     )
 
-    eventually(fn -> Hermetic.info(first).status == :replaced end, "the runner replaced")
+    eventually(fn -> link_status(first) == :replaced end, "the runner replaced")
     stop_supervised!(:second_runner)
 
     # The 10 s wait, then a fresh dial with rejoin: true into the empty seat.
     eventually(
       fn ->
         peer = runner_peer()
-        peer != first and Hermetic.info(peer).status == :up
+        peer != first and link_status(peer) == :up
       end,
       "the runner rejoined",
       800
@@ -165,26 +134,24 @@ defmodule Loopyard.RunnerLinkRound8Test do
 
     client = runner_peer()
     stale = seat(ctx)
-    assert Hermetic.info(stale).hello[:rejoin] == true
+    assert {:ok, %{hello: %{rejoin: true}}} = Hermetic.info(stale)
 
     # The server's end is stuck; the runner's write to it times out.
     :sys.suspend(stale)
     on_exit(fn -> if Process.alive?(stale), do: :sys.resume(stale) end)
     send(client, {:hermetic_send_failed, :sys.get_state(client).transport, :timeout})
-    eventually(fn -> Hermetic.info(client).status == :down end, "the runner's link dropped")
+    eventually(fn -> link_status(client) == :down end, "the runner's link dropped")
 
     eventually(
-      fn -> Hermetic.info(client).status == :up end,
+      fn -> link_status(client) == :up end,
       "the runner back in while its own stale connection is still on the server",
       400
     )
   end
 
-  # Scenario: a runner with this machine's token whose contract differs
-  # from this server's in anything at all, even only its Hermetic hello
-  # (a runner built from 1d0234ef, before `rejoin` was added: same Wire
-  # version, every message identical), shares `[..every message..]`, not
-  # `:all`, so `RunnerLink.arrived/2` takes it as outdated:
+  # Scenario: a runner with this machine's token from another build of
+  # Loopyard (started by hand with --socket, or a second install/checkout
+  # pointed at this home), which `RunnerLink.arrived/2` takes as outdated:
   # `LocalRunner.outdated("local")` kills the runner in runner.pid - this
   # server's own, current runner, with every agent's process - not the one
   # that said hello. The outdated one is only closed (`GenServer.stop` on
@@ -192,64 +159,66 @@ defmodule Loopyard.RunnerLinkRound8Test do
   # drop and redials (backoff up to 10 s); nothing refuses it at
   # `authenticate:`, so each redial replaces the current runner's seat
   # and kills the current runner again.
-  # Impact: one stray runner from another build (started by hand with
-  # --socket, or a second install/checkout pointed at this home) kills the
-  # local runner and all its agents' processes about every 10 s, forever;
-  # the Machines page says "Needs updating" about a machine whose own
-  # runner is current. The WebSocket path has the same kill for a wire
-  # mismatch, but its runner backs off on `unwelcome`; and since 9eb129c4
-  # any contract difference, not just a Wire version, counts.
+  # Impact: one stray runner from another build kills the local runner and
+  # all its agents' processes about every 10 s, forever; the Machines page
+  # says "Needs updating" about a machine whose own runner is current.
   # Severity: MEDIUM (needs a second runner holding the token, which round
   # 7 showed happens; the cost is every agent on the machine).
-  # Fix: replace only the runner that is outdated: have LocalRunner kill
-  # runner.pid only when the hello's facts name that OS pid (or compare a
-  # per-launch nonce passed on its command line), and refuse a turned-away
-  # client at `authenticate:` (remember its Hermetic hello/fingerprint for
-  # a while) so it cannot take the seat again; or don't let a client the
-  # server will turn away replace the attached runner at all (decide
-  # `:all` in `authenticate:` before Hermetic registers it).
-  @tag timeout: 60_000
+  # Fix: refuse a turned-away client at `authenticate:` so it cannot take
+  # the seat again.
+  #
+  # Since Hermetic's revision 5 a build is told apart by what it says: the
+  # Wire version in its `hello` (turned away here once, then refused at
+  # `authenticate:`), or `Loopyard.Wire.Shapes.versions/0` (refused by
+  # Hermetic before it is let in). Both are tried.
+  @tag timeout: 90_000
   test "a stray runner from another build does not keep killing the current local runner", ctx do
     # Not started in tests, so loaded here for the trace to take.
     Code.ensure_loaded!(Loopyard.LocalRunner)
     watch({Loopyard.LocalRunner, :outdated, 1})
 
-    {:ok, stray} =
-      Hermetic.connect(
-        transport: :local,
-        path: RunnerLink.path(),
-        secret: ctx.link[:token],
-        contract: Loopyard.RunnerLinkRound8Test.BeforeContract,
-        router: BeforeRouter,
-        hello: %{machine: ctx.machine.name},
-        max_frame: 100_663_296,
-        backoff: {500, 10_000}
-      )
+    for {versions, wire} <- [
+          {Shapes.versions(), Loopyard.Wire.version() - 1},
+          {[Enum.max(Shapes.versions()) + 1], Loopyard.Wire.version()}
+        ] do
+      RunnerLink.forget_turned_away()
 
-    Process.unlink(stray)
-    on_exit(fn -> Process.exit(stray, :kill) end)
+      {:ok, stray} =
+        Hermetic.connect(
+          transport: :local,
+          path: RunnerLink.path(),
+          secret: ctx.link[:token],
+          protocol: Shapes.protocol(),
+          versions: versions,
+          handler: LoopyardRunner.Link.Handler,
+          hello: %{machine: ctx.machine.name},
+          max_frame_bytes: Shapes.max_frame_bytes(),
+          backoff_ms: {500, 10_000}
+        )
 
-    # It says hello each time it is up, as `LoopyardRunner.Link` does.
-    :ok = Hermetic.monitor(stray)
+      Process.unlink(stray)
+      on_exit(fn -> Process.exit(stray, :kill) end)
 
-    hello = fn ->
-      Hermetic.cast(stray, {:hello, ctx.machine.name, Loopyard.Wire.version(), [], %{}})
+      # It says hello each time it is up, as `LoopyardRunner.Link` does.
+      ref = Hermetic.watch(stray)
+      hello = fn -> Hermetic.cast(stray, {:hello, ctx.machine.name, wire, [], %{}}) end
+      deadline = System.monotonic_time(:millisecond) + 25_000
+
+      Stream.repeatedly(fn ->
+        receive do
+          {:hermetic, ^ref, :up} -> hello.()
+        after
+          200 -> :ok
+        end
+      end)
+      |> Enum.find(fn _ -> System.monotonic_time(:millisecond) > deadline end)
+
+      Process.exit(stray, :kill)
+      kills = drain()
+
+      assert kills <= 1,
+             "LocalRunner.outdated (which kills the local runner) was called #{kills} times " <>
+               "in 25 s by one stray runner (versions #{inspect(versions)}, wire #{wire})"
     end
-
-    deadline = System.monotonic_time(:millisecond) + 25_000
-
-    Stream.repeatedly(fn ->
-      receive do
-        {:hermetic, ^stray, :up} -> hello.()
-      after
-        200 -> :ok
-      end
-    end)
-    |> Enum.find(fn _ -> System.monotonic_time(:millisecond) > deadline end)
-
-    kills = drain()
-
-    assert kills <= 1,
-           "LocalRunner.outdated (which kills the local runner) was called #{kills} times in 25 s by one stray runner"
   end
 end

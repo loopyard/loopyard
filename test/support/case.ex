@@ -60,6 +60,17 @@ defmodule Loopyard.Case do
     agent
   end
 
+  @doc """
+  A Hermetic peer's status (`:up`, `:down`, `:replaced`, ...); `:down` for
+  one that is not running.
+  """
+  def link_status(peer) do
+    case Hermetic.info(peer) do
+      {:ok, %{status: status}} -> status
+      {:error, _} -> :down
+    end
+  end
+
   @doc "Wait until `fun` is truthy; fail with `what` if it never is."
   def eventually(fun, what \\ "the condition", tries \\ 200) do
     cond do

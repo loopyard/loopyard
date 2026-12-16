@@ -58,7 +58,9 @@ defmodule Loopyard.RunnerLinkTest do
 
   test "the runner shows as linked over the socket" do
     [{_id, peer}] = Hermetic.peers(RunnerLink.listener())
-    assert %{link: :local, status: :up} = Hermetic.info(peer)
+
+    assert {:ok, %{link: :local, status: :up, protocol: "loopyard.wire", version: 1}} =
+             Hermetic.info(peer)
   end
 
   test "a runner that can't prove the token is never attached", ctx do
