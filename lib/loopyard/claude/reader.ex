@@ -67,6 +67,9 @@ defmodule Loopyard.Claude.Reader do
             limit_said: false,
             # The line that said the last limit: a wait for it takes its place.
             limit_note: nil,
+            # The last limit of a model's own Claude named, the agent's or a
+            # sub-agent's: `{"fable", resets ms}`, for the account to keep.
+            model_out: nil,
             # Refusals at a limit, the agent's own, counted: a wait starts
             # for one it has not waited for (`wait_seen`).
             refusals: 0,
@@ -458,6 +461,8 @@ defmodule Loopyard.Claude.Reader do
          r,
          %{"type" => "assistant", "is_api_error_message" => true, "error" => "rate_limit"} = m
        ) do
+    r = %{r | model_out: model_out(m) || r.model_out}
+
     cond do
       # A sub-agent's: its own card says it stopped.
       m["parent_tool_use_id"] || m["agent_id"] ->
@@ -796,6 +801,21 @@ defmodule Loopyard.Claude.Reader do
       if r.waiting_until, do: [{:patch, "wait:#{r.waiting_until}", %{status: :passed}}], else: []
 
     {%{r | waiting_until: nil, wait_tries: 0, resumed: false, wait_stopped: false}, ops}
+  end
+
+  # A limit of a model's own ("You've hit your Fable limit"), not the
+  # account's (5-hour, weekly), with when it resets.
+  defp model_out(m) do
+    text = m |> get_in(["message", "content"]) |> text()
+    resets = get_in(m, ["api_error_params", "rate_limit_info", "resetsAt"])
+
+    with true <- is_binary(text) and is_integer(resets),
+         [_, word] <- Regex.run(~r/hit your ([A-Za-z]+) limit/, text),
+         false <- String.downcase(word) in ~w(weekly daily session usage plan) do
+      {String.downcase(word), resets * 1_000}
+    else
+      _ -> nil
+    end
   end
 
   defp limit?(m),

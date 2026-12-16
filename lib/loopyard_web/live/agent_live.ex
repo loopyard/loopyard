@@ -2183,7 +2183,15 @@ defmodule LoopyardWeb.AgentLive do
                 quiet
                 name="model"
                 value={chosen(@models, @agent.model, @model_now)}
-                options={model_choices(@models, @agent.model)}
+                options={
+                  for {name, value} <- model_choices(@models, @agent.model),
+                      do:
+                        {name <>
+                           if(LoopyardWeb.Models.model_out(@agent, name),
+                             do: " · limit reached",
+                             else: ""
+                           ), value}
+                }
               />
             </form>
           </.setting>
@@ -2563,6 +2571,8 @@ defmodule LoopyardWeb.AgentLive do
         <.menu_choice
           :for={{name, value} <- model_choices(@models, @agent.model)}
           on={value == @model}
+          sub={LoopyardWeb.Models.model_out(@agent, name)}
+          disabled={value != @model and LoopyardWeb.Models.model_out(@agent, name) != nil}
           phx-click={JS.push("model", value: %{"model" => value})}
           popovertarget={@id}
           popovertargetaction="hide"

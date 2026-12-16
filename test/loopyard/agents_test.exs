@@ -773,6 +773,29 @@ defmodule Loopyard.AgentsTest do
     assert [%{why: "its limit is reached"}] = Enum.filter(items(agent.id, :note), & &1[:refused])
   end
 
+  test "a model refused at a limit of its own is kept on the account until it resets", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "resets 3600")
+    eventually(fn -> items(agent.id, :wait) != [] end, "the refusal")
+
+    # The fake names its limit "5-hour": the account's, not a model's.
+    assert Loopyard.Accounts.get(agent.account_id).models_out in [nil, %{}]
+
+    :ok = Agents.send_message(agent.id, "fable-out")
+
+    eventually(
+      fn -> is_integer((Loopyard.Accounts.get(agent.account_id).models_out || %{})["fable"]) end,
+      "Fable kept as out"
+    )
+
+    account = Loopyard.Accounts.get(agent.account_id)
+    assert Loopyard.Accounts.model_back(account, "Fable 5.2")
+    refute Loopyard.Accounts.model_back(account, "Opus 5.5")
+
+    assert LoopyardWeb.Models.model_out(Agents.get(agent.id), "Fable 5.2") =~
+             "Limit reached · back in"
+  end
+
   describe "a limit with a known reset" do
     defp waits(id), do: items(id, :wait)
 

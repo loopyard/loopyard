@@ -132,6 +132,12 @@ defmodule Loopyard.Agents.Server do
     }
 
     schedule_minute()
+    # A model's own limit read back from the record, still holding: the
+    # account keeps it (one said before Loopyard kept them, too).
+    with {family, resets} <- state.reader.model_out,
+         true <- resets > Loopyard.now(),
+         do: Loopyard.Accounts.model_out(state.agent.account_id, family, resets)
+
     {:noreply, state |> away() |> reconcile() |> start_wait() |> arm_wait() |> publish()}
   end
 
@@ -839,8 +845,13 @@ defmodule Loopyard.Agents.Server do
   end
 
   defp fold(state, entry) do
+    model_out = state.reader.model_out
     {reader, ops} = Reader.read(state.reader, entry)
     state = Enum.reduce(ops, %{state | reader: reader}, &apply_op/2)
+
+    with {family, resets} <- reader.model_out,
+         true <- reader.model_out != model_out,
+         do: Loopyard.Accounts.model_out(state.agent.account_id, family, resets)
 
     %{state | steps: count(state.steps, entry, ops)} |> start_wait() |> arm_wait()
   end
