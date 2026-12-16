@@ -170,7 +170,8 @@ defmodule LoopyardWeb.UI.Display do
     assigns =
       assign(assigns,
         link?: !!(assigns.navigate || assigns.patch || assigns.href),
-        press?: !!assigns.rest[:"phx-click"]
+        press?: !!assigns.rest[:"phx-click"],
+        href: app_link(assigns.href)
       )
 
     ~H"""
@@ -1450,4 +1451,9 @@ defmodule LoopyardWeb.UI.Display do
   defp line(:person),
     do:
       "M12 12a3.75 3.75 0 1 0 0-7.5 3.75 3.75 0 0 0 0 7.5ZM4.5 19.5c1-3 4-4.5 7.5-4.5s6.5 1.5 7.5 4.5"
+
+  # The app's own links (`loopyard://route?…`, which the shell takes) are a
+  # scheme `<.link>` refuses as a string: it is said as a tuple instead.
+  defp app_link("loopyard:" <> rest), do: {:loopyard, rest}
+  defp app_link(href), do: href
 end
