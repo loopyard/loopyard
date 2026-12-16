@@ -1423,11 +1423,15 @@ defmodule LoopyardWeb.PagesTest do
     # The settings are a popover over the conversation, opened by the gear.
     assert has_element?(view, "header button[popovertarget=panel]")
     view |> element("#setting-account-panel") |> render_click()
-    assert render(view) =~ "Move now"
+
+    # Every account as the same menu as elsewhere, each with its week as a
+    # bar; the one in use ticked, another a tap that moves it.
+    assert has_element?(view, ~s|#panel [data-account-choice="#{ctx.a.id}"][aria-checked=true]|)
+    assert has_element?(view, ~s|#panel [data-account-choice="#{ctx.b.id}"] [data-account-use]|)
 
     view
     |> element(
-      "#panel button[phx-value-to='#{ctx.b.id}'][phx-value-mode=drain][popovertarget=panel][popovertargetaction=hide]:not([data-account-choice])"
+      ~s|#panel [data-account-choice="#{ctx.b.id}"][phx-value-mode=drain][popovertarget=panel][popovertargetaction=hide]|
     )
     |> render_click()
 

@@ -1897,7 +1897,7 @@ defmodule LoopyardWeb.AgentLive do
         # account's).
         used: (usd > 0 or tokens > 0) && %{usd: usd, tokens: tokens},
         account_state: account && account_word(account),
-        choices: if(account, do: LoopyardWeb.AgentAccountLive.choices(), else: [])
+        choices: LoopyardWeb.AgentAccountLive.choices()
       )
 
     ~H"""
@@ -2147,40 +2147,22 @@ defmodule LoopyardWeb.AgentLive do
               <.text_link navigate={~p"/inference"}>Add a second account</.text_link>
               to move this agent when one runs low.
             </.note>
-            <ul class="space-y-mid">
-              <li :for={account <- @accounts} :if={account.id != @agent.account_id}>
-                <p class="break-all text-body font-semibold">{account_label(account)}</p>
-                <.note small quiet class="pb-near">
-                  {usage(account) || "Usage not reported yet"}
-                </.note>
-                <.actions>
-                  <.button
-                    kind={:primary}
-                    phx-click="move"
-                    phx-value-to={account.id}
-                    phx-value-mode="drain"
-                    popovertarget="panel"
-                    popovertargetaction="hide"
-                  >Move here</.button>
-                  <.button
-                    :if={@status.phase == :working}
-                    phx-click="move"
-                    phx-value-to={account.id}
-                    phx-value-mode="now"
-                    popovertarget="panel"
-                    popovertargetaction="hide"
-                  >Move now</.button>
-                </.actions>
-              </li>
-            </ul>
-            <.note
-              :if={@status.phase == :working and length(@accounts) > 1}
-              small
-              quiet
-              class="pt-mid"
+            <%!-- The same menu the Inference group opens: every account with
+            its week as a bar, so they are compared at a glance, the one in
+            use ticked; a tap on another moves the agent after its turn. --%>
+            <.account_choices
+              :if={@choices != []}
+              rows={@choices}
+              current={@agent.account_id || ""}
+              moving={@status[:moving]}
+              popover={if @at == "panel", do: "panel"}
+            />
+            <p
+              :if={length(@choices) > 1}
+              class={["px-mid pb-near pt-minor text-meta", quiet_class()]}
             >
-              Move here asks Claude for a note of where it is first. Move now stops it as it is.
-            </.note>
+              It finishes its thought, then carries on there.
+            </p>
           </.setting>
           <.setting
             row="model"
