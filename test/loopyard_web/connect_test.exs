@@ -296,6 +296,22 @@ defmodule LoopyardWeb.ConnectTest do
     end
   end
 
+  test "Home's Remote access card is the device in hand and how it is connected" do
+    name = "Lantern #{System.unique_integer([:positive])}"
+    browser = Phoenix.ConnTest.build_conn() |> Loopyard.TestSession.conn(name)
+
+    {:ok, view, _html} = live(browser, "/home")
+    assert has_element?(view, ~s(#home-this-device[href="/remote"]), "Direct")
+
+    app =
+      Phoenix.ConnTest.build_conn()
+      |> Loopyard.TestSession.conn(name)
+      |> Plug.Conn.put_req_header("user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/137")
+
+    {:ok, view, _html} = live(app, "https://10.0.1.77:4040/home")
+    assert has_element?(view, ~s(#home-this-device[href="loopyard://route?show=connection"]))
+  end
+
   test "the device in hand, in the app: its page opens, and Now leads to the app's connection screen" do
     {_person, device, secret} =
       Loopyard.TestSession.device("Rover #{System.unique_integer([:positive])}")
