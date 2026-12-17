@@ -88,3 +88,11 @@ Read what you see against the page's rules before calling it a bug: the spark
 is ten one-minute bars drawn **newest on the left** (`UI.Graph.spark/1`), and
 an agent whose turn is over with sub-agents or commands still going is at
 work (`status_words/1`, the turn bar's `busy`).
+
+## A sheet that flashes and replaces the conversation
+
+Check the rendered opener and the destination together. A link with
+`data-shell="sheet"` must land on a page with `data-shell-present="sheet"`
+on its first render. A declaration of `popover` ends a sheet flow and
+Hyperkit loads that URL underneath. Test both ends of the link and keep a
+normal way back on a picker that can be restored in the main window.

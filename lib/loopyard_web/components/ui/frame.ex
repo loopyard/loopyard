@@ -766,10 +766,6 @@ defmodule LoopyardWeb.UI.Frame do
 
   attr :id, :string, required: true
 
-  attr :present, :string,
-    default: "sheet",
-    doc: "how the app shows it: `sheet`, or `popover` off what opened it"
-
   attr :title, :string, required: true, doc: "what it is: the app's sheet is titled so too"
   attr :close, :string, required: true, doc: "what it was opened over, where closing it goes"
 
@@ -781,7 +777,7 @@ defmodule LoopyardWeb.UI.Frame do
 
   @doc """
   Something opened over a page, to choose or add something and go back: a
-  model, an account, files. In the app it is a sheet (or a popover), whose
+  model, an account, files. In the app it is a sheet whose
   own bar names it and closes it, so its head here is a browser's alone
   (`data-shell-chrome`). Done (the server pushing `dismiss`) closes it in
   either.
@@ -790,7 +786,7 @@ defmodule LoopyardWeb.UI.Frame do
     ~H"""
     <div
       id={@id}
-      data-shell-present={@present}
+      data-shell-present="sheet"
       phx-hook="Dismiss"
       class="mx-auto max-w-md"
     >

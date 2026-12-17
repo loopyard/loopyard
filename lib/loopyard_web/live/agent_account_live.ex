@@ -79,7 +79,6 @@ defmodule LoopyardWeb.AgentAccountLive do
     <%!-- Choosing an account closes it (`Dismiss`). --%>
     <.sheet
       id="account-sheet"
-      present="popover"
       title="Account"
       close={~p"/agents/#{@id}"}
       class="px-near pb-mid"
@@ -89,6 +88,13 @@ defmodule LoopyardWeb.AgentAccountLive do
       <p :if={@moving == nil} class={["px-mid pt-mid text-meta", quiet_class()]}>
         A move lets the agent finish its thought, then it carries on there.
       </p>
+      <%!-- A restored main window has no sheet to dismiss and hides the web header. --%>
+      <.link
+        href={~p"/agents/#{@id}"}
+        class={["inline-flex min-h-11 items-center px-mid text-meta", tone_class(:live)]}
+      >
+        Back to conversation
+      </.link>
     </.sheet>
     """
   end

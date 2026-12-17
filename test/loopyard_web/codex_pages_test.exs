@@ -81,6 +81,53 @@ defmodule LoopyardWeb.CodexPagesTest do
     eventually(fn -> Agents.get(agent.id).account_id == ctx.a.id end)
   end
 
+  test "a failed Codex start leaves the queued message retryable without Claude's wait",
+       %{conn: conn} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "resets 3600")
+    eventually(fn -> is_integer(Agents.summary(agent.id).status.resumes_in) end)
+    {:ok, chat, _} = live(conn, "/agents/#{agent.id}")
+    path = "/agents/#{agent.id}/account"
+    assert has_element?(chat, ~s|[data-wait] a[href="#{path}"][data-shell="sheet"]|)
+    {:ok, picker, _} = live(conn, path)
+    assert has_element?(picker, ~s|#account-sheet[data-shell-present="sheet"]|)
+
+    assert has_element?(
+             picker,
+             ~s|#account-sheet a[href="/agents/#{agent.id}"]:not([data-shell])|,
+             "Back to conversation"
+           )
+
+    picker |> element(~s|[data-account-choice="#{codex.id}"]|) |> render_click()
+    eventually(fn -> Agents.get(agent.id).account_id == codex.id and phase(agent.id) == :idle end)
+    assert [%{status: :passed}] = items(agent.id, :wait)
+    assert %{status: %{limited: nil, resumes_in: nil}, model_now: nil} = Agents.summary(agent.id)
+    :ok = Agents.send_message(agent.id, "Still there?")
+    eventually(fn -> phase(agent.id) == :idle end)
+    {:ok, page, _} = live(conn, "/agents/#{agent.id}")
+    assert has_element?(page, "#working", "Waiting to start")
+    assert has_element?(page, "#using-menu", "GPT-6.3 Astra")
+    refute has_element?(page, "#using-menu", "Opus")
+    before = Agents.get(agent.id).incarnation
+    page |> element("#queue button[phx-click=send_now]") |> render_click()
+    eventually(fn -> Agents.get(agent.id).incarnation == before + 1 end)
+    assert Agents.summary(agent.id).status.queued == 1
+  end
+
+  test "only the local packed server supplies a missing bridge" do
+    alias Loopyard.LocalRunner
+    exe = "/test/loopyard"
+    facts = %{"home" => "/test"}
+    supplied = LocalRunner.with_bridge("local", facts, exe)
+    assert %{"command" => ^exe, "args" => ["runner", "acp", "--home", home]} = supplied["acp"]
+    assert home == Loopyard.path("runner")
+    assert LocalRunner.with_bridge("remote", facts, exe) == facts
+    assert LocalRunner.with_bridge("local", facts, nil) == facts
+    assert LocalRunner.with_bridge("local", supplied, "/another") == supplied
+  end
+
   test "OpenAI's models are said as people say them" do
     assert LoopyardWeb.UI.Words.model_name("gpt-6.3-astra") == "GPT-6.3 Astra"
     assert LoopyardWeb.UI.Words.model_name("claude-sonnet-5-5") == "Sonnet 5.5"

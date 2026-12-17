@@ -1474,7 +1474,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, sheet, _html} = live(conn, "/agents/#{agent.id}/account")
     # It says it is a sheet: a page in a sheet that does not is taken by the
     # app as where the sheet's flow ends, and opened in the main window.
-    assert has_element?(sheet, ~s|[data-shell-present="popover"]|)
+    assert has_element?(sheet, ~s|#account-sheet[data-shell-present="sheet"]|)
     {:ok, model, _html} = live(conn, "/agents/#{agent.id}/model")
     assert has_element?(model, ~s|[data-shell-present="sheet"]|)
     assert has_element?(sheet, ~s|[data-account-choice="#{ctx.a.id}"][aria-checked=true]|)
