@@ -104,7 +104,7 @@ defmodule Loopyard.Health do
   end
 
   defp machines(agent) do
-    for m <- Machines.list() do
+    for %{machine: m} <- Machines.list() do
       v = Vitals.machine(m.id)
       mark = if m.id == agent.machine_id, do: " (yours)", else: ""
 
@@ -148,7 +148,7 @@ defmodule Loopyard.Health do
   was meant for, and to name it to the person.
   """
   def others(agent) do
-    machines = Map.new(Machines.list(), &{&1.id, name(&1)})
+    machines = Map.new(Machines.list(), fn %{machine: m} -> {m.id, name(m)} end)
 
     lines =
       for a <- Agents.list(), a.id != agent.id do

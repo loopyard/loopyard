@@ -17,9 +17,10 @@ defmodule Loopyard.HealthTest do
   end
 
   test "the summary names the machines and who else is working" do
-    agent = %Loopyard.Agent{id: "nobody", machine_id: "none", account_id: nil}
+    machine = Loopyard.Machines.local()
+    agent = %Loopyard.Agent{id: "nobody", machine_id: machine.id, account_id: nil}
     text = Health.summary(agent)
-    assert is_binary(text)
+    assert text =~ "#{machine.name} (yours)"
     assert text =~ "working"
   end
 
