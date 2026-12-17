@@ -1,11 +1,11 @@
 defmodule Loopyard.RunnerLink do
   @moduledoc """
-  The runner on this machine, linked through a Unix socket with Hermetic
+  The runner on this machine, linked through a Unix socket with Tether
   (`Loopyard.Wire.Shapes`), instead of the WebSocket remote runners use.
 
   The socket file is in a folder of the home only its owner can open, so
   the operating system is what keeps other users out; the runner also
-  proves it holds this machine's join token (Hermetic's `secret:`) without
+  proves it holds this machine's join token (Tether's `secret:`) without
   sending it. Nothing is encrypted: nothing leaves the machine.
 
   What arrives is the same `Loopyard.Wire` term the WebSocket carries, and
@@ -15,7 +15,7 @@ defmodule Loopyard.RunnerLink do
   understood, and dropped. Only the local machine is reached
   this way; a runner elsewhere still dials `/runner/websocket`.
   """
-  @behaviour Hermetic.Handler
+  @behaviour Tether.Handler
 
   import Loopyard.Wire.Shapes
   require Logger
@@ -52,7 +52,7 @@ defmodule Loopyard.RunnerLink do
     File.mkdir_p!(dir)
     File.chmod!(dir, 0o700)
 
-    Hermetic.Listener.start_link(
+    Tether.Listener.start_link(
       transport: :local,
       path: path(),
       protocol: Shapes.protocol(),
@@ -89,7 +89,7 @@ defmodule Loopyard.RunnerLink do
   end
 
   # Who holds the seat, recorded once a run is in and attached (its hello
-  # taken), not when it authenticates: Hermetic can still refuse it after
+  # taken), not when it authenticates: Tether can still refuse it after
   # that (a run it already replaced), and then it holds nothing.
   defp seat(id, run), do: :persistent_term.put({__MODULE__, :seat, id}, run)
 
@@ -114,7 +114,7 @@ defmodule Loopyard.RunnerLink do
   defp taken?(id) do
     case listener() do
       nil -> false
-      listener -> Hermetic.Listener.whereis(listener, id) != nil
+      listener -> Tether.Listener.whereis(listener, id) != nil
     end
   catch
     :exit, _ -> false
@@ -123,10 +123,10 @@ defmodule Loopyard.RunnerLink do
   @doc "Whether the local runner can reach this server through the socket."
   def listening?, do: listener() != nil
 
-  @doc "The listener, for `Hermetic.peers/1` and `Hermetic.info/1`."
+  @doc "The listener, for `Tether.peers/1` and `Tether.info/1`."
   def listener, do: Process.whereis(__MODULE__.Listener)
 
-  # --- what a runner sends (`Hermetic.Handler`) ---
+  # --- what a runner sends (`Tether.Handler`) ---
 
   @impl true
   def handle_cast({:hello, machine, wire, procs, facts} = m, peer)
@@ -180,7 +180,7 @@ defmodule Loopyard.RunnerLink do
   def handle_cast({:tcp_close, conn} = m, peer) when conn(conn), do: take(m, peer, true)
 
   # A message whose guards held but whose strings or items did not is
-  # dropped here, as one no clause matched is by Hermetic.
+  # dropped here, as one no clause matched is by Tether.
   defp take(message, peer, true), do: arrived(message, peer)
   defp take(_message, _peer, false), do: :dropped
 
@@ -200,11 +200,11 @@ defmodule Loopyard.RunnerLink do
       # server started is replaced at once, and the Machines page says why.
       # A runner whose messages changed shape without the Wire version
       # moving speaks another `Loopyard.Wire.Shapes.versions/0`, and
-      # Hermetic refuses it before it gets here.
+      # Tether refuses it before it gets here.
       turn_away(peer.assigns[:run])
       Loopyard.LocalRunner.outdated(machine)
       Machines.turned_away(machine, wire)
-      _ = Hermetic.cast(peer.pid, {:unwelcome, Wire.version()})
+      _ = Tether.cast(peer.pid, {:unwelcome, Wire.version()})
       close(peer.pid)
     end
   end
@@ -254,7 +254,7 @@ defmodule Loopyard.RunnerLink do
   defp relay(peer, ref) do
     receive do
       {:send, term} ->
-        with {:error, reason} <- Hermetic.cast(peer, term),
+        with {:error, reason} <- Tether.cast(peer, term),
              do:
                Logger.warning("runner link: could not send #{elem(term, 0)}: #{inspect(reason)}")
 

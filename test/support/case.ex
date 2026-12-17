@@ -61,11 +61,11 @@ defmodule Loopyard.Case do
   end
 
   @doc """
-  A Hermetic peer's status (`:up`, `:down`, `:replaced`, ...); `:down` for
+  A Tether peer's status (`:up`, `:down`, `:replaced`, ...); `:down` for
   one that is not running.
   """
   def link_status(peer) do
-    case Hermetic.info(peer) do
+    case Tether.info(peer) do
       {:ok, %{status: status}} -> status
       {:error, _} -> :down
     end

@@ -1,6 +1,6 @@
 defmodule Loopyard.RunnerLinkShapesTest do
   # What the server takes from a runner over the socket: every message in
-  # its shape (`Loopyard.Wire.Shapes`), nothing in another. Hermetic checks
+  # its shape (`Loopyard.Wire.Shapes`), nothing in another. Tether checks
   # only that a message is plain data; the handler's guards are the rest.
   # One runner link per VM, so not async.
   use ExUnit.Case, async: false
@@ -48,7 +48,7 @@ defmodule Loopyard.RunnerLinkShapesTest do
 
   defp dial(ctx, hello) do
     {:ok, peer} =
-      Hermetic.connect(
+      Tether.connect(
         transport: :local,
         path: RunnerLink.path(),
         secret: ctx.token,
@@ -108,20 +108,20 @@ defmodule Loopyard.RunnerLinkShapesTest do
   test "a message in its shape is acted on; one in another is not", ctx do
     watch({RunnerLink, :deliver, 2})
     peer = dial(ctx, %{machine: ctx.machine.name})
-    eventually(fn -> match?({:ok, %{status: :up}}, Hermetic.info(peer)) end, "the runner in")
-    :ok = Hermetic.cast(peer, {:hello, ctx.machine.name, Wire.version(), [], %{}})
+    eventually(fn -> match?({:ok, %{status: :up}}, Tether.info(peer)) end, "the runner in")
+    :ok = Tether.cast(peer, {:hello, ctx.machine.name, Wire.version(), [], %{}})
     eventually(fn -> Machines.attached?(ctx.machine.id) end, "the runner attached")
 
     # Not understood (a field more, a proc too long), or understood but not
     # UTF-8 where text is meant.
-    :ok = Hermetic.cast(peer, {:gone, :binary.copy("p", 257)})
-    :ok = Hermetic.cast(peer, {:output, "p", 1, "x", 0})
-    :ok = Hermetic.cast(peer, {:start_failed, "p", <<0xC3>>})
-    :ok = Hermetic.cast(peer, {:vitals, %{"load" => {1, 2}}})
-    :ok = Hermetic.sync(peer)
+    :ok = Tether.cast(peer, {:gone, :binary.copy("p", 257)})
+    :ok = Tether.cast(peer, {:output, "p", 1, "x", 0})
+    :ok = Tether.cast(peer, {:start_failed, "p", <<0xC3>>})
+    :ok = Tether.cast(peer, {:vitals, %{"load" => {1, 2}}})
+    :ok = Tether.sync(peer)
     refute_receive {:called, [_, _]}, 300
 
-    :ok = Hermetic.cast(peer, {:vitals, %{"load" => 1}})
+    :ok = Tether.cast(peer, {:vitals, %{"load" => 1}})
     assert_receive {:called, ["local", {:vitals, %{"load" => 1}}]}, 2_000
   end
 
@@ -135,12 +135,12 @@ defmodule Loopyard.RunnerLinkShapesTest do
       peer = dial(ctx, hello)
 
       eventually(
-        fn -> match?({:ok, %{dial_error: {:refused, _}}}, Hermetic.info(peer)) end,
+        fn -> match?({:ok, %{dial_error: {:refused, _}}}, Tether.info(peer)) end,
         "#{inspect(hello, limit: 3)} refused"
       )
 
-      assert {:ok, %{status: :down}} = Hermetic.info(peer)
-      assert Hermetic.peers(RunnerLink.listener()) == []
+      assert {:ok, %{status: :down}} = Tether.info(peer)
+      assert Tether.peers(RunnerLink.listener()) == []
       Process.exit(peer, :kill)
     end
   end

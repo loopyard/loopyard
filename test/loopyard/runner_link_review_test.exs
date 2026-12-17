@@ -1,6 +1,6 @@
 defmodule Loopyard.RunnerLinkReviewTest do
   # An adversarial review of the local runner link (`Loopyard.RunnerLink`,
-  # Hermetic over a Unix socket) against the WebSocket path it replaced for
+  # Tether over a Unix socket) against the WebSocket path it replaced for
   # the local machine (`LoopyardWeb.RunnerSocket`, `Loopyard.Wire`). Every
   # test here is a way the two disagree, or the link fails, with real terms
   # and real processes; each is tagged :red while it fails. One runner link
@@ -73,11 +73,11 @@ defmodule Loopyard.RunnerLinkReviewTest do
     end)
   end
 
-  # A Hermetic client of the runner link that is not the runner: what an
+  # A Tether client of the runner link that is not the runner: what an
   # outdated runner would be.
   defp dial(ctx) do
     {:ok, peer} =
-      Hermetic.connect(
+      Tether.connect(
         transport: :local,
         path: RunnerLink.path(),
         secret: ctx.link[:token],
@@ -89,8 +89,8 @@ defmodule Loopyard.RunnerLinkReviewTest do
       )
 
     Process.unlink(peer)
-    ref = Hermetic.watch(peer)
-    assert_receive {:hermetic, ^ref, :up}, 5_000
+    ref = Tether.watch(peer)
+    assert_receive {:tether, ^ref, :up}, 5_000
     on_exit(fn -> Process.exit(peer, :kill) end)
     peer
   end
@@ -102,7 +102,7 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # Japanese). The runner keeps the last 4,000 bytes (`Proc.stderr_tail/1`
   # cuts with `binary_part`), which can start inside a character. The
   # contract says `exited`'s tail is `{:string, max: 65_536}`, which must be
-  # valid UTF-8, so the runner's `Hermetic.cast` is refused and only logged
+  # valid UTF-8, so the runner's `Tether.cast` is refused and only logged
   # ("could not send exited: {:invalid, {:bad_field, :tail}}").
   # Impact: the server never hears the process exited. The agent stays
   # where it was ("starting"/"working") with no error shown; every resume
@@ -159,7 +159,7 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # Scenario: a runner from an older Loopyard (it outlives the server on
   # purpose, `Loopyard.LocalRunner`) dials the new server's socket. Its
   # contract is unchanged (a Wire version bump is a change of meaning, not
-  # always of shape), so Hermetic shares everything. Over the WebSocket a
+  # always of shape), so Tether shares everything. Over the WebSocket a
   # `hello` with another `wire` is answered `unwelcome`, the Machines page
   # says so, and `LocalRunner.outdated/1` replaces the runner at once.
   # `RunnerLink.arrived/2` ignores `wire` and attaches it.
@@ -170,19 +170,19 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # Fix: check `wire == Wire.version()` in `arrived({:hello, ...})` as
   # `RunnerSocket` does (cast `unwelcome`, `turned_away`, `outdated`,
   # close); and pin the version in the contract
-  # (`use Hermetic.Contract, pins: [wire: 3]`) so a bump refuses at the
+  # (`use Tether.Contract, pins: [wire: 3]`) so a bump refuses at the
   # handshake.
   test "a runner speaking another wire version is turned away, as over the WebSocket", ctx do
     peer = dial(ctx)
     old = Wire.version() - 1
-    assert :ok = Hermetic.cast(peer, {:hello, ctx.machine.name, old, [], %{}})
+    assert :ok = Tether.cast(peer, {:hello, ctx.machine.name, old, [], %{}})
     Process.sleep(500)
     refute Machines.attached?(ctx.machine.id), "an outdated runner was attached"
   end
 
   # Scenario: the runner's contract and the server's diverge (a runner
   # built from another checkout, or one left over from before a change to
-  # one message). Hermetic shares only what both describe alike, so the
+  # one message). Tether shares only what both describe alike, so the
   # runner's `output` is `{:error, :not_shared}` at the runner and never
   # leaves; `hello` is still shared, so the server attaches it.
   # Impact: the machine shows online and agents are started on it, but
@@ -190,18 +190,18 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # line). The agent hangs; nothing on the Machines page says why; the
   # runner is never replaced because it is attached.
   # Severity: MEDIUM.
-  # Fix: on hello, check `Hermetic.info(peer).shared` is `:all` (or holds
+  # Fix: on hello, check `Tether.info(peer).shared` is `:all` (or holds
   # every message the runner must send); if not, treat it as an outdated
   # runner (turned_away + LocalRunner.outdated + close).
   #
-  # Since Hermetic's revision 5 there are no contracts to compare: a
+  # Since Tether's revision 5 there are no contracts to compare: a
   # message that changes shape moves `Loopyard.Wire.Shapes.versions/0`,
-  # and Hermetic refuses a runner that shares no version with this server
+  # and Tether refuses a runner that shares no version with this server
   # before it is let in. One that does share it is held to the server's
   # shapes: a message in another shape is not understood, and dropped.
   test "a runner whose messages have diverged is not attached", ctx do
     {:ok, peer} =
-      Hermetic.connect(
+      Tether.connect(
         transport: :local,
         path: RunnerLink.path(),
         secret: ctx.link[:token],
@@ -217,14 +217,14 @@ defmodule Loopyard.RunnerLinkReviewTest do
     on_exit(fn -> Process.exit(peer, :kill) end)
 
     eventually(
-      fn -> match?({:ok, %{dial_error: {:no_common_version, _, _}}}, Hermetic.info(peer)) end,
+      fn -> match?({:ok, %{dial_error: {:no_common_version, _, _}}}, Tether.info(peer)) end,
       "the runner refused for its version"
     )
 
-    assert {:error, :disconnected} = Hermetic.cast(peer, {:output, "p", 1, "x", 0})
+    assert {:error, :disconnected} = Tether.cast(peer, {:output, "p", 1, "x", 0})
 
     assert {:error, :disconnected} =
-             Hermetic.cast(peer, {:hello, ctx.machine.name, Wire.version(), [], %{}})
+             Tether.cast(peer, {:hello, ctx.machine.name, Wire.version(), [], %{}})
 
     Process.sleep(500)
 
@@ -241,13 +241,13 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # the version check above added, an outdated runner would still be heard.
   # Needs the secret, so it is a robustness gap, not a way in.
   # Severity: LOW.
-  # Fix: keep `attached?` in `peer.assigns` (Hermetic assigns, or a
+  # Fix: keep `attached?` in `peer.assigns` (Tether assigns, or a
   # process-dictionary flag in the inbox) and drop terms until hello attached.
   test "nothing from a runner that has not said hello is acted on", ctx do
     watch({RunnerLink, :deliver, 2})
     peer = dial(ctx)
-    assert :ok = Hermetic.cast(peer, {:vitals, %{"load" => 1}})
-    assert :ok = Hermetic.cast(peer, {:gone, "p"})
+    assert :ok = Tether.cast(peer, {:vitals, %{"load" => 1}})
+    assert :ok = Tether.cast(peer, {:gone, "p"})
     refute_receive {:called, ["local", _]}, 1_000
   end
 
@@ -255,7 +255,7 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # (each under `Attachments` @pdf_max of 20 MB, so both go inline, base64):
   # one stdin line of about 35 MB. The WebSocket takes it (frames up to
   # 96 MB; `Wire.from_mothership?` has no size limit on `data`); the
-  # contract caps `input`'s data at 32 MB, so the bridge's `Hermetic.cast`
+  # contract caps `input`'s data at 32 MB, so the bridge's `Tether.cast`
   # is refused and only logged, and `Machines.send_to/2` has already said
   # `:ok`.
   # Impact: the message never reaches Claude and nobody is told. It stays
@@ -302,7 +302,7 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # Scenario: the local token file is gone or empty while the machine
   # record still exists (a home restored from a backup without it, a
   # cleanup, a disk error mid-write). `RunnerLink.start_link/0` does
-  # `File.read!` and hands the result to Hermetic, which raises for a
+  # `File.read!` and hands the result to Tether, which raises for a
   # secret under 32 bytes. RunnerLink is a child of the application
   # supervisor, so the whole server fails to boot. Before, only the local
   # runner failed (it could not read --token-file) and the server ran.
@@ -358,7 +358,7 @@ defmodule Loopyard.RunnerLinkReviewTest do
 
   # Scenario: another client connects with the token while the runner is
   # attached (a second runner started by hand with --socket, or a second
-  # one launched while the first was thought gone). Hermetic replaces the
+  # one launched while the first was thought gone). Tether replaces the
   # older connection and tells it `:replaced`, after which that client
   # never dials again. `LoopyardRunner.Link` ignores `:replaced` (only
   # `:down` is handled): it keeps `up: true`, says it is up, and logs a
@@ -367,8 +367,8 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # (taking its agents' processes with it) does. Over the WebSocket the
   # replaced runner kept retrying and came back.
   # Severity: LOW.
-  # Fix: handle `{:hermetic, peer, :replaced}` in the runner's Link: mark it
-  # down, and dial again later (a fresh Hermetic.connect, with backoff), as
+  # Fix: handle `{:tether, peer, :replaced}` in the runner's Link: mark it
+  # down, and dial again later (a fresh Tether.connect, with backoff), as
   # the WebSocket path does.
   test "a runner whose connection was replaced comes back when the other goes", ctx do
     runner!(ctx)

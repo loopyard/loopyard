@@ -77,9 +77,9 @@ defmodule Loopyard.MixProject do
       {:relay, path: "packages/relay", override: true},
       # The runner's link on this machine (`Loopyard.RunnerLink`). Said here as
       # well as in runner/ so the relay's tests, which bring their own, use it.
-      {:hermetic,
-       git: "https://github.com/loopyard/hermetic.git",
-       ref: "9cee7be7549963fd3dc704eb5a105f225f1c47c6",
+      {:tether,
+       git: "https://github.com/loopyard/tether.git",
+       ref: "640315f201906c1a13162245c2b07025029d441d",
        override: true}
     ] ++ relay_for_tests()
   end

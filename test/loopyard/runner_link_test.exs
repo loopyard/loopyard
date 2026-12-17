@@ -1,6 +1,6 @@
 defmodule Loopyard.RunnerLinkTest do
   # The runner on Loopyard's own machine, linked through a Unix socket with
-  # Hermetic instead of the WebSocket: the real runner link, a real OS
+  # Tether instead of the WebSocket: the real runner link, a real OS
   # process, and only Claude a stand-in. One runner link per VM, so not
   # async.
   use ExUnit.Case, async: false
@@ -57,10 +57,10 @@ defmodule Loopyard.RunnerLinkTest do
   end
 
   test "the runner shows as linked over the socket" do
-    [{_id, peer}] = Hermetic.peers(RunnerLink.listener())
+    [{_id, peer}] = Tether.peers(RunnerLink.listener())
 
     assert {:ok, %{link: :local, status: :up, protocol: "loopyard.wire", version: 1}} =
-             Hermetic.info(peer)
+             Tether.info(peer)
   end
 
   test "a runner that can't prove the token is never attached", ctx do

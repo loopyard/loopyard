@@ -69,7 +69,7 @@ defmodule Loopyard.RunnerLinkRound8Test do
     end
   end
 
-  defp seat(ctx), do: Hermetic.Listener.whereis(RunnerLink.listener(), ctx.machine.id)
+  defp seat(ctx), do: Tether.Listener.whereis(RunnerLink.listener(), ctx.machine.id)
   defp runner_peer, do: :sys.get_state(LoopyardRunner.Link).peer
 
   # The runner attaches, a second runner takes its seat, the second goes,
@@ -101,14 +101,14 @@ defmodule Loopyard.RunnerLinkRound8Test do
     eventually(fn -> Machines.attached?(ctx.machine.id) end, "the machine attached again")
   end
 
-  # Scenario: `hello` is fixed for the life of a `Hermetic.connect`, so once
+  # Scenario: `hello` is fixed for the life of a `Tether.connect`, so once
   # a replaced runner has rejoined, every later reconnect of that same
   # connection still says `rejoin: true`. Its link then drops from its own
   # side while the server's end of it has not gone yet: the server's peer
   # is stuck (not reading, so the runner's write times out -
-  # `{:hermetic_send_failed, t, :timeout}` - or silent past `dead_after`).
-  # Hermetic handles exactly this: a run redialing over its own stale
-  # connection replaces it at once (`Hermetic.Listener.register/6`, "a run
+  # `{:tether_send_failed, t, :timeout}` - or silent past `dead_after`).
+  # Tether handles exactly this: a run redialing over its own stale
+  # connection replaces it at once (`Tether.Listener.register/6`, "a run
   # replacing its own stale connection ... isn't retired: it is the one
   # here"). But `RunnerLink`'s `authenticate:` refuses a `rejoin: true`
   # hello while `whereis` holds any peer for the machine, including the
@@ -125,21 +125,21 @@ defmodule Loopyard.RunnerLinkRound8Test do
   # Severity: LOW (needs a replacement first, then a stuck server peer).
   # Fix: refuse a rejoin only when the seat is held by another run: put a
   # per-run nonce in the hello (`run:`) and let a rejoin through when the
-  # holder's hello (`Hermetic.info(holder).hello`) has the same run; or,
+  # holder's hello (`Tether.info(holder).hello`) has the same run; or,
   # once the rejoin connection is up, replace it with a plain
-  # `Hermetic.connect` (no `rejoin:`).
+  # `Tether.connect` (no `rejoin:`).
   @tag timeout: 60_000
   test "a rejoined runner gets back in over its own stale connection", ctx do
     replaced_and_rejoined!(ctx)
 
     client = runner_peer()
     stale = seat(ctx)
-    assert {:ok, %{hello: %{rejoin: true}}} = Hermetic.info(stale)
+    assert {:ok, %{hello: %{rejoin: true}}} = Tether.info(stale)
 
     # The server's end is stuck; the runner's write to it times out.
     :sys.suspend(stale)
     on_exit(fn -> if Process.alive?(stale), do: :sys.resume(stale) end)
-    send(client, {:hermetic_send_failed, :sys.get_state(client).transport, :timeout})
+    send(client, {:tether_send_failed, :sys.get_state(client).transport, :timeout})
     eventually(fn -> link_status(client) == :down end, "the runner's link dropped")
 
     eventually(
@@ -155,7 +155,7 @@ defmodule Loopyard.RunnerLinkRound8Test do
   # `LocalRunner.outdated("local")` kills the runner in runner.pid - this
   # server's own, current runner, with every agent's process - not the one
   # that said hello. The outdated one is only closed (`GenServer.stop` on
-  # the server's peer), which its Hermetic client takes as an ordinary
+  # the server's peer), which its Tether client takes as an ordinary
   # drop and redials (backoff up to 10 s); nothing refuses it at
   # `authenticate:`, so each redial replaces the current runner's seat
   # and kills the current runner again.
@@ -167,10 +167,10 @@ defmodule Loopyard.RunnerLinkRound8Test do
   # Fix: refuse a turned-away client at `authenticate:` so it cannot take
   # the seat again.
   #
-  # Since Hermetic's revision 5 a build is told apart by what it says: the
+  # Since Tether's revision 5 a build is told apart by what it says: the
   # Wire version in its `hello` (turned away here once, then refused at
   # `authenticate:`), or `Loopyard.Wire.Shapes.versions/0` (refused by
-  # Hermetic before it is let in). Both are tried.
+  # Tether before it is let in). Both are tried.
   @tag timeout: 90_000
   test "a stray runner from another build does not keep killing the current local runner", ctx do
     # Not started in tests, so loaded here for the trace to take.
@@ -184,7 +184,7 @@ defmodule Loopyard.RunnerLinkRound8Test do
       RunnerLink.forget_turned_away()
 
       {:ok, stray} =
-        Hermetic.connect(
+        Tether.connect(
           transport: :local,
           path: RunnerLink.path(),
           secret: ctx.link[:token],
@@ -200,13 +200,13 @@ defmodule Loopyard.RunnerLinkRound8Test do
       on_exit(fn -> Process.exit(stray, :kill) end)
 
       # It says hello each time it is up, as `LoopyardRunner.Link` does.
-      ref = Hermetic.watch(stray)
-      hello = fn -> Hermetic.cast(stray, {:hello, ctx.machine.name, wire, [], %{}}) end
+      ref = Tether.watch(stray)
+      hello = fn -> Tether.cast(stray, {:hello, ctx.machine.name, wire, [], %{}}) end
       deadline = System.monotonic_time(:millisecond) + 25_000
 
       Stream.repeatedly(fn ->
         receive do
-          {:hermetic, ^ref, :up} -> hello.()
+          {:tether, ^ref, :up} -> hello.()
         after
           200 -> :ok
         end
