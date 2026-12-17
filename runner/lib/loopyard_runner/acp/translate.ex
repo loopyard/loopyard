@@ -180,7 +180,9 @@ defmodule LoopyardRunner.Acp.Translate do
     tool_id = call["toolCallId"]
     known = t.tools[tool_id] || %{}
     {name, input} = tool_shape(Map.merge(known[:raw] || %{}, call))
-    rid = "acp_#{id}"
+    # JSON-RPC IDs can repeat after a restart. Never let a stale approval
+    # from an earlier process address a new request in the same transcript.
+    rid = "acp_" <> Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
 
     request = %{
       "subtype" => "can_use_tool",

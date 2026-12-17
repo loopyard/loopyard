@@ -29,8 +29,8 @@ defmodule Loopyard.Agents.Server do
     Artifacts,
     AgentVersions,
     Claude,
-    Codex,
-    Installs,
+    Inference.Handoff,
+    Inference.Session,
     Machines,
     Store,
     Transcript,
@@ -166,6 +166,7 @@ defmodule Loopyard.Agents.Server do
       {r, t, m, model} =
         Enum.reduce(ops, {reader, transcript, meter, model}, fn
           {:meter, fields}, {r, t, m, model} -> {r, t, Map.merge(m, fields), model}
+          {:model, nil}, {r, t, _m, _was} -> {r, t, %{}, nil}
           {:model, model}, {r, t, m, _was} -> {r, t, m, model}
           op, {r, t, m, model} -> {r, Transcript.change(t, op), m, model}
         end)
@@ -366,12 +367,7 @@ defmodule Loopyard.Agents.Server do
             "at" => before.at
           })
 
-        state =
-          if is_binary(before.session) and is_binary(before.at),
-            do: save(state, %{state.agent | session_id: before.session, resume_at: before.at}),
-            # Before Claude had said anything: a new session, given the
-            # record of what is left (`rebuild_prompt/2`).
-            else: save(state, %{state.agent | session_id: nil, resume_at: nil})
+        state = save(state, Session.rewind(state.agent, kind(state), before))
 
         Loopyard.broadcast("agent:" <> state.id, {:agent_rewound, state.id})
         {:reply, :ok, publish(state, true)}
@@ -538,7 +534,7 @@ defmodule Loopyard.Agents.Server do
   def handle_cast({:runner, {:start_failed, proc, reason}}, %{proc: proc} = state) do
     state =
       record(
-        %{state | proc: nil, phase: :idle, move: nil},
+        %{retire_process(state) | move: nil},
         note("start_failed", %{"reason" => reason})
       )
 
@@ -600,7 +596,7 @@ defmodule Loopyard.Agents.Server do
 
   def handle_cast({:runner, {:exited, proc, seq, status, tail}}, %{proc: proc} = state) do
     send_runner(state, {:ack, proc, seq})
-    {:noreply, state |> exited(status, tail) |> drop_proposals(nil) |> publish()}
+    {:noreply, state |> exited(status, tail) |> publish()}
   end
 
   # Its Claude asks, through its Loopyard tools, what it may change or for
@@ -817,7 +813,7 @@ defmodule Loopyard.Agents.Server do
     state =
       %{state | wait: nil}
       |> record(note("wait_over", %{"until" => until, "how" => "resumed"}))
-      |> say(Claude.user(Claude.resume_prompt()), %{"ly" => "resume"})
+      |> say(Claude.user(Handoff.resume_prompt()), %{"ly" => "resume"})
 
     {:noreply, publish(state)}
   end
@@ -936,7 +932,15 @@ defmodule Loopyard.Agents.Server do
       )
 
   defp apply_op({:model, nil}, state),
-    do: %{state | model_now: nil, models: [], effort_now: nil, version_now: nil}
+    do: %{
+      state
+      | model_now: nil,
+        models: [],
+        effort_now: nil,
+        version_now: nil,
+        meter: %{},
+        requests: %{}
+    }
 
   defp apply_op({:model, model}, state), do: %{state | model_now: model}
 
@@ -1374,67 +1378,15 @@ defmodule Loopyard.Agents.Server do
     facts = Machines.facts(agent.machine_id)
     tools = {facts["mcp"], Agents.proc_id(agent)}
 
-    spec =
-      case kind(state) do
-        "codex" ->
-          Codex.start_spec(agent, token, facts["home"], facts["acp"], tools, files, state.trying)
-
-        "claude" ->
-          claude_program(
-            agent.machine_id,
-            facts,
-            state.trying,
-            Claude.start_spec(agent, token, facts["home"], tools, files)
-          )
-      end
+    adapter = Session.integrations(kind(state)).launch
+    spec = adapter.launch(agent, token, facts, tools, files, state.trying)
 
     case spec do
-      {:wait, why} ->
-        # The runner answers a start it cannot make with `start_failed`; this
-        # one is known here already. The agent starts by itself once the
-        # install is done (`Loopyard.Installs`).
+      {status, why} when status in [:wait, :error] ->
         GenServer.cast(self(), {:runner, {:start_failed, state.proc, why}})
-
-      nil ->
-        GenServer.cast(
-          self(),
-          {:runner,
-           {:start_failed, state.proc,
-            "This machine's Loopyard is too old to run Codex. Run its install line again."}}
-        )
 
       spec ->
         send_runner(state, {:start, state.proc, spec})
-    end
-  end
-
-  # Claude Code as the machine has it: the `claude` its updater keeps
-  # current, or the version agents are pinned at. Either is installed first
-  # where it is missing, and the start waits for that.
-  defp claude_program(machine_id, facts, version, spec) do
-    versions = get_in(facts, ["acp", "versions", "claude"]) || %{}
-    installs? = Installs.spec(facts, "claude") != nil
-    own_cmd? = Application.get_env(:loopyard, :claude_cmd) != nil
-
-    cond do
-      version && is_binary(versions[version]) ->
-        %{spec | cmd: versions[version]}
-
-      version && installs? ->
-        Installs.start(machine_id, "claude@" <> version)
-
-        {:wait,
-         "Fetching Claude Code #{version} on this machine first; the agent starts by itself when it is there."}
-
-      version == nil and not own_cmd? and facts["claude"] == nil and versions == %{} and
-          installs? ->
-        Installs.start(machine_id, "claude")
-
-        {:wait,
-         "Installing Claude Code on this machine first; the agent starts by itself when it is there."}
-
-      true ->
-        spec
     end
   end
 
@@ -1472,19 +1424,8 @@ defmodule Loopyard.Agents.Server do
   defp current_version(state) do
     facts = Machines.facts(state.agent.machine_id)
 
-    case kind(state) do
-      "claude" ->
-        with v when is_binary(v) <- facts["claude"],
-             [version] <- Regex.run(~r/\d+\.\d+\.\d+/, v),
-             do: version,
-             else: (_ -> nil)
-
-      "codex" ->
-        case Map.keys(get_in(facts, ["acp", "versions", "codex-acp"]) || %{}) do
-          [] -> nil
-          vs -> Enum.max(vs, &(LoopyardRunner.Tools.compare(&1, &2) != :lt))
-        end
-    end
+    adapter = Session.integrations(kind(state)).launch
+    adapter.current_version(facts)
   end
 
   # It did not come up. If the version is what changed, agents go back to
@@ -1529,6 +1470,21 @@ defmodule Loopyard.Agents.Server do
     state
   end
 
+  # A disconnected runner may return with the same process. Only a confirmed
+  # exit retires the outstanding requests and proposals owned by it.
+  defp retire_process(state) do
+    %{
+      state
+      | proc: nil,
+        os_pid: nil,
+        phase: :idle,
+        stopping: nil,
+        ack: cancel(state.ack),
+        proposals: %{},
+        requests: %{}
+    }
+  end
+
   defp exited(state, status, tail) do
     why =
       cond do
@@ -1545,7 +1501,7 @@ defmodule Loopyard.Agents.Server do
         tail =~ ~r/No conversation found/i
 
     never_up? = why == "unexpected" and state.phase == :starting and not lost_session?
-    state = %{state | proc: nil, os_pid: nil, phase: :idle, stopping: nil, ack: cancel(state.ack)}
+    state = retire_process(state)
     rolled = never_up? && roll_back(%{state | move: nil}, status, tail)
 
     cond do
@@ -1582,15 +1538,7 @@ defmodule Loopyard.Agents.Server do
   defp gone(%{move: %{stage: :stopping}} = state), do: exited(state, -1, "")
 
   defp gone(state) do
-    state = %{
-      state
-      | proc: nil,
-        os_pid: nil,
-        phase: :idle,
-        stopping: nil,
-        move: nil,
-        ack: cancel(state.ack)
-    }
+    state = %{retire_process(state) | move: nil}
 
     state |> record(note("gone", %{})) |> keep_active_at()
   end
@@ -1601,7 +1549,7 @@ defmodule Loopyard.Agents.Server do
   defp rebuild_prompt(state, true) do
     if Enum.any?(Transcript.list(state.transcript), &(&1.kind == :text)),
       do:
-        say(state, Claude.user(Claude.rebuild_prompt(Transcript.record(state.transcript))), %{
+        say(state, Claude.user(Handoff.rebuild_prompt(Transcript.record(state.transcript))), %{
           "ly" => "rebuild"
         }),
       else: state
@@ -1654,7 +1602,7 @@ defmodule Loopyard.Agents.Server do
     do:
       state
       |> timed(%{state.move | stage: :draining}, @drain_ms)
-      |> say(Claude.user(Claude.drain_prompt()), %{"ly" => "drain"})
+      |> say(Claude.user(Handoff.drain_prompt()), %{"ly" => "drain"})
 
   defp stop_for_move(state) do
     send_runner(state, {:stop, state.proc})
@@ -1684,7 +1632,7 @@ defmodule Loopyard.Agents.Server do
     detail =
       cond do
         not restart? -> "Nothing was running."
-        move.drained -> "Claude left a note first."
+        move.drained -> "The agent left a note first."
         move.mid_turn -> "Stopped as it was; no note."
         true -> "It was between turns."
       end
@@ -1699,13 +1647,7 @@ defmodule Loopyard.Agents.Server do
         do: "",
         else: " Stopped in the background: #{Enum.join(move.background, "; ")}."
 
-    # Claude's session means nothing to Codex, nor its model: moved from one
-    # to the other, the agent starts a session of its new kind, handed
-    # Loopyard's record of the conversation (`rebuild_prompt/2`).
-    agent =
-      if Accounts.codex?(Accounts.get(from)) == Accounts.codex?(Accounts.get(move.to)),
-        do: %{state.agent | account_id: move.to},
-        else: %{state.agent | account_id: move.to, session_id: nil, resume_at: nil, model: nil}
+    agent = Session.move(state.agent, move.to)
 
     state =
       state
@@ -1743,7 +1685,7 @@ defmodule Loopyard.Agents.Server do
       do:
         say(
           state,
-          Claude.user(Claude.continue_prompt(how, move.interrupted, move.background)),
+          Claude.user(Handoff.continue_prompt(how, move.interrupted, move.background)),
           %{"ly" => "continue"}
         ),
       else: state

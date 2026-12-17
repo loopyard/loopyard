@@ -327,12 +327,12 @@ defmodule Loopyard.Claude.Reader do
 
   defp sent(r, m, entry), do: {fly(r, entry, nil, m), []}
 
-  defp ly("drain"), do: "Asked Claude for a note of where it is, before moving."
-  defp ly("continue"), do: "Asked Claude to continue."
-  defp ly("resume"), do: "The limit reset. Asked Claude to go on."
-  defp ly("rebuild"), do: "Gave Claude the record of this conversation to continue from."
-  defp ly("rewound"), do: "Told Claude about the rewind, and what was changed after it."
-  defp ly("health"), do: "Told Claude how its machine and account are doing."
+  defp ly("drain"), do: "Asked the agent for a note of where it is, before moving."
+  defp ly("continue"), do: "Asked the agent to continue."
+  defp ly("resume"), do: "The limit reset. Asked the agent to go on."
+  defp ly("rebuild"), do: "Gave the agent the record of this conversation to continue from."
+  defp ly("rewound"), do: "Told the agent about the rewind, and what was changed after it."
+  defp ly("health"), do: "Told the agent how its machine and account are doing."
   defp ly(_), do: "Loopyard sent a message."
 
   # --- what Claude printed ---
@@ -896,7 +896,7 @@ defmodule Loopyard.Claude.Reader do
              note_item(
                "n:#{entry["n"]}",
                :error,
-               "Claude stopped unexpectedly (exit #{entry["status"]}).",
+               "The agent stopped unexpectedly (exit #{entry["status"]}).",
                blank(entry["tail"]),
                entry
              )}
@@ -915,7 +915,7 @@ defmodule Loopyard.Claude.Reader do
          note_item(
            "n:#{entry["n"]}",
            :info,
-           "Claude was no longer running on the machine. The next message starts it again.",
+           "The agent was no longer running on the machine. The next message starts it again.",
            nil,
            entry
          )}

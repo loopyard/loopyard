@@ -10,7 +10,9 @@ defmodule Loopyard.Claude do
   documentation, so treat them as version-dependent.
   """
 
-  alias Loopyard.Agent
+  @behaviour Loopyard.Inference.Launcher
+
+  alias Loopyard.{Agent, Installs}
 
   # Handing something to another session (SendMessage) always stops for the
   # person: it shows them what goes and to whom, and nothing is sent until
@@ -347,69 +349,47 @@ defmodule Loopyard.Claude do
   @doc "One line for the process's stdin."
   def line(message), do: Jason.encode!(message)
 
-  # --- prompts Loopyard itself sends around an account move ---
-
-  def drain_prompt do
-    "Loopyard: this conversation is about to continue on a different Claude account. " <>
-      "Do not start anything new. In a few lines, note what you were doing, what is finished, " <>
-      "and the exact next step, so the work can be picked up from this note."
+  @impl true
+  def launch(agent, token, facts, tools, files, version) do
+    spec = start_spec(agent, token, facts["home"], tools, files)
+    claude_program(agent.machine_id, facts, version, spec)
   end
 
-  @doc "What Claude is told when the limit it waited for has reset."
-  def resume_prompt,
-    do:
-      "Loopyard: your plan's limit has reset, so this conversation can go on now. " <>
-        "Carry on from where you stopped."
+  # Claude Code as the machine has it: the `claude` its updater keeps
+  # current, or the version agents are pinned at. Either is installed first
+  # where it is missing, and the start waits for that.
+  defp claude_program(machine_id, facts, version, spec) do
+    versions = get_in(facts, ["acp", "versions", "claude"]) || %{}
+    installs? = Installs.spec(facts, "claude") != nil
+    own_cmd? = Application.get_env(:loopyard, :claude_cmd) != nil
 
-  @doc """
-  What Claude is told once it is running on the other account. `how` is how the
-  move found it: `:drained` (it left a note), `:cut` (stopped mid-turn, no
-  note), `:refused` (its last turn was refused at the old account's limit) or
-  `:between` (between turns, with work still going in the background).
-  """
-  def continue_prompt(how, interrupted, background) do
-    cut =
-      case interrupted do
-        [] ->
-          ""
+    cond do
+      version && is_binary(versions[version]) ->
+        %{spec | cmd: versions[version]}
 
-        names ->
-          " These were running when it stopped and may be half done: #{Enum.join(names, ", ")}."
-      end
+      version && installs? ->
+        Installs.start(machine_id, "claude@" <> version)
 
-    lost =
-      case background do
-        [] ->
-          ""
+        {:wait,
+         "Fetching Claude Code #{version} on this machine first; the agent starts by itself when it is there."}
 
-        names ->
-          " These were running in the background and were stopped before they finished: " <>
-            Enum.join(names, "; ") <> ". Start them again if the work still needs them."
-      end
+      version == nil and not own_cmd? and facts["claude"] == nil and versions == %{} and
+          installs? ->
+        Installs.start(machine_id, "claude")
 
-    case how do
-      :drained ->
-        "Loopyard: you are now on a different Claude account; nothing else changed." <>
-          cut <> lost <> " Continue from your note above."
+        {:wait,
+         "Installing Claude Code on this machine first; the agent starts by itself when it is there."}
 
-      :cut ->
-        "Loopyard: this conversation was stopped part-way and is now on a different Claude account." <>
-          cut <> lost <> " Check the state of the work first, then continue."
-
-      :refused ->
-        "Loopyard: your last turn was refused because the account had reached its plan limit. " <>
-          "This conversation is now on a different Claude account with room." <>
-          lost <> " Answer the last message now, as you would have."
-
-      :between ->
-        "Loopyard: this conversation is now on a different Claude account. It was between turns." <>
-          lost <> " Then carry on with what you were waiting for."
+      true ->
+        spec
     end
   end
 
-  def rebuild_prompt(record) do
-    "Loopyard: the earlier session could not be resumed directly, so this is a new session. " <>
-      "What follows is Loopyard's record of the conversation so far. Read it, check the state of " <>
-      "the work in this folder, and continue from where it left off.\n\n" <> record
+  @impl true
+  def current_version(facts) do
+    with v when is_binary(v) <- facts["claude"],
+         [version] <- Regex.run(~r/\d+\.\d+\.\d+/, v),
+         do: version,
+         else: (_ -> nil)
   end
 end

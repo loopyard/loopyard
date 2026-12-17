@@ -620,8 +620,8 @@ defmodule Loopyard.AgentsTest do
       # No note was asked for: it was between turns, and all it knew is in the
       # conversation. It is told what the move stopped.
       texts = Enum.map(notes(agent.id), & &1.text)
-      assert "Asked Claude to continue." in texts
-      refute "Asked Claude for a note of where it is, before moving." in texts
+      assert "Asked the agent to continue." in texts
+      refute "Asked the agent for a note of where it is, before moving." in texts
 
       assert Enum.any?(
                notes(agent.id),
@@ -629,7 +629,7 @@ defmodule Loopyard.AgentsTest do
                    &1.detail =~ "Stopped in the background: sleep 600")
              )
 
-      assert Loopyard.Claude.continue_prompt(:between, [], ["sleep 600"]) =~
+      assert Loopyard.Inference.Handoff.continue_prompt(:between, [], ["sleep 600"]) =~
                "stopped before they finished: sleep 600"
     end
 
@@ -663,8 +663,8 @@ defmodule Loopyard.AgentsTest do
       assert Agents.get(agent.id).incarnation == 2
 
       texts = Enum.map(notes(agent.id), & &1.text)
-      assert "Asked Claude for a note of where it is, before moving." in texts
-      assert "Asked Claude to continue." in texts
+      assert "Asked the agent for a note of where it is, before moving." in texts
+      assert "Asked the agent to continue." in texts
       assert Enum.any?(notes(agent.id), &(&1[:to] == ctx.b.id and &1.detail =~ "left a note"))
       # The person's own messages are untouched by Loopyard's.
       assert ["slow build"] == Enum.map(items(agent.id, :user), & &1.text)
@@ -720,7 +720,7 @@ defmodule Loopyard.AgentsTest do
         "Claude continuing on the other account"
       )
 
-      refute "Asked Claude for a note of where it is, before moving." in Enum.map(
+      refute "Asked the agent for a note of where it is, before moving." in Enum.map(
                notes(agent.id),
                & &1.text
              )
@@ -732,6 +732,48 @@ defmodule Loopyard.AgentsTest do
     end
   end
 
+  test "a lost process retires its outstanding proposal", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+    proc = Agents.proc_id(Agents.get(agent.id))
+    request = %{"kind" => "confirm", "what" => "Publish a draft"}
+    Agents.from_runner(agent.machine_id, {:propose, proc, "old", request})
+    assert [%{ref: "old"}] = Agents.summary(agent.id).proposals
+
+    Agents.from_runner(agent.machine_id, {:gone, proc})
+    assert Agents.summary(agent.id).proposals == []
+    assert {:error, _} = Agents.decide(agent.id, "old", true)
+  end
+
+  test "moving across providers clears live settings even after replay", ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "remember this")
+    eventually(fn -> Agents.view(agent.id).meter[:context] == 20_000 end)
+    ready(agent.id)
+    :ok = Agents.stop(agent.id)
+    eventually(fn -> phase(agent.id) == :idle end)
+    :ok = Agents.set_effort(agent.id, "high")
+    :ok = Agents.set_model(agent.id, "opus")
+    :ok = Agents.move(agent.id, codex.id)
+    assert %{session_id: nil, model: nil, effort: nil} = Agents.get(agent.id)
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    Process.exit(pid, :kill)
+
+    eventually(fn ->
+      match?([{new, _}] when new != pid, Registry.lookup(Loopyard.Agents.Registry, agent.id))
+    end)
+
+    assert Agents.view(agent.id).meter == %{}
+    assert answers(agent.id, "echo:") != []
+    :ok = Agents.set_effort(agent.id, "xhigh")
+    :ok = Agents.set_model(agent.id, "gpt-test")
+    :ok = Agents.move(agent.id, ctx.a.id)
+    assert %{session_id: nil, model: nil, effort: nil} = Agents.get(agent.id)
+  end
+
   test "a Codex session id on the first line still gets the previous conversation", ctx do
     {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
     on_exit(fn -> Accounts.remove(codex.id) end)
@@ -739,6 +781,10 @@ defmodule Loopyard.AgentsTest do
     :ok = Agents.send_message(agent.id, "remember this")
     eventually(fn -> answers(agent.id, "echo:") != [] end)
     ready(agent.id)
+
+    eventually(fn -> Agents.view(agent.id).meter[:context] == 20_000 end)
+    :ok = Agents.set_effort(agent.id, "high")
+    assert Agents.get(agent.id).effort == "high"
 
     # A bridge that answers the initial request with the new session id.
     script = ~S"""
@@ -752,6 +798,8 @@ defmodule Loopyard.AgentsTest do
     eventually(fn -> Machines.facts(ctx.machine.id)["acp"] == bridge end)
     :ok = Agents.move(agent.id, codex.id)
     eventually(fn -> session(agent.id) == "new-codex" end)
+    assert Agents.get(agent.id).effort == nil
+    assert Agents.view(agent.id).meter == %{}
 
     eventually(fn ->
       Enum.any?(Loopyard.Agents.Log.read(agent.id), fn row ->
@@ -779,7 +827,7 @@ defmodule Loopyard.AgentsTest do
 
     assert Enum.any?(
              items(agent.id, :user) ++ notes(agent.id),
-             &(&1[:text] == "Asked Claude to continue.")
+             &(&1[:text] == "Asked the agent to continue.")
            )
   end
 
@@ -841,7 +889,11 @@ defmodule Loopyard.AgentsTest do
         "Claude answering the turn it was refused"
       )
 
-      assert Enum.any?(notes(agent.id), &(&1.text == "The limit reset. Asked Claude to go on."))
+      assert Enum.any?(
+               notes(agent.id),
+               &(&1.text == "The limit reset. Asked the agent to go on.")
+             )
+
       assert Agents.status(Agents.get(agent.id)).resumes_in == nil
     end
 
@@ -876,7 +928,7 @@ defmodule Loopyard.AgentsTest do
 
       Process.sleep(2_500)
       assert answers(agent.id, "echo: ") == []
-      refute Enum.any?(notes(agent.id), &(&1.text =~ "Asked Claude to go on"))
+      refute Enum.any?(notes(agent.id), &(&1.text =~ "Asked the agent to go on"))
     end
 
     test "long past, read back from the record, is not gone on with", ctx do
@@ -942,7 +994,7 @@ defmodule Loopyard.AgentsTest do
     assert "sess-" <> _ = session(agent.id)
     texts = Enum.map(notes(agent.id), & &1.text)
     assert Enum.any?(texts, &(&1 =~ "could not be resumed"))
-    assert "Gave Claude the record of this conversation to continue from." in texts
+    assert "Gave the agent the record of this conversation to continue from." in texts
     assert ["first thing", "second thing"] == Enum.map(items(agent.id, :user), & &1.text)
   end
 

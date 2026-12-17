@@ -1339,7 +1339,13 @@ defmodule LoopyardWeb.PagesTest do
 
     # The menu lists the agents here, never the one sending it.
     [rid] = for %{kind: :permission, request_id: rid} <- Agents.view(agent.id).items, do: rid
-    assert has_element?(view, "#to-menu-#{rid} [role=menuitemradio], #to-menu-#{rid} button", "Design")
+
+    assert has_element?(
+             view,
+             "#to-menu-#{rid} [role=menuitemradio], #to-menu-#{rid} button",
+             "Design"
+           )
+
     refute has_element?(view, "#to-menu-#{rid}", "Remote")
 
     render_hook(view, "readdress", %{"id" => rid, "to" => Loopyard.Claude.session_name(other)})
@@ -1535,7 +1541,7 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "session fork-of-#{rewound.session_id}-at-#{rewound.resume_at}")
 
     # Claude is told, with that message, that the conversation was rewound.
-    shows(view, "Told Claude about the rewind")
+    shows(view, "Told the agent about the rewind")
 
     # Once the fork has started it is the session, resumed from its end.
     eventually(fn -> Agents.get(agent.id).resume_at == nil end, "the fork taking over")

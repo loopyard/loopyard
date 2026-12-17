@@ -12,6 +12,8 @@ defmodule Loopyard.Codex do
   keeps fresh.
   """
 
+  @behaviour Loopyard.Inference.Launcher
+
   alias Loopyard.{Agent, Claude}
 
   @agent "codex-acp"
@@ -83,4 +85,18 @@ defmodule Loopyard.Codex do
   end
 
   defp mcp_servers(_), do: []
+
+  @impl true
+  def launch(agent, token, facts, tools, files, version) do
+    start_spec(agent, token, facts["home"], facts["acp"], tools, files, version) ||
+      {:error, "This machine's Loopyard is too old to run Codex. Run its install line again."}
+  end
+
+  @impl true
+  def current_version(facts) do
+    case Map.keys(get_in(facts, ["acp", "versions", "codex-acp"]) || %{}) do
+      [] -> nil
+      vs -> Enum.max(vs, &(LoopyardRunner.Tools.compare(&1, &2) != :lt))
+    end
+  end
 end

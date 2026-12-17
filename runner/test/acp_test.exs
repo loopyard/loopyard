@@ -308,6 +308,18 @@ defmodule LoopyardRunner.AcpTest do
       }
     }
 
+    # Another bridge gets the same wire ID. Only its own approval is valid.
+    {other, _, session, _} = started()
+    {other, _} = Translate.from_agent(other, session)
+    {other, requests} = Translate.from_agent(other, ask)
+    [%{"request_id" => fresh}] = to_loopyard(requests)
+    refute fresh == rid
+    stale = put_in(deny, ["response", "response", "behavior"], "allow")
+    assert {^other, []} = Translate.from_loopyard(other, stale)
+
+    assert {_, [{:agent, %{"id" => 7}}]} =
+             Translate.from_loopyard(other, put_in(deny, ["response", "request_id"], fresh))
+
     {_t, [{:agent, reply}]} = Translate.from_loopyard(t, deny)
 
     assert reply == %{
