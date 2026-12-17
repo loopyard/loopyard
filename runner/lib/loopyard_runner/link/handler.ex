@@ -1,12 +1,12 @@
 defmodule LoopyardRunner.Link.Handler do
   @moduledoc """
-  Every message a mothership sends over Hermetic, checked against its shape
+  Every message a mothership sends over Tether, checked against its shape
   (`Loopyard.Wire.Shapes`) and handed to `LoopyardRunner.Link` as its
   `Loopyard.Wire` term. A message no clause matches is not understood, and
-  Hermetic drops it; one whose strings or items are not what they should be
+  Tether drops it; one whose strings or items are not what they should be
   is dropped here.
   """
-  @behaviour Hermetic.Handler
+  @behaviour Tether.Handler
 
   import Loopyard.Wire.Shapes
 

@@ -74,7 +74,7 @@ defmodule Loopyard.RunnerLinkRound7Test do
   # checks only that the runner can send `started start_failed output
   # taken exited gone` (`@needed`), so the hello is welcomed and the
   # machine attached. Every `start` the server sends then goes through the
-  # bridge's `Hermetic.cast`, is `{:error, :not_shared}`, and is only
+  # bridge's `Tether.cast`, is `{:error, :not_shared}`, and is only
   # logged; `Machines.send_to/2` has already said `:ok`.
   # Impact: the machine shows online; every agent started on it sits in
   # "starting" forever with no error (input/stop/resume diverging: messages
@@ -88,14 +88,14 @@ defmodule Loopyard.RunnerLinkRound7Test do
   # `shared: :all` (the local runner is always built from the same
   # Loopyard as this server; any divergence means it is outdated).
   #
-  # Since Hermetic's revision 5 there is no contract to compare: a change
+  # Since Tether's revision 5 there is no contract to compare: a change
   # to a message's shape moves `Loopyard.Wire.Shapes.versions/0`, and a
   # runner that shares no version with this server is refused before it
   # is let in, so the server never holds a connection to it to send on.
 
   test "a runner that cannot be sent start is not attached", ctx do
     {:ok, peer} =
-      Hermetic.connect(
+      Tether.connect(
         transport: :local,
         path: RunnerLink.path(),
         secret: ctx.link[:token],
@@ -108,22 +108,22 @@ defmodule Loopyard.RunnerLinkRound7Test do
       )
 
     Process.unlink(peer)
-    ref = Hermetic.watch(peer)
+    ref = Tether.watch(peer)
     on_exit(fn -> Process.exit(peer, :kill) end)
 
     eventually(
-      fn -> match?({:ok, %{dial_error: {:no_common_version, _, _}}}, Hermetic.info(peer)) end,
+      fn -> match?({:ok, %{dial_error: {:no_common_version, _, _}}}, Tether.info(peer)) end,
       "the runner refused for its version"
     )
 
-    refute_received {:hermetic, ^ref, :up}
+    refute_received {:tether, ^ref, :up}
 
     # The server holds no connection to it to send start on, and it can
     # say nothing to the server.
-    assert Hermetic.peers(RunnerLink.listener()) == []
+    assert Tether.peers(RunnerLink.listener()) == []
 
     assert {:error, :disconnected} =
-             Hermetic.cast(peer, {:hello, ctx.machine.name, Wire.version(), [], %{}})
+             Tether.cast(peer, {:hello, ctx.machine.name, Wire.version(), [], %{}})
 
     Process.sleep(500)
 
@@ -133,12 +133,12 @@ defmodule Loopyard.RunnerLinkRound7Test do
 
   # Scenario: two current runners hold this machine's token and dial the
   # socket (a runner started by hand with --socket while LocalRunner's is
-  # up, or one LocalRunner lost track of when runner.pid went). Hermetic
+  # up, or one LocalRunner lost track of when runner.pid went). Tether
   # gives the newer one the seat and tells the older `:replaced`. Since
   # a623eef6 the replaced runner waits 10 s and dials afresh with a new
-  # Hermetic instance, so it is not "a run already replaced" and takes the
+  # Tether instance, so it is not "a run already replaced" and takes the
   # seat back; the other is told `:replaced`, waits 10 s, and does the
-  # same. Hermetic's own comment on `:replaced` ("fighting it back would
+  # same. Tether's own comment on `:replaced` ("fighting it back would
   # only swap them forever") is what now happens.
   # Impact: the machine flips between two runners every 10 s for as long
   # as both live. Each flip is a `Machines.attach` and
@@ -153,7 +153,7 @@ defmodule Loopyard.RunnerLinkRound7Test do
   # Severity: LOW (needs a second runner with the token).
   # Fix: a redial after `:replaced` should only take an empty seat: dial
   # with a hello flag the server's `authenticate:` refuses while another
-  # peer for the id is up (`Hermetic.whereis/2`), keep retrying slowly
+  # peer for the id is up (`Tether.whereis/2`), keep retrying slowly
   # until it is free; or have the replaced runner stop dialing and leave
   # it to LocalRunner, which knows which runner is its own.
 

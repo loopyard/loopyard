@@ -1,5 +1,5 @@
 defmodule LoopyardRunner.Link.HandlerTest do
-  # What the runner takes over Hermetic from a mothership: every message of
+  # What the runner takes over Tether from a mothership: every message of
   # `Loopyard.Wire`'s, in the shapes `Loopyard.Wire.Shapes` gives them, and
   # nothing bigger, longer, out of range or not UTF-8 where text is meant.
   use ExUnit.Case, async: true
@@ -11,7 +11,7 @@ defmodule LoopyardRunner.Link.HandlerTest do
   @bad_utf8 <<0xC3>>
 
   # Taken: handed to `LoopyardRunner.Link` (not running here, so the cast
-  # goes nowhere). Not understood: no clause matched, so Hermetic drops it.
+  # goes nowhere). Not understood: no clause matched, so Tether drops it.
   defp taken?(message) do
     Handler.handle_cast(message, @peer) == :ok
   rescue

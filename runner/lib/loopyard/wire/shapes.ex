@@ -1,6 +1,6 @@
 defmodule Loopyard.Wire.Shapes do
   @moduledoc """
-  `Loopyard.Wire` over Hermetic: the protocol both ends name, and the shape
+  `Loopyard.Wire` over Tether: the protocol both ends name, and the shape
   of every field, for the handlers on each side (`Loopyard.RunnerLink` takes
   what a runner sends, `LoopyardRunner.Link.Handler` what a mothership
   sends).
@@ -9,7 +9,7 @@ defmodule Loopyard.Wire.Shapes do
   message is the `Loopyard.Wire` term itself, so what acts on one doesn't
   know which link it came over.
 
-  Hermetic checks only that a message is plain data within a frame. Every
+  Tether checks only that a message is plain data within a frame. Every
   other check is here: each handler has one clause per message, with these
   guards for each field's type, size and range, and the few checks no guard
   can make (valid UTF-8, the items of a list or map, free-form plain data)
@@ -20,11 +20,11 @@ defmodule Loopyard.Wire.Shapes do
   that in moments.
 
   Changing what a message means, or its shape, moves `versions/0` on both
-  sides: Hermetic compares the numbers, not the shapes, and a runner that
+  sides: Tether compares the numbers, not the shapes, and a runner that
   shares no number with the server is refused before it is let in.
   """
 
-  @doc "The name both ends give Hermetic as `protocol:`."
+  @doc "The name both ends give Tether as `protocol:`."
   def protocol, do: "loopyard.wire"
 
   @doc "The versions of this protocol both ends speak (`versions:`)."

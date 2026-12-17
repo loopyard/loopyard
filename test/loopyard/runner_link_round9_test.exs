@@ -15,7 +15,7 @@ defmodule Loopyard.RunnerLinkRound9Test do
 
   # A runner's handler that takes what the server sends and does nothing.
   defmodule Handler do
-    @behaviour Hermetic.Handler
+    @behaviour Tether.Handler
     @impl true
     def handle_cast(_message, _peer), do: :ok
   end
@@ -35,11 +35,11 @@ defmodule Loopyard.RunnerLinkRound9Test do
     {:ok, machine: machine, token: File.read!(Machines.local_token_file())}
   end
 
-  # A Hermetic client as `LoopyardRunner.Link.dial/2` makes one: this
+  # A Tether client as `LoopyardRunner.Link.dial/2` makes one: this
   # machine, a run, and `rejoin: true` after being replaced.
   defp client(ctx, hello, backoff \\ {500, 10_000}) do
     {:ok, peer} =
-      Hermetic.connect(
+      Tether.connect(
         transport: :local,
         path: RunnerLink.path(),
         secret: ctx.token,
@@ -56,18 +56,18 @@ defmodule Loopyard.RunnerLinkRound9Test do
     peer
   end
 
-  defp seat(ctx), do: Hermetic.Listener.whereis(RunnerLink.listener(), ctx.machine.id)
+  defp seat(ctx), do: Tether.Listener.whereis(RunnerLink.listener(), ctx.machine.id)
 
   # Scenario: `let_in/2` records the run as seated (`seat/2`) in
-  # `authenticate:`, before Hermetic registers the peer, and the record is
+  # `authenticate:`, before Tether registers the peer, and the record is
   # kept even when registration then refuses it. Runner X (run "x") holds
   # the seat; its link drops from its own side while the server's end of
-  # it is stuck (the round 8 stale-connection case). Before X's Hermetic
+  # it is stuck (the round 8 stale-connection case). Before X's Tether
   # client redials, runner Y (run "y", a fresh start) comes in and takes
-  # the seat: Hermetic retires X's connection (`instance`) and sends
+  # the seat: Tether retires X's connection (`instance`) and sends
   # :replaced to the stuck server peer, which X never hears. X's client
   # now redials with its old instance: `authenticate:` passes and records
-  # "x" as seated, then `Hermetic.Listener` refuses the registration
+  # "x" as seated, then `Tether.Listener` refuses the registration
   # (`{:error, :replaced}`, a retired instance). Y holds the seat, but the
   # record says X. X is told :replaced, waits 10 s and dials with
   # `rejoin: true`: the seat is taken, but `run == seated(id)`, so it is
@@ -80,9 +80,9 @@ defmodule Loopyard.RunnerLinkRound9Test do
   # (possibly the one being retired) and the newer one sits locked out.
   # Severity: LOW (needs a stale server peer at the moment another runner
   # takes over; the same window round 8 fixed for the rejoin itself).
-  # Fix: record the seat only once Hermetic has registered the peer
+  # Fix: record the seat only once Tether has registered the peer
   # (e.g. on `:up` in the router, or compare against the holder's own
-  # hello: `Hermetic.info(whereis(id)).hello[:run]` instead of a separate
+  # hello: `Tether.info(whereis(id)).hello[:run]` instead of a separate
   # record), so the record cannot disagree with who is in the seat.
   @tag timeout: 60_000
   test "a run refused at registration is not then recorded as holding the seat", ctx do
@@ -93,7 +93,7 @@ defmodule Loopyard.RunnerLinkRound9Test do
     # The server's end of X is stuck; X's write to it times out.
     :sys.suspend(stale)
     on_exit(fn -> if Process.alive?(stale), do: :sys.resume(stale) end)
-    send(x, {:hermetic_send_failed, :sys.get_state(x).transport, :timeout})
+    send(x, {:tether_send_failed, :sys.get_state(x).transport, :timeout})
     eventually(fn -> link_status(x) == :down end, "x's link dropped")
 
     # Y takes the seat before X redials (X waits 1.5 to 3 s).
