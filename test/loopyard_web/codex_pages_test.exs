@@ -59,6 +59,28 @@ defmodule LoopyardWeb.CodexPagesTest do
     refute has_element?(again, "#codex-key")
   end
 
+  test "the account sheet moves a Claude agent to a ChatGPT sign-in", %{conn: conn} = ctx do
+    auth = Jason.encode!(%{"tokens" => %{"refresh_token" => "test-refresh-token"}})
+    {:ok, codex} = Accounts.add_codex("Codex", auth)
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    agent = agent(ctx)
+    {:ok, sheet, _} = live(conn, "/agents/#{agent.id}/account")
+    choice = ~s|[data-account-choice="#{codex.id}"]|
+    refute sheet |> element(choice) |> render_click() =~ "no working sign-in"
+    eventually(fn -> Agents.get(agent.id).account_id == codex.id end)
+    eventually(fn -> has_element?(sheet, choice <> "[aria-checked=true]") end)
+  end
+
+  test "an agent can move to a Codex API key and back to Claude", ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    agent = agent(ctx)
+    assert :ok = Agents.move(agent.id, codex.id)
+    eventually(fn -> Agents.get(agent.id).account_id == codex.id end)
+    assert :ok = Agents.move(agent.id, ctx.a.id)
+    eventually(fn -> Agents.get(agent.id).account_id == ctx.a.id end)
+  end
+
   test "OpenAI's models are said as people say them" do
     assert LoopyardWeb.UI.Words.model_name("gpt-6.3-astra") == "GPT-6.3 Astra"
     assert LoopyardWeb.UI.Words.model_name("claude-sonnet-5-5") == "Sonnet 5.5"

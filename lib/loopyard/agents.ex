@@ -294,17 +294,11 @@ defmodule Loopyard.Agents do
   running); `:now` stops it as it is.
   """
   def move(id, account_id, mode \\ :drain) when mode in [:drain, :now] do
-    # An account whose token cannot be one (a sign-in code kept by mistake)
-    # would only answer every turn with a refusal.
-    account = Loopyard.Accounts.get(account_id)
-
-    case account && !Loopyard.Accounts.refused?(account) && Loopyard.Accounts.token(account_id) do
-      {:ok, "sk-ant-" <> _} ->
-        call(id, {:move, account_id, mode})
-
-      _ ->
-        {:error,
-         "That account has no working sign-in. Sign in again or paste a token on its page first."}
+    if Accounts.signed_in?(Accounts.get(account_id)) do
+      call(id, {:move, account_id, mode})
+    else
+      {:error,
+       "That account has no working sign-in. Sign in again or paste a token on its page first."}
     end
   end
 

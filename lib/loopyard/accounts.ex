@@ -211,6 +211,20 @@ defmodule Loopyard.Accounts do
     :ok
   end
 
+  @doc "Whether the destination of a move has a plausible, non-refused sign-in."
+  def signed_in?(%Account{} = account) do
+    with false <- refused?(account),
+         {:ok, credential} <- token(account.id) do
+      if codex?(account),
+        do: match?({:ok, _, _}, codex_credential(credential)),
+        else: String.starts_with?(credential, "sk-ant-")
+    else
+      _ -> false
+    end
+  end
+
+  def signed_in?(nil), do: false
+
   @doc "The token for an account, for the environment of a process about to start."
   def token(id) do
     with true <- Loopyard.id?(id),
