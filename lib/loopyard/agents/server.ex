@@ -370,7 +370,7 @@ defmodule Loopyard.Agents.Server do
           if is_binary(before.session) and is_binary(before.at),
             do: save(state, %{state.agent | session_id: before.session, resume_at: before.at}),
             # Before Claude had said anything: a new session, given the
-            # record of what is left (`rebuild_prompt/1`).
+            # record of what is left (`rebuild_prompt/2`).
             else: save(state, %{state.agent | session_id: nil, resume_at: nil})
 
         Loopyard.broadcast("agent:" <> state.id, {:agent_rewound, state.id})
@@ -577,6 +577,9 @@ defmodule Loopyard.Agents.Server do
 
     # Its first line is what says the process is up.
     up? = state.phase == :starting
+    # Codex gives us the new session id on this very first line. Decide
+    # whether it needs the earlier conversation before recording that id.
+    fresh? = state.agent.session_id == nil
     state = %{state | seq: seq, phase: if(up?, do: :ready, else: state.phase)}
 
     # Partial text is shown as it arrives but not kept: the finished message
@@ -588,7 +591,9 @@ defmodule Loopyard.Agents.Server do
       end
 
     state =
-      if up?, do: state |> rebuild_prompt() |> flush_queue() |> moved_and_started(), else: state
+      if up?,
+        do: state |> rebuild_prompt(fresh?) |> flush_queue() |> moved_and_started(),
+        else: state
 
     {:noreply, state |> schedule_ack() |> publish()}
   end
@@ -1533,7 +1538,7 @@ defmodule Loopyard.Agents.Server do
       end
 
     # A session the CLI cannot find is started over from Loopyard's own record
-    # (see `rebuild_prompt/1`). It cannot happen twice in a row: the next start
+    # (see `rebuild_prompt/2`). It cannot happen twice in a row: the next start
     # resumes nothing.
     lost_session? =
       why == "unexpected" and state.phase == :starting and state.agent.session_id != nil and
@@ -1593,7 +1598,7 @@ defmodule Loopyard.Agents.Server do
   # A process that resumes no session, for a conversation Claude has already
   # taken part in, is a new session that knows none of it: it is handed
   # Loopyard's record first.
-  defp rebuild_prompt(%{agent: %Agent{session_id: nil}} = state) do
+  defp rebuild_prompt(state, true) do
     if Enum.any?(Transcript.list(state.transcript), &(&1.kind == :text)),
       do:
         say(state, Claude.user(Claude.rebuild_prompt(Transcript.record(state.transcript))), %{
@@ -1602,7 +1607,7 @@ defmodule Loopyard.Agents.Server do
       else: state
   end
 
-  defp rebuild_prompt(state), do: state
+  defp rebuild_prompt(state, false), do: state
 
   # --- moving to another account ---
 
@@ -1696,7 +1701,7 @@ defmodule Loopyard.Agents.Server do
 
     # Claude's session means nothing to Codex, nor its model: moved from one
     # to the other, the agent starts a session of its new kind, handed
-    # Loopyard's record of the conversation (`rebuild_prompt/1`).
+    # Loopyard's record of the conversation (`rebuild_prompt/2`).
     agent =
       if Accounts.codex?(Accounts.get(from)) == Accounts.codex?(Accounts.get(move.to)),
         do: %{state.agent | account_id: move.to},

@@ -732,6 +732,34 @@ defmodule Loopyard.AgentsTest do
     end
   end
 
+  test "a Codex session id on the first line still gets the previous conversation", ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "remember this")
+    eventually(fn -> answers(agent.id, "echo:") != [] end)
+    ready(agent.id)
+
+    # A bridge that answers the initial request with the new session id.
+    script = ~S"""
+    read -r request
+    echo '{"type":"system","subtype":"init","session_id":"new-codex","model":"gpt-test"}'
+    cat >/dev/null
+    """
+
+    bridge = %{"command" => "/bin/sh", "args" => ["-c", script, "bridge"]}
+    Machines.learned(ctx.machine.id, &Map.put(&1, "acp", bridge))
+    eventually(fn -> Machines.facts(ctx.machine.id)["acp"] == bridge end)
+    :ok = Agents.move(agent.id, codex.id)
+    eventually(fn -> session(agent.id) == "new-codex" end)
+
+    eventually(fn ->
+      Enum.any?(Loopyard.Agents.Log.read(agent.id), fn row ->
+        row["ly"] == "rebuild" and Jason.encode!(row["m"]) =~ "remember this"
+      end)
+    end)
+  end
+
   test "a turn refused at the old account's limit is answered on the new one, unasked", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "refuse please")

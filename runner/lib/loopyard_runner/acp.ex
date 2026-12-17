@@ -161,7 +161,9 @@ defmodule LoopyardRunner.Acp do
   end
 
   defp read_stdin(to) do
-    case IO.binread(:stdio, :line) do
+    # The release's standard IO device uses Unicode. Binary IO would treat
+    # UTF-8 bytes as Latin-1, corrupting replies and dropping non-Latin input.
+    case IO.read(:stdio, :line) do
       line when is_binary(line) ->
         send(to, {:stdin, line})
         read_stdin(to)
@@ -213,7 +215,7 @@ defmodule LoopyardRunner.Acp do
   defp emit(port, out, t) do
     Enum.each(out, fn
       {:loopyard, m} ->
-        IO.binwrite(:stdio, JSON.encode!(m) <> "\n")
+        IO.write(:stdio, JSON.encode!(m) <> "\n")
 
       {:agent, m} ->
         Port.command(port, JSON.encode!(m) <> "\n")
