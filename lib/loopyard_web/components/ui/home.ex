@@ -385,7 +385,12 @@ defmodule LoopyardWeb.UI.Home do
     rows = assigns.fleet.accounts
     used = week_used_share(Enum.map(rows, & &1.account))
     marks = for {row, i} <- Enum.with_index(rows), m = reset_mark(row, i, now), do: m
-    with_spend = for {row, i} <- Enum.with_index(rows), (row[:trend] || []) != [], do: {row, i}
+    # Dollars and tokens do not stack: the chart is of what was priced, and
+    # the tokens of accounts with no price are said under the figure.
+    with_spend =
+      for {row, i} <- Enum.with_index(rows), priced?(row), (row[:trend] || []) != [], do: {row, i}
+
+    unpriced = Enum.reject(rows, &priced?/1)
 
     assigns =
       assign(assigns,
@@ -394,7 +399,15 @@ defmodule LoopyardWeb.UI.Home do
         series: Enum.map(with_spend, fn {row, _} -> Enum.map(row.trend, & &1.usd) end),
         keys: Enum.map(with_spend, &elem(&1, 1)),
         names: Enum.map(with_spend, fn {row, _} -> row.account.name end),
-        spent: assigns.fleet.spent.week,
+        spent: if(Enum.any?(rows, &priced?/1), do: assigns.fleet.spent.week),
+        tokens:
+          for(
+            {kind, agent, _maker} <- Loopyard.Accounts.providers(),
+            kind,
+            mine = Enum.filter(unpriced, &(&1.account.kind == kind)),
+            mine != [],
+            do: "#{count(Enum.sum(Enum.map(mine, & &1.spent[:tokens_week])))} #{agent} tokens"
+          ),
         marks: marks
       )
 
@@ -405,7 +418,12 @@ defmodule LoopyardWeb.UI.Home do
       <p class={["text-meta font-medium", quiet_class()]}>Inference this week</p>
       <h2 id="accounts-week-title" class="text-hero font-semibold tabular-nums">{@said}</h2>
       <p class={["text-meta", quiet_class()]}>
-        {@count} {if @count == 1, do: "account", else: "accounts"} · {money(@spent)} spent in 7 days
+        {[
+          "#{@count} #{if @count == 1, do: "account", else: "accounts"}",
+          @spent && "#{money(@spent)} spent in 7 days" | @tokens
+        ]
+        |> Enum.filter(& &1)
+        |> Enum.join(" · ")}
       </p>
       <.week_chart
         series={@series}
@@ -566,7 +584,11 @@ defmodule LoopyardWeb.UI.Home do
             </span>
           </div>
           <p class={["text-meta", quiet_class()]}>
-            <.limit_key limits={limits(row.windows)} login={row.account.login} />
+            <.limit_key
+              limits={limits(row.windows)}
+              login={row.account.login}
+              provider={Loopyard.Accounts.maker(row.account)}
+            />
           </p>
         </div>
         <%!-- On a phone the figures and the chart take the row's whole
@@ -574,11 +596,11 @@ defmodule LoopyardWeb.UI.Home do
         <div class="col-span-2 min-w-0 md:col-span-1 md:col-start-2">
           <p class="mt-mid flex flex-wrap gap-x-mid text-body tabular-nums">
             <span class="whitespace-nowrap">
-              <span class="font-semibold">{money(row.spent.day)}</span>
+              <span class="font-semibold">{spent_text(row, :day)}</span>
               <span class={quiet_class()}>today</span>
             </span>
             <span class="whitespace-nowrap">
-              <span class="font-semibold">{money(row.spent.week)}</span>
+              <span class="font-semibold">{spent_text(row, :week)}</span>
               <span class={quiet_class()}>week</span>
             </span>
             <span class="whitespace-nowrap">
@@ -590,11 +612,16 @@ defmodule LoopyardWeb.UI.Home do
             </span>
           </p>
           <.week_chart
-            series={if (row[:trend] || []) != [], do: [Enum.map(row.trend, & &1.usd)], else: []}
+            series={
+              if (row[:trend] || []) != [], do: [Enum.map(row.trend, &spend_of(row, &1))], else: []
+            }
             keys={[i]}
             names={[row.account.name]}
             marks={List.wrap(mark)}
-            label={"Spent on " <> row.account.name <> " over the last 7 days, and when its week starts again"}
+            label={
+              if(priced?(row), do: "Spent on ", else: "Tokens used on ") <>
+                row.account.name <> " over the last 7 days, and when its week starts again"
+            }
             class="mt-mid h-12"
           />
         </div>
@@ -612,6 +639,13 @@ defmodule LoopyardWeb.UI.Home do
     do: "At its weekly limit"
 
   defp limit_word(word, _state, _week, _short), do: word
+
+  # What an account's turns came to: dollars where its agent says a price
+  # (Claude), tokens where it does not (Codex).
+  defp priced?(row), do: Map.get(row, :priced, true)
+
+  defp spend_of(row, stretch),
+    do: if(priced?(row), do: stretch.usd, else: Map.get(stretch, :tokens, 0))
 
   attr :limits, :list,
     required: true,
@@ -734,6 +768,7 @@ defmodule LoopyardWeb.UI.Home do
 
   attr :limits, :list, required: true
   attr :login, :string, default: nil, doc: "who the account signs in as, said after them"
+  attr :provider, :string, default: nil, doc: "whose it is, Anthropic or OpenAI, said first"
 
   @doc """
   An account's limits in words, each after a swatch of its colour, so the
@@ -752,6 +787,7 @@ defmodule LoopyardWeb.UI.Home do
       >
         {key_words(w)}
       </span>
+      <span :if={@provider} class="whitespace-nowrap">{@provider}</span>
       <span :if={@login not in [nil, ""]} class="truncate">{@login}</span>
     </span>
     """
@@ -852,7 +888,7 @@ defmodule LoopyardWeb.UI.Home do
           <li :for={{row, i} <- @top} class="flex items-center gap-near">
             <span class={["size-2 flex-none rounded-sm", shade(i)]}></span>
             <span class="font-medium">{row.agent.name}</span>
-            <span class={["tabular-nums", quiet_class()]}>{money(row.spent.day)}</span>
+            <span class={["tabular-nums", quiet_class()]}>{spent_text(row, :day)}</span>
           </li>
           <li :if={@rest != []} class="flex items-center gap-near">
             <span class={["size-2 flex-none rounded-sm", shade(:rest)]}></span>
@@ -939,7 +975,7 @@ defmodule LoopyardWeb.UI.Home do
               </span>
               <.lamp :if={l.tone in [:live, :ask]} tone={l.tone} />
               <span class={["w-16 flex-none text-right text-meta tabular-nums", quiet_class()]}>
-                {money(l.row.spent.day)}
+                {spent_text(l.row, :day)}
               </span>
             </.link>
           </li>

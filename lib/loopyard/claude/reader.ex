@@ -220,6 +220,14 @@ defmodule Loopyard.Claude.Reader do
     %{r | cost: total, totals: [total | r.totals], spent: [turn | r.spent], turn_tokens: %{}}
   end
 
+  # A coding agent that reports no price (Codex, over ACP): the turn is
+  # counted by its tokens alone.
+  defp spend(r, %{"type" => "result", "usage" => %{} = usage} = m, at)
+       when not is_map_key(m, "total_cost_usd") do
+    turn = %{at: at, account: r.account, usd: 0, tokens: tokens(usage)}
+    %{r | spent: [turn | r.spent], turn_tokens: %{}}
+  end
+
   defp spend(r, %{"type" => "assistant", "message" => %{"id" => id, "usage" => %{} = usage}}, _at)
        when is_binary(id),
        do: %{r | turn_tokens: Map.put(r.turn_tokens, id, tokens(usage))}

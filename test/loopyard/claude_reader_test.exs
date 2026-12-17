@@ -290,6 +290,29 @@ defmodule Loopyard.Claude.ReaderTest do
     assert_in_delta moved.usd, 0.05, 1.0e-9
   end
 
+  test "a turn with no price (Codex) is counted by its tokens, on its account" do
+    entries = [
+      %{"k" => "note", "e" => "started", "n" => 1, "t" => 1_000, "account" => "c"},
+      %{
+        "k" => "out",
+        "n" => 2,
+        "t" => 2_000,
+        "m" => %{
+          "type" => "result",
+          "usage" => %{
+            "input_tokens" => 3_947,
+            "output_tokens" => 140,
+            "cache_read_input_tokens" => 40_969,
+            "cache_creation_input_tokens" => 0
+          }
+        }
+      }
+    ]
+
+    reader = Enum.reduce(entries, %Reader{}, &elem(Reader.read(&2, &1), 0))
+    assert [%{at: 2_000, account: "c", usd: 0, tokens: 45_056}] = reader.spent
+  end
+
   test "a rewind's fork and a resume that brings the total back down cost only the step" do
     out = fn m, n, t -> %{"k" => "out", "n" => n, "t" => t, "m" => m} end
     init = &%{"type" => "system", "subtype" => "init", "session_id" => &1, "model" => "m"}

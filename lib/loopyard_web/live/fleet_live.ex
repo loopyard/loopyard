@@ -100,7 +100,7 @@ defmodule LoopyardWeb.FleetLive do
       <.section gutter>
         <.note small quiet>
           Spent is what Claude Code says each turn would have cost at API prices. On a subscription
-          it is a measure of use, not a bill.
+          it is a measure of use, not a bill. Codex says no price, so its agents are counted in tokens.
         </.note>
       </.section>
     </.shell>

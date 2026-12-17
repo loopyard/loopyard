@@ -194,8 +194,8 @@ defmodule LoopyardWeb.AccountLive do
         </div>
         <.figures id="account-figures">
           <.annunciator :if={@row} label="Spent, 24 h">
-            {money(@row.spent.day)}
-            <:note>{money(@row.spent.week)} in 7 days</:note>
+            {spent_text(@row, :day)}
+            <:note>{spent_text(@row, :week)} in 7 days</:note>
           </.annunciator>
           <.annunciator :if={@row} label="Working" tone={@row.working > 0 && :live}>
             {@row.working} of {@row.agents}

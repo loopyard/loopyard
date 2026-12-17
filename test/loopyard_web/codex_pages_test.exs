@@ -35,8 +35,16 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert account
     on_exit(fn -> Accounts.remove(account.id) end)
     # The key itself is never on a page.
-    {:ok, _view, html} = live(conn, ~p"/inference")
+    {:ok, inference, html} = live(conn, ~p"/inference")
     refute html =~ key
+
+    # On Inference it says whose it is, and is counted in tokens: Codex says
+    # no price, so none is shown, and its limits come once an agent runs.
+    row = inference |> element("#account-#{account.id}") |> render()
+    assert row =~ "OpenAI"
+    assert row =~ "0 tokens"
+    refute row =~ "$"
+    assert row =~ "Read when an agent runs"
 
     # Its own page says it is Codex, and signs it in again with OpenAI's
     # steps, not Claude's.
@@ -49,6 +57,11 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert html =~ "Sign in to #{account.name} again"
     assert html =~ "Enter this code there"
     refute has_element?(again, "#codex-key")
+  end
+
+  test "OpenAI's models are said as people say them" do
+    assert LoopyardWeb.UI.Words.model_name("gpt-6.3-astra") == "GPT-6.3 Astra"
+    assert LoopyardWeb.UI.Words.model_name("claude-sonnet-5-5") == "Sonnet 5.5"
   end
 
   test "signing in again is only for a Codex account that is there", %{conn: conn} do

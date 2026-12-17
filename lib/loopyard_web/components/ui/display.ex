@@ -957,7 +957,7 @@ defmodule LoopyardWeb.UI.Display do
         </.link>
       </:cell>
       <:cell label="24 hours" end>
-        <span class="font-semibold tabular-nums">{money(@row.spent.day)}</span>
+        <span class="font-semibold tabular-nums">{spent_text(@row, :day)}</span>
       </:cell>
     </.listing_row>
     """
@@ -991,7 +991,7 @@ defmodule LoopyardWeb.UI.Display do
         |> Enum.join(" · ")}
       </:line>
       <:line>
-        {money(@row.spent.day)} in 24 h · {money(@row.spent.week)} in 7 days
+        {spent_text(@row, :day)} in 24 h · {spent_text(@row, :week)} in 7 days
       </:line>
       <.note :if={@row.windows == []} small quiet>
         Nothing used yet. It shows after an agent's first turn on this account.

@@ -272,7 +272,7 @@ defmodule LoopyardRunner.Acp.Translate do
             "is_error" => stop in ["refusal"],
             "result" => if(stop == "refusal", do: "The agent refused this request."),
             "terminal_reason" => if(cancelled, do: "aborted_streaming", else: "completed"),
-            "usage" => r["usage"]
+            "usage" => usage(r["usage"])
           }
 
         %{"error" => error} ->
@@ -785,4 +785,18 @@ defmodule LoopyardRunner.Acp.Translate do
   defp put_if(map, _key, nil), do: map
   defp put_if(map, _key, []), do: map
   defp put_if(map, key, value), do: Map.put(map, key, value)
+
+  # A turn's tokens, in the names Claude Code gives them, so Loopyard counts
+  # them as it counts Claude's. ACP reports no price: what a turn cost is
+  # left unsaid rather than guessed.
+  defp usage(%{} = u) do
+    %{
+      "input_tokens" => u["inputTokens"] || 0,
+      "output_tokens" => (u["outputTokens"] || 0) + (u["thoughtTokens"] || 0),
+      "cache_read_input_tokens" => u["cachedReadTokens"] || 0,
+      "cache_creation_input_tokens" => u["cachedWriteTokens"] || 0
+    }
+  end
+
+  defp usage(_), do: nil
 end

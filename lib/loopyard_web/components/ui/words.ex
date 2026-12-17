@@ -127,6 +127,16 @@ defmodule LoopyardWeb.UI.Words do
     end
   end
 
+  @doc """
+  What a fleet row (an agent's or an account's, `Loopyard.Fleet`) spent over
+  `:day` or `:week`: dollars where its coding agent says a price (Claude),
+  tokens where it does not (Codex).
+  """
+  def spent_text(%{priced: false, spent: spent}, span),
+    do: "#{count(spent[:"tokens_#{span}"] || 0)} tokens"
+
+  def spent_text(%{spent: spent}, span), do: money(spent[span] || 0)
+
   @doc "A whole number with its thousands marked: `2,218`, `1,204,000`."
   def thousands(n) when is_integer(n) and n < 0, do: "-" <> thousands(-n)
 
@@ -229,10 +239,16 @@ defmodule LoopyardWeb.UI.Words do
 
   @doc """
   A model by its name, as a person says it: `claude-sonnet-5-5` and
-  `claude-fable-5-2[1m]` are `Sonnet 5.5` and `Fable 5.2`, `opus` is `Opus`.
-  Anything else is left as it is; nil when there is none to name.
+  `claude-fable-5-2[1m]` are `Sonnet 5.5` and `Fable 5.2`, `opus` is `Opus`;
+  OpenAI's `gpt-6.3-astra` is `GPT-6.3 Astra`. Anything else is left as it
+  is; nil when there is none to name.
   """
   def model_name(model) when model in [nil, ""], do: nil
+
+  def model_name("gpt-" <> rest) do
+    [version | words] = String.split(rest, "-")
+    Enum.join(["GPT-" <> version | Enum.map(words, &String.capitalize/1)], " ")
+  end
 
   def model_name(model) do
     parts =
@@ -259,6 +275,7 @@ defmodule LoopyardWeb.UI.Words do
   def account_state(:low), do: {"Running low", :warn}
   def account_state(:ok), do: {"Has room", :good}
   def account_state(:refused), do: {"Sign-in refused", :bad}
+  def account_state(:unread), do: {"Read when an agent runs", :quiet}
   def account_state(_unknown), do: {"Checking…", :quiet}
 
   @doc "A load average, as `3` or `0.4`: a tenth only where a whole number would say nothing."

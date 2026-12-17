@@ -1053,7 +1053,11 @@ on the server's machine in a throwaway home (`Loopyard.CodexSignIn`,
 `/accounts/new/codex`), or an API key. Moving an agent between kinds starts
 a new session from Loopyard's record. Adding an account starts with whose
 it is (`/accounts/new`: Claude by Anthropic, or Codex by OpenAI), in setup
-too; a Codex account signs in again at `/accounts/:id/codex`.
+too; a Codex account signs in again at `/accounts/:id/codex`. Inference
+counts both: Claude says what each turn would have cost, Codex says no
+price, so a Codex account's turns are counted in tokens (`Fleet` rows carry
+`priced`), the chart of dollars leaves them out and the figure over it says
+their tokens. Each account row names whose it is (Anthropic, OpenAI).
 
 **Installing agents, and rolling back (2026-12-16).** `loopyard install
 claude|codex[@VERSION]` installs either on any machine, into

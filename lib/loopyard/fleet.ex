@@ -6,7 +6,8 @@ defmodule Loopyard.Fleet do
 
   Money here is what Claude Code says a turn would have cost at API prices. On
   a subscription nothing is billed per turn; it is the one measure of use that
-  can be compared across models, agents and accounts.
+  can be compared across models, agents and accounts. Codex says no price, so
+  its accounts are `priced: false` and their turns are counted in tokens.
   """
 
   alias Loopyard.{Accounts, Agents, Machines}
@@ -34,7 +35,7 @@ defmodule Loopyard.Fleet do
       `spent` is `%{hour, day, tokens}`: dollars in the last hour and the last
       24 hours, and the tokens read and written in those 24 hours
     * `accounts` — `%{account, windows, state, agents, working, spent}`, where
-      `state` is `:out`, `:low`, `:ok` or `:unknown` and `spent` is
+      `state` is `:out`, `:low`, `:ok`, `:refused`, `:unread` (Codex, before an agent has said) or `:unknown`, and `spent` is
       `%{day, week}`
     * `machines` — as `Loopyard.Machines.list/0`
     * `spent` — `%{hour, day, week}` across everything
@@ -49,7 +50,9 @@ defmodule Loopyard.Fleet do
     machines = Machines.list()
     procs = procs(machines)
     looks = looks(Agents.list())
-    agents = Enum.map(looks, &agent(&1, procs, now))
+    # Accounts whose agent says no price for a turn (Codex).
+    unpriced = for a <- Accounts.list(), Accounts.codex?(a), into: MapSet.new(), do: a.id
+    agents = Enum.map(looks, &agent(&1, procs, unpriced, now))
     turns = Enum.flat_map(looks, & &1.spent)
     accounts = Enum.map(Accounts.list(), &account(&1, agents, turns, now))
 
@@ -97,7 +100,7 @@ defmodule Loopyard.Fleet do
     end
   end
 
-  defp agent(look, procs, now) do
+  defp agent(look, procs, unpriced, now) do
     proc =
       case procs[Agents.proc_id(look.agent)] do
         %{"exited" => false} = row -> row
@@ -106,6 +109,8 @@ defmodule Loopyard.Fleet do
 
     %{
       agent: look.agent,
+      # Whether its turns have a price (see `account/4`).
+      priced: not MapSet.member?(unpriced, look.agent.account_id),
       status: look.status,
       model: look.model_now || look.agent.model,
       meter: look.meter,
@@ -116,7 +121,8 @@ defmodule Loopyard.Fleet do
       spent: %{
         hour: since(look.spent, now - @hour),
         day: since(look.spent, now - @day),
-        tokens: since(look.spent, now - @day, :tokens)
+        tokens: since(look.spent, now - @day, :tokens),
+        tokens_day: since(look.spent, now - @day, :tokens)
       },
       # The last day hour by hour, oldest first: what its turns cost.
       hours: hourly(look.spent, now)
@@ -170,12 +176,22 @@ defmodule Loopyard.Fleet do
           Accounts.refused?(account) -> :refused
           Accounts.out?(account) -> :out
           Enum.any?(windows, &(&1.used >= @low)) -> :low
+          # Codex's limits are heard only from its agents as they run.
+          windows == [] and Accounts.codex?(account) -> :unread
           windows == [] -> :unknown
           true -> :ok
         end,
       agents: length(mine),
       working: Enum.count(mine, &(&1.status.phase in [:working, :starting])),
-      spent: %{day: since(spent, now - @day), week: since(spent, now - @week)},
+      # Whether what its turns cost is known: Claude says, Codex does not,
+      # and its turns are counted by their tokens instead.
+      priced: not Accounts.codex?(account),
+      spent: %{
+        day: since(spent, now - @day),
+        week: since(spent, now - @week),
+        tokens_day: since(spent, now - @day, :tokens),
+        tokens_week: since(spent, now - @week, :tokens)
+      },
       trend: trend(spent, now)
     }
   end
@@ -263,17 +279,26 @@ defmodule Loopyard.Fleet do
 
   @stretch 6 * @hour
 
-  @doc "Turns' spend over the last week in six-hour stretches, oldest first: `[%{at, usd}]`."
+  @doc "Turns' spend over the last week in six-hour stretches, oldest first: `[%{at, usd, tokens}]`."
   def trend(turns, now) do
     start = now - @week
 
     sums =
       turns
       |> Enum.filter(&(is_integer(&1.at) and &1.at >= start and &1.at <= now))
-      |> Enum.group_by(&min(div(&1.at - start, @stretch), div(@week, @stretch) - 1), & &1.usd)
+      |> Enum.group_by(
+        &min(div(&1.at - start, @stretch), div(@week, @stretch) - 1),
+        &{&1.usd, &1.tokens}
+      )
 
     for i <- 0..(div(@week, @stretch) - 1) do
-      %{at: start + i * @stretch, usd: sums |> Map.get(i, []) |> Enum.sum()}
+      stretch = Map.get(sums, i, [])
+
+      %{
+        at: start + i * @stretch,
+        usd: stretch |> Enum.map(&elem(&1, 0)) |> Enum.sum(),
+        tokens: stretch |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+      }
     end
   end
 

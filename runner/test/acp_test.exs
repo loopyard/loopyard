@@ -125,6 +125,17 @@ defmodule LoopyardRunner.AcpTest do
     assert [%{"is_error" => true, "content" => failed}, %{"is_error" => false, "content" => page}] =
              results
 
+    # The turn's tokens, named as Claude names them; no price is made up.
+    assert %{"type" => "result", "usage" => usage} = List.last(said)
+    refute Map.has_key?(List.last(said), "total_cost_usd")
+
+    assert usage == %{
+             "input_tokens" => 3947,
+             "output_tokens" => 140,
+             "cache_read_input_tokens" => 40969,
+             "cache_creation_input_tokens" => 0
+           }
+
     assert failed =~ "Could not resolve host"
     assert page =~ "<title>Example Domain</title>"
 
