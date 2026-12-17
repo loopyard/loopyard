@@ -13,6 +13,7 @@
 #   refuse ... refuse the turn as an account at its limit does
 #   resets N   the same, at a limit that resets N seconds later (1 if no N)
 #   resets-always N   the same, and every turn after it refused too
+#   fable-out  a sub-agent refused at Fable's own limit; the agent answers
 #   sub ...    start a sub-agent and leave the turn open on it (until interrupted)
 #   anything else: answer at once
 
@@ -73,6 +74,9 @@ while IFS= read -r line; do
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$(rid "$line")" ;;
     *'"subtype":"get_settings"'*)
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"applied":{"model":"fake-model","effort":"%s"}}}}\n' "$(rid "$line")" "$effort" ;;
+    *'"subtype":"set_model"'*'"model":"limited'*|*'"model":"limited'*'"subtype":"set_model"'*)
+      # A model at its limit: refused, as Claude does, and nothing changes.
+      printf '{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"API error: 429 This request would exceed your account'"'"'s rate limit. Please try again later · model not changed","error_code":"rate_limit","model":"opus"}}\n' "$(rid "$line")" ;;
     *'"subtype":"set_model"'*)
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"model":"opus"}}}\n' "$(rid "$line")" ;;
     *'"type":"control_response"'*)
@@ -142,6 +146,12 @@ while IFS= read -r line; do
           secs=$(printf '%s' "$text" | awk '{print ($2 ~ /^-?[0-9]+$/) ? $2 : 1}')
           at=$(( $(date +%s) + secs ))
           printf '{"type":"assistant","is_api_error_message":true,"error":"rate_limit","api_error_params":{"rate_limit_info":{"resetsAt":%s}},"uuid":"uu_%s_%s","message":{"id":"msg_%s_%s","role":"assistant","content":[{"type":"text","text":"You have hit your 5-hour limit"}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$at" "$$" "$turn" "$$" "$turn" "$sid"
+          done_ok ;;
+        fable-out*)
+          # A sub-agent on Fable refused at Fable's own limit, an hour off;
+          # the agent itself answers.
+          printf '{"type":"assistant","is_api_error_message":true,"error":"rate_limit","api_error_params":{"rate_limit_info":{"resetsAt":%s}},"message":{"id":"msg_sub_%s","role":"assistant","content":[{"type":"text","text":"You'"'"'ve hit your Fable limit · resets 6am"}]},"parent_tool_use_id":"toolu_sub","session_id":"%s"}\n' "$(( $(date +%s) + 3600 ))" "$turn" "$sid"
+          say "fable is out"
           done_ok ;;
         stillrefused)
           printf '{"type":"assistant","is_api_error_message":true,"error":"rate_limit","api_error_params":{"rate_limit_info":{"resetsAt":%s}},"uuid":"uu_%s_%s","message":{"id":"msg_%s_%s","role":"assistant","content":[{"type":"text","text":"You have hit your 5-hour limit"}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$(date +%s)" "$$" "$turn" "$$" "$turn" "$sid"

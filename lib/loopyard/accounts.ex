@@ -12,7 +12,21 @@ defmodule Loopyard.Account do
   # `%{"ok" => bool, "at" => ms, "error" => text}`.
   # `kind` says which agent it runs: nil is Claude, as every account was
   # before there were others.
-  defstruct [:id, :name, :kind, :created_at, :limits, :limits_at, :login, :signed_at, :check]
+  # `models_out` is the models Claude refused at a limit of their own on this
+  # account ("You've hit your Fable limit"), by family: `%{"fable" => resets
+  # ms}`. Claude reports no window for them otherwise.
+  defstruct [
+    :id,
+    :name,
+    :kind,
+    :created_at,
+    :limits,
+    :limits_at,
+    :login,
+    :signed_at,
+    :check,
+    :models_out
+  ]
 end
 
 defmodule Loopyard.Accounts do
@@ -207,6 +221,41 @@ defmodule Loopyard.Accounts do
       _ -> :error
     end
   end
+
+  @doc """
+  Record that Claude refused a model at a limit of its own on this account
+  (`family`, e.g. "fable"), until `resets` (ms).
+  """
+  def model_out(id, family, resets) when is_binary(family) and is_integer(resets) do
+    case get(id) do
+      %Account{} = account ->
+        out = Map.put(account.models_out || %{}, family, resets)
+
+        if out != account.models_out,
+          do: changed(Store.put(%{account | models_out: out})),
+          else: :ok
+
+      nil ->
+        :ok
+    end
+  end
+
+  def model_out(_id, _family, _resets), do: :ok
+
+  @doc """
+  When a model named `name` ("Fable 5.2") is back on the account, in ms, if
+  Claude has refused it at its own limit and the limit has not reset.
+  """
+  def model_back(%Account{models_out: %{} = out}, name) when is_binary(name) do
+    family = name |> String.split(" ") |> hd() |> String.downcase()
+
+    case out[family] do
+      at when is_integer(at) -> if at > Loopyard.now(), do: at
+      _ -> nil
+    end
+  end
+
+  def model_back(_account, _name), do: nil
 
   @doc "Record what Claude last said about an account's limits (a `rate_limit_info`)."
   def observe(id, %{} = info) do

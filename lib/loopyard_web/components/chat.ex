@@ -41,7 +41,7 @@ defmodule LoopyardWeb.Chat do
       <div
         :for={{dom_id, item} <- @items}
         id={dom_id}
-        hidden={item[:gone]}
+        hidden={item[:gone] || item[:folded]}
         data-kind={item.kind}
         data-rewind-start={item[:rewind_ask] && ""}
       >
@@ -400,10 +400,45 @@ defmodule LoopyardWeb.Chat do
     >
       <p class="text-body font-semibold">Claude wants to send a message to another agent</p>
       <%!-- Whom: the name the other Claude session goes by on this computer. --%>
-      <p class="pt-minor text-body">
+      <p :if={@item.status != :open or @watching} class="pt-minor text-body">
         <span class={quiet_class()}>To</span>
-        <span class="literal font-semibold">{handoff_to(@item)}</span>
+        <span class="font-semibold">{handoff_to(@item)}</span>
       </p>
+      <%!-- Still waiting: whom it goes to is the person's to change, from
+      every agent here, before it goes. --%>
+      <div
+        :if={@item.status == :open and not @watching}
+        class="flex items-center gap-minor pt-minor text-body"
+      >
+        <span class={quiet_class()}>To</span>
+        <button
+          type="button"
+          id={"to-" <> @item.request_id}
+          aria-haspopup="menu"
+          popovertarget={"to-menu-" <> @item.request_id}
+          style={"anchor-name: --to-menu-" <> @item.request_id}
+          class={[
+            "focus-ring -mx-minor flex min-h-11 items-center gap-minor rounded-lg px-minor",
+            hover_class()
+          ]}
+        >
+          <span class="font-semibold">{handoff_to(@item)}</span>
+          <.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
+        </button>
+        <.panel_popover id={"to-menu-" <> @item.request_id} start role="menu">
+          <.menu_group label="Send to">
+            <.menu_choice
+              :for={{name, address} <- handoff_choices(@item, @base)}
+              on={name == handoff_to(@item)}
+              phx-click={JS.push("readdress", value: %{"id" => @item.request_id, "to" => address})}
+              popovertarget={"to-menu-" <> @item.request_id}
+              popovertargetaction="hide"
+            >
+              {name}
+            </.menu_choice>
+          </.menu_group>
+        </.panel_popover>
+      </div>
       <%!-- Every word of it, as it will be read; a long one scrolls in its
       own box so the answer stays in reach. --%>
       <blockquote class={[
@@ -459,27 +494,32 @@ defmodule LoopyardWeb.Chat do
   end
 
   # Refused at a plan's limit: the agent waits for it to reset and goes on
-  # by itself; the time left is on its status. Red while it waits, quiet once
-  # it is over.
+  # by itself. While it waits, a card: which limit, the time left, a bar
+  # filling from when it was hit to when it resets (the server's clock, told
+  # each minute), and what else there is. Once over, a quiet line.
+  def item(%{item: %{kind: :wait, status: :waiting}} = assigns) do
+    assigns = assign(assigns, wait_card(assigns.item))
+
+    ~H"""
+    <div class="rounded-xl bg-brand-amber/10 p-mid dark:bg-brand-amber-bright/10" data-wait>
+      <p class={["placard", tone_class(:warn)]}>{@title}</p>
+      <p class="pt-minor text-title font-semibold tabular-nums">{@headline}</p>
+      <.gauge :if={@done} used={@done} tone={:warn} label="Time to the reset" class="mt-near" />
+      <p class={["pt-near text-meta", quiet_class()]}>{@detail}</p>
+      <div :if={!@watching} class="flex flex-wrap items-center gap-near pt-mid">
+        <%!-- Never moved by itself: another account is the person's to pick. --%>
+        <.link navigate={@base <> "/account"} data-shell="sheet" class={button_class()}>
+          Use another account
+        </.link>
+        <.button phx-click="dont_wait">Don't wait</.button>
+      </div>
+    </div>
+    """
+  end
+
   def item(%{item: %{kind: :wait}} = assigns) do
     ~H"""
-    <div class="flex flex-wrap items-center gap-near text-meta" data-wait>
-      <p class={["mr-auto", if(@item.status == :waiting, do: tone_class(:warn), else: quiet_class())]}>
-        {wait_text(@item)}
-      </p>
-      <%!-- Never moved by itself: another account is the person's to pick. --%>
-      <.link
-        :if={@item.status == :waiting and not @watching}
-        navigate={@base <> "/account"}
-        data-shell="sheet"
-        class={button_class(:quiet)}
-      >
-        Use another account
-      </.link>
-      <.button :if={@item.status == :waiting and not @watching} phx-click="dont_wait">
-        Don't wait
-      </.button>
-    </div>
+    <p class={["text-meta", quiet_class()]} data-wait>{wait_text(@item)}</p>
     """
   end
 
@@ -821,6 +861,9 @@ defmodule LoopyardWeb.Chat do
   end
 
   @doc "Whom a hand-off (SendMessage) goes to, as the person knows it."
+  def handoff_to(%{to: to} = item) when is_binary(to),
+    do: handoff_to(%{item | input: Map.put(item.input || %{}, "to", to)} |> Map.delete(:to))
+
   def handoff_to(%{input: %{"to" => to}}) when is_binary(to) and to != "" do
     # One of this Loopyard's agents is said by the name it has now; anything
     # else (a session Loopyard did not start) by what Claude addressed.
@@ -834,6 +877,26 @@ defmodule LoopyardWeb.Chat do
   end
 
   def handoff_to(_item), do: "another agent"
+
+  # Every agent here a hand-off could go to, by name, with the address
+  # Claude would use (`Claude.session_name/1`); not the agent sending it.
+  # What Claude addressed stays first when it is not one of them.
+  defp handoff_choices(item, base) do
+    self = base |> String.split("/") |> List.last()
+
+    agents =
+      for agent <- Loopyard.Agents.list(),
+          agent.id != self,
+          is_binary(agent.name) and agent.name != "",
+          do: {agent.name, Loopyard.Claude.session_name(agent)}
+
+    agents = Enum.sort_by(agents, &String.downcase(elem(&1, 0)))
+    current = handoff_to(item)
+
+    if Enum.any?(agents, &(elem(&1, 0) == current)),
+      do: agents,
+      else: [{current, item[:to] || item.input["to"]} | agents]
+  end
 
   defp handoff_closed(:allowed), do: "Sent."
   defp handoff_closed(:denied), do: "Not sent."
@@ -855,15 +918,57 @@ defmodule LoopyardWeb.Chat do
   defp note_text(%{from: from, to: to}, accounts) when is_binary(to),
     do: "Moved from #{name(accounts, from)} to #{name(accounts, to)}."
 
+  defp note_text(%{refused: wanted, still: now, why: why}, _accounts),
+    do:
+      "Couldn't switch to #{model_name(wanted)}: #{why}. " <>
+        "Still on #{model_name(now)}."
+
   defp note_text(%{text: text}, _accounts), do: text
 
-  defp wait_text(%{status: :waiting, try: 0}),
-    do: "Waiting for the limit to reset, then going on by itself."
+  defp wait_card(item) do
+    which = limit_words(%{text: item[:limit]})
+    left = if item[:ends] && item[:now], do: max(div(item.ends - item.now, 60_000), 0)
 
-  defp wait_text(%{status: :waiting}), do: "Still at the limit. Trying again in a few minutes."
-  defp wait_text(%{status: :resumed}), do: "Waited for the limit to reset."
-  defp wait_text(%{status: :cancelled}), do: "Didn't wait for the limit."
-  defp wait_text(%{status: :passed}), do: "Went on before the limit reset."
+    done =
+      if item[:ends] && item[:now] && item.ends > item.since,
+        do: min(max((item.now - item.since) / (item.ends - item.since), 0.0), 1.0)
+
+    {title, headline, detail} =
+      if item.try == 0 do
+        {which, left && "Goes on in " <> wait_left(left),
+         join(resets_words(item[:limit]), "Then it carries on by itself. Nothing to do.")}
+      else
+        {"Still at the " <> String.downcase(which), left && "Trying again in " <> wait_left(left),
+         "It went on and was turned away again. It tries a few more times."}
+      end
+
+    %{title: title, headline: headline || "Waiting for the reset", done: done, detail: detail}
+  end
+
+  # "Resets Dec 19 at 6am." from Claude's words.
+  defp resets_words(text) when is_binary(text) do
+    case Regex.run(~r/resets ([^.]+)/, text) do
+      [_, at] -> "Resets " <> String.trim(at) <> "."
+      _ -> nil
+    end
+  end
+
+  defp resets_words(_), do: nil
+
+  defp join(nil, b), do: b
+  defp join(a, b), do: a <> " " <> b
+
+  defp wait_text(%{status: :resumed} = item),
+    do: "#{limit_words(%{text: item[:limit]})} reset. It went on by itself."
+
+  defp wait_text(%{status: :cancelled} = item),
+    do:
+      join(
+        "#{limit_words(%{text: item[:limit]})}. Not waiting for it.",
+        resets_words(item[:limit])
+      )
+
+  defp wait_text(item), do: "#{limit_words(%{text: item[:limit]})}. Went on before it reset."
 
   defp name(accounts, id),
     do: Enum.find_value(accounts, "an account that was removed", &(&1.id == id && &1.name))

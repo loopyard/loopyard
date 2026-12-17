@@ -139,6 +139,12 @@ defmodule Loopyard.Agents.Server do
     }
 
     schedule_minute()
+    # A model's own limit read back from the record, still holding: the
+    # account keeps it (one said before Loopyard kept them, too).
+    with {family, resets} <- state.reader.model_out,
+         true <- resets > Loopyard.now(),
+         do: Loopyard.Accounts.model_out(state.agent.account_id, family, resets)
+
     {:noreply, state |> away() |> reconcile() |> start_wait() |> arm_wait() |> publish()}
   end
 
@@ -380,8 +386,12 @@ defmodule Loopyard.Agents.Server do
   def handle_call({:answer, request_id, answer}, _from, state) do
     reply =
       case {Transcript.get(state.transcript, "ask:" <> request_id), answer} do
-        {%{status: :open, kind: :permission, input: input}, :allow} ->
-          Claude.allow(request_id, input)
+        {%{status: :open, kind: :permission, input: input} = item, :allow} ->
+          # A hand-off the person sent elsewhere goes there.
+          Claude.allow(
+            request_id,
+            if(item[:to], do: Map.put(input, "to", item[:to]), else: input)
+          )
 
         {%{status: :open, kind: :question, input: input}, {:answers, %{} = answers}} ->
           Claude.allow(request_id, Map.put(input, "answers", answers))
@@ -400,12 +410,26 @@ defmodule Loopyard.Agents.Server do
     end
   end
 
+  def handle_call({:readdress, request_id, to}, _from, state) do
+    case Transcript.get(state.transcript, "ask:" <> request_id) do
+      %{status: :open, kind: :permission, tool: "SendMessage"} ->
+        state = record(state, note("readdressed", %{"of" => request_id, "to" => to}))
+        {:reply, :ok, publish(state)}
+
+      _ ->
+        {:reply, {:error, "That is no longer waiting for an answer."}, state}
+    end
+  end
+
   def handle_call({:model, model}, _from, state) do
+    was = state.agent.model
     state = save(state, %{state.agent | model: model})
 
+    # Claude may refuse (that model at its limit): the setting goes back to
+    # what was in force, and the conversation says so.
     state =
       if model && alive?(state),
-        do: ask(state, "set_model", %{"model" => model}, :model),
+        do: ask(state, "set_model", %{"model" => model}, {:model, was, model}),
         else: state
 
     {:reply, :ok, publish(state, true)}
@@ -758,11 +782,24 @@ defmodule Loopyard.Agents.Server do
       _ ->
         if wait, do: Process.cancel_timer(elem(wait, 1))
         after_ms = max(until + wait_slack() - Loopyard.now(), 0)
+
         %{state | wait: {until, Process.send_after(self(), {:wait_over, until}, after_ms)}}
+        |> tick_wait()
     end
   end
 
   defp arm_wait(state), do: state
+
+  # A wait's card counts down from what the server says the time is: told
+  # once a minute, and as the wait starts or the server does.
+  defp tick_wait(%{reader: %{waiting_until: until}} = state) when is_integer(until),
+    do:
+      apply_op(
+        {:patch, "wait:#{until}", %{now: Loopyard.now(), ends: until + wait_slack()}},
+        state
+      )
+
+  defp tick_wait(state), do: state
 
   @impl true
   def handle_info({:wait_over, until}, %{reader: %{waiting_until: until}} = state) do
@@ -782,6 +819,7 @@ defmodule Loopyard.Agents.Server do
   # then): the bars move a minute at a time.
   def handle_info(:minute, state) do
     schedule_minute()
+    state = tick_wait(state)
     cutoff = minute() - 11
     steps = Map.reject(state.steps, fn {m, _} -> m < cutoff end)
     {:noreply, publish(%{state | steps: steps, activity: activity(steps)})}
@@ -829,8 +867,13 @@ defmodule Loopyard.Agents.Server do
   end
 
   defp fold(state, entry) do
+    model_out = state.reader.model_out
     {reader, ops} = Reader.read(state.reader, entry)
     state = Enum.reduce(ops, %{state | reader: reader}, &apply_op/2)
+
+    with {family, resets} <- reader.model_out,
+         true <- reader.model_out != model_out,
+         do: Loopyard.Accounts.model_out(state.agent.account_id, family, resets)
 
     %{state | steps: count(state.steps, entry, ops)} |> start_wait() |> arm_wait()
   end
@@ -896,7 +939,7 @@ defmodule Loopyard.Agents.Server do
     state
   end
 
-  defp apply_op({:response, request_id, _subtype, body}, state) do
+  defp apply_op({:response, request_id, subtype, body}, state) do
     {kind, requests} = Map.pop(state.requests, request_id)
     state = %{state | requests: requests}
 
@@ -904,8 +947,20 @@ defmodule Loopyard.Agents.Server do
       :initialize ->
         applied(%{state | models: with([] <- models(body), do: state.models)})
 
+      # Refused: still on the model in force, and the setting says so again.
+      {:model, was, wanted} when subtype == "error" ->
+        now = body["model"] || state.model_now
+
+        state
+        |> save(%{state.agent | model: was})
+        |> Map.put(:model_now, now)
+        |> record(
+          note("model_refused", %{"wanted" => wanted, "now" => now, "why" => body["error"]})
+        )
+        |> publish(true)
+
       # A model may not take the effort the last one did: ask what holds now.
-      kind when kind in [:model, :effort] ->
+      kind when kind in [:model, :effort] or (is_tuple(kind) and elem(kind, 0) == :model) ->
         applied(state)
 
       :settings ->

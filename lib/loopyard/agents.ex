@@ -285,6 +285,9 @@ defmodule Loopyard.Agents do
   @doc "Answer a question (`{:answers, map}`) or a permission (`:allow`, `:deny`)."
   def answer(id, request_id, answer), do: call(id, {:answer, request_id, answer})
 
+  @doc "Send a hand-off (SendMessage) Claude is asking about to another agent instead."
+  def readdress(id, request_id, to) when is_binary(to), do: call(id, {:readdress, request_id, to})
+
   @doc """
   Continue an agent on another account. `:drain` first asks Claude to note
   where it is (skipped when the account is out of quota or nothing is

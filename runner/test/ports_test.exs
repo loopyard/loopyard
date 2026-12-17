@@ -107,7 +107,8 @@ defmodule LoopyardRunner.PortsTest do
 
   test "health is the fleet's figures from the mothership, and this folder's size from here" do
     ask = fn
-      {:propose, %{"kind" => "health"}} -> {:ok, "Inference: 40% of the week used across 2 accounts."}
+      {:propose, %{"kind" => "health"}} ->
+        {:ok, "Inference: 40% of the week used across 2 accounts."}
     end
 
     reply = MCP.handle(call(1, "health", %{}), ask)

@@ -63,7 +63,9 @@ defmodule LoopyardRunner.Join do
     else
       _ ->
         Mint.HTTP.close(conn)
-        {:error, "What answered there did not prove it holds the server's key (#{pin}); nothing was sent to it."}
+
+        {:error,
+         "What answered there did not prove it holds the server's key (#{pin}); nothing was sent to it."}
     end
   end
 

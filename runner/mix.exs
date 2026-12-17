@@ -19,10 +19,10 @@ defmodule LoopyardRunner.MixProject do
     [
       {:mint_web_socket, "~> 1.0"},
       {:castore, "~> 1.0"},
-      # The link to a mothership on the same machine (`Loopyard.Wire.Contract`).
+      # The link to a mothership on the same machine (`Loopyard.Wire.Shapes`).
       {:hermetic,
        git: "https://github.com/loopyard/hermetic.git",
-       ref: "07da4c649c0b101e5b8dffbc9987601751e0ac39"}
+       ref: "9cee7be7549963fd3dc704eb5a105f225f1c47c6"}
     ]
   end
 end

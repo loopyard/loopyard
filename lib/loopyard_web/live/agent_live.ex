@@ -714,6 +714,9 @@ defmodule LoopyardWeb.AgentLive do
   def handle_event("edit", %{"row" => row}, socket),
     do: {:noreply, update(socket, :editing, &if(&1 == row, do: nil, else: row))}
 
+  def handle_event("readdress", %{"id" => request_id, "to" => to}, socket),
+    do: act(socket, Agents.readdress(socket.assigns.id, request_id, to))
+
   def handle_event("answer", %{"id" => request_id, "answer" => answer}, socket)
       when answer in ["allow", "deny"],
       do:
@@ -2184,7 +2187,15 @@ defmodule LoopyardWeb.AgentLive do
                 quiet
                 name="model"
                 value={chosen(@models, @agent.model, @model_now)}
-                options={model_choices(@models, @agent.model)}
+                options={
+                  for {name, value} <- model_choices(@models, @agent.model),
+                      do:
+                        {name <>
+                           if(LoopyardWeb.Models.model_out(@agent, name),
+                             do: " · limit reached",
+                             else: ""
+                           ), value}
+                }
               />
             </form>
           </.setting>
@@ -2564,6 +2575,8 @@ defmodule LoopyardWeb.AgentLive do
         <.menu_choice
           :for={{name, value} <- model_choices(@models, @agent.model)}
           on={value == @model}
+          sub={LoopyardWeb.Models.model_out(@agent, name)}
+          disabled={value != @model and LoopyardWeb.Models.model_out(@agent, name) != nil}
           phx-click={JS.push("model", value: %{"model" => value})}
           popovertarget={@id}
           popovertargetaction="hide"

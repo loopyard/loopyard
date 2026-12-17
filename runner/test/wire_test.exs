@@ -66,7 +66,9 @@ defmodule Loopyard.WireTest do
              Wire.decode_from_runner(Wire.encode({:port_opened, "p", 1, %{"x" => self()}}))
 
     assert :error == Wire.decode_from_runner(Wire.encode({:propose, "p", "r", %{"x" => self()}}))
-    assert :error == Wire.decode_from_mothership(Wire.encode({:proposed, "p", "r", {:maybe, "x"}}))
+
+    assert :error ==
+             Wire.decode_from_mothership(Wire.encode({:proposed, "p", "r", {:maybe, "x"}}))
   end
 
   test "a message is refused in the wrong direction" do

@@ -7,43 +7,10 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # per VM, so not async.
   use ExUnit.Case, async: false
 
-  import Loopyard.Case, only: [eventually: 2, eventually: 3]
+  import Loopyard.Case, only: [eventually: 2, eventually: 3, link_status: 1]
 
   alias Loopyard.{Accounts, Agents, Machines, RunnerLink, Wire}
-
-  # The runner's contract, with one message changed, as a runner built
-  # from another Loopyard would have it: same name, different shape.
-  defmodule DivergedContract do
-    use Hermetic.Contract, name: "Loopyard.Wire.Contract"
-
-    hello([machine: {:string, max: 256}], from: :client)
-
-    cast(
-      :hello,
-      [
-        machine: {:string, max: 256},
-        wire: :integer,
-        procs: {:list, {:tuple, [{:string, max: 256}, :integer, :integer]}, max: 10_000},
-        facts: :plain
-      ],
-      from: :client
-    )
-
-    # Was `line: {:binary, max: 33_554_432}`; now carries a field more.
-    cast(
-      :output,
-      [proc: {:string, max: 256}, seq: :integer, line: {:binary, max: 33_554_432}, at: :integer],
-      from: :client
-    )
-
-    cast(:stop, [proc: {:string, max: 256}], from: :server)
-  end
-
-  defmodule DivergedRouter do
-    use Hermetic.Router, contract: Loopyard.RunnerLinkReviewTest.DivergedContract, role: :client
-    cast(:stop, __MODULE__, :stop)
-    def stop(_proc), do: :ok
-  end
+  alias Loopyard.Wire.Shapes
 
   setup do
     start_supervised!(RunnerLink)
@@ -107,22 +74,23 @@ defmodule Loopyard.RunnerLinkReviewTest do
   end
 
   # A Hermetic client of the runner link that is not the runner: what an
-  # outdated or diverged runner would be.
-  defp dial(ctx, contract \\ Loopyard.Wire.Contract, router \\ LoopyardRunner.Link.Router) do
+  # outdated runner would be.
+  defp dial(ctx) do
     {:ok, peer} =
       Hermetic.connect(
         transport: :local,
         path: RunnerLink.path(),
         secret: ctx.link[:token],
-        contract: contract,
-        router: router,
+        protocol: Shapes.protocol(),
+        versions: Shapes.versions(),
+        handler: LoopyardRunner.Link.Handler,
         hello: %{machine: ctx.machine.name},
-        max_frame: 67_108_864
+        max_frame_bytes: 67_108_864
       )
 
     Process.unlink(peer)
-    :ok = Hermetic.monitor(peer)
-    assert_receive {:hermetic, ^peer, :up}, 5_000
+    ref = Hermetic.watch(peer)
+    assert_receive {:hermetic, ^ref, :up}, 5_000
     on_exit(fn -> Process.exit(peer, :kill) end)
     peer
   end
@@ -225,10 +193,39 @@ defmodule Loopyard.RunnerLinkReviewTest do
   # Fix: on hello, check `Hermetic.info(peer).shared` is `:all` (or holds
   # every message the runner must send); if not, treat it as an outdated
   # runner (turned_away + LocalRunner.outdated + close).
-  test "a runner whose contract has diverged is not attached", ctx do
-    peer = dial(ctx, DivergedContract, DivergedRouter)
-    assert {:error, :not_shared} = Hermetic.cast(peer, {:output, "p", 1, "x", 0})
-    assert :ok = Hermetic.cast(peer, {:hello, ctx.machine.name, Wire.version(), [], %{}})
+  #
+  # Since Hermetic's revision 5 there are no contracts to compare: a
+  # message that changes shape moves `Loopyard.Wire.Shapes.versions/0`,
+  # and Hermetic refuses a runner that shares no version with this server
+  # before it is let in. One that does share it is held to the server's
+  # shapes: a message in another shape is not understood, and dropped.
+  test "a runner whose messages have diverged is not attached", ctx do
+    {:ok, peer} =
+      Hermetic.connect(
+        transport: :local,
+        path: RunnerLink.path(),
+        secret: ctx.link[:token],
+        protocol: Shapes.protocol(),
+        # `output` carries a field more, so its version moved.
+        versions: [Enum.max(Shapes.versions()) + 1],
+        handler: LoopyardRunner.Link.Handler,
+        hello: %{machine: ctx.machine.name},
+        max_frame_bytes: Shapes.max_frame_bytes()
+      )
+
+    Process.unlink(peer)
+    on_exit(fn -> Process.exit(peer, :kill) end)
+
+    eventually(
+      fn -> match?({:ok, %{dial_error: {:no_common_version, _, _}}}, Hermetic.info(peer)) end,
+      "the runner refused for its version"
+    )
+
+    assert {:error, :disconnected} = Hermetic.cast(peer, {:output, "p", 1, "x", 0})
+
+    assert {:error, :disconnected} =
+             Hermetic.cast(peer, {:hello, ctx.machine.name, Wire.version(), [], %{}})
+
     Process.sleep(500)
 
     refute Machines.attached?(ctx.machine.id),
@@ -377,11 +374,11 @@ defmodule Loopyard.RunnerLinkReviewTest do
     runner!(ctx)
     runner_peer = :sys.get_state(LoopyardRunner.Link).peer
     other = dial(ctx)
-    eventually(fn -> Hermetic.info(runner_peer).status == :replaced end, "the runner replaced")
+    eventually(fn -> link_status(runner_peer) == :replaced end, "the runner replaced")
     Process.exit(other, :kill)
 
     eventually(
-      fn -> Hermetic.info(:sys.get_state(LoopyardRunner.Link).peer).status == :up end,
+      fn -> link_status(:sys.get_state(LoopyardRunner.Link).peer) == :up end,
       "the runner connected again",
       800
     )

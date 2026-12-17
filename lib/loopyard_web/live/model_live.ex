@@ -61,6 +61,8 @@ defmodule LoopyardWeb.ModelLive do
           :for={{name, value} <- Models.model_choices(@models, @agent.model)}
           on={value == @model}
           size="text-lead"
+          sub={Models.model_out(@agent, name)}
+          disabled={value != @model and Models.model_out(@agent, name) != nil}
           phx-click={JS.push("model", value: %{"model" => value})}
         >
           {name}

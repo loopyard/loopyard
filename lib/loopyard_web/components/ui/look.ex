@@ -285,10 +285,9 @@ defmodule LoopyardWeb.UI.Look do
   defp join_going(word, nil), do: word
   defp join_going(word, going), do: word <> " · " <> going
 
-  # Time left on a wait, in whole minutes, as the status says it.
-
-  defp wait_left(min) when min < 1, do: "under a minute"
-  defp wait_left(min) when min < 60, do: "#{min}m"
-  defp wait_left(min) when min < 1440, do: "#{div(min, 60)}h #{rem(min, 60)}m"
-  defp wait_left(min), do: "#{div(min, 1440)}d #{div(rem(min, 1440), 60)}h"
+  @doc "Time left on a wait, from whole minutes: \"2h 14m\", \"3d 6h\"."
+  def wait_left(min) when min < 1, do: "under a minute"
+  def wait_left(min) when min < 60, do: "#{min}m"
+  def wait_left(min) when min < 1440, do: "#{div(min, 60)}h #{rem(min, 60)}m"
+  def wait_left(min), do: "#{div(min, 1440)}d #{div(rem(min, 1440), 60)}h"
 end

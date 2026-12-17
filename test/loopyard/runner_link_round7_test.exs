@@ -8,71 +8,7 @@ defmodule Loopyard.RunnerLinkRound7Test do
   import Loopyard.Case, only: [eventually: 2]
 
   alias Loopyard.{Machines, RunnerLink, Wire}
-
-  # A runner's contract where everything it SENDS is as this server has it,
-  # and one thing it is SENT (`start`) has changed shape: a runner built
-  # from a checkout where `start`'s spec gained a field, Wire version
-  # unchanged.
-  defmodule StartDivergedContract do
-    use Hermetic.Contract, name: "Loopyard.Wire.Contract"
-
-    @proc {:string, max: 256}
-    @text {:string, max: 65_536}
-    @path {:string, max: 4_096}
-
-    hello([machine: {:string, max: 256}], from: :client)
-
-    # Was `spec: {:map, [cmd:, args:, cwd:, env:]}`; now one field more.
-    cast(
-      :start,
-      [
-        proc: @proc,
-        spec:
-          {:map,
-           [
-             cmd: @path,
-             args: {:list, @text, max: 10_000},
-             cwd: @path,
-             env: {:map_of, {:string, max: 1_024}, {:string, max: 1_048_576}, max: 10_000},
-             shell: :boolean
-           ]}
-      ],
-      from: :server
-    )
-
-    cast(:stop, [proc: @proc], from: :server)
-
-    cast(
-      :hello,
-      [
-        machine: {:string, max: 256},
-        wire: :integer,
-        procs: {:list, {:tuple, [@proc, :integer, :integer]}, max: 10_000},
-        facts: :plain
-      ],
-      from: :client
-    )
-
-    cast(:started, [proc: @proc, os_pid: :integer], from: :client)
-    cast(:start_failed, [proc: @proc, reason: @text], from: :client)
-    cast(:output, [proc: @proc, seq: :integer, line: {:binary, max: 96_000_000}], from: :client)
-    cast(:taken, [proc: @proc, n: {:integer, min: 0}], from: :client)
-
-    cast(:exited, [proc: @proc, seq: :integer, status: :integer, tail: @text], from: :client)
-
-    cast(:gone, [proc: @proc], from: :client)
-  end
-
-  defmodule StartDivergedRouter do
-    use Hermetic.Router,
-      contract: Loopyard.RunnerLinkRound7Test.StartDivergedContract,
-      role: :client
-
-    cast(:start, __MODULE__, :start)
-    cast(:stop, __MODULE__, :stop)
-    def start(_proc, _spec), do: :ok
-    def stop(_proc), do: :ok
-  end
+  alias Loopyard.Wire.Shapes
 
   setup do
     start_supervised!(RunnerLink)
@@ -151,6 +87,11 @@ defmodule Loopyard.RunnerLinkRound7Test do
   # stop, ack, resume, files/file, unwelcome), or simply require
   # `shared: :all` (the local runner is always built from the same
   # Loopyard as this server; any divergence means it is outdated).
+  #
+  # Since Hermetic's revision 5 there is no contract to compare: a change
+  # to a message's shape moves `Loopyard.Wire.Shapes.versions/0`, and a
+  # runner that shares no version with this server is refused before it
+  # is let in, so the server never holds a connection to it to send on.
 
   test "a runner that cannot be sent start is not attached", ctx do
     {:ok, peer} =
@@ -158,27 +99,32 @@ defmodule Loopyard.RunnerLinkRound7Test do
         transport: :local,
         path: RunnerLink.path(),
         secret: ctx.link[:token],
-        contract: StartDivergedContract,
-        router: StartDivergedRouter,
+        protocol: Shapes.protocol(),
+        # `start`'s spec gained a field, so its version moved.
+        versions: [Enum.max(Shapes.versions()) + 1],
+        handler: LoopyardRunner.Link.Handler,
         hello: %{machine: ctx.machine.name},
-        max_frame: 100_663_296
+        max_frame_bytes: Shapes.max_frame_bytes()
       )
 
     Process.unlink(peer)
-    :ok = Hermetic.monitor(peer)
-    assert_receive {:hermetic, ^peer, :up}, 5_000
+    ref = Hermetic.watch(peer)
     on_exit(fn -> Process.exit(peer, :kill) end)
 
-    # What the server will try to send it is not shared.
-    [{_id, server_peer}] = Hermetic.peers(RunnerLink.listener())
+    eventually(
+      fn -> match?({:ok, %{dial_error: {:no_common_version, _, _}}}, Hermetic.info(peer)) end,
+      "the runner refused for its version"
+    )
 
-    assert {:error, :not_shared} =
-             Hermetic.cast(
-               server_peer,
-               {:start, "p", %{cmd: "/bin/true", args: [], cwd: "/tmp", env: %{}}}
-             )
+    refute_received {:hermetic, ^ref, :up}
 
-    assert :ok = Hermetic.cast(peer, {:hello, ctx.machine.name, Wire.version(), [], %{}})
+    # The server holds no connection to it to send start on, and it can
+    # say nothing to the server.
+    assert Hermetic.peers(RunnerLink.listener()) == []
+
+    assert {:error, :disconnected} =
+             Hermetic.cast(peer, {:hello, ctx.machine.name, Wire.version(), [], %{}})
+
     Process.sleep(500)
 
     refute Machines.attached?(ctx.machine.id),

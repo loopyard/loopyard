@@ -65,6 +65,11 @@ defmodule Loopyard.Claude.Reader do
             limited: nil,
             # The turn being read has said so in the conversation already.
             limit_said: false,
+            # The line that said the last limit: a wait for it takes its place.
+            limit_note: nil,
+            # The last limit of a model's own Claude named, the agent's or a
+            # sub-agent's: `{"fable", resets ms}`, for the account to keep.
+            model_out: nil,
             # Refusals at a limit, the agent's own, counted: a wait starts
             # for one it has not waited for (`wait_seen`).
             refusals: 0,
@@ -468,6 +473,8 @@ defmodule Loopyard.Claude.Reader do
          r,
          %{"type" => "assistant", "is_api_error_message" => true, "error" => "rate_limit"} = m
        ) do
+    r = %{r | model_out: model_out(m) || r.model_out}
+
     cond do
       # A sub-agent's: its own card says it stopped.
       m["parent_tool_use_id"] || m["agent_id"] ->
@@ -481,13 +488,19 @@ defmodule Loopyard.Claude.Reader do
 
         r = %{
           r
-          | limited: %{text: text, resets: if(is_integer(resets), do: resets * 1_000)},
+          | limited: %{
+              text: text,
+              resets: if(is_integer(resets), do: resets * 1_000),
+              # When it was hit: a wait's bar fills from here.
+              at: (r.limited && r.limited[:at]) || r.at
+            },
             limit_said: true,
             refusals: r.refusals + 1
         }
 
         id = "limit:" <> (get_in(m, ["message", "id"]) || "#{r.at}")
         said = if said?, do: [], else: [{:put, note_item(id, :error, text, nil, %{"t" => r.at})}]
+        r = if said?, do: r, else: %{r | limit_note: id}
         {r, said ++ api_error(m["error"])}
     end
   end
@@ -587,8 +600,15 @@ defmodule Loopyard.Claude.Reader do
     do:
       {%{r | asks: MapSet.delete(r.asks, rid)}, [{:patch, "ask:" <> rid, %{status: :cancelled}}]}
 
+  # A refusal's words and what still holds are beside its subtype, not in a
+  # `response` of their own.
   defp out(r, %{"type" => "control_response", "response" => %{"request_id" => rid} = response}),
-    do: {r, [{:response, rid, response["subtype"], response["response"] || %{}}]}
+    do:
+      {r,
+       [
+         {:response, rid, response["subtype"],
+          response["response"] || Map.drop(response, ["request_id", "subtype"])}
+       ]}
 
   defp out(r, _other), do: {r, []}
 
@@ -795,6 +815,21 @@ defmodule Loopyard.Claude.Reader do
     {%{r | waiting_until: nil, wait_tries: 0, resumed: false, wait_stopped: false}, ops}
   end
 
+  # A limit of a model's own ("You've hit your Fable limit"), not the
+  # account's (5-hour, weekly), with when it resets.
+  defp model_out(m) do
+    text = m |> get_in(["message", "content"]) |> text()
+    resets = get_in(m, ["api_error_params", "rate_limit_info", "resetsAt"])
+
+    with true <- is_binary(text) and is_integer(resets),
+         [_, word] <- Regex.run(~r/hit your ([A-Za-z]+) limit/, text),
+         false <- String.downcase(word) in ~w(weekly daily session usage plan) do
+      {String.downcase(word), resets * 1_000}
+    else
+      _ -> nil
+    end
+  end
+
   defp limit?(m),
     do: m["api_error_type"] == "rate_limit_error" or m["api_error"] == "usage_limit_reached"
 
@@ -899,10 +934,16 @@ defmodule Loopyard.Claude.Reader do
       until: until,
       try: try,
       status: :waiting,
+      # Which limit, in Claude's words, for the card to say.
+      limit: r.limited && r.limited.text,
+      since: (r.limited && r.limited[:at]) || entry["t"],
       at: entry["t"]
     }
 
-    {%{r | waiting_until: until, wait_seen: r.refusals, wait_tries: try}, [{:put, item}]}
+    # The wait says the limit itself: the line that said it is folded away.
+    fold = if r.limit_note, do: [{:patch, r.limit_note, %{folded: true}}], else: []
+
+    {%{r | waiting_until: until, wait_seen: r.refusals, wait_tries: try}, fold ++ [{:put, item}]}
   end
 
   # The wait is over: `how` is "resumed" (the time came) or "cancelled".
@@ -912,6 +953,24 @@ defmodule Loopyard.Claude.Reader do
     r = if how == "resumed", do: %{r | resumed: true}, else: %{r | wait_stopped: true}
     {r, [{:patch, "wait:#{until}", %{status: status}}]}
   end
+
+  # The person picked a model and Claude would not change to it.
+  defp note(r, %{"e" => "model_refused"} = entry) do
+    why =
+      if (entry["why"] || "") =~ ~r/rate limit|429/i,
+        do: "its limit is reached",
+        else: "Claude would not change to it"
+
+    item =
+      note_item("n:#{entry["n"]}", :error, nil, nil, entry)
+      |> Map.merge(%{refused: entry["wanted"], still: entry["now"], why: why})
+
+    {r, [{:put, item}]}
+  end
+
+  # The person sent a hand-off Claude asked about to another agent.
+  defp note(r, %{"e" => "readdressed", "of" => rid, "to" => to}),
+    do: {r, [{:patch, "ask:" <> rid, %{to: to}}]}
 
   defp note(r, %{"e" => "moved"} = entry) do
     item =
