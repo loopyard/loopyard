@@ -54,12 +54,23 @@ start() {
   chmod 600 "$LOG" "$LOG.1" 2>/dev/null || true
   printf '\n=== started %s ===\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" >>"$LOG"
   # Clear of mix's and this shell's Erlang: the packed program brings its own.
-  (nohup "$BIN" --lan >>"$LOG" 2>&1 &)
+  if [ "$managed" = yes ]; then
+    launchctl submit -l "$job" -o "$LOG" -e "$LOG" -- "$BIN" --lan || return 0
+  else
+    (nohup "$BIN" --lan >>"$LOG" 2>&1 &)
+  fi
 }
 
 # Put a kept build in place and start it. Agents are not touched: they live
 # under the runner and are there when the server is back.
+# A launchd job with KeepAlive would otherwise restart the old binary
+# while stop waits for the port. Keep the same supervisor on rollback.
+job="ai.loopyard.local-$PORT"
+managed=no
+if launchctl list "$job" >/dev/null 2>&1; then managed=yes; fi
+
 run() {
+  if [ "$managed" = yes ]; then launchctl remove "$job" 2>/dev/null || true; fi
   stop
   cp "$KEPT/$1" "$BIN.new" && chmod +x "$BIN.new" && mv "$BIN.new" "$BIN"
   start
