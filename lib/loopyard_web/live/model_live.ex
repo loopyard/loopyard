@@ -25,11 +25,12 @@ defmodule LoopyardWeb.ModelLive do
 
   defp load(socket) do
     view = Agents.summary(socket.assigns.id)
+    models = Models.available(view)
 
     assign(socket,
       agent: view.agent,
-      models: view.models,
-      model: Models.chosen(view.models, view.agent.model, view.model_now),
+      models: models,
+      model: Models.chosen(models, view.agent.model, view.model_now),
       effort: view.agent.effort || view[:effort_now]
     )
   end

@@ -408,7 +408,7 @@ defmodule LoopyardWeb.AgentLive do
       agent: view.agent,
       status: view.status,
       meter: view.meter,
-      models: view.models,
+      models: available(view),
       model_now: view.model_now,
       effort_now: view[:effort_now],
       going: view.going,
@@ -1165,6 +1165,7 @@ defmodule LoopyardWeb.AgentLive do
           @queued != [] or @status.phase == :working or @going != [] or
             Enum.any?(@status[:activity] || [], &(&1 > 0))
         }
+        status={@status}
         queued={@queued}
         working={@status.phase == :working}
         doing={@status[:doing]}
@@ -1729,6 +1730,7 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   attr :queued, :list, required: true
+  attr :status, :map, required: true
   attr :working, :boolean, required: true
   attr :doing, :any, default: nil, doc: "Claude's latest step, in a few words"
   attr :since, :any, default: nil, doc: "when the turn began, ms"
@@ -1751,7 +1753,7 @@ defmodule LoopyardWeb.AgentLive do
     >
       <% busy = @working or @going != [] %>
       <div
-        :if={busy or Enum.any?(@activity, &(&1 > 0))}
+        :if={busy or @queued != [] or Enum.any?(@activity, &(&1 > 0))}
         id="working"
         data-working={@working}
         class="flex items-center gap-near md:gap-mid md:py-minor"
@@ -1772,7 +1774,7 @@ defmodule LoopyardWeb.AgentLive do
         still at work, in the background, and says so. --%>
         <div :if={not @working} class={["min-w-0 flex-1", !busy && quiet_class()]}>
           <p class={["truncate text-body", busy && "font-medium"]}>
-            {if busy, do: "Working in the background", else: "Ready"}
+            {if busy, do: "Working in the background", else: elem(status_words(@status), 0)}
           </p>
           <p class={["truncate text-meta tabular-nums", busy && quiet_class()]}>
             <span :for={{label, n} <- beside(@going)} :if={busy} data-working-beside>

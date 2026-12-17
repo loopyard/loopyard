@@ -42,6 +42,16 @@ defmodule LoopyardWeb.Models do
     end
   end
 
+  # Until the new process answers, offer only its provider's models.
+  def available(%{models: [], agent: agent}) do
+    agent.account_id
+    |> Loopyard.Accounts.get()
+    |> LoopyardWeb.AgentsLive.models()
+    |> Enum.map(&%{value: &1.value, name: &1.title})
+  end
+
+  def available(view), do: view.models
+
   # Claude's own list once it is running, each by name and version; before
   # that, the short list an agent is made with. The agent's own model is
   # there too if neither has it.

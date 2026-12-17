@@ -25,6 +25,22 @@ defmodule Loopyard.LocalRunner do
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
+  # A compatible runner can outlive an upgrade that added ACP. Its generic
+  # process launcher can run the bridge in the current local executable.
+  @doc false
+  def with_bridge("local", facts, exe) when is_binary(exe) do
+    Map.put_new_lazy(facts, "acp", fn ->
+      %{
+        "command" => exe,
+        "args" => ["runner", "acp", "--home", Loopyard.path("runner")],
+        "env" => %{},
+        "versions" => LoopyardRunner.Tools.installed()
+      }
+    end)
+  end
+
+  def with_bridge(_, facts, _), do: facts
+
   @doc "A runner that speaks an older vocabulary tried to attach as `machine`."
   def outdated("local") do
     if Process.whereis(__MODULE__), do: send(__MODULE__, :replace)

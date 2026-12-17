@@ -295,9 +295,11 @@ defmodule Loopyard.Agents.Server do
 
   def handle_call({:send_now, n}, _from, state) do
     state =
-      if is_map_key(state.reader.pending, n) and alive?(state),
-        do: hand_over(state),
-        else: state
+      cond do
+        not is_map_key(state.reader.pending, n) -> state
+        alive?(state) -> hand_over(state)
+        true -> maybe_start(state)
+      end
 
     {:reply, :ok, publish(state)}
   end
@@ -927,6 +929,9 @@ defmodule Loopyard.Agents.Server do
         do: state,
         else: save(state, %{state.agent | session_id: id, resume_at: nil})
       )
+
+  defp apply_op({:model, nil}, state),
+    do: %{state | model_now: nil, models: [], effort_now: nil, version_now: nil}
 
   defp apply_op({:model, model}, state), do: %{state | model_now: model}
 

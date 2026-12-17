@@ -983,7 +983,12 @@ defmodule Loopyard.Claude.Reader do
       )
       |> Map.merge(%{from: entry["from"], to: entry["to"]})
 
-    {r, [{:put, item}]}
+    # Close the old account's wait even if starting the new process fails.
+    # This also repairs the displayed state when replaying earlier moves.
+    {r, ops} =
+      wait_passed(%{r | limited: nil, limit_said: false, limit_note: nil, model_out: nil})
+
+    {r, ops ++ [{:model, nil}, {:put, item}]}
   end
 
   # Agents went back to an older version of their CLI, or forward again.

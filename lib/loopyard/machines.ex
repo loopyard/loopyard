@@ -279,6 +279,7 @@ defmodule Loopyard.Machines do
 
   @impl true
   def handle_call({:attach, id, pid, facts, procs}, _from, state) do
+    facts = Loopyard.LocalRunner.with_bridge(id, facts, Loopyard.CLI.exe())
     # A second runner for the same machine replaces the first.
     with %{pid: old} when old != pid <- live(id), do: send(old, :close)
     :ets.insert(@live, {id, %{pid: pid, ref: Process.monitor(pid), facts: facts, vitals: nil}})
