@@ -145,7 +145,11 @@ defmodule Loopyard.Agents.Server do
          true <- resets > Loopyard.now(),
          do: Loopyard.Accounts.model_out(state.agent.account_id, family, resets)
 
-    {:noreply, state |> away() |> reconcile() |> start_wait() |> arm_wait() |> publish()}
+    # Hibernated once loaded: the record read to build this (as much as
+    # its whole conversation decoded) is garbage now, and an agent left idle
+    # would otherwise keep it in its heap until something next woke it.
+    {:noreply, state |> away() |> reconcile() |> start_wait() |> arm_wait() |> publish(),
+     :hibernate}
   end
 
   # The conversation, the meter and the model Claude last said it is, as the

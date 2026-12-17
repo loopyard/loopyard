@@ -23,16 +23,22 @@ defmodule Loopyard.Agents.Log do
 
   def file(agent_id), do: Loopyard.path(["agents", agent_id, "log.jsonl"])
 
-  @doc "Every entry, oldest first. A line that cannot be read is skipped."
-  def read(agent_id) do
-    case File.read(file(agent_id)) do
-      {:ok, data} ->
-        for line <- String.split(data, "\n", trim: true),
-            {:ok, %{} = entry} <- [Jason.decode(line)],
-            do: entry
+  @doc """
+  Every entry, oldest first. A line that cannot be read is skipped.
 
-      _ ->
-        []
+  Read a line at a time, and every string decoded copied out of its line:
+  a string left pointing into the record kept the whole record's bytes
+  alive for as long as one message from it was held.
+  """
+  def read(agent_id) do
+    path = file(agent_id)
+
+    if File.exists?(path) do
+      for line <- File.stream!(path, :line),
+          {:ok, %{} = entry} <- [Jason.decode(line, strings: :copy)],
+          do: entry
+    else
+      []
     end
   end
 
