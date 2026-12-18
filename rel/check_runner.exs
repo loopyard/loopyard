@@ -11,12 +11,16 @@ defmodule CheckRunner do
     File.mkdir!(home)
 
     try do
-      check(exe, home, ["mcp", "--home", home, "--agent", "check.1"], fn port ->
-        for id <- ["“Café” → 🚀", 2] do
-          send_line(port, %{jsonrpc: "2.0", method: "ping", id: id})
-          %{"id" => ^id, "result" => %{}} = line(port)
-        end
-      end)
+      ids = ["“Café” → 🚀", 2]
+
+      File.write!(
+        Path.join(home, "requests"),
+        Enum.map(ids, fn id -> [JSON.encode!(%{jsonrpc: "2.0", method: "ping", id: id}), "\n"] end)
+      )
+
+      replies = check(exe, home, ["mcp", "--home", home, "--agent", "check.1"])
+      expected = for id <- ids, do: %{"id" => id, "result" => %{}, "jsonrpc" => "2.0"}
+      ^expected = replies
 
       shot = "Inbox 📨.png"
 
@@ -24,26 +28,31 @@ defmodule CheckRunner do
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 
       File.write!(Path.join(home, shot), Base.decode64!(data))
+      File.cp!(Path.join(home, shot), Path.join(home, "generated.png"))
       fixture = Path.expand("../test/support/fake_codex_image", __DIR__)
 
-      check(
-        exe,
-        home,
-        ["acp", "--cwd", home, "--", "/bin/sh", fixture, "missing.png", shot],
-        fn port ->
-          send_line(port, %{type: "user", message: %{content: "Show both images"}})
-          %{"tool_use_id" => "shot-missing.png", "is_error" => true} = result(port)
-          id = "shot-" <> shot
+      events =
+        check(exe, home, ["acp", "--cwd", home, "--", "/bin/sh", fixture, "missing.png", shot])
 
-          %{
-            "tool_use_id" => ^id,
-            "is_error" => false,
-            "content" => [
-              %{"type" => "image", "source" => %{"media_type" => "image/png", "data" => ^data}}
-            ]
-          } = result(port)
-        end
-      )
+      results = for %{"type" => "user", "message" => %{"content" => [block]}} <- events, do: block
+      id = "shot-" <> shot
+
+      image = %{
+        "type" => "image",
+        "source" => %{"type" => "base64", "media_type" => "image/png", "data" => data}
+      }
+
+      [
+        %{"tool_use_id" => "shot-missing.png", "is_error" => true},
+        %{"tool_use_id" => ^id, "is_error" => false, "content" => [^image]},
+        %{
+          "tool_use_id" => "draw",
+          "is_error" => false,
+          "content" => [%{"type" => "text"}, ^image]
+        }
+      ] = results
+
+      %{"type" => "result"} = List.last(events)
 
       IO.puts("Packed runner passed Unicode, follow-up and screenshot checks.")
     after
@@ -51,23 +60,42 @@ defmodule CheckRunner do
     end
   end
 
-  defp check(exe, home, [mode | _] = args, fun) do
+  defp check(exe, home, [mode | _] = args) do
     dir = String.to_charlist(home)
+
+    # Give MCP finite input and let the ACP fixture exit after its last
+    # event. Both processes must exit before their unpacked files go away.
+    {command, flags} =
+      case mode do
+        "mcp" ->
+          {"/bin/sh",
+           ["-c", ~s(exec "$@" < "$HOME/requests"), "check", Path.expand(exe), "runner" | args]}
+
+        "acp" ->
+          {Path.expand(exe), ["runner" | args]}
+      end
 
     port =
       Port.open(
-        {:spawn_executable, String.to_charlist(Path.expand(exe))},
+        {:spawn_executable, String.to_charlist(command)},
         [
           :binary,
           :exit_status,
           {:line, 65536},
-          {:args, Enum.map(["runner" | args], &String.to_charlist/1)},
-          {:env, [{~c"HOME", dir}, {~c"XDG_DATA_HOME", dir}]}
+          {:args, Enum.map(flags, &String.to_charlist/1)},
+          {:env, [{~c"LOOPYARD_CHECK_ONCE", ~c"1"}, {~c"HOME", dir}, {~c"XDG_DATA_HOME", dir}]}
         ]
       )
 
     try do
-      fun.(port)
+      if mode == "acp" do
+        Port.command(port, [
+          JSON.encode!(%{type: "user", message: %{content: "Show both images"}}),
+          "\n"
+        ])
+      end
+
+      collect(port, [])
     rescue
       e -> raise "Packed runner #{mode} failed: #{Exception.message(e)}"
     after
@@ -75,21 +103,13 @@ defmodule CheckRunner do
     end
   end
 
-  defp send_line(port, message), do: Port.command(port, [JSON.encode!(message), "\n"])
-
-  defp line(port) do
+  defp collect(port, acc) when length(acc) < 50 do
     receive do
-      {^port, {:data, {:eol, text}}} -> JSON.decode!(text)
+      {^port, {:data, {:eol, text}}} -> collect(port, [JSON.decode!(text) | acc])
+      {^port, {:exit_status, 0}} -> Enum.reverse(acc)
       {^port, other} -> raise "unexpected runner event #{inspect(other, printable_limit: 100)}"
     after
       30_000 -> raise "no response in 30 seconds"
-    end
-  end
-
-  defp result(port) do
-    case line(port) do
-      %{"type" => "user", "message" => %{"content" => [block]}} -> block
-      %{"type" => type} when type in ["system", "assistant"] -> result(port)
     end
   end
 end

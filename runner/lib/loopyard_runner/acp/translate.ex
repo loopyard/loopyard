@@ -469,13 +469,17 @@ defmodule LoopyardRunner.Acp.Translate do
       MapSet.member?(t.hidden, id) ->
         {t, []}
 
+      # A late duplicate must not put megabytes of discarded output back.
+      match?(%{done: true}, t.tools[id]) ->
+        {t, []}
+
       tool = t.tools[id] ->
         raw = Map.merge(tool.raw, Map.drop(u, ["sessionUpdate", "_meta"]))
         delta = get_in(u, ["_meta", "terminal_output_delta", "data"])
         out = if is_binary(delta), do: [tool.out, delta], else: tool.out
         # A step whose input arrives after it began (an edit's diff) is said again.
         again =
-          if not tool.done and (Map.has_key?(u, "rawInput") or diff?(u["content"])),
+          if Map.has_key?(u, "rawInput") or diff?(u["content"]),
             do: [{:loopyard, tool_use(id, raw)}],
             else: []
 
@@ -573,8 +577,10 @@ defmodule LoopyardRunner.Acp.Translate do
          %{raw: %{"kind" => "other", "title" => "Image generation"} = raw} = tool,
          "completed"
        ) do
-    content = LoopyardRunner.Acp.Image.generated(raw, output(tool))
-    {:loopyard, user_result(id, content, false)}
+    case LoopyardRunner.Acp.Image.generated(raw, output(tool)) do
+      blocks when is_list(blocks) -> {:loopyard, user_result(id, blocks, false)}
+      text -> {:loopyard, user_result(id, blank_or(text, "Image preview unavailable."), true)}
+    end
   end
 
   defp completed(id, tool, status),

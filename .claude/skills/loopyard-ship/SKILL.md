@@ -37,6 +37,14 @@ bin/live status          # what is running, and the builds kept
 bin/live rollback        # the build before this one, back on :4040
 ```
 
+- Wait for `mix package` to exit successfully. It runs `rel/check_runner.exs`
+  against the packed executable after writing it. A file in `dist/` alone
+  does not prove the checks passed. The check uses an isolated home, no
+  accounts, and a fixture for viewed, missing and generated images.
+- A successful server restart leaves existing ACP and MCP processes in
+  place. Check a fresh session when verifying a runner change. A successful
+  tool call alone does not prove an image reached chat. Verify the artifact
+  and rendered thumbnail before reporting delivery.
 - `deploy` keeps every build in `~/.loopyard-releases/` (the last eight),
   starts the new one, and waits for it to answer. If it does not, the build
   before it is put back by itself and the command fails saying so.

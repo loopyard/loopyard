@@ -12,4 +12,4 @@ data=$(base64 <generated.png | tr -d '\n')
 printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"images","update":{"sessionUpdate":"tool_call","toolCallId":"draw","kind":"other","title":"Image generation","status":"in_progress","rawInput":{"id":"draw"}}}}\n'
 printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"images","update":{"sessionUpdate":"tool_call_update","toolCallId":"draw","status":"completed","content":[{"type":"content","content":{"type":"text","text":"Revised prompt: draw"}},{"type":"content","content":{"type":"image","mimeType":"image/png","data":"%s"}}]}}}\n' "$data"
 echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
-cat >/dev/null
+[ "${LOOPYARD_CHECK_ONCE:-}" = 1 ] || cat >/dev/null

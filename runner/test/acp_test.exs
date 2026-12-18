@@ -34,6 +34,33 @@ defmodule LoopyardRunner.AcpTest do
   defp to_loopyard(out), do: for({:loopyard, m} <- out, do: m)
   defp to_agent(out), do: for({:agent, m} <- out, do: m)
 
+  test "unusable generated images fail visibly and late updates cannot restore the payload" do
+    call = %{
+      "sessionUpdate" => "tool_call",
+      "toolCallId" => "draw",
+      "kind" => "other",
+      "title" => "Image generation",
+      "status" => "in_progress"
+    }
+
+    {t, _} = Translate.stream_update(%Translate{}, call)
+
+    finish = %{
+      "sessionUpdate" => "tool_call_update",
+      "toolCallId" => "draw",
+      "status" => "completed",
+      "rawOutput" => %{"result" => "invalid"}
+    }
+
+    {t, [{:loopyard, result}]} = Translate.stream_update(t, finish)
+
+    assert [%{"is_error" => true, "content" => "Image preview unavailable."}] =
+             result["message"]["content"]
+
+    assert t.tools["draw"].raw == %{}
+    assert {^t, []} = Translate.stream_update(t, finish)
+  end
+
   test "a completed generation keeps the prompt and one verified image" do
     data = Base.encode64(<<137, "PNG\r\n", 26, "\n", 13::32, "IHDR">>)
 
