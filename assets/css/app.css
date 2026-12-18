@@ -1032,11 +1032,11 @@ html.app .panel-popover.pop-page::backdrop { background: rgb(0 0 0 / 0.2); }
 
 
 
-/* The conversation ends over the message box in a short fade, not a cut:
- * scrolled back, what passes under the box's edge was sliced flat across
- * the box's rounded top. At the end, the fade falls in the column's own
- * bottom gap and covers nothing. */
-#conversation {
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5rem), transparent);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5rem), transparent);
+/* The foot in UI.focus owns the fade. Keep the scrolling messages and
+ * working line independent of the decorative layer. At the end this
+ * strip covers only the reading column's bottom gap. */
+#conversation + div::before {
+  content: "";
+  position: absolute;
+  @apply pointer-events-none inset-x-0 bottom-full h-major bg-gradient-to-t from-brand-paper dark:from-brand-ink;
 }
