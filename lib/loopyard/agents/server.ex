@@ -475,7 +475,9 @@ defmodule Loopyard.Agents.Server do
   # from its next message on (`apply_flag_settings`, checked against CLI
   # 2.1.329; nil puts its own default back).
   def handle_call({:effort, effort}, _from, state) do
-    if effort != nil and effort not in Session.snapshot(state).efforts do
+    # A stopped agent can be configured for its next launch. Browser choices
+    # have already been checked against the advertised session above.
+    if state.phase != :idle and effort != nil and effort not in Session.snapshot(state).efforts do
       {:reply, {:error, "That effort is unavailable on this model."}, state}
     else
       apply_effort(state, effort)

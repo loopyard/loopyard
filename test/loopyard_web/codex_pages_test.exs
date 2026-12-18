@@ -94,6 +94,8 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert has_element?(sheet, "[role=alert]", "Choose again")
     current = Agents.summary(id).session.token
     assert {:error, _} = Agents.change_setting(id, current, :model, "opus")
+    assert {:error, _} = Agents.change_setting(id, current, :effort, "xhigh")
+    assert Agents.get(id).effort == nil
     assert Agents.get(id).model == nil
     sheet |> element("button", "GPT-6.3 Astra") |> render_click()
     refute has_element?(sheet, "[role=alert]")
