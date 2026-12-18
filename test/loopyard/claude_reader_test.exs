@@ -5,6 +5,53 @@ defmodule Loopyard.Inference.ReaderTest do
   alias Loopyard.{Artifacts, Transcript}
   alias Loopyard.Inference.Reader
 
+  test "streaming a reused message id appends in replay order without overwriting earlier replies" do
+    final = fn text ->
+      %{
+        "k" => "out",
+        "m" => %{
+          "type" => "assistant",
+          "message" => %{
+            "id" => "acp-msg-s-1",
+            "content" => [%{"type" => "text", "text" => text}]
+          }
+        }
+      }
+    end
+
+    delta = fn text ->
+      %{
+        "k" => "out",
+        "m" => %{
+          "type" => "stream_event",
+          "api_message_id" => "acp-msg-s-1",
+          "event" => %{
+            "type" => "content_block_delta",
+            "index" => 0,
+            "delta" => %{"type" => "text_delta", "text" => text}
+          }
+        }
+      }
+    end
+
+    transcript = fn events ->
+      Enum.reduce(events, {%Reader{}, Transcript.new()}, fn e, {r, t} ->
+        {r, ops} = Reader.read(r, e)
+        {r, Enum.reduce(ops, t, &Transcript.change(&2, &1))}
+      end)
+      |> elem(1)
+      |> Transcript.list()
+    end
+
+    live = [final.("First"), delta.("Sec"), delta.("ond")]
+
+    assert [%{text: "First", streaming: false}, %{text: "Second", streaming: true}] =
+             transcript.(live)
+
+    assert transcript.(live ++ [final.("Second")]) ==
+             transcript.([final.("First"), final.("Second")])
+  end
+
   @fixtures Path.expand("../fixtures/claude", __DIR__)
 
   # Read a capture the way an agent's server records and reads it.

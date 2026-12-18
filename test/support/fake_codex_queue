@@ -1,0 +1,16 @@
+#!/bin/sh
+# Hold the first prompt until cancelled. Accept the follow-up only afterwards.
+read -r init || exit 1
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read -r session || exit 1
+echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"queue"}}'
+read -r prompt || exit 1
+echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"queue","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"First prompt running"}}}}'
+read -r cancel || exit 1
+case "$cancel" in *session/cancel*) ;; *) exit 2 ;; esac
+echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}'
+read -r follow || exit 1
+case "$follow" in *'Check status'*) ;; *) exit 3 ;; esac
+echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"queue","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Status delivered"}}}}'
+echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+cat >/dev/null

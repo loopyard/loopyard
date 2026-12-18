@@ -315,6 +315,33 @@ defmodule LoopyardWeb.CodexPagesTest do
     refute Jason.encode!(Loopyard.Agents.Log.read(agent.id)) =~ "iVBORw0KGgo"
   end
 
+  test "a queued follow-up can stop its own turn and is delivered once after cancellation",
+       %{conn: conn} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    install_bridge(ctx, "fake_codex_queue")
+    %{id: id} = agent(ctx, %{"account_id" => codex.id})
+    {:ok, chat, _} = live(conn, "/agents/#{id}")
+    :ok = Agents.send_message(id, "Work")
+    eventually(fn -> render(chat) =~ "First prompt running" end)
+    :ok = Agents.send_message(id, "Check status")
+
+    eventually(fn ->
+      has_element?(chat, "#queue", "Check status") and
+        has_element?(chat, "#queue button[phx-click=stop_and_send]", "Stop and send")
+    end)
+
+    assert has_element?(chat, "#queue", "Queued until this turn ends")
+    [%{n: n}] = Enum.filter(items(id, :user), & &1[:waiting])
+    since = Agents.summary(id).status.since
+    assert {:error, _} = Agents.stop_and_send(id, n, since - 1)
+    chat |> element("#queue button[phx-click=stop_and_send]") |> render_click()
+    eventually(fn -> phase(id) == :ready and render(chat) =~ "Status delivered" end)
+    assert {:error, _} = Agents.stop_and_send(id, n, since)
+    assert [%{text: "Work"}, %{text: "Check status", waiting: false}] = items(id, :user)
+    assert Agents.summary(id).status.queued == 0
+  end
+
   test "two chats, task and model sheet survive a child approval and a crash during handoff",
        %{conn: conn} = ctx do
     {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))

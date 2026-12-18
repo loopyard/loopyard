@@ -327,6 +327,18 @@ defmodule Loopyard.Agents.Server do
     {:reply, :ok, publish(state)}
   end
 
+  # Closing the current turn flushes the durable queue. Do not send
+  # ahead of cancellation or let a stale tap interrupt the next turn.
+  def handle_call({:stop_and_send, n, since}, from, state) do
+    if state.phase == :working and is_nil(state.move) and alive?(state) and
+         is_integer(since) and state.since == since and Map.has_key?(state.reader.pending, n) and
+         :steer not in Session.features(state) do
+      handle_call(:interrupt, from, state)
+    else
+      {:reply, {:error, "The turn or queue changed. Check the conversation."}, state}
+    end
+  end
+
   # One outstanding request per turn, shared by every screen. A runner
   # can stop reading even while its connection still looks healthy.
   def handle_call(:interrupt, _from, %{interrupt: timer} = state) when is_reference(timer),

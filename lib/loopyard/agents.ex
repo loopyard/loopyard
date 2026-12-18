@@ -278,7 +278,10 @@ defmodule Loopyard.Agents do
   @doc "Hand a waiting message to Claude now, mid-turn."
   def send_now(id, n), do: call(id, {:send_now, n})
 
-  @doc "Stop what Claude is doing now; the conversation stays."
+  @doc "Interrupt this turn only while the selected follow-up is still queued."
+  def stop_and_send(id, n, since), do: call(id, {:stop_and_send, n, since})
+
+  @doc "Stop the current turn and keep the conversation."
   def interrupt(id), do: call(id, :interrupt)
 
   @doc "End the agent's process. It starts again, resuming, on the next message."

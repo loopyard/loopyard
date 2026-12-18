@@ -297,6 +297,10 @@ defmodule Loopyard.Inference.Reader do
        ) do
     with %{"type" => "text_delta", "text" => more} <- event["delta"],
          mid when is_binary(mid) <- m["api_message_id"] do
+      # A resumed harness can reuse a message id and start its stream at
+      # zero. Never replace a completed block. Replay sees only completed
+      # messages, so the live row must use the same next index as block/5.
+      index = max(index, Map.get(r.blocks, mid, 0))
       text = Map.get(r.live, {mid, index}, "") <> more
 
       item = %{

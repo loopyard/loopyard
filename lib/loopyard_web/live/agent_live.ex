@@ -658,6 +658,15 @@ defmodule LoopyardWeb.AgentLive do
     end
   end
 
+  def handle_event("stop_and_send", %{"n" => n, "since" => since}, socket) do
+    with {n, ""} <- Integer.parse(n),
+         {since, ""} <- Integer.parse(since) do
+      act(socket, Agents.stop_and_send(socket.assigns.id, n, since))
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
   def handle_event(event, %{"n" => n}, socket) when event in ["unsend", "send_now"] do
     case Integer.parse(n) do
       {n, ""} when event == "unsend" -> Agents.unsend(socket.assigns.id, n)
@@ -1774,6 +1783,7 @@ defmodule LoopyardWeb.AgentLive do
   defp waiting(assigns) do
     ~H"""
     <% pending = @status[:interrupt] == :pending %>
+    <% next_turn = @working and @status[:steering] == false and is_nil(@status[:moving]) %>
     <section
       id="queue"
       class="space-y-mid pt-major [&:not(:has(*))]:hidden"
@@ -1876,26 +1886,39 @@ defmodule LoopyardWeb.AgentLive do
         >
           <.line_icon name={:cross} class="h-3.5 w-3.5" weight="2.74" />
         </button>
-        <p class={["placard pb-minor", quiet_class()]}>Waiting</p>
+        <p class={["placard pb-minor", quiet_class()]}>
+          {if next_turn, do: "Queued until this turn ends", else: "Waiting"}
+        </p>
         <p class={["whitespace-pre-wrap break-words text-body", soft_class()]} phx-no-format>{if item.text == "", do: "Images", else: item.text}</p>
       </div>
       <div
         :if={
-          @queued != [] and is_nil(@status[:moving]) and (not @working or @status[:steering] == true)
+          @queued != [] and is_nil(@status[:moving]) and
+            (not @working or @status[:steering] == true or
+               (next_turn and @status[:online] == true and is_integer(@since)))
         }
         class="flex justify-end"
       >
         <button
           type="button"
-          phx-click="send_now"
+          phx-click={if next_turn, do: "stop_and_send", else: "send_now"}
           phx-value-n={hd(@queued).n}
+          phx-value-since={next_turn && @since}
+          disabled={next_turn && pending}
           class={[
             "focus-ring tap-target -mr-near inline-flex min-h-9 items-center rounded-lg px-near text-meta",
             tone_class(:live),
             "hover:bg-brand-iris/10"
           ]}
         >
-          Send {if length(@queued) == 1, do: "it", else: "these"} now
+          <%= cond do %>
+            <% next_turn and pending -> %>
+              Stopping…
+            <% next_turn -> %>
+              {if length(@queued) == 1, do: "Stop and send", else: "Stop and send all"}
+            <% true -> %>
+              Send {if length(@queued) == 1, do: "it", else: "these"} now
+          <% end %>
         </button>
       </div>
     </section>
