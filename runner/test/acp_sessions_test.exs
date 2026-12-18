@@ -29,6 +29,28 @@ defmodule LoopyardRunner.Acp.SessionsTest do
     {t, task["task_id"]}
   end
 
+  test "delayed image reads retain the child that owns the step" do
+    {t, key} = start(root(), "root", "child")
+    path = "Inbox 📨.png"
+
+    call = %{
+      "sessionUpdate" => "tool_call",
+      "toolCallId" => "shot",
+      "kind" => "read",
+      "name" => "view_image",
+      "status" => "completed",
+      "rawInput" => %{"path" => path},
+      "locations" => [%{"path" => path}],
+      "content" => [
+        %{"type" => "content", "content" => %{"type" => "resource_link", "uri" => path}}
+      ]
+    }
+
+    assert {_, [{:loopyard, step}, {:view_image, id, ^path, ^key}]} = update(t, "child", call)
+    assert step["parent_tool_use_id"] == key
+    assert [%{"id" => ^id}] = step["message"]["content"]
+  end
+
   test "parallel and nested runs isolate tools, messages, configuration, usage and terminal states" do
     {t, a} = start(root(), "root", "a")
     {t, b} = start(t, "root", "b")

@@ -155,6 +155,7 @@ defmodule LoopyardRunner.Acp.Children do
   def attach(out, key) do
     Enum.map(out, fn
       {:loopyard, m} -> {:loopyard, Map.put(m, "parent_tool_use_id", key)}
+      {:view_image, id, path, nil} -> {:view_image, id, path, key}
       other -> other
     end)
   end

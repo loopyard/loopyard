@@ -213,7 +213,12 @@ defmodule Loopyard.MixProject do
   defp aliases do
     [
       # MIX_ENV=prod mix package: the one file that is Loopyard, in dist/.
-      package: ["assets.deploy", "release --overwrite", "phx.digest.clean --all"],
+      package: [
+        "assets.deploy",
+        "release --overwrite",
+        "phx.digest.clean --all",
+        "cmd elixir rel/check_runner.exs dist/loopyard-#{platform()}"
+      ],
       setup: ["deps.get", "cmd --cd runner mix deps.get", "assets.setup", "assets.build"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
       "assets.build": ["tailwind loopyard", "esbuild loopyard"],

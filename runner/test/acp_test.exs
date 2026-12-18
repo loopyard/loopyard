@@ -61,8 +61,15 @@ defmodule LoopyardRunner.AcpTest do
       Translate.from_agent(t, %{"method" => "session/update", "params" => %{"update" => update}})
     end
 
-    assert {_, [{:loopyard, step}, {:view_image, "shot", ^path}]} = send_update.(call)
+    assert {_, [{:loopyard, step}, {:view_image, "shot", ^path, nil}]} = send_update.(call)
     assert [%{"name" => "Read", "input" => %{"file_path" => ^path}}] = step["message"]["content"]
+
+    for invalid <- [Map.delete(call, "content"), put_in(call, ["locations"], [])] do
+      assert {_, [{:loopyard, _}, {:loopyard, result}]} = send_update.(invalid)
+
+      assert [%{"is_error" => true, "content" => "Image preview unavailable."}] =
+               result["message"]["content"]
+    end
 
     for other <- [
           %{call | "status" => "failed"},

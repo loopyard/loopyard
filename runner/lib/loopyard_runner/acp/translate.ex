@@ -14,7 +14,7 @@ defmodule LoopyardRunner.Acp.Translate do
   `start/1` gives the first state and the lines for the agent;
   `from_loopyard/2` and `from_agent/2` take one decoded message and answer
   `{state, out}`, where `out` is a list of `{:loopyard, map}`,
-  `{:view_image, tool_id, path}`, `{:agent, map}` and `{:exit, status, why}`.
+  `{:view_image, tool_id, path, parent}`, `{:agent, map}` and `{:exit, status, why}`.
 
   The shapes were taken from `@agentclientprotocol/codex-acp` 2.16.0 driving
   Codex (test/fixtures/acp); what an agent sends that is not understood here
@@ -559,7 +559,11 @@ defmodule LoopyardRunner.Acp.Translate do
          },
          "completed"
        )
-       when is_binary(path) and path != "", do: {:view_image, id, path}
+       when is_binary(path) and path != "", do: {:view_image, id, path, nil}
+
+  # Never guess a file from incomplete metadata or report silent success.
+  defp completed(id, %{raw: %{"name" => "view_image"}}, "completed"),
+    do: {:loopyard, user_result(id, "Image preview unavailable.", true)}
 
   defp completed(id, tool, status),
     do: {:loopyard, user_result(id, output(tool), status == "failed")}
