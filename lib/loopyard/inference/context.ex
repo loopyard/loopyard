@@ -9,7 +9,9 @@ defmodule Loopyard.Inference.Context do
   """
 
   # Said too when the runner gives the agent its Loopyard tools.
-  @ports_brief " If you start a dev server or anything else that listens on a port, \
+  @ports_brief " When delivering a generated document, spreadsheet, presentation, archive or media file, \
+  use attach_file if available. Call it without arguments for the staging directory, \
+  save the finished file there, then call it with the filename. If you start a dev server or anything else that listens on a port, \
   register it with Loopyard's open_port tool so the person can open it. To change this \
   agent in Loopyard (its name, model, effort, group, account), use do_action (list_actions \
   lists them); never change Loopyard's files or server another way. Before anything \
@@ -36,6 +38,7 @@ defmodule Loopyard.Inference.Context do
         " For screenshots, use that tool for each image. Chat blocks images embedded " <>
         "from other ports or sites. Do not start a viewer to share screenshots. " <>
         "Keep them posted in short messages."
+
     base = if tools?, do: base <> @ports_brief, else: base
     if files, do: base <> files_brief(files), else: base
   end

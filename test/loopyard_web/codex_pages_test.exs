@@ -116,6 +116,42 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert Agents.summary(agent.id).status.queued == 1
   end
 
+  test "an agent attachment survives reload and downloads only under that agent",
+       %{conn: conn} = ctx do
+    agent = agent(ctx)
+    other = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> phase(agent.id) == :ready end)
+    proc = Agents.proc_id(Agents.get(agent.id))
+    {:ok, chat, _} = live(conn, "/agents/#{agent.id}")
+    bytes = "a,b\n1,2"
+
+    request = %{
+      "kind" => "attachment",
+      "name" => "Data sheet.csv",
+      "data" => Base.encode64(bytes)
+    }
+
+    Agents.from_runner(agent.machine_id, {:propose, proc, "test-file", request})
+    sha = Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
+    path = "/agents/#{agent.id}/artifacts/#{sha}?name=Data+sheet.csv"
+    eventually(fn -> has_element?(chat, ~s|a[href="#{path}"]|, "Data sheet.csv") end)
+    {:ok, again, _} = live(conn, "/agents/#{agent.id}")
+    assert has_element?(again, ~s|a[href="#{path}"]|)
+    assert has_element?(again, ~s|a[download="Data sheet.csv"]|)
+    pdf = %{request | "name" => "Report.pdf", "data" => Base.encode64("%PDF-1.4")}
+    Agents.from_runner(agent.machine_id, {:propose, proc, "test-pdf", pdf})
+    eventually(fn -> has_element?(again, ~s|a[download="Report.pdf"]|) end)
+    assert has_element?(again, ~s|a:not([target]):not([download])|, "Report.pdf")
+    response = get(conn, path)
+    assert response.resp_body == bytes
+    assert [disposition] = Plug.Conn.get_resp_header(response, "content-disposition")
+    assert disposition =~ "attachment"
+    assert disposition =~ "Data%20sheet.csv"
+    assert get(conn, "/agents/#{other.id}/artifacts/#{sha}").status == 404
+    refute Jason.encode!(Loopyard.Agents.Log.read(agent.id)) =~ Base.encode64(bytes)
+  end
+
   @tag :tmp_dir
   test "missing screenshot warns in chat even when the next generated image succeeds",
        %{conn: conn, tmp_dir: dir} = ctx do

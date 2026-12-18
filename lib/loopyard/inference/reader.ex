@@ -1084,6 +1084,12 @@ defmodule Loopyard.Inference.Reader do
     {r, [{:put, item}]}
   end
 
+  defp note(r, %{"e" => "attachment", "name" => name, "source" => source, "ref" => ref} = entry) do
+    item = note_item("attachment:" <> ref, :ok, "Attached a file", nil, entry)
+    file = %{name: name, sha: source["sha"], type: source["media_type"]}
+    {r, [{:put, Map.put(item, :attachment, file)}]}
+  end
+
   defp note(r, _entry), do: {r, []}
 
   # The process is over: nothing is running, nothing can be answered.

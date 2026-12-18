@@ -143,6 +143,12 @@ defmodule LoopyardRunner.MCP do
         @intro <>
           "Lists the ports you have registered with open_port and their Loopyard addresses.",
       "inputSchema" => %{"type" => "object", "properties" => %{}}
+    },
+    %{
+      "name" => "attach_file",
+      "description" =>
+        "Attach a finished file directly to this chat. Call without arguments for a private staging directory, save the file there, then call with just its name. Up to 30 MB. Only attach files meant for the reader.",
+      "inputSchema" => %{"type" => "object", "properties" => %{"name" => %{"type" => "string"}}}
     }
   ]
 
@@ -154,7 +160,23 @@ defmodule LoopyardRunner.MCP do
     case OptionParser.parse(args, strict: [home: :string, agent: :string]) do
       {[home: home, agent: agent], [], []} ->
         socket = LoopyardRunner.Ports.socket(Path.expand(home))
-        loop(&ask(socket, &1), agent)
+        # One private directory per MCP process. Never resolve arbitrary
+        # tool-supplied paths against the runner's working directory.
+        outbox = LoopyardRunner.Outbox.new()
+
+        loop(
+          fn
+            {{:attach, name}, proc} ->
+              case outbox do
+                {:ok, dir} -> LoopyardRunner.Outbox.attach(dir, name, &ask(socket, {&1, proc}))
+                _ -> {:error, "Could not prepare a folder for attachments."}
+              end
+
+            other ->
+              ask(socket, other)
+          end,
+          agent
+        )
 
       {[agent: agent, home: home], [], []} ->
         main(["--home", home, "--agent", agent])
@@ -251,6 +273,9 @@ defmodule LoopyardRunner.MCP do
 
     reply =
       case {name, args["port"]} do
+        {"attach_file", _} ->
+          ask.({:attach, args["name"]})
+
         {"list_ports", _} ->
           ask.({:list})
 
