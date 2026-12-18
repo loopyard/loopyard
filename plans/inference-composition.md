@@ -20,7 +20,7 @@ Use the existing agent ID and process incarnation as the generation. Scope reque
 - [x] Exercise process restart, model and account changes, failed startup, limits, and a process dying during handoff with fixture-backed tests.
 - [x] Exercise two chats, an open model sheet, a task window and an approval across a provider change in LiveView tests. Render captured fragments at 390 and 1280 pixels in WebKit.
 - [ ] Verify a real authenticated Codex turn, child and approval on an isolated server. Verify moving between real providers with drafts, attachments and scrolling intact in the native app.
-- [ ] Rehearse recovery on the packaged build, then integrate once the host has headroom and the approval connection is working.
+- [x] Rehearse recovery on the packaged build, then integrate once the host has headroom and the approval connection is working.
 
 ## Integration boundaries
 
@@ -49,6 +49,33 @@ uses protocol v1 and does not advertise terminal hosting. It tracks command
 tool calls and child sessions separately. A child can outlive the parent
 turn. Per-task token totals use reported usage and never add a second charge
 to the account. Unsupported or secret forms are cancelled.
+
+## Adding a provider
+
+Register a module in the build configuration under `:loopyard, :provider_modules`.
+Its `registration/0` supplies the launcher, credentials, wire codec, task and
+approval adapters, initial choices, usage units and supported features.
+The provider kind is the persisted account kind. The original Claude
+accounts also accept the legacy nil kind. A credential adapter parses local
+input and may implement a remote check. Account renewal verifies the kind
+before writing credentials.
+
+A provider without interactive login uses `sign_in: nil`. A provider that
+offers sign-in supplies a page path and renewal handler. Keep its routes and
+LiveView with its integration. Only those views listen to sign-in changes.
+Completion, cancellation and code submission belong to the original
+account target. Each built-in sign-in service still runs one flow at a time.
+
+Installation is optional. Register installable programs in
+`LoopyardRunner.Tools` and implement `LoopyardRunner.Tools.Installer`.
+The machine page and install requests use the intersection of the server
+providers and runner installers. The runner can operate independently of
+the server.
+
+`test/support/test_provider.ex` is registered only in test builds. It
+answers offline over the runner link. The composition test checks its
+chat, model sheet, history and handoff back to Claude. It also checks
+isolation of sign-in windows and credentials.
 
 ## Runtime integration health
 

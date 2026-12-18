@@ -51,9 +51,7 @@ defmodule LoopyardWeb.CodexAccountLive do
   # The code is made ready the moment the page opens, so the first thing to
   # do is open OpenAI's page. One already under way for this same thing is
   # left as it is.
-  defp ready(%{phase: phase, target: target}, target)
-       when phase in [:starting, :installing, :awaiting],
-       do: :ok
+  defp ready(%{phase: phase}, _) when phase in [:starting, :installing, :awaiting], do: :ok
 
   defp ready(_state, target) do
     if Application.get_env(:loopyard, :sign_in_on_open, true), do: CodexSignIn.start(target)
@@ -67,10 +65,13 @@ defmodule LoopyardWeb.CodexAccountLive do
     end
   end
 
+  def handle_event("key", _, %{assigns: %{target: {:account, _}}} = socket),
+    do: {:noreply, socket}
+
   def handle_event("key", %{"key" => key}, socket) do
     case Accounts.add_codex("", key) do
       {:ok, account} ->
-        CodexSignIn.cancel()
+        CodexSignIn.cancel(socket.assigns.target)
 
         {:noreply,
          socket
@@ -83,8 +84,11 @@ defmodule LoopyardWeb.CodexAccountLive do
   end
 
   @impl true
+  def handle_info({:codex_sign_in, %{phase: :done, target: target}}, socket)
+      when target != socket.assigns.target, do: {:noreply, socket}
+
   def handle_info({:codex_sign_in, %{phase: :done, account: id, target: {:new, _}}}, socket) do
-    CodexSignIn.cancel()
+    CodexSignIn.cancel(socket.assigns.target)
     name = (Accounts.get(id) || %{name: "the account"}).name
 
     {:noreply,
@@ -94,7 +98,7 @@ defmodule LoopyardWeb.CodexAccountLive do
   end
 
   def handle_info({:codex_sign_in, %{phase: :done, target: {:account, id}}}, socket) do
-    CodexSignIn.cancel()
+    CodexSignIn.cancel(socket.assigns.target)
 
     {:noreply,
      socket

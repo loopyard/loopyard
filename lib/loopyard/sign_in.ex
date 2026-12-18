@@ -38,10 +38,12 @@ defmodule Loopyard.SignIn do
   def start(target), do: GenServer.call(__MODULE__, {:start, target})
 
   @doc "The code Claude showed after signing in."
+  def code(target, code), do: GenServer.call(__MODULE__, {:code, target, code})
   def code(code), do: GenServer.call(__MODULE__, {:code, code})
 
   @doc "Give up, or put a finished one away."
   def cancel, do: GenServer.call(__MODULE__, :cancel)
+  def cancel(target), do: GenServer.call(__MODULE__, {:cancel, target})
 
   @doc "Where it stands: `%{phase:, target:, url:, error:}`. Never the token."
   def state, do: GenServer.call(__MODULE__, :state)
@@ -51,6 +53,7 @@ defmodule Loopyard.SignIn do
   @idle %{
     phase: :idle,
     target: nil,
+    account: nil,
     url: nil,
     error: nil,
     port: nil,
@@ -69,17 +72,17 @@ defmodule Loopyard.SignIn do
   def handle_call(:state, _from, state), do: {:reply, public(state), state}
 
   def handle_call({:start, target}, _from, state) do
-    stop(state)
-
-    with :ok <- valid(target),
-         {:ok, port} <- open() do
-      os_pid = port |> Port.info(:os_pid) |> elem(1)
-      state = %{@idle | phase: :starting, target: target, port: port, os_pid: os_pid}
-      {:reply, :ok, state |> timer(@start_ms) |> tell()}
-    else
-      {:error, text} -> {:reply, {:error, text}, tell(%{@idle | phase: :failed, error: text})}
+    case valid(target) do
+      :ok -> begin_sign_in(target, state)
+      {:error, _} = error -> {:reply, error, state}
     end
   end
+
+  def handle_call({:code, target, code}, from, %{target: target} = state),
+    do: handle_call({:code, code}, from, state)
+
+  def handle_call({:code, _, _}, _from, state),
+    do: {:reply, {:error, "This sign-in has changed. Start again."}, state}
 
   def handle_call({:code, code}, _from, %{phase: :awaiting_code} = state) do
     code = String.trim(code)
@@ -93,7 +96,23 @@ defmodule Loopyard.SignIn do
   def handle_call({:code, _code}, _from, state),
     do: {:reply, {:error, "There is no sign-in waiting for a code."}, state}
 
+  def handle_call({:cancel, target}, from, %{target: target} = state),
+    do: handle_call(:cancel, from, state)
+
+  def handle_call({:cancel, _}, _from, state), do: {:reply, :ok, state}
   def handle_call(:cancel, _from, state), do: {:reply, :ok, tell(stop(state))}
+
+  defp begin_sign_in(target, state) do
+    stop(state)
+
+    with {:ok, port} <- open() do
+      os_pid = port |> Port.info(:os_pid) |> elem(1)
+      state = %{@idle | phase: :starting, target: target, port: port, os_pid: os_pid}
+      {:reply, :ok, state |> timer(@start_ms) |> tell()}
+    else
+      {:error, text} -> {:reply, {:error, text}, tell(%{@idle | phase: :failed, error: text})}
+    end
+  end
 
   defp exchange(code, state) do
     with [_, port, rest] <-
@@ -269,7 +288,7 @@ defmodule Loopyard.SignIn do
       {:ok, account} ->
         # Proved at once: the token is tried and what the account has left read.
         Accounts.check_soon(account.id, true)
-        tell(%{state | phase: :done, target: {:account, account.id}})
+        tell(%{state | phase: :done, account: account.id})
 
       _ ->
         tell(%{state | phase: :failed, error: "Signed in, but the token could not be saved."})
@@ -306,8 +325,14 @@ defmodule Loopyard.SignIn do
     end
   end
 
-  defp valid({:account, id}),
-    do: if(Accounts.get(id), do: :ok, else: {:error, "No such account."})
+  defp valid({:account, id}) do
+    with %{} = account <- Accounts.get(id),
+         __MODULE__ <- Loopyard.Inference.Providers.inline_sign_in(account) do
+      :ok
+    else
+      _ -> {:error, "No such account."}
+    end
+  end
 
   defp valid(_), do: {:error, "Nothing to sign in."}
 
@@ -393,5 +418,5 @@ defmodule Loopyard.SignIn do
     state
   end
 
-  defp public(state), do: Map.take(state, [:phase, :target, :url, :error])
+  defp public(state), do: Map.take(state, [:phase, :target, :account, :url, :error])
 end

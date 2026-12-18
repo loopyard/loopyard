@@ -48,28 +48,29 @@ defmodule Loopyard.Accounts do
   def list, do: Store.all(Account)
   def get(id), do: Store.get(Account, id)
 
-  @doc """
-  Add an account. The token is checked only for being plausible; its first
-  use proves it. With no name it is called Claude, or Claude 2 and so on.
-  """
-  def add(name, token) when is_binary(name) and is_binary(token) do
-    name = String.trim(name)
-    token = String.trim(token)
+  alias Loopyard.Inference.{Providers, Credentials}
 
-    cond do
-      not String.starts_with?(token, "sk-ant-") or String.length(token) < 40 or
-          token =~ ~r/\s/ ->
-        {:error, "That does not look like a token from `claude setup-token`."}
+  def add(name, token), do: connect("claude", name, token)
+  def add_codex(name, token), do: connect("codex", name, token)
 
-      true ->
-        {:ok, create(if(name == "", do: free_name(), else: name), token)}
+  def connect(kind, name, text) when is_binary(name) and is_binary(text) do
+    adapter = Providers.fetch(kind)
+
+    with {:ok, credential, login} <- adapter.credentials.parse(text) do
+      name = String.trim(name)
+
+      account =
+        create(
+          if(name == "", do: free_name(adapter.name), else: name),
+          credential,
+          adapter.account
+        )
+
+      if login, do: note(account.id, login), else: {:ok, account}
     end
   end
 
-  # What an account nobody named is called: Claude, then Claude 2, and so
-  # on. Claude does not say whose a long-lived token is, so there is nothing
-  # better to call it by until its owner renames it.
-  defp free_name(base \\ "Claude") do
+  defp free_name(base) do
     taken = MapSet.new(list(), & &1.name)
 
     Stream.iterate(1, &(&1 + 1))
@@ -77,29 +78,13 @@ defmodule Loopyard.Accounts do
     |> Enum.find(&(&1 not in taken))
   end
 
-  @doc """
-  Add a Codex account, with what `codex login` keeps for a sign-in (its
-  `auth.json`, from ChatGPT) or an OpenAI API key. With no name it is called
-  Codex, or Codex 2 and so on.
-  """
-  def add_codex(name, credential) when is_binary(name) and is_binary(credential) do
-    name = String.trim(name)
+  def renew(id, text), do: reconnect("claude", id, text)
+  def renew_codex(id, text), do: reconnect("codex", id, text)
 
-    case codex_credential(credential) do
-      {:ok, credential, login} ->
-        name = if name == "", do: free_name("Codex"), else: name
-        account = create(name, credential, "codex")
-        if login, do: note(account.id, login), else: {:ok, account}
-
-      :error ->
-        {:error, "That is neither a Codex sign-in nor an OpenAI API key."}
-    end
-  end
-
-  @doc "A Codex account's new sign-in (or key). Its name and agents stay."
-  def renew_codex(id, credential) do
-    with %Account{kind: "codex"} = account <- get(id),
-         {:ok, credential, _login} <- codex_credential(credential) do
+  def reconnect(kind, id, text) when is_binary(text) do
+    with %Account{} = account <- get(id),
+         ^kind <- Providers.kind(account),
+         {:ok, credential, _} <- provider(account).credentials.parse(text) do
       Loopyard.write_private!(token_file(id), credential)
       {:ok, changed(Store.put(%{account | signed_at: Loopyard.now(), check: nil}))}
     else
@@ -107,36 +92,8 @@ defmodule Loopyard.Accounts do
     end
   end
 
-  # A sign-in as `codex login` writes it (with the address it was made for,
-  # when its id token says), or an API key.
-  defp codex_credential(text) do
-    text = String.trim(text)
-
-    case Jason.decode(text) do
-      {:ok, %{"tokens" => %{"refresh_token" => r} = tokens}} when is_binary(r) ->
-        {:ok, text, email(tokens["id_token"])}
-
-      {:ok, %{"OPENAI_API_KEY" => key}} when is_binary(key) ->
-        {:ok, text, nil}
-
-      _ ->
-        if text =~ ~r/\Ask-[A-Za-z0-9_-]{20,}\z/, do: {:ok, text, nil}, else: :error
-    end
-  end
-
-  # The email an OpenAI id token was issued for. Read, not verified: it is
-  # only a label for the owner.
-  defp email(jwt) when is_binary(jwt) do
-    with [_, body, _] <- String.split(jwt, "."),
-         {:ok, json} <- Base.url_decode64(body, padding: false),
-         {:ok, %{"email" => email}} when is_binary(email) <- Jason.decode(json) do
-      email
-    else
-      _ -> nil
-    end
-  end
-
-  defp email(_), do: nil
+  def priced?(account), do: provider(account).pricing == :usd
+  def checkable?(account), do: Credentials.checkable?(provider(account).credentials)
 
   @doc "Whether an account runs Codex rather than Claude."
   def codex?(%Account{kind: "codex"}), do: true
@@ -156,7 +113,7 @@ defmodule Loopyard.Accounts do
 
   defp provider(account), do: Loopyard.Inference.Providers.for_account(account)
 
-  defp create(name, token, kind \\ nil) do
+  defp create(name, token, kind) do
     now = Loopyard.now()
 
     account = %Account{
@@ -189,19 +146,6 @@ defmodule Loopyard.Accounts do
     end
   end
 
-  @doc "Give an account a new token, as after signing in again. Its name and agents stay."
-  def renew(id, token) when is_binary(token) do
-    with %Account{} = account <- get(id),
-         token = String.trim(token),
-         true <- String.starts_with?(token, "sk-ant-") and byte_size(token) >= 40,
-         false <- token =~ ~r/\s/ do
-      Loopyard.write_private!(token_file(id), token)
-      {:ok, changed(Store.put(%{account | signed_at: Loopyard.now()}))}
-    else
-      _ -> :error
-    end
-  end
-
   @doc "Remove an account and its token."
   def remove(id) do
     File.rm(token_file(id))
@@ -214,9 +158,7 @@ defmodule Loopyard.Accounts do
   def signed_in?(%Account{} = account) do
     with false <- refused?(account),
          {:ok, credential} <- token(account.id) do
-      if codex?(account),
-        do: match?({:ok, _, _}, codex_credential(credential)),
-        else: String.starts_with?(credential, "sk-ant-")
+      match?({:ok, _, _}, provider(account).credentials.parse(credential))
     else
       _ -> false
     end
@@ -284,24 +226,17 @@ defmodule Loopyard.Accounts do
     end
   end
 
-  @doc """
-  Ask Claude whether the account's token works and what it has left: the
-  smallest message there is (one token out, from the smallest model), whose
-  answer carries the account's limits. A sign-in token may read nothing
-  else. Recorded on the account; answers `:ok` or `{:error, text}`.
-  """
+  @doc "Run the provider's optional check and record its limits."
   def check(id) do
-    case get(id) do
-      %Account{kind: "codex"} -> :ok
-      _ -> check_claude(id)
-    end
-  end
+    with %Account{} = account <- get(id),
+         true <- checkable?(account) do
+      adapter = provider(account).credentials
 
-  defp check_claude(id) do
-    with %Account{} = account <- get(id) do
       {result, info} =
-        case token(id) do
-          {:ok, "sk-ant-" <> _ = token} -> ask(token)
+        with {:ok, token} <- token(id),
+             {:ok, credential, _} <- adapter.parse(token) do
+          Credentials.check(adapter, credential)
+        else
           _ -> {{:refused, "It has no working sign-in. Sign in again."}, nil}
         end
 
@@ -317,65 +252,8 @@ defmodule Loopyard.Accounts do
       changed(Store.put(%{account | check: check}))
       if check["ok"], do: :ok, else: {:error, check["error"]}
     else
+      false -> :ok
       nil -> {:error, "No such account."}
-    end
-  end
-
-  # The limits Claude sends with every answer, as headers, in the shape of
-  # the `rate_limit_info` Claude Code reports.
-  @windows %{
-    "5h" => "five_hour",
-    "7d" => "seven_day",
-    "7d_sonnet" => "seven_day_sonnet",
-    "7d_opus" => "seven_day_opus",
-    "overage" => "seven_day_overage_included"
-  }
-
-  defp limits(headers) do
-    h = Map.new(headers, fn {k, v} -> {String.downcase(to_string(k)), to_string(v)} end)
-    get = &h["anthropic-ratelimit-unified-" <> &1]
-
-    windows =
-      for {short, name} <- @windows, used = number(get.(short <> "-utilization")), into: %{} do
-        {name,
-         %{
-           "utilization" => used,
-           "resetsAt" => integer(get.(short <> "-reset")),
-           "status" => get.(short <> "-status")
-         }}
-      end
-
-    if get.("status") do
-      claim = get.("representative-claim")
-
-      %{
-        "status" => get.("status"),
-        "resetsAt" => integer(get.("reset")),
-        "rateLimitType" => claim,
-        "utilization" => get_in(windows, [claim, "utilization"]),
-        "overageStatus" => get.("overage-status"),
-        "overageDisabledReason" => get.("overage-disabled-reason"),
-        "unifiedWindows" => windows
-      }
-      |> Map.reject(fn {_, v} -> is_nil(v) end)
-    end
-  end
-
-  defp number(nil), do: nil
-
-  defp number(text) do
-    case Float.parse(text) do
-      {n, ""} -> n
-      _ -> nil
-    end
-  end
-
-  defp integer(nil), do: nil
-
-  defp integer(text) do
-    case Integer.parse(text) do
-      {n, ""} -> n
-      _ -> nil
     end
   end
 
@@ -403,50 +281,6 @@ defmodule Loopyard.Accounts do
   @doc "Whether Claude refused the account's token when last asked."
   def refused?(%Account{check: %{"ok" => false}}), do: true
   def refused?(_), do: false
-
-  @check_url ~c"https://api.anthropic.com/v1/messages"
-
-  defp ask(token) do
-    body =
-      Jason.encode!(%{
-        model: "claude-haiku-5-5",
-        max_tokens: 1,
-        system: "You are Claude Code, Anthropic's official CLI for Claude.",
-        messages: [%{role: "user", content: "hi"}]
-      })
-
-    headers = [
-      {~c"authorization", ~c"Bearer " ++ String.to_charlist(token)},
-      {~c"anthropic-version", ~c"2023-06-01"},
-      {~c"anthropic-beta", ~c"oauth-2025-04-20"}
-    ]
-
-    ssl = [
-      verify: :verify_peer,
-      cacerts: :public_key.cacerts_get(),
-      customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]
-    ]
-
-    case :httpc.request(
-           :post,
-           {@check_url, headers, ~c"application/json", body},
-           [timeout: 30_000, connect_timeout: 10_000, ssl: ssl],
-           body_format: :binary
-         ) do
-      # At its limit (429), the token still works: the limits say the rest.
-      {:ok, {{_, status, _}, headers, _body}} when status in 200..299 or status == 429 ->
-        {:ok, limits(headers)}
-
-      {:ok, {{_, status, _}, _, _}} when status in [401, 403] ->
-        {{:refused, "Claude refused this sign-in. Sign in again."}, nil}
-
-      {:ok, {{_, status, _}, headers, _}} ->
-        {{:error, "Claude answered #{status}."}, limits(headers)}
-
-      {:error, _} ->
-        {{:error, "Could not reach Claude to check."}, nil}
-    end
-  end
 
   def out?(%Account{limits: %{"status" => "rejected"} = info}), do: not reset_passed?(info)
   def out?(_), do: false

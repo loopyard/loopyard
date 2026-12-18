@@ -32,3 +32,6 @@ config :loopyard, wait_slack: 0, wait_retry: [300, 300]
 # Allow waits this long after a card appears (`LoopyardWeb.Asking`), so a
 # card that moves under a finger is not allowed by it. Short in tests.
 config :loopyard, asking_hold_ms: 50
+
+# A headless provider exercises the real registration path without a live account.
+config :loopyard, provider_modules: [Loopyard.TestProvider]

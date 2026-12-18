@@ -36,6 +36,7 @@ defmodule Loopyard.CodexSignIn do
 
   @doc "Give up, or put a finished one away."
   def cancel, do: GenServer.call(__MODULE__, :cancel)
+  def cancel(target), do: GenServer.call(__MODULE__, {:cancel, target})
 
   @doc "Where it stands: `%{phase:, target:, url:, code:, error:, account:}`. Never the sign-in."
   def state, do: GenServer.call(__MODULE__, :state)
@@ -63,15 +64,21 @@ defmodule Loopyard.CodexSignIn do
 
   @impl true
   def handle_call(:state, _from, state), do: {:reply, public(state), state}
+
+  def handle_call({:cancel, target}, from, %{target: target} = state),
+    do: handle_call(:cancel, from, state)
+
+  def handle_call({:cancel, _}, _from, state), do: {:reply, :ok, state}
   def handle_call(:cancel, _from, state), do: {:reply, :ok, tell(stop(state))}
 
   def handle_call({:start, target}, _from, state) do
-    state = stop(state)
+    if valid?(target),
+      do: start_valid(target, stop(state)),
+      else: {:reply, {:error, "No such account."}, state}
+  end
 
+  defp start_valid(target, state) do
     cond do
-      not valid?(target) ->
-        {:reply, {:error, "No such account."}, state}
-
       codex = codex() ->
         {:reply, :ok, begin(%{state | target: target}, codex)}
 

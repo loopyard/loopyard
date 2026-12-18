@@ -5,7 +5,7 @@ defmodule LoopyardWeb.AccountLive do
   """
   use LoopyardWeb, :live_view
 
-  alias Loopyard.{Accounts, Agents, Fleet, Machines, SignIn}
+  alias Loopyard.{Accounts, Agents, Fleet, Machines, Inference.Providers}
 
   # Changes that arrive close together are read once.
   @settle 250
@@ -13,18 +13,27 @@ defmodule LoopyardWeb.AccountLive do
   @impl true
   def mount(%{"id" => id}, _session, socket) do
     case Loopyard.id?(id) && Accounts.get(id) do
-      %{} ->
+      %{} = account ->
+        inline = Providers.inline_sign_in(account)
+
         if connected?(socket) do
           Accounts.subscribe()
           Agents.subscribe()
           Machines.subscribe()
-          SignIn.subscribe()
+          if inline, do: inline.subscribe()
           Accounts.check_soon(id)
         end
 
         {:ok,
          socket
-         |> assign(id: id, editing: nil, removing: false, sign_in: SignIn.state(), due: false)
+         |> assign(
+           id: id,
+           editing: nil,
+           removing: false,
+           inline: inline,
+           sign_in: inline && inline.state(),
+           due: false
+         )
          |> load()}
 
       _ ->
@@ -42,6 +51,7 @@ defmodule LoopyardWeb.AccountLive do
 
         assign(socket,
           account: account,
+          provider: Providers.for_account(account),
           page_title: account.name,
           fleet: fleet,
           row: Enum.find(fleet.accounts, &(&1.account.id == account.id)),
@@ -67,22 +77,30 @@ defmodule LoopyardWeb.AccountLive do
     {:noreply, socket |> assign(editing: nil) |> load()}
   end
 
+  def handle_event("sign_in", _, %{assigns: %{provider: %{sign_in: %{renew: path}}}} = socket)
+      when is_binary(path) do
+    {:noreply, push_navigate(socket, to: "/accounts/#{socket.assigns.id}/#{path}")}
+  end
+
+  def handle_event(event, _, %{assigns: %{inline: nil}} = socket)
+      when event in ["sign_in", "sign_in_code", "sign_in_cancel"], do: {:noreply, socket}
+
   def handle_event("sign_in", _params, socket) do
-    case SignIn.start({:account, socket.assigns.id}) do
+    case socket.assigns.inline.start({:account, socket.assigns.id}) do
       :ok -> {:noreply, socket}
       {:error, text} -> {:noreply, put_flash(socket, :error, text)}
     end
   end
 
   def handle_event("sign_in_code", %{"code" => code}, socket) do
-    case SignIn.code(code) do
+    case socket.assigns.inline.code({:account, socket.assigns.id}, code) do
       :ok -> {:noreply, clear_flash(socket)}
       {:error, text} -> {:noreply, put_flash(socket, :error, text)}
     end
   end
 
   def handle_event("sign_in_cancel", _params, socket) do
-    SignIn.cancel()
+    socket.assigns.inline.cancel({:account, socket.assigns.id})
     {:noreply, socket}
   end
 
@@ -106,11 +124,11 @@ defmodule LoopyardWeb.AccountLive do
         {:sign_in, %{phase: :done, target: {:account, id}}},
         %{assigns: %{id: id}} = socket
       ) do
-    SignIn.cancel()
+    socket.assigns.inline.cancel({:account, socket.assigns.id})
 
     {:noreply,
      socket
-     |> assign(sign_in: SignIn.state())
+     |> assign(sign_in: socket.assigns.inline.state())
      |> put_flash(:info, "Signed in again. Agents use the new token from their next start.")}
   end
 
@@ -175,7 +193,7 @@ defmodule LoopyardWeb.AccountLive do
             This account can't run agents
           </p>
           <p class="text-body">{@account.check["error"]}</p>
-          <.button kind={:primary} phx-click="sign_in" class="w-full">Sign in again</.button>
+          <.button :if={@provider.sign_in} kind={:primary} phx-click="sign_in" class="w-full">Sign in again</.button>
         </div>
         <.sign_in_steps :if={mine?(@sign_in, @id)} state={@sign_in} />
       </div>
@@ -223,14 +241,14 @@ defmodule LoopyardWeb.AccountLive do
               value={@account.login || "Not noted"}
               editing={@editing}
             >
-              <.note :if={!Accounts.codex?(@account)} small class="pb-near">
-                Claude does not say whose a sign-in token is, so note it here: the email you signed in to Claude with.
+              <.note :if={@provider.sign_in && @provider.sign_in.login_hint} small class="pb-near">
+                {@provider.sign_in.login_hint}
               </.note>
               <form id="note-account" phx-submit="note" class="flex gap-near">
                 <.input
                   name="login"
                   value={@account.login}
-                  aria-label="Claude login"
+                  aria-label={@provider.name <> " login"}
                   autocomplete="off"
                   placeholder="you@example.com"
                 />
@@ -238,24 +256,23 @@ defmodule LoopyardWeb.AccountLive do
               </form>
             </.setting>
             <.setting
+              :if={@provider.sign_in}
               row="sign_in"
               label="Sign-in"
               value={signed(@account)}
               editing={@editing}
             >
-              <.note :if={!Accounts.codex?(@account)} small class="pb-mid">
-                A sign-in lasts about a year. If Claude says it has expired, sign in again; the agents and the name stay.
-              </.note>
-              <.note :if={Accounts.codex?(@account)} small class="pb-mid">
-                Codex keeps a ChatGPT sign-in fresh by itself. If OpenAI ends it, sign in again; the agents and the name stay.
-              </.note>
-              <.button :if={!Accounts.codex?(@account) and !mine?(@sign_in, @id)} phx-click="sign_in">
+              <.note small class="pb-mid">{@provider.sign_in.hint}</.note>
+              <.button
+                :if={@inline && !mine?(@sign_in, @id)}
+                phx-click="sign_in"
+              >
                 Sign in again
               </.button>
               <.link
-                :if={Accounts.codex?(@account)}
-                id="codex-sign-in-again"
-                navigate={~p"/accounts/#{@id}/codex"}
+                :if={is_binary(@provider.sign_in.renew)}
+                id={"#{@provider.kind}-sign-in-again"}
+                navigate={"/accounts/#{@id}/#{@provider.sign_in.renew}"}
                 data-shell="push"
                 class={button_class()}
               >

@@ -26,6 +26,16 @@ defmodule Loopyard.Inference.Providers do
   @providers [
     %{
       kind: "claude",
+      credentials: Loopyard.Claude.Credentials,
+      pricing: :usd,
+      sign_in: %{
+        path: "/accounts/new/claude",
+        renew: Loopyard.SignIn,
+        plan: "Claude Pro or Max plan",
+        login_hint: "Note the email you used to sign in to Claude.",
+        hint:
+          "If Claude says your sign-in expired, sign in again. Your agents and account name stay the same."
+      },
       approvals: Loopyard.Claude.Approvals,
       tasks: Loopyard.Claude.Tasks,
       wire: Loopyard.Claude.Wire,
@@ -42,6 +52,16 @@ defmodule Loopyard.Inference.Providers do
     },
     %{
       kind: "codex",
+      credentials: Loopyard.Codex.Credentials,
+      pricing: :tokens,
+      sign_in: %{
+        path: "/accounts/new/codex",
+        renew: "codex",
+        plan: "ChatGPT plan or API key",
+        login_hint: nil,
+        hint:
+          "Codex refreshes your ChatGPT sign-in automatically. If OpenAI ends it, sign in again. Your agents and account name stay the same."
+      },
       approvals: Loopyard.Inference.Approvals.Manual,
       tasks: Loopyard.Codex.Tasks,
       wire: Loopyard.Inference.StreamJSON,
@@ -57,6 +77,20 @@ defmodule Loopyard.Inference.Providers do
       features: [:tasks, :cancel_task, :questions, :usage, :effort]
     }
   ]
+  @providers @providers ++
+               Enum.map(
+                 Application.compile_env(:loopyard, :provider_modules, []),
+                 & &1.registration()
+               )
+  def inline_sign_in(account) do
+    case for_account(account).sign_in do
+      %{renew: module} when is_atom(module) -> module
+      _ -> nil
+    end
+  end
+
+  def interactive, do: Enum.filter(@providers, & &1.sign_in)
+
   # Older records have only the human label. Never apply Claude policy
   # to a new, unknown provider while reading its history.
   def recorded(%{"provider" => kind}), do: recorded_kind(kind)
@@ -69,8 +103,9 @@ defmodule Loopyard.Inference.Providers do
   defp recorded_kind(kind), do: if(kind in kinds(), do: kind, else: :unknown)
 
   def for_account(account), do: fetch(kind(account))
+  def all, do: @providers
   def kinds, do: Enum.map(@providers, & &1.kind)
-  def choices, do: Enum.map(@providers, &{&1.account, &1.name, &1.maker})
+  def choices, do: Enum.map(interactive(), &{&1.account, &1.name, &1.maker})
   def kind(%{kind: kind}) when is_binary(kind), do: kind
   def kind(_), do: "claude"
 

@@ -2083,7 +2083,7 @@ defmodule LoopyardWeb.AgentLive do
         />
         <%!-- Codex says no price for a turn: its tokens are the measure. --%>
         <.panel_stat
-          :if={@used && !(@account && Accounts.codex?(@account))}
+          :if={@used && Accounts.priced?(@account)}
           label="Cost"
           figure={money(@used.usd)}
           title="This agent, last 24 hours, at API prices"

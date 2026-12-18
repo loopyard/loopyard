@@ -51,7 +51,7 @@ defmodule Loopyard.Fleet do
     procs = procs(machines)
     looks = looks(Agents.list())
     # Accounts whose agent says no price for a turn (Codex).
-    unpriced = for a <- Accounts.list(), Accounts.codex?(a), into: MapSet.new(), do: a.id
+    unpriced = for a <- Accounts.list(), not Accounts.priced?(a), into: MapSet.new(), do: a.id
     agents = Enum.map(looks, &agent(&1, procs, unpriced, now))
     turns = Enum.flat_map(looks, & &1.spent)
     accounts = Enum.map(Accounts.list(), &account(&1, agents, turns, now))
@@ -177,7 +177,7 @@ defmodule Loopyard.Fleet do
           Accounts.out?(account) -> :out
           Enum.any?(windows, &(&1.used >= @low)) -> :low
           # Codex's limits are heard only from its agents as they run.
-          windows == [] and Accounts.codex?(account) -> :unread
+          windows == [] and not Accounts.checkable?(account) -> :unread
           windows == [] -> :unknown
           true -> :ok
         end,
@@ -185,7 +185,7 @@ defmodule Loopyard.Fleet do
       working: Enum.count(mine, &(&1.status.phase in [:working, :starting])),
       # Whether what its turns cost is known: Claude says, Codex does not,
       # and its turns are counted by their tokens instead.
-      priced: not Accounts.codex?(account),
+      priced: Accounts.priced?(account),
       spent: %{
         day: since(spent, now - @day),
         week: since(spent, now - @week),

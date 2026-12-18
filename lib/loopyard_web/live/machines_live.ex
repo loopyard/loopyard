@@ -7,6 +7,7 @@ defmodule LoopyardWeb.MachinesLive do
   use LoopyardWeb, :live_view
 
   alias Loopyard.{Agents, Fleet, Machines, Vitals}
+  @kinds Loopyard.AgentVersions.kinds()
   alias LoopyardWeb.UI.Vitals, as: UIVitals
 
   import LoopyardWeb.UI.Vitals,
@@ -108,12 +109,12 @@ defmodule LoopyardWeb.MachinesLive do
   # the old one was never kept and cannot be shown.
   # Agents of that kind stay on this version, or roll forward again.
   def handle_event("pin", %{"name" => name, "version" => version}, socket)
-      when name in ["claude", "codex"] do
+      when name in @kinds do
     Loopyard.AgentVersions.pin(name, version |> String.split(" ") |> hd())
     {:noreply, load(socket)}
   end
 
-  def handle_event("unpin", %{"name" => name}, socket) when name in ["claude", "codex"] do
+  def handle_event("unpin", %{"name" => name}, socket) when name in @kinds do
     Loopyard.AgentVersions.unpin(name)
     {:noreply, load(socket)}
   end
@@ -251,13 +252,14 @@ defmodule LoopyardWeb.MachinesLive do
   # The coding agents Loopyard runs, each as this machine has it: its
   # version, or a button to install it, or the install going on.
   defp coding_agents(m, installs) do
-    for {name, title, have} <- [
-          {"claude", "Claude Code", m.facts["claude"]},
-          {"codex", "Codex", newest(get_in(m.facts, ["acp", "versions", "codex-acp"]))}
-        ] do
+    for provider <- Loopyard.Installs.providers() do
+      name = provider.kind
+      title = provider.cli
+      tool = LoopyardRunner.Tools.tool(name)
+      have = provider.launch.current_version(m.facts) || (tool.fact && m.facts[tool.fact])
       install = installs[{m.machine.id, name}] || Loopyard.Installs.state(m.machine.id, name)
 
-      version = if is_binary(have), do: agent_version(name, have)
+      version = if is_binary(have), do: String.replace(have, " (#{title})", "")
 
       %{
         name: name,
@@ -276,14 +278,6 @@ defmodule LoopyardWeb.MachinesLive do
   defp pinned_line(%{pin: pin}), do: "Pinned to #{pin}. Agents stay on it until unpinned"
 
   defp version?(text), do: text =~ ~r/\A\d+\.\d+\.\d+/
-
-  defp newest(%{} = versions) when versions != %{},
-    do: versions |> Map.keys() |> Enum.max(&(LoopyardRunner.Tools.compare(&1, &2) != :lt))
-
-  defp newest(_), do: nil
-
-  defp agent_version("claude", version), do: version |> String.replace(" (Claude Code)", "")
-  defp agent_version("codex", version), do: version
 
   defp installed(facts) do
     # The coding agents have a section of their own; this is the rest.
