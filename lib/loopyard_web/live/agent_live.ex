@@ -2023,7 +2023,7 @@ defmodule LoopyardWeb.AgentLive do
           value={@agent.name}
           event="rename"
           label="Agent name"
-          class="text-body font-semibold"
+          class="text-title font-semibold"
         >
           <input type="hidden" name="group" value={@agent.group} />
         </.edit_in_place>
