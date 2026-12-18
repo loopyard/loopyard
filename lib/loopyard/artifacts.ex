@@ -144,18 +144,10 @@ defmodule Loopyard.Artifacts do
   defp sized(w, h) when w > 0 and h > 0, do: {w, h}
   defp sized(_w, _h), do: nil
 
-  @doc """
-  The file for a hash made at most `side` pixels wide, kept beside the
-  picture once made (`<sha>.w<side>.<ext>`), by `Hyperkit.Images`. The
-  picture itself for a side not on Hyperkit's list (`Hyperkit.Images.side/1`),
-  anything but a PNG or JPEG, or a picture no bigger than that.
-  """
+  @doc "Resolve the original within the agent before selecting any cached copy."
   def sized(agent_id, sha, side) do
     with {:ok, path, type} <- find(agent_id, sha) do
-      case Hyperkit.Images.side(side) do
-        nil -> {:ok, path, type}
-        side -> {:ok, Hyperkit.Images.sized(path, side), type}
-      end
+      {:ok, Loopyard.ImageDelivery.variant(path, type, side), type}
     end
   end
 

@@ -302,6 +302,8 @@ defmodule Loopyard.Application do
           Loopyard.SignIn,
           Loopyard.CodexSignIn,
           Loopyard.Installs,
+          {PartitionSupervisor,
+           child_spec: Loopyard.ImageDelivery, name: Loopyard.ImageDelivery, partitions: 2},
           LoopyardWeb.Presence,
           LoopyardWeb.Endpoint
         ] ++ guide(ip, port) ++ remote(opts) ++ local_runner()

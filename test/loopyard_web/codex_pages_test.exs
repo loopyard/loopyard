@@ -300,7 +300,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     refute render(chat) =~ "data:image/"
 
     if Hyperkit.Images.driver() do
-      for width <- [160, 480, 960] do
+      for width <- [160, 320, 480, 640, 960] do
         response = get(conn, "#{url}?w=#{width}")
         assert response.status == 200
         assert Loopyard.Artifacts.size(response.resp_body) == {width, width}

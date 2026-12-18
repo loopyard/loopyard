@@ -27,6 +27,23 @@ defmodule Loopyard.ArtifactsSizedTest do
     assert small =~ ".w480.png"
     assert {:ok, ^small, _} = Artifacts.sized(id, sha, 480)
 
+    # Requests arriving together must all see the same complete rendition.
+    results =
+      1..12
+      |> Task.async_stream(
+        fn _ ->
+          {:ok, path, "image/png"} = Artifacts.sized(id, sha, "320")
+          {File.stat!(path).inode, Artifacts.size(File.read!(path))}
+        end,
+        max_concurrency: 12
+      )
+      |> Enum.uniq()
+
+    assert [{:ok, {_, {320, 180}}}] = results
+    assert :error = Artifacts.sized(Loopyard.new_id(), sha, "320")
+    assert {:ok, ^original, _} = Artifacts.sized(id, sha, nil)
+    assert File.read!(original) == png(1600, 900)
+
     # A size not on the list, and a picture no bigger than the size, are the picture.
     assert {:ok, ^original, _} = Artifacts.sized(id, sha, 123)
     %{"sha" => tiny} = Artifacts.put(id, png(100, 50), "image/png")

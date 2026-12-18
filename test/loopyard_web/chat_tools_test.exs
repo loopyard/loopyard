@@ -165,7 +165,23 @@ defmodule LoopyardWeb.ChatToolsTest do
            ]
 
     assert html =~ "/artifacts/first?w=160 160w"
+    assert html =~ "/artifacts/first?w=320 320w"
+    assert html =~ "/artifacts/first?w=640 640w"
     assert html =~ "/artifacts/first 1200w"
+  end
+
+  test "a small picture offers its true size to Quick Look" do
+    item = tool("Read", %{}, %{images: [%{sha: "small", width: 300, height: 450}]})
+
+    html =
+      render_component(&LoopyardWeb.Chat.item/1,
+        item: item,
+        base: "/agents/a1",
+        pictures: "preview"
+      )
+
+    assert LazyHTML.from_fragment(html) |> LazyHTML.query("img") |> LazyHTML.attribute("srcset") ==
+             ["/agents/a1/artifacts/small?w=160 160w, /agents/a1/artifacts/small 300w"]
   end
 
   test "a Read of text is the file's own lines, in colour, and says the range" do

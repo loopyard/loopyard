@@ -725,18 +725,8 @@ defmodule LoopyardWeb.Chat do
 
   defp picture(assigns) do
     url = "#{assigns.base}/artifacts/#{assigns.image.sha}"
-    sizes = Hyperkit.Images.srcset(url, [160, 480, 960])
-
-    # Offered whole as well, as wide as it is, for the app's viewer to load
-    # when the picture is opened (the largest size offered).
-    whole =
-      case assigns.image.size do
-        {w, _} when is_integer(w) and w > 960 -> ", #{url} #{w}w"
-        {_, _} -> ""
-        _ -> ", #{url} 4096w"
-      end
-
-    assigns = assign(assigns, url: url, srcset: if(assigns.full, do: sizes <> whole, else: sizes))
+    srcset = Loopyard.ImageDelivery.srcset(url, assigns.image.size, assigns.full)
+    assigns = assign(assigns, url: url, srcset: srcset)
 
     ~H"""
     <img

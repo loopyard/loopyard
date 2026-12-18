@@ -108,8 +108,8 @@ new MCP process to see newly added tools.
   `codex_pages_test.exs`. An existing Codex process keeps the bridge it
   started with across server deploys.
 
-- Drawn from a copy the width the page needs: `?w=160|480|960` with a
-  `srcset` (`Hyperkit.Images.srcset/1`), `sizes="8rem"` in a grid.
+- Drawn from a copy the width the page needs: `?w=160|320|480|640|960` with a
+  `srcset` (`Loopyard.ImageDelivery.srcset/3`), `sizes="8rem"` in a grid.
 - Copies are made **by width** (`<sha>.w480.png`). Bounded on the longer side,
   a tall screenshot came out a sliver and was stretched blurry in its square.
 - Responses are `immutable` for a year: changing what a URL returns means
