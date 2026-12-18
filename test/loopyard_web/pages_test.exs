@@ -431,7 +431,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, switcher, _html} = live(conn, "/agents")
     refute has_element?(switcher, "[data-shell-present]")
     rail = find_live_child(switcher, "rail")
-    assert has_element?(rail, "a[data-agent-state] [fill-opacity=\"0\"]")
+    assert has_element?(rail, ~s|a[data-agent-state] rect[rx="6"][fill-opacity="0.15"]|)
     # A new agent opens as a sheet.
     assert has_element?(rail, ~s|a#new-agent[href="/agents/new"][data-shell="sheet"]|)
     assert has_element?(rail, ~s|#new-agent[class~="dark:bg-neutral-800"]|)
