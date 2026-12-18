@@ -570,17 +570,14 @@ defmodule LoopyardRunner.Acp.Translate do
 
   # Never guess a file from incomplete metadata or report silent success.
   defp completed(id, %{raw: %{"name" => "view_image"}}, "completed"),
-    do: {:loopyard, user_result(id, "Image preview unavailable.", true)}
+    do: {:loopyard, image_result(id, "Image preview unavailable.")}
 
   defp completed(
          id,
          %{raw: %{"kind" => "other", "title" => "Image generation"} = raw} = tool,
          "completed"
        ) do
-    case LoopyardRunner.Acp.Image.generated(raw, output(tool)) do
-      blocks when is_list(blocks) -> {:loopyard, user_result(id, blocks, false)}
-      text -> {:loopyard, user_result(id, blank_or(text, "Image preview unavailable."), true)}
-    end
+    {:loopyard, image_result(id, LoopyardRunner.Acp.Image.generated(raw, output(tool)))}
   end
 
   defp completed(id, tool, status),
@@ -658,6 +655,14 @@ defmodule LoopyardRunner.Acp.Translate do
         ]
       }
     }
+
+  @doc false
+  def image_result(id, content) do
+    result =
+      user_result(id, blank_or(content, "Image preview unavailable."), not is_list(content))
+
+    put_in(result, ["message", "content", Access.at(0), "integration"], "image")
+  end
 
   defp tool_use(id, call) do
     {name, input} = tool_shape(call)

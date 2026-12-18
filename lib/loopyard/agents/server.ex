@@ -28,6 +28,7 @@ defmodule Loopyard.Agents.Server do
     Agents,
     Artifacts,
     AgentVersions,
+    Inference.IntegrationHealth,
     Inference.Protocol,
     Inference.Handoff,
     Inference.Session,
@@ -108,6 +109,7 @@ defmodule Loopyard.Agents.Server do
       # What Claude has been told is past a line (`Loopyard.Health.alarms/1`):
       # each is told once, and again only after it cleared and came back.
       told: [],
+      integration_down: MapSet.new(),
       kind: AgentVersions.kind(Accounts.get(agent.account_id)),
       models: models(reader.capabilities),
       model_now: model,
@@ -922,6 +924,30 @@ defmodule Loopyard.Agents.Server do
 
   def handle_info(_other, state), do: {:noreply, state}
 
+  # Only live, accepted output enters here. Replaying the durable notes
+  # must never publish an old outage as a new one.
+  defp observe_integrations(state, id) do
+    checks = Session.integrations(state.kind).checks
+    item = Transcript.get(state.transcript, id) || %{}
+    {down, events} = IntegrationHealth.observe(checks, state.integration_down, item)
+
+    Enum.reduce(events, %{state | integration_down: down}, fn {check, result}, state ->
+      status = if result == :recovered, do: :recovered, else: :failed
+
+      :telemetry.execute([:loopyard, :inference, :integration], %{count: 1}, %{
+        agent_id: state.id,
+        provider: state.kind,
+        check: check,
+        status: status
+      })
+
+      case result do
+        {:error, text} -> record(state, note("error", %{"text" => text}))
+        :recovered -> state
+      end
+    end)
+  end
+
   # --- the record ---
 
   # Write an entry to the record, then act on what it means.
@@ -971,6 +997,9 @@ defmodule Loopyard.Agents.Server do
 
   defp apply_op({:put, item} = op, state),
     do: state |> Map.put(:doing, doing(item) || state.doing) |> changed(op, item.id)
+
+  defp apply_op({:patch, id, %{status: _, output: _, images: _}} = op, state),
+    do: state |> changed(op, id) |> observe_integrations(id)
 
   defp apply_op({:patch, id, _fields} = op, state), do: changed(state, op, id)
   defp apply_op({:merge, id, _key, _fields} = op, state), do: changed(state, op, id)
@@ -1452,6 +1481,7 @@ defmodule Loopyard.Agents.Server do
           state
           | agent: agent,
             proc: Agents.proc_id(agent),
+            integration_down: MapSet.new(),
             seq: 0,
             os_pid: nil,
             phase: :starting
@@ -1591,6 +1621,7 @@ defmodule Loopyard.Agents.Server do
     %{
       state
       | proc: nil,
+        integration_down: MapSet.new(),
         os_pid: nil,
         phase: :idle,
         stopping: nil,

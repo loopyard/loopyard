@@ -562,6 +562,11 @@ defmodule Loopyard.Inference.Reader do
           images: images(block["content"])
         }
 
+        fields =
+          if block["integration"] == "image",
+            do: Map.put(fields, :integration, :image),
+            else: fields
+
         {%{r | running: Map.delete(r.running, tool)},
          ops ++ [{:patch, "t:" <> tool, fields}] ++ writes_to(m["tool_use_result"], tool, output)}
 

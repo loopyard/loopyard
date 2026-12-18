@@ -117,6 +117,25 @@ defmodule LoopyardWeb.CodexPagesTest do
   end
 
   @tag :tmp_dir
+  test "missing screenshot warns in chat even when the next generated image succeeds",
+       %{conn: conn, tmp_dir: dir} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+
+    File.cp!(
+      Path.expand("../../packages/brand/priv/icons/ios/AppIcon-1024.png", __DIR__),
+      Path.join(dir, "generated.png")
+    )
+
+    install_bridge(ctx, "fake_codex_image")
+    agent = agent(ctx, %{"folder" => dir, "account_id" => codex.id})
+    {:ok, chat, _} = live(conn, "/agents/#{agent.id}")
+    :ok = Agents.send_message(agent.id, "Show the screenshot and generated picture")
+    eventually(fn -> has_element?(chat, "[data-pictures] img") end)
+    assert render(chat) =~ "An image did not reach chat"
+  end
+
+  @tag :tmp_dir
   test "Codex viewed and generated images reach chat as agent-scoped artifacts",
        %{conn: conn, tmp_dir: dir} = ctx do
     {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))

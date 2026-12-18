@@ -219,7 +219,7 @@ defmodule LoopyardRunner.Acp do
 
       {:view_image, id, path, parent} ->
         content = LoopyardRunner.Acp.Image.content(path, t.opts.cwd)
-        result = Translate.user_result(id, content, not is_list(content))
+        result = Translate.image_result(id, content)
         IO.write(:stdio, JSON.encode!(Map.put(result, "parent_tool_use_id", parent)) <> "\n")
 
       {:agent, m} ->

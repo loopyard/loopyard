@@ -4,6 +4,8 @@ defmodule Loopyard.Inference.Providers do
   The original Claude accounts have a nil kind on disk.
   """
 
+  alias Loopyard.Inference.IntegrationHealth.{Images, Tools}
+
   @models [
     %{value: "opus", title: "Opus 5.5", line: "Best for everyday, complex tasks"},
     %{value: "sonnet", title: "Sonnet 5.5", line: "Efficient for routine tasks"},
@@ -31,6 +33,7 @@ defmodule Loopyard.Inference.Providers do
       maker: "Anthropic",
       launch: Loopyard.Claude,
       rewind: :fork,
+      checks: [Tools],
       features: [:tasks, :background, :questions, :steer, :usage, :effort]
     },
     %{
@@ -42,6 +45,7 @@ defmodule Loopyard.Inference.Providers do
       maker: "OpenAI",
       launch: Loopyard.Codex,
       rewind: :rebuild,
+      checks: [Tools, Images],
       features: [:tasks, :cancel_task, :questions, :usage, :effort]
     }
   ]
