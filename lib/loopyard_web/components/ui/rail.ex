@@ -74,7 +74,7 @@ defmodule LoopyardWeb.UI.Rail do
           data-shell="sheet"
           class={[
             "focus-ring rail-tool rail-add pointer-events-auto ml-auto inline-flex h-10 flex-none items-center gap-minor rounded-full pl-near pr-mid text-body font-medium shadow-lg transition-colors",
-            "bg-brand-ink text-brand-paper hover:bg-neutral-800 dark:bg-neutral-800 dark:text-neutral-100 dark:ring-1 dark:ring-inset dark:ring-white/10 dark:hover:bg-neutral-700"
+            floating_action(:base)
           ]}
         >
           <.line_icon name={:plus} class="h-5 w-5" weight="2" /> New agent
@@ -514,6 +514,7 @@ defmodule LoopyardWeb.UI.Rail do
       aria-current={@on && "page"}
       data-shell={if @beside, do: "inline", else: "push"}
       data-drop-agent={@agent.id}
+      data-agent-state={@status[:phase]}
       class={[
         row_class(@on, false),
         "gap-mid py-minor md:py-minor data-[over]:ring-2 data-[over]:ring-inset data-[over]:ring-brand-iris/50"
@@ -523,11 +524,11 @@ defmodule LoopyardWeb.UI.Rail do
       page goes there and takes them (`data-drop-agent`, in app.js). --%>
       <% {doing, tone} = status_words(@status) %>
       <%!-- The mark holds the icons' column, so the names fall on one line down the page. --%>
-      <.agent_mark tone={tone} />
+      <.agent_mark tone={tone} subdued />
       <span class="min-w-0 flex-1">
         <%!-- The names are a sidebar's size, as the system's are (on a phone that size is the body's). --%>
         <span class={[
-          "block truncate text-meta leading-5",
+          "block truncate text-body leading-5",
           if(@on, do: "font-semibold", else: "font-medium")
         ]}>
           {@agent.name}
@@ -538,14 +539,21 @@ defmodule LoopyardWeb.UI.Rail do
         follows. After the name they began wherever each name ended. --%>
         <span class={["flex items-baseline gap-minor text-meta leading-4", quiet_class()]}>
           <span
-            :if={is_binary(@tag) and @tag != ""}
+            :if={tone not in [:bad, :warn, :ask] and is_binary(@tag) and @tag != ""}
             data-row-group
             class={["max-w-28 flex-none truncate", soft_class()]}
           >
             {@tag}
           </span>
-          <span :if={is_binary(@tag) and @tag != ""} class="flex-none" aria-hidden="true">·</span>
-          <span class="min-w-0 truncate">
+          <span
+            :if={tone not in [:bad, :warn, :ask] and is_binary(@tag) and @tag != ""}
+            class="flex-none"
+            aria-hidden="true"
+          >·</span>
+          <span class={[
+            "min-w-0 truncate",
+            tone in [:ask, :bad, :warn] && [tone_class(tone), "font-medium"]
+          ]}>
             {(tone == :live && @status[:doing] && going_words(@status) == nil && @status[:doing]) ||
               doing}
           </span>
@@ -609,7 +617,7 @@ defmodule LoopyardWeb.UI.Rail do
       look={if @live, do: :vivid, else: :still}
       live={@live}
       label={"#{Enum.sum(@steps)} steps in the last ten minutes"}
-      class="h-5 w-8 flex-none"
+      class={["h-5 w-8 flex-none", !@live && "opacity-60"]}
     />
     """
   end
@@ -623,6 +631,7 @@ defmodule LoopyardWeb.UI.Rail do
   end
 
   attr :tone, :atom, required: true
+  attr :subdued, :boolean, default: false
 
   attr :label, :string,
     default: nil,
@@ -648,12 +657,24 @@ defmodule LoopyardWeb.UI.Rail do
 
   def agent_mark(assigns) do
     ~H"""
-    <span title={@label} class={["flex h-5 w-5 flex-none", tone_class(@tone)]}>
+    <span
+      title={@label}
+      class={[
+        "flex h-5 w-5 flex-none",
+        if(@subdued and @tone in [:good, :quiet], do: quiet_class(), else: tone_class(@tone))
+      ]}
+    >
       <%!-- The tile and its sign are one drawing, so the native app, which
       takes the mark beside a name as a picture (`data-shell-mark`), has the
       whole tile and not a sign floating in space. --%>
       <svg class="h-5 w-5" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-        <rect width="20" height="20" rx="6" fill="currentColor" fill-opacity="0.15" />
+        <rect
+          width="20"
+          height="20"
+          rx="6"
+          fill="currentColor"
+          fill-opacity={if @subdued and @tone in [:good, :quiet], do: "0", else: "0.15"}
+        />
         <path
           d={sign(@tone)}
           transform="translate(4 4)"

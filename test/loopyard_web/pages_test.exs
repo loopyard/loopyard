@@ -114,9 +114,10 @@ defmodule LoopyardWeb.PagesTest do
     agent = agent(ctx, %{"name" => "billing"})
     {:ok, view, html} = live(conn, "/agents/#{agent.id}")
     refute html =~ "Stop the process"
-    # With no process up, the way there is in its settings.
-    assert has_element?(view, "header button[popovertarget=panel]")
-    assert has_element?(view, ~s|#panel a[href="/agents/#{agent.id}/process"]|)
+    assert has_element?(view, ~s|header a[data-shell-title][href="/agents/#{agent.id}/settings"]|)
+    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
+    assert has_element?(settings, "#agent-restart[disabled]")
+    assert has_element?(settings, ~s|#agent-controls a[href="/agents/#{agent.id}/process"]|)
 
     {:ok, process, html} = live(conn, "/agents/#{agent.id}/process")
     assert html =~ "Stop the process"
@@ -242,6 +243,7 @@ defmodule LoopyardWeb.PagesTest do
     figure = LoopyardWeb.UI.Display.week_used(Loopyard.Accounts.list()) || "Not read yet"
     assert has_element?(accounts, "#accounts-week-title", figure)
     assert has_element?(accounts, "#accounts-week [data-week-chart]")
+    assert has_element?(accounts, "#account-rows [data-provider] h2", "Anthropic")
     refute has_element?(accounts, "#week-ahead")
 
     row = "#account-#{agent.account_id}"
@@ -413,19 +415,13 @@ defmodule LoopyardWeb.PagesTest do
     # No plus on an agent: a new agent is made from the agents, one swipe left.
     refute has_element?(view, bar <> ~s| a[data-shell-item="add"]|)
 
-    # A browser's gear opens the settings over the conversation; the app's
-    # toolbar has its own, a link to their page (the settings test below).
-    assert has_element?(view, bar <> ~s| button#settings-open[popovertarget="panel"]|)
-
-    # The gear opens the settings over the conversation, which stays put: a
-    # popover, not a page in its place, so it is the gear always.
-    assert has_element?(view, ~s|button#settings-open[popovertarget="panel"]|)
-    assert has_element?(view, "#panel[popover]")
+    assert has_element?(view, bar <> ~s| a#settings-open[href="/agents/#{agent.id}/settings"]|)
+    refute has_element?(view, "#panel[popover]")
     assert has_element?(view, "#conversation")
     # Not in the bar, which the app does not draw: the app's own gear opens it.
     refute has_element?(view, "[data-shell-chrome] #panel")
 
-    # The name is only a name: the agents are to the left, not under it.
+    # The title opens settings and leaves agent switching in the rail.
     refute has_element?(view, "[data-shell-menu]")
     refute has_element?(view, "[data-shell-warm]")
     refute has_element?(view, bar <> " a [data-shell-title]")
@@ -433,6 +429,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, switcher, _html} = live(conn, "/agents")
     refute has_element?(switcher, "[data-shell-present]")
     rail = find_live_child(switcher, "rail")
+    assert has_element?(rail, "a[data-agent-state] [fill-opacity=\"0\"]")
     # A new agent opens as a sheet.
     assert has_element?(rail, ~s|a#new-agent[href="/agents/new"][data-shell="sheet"]|)
     assert has_element?(rail, ~s|#new-agent[class~="dark:bg-neutral-800"]|)
@@ -538,19 +535,15 @@ defmodule LoopyardWeb.PagesTest do
        %{conn: conn} = ctx do
     agent(ctx, %{"name" => "billing", "group" => "shop"})
     agent = agent(ctx, %{"name" => "loose"})
-    {:ok, view, _html} = live(conn, "/agents/#{agent.id}")
-
-    view |> element("#setting-group-panel") |> render_click()
+    {:ok, view, _} = live(conn, "/agents/#{agent.id}/settings")
     assert has_element?(view, ~s|#groups-panel button[name="group"][value="shop"]|)
     view |> form("#groups-panel") |> render_submit(%{"group" => "shop"})
     assert Agents.get(agent.id).group == "shop"
 
-    view |> element("#setting-group-panel") |> render_click()
     view |> form("#group-new-panel", %{group: "ops"}) |> render_submit()
     assert Agents.get(agent.id).group == "ops"
     assert Agents.get(agent.id).name == "loose"
 
-    view |> element("#setting-group-panel") |> render_click()
     assert has_element?(view, ~s|#groups-panel button[value="ops"]|)
     view |> form("#groups-panel") |> render_submit(%{"group" => ""})
     assert Agents.get(agent.id).group == nil
@@ -926,8 +919,8 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, ~s(nav[aria-label=Agents] a[aria-current=page]), name)
     refute has_element?(view, "#items [data-step-head]")
     refute Agents.get(id).every_step
-    view |> element("#setting-tools-panel") |> render_click()
-    view |> form("#open-tools-panel", %{open: "true"}) |> render_change()
+    {:ok, settings, _} = live(conn, path <> "/settings")
+    settings |> form("#open-tools-panel", %{open: "true"}) |> render_change()
     assert Agents.get(id).every_step
     assert Loopyard.Settings.get("open_tools") == nil
     refute Enum.any?(Agents.list(), &(&1.id != id and &1.every_step))
@@ -945,9 +938,8 @@ defmodule LoopyardWeb.PagesTest do
        %{conn: conn} = ctx do
     {agent, browser, _html} = open_agent(conn, ctx)
 
-    # A browser has them over the conversation, hung from the gear.
-    assert has_element?(browser, "#settings-open[popovertarget=panel]")
-    assert has_element?(browser, "#panel[popover]")
+    assert has_element?(browser, ~s|#settings-open[href="/agents/#{agent.id}/settings"]|)
+    refute has_element?(browser, "#panel[popover]")
     refute has_element?(browser, "#settings-window")
 
     # The app's gear follows a link to their own page, a window on a Mac and
@@ -972,14 +964,14 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(page, "form#box")
 
     # A choice made there is the agent's, and the conversation hears of it.
-    page |> element("#setting-tools-panel") |> render_click()
+    refute has_element?(page, "#panel [phx-click=edit]")
     page |> form("#open-tools-panel", %{open: "true"}) |> render_change()
     assert Agents.get(agent.id).every_step
   end
 
   test "an agent is archived from the end of its own settings", %{conn: conn} = ctx do
-    {agent, view, _html} = open_agent(conn, ctx)
-
+    agent = agent(ctx)
+    {:ok, view, _} = live(conn, "/agents/#{agent.id}/settings")
     assert has_element?(view, "#archive-panel[data-confirm]", "Archive agent")
     view |> element("#archive-panel") |> render_click()
     assert_redirect(view, "/")
@@ -1307,7 +1299,7 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(side, "#side-account") or html =~ "Inference"
     # No gear of its own: the app's toolbar has the agent's settings.
     refute has_element?(side, "#column-settings")
-    assert has_element?(view, "#column-settings[popovertarget=panel]")
+    assert has_element?(view, "#column-settings[href]")
   end
 
   test "where the app draws the columns as panes, the page's copies stay empty",
@@ -1491,25 +1483,31 @@ defmodule LoopyardWeb.PagesTest do
     say(view, "slow build")
     shows(view, "A long build")
 
-    # The settings are a popover over the conversation, opened by the gear.
-    assert has_element?(view, "header button[popovertarget=panel]")
-    view |> element("#setting-account-panel") |> render_click()
+    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
 
     # Every account as the same menu as elsewhere, each with its week as a
     # bar; the one in use ticked, another a tap that moves it.
-    assert has_element?(view, ~s|#panel [data-account-choice="#{ctx.a.id}"][aria-checked=true]|)
-    assert has_element?(view, ~s|#panel [data-account-choice="#{ctx.b.id}"] [data-account-use]|)
+    assert has_element?(
+             settings,
+             ~s|#panel [data-account-choice="#{ctx.a.id}"][aria-checked=true]|
+           )
 
-    view
-    |> element(
-      ~s|#panel [data-account-choice="#{ctx.b.id}"][phx-value-mode=drain][popovertarget=panel][popovertargetaction=hide]|
-    )
+    assert has_element?(
+             settings,
+             ~s|#panel [data-account-choice="#{ctx.b.id}"] [data-account-use]|
+           )
+
+    settings
+    |> element(~s|#panel [data-account-choice="#{ctx.b.id}"][phx-value-mode=drain]|)
     |> render_click()
 
     shows(view, "Moved from #{ctx.a.name} to #{ctx.b.name}.")
     shows(view, "token sk-ant-tok-b-")
     assert Agents.get(agent.id).account_id == ctx.b.id
-    refute has_element?(view, "#setting-account-panel[aria-expanded=true]")
+
+    eventually(fn ->
+      has_element?(settings, ~s|#panel [data-account-choice="#{ctx.b.id}"][aria-checked=true]|)
+    end)
   end
 
   test "the agent is moved from the account sheet, which says so until it lands",
@@ -1842,9 +1840,10 @@ defmodule LoopyardWeb.PagesTest do
        %{conn: conn} = ctx do
     {agent, page, _html} = open_agent(conn, ctx, %{"name" => "torn"})
 
-    # The agent's page links to it, for a new window.
+    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
+
     assert has_element?(
-             page,
+             settings,
              ~s|a#setting-window-panel[href="/agents/#{agent.id}/chat"][target="_blank"]|
            )
 
@@ -1867,18 +1866,18 @@ defmodule LoopyardWeb.PagesTest do
       "the viewer counted as on the agent"
     )
 
-    # What is set is behind its gear.
-    assert has_element?(chat, "header button[popovertarget=panel]")
-    assert has_element?(chat, "#panel button[phx-value-row=group]")
-    assert has_element?(chat, "#panel #rename-panel input[name=name]")
-    refute has_element?(chat, "#panel #rename-panel button")
+    assert has_element?(chat, "header #settings-open[href]")
+    {:ok, settings, _} = live(ana, "/agents/#{agent.id}/settings")
+    assert has_element?(settings, "#panel #group-new-panel")
+    assert has_element?(settings, "#panel #rename-panel input[name=name]")
+    refute has_element?(settings, "#panel #rename-panel button")
 
     # Kept as it is typed, so a sheet closed with the field still in focus
     # keeps the new name; emptied on the way, the old one stays.
-    assert has_element?(chat, ~s(#rename-panel input[name=name][phx-debounce="500"]))
-    chat |> form("#rename-panel", %{name: ""}) |> render_change()
+    assert has_element?(settings, ~s(#rename-panel input[name=name][phx-debounce="500"]))
+    settings |> form("#rename-panel", %{name: ""}) |> render_change()
     refute Agents.get(agent.id).name == ""
-    chat |> form("#rename-panel", %{name: "Typed over"}) |> render_change()
+    settings |> form("#rename-panel", %{name: "Typed over"}) |> render_change()
     eventually(fn -> Agents.get(agent.id).name == "Typed over" end, "the name kept as typed")
 
     say(chat, "sent from the window")
@@ -1998,8 +1997,9 @@ defmodule LoopyardWeb.PagesTest do
     shows(owner, "it runs in the background")
 
     # The owner makes a link in the agent's panel. It is shown once.
-    render_click(owner, "watch_link")
-    [url] = Regex.run(~r"http://[^\"]+/watch/[A-Za-z0-9_-]{43}", render(owner))
+    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
+    render_click(settings, "watch_link")
+    [url] = Regex.run(~r"http://[^\"]+/watch/[A-Za-z0-9_-]{43}", render(settings))
     path = URI.parse(url).path
     "/watch/" <> token = path
     refute File.read!(Loopyard.Store.file(Loopyard.Agent, agent.id)) =~ token
@@ -2032,7 +2032,7 @@ defmodule LoopyardWeb.PagesTest do
 
     # Ending the link turns away whoever has it open, on both pages.
     [%{"id" => link_id}] = Loopyard.Agents.get(agent.id).watch
-    render_click(owner, "unwatch", %{"id" => link_id})
+    render_click(settings, "unwatch", %{"id" => link_id})
     assert_redirect(watcher, path)
     assert_redirect(task, path)
     {:ok, _dead, dead_html} = live(conn, path)

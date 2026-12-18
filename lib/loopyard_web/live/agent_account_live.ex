@@ -39,24 +39,26 @@ defmodule LoopyardWeb.AgentAccountLive do
   end
 
   @doc "Every account as a row to choose from: `%{account, used, word}`."
-  def choices, do: Enum.map(Accounts.list(), &account_choice/1)
+  def choices,
+    do:
+      Accounts.list()
+      |> Enum.sort_by(&{Accounts.maker(&1), String.downcase(&1.name)})
+      |> Enum.map(&account_choice/1)
 
   defp account_choice(account) do
-    week = Enum.find(Accounts.windows(account), &(&1.name == "seven_day"))
-    short = Enum.find(Accounts.windows(account), &(&1.name == "five_hour"))
-    out = Accounts.out?(account)
+    windows = Accounts.windows(account)
+    week = Enum.find(windows, &(&1.name == "seven_day"))
 
     %{
       account: account,
-      limits: LoopyardWeb.UI.Graph.limits(Accounts.windows(account)),
-      used: if(out, do: 1.0, else: week && min(max(week.used, 0.0), 1.0)),
+      limits: LoopyardWeb.UI.Graph.limits(windows),
+      used: week && min(max(week.used, 0.0), 1.0),
       word:
         cond do
           Accounts.refused?(account) -> "Needs sign-in"
-          out and Accounts.credit?(account) -> "On credit"
-          (out and short) && short.used >= 1 -> "5-hour limit"
-          out -> "Used up"
-          week -> "#{round(week.used * 100)}% used"
+          Accounts.credit?(account) -> "On credit"
+          block = account_block(account) -> elem(block, 0)
+          windows == [] -> "Not read yet"
           true -> nil
         end
     }

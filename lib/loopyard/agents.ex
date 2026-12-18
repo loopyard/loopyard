@@ -287,6 +287,9 @@ defmodule Loopyard.Agents do
   @doc "End the agent's process. It starts again, resuming, on the next message."
   def stop(id), do: call(id, :stop)
 
+  @doc "Control only the process the person saw when they pressed the button."
+  def control(id, action, proc), do: call(id, {:control, action, proc})
+
   @doc "Answer a question (`{:answers, map}`) or a permission (`:allow`, `:deny`)."
   def answer(id, request_id, answer), do: call(id, {:answer, request_id, answer})
 

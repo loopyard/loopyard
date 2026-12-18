@@ -171,9 +171,15 @@ defmodule LoopyardWeb.UI do
       target={if @delivery == :new_tab, do: "_blank"}
       download={if @delivery == :download, do: @name}
       rel="noopener"
-      class={["focus-ring", file_chip_class(), hover_class()]}
+      title={@name}
+      class={[
+        "focus-ring",
+        file_chip_class(),
+        hover_class(),
+        @delivery != :new_tab && "w-full py-near"
+      ]}
     >
-      <.file_chip_inner name={@name} />
+      <.file_chip_inner name={@name} delivery={@delivery} />
     </.link>
     <span :if={!@href} class={file_chip_class()}>
       <.file_chip_inner name={@name} />
@@ -209,10 +215,19 @@ defmodule LoopyardWeb.UI do
 
   attr :name, :string, required: true
 
+  attr :delivery, :atom, default: :new_tab
+
   defp file_chip_inner(assigns) do
     ~H"""
-    <.file_icon />
-    <span class="truncate">{@name}</span>
+    <.file_icon class={if @delivery == :new_tab, do: "size-4", else: "size-6"} />
+    <span class="min-w-0">
+      <span class="block truncate">{@name}</span>
+      <span :if={@delivery != :new_tab} class={["block font-sans text-meta", quiet_class()]}>
+        <% ext = Path.extname(@name) |> String.trim_leading(".") %>
+        <span :if={ext =~ ~r/^[a-zA-Z0-9]{1,6}$/} data-file-type class="uppercase">{ext} · </span>
+        <span>{if @delivery == :preview, do: "Preview", else: "Download"}</span>
+      </span>
+    </span>
     """
   end
 
@@ -383,8 +398,13 @@ defmodule LoopyardWeb.UI do
   def button_class(kind \\ :plain) do
     [
       "focus-ring inline-flex min-h-11 flex-none items-center justify-center whitespace-nowrap rounded-lg px-mid text-body disabled:opacity-50 md:min-h-9 md:px-mid",
-      kind == :primary && "bg-brand-iris text-white hover:bg-brand-iris-deep",
-      kind == :plain && [inset_class(), "hover:bg-black/10 dark:hover:bg-white/15"],
+      kind == :primary &&
+        "bg-brand-iris text-white font-medium hover:bg-brand-iris-deep dark:bg-brand-iris-deep dark:hover:bg-brand-iris",
+      kind == :plain &&
+        [
+          inset_class(),
+          "font-medium hover:bg-black/10 dark:ring-1 dark:ring-inset dark:ring-white/10 dark:hover:bg-white/15"
+        ],
       kind == :quiet && [soft_class(), hover_class()],
       # Undoing work: the amber of the striped part it takes away.
       kind == :caution &&
@@ -483,6 +503,7 @@ defmodule LoopyardWeb.UI do
             :if={Map.has_key?(option, :used)}
             name={option.title}
             used={option.used}
+            limits={option[:limits] || []}
             word={option[:word]}
             strong
             class="text-body"
@@ -551,6 +572,8 @@ defmodule LoopyardWeb.UI do
     default: false,
     doc: "the label is already said above; keep it for a reader only"
 
+  attr :compact, :boolean, default: false
+
   @doc """
   One of a few, all in view: a labelled box of rows, each with its radio
   button, what it is and a note at the end. No menu to open.
@@ -561,11 +584,16 @@ defmodule LoopyardWeb.UI do
       <legend class={[label_class(), @quiet && "sr-only"]}>
         {@label}
       </legend>
-      <div class={box_class()}>
+      <div class={[box_class(), @compact && "flex flex-wrap gap-minor p-minor"]}>
         <label
           :for={option <- @options}
           class={[
-            "flex min-h-11 cursor-pointer items-center gap-mid px-mid py-minor text-body has-[:checked]:bg-brand-iris/10 md:min-h-9",
+            "flex min-h-11 cursor-pointer items-center gap-mid py-minor md:min-h-9",
+            if(@compact,
+              do:
+                "flex-auto justify-center rounded-lg px-near text-meta has-[:checked]:bg-brand-iris/15 has-[:checked]:font-semibold has-[:checked]:text-brand-iris dark:has-[:checked]:text-brand-iris-bright focus-within:ring-2 focus-within:ring-inset focus-within:ring-brand-iris",
+              else: "px-mid text-body has-[:checked]:bg-brand-iris/10"
+            ),
             hover_class()
           ]}
         >
@@ -574,9 +602,9 @@ defmodule LoopyardWeb.UI do
             name={@name}
             value={elem(option, 1)}
             checked={to_string(elem(option, 1)) == to_string(@value || "")}
-            class="h-4 w-4 flex-none accent-brand-iris"
+            class={if @compact, do: "sr-only", else: "h-4 w-4 flex-none accent-brand-iris"}
           />
-          <span class="min-w-0 flex-1 truncate">{elem(option, 0)}</span>
+          <span class={["min-w-0 truncate", !@compact && "flex-1"]}>{elem(option, 0)}</span>
           <span
             :if={tuple_size(option) == 3 and elem(option, 2)}
             class={["flex-none text-meta", quiet_class()]}

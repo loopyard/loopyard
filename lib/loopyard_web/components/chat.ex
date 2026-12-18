@@ -164,7 +164,7 @@ defmodule LoopyardWeb.Chat do
     ~H"""
     <%!-- Off-white with a little of the brand's violet in it: a person's
     words are set apart, not shouted. --%>
-    <div class="rounded-xl bg-brand-iris-wash/50 px-mid py-mid dark:bg-brand-iris-wash-faint-dark">
+    <div class="ml-auto flow-root w-fit max-w-full rounded-2xl rounded-br-lg bg-brand-iris-wash/50 px-mid py-mid dark:bg-brand-iris-wash-faint-dark md:max-w-[90%]">
       <div :if={@at} class="float-right -mr-near -mt-minor ml-near flex">
         <%!-- Take this message back, and all after it: for a message sent
         to the wrong agent, or a turn that went wrong. Quiet until wanted. --%>
@@ -538,8 +538,11 @@ defmodule LoopyardWeb.Chat do
     assigns = assign(assigns, file: file, href: href, preview: preview)
 
     ~H"""
-    <div class="flex items-center gap-near">
-      <div class="min-w-0">
+    <div
+      data-delivery={if @preview, do: "preview", else: "download"}
+      class="flex w-full max-w-sm items-center gap-near"
+    >
+      <div class="min-w-0 flex-1">
         <.file_chip
           name={@file.name}
           href={@href}
@@ -766,19 +769,19 @@ defmodule LoopyardWeb.Chat do
   defp picture_sizes(false, size) do
     limit =
       case size do
-        {w, h} -> ", calc(20rem * #{w} / #{h})"
+        {w, h} -> ", calc(24rem * #{w} / #{h})"
         _ -> ""
       end
 
-    "(min-resolution: 3dppx) min(100vw, 320px#{limit}), min(100vw, 28rem, 480px#{limit})"
+    "(min-resolution: 3dppx) min(100vw, 320px#{limit}), min(100vw, 36rem, 480px#{limit})"
   end
 
   # The room a lone picture takes before it has loaded, so the conversation
   # under it does not jump as it comes: its own shape, as wide as it is
-  # drawn (the column, 28rem, or what keeps it 20rem tall), never wider
+  # drawn (the column, 36rem, or what keeps it 24rem tall), never wider
   # than the picture is.
   defp room({w, h}),
-    do: "aspect-ratio: #{w} / #{h}; width: min(100%, 28rem, #{w}px, calc(20rem * #{w} / #{h}))"
+    do: "aspect-ratio: #{w} / #{h}; width: min(100%, 36rem, #{w}px, calc(24rem * #{w} / #{h}))"
 
   defp room(_size), do: nil
 

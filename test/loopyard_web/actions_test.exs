@@ -60,6 +60,28 @@ defmodule LoopyardWeb.ActionsTest do
     refute Agents.status(Agents.get(agent.id)).waiting
   end
 
+  test "manual restart refreshes a ready harness without sending a turn", %{conn: conn} = ctx do
+    {agent, _chat} = running(conn, ctx)
+    {:ok, page, _} = live(conn, ~p"/agents/#{agent.id}/settings")
+    assert has_element?(page, "#agent-restart[data-confirm]:not([disabled])")
+    old = Agents.proc_id(agent)
+    page |> element("#agent-restart") |> render_click()
+
+    eventually(fn ->
+      Agents.get(agent.id).incarnation == agent.incarnation + 1 and phase(agent.id) == :ready
+    end)
+
+    assert Agents.get(agent.id).session_id == agent.session_id
+    assert {:error, _} = Agents.control(agent.id, :stop, old)
+    refute render(page) =~ "Asked the agent to continue."
+    eventually(fn -> has_element?(page, "#agent-stop:not([disabled])") end)
+    page |> element("#agent-stop") |> render_click()
+    eventually(fn -> phase(agent.id) == :idle end)
+    assert :ok = Agents.send_message(agent.id, "hello again")
+    eventually(fn -> phase(agent.id) == :ready end)
+    assert Agents.get(agent.id).session_id == agent.session_id
+  end
+
   test "a restart always waits for approval, then resumes the same session once",
        %{conn: conn} = ctx do
     {agent, view} = running(conn, ctx)

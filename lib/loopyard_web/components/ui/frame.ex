@@ -475,7 +475,7 @@ defmodule LoopyardWeb.UI.Frame do
   attr :facts, :any, default: nil
   attr :flash, :map, default: %{}
   attr :follow, :boolean, default: true
-  attr :column, :boolean, default: false, doc: "what is in it is one narrow column (settings)"
+  attr :column, :boolean, default: false, doc: "what is in it is the settings page"
   slot :mark
   slot :status
   slot :action
@@ -511,7 +511,9 @@ defmodule LoopyardWeb.UI.Frame do
       <:action :if={@action != []}>{render_slot(@action)}</:action>
       <%!-- A column of settings: narrow in the middle, and its menus hang
       under what opened them at any width (`data-pane-page`, app.css). --%>
-      <div :if={@column} class="mx-auto max-w-xl" data-pane-page>{render_slot(@inner_block)}</div>
+      <div :if={@column} class="mx-auto max-w-4xl pb-major" data-pane-page>
+        {render_slot(@inner_block)}
+      </div>
       <%= if !@column do %>
         {render_slot(@inner_block)}
       <% end %>
@@ -539,6 +541,8 @@ defmodule LoopyardWeb.UI.Frame do
     doc: "where a new one is made: a plus at the end of the bar, and in the app's toolbar"
 
   attr :add_label, :string, default: "New"
+
+  attr :title_link, :string, default: nil
 
   attr :wide_add, :string,
     default: nil,
@@ -627,7 +631,18 @@ defmodule LoopyardWeb.UI.Frame do
                 <span :if={@mark != []} data-shell-mark class="mr-minor flex-none">
                   {render_slot(@mark)}
                 </span>
-                <span data-shell-title class="min-w-0 truncate text-body font-semibold">{@title}</span>
+                <a
+                  :if={@title_link}
+                  href={@title_link}
+                  data-shell-title
+                  data-shell="window"
+                  class="focus-ring min-w-0 truncate rounded-lg text-body font-semibold hover:underline"
+                >{@title}</a>
+                <span
+                  :if={!@title_link}
+                  data-shell-title
+                  class="min-w-0 truncate text-body font-semibold"
+                >{@title}</span>
                 <span :if={@status != []} class="flex-none">{render_slot(@status)}</span>
               </p>
               <%!-- One line, cut short where it runs out: the bar keeps its height. --%>

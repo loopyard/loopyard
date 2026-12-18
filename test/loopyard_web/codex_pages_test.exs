@@ -40,7 +40,8 @@ defmodule LoopyardWeb.CodexPagesTest do
 
     # There is no estimate before the first turn.
     row = inference |> element("#account-#{account.id}") |> render()
-    assert row =~ "OpenAI"
+    assert has_element?(inference, ~s|[data-provider="OpenAI"] #account-#{account.id}|)
+    assert has_element?(inference, ~s|[data-provider="OpenAI"] h2|, "OpenAI")
     assert row =~ "0 tokens"
     refute row =~ "$"
     assert row =~ "Read when an agent runs"
@@ -172,9 +173,12 @@ defmodule LoopyardWeb.CodexPagesTest do
     {:ok, again, _} = live(conn, "/agents/#{agent.id}")
     assert has_element?(again, ~s|a[href="#{path}"]|)
     assert has_element?(again, ~s|a[download="Data sheet.csv"]|)
+    assert has_element?(again, "[data-delivery=download] [data-file-type]", "csv")
+    assert has_element?(again, "[data-delivery=download] a", "Download")
     pdf = %{request | "name" => "Report.pdf", "data" => Base.encode64("%PDF-1.4")}
     Agents.from_runner(agent.machine_id, {:propose, proc, "test-pdf", pdf})
     eventually(fn -> has_element?(again, ~s|a[download="Report.pdf"]|) end)
+    assert has_element?(again, "[data-delivery=preview] a", "Preview")
     assert has_element?(again, ~s|a:not([target]):not([download])|, "Report.pdf")
     response = get(conn, path)
     assert response.resp_body == bytes
@@ -312,6 +316,27 @@ defmodule LoopyardWeb.CodexPagesTest do
     eventually(fn -> has_element?(chat, ~s|[data-pictures] img[src^="#{path}"]|) end)
     assert get(conn, path).resp_body == generated
     refute Jason.encode!(Loopyard.Agents.Log.read(agent.id)) =~ "iVBORw0KGgo"
+  end
+
+  test "a ready Codex harness can restart without submitting another prompt",
+       %{conn: conn} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    install_bridge(ctx, "fake_codex_pricing")
+    %{id: id} = agent(ctx, %{"account_id" => codex.id})
+    :ok = Agents.send_message(id, "Work")
+    eventually(fn -> phase(id) == :ready end)
+    before = Agents.get(id)
+    assert before.session_id
+    {:ok, settings, _} = live(conn, ~p"/agents/#{id}/settings")
+    settings |> element("#agent-restart") |> render_click()
+
+    eventually(fn ->
+      Agents.get(id).incarnation == before.incarnation + 1 and phase(id) == :ready
+    end)
+
+    assert Agents.get(id).session_id == before.session_id
+    assert [%{tokens: 610_000}] = Agents.summary(id).spent
   end
 
   test "Codex usage flows through ACP to Inference and the account", %{conn: conn} = ctx do

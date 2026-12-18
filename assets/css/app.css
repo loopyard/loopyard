@@ -356,7 +356,7 @@ html.shell-pane-sidebar main { display: none !important; }
  * keep a reading measure; what is shown rather than read (a code block, a
  * table) takes the column's full width, like a tool's card. */
 .markdown-body {
-  @apply text-body;
+  @apply text-body leading-relaxed;
   font-variant-numeric: normal;
 }
 .markdown-body > * { max-width: 68ch; }
@@ -553,8 +553,8 @@ html.shell-pane-sidebar main { display: none !important; }
 
 /* A person's message opens a turn: more room above it than between the
    things inside a turn, and a little more under it before the answer. */
-[data-kind] ~ [data-kind="user"] { margin-top: 2rem !important; }
-[data-kind="user"] + :not([data-kind="user"]) { margin-top: 1.5rem !important; }
+[data-kind] ~ [data-kind="user"] { margin-top: var(--space-apart) !important; }
+[data-kind="user"] + :not([data-kind="user"]) { margin-top: var(--space-major) !important; }
 [data-kind="user"] + [data-kind="user"] { margin-top: 0.5rem !important; }
 
 /* A wide page has no bar of its own over it (its phone's bar is `md:hidden`):

@@ -261,6 +261,22 @@ defmodule LoopyardWeb.RailLive do
 
   @impl true
   def render(assigns) do
+    # Apply account-wide blocks to the displayed counts, order and rows
+    # together. Keep the runner's status intact for chimes and transitions.
+    accounts = Map.new(assigns.accounts, &{&1.id, &1})
+
+    blocks =
+      for agent <- assigns.agents,
+          {label, :bad} <- [account_block(accounts[agent.account_id])],
+          into: %{},
+          do: {agent.id, label}
+
+    assigns =
+      assign(assigns,
+        displayed: with_blocks(assigns.statuses, blocks),
+        ordered: with_blocks(assigns.sorted, blocks)
+      )
+
     ~H"""
     <%!-- As the app's sidebar beside the main screen (the switcher's page
     in the split), the app says where that screen is (`MainPane`), and the
@@ -286,7 +302,7 @@ defmodule LoopyardWeb.RailLive do
       are listed and a new one, then whoever needs a person first or the
       groups they were filed in. --%>
       <.rail_badge
-        statuses={@statuses}
+        statuses={@displayed}
         accounts={@accounts}
         agents={@agents}
         name={@name}
@@ -302,8 +318,8 @@ defmodule LoopyardWeb.RailLive do
       <.rail_empty :if={@agents == []} need={if @accounts == [], do: :account, else: :agent} />
       <.agent_list
         :if={@agents != []}
-        sections={listed(@order, @agents, @sorted, names(@agents, @accounts))}
-        statuses={@statuses}
+        sections={listed(@order, @agents, @ordered, names(@agents, @accounts))}
+        statuses={@displayed}
         current={@current}
         beside={@current != nil and not @pane}
         add={elem(@order, 1) == "group"}
@@ -312,6 +328,10 @@ defmodule LoopyardWeb.RailLive do
       <.rail_foot me={@me} people={@people} agents={@agents} switcher={@switcher} />
     </nav>
     """
+  end
+
+  defp with_blocks(statuses, blocks) do
+    Map.new(statuses, fn {id, status} -> {id, Map.put(status, :account_block, blocks[id])} end)
   end
 
   @doc false

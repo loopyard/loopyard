@@ -312,9 +312,17 @@ defmodule LoopyardWeb.AgentsLive do
   # Each account as every list of them shows it (`account_use`): the week
   # used, as a bar; when it starts again under it.
   defp account_options(accounts) do
-    for %{account: account, used: used, word: word} <- LoopyardWeb.AgentAccountLive.choices(),
+    for %{account: account, used: used, word: word, limits: limits} <-
+          LoopyardWeb.AgentAccountLive.choices(),
         Enum.any?(accounts, &(&1.id == account.id)) do
-      %{value: account.id, title: account.name, used: used, word: word, line: resets(account)}
+      %{
+        value: account.id,
+        title: account.name,
+        used: used,
+        word: word,
+        limits: limits,
+        line: resets(account)
+      }
     end
   end
 

@@ -37,6 +37,32 @@ defmodule LoopyardWeb.AccountsWeekTest do
     }
   end
 
+  test "an exhausted short window never fills the week or hides a missing reading" do
+    alias LoopyardWeb.UI.{Graph, Look}
+    short = %{"utilization" => 1.0, "resetsAt" => System.system_time(:second) + 3600}
+
+    account = %Loopyard.Account{
+      limits: %{"status" => "rejected", "unifiedWindows" => %{"five_hour" => short}}
+    }
+
+    assert {"5-hour limit", :bad} = Look.status_words(%{phase: :ready}, account)
+    assert {"5-hour limit", :bad} = Look.status_words(%{phase: :idle}, account)
+    assert {"Needs you", :ask} = Look.status_words(%{waiting: true}, account)
+    assert {"Working", :live} = Look.status_words(%{phase: :working}, account)
+
+    html =
+      render_component(&Display.account_use/1,
+        name: "Work",
+        used: nil,
+        word: "5-hour limit",
+        limits: Graph.limits(Loopyard.Accounts.windows(account))
+      )
+
+    assert html =~ "100%"
+    assert html =~ "—"
+    assert length(Regex.scan(~r/role="meter"/, html)) == 1
+  end
+
   defp fleet(rows), do: %{accounts: rows, spent: %{week: 6.0}}
 
   test "the figure over the chart is the same as the badge atop the column" do

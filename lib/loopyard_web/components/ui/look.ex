@@ -69,15 +69,22 @@ defmodule LoopyardWeb.UI.Look do
   defp round_kind(:idle),
     do: "bg-neutral-200 text-white dark:bg-white/10 dark:text-brand-ink"
 
-  # Conspicuous and meaning nothing: the way back to the latest. Ink, the
-  # ground, not an accent: flame asks, iris is Send (the brand guide).
-  defp round_kind(:ink),
-    do:
-      "bg-brand-ink text-brand-paper hover:bg-neutral-800 dark:bg-neutral-700 dark:text-neutral-100 dark:ring-1 dark:ring-inset dark:ring-white/10 dark:hover:bg-neutral-600"
+  defp round_kind(:ink), do: floating_action(:raised)
 
   defp round_kind(:dark),
     do:
       "bg-brand-slate text-white hover:bg-brand-slate/90 dark:bg-white/15 dark:hover:bg-white/25"
+
+  @doc "Neutral actions over scrolling content, with a lighter fill inside the composer."
+  def floating_action(depth) do
+    [
+      "bg-brand-ink text-brand-paper hover:bg-neutral-800 dark:text-neutral-100 dark:ring-1 dark:ring-inset dark:ring-white/10",
+      case depth do
+        :raised -> "dark:bg-neutral-700 dark:hover:bg-neutral-600"
+        :base -> "dark:bg-neutral-800 dark:hover:bg-neutral-700"
+      end
+    ]
+  end
 
   # --- words ---
 
@@ -240,16 +247,33 @@ defmodule LoopyardWeb.UI.Look do
   def status_words(%{phase: :stopping}, _), do: {"Stopping", :warn}
 
   # Left running after its turn: what, counted ("2 sub-agents · 5 commands").
-  def status_words(%{phase: :ready} = status, _) do
+  def status_words(%{phase: :ready} = status, account) do
     cond do
       going = going_words(status) -> {going, :live}
       (status[:background] || 0) > 0 -> {"In the background", :live}
-      true -> {"Ready", :good}
+      true -> blocked(status, account) || {"Ready", :good}
     end
   end
 
   def status_words(%{queued: n}, _) when n > 0, do: {"Waiting to start", :warn}
-  def status_words(_, _), do: {"Idle", :quiet}
+  def status_words(status, account), do: blocked(status, account) || {"Idle", :quiet}
+
+  defp blocked(%{account_block: label}, _) when is_binary(label), do: {label, :bad}
+  defp blocked(_, account), do: account_block(account)
+
+  def account_block(nil), do: nil
+
+  def account_block(account) do
+    if Loopyard.Accounts.out?(account) and not Loopyard.Accounts.credit?(account) do
+      windows = Loopyard.Accounts.windows(account)
+
+      cond do
+        Enum.any?(windows, &(&1.name == "five_hour" and &1.used >= 1)) -> {"5-hour limit", :bad}
+        Enum.any?(windows, &(&1.name == "seven_day" and &1.used >= 1)) -> {"Weekly limit", :bad}
+        true -> {"Account limit", :bad}
+      end
+    end
+  end
 
   @doc """
   Which limit stopped an agent, from Claude's own words, short enough for

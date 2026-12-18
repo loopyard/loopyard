@@ -1228,21 +1228,32 @@ defmodule LoopyardWeb.UI.Display do
 
   @doc """
   An inference account wherever accounts are listed to choose from: its
-  name, how much of the week is used at the right, and the week as a bar
-  under both, amber from nine tenths and red when it is out. The same in
-  every list, so the one with room is seen before anything is read.
+  name and state above one labelled bar per limit. Missing readings use
+  a dash so they cannot be mistaken for an unused allowance.
   """
   def account_use(assigns) do
     assigns =
       assign(assigns,
         said:
-          assigns.word || (assigns.used && "#{percent_text(assigns.used)}% used") ||
-            "Not read yet",
+          if(length(assigns.limits) > 1,
+            do: assigns.word,
+            else:
+              assigns.word || (assigns.used && "#{percent_text(assigns.used)}% used") ||
+                "Not read yet"
+          ),
         tone:
           cond do
-            is_number(assigns.used) and assigns.used >= 1 -> :bad
-            is_number(assigns.used) and assigns.used >= 0.9 -> :warn
-            true -> nil
+            assigns.word in ["Needs sign-in", "Account limit", "5-hour limit", "Weekly limit"] ->
+              :bad
+
+            is_number(assigns.used) and assigns.used >= 1 ->
+              :bad
+
+            is_number(assigns.used) and assigns.used >= 0.9 ->
+              :warn
+
+            true ->
+              nil
           end
       )
 
@@ -1266,16 +1277,38 @@ defmodule LoopyardWeb.UI.Display do
         label={"The week on " <> @name}
         class="mt-minor w-full"
       />
-      <%!-- Each limit its own thin bar, the week on top: the same colours
-      as the rings, so the 5 hours is seen as soon as it runs out. --%>
-      <span :if={length(@limits) > 1} class="mt-minor flex flex-col gap-0.5">
-        <.limit_bar
+      <span :if={length(@limits) > 1} class="mt-minor block space-y-minor">
+        <span
           :for={w <- @limits}
-          name={w.name}
-          used={w.used}
-          label={window_name(w.name) <> " on " <> @name}
-          class="h-1"
-        />
+          data-limit={w.name}
+          class={[
+            "flex items-center gap-near text-meta tabular-nums",
+            if(is_number(w.used) && window_alarm(w),
+              do: tone_class(window_alarm(w)),
+              else: quiet_class()
+            )
+          ]}
+        >
+          <span class="w-20 flex-none whitespace-normal break-words" title={window_name(w.name)}>{String.replace_prefix(
+            window_name(w.name),
+            "the week",
+            "Week"
+          )}</span>
+          <.limit_bar
+            :if={is_number(w.used)}
+            name={w.name}
+            used={w.used}
+            label={window_name(w.name) <> " on " <> @name}
+            class="h-1 min-w-0 flex-1"
+          />
+          <span
+            :if={!is_number(w.used)}
+            class="min-w-0 flex-1 border-t border-dashed border-current opacity-40"
+          ></span>
+          <span class="w-11 flex-none text-right">{if is_number(w.used),
+            do: percent_text(w.used) <> "%",
+            else: "—"}</span>
+        </span>
       </span>
     </span>
     """

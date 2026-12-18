@@ -436,10 +436,14 @@ defmodule LoopyardWeb.UI.Panel do
   """
   def account_choices(assigns) do
     ~H"""
-    <div role="menu" data-account-choices>
-      <.menu_group label={@label}>
+    <div role="menu" data-account-choices aria-label={@label}>
+      <% groups = Enum.chunk_by(@rows, &Loopyard.Accounts.maker(&1.account)) %>
+      <.menu_group
+        :for={rows <- groups}
+        label={if length(groups) > 1, do: Loopyard.Accounts.maker(hd(rows).account), else: @label}
+      >
         <.menu_choice
-          :for={row <- @rows}
+          :for={row <- rows}
           on={row.account.id == @current}
           disabled={@moving != nil or row.account.id == @current}
           phx-click="move"

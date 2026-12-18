@@ -428,6 +428,15 @@ defmodule Loopyard.Agents.Server do
     end
   end
 
+  def handle_call({:control, action, proc}, _from, state) when action in [:restart, :stop] do
+    if state.proc == proc and alive?(state) and is_nil(state.move) and is_nil(state.stopping) do
+      reason = if action == :restart, do: :manual_restart, else: :user
+      {:reply, :ok, publish(stop_process(state, reason))}
+    else
+      {:reply, {:error, "The process changed. Check its status and try again."}, state}
+    end
+  end
+
   def handle_call(:stop, _from, %{proc: nil} = state), do: {:reply, :ok, state}
 
   def handle_call(:stop, _from, state), do: {:reply, :ok, publish(stop_process(state, :user))}
@@ -1653,7 +1662,7 @@ defmodule Loopyard.Agents.Server do
     why =
       cond do
         match?(%{stage: :stopping}, state.move) -> "move"
-        state.stopping in [:user, :rewind, :restart] -> "stop"
+        state.stopping in [:user, :rewind, :restart, :manual_restart] -> "stop"
         true -> "unexpected"
       end
 
@@ -1664,6 +1673,7 @@ defmodule Loopyard.Agents.Server do
       why == "unexpected" and state.phase == :starting and state.agent.session_id != nil and
         tail =~ ~r/No conversation found/i
 
+    manual? = why == "stop" and state.stopping == :manual_restart
     restart? = why == "stop" and state.stopping == :restart
     never_up? = why == "unexpected" and state.phase == :starting and not lost_session?
     state = retire_process(state)
@@ -1698,6 +1708,10 @@ defmodule Loopyard.Agents.Server do
         # Only a confirmed exit may start a replacement. A message already
         # waiting takes precedence over a synthetic continuation.
         cond do
+          # A person refreshing the harness has not asked for a new turn.
+          manual? ->
+            start(state)
+
           restart? and map_size(state.reader.pending) == 0 ->
             prompt =
               "Loopyard restarted this agent with the person's approval. Continue the previous task. Check what already finished before retrying anything. Do not request another restart."

@@ -80,7 +80,7 @@ defmodule LoopyardWeb.UI.Home do
 
     rings =
       for {row, i} <- Enum.with_index(rows) do
-        week = Enum.find(row.windows, &(&1.name == "seven_day")) || List.first(row.windows)
+        week = Enum.find(row.windows, &(&1.name == "seven_day"))
         %{name: row.account.name, used: week && week.used, i: i}
       end
 
@@ -536,91 +536,103 @@ defmodule LoopyardWeb.UI.Home do
   ahead. Each opens the account, where its agents are.
   """
   def account_rows(assigns) do
-    assigns = assign(assigns, now: assigns.now || System.system_time(:second))
+    # Keep the chart's original index when grouping rows by provider.
+    providers =
+      assigns.fleet.accounts
+      |> Enum.with_index()
+      |> Enum.group_by(fn {row, _} -> Loopyard.Accounts.maker(row.account) end)
+      |> Enum.sort_by(&elem(&1, 0))
+
+    assigns =
+      assign(assigns, providers: providers, now: assigns.now || System.system_time(:second))
 
     ~H"""
-    <ul id="account-rows" class="px-mid">
-      <li
-        :for={{row, i} <- Enum.with_index(@fleet.accounts)}
-        id={"account-" <> row.account.id}
-        class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-mid border-t border-black/5 py-major first:border-t-0 dark:border-white/10 md:items-start md:gap-x-major"
-      >
-        <% week = Enum.find(row.windows, &(&1.name == "seven_day")) || List.first(row.windows)
-        short = Enum.find(row.windows, &(&1.name == "five_hour"))
-        {word, tone} = account_state(row.state)
-        mark = reset_mark(row, i, @now) %>
-        <.link
-          navigate={"/accounts/" <> row.account.id}
-          data-shell="push"
-          class="focus-ring rounded-full md:row-span-2"
-          aria-label={row.account.name}
-        >
-          <.ring
-            class="h-16 w-16 md:h-24 md:w-24"
-            limits={limits(row.windows)}
-            label={"The limits on " <> row.account.name}
-          />
-        </.link>
-        <div class="min-w-0">
-          <div class="flex items-baseline gap-mid">
+    <div id="account-rows" class="space-y-major px-mid">
+      <section :for={{provider, rows} <- @providers} data-provider={provider}>
+        <h2 class="text-title font-semibold">{provider}</h2>
+        <ul>
+          <li
+            :for={{row, i} <- rows}
+            id={"account-" <> row.account.id}
+            class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-mid border-t border-black/5 py-major first:border-t-0 dark:border-white/10 md:items-start md:gap-x-major"
+          >
+            <% week = Enum.find(row.windows, &(&1.name == "seven_day"))
+            short = Enum.find(row.windows, &(&1.name == "five_hour"))
+            {word, tone} = account_state(row.state)
+            mark = reset_mark(row, i, @now) %>
             <.link
               navigate={"/accounts/" <> row.account.id}
               data-shell="push"
-              class="focus-ring min-w-0 truncate text-title font-semibold hover:underline"
+              class="focus-ring rounded-full md:row-span-2"
+              aria-label={row.account.name}
             >
-              {row.account.name}
+              <.ring
+                class="h-16 w-16 md:h-24 md:w-24"
+                limits={limits(row.windows)}
+                label={"The limits on " <> row.account.name}
+              />
             </.link>
-            <span class={[
-              "flex-none text-meta",
-              if(exceptional(tone), do: tone_class(tone), else: quiet_class())
-            ]}>
-              {if row.state == :unread and (row.spent[:tokens_week] || 0) > 0,
-                do: "Limits unavailable",
-                else: limit_word(word, row.state, week, short)}
-            </span>
-          </div>
-          <p class={["text-meta", quiet_class()]}>
-            <.limit_key
-              limits={if row.windows == [], do: [], else: limits(row.windows)}
-              login={row.account.login}
-              provider={Loopyard.Accounts.maker(row.account)}
-            />
-          </p>
-        </div>
-        <%!-- On a phone the figures and the chart take the row's whole
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-baseline gap-x-mid">
+                <.link
+                  navigate={"/accounts/" <> row.account.id}
+                  data-shell="push"
+                  class="focus-ring min-w-0 truncate text-title font-semibold hover:underline"
+                >
+                  {row.account.name}
+                </.link>
+                <span class={[
+                  "flex-none text-meta",
+                  if(exceptional(tone), do: tone_class(tone), else: quiet_class())
+                ]}>
+                  {if row.state == :unread and (row.spent[:tokens_week] || 0) > 0,
+                    do: "Limits unavailable",
+                    else: limit_word(word, row.state, week, short)}
+                </span>
+              </div>
+              <p class={["text-meta", quiet_class()]}>
+                <.limit_key
+                  limits={if row.windows == [], do: [], else: limits(row.windows)}
+                  login={row.account.login}
+                />
+              </p>
+            </div>
+            <%!-- On a phone the figures and the chart take the row's whole
         width, under the ring; beside a desk's, under the name. --%>
-        <div class="col-span-2 min-w-0 md:col-span-1 md:col-start-2">
-          <p class="mt-mid flex flex-wrap gap-x-mid text-body tabular-nums">
-            <span class="inline-flex gap-near">
-              <span class={quiet_class()}>24 h</span>
-              <span class="font-semibold">{spent_text(row, :day)}</span>
-            </span>
-            <span class="inline-flex gap-near">
-              <span class={quiet_class()}>7 days</span>
-              <span class="font-semibold">{spent_text(row, :week)}</span>
-            </span>
-            <span class="inline-flex gap-near">
-              <span class="font-semibold">{row.agents}</span>
-              <span class={quiet_class()}>{if row.agents == 1, do: "agent", else: "agents"}</span>
-            </span>
-            <span :if={row.working > 0} class={["whitespace-nowrap", tone_class(:live)]}>
-              {row.working} working
-            </span>
-          </p>
-          <.week_chart
-            series={if (row[:trend] || []) != [], do: [Enum.map(row.trend, & &1.usd)], else: []}
-            keys={[i]}
-            names={[row.account.name]}
-            marks={List.wrap(mark)}
-            label={
+            <div class="col-span-2 min-w-0 md:col-span-1 md:col-start-2">
+              <p class="mt-mid flex flex-wrap gap-x-mid text-body tabular-nums">
+                <span class="inline-flex gap-near">
+                  <span class={quiet_class()}>24 h</span>
+                  <span class="font-semibold">{spent_text(row, :day)}</span>
+                </span>
+                <span class="inline-flex gap-near">
+                  <span class={quiet_class()}>7 days</span>
+                  <span class="font-semibold">{spent_text(row, :week)}</span>
+                </span>
+                <span class="inline-flex gap-near">
+                  <span class="font-semibold">{row.agents}</span>
+                  <span class={quiet_class()}>{if row.agents == 1, do: "agent", else: "agents"}</span>
+                </span>
+                <span :if={row.working > 0} class={["whitespace-nowrap", tone_class(:live)]}>
+                  {row.working} working
+                </span>
+              </p>
+              <.week_chart
+                series={if (row[:trend] || []) != [], do: [Enum.map(row.trend, & &1.usd)], else: []}
+                keys={[i]}
+                names={[row.account.name]}
+                marks={List.wrap(mark)}
+                label={
               "Estimated API cost on " <>
                 row.account.name <> " over the last 7 days, and when its week starts again"
             }
-            class="mt-mid h-12"
-          />
-        </div>
-      </li>
-    </ul>
+                class="mt-mid h-12"
+              />
+            </div>
+          </li>
+        </ul>
+      </section>
+    </div>
     """
   end
 
@@ -764,11 +776,11 @@ defmodule LoopyardWeb.UI.Home do
   """
   def limit_key(assigns) do
     ~H"""
-    <span class="flex flex-wrap gap-x-mid gap-y-minor">
+    <span class="flex flex-col gap-minor">
       <span
         :for={w <- @limits}
         class={[
-          "whitespace-nowrap",
+          "break-words tabular-nums",
           key_tone(w.used) && tone_class(key_tone(w.used))
         ]}
       >
@@ -785,8 +797,7 @@ defmodule LoopyardWeb.UI.Home do
   defp key_tone(used) when is_number(used) and used >= 0.9, do: :warn
   defp key_tone(_), do: nil
 
-  # The week always says when it starts again; a shorter limit only once
-  # it is close, when that is the thing to know.
+  # Keep both reset times visible for direct comparison.
   defp key_words(w) do
     said =
       first_cap(window_name(w.name)) <>
@@ -794,7 +805,7 @@ defmodule LoopyardWeb.UI.Home do
 
     reset = until(w.resets_at)
 
-    if reset && is_number(w.used) && (w.name == "seven_day" or w.used >= 0.75),
+    if reset && is_number(w.used),
       do: said <> ", resets " <> reset,
       else: said
   end
