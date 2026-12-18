@@ -512,16 +512,32 @@ html.shell-pane-sidebar main { display: none !important; }
 }
 
 
-/* A file held over the conversation: LiveView marks the drop target (the
- * whole middle column) while a drag hovers it. Only the message box answers,
- * so the conversation stays readable: the box takes the accent, no words. */
-.phx-drop-target-active [data-dropbox] {
-  box-shadow: 0 0 0 2px theme('colors.brand.iris.DEFAULT'), 0 10px 15px -3px rgb(124 58 237 / 0.25);
+/* The composer's only edge. Keep it out of layout so focusing the field
+ * or starting dictation never shifts the controls or the conversation. */
+[data-dropbox] {
+  --rule-ink: theme('colors.brand.iris.DEFAULT');
+}
+[data-dropbox]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: rgb(127 127 127 / 0.24);
+  pointer-events: none;
 }
 @media (prefers-color-scheme: dark) {
-  .phx-drop-target-active [data-dropbox] {
-    box-shadow: 0 0 0 2px theme('colors.brand.iris.bright'), 0 10px 15px -3px rgb(167 139 250 / 0.25);
-  }
+  [data-dropbox] { --rule-ink: theme('colors.brand.iris.bright'); }
+}
+[data-dropbox]:focus-within::before,
+.phx-drop-target-active [data-dropbox]::before {
+  height: 2px;
+  background: var(--rule-ink);
+}
+.phx-drop-target-active #composer {
+  @apply bg-brand-iris/5 dark:bg-brand-iris-bright/10;
+}
+@media (forced-colors: active) {
+  [data-dropbox]:focus-within { outline: 2px solid Highlight; }
 }
 
 /* The message box grows with its text by itself where the browser can
@@ -529,10 +545,6 @@ html.shell-pane-sidebar main { display: none !important; }
 @supports (field-sizing: content) {
   #composer-box textarea { field-sizing: content; }
 }
-
-/* With files in the box, what is typed sits close under them. */
-[data-dropbox][data-files] #composer-box { margin-top: 0; }
-[data-dropbox][data-files] #composer-box textarea { padding-top: var(--space-near); }
 
 /* A file in the box, seen whole: the web's popover, in the middle of the
  * window over a dimmed page, gone on a click outside or Escape. */
@@ -737,40 +749,21 @@ html.shell-pane-sidebar main { display: none !important; }
 }
 [data-decide]::after { inset: -4px; padding: 4px; filter: blur(6px); opacity: 0.55; }
 
-/* The whole box listens: its edge becomes a gradient between the voice
- * (cyan, you) and the agent (violet), turning slowly, and it pulses with the voice: brighter and
- * thicker, with a glow that swells, settling back in silence. */
+/* The microphone ring turns. The rule uses the same audio level for
+ * brightness and glow, settling when speech pauses. */
 @property --listen-turn { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
 @keyframes listen-turn { to { --listen-turn: 360deg; } }
-[data-dropbox][data-dictating] { box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1); }
-[data-dropbox][data-dictating]::before,
-[data-dropbox][data-dictating]::after {
-  content: "";
-  position: absolute;
-  inset: calc(-1px - var(--level, 0) * 1.5px);
-  border-radius: inherit;
-  padding: calc(1px + var(--level, 0) * 1.5px);
-  pointer-events: none;
-  background: conic-gradient(from var(--listen-turn), theme('colors.brand.iris.DEFAULT'), theme('colors.brand.voice.bright'), theme('colors.brand.iris.DEFAULT'));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  opacity: calc(0.55 + var(--level, 0) * 0.45);
-  animation: listen-turn 6s linear infinite;
-}
-/* In silence (a pause to think, a muted microphone) it dozes: the edge
- * stops turning and fades low, the microphone's glow sinks to an ember, and
- * the row's microphone in the left column dims. Still there, not alert. It
- * settles slowly and wakes at once with a voice; nothing is said in words. */
-[data-dropbox][data-dictating]::before,
-[data-dropbox][data-dictating]::after { transition: opacity 120ms ease-out; }
-[data-dropbox][data-dictating]:not([data-hearing])::before,
-[data-dropbox][data-dictating]:not([data-hearing])::after {
-  animation-play-state: paused;
+[data-dropbox][data-dictating]::before {
+  height: 2px;
+  background: linear-gradient(90deg, var(--rule-ink), theme('colors.brand.voice.bright') 65%, var(--rule-ink));
+  opacity: 0.7;
   transition: opacity 1.4s ease-in-out;
 }
-[data-dropbox][data-dictating]:not([data-hearing])::before { opacity: 0.7; }
-[data-dropbox][data-dictating]:not([data-hearing])::after { opacity: 0.2; }
+[data-dropbox][data-dictating][data-hearing]::before {
+  opacity: calc(0.8 + var(--level, 0) * 0.2);
+  filter: drop-shadow(0 0 calc(var(--level, 0) * 4px) theme('colors.brand.voice.bright'));
+  transition: opacity 120ms ease-out;
+}
 .mic:not([data-hearing]) [data-mic-ring] { animation-play-state: paused; opacity: 0 !important; }
 .mic[data-state="listening"] svg { transition: filter 120ms ease-out, opacity 120ms ease-out, color 200ms; }
 .mic[data-state="listening"]:not([data-hearing]) svg {
@@ -778,15 +771,6 @@ html.shell-pane-sidebar main { display: none !important; }
   opacity: 0.9;
   filter: drop-shadow(0 0 2px theme('colors.brand.voice.bright')) drop-shadow(0 0 5px rgb(34 211 238 / 0.55));
   transition: filter 1.4s ease-in-out, opacity 1.4s ease-in-out, color 200ms;
-}
-/* The glow stays inside the room the box has beside it (16-20px to the
- * column's edge, which clips): reaching up to 40px, it was cut off in a
- * straight line there. Louder is brighter more than wider. */
-[data-dropbox][data-dictating]::after {
-  inset: -4px;
-  padding: 4px;
-  filter: blur(calc(3px + var(--level, 0) * 4px));
-  opacity: calc(0.25 + var(--level, 0) * 0.75);
 }
 /* In the left column, the agent being spoken to (dictation.js shows it):
  * the voice colour, breathing slowly so it reads as live. */
@@ -864,7 +848,7 @@ html:not([data-hearing]) .dictation-mark {
 }
 @media (prefers-reduced-motion: reduce) {
   .mic [data-mic-ring] { transition: none; transform: none; }
-  [data-dropbox][data-dictating]::before, [data-dropbox][data-dictating]::after { animation: none; }
+  [data-dropbox][data-dictating]::before { transition: none; filter: none; opacity: 1; }
   .mic [data-mic-ring] { animation: none; transition: none; }
   .mic[data-state="preparing"], .mic[data-state="downloading"] { animation: none; }
 }

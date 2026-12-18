@@ -1334,19 +1334,12 @@ defmodule LoopyardWeb.AgentLive do
             >
               {upload_error(error)}
             </p>
-            <%!-- The box is a card of its own: what is typed on top, and under it
-            the paperclip at one end and Send at the other. Send is a grey arrow, as plain
-            as the paperclip, while there is nothing to send and filled once there is (the box's own
-            `:placeholder-shown`, so no script is asked). Images can be dropped
-            anywhere in the conversation (see `focus`); this box alone lights up
-            while one is held over it. --%>
-            <%!-- Its own corners, rounder than a card's: `card_class` would
-            bring its smaller radius with it. It sits under the conversation,
-            not over it (`focus`), solid, with a shadow. Its sides follow the reading column. --%>
+            <%!-- The rule shares the reading column. Focus, drag and voice change
+            its colour without moving the draft or its controls. --%>
             <div
               data-dropbox
               data-files={@uploads.files.entries != [] or @attached != []}
-              class="group relative mb-near rounded-4xl bg-white p-near shadow-[0_6px_14px_-6px_rgb(0_0_0/0.18)] ring-1 ring-black/10 focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised dark:shadow-[0_6px_14px_-6px_rgb(0_0_0/0.6)] dark:ring-white/10"
+              class="group relative pt-mid"
             >
               <%!-- The files going with this message, inside the box over
               what is typed. A press on one shows it whole (a web popover:
@@ -1354,7 +1347,7 @@ defmodule LoopyardWeb.AgentLive do
               <div
                 :if={@uploads.files.entries != [] or @attached != []}
                 id="composer-files"
-                class="flex flex-wrap gap-near px-minor pb-minor pt-minor"
+                class="flex flex-wrap gap-mid pt-minor"
               >
                 <%!-- From the Attach sheet, waiting for this message. --%>
                 <%!-- Each has an id of its own: without one the page reused a
@@ -1425,16 +1418,14 @@ defmodule LoopyardWeb.AgentLive do
                   </p>
                 </div>
               </div>
-              <%!-- The box's top padding is the text's own, so a long message
-              scrolls up under the box's edge and is cut off by it. --%>
-              <div id="composer-box" phx-update="ignore" class="-mt-near">
+              <div id="composer-box" phx-update="ignore">
                 <textarea
                   name="text"
                   rows="1"
                   placeholder="Message"
                   aria-label="Message"
                   enterkeyhint="send"
-                  class="block max-h-64 min-h-11 w-full resize-none rounded-t-[1.6rem] border-0 bg-transparent px-near pt-major pb-near text-lead leading-6 outline-none focus:outline-none focus:ring-0"
+                  class="block max-h-64 min-h-11 w-full resize-none border-0 bg-transparent px-0 pt-near pb-mid text-lead leading-6 outline-none focus:outline-none focus:ring-0"
                 ></textarea>
                 <%!-- Shown by the Composer hook while a send waits for the connection. --%>
                 <p data-owed hidden class={["px-near pb-minor text-meta", tone_class(:warn)]}>
@@ -1468,7 +1459,7 @@ defmodule LoopyardWeb.AgentLive do
               </div>
               <%!-- Files, the model, the microphone and Send: shown on a
               phone too, used or not (app.css). --%>
-              <div data-box-tools class="flex items-center justify-between">
+              <div data-box-tools class="-ml-mid flex items-center justify-between">
                 <%!-- A native sheet in a phone-width window; in a wide one (a
                 Mac, an iPad) the menu over the box and the system's file
                 panel, as in a browser. --%>
@@ -2622,7 +2613,7 @@ defmodule LoopyardWeb.AgentLive do
       data-shell="sheet"
       title="Model and effort"
       class={[
-        "focus-ring mr-auto flex min-h-11 min-w-0 items-center gap-minor rounded-full px-mid text-meta md:!hidden",
+        "focus-ring mr-auto flex min-h-11 min-w-0 items-center gap-minor rounded-full px-near text-meta md:!hidden",
         quiet_class(),
         hover_class()
       ]}
@@ -2639,7 +2630,7 @@ defmodule LoopyardWeb.AgentLive do
         style="anchor-name: --using-menu"
         title="Model and effort"
         class={[
-          "focus-ring flex min-h-11 min-w-0 items-center gap-minor rounded-full px-mid text-meta",
+          "focus-ring flex min-h-11 min-w-0 max-w-full items-center gap-minor rounded-full px-near text-meta",
           quiet_class(),
           hover_class()
         ]}

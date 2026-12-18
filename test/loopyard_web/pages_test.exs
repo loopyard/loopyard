@@ -134,7 +134,10 @@ defmodule LoopyardWeb.PagesTest do
   test "the conversation and composer share the reading column", %{conn: conn} = ctx do
     {_, view, _} = open_agent(conn, ctx)
     assert has_element?(view, "#conversation > .chat-column")
-    assert has_element?(view, "#composer > .chat-column [data-dropbox]")
+    assert has_element?(view, "#composer > .chat-column [data-dropbox] #composer-box textarea")
+    assert has_element?(view, "#composer [data-dropbox] [data-box-tools]")
+    refute has_element?(view, ~s|#composer [data-dropbox][class*="rounded"]|)
+    refute has_element?(view, ~s|#composer [data-dropbox][class*="ring-"]|)
   end
 
   test "an agent's process has a page of its own, where it is stopped or the agent archived",
