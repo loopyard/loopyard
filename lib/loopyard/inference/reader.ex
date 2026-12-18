@@ -13,11 +13,11 @@ defmodule Loopyard.Inference.Reader do
 
     * `{:put, item}` / `{:patch, id, fields}` / `{:merge, id, key, fields}` —
       changes to `Loopyard.Transcript`
-    * `{:turn, :open | :closed}` — Claude started or finished working
-    * `{:session, id}` / `{:model, name}` — from Claude's `init`
-    * `{:limits, info}` — the account's limit windows, as Claude reported them
+    * `{:turn, :open | :closed}` — The agent started or finished working
+    * `{:session, id}` / `{:model, name}` — from the agent’s `init`
+    * `{:limits, info}` — the account's limit windows, as the agent reported them
     * `{:meter, map}` — context tokens in use, the window, the running cost
-    * `{:ask, request_id}` — Claude is waiting for an answer (a question or a
+    * `{:ask, request_id}` — The agent is waiting for an answer (a question or a
       permission); the item was put just before
     * `{:response, request_id, subtype, body}` — the answer to one of
       Loopyard's own requests
@@ -26,7 +26,11 @@ defmodule Loopyard.Inference.Reader do
     * `{:api_error, kind}` — the API refused the turn (`"rate_limit"`, …)
   """
 
+  alias Loopyard.Inference.{Approvals, Providers, Tasks, Usage, StreamJSON}
+  defdelegate live_tokens(r), to: Usage
+
   defstruct incarnation: nil,
+            provider: "claude",
             harness: nil,
             capabilities: %{},
             blocks: %{},
@@ -97,7 +101,7 @@ defmodule Loopyard.Inference.Reader do
 
   @doc "Read one entry of the record."
   def read(%__MODULE__{} = r, %{"k" => "out", "m" => %{} = m} = entry),
-    do: out(%{r | at: entry["t"]} |> up() |> spend(m, entry["t"]) |> last_said(m), m)
+    do: out(%{r | at: entry["t"]} |> up() |> Usage.spend(m, entry["t"]) |> last_said(m), m)
 
   # The person took back message `of` and all after it. The conversation goes
   # back to before it; the session to the point recorded with it.
@@ -106,6 +110,7 @@ defmodule Loopyard.Inference.Reader do
        r
        | last_uuid: entry["at"],
          session: entry["session"],
+         tasks: %{},
          open: %{},
          running: %{},
          turn_open: false
@@ -157,7 +162,7 @@ defmodule Loopyard.Inference.Reader do
     %{r | capabilities: %{}, flying: %{}, input: 0, pending: Map.merge(r.pending, back)}
   end
 
-  @doc "Several messages from the person as the one message Claude is given."
+  @doc "Several messages from the person as the one message the agent is given."
   def together([one]), do: one
 
   def together([first | _] = messages),
@@ -181,87 +186,11 @@ defmodule Loopyard.Inference.Reader do
 
   defp up(r), do: r
 
-  @doc "What Claude has left running in the background, each in a line."
-  def background(%__MODULE__{open: open}),
-    do: for({_id, %{background: true, description: text}} <- open, do: String.slice(text, 0, 200))
+  defdelegate background(r), to: Tasks
+  defdelegate going(r), to: Tasks
+  defdelegate part_of?(item, tool, task), to: Tasks
 
-  @doc """
-  The sub-agents and background commands going on now, each with the id of
-  the call that started it: `%{tool: id, description: text, agent: boolean}`.
-  """
-  def going(%__MODULE__{open: open}) do
-    for {_id, %{tool: tool} = task} <- open,
-        is_binary(tool),
-        task.agent or task.background,
-        do: Map.take(task, [:tool, :description, :agent])
-  end
-
-  @doc """
-  Whether an item belongs on a task's own page: what a sub-agent said and
-  did, or a later call about that task (reading a background command's
-  output, stopping it). `tool` is the id of the call that started the task.
-  """
-  def part_of?(%{parent: tool}, tool, _task) when is_binary(tool), do: true
-
-  def part_of?(%{kind: :tool, input: %{} = input}, _tool, %{id: id}) when is_binary(id),
-    do: id in [input["task_id"], input["bash_id"], input["shell_id"]]
-
-  def part_of?(_item, _tool, _task), do: false
-
-  # --- what it cost ---
-
-  # Claude reports one running total for a session, at API prices. The total
-  # carries on through a resume, onto another account too, and into the fork
-  # a rewind starts (a new session id, the same total); it starts again from
-  # nothing only when Loopyard starts Claude afresh. So what one turn cost is
-  # the step up from the total before it. A resume can bring the total back
-  # down, to where the transcript last recorded it (a rewind, or a process
-  # that went before its total was written): the step is then from the
-  # highest total seen at or under the new one, never the whole total.
-  defp spend(r, %{"type" => "system", "subtype" => "init", "session_id" => id}, _at)
-       when is_binary(id),
-       do: %{r | session: id}
-
-  defp spend(r, %{"type" => "result", "total_cost_usd" => total} = m, at) when is_number(total) do
-    base = if total >= r.cost, do: r.cost, else: floor_total(r.totals, total)
-    turn = %{at: at, account: r.account, usd: total - base, tokens: tokens(m["usage"])}
-    %{r | cost: total, totals: [total | r.totals], spent: [turn | r.spent], turn_tokens: %{}}
-  end
-
-  # A coding agent that reports no price (Codex, over ACP): the turn is
-  # counted by its tokens alone.
-  defp spend(r, %{"type" => "result", "usage" => %{} = usage} = m, at)
-       when not is_map_key(m, "total_cost_usd") do
-    turn = %{at: at, account: r.account, usd: 0, tokens: tokens(usage)}
-    %{r | spent: [turn | r.spent], turn_tokens: %{}}
-  end
-
-  defp spend(r, %{"type" => "assistant", "message" => %{"id" => id, "usage" => %{} = usage}}, _at)
-       when is_binary(id),
-       do: %{r | turn_tokens: Map.put(r.turn_tokens, id, tokens(usage))}
-
-  defp spend(r, _m, _at), do: r
-
-  defp floor_total(totals, total),
-    do: totals |> Enum.filter(&(&1 <= total)) |> Enum.max(fn -> 0 end)
-
-  # Everything the turn read and wrote, cached or not.
-  @doc "Tokens the turn going now has used so far (0 between turns)."
-  def live_tokens(%__MODULE__{turn_tokens: t}), do: t |> Map.values() |> Enum.sum()
-
-  defp tokens(%{} = usage) do
-    Enum.sum(
-      for key <-
-            ~w(input_tokens output_tokens cache_read_input_tokens cache_creation_input_tokens),
-          n = usage[key],
-          is_integer(n),
-          do: n
-    )
-  end
-
-  defp tokens(_), do: 0
-
-  # --- what Loopyard wrote to Claude ---
+  # --- what Loopyard wrote to the agent ---
 
   defp last_said(r, %{"type" => "assistant", "uuid" => uuid} = m) when is_binary(uuid),
     do: if(m["parent_tool_use_id"], do: r, else: %{r | last_uuid: uuid})
@@ -338,7 +267,7 @@ defmodule Loopyard.Inference.Reader do
   defp ly("health"), do: "Told the agent how its machine and account are doing."
   defp ly(_), do: "Loopyard sent a message."
 
-  # --- what Claude printed ---
+  # --- what the agent printed ---
 
   defp out(r, %{"type" => "system", "subtype" => "init"} = m) do
     r = if is_map(m["capabilities"]), do: %{r | capabilities: m["capabilities"]}, else: r
@@ -348,114 +277,16 @@ defmodule Loopyard.Inference.Reader do
        {key, value} <- [
          session: m["session_id"],
          model: m["model"],
-         version: m["claude_code_version"] || m["agent_version"]
+         version: StreamJSON.version(m)
        ],
        is_binary(value),
        do: {key, value}
      )}
   end
 
-  defp out(
-         r,
-         %{
-           "type" => "system",
-           "subtype" => "task_started",
-           "task_id" => task,
-           "tool_use_id" => tool
-         } = m
-       )
-       when is_binary(tool) do
-    fields = %{
-      id: task,
-      incarnation: r.incarnation,
-      cancel: m["cancel"] == true,
-      description: m["description"],
-      type: m["subagent_type"],
-      prompt: m["prompt"],
-      # A sub-agent, or a command Claude left running in the background. An
-      # ordinary command is a task too, and says nothing its row does not.
-      agent: m["task_type"] != "local_bash",
-      shown: m["task_type"] != "local_bash" or m["is_backgrounded"] == true,
-      status: "running",
-      summary: nil,
-      output_file: nil,
-      at: r.at,
-      ended: nil,
-      usage: nil
-    }
-
-    open =
-      Map.put(r.open, task, %{
-        tool: tool,
-        description: fields.description,
-        agent: fields.agent,
-        background: m["is_backgrounded"] == true
-      })
-
-    {%{r | tasks: Map.put(r.tasks, task, tool), open: open},
-     [{:patch, "t:" <> tool, %{task: fields}}]}
-  end
-
-  defp out(r, %{
-         "type" => "system",
-         "subtype" => "task_updated",
-         "task_id" => task,
-         "patch" => patch
-       })
-       when is_map(patch) do
-    fields =
-      for key <- [:status, :prompt, :description],
-          value = patch[Atom.to_string(key)],
-          is_binary(value),
-          into: %{},
-          do: {key, value}
-
-    fields =
-      if is_boolean(patch["cancel"]), do: Map.put(fields, :cancel, patch["cancel"]), else: fields
-
-    task_op(r, task, fields)
-  end
-
-  defp out(r, %{"type" => "system", "subtype" => "task_notification", "task_id" => task} = m),
-    do:
-      task_op(r, task, %{
-        status: m["status"],
-        summary: m["summary"],
-        usage: m["usage"],
-        output_file: output_file(m["output_file"], task)
-      })
-
-  # The whole list of what Claude has left running in the background, sent
-  # whenever it changes. A turn can end with these still going: the process
-  # looks idle and is not.
-  defp out(r, %{"type" => "system", "subtype" => "background_tasks_changed", "tasks" => tasks})
-       when is_list(tasks) do
-    listed = Map.new(for %{"task_id" => id} = task <- tasks, do: {id, task})
-
-    known =
-      Map.new(r.open, fn {id, task} -> {id, %{task | background: is_map_key(listed, id)}} end)
-
-    open =
-      for {id, task} <- listed, not is_map_key(known, id), into: known do
-        {id,
-         %{
-           tool: r.tasks[id],
-           description: task["description"] || "a background task",
-           agent: task["task_type"] != "local_bash",
-           background: true
-         }}
-      end
-
-    # A command that went to the background after it started has something
-    # to say under its row from now on.
-    shown =
-      for {id, %{tool: tool, background: true}} <- open,
-          is_binary(tool),
-          not match?(%{background: true}, r.open[id]),
-          do: {:merge, "t:" <> tool, :task, %{shown: true}}
-
-    {%{r | open: open}, shown}
-  end
+  defp out(r, %{"type" => "system", "subtype" => kind} = message)
+       when kind in ~w(task_started task_updated task_notification background_tasks_changed),
+       do: Providers.fetch(r.provider).tasks.read(r, message)
 
   defp out(
          r,
@@ -492,7 +323,10 @@ defmodule Loopyard.Inference.Reader do
          r,
          %{"type" => "assistant", "is_api_error_message" => true, "error" => "rate_limit"} = m
        ) do
-    r = %{r | model_out: model_out(m) || r.model_out}
+    r = %{
+      r
+      | model_out: Usage.model_out(m, text(get_in(m, ["message", "content"]))) || r.model_out
+    }
 
     cond do
       # A sub-agent's: its own card says it stopped.
@@ -502,7 +336,9 @@ defmodule Loopyard.Inference.Reader do
       true ->
         resets = get_in(m, ["api_error_params", "rate_limit_info", "resetsAt"])
         # A reset known is waited for, and the wait says what else there is.
-        text = m |> get_in(["message", "content"]) |> text() |> limit_text(is_integer(resets))
+        text =
+          m |> get_in(["message", "content"]) |> text() |> Usage.limit_text(is_integer(resets))
+
         said? = r.limit_said or match?(%{text: ^text}, r.limited)
 
         r = %{
@@ -547,7 +383,7 @@ defmodule Loopyard.Inference.Reader do
         {r, ops ++ more}
       end)
 
-    {r, passed ++ ops ++ usage(message["usage"], parent) ++ api_error(m["error"])}
+    {r, passed ++ ops ++ Usage.usage(message["usage"], parent) ++ api_error(m["error"])}
   end
 
   defp out(r, %{"type" => "user", "message" => %{"content" => content}} = m)
@@ -568,7 +404,9 @@ defmodule Loopyard.Inference.Reader do
             else: fields
 
         {%{r | running: Map.delete(r.running, tool)},
-         ops ++ [{:patch, "t:" <> tool, fields}] ++ writes_to(m["tool_use_result"], tool, output)}
+         ops ++
+           [{:patch, "t:" <> tool, fields}] ++
+           Providers.fetch(r.provider).tasks.writes_to(m["tool_use_result"], tool, output)}
 
       _other, acc ->
         acc
@@ -587,11 +425,11 @@ defmodule Loopyard.Inference.Reader do
           [{:put, note_item("r:#{m["uuid"]}", :info, "Interrupted.", nil, %{})}]
 
         # Said already, when the limit's message came.
-        m["is_error"] == true and r.limit_said and limit?(m) ->
+        m["is_error"] == true and r.limit_said and Usage.limit?(m) ->
           []
 
-        m["is_error"] == true and limit?(m) ->
-          [{:put, note_item("r:#{m["uuid"]}", :error, limit_text(error_text(m)), nil, %{})}]
+        m["is_error"] == true and Usage.limit?(m) ->
+          [{:put, note_item("r:#{m["uuid"]}", :error, Usage.limit_text(error_text(m)), nil, %{})}]
 
         m["is_error"] == true ->
           [{:put, note_item("r:#{m["uuid"]}", :error, error_text(m), nil, %{})}]
@@ -605,7 +443,7 @@ defmodule Loopyard.Inference.Reader do
       for {{mid, index}, _text} <- r.live, do: {:patch, "m:#{mid}:#{index}", %{streaming: false}}
 
     r = %{r | turn_open: not closed?, live: %{}, limit_said: false}
-    {r, settle ++ note ++ meter(m) ++ if(closed?, do: [{:turn, :closed}], else: [])}
+    {r, settle ++ note ++ Usage.meter(m) ++ if(closed?, do: [{:turn, :closed}], else: [])}
   end
 
   defp out(r, %{
@@ -613,9 +451,7 @@ defmodule Loopyard.Inference.Reader do
          "request_id" => rid,
          "request" => %{"subtype" => "can_use_tool"} = request
        }) do
-    # A message to its own sub-agent is not a question for anyone: the
-    # agent's server answers it, and no card is made.
-    if Loopyard.Inference.Protocol.own?(request), do: {r, []}, else: asked(r, rid, request)
+    Approvals.read(r, rid, request)
   end
 
   defp out(r, %{"type" => "control_request", "request_id" => rid}), do: {r, [{:unsupported, rid}]}
@@ -643,48 +479,6 @@ defmodule Loopyard.Inference.Reader do
 
   defp out(r, _other), do: {r, []}
 
-  defp asked(r, rid, request) do
-    input = request["input"] || %{}
-
-    item =
-      case request["tool_name"] do
-        "AskUserQuestion" ->
-          %{
-            id: "ask:" <> rid,
-            kind: :question,
-            request_id: rid,
-            input: input,
-            questions: List.wrap(input["questions"]),
-            status: :open,
-            answers: %{}
-          }
-
-        name ->
-          %{
-            id: "ask:" <> rid,
-            kind: :permission,
-            request_id: rid,
-            tool: name,
-            input: input,
-            description: request["description"],
-            # Claude Code's own word on why it asks, when it gives one (its
-            # safety check on an rm it cannot read, a hook): asked even in
-            # bypass mode, so the person is told what tripped it.
-            reason: request["decision_reason"],
-            status: :open
-          }
-      end
-
-    parent = request["parent_tool_use_id"]
-
-    task =
-      if parent,
-        do: Enum.find_value(r.open, fn {_, task} -> task.tool == parent && task.description end)
-
-    item = Map.merge(item, %{parent: parent, harness: r.harness || "The agent", task_name: task})
-    {%{r | asks: MapSet.put(r.asks, rid)}, [{:put, item}, {:ask, rid}]}
-  end
-
   # One block of an assistant message. Claude prints a message one finished
   # block per line, in order, so the block's place in the message is how its
   # streamed text (keyed by the API's block index) is matched to it.
@@ -709,7 +503,7 @@ defmodule Loopyard.Inference.Reader do
          _index,
          parent
        ) do
-    {name, input} = tool_display(mid, name, block["input"] || %{})
+    {name, input} = StreamJSON.tool_display(mid, name, block["input"] || %{})
 
     item = %{
       id: "t:" <> tool,
@@ -728,25 +522,6 @@ defmodule Loopyard.Inference.Reader do
   end
 
   defp block(r, _block, _mid, _index, _parent), do: {r, []}
-
-  # Codex reports MCP calls as execute steps with the title in both fields.
-  # Normalize on replay too, without reclassifying a shell command with a title.
-  defp tool_display(
-         "acp-tool-" <> _,
-         "Bash",
-         %{"command" => title, "description" => title} = input
-       )
-       when is_binary(title) do
-    case Regex.run(~r/\A([a-zA-Z0-9_-]+): ([a-zA-Z0-9_-]+)\z/, title) do
-      [_, server, tool] ->
-        {"mcp__#{server}__#{tool}", Map.drop(input, ["command", "description"])}
-
-      _ ->
-        {"Bash", input}
-    end
-  end
-
-  defp tool_display(_, name, input), do: {name, input}
 
   # The id of the item a finished text block replaces: the streamed one at the
   # same index, or, should the indexes ever disagree, the streamed one of the
@@ -769,101 +544,8 @@ defmodule Loopyard.Inference.Reader do
     end
   end
 
-  # Claude Code says where a command it put in the background writes its
-  # output, in the words it hands the model. Only its own words are read, and
-  # only for a result it marks as a background task.
-  defp writes_to(%{"backgroundTaskId" => task}, tool, output) when is_binary(task) do
-    with [_, path] <- Regex.run(~r/Output is being written to: (\/\S+\.output)/, output),
-         path when is_binary(path) <- output_file(path, task) do
-      [{:merge, "t:" <> tool, :task, %{output_file: path}}]
-    else
-      _ -> []
-    end
-  end
-
-  # A sub-agent's results come without Claude Code's own fields, only its
-  # words: those are read when they open as it opens them.
-  defp writes_to(nil, tool, output) when is_binary(output) do
-    case Regex.run(~r/\ACommand running in background with ID: ([A-Za-z0-9_-]+)\./, output) do
-      [_, task] -> writes_to(%{"backgroundTaskId" => task}, tool, output)
-      _ -> []
-    end
-  end
-
-  defp writes_to(_result, _tool, _output), do: []
-
-  # A task's output file is `…/tasks/<task>.output`; anything else is not one.
-  defp output_file(path, task) when is_binary(path) and is_binary(task) do
-    if Path.type(path) == :absolute and Path.basename(path) == task <> ".output" and
-         Path.basename(Path.dirname(path)) == "tasks",
-       do: path
-  end
-
-  defp output_file(_path, _task), do: nil
-
-  # A task changed. One that is over is no longer among the open ones, and
-  # keeps the time it ended.
-  defp task_op(r, task, fields) do
-    over? = is_binary(fields[:status]) and fields[:status] not in ["running", "pending"]
-
-    fields =
-      if over? and is_map_key(r.open, task), do: Map.put(fields, :ended, r.at), else: fields
-
-    r = if over?, do: %{r | open: Map.delete(r.open, task)}, else: r
-
-    case r.tasks[task] do
-      nil ->
-        {r, []}
-
-      tool ->
-        {r, [{:merge, "t:" <> tool, :task, Map.reject(fields, fn {_k, v} -> is_nil(v) end)}]}
-    end
-  end
-
-  # The process they ran in is gone, so they are too, whatever was last said.
-  defp close_tasks(r) do
-    ops =
-      for {_task, %{tool: tool}} <- r.open,
-          is_binary(tool),
-          do: {:merge, "t:" <> tool, :task, %{status: "stopped", ended: r.at}}
-
-    {%{r | open: %{}}, ops}
-  end
-
-  defp usage(%{} = usage, nil) do
-    context =
-      Enum.sum(
-        for key <- ~w(input_tokens cache_read_input_tokens cache_creation_input_tokens),
-            n = usage[key],
-            is_integer(n),
-            do: n
-      )
-
-    if context > 0, do: [{:meter, %{context: context}}], else: []
-  end
-
-  defp usage(_usage, _parent), do: []
-
   defp api_error(kind) when is_binary(kind), do: [{:api_error, kind}]
   defp api_error(_), do: []
-
-  defp meter(m) do
-    window =
-      case m["modelUsage"] do
-        %{} = models ->
-          models
-          |> Map.values()
-          |> Enum.map(& &1["contextWindow"])
-          |> Enum.filter(&is_integer/1)
-          |> Enum.max(fn -> nil end)
-
-        _ ->
-          nil
-      end
-
-    fields = Map.reject(%{window: window, cost: m["total_cost_usd"]}, fn {_k, v} -> is_nil(v) end)
-    if fields == %{}, do: [], else: [{:meter, fields}]
-  end
 
   # A reply came through: any wait is over (the person moved the agent to
   # another model or account), and the next limit starts afresh.
@@ -873,42 +555,6 @@ defmodule Loopyard.Inference.Reader do
 
     {%{r | waiting_until: nil, wait_tries: 0, resumed: false, wait_stopped: false}, ops}
   end
-
-  # A limit of a model's own ("You've hit your Fable limit"), not the
-  # account's (5-hour, weekly), with when it resets.
-  defp model_out(m) do
-    text = m |> get_in(["message", "content"]) |> text()
-    resets = get_in(m, ["api_error_params", "rate_limit_info", "resetsAt"])
-
-    with true <- is_binary(text) and is_integer(resets),
-         [_, word] <- Regex.run(~r/hit your ([A-Za-z]+) limit/, text),
-         false <- String.downcase(word) in ~w(weekly daily session usage plan) do
-      {String.downcase(word), resets * 1_000}
-    else
-      _ -> nil
-    end
-  end
-
-  defp limit?(m),
-    do: m["api_error_type"] == "rate_limit_error" or m["api_error"] == "usage_limit_reached"
-
-  # Claude's words for a limit, without the way to buy more or the time zone:
-  # "You've hit your Fable limit · resets Dec 12 at 6am." and what to do here.
-  defp limit_text(text, waits? \\ false)
-
-  defp limit_text(text, waits?) when is_binary(text) do
-    said =
-      text
-      |> String.split(~r/\.\s+(Switch|Upgrade|Manage|Wait|Try)\b/, parts: 2)
-      |> hd()
-      |> String.replace(~r/\s*\([A-Za-z_]+\/[A-Za-z_\/]+\)/, "")
-      |> String.trim_trailing(".")
-
-    if waits?, do: said <> ".", else: said <> ". Pick another model or account to go on now."
-  end
-
-  defp limit_text(_, _),
-    do: "The account reached its limit. Pick another model or account to go on now."
 
   defp error_text(m) do
     case m["result"] do
@@ -920,9 +566,16 @@ defmodule Loopyard.Inference.Reader do
   # --- what Loopyard itself did or saw ---
 
   defp note(r, %{"e" => "starting"} = entry) do
-    {r, ops} = close_tasks(r)
+    {r, ops} = Tasks.close(r)
     r = if entry["resume"] == false, do: %{r | cost: 0, totals: []}, else: r
-    {%{grounded(r) | incarnation: entry["i"], harness: entry["harness"], proc: :starting}, ops}
+
+    {%{
+       grounded(r)
+       | incarnation: entry["i"],
+         provider: Providers.recorded(entry),
+         harness: entry["harness"],
+         proc: :starting
+     }, ops}
   end
 
   defp note(r, %{"e" => "started"} = entry) do
@@ -1100,7 +753,7 @@ defmodule Loopyard.Inference.Reader do
     texts =
       for {{mid, index}, _text} <- r.live, do: {:patch, "m:#{mid}:#{index}", %{streaming: false}}
 
-    {r, tasks} = close_tasks(r)
+    {r, tasks} = Tasks.close(r)
 
     r = %{
       grounded(r)

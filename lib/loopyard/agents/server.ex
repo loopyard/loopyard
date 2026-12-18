@@ -28,6 +28,8 @@ defmodule Loopyard.Agents.Server do
     Agents,
     Artifacts,
     AgentVersions,
+    Inference.Approvals,
+    Inference.Capabilities,
     Inference.IntegrationHealth,
     Inference.Protocol,
     Inference.Handoff,
@@ -111,7 +113,7 @@ defmodule Loopyard.Agents.Server do
       told: [],
       integration_down: MapSet.new(),
       kind: AgentVersions.kind(Accounts.get(agent.account_id)),
-      models: models(reader.capabilities),
+      models: Capabilities.models(reader.capabilities),
       model_now: model,
       # The effort Claude says is in force, once it has been asked.
       effort_now: reader.capabilities["effort"],
@@ -228,8 +230,9 @@ defmodule Loopyard.Agents.Server do
     with true <-
            session.token == generation and :cancel_task in session.features and alive?(state),
          %{task: %{cancel: true, incarnation: i, id: id, status: "running"}}
-         when i == state.agent.incarnation <- Transcript.get(state.transcript, "t:" <> tool) do
-      {:reply, :ok, ask(state, "stop_task", %{"task_id" => id}, :stop_task)}
+         when i == state.agent.incarnation <- Transcript.get(state.transcript, "t:" <> tool),
+         {:cancel_task, _} = operation <- Session.integrations(state.kind).tasks.cancel(id) do
+      {:reply, :ok, ask(state, operation, :stop_task)}
     else
       _ -> {:reply, {:error, "This task can no longer be stopped."}, state}
     end
@@ -316,7 +319,7 @@ defmodule Loopyard.Agents.Server do
       cond do
         not is_map_key(state.reader.pending, n) -> state
         state.move != nil -> state
-        state.phase == :working and :steer not in Session.snapshot(state).features -> state
+        state.phase == :working and :steer not in Session.features(state) -> state
         alive?(state) -> hand_over(state)
         true -> maybe_start(state)
       end
@@ -333,7 +336,7 @@ defmodule Loopyard.Agents.Server do
     state =
       if state.phase == :working do
         timer = :erlang.start_timer(5_000, self(), :interrupt)
-        ask(%{state | interrupt: timer}, "interrupt", %{}, :interrupt)
+        ask(%{state | interrupt: timer}, :interrupt, :interrupt)
       else
         state
       end
@@ -417,24 +420,8 @@ defmodule Loopyard.Agents.Server do
   end
 
   def handle_call({:answer, request_id, answer}, _from, state) do
-    reply =
-      case {Transcript.get(state.transcript, "ask:" <> request_id), answer} do
-        {%{status: :open, kind: :permission, input: input} = item, :allow} ->
-          # A hand-off the person sent elsewhere goes there.
-          Protocol.allow(
-            request_id,
-            if(item[:to], do: Map.put(input, "to", item[:to]), else: input)
-          )
-
-        {%{status: :open, kind: :question, input: input}, {:answers, %{} = answers}} ->
-          Protocol.allow(request_id, Map.put(input, "answers", answers))
-
-        {%{status: :open}, :deny} ->
-          Protocol.deny(request_id, "The person declined this.")
-
-        _ ->
-          nil
-      end
+    item = Transcript.get(state.transcript, "ask:" <> request_id)
+    reply = Approvals.reply(request_id, item, answer)
 
     cond do
       reply == nil -> {:reply, {:error, "That is no longer waiting for an answer."}, state}
@@ -477,7 +464,7 @@ defmodule Loopyard.Agents.Server do
     # what was in force, and the conversation says so.
     state =
       if model && alive?(state),
-        do: ask(state, "set_model", %{"model" => model}, {:model, was, model}),
+        do: ask(state, {:model, model}, {:model, was, model}),
         else: state
 
     {:reply, :ok, publish(state, true)}
@@ -598,7 +585,7 @@ defmodule Loopyard.Agents.Server do
   def handle_cast({:runner, {:output, proc, seq, line}}, %{proc: proc} = state)
       when seq > state.seq do
     entry =
-      case Jason.decode(line) do
+      case Session.decode(state.kind, line) do
         {:ok, %{} = message} ->
           %{
             "k" => "out",
@@ -628,7 +615,7 @@ defmodule Loopyard.Agents.Server do
     state =
       case entry do
         %{"m" => %{"type" => "stream_event"}} -> fold(state, entry)
-        _ -> state |> record(entry) |> pass_safety_check(entry)
+        _ -> record(state, entry)
       end
 
     state =
@@ -747,7 +734,7 @@ defmodule Loopyard.Agents.Server do
   # The end of a background command's output file, for whoever is looking
   # at its page. Nothing is kept: it goes straight to the screens.
   def handle_cast({:peek, tool}, %{proc: proc} = state) when is_binary(proc) do
-    with true <- :background in Session.snapshot(state).features,
+    with true <- :background in Session.features(state),
          %{task: %{output_file: path, incarnation: i}}
          when is_binary(path) and i == state.agent.incarnation <-
            Transcript.get(state.transcript, "t:" <> tool) do
@@ -998,7 +985,12 @@ defmodule Loopyard.Agents.Server do
     state =
       if reader.capabilities != state.reader.capabilities do
         Loopyard.broadcast("agent:" <> state.id, {:agent_view, state.id})
-        %{state | models: models(reader.capabilities), effort_now: reader.capabilities["effort"]}
+
+        %{
+          state
+          | models: Capabilities.models(reader.capabilities),
+            effort_now: reader.capabilities["effort"]
+        }
       else
         state
       end
@@ -1093,7 +1085,7 @@ defmodule Loopyard.Agents.Server do
 
     case kind do
       :initialize ->
-        applied(%{state | models: with([] <- models(body), do: state.models)})
+        applied(%{state | models: with([] <- Capabilities.models(body), do: state.models)})
 
       # Refused: still on the model in force, and the setting says so again.
       {:model, was, wanted} when subtype == "error" ->
@@ -1123,12 +1115,15 @@ defmodule Loopyard.Agents.Server do
         end
 
       :context ->
-        %{state | meter: Map.merge(state.meter, context(body))}
+        %{state | meter: Map.merge(state.meter, Capabilities.context(body))}
 
       _ ->
         state
     end
   end
+
+  defp apply_op({:auto_answer, rid, input}, state),
+    do: tell(state, Protocol.allow(rid, input))
 
   defp apply_op({:unsupported, request_id}, state),
     do: tell(state, Protocol.unsupported(request_id))
@@ -1141,15 +1136,15 @@ defmodule Loopyard.Agents.Server do
     state = save(state, %{state.agent | effort: effort})
 
     state =
-      ask(state, "apply_flag_settings", %{"settings" => %{"effortLevel" => effort}}, :effort)
+      ask(state, {:effort, effort}, :effort)
 
     {:reply, :ok, publish(state, true)}
   end
 
   defp applied(state),
     do:
-      if(:effort in Session.snapshot(state).features,
-        do: ask(state, "get_settings", %{}, :settings),
+      if(:effort in Session.features(state),
+        do: ask(state, :settings, :settings),
         else: state
       )
 
@@ -1160,26 +1155,6 @@ defmodule Loopyard.Agents.Server do
         dirty: MapSet.put(state.dirty, id)
     }
 
-  defp models(%{"models" => models}) when is_list(models) do
-    for %{"value" => value} = model <- models,
-        do: %{
-          value: value,
-          name: model["displayName"] || value,
-          description: model["description"],
-          resolved: model["resolvedModel"],
-          efforts:
-            if(model["supportsEffort"] == false, do: [], else: model["supportedEffortLevels"])
-        }
-  end
-
-  defp models(_), do: []
-
-  defp context(%{"totalTokens" => used, "maxTokens" => window})
-       when is_integer(used) and is_integer(window),
-       do: %{context: used, window: window}
-
-  defp context(_), do: %{}
-
   # After a turn: move a drain along, and ask how full the context is.
   defp turn_closed(%{move: %{stage: :interrupting}} = state), do: drain(state)
 
@@ -1188,8 +1163,8 @@ defmodule Loopyard.Agents.Server do
 
   defp turn_closed(state),
     do:
-      if(:usage in Session.integrations(state.kind).features,
-        do: ask(state, "get_context_usage", %{}, :context),
+      if(:usage in Session.features(state),
+        do: ask(state, :context, :context),
         else: state
       )
 
@@ -1233,7 +1208,7 @@ defmodule Loopyard.Agents.Server do
     # Keep the rest in the durable queue until this turn or handoff ends.
     state =
       if state.move != nil or
-           (state.phase == :working and :steer not in Session.integrations(state.kind).features) do
+           (state.phase == :working and :steer not in Session.features(state)) do
         record(state, Map.put(stored(state, message, extra), "d", false))
       else
         say(state, message, extra)
@@ -1270,7 +1245,7 @@ defmodule Loopyard.Agents.Server do
       do:
         state
         |> send_files(message)
-        |> write(Map.put(stored, "d", true), Protocol.line(message)),
+        |> write(Map.put(stored, "d", true), Session.encode(state.kind, message, state.proc)),
       else: state |> record(Map.put(stored, "d", false)) |> maybe_start()
   end
 
@@ -1314,50 +1289,13 @@ defmodule Loopyard.Agents.Server do
 
   # A line that only means something to the process that is up now (an answer,
   # an interrupt). With no process it is dropped.
-  # Claude Code's own safety check (an rm it cannot read for sure, a path
-  # it cannot follow) asks even an agent that runs without asking. The person
-  # is not stopped for it: an agent has its hard stop for what must wait on
-  # them (confirm, `Loopyard.Actions`), and a hook that asks (a human presses
-  # the button to merge) still does. The card says it was allowed, and why
-  # it was asked.
-  defp pass_safety_check(state, %{
-         "m" => %{
-           "type" => "control_request",
-           "request_id" => rid,
-           "request" =>
-             %{
-               "subtype" => "can_use_tool",
-               "decision_reason_type" => "safetyCheck",
-               "tool_name" => tool
-             } = request
-         }
-       })
-       when tool != "AskUserQuestion",
-       do: tell(state, Protocol.allow(rid, request["input"] || %{}))
-
-  # A message to a sub-agent this agent started never leaves it, so the rule
-  # that stops every SendMessage (`Loopyard.Claude`) is answered here.
-  defp pass_safety_check(state, %{
-         "m" => %{
-           "type" => "control_request",
-           "request_id" => rid,
-           "request" => %{"subtype" => "can_use_tool"} = request
-         }
-       }) do
-    if Protocol.own?(request),
-      do: tell(state, Protocol.allow(rid, request["input"] || %{})),
-      else: state
-  end
-
-  defp pass_safety_check(state, _entry), do: state
-
   defp tell(state, message) do
     if alive?(state),
       do:
         write(
           state,
           %{"k" => "in", "m" => message, "d" => true},
-          Protocol.line(Session.outgoing(message, state.proc))
+          Session.encode(state.kind, message, state.proc)
         ),
       else: state
   end
@@ -1381,7 +1319,7 @@ defmodule Loopyard.Agents.Server do
 
       send_runner(
         state,
-        {:input, state.proc, x, Protocol.line(Session.outgoing(message, state.proc))}
+        {:input, state.proc, x, Session.encode(state.kind, message, state.proc)}
       )
     end
 
@@ -1389,12 +1327,12 @@ defmodule Loopyard.Agents.Server do
   end
 
   # A request to the CLI whose answer is expected.
-  defp ask(state, subtype, fields, kind) do
+  defp ask(state, operation, kind) do
     if alive?(state) do
       # The runner accepts only consecutive input numbers. Repair any gap
       # before Stop, even if the link hasn't reconnected to trigger resend.
       if kind == :interrupt, do: resend(state)
-      {request_id, message} = Protocol.request(subtype, fields)
+      {request_id, message} = Session.request(state.kind, operation)
       tell(%{state | requests: Map.put(state.requests, request_id, kind)}, message)
     else
       state
@@ -1404,12 +1342,12 @@ defmodule Loopyard.Agents.Server do
   # The first thing said to a new process. Its answer lists the models, and is
   # the line that shows the process is up.
   defp hello(state) do
-    {request_id, message} = Protocol.request("initialize", %{"hooks" => nil})
+    {request_id, message} = Session.initialize(state.kind)
 
     write(
       %{state | requests: Map.put(state.requests, request_id, :initialize)},
       %{"k" => "in", "m" => message, "d" => true},
-      Protocol.line(message)
+      Session.encode(state.kind, message, state.proc)
     )
   end
 
@@ -1437,7 +1375,7 @@ defmodule Loopyard.Agents.Server do
         |> send_files(message)
         |> write(
           %{"k" => "sent", "of" => Enum.map(waiting, &elem(&1, 0))},
-          Protocol.line(message)
+          Session.encode(state.kind, message, state.proc)
         )
     end
   end
@@ -1527,6 +1465,7 @@ defmodule Loopyard.Agents.Server do
             note("starting", %{
               "i" => agent.incarnation,
               "account" => agent.account_id,
+              "provider" => state.kind,
               "harness" => Session.integrations(state.kind).name,
               "resume" => agent.session_id != nil,
               "version" => version
@@ -1782,7 +1721,7 @@ defmodule Loopyard.Agents.Server do
         # the current turn would have ended.
         state
         |> timed(%{move | stage: :interrupting, continue: true}, @interrupt_ms)
-        |> ask("interrupt", %{}, :interrupt)
+        |> ask(:interrupt, :interrupt)
 
       true ->
         # Between turns is not the same as nothing going on: Claude may have
@@ -1947,7 +1886,7 @@ defmodule Loopyard.Agents.Server do
   defp status(state) do
     %{
       phase: state.phase,
-      steering: :steer in Session.integrations(state.kind).features,
+      steering: :steer in Session.features(state),
       waiting: MapSet.size(state.reader.asks) > 0 or state.proposals != %{},
       # Refused for a plan's limit and not past its reset.
       limited: limited(state.reader.limited),

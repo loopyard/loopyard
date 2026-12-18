@@ -18,7 +18,7 @@ defmodule Loopyard.Claude do
   # person: it shows them what goes and to whom, and nothing is sent until
   # they say so. An `ask` rule holds in every permission mode, bypass too.
   # The rule cannot tell whom a message is for, so it also stops an agent
-  # talking to the sub-agents it started itself: `Loopyard.Inference.Protocol.own?/1` tells those apart,
+  # talking to the sub-agents it started itself: `Loopyard.Claude.Approvals.route/1` tells those apart,
   # and they are answered without the person.
   @base ~w(-p --input-format stream-json --output-format stream-json --verbose
            --include-partial-messages --forward-subagent-text --permission-prompt-tool stdio

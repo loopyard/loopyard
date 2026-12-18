@@ -141,7 +141,6 @@ defmodule Loopyard.Vitals do
       :ets.insert(@table, {{:agent, agent_id}, sample})
 
       if is_boolean(sample.tools_connected) and
-           (sample.tools_connected == false or previous[:tools_connected] == false) and
            not match?(
              %{machine: ^id, proc: proc, tools_connected: connected}
              when proc == sample.proc and connected == sample.tools_connected,

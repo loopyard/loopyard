@@ -1,7 +1,7 @@
 defmodule Loopyard.Inference.Protocol do
   @moduledoc """
-  Messages on the runner link. Claude Code takes stream-json directly.
-  Other launchers can translate this envelope in the runner, as ACP does.
+  Durable messages for the conversation log. Wire codecs convert these
+  at the runner boundary, including resends of unacknowledged input.
   The matching fold of incoming events is Loopyard.Inference.Reader.
   """
 
@@ -50,7 +50,7 @@ defmodule Loopyard.Inference.Protocol do
   end
 
   @doc """
-  What Claude is told, with the next message, after a rewind (`scope` as
+  What the agent is told, with the next message, after a rewind (`scope` as
   `Agents.rewind_scope/2` gives it): what was taken back, and what was done
   after it that is still so, so it does not take the code to be as it last
   saw it.
@@ -101,17 +101,6 @@ defmodule Loopyard.Inference.Protocol do
      }}
   end
 
-  @doc """
-  Whether what the CLI asks about is a message that stays inside this agent:
-  to a sub-agent it started (`"agent"`) or from one back to it (`"main"`).
-  Anything else SendMessage reaches (a name, another session's socket, a kind
-  not seen yet) leaves the agent, and is the person's to decide.
-  """
-  def own?(%{"tool_name" => "SendMessage", "input" => %{"recipient_kind" => kind}}),
-    do: kind in ["agent", "main"]
-
-  def own?(_request), do: false
-
   @doc "Let a tool call the CLI asked about go ahead, with this input."
   def allow(request_id, input),
     do: respond(request_id, %{"behavior" => "allow", "updatedInput" => input})
@@ -149,5 +138,5 @@ defmodule Loopyard.Inference.Protocol do
   end
 
   @doc "One line for the process's stdin."
-  def line(message), do: Jason.encode!(message)
+  defdelegate line(message), to: Loopyard.Inference.StreamJSON, as: :encode
 end

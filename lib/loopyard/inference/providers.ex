@@ -26,6 +26,9 @@ defmodule Loopyard.Inference.Providers do
   @providers [
     %{
       kind: "claude",
+      approvals: Loopyard.Claude.Approvals,
+      tasks: Loopyard.Claude.Tasks,
+      wire: Loopyard.Claude.Wire,
       account: nil,
       name: "Claude",
       cli: "Claude Code",
@@ -38,6 +41,9 @@ defmodule Loopyard.Inference.Providers do
     },
     %{
       kind: "codex",
+      approvals: Loopyard.Inference.Approvals.Manual,
+      tasks: Loopyard.Codex.Tasks,
+      wire: Loopyard.Inference.StreamJSON,
       account: "codex",
       name: "Codex",
       cli: "Codex",
@@ -49,11 +55,25 @@ defmodule Loopyard.Inference.Providers do
       features: [:tasks, :cancel_task, :questions, :usage, :effort]
     }
   ]
+  # Older records have only the human label. Never apply Claude policy
+  # to a new, unknown provider while reading its history.
+  def recorded(%{"provider" => kind}), do: recorded_kind(kind)
+
+  def recorded(%{"harness" => name}) when is_binary(name),
+    do: Enum.find_value(@providers, :unknown, fn p -> if p.name == name, do: p.kind end)
+
+  def recorded(_), do: "claude"
+
+  defp recorded_kind(kind), do: if(kind in kinds(), do: kind, else: :unknown)
+
   def for_account(account), do: fetch(kind(account))
   def kinds, do: Enum.map(@providers, & &1.kind)
   def choices, do: Enum.map(@providers, &{&1.account, &1.name, &1.maker})
   def kind(%{kind: kind}) when is_binary(kind), do: kind
   def kind(_), do: "claude"
+
+  def fetch(:unknown),
+    do: %{approvals: Loopyard.Inference.Approvals.Manual, tasks: Loopyard.Inference.Tasks.None}
 
   for provider <- @providers do
     def fetch(unquote(provider.kind)), do: unquote(Macro.escape(provider))

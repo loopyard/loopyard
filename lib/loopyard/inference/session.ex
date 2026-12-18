@@ -8,25 +8,54 @@ defmodule Loopyard.Inference.Session do
 
   defdelegate integrations(kind), to: Providers, as: :fetch
 
+  def decode(kind, line), do: integrations(kind).wire.decode(line)
+  def encode(kind, message, proc), do: integrations(kind).wire.encode(outgoing(message, proc))
+  def request(kind, operation), do: integrations(kind).wire.request(operation)
+  def initialize(kind), do: integrations(kind).wire.initialize()
+
   def snapshot(state) do
     agent = state.agent
-    adapter = integrations(state.kind)
-    model = agent.model || state.model_now
-    negotiated = state.reader.capabilities
+
+    identity =
+      {Agents.proc_id(agent), state.proc, agent.account_id, agent.model || state.model_now,
+       Enum.map(state.models, & &1.value)}
+
+    state |> resolve() |> sign(identity)
+  end
+
+  def features(state), do: resolve(state).features
+
+  defp resolve(state) do
+    model = state.agent.model || state.model_now
     selected = model && Enum.find(state.models, &(&1.value == model or &1.resolved == model))
 
-    compose(
-      adapter,
-      negotiated,
+    resolve(
+      integrations(state.kind),
+      state.reader.capabilities,
       selected,
-      {Agents.proc_id(agent), state.proc, agent.account_id, model,
-       Enum.map(state.models, & &1.value)},
       state.move != nil or state.phase == :stopping
     )
   end
 
   def compose(adapter, negotiated, selected, identity, draining) do
+    resolve(adapter, negotiated, selected, draining) |> sign(identity)
+  end
+
+  defp sign(session, identity) do
+    token =
+      {identity, session.features, session.efforts, session.draining}
+      |> :erlang.term_to_binary()
+      |> then(&:crypto.hash(:sha256, &1))
+      |> Base.url_encode64(padding: false)
+
+    Map.put(session, :token, token)
+  end
+
+  defp resolve(adapter, negotiated, selected, draining) do
+    # A handshake or model can narrow the registered set, never expand it.
     features = if draining, do: [], else: adapter.features
+    features = features |> restrict(negotiated["features"]) |> restrict(selected[:features])
+    features = if :tasks in features, do: features, else: features -- [:cancel_task, :background]
 
     efforts =
       cond do
@@ -49,20 +78,20 @@ defmodule Loopyard.Inference.Session do
     efforts = Enum.filter(efforts, &is_binary/1)
     features = if efforts == [], do: List.delete(features, :effort), else: features
 
-    token =
-      {identity, features, efforts, draining}
-      |> :erlang.term_to_binary()
-      |> then(&:crypto.hash(:sha256, &1))
-      |> Base.url_encode64(padding: false)
-
     %{
       name: adapter[:name] || "Agent",
-      token: token,
       features: features,
       efforts: efforts,
       draining: draining
     }
   end
+
+  defp restrict(features, nil), do: features
+
+  defp restrict(features, allowed) when is_list(allowed),
+    do: Enum.filter(features, &(&1 in allowed or Atom.to_string(&1) in allowed))
+
+  defp restrict(_, _), do: []
 
   # Keep wire ids inside the process boundary. Logs and browser replies
   # address the incarnation, even if a CLI restarts its request counter.

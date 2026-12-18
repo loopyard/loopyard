@@ -25,7 +25,21 @@ Use the existing agent ID and process incarnation as the generation. Scope reque
 ## Integration boundaries
 
 The registry in `Inference.Providers` supplies initial choices, launchers and
-optional features. `Inference.Context` builds the instructions shared across
+optional features. Each entry selects a wire codec, approval policy, task
+adapter and health observers. `Inference.Session` resolves a single set of
+controls for the UI and the server. The model and handshake can remove
+controls. Neither can add one the provider did not register. Removing task
+support also removes cancellation and background output.
+
+`Inference.Wire` maps semantic requests and encodes every write, including
+retries. `Inference.Capabilities` normalizes model and context reports.
+`Inference.Approvals` builds cards and validates replies. Internal routing
+is specific to Claude. Unknown recorded providers always require a person
+and have no task adapter. `Inference.Tasks` owns lifetimes while adapters
+interpret task output and cancellation. `Inference.Usage` folds reported
+costs and tokens once per turn.
+
+`Inference.Context` builds the instructions shared across
 harnesses. `Inference.Protocol` and `Inference.Reader` own the conversation
 format. A harness that speaks another protocol can translate at the runner
 boundary. Keep its sign-in, install and launch code with the adapter.
@@ -49,11 +63,20 @@ A first observed failure writes a chat note. A successful observation
 of that integration clears suppression. Starting a new process clears
 all checks. Replay shows recorded notes without re-emitting telemetry.
 The server emits `[:loopyard, :inference, :integration]` on failure and
-recovery. This is passive monitoring. It cannot detect a silent disconnect
-before a tool call, or a browser failing to display a stored artifact.
+recovery. A new MCP helper registers a lifetime socket with the runner.
+The runner checks process ownership and reports loss of the last helper
+after a three-second grace period via normal vitals. No inference call
+or polling loop is needed. A moving or replaced process cannot report
+against its successor. Older runners and helpers keep their existing
+behavior until replaced. This detects exits after registration. It cannot
+detect a hung helper, a missing initial registration or a browser failing
+to display a stored artifact.
 
 ## Regression checks
 
+- `test/loopyard/provider_contract_test.exs` exercises provider isolation,
+  feature removal and request encoding. `runner/test/ports_test.exs` covers
+  socket ownership, overlapping helpers, loss and recovery.
 - `runner/test/acp_sessions_test.exs` covers interleaved child IDs, replayed
   notifications, cancellation, child usage and form routing.
 - `test/loopyard_web/codex_pages_test.exs` runs the real bridge with scripted
