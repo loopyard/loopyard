@@ -39,9 +39,11 @@ defmodule LoopyardWeb.PersonIsTheirIdTest do
 
     bo_page |> form("#composer", %{text: "written by bo"}) |> render_submit()
 
+    # The queue shows "Waiting" until delivery. The author label belongs
+    # to the conversation, so rename only once the message is there.
     eventually(
-      fn -> Enum.any?(items(agent.id, :user), &(&1.by == bo.id)) end,
-      "the message kept as Bo's, by id"
+      fn -> Enum.any?(items(agent.id, :user), &(&1.by == bo.id and not &1.waiting)) end,
+      "the message delivered as Bo's, by id"
     )
 
     # Bo becomes Bea, and Ana takes the name Bo gave up.
