@@ -14,13 +14,31 @@ defmodule LoopyardWeb.UI.Listing do
   row reads as one thing and never as a line of a table. Colour is for the fact that is
   out of the ordinary, which is what a person is looking for.
 
-  The columns are the list's (`.listing` in app.css) and every row takes
-  them from it (a subgrid), so nothing in a row sets a width.
+  The list owns its column count and available width. All rows use the
+  same tracks in app.css, including when the sidebar is open.
   """
   use Phoenix.Component
 
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Graph, only: [fill: 1]
+
+  attr :navigate, :string, required: true
+  attr :block, :boolean, default: false, doc: "make the whole cell a link"
+  attr :push, :boolean, default: true, doc: "false for a top-level destination"
+  slot :inner_block, required: true
+
+  @doc "An inline record name or a linked cell in a list."
+  def listing_link(assigns) do
+    ~H"""
+    <.link
+      navigate={@navigate}
+      data-shell={@push && "push"}
+      class={["focus-ring rounded hover:underline", @block && "block"]}
+    >
+      {render_slot(@inner_block)}
+    </.link>
+    """
+  end
 
   attr :id, :string, default: nil
   attr :lead, :string, required: true, doc: "the heading over the names: what the things are"
@@ -38,7 +56,7 @@ defmodule LoopyardWeb.UI.Listing do
     ~H"""
     <ul id={@id} class={["listing px-mid", @class]} style={"--listing-cols: #{length(@cols)}"}>
       <li
-        class={["listing-head max-md:hidden pb-near text-meta font-medium", quiet_class()]}
+        class={["listing-head pb-near text-meta font-medium", quiet_class()]}
         aria-hidden="true"
       >
         <span>{@lead}</span>
@@ -66,10 +84,10 @@ defmodule LoopyardWeb.UI.Listing do
     ~H"""
     <li
       id={@id}
-      class="grid grid-cols-2 gap-x-mid gap-y-near border-t border-black/5 py-major dark:border-white/10"
+      class="listing-item grid grid-cols-2 gap-x-mid gap-y-near border-t border-black/5 py-major dark:border-white/10"
       {@rest}
     >
-      <div class="col-span-2 flex min-w-0 items-start gap-mid md:col-span-1">
+      <div class="listing-name col-span-full flex min-w-0 items-start gap-mid">
         {render_slot(@mark)}
         <div class="min-w-0 flex-1">
           <div class="truncate text-body font-semibold">{render_slot(@title)}</div>
@@ -82,11 +100,11 @@ defmodule LoopyardWeb.UI.Listing do
         :for={cell <- @cell}
         class={[
           "min-w-0 text-body",
-          cell[:blank] && "max-md:hidden",
-          cell[:end] && "md:text-right"
+          cell[:blank] && "listing-blank",
+          cell[:end] && "listing-end"
         ]}
       >
-        <span :if={cell[:label]} class={["block text-meta md:hidden", quiet_class()]}>
+        <span :if={cell[:label]} class={["listing-label block text-meta", quiet_class()]}>
           {cell.label}
         </span>
         {render_slot(cell)}

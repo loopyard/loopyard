@@ -665,13 +665,9 @@ defmodule LoopyardWeb.MachinesLive do
         <.line_icon name={:laptop} class={["h-6 w-6 flex-none", quiet_class()]} weight="1.5" />
       </:mark>
       <:title>
-        <.link
-          navigate={~p"/machines/#{@m.machine.id}"}
-          data-shell="push"
-          class="focus-ring rounded hover:underline"
-        >
+        <.listing_link navigate={~p"/machines/#{@m.machine.id}"}>
           {@m.machine.name}
-        </.link>
+        </.listing_link>
       </:title>
       <:sub>
         <span class={!@m.attached && tone_class(:bad)}>{cond do
@@ -686,14 +682,10 @@ defmodule LoopyardWeb.MachinesLive do
         |> Enum.map_join(&(" · " <> &1))}
       </:sub>
       <:cell label="Agents">
-        <.link
-          navigate={~p"/machines/#{@m.machine.id}"}
-          data-shell="push"
-          class="focus-ring block rounded hover:underline"
-        >
+        <.listing_link navigate={~p"/machines/#{@m.machine.id}"} block>
           <span class="block truncate tabular-nums">{agents(@n)}</span>
           <.listing_note :if={@states != ""}>{@states}</.listing_note>
-        </.link>
+        </.listing_link>
       </:cell>
       <:cell label="Load" blank={!(@m.attached and @use.load)}>
         <.listing_meter
@@ -726,9 +718,9 @@ defmodule LoopyardWeb.MachinesLive do
         </.listing_meter>
       </:cell>
       <:cell label="Ports">
-        <.link :if={@ports > 0} navigate={~p"/ports"} class="focus-ring rounded hover:underline">
+        <.listing_link :if={@ports > 0} navigate={~p"/ports"} push={false}>
           {@ports} open
-        </.link>
+        </.listing_link>
         <span :if={@ports == 0} class={quiet_class()}>None</span>
       </:cell>
     </.listing_row>

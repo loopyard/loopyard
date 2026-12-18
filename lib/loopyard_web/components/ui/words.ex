@@ -280,7 +280,7 @@ defmodule LoopyardWeb.UI.Words do
   end
 
   @doc "How an account stands, from its Fleet row's state: the word and its tone."
-  def account_state(:out), do: {"At its limit", :bad}
+  def account_state(:out), do: {"At its limit", :warn}
   def account_state(:low), do: {"Running low", :warn}
   def account_state(:ok), do: {"Has room", :good}
   def account_state(:refused), do: {"Sign-in refused", :bad}

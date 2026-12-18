@@ -279,12 +279,14 @@ defmodule LoopyardWeb.RemoteLive do
       centered
     >
       <:sub>
-        Reach {@name} from your phone, tablet or Mac when you are away from its network, in the
-        <span :if={@app}>Loopyard app</span><.text_link
-          :if={!@app}
-          href="/app?at=/remote"
-          id="remote-get-app"
-        >Loopyard app</.text_link>.
+        <p class="pt-near text-body">
+          Reach {@name} from your phone, tablet or Mac when you are away from its network, in the
+          <span :if={@app}>Loopyard app</span><.text_link
+            :if={!@app}
+            href="/app?at=/remote"
+            id="remote-get-app"
+          >Loopyard app</.text_link>.
+        </p>
       </:sub>
 
       <div class="max-w-2xl space-y-major px-mid">
@@ -648,47 +650,36 @@ defmodule LoopyardWeb.RemoteLive do
     ~H"""
     <figure id="remote-way" class={["rounded-2xl px-mid pt-mid pb-major", inset_class()]}>
       <div
-        class="relative flex items-start pt-major"
+        class="relative grid grid-cols-3 items-start pt-major"
         role="img"
         aria-label={"#{@said}. #{@relay_said}."}
       >
         <span
           :if={!@through?}
           id="remote-way-direct"
-          class="absolute inset-x-12 top-1 h-6 rounded-t-[2rem] border-2 border-b-0 border-brand-moss md:inset-x-16 dark:border-brand-moss-bright"
+          class="absolute inset-x-[16.6667%] top-1 h-6 rounded-t-xl border-2 border-b-0 border-brand-moss dark:border-brand-moss-bright"
           aria-hidden="true"
         ></span>
-        <div class="w-24 flex-none text-center md:w-32">
-          <.line_icon name={@icon} class={["mx-auto h-10 w-10", tone_class(:good)]} weight="1.5" />
-          <p class="truncate pt-near text-meta font-semibold">{@what}</p>
-          <p class={["truncate text-meta", tone_class(:good)]}>This device</p>
-        </div>
+        <.place label={@what} sub="This device" icon={@icon} tone={:good} />
         <span class={[
-          "mt-major h-0.5 min-w-4 flex-1 rounded-full",
+          "absolute left-1/4 top-11 h-0.5 w-1/6 rounded-full",
           if(@through?, do: @lit, else: "bg-black/10 dark:bg-white/15")
         ]}></span>
         <.place
           label={if @promise, do: "Loopyard", else: "The relay"}
           sub={if @promise, do: "carries it", else: @relay}
           on={@through?}
-        >
-          <circle cx="20" cy="20" r="12" />
-          <path d="M8 20h24M20 8c4 3.5 4 20.5 0 24M20 8c-4 3.5-4 20.5 0 24" />
-        </.place>
+          icon={:globe}
+        />
         <span class={[
-          "mt-major h-0.5 min-w-4 flex-1 rounded-full",
+          "absolute right-1/4 top-11 h-0.5 w-1/6 rounded-full",
           cond do
             @through? -> @lit
             @stage in [:connecting, :trouble] -> @relay_line
             true -> "bg-black/10 dark:bg-white/15"
           end
         ]}></span>
-        <.place label={@name} sub="runs Loopyard">
-          <rect x="6" y="5" width="28" height="17" rx="3" />
-          <path d="M20 22v4" />
-          <rect x="4" y="26" width="32" height="10" rx="4" />
-          <path d="M11 31h.5M15 31h.5M24 31h6" />
-        </.place>
+        <.place label={@name} sub="runs Loopyard" icon={:server} />
       </div>
       <figcaption id="remote-said" class="flex flex-col items-center gap-minor pt-major text-center">
         <span class={["flex items-center gap-minor text-lead font-semibold", tone_class(:good)]}>
@@ -713,25 +704,21 @@ defmodule LoopyardWeb.RemoteLive do
   attr :label, :string, required: true
   attr :sub, :string, required: true
   attr :on, :boolean, default: true
-  slot :inner_block, required: true
+  attr :icon, :atom, required: true
+  attr :tone, :atom, default: :live
 
   defp place(assigns) do
     ~H"""
-    <div class={["w-24 flex-none text-center md:w-32", !@on && "opacity-50"]}>
-      <svg
-        class={["mx-auto h-10 w-10", if(@on, do: tone_class(:live), else: quiet_class())]}
-        viewBox="0 0 40 40"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2.2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        {render_slot(@inner_block)}
-      </svg>
-      <p class="truncate pt-near text-meta font-semibold">{@label}</p>
-      <p class={["truncate text-meta", quiet_class()]}>{@sub}</p>
+    <div class={["min-w-0 break-words px-minor text-center", !@on && "opacity-50"]}>
+      <.line_icon
+        name={@icon}
+        class={["mx-auto size-10", if(@on, do: tone_class(@tone), else: quiet_class())]}
+        weight="1.5"
+      />
+      <p class="pt-near text-meta font-semibold">{@label}</p>
+      <p class={["text-meta", if(@tone == :good, do: tone_class(:good), else: quiet_class())]}>
+        {@sub}
+      </p>
     </div>
     """
   end

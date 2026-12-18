@@ -112,17 +112,12 @@ defmodule LoopyardWeb.UI.Look do
   def exceptional(tone) when tone in [:warn, :bad, :ask], do: tone
   def exceptional(_tone), do: nil
 
-  @doc """
-  A limit window's tone, only when exceptional: out (or refused), or nine
-  tenths used. The same on every page a window is shown.
-  """
-  def window_alarm(%{used: used} = window) do
-    cond do
-      window[:status] == "rejected" or used >= 1 -> :bad
-      used >= 0.9 -> :warn
-      true -> nil
-    end
-  end
+  @doc "A quota is a warning even when spent. Missing readings stay quiet."
+  def quota_tone(used) when is_number(used) and used >= 0.9, do: :warn
+  def quota_tone(_), do: nil
+
+  def window_alarm(%{status: "rejected"}), do: :warn
+  def window_alarm(%{used: used}), do: quota_tone(used)
 
   @doc "A state's colour as a lamp: a filled mark, not words."
   def lamp_class(:live), do: "bg-brand-iris dark:bg-brand-iris-bright"

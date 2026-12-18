@@ -101,13 +101,9 @@ defmodule LoopyardWeb.DevicesLive do
         />
       </:mark>
       <:title>
-        <.link
-          navigate={~p"/devices/#{@device.id}"}
-          data-shell="push"
-          class="focus-ring rounded hover:underline"
-        >
+        <.listing_link navigate={~p"/devices/#{@device.id}"}>
           {@device.name}
-        </.link>
+        </.listing_link>
       </:title>
       <:sub :if={@route}>
         <.line_icon :if={elem(@route, 0) == :relay} name={:lock} class="inline h-3.5 w-3.5" />

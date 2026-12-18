@@ -1471,20 +1471,7 @@ defmodule LoopyardWeb.AgentLive do
                       class={[round_class(:plain), "mic relative"]}
                     >
                       <span data-mic-ring aria-hidden="true"></span>
-                      <svg
-                        class="relative h-5 w-5"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        aria-hidden="true"
-                      >
-                        <rect x="9" y="3" width="6" height="11" rx="3" />
-                        <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
-                        <path data-mic-slash d="M3.5 3.5l17 17" />
-                      </svg>
+                      <.line_icon name={:dictation} class="relative size-5" weight="2" />
                     </button>
                     <%!-- Which microphone hears (mic_picker.js): shown where the
                   app can say, and there is more than one to choose from. Then
@@ -1898,7 +1885,7 @@ defmodule LoopyardWeb.AgentLive do
             "tap-target max-md:h-9 max-md:w-9"
           ]}
         >
-          <span aria-hidden="true" class="h-3 w-3 rounded-[3px] bg-current md:h-3.5 md:w-3.5"></span>
+          <span aria-hidden="true" class="h-3 w-3 rounded-sm bg-current md:h-3.5 md:w-3.5"></span>
         </button>
       </div>
       <div
@@ -2171,8 +2158,7 @@ defmodule LoopyardWeb.AgentLive do
         id="panel"
         class="grid min-w-0 gap-major pt-major md:grid-cols-2 md:gap-apart"
       >
-        <section class="min-w-0 space-y-mid">
-          <h2 class="text-title font-semibold">Agent</h2>
+        <.settings_group title="Agent">
           <%!-- The name is changed where it stands: typed over, and kept a
           moment after the typing stops, on Enter, or on leaving the field.
           No button beside it. Kept only on leaving, a sheet closed by the
@@ -2199,8 +2185,7 @@ defmodule LoopyardWeb.AgentLive do
               class="focus-ring min-w-0 flex-1 rounded-sm bg-transparent px-minor py-minor text-right"
             />
           </form>
-          <div id="setting-group-panel">
-            <h3 class={["pb-near text-meta font-medium", quiet_class()]}>Group</h3>
+          <.settings_field id="setting-group-panel" label="Group">
             <%!-- The groups there are, one press each; then a box for a new one. --%>
             <form
               :if={@groups != [] or @agent.group}
@@ -2238,16 +2223,13 @@ defmodule LoopyardWeb.AgentLive do
               />
               <.button type="submit">Add</.button>
             </form>
-          </div>
-        </section>
-        <section class="min-w-0 space-y-mid md:col-start-2 md:row-span-2 md:row-start-1">
-          <h2 class="text-title font-semibold">Inference</h2>
+          </.settings_field>
+        </.settings_group>
+        <.settings_group title="Inference" class="md:col-start-2 md:row-span-2 md:row-start-1">
           <p :if={@used} class={["text-meta tabular-nums", quiet_class()]}>
             Last 24 hours · {count(@used.tokens)} tokens<span :if={@api_estimate}> · API estimate {@api_estimate}</span>
           </p>
-          <div id="setting-account-panel">
-            <h3 class={["pb-near text-meta font-medium", quiet_class()]}>Account</h3>
-
+          <.settings_field id="setting-account-panel" label="Account">
             <.note :if={length(@accounts) < 2}>
               <.text_link navigate={~p"/inference"}>Add a second account</.text_link>
               to move this agent when one runs low.
@@ -2267,10 +2249,8 @@ defmodule LoopyardWeb.AgentLive do
             >
               Switches after the current turn.
             </p>
-          </div>
-          <div :if={not @agent.inference.draining} id="setting-model-panel">
-            <h3 class={["pb-near text-meta font-medium", quiet_class()]}>Model</h3>
-
+          </.settings_field>
+          <.settings_field :if={not @agent.inference.draining} id="setting-model-panel" label="Model">
             <form id={"model-" <> @at} phx-change="model">
               <input type="hidden" name="generation" value={@agent.inference.token} />
               <.choice
@@ -2289,10 +2269,12 @@ defmodule LoopyardWeb.AgentLive do
                 }
               />
             </form>
-          </div>
-          <div :if={@agent.inference.efforts != []} id="setting-effort-panel">
-            <h3 class={["pb-near text-meta font-medium", quiet_class()]}>Effort</h3>
-
+          </.settings_field>
+          <.settings_field
+            :if={@agent.inference.efforts != []}
+            id="setting-effort-panel"
+            label="Effort"
+          >
             <form id={"effort-" <> @at} phx-change="effort">
               <input type="hidden" name="generation" value={@agent.inference.token} />
               <.choice
@@ -2307,13 +2289,10 @@ defmodule LoopyardWeb.AgentLive do
             <.note small quiet class="pt-mid">
               Applies to the next message.
             </.note>
-          </div>
-        </section>
-        <section class="min-w-0 space-y-mid md:col-start-1 md:row-start-2">
-          <h2 class="text-title font-semibold">Conversation</h2>
-          <div id="setting-tools-panel">
-            <h3 class={["pb-near text-meta font-medium", quiet_class()]}>Steps</h3>
-
+          </.settings_field>
+        </.settings_group>
+        <.settings_group title="Conversation" class="md:col-start-1 md:row-start-2">
+          <.settings_field id="setting-tools-panel" label="Steps">
             <form id={"open-tools-" <> @at} phx-change="open_tools">
               <.choice
                 quiet
@@ -2324,10 +2303,8 @@ defmodule LoopyardWeb.AgentLive do
                 options={[{"Summarised", "false"}, {"Every step", "true"}]}
               />
             </form>
-          </div>
-          <div id="setting-approve-panel">
-            <h3 class={["pb-near text-meta font-medium", quiet_class()]}>Changes it asks for</h3>
-
+          </.settings_field>
+          <.settings_field id="setting-approve-panel" label="Changes it asks for">
             <.note small class="pb-mid">
               Allow routine changes automatically or review each request. Other actions always need approval.
             </.note>
@@ -2340,15 +2317,13 @@ defmodule LoopyardWeb.AgentLive do
                 options={[{"Ask me", "false"}, {"Make routine ones", "true"}]}
               />
             </form>
-          </div>
-        </section>
-        <section class="min-w-0 space-y-mid">
-          <h2 class="text-title font-semibold">Sharing</h2>
-          <div id="setting-watch-panel">
-            <h3 class={["pb-near text-meta font-medium", quiet_class()]}>
-              Watch links · {watching(@agent.watch || [])}
-            </h3>
-
+          </.settings_field>
+        </.settings_group>
+        <.settings_group title="Sharing">
+          <.settings_field
+            id="setting-watch-panel"
+            label={"Watch links · #{watching(@agent.watch || [])}"}
+          >
             <.note small class="pb-mid">
               A watch link lets someone follow this agent as it works, without signing in. They see everything in the conversation and can press nothing.
             </.note>
@@ -2372,26 +2347,24 @@ defmodule LoopyardWeb.AgentLive do
               </li>
             </ul>
             <.button phx-click="watch_link">Make a watch link</.button>
-          </div>
-        </section><section class="hidden min-w-0 md:block">
-          <h2 class="pb-mid text-title font-semibold">Window</h2>
+          </.settings_field>
+        </.settings_group>
+        <.settings_group title="Window" class="hidden md:block">
           <div class={box_class()}>
             <%!-- The conversation alone, to set beside others; no use on a phone. --%>
-            <div class="hidden md:block">
-              <.setting
-                row="window"
-                label="Chat only"
-                value="New window"
-                window={~p"/agents/#{@id}/chat"}
-                at={@at}
-              />
-            </div>
+            <.setting
+              row="window"
+              label="Chat only"
+              value="New window"
+              window={~p"/agents/#{@id}/chat"}
+              at={@at}
+            />
           </div>
-        </section>
+        </.settings_group>
         <%!-- The way to be rid of the agent, at the end of its settings where
         it is looked for, apart from the rows and asked about before it is
         done. (It is on the process's page too.) --%>
-        <div class="border-t border-black/10 pt-mid dark:border-white/10 md:col-span-2">
+        <.ruled class="md:col-span-2">
           <.button
             id={"archive-" <> @at}
             kind={:danger}
@@ -2400,7 +2373,7 @@ defmodule LoopyardWeb.AgentLive do
           >
             Archive agent
           </.button>
-        </div>
+        </.ruled>
       </div>
 
       <%!-- Last, because it comes and goes: nothing under it to push about. --%>

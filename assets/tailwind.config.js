@@ -18,13 +18,14 @@ module.exports = {
   // marketing site consumes. See packages/brand/tailwind.preset.js.
   presets: [require("../packages/brand/tailwind.preset")],
   theme: {
-    // THE TYPE SCALE — five sizes, each with a job, each visibly a step.
+    // THE TYPE SCALE — six sizes, each with a job, each visibly a step.
     //
     //   meta  13  labels (.placard), timestamps, what is said about a thing
     //   body  15  EVERYTHING you read — prose, rows, names, buttons, inputs
     //   lead  17  a prose heading, the drop overlay
     //   title 20  a page's title, a figure
-    //   hero  24  the name of the one thing a page is about
+    //   hero  24  a prominent name or number
+    //   display 34  the page identity
     //
     // (Desktop sizes; a phone runs a step larger, see app.css.)
     //
@@ -33,7 +34,7 @@ module.exports = {
     // produced NINE rendered sizes — four of them (13/14/14.25/15/15.2) inside
     // a 2px band, differences too small to read as hierarchy but big enough to
     // look like a mistake — cannot come back by habit. If you reach for a size
-    // that isn't here, the answer is one of these five, not a sixth.
+    // that isn't here, the answer is one of these six.
     //
     // The SIZES are CSS custom properties (assets/css/app.css) so the whole
     // scale can shift at one breakpoint — bigger on a phone, smaller on a

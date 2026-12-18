@@ -261,29 +261,29 @@ defmodule LoopyardWeb.UI.Frame do
     ~H"""
     <nav
       aria-label="Home"
-      class="mx-mid mb-major hidden h-12 items-end gap-major border-b border-black/10 md:flex dark:border-white/10"
+      class="mx-mid mb-major hidden min-h-12 flex-wrap items-end gap-x-mid gap-y-near md:flex"
     >
-      <.link
-        :for={{key, label, to, _} <- places()}
-        navigate={to}
-        replace
-        aria-current={to_string(@active) == key && "page"}
-        class={[
-          "focus-ring -mb-px inline-flex min-h-9 items-center border-b-2 text-meta font-semibold",
-          if(to_string(@active) == key,
-            do: "border-neutral-900 dark:border-neutral-100",
-            else: [
-              "border-transparent",
-              quiet_class(),
-              "hover:text-neutral-900 dark:hover:text-neutral-100"
-            ]
-          )
-        ]}
-      >
-        {label}
-      </.link>
-      <%!-- The line is one height with or without something at its end, so
-      the tabs stand still from one page to the next. --%>
+      <div class="flex min-h-12 flex-auto flex-wrap items-end justify-between gap-x-near border-b border-black/10 lg:flex-none lg:gap-x-major dark:border-white/10">
+        <.link
+          :for={{key, label, to, _} <- places()}
+          navigate={to}
+          replace
+          aria-current={to_string(@active) == key && "page"}
+          class={[
+            "focus-ring -mb-px inline-flex min-h-9 items-center border-b-2 text-meta font-semibold",
+            if(to_string(@active) == key,
+              do: "border-neutral-900 dark:border-neutral-100",
+              else: [
+                "border-transparent",
+                quiet_class(),
+                "hover:text-neutral-900 dark:hover:text-neutral-100"
+              ]
+            )
+          ]}
+        >
+          {label}
+        </.link>
+      </div>
       <span class="ml-auto flex items-center gap-mid self-center">
         {render_slot(@inner_block)}
         <.you me={@me} />
@@ -315,22 +315,15 @@ defmodule LoopyardWeb.UI.Frame do
     """
   end
 
-  # Each place: its key, its name, where it is, and its drawing (20 by 20).
+  # Each destination shares its icon with the rest of the app.
   @places [
-    {"agents", "Home", "/",
-     "M3 4.5A1.5 1.5 0 0 1 4.5 3h3A1.5 1.5 0 0 1 9 4.5v3A1.5 1.5 0 0 1 7.5 9h-3A1.5 1.5 0 0 1 3 7.5v-3Zm8 0A1.5 1.5 0 0 1 12.5 3h3A1.5 1.5 0 0 1 17 4.5v3A1.5 1.5 0 0 1 15.5 9h-3A1.5 1.5 0 0 1 11 7.5v-3Zm-8 8A1.5 1.5 0 0 1 4.5 11h3A1.5 1.5 0 0 1 9 12.5v3A1.5 1.5 0 0 1 7.5 17h-3A1.5 1.5 0 0 1 3 15.5v-3Zm8 0a1.5 1.5 0 0 1 1.5-1.5h3a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-3Z"},
-    {"accounts", "Inference", "/inference",
-     "M3 11a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5Zm5.5-4a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1V7ZM14 4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-2Z"},
-    {"fleet", "Agents", "/activity",
-     "M11.983 1.907a.75.75 0 0 0-1.292-.657l-8.5 9.5A.75.75 0 0 0 2.75 12h6.572l-1.305 6.093a.75.75 0 0 0 1.292.657l8.5-9.5A.75.75 0 0 0 17.25 8h-6.572l1.305-6.093Z"},
-    {"machines", "Machines", "/machines",
-     "M3.5 4A1.5 1.5 0 0 0 2 5.5v7A1.5 1.5 0 0 0 3.5 14H8v1.5H6.5a.75.75 0 0 0 0 1.5h7a.75.75 0 0 0 0-1.5H12V14h4.5a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 16.5 4h-13Z"},
-    {"ports", "Ports", "/ports",
-     "M8.5 2.75a.75.75 0 0 0-1.5 0V5h-.5A1.5 1.5 0 0 0 5 6.5V9a5 5 0 0 0 4.25 4.94v3.31a.75.75 0 0 0 1.5 0v-3.31A5 5 0 0 0 15 9V6.5A1.5 1.5 0 0 0 13.5 5H13V2.75a.75.75 0 0 0-1.5 0V5h-3V2.75Z"},
-    {"devices", "Devices", "/devices",
-     "M6.5 2h7A1.5 1.5 0 0 1 15 3.5v13a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 5 16.5v-13A1.5 1.5 0 0 1 6.5 2Zm.5 2v11h6V4H7Z"},
-    {"people", "People", "/people",
-     "M7 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.5 1a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM1.6 16.5c0-3 2.4-5 5.4-5s5.4 2 5.4 5c0 .3-.2.5-.5.5H2.1a.5.5 0 0 1-.5-.5Zm12.3.5h4a.5.5 0 0 0 .5-.5c0-2.3-1.7-4-3.9-4-.8 0-1.5.2-2.1.6.9 1 1.5 2.3 1.5 3.9Z"}
+    {"agents", "Home", "/", :home},
+    {"accounts", "Inference", "/inference", :usage},
+    {"fleet", "Agents", "/activity", :agent},
+    {"machines", "Machines", "/machines", :laptop},
+    {"ports", "Ports", "/ports", :plug},
+    {"devices", "Devices", "/devices", :tablet},
+    {"people", "People", "/people", :person}
   ]
 
   @doc "The places, in order: the rail lists them, and a phone's settings page all but the first."

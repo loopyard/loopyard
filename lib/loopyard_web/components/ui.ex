@@ -1,13 +1,11 @@
 defmodule LoopyardWeb.UI do
   @moduledoc """
-  The frame every page is drawn in, and the controls on it. With the tones
-  (`UI.Look`), the ways of showing things (`UI.Display`) and the wording
-  (`UI.Words`), and the left column's parts (`UI.Rail`), it is everything a
-  page is composed of; `html_helpers` in `LoopyardWeb` imports all five.
+  Shared controls, fields and sections. UI.Frame owns page layouts,
+  UI.Look supplies semantic styles, and UI.Display, UI.Listing, UI.Panel
+  and UI.Rail compose controls into reusable content.
 
-  Type uses only the five sizes of the scale (`text-meta`, `text-body`,
-  `text-lead`, `text-title`, `text-hero`); anything tappable is at least 44px
-  tall (`min-h-11`); see .claude/skills/ui-build.
+  The six type roles and five spacing steps live in assets/css/app.css
+  and assets/tailwind.config.js. See docs/design-system.md.
   """
   use Phoenix.Component
 
@@ -368,7 +366,7 @@ defmodule LoopyardWeb.UI do
 
   # --- controls ---
 
-  attr :kind, :atom, default: :plain, values: [:primary, :plain, :quiet, :danger]
+  attr :kind, :atom, default: :plain, values: [:primary, :plain, :quiet, :caution, :danger]
   attr :type, :string, default: "button"
   attr :class, :string, default: nil
 
@@ -397,7 +395,7 @@ defmodule LoopyardWeb.UI do
   """
   def button_class(kind \\ :plain) do
     [
-      "focus-ring inline-flex min-h-11 flex-none items-center justify-center whitespace-nowrap rounded-lg px-mid text-body disabled:opacity-50 md:min-h-9 md:px-mid",
+      "focus-ring inline-flex min-h-11 flex-none items-center justify-center whitespace-nowrap rounded-lg px-mid text-body disabled:opacity-50 md:min-h-9",
       kind == :primary &&
         "bg-brand-iris text-white font-medium hover:bg-brand-iris-deep dark:bg-brand-iris-deep dark:hover:bg-brand-iris",
       kind == :plain &&
@@ -591,7 +589,7 @@ defmodule LoopyardWeb.UI do
             "flex min-h-11 cursor-pointer items-center gap-mid py-minor md:min-h-9",
             if(@compact,
               do:
-                "flex-auto justify-center rounded-lg px-near text-meta has-[:checked]:bg-brand-iris/15 has-[:checked]:font-semibold has-[:checked]:text-brand-iris dark:has-[:checked]:text-brand-iris-bright focus-within:ring-2 focus-within:ring-inset focus-within:ring-brand-iris",
+                "flex-auto justify-center rounded-lg px-near text-meta font-medium has-[:checked]:bg-brand-iris/15 has-[:checked]:text-brand-iris dark:has-[:checked]:text-brand-iris-bright focus-within:ring-2 focus-within:ring-inset focus-within:ring-brand-iris",
               else: "px-mid text-body has-[:checked]:bg-brand-iris/10"
             ),
             hover_class()

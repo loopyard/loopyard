@@ -239,35 +239,25 @@ defmodule LoopyardWeb.UI.Graph do
 
   @doc """
   The colour of a limit, the same in every ring and bar: grey while there
-  is room, amber nearly spent, red spent. Limits are told apart by where
+  is room, amber nearly or fully spent. Limits are told apart by where
   they sit (the week outermost or first), so only the one that matters
   stands out. `:stroke` for a ring, `:fill` for a bar.
   """
-  def limit_color(name, used, kind \\ :fill)
-
-  def limit_color(_name, used, kind) when is_number(used) and used >= 1,
-    do:
-      pick(
-        kind,
-        "stroke-brand-rose dark:stroke-brand-rose-bright",
-        "bg-brand-rose dark:bg-brand-rose-bright"
-      )
-
-  def limit_color(_name, used, kind) when is_number(used) and used >= 0.9,
-    do:
+  def limit_color(_name, used, kind \\ :fill) do
+    if LoopyardWeb.UI.Look.quota_tone(used) do
       pick(
         kind,
         "stroke-brand-amber dark:stroke-brand-amber-bright",
         "bg-brand-amber dark:bg-brand-amber-bright"
       )
-
-  def limit_color(_name, _used, kind),
-    do:
+    else
       pick(
         kind,
         "stroke-neutral-500 dark:stroke-neutral-400",
         "bg-neutral-500 dark:bg-neutral-400"
       )
+    end
+  end
 
   attr :name, :string, required: true, doc: "the limit's name: its colour"
   attr :used, :any, required: true, doc: "0 to 1"

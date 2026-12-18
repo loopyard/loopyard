@@ -342,7 +342,7 @@ defmodule LoopyardWeb.UI.Home do
       arcs={
         slices(
           for r <- @rings,
-              do: {r.used, if((r.used || 0) >= 1, do: "stroke-rose-300", else: white_stroke(r.i))}
+              do: {r.used, if(quota_tone(r.used), do: "stroke-amber-300", else: white_stroke(r.i))}
         )
       }
       track="stroke-white/20"
@@ -781,7 +781,7 @@ defmodule LoopyardWeb.UI.Home do
         :for={w <- @limits}
         class={[
           "break-words tabular-nums",
-          key_tone(w.used) && tone_class(key_tone(w.used))
+          quota_tone(w.used) && tone_class(quota_tone(w.used))
         ]}
       >
         {key_words(w)}
@@ -791,11 +791,6 @@ defmodule LoopyardWeb.UI.Home do
     </span>
     """
   end
-
-  # The same steps as the rings' colour (`Graph.limit_color/3`).
-  defp key_tone(used) when is_number(used) and used >= 1, do: :bad
-  defp key_tone(used) when is_number(used) and used >= 0.9, do: :warn
-  defp key_tone(_), do: nil
 
   # Keep both reset times visible for direct comparison.
   defp key_words(w) do

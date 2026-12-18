@@ -172,13 +172,9 @@ defmodule LoopyardWeb.PortsLive do
         />
       </:mark>
       <:title>
-        <.link
-          navigate={~p"/ports/#{@port.listen}"}
-          data-shell="push"
-          class="focus-ring rounded hover:underline"
-        >
+        <.listing_link navigate={~p"/ports/#{@port.listen}"}>
           {@port.name || "Port #{@port.port}"}
-        </.link>
+        </.listing_link>
       </:title>
       <:sub>
         <span :if={@away} class={tone_class(:bad)}>Unreachable · </span>Port {@port.port} on its machine
@@ -203,30 +199,20 @@ defmodule LoopyardWeb.PortsLive do
         <.listing_note :if={@port.pid}>pid <span class="literal">{@port.pid}</span></.listing_note>
       </:cell>
       <:cell label="Agent" blank={!@agent}>
-        <.link
-          :if={@agent}
-          navigate={~p"/agents/#{@agent.id}"}
-          data-shell="push"
-          class="focus-ring block rounded hover:underline"
-        >
+        <.listing_link :if={@agent} navigate={~p"/agents/#{@agent.id}"} block>
           <span class="block truncate">{@agent.name}</span>
           <.listing_note :if={@tone}>
             <span class={tone_class(@tone)}>{@word}</span>
           </.listing_note>
-        </.link>
+        </.listing_link>
       </:cell>
       <:cell label="Machine" blank={!@m}>
-        <.link
-          :if={@m}
-          navigate={~p"/machines/#{@port.machine_id}"}
-          data-shell="push"
-          class="focus-ring block rounded hover:underline"
-        >
+        <.listing_link :if={@m} navigate={~p"/machines/#{@port.machine_id}"} block>
           <span class="block truncate">{@m.machine.name}</span>
           <.listing_note :if={!@m.attached}>
             <span class={tone_class(:bad)}>{if @m.outdated, do: "Needs updating", else: "Offline"}</span>
           </.listing_note>
-        </.link>
+        </.listing_link>
       </:cell>
     </.listing_row>
     """

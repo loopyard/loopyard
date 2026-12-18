@@ -72,63 +72,29 @@ defmodule LoopyardWeb.SettingsLive do
       title="Settings"
     >
       <.rows>
-        <.row
-          :for={{key, name, to, drawing} <- Enum.reject(places(), &(elem(&1, 0) == "agents"))}
+        <.destination
+          :for={{key, name, to, icon} <- Enum.reject(places(), &(elem(&1, 0) == "agents"))}
           navigate={to}
-          data-shell="push"
-          chevron
-        >
-          <:icon>
-            <svg
-              class={["h-6 w-6 flex-none", tone_class(:live)]}
-              viewBox="0 0 20 20"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <path fill-rule="evenodd" clip-rule="evenodd" d={drawing} />
-            </svg>
-          </:icon>
-          {name}
-          <:trail><span class={["text-meta", quiet_class()]}>{@facts[key]}</span></:trail>
-        </.row>
+          label={name}
+          icon={icon}
+          detail={@facts[key]}
+        />
       </.rows>
       <.rows class="mt-major">
-        <.row navigate={~p"/remote"} data-shell="push" chevron id="settings-remote">
-          <:icon>
-            <svg
-              class={["h-6 w-6 flex-none", tone_class(:live)]}
-              viewBox="0 0 20 20"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <path
-                fill-rule="evenodd"
-                clip-rule="evenodd"
-                d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM4.6 9.25h2.42c.07-1.6.4-3.1.93-4.28A6.52 6.52 0 0 0 4.6 9.25Zm0 1.5a6.52 6.52 0 0 0 3.35 4.28c-.53-1.18-.86-2.68-.93-4.28H4.6Zm3.92 0c.08 1.5.42 2.85.9 3.8.22.44.43.7.58.83.15-.13.36-.39.58-.83.48-.95.82-2.3.9-3.8H8.52Zm2.96-1.5c-.08-1.5-.42-2.85-.9-3.8A2.9 2.9 0 0 0 10 4.62c-.15.13-.36.39-.58.83-.48.95-.82 2.3-.9 3.8h2.96Zm1.5 1.5c-.07 1.6-.4 3.1-.93 4.28a6.52 6.52 0 0 0 3.35-4.28h-2.42Zm2.42-1.5a6.52 6.52 0 0 0-3.35-4.28c.53 1.18.86 2.68.93 4.28h2.42Z"
-              />
-            </svg>
-          </:icon>
-          Remote access
-          <:trail><span class={["text-meta", quiet_class()]}>{@remote}</span></:trail>
-        </.row>
-        <.row navigate={~p"/devices/new"} data-shell="push" chevron id="settings-add-device">
-          <:icon>
-            <svg
-              class={["h-6 w-6 flex-none", tone_class(:live)]}
-              viewBox="0 0 20 20"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <path
-                fill-rule="evenodd"
-                clip-rule="evenodd"
-                d="M4 4a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V4Zm4.25 11.25a.75.75 0 0 0 0 1.5h3.5a.75.75 0 0 0 0-1.5h-3.5Z"
-              />
-            </svg>
-          </:icon>
-          Add a device
-          <:trail><span class={["text-meta", quiet_class()]}>Phone, tablet or computer</span></:trail>
-        </.row>
+        <.destination
+          id="settings-remote"
+          navigate={~p"/remote"}
+          icon={:globe}
+          label="Remote access"
+          detail={@remote}
+        />
+        <.destination
+          id="settings-add-device"
+          navigate={~p"/devices/new"}
+          icon={:phone}
+          label="Add a device"
+          detail="Phone, tablet or computer"
+        />
       </.rows>
       <%!-- What is this device's and this person's own: the chime, the name. --%>
       <.section label="On this device">
@@ -148,6 +114,24 @@ defmodule LoopyardWeb.SettingsLive do
         </div>
       </.section>
     </.shell>
+    """
+  end
+
+  attr :id, :string, default: nil
+  attr :navigate, :string, required: true
+  attr :icon, :atom, required: true
+  attr :label, :string, required: true
+  attr :detail, :string, required: true
+
+  defp destination(assigns) do
+    ~H"""
+    <.row id={@id} navigate={@navigate} data-shell="push" chevron>
+      <:icon><.line_icon name={@icon} class={["size-6", tone_class(:live)]} /></:icon>
+      <span class="flex flex-wrap items-baseline justify-between gap-x-near">
+        <span>{@label}</span>
+        <span :if={@detail} class={["min-w-0 truncate text-meta", quiet_class()]}>{@detail}</span>
+      </span>
+    </.row>
     """
   end
 end

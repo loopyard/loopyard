@@ -486,7 +486,7 @@ defmodule LoopyardWeb.UI.Display do
 
   defp advice({:all_out, resets_at}) do
     wait = if resets_at, do: " The first one resets #{until(resets_at)}.", else: ""
-    {:bad, "Every account is at its limit.#{wait} Add another to keep agents working.", true}
+    {:warn, "Every account is at its limit.#{wait} Add another to keep agents working.", true}
   end
 
   defp advice(:all_low) do
@@ -884,13 +884,9 @@ defmodule LoopyardWeb.UI.Display do
     <.listing_row id={@id}>
       <:mark><LoopyardWeb.UI.Rail.agent_mark tone={@tone} label={@word} /></:mark>
       <:title>
-        <.link
-          navigate={~p"/agents/#{@row.agent.id}"}
-          data-shell="push"
-          class="focus-ring rounded hover:underline"
-        >
+        <.listing_link navigate={~p"/agents/#{@row.agent.id}"}>
           {@row.agent.name}
-        </.link>
+        </.listing_link>
       </:title>
       <:sub>
         <span class={tone_class(exceptional(@tone) || (@tone == :live && :live))}>{@word}</span><span :if={
@@ -910,43 +906,29 @@ defmodule LoopyardWeb.UI.Display do
       </:cell>
       <%!-- What its process takes. --%>
       <:cell label="Process">
-        <.link
-          navigate={~p"/agents/#{@row.agent.id}/process"}
-          data-shell="push"
-          class="focus-ring block rounded hover:underline"
-        >
+        <.listing_link navigate={~p"/agents/#{@row.agent.id}/process"} block>
           <span class={["block truncate", tone_class(exceptional(@ptone))]}>{@pword}</span>
           <.listing_note :if={@size != ""}>{@size}</.listing_note>
-        </.link>
+        </.listing_link>
       </:cell>
       <%!-- Where it runs: its account, then its machine. --%>
       <:cell :if={@accounts?} label="Account" blank={!@account}>
-        <.link
-          :if={@account}
-          navigate={~p"/accounts/#{@account.account.id}"}
-          data-shell="push"
-          class="focus-ring block rounded hover:underline"
-        >
+        <.listing_link :if={@account} navigate={~p"/accounts/#{@account.account.id}"} block>
           <span class="block truncate">{@account.account.name}</span>
           <.listing_note :if={exceptional(elem(account_state(@account.state), 1))}>
             <span class={tone_class(elem(account_state(@account.state), 1))}>
               {elem(account_state(@account.state), 0)}
             </span>
           </.listing_note>
-        </.link>
+        </.listing_link>
       </:cell>
       <:cell :if={@machines?} label="Machine" blank={!@machine}>
-        <.link
-          :if={@machine}
-          navigate={~p"/machines/#{@machine.machine.id}"}
-          data-shell="push"
-          class="focus-ring block rounded hover:underline"
-        >
+        <.listing_link :if={@machine} navigate={~p"/machines/#{@machine.machine.id}"} block>
           <span class="block truncate">{@machine.machine.name}</span>
           <.listing_note :if={!@machine.attached}>
             <span class={tone_class(:bad)}>Offline</span>
           </.listing_note>
-        </.link>
+        </.listing_link>
       </:cell>
       <:cell label="24 hours" end>
         <span class="font-semibold tabular-nums">{spent_text(@row, :day)}</span>
@@ -1235,17 +1217,9 @@ defmodule LoopyardWeb.UI.Display do
           ),
         tone:
           cond do
-            assigns.word in ["Needs sign-in", "Account limit", "5-hour limit", "Weekly limit"] ->
-              :bad
-
-            is_number(assigns.used) and assigns.used >= 1 ->
-              :bad
-
-            is_number(assigns.used) and assigns.used >= 0.9 ->
-              :warn
-
-            true ->
-              nil
+            assigns.word == "Needs sign-in" -> :bad
+            assigns.word in ["Account limit", "5-hour limit", "Weekly limit"] -> :warn
+            true -> quota_tone(assigns.used)
           end
       )
 
@@ -1390,6 +1364,10 @@ defmodule LoopyardWeb.UI.Display do
       :reply,
       :bell,
       :mic,
+      :dictation,
+      :home,
+      :usage,
+      :server,
       :sort,
       :person
     ]
@@ -1411,6 +1389,7 @@ defmodule LoopyardWeb.UI.Display do
       aria-hidden="true"
     >
       <path d={line(@name)} />
+      <path :if={@name == :dictation} data-mic-slash d="M3.5 3.5l17 17" />
     </svg>
     """
   end
@@ -1421,6 +1400,11 @@ defmodule LoopyardWeb.UI.Display do
   defp line(:arrow_up), do: "M12 19V5M5.5 11.5 12 5l6.5 6.5"
   defp line(:reply), do: "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"
   defp line(:bell), do: "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"
+
+  defp line(:home), do: "M3 11 12 3l9 8M5 10v11h5v-7h4v7h5V10"
+  defp line(:usage), do: "M4 20v-6h3v6zM10.5 20V9h3v11zM17 20V4h3v16z"
+  defp line(:server), do: "M4 3h16v10H4zM12 13v3M3 16h18v5H3zM7 18.5h.01M10 18.5h.01M15 18.5h2"
+  defp line(:dictation), do: line(:mic)
 
   defp line(:mic),
     do: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM19 11a7 7 0 0 1-14 0M12 18v3"

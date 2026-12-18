@@ -75,20 +75,8 @@ defmodule LoopyardWeb.AttachLive do
     empty below). A full sheet until that is fixed. --%>
     <.sheet id="attach-sheet" title="Attach" close={~p"/agents/#{@id}"}>
       <form id="attach-form" phx-change="validate">
-        <label class={[
-          "focus-ring flex min-h-14 w-full cursor-pointer items-center gap-mid rounded-xl px-mid text-lead",
-          hover_class()
-        ]}>
-          <.line_icon name={:folder} weight="1.8" /> Photos or files
-          <.live_file_input upload={@uploads.files} class="sr-only" />
-        </label>
-        <label class={[
-          "focus-ring flex min-h-14 w-full cursor-pointer items-center gap-mid rounded-xl px-mid text-lead",
-          hover_class()
-        ]}>
-          <.line_icon name={:camera} weight="1.8" /> Camera
-          <.live_file_input upload={@uploads.camera} capture="environment" class="sr-only" />
-        </label>
+        <.upload_option icon={:folder} label="Photos or files" upload={@uploads.files} />
+        <.upload_option icon={:camera} label="Camera" upload={@uploads.camera} capture="environment" />
       </form>
       <div
         :for={entry <- @uploads.files.entries ++ @uploads.camera.entries}
@@ -101,6 +89,23 @@ defmodule LoopyardWeb.AttachLive do
         They go with your next message. You can also paste them into the message box.
       </p>
     </.sheet>
+    """
+  end
+
+  attr :icon, :atom, required: true
+  attr :label, :string, required: true
+  attr :upload, :any, required: true
+  attr :capture, :string, default: nil
+
+  defp upload_option(assigns) do
+    ~H"""
+    <label class={[
+      "focus-ring flex min-h-14 w-full cursor-pointer items-center gap-mid rounded-xl px-mid text-lead",
+      hover_class()
+    ]}>
+      <.line_icon name={@icon} weight="1.8" /> {@label}
+      <.live_file_input upload={@upload} capture={@capture} class="sr-only" />
+    </label>
     """
   end
 

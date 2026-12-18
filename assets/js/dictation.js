@@ -157,14 +157,14 @@ const keepFor = ({agent, base, lastFinal, lastVolatile}) => {
 // The microphone menu, in this app's look (Tailwind; app.css styles the
 // meter and the connecting line).
 const PICKER_CLASSES = {
-  menu: "mic-menu z-50 max-h-[60vh] w-[22rem] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl p-1 bg-white shadow-xl shadow-black/20 ring-1 ring-black/15 dark:bg-neutral-800 dark:shadow-black/60 dark:ring-white/20",
-  heading: "placard px-3 pb-1 pt-2",
-  choice: "mic-choice focus-ring flex min-h-14 w-full items-center gap-3 rounded-lg px-3 text-left text-body md:min-h-11",
-  chosen: "font-semibold",
+  menu: "mic-menu z-50 max-h-[60vh] w-[22rem] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl p-minor bg-white shadow-xl shadow-black/20 ring-1 ring-black/15 dark:bg-neutral-800 dark:shadow-black/60 dark:ring-white/20",
+  heading: "placard px-mid pb-minor pt-near",
+  choice: "mic-choice focus-ring flex min-h-14 w-full items-center gap-mid rounded-lg px-mid text-left text-body md:min-h-11",
+  chosen: "bg-brand-iris-wash dark:bg-brand-iris-wash-dark",
   icon: "h-5 w-5 flex-none",
   name: "flex min-w-0 flex-1 flex-col [&>*]:truncate",
-  note: "text-meta font-normal text-neutral-500 dark:text-neutral-400",
-  connecting: "mic-connecting text-meta font-normal",
+  note: "text-meta text-neutral-500 dark:text-neutral-400",
+  connecting: "mic-connecting text-meta",
   meter: "mic-meter",
   tick: "w-4 flex-none text-center"
 }

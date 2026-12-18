@@ -63,7 +63,7 @@ body {
 }
 
 /* THE VOICES. A page speaks in five: a title, a name (semibold body), body,
- * meta (quiet), and the label below. Two weights only: regular and semibold.
+ * meta (quiet), and the label below. Three weights: regular, medium and semibold.
  *
  * .placard  THE label voice: a section's name, a rail group's heading, a
  *           readout's name, a state's word. Sans, meta, semibold, quiet, in
@@ -89,14 +89,13 @@ body {
  * controls by it (Hyperkit reads `accent-color` off the root). */
 :root {
   --tap-min: 44px;
-  --focus-ring-color: #7c3aed;
+  --focus-ring-color: theme('colors.brand.iris.DEFAULT');
   --focus-ring-offset: 2px;
-  accent-color: #7c3aed;
+  accent-color: var(--focus-ring-color);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --focus-ring-color: #a78bfa;
-    accent-color: #a78bfa;
+    --focus-ring-color: theme('colors.brand.iris.bright');
   }
 }
 
@@ -245,14 +244,14 @@ html.app .browser-only { display: none; }
    column's own button would be a second one. */
 html.shell-pane-items .rail-add { display: none; }
 html.app .h-page { position: fixed; inset: 0; height: auto; }
-.pb-safe { padding-bottom: max(0.75rem, var(--safe-bottom), var(--bar)); }
+.pb-safe { padding-bottom: max(var(--space-mid), var(--safe-bottom), var(--bar)); }
 @media (min-width: 768px) {
   .pb-safe { padding-bottom: max(1rem, var(--safe-bottom), var(--bar)); }
 }
 /* Under the message box. The box floats, so on a phone it sits as far from
  * the bottom edge as from the sides (16px with its own margin), inside the
  * home indicator's strip as Messages does, not a whole safe area above it. */
-.pb-box { padding-bottom: max(0.5rem, var(--bar)); }
+.pb-box { padding-bottom: max(var(--space-near), var(--bar)); }
 @media (min-width: 768px) {
   .pb-box { padding-bottom: max(1rem, var(--safe-bottom), var(--bar)); }
 }
@@ -371,8 +370,8 @@ html.shell-pane-sidebar main { display: none !important; }
 .markdown-body > :last-child { margin-bottom: 0; }
 .markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4 {
   @apply font-semibold;
-  margin-top: 1.7em;
-  margin-bottom: 0.5em;
+  margin-top: var(--space-major);
+  margin-bottom: var(--space-near);
   line-height: 1.25;
 }
 .markdown-body h1, .markdown-body h2 { @apply text-lead; }
@@ -394,8 +393,8 @@ html.shell-pane-sidebar main { display: none !important; }
   background: rgba(0, 0, 0, 0.06);
 }
 .markdown-body pre {
-  margin: 1em 0;
-  padding: 0.5rem 0.75rem;
+  margin: var(--space-mid) 0;
+  padding: var(--space-near) var(--space-mid);
   border-radius: 6px;
   overflow-x: auto;
   background: rgba(0, 0, 0, 0.05);
@@ -407,21 +406,21 @@ html.shell-pane-sidebar main { display: none !important; }
   background: transparent;
 }
 .markdown-body blockquote {
-  margin: 0.5em 0;
-  padding-left: 1em;
+  margin: var(--space-near) 0;
+  padding-left: var(--space-mid);
   @apply text-neutral-500 dark:text-neutral-400;
 }
-.markdown-body a { color: #7c3aed; text-decoration: underline; text-underline-offset: 2px; }
+.markdown-body a { color: var(--focus-ring-color); text-decoration: underline; text-underline-offset: 2px; }
 .markdown-body table {
   display: block;
   overflow-x: auto;
-  margin: 1.1em 0;
+  margin: var(--space-mid) 0;
   border-collapse: collapse;
 }
 .markdown-body th,
 .markdown-body td {
   min-width: 6.5rem;
-  padding: 0.45em 0.9em 0.45em 0;
+  padding: var(--space-near) var(--space-mid) var(--space-near) 0;
   text-align: left;
   vertical-align: top;
   border-bottom: 1px solid rgba(127, 127, 127, 0.18);
@@ -431,11 +430,10 @@ html.shell-pane-sidebar main { display: none !important; }
   border-bottom: 1.5px solid rgba(127, 127, 127, 0.4);
 }
 .markdown-body tbody tr:last-child td { border-bottom: none; }
-.markdown-body hr { margin: 1em 0; border-color: rgba(127, 127, 127, 0.2); }
+.markdown-body hr { margin: var(--space-mid) 0; border-color: rgba(127, 127, 127, 0.2); }
 @media (prefers-color-scheme: dark) {
   .markdown-body code { background: rgba(255, 255, 255, 0.1); }
   .markdown-body pre { background: rgba(0, 0, 0, 0.4); }
-  .markdown-body a { color: #a78bfa; }
 }
 
 /* The conversation keeps the reader's place by the browser's own scroll
@@ -505,11 +503,11 @@ html.shell-pane-sidebar main { display: none !important; }
  * whole middle column) while a drag hovers it. Only the message box answers,
  * so the conversation stays readable: the box takes the accent, no words. */
 .phx-drop-target-active [data-dropbox] {
-  box-shadow: 0 0 0 2px #7c3aed, 0 10px 15px -3px rgb(124 58 237 / 0.25);
+  box-shadow: 0 0 0 2px theme('colors.brand.iris.DEFAULT'), 0 10px 15px -3px rgb(124 58 237 / 0.25);
 }
 @media (prefers-color-scheme: dark) {
   .phx-drop-target-active [data-dropbox] {
-    box-shadow: 0 0 0 2px #a78bfa, 0 10px 15px -3px rgb(167 139 250 / 0.25);
+    box-shadow: 0 0 0 2px theme('colors.brand.iris.bright'), 0 10px 15px -3px rgb(167 139 250 / 0.25);
   }
 }
 
@@ -521,20 +519,20 @@ html.shell-pane-sidebar main { display: none !important; }
 
 /* With files in the box, what is typed sits close under them. */
 [data-dropbox][data-files] #composer-box { margin-top: 0; }
-[data-dropbox][data-files] #composer-box textarea { padding-top: 0.5rem; }
+[data-dropbox][data-files] #composer-box textarea { padding-top: var(--space-near); }
 
 /* A file in the box, seen whole: the web's popover, in the middle of the
  * window over a dimmed page, gone on a click outside or Escape. */
 .file-look {
   margin: auto;
   max-width: min(92vw, 64rem);
-  padding: 0.75rem;
+  padding: var(--space-mid);
   border-radius: 1.25rem;
   background: #fff;
   box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.35);
 }
 .file-look::backdrop { background: rgb(0 0 0 / 0.35); }
-@media (prefers-color-scheme: dark) { .file-look { background: #1c1c1e; color: #f5f5f5; } }
+@media (prefers-color-scheme: dark) { .file-look { background: #1c1c1e; color: theme('colors.neutral.100'); } }
 
 /* A command still running: a block cursor after what it has printed. */
 .terminal-cursor {
@@ -589,7 +587,7 @@ html.shell-pane-sidebar main { display: none !important; }
     left: 0;
     right: 0;
     z-index: 30;
-    margin-top: 0.25rem;
+    margin-top: var(--space-minor);
     border-radius: 0.75rem;
     @apply bg-brand-paper dark:bg-brand-ink-raised;
     box-shadow: 0 12px 32px rgb(0 0 0 / 0.28), 0 0 0 1px rgb(127 127 127 / 0.25);
@@ -632,7 +630,7 @@ html.shell-pane-sidebar main { display: none !important; }
 .mic svg { position: relative; transition: filter 80ms linear, color 200ms; }
 .mic [data-mic-ring] {
   position: absolute; inset: 12%; z-index: -1; border-radius: 9999px;
-  background: conic-gradient(from var(--listen-turn), #0891b2, #22d3ee, #2dd4bf, #22d3ee, #0891b2);
+  background: conic-gradient(from var(--listen-turn), theme('colors.brand.voice.DEFAULT'), theme('colors.brand.voice.bright'), theme('colors.teal.400'), theme('colors.brand.voice.bright'), theme('colors.brand.voice.DEFAULT'));
   filter: blur(7px);
   opacity: 0;
   transform: scale(calc(0.5 + var(--level, 0) * 0.7));
@@ -648,10 +646,10 @@ html.shell-pane-sidebar main { display: none !important; }
 }
 @keyframes neon-breathe { 50% { opacity: 0.75; } }
 .mic[data-state="listening"] svg {
-  color: #67e8f9;
+  color: theme('colors.cyan.300');
   filter:
-    drop-shadow(0 0 calc(1px + var(--level, 0) * 2px) #22d3ee)
-    drop-shadow(0 0 calc(3px + var(--level, 0) * 5px) #22d3ee)
+    drop-shadow(0 0 calc(1px + var(--level, 0) * 2px) theme('colors.brand.voice.bright'))
+    drop-shadow(0 0 calc(3px + var(--level, 0) * 5px) theme('colors.brand.voice.bright'))
     drop-shadow(0 0 calc(6px + var(--level, 0) * 10px) rgb(34 211 238 / 0.7));
   animation: neon-breathe 2.4s ease-in-out infinite;
 }
@@ -662,7 +660,7 @@ html.shell-pane-sidebar main { display: none !important; }
   .mic[data-state="listening"], .mic[data-state="stopping"],
   .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="listening"],
   .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="stopping"] {
-    background-color: #0891b2 !important;
+    background-color: theme('colors.brand.voice.DEFAULT') !important;
     box-shadow: 0 0 calc(4px + var(--level, 0) * 14px) rgb(8 145 178 / calc(0.35 + var(--level, 0) * 0.4));
   }
   .mic[data-state="listening"] svg {
@@ -679,7 +677,7 @@ html.shell-pane-sidebar main { display: none !important; }
   /* With the choice beside it, the whole pill is the button: blue, glowing
    * with the voice as one, the chevron white. */
   .mic-combo:has(> .mic-pick:not([hidden])):has(> .mic[data-state="listening"], > .mic[data-state="stopping"]) {
-    background-color: #0891b2;
+    background-color: theme('colors.brand.voice.DEFAULT');
     box-shadow: 0 0 calc(4px + var(--voice-level, 0) * 14px) rgb(8 145 178 / calc(0.35 + var(--voice-level, 0) * 0.4));
   }
   .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="listening"],
@@ -698,7 +696,7 @@ html.shell-pane-sidebar main { display: none !important; }
     box-shadow: 0 0 calc(var(--voice-level, 0) * 14px) rgb(34 211 238 / 0.45);
   }
   .mic-combo:has(> .mic[data-state="listening"], > .mic[data-state="stopping"]) > .mic-pick {
-    color: #67e8f9;
+    color: theme('colors.cyan.300');
     background-color: rgb(34 211 238 / 0.1);
   }
   .mic-combo:has(> .mic-pick:not([hidden])) > .mic[data-state="listening"],
@@ -719,7 +717,7 @@ html.shell-pane-sidebar main { display: none !important; }
   border-radius: inherit;
   padding: 2px;
   pointer-events: none;
-  background: linear-gradient(135deg, #fb923c, #ea580c 45%, #f59e0b);
+  background: linear-gradient(135deg, theme('colors.brand.flame-bright'), theme('colors.brand.flame') 45%, theme('colors.amber.500'));
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
@@ -740,7 +738,7 @@ html.shell-pane-sidebar main { display: none !important; }
   border-radius: inherit;
   padding: calc(1px + var(--level, 0) * 1.5px);
   pointer-events: none;
-  background: conic-gradient(from var(--listen-turn), #7c3aed, #22d3ee, #7c3aed);
+  background: conic-gradient(from var(--listen-turn), theme('colors.brand.iris.DEFAULT'), theme('colors.brand.voice.bright'), theme('colors.brand.iris.DEFAULT'));
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
@@ -765,7 +763,7 @@ html.shell-pane-sidebar main { display: none !important; }
 .mic[data-state="listening"]:not([data-hearing]) svg {
   animation: none;
   opacity: 0.9;
-  filter: drop-shadow(0 0 2px #22d3ee) drop-shadow(0 0 5px rgb(34 211 238 / 0.55));
+  filter: drop-shadow(0 0 2px theme('colors.brand.voice.bright')) drop-shadow(0 0 5px rgb(34 211 238 / 0.55));
   transition: filter 1.4s ease-in-out, opacity 1.4s ease-in-out, color 200ms;
 }
 /* The glow stays inside the room the box has beside it (16-20px to the
@@ -814,7 +812,7 @@ html:not([data-hearing]) .dictation-mark {
  * microphone's, meeting it at a straight seam. */
 .mic-pick {
   display: inline-flex; align-items: center; justify-content: center;
-  height: 2.75rem; width: 1.875rem; padding-right: 0.25rem;
+  height: 2.75rem; width: 1.875rem; padding-right: var(--space-minor);
   border-radius: 0 9999px 9999px 0;
   background-color: transparent;
   transition: color 150ms, background-color 200ms;
@@ -881,10 +879,10 @@ html:not([data-hearing]) .dictation-mark {
  * word is its own inline block so it can move; the spaces between stay
  * text, so the lines break where the box's do. */
 [data-box-mirror] .word { display: inline-block; }
-@keyframes heard-in { from { opacity: 0; transform: translateY(-0.45em); filter: blur(4px); color: #0891b2; } 60% { color: #0891b2; } }
+@keyframes heard-in { from { opacity: 0; transform: translateY(-0.45em); filter: blur(4px); color: theme('colors.brand.voice.DEFAULT'); } 60% { color: theme('colors.brand.voice.DEFAULT'); } }
 [data-box-mirror] .in { animation: heard-in 280ms cubic-bezier(0.2, 0.8, 0.3, 1) both; }
 @media (prefers-color-scheme: dark) {
-  @keyframes heard-in-dark { from { opacity: 0; transform: translateY(-0.45em); filter: blur(4px); color: #22d3ee; } 60% { color: #22d3ee; } }
+  @keyframes heard-in-dark { from { opacity: 0; transform: translateY(-0.45em); filter: blur(4px); color: theme('colors.brand.voice.bright'); } 60% { color: theme('colors.brand.voice.bright'); } }
   [data-box-mirror] .in { animation-name: heard-in-dark; }
 }
 /* After the last word while it listens: a cursor in the voice colour that
@@ -893,7 +891,7 @@ html:not([data-hearing]) .dictation-mark {
 [data-box-mirror] .coming { display: inline-block; width: 0; white-space: nowrap; }
 [data-box-mirror] .coming i {
   @apply inline-block rounded-full;
-  background: linear-gradient(#22d3ee, #2dd4bf);
+  background: linear-gradient(theme('colors.brand.voice.bright'), theme('colors.teal.400'));
   width: 0.14em; height: 1.2em; margin-left: 0.12em; vertical-align: middle;
   transform-origin: center;
   transform: scaleY(calc(0.6 + var(--level, 0) * 0.5));
@@ -930,7 +928,7 @@ html:not([data-hearing]) .dictation-mark {
 }
 @supports (anchor-name: --a) {
   .panel-popover {
-    margin: 0.25rem 0 0;
+    margin: var(--space-minor) 0 0;
     inset: auto;
     top: anchor(bottom);
     right: anchor(right);
@@ -944,7 +942,7 @@ html:not([data-hearing]) .dictation-mark {
   }
   /* Opened from the message box: above it, from its leading edge. */
   .panel-popover.pop-up {
-    margin: 0 0 0.5rem;
+    margin: 0 0 var(--space-near);
     top: auto;
     right: auto;
     bottom: anchor(top);
@@ -976,7 +974,7 @@ html.app .panel-popover.pop-page::backdrop { background: rgb(0 0 0 / 0.2); }
     max-width: none;
     max-height: 85dvh;
     border-radius: 1rem 1rem 0 0;
-    padding-bottom: max(0.75rem, var(--safe-bottom));
+    padding-bottom: max(var(--space-mid), var(--safe-bottom));
     position-try-fallbacks: none;
   }
   html:not(:has([data-pane-page])) .panel-popover::backdrop { background: rgb(0 0 0 / 0.2); }
@@ -984,23 +982,26 @@ html.app .panel-popover.pop-page::backdrop { background: rgb(0 0 0 / 0.2); }
 /* In such a column a menu is as wide as the column allows. */
 [data-pane-page] .panel-popover { width: min(22rem, calc(100vw - 2rem)); }
 
-/* A list of like things (`LoopyardWeb.UI.Listing`): on a wide screen its
-   facts are columns across the whole width, the list's own, which every
-   row takes from it, so one fact is read down the page. Narrower, a row is
-   its name over its facts, two abreast. */
-@media (min-width: 768px) {
-  .listing {
+/* A list can be narrow inside a wide window. Use its content width, so
+ * native panes and browsers pick the same layout. The fallback is the
+ * two-column stack with each label next to its own reading. */
+.listing { container: listing / inline-size; }
+.listing-head, .listing-blank { display: none; }
+@container listing (min-width: 32rem) {
+  .listing-item { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+/* Leave room for the name, up to five readings and the gaps between. */
+@container listing (min-width: 52rem) {
+  .listing-head, .listing-item {
     display: grid;
     grid-template-columns: minmax(12rem, 2fr) repeat(var(--listing-cols, 1), minmax(0, 1fr));
-    column-gap: 2rem;
-  }
-  .listing > li {
-    display: grid;
-    grid-template-columns: subgrid;
-    grid-column: 1 / -1;
-    column-gap: 2rem;
+    column-gap: var(--space-major);
     align-items: start;
   }
+  .listing-name { grid-column: auto; }
+  .listing-blank { display: block; }
+  .listing-label { display: none; }
+  .listing-end { text-align: right; }
 }
 
 /* A rewind being looked at (`Chat.rewind_here`): the message it goes back
@@ -1018,22 +1019,22 @@ html.app .panel-popover.pop-page::backdrop { background: rgb(0 0 0 / 0.2); }
   position: absolute;
   inset: -2rem -1rem 0 -1rem;
   z-index: -1;
-  border-left: 4px solid #b45309;
+  border-left: 4px solid theme('colors.brand.amber.DEFAULT');
   background:
     repeating-linear-gradient(135deg, transparent 0 9px, rgb(180 83 9 / 0.09) 9px 11px) fixed,
-    color-mix(in srgb, #b45309 5%, var(--color-brand-paper, #fff));
+    color-mix(in srgb, theme('colors.brand.amber.DEFAULT') 5%, theme('colors.brand.paper'));
 }
-#items > [data-rewind-start] { padding-top: 0.25rem; }
+#items > [data-rewind-start] { padding-top: var(--space-minor); }
 #items > [data-rewind-start]::before { top: -1rem; }
 #items > [data-rewind-start] > :not(.rewind-here),
 #items > [data-rewind-start] ~ * > * { opacity: 0.7; }
 @media (prefers-color-scheme: dark) {
   #items > [data-rewind-start]::before,
   #items > [data-rewind-start] ~ *::before {
-    border-left-color: #fbbf24;
+    border-left-color: theme('colors.brand.amber.bright');
     background:
       repeating-linear-gradient(135deg, transparent 0 9px, rgb(251 191 36 / 0.1) 9px 11px) fixed,
-      color-mix(in srgb, #fbbf24 6%, var(--color-brand-ink, #0a0a0a));
+      color-mix(in srgb, theme('colors.brand.amber.bright') 6%, theme('colors.brand.ink'));
   }
 }
 

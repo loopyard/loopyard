@@ -26,6 +26,28 @@ defmodule LoopyardWeb.PagesTest do
   defp shows(view, what),
     do: eventually(fn -> render(view) =~ what end, "the page showing #{inspect(what)}")
 
+  test "shared settings and record links open the detail screen in the native shell", %{
+    conn: conn
+  } do
+    {:ok, settings, _} = live(conn, "/settings")
+
+    assert has_element?(
+             settings,
+             ~s(#settings-add-device[href="/devices/new"][data-shell="push"]),
+             "Add a device"
+           )
+
+    assert has_element?(
+             settings,
+             ~s(#settings-remote[href="/remote"][data-shell="push"]),
+             "Remote access"
+           )
+
+    {:ok, people, _} = live(conn, "/people")
+    assert has_element?(people, ~s(.listing a[href="/people/me"][data-shell="push"]))
+    assert has_element?(people, ~s(nav[aria-label="Home"] a[aria-current="page"]), "People")
+  end
+
   test "nobody gets a page without being signed in, and a session is kept for a year" do
     assert redirected_to(get(build_conn(), "/inference")) == "/welcome"
     assert post(build_conn(), "/hello", %{"name" => "Ana"}).status in [401, 403]

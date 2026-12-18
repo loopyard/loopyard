@@ -107,3 +107,12 @@ For offline WebKit checks of a captured LiveView fragment, include the
 root layout's UTF-8 charset, viewport and body classes, load the compiled
 stylesheet and let entry transitions finish. Verify live actions with the
 page tests separately.
+
+## Responsive lists and navigation
+
+Include a 768–900px window with the sidebar open. Check both a list with
+five facts and a tab row with a trailing action. Compare scrollWidth with
+clientWidth on the document, navigation and list rows, then read the
+labels. Ellipses can hide a broken layout without creating overflow.
+When reusing one WebKit page across widths, let transitions settle after
+each resize or disable them for the measurement pass.

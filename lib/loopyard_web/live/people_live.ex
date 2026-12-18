@@ -102,9 +102,9 @@ defmodule LoopyardWeb.PeopleLive do
       tabs
     >
       <:action :if={@owner? and !@made}>
-        <button type="button" phx-click="invite" class={button_class(:primary)}>
+        <.button phx-click="invite" kind={:primary}>
           Invite someone
-        </button>
+        </.button>
       </:action>
       <%!-- Everyone who can use this Loopyard, you first. Each opens to
       their devices. --%>
@@ -150,16 +150,16 @@ defmodule LoopyardWeb.PeopleLive do
         />
         <.code :if={@at} copy id="made-link" text={link(@at, @made.code)} />
         <.actions>
-          <button
+          <.button
             :if={@at}
             id="made-copy"
             type="button"
             phx-hook="Copy"
             data-text={link(@at, @made.code)}
-            class={button_class(:primary)}
+            kind={:primary}
           >
             Copy the link
-          </button>
+          </.button>
           <.button phx-click="cancel_link">Cancel this link</.button>
         </.actions>
         <.note :if={@at} small quiet>
@@ -208,12 +208,9 @@ defmodule LoopyardWeb.PeopleLive do
         </span>
       </:mark>
       <:title>
-        <.link
-          navigate={if @me?, do: ~p"/people/me", else: ~p"/people/#{@person.id}"}
-          class="focus-ring rounded hover:underline"
-        >
+        <.listing_link navigate={if @me?, do: ~p"/people/me", else: ~p"/people/#{@person.id}"}>
           {@person.name}
-        </.link>
+        </.listing_link>
       </:title>
       <:sub>{if @me?, do: "You · "}Joined {Devices.day(@person.created_at)}</:sub>
       <:cell label="Role">{if @person.role == "owner", do: "Owner", else: "Member"}</:cell>

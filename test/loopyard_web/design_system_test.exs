@@ -219,19 +219,51 @@ defmodule LoopyardWeb.DesignSystemTest do
     assert offences == [], Enum.join(offences, "\n")
   end
 
-  # A sign is a `line_icon`; a page drawing its own goes its own way in
-  # weight and size. Only these draw what is no sign: the microphone that
-  # strikes itself through, the places' own drawings, the relay's picture.
-  test "pages draw no signs of their own" do
-    allowed = %{
-      "lib/loopyard_web/live/agent_live.ex" => 1,
-      "lib/loopyard_web/live/settings_live.ex" => 3,
-      "lib/loopyard_web/live/remote_live.ex" => 1
-    }
+  test "quota bars, rings and labels warn about limits and distinguish sign-in failures" do
+    alias LoopyardWeb.UI.{Graph, Look, Words}
 
+    for used <- [0.9, 1, 1.1] do
+      assert Look.window_alarm(%{used: used}) == :warn
+      assert Graph.limit_color("five_hour", used) =~ "bg-brand-amber"
+      assert Graph.limit_color("seven_day", used, :stroke) =~ "stroke-brand-amber"
+    end
+
+    assert Look.quota_tone(nil) == nil
+    assert Look.quota_tone(0.89) == nil
+    assert {_, :warn} = Words.account_state(:out)
+    assert {_, :bad} = Words.account_state(:refused)
+  end
+
+  test "live pages use the shared icon library" do
     for file <- Path.wildcard("lib/loopyard_web/live/*.ex") do
-      drawn = file |> File.read!() |> String.split("<svg") |> length() |> Kernel.-(1)
-      assert drawn <= Map.get(allowed, file, 0), "#{file} draws #{drawn} signs: use line_icon"
+      refute File.read!(file) =~ "<svg", "#{file} draws a sign. Use line_icon."
+    end
+  end
+
+  test "list links keep the native record route, including linked cells" do
+    import Phoenix.LiveViewTest
+    alias LoopyardWeb.UI.Listing
+
+    for block <- [true, false] do
+      html =
+        render_component(&Listing.listing_link/1,
+          navigate: "/people/me",
+          block: block,
+          inner_block: [%{__slot__: :inner_block, inner_block: fn _, _ -> "Pat" end}]
+        )
+
+      assert html =~ ~s(data-shell="push")
+      assert html =~ ~s(href="/people/me")
+      assert html =~ "Pat"
+    end
+  end
+
+  test "component styles consume the shared brand palette" do
+    css = File.read!("assets/css/app.css")
+    palette = File.read!("packages/brand/tailwind.preset.js")
+
+    for [value] <- Regex.scan(~r/#[0-9a-f]{6}\b/i, palette) do
+      refute String.contains?(css, value), "Use the brand theme token for #{value}"
     end
   end
 
@@ -239,10 +271,12 @@ defmodule LoopyardWeb.DesignSystemTest do
     assert length(@sources) > 10
   end
 
+  @styled_sources @sources ++ Path.wildcard("assets/js/**/*.js")
+
   for {pattern, why} <- @rules do
     test "no source breaks the rule: #{why}" do
       offences =
-        for file <- @sources,
+        for file <- @styled_sources,
             {line, n} <- file |> File.read!() |> String.split("\n") |> Enum.with_index(1),
             Regex.match?(unquote(Macro.escape(pattern)), line),
             do: "#{file}:#{n}: #{String.trim(line)}"
