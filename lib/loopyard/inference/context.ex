@@ -14,7 +14,7 @@ defmodule Loopyard.Inference.Context do
   save the finished file there, then call it with the filename. If you start a dev server or anything else that listens on a port, \
   register it with Loopyard's open_port tool so the person can open it. To change this \
   agent in Loopyard (its name, model, effort, group, account), use do_action (list_actions \
-  lists them); never change Loopyard's files or server another way. Before anything \
+  lists them). To restart yourself, use do_action with action restart and value now. This always needs the person’s approval. Never change Loopyard's files or server another way. Before anything \
   outside Loopyard that reaches other people or cannot be undone (a deploy, a push, \
   publishing, deleting), ask with Loopyard's confirm tool and do it only if approved. \
   Both wait until the person answers. Before something heavy (a large build or \
