@@ -19,7 +19,7 @@ defmodule LoopyardWeb.RailOrderTest do
     assert Enum.map(listed, & &1.name) == ~w(asker offline busy)
   end
 
-  test "only a ready agent gets a green check in the sidebar" do
+  test "sidebar status tiles are tinted green for ready and grey for pauses" do
     import Phoenix.LiveViewTest
 
     row = fn status ->
@@ -31,9 +31,14 @@ defmodule LoopyardWeb.RailOrderTest do
 
     ready = row.(%{phase: :ready})
     assert ready =~ "text-brand-moss dark:text-brand-moss-bright"
-    assert ready =~ ~s(fill-opacity="0")
-    refute row.(%{phase: :idle}) =~ "text-brand-moss"
-    refute row.(%{phase: :ready, account_block: "Weekly limit"}) =~ "text-brand-moss"
+    assert ready =~ ~s(fill-opacity="0.15")
+
+    for status <- [%{phase: :idle}, %{phase: :ready, account_block: "Weekly limit"}] do
+      paused = row.(status)
+      assert paused =~ ~s(fill-opacity="0.15")
+      assert paused =~ LoopyardWeb.UI.Look.quiet_class()
+      refute paused =~ "text-brand-moss"
+    end
   end
 
   test "waiting for a limit ranks below working and ready even on a recently active account" do

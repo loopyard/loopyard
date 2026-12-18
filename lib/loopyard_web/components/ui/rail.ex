@@ -524,7 +524,7 @@ defmodule LoopyardWeb.UI.Rail do
       page goes there and takes them (`data-drop-agent`, in app.js). --%>
       <% {doing, tone} = status_words(@status) %>
       <%!-- The mark holds the icons' column, so the names fall on one line down the page. --%>
-      <.agent_mark tone={tone} subdued />
+      <.agent_mark tone={tone} />
       <span class="min-w-0 flex-1">
         <%!-- The names are a sidebar's size, as the system's are (on a phone that size is the body's). --%>
         <span class={[
@@ -631,7 +631,6 @@ defmodule LoopyardWeb.UI.Rail do
   end
 
   attr :tone, :atom, required: true
-  attr :subdued, :boolean, default: false
 
   attr :label, :string,
     default: nil,
@@ -673,7 +672,7 @@ defmodule LoopyardWeb.UI.Rail do
           height="20"
           rx="6"
           fill="currentColor"
-          fill-opacity={if @subdued and @tone in [:good, :quiet], do: "0", else: "0.15"}
+          fill-opacity="0.15"
         />
         <path
           d={sign(@tone)}
