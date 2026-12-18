@@ -53,10 +53,10 @@ to native without a device test.
 The app's screens have `window.shellBus` (phones too). The LiveSocket sends
 `panes: !!window.shellBus` as a connect param; the server then leaves the
 page's own side columns empty (`@panes`), because the app draws them as
-native panes with a web view each. Safe because the columns show only at
-768px and up, exactly where the app sets `html.shell-panes`; see
-plans/hyperkit-seam.md for the cleaner signal. A browser still gets the
-columns.
+native panes with a web view each. Hide those empty copies in both `html.shell-panes` and
+`html.shell-native`. A landscape iPhone stays compact above the browser's
+768px breakpoint. Check both rotations with a closed and open drawer.
+A browser still gets the columns.
 
 ## Pop-outs (a turn, a step, a command, a sub-agent)
 

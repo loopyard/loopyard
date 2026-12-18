@@ -6,6 +6,15 @@ defmodule LoopyardWeb.DesignSystemTest do
 
   @sources Path.wildcard("lib/loopyard_web/**/*.{ex,heex}")
 
+  test "a landscape phone keeps the inline copies of native panes hidden" do
+    css = File.read!("assets/css/app.css")
+
+    for pane <- ["sidebar", "inspector"] do
+      selector = "html:is(.shell-panes, .shell-native) [data-shell-#{pane}][data-shell-pane]"
+      assert css =~ ~r/#{Regex.escape(selector)}[^{]*\{[^}]*display:\s*none\s*!important/
+    end
+  end
+
   @rules [
     # Medium is for a name in a list, a tad heavier than the line under it
     # (Brad, 2026-12-10); semibold for what is chosen or a heading.
