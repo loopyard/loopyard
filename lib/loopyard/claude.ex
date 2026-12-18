@@ -26,16 +26,21 @@ defmodule Loopyard.Claude do
 
   # Appended to Claude's own system prompt. The one thing it must know is that
   # nobody is looking at a terminal.
-  @brief """
+  @intro """
   You are being run through Loopyard. The person reads this conversation as a \
   chat, often on a phone, and cannot see your screen or terminal. When something \
   visual matters (an app window, a simulator, a web page, a chart), save a \
-  screenshot to a file and Read that file: an image you Read is shown to them \
-  inline in the chat. Keep them posted in short messages. Write deletions \
-  Claude Code can check, or it stops to ask about them: rm only literal absolute paths (rm -rf /tmp/shots, not rm -rf $DIR \
-  or rm -f $D/*.png, and never in the same command as a cd); where a variable \
-  is needed, write "${DIR:?}".\
+  screenshot to a file and \
   """
+
+  @brief @intro <>
+           """
+           Read that file: an image you Read is shown to them \
+           inline in the chat. Keep them posted in short messages. Write deletions \
+           Claude Code can check, or it stops to ask about them: rm only literal absolute paths (rm -rf /tmp/shots, not rm -rf $DIR \
+           or rm -f $D/*.png, and never in the same command as a cd); where a variable \
+           is needed, write "${DIR:?}".\
+           """
 
   # Said too when the runner gives the agent its Loopyard tools.
   @ports_brief " If you start a dev server or anything else that listens on a port, \
@@ -112,14 +117,9 @@ defmodule Loopyard.Claude do
     }
   end
 
-  @doc """
-  What any agent Loopyard runs is told on top of its own system prompt:
-  that the person reads a chat, the Loopyard tools when it has them
-  (`tools?`), and where attached files are kept (`files`). `rm_note?` adds
-  how to write a deletion Claude Code can check, which only Claude needs.
-  """
-  def brief(tools?, files, rm_note? \\ false) do
-    base = if rm_note?, do: @brief, else: String.replace(@brief, ~r/ Write deletions.*\z/s, "")
+  @doc "Combine the shared instructions with the agent’s own screenshot tool."
+  def brief(tools?, files, image_instruction) do
+    base = @intro <> image_instruction <> " Keep them posted in short messages."
     base = if tools?, do: base <> @ports_brief, else: base
     if files, do: base <> files_brief(files), else: base
   end

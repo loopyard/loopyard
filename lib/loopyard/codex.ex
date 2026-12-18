@@ -17,6 +17,7 @@ defmodule Loopyard.Codex do
   alias Loopyard.{Agent, Claude}
 
   @agent "codex-acp"
+  @image_instruction "call view_image on that file. Loopyard shows it inline in chat. Do not embed local file paths in Markdown."
 
   @doc "The program each machine runs for a Codex agent."
   def agent_program, do: @agent
@@ -41,7 +42,7 @@ defmodule Loopyard.Codex do
           opt("--model", agent.model) ++
           opt("--effort", agent.effort) ++
           if(mcp == [], do: [], else: ["--mcp", Jason.encode!(mcp)]) ++
-          ["--brief", Claude.brief(mcp != [], files)]
+          ["--brief", Claude.brief(mcp != [], files, @image_instruction)]
 
       %{
         cmd: command,

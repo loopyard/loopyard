@@ -34,6 +34,70 @@ defmodule LoopyardRunner.AcpTest do
   defp to_loopyard(out), do: for({:loopyard, m} <- out, do: m)
   defp to_agent(out), do: for({:agent, m} <- out, do: m)
 
+  test "a completed Codex image view binds its local resource to the read step" do
+    path = "/tmp/Inbox and reply.png"
+
+    call = %{
+      "sessionUpdate" => "tool_call",
+      "toolCallId" => "shot",
+      "kind" => "read",
+      "name" => "view_image",
+      "status" => "completed",
+      "title" => "View Image " <> path,
+      "locations" => [%{"path" => path}],
+      "rawInput" => %{"path" => path},
+      "content" => [
+        %{
+          "type" => "content",
+          "content" => %{"type" => "resource_link", "uri" => path, "name" => path}
+        }
+      ]
+    }
+
+    {t, _, session, _} = started()
+    {t, _} = Translate.from_agent(t, session)
+
+    send_update = fn update ->
+      Translate.from_agent(t, %{"method" => "session/update", "params" => %{"update" => update}})
+    end
+
+    assert {_, [{:loopyard, step}, {:view_image, "shot", ^path}]} = send_update.(call)
+    assert [%{"name" => "Read", "input" => %{"file_path" => ^path}}] = step["message"]["content"]
+
+    for other <- [
+          %{call | "status" => "failed"},
+          %{call | "name" => "read_file"},
+          put_in(call, ["rawInput", "path"], "/tmp/something-else.png")
+        ] do
+      assert {_, [{:loopyard, _}, {:loopyard, _}]} = send_update.(other)
+    end
+  end
+
+  test "viewed images use the agent directory and reject disguised text or links" do
+    dir = Path.join(System.tmp_dir!(), "acp-shot-#{System.unique_integer([:positive])}")
+    File.mkdir!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
+    alias LoopyardRunner.Acp.Image
+
+    bytes =
+      Base.decode64!(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+      )
+
+    File.write!(Path.join(dir, "shot"), bytes)
+
+    assert [%{"source" => %{"media_type" => "image/png", "data" => data}}] =
+             Image.content("shot", dir)
+
+    assert Base.decode64!(data) == bytes
+    File.write!(Path.join(dir, "fake.png"), "not an image")
+    File.ln_s!("shot", Path.join(dir, "link"))
+
+    for name <- ["fake.png", "missing", "link", ".", "https://example.com/shot"] do
+      assert Image.content(name, dir) == "Image preview unavailable."
+    end
+  end
+
   test "a new session carries the folder, the brief and the agent's tools" do
     mcp = [%{"name" => "loopyard", "command" => "loopyard", "args" => [], "env" => []}]
     {_t, new, _, _} = started(%{mcp: mcp, model: "gpt-6.2-sol"})

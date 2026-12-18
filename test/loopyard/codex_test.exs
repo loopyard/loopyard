@@ -50,6 +50,9 @@ defmodule Loopyard.CodexTest do
       {flags, ["--", program]} = Enum.split_while(spec.args, &(&1 != "--"))
       # The bridge finds (or installs) the version asked for, else the newest.
       assert program == "codex-acp"
+      brief = Enum.at(flags, Enum.find_index(flags, &(&1 == "--brief")) + 1)
+      assert brief =~ "call view_image"
+      refute brief =~ "Read that file"
       assert ["runner", "acp", "--home", _ | _] = flags
       assert "--codex-account" in flags and "acc1" in flags
       assert Enum.at(flags, Enum.find_index(flags, &(&1 == "--cwd")) + 1) == "/h/code"
