@@ -45,7 +45,8 @@ defmodule LoopyardWeb.UI.Look do
     * `:stop` — a soft red while there is something to stop, bright under
       the pointer: press it and it all stops
     * `:idle` — the same button with nothing to stop: grey, still
-    * `:dark` — a dark chip over the conversation: go to the latest
+    * `:ink` — a neutral button for returning to the latest
+    * `:dark` — a dark chip over the conversation
   """
   def round_class(kind) do
     [
@@ -70,10 +71,9 @@ defmodule LoopyardWeb.UI.Look do
 
   # Conspicuous and meaning nothing: the way back to the latest. Ink, the
   # ground, not an accent: flame asks, iris is Send (the brand guide).
-  # Paper on ink in the light, ink on paper in the dark.
   defp round_kind(:ink),
     do:
-      "bg-brand-ink text-brand-paper hover:bg-neutral-800 dark:bg-brand-paper dark:text-brand-ink dark:hover:bg-white"
+      "bg-brand-ink text-brand-paper hover:bg-neutral-800 dark:bg-neutral-700 dark:text-neutral-100 dark:ring-1 dark:ring-inset dark:ring-white/10 dark:hover:bg-neutral-600"
 
   defp round_kind(:dark),
     do:

@@ -2238,6 +2238,7 @@ defmodule LoopyardWeb.PagesTest do
        %{conn: conn} = ctx do
     {_agent, view, _html} = open_agent(conn, ctx)
     assert has_element?(view, "button[data-box-down].bg-brand-ink")
+    assert has_element?(view, ~s|button[data-box-down][class~="dark:bg-neutral-700"]|)
     refute has_element?(view, "button[data-box-down].bg-brand-flame")
     refute has_element?(view, "button[data-box-down].bg-brand-iris")
   end
