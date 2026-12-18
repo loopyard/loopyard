@@ -609,7 +609,7 @@ defmodule LoopyardWeb.UI.Frame do
         with the back and what is at the end as its buttons
         (`data-shell-item`) and the title and facts as its words. --%>
         <.bar class={@side != [] && "xl:hidden"}>
-          <div class="mx-auto grid min-h-14 max-w-chat grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] items-center gap-near px-mid md:px-major">
+          <div class="mx-auto grid min-h-14 max-w-3xl grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] items-center gap-near px-mid md:px-major">
             <div class="flex items-center justify-start">
               <.back_link
                 :if={@back}
@@ -700,7 +700,7 @@ defmodule LoopyardWeb.UI.Frame do
             @side != [] && "xl:!pt-0"
           ]}
         >
-          <div class="mx-auto w-full max-w-chat flex-1 px-mid pt-mid pb-major md:px-major">
+          <div class="mx-auto w-full max-w-3xl flex-1 px-mid pt-mid pb-major md:px-major">
             <.flash_line flash={@flash} />
             {render_slot(@inner_block)}
           </div>

@@ -534,7 +534,7 @@ defmodule LoopyardWeb.UI.Rail do
         leads the second line: every row's begins at the same place, so the
         groups read straight down the column as one, and what it is doing
         follows. After the name they began wherever each name ended. --%>
-        <span class={["flex items-baseline gap-minor text-meta leading-5", quiet_class()]}>
+        <span class={["flex items-baseline gap-minor text-meta leading-4", quiet_class()]}>
           <span
             :if={tone not in [:bad, :warn, :ask] and is_binary(@tag) and @tag != ""}
             data-row-group
@@ -694,7 +694,7 @@ defmodule LoopyardWeb.UI.Rail do
 
   defp row_class(on) do
     [
-      "focus-ring flex items-center rounded-lg px-mid py-near text-left text-body",
+      "focus-ring flex min-h-11 items-center rounded-lg px-mid py-minor text-left text-body",
       if(on, do: "bg-black/10 dark:bg-white/15", else: hover_class())
     ]
   end

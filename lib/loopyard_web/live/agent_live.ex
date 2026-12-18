@@ -1285,7 +1285,7 @@ defmodule LoopyardWeb.AgentLive do
           <%!-- The stamp a send goes with (app.js): sent again after a reload,
           the same message goes once. --%>
           <input type="hidden" name="stamp" value="" data-stamp />
-          <div class="relative mx-auto max-w-chat px-mid md:px-major">
+          <div class="relative mx-auto max-w-3xl px-mid md:px-major">
             <p
               :for={error <- upload_errors(@uploads.files)}
               class={["pt-near text-meta", tone_class(:bad)]}
@@ -1578,7 +1578,7 @@ defmodule LoopyardWeb.AgentLive do
   defp proposals(assigns) do
     ~H"""
     <section id="proposals" aria-label="Decide" class="pb-box">
-      <div class="relative mx-auto max-w-chat px-mid md:px-major">
+      <div class="relative mx-auto max-w-3xl px-mid md:px-major">
         <%!-- The box's own shape and place (`data-dropbox`'s corners, edge and
         shadow), its edge lit flame (app.css `[data-decide]`): blocked on a
         person. Words where the typing goes, answers where the box's
@@ -1658,7 +1658,7 @@ defmodule LoopyardWeb.AgentLive do
       id="asks"
       phx-hook="Asks"
       aria-label="Waiting on you"
-      class="mx-auto w-full max-w-chat space-y-near px-mid pb-near md:px-major"
+      class="mx-auto w-full max-w-3xl space-y-near px-mid pb-near md:px-major"
     >
       <div
         :for={ask <- @asks}

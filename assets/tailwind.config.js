@@ -48,7 +48,6 @@ module.exports = {
       display: ['var(--t-display)', '1.1']
     },
     extend: {
-      maxWidth: { chat: "52rem" },
       // The app's own surfaces. The brand palette is shared with the site and
       // stays as it is; here the canvas is plain white with a cool grey beside
       // it, and the dark side is a cockpit at night: near black, a little blue.

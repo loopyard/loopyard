@@ -14,6 +14,8 @@
 :root {
   /* A phone reads one notch up from a desk, no more. Body is 16px, the least
    * a field can be before iOS zooms the page to it; meta stays readable at 14. */
+  --t-desktop-meta: 13px;
+  --t-desktop-body: 15px;
   --t-meta: 14px;
   --t-body: 16px;
   --t-lead: 18px;
@@ -39,28 +41,18 @@
 
 @media (min-width: 768px) {
   :root {
-    --t-meta: 13px;
-    --t-body: 15px;
+    --t-meta: var(--t-desktop-meta);
+    --t-body: var(--t-desktop-body);
     --t-lead: 17px;
     --t-title: 20px;
     --t-hero: 24px;
     --t-display: 34px;
   }
-}
-/* The columns either side of a page (the agents, and what an agent is):
- * their words a touch larger than a
- * label's elsewhere (13 read as too small for names one scans all day), in
- * one place so the whole column moves together. */
-@media (min-width: 768px) {
-  nav[aria-label="Agents"], [data-side], [data-pane-page] { --t-meta: 14px; }
 
-  /* Give long-form messages the desktop lead size. Tool rows and controls
-   * keep their compact scale, including in the native split view. */
-  [data-kind="text"], [data-kind="user"] {
-    --t-body: 17px;
-    --t-meta: 14px;
-    --t-lead: 20px;
-  }
+  /* Desktop messages use the lead step. Keep labels and controls on the
+   * standard scale in every column, including the native split panes. */
+  [data-kind="text"], [data-kind="user"] { --t-body: var(--t-lead); }
+  [data-kind="text"] .markdown-body :is(h1, h2) { @apply text-title; }
 }
 
 /* Inheritance lands on the scale, and every figure on the page takes one
@@ -356,6 +348,11 @@ html.shell-pane-sidebar body,
 html.shell-pane-sidebar .page-shade,
 html.shell-pane-sidebar aside,
 html.shell-pane-sidebar nav .sticky { background: transparent !important; }
+/* A native sidebar has its own narrow viewport, even on a desktop. */
+html.shell-pane-sidebar nav[aria-label="Agents"] {
+  --t-meta: var(--t-desktop-meta);
+  --t-body: var(--t-desktop-body);
+}
 html.shell-pane-sidebar aside { width: 100%; }
 html.shell-pane-sidebar main { display: none !important; }
 
@@ -380,13 +377,13 @@ html.shell-pane-sidebar main { display: none !important; }
 }
 .markdown-body h1, .markdown-body h2 { @apply text-lead; }
 .markdown-body h3, .markdown-body h4 { @apply text-body; }
-.markdown-body p { margin: 0.85em 0; }
-.markdown-body ul, .markdown-body ol { margin: 0.75em 0; padding-left: 1.35em; }
+.markdown-body p { margin: var(--space-mid) 0; }
+.markdown-body ul, .markdown-body ol { margin: var(--space-mid) 0; padding-left: var(--space-major); }
 .markdown-body ul { list-style-type: disc; }
 .markdown-body ol { list-style-type: decimal; }
-.markdown-body li { margin: 0.35em 0; padding-left: 0.15em; }
+.markdown-body li { margin: var(--space-minor) 0; padding-left: var(--space-minor); }
 .markdown-body li::marker { color: rgba(139, 124, 255, 0.55); }
-.markdown-body li > ul, .markdown-body li > ol { margin: 0.35em 0; }
+.markdown-body li > ul, .markdown-body li > ol { margin: var(--space-minor) 0; }
 .markdown-body strong { @apply font-semibold; }
 .markdown-body code {
   @apply literal text-meta;
@@ -565,7 +562,7 @@ html.shell-pane-sidebar main { display: none !important; }
    things inside a turn, and a little more under it before the answer. */
 [data-kind] ~ [data-kind="user"] { margin-top: var(--space-apart) !important; }
 [data-kind="user"] + :not([data-kind="user"]) { margin-top: var(--space-major) !important; }
-[data-kind="user"] + [data-kind="user"] { margin-top: 0.5rem !important; }
+[data-kind="user"] + [data-kind="user"] { margin-top: var(--space-near) !important; }
 
 /* A wide page has no bar of its own over it (its phone's bar is `md:hidden`):
  * it starts at the top. Last, so it outranks `pt-bar`. */

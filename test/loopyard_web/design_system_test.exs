@@ -32,6 +32,26 @@ defmodule LoopyardWeb.DesignSystemTest do
     assert render_component(&Panel.panel_stat/1, label: "Disk", used: 0.6) =~ "grid-cols-subgrid"
   end
 
+  test "only the root scale assigns pixel values to type tokens" do
+    css = File.read!("assets/css/app.css")
+    outside_scale = String.replace(css, ~r/:root\s*\{[^}]*\}/, "")
+    refute outside_scale =~ ~r/--t-[a-z-]+:\s*[0-9]+px/
+  end
+
+  test "sidebar rows retain a compact two-line tap target" do
+    import Phoenix.LiveViewTest
+
+    html =
+      render_component(&LoopyardWeb.UI.Rail.agent_row/1,
+        agent: %{id: "a", name: "Atlas"},
+        status: %{phase: :ready}
+      )
+
+    assert html =~ "min-h-11"
+    assert html =~ "py-minor"
+    assert html =~ "leading-4"
+  end
+
   @rules [
     # Medium is for a name in a list, a tad heavier than the line under it
     # (Brad, 2026-12-10); semibold for what is chosen or a heading.

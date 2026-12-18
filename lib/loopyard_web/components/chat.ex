@@ -164,33 +164,36 @@ defmodule LoopyardWeb.Chat do
     ~H"""
     <%!-- Off-white with a little of the brand's violet in it: a person's
     words are set apart, not shouted. --%>
-    <div class="ml-auto flow-root w-fit max-w-full rounded-2xl rounded-br-lg bg-brand-iris-wash/50 px-mid py-mid dark:bg-brand-iris-wash-faint-dark md:max-w-[90%]">
-      <div :if={@at} class="float-right -mr-near -mt-minor ml-near flex">
-        <%!-- Take this message back, and all after it: for a message sent
+    <div class="ml-auto w-fit max-w-full rounded-2xl rounded-br-lg bg-brand-iris-wash/50 px-mid py-mid dark:bg-brand-iris-wash-faint-dark md:max-w-[90%]">
+      <div :if={@item[:by] || @at} class="flex items-center gap-near pb-minor">
+        <% name = @item[:by] && author(@item.by) %>
+        <p :if={name} class="placard min-w-0 truncate" title={name}>
+          {name}
+        </p>
+        <div :if={@at} class="-my-minor -mr-near ml-auto flex flex-none">
+          <%!-- Take this message back, and all after it: for a message sent
         to the wrong agent, or a turn that went wrong. Quiet until wanted. --%>
-        <%!-- Pressed, the conversation opens above this message to say what
+          <%!-- Pressed, the conversation opens above this message to say what
         a rewind does, with Cancel and Rewind, and this message and
         everything after it go grey where they stand (`rewind_here`). --%>
-        <button
-          :if={@item[:before] && !@item[:waiting]}
-          type="button"
-          phx-click="rewind_ask"
-          phx-value-n={@item.n}
-          aria-label="Rewind to before this message"
-          title="Rewind to before this message"
-          data-rewind={@item.n}
-          class={[
-            "focus-ring tap-target inline-flex h-8 w-8 flex-none items-center justify-center",
-            "text-neutral-400 hover:text-brand-iris dark:text-neutral-500 dark:hover:text-brand-iris-bright"
-          ]}
-        >
-          <.line_icon name={:reply} class="h-3.5 w-3.5" weight="2.25" />
-        </button>
-        <.permalink to={@at} what="message" class="h-8" />
+          <button
+            :if={@item[:before] && !@item[:waiting]}
+            type="button"
+            phx-click="rewind_ask"
+            phx-value-n={@item.n}
+            aria-label="Rewind to before this message"
+            title="Rewind to before this message"
+            data-rewind={@item.n}
+            class={[
+              "focus-ring tap-target inline-flex h-8 w-8 flex-none items-center justify-center",
+              "text-neutral-400 hover:text-brand-iris dark:text-neutral-500 dark:hover:text-brand-iris-bright"
+            ]}
+          >
+            <.line_icon name={:reply} class="h-3.5 w-3.5" weight="2.25" />
+          </button>
+          <.permalink to={@at} what="message" class="h-8" />
+        </div>
       </div>
-      <p :if={@item[:by]} class="placard pb-minor">
-        {author(@item.by)}
-      </p>
       <p :if={@item.text != ""} class="whitespace-pre-wrap break-words text-body">{@item.text}</p>
       <.images id={dom_id(@item) <> "-pictures"} images={@item.images} base={@base} shell={@pictures} />
       <.files files={@item[:files] || []} base={@base} />
