@@ -129,7 +129,10 @@ relay.revoke` takes one off. Changing the relay is outward: ask first.
    ```
 4. Server: set `tag:` for `:hyperkit` in `mix.exs`, `mix deps.update hyperkit`,
    run the whole suite, deploy.
-5. App (only if Swift changed): see below.
+5. Whenever a Hyperkit Swift change affects Loopyard, ship the Apple apps
+   as part of the same release. Xcode Cloud watches the Loopyard apps
+   repository's main branch. Publishing a Hyperkit tag alone leaves the
+   installed apps on the previous version.
 
 ## A TestFlight build of the app
 
@@ -139,14 +142,20 @@ In `~/Projects/loopyard/apps-split`:
 # project.yml: packages.Hyperkit.from: "0.33.4"
 xcodegen generate -q
 xcodebuild -project Loopyard.xcodeproj -scheme Loopyard -resolvePackageDependencies
-git add project.yml && git commit -m "Hyperkit 0.33.4: …"
+# Verify the resolved version and revision match the published Hyperkit tag.
+git add project.yml Loopyard.xcodeproj/project.pbxproj \
+  Loopyard.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+git diff --cached
+git commit -m "Hyperkit 0.33.4: …"
 git push https://github.com/loopyard/apps.git HEAD:main   # https: the ssh remote may not have a key here
 git update-ref refs/remotes/origin/main HEAD
 bin/testflight --wait
 ```
 
 `bin/testflight` builds in Xcode Cloud and gives the build to the "Team"
-group. A build not in a group never reaches the phone.
+group. Verify the run matches the pushed app commit and read the
+`given to "Team"` line for both iOS and macOS before reporting delivery.
+Report the build numbers. If either is missing, say which step is blocked.
 
 Never commit a local-path `project.yml`, or a debugging driver
 (`SimDrive.swift`, `DebugDrive.swift`).
