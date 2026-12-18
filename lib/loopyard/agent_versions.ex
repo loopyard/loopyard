@@ -15,16 +15,16 @@ defmodule Loopyard.AgentVersions do
   `%{"pin" => version | nil, "auto" => boolean, "good" => [version], "from" => version}`.
   """
 
-  alias Loopyard.{Accounts, Settings}
+  alias Loopyard.{Inference.Providers, Settings}
 
   @key "agent_versions"
-  @kinds ["claude", "codex"]
+  @kinds Providers.kinds()
   @keep 10
 
   def kinds, do: @kinds
 
   @doc "Which agent an account runs: `claude` or `codex`."
-  def kind(account), do: if(Accounts.codex?(account), do: "codex", else: "claude")
+  def kind(account), do: Providers.kind(account)
 
   defp all, do: Settings.get(@key) || %{}
   defp get(kind), do: Map.get(all(), kind, %{})

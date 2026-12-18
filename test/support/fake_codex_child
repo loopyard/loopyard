@@ -1,0 +1,19 @@
+#!/bin/sh
+# Exercise real bridge framing. The old process dies while being interrupted.
+read -r init || exit 1
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read -r session || exit 1
+echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"main","configOptions":[{"id":"model","currentValue":"test-model","options":[{"value":"test-model","name":"Test Model"}]},{"id":"reasoning_effort","currentValue":"low","options":[{"value":"low"},{"value":"high"}]}]}}'
+read -r prompt || exit 1
+echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"main","update":{"sessionUpdate":"subagent_update","sessionId":"review","title":"Review release","description":"Review the patch","state":{"state":"running"}}}}'
+echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"review","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Checking the patch"}}}}'
+echo '{"jsonrpc":"2.0","method":"session/request_permission","id":45,"params":{"sessionId":"review","toolCall":{"toolCallId":"shell","title":"Run tests","kind":"execute","rawInput":{"command":"mix test"}},"options":[{"kind":"allow_once","optionId":"yes"}]}}'
+echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"main","update":{"sessionUpdate":"subagent_update","sessionId":"review","capabilities":{"cancel":{}}}}}'
+while read -r line; do
+  case "$line" in
+    *session/cancel*review*)
+      echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"main","update":{"sessionUpdate":"subagent_update","sessionId":"review","state":{"state":"idle","stopReason":"cancelled"}}}}'
+      ;;
+    *session/cancel*) exit 17 ;;
+  esac
+done

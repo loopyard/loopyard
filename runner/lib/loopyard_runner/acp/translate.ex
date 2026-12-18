@@ -14,14 +14,17 @@ defmodule LoopyardRunner.Acp.Translate do
   `start/1` gives the first state and the lines for the agent;
   `from_loopyard/2` and `from_agent/2` take one decoded message and answer
   `{state, out}`, where `out` is a list of `{:loopyard, map}`,
-  `{:agent, map}` and `{:exit, status, why}`.
+  `{:view_image, tool_id, path}`, `{:agent, map}` and `{:exit, status, why}`.
 
   The shapes were taken from `@agentclientprotocol/codex-acp` 2.16.0 driving
   Codex (test/fixtures/acp); what an agent sends that is not understood here
   is let go.
   """
 
-  defstruct opts: %{},
+  alias LoopyardRunner.Acp.{Children, Form}
+
+  defstruct children: %{},
+            opts: %{},
             next: 1,
             calls: %{},
             session: nil,
@@ -42,6 +45,7 @@ defmodule LoopyardRunner.Acp.Translate do
             # A permission asked of the person: Loopyard's id => {rpc id, options}.
             asks: %{},
             config: %{},
+            efforts: [],
             models: [],
             usage: nil,
             # The agent's own version, as it said when it started.
@@ -61,6 +65,8 @@ defmodule LoopyardRunner.Acp.Translate do
       "protocolVersion" => @protocol,
       "clientCapabilities" => %{
         "fs" => %{"readTextFile" => false, "writeTextFile" => false},
+        "subagents" => %{},
+        "elicitation" => %{"form" => %{}},
         "terminal" => false
       },
       "clientInfo" => %{"name" => "loopyard", "title" => "Loopyard"}
@@ -90,7 +96,10 @@ defmodule LoopyardRunner.Acp.Translate do
       {nil, _} ->
         {t, []}
 
-      {{id, options}, asks} ->
+      {{id, {:form, fields}, _}, asks} ->
+        {%{t | asks: asks}, [{:agent, reply(id, Form.answer(response, fields))}]}
+
+      {{id, options, _}, asks} ->
         outcome = permission_outcome(response, options)
         {%{t | asks: asks}, [{:agent, reply(id, %{"outcome" => outcome})}]}
     end
@@ -146,6 +155,21 @@ defmodule LoopyardRunner.Acp.Translate do
     {t, [{:loopyard, success(rid, body)}]}
   end
 
+  defp control(t, rid, %{"subtype" => "stop_task", "task_id" => key}) when is_binary(key) do
+    case Enum.find(t.children, fn {_, child} -> child.key == key and child.cancel end) do
+      nil ->
+        {t, [{:loopyard, error(rid, "The task is no longer cancellable.")}]}
+
+      {sid, child} ->
+        {put_in(t.children[sid].cancel, false),
+         [
+           {:agent, notify("session/cancel", %{"sessionId" => sid})},
+           {:loopyard, Children.patch(child.key, %{"cancel" => false})},
+           {:loopyard, success(rid, %{})}
+         ]}
+    end
+  end
+
   defp control(t, rid, _req),
     do: {t, [{:loopyard, error(rid, "Not something this agent does.")}]}
 
@@ -171,30 +195,48 @@ defmodule LoopyardRunner.Acp.Translate do
     end
   end
 
-  def from_agent(t, %{"method" => "session/update", "params" => %{"update" => update}}),
-    do: update(t, update)
+  def from_agent(t, %{"method" => "session/update", "params" => %{"update" => update} = p}),
+    do: Children.route(t, p["sessionId"] || t.session, update)
 
-  def from_agent(t, %{"method" => "session/request_permission", "id" => id, "params" => p}) do
-    {t, flushed} = flush(t)
-    call = p["toolCall"] || %{}
-    tool_id = call["toolCallId"]
-    known = t.tools[tool_id] || %{}
-    {name, input} = tool_shape(Map.merge(known[:raw] || %{}, call))
-    rid = "acp_#{id}"
+  def from_agent(t, %{"method" => method, "id" => id, "params" => p})
+      when method in ["session/request_permission", "elicitation/create"] do
+    sid = p["sessionId"] || t.session
+    owner = Children.owner(t, sid)
 
-    request = %{
-      "subtype" => "can_use_tool",
-      "tool_name" => name,
-      "display_name" => name,
-      "input" => input,
-      "description" => call["title"] || known[:title],
-      "tool_use_id" => tool_id
-    }
+    cond do
+      owner == :unknown ->
+        {t,
+         [
+           {:agent,
+            reply(
+              id,
+              if(method == "elicitation/create",
+                do: %{"action" => "cancel"},
+                else: %{"outcome" => %{"outcome" => "cancelled"}}
+              )
+            )}
+         ]}
 
-    {%{t | asks: Map.put(t.asks, rid, {id, p["options"] || []})},
-     flushed ++
-       [{:loopyard, %{"type" => "control_request", "request_id" => rid, "request" => request}}]}
+      method == "elicitation/create" ->
+        case Form.parse(p) do
+          :unsupported ->
+            {t, [{:agent, reply(id, %{"action" => "cancel"})}]}
+
+          {questions, fields} ->
+            ask_person(t, id, owner, {:form, fields}, %{
+              "subtype" => "can_use_tool",
+              "tool_name" => "AskUserQuestion",
+              "input" => %{"questions" => questions}
+            })
+        end
+
+      true ->
+        permission(t, id, p, owner, sid)
+    end
   end
+
+  def from_agent(t, %{"method" => "$/cancelRequest", "params" => %{"id" => id}}),
+    do: cancel_asks(t, fn {rpc, _, _} -> rpc == id end)
 
   def from_agent(t, %{"method" => method, "params" => params})
       when method in ["quota/status_update", "_quota/status_update"],
@@ -206,6 +248,61 @@ defmodule LoopyardRunner.Acp.Translate do
     do: {t, [{:agent, %{"jsonrpc" => "2.0", "id" => id, "error" => not_here()}}]}
 
   def from_agent(t, _other), do: {t, []}
+
+  defp cancel_asks(t, match) do
+    {expired, asks} = Enum.split_with(t.asks, fn {_, ask} -> match.(ask) end)
+
+    out =
+      for {rid, _} <- expired,
+          do: {:loopyard, %{"type" => "control_cancel_request", "request_id" => rid}}
+
+    {%{t | asks: Map.new(asks)}, out}
+  end
+
+  defp permission(t, id, p, owner, sid) do
+    call = Children.scope(owner, p["toolCall"] || %{})
+    tool_id = call["toolCallId"]
+    stream = if owner, do: t.children[sid].stream, else: t
+    known = stream.tools[tool_id] || %{}
+    {name, input} = tool_shape(Map.merge(known[:raw] || %{}, call))
+
+    ask_person(t, id, owner, p["options"] || [], %{
+      "subtype" => "can_use_tool",
+      "tool_name" => name,
+      "display_name" => name,
+      "input" => input,
+      "description" => call["title"] || known[:title],
+      "tool_use_id" => tool_id
+    })
+  end
+
+  defp ask_person(t, id, owner, options, request) do
+    {t, flushed} =
+      if owner do
+        {sid, child} = Enum.find(t.children, fn {_, child} -> child.key == owner end)
+        {stream, out} = flush(child.stream)
+        {put_in(t.children[sid].stream, stream), Children.attach(out, owner)}
+      else
+        flush(t)
+      end
+
+    rid = "acp_" <> Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
+    request = Map.put(request, "parent_tool_use_id", owner)
+
+    {%{t | asks: Map.put(t.asks, rid, {id, options, owner})},
+     flushed ++
+       [{:loopyard, %{"type" => "control_request", "request_id" => rid, "request" => request}}]}
+  end
+
+  @doc false
+  def finish_stream(t) do
+    {t, flushed} = flush(t)
+    {_, settled} = settle_tools(t)
+    flushed ++ settled
+  end
+
+  @doc false
+  def stream_update(t, u), do: update(t, u)
 
   defp answered(t, :initialize, %{"result" => result}) do
     t = %{t | version: get_in(result, ["agentInfo", "version"])}
@@ -237,6 +334,7 @@ defmodule LoopyardRunner.Acp.Translate do
       "session_id" => session,
       "model" => t.config["model"],
       "cwd" => t.opts.cwd,
+      "capabilities" => capabilities(t),
       "agent_version" => t.version
     }
 
@@ -300,7 +398,8 @@ defmodule LoopyardRunner.Acp.Translate do
         [] -> {t, []}
       end
 
-    {t, flushed ++ settled ++ [{:loopyard, result}] ++ next}
+    {t, cancels} = cancel_asks(t, fn {_, _, owner} -> is_nil(owner) end)
+    {t, flushed ++ settled ++ cancels ++ [{:loopyard, result}] ++ next}
   end
 
   defp answered(t, {:config, rid, id, value}, %{"result" => result}) do
@@ -314,6 +413,7 @@ defmodule LoopyardRunner.Acp.Translate do
              "type" => "system",
              "subtype" => "init",
              "session_id" => t.session,
+             "capabilities" => capabilities(t),
              "model" => t.config["model"]
            }}
         ],
@@ -390,7 +490,7 @@ defmodule LoopyardRunner.Acp.Translate do
 
   defp update(t, %{"sessionUpdate" => "plan", "entries" => entries}) when is_list(entries) do
     {t, flushed} = flush(t)
-    {t, id} = {%{t | seq: t.seq + 1}, "acp-plan-#{t.seq + 1}"}
+    {t, id} = {%{t | seq: t.seq + 1}, "acp-plan-#{t.session}-#{t.seq + 1}"}
 
     todos =
       for e <- entries,
@@ -425,7 +525,7 @@ defmodule LoopyardRunner.Acp.Translate do
     do: {%{t | usage: Map.take(u, ["used", "size"])}, []}
 
   defp update(t, %{"sessionUpdate" => "config_option_update", "configOptions" => options}),
-    do: {configured(t, options), []}
+    do: config_update(configured(t, options))
 
   defp update(t, _other), do: {t, []}
 
@@ -433,8 +533,7 @@ defmodule LoopyardRunner.Acp.Translate do
   defp maybe_done(t, id, %{"status" => status}) when status in ["completed", "failed"] do
     case t.tools[id] do
       %{done: false} = tool ->
-        {%{t | tools: Map.put(t.tools, id, %{tool | done: true})},
-         [{:loopyard, user_result(id, output(tool), status == "failed")}]}
+        {%{t | tools: Map.put(t.tools, id, %{tool | done: true})}, [completed(id, tool, status)]}
 
       _ ->
         {t, []}
@@ -442,6 +541,28 @@ defmodule LoopyardRunner.Acp.Translate do
   end
 
   defp maybe_done(t, _id, _u), do: {t, []}
+
+  # The resource link and location must agree with the native image tool.
+  # Ordinary reads, failed calls and third-party resource links stay text.
+  defp completed(
+         id,
+         %{
+           raw: %{
+             "name" => "view_image",
+             "kind" => "read",
+             "rawInput" => %{"path" => path},
+             "locations" => [%{"path" => path}],
+             "content" => [
+               %{"type" => "content", "content" => %{"type" => "resource_link", "uri" => path}}
+             ]
+           }
+         },
+         "completed"
+       )
+       when is_binary(path) and path != "", do: {:view_image, id, path}
+
+  defp completed(id, tool, status),
+    do: {:loopyard, user_result(id, output(tool), status == "failed")}
 
   # Steps still open when the turn ends (it was stopped) end with it.
   defp settle_tools(t) do
@@ -503,7 +624,8 @@ defmodule LoopyardRunner.Acp.Translate do
       "message" => %{"id" => id, "role" => "assistant", "content" => content}
     }
 
-  defp user_result(id, text, error?),
+  @doc false
+  def user_result(id, text, error?),
     do: %{
       "type" => "user",
       "parent_tool_use_id" => nil,
@@ -717,6 +839,22 @@ defmodule LoopyardRunner.Acp.Translate do
 
   # --- config ---
 
+  defp capabilities(t),
+    do: %{"efforts" => t.efforts, "models" => t.models, "effort" => t.config["reasoning_effort"]}
+
+  defp config_update(t) do
+    {t,
+     [
+       {:loopyard,
+        %{
+          "type" => "system",
+          "subtype" => "init",
+          "model" => t.config["model"],
+          "capabilities" => capabilities(t)
+        }}
+     ]}
+  end
+
   defp configured(t, options) when is_list(options) do
     config = Map.new(for %{"id" => id, "currentValue" => v} <- options, do: {id, v})
 
@@ -736,7 +874,16 @@ defmodule LoopyardRunner.Acp.Translate do
           t.models
       end
 
-    %{t | config: Map.merge(t.config, config), models: models}
+    efforts =
+      case Enum.find(options, &(&1["id"] == "reasoning_effort")) do
+        %{"options" => choices} when is_list(choices) ->
+          for %{"value" => v} <- choices, is_binary(v), do: v
+
+        _ ->
+          []
+      end
+
+    %{t | config: Map.merge(t.config, config), models: models, efforts: efforts}
   end
 
   defp configured(t, _), do: t

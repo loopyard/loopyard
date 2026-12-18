@@ -180,6 +180,21 @@ defmodule LoopyardRunner.PortsTest do
     assert Ports.proposals() == []
   end
 
+  test "Unicode approval text and responses survive stdio and leave the next call usable", ctx do
+    ports(ctx, owns?: fn _proc, _peer -> true end)
+    agent = agent(ctx)
+    what = "Publish “Café” → TestFlight 🚀"
+    ping = %{"jsonrpc" => "2.0", "method" => "ping", "id" => 2}
+    session = mcp(ctx, agent, [call(1, "confirm", %{"what" => what}), ping])
+
+    assert_receive {:sent, {:propose, ^agent, ref, %{"kind" => "confirm", "what" => ^what}}},
+                   5_000
+
+    Ports.proposed(agent, ref, {:ok, "Approved ✓"})
+    assert [approval, %{"id" => 2, "result" => %{}}] = Enum.sort_by(replies(session), & &1["id"])
+    assert approval["id"] == 1 and text(approval) == "Approved ✓"
+  end
+
   test "a proposal ends with its process", ctx do
     ports(ctx, owns?: fn _proc, _peer -> true end)
     agent = agent(ctx)

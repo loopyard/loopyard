@@ -109,6 +109,36 @@ defmodule LoopyardWeb.ChatToolsTest do
     refute html =~ "the text of the read"
   end
 
+  test "Quick Look grids use one keyed lazy img per distinct artifact" do
+    a = %{sha: "first", width: 1200, height: 2400}
+    b = %{sha: "second", width: 2200, height: 1300}
+    item = tool("Read", %{"file_path" => "shot.png"}, %{images: [a, a, b]})
+
+    html =
+      render_component(&LoopyardWeb.Chat.item/1,
+        item: item,
+        base: "/agents/a1",
+        pictures: "preview"
+      )
+
+    grid = html |> LazyHTML.from_fragment() |> LazyHTML.query("[data-pictures='2']")
+
+    assert grid |> LazyHTML.query("[data-pictures] *") |> LazyHTML.attribute("id") == [
+             "i-t-tool_1-pictures-first",
+             "i-t-tool_1-pictures-second"
+           ]
+
+    assert grid
+           |> LazyHTML.query("img[loading=lazy][decoding=async][sizes='8rem']")
+           |> LazyHTML.attribute("src") == [
+             "/agents/a1/artifacts/first?w=480",
+             "/agents/a1/artifacts/second?w=480"
+           ]
+
+    assert html =~ "/artifacts/first?w=160 160w"
+    assert html =~ "/artifacts/first 1200w"
+  end
+
   test "a Read of text is the file's own lines, in colour, and says the range" do
     html =
       draw(

@@ -26,6 +26,7 @@ defmodule Loopyard.Actions do
   offers (empty before it has said).
   """
   def describe(agent, models) do
+    efforts = efforts(agent)
     account = Accounts.get(agent.account_id)
 
     others =
@@ -41,8 +42,11 @@ defmodule Loopyard.Actions do
           do: ".",
           else: "; one of " <> Enum.map_join(models, ", ", &inspect(&1.value)) <> "."
         ),
-      "- effort: now #{inspect(agent.effort || "the default")}; one of " <>
-        Enum.map_join(Agents.efforts(), ", ", &inspect/1) <> ".",
+      if(efforts != [],
+        do:
+          "- effort: now #{inspect(agent.effort || "the default")}; one of " <>
+            Enum.map_join(efforts, ", ", &inspect/1) <> "."
+      ),
       "- account: the account it runs on, now #{inspect(account && account.name)}" <>
         if(others == [],
           do: " (there is no other).",
@@ -50,6 +54,7 @@ defmodule Loopyard.Actions do
         ),
       "For something outside Loopyard (a deploy, a push), use confirm instead."
     ]
+    |> Enum.reject(&is_nil/1)
     |> Enum.join("\n")
   end
 
@@ -158,8 +163,8 @@ defmodule Loopyard.Actions do
 
   defp plan_do("effort", value, agent, _models) do
     cond do
-      value not in Agents.efforts() ->
-        {:error, "Effort is one of #{Enum.join(Agents.efforts(), ", ")}."}
+      value not in efforts(agent) ->
+        {:error, "Effort is one of #{Enum.join(efforts(agent), ", ")}."}
 
       value == agent.effort ->
         {:error, "Its effort is already #{value}."}
@@ -203,6 +208,9 @@ defmodule Loopyard.Actions do
 
   defp change(title, label, from, to, change),
     do: %{title: title, rows: [{label, from, to}], change: change}
+
+  defp efforts(%{inference: session}), do: session.efforts
+  defp efforts(_), do: Agents.efforts()
 
   defp name_of(value, models) do
     case Enum.find(models, &(&1.value == value)) do

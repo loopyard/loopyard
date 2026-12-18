@@ -73,7 +73,7 @@ defmodule Loopyard.Machines do
   def allows?(nil, _folder, _home), do: true
 
   def allows?(roots, folder, home) when is_list(roots) and is_binary(folder) do
-    full = Loopyard.Claude.expand(folder, home)
+    full = Loopyard.Inference.Context.expand(folder, home)
 
     Path.type(full) == :absolute and
       Enum.any?(roots, &LoopyardRunner.Roots.within?(Path.expand(full), &1))

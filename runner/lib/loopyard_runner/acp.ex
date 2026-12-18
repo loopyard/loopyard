@@ -217,6 +217,10 @@ defmodule LoopyardRunner.Acp do
       {:loopyard, m} ->
         IO.write(:stdio, JSON.encode!(m) <> "\n")
 
+      {:view_image, id, path} ->
+        content = LoopyardRunner.Acp.Image.content(path, t.opts.cwd)
+        IO.write(:stdio, JSON.encode!(Translate.user_result(id, content, false)) <> "\n")
+
       {:agent, m} ->
         Port.command(port, JSON.encode!(m) <> "\n")
 

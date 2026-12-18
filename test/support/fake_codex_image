@@ -1,0 +1,12 @@
+#!/bin/sh
+# codex-acp 2.16.1 sends view_image as one completed read with a resource link.
+read -r init || exit 1
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read -r session || exit 1
+echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"images"}}'
+read -r prompt || exit 1
+for file in "$@"; do
+  printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"images","update":{"sessionUpdate":"tool_call","toolCallId":"shot-%s","name":"view_image","kind":"read","status":"completed","title":"View Image %s","locations":[{"path":"%s"}],"rawInput":{"path":"%s"},"content":[{"type":"content","content":{"type":"resource_link","name":"%s","uri":"%s"}}]}}}\n' "$file" "$file" "$file" "$file" "$file" "$file"
+done
+echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+cat >/dev/null

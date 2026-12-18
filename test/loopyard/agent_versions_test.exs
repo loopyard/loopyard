@@ -70,7 +70,7 @@ defmodule Loopyard.AgentVersionsTest do
           %{"type" => "system", "subtype" => "init", "agent_version" => "2.16.0"}
         ] do
       {_reader, ops} =
-        Loopyard.Claude.Reader.read(%Loopyard.Claude.Reader{}, %{"k" => "out", "m" => m})
+        Loopyard.Inference.Reader.read(%Loopyard.Inference.Reader{}, %{"k" => "out", "m" => m})
 
       assert Enum.any?(ops, &match?({:version, _}, &1))
     end

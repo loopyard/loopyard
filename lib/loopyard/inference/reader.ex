@@ -1,10 +1,10 @@
-defmodule Loopyard.Claude.Reader do
+defmodule Loopyard.Inference.Reader do
   @moduledoc """
   Reads an agent's record (`Loopyard.Agents.Log`) one entry at a time and says
   what each entry means: changes to the conversation on screen, and facts the
   agent's server acts on.
 
-  This is the only place that understands what Claude Code prints. It is a
+  Claude Code and the ACP bridge both emit these events. This is a
   pure fold: the same entries always give the same result, so the conversation
   can be rebuilt from the record at any time, and a better reading here applies
   to everything already recorded.
@@ -26,7 +26,10 @@ defmodule Loopyard.Claude.Reader do
     * `{:api_error, kind}` — the API refused the turn (`"rate_limit"`, …)
   """
 
-  defstruct blocks: %{},
+  defstruct incarnation: nil,
+            harness: nil,
+            capabilities: %{},
+            blocks: %{},
             live: %{},
             running: %{},
             asks: MapSet.new(),
@@ -151,7 +154,7 @@ defmodule Loopyard.Claude.Reader do
   # answer, an interrupt, Loopyard's own asides) meant something only to it.
   defp grounded(r) do
     back = for {_x, {back, m}} <- r.flying, pair <- owed(back, m), into: %{}, do: pair
-    %{r | flying: %{}, input: 0, pending: Map.merge(r.pending, back)}
+    %{r | capabilities: %{}, flying: %{}, input: 0, pending: Map.merge(r.pending, back)}
   end
 
   @doc "Several messages from the person as the one message Claude is given."
@@ -327,17 +330,19 @@ defmodule Loopyard.Claude.Reader do
 
   defp sent(r, m, entry), do: {fly(r, entry, nil, m), []}
 
-  defp ly("drain"), do: "Asked Claude for a note of where it is, before moving."
-  defp ly("continue"), do: "Asked Claude to continue."
-  defp ly("resume"), do: "The limit reset. Asked Claude to go on."
-  defp ly("rebuild"), do: "Gave Claude the record of this conversation to continue from."
-  defp ly("rewound"), do: "Told Claude about the rewind, and what was changed after it."
-  defp ly("health"), do: "Told Claude how its machine and account are doing."
+  defp ly("drain"), do: "Asked the agent for a note of where it is, before moving."
+  defp ly("continue"), do: "Asked the agent to continue."
+  defp ly("resume"), do: "The limit reset. Asked the agent to go on."
+  defp ly("rebuild"), do: "Gave the agent the record of this conversation to continue from."
+  defp ly("rewound"), do: "Told the agent about the rewind, and what was changed after it."
+  defp ly("health"), do: "Told the agent how its machine and account are doing."
   defp ly(_), do: "Loopyard sent a message."
 
   # --- what Claude printed ---
 
   defp out(r, %{"type" => "system", "subtype" => "init"} = m) do
+    r = if is_map(m["capabilities"]), do: %{r | capabilities: m["capabilities"]}, else: r
+
     {r,
      for(
        {key, value} <- [
@@ -362,6 +367,8 @@ defmodule Loopyard.Claude.Reader do
        when is_binary(tool) do
     fields = %{
       id: task,
+      incarnation: r.incarnation,
+      cancel: m["cancel"] == true,
       description: m["description"],
       type: m["subagent_type"],
       prompt: m["prompt"],
@@ -393,9 +400,21 @@ defmodule Loopyard.Claude.Reader do
          "type" => "system",
          "subtype" => "task_updated",
          "task_id" => task,
-         "patch" => %{"status" => status}
-       }),
-       do: task_op(r, task, %{status: status})
+         "patch" => patch
+       })
+       when is_map(patch) do
+    fields =
+      for key <- [:status, :prompt, :description],
+          value = patch[Atom.to_string(key)],
+          is_binary(value),
+          into: %{},
+          do: {key, value}
+
+    fields =
+      if is_boolean(patch["cancel"]), do: Map.put(fields, :cancel, patch["cancel"]), else: fields
+
+    task_op(r, task, fields)
+  end
 
   defp out(r, %{"type" => "system", "subtype" => "task_notification", "task_id" => task} = m),
     do:
@@ -591,7 +610,7 @@ defmodule Loopyard.Claude.Reader do
        }) do
     # A message to its own sub-agent is not a question for anyone: the
     # agent's server answers it, and no card is made.
-    if Loopyard.Claude.own?(request), do: {r, []}, else: asked(r, rid, request)
+    if Loopyard.Inference.Protocol.own?(request), do: {r, []}, else: asked(r, rid, request)
   end
 
   defp out(r, %{"type" => "control_request", "request_id" => rid}), do: {r, [{:unsupported, rid}]}
@@ -602,13 +621,20 @@ defmodule Loopyard.Claude.Reader do
 
   # A refusal's words and what still holds are beside its subtype, not in a
   # `response` of their own.
-  defp out(r, %{"type" => "control_response", "response" => %{"request_id" => rid} = response}),
-    do:
-      {r,
-       [
-         {:response, rid, response["subtype"],
-          response["response"] || Map.drop(response, ["request_id", "subtype"])}
-       ]}
+  defp out(r, %{"type" => "control_response", "response" => %{"request_id" => rid} = response}) do
+    r =
+      case response["response"] do
+        %{"models" => models} when is_list(models) -> put_in(r.capabilities["models"], models)
+        %{"applied" => %{"effort" => effort}} -> put_in(r.capabilities["effort"], effort)
+        _ -> r
+      end
+
+    {r,
+     [
+       {:response, rid, response["subtype"],
+        response["response"] || Map.drop(response, ["request_id", "subtype"])}
+     ]}
+  end
 
   defp out(r, _other), do: {r, []}
 
@@ -644,6 +670,13 @@ defmodule Loopyard.Claude.Reader do
           }
       end
 
+    parent = request["parent_tool_use_id"]
+
+    task =
+      if parent,
+        do: Enum.find_value(r.open, fn {_, task} -> task.tool == parent && task.description end)
+
+    item = Map.merge(item, %{parent: parent, harness: r.harness || "The agent", task_name: task})
     {%{r | asks: MapSet.put(r.asks, rid)}, [{:put, item}, {:ask, rid}]}
   end
 
@@ -667,15 +700,17 @@ defmodule Loopyard.Claude.Reader do
   defp block(
          r,
          %{"type" => "tool_use", "id" => tool, "name" => name} = block,
-         _mid,
+         mid,
          _index,
          parent
        ) do
+    {name, input} = tool_display(mid, name, block["input"] || %{})
+
     item = %{
       id: "t:" <> tool,
       kind: :tool,
       name: name,
-      input: block["input"] || %{},
+      input: input,
       status: :running,
       output: nil,
       images: [],
@@ -688,6 +723,25 @@ defmodule Loopyard.Claude.Reader do
   end
 
   defp block(r, _block, _mid, _index, _parent), do: {r, []}
+
+  # Codex reports MCP calls as execute steps with the title in both fields.
+  # Normalize on replay too, without reclassifying a shell command with a title.
+  defp tool_display(
+         "acp-tool-" <> _,
+         "Bash",
+         %{"command" => title, "description" => title} = input
+       )
+       when is_binary(title) do
+    case Regex.run(~r/\A([a-zA-Z0-9_-]+): ([a-zA-Z0-9_-]+)\z/, title) do
+      [_, server, tool] ->
+        {"mcp__#{server}__#{tool}", Map.drop(input, ["command", "description"])}
+
+      _ ->
+        {"Bash", input}
+    end
+  end
+
+  defp tool_display(_, name, input), do: {name, input}
 
   # The id of the item a finished text block replaces: the streamed one at the
   # same index, or, should the indexes ever disagree, the streamed one of the
@@ -849,7 +903,7 @@ defmodule Loopyard.Claude.Reader do
   end
 
   defp limit_text(_, _),
-    do: "Claude's limit is reached. Pick another model or account to go on now."
+    do: "The account reached its limit. Pick another model or account to go on now."
 
   defp error_text(m) do
     case m["result"] do
@@ -863,7 +917,7 @@ defmodule Loopyard.Claude.Reader do
   defp note(r, %{"e" => "starting"} = entry) do
     {r, ops} = close_tasks(r)
     r = if entry["resume"] == false, do: %{r | cost: 0, totals: []}, else: r
-    {%{grounded(r) | proc: :starting}, ops}
+    {%{grounded(r) | incarnation: entry["i"], harness: entry["harness"], proc: :starting}, ops}
   end
 
   defp note(r, %{"e" => "started"} = entry) do
@@ -896,7 +950,7 @@ defmodule Loopyard.Claude.Reader do
              note_item(
                "n:#{entry["n"]}",
                :error,
-               "Claude stopped unexpectedly (exit #{entry["status"]}).",
+               "The agent stopped unexpectedly (exit #{entry["status"]}).",
                blank(entry["tail"]),
                entry
              )}
@@ -915,7 +969,7 @@ defmodule Loopyard.Claude.Reader do
          note_item(
            "n:#{entry["n"]}",
            :info,
-           "Claude was no longer running on the machine. The next message starts it again.",
+           "The agent was no longer running on the machine. The next message starts it again.",
            nil,
            entry
          )}
@@ -959,7 +1013,7 @@ defmodule Loopyard.Claude.Reader do
     why =
       if (entry["why"] || "") =~ ~r/rate limit|429/i,
         do: "its limit is reached",
-        else: "Claude would not change to it"
+        else: "the agent could not switch to it"
 
     item =
       note_item("n:#{entry["n"]}", :error, nil, nil, entry)
