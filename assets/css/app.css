@@ -336,10 +336,11 @@ html.rail-folded [data-shell-sidebar] {
 html.app [data-resize] { display: none !important; }
 html.resizing, html.resizing * { cursor: col-resize !important; user-select: none; }
 html.resizing [data-shell-sidebar], html.resizing [data-side] { transition: none !important; }
-/* The app's wide window draws a column that is a page of its own
- * (`data-shell-pane`) in the platform's split: this copy of it goes. */
-html.shell-panes [data-shell-sidebar][data-shell-pane],
-html.shell-panes [data-shell-inspector][data-shell-pane] { display: none !important; }
+/* The app owns these columns in a split and in a phone's drawer.
+ * An iPhone stays compact even when landscape crosses the browser's
+ * tablet breakpoint. Keep the standalone drawer page itself visible. */
+html:is(.shell-panes, .shell-native) [data-shell-sidebar][data-shell-pane],
+html:is(.shell-panes, .shell-native) [data-shell-inspector][data-shell-pane] { display: none !important; }
 /* And the page in that column: clear, so the window's own sidebar material
  * shows through it, the column its whole width, under the toolbar. */
 html.shell-pane-sidebar,

@@ -20,7 +20,7 @@ defmodule Loopyard.Folders do
   def suggest(typed) when is_binary(typed) do
     home = System.user_home() || "/"
     typed = if String.trim(typed) == "", do: "~/", else: String.trim(typed)
-    full = Loopyard.Claude.expand(typed, home)
+    full = Loopyard.Inference.Context.expand(typed, home)
 
     {dir, prefix} =
       if String.ends_with?(full, "/") or File.dir?(full),
@@ -87,7 +87,7 @@ defmodule Loopyard.Folders do
         |> suggest()
         |> Enum.filter(fn shown ->
           shown
-          |> Loopyard.Claude.expand(System.user_home() || "/")
+          |> Loopyard.Inference.Context.expand(System.user_home() || "/")
           |> real(roots)
           |> on_the_way?(roots)
         end)

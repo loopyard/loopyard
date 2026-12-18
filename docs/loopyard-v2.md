@@ -211,14 +211,13 @@ Claude process is given.
   under the home (`--home`, default `~/.loopyard2`, mode 0700), cached in memory.
   No database.
 - `lib/loopyard/agents/log.ex`: each agent's record, `agents/<id>/log.jsonl`,
-  appended and never rewritten. Every line Claude printed, every line Loopyard
+  appended and never rewritten. Every recorded harness event, every line Loopyard
   wrote to it, and what Loopyard did (started, stopped, moved).
 - `lib/loopyard/artifacts.ex`: images and PDFs in the stream are moved out to
   `agents/<id>/artifacts/<sha256>.<ext>` and served only by agent and hash.
-- `lib/loopyard/claude/reader.ex`: the only code that understands what Claude
-  prints. A pure fold from record entries to changes in the conversation
-  (`lib/loopyard/transcript.ex`). Tested against captures of the real CLI in
-  `test/fixtures/claude/`.
+- `lib/loopyard/inference/reader.ex` folds recorded harness events into changes
+  to the conversation (`lib/loopyard/transcript.ex`). Tests replay captures
+  from `test/fixtures/claude/` and `runner/test/fixtures/acp/`.
 - `lib/loopyard/agents/server.ex`: one GenServer per agent. It can die at any
   time: on the way back it reads the record and asks the runner to resume from
   the last stored line.
@@ -228,8 +227,8 @@ Claude process is given.
   that serves images.
 
 **An agent's life.** Nothing runs until the first message. Then the mothership
-asks the agent's machine to start `claude` in the agent's folder with the
-account's token, sends `initialize`, and waits for the process to print a line.
+asks the selected launcher to start the harness in the working folder with
+the account’s credentials, sends `initialize`, and waits for the process to print a line.
 Only then is anything the person wrote handed over, so a process that dies on
 the way up takes nothing with it. Each message is written to the record before
 it is sent. A message written while no process is up, or while the machine is
@@ -512,7 +511,7 @@ told which commands the move stopped and to start them again if still needed.
 API prices. Measured on real records: it carries on through a resume, onto
 another account too, and starts from nothing with a new session. So a turn's
 own cost is the step up from the total before it, counted against the account
-the process was started on (`Loopyard.Claude.Reader`). On a subscription
+the process was started on (`Loopyard.Inference.Reader`). On a subscription
 nothing is billed per turn; the figure is the one measure of use that compares
 across models, agents and accounts, and the fleet page says so. How much of an
 account's limit is left is never worked out from it: that comes only from what
@@ -1076,6 +1075,35 @@ version newer than the failing one arrives; the person can pin and unpin on
 a machine's page. Claude at a pinned version runs from its updater's own
 `~/.local/share/claude/versions` or, when that has let it go, a copy
 fetched from Anthropic's release server and checked against its checksum.
+
+### Composing inference sessions
+
+Register a harness in `Loopyard.Inference.Providers` with its account kind,
+launcher, initial model choices, rewind policy and optional features.
+Implement `Loopyard.Inference.Launcher` to build a runner specification and
+identify the installed version. A new credential format also needs sign-in
+and provisioning. An adapter with a different wire format translates it
+at the runner boundary. Claude takes the common stream directly. Codex
+uses `LoopyardRunner.Acp.Translate`. Both use `Inference.Context` for
+workspace instructions and `Inference.Protocol` for messages and controls.
+
+`Inference.Session` selects controls from the registration, live options,
+current model and handoff state. The chat, model sheet and task page take
+the same snapshot. A browser submits the generation it rendered. The server
+checks it against the current process, account, model and available controls.
+Proposals have individual generations. The record scopes CLI request IDs to
+the process and the runner receives the original ID. Reconnecting to a
+surviving process restores pending requests and negotiated options.
+
+Codex plans update the checklist. A running ACP child session starts a task
+with a private text and tool stream. Reusing the child session for another
+turn creates a new task. The task page links to the child's question or
+approval in the main chat. Stop appears only while the adapter advertises
+cancellation for that child. ACP form questions accept text and string
+choices. Secret and unsupported forms are cancelled. Codex follow-ups stay
+in the durable queue while the parent is busy. Claude can accept steering
+mid-turn and report background commands. Historical tasks remain readable
+after a switch. See `plans/inference-composition.md` for verification scope.
 
 ## The native app
 

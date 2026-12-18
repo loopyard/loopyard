@@ -60,6 +60,20 @@ defmodule LoopyardWeb.ActionsTest do
     refute Agents.status(Agents.get(agent.id)).waiting
   end
 
+  test "a browser cannot approve a different proposal that reused a ref", %{conn: conn} = ctx do
+    {agent, view} = running(conn, ctx)
+    request = %{"kind" => "do", "action" => "rename", "value" => "Design"}
+    propose(agent, "again", request)
+    eventually(fn -> has_element?(view, "#proposal-again") end)
+    [%{generation: generation}] = Agents.summary(agent.id).proposals
+    view |> element(~s(#proposal-again button[phx-value-answer="no"])) |> render_click()
+    propose(agent, "again", %{request | "value" => "Release"})
+    eventually(fn -> has_element?(view, "#proposal-again", "Release") end)
+    assert {:error, _} = Agents.decide(agent.id, "again", true, nil, generation)
+    assert Agents.get(agent.id).name == "Bugs"
+    assert [%{ref: "again"}] = Agents.summary(agent.id).proposals
+  end
+
   test "declined, nothing changes", %{conn: conn} = ctx do
     {agent, view} = running(conn, ctx)
     propose(agent, "r2", %{"kind" => "do", "action" => "effort", "value" => "high"})

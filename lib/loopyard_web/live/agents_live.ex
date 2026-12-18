@@ -6,32 +6,11 @@ defmodule LoopyardWeb.AgentsLive do
 
   alias Loopyard.{Accounts, Agents, Fleet, Folders, Machines}
 
-  # The models offered when no agent on the account has yet asked Claude for
-  # its own list. Named with their versions, which is what they are today:
-  # once any agent on the account is up, Claude's list replaces this.
-  @models [
-    %{value: "opus", title: "Opus 5.5", line: "Best for everyday, complex tasks"},
-    %{value: "sonnet", title: "Sonnet 5.5", line: "Efficient for routine tasks"},
-    %{
-      value: "claude-fable-5-2[1m]",
-      title: "Fable 5.2",
-      line: "Most capable, for the hardest and longest tasks"
-    },
-    %{value: "haiku", title: "Haiku 5.5", line: "Fastest for quick answers"}
-  ]
+  @doc "The default agent's initial models."
+  def models, do: models(nil)
 
-  # The same for a Codex account, before Codex has listed its own.
-  @codex_models [
-    %{value: "gpt-6.3-astra", title: "GPT-6.3 Astra", line: "Most capable, for complex work"},
-    %{value: "gpt-6.2-sol", title: "GPT-6.2 Sol", line: "Fast, for everyday coding"}
-  ]
-
-  @doc "The models offered before Claude has listed its own."
-  def models, do: @models
-
-  @doc "The models offered before an account's agent has listed its own."
-  def models(account),
-    do: if(Accounts.codex?(account), do: @codex_models, else: @models)
+  @doc "Initial choices before the harness reports its model list."
+  def models(account), do: Loopyard.Inference.Providers.for_account(account).models
 
   @impl true
   def mount(_params, _session, socket) do
@@ -168,7 +147,7 @@ defmodule LoopyardWeb.AgentsLive do
         %{mode: :far}
 
       String.starts_with?(typed, ["~", "/"]) ->
-        full = typed |> Loopyard.Claude.expand(home()) |> Path.expand()
+        full = typed |> Loopyard.Inference.Context.expand(home()) |> Path.expand()
 
         # As any autocomplete: what is typed after the last / narrows the
         # folders beside it, those that start with it first; a folder's own
@@ -463,7 +442,7 @@ defmodule LoopyardWeb.AgentsLive do
           <%!-- Where first (the machine, then the folder on it), then who
           thinks, then whose subscription pays: each account with its week as
           a bar, as every list of accounts shows it. --%>
-          <.step n={1} label="Where" hint="The machine Claude runs on, and the folder it works in.">
+          <.step n={1} label="Where" hint="Choose a machine and a working folder.">
             <.pick
               label="Machine"
               name="agent[machine_id]"
@@ -479,7 +458,7 @@ defmodule LoopyardWeb.AgentsLive do
               />
             </div>
           </.step>
-          <.step n={2} label="Model" hint="Which Claude does the work. It can be changed later.">
+          <.step n={2} label="Model" hint="Choose a model. You can change it later.">
             <.pick label="Model" name="agent[model]" value={@form["model"]} options={@models} />
           </.step>
           <.step n={3} label="Account" hint="The subscription it runs on. It can be moved later.">

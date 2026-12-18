@@ -166,7 +166,9 @@ defmodule LoopyardRunner.MCP do
   end
 
   defp loop(ask, agent, waiting \\ []) do
-    case IO.binread(:stdio, :line) do
+    # The packed CLI uses Unicode stdio. Binary reads request Latin-1 and
+    # can end the transport on a single non-Latin character in a tool call.
+    case IO.read(:stdio, :line) do
       line when is_binary(line) ->
         case decode(line) do
           # A proposal waits for the person: in a process of its own, so
@@ -198,7 +200,7 @@ defmodule LoopyardRunner.MCP do
 
   defp reply(message, ask, agent) do
     with reply when reply != nil <- handle(message, &ask.({&1, agent})) do
-      IO.binwrite(:stdio, JSON.encode!(reply) <> "\n")
+      IO.write(:stdio, JSON.encode!(reply) <> "\n")
     end
   end
 

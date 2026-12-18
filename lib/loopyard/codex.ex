@@ -12,9 +12,12 @@ defmodule Loopyard.Codex do
   keeps fresh.
   """
 
-  alias Loopyard.{Agent, Claude}
+  @behaviour Loopyard.Inference.Launcher
+
+  alias Loopyard.{Agent, Inference.Context}
 
   @agent "codex-acp"
+  @image_instruction "call view_image on that file. Loopyard shows it inline in chat. Do not embed local file paths in Markdown."
 
   @doc "The program each machine runs for a Codex agent."
   def agent_program, do: @agent
@@ -30,7 +33,7 @@ defmodule Loopyard.Codex do
       when is_binary(credential) do
     with %{"command" => command, "args" => args} <- acp do
       mcp = mcp_servers(tools)
-      cwd = Claude.expand(agent.folder, home)
+      cwd = Context.expand(agent.folder, home)
 
       flags =
         ["--cwd", cwd, "--codex-account", agent.account_id] ++
@@ -39,7 +42,7 @@ defmodule Loopyard.Codex do
           opt("--model", agent.model) ++
           opt("--effort", agent.effort) ++
           if(mcp == [], do: [], else: ["--mcp", Jason.encode!(mcp)]) ++
-          ["--brief", Claude.brief(mcp != [], files)]
+          ["--brief", Context.brief(mcp != [], files, @image_instruction)]
 
       %{
         cmd: command,
@@ -83,4 +86,18 @@ defmodule Loopyard.Codex do
   end
 
   defp mcp_servers(_), do: []
+
+  @impl true
+  def launch(agent, token, facts, tools, files, version) do
+    start_spec(agent, token, facts["home"], facts["acp"], tools, files, version) ||
+      {:error, "This machine's Loopyard is too old to run Codex. Run its install line again."}
+  end
+
+  @impl true
+  def current_version(facts) do
+    case Map.keys(get_in(facts, ["acp", "versions", "codex-acp"]) || %{}) do
+      [] -> nil
+      vs -> Enum.max(vs, &(LoopyardRunner.Tools.compare(&1, &2) != :lt))
+    end
+  end
 end

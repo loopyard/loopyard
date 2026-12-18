@@ -13,7 +13,7 @@ defmodule LoopyardWeb.TaskLive do
 
   import LoopyardWeb.Chat
 
-  alias Loopyard.{Agents, Claude.Reader}
+  alias Loopyard.{Agents, Inference.Reader}
 
   @peek_ms 2_000
 
@@ -31,13 +31,21 @@ defmodule LoopyardWeb.TaskLive do
 
       {:ok,
        socket
-       |> assign(id: id, base: base, token: token, tool: tool, agent: view.agent, output: nil)
+       |> assign(
+         id: id,
+         base: base,
+         token: token,
+         tool: tool,
+         agent: view.agent,
+         session: view.session,
+         output: nil
+       )
        |> assign(timer: nil, app: LoopyardWeb.Shell.app?(socket))
        # The app shows a picture itself; a browser opens the picture file.
        |> assign(pictures: if(LoopyardWeb.Shell.app?(socket), do: "preview"))
        |> head(view.head)
        |> stream_configure(:items, dom_id: &dom_id/1)
-       |> stream(:items, Enum.map(view.items, &flat/1))}
+       |> stream(:items, Enum.map(view.items, &flat(&1, token)))}
     else
       _ ->
         {:ok,
@@ -67,7 +75,7 @@ defmodule LoopyardWeb.TaskLive do
   end
 
   # On its own page a sub-agent's work is not set in under anything.
-  defp flat(item), do: Map.put(item, :parent, nil)
+  defp flat(item, token), do: Map.merge(item, %{parent: nil, answer_in_chat: is_nil(token)})
 
   @impl true
   def handle_info({:agent_items, _id, items}, socket) do
@@ -86,7 +94,7 @@ defmodule LoopyardWeb.TaskLive do
 
        item, socket ->
          if Reader.part_of?(item, tool, head.task),
-           do: stream_insert(socket, :items, flat(item)),
+           do: stream_insert(socket, :items, flat(item, socket.assigns.token)),
            else: socket
      end)}
   end
@@ -97,7 +105,7 @@ defmodule LoopyardWeb.TaskLive do
 
     case Agents.get(id) do
       %{archived: false} = agent when token == nil ->
-        {:noreply, assign(socket, agent: agent)}
+        {:noreply, assign(socket, agent: agent, session: Agents.summary(id).session)}
 
       _ when token == nil ->
         {:noreply, LoopyardWeb.Shell.done(socket)}
@@ -117,7 +125,8 @@ defmodule LoopyardWeb.TaskLive do
     if socket.assigns.timer, do: Process.cancel_timer(socket.assigns.timer)
 
     timer =
-      if is_binary(head.task[:output_file]) do
+      if :background in socket.assigns.session.features and is_binary(head.task[:output_file]) and
+           head.task[:incarnation] == socket.assigns.agent.incarnation do
         Agents.peek(id, tool)
         if going?(head), do: Process.send_after(self(), :peek, @peek_ms)
       end
@@ -136,6 +145,31 @@ defmodule LoopyardWeb.TaskLive do
   def handle_info(_other, socket), do: {:noreply, socket}
 
   defp going?(%{task: %{status: status}}), do: status in ["running", "pending"]
+
+  # Watch links share the task renderer. Only the signed-in owner's view
+  # mounts a component that can receive an event.
+  defmodule StopTask do
+    use Phoenix.LiveComponent
+    import LoopyardWeb.UI, only: [button: 1]
+
+    @impl true
+    def render(assigns) do
+      ~H"""
+      <div id={@id}>
+        <.button phx-click="stop_task" phx-target={@myself} phx-value-generation={@generation}>Stop task</.button>
+        <p :if={assigns[:error]} role="alert" class="pt-near text-meta">{@error}</p>
+      </div>
+      """
+    end
+
+    @impl true
+    def handle_event("stop_task", %{"generation" => generation}, socket) do
+      case Loopyard.Agents.stop_task(socket.assigns.agent_id, socket.assigns.tool, generation) do
+        :ok -> {:noreply, socket}
+        {:error, why} -> {:noreply, assign(socket, error: why)}
+      end
+    end
+  end
 
   # Colour and cursor codes mean nothing on a page.
   defp plain(text), do: String.replace(text, ~r/\e\[[0-9;?]*[A-Za-z]/, "")
@@ -229,6 +263,21 @@ defmodule LoopyardWeb.TaskLive do
         <% {label, tone} = task_words(@head.task) %>
         <.state label={label} tone={tone} />
       </:status>
+      <.section
+        :if={
+          is_nil(@token) and @head.task[:cancel] == true and going?(@head) and
+            :cancel_task in @session.features and @head.task[:incarnation] == @agent.incarnation
+        }
+        gutter
+      >
+        <.live_component
+          module={StopTask}
+          id="stop-task"
+          agent_id={@id}
+          tool={@tool}
+          generation={@session.token}
+        />
+      </.section>
       <.section :if={@head.task.agent} gutter label="Asked">
         <p class="whitespace-pre-wrap break-words text-body">{asked(@head)}</p>
       </.section>
@@ -237,17 +286,17 @@ defmodule LoopyardWeb.TaskLive do
       <.section :if={@token == nil and !@head.task.agent} gutter label="Where it runs">
         <.facts facts={where(@agent, @head)} />
       </.section>
-      <.section gutter label={if @head.task.agent, do: "What it did", else: "Claude's checks on it"}>
+      <.section gutter label={if @head.task.agent, do: "What it did", else: "Checks on it"}>
         <.items
           id="items"
           items={@streams.items}
           base={@base}
-          watching={@token != nil}
+          watching={true}
           pictures={@pictures}
         >
           {if @head.task.agent,
             do: "Nothing yet.",
-            else: "Claude has not looked at it since it started."}
+            else: "The agent has not looked at it since it started."}
         </.items>
       </.section>
       <%!-- The command and what it printed, last: what grows is at the end,
@@ -260,17 +309,17 @@ defmodule LoopyardWeb.TaskLive do
       </.section>
       <%!-- A sub-agent ends with its own last words, already above. --%>
       <.section
-        :if={!@head.task.agent and is_binary(@head.task[:summary])}
+        :if={(!@head.task.agent or @head.task.status == "failed") and is_binary(@head.task[:summary])}
         gutter
         label="How it ended"
       >
         <p class="whitespace-pre-wrap break-words text-body">{@head.task.summary}</p>
       </.section>
-      <.section :if={@head.output not in [nil, ""]} gutter label="Claude was told">
+      <.section :if={@head.output not in [nil, ""]} gutter label="Reported back">
         <%!-- A sub-agent's hand-back repeats its last words inside the harness's own wrapping. --%>
         <details :if={@head.task.agent} class={["text-meta", quiet_class()]}>
           <summary class="focus-ring inline-flex min-h-11 cursor-pointer items-center">
-            The hand-back, as Claude received it
+            What the parent agent received
           </summary>
           <p class="whitespace-pre-wrap break-words pb-near">{@head.output}</p>
         </details>

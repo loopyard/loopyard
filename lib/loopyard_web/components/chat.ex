@@ -306,13 +306,20 @@ defmodule LoopyardWeb.Chat do
       when kind in [:question, :permission] do
     ~H"""
     <div class={ask_class()}>
-      <p class={["placard", tone_class(:ask)]}>Waiting for its owner</p>
+      <p class={["placard", tone_class(:ask)]}>
+        {if @item[:answer_in_chat], do: "Waiting on you", else: "Waiting for its owner"}
+      </p>
       <p :for={question <- @item[:questions] || []} class="pt-minor text-body">
         {question["question"]}
       </p>
       <p :if={@item.kind == :permission} class="pt-minor text-body">
-        Claude wants to use {@item.tool}<span :if={@item.description}>: {@item.description}</span>
+        {@item[:harness] || "The agent"} wants to use {@item.tool}<span :if={@item.description}>: {@item.description}</span>
       </p>
+      <.link
+        :if={@item[:answer_in_chat]}
+        navigate={@base <> "?at=" <> String.replace_prefix(dom_id(@item),"i-","")}
+        class={button_class()}
+      >Answer in chat</.link>
     </div>
     """
   end
@@ -372,7 +379,7 @@ defmodule LoopyardWeb.Chat do
           Pick an answer or type one first.
         </p>
         <p :if={!@item[:blank] and length(@item.questions) > 1} class={["text-meta", quiet_class()]}>
-          Any you leave blank are left to Claude.
+          Any you leave blank are left to the agent.
         </p>
       </div>
     </form>
@@ -398,7 +405,9 @@ defmodule LoopyardWeb.Chat do
       class={if(@item.status == :open, do: ask_class(), else: ["rounded-xl p-mid", surface_class()])}
       data-handoff
     >
-      <p class="text-body font-semibold">Claude wants to send a message to another agent</p>
+      <p class="text-body font-semibold">
+        {@item[:harness] || "The agent"} wants to send a message to another agent
+      </p>
       <%!-- Whom: the name the other Claude session goes by on this computer. --%>
       <p :if={@item.status != :open or @watching} class="pt-minor text-body">
         <span class={quiet_class()}>To</span>
@@ -471,7 +480,7 @@ defmodule LoopyardWeb.Chat do
       if(@item.status == :open, do: ask_class(), else: ["rounded-xl p-mid", surface_class()])
     }>
       <p class="text-body">
-        <span class="font-semibold">Claude wants to use {@item.tool}</span><span :if={
+        <span class="font-semibold">{@item[:harness] || "The agent"} wants to use {@item.tool}</span><span :if={
           @item.description
         }>: {@item.description}</span>
       </p>
@@ -641,14 +650,15 @@ defmodule LoopyardWeb.Chat do
       (`window`). In a browser it is a link to the picture file: the
       browser shows an image as it shows any, and Back is back. No viewer
       of our own. --%>
-      <div
+      <.picture
         :for={image <- @images}
         :if={@shell == "preview"}
         id={"#{@id}-#{image.sha}"}
-        class={["block rounded-lg", @grid && "aspect-square"]}
-      >
-        <.picture image={image} base={@base} grid={@grid} full />
-      </div>
+        image={image}
+        base={@base}
+        grid={@grid}
+        full
+      />
       <.link
         :for={image <- @images}
         :if={@shell == "window"}
@@ -673,6 +683,7 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
+  attr :id, :string, default: nil
   attr :image, :map, required: true
   attr :base, :string, required: true
   attr :grid, :boolean, default: false
@@ -680,7 +691,7 @@ defmodule LoopyardWeb.Chat do
 
   defp picture(assigns) do
     url = "#{assigns.base}/artifacts/#{assigns.image.sha}"
-    sizes = Hyperkit.Images.srcset(url)
+    sizes = Hyperkit.Images.srcset(url, [160, 480, 960])
 
     # Offered whole as well, as wide as it is, for the app's viewer to load
     # when the picture is opened (the largest size offered).
@@ -695,9 +706,10 @@ defmodule LoopyardWeb.Chat do
 
     ~H"""
     <img
-      src={"#{@url}?w=960"}
+      src={"#{@url}?w=#{if @grid, do: 480, else: 960}"}
+      id={@id}
       srcset={@srcset}
-      sizes={if @grid, do: "8rem", else: "(max-width: 767px) 100vw, 28rem"}
+      sizes={picture_sizes(@grid, @image.size)}
       alt="Image from the conversation"
       width={@image.size && elem(@image.size, 0)}
       height={@image.size && elem(@image.size, 1)}
@@ -710,6 +722,7 @@ defmodule LoopyardWeb.Chat do
           # are not picked up as text to select.
           "select-none rounded-lg ring-1 ring-black/10 dark:ring-white/10",
           cond do
+            @grid and @full -> "block aspect-square h-auto w-full object-cover"
             @grid -> "h-full w-full object-cover"
             @image.size -> "h-auto max-w-full"
             true -> "max-h-80 w-auto max-w-full"
@@ -718,6 +731,21 @@ defmodule LoopyardWeb.Chat do
       }
     />
     """
+  end
+
+  # Quick Look reads the largest srcset entry. Keep the inline slot within
+  # 960 physical pixels on Retina displays, including a 3x phone. Match the
+  # height limit in room/1 so tall screenshots can use a smaller copy.
+  defp picture_sizes(true, _), do: "8rem"
+
+  defp picture_sizes(false, size) do
+    limit =
+      case size do
+        {w, h} -> ", calc(20rem * #{w} / #{h})"
+        _ -> ""
+      end
+
+    "(min-resolution: 3dppx) min(100vw, 320px#{limit}), min(100vw, 28rem, 480px#{limit})"
   end
 
   # The room a lone picture takes before it has loaded, so the conversation
