@@ -34,6 +34,30 @@ defmodule LoopyardRunner.AcpTest do
   defp to_loopyard(out), do: for({:loopyard, m} <- out, do: m)
   defp to_agent(out), do: for({:agent, m} <- out, do: m)
 
+  test "a completed generation keeps the prompt and one verified image" do
+    data = Base.encode64(<<137, "PNG\r\n", 26, "\n", 13::32, "IHDR">>)
+
+    result = %{
+      "rawOutput" => %{"result" => data},
+      "content" => [
+        %{"type" => "content", "content" => %{"type" => "image", "data" => data}}
+      ]
+    }
+
+    assert [%{"text" => "prompt"}, %{"source" => %{"data" => ^data, "media_type" => "image/png"}}] =
+             Acp.Image.generated(result, "prompt")
+
+    assert [%{"type" => "image"}] = Acp.Image.generated(Map.delete(result, "content"), "")
+
+    for value <- ["invalid", Base.encode64("not an image"), nil] do
+      assert "prompt" ==
+               Acp.Image.generated(
+                 %{"rawOutput" => %{"result" => value, "savedPath" => "/tmp/private"}},
+                 "prompt"
+               )
+    end
+  end
+
   test "a completed Codex image view binds its local resource to the read step" do
     path = "/tmp/Inbox and reply.png"
 

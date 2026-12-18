@@ -117,7 +117,7 @@ defmodule LoopyardWeb.CodexPagesTest do
   end
 
   @tag :tmp_dir
-  test "a Codex image view reaches the chat as an agent-scoped artifact",
+  test "Codex viewed and generated images reach chat as agent-scoped artifacts",
        %{conn: conn, tmp_dir: dir} = ctx do
     {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
     on_exit(fn -> Accounts.remove(codex.id) end)
@@ -127,14 +127,19 @@ defmodule LoopyardWeb.CodexPagesTest do
 
     File.write!(Path.join(dir, "shot.png"), bytes)
 
+    generated =
+      Base.decode64!(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+      )
+
+    File.write!(Path.join(dir, "generated.png"), generated)
     install_bridge(ctx, "fake_codex_image")
     agent = agent(ctx, %{"folder" => dir, "account_id" => codex.id})
     {:ok, chat, _} = live(conn, "/agents/#{agent.id}")
     :ok = Agents.send_message(agent.id, "Show me the screenshot")
-    eventually(fn -> has_element?(chat, "[data-pictures] img") end)
-
-    [_, url] =
-      Regex.run(~r|<img src="(/agents/#{agent.id}/artifacts/[0-9a-f]{64})\?w=960"|, render(chat))
+    original = Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
+    url = "/agents/#{agent.id}/artifacts/#{original}"
+    eventually(fn -> has_element?(chat, ~s|[data-pictures] img[src="#{url}?w=480"]|) end)
 
     assert get(conn, url).resp_body == bytes
 
@@ -157,6 +162,10 @@ defmodule LoopyardWeb.CodexPagesTest do
       end
     end
 
+    sha = Base.encode16(:crypto.hash(:sha256, generated), case: :lower)
+    path = "/agents/#{agent.id}/artifacts/#{sha}"
+    eventually(fn -> has_element?(chat, ~s|[data-pictures] img[src^="#{path}"]|) end)
+    assert get(conn, path).resp_body == generated
     refute Jason.encode!(Loopyard.Agents.Log.read(agent.id)) =~ "iVBORw0KGgo"
   end
 

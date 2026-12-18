@@ -533,7 +533,10 @@ defmodule LoopyardRunner.Acp.Translate do
   defp maybe_done(t, id, %{"status" => status}) when status in ["completed", "failed"] do
     case t.tools[id] do
       %{done: false} = tool ->
-        {%{t | tools: Map.put(t.tools, id, %{tool | done: true})}, [completed(id, tool, status)]}
+        # A generation can include megabytes of PNG data twice. Keep only
+        # the completion marker once the result has been emitted.
+        done = %{tool | done: true, raw: %{}, out: []}
+        {%{t | tools: Map.put(t.tools, id, done)}, [completed(id, tool, status)]}
 
       _ ->
         {t, []}
@@ -564,6 +567,15 @@ defmodule LoopyardRunner.Acp.Translate do
   # Never guess a file from incomplete metadata or report silent success.
   defp completed(id, %{raw: %{"name" => "view_image"}}, "completed"),
     do: {:loopyard, user_result(id, "Image preview unavailable.", true)}
+
+  defp completed(
+         id,
+         %{raw: %{"kind" => "other", "title" => "Image generation"} = raw} = tool,
+         "completed"
+       ) do
+    content = LoopyardRunner.Acp.Image.generated(raw, output(tool))
+    {:loopyard, user_result(id, content, false)}
+  end
 
   defp completed(id, tool, status),
     do: {:loopyard, user_result(id, output(tool), status == "failed")}
