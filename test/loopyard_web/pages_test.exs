@@ -1148,7 +1148,7 @@ defmodule LoopyardWeb.PagesTest do
     # A picture alone, not a link: Hyperkit opens it, at the largest size
     # it offers.
     refute has_element?(looks, ~s|#items a[href="#{picture}"]|)
-    assert has_element?(looks, ~s|#items [id$="-#{sha}"] > img[srcset]|)
+    assert has_element?(looks, ~s|#items [data-pictures] > img[id$="-#{sha}"][srcset]|)
 
     for item <- ["share", "browser"] do
       assert has_element?(

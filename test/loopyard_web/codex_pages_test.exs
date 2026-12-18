@@ -123,9 +123,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     on_exit(fn -> Accounts.remove(codex.id) end)
 
     bytes =
-      Base.decode64!(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
-      )
+      File.read!(Path.expand("../../packages/brand/priv/icons/ios/AppIcon-1024.png", __DIR__))
 
     File.write!(Path.join(dir, "shot.png"), bytes)
 
@@ -139,6 +137,26 @@ defmodule LoopyardWeb.CodexPagesTest do
       Regex.run(~r|<img src="(/agents/#{agent.id}/artifacts/[0-9a-f]{64})\?w=960"|, render(chat))
 
     assert get(conn, url).resp_body == bytes
+
+    assert has_element?(
+             chat,
+             ~s|[data-pictures] img[loading="lazy"][decoding="async"][srcset*="?w=480 480w"]|
+           )
+
+    refute render(chat) =~ "data:image/"
+
+    if Hyperkit.Images.driver() do
+      for width <- [160, 480, 960] do
+        response = get(conn, "#{url}?w=#{width}")
+        assert response.status == 200
+        assert Loopyard.Artifacts.size(response.resp_body) == {width, width}
+
+        assert Plug.Conn.get_resp_header(response, "cache-control") == [
+                 "private, max-age=31536000, immutable"
+               ]
+      end
+    end
+
     refute Jason.encode!(Loopyard.Agents.Log.read(agent.id)) =~ "iVBORw0KGgo"
   end
 
