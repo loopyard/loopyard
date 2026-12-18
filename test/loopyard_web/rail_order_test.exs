@@ -19,6 +19,23 @@ defmodule LoopyardWeb.RailOrderTest do
     assert Enum.map(listed, & &1.name) == ~w(asker offline busy)
   end
 
+  test "only a ready agent gets a green check in the sidebar" do
+    import Phoenix.LiveViewTest
+
+    row = fn status ->
+      render_component(&LoopyardWeb.UI.Rail.agent_row/1,
+        agent: %{id: "a", name: "Atlas"},
+        status: status
+      )
+    end
+
+    ready = row.(%{phase: :ready})
+    assert ready =~ "text-brand-moss dark:text-brand-moss-bright"
+    assert ready =~ ~s(fill-opacity="0")
+    refute row.(%{phase: :idle}) =~ "text-brand-moss"
+    refute row.(%{phase: :ready, account_block: "Weekly limit"}) =~ "text-brand-moss"
+  end
+
   test "waiting for a limit ranks below working and ready even on a recently active account" do
     statuses = %{
       "blocked" => %{phase: :ready, account_block: "Weekly limit", at: 900},

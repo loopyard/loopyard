@@ -661,7 +661,7 @@ defmodule LoopyardWeb.UI.Rail do
       title={@label}
       class={[
         "flex h-5 w-5 flex-none",
-        if(@subdued and @tone in [:good, :quiet], do: quiet_class(), else: tone_class(@tone))
+        tone_class(@tone)
       ]}
     >
       <%!-- The tile and its sign are one drawing, so the native app, which
