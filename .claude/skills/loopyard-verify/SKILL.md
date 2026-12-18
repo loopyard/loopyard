@@ -66,7 +66,7 @@ failed on the phone).
 
 An agent's whole life is `~/.loopyard2/agents/<id>/log.jsonl` (find the id by
 `grep -l '"<name>"' ~/.loopyard2/agents/*/agent.json`). Each line is an entry:
-`k` is `out` (from Claude, `m` the stream-json message), `in` (sent to it),
+`k` is `out` (from the harness, `m` the stream-json message), `in` (sent to it),
 `taken`, `note`…, and `t` is when, in ms.
 
 Replay it through the same reader the server uses to see what the screens were
@@ -74,7 +74,7 @@ told at any moment:
 
 ```elixir
 # mix run --no-start /tmp/replay.exs
-alias Loopyard.Claude.Reader
+alias Loopyard.Inference.Reader
 "~/.loopyard2/agents/<id>/log.jsonl" |> Path.expand() |> File.stream!()
 |> Stream.map(&Jason.decode!/1)
 |> Enum.reduce(%Reader{}, fn e, r ->
@@ -96,3 +96,14 @@ Check the rendered opener and the destination together. A link with
 on its first render. A declaration of `popover` ends a sheet flow and
 Hyperkit loads that URL underneath. Test both ends of the link and keep a
 normal way back on a picker that can be restored in the main window.
+
+## Testing a harness switch
+
+Use the isolated fixtures in `test/loopyard_web/codex_pages_test.exs` to
+hold two chats, a task and the model sheet open over a restart and move.
+Check the actual question link and menu with a CSS selector. A wire ID
+prefixed with a raw process ID can contain dots and colons and break both.
+For offline WebKit checks of a captured LiveView fragment, include the
+root layout's UTF-8 charset, viewport and body classes, load the compiled
+stylesheet and let entry transitions finish. Verify live actions with the
+page tests separately.

@@ -72,7 +72,7 @@ defmodule Loopyard.Agents do
   """
   def full_folder(%Agent{folder: folder, machine_id: machine_id}) do
     case Machines.get(machine_id) do
-      %{home: home} when is_binary(home) -> Loopyard.Claude.expand(folder, home)
+      %{home: home} when is_binary(home) -> Loopyard.Inference.Context.expand(folder, home)
       _ -> folder
     end
   end
@@ -153,8 +153,8 @@ defmodule Loopyard.Agents do
   Answer a proposal of its Claude's (`Loopyard.Actions`): approved or
   declined, `by` the id of the person who answered.
   """
-  def decide(id, ref, approved?, by \\ nil) when is_boolean(approved?),
-    do: call(id, {:decide, ref, approved?, by})
+  def decide(id, ref, approved?, by \\ nil, generation \\ nil) when is_boolean(approved?),
+    do: call(id, {:decide, ref, approved?, by, generation})
 
   @doc "Whether routine proposals of its Claude's are made without asking."
   def set_auto_approve(id, on?) when is_boolean(on?), do: call(id, {:auto_approve, on?})
@@ -243,6 +243,8 @@ defmodule Loopyard.Agents do
   @doc "One sub-agent or background command of an agent, by the id of the call that started it, or nil."
   def task(id, tool), do: call(id, {:task, tool})
 
+  def stop_task(id, tool, generation), do: call(id, {:stop_task, tool, generation})
+
   @doc """
   Ask the agent's machine for the end of a background command's output.
   The answer comes to whoever follows the agent, as `{:task_output, tool,
@@ -314,6 +316,9 @@ defmodule Loopyard.Agents do
   def dont_wait(id), do: call(id, :dont_wait)
 
   def set_model(id, model), do: call(id, {:model, clean(model)})
+
+  def change_setting(id, token, key, value) when key in [:model, :effort],
+    do: call(id, {:setting, token, {key, clean(value)}})
 
   @efforts ~w(low medium high xhigh max)
 

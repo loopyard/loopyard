@@ -1,9 +1,9 @@
-defmodule Loopyard.Claude.ReaderTest do
+defmodule Loopyard.Inference.ReaderTest do
   # Against captures of the real CLI (2.1.329), cleaned of anything personal.
   use ExUnit.Case, async: true
 
   alias Loopyard.{Artifacts, Transcript}
-  alias Loopyard.Claude.Reader
+  alias Loopyard.Inference.Reader
 
   @fixtures Path.expand("../fixtures/claude", __DIR__)
 

@@ -1148,7 +1148,7 @@ defmodule LoopyardWeb.PagesTest do
     # A picture alone, not a link: Hyperkit opens it, at the largest size
     # it offers.
     refute has_element?(looks, ~s|#items a[href="#{picture}"]|)
-    assert has_element?(looks, ~s|#items [id$="-#{sha}"] > img[srcset]|)
+    assert has_element?(looks, ~s|#items [data-pictures] > img[id$="-#{sha}"][srcset]|)
 
     for item <- ["share", "browser"] do
       assert has_element?(
@@ -1209,11 +1209,48 @@ defmodule LoopyardWeb.PagesTest do
     assert {[%{kind: :user}, %{kind: :stack} = first, %{kind: :text}, %{kind: :stack} = second],
             stacks, in_stack, last} = Stack.fold(items)
 
-    assert Stack.summary(first) == "Ran 2 commands, edited 1 file"
+    assert Stack.summary(first) == "1 edit failed, ran 2 commands"
     assert Stack.status(first) == :error
     assert Stack.summary(second) == "Used 1 tool" and Stack.status(second) == :running
     assert last == second.id and map_size(stacks) == 2 and in_stack["t:3"] == first.id
     assert Stack.summary(Stack.new(%{id: "k:2", kind: :thinking, text: "hm"})) == "Thought"
+  end
+
+  test "Codex groups name failed Loopyard calls separately from successful shell commands" do
+    alias Loopyard.Inference.Reader
+    alias LoopyardWeb.Chat.Stack
+
+    items =
+      for {command, status} <- [
+            {"pwd", :ok},
+            {"loopyard: health", :error},
+            {"loopyard: confirm", :error},
+            {"git status", :ok},
+            {"loopyard: list_agents", :error}
+          ] do
+        block = %{
+          "type" => "tool_use",
+          "name" => "Bash",
+          "id" => command,
+          "input" => %{"command" => command, "description" => command}
+        }
+
+        message = %{
+          "type" => "assistant",
+          "message" => %{"id" => "acp-tool-exec-1", "content" => [block]}
+        }
+
+        {_, [{:put, item}]} =
+          Reader.read(%Reader{}, %{"k" => "out", "n" => 1, "t" => 1, "m" => message})
+
+        %{item | status: status}
+      end
+
+    assert [_, %{name: "mcp__loopyard__health"} | _] = items
+    {[stack], _, _, _} = Stack.fold(items)
+    assert Stack.summary(stack) == "3 Loopyard calls failed, ran 2 commands"
+    assert Stack.status(stack) == :error
+    assert Stack.summary(Stack.new(%{hd(items) | status: :error})) == "1 command failed"
   end
 
   test "a screenshot shows in the chat and is served only by its hash", %{conn: conn} = ctx do
@@ -1340,7 +1377,13 @@ defmodule LoopyardWeb.PagesTest do
 
     # The menu lists the agents here, never the one sending it.
     [rid] = for %{kind: :permission, request_id: rid} <- Agents.view(agent.id).items, do: rid
-    assert has_element?(view, "#to-menu-#{rid} [role=menuitemradio], #to-menu-#{rid} button", "Design")
+
+    assert has_element?(
+             view,
+             "#to-menu-#{rid} [role=menuitemradio], #to-menu-#{rid} button",
+             "Design"
+           )
+
     refute has_element?(view, "#to-menu-#{rid}", "Remote")
 
     render_hook(view, "readdress", %{"id" => rid, "to" => Loopyard.Claude.session_name(other)})
@@ -1536,7 +1579,7 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "session fork-of-#{rewound.session_id}-at-#{rewound.resume_at}")
 
     # Claude is told, with that message, that the conversation was rewound.
-    shows(view, "Told Claude about the rewind")
+    shows(view, "Told the agent about the rewind")
 
     # Once the fork has started it is the session, resumed from its end.
     eventually(fn -> Agents.get(agent.id).resume_at == nil end, "the fork taking over")

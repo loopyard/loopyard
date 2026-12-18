@@ -15,7 +15,7 @@ defmodule Loopyard.Attachments do
   @pdf_max 20_000_000
   @text_max 1_000_000
 
-  @doc "The file at `path` as `Loopyard.Claude.user/2` takes it, or `{:error, why}` in words."
+  @doc "The file at `path` as `Loopyard.Inference.Protocol.user/2` takes it, or `{:error, why}` in words."
   def fit(path, type, name) do
     size = File.stat!(path).size
 

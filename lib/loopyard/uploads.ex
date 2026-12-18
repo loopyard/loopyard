@@ -44,7 +44,7 @@ defmodule Loopyard.Uploads do
   @doc """
   Give each of a message's files (as `Loopyard.Attachments.fit/3` made them)
   a name of its own in the agent's folder and list it. Returns the paths, in
-  the same order, for `Loopyard.Claude.user/3`.
+  the same order, for `Loopyard.Inference.Protocol.user/3`.
   """
   def keep(_agent_id, nil, _files), do: []
   def keep(_agent_id, _dir, []), do: []

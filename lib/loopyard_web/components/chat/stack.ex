@@ -95,7 +95,8 @@ defmodule LoopyardWeb.Chat.Stack do
 
   @doc "What was done, counted by kind, in the order it is usually done."
   def summary(%{steps: steps}) do
-    counts = steps |> Enum.filter(& &1.tool) |> Enum.frequencies_by(&sort(&1.tool))
+    {failed, other} = steps |> Enum.filter(& &1.tool) |> Enum.split_with(&(&1.status == :error))
+    counts = Enum.frequencies_by(other, &sort(&1.tool))
 
     words =
       for {sort, one, many} <- [
@@ -104,17 +105,41 @@ defmodule LoopyardWeb.Chat.Stack do
             {:search, "searched once", "searched %d times"},
             {:edit, "edited 1 file", "edited %d files"},
             {:agent, "started 1 agent", "started %d agents"},
+            {:loopyard, "called Loopyard once", "called Loopyard %d times"},
             {:tool, "used 1 tool", "used %d tools"}
           ],
           n = counts[sort],
           do: if(n == 1, do: one, else: String.replace(many, "%d", Integer.to_string(n)))
 
-    case words do
-      [] -> "Thought"
-      [first | rest] -> Enum.join([String.capitalize(first) | rest], ", ")
+    case failures(failed) ++ words do
+      [] ->
+        "Thought"
+
+      [<<first, tail::binary>> | rest] ->
+        Enum.join([String.upcase(<<first>>) <> tail | rest], ", ")
     end
   end
 
+  # Put the failure first so it remains visible on a narrow screen.
+  defp failures([]), do: []
+
+  defp failures(steps) do
+    noun =
+      case steps |> Enum.map(&sort(&1.tool)) |> Enum.uniq() do
+        [:command] -> "command"
+        [:edit] -> "edit"
+        [:read] -> "file read"
+        [:agent] -> "agent"
+        [:loopyard] -> "Loopyard call"
+        [:tool] -> "tool call"
+        _ -> "step"
+      end
+
+    n = length(steps)
+    ["#{n} #{noun}#{if n == 1, do: "", else: "s"} failed"]
+  end
+
+  defp sort("mcp__loopyard__" <> _), do: :loopyard
   defp sort("Bash"), do: :command
   defp sort("Read"), do: :read
   defp sort(tool) when tool in ~w(Grep Glob WebSearch ToolSearch), do: :search
