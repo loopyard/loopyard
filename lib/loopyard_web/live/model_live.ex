@@ -16,7 +16,7 @@ defmodule LoopyardWeb.ModelLive do
     case Loopyard.id?(id) && Agents.get(id) do
       %{archived: false} ->
         if connected?(socket), do: Agents.subscribe(id)
-        {:ok, socket |> assign(id: id, page_title: "Model") |> load()}
+        {:ok, socket |> assign(id: id, page_title: "Model", choice_error: nil) |> load()}
 
       _ ->
         {:ok, push_navigate(socket, to: ~p"/")}
@@ -38,13 +38,21 @@ defmodule LoopyardWeb.ModelLive do
 
   @impl true
   def handle_event("model", %{"model" => model} = params, socket) do
-    Agents.change_setting(socket.assigns.id, params["generation"], :model, model)
-    {:noreply, load(socket)}
+    choose(socket, params["generation"], :model, model)
   end
 
   def handle_event("effort", %{"effort" => effort} = params, socket) do
-    Agents.change_setting(socket.assigns.id, params["generation"], :effort, effort)
-    {:noreply, load(socket)}
+    choose(socket, params["generation"], :effort, effort)
+  end
+
+  defp choose(socket, generation, key, value) do
+    error =
+      case Agents.change_setting(socket.assigns.id, generation, key, value) do
+        :ok -> nil
+        {:error, message} -> message
+      end
+
+    {:noreply, socket |> assign(choice_error: error) |> load()}
   end
 
   @impl true
@@ -58,34 +66,10 @@ defmodule LoopyardWeb.ModelLive do
     a fit sheet on a phone (the page at the top of the screen, the sheet
     empty below). A full sheet until that is fixed. --%>
     <.sheet id="model-sheet" title="Model" close={~p"/agents/#{@id}"}>
-      <.menu_group>
-        <.menu_choice
-          :for={{name, value} <- Models.model_choices(@models, @agent.model)}
-          on={value == @model}
-          size="text-lead"
-          sub={Models.model_out(@agent, name)}
-          disabled={
-            @agent.inference.draining or (value != @model and Models.model_out(@agent, name) != nil)
-          }
-          phx-click={
-            JS.push("model", value: %{"generation" => @agent.inference.token, "model" => value})
-          }
-        >
-          {name}
-        </.menu_choice>
-      </.menu_group>
-      <.menu_group :if={@agent.inference.efforts != []} label="Effort" class="mt-mid">
-        <.menu_choice
-          :for={effort <- @agent.inference.efforts}
-          on={effort == @effort}
-          size="text-lead"
-          phx-click={
-            JS.push("effort", value: %{"generation" => @agent.inference.token, "effort" => effort})
-          }
-        >
-          {Models.effort_name(effort)}
-        </.menu_choice>
-      </.menu_group>
+      <p :if={@choice_error} role="alert" class={["px-mid pb-minor text-body", tone_class(:bad)]}>
+        {@choice_error}
+      </p>
+      <Models.model_picker agent={@agent} models={@models} model={@model} effort={@effort} />
     </.sheet>
     """
   end

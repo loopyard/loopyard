@@ -445,7 +445,8 @@ defmodule Loopyard.Agents.Server do
     snapshot = Session.snapshot(state)
 
     if snapshot.token == token and not snapshot.draining and
-         (key == :model or value in snapshot.efforts) do
+         ((key == :model and Session.selectable?(state, value)) or
+            (key == :effort and value in snapshot.efforts)) do
       handle_call(change, from, state)
     else
       {:reply, {:error, "The agent changed. Choose again."}, state}

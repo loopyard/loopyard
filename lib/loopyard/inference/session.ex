@@ -20,7 +20,22 @@ defmodule Loopyard.Inference.Session do
       {Agents.proc_id(agent), state.proc, agent.account_id, agent.model || state.model_now,
        Enum.map(state.models, & &1.value)}
 
-    state |> resolve() |> sign(identity)
+    state |> resolve() |> sign(identity) |> Map.put(:provider, state.kind)
+  end
+
+  # UI and settings validation must agree even when the handshake
+  # contains only the "default" alias.
+  def available_models(kind, models) do
+    case Enum.reject(models, &(&1.value in [nil, "", "default"])) do
+      [] -> Enum.map(integrations(kind).models, &%{value: &1.value, name: &1.title})
+      choices -> choices
+    end
+  end
+
+  def selectable?(state, value) do
+    is_binary(value) and
+      (value == state.agent.model or
+         Enum.any?(available_models(state.kind, state.models), &(&1.value == value)))
   end
 
   def features(state), do: resolve(state).features
@@ -72,7 +87,7 @@ defmodule Loopyard.Inference.Session do
           selected.efforts
 
         true ->
-          Agents.efforts()
+          Map.get(adapter, :initial_efforts, [])
       end
 
     efforts = Enum.filter(efforts, &is_binary/1)

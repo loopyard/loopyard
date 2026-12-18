@@ -71,6 +71,38 @@ defmodule LoopyardWeb.CodexPagesTest do
     eventually(fn -> has_element?(sheet, choice <> "[aria-checked=true]") end)
   end
 
+  test "the picker and sheet agree across providers and recover from a stale tap",
+       %{conn: conn} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    %{id: id} = agent(ctx)
+    {:ok, sheet, _} = live(conn, "/agents/#{id}/model")
+    {:ok, chat, _} = live(conn, "/agents/#{id}")
+    assert has_element?(sheet, "[aria-label='Claude model']", "Opus")
+    old = Agents.summary(id).session.token
+    assert :ok = Agents.move(id, codex.id)
+
+    eventually(fn ->
+      has_element?(chat, "#using-menu [aria-label='Codex model']", "GPT-6.3 Astra")
+    end)
+
+    eventually(fn -> has_element?(sheet, "[aria-label='Codex model']", "GPT-6.3 Astra") end)
+    refute has_element?(sheet, "button", "Opus")
+    refute has_element?(sheet, "[aria-label=Effort]")
+    refute has_element?(chat, "#using-menu [aria-label=Effort]")
+    render_click(sheet, "model", %{"generation" => old, "model" => "opus"})
+    assert has_element?(sheet, "[role=alert]", "Choose again")
+    current = Agents.summary(id).session.token
+    assert {:error, _} = Agents.change_setting(id, current, :model, "opus")
+    assert Agents.get(id).model == nil
+    sheet |> element("button", "GPT-6.3 Astra") |> render_click()
+    refute has_element?(sheet, "[role=alert]")
+    eventually(fn -> has_element?(chat, "#using-menu [aria-checked=true]", "GPT-6.3 Astra") end)
+    choices = Loopyard.Inference.Session.available_models("codex", [%{value: "default"}])
+    assert Enum.any?(choices, &(&1.value == "gpt-6.3-astra"))
+    refute Enum.any?(choices, &(&1.value == "opus"))
+  end
+
   test "an agent can move to a Codex API key and back to Claude", ctx do
     {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
     on_exit(fn -> Accounts.remove(codex.id) end)

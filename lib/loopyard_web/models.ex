@@ -3,7 +3,7 @@ defmodule LoopyardWeb.Models do
   The models and efforts an agent can answer with, as people choose them:
   the agent's page, its model sheet and its message box all say them so.
   """
-  import LoopyardWeb.UI.Words, only: [model_name: 1]
+  use LoopyardWeb, :html
 
   @doc "Only display an effort that applies to the active model."
   def for_session(view) do
@@ -51,24 +51,11 @@ defmodule LoopyardWeb.Models do
   end
 
   # Until the new process answers, offer only its provider's models.
-  def available(%{models: [], agent: agent}) do
-    agent.account_id
-    |> Loopyard.Accounts.get()
-    |> LoopyardWeb.AgentsLive.models()
-    |> Enum.map(&%{value: &1.value, name: &1.title})
-  end
+  def available(view),
+    do: Loopyard.Inference.Session.available_models(view.session.provider, view.models)
 
-  def available(view), do: view.models
-
-  # Claude's own list once it is running, each by name and version; before
-  # that, the short list an agent is made with. The agent's own model is
-  # there too if neither has it.
   def model_choices(models, current) do
-    listed =
-      case for(m <- models, m.value != "default", do: {listed_name(m), m.value}) do
-        [] -> for(m <- LoopyardWeb.AgentsLive.models(), do: {m.title, m.value})
-        named -> named
-      end
+    listed = for m <- models, m.value != "default", do: {listed_name(m), m.value}
 
     if current in [nil, "", "default"] or Enum.any?(listed, &(elem(&1, 1) == current)),
       do: listed,
@@ -100,5 +87,65 @@ defmodule LoopyardWeb.Models do
     else
       _ -> nil
     end
+  end
+
+  attr :target, :string, default: nil
+  attr :agent, :map, required: true
+  attr :models, :list, required: true
+  attr :model, :any, required: true
+  attr :effort, :any, required: true
+
+  def model_picker(assigns) do
+    choices =
+      for {name, value} <- model_choices(assigns.models, assigns.agent.model),
+          do: {name, value, model_out(assigns.agent, name)}
+
+    assigns =
+      assign(assigns,
+        choices: choices,
+        size: if(assigns.target, do: "text-body", else: "text-lead")
+      )
+
+    ~H"""
+    <p
+      :if={@agent.inference.draining}
+      role="status"
+      class={["px-mid py-minor text-body", quiet_class()]}
+    >
+      Model choices will return when the agent is ready.
+    </p>
+    <%= unless @agent.inference.draining do %>
+      <.menu_group label={@agent.inference.name <> " model"}>
+        <.menu_choice
+          :for={{name, value, limit} <- @choices}
+          size={@size}
+          on={value == @model}
+          sub={limit}
+          disabled={value != @model and limit != nil}
+          phx-click={
+            JS.push("model", value: %{"generation" => @agent.inference.token, "model" => value})
+          }
+          popovertarget={@target}
+          popovertargetaction={@target && "hide"}
+        >
+          {name}
+        </.menu_choice>
+      </.menu_group>
+      <.menu_group :if={@agent.inference.efforts != []} label="Effort">
+        <.menu_choice
+          :for={effort <- @agent.inference.efforts}
+          size={@size}
+          on={effort == @effort}
+          phx-click={
+            JS.push("effort", value: %{"generation" => @agent.inference.token, "effort" => effort})
+          }
+          popovertarget={@target}
+          popovertargetaction={@target && "hide"}
+        >
+          {effort_name(effort)}
+        </.menu_choice>
+      </.menu_group>
+    <% end %>
+    """
   end
 end

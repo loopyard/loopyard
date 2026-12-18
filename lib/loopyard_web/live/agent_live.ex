@@ -2622,37 +2622,7 @@ defmodule LoopyardWeb.AgentLive do
   defp model_menu(assigns) do
     ~H"""
     <.panel_popover id={@id} up={@up} role="menu">
-      <.menu_group label="Model">
-        <.menu_choice
-          :for={{name, value} <- model_choices(@models, @agent.model)}
-          on={value == @model}
-          sub={LoopyardWeb.Models.model_out(@agent, name)}
-          disabled={
-            @agent.inference.draining or
-              (value != @model and LoopyardWeb.Models.model_out(@agent, name) != nil)
-          }
-          phx-click={
-            JS.push("model", value: %{"generation" => @agent.inference.token, "model" => value})
-          }
-          popovertarget={@id}
-          popovertargetaction="hide"
-        >
-          {name}
-        </.menu_choice>
-      </.menu_group>
-      <.menu_group :if={@agent.inference.efforts != []} label="Effort">
-        <.menu_choice
-          :for={effort <- @agent.inference.efforts}
-          on={effort == @effort}
-          phx-click={
-            JS.push("effort", value: %{"generation" => @agent.inference.token, "effort" => effort})
-          }
-          popovertarget={@id}
-          popovertargetaction="hide"
-        >
-          {effort_name(effort)}
-        </.menu_choice>
-      </.menu_group>
+      <.model_picker target={@id} agent={@agent} models={@models} model={@model} effort={@effort} />
     </.panel_popover>
     """
   end

@@ -129,8 +129,7 @@ defmodule LoopyardWeb.ProcessLive do
       </.section>
       <.section label="Stop" gutter>
         <.note small quiet>
-          Stopping ends Claude Code's process for this agent. The conversation stays, and the
-          process starts again, resuming, on the next message.
+          Stopping ends this agent’s process. Your conversation stays here. The next message starts a new process.
         </.note>
         <.actions>
           <.button phx-click="stop" disabled={@row.status.phase == :idle}>Stop the process</.button>
