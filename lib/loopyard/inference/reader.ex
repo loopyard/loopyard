@@ -700,15 +700,17 @@ defmodule Loopyard.Inference.Reader do
   defp block(
          r,
          %{"type" => "tool_use", "id" => tool, "name" => name} = block,
-         _mid,
+         mid,
          _index,
          parent
        ) do
+    {name, input} = tool_display(mid, name, block["input"] || %{})
+
     item = %{
       id: "t:" <> tool,
       kind: :tool,
       name: name,
-      input: block["input"] || %{},
+      input: input,
       status: :running,
       output: nil,
       images: [],
@@ -721,6 +723,25 @@ defmodule Loopyard.Inference.Reader do
   end
 
   defp block(r, _block, _mid, _index, _parent), do: {r, []}
+
+  # Codex reports MCP calls as execute steps with the title in both fields.
+  # Normalize on replay too, without reclassifying a shell command with a title.
+  defp tool_display(
+         "acp-tool-" <> _,
+         "Bash",
+         %{"command" => title, "description" => title} = input
+       )
+       when is_binary(title) do
+    case Regex.run(~r/\A([a-zA-Z0-9_-]+): ([a-zA-Z0-9_-]+)\z/, title) do
+      [_, server, tool] ->
+        {"mcp__#{server}__#{tool}", Map.drop(input, ["command", "description"])}
+
+      _ ->
+        {"Bash", input}
+    end
+  end
+
+  defp tool_display(_, name, input), do: {name, input}
 
   # The id of the item a finished text block replaces: the streamed one at the
   # same index, or, should the indexes ever disagree, the streamed one of the
