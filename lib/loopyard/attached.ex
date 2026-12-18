@@ -60,6 +60,9 @@ defmodule Loopyard.Attached do
     end
   end
 
+  def previewable?(%{type: type}),
+    do: type == "application/pdf" or Loopyard.Artifacts.image?(type)
+
   @doc "Take one back."
   def drop(id, by, ref) do
     if ref =~ ~r/\A[a-z0-9]+\z/ do

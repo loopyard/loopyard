@@ -1326,7 +1326,14 @@ defmodule LoopyardWeb.AgentLive do
                   class="relative min-w-0 max-w-full"
                   data-attachment
                 >
-                  <.file_chip name={file.name} />
+                  <.file_chip
+                    name={file.name}
+                    href={
+                      if @app and Loopyard.Attached.previewable?(file),
+                        do: ~p"/agents/#{@id}/attached/#{file.ref}"
+                    }
+                    delivery={:preview}
+                  />
                   <.unattach event="drop_attached" ref={file.ref} name={file.name} />
                 </div>
                 <div
@@ -1339,6 +1346,7 @@ defmodule LoopyardWeb.AgentLive do
                   <button
                     type="button"
                     popovertarget={"see-" <> entry.ref}
+                    data-preview-ref={entry.ref}
                     title={entry.client_name}
                     class="focus-ring block max-w-full rounded-lg"
                   >

@@ -150,6 +150,7 @@ defmodule LoopyardWeb.Router do
       live "/people/:id", PersonLive, :show
     end
 
+    get "/agents/:id/attached/:ref", ArtifactController, :attached
     get "/agents/:id/artifacts/:sha", ArtifactController, :show
     get "/agents/:id/items/:item/raw", ItemController, :raw
     # The port at `listen` in a browser of the person's own: a redirect to

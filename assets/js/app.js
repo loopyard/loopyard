@@ -444,6 +444,14 @@ Hooks.Composer = {
         keep()
       }
     }, true)
+    // Quick Look can read the original before its upload finishes. Let the
+    // HTML popover handle the click everywhere else, including older apps.
+    form.addEventListener("click", e => {
+      const ref = e.target.closest("[data-preview-ref]")?.dataset.previewRef
+      if (!ref || e.defaultPrevented || typeof window.shellPreview !== "function") return
+      const file = this.held.find(f => f._phxRef === ref)
+      if (file && window.shellPreview(file)) e.preventDefault()
+    })
     // A file taken off with its ✕ is let go here too, or the next reconnect
     // (`fresh`) gave it to the server again and it came back. Known by the
     // upload's own ref, not its name: a pasted picture has no name, and two

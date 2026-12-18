@@ -7,6 +7,31 @@ defmodule LoopyardWeb.ArtifactController do
 
   def show(conn, %{"id" => id, "sha" => sha}), do: image(conn, id, sha)
 
+  # Files chosen in a separate sheet wait on the server. Only the person
+  # who attached one can preview it, and only until it is sent or dropped.
+  def attached(conn, %{"id" => id, "ref" => ref}) do
+    with true <- Loopyard.id?(id),
+         %{archived: false} <- Loopyard.Agents.get(id),
+         %{} = file <-
+           Enum.find(Loopyard.Attached.list(id, conn.assigns.person.id), &(&1.ref == ref)),
+         true <- Loopyard.Attached.previewable?(file) do
+      filename =
+        if LoopyardRunner.Outbox.valid?(file.name), do: file.name, else: name(ref, file.type)
+
+      conn
+      |> put_resp_header("cache-control", "private, no-store")
+      |> put_resp_header("x-content-type-options", "nosniff")
+      |> put_resp_header("content-security-policy", "default-src 'none'")
+      |> send_download({:file, file.path},
+        filename: filename,
+        content_type: file.type,
+        disposition: :inline
+      )
+    else
+      _ -> send_resp(conn, 404, "Not found")
+    end
+  end
+
   # The same image for someone following with a watch link: the token says
   # which agent, and only that agent's images are looked up.
   def watch(conn, %{"token" => token, "sha" => sha}) do

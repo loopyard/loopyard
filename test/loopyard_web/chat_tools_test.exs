@@ -27,6 +27,29 @@ defmodule LoopyardWeb.ChatToolsTest do
   # The words on the page, tags taken out.
   defp words(html), do: html |> String.replace(~r/<[^>]*>/, "") |> String.replace(~r/\s+/, " ")
 
+  test "a sent PDF opens in the app viewer and keeps the browser link" do
+    item = %{
+      id: "file",
+      kind: :user,
+      text: "",
+      images: [],
+      files: [%{name: "Notes.pdf", sha: "abc123"}]
+    }
+
+    assert draw(item) =~ ~s(target="_blank")
+
+    html =
+      render_component(&LoopyardWeb.Chat.item/1,
+        item: item,
+        base: "/agents/a1",
+        pictures: "preview"
+      )
+
+    assert html =~ ~s(href="/agents/a1/artifacts/abc123")
+    refute html =~ "target="
+    refute html =~ "download="
+  end
+
   test "only nested replies get the sub-agent rule" do
     reply = %{kind: :text, text: "Ready", parent: nil}
     refute draw(reply) =~ "chat-nested"

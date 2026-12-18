@@ -59,6 +59,14 @@ defmodule LoopyardWeb.SendWhileUploadingTest do
     render_upload(file, "big.png", 30)
     assert has_element?(chat, "[data-upload-entry]")
 
+    [ref] =
+      render(chat)
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("[data-upload-entry] img[id^=phx-preview]")
+      |> LazyHTML.attribute("data-phx-entry-ref")
+
+    assert has_element?(chat, ~s(button[data-preview-ref="#{ref}"][popovertarget="see-#{ref}"]))
+
     x = chat |> element(~s|[data-upload-entry] button[data-drop-name="big.png"]|)
     # Hidden by the page itself, before the server answers.
     assert render(x) =~ "[data-attachment]"

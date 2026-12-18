@@ -42,6 +42,22 @@ defmodule LoopyardWeb.SheetsTest do
     assert html =~ ~s(id="attach")
   end
 
+  test "a sheet preview belongs to its sender and ends when removed", %{conn: conn} = ctx do
+    a = agent(ctx)
+    {person, _, _} = Loopyard.TestSession.device()
+    {:ok, sheet, _} = live(conn, ~p"/agents/#{a.id}/attach")
+    pdf = %{name: "Notes.pdf", content: "%PDF-1.4", type: "application/pdf"}
+    sheet |> file_input("#attach-form", :files, [pdf]) |> render_upload(pdf.name)
+    [%{ref: ref}] = Loopyard.Attached.list(a.id, person.id)
+    path = ~p"/agents/#{a.id}/attached/#{ref}"
+    {:ok, chat, _} = live(app(conn), ~p"/agents/#{a.id}")
+    assert has_element?(chat, ~s|a[href="#{path}"]:not([target]):not([download])|)
+    assert get(conn, path).resp_body == pdf.content
+    assert get(Loopyard.TestSession.conn(build_conn(), "Another"), path).status == 404
+    Loopyard.Attached.drop(a.id, person.id, ref)
+    assert get(conn, path).status == 404
+  end
+
   test "a file chosen in the Attach sheet waits in the chat's box and goes with the next message",
        %{conn: conn} = ctx do
     agent = agent(ctx)
