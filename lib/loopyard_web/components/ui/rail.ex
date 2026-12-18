@@ -516,8 +516,8 @@ defmodule LoopyardWeb.UI.Rail do
       data-drop-agent={@agent.id}
       data-agent-state={@status[:phase]}
       class={[
-        row_class(@on, false),
-        "gap-mid py-minor md:py-minor data-[over]:ring-2 data-[over]:ring-inset data-[over]:ring-brand-iris/50"
+        row_class(@on),
+        "gap-mid data-[over]:ring-2 data-[over]:ring-inset data-[over]:ring-brand-iris/50"
       ]}
     >
       <%!-- Files dropped on the row go to this agent's message box: the
@@ -537,7 +537,7 @@ defmodule LoopyardWeb.UI.Rail do
         leads the second line: every row's begins at the same place, so the
         groups read straight down the column as one, and what it is doing
         follows. After the name they began wherever each name ended. --%>
-        <span class={["flex items-baseline gap-minor text-meta leading-4", quiet_class()]}>
+        <span class={["flex items-baseline gap-minor text-meta leading-5", quiet_class()]}>
           <span
             :if={tone not in [:bad, :warn, :ask] and is_binary(@tag) and @tag != ""}
             data-row-group
@@ -695,15 +695,10 @@ defmodule LoopyardWeb.UI.Rail do
   defp sign(:quiet), do: "M4.2 3.5v5M7.8 3.5v5"
   defp sign(_), do: "M6 2.5v4.5M6 9.8v.1"
 
-  # A chosen row is shaded, and its words are semibold unless the row sets
-  # its own weights (an agent's: the name heavier, the line under it never).
-  defp row_class(on, weighted) do
+  defp row_class(on) do
     [
-      "focus-ring flex min-h-11 items-center rounded-lg px-mid py-minor text-left text-body md:min-h-8",
-      if(on,
-        do: ["bg-black/10 dark:bg-white/15", weighted && "font-semibold"],
-        else: hover_class()
-      )
+      "focus-ring flex items-center rounded-lg px-mid py-near text-left text-body",
+      if(on, do: "bg-black/10 dark:bg-white/15", else: hover_class())
     ]
   end
 end

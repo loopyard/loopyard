@@ -97,7 +97,7 @@ defmodule LoopyardWeb.UI.Panel do
       >
         <.head label={@label} identity={@identity} />
       </div>
-      <dl class={[grid(), "gap-y-minor px-mid pt-minor text-meta"]}>
+      <dl class={[grid(), "gap-y-minor px-mid text-meta"]}>
         {render_slot(@inner_block)}
       </dl>
     </section>
@@ -106,7 +106,7 @@ defmodule LoopyardWeb.UI.Panel do
 
   defp head(assigns) do
     ~H"""
-    <h2 class={["flex-none text-meta font-semibold", quiet_class()]}>{@label}</h2>
+    <h2 class="flex-none text-body font-semibold">{@label}</h2>
     <span :if={@identity} class="min-w-0 flex-1 truncate text-right text-meta capitalize">
       {@identity}
     </span>
@@ -189,6 +189,22 @@ defmodule LoopyardWeb.UI.Panel do
   A measure: word | picture | figure. Grey and quiet unless `tone` says it
   is exceptional, when the figure and the bar take that colour.
   """
+  # With no graph, share the entire row between the label and value.
+  def panel_stat(%{bars: nil, used: nil} = assigns) do
+    ~H"""
+    <div
+      class="col-span-3 flex min-h-7 items-baseline justify-between gap-mid py-minor"
+      title={@title}
+      {@rest}
+    >
+      <dt class={["flex-none", quiet_class()]}>{@label}</dt>
+      <dd class={["min-w-0 break-words text-right tabular-nums", @tone && tone_class(@tone)]}>
+        {@figure || "–"}
+      </dd>
+    </div>
+    """
+  end
+
   def panel_stat(assigns) do
     ~H"""
     <.row title={@title} {@rest}>
@@ -336,8 +352,8 @@ defmodule LoopyardWeb.UI.Panel do
     ~H"""
     <div class={["flex items-center gap-near px-mid py-near", @class]}>
       <div class="min-w-0 flex-1">
-        <div class="truncate text-body font-semibold leading-tight">{render_slot(@inner_block)}</div>
-        <div :if={@sub != []} class="truncate pt-minor text-meta leading-4">{render_slot(@sub)}</div>
+        <div class="truncate text-title font-semibold leading-tight">{render_slot(@inner_block)}</div>
+        <div :if={@sub != []} class="truncate pt-minor text-meta leading-5">{render_slot(@sub)}</div>
       </div>
       {render_slot(@action)}
     </div>

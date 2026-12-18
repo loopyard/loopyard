@@ -21,6 +21,17 @@ defmodule LoopyardWeb.DesignSystemTest do
     end
   end
 
+  test "an inspector value without a chart can use the full row" do
+    import Phoenix.LiveViewTest
+    alias LoopyardWeb.UI.Panel
+
+    html = render_component(&Panel.panel_stat/1, label: "API estimate", figure: "≈$120 (partial)")
+    assert html =~ "API estimate"
+    assert html =~ "≈$120 (partial)"
+    refute html =~ "truncate"
+    assert render_component(&Panel.panel_stat/1, label: "Disk", used: 0.6) =~ "grid-cols-subgrid"
+  end
+
   @rules [
     # Medium is for a name in a list, a tad heavier than the line under it
     # (Brad, 2026-12-10); semibold for what is chosen or a heading.
