@@ -117,6 +117,8 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, ~s|header a[data-shell-title][href="/agents/#{agent.id}/settings"]|)
     {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
     assert has_element?(settings, "#agent-restart[disabled]")
+    refute has_element?(settings, "#conversation[phx-hook=Scroll]")
+    assert has_element?(view, "#conversation[phx-hook=Scroll]")
     assert has_element?(settings, ~s|#agent-controls a[href="/agents/#{agent.id}/process"]|)
 
     {:ok, process, html} = live(conn, "/agents/#{agent.id}/process")

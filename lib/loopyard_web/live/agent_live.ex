@@ -963,6 +963,7 @@ defmodule LoopyardWeb.AgentLive do
       back_label={@agent.name}
       title="Agent settings"
       named={@agent.name <> " settings"}
+      follow={false}
       flash={@flash}
       column
     >
