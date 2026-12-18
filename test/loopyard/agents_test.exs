@@ -309,6 +309,26 @@ defmodule Loopyard.AgentsTest do
     assert Agents.get(agent.id).incarnation == 1
   end
 
+  test "Stop reaches the runner across a missing input number", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "slow build")
+    eventually(fn -> match?([%{status: :running}], items(agent.id, :tool)) end, "a running tool")
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+
+    # A line recorded for delivery but lost before reaching the runner.
+    :sys.replace_state(pid, fn state ->
+      {_, message} = Loopyard.Claude.request("get_settings")
+      n = state.reader.input + 1
+      flying = Map.put(state.reader.flying, n, {[], message})
+      %{state | reader: %{state.reader | input: n, flying: flying}}
+    end)
+
+    :ok = Agents.interrupt(agent.id)
+    ready(agent.id)
+    assert Enum.any?(items(agent.id, :note), &(&1.text == "Interrupted."))
+    assert Agents.get(agent.id).incarnation == 1
+  end
+
   test "stop ends the process; the next message resumes the same session in a new one", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "hi")

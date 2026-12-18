@@ -2014,6 +2014,27 @@ defmodule LoopyardWeb.PagesTest do
     assert {:error, {:live_redirect, %{to: "/"}}} = live(conn, "/agents/nope/tasks/nope")
   end
 
+  test "Stop waits for the turn to end and offers recovery if ignored", %{conn: conn} = ctx do
+    {agent, chat, _} = open_agent(conn, ctx)
+    say(chat, "slow ignore once")
+    shows(chat, "A long build")
+    stop = "#working button[aria-label=Stop]"
+    chat |> element(stop) |> render_click()
+    shows(chat, "Stopping…")
+    assert has_element?(chat, stop <> "[disabled]")
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    timer = :sys.get_state(pid).interrupt
+    assert is_reference(timer)
+    :ok = Agents.interrupt(agent.id)
+    assert :sys.get_state(pid).interrupt == timer
+    send(pid, {:timeout, timer, :interrupt})
+    shows(chat, "Still working")
+    assert has_element?(chat, "#working a[href='/agents/#{agent.id}/process']")
+    chat |> element(stop <> ":not([disabled])") |> render_click()
+    eventually(fn -> Agents.status(agent).phase == :ready end, "the retry closing the turn")
+    refute has_element?(chat, "#working-now")
+  end
+
   test "the fleet page follows an agent: its status, its process, what it spent",
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "watched"})

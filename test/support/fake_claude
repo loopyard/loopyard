@@ -61,6 +61,7 @@ while IFS= read -r line; do
     *'"subtype":"get_context_usage"'*)
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"totalTokens":20000,"maxTokens":200000}}}\n' "$(rid "$line")" ;;
     *'"subtype":"interrupt"'*)
+      if [ "$text" = "slow ignore once" ]; then text=slow; continue; fi
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"still_queued":[]}}}\n' "$(rid "$line")"
       if [ "$busy" = 1 ]; then
         busy=0

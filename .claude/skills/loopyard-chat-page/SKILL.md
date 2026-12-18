@@ -82,6 +82,10 @@ columns.
 - `busy` = Claude's turn is going **or** a sub-agent/background command is
   (`@going`). Busy draws the spark live (colour, newest bar breathing); idle
   draws it grey. Only Claude's own turn can be stopped from it.
+- Stop sends a numbered interrupt. Check the agent log for its input number
+  (`x`) and a subsequent `taken` at or above that number. The runner requires
+  consecutive input, so a missing earlier line can block Stop. Resend the
+  outstanding lines in order. Only a closed turn means the turn ended.
 - The spark is ten one-minute bars, **newest on the left**, counted from
   real steps (every `{:put, _}` the reader makes, sub-agents included) and
   sent to screens once a minute. Motion only from real data.

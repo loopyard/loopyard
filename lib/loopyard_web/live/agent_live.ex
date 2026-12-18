@@ -1167,6 +1167,7 @@ defmodule LoopyardWeb.AgentLive do
         }
         status={@status}
         queued={@queued}
+        agent_id={@id}
         working={@status.phase == :working}
         doing={@status[:doing]}
         since={@status[:since]}
@@ -1731,6 +1732,7 @@ defmodule LoopyardWeb.AgentLive do
 
   attr :queued, :list, required: true
   attr :status, :map, required: true
+  attr :agent_id, :string, required: true
   attr :working, :boolean, required: true
   attr :doing, :any, default: nil, doc: "Claude's latest step, in a few words"
   attr :since, :any, default: nil, doc: "when the turn began, ms"
@@ -1746,6 +1748,7 @@ defmodule LoopyardWeb.AgentLive do
   # "Send now" hands all of them to Claude as one message.
   defp waiting(assigns) do
     ~H"""
+    <% pending = @status[:interrupt] == :pending %>
     <section
       id="queue"
       class="space-y-mid pt-major [&:not(:has(*))]:hidden"
@@ -1788,7 +1791,15 @@ defmodule LoopyardWeb.AgentLive do
         </div>
         <div :if={@working} class="min-w-0 flex-1">
           <p id="working-now" class="truncate text-body font-medium">
-            {@doing || "Working"}
+            <%= case @status[:interrupt] do %>
+              <% :pending -> %>
+                Stopping…
+              <% :delayed -> %>
+                Still working ·
+                <.link navigate={~p"/agents/#{@agent_id}/process"} data-shell="push" class="underline">View process</.link>
+              <% _ -> %>
+                {@doing || "Working"}
+            <% end %>
           </p>
           <p class={["truncate text-meta tabular-nums", quiet_class()]}>
             <span :if={@since} id="working-for" phx-hook="Elapsed" data-since={@since}></span>
@@ -1806,11 +1817,15 @@ defmodule LoopyardWeb.AgentLive do
         <button
           type="button"
           phx-click="interrupt"
-          title={if @working, do: "Stop what Claude is doing", else: "Nothing to stop"}
+          title={
+            if pending,
+              do: "Stopping…",
+              else: if(@working, do: "Stop this turn", else: "Nothing to stop")
+          }
           aria-label="Stop"
-          disabled={not @working}
+          disabled={not @working or pending}
           class={[
-            round_class(if @working, do: :stop, else: :idle),
+            round_class(if @working and not pending, do: :stop, else: :idle),
             "tap-target max-md:h-9 max-md:w-9"
           ]}
         >

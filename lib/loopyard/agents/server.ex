@@ -116,6 +116,7 @@ defmodule Loopyard.Agents.Server do
       flush: nil,
       ack: nil,
       move: nil,
+      interrupt: nil,
       stopping: nil,
       status: nil,
       # The sub-agents and background commands the screens were last told of.
@@ -304,10 +305,22 @@ defmodule Loopyard.Agents.Server do
     {:reply, :ok, publish(state)}
   end
 
-  def handle_call(:interrupt, _from, state),
-    do:
-      {:reply, :ok,
-       state |> ask("interrupt", %{}, :interrupt) |> drop_proposals("Stopped.") |> publish()}
+  # One outstanding request per turn, shared by every screen. A runner
+  # can stop reading even while its connection still looks healthy.
+  def handle_call(:interrupt, _from, %{interrupt: timer} = state) when is_reference(timer),
+    do: {:reply, :ok, state}
+
+  def handle_call(:interrupt, _from, state) do
+    state =
+      if state.phase == :working do
+        timer = :erlang.start_timer(5_000, self(), :interrupt)
+        ask(%{state | interrupt: timer}, "interrupt", %{}, :interrupt)
+      else
+        state
+      end
+
+    {:reply, :ok, state |> drop_proposals("Stopped.") |> publish()}
+  end
 
   def handle_call({:decide, ref, approved?, by}, _from, state) do
     case Map.pop(state.proposals, ref) do
@@ -851,6 +864,9 @@ defmodule Loopyard.Agents.Server do
     {:noreply, %{state | ack: nil}}
   end
 
+  def handle_info({:timeout, timer, :interrupt}, %{interrupt: timer} = state),
+    do: {:noreply, publish(%{state | interrupt: :delayed})}
+
   def handle_info({:stop_timeout, proc}, %{proc: proc, phase: :stopping} = state),
     do: {:noreply, state |> gone() |> publish()}
 
@@ -919,7 +935,7 @@ defmodule Loopyard.Agents.Server do
 
   defp apply_op({:turn, :closed}, state) do
     state = if state.phase == :working, do: %{state | phase: :ready}, else: state
-    state = %{state | doing: nil, since: nil}
+    state = %{state | doing: nil, since: nil, interrupt: nil}
     # What was typed while the turn ran goes now.
     if alive?(state),
       do: state |> keep_active_at() |> turn_closed() |> flush_queue(),
@@ -1220,6 +1236,9 @@ defmodule Loopyard.Agents.Server do
   # A request to the CLI whose answer is expected.
   defp ask(state, subtype, fields, kind) do
     if alive?(state) do
+      # The runner accepts only consecutive input numbers. Repair any gap
+      # before Stop, even if the link hasn't reconnected to trigger resend.
+      if kind == :interrupt, do: resend(state)
       {request_id, message} = Claude.request(subtype, fields)
       tell(%{state | requests: Map.put(state.requests, request_id, kind)}, message)
     else
@@ -1819,6 +1838,7 @@ defmodule Loopyard.Agents.Server do
       agents: Enum.count(Reader.going(state.reader), & &1.agent),
       commands: Enum.count(Reader.going(state.reader), &(not &1.agent)),
       activity: state.activity,
+      interrupt: if(is_reference(state.interrupt), do: :pending, else: state.interrupt),
       doing: state.phase == :working && state.doing,
       since: state.phase == :working && state.since,
       # In thousands: the screens hear when the figure they show moves.
@@ -1889,6 +1909,7 @@ defmodule Loopyard.Agents.Server do
   defp resumes_in(until), do: max(div(until + wait_slack() - Loopyard.now(), 60_000), 0)
 
   defp publish(state, force \\ false) do
+    state = if state.phase == :working, do: state, else: %{state | interrupt: nil}
     status = status(state)
     going = Reader.going(state.reader)
 
