@@ -197,6 +197,9 @@ defmodule LoopyardRunner.Acp do
 
         loop(port, t, [])
 
+      {:steering_timeout, id} ->
+        loop(port, step(port, t, &Translate.steering_timeout(&1, id)), partial)
+
       {^port, {:exit_status, status}} ->
         status
 
@@ -223,6 +226,9 @@ defmodule LoopyardRunner.Acp do
         IO.write(:stdio, JSON.encode!(Map.put(result, "parent_tool_use_id", parent)) <> "\n")
 
       {:agent, m} ->
+        if m["method"] == "_session/steering",
+          do: Process.send_after(self(), {:steering_timeout, m["id"]}, 30_000)
+
         Port.command(port, JSON.encode!(m) <> "\n")
 
       {:exit, status, why} ->

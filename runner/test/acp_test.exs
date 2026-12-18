@@ -362,6 +362,62 @@ defmodule LoopyardRunner.AcpTest do
     assert [%{"type" => "result", "terminal_reason" => "aborted" <> _}] = to_loopyard(out)
   end
 
+  test "recorded Codex v1 steering injects each follow-up and never starts a shadow prompt" do
+    {t, _, session, _} = started()
+    {t, out} = Translate.from_agent(t, session)
+    assert Enum.any?(to_loopyard(out), &(&1["capabilities"]["steering"] == true))
+    user = fn text -> %{"type" => "user", "message" => %{"content" => text}} end
+    {t, [{:agent, first}]} = Translate.from_loopyard(t, user.("start"))
+
+    t =
+      Enum.reduce([7, 8], t, fn n, t ->
+        {t, [{:agent, req}]} =
+          Translate.from_loopyard(t, Map.put(user.("Ajuste #{n} 🚦"), "steer_id", n))
+
+        assert req["method"] == "_session/steering"
+        assert req["params"]["sessionId"] == t.session
+        assert req["params"]["_meta"]["steering"]["idleBehavior"] == "promptRequired"
+        assert req["params"]["prompt"] == [%{"type" => "text", "text" => "Ajuste #{n} 🚦"}]
+
+        {t, [{:loopyard, %{"type" => "steer_response", "of" => ^n, "status" => "accepted"}}]} =
+          Translate.from_agent(t, %{"id" => req["id"], "result" => %{"outcome" => "injected"}})
+
+        assert {^t, []} = Translate.steering_timeout(t, req["id"])
+        t
+      end)
+
+    assert t.prompting == first["id"]
+
+    assert {_, [{:loopyard, %{"type" => "result", "queued_turn_count" => 0}}]} =
+             Translate.from_agent(t, %{
+               "id" => first["id"],
+               "result" => %{"stopReason" => "end_turn"}
+             })
+  end
+
+  test "refusals defer to the host and lost acknowledgments cannot duplicate input" do
+    {t, _, session, _} = started()
+    {t, _} = Translate.from_agent(t, session)
+    m = %{"type" => "user", "message" => %{"content" => "one"}}
+    follow = Map.put(m, "steer_id", 9)
+    assert {_, [{:loopyard, %{"status" => "deferred"}}]} = Translate.from_loopyard(t, follow)
+    {t, _} = Translate.from_loopyard(t, m)
+    {t, [{:agent, req}]} = Translate.from_loopyard(t, follow)
+
+    for response <- [
+          %{"result" => %{"outcome" => "promptRequired"}},
+          %{"error" => %{"code" => -32601}}
+        ] do
+      assert {_, [{:loopyard, %{"of" => 9, "status" => "deferred"}}]} =
+               Translate.from_agent(t, Map.put(response, "id", req["id"]))
+    end
+
+    assert {t, [{:loopyard, %{"status" => "unknown"}}]} = Translate.steering_timeout(t, req["id"])
+
+    assert {^t, []} =
+             Translate.from_agent(t, %{"id" => req["id"], "result" => %{"outcome" => "injected"}})
+  end
+
   test "a message sent during a turn waits for it, and the turn says one is waiting" do
     {t, _new, session_reply, _rest} = started()
     {t, _} = Translate.from_agent(t, session_reply)

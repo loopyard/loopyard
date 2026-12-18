@@ -16,7 +16,7 @@ Use the existing agent ID and process incarnation as the generation. Scope reque
 - [x] Bind browser settings, approvals, tasks and proposals to their owner. Reject stale actions during a handoff. Preserve pending responses when reconnecting to the same process.
 - [x] Share the capability snapshot across the conversation, model sheet and task window. Check ownership again before polling for task output or cancelling a child.
 - [x] Keep plans distinct from running work. Translate ACP child sessions into task history, including nested and parallel children, streamed messages, approvals, completion, failure, cancellation and reported usage.
-- [x] Keep Claude background commands and mid-turn steering. Queue Codex follow-ups in the durable record. Support ACP string questions and per-child cancellation when advertised.
+- [x] Keep Claude background commands and mid-turn steering. Negotiate Codex steering and keep declined inputs in the durable queue. Support ACP string questions and per-child cancellation when advertised.
 - [x] Exercise process restart, model and account changes, failed startup, limits, and a process dying during handoff with fixture-backed tests.
 - [x] Exercise two chats, an open model sheet, a task window and an approval across a provider change in LiveView tests. Render captured fragments at 390 and 1280 pixels in WebKit.
 - [ ] Verify a real authenticated Codex turn, child and approval on an isolated server. Verify moving between real providers with drafts, attachments and scrolling intact in the native app.
@@ -45,7 +45,11 @@ format. A harness that speaks another protocol can translate at the runner
 boundary. Keep its sign-in, install and launch code with the adapter.
 
 Claude Code reports background commands. The current Codex ACP bridge
-uses protocol v1 and does not advertise terminal hosting. It tracks command
+uses protocol v1 and does not advertise terminal hosting. The bridge forwards
+the adapter’s steering capability. A model may narrow it. Tagged user messages
+use `_session/steering` with `promptRequired` so only Loopyard can start
+the fallback turn. Receipts survive replay. An ambiguous delivery shows
+a warning and does not retry automatically. It tracks command
 tool calls and child sessions separately. A child can outlive the parent
 turn. Per-task token totals use reported usage and never add a second charge
 to the account. Unsupported or secret forms are cancelled.

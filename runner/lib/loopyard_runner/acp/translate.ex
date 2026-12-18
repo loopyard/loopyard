@@ -21,7 +21,7 @@ defmodule LoopyardRunner.Acp.Translate do
   is let go.
   """
 
-  alias LoopyardRunner.Acp.{Children, Form}
+  alias LoopyardRunner.Acp.{Children, Form, Steering}
 
   defstruct children: %{},
             opts: %{},
@@ -33,6 +33,7 @@ defmodule LoopyardRunner.Acp.Translate do
             early: [],
             # Messages from the person waiting for the turn going now.
             queue: [],
+            steering: false,
             prompting: nil,
             cancelled: false,
             # The assistant message being streamed: `%{id:, text:}` or nil.
@@ -76,6 +77,20 @@ defmodule LoopyardRunner.Acp.Translate do
   # --- what Loopyard says ---
 
   def from_loopyard(%__MODULE__{ready: false} = t, m), do: {%{t | early: t.early ++ [m]}, []}
+
+  # Only tagged follow-ups are steers. A normal prompt (including a
+  # handoff or a deliberate queue flush) must still start its own turn.
+  def from_loopyard(t, %{"type" => "user", "steer_id" => n, "message" => %{"content" => content}})
+      when is_integer(n) do
+    if t.steering and t.prompting != nil and not t.cancelled do
+      {t, flushed} = flush(t)
+      params = Steering.params(t.session, prompt_blocks(content))
+      {t, out} = call(t, "_session/steering", {:steer, n}, params)
+      {t, flushed ++ out}
+    else
+      {t, [Steering.receipt(n, "deferred")]}
+    end
+  end
 
   def from_loopyard(t, %{"type" => "user", "message" => %{"content" => content}}) do
     blocks = prompt_blocks(content)
@@ -304,8 +319,21 @@ defmodule LoopyardRunner.Acp.Translate do
   @doc false
   def stream_update(t, u), do: update(t, u)
 
+  def steering_timeout(t, id) do
+    case t.calls[id] do
+      {:steer, n} -> {%{t | calls: Map.delete(t.calls, id)}, [Steering.receipt(n, "unknown")]}
+      _ -> {t, []}
+    end
+  end
+
+  defp answered(t, {:steer, n}, reply), do: {t, [Steering.receipt(n, Steering.outcome(reply))]}
+
   defp answered(t, :initialize, %{"result" => result}) do
-    t = %{t | version: get_in(result, ["agentInfo", "version"])}
+    t = %{
+      t
+      | version: get_in(result, ["agentInfo", "version"]),
+        steering: Steering.supported?(result)
+    }
 
     params =
       %{
@@ -867,7 +895,12 @@ defmodule LoopyardRunner.Acp.Translate do
   # --- config ---
 
   defp capabilities(t),
-    do: %{"efforts" => t.efforts, "models" => t.models, "effort" => t.config["reasoning_effort"]}
+    do: %{
+      "efforts" => t.efforts,
+      "models" => t.models,
+      "effort" => t.config["reasoning_effort"],
+      "steering" => t.steering
+    }
 
   defp config_update(t) do
     {t,

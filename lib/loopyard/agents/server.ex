@@ -1060,6 +1060,9 @@ defmodule Loopyard.Agents.Server do
 
   defp apply_op({:turn, :open}, state), do: %{state | since: state.since || Loopyard.now()}
 
+  # An idle refusal can reach us just after the previous result.
+  defp apply_op(:flush_if_ready, %{phase: :ready} = state), do: flush_queue(state)
+
   defp apply_op({:turn, :closed}, state) do
     state = if state.phase == :working, do: %{state | phase: :ready}, else: state
     state = %{state | doing: nil, since: nil, interrupt: nil}
@@ -1232,11 +1235,17 @@ defmodule Loopyard.Agents.Server do
     # Only a steering-capable session can take another message mid-turn.
     # Keep the rest in the durable queue until this turn or handoff ends.
     state =
-      if state.move != nil or
-           (state.phase == :working and :steer not in Session.features(state)) do
-        record(state, Map.put(stored(state, message, extra), "d", false))
-      else
-        say(state, message, extra)
+      case Session.delivery(state) do
+        :queue ->
+          record(state, Map.put(stored(state, message, extra), "d", false))
+
+        :steer ->
+          if alive?(state),
+            do: say(state, Map.put(message, "steer_id", state.n + 1), extra),
+            else: record(state, Map.put(stored(state, message, extra), "d", false))
+
+        :send ->
+          say(state, message, extra)
       end
 
     {:reply, :ok, publish(state)}
@@ -1387,6 +1396,8 @@ defmodule Loopyard.Agents.Server do
 
   # Everything waiting goes as one message, so Claude takes it in one turn
   # however many times the person pressed send.
+  defp hand_over(%{reader: %{steers: steers}} = state) when map_size(steers) > 0, do: state
+
   defp hand_over(state) do
     case Enum.sort(state.reader.pending) do
       [] ->

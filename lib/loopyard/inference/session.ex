@@ -40,13 +40,27 @@ defmodule Loopyard.Inference.Session do
 
   def features(state), do: resolve(state).features
 
+  # An acknowledged transport needs a receipt for each individual message.
+  # Unmodified stream-json harnesses consume ordinary input while working.
+  def delivery(state) do
+    cond do
+      state.move != nil -> :queue
+      state.phase == :ready and map_size(state.reader.steers) > 0 -> :queue
+      state.phase != :working -> :send
+      state.interrupt != nil -> :queue
+      :steer not in features(state) -> :queue
+      integrations(state.kind)[:steering] == :acknowledged -> :steer
+      true -> :send
+    end
+  end
+
   defp resolve(state) do
     model = state.agent.model || state.model_now
     selected = model && Enum.find(state.models, &(&1.value == model or &1.resolved == model))
 
     resolve(
       integrations(state.kind),
-      state.reader.capabilities,
+      Map.put(state.reader.capabilities, "deferred", state.reader.steer_deferred),
       selected,
       state.move != nil or state.phase == :stopping
     )
@@ -69,6 +83,13 @@ defmodule Loopyard.Inference.Session do
   defp resolve(adapter, negotiated, selected, draining) do
     # A handshake or model can narrow the registered set, never expand it.
     features = if draining, do: [], else: adapter.features
+
+    features =
+      if adapter[:steering] == :acknowledged and
+           (negotiated["steering"] != true or negotiated["deferred"] == true),
+         do: List.delete(features, :steer),
+         else: features
+
     features = features |> restrict(negotiated["features"]) |> restrict(selected[:features])
     features = if :tasks in features, do: features, else: features -- [:cancel_task, :background]
 

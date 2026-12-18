@@ -26,7 +26,7 @@ defmodule Loopyard.Inference.Reader do
     * `{:api_error, kind}` — the API refused the turn (`"rate_limit"`, …)
   """
 
-  alias Loopyard.Inference.{Approvals, Providers, Tasks, Usage, StreamJSON}
+  alias Loopyard.Inference.{Approvals, Providers, Steering, Tasks, Usage, StreamJSON}
   defdelegate live_tokens(r), to: Usage
 
   defstruct incarnation: nil,
@@ -48,6 +48,8 @@ defmodule Loopyard.Inference.Reader do
             proc: :none,
             # A person's messages not yet handed to any process: entry => message.
             pending: %{},
+            steers: %{},
+            steer_deferred: false,
             # The number of the last line written to the process that is up, and
             # the lines the runner has not yet said it wrote:
             # number => {entry to send again to the next process, or nil; message}.
@@ -161,7 +163,15 @@ defmodule Loopyard.Inference.Reader do
   # answer, an interrupt, Loopyard's own asides) meant something only to it.
   defp grounded(r) do
     back = for {_x, {back, m}} <- r.flying, pair <- owed(back, m), into: %{}, do: pair
-    %{r | capabilities: %{}, flying: %{}, input: 0, pending: Map.merge(r.pending, back)}
+
+    %{
+      r
+      | capabilities: %{},
+        steer_deferred: false,
+        flying: %{},
+        input: 0,
+        pending: Map.merge(r.pending, back)
+    }
   end
 
   @doc "Several messages from the person as the one message the agent is given."
@@ -202,7 +212,9 @@ defmodule Loopyard.Inference.Reader do
   defp sent(r, %{"type" => "user", "message" => %{"content" => content}} = m, entry) do
     n = entry["n"]
     r = if entry["d"] == false, do: %{r | pending: Map.put(r.pending, n, m)}, else: r
-    r = fly(r, entry, if(entry["ly"], do: nil, else: n), m)
+    r = Steering.track(r, n, m)
+    sending = Map.has_key?(r.steers, n)
+    r = fly(r, entry, if(entry["ly"] || sending, do: nil, else: n), m)
 
     item =
       case entry["ly"] do
@@ -217,7 +229,8 @@ defmodule Loopyard.Inference.Reader do
             stamp: entry["stamp"],
             at: entry["t"],
             n: n,
-            waiting: entry["d"] == false,
+            waiting: entry["d"] == false or sending,
+            sending: sending,
             # Where Claude's session stood just before it: a rewind to this
             # message resumes there.
             before: %{session: r.session, at: r.last_uuid}
@@ -423,6 +436,9 @@ defmodule Loopyard.Inference.Reader do
   defp out(r, %{"type" => "rate_limit_event", "rate_limit_info" => %{} = info}),
     do: {r, [{:limits, info}]}
 
+  defp out(r, %{"type" => "steer_response", "of" => n, "status" => status}),
+    do: Steering.settle(r, n, status)
+
   defp out(r, %{"type" => "result"} = m) do
     closed? = m["queued_turn_count"] in [nil, 0]
 
@@ -449,7 +465,14 @@ defmodule Loopyard.Inference.Reader do
     settle =
       for {{mid, index}, _text} <- r.live, do: {:patch, "m:#{mid}:#{index}", %{streaming: false}}
 
-    r = %{r | turn_open: not closed?, live: %{}, limit_said: false}
+    r = %{
+      r
+      | turn_open: not closed?,
+        steer_deferred: not closed? and r.steer_deferred,
+        live: %{},
+        limit_said: false
+    }
+
     {r, settle ++ note ++ Usage.meter(m) ++ if(closed?, do: [{:turn, :closed}], else: [])}
   end
 
@@ -574,6 +597,7 @@ defmodule Loopyard.Inference.Reader do
 
   defp note(r, %{"e" => "starting"} = entry) do
     {r, ops} = Tasks.close(r)
+    {r, receipts} = Steering.close(r)
     r = if entry["resume"] == false, do: %{r | cost: 0, totals: []}, else: r
 
     {%{
@@ -584,7 +608,7 @@ defmodule Loopyard.Inference.Reader do
          legacy_usage: is_nil(entry["provider"]) and is_nil(entry["harness"]),
          harness: entry["harness"],
          proc: :starting
-     }, ops}
+     }, ops ++ receipts}
   end
 
   defp note(r, %{"e" => "started"} = entry) do
@@ -763,6 +787,7 @@ defmodule Loopyard.Inference.Reader do
       for {{mid, index}, _text} <- r.live, do: {:patch, "m:#{mid}:#{index}", %{streaming: false}}
 
     {r, tasks} = Tasks.close(r)
+    {r, receipts} = Steering.close(r)
 
     r = %{
       grounded(r)
@@ -773,7 +798,7 @@ defmodule Loopyard.Inference.Reader do
         live: %{}
     }
 
-    {r, tools ++ asks ++ tasks ++ texts ++ ops ++ [{:turn, :closed}]}
+    {r, tools ++ asks ++ tasks ++ texts ++ receipts ++ ops ++ [{:turn, :closed}]}
   end
 
   defp note_item(id, tone, text, detail, entry),

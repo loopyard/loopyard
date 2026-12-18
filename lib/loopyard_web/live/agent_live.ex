@@ -1949,9 +1949,14 @@ defmodule LoopyardWeb.AgentLive do
       >
         <div class="flex items-center gap-near pb-minor">
           <p class={["placard min-w-0", quiet_class()]}>
-            {if next_turn, do: "Queued until this turn ends", else: "Queued"}
+            {cond do
+              item[:sending] -> "Sending to current turn…"
+              next_turn -> "Queued until this turn ends"
+              true -> "Queued"
+            end}
           </p>
           <button
+            :if={!item[:sending]}
             type="button"
             phx-click="unsend"
             phx-value-n={item.n}
@@ -1970,7 +1975,7 @@ defmodule LoopyardWeb.AgentLive do
       </.turn_card>
       <div
         :if={
-          @queued != [] and is_nil(@status[:moving]) and
+          @queued != [] and not Enum.any?(@queued, & &1[:sending]) and is_nil(@status[:moving]) and
             (not @working or @status[:steering] == true or
                (next_turn and @status[:online] == true and is_integer(@since)))
         }

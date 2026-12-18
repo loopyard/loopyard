@@ -358,6 +358,50 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert settings =~ "≈$1.40"
   end
 
+  test "a negotiated steer reaches a live Codex turn and a racing refusal falls back once",
+       %{conn: conn} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    install_bridge(ctx, "fake_codex_steering")
+    %{id: id} = agent(ctx, %{"account_id" => codex.id})
+    {:ok, chat, _} = live(conn, "/agents/#{id}")
+    :ok = Agents.send_message(id, "First")
+    eventually(fn -> render(chat) =~ "Working on the first prompt" end)
+    assert %{steering: true, since: since} = Agents.summary(id).status
+
+    chat
+    |> form("#composer", %{text: "Change direction"})
+    |> render_submit(%{"stamp" => "steer-test"})
+
+    eventually(fn -> has_element?(chat, "#queue", "Sending to current turn") end)
+    refute has_element?(chat, "#queue button[phx-click=unsend]")
+    refute has_element?(chat, "#queue button[phx-click=send_now]")
+    :ok = Agents.send_message(id, "Keep the tests")
+    eventually(fn -> render(chat) =~ "Direction changed" end)
+    assert %{phase: :working, since: ^since, queued: 0} = Agents.summary(id).status
+
+    eventually(fn ->
+      has_element?(
+        chat,
+        "#items [data-turn-card=sent][data-turn-stamp=steer-test]",
+        "Change direction"
+      ) and
+        not has_element?(chat, "#queue [data-turn-card=queued]")
+    end)
+
+    :ok = Agents.send_message(id, "One more thing")
+    eventually(fn -> phase(id) == :ready and render(chat) =~ "Fallback delivered" end)
+
+    assert ["First", "Change direction", "Keep the tests", "One more thing"] ==
+             Enum.map(items(id, :user), & &1.text)
+
+    assert Enum.all?(items(id, :user), &(not &1.waiting))
+    assert ["Working on the first prompt", "Direction changed", "Fallback delivered"] == said(id)
+
+    assert [%{"of" => [_]}, %{"of" => [_]}] =
+             Enum.filter(Loopyard.Agents.Log.read(id), &(&1["k"] == "sent"))
+  end
+
   test "a queued follow-up can stop its own turn and is delivered once after cancellation",
        %{conn: conn} = ctx do
     {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
