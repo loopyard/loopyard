@@ -6,6 +6,12 @@ defmodule LoopyardWeb.DesignSystemTest do
 
   @sources Path.wildcard("lib/loopyard_web/**/*.{ex,heex}")
 
+  test "the fade leaves the conversation unmasked and lets touches through" do
+    css = File.read!("assets/css/app.css")
+    refute css =~ ~r/#conversation\s*\{[^}]*\bmask(?:-image)?:/
+    assert css =~ ~r/#conversation \+ div::before\s*\{[^}]*pointer-events-none/
+  end
+
   test "a landscape phone keeps the inline copies of native panes hidden" do
     css = File.read!("assets/css/app.css")
 
