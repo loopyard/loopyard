@@ -267,7 +267,7 @@ defmodule LoopyardWeb.RailLive do
 
     blocks =
       for agent <- assigns.agents,
-          {label, :bad} <- [account_block(accounts[agent.account_id])],
+          {label, _tone} <- [account_block(accounts[agent.account_id])],
           into: %{},
           do: {agent.id, label}
 

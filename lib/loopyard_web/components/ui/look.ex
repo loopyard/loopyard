@@ -230,15 +230,15 @@ defmodule LoopyardWeb.UI.Look do
   def status_words(%{online: false}, _), do: {"Machine offline", :bad}
   def status_words(%{moving: to}, _) when is_binary(to), do: {"Moving account", :warn}
   def status_words(%{waiting: true}, _), do: {"Needs you", :ask}
-  # Waiting for the limit to reset, then going on: which limit, and when.
+  # A limit pauses work until reset. Keep its label alongside idle agents.
   def status_words(%{resumes_in: min} = status, _) when is_integer(min) do
     case status[:limited] do
-      %{} = limit -> {limit_words(limit) <> " · goes on in " <> wait_left(min), :warn}
-      _ -> {"Goes on in " <> wait_left(min), :warn}
+      %{} = limit -> {limit_words(limit) <> " · goes on in " <> wait_left(min), :quiet}
+      _ -> {"Goes on in " <> wait_left(min), :quiet}
     end
   end
 
-  def status_words(%{limited: %{} = limit}, _), do: {limit_words(limit), :bad}
+  def status_words(%{limited: %{} = limit}, _), do: {limit_words(limit), :quiet}
 
   def status_words(%{phase: :working} = status, _),
     do: {join_going("Working", going_words(status)), :live}
@@ -258,7 +258,7 @@ defmodule LoopyardWeb.UI.Look do
   def status_words(%{queued: n}, _) when n > 0, do: {"Waiting to start", :warn}
   def status_words(status, account), do: blocked(status, account) || {"Idle", :quiet}
 
-  defp blocked(%{account_block: label}, _) when is_binary(label), do: {label, :bad}
+  defp blocked(%{account_block: label}, _) when is_binary(label), do: {label, :quiet}
   defp blocked(_, account), do: account_block(account)
 
   def account_block(nil), do: nil
@@ -268,9 +268,9 @@ defmodule LoopyardWeb.UI.Look do
       windows = Loopyard.Accounts.windows(account)
 
       cond do
-        Enum.any?(windows, &(&1.name == "five_hour" and &1.used >= 1)) -> {"5-hour limit", :bad}
-        Enum.any?(windows, &(&1.name == "seven_day" and &1.used >= 1)) -> {"Weekly limit", :bad}
-        true -> {"Account limit", :bad}
+        Enum.any?(windows, &(&1.name == "five_hour" and &1.used >= 1)) -> {"5-hour limit", :quiet}
+        Enum.any?(windows, &(&1.name == "seven_day" and &1.used >= 1)) -> {"Weekly limit", :quiet}
+        true -> {"Account limit", :quiet}
       end
     end
   end

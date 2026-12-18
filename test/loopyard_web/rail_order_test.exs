@@ -19,6 +19,21 @@ defmodule LoopyardWeb.RailOrderTest do
     assert Enum.map(listed, & &1.name) == ~w(asker offline busy)
   end
 
+  test "waiting for a limit ranks below working and ready even on a recently active account" do
+    statuses = %{
+      "blocked" => %{phase: :ready, account_block: "Weekly limit", at: 900},
+      "paused" => %{limited: %{text: "Hit your 5-hour limit"}, at: 800},
+      "retry" => %{resumes_in: 30, at: 700},
+      "busy" => %{phase: :working, at: 10},
+      "ready" => %{phase: :ready, at: 20},
+      "asker" => %{waiting: true, account_block: "Weekly limit"}
+    }
+
+    agents = for id <- Map.keys(statuses), do: %{id: id, name: id}
+    assert [{"", listed}] = RailLive.listed("attention", agents, statuses)
+    assert Enum.map(listed, & &1.id) == ~w(asker busy ready blocked paused retry)
+  end
+
   test "working above done, however recently it finished; each by time; at rest below" do
     agents =
       for n <- ~w(churning finished older asleep_new asleep_old never), do: %{id: n, name: n}

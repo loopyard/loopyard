@@ -20,17 +20,17 @@ defmodule LoopyardWeb.StatusWordsTest do
     assert status_words(%{
              limited: %{text: "You've hit your 5-hour limit · resets 7pm", resets: soon}
            }) ==
-             {"5-hour limit", :bad}
+             {"5-hour limit", :quiet}
 
     assert status_words(%{limited: %{text: "You've hit your weekly limit", resets: nil}}) ==
-             {"Weekly limit", :bad}
+             {"Weekly limit", :quiet}
 
     assert status_words(%{
              limited: %{text: "You've hit your Fable limit · resets Dec 12", resets: nil}
            }) ==
-             {"Fable limit", :bad}
+             {"Fable limit", :quiet}
 
     assert status_words(%{limited: %{text: "Claude's limit is reached.", resets: nil}}) ==
-             {"Plan limit reached", :bad}
+             {"Plan limit reached", :quiet}
   end
 end

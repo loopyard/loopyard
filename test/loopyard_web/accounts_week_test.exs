@@ -51,8 +51,8 @@ defmodule LoopyardWeb.AccountsWeekTest do
     other = row("a", "Studio", 0.48, 86_400).account
     assert Display.week_used([blocked, other, account]) == "62% used"
 
-    assert {"5-hour limit", :bad} = Look.status_words(%{phase: :ready}, account)
-    assert {"5-hour limit", :bad} = Look.status_words(%{phase: :idle}, account)
+    assert {"5-hour limit", :quiet} = Look.status_words(%{phase: :ready}, account)
+    assert {"5-hour limit", :quiet} = Look.status_words(%{phase: :idle}, account)
     assert {"Needs you", :ask} = Look.status_words(%{waiting: true}, account)
     assert {"Working", :live} = Look.status_words(%{phase: :working}, account)
 
