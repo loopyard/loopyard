@@ -87,7 +87,7 @@ defmodule LoopyardRunner.PortsTest do
     tools = MCP.handle(%{"jsonrpc" => "2.0", "id" => 2, "method" => "tools/list"}, ask)
 
     assert Enum.map(tools["result"]["tools"], & &1["name"]) ==
-             ~w(open_port close_port list_actions do_action confirm health list_agents list_ports)
+             ~w(open_port close_port list_actions do_action confirm health list_agents list_ports attach_file)
 
     assert hd(tools["result"]["tools"])["description"] =~ "running under Loopyard"
 
@@ -96,6 +96,28 @@ defmodule LoopyardRunner.PortsTest do
 
     assert MCP.handle(%{"jsonrpc" => "2.0", "id" => 4, "method" => "nope"}, ask)["error"]["code"] ==
              -32_601
+  end
+
+  test "only a finished file in this chat's outbox can be attached", %{dir: dir} do
+    alias LoopyardRunner.Outbox
+    path = Path.join(dir, "résumé.pdf")
+    File.write!(path, "pdf")
+    File.ln_s!(path, Path.join(dir, "alias"))
+    ask = fn {:propose, request} -> {:ok, request} end
+
+    assert {:ok, %{"kind" => "attachment", "data" => "cGRm", "name" => "résumé.pdf"}} =
+             Outbox.attach(dir, "résumé.pdf", ask)
+
+    for name <- ["alias", "../résumé.pdf", path, ".hidden", "missing", "bad\nname"] do
+      assert {:error, _} = Outbox.attach(dir, name, ask)
+    end
+
+    reply =
+      MCP.handle(call(1, "attach_file", %{"name" => "résumé.pdf"}), fn {:attach, "résumé.pdf"} ->
+        {:ok, "sent"}
+      end)
+
+    assert text(reply) == "sent"
   end
 
   test "list_agents asks the mothership for the other agents" do

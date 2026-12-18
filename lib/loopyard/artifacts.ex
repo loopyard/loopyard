@@ -1,8 +1,7 @@
 defmodule Loopyard.Artifacts do
   @moduledoc """
-  Images and PDFs that ride in an agent's stream (a screenshot Claude read,
-  a picture or a PDF the person attached), kept as files next to the agent's
-  record.
+  Images and documents from the agent stream and files delivered through
+  attach_file, kept next to the agent's record.
 
   The stream carries them as base64 inside a line. They are moved out to
   `agents/<id>/artifacts/<sha256>.<ext>` and the line keeps a reference, so
@@ -15,12 +14,43 @@ defmodule Loopyard.Artifacts do
     "image/jpeg" => "jpg",
     "image/gif" => "gif",
     "image/webp" => "webp",
-    "application/pdf" => "pdf"
+    "application/pdf" => "pdf",
+    "application/zip" => "zip",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
+    "text/csv" => "csv",
+    "text/plain" => "txt",
+    "audio/mpeg" => "mp3",
+    "audio/wav" => "wav",
+    "audio/mp4" => "m4a",
+    "video/mp4" => "mp4",
+    "video/quicktime" => "mov",
+    "application/octet-stream" => "bin"
   }
   @max 30_000_000
   # Enough of a file for its size: a JPEG's comes after whatever it carries
   # before its frame (EXIF, a thumbnail), which is rarely past this.
   @head 262_144
+
+  def attachment(id, name, data) do
+    with true <- LoopyardRunner.Outbox.valid?(name),
+         true <- is_binary(data) and byte_size(data) <= 40_000_000,
+         {:ok, bytes} when byte_size(bytes) in 1..@max <- Base.decode64(data) do
+      ext = name |> Path.extname() |> String.trim_leading(".") |> String.downcase()
+
+      type =
+        Enum.find_value(@types, "application/octet-stream", fn {mime, ending} ->
+          if ext == ending, do: mime
+        end)
+
+      {:ok, put(id, bytes, type)}
+    else
+      _ -> :error
+    end
+  rescue
+    File.Error -> :error
+  end
 
   @doc "Store bytes for an agent. Returns the reference kept in the record."
   def put(agent_id, bytes, media_type) when is_binary(bytes) do

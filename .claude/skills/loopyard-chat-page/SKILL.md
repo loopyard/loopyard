@@ -92,6 +92,15 @@ A browser still gets the columns.
 - The sidebar row's words come from `Look.status_words/1`, with the same rule:
   a turn over with work still going says what is going, not "Ready".
 
+## Generated files
+
+Use `attach_file` on Claude and Codex. Call it without arguments for the
+session's temporary directory, copy the finished file there, then call
+with its name. Each file is limited to 30 MB. The chat stores the bytes
+by agent and hash. A phone opens a PDF or image for preview and uses the
+download action for Save to Files or sharing. A running session needs a
+new MCP process to see newly added tools.
+
 ## Pictures
 
 - Codex sends viewed screenshots as local resource links and generated

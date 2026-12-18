@@ -651,6 +651,25 @@ defmodule Loopyard.Agents.Server do
       Map.has_key?(state.proposals, ref) ->
         {:noreply, state}
 
+      request["kind"] == "attachment" ->
+        name = request["name"]
+
+        case Loopyard.Artifacts.attachment(state.id, name, request["data"]) do
+          {:ok, source} ->
+            state =
+              record(
+                state,
+                note("attachment", %{"name" => name, "source" => source, "ref" => ref})
+              )
+
+            send_runner(state, {:proposed, proc, ref, {:ok, "Attached #{name} to the chat."}})
+            {:noreply, publish(state, true)}
+
+          :error ->
+            send_runner(state, {:proposed, proc, ref, {:error, "Could not attach that file."}})
+            {:noreply, state}
+        end
+
       request["kind"] == "health" ->
         send_runner(state, {:proposed, proc, ref, {:ok, Loopyard.Health.summary(state.agent)}})
         {:noreply, state}

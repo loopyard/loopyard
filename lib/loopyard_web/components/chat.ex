@@ -532,6 +532,31 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
+  def item(%{item: %{kind: :note, attachment: file}} = assigns) do
+    href = "#{assigns.base}/artifacts/#{file.sha}?name=#{URI.encode_www_form(file.name)}"
+    preview = file.type == "application/pdf" or Loopyard.Artifacts.image?(file.type)
+    assigns = assign(assigns, file: file, href: href, preview: preview)
+
+    ~H"""
+    <div class="flex items-center gap-near">
+      <div class="min-w-0">
+        <.file_chip
+          name={@file.name}
+          href={@href}
+          delivery={if @preview, do: :preview, else: :download}
+        />
+      </div>
+      <.icon_link
+        :if={@preview}
+        href={@href}
+        download={@file.name}
+        icon={:share}
+        label={"Save or share #{@file.name}"}
+      />
+    </div>
+    """
+  end
+
   def item(%{item: %{kind: :note}} = assigns) do
     ~H"""
     <div class={["text-meta", note_tone(@item.tone)]}>

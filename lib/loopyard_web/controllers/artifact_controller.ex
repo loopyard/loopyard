@@ -1,6 +1,6 @@
 defmodule LoopyardWeb.ArtifactController do
   @moduledoc """
-  Serves an image that rode in an agent's stream. A file is addressed only by
+  Serves agent-scoped images and attachments. A file is addressed only by
   agent and content hash; nothing in the request can name a path.
   """
   use LoopyardWeb, :controller
@@ -30,13 +30,29 @@ defmodule LoopyardWeb.ArtifactController do
   defp image(conn, id, sha) do
     case Loopyard.Artifacts.sized(id, sha, conn.params["w"]) do
       {:ok, path, type} ->
+        filename = conn.params["name"]
+        filename = if LoopyardRunner.Outbox.valid?(filename), do: filename, else: name(sha, type)
+
+        inline =
+          Loopyard.Artifacts.image?(type) or
+            type in [
+              "application/pdf",
+              "audio/mpeg",
+              "audio/mp4",
+              "audio/wav",
+              "video/mp4",
+              "video/quicktime"
+            ]
+
         conn
-        |> put_resp_content_type(type, nil)
         |> put_resp_header("cache-control", "private, max-age=31536000, immutable")
-        |> put_resp_header("content-disposition", ~s|inline; filename="#{name(sha, type)}"|)
         |> put_resp_header("x-content-type-options", "nosniff")
         |> put_resp_header("content-security-policy", "default-src 'none'")
-        |> send_file(200, path)
+        |> send_download({:file, path},
+          filename: filename,
+          content_type: type,
+          disposition: if(inline, do: :inline, else: :attachment)
+        )
 
       :error ->
         send_resp(conn, 404, "Not found")

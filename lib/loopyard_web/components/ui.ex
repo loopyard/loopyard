@@ -160,13 +160,16 @@ defmodule LoopyardWeb.UI do
   attr :name, :string, required: true
   attr :href, :string, default: nil, doc: "where it opens, when it can be opened"
 
+  attr :delivery, :atom, default: :new_tab, values: [:new_tab, :preview, :download]
+
   @doc "A file by its name: one attached to a message, sent or about to be."
   def file_chip(assigns) do
     ~H"""
     <.link
       :if={@href}
       href={@href}
-      target="_blank"
+      target={if @delivery == :new_tab, do: "_blank"}
+      download={if @delivery == :download, do: @name}
       rel="noopener"
       class={["focus-ring", file_chip_class(), hover_class()]}
     >
