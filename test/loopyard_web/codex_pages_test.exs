@@ -152,6 +152,30 @@ defmodule LoopyardWeb.CodexPagesTest do
     refute Jason.encode!(Loopyard.Agents.Log.read(agent.id)) =~ Base.encode64(bytes)
   end
 
+  test "only the current process can report losing the approval helper", %{conn: conn} = ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> phase(agent.id) == :ready end)
+    proc = Agents.proc_id(Agents.get(agent.id))
+    {:ok, chat, _} = live(conn, "/agents/#{agent.id}")
+
+    report = fn id, value ->
+      Loopyard.Vitals.record(agent.machine_id, %{
+        "procs" => [%{"id" => id, "exited" => false, "tools_connected" => value}]
+      })
+    end
+
+    warnings = fn -> length(Regex.scan(~r/lost its Loopyard tools/, render(chat))) end
+    report.(agent.id <> ".0", false)
+    report.(proc, true)
+    report.(proc, false)
+    report.(proc, false)
+    eventually(fn -> warnings.() == 1 end)
+    report.(proc, true)
+    report.(proc, false)
+    eventually(fn -> warnings.() == 2 end)
+  end
+
   def capture_health(_name, %{count: 1}, metadata, pid), do: send(pid, {:health, metadata})
 
   test "a tool outage warns once until recovery and replay never raises a new alarm",

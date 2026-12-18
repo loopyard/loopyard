@@ -395,7 +395,15 @@ defmodule LoopyardRunner.Ports do
           :error -> {:error, "This runner cannot tell which process is asking on this system."}
         end
 
-      :gen_tcp.send(client, :erlang.term_to_binary(reply))
+      case reply do
+        :watch_tools ->
+          # The socket worker ends on EOF, even if the helper crashed.
+          :inet.setopts(client, packet: :raw)
+          :gen_tcp.recv(client, 1, :infinity)
+
+        _ ->
+          :gen_tcp.send(client, :erlang.term_to_binary(reply))
+      end
     end
 
     :gen_tcp.close(client)
@@ -409,6 +417,9 @@ defmodule LoopyardRunner.Ports do
         {:ok, r}
 
       {:close, proc, port} = r when is_binary(proc) and is_integer(port) ->
+        {:ok, r}
+
+      {:watch_tools, proc} = r when is_binary(proc) ->
         {:ok, r}
 
       {:list, proc} = r when is_binary(proc) ->
@@ -436,6 +447,7 @@ defmodule LoopyardRunner.Ports do
         case request do
           {:open, proc, port, name} -> open(proc, port, clean(name))
           {:close, proc, port} -> close(proc, port)
+          {:watch_tools, proc} -> Proc.watch_tools(proc)
           {:list, proc} -> list(proc)
           {:propose, proc, request} -> propose(proc, request)
         end

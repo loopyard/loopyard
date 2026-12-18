@@ -89,6 +89,14 @@ defmodule LoopyardRunner.Proc do
     :exit, _ -> nil
   end
 
+  @doc "Watch the authenticated socket worker for this process only."
+  def watch_tools(id) do
+    case cast(id, {:watch_tools, self()}) do
+      :ok -> :watch_tools
+      _ -> {:error, "Process ended."}
+    end
+  end
+
   @doc "A vitals row, or nil."
   def vitals(pid) do
     GenServer.call(pid, :vitals, 2_000)
@@ -160,6 +168,8 @@ defmodule LoopyardRunner.Proc do
          partial: [],
          partial_size: 0,
          dropping: false,
+         tool_helpers: MapSet.new(),
+         tools: nil,
          tree: [],
          orphan_looks: 0,
          stopping: false,
@@ -193,10 +203,20 @@ defmodule LoopyardRunner.Proc do
       "children" => length(state.tree)
     }
 
+    row =
+      if is_boolean(state.tools) and not state.stopping and not state.exited,
+        do: Map.put(row, "tools_connected", state.tools),
+        else: row
+
     {:reply, row, state}
   end
 
   @impl true
+  def handle_cast({:watch_tools, pid}, state) do
+    ref = Process.monitor(pid)
+    {:noreply, %{state | tool_helpers: MapSet.put(state.tool_helpers, ref), tools: true}}
+  end
+
   def handle_cast({:input, _n, _data}, %{exited: true} = state), do: {:noreply, state}
 
   def handle_cast({:input, n, data}, %{taken: taken} = state) when n == taken + 1 do
@@ -242,6 +262,23 @@ defmodule LoopyardRunner.Proc do
   end
 
   @impl true
+  def handle_info({:DOWN, ref, :process, _, _}, state) do
+    helpers = MapSet.delete(state.tool_helpers, ref)
+
+    if MapSet.member?(state.tool_helpers, ref) and MapSet.size(helpers) == 0 do
+      # Allow normal replacement and shutdown to finish before warning.
+      Process.send_after(self(), {:tools_lost, ref}, 3_000)
+      {:noreply, %{state | tool_helpers: helpers, tools: ref}}
+    else
+      {:noreply, %{state | tool_helpers: helpers}}
+    end
+  end
+
+  def handle_info({:tools_lost, ref}, %{tools: ref} = state),
+    do: {:noreply, %{state | tools: false}}
+
+  def handle_info({:tools_lost, _}, state), do: {:noreply, state}
+
   def handle_info({port, {:data, {:eol, chunk}}}, %{port: port} = state) do
     state =
       cond do

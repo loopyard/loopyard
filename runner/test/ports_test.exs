@@ -35,6 +35,47 @@ defmodule LoopyardRunner.PortsTest do
     id
   end
 
+  test "losing the last owned MCP connection is visible without another tool call", ctx do
+    ports(ctx, owns?: fn _, _ -> true end)
+    id = agent(ctx)
+    [{pid, _}] = Registry.lookup(LoopyardRunner.Registry, id)
+    connected = fn -> Proc.vitals(pid)["tools_connected"] end
+    assert connected.() == nil
+    watch = fn -> MCP.watch(Ports.socket(ctx.dir), id) end
+    first = watch.()
+    assert wait_for(fn -> connected.() == true end)
+    second = watch.()
+    assert wait_for(fn -> MapSet.size(:sys.get_state(pid).tool_helpers) == 2 end)
+    :gen_tcp.close(first)
+    assert wait_for(fn -> MapSet.size(:sys.get_state(pid).tool_helpers) == 1 end)
+    assert connected.()
+    :gen_tcp.close(second)
+    assert wait_for(fn -> connected.() == false end)
+    third = watch.()
+    assert wait_for(fn -> connected.() == true end)
+    :gen_tcp.close(third)
+  end
+
+  test "a helper cannot register on another process", ctx do
+    ports(ctx, owns?: fn _, _ -> false end)
+    id = agent(ctx)
+    socket = MCP.watch(Ports.socket(ctx.dir), id)
+    assert {:ok, _} = :gen_tcp.recv(socket, 0, 2000)
+    [{pid, _}] = Registry.lookup(LoopyardRunner.Registry, id)
+    assert Proc.vitals(pid)["tools_connected"] == nil
+    :gen_tcp.close(socket)
+  end
+
+  defp wait_for(fun),
+    do:
+      Enum.any?(1..100, fn _ ->
+        fun.() ||
+          (
+            Process.sleep(50)
+            false
+          )
+      end)
+
   # The MCP mode, fed `messages` on its stdin; what it printed, decoded.
   defp mcp(ctx, agent, messages) do
     input = Enum.map_join(messages, "", &(JSON.encode!(&1) <> "\n"))

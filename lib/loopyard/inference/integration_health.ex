@@ -42,6 +42,13 @@ defmodule Loopyard.Inference.IntegrationHealth.Tools do
   @behaviour Loopyard.Inference.IntegrationHealth
 
   @impl true
+  def observe(%{kind: :tools_connection, connected: false}),
+    do:
+      {:error,
+       "This agent lost its Loopyard tools. Approvals are unavailable. In Agent settings, open Process, stop it and send a new message."}
+
+  def observe(%{kind: :tools_connection, connected: true}), do: :ok
+
   def observe(%{name: "mcp__loopyard__" <> _, status: :ok}), do: :ok
 
   def observe(%{name: "mcp__loopyard__" <> _, status: :error, output: text})

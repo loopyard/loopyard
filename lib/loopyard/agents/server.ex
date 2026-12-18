@@ -776,6 +776,17 @@ defmodule Loopyard.Agents.Server do
     {:noreply, state}
   end
 
+  def handle_cast(
+        {:tools_status, machine, proc, connected},
+        %{agent: %{machine_id: machine}, proc: proc, stopping: nil, move: nil} = state
+      )
+      when is_binary(proc) and is_boolean(connected) do
+    state = observe_integrations(state, %{kind: :tools_connection, connected: connected})
+    {:noreply, publish(state, true)}
+  end
+
+  def handle_cast({:tools_status, _, _, _}, state), do: {:noreply, state}
+
   def handle_cast({:runner, _other}, state), do: {:noreply, state}
 
   def handle_cast(:attached, state) do
@@ -945,9 +956,11 @@ defmodule Loopyard.Agents.Server do
 
   # Only live, accepted output enters here. Replaying the durable notes
   # must never publish an old outage as a new one.
-  defp observe_integrations(state, id) do
+  defp observe_integrations(state, id) when is_binary(id),
+    do: observe_integrations(state, Transcript.get(state.transcript, id) || %{})
+
+  defp observe_integrations(state, item) do
     checks = Session.integrations(state.kind).checks
-    item = Transcript.get(state.transcript, id) || %{}
     {down, events} = IntegrationHealth.observe(checks, state.integration_down, item)
 
     Enum.reduce(events, %{state | integration_down: down}, fn {check, result}, state ->

@@ -137,7 +137,18 @@ defmodule Loopyard.Vitals do
     agents = samples(report, id, now, since)
 
     for {agent_id, sample} <- agents do
+      previous = agent(agent_id)
       :ets.insert(@table, {{:agent, agent_id}, sample})
+
+      if is_boolean(sample.tools_connected) and
+           (sample.tools_connected == false or previous[:tools_connected] == false) and
+           not match?(
+             %{machine: ^id, proc: proc, tools_connected: connected}
+             when proc == sample.proc and connected == sample.tools_connected,
+             previous
+           ) do
+        Loopyard.Agents.tools_status(id, sample.proc, sample.tools_connected)
+      end
     end
 
     # An agent no longer in its machine's report keeps its history for the
@@ -231,6 +242,7 @@ defmodule Loopyard.Vitals do
          id: agent_id,
          machine: machine_id,
          proc: proc,
+         tools_connected: row["tools_connected"],
          at: now,
          now: true,
          cpu: cpu,

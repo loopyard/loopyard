@@ -364,6 +364,14 @@ defmodule Loopyard.Agents do
       else: for_agent(machine_id, message)
   end
 
+  # Vitals must never create an agent or start a process.
+  def tools_status(machine, proc, connected) do
+    with {:ok, id, _} <- parse(proc),
+         [{pid, _}] <- Registry.lookup(Loopyard.Agents.Registry, id) do
+      GenServer.cast(pid, {:tools_status, machine, proc, connected})
+    end
+  end
+
   defp for_agent(machine_id, message) do
     proc = elem(message, 1)
     # A process's ports end with it, whoever it belonged to.

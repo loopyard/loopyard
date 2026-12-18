@@ -160,23 +160,30 @@ defmodule LoopyardRunner.MCP do
     case OptionParser.parse(args, strict: [home: :string, agent: :string]) do
       {[home: home, agent: agent], [], []} ->
         socket = LoopyardRunner.Ports.socket(Path.expand(home))
-        # One private directory per MCP process. Never resolve arbitrary
-        # tool-supplied paths against the runner's working directory.
-        outbox = LoopyardRunner.Outbox.new()
+        # Lifetime only. No proposals, secrets or periodic requests pass here.
+        monitor = watch(socket, agent)
 
-        loop(
-          fn
-            {{:attach, name}, proc} ->
-              case outbox do
-                {:ok, dir} -> LoopyardRunner.Outbox.attach(dir, name, &ask(socket, {&1, proc}))
-                _ -> {:error, "Could not prepare a folder for attachments."}
-              end
+        try do
+          # One private directory per MCP process. Never resolve arbitrary
+          # tool-supplied paths against the runner's working directory.
+          outbox = LoopyardRunner.Outbox.new()
 
-            other ->
-              ask(socket, other)
-          end,
-          agent
-        )
+          loop(
+            fn
+              {{:attach, name}, proc} ->
+                case outbox do
+                  {:ok, dir} -> LoopyardRunner.Outbox.attach(dir, name, &ask(socket, {&1, proc}))
+                  _ -> {:error, "Could not prepare a folder for attachments."}
+                end
+
+              other ->
+                ask(socket, other)
+            end,
+            agent
+          )
+        after
+          if monitor, do: :gen_tcp.close(monitor)
+        end
 
       {[agent: agent, home: home], [], []} ->
         main(["--home", home, "--agent", agent])
@@ -184,6 +191,24 @@ defmodule LoopyardRunner.MCP do
       _ ->
         IO.puts(:stderr, "Usage: loopyard runner mcp --home DIR --agent PROC")
         {:error, :usage}
+    end
+  end
+
+  @doc false
+  def watch(socket, agent) do
+    case :gen_tcp.connect({:local, socket}, 0, [:binary, active: false, packet: 4], 1_000) do
+      {:ok, conn} ->
+        case :gen_tcp.send(conn, :erlang.term_to_binary({:watch_tools, agent})) do
+          :ok ->
+            conn
+
+          _ ->
+            :gen_tcp.close(conn)
+            nil
+        end
+
+      _ ->
+        nil
     end
   end
 
