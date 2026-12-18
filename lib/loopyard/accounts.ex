@@ -92,7 +92,7 @@ defmodule Loopyard.Accounts do
     end
   end
 
-  def priced?(account), do: provider(account).pricing == :usd
+  def priced?(account), do: provider(account).pricing not in [nil, :tokens]
   def checkable?(account), do: Credentials.checkable?(provider(account).credentials)
 
   @doc "Whether an account runs Codex rather than Claude."

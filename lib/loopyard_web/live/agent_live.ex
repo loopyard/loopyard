@@ -1961,8 +1961,7 @@ defmodule LoopyardWeb.AgentLive do
       Enum.filter(assigns.spent, &(is_integer(&1.at) and &1.at >= Loopyard.now() - 86_400_000))
 
     account = account(assigns.accounts, assigns.agent.account_id)
-    usd = day |> Enum.map(& &1.usd) |> Enum.sum()
-    tokens = day |> Enum.map(& &1.tokens) |> Enum.sum()
+    totals = Loopyard.Inference.Pricing.totals(day)
 
     assigns =
       assign(assigns,
@@ -1971,7 +1970,8 @@ defmodule LoopyardWeb.AgentLive do
         windows: if(account, do: Accounts.windows(account), else: []),
         # This agent's own spend, said as such (the bars above are the
         # account's).
-        used: (usd > 0 or tokens > 0) && %{usd: usd, tokens: tokens},
+        used: (totals.usd > 0 or totals.tokens > 0) && totals,
+        api_estimate: api_cost(totals.usd, totals.unpriced, totals.tokens),
         account_state: account && account_word(account),
         choices: LoopyardWeb.AgentAccountLive.choices()
       )
@@ -2104,11 +2104,10 @@ defmodule LoopyardWeb.AgentLive do
           figure={count(@used.tokens)}
           title="This agent, last 24 hours"
         />
-        <%!-- Codex says no price for a turn: its tokens are the measure. --%>
         <.panel_stat
-          :if={@used && Accounts.priced?(@account)}
-          label="Cost"
-          figure={money(@used.usd)}
+          :if={@api_estimate}
+          label="API estimate"
+          figure={@api_estimate}
           title="This agent, last 24 hours, at API prices"
         />
       </.panel_group>

@@ -127,15 +127,24 @@ defmodule LoopyardWeb.UI.Words do
     end
   end
 
-  @doc """
-  What a fleet row (an agent's or an account's, `Loopyard.Fleet`) spent over
-  `:day` or `:week`: dollars where its coding agent says a price (Claude),
-  tokens where it does not (Codex).
-  """
-  def spent_text(%{priced: false, spent: spent}, span),
-    do: "#{count(spent[:"tokens_#{span}"] || 0)} tokens"
+  @doc "Tokens first, followed by the API equivalent when known."
+  def spent_text(%{spent: spent}, span) do
+    tokens = spent[:"tokens_#{span}"] || 0
+    cost = api_cost(spent, span)
+    if cost, do: "#{count(tokens)} tokens · #{cost}", else: "#{count(tokens)} tokens"
+  end
 
-  def spent_text(%{spent: spent}, span), do: money(spent[span] || 0)
+  def api_cost(spent, span) do
+    api_cost(spent[span] || 0, spent[:"unpriced_#{span}"] || 0, spent[:"tokens_#{span}"] || 0)
+  end
+
+  def api_cost(usd, missing, tokens) do
+    cond do
+      usd == 0 and missing >= tokens -> nil
+      missing > 0 -> "≈#{money(usd)} (partial)"
+      true -> "≈#{money(usd)}"
+    end
+  end
 
   @doc "A whole number with its thousands marked: `2,218`, `1,204,000`."
   def thousands(n) when is_integer(n) and n < 0, do: "-" <> thousands(-n)

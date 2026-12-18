@@ -1,0 +1,8 @@
+#!/bin/sh
+read -r init || exit 1
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read -r session || exit 1
+echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"pricing","configOptions":[{"id":"model","currentValue":"gpt-6.3-astra"}]}}'
+read -r prompt || exit 1
+echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":100000,"cachedReadTokens":500000,"outputTokens":9000,"thoughtTokens":1000}}}'
+cat >/dev/null

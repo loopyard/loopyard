@@ -105,9 +105,9 @@ defmodule LoopyardWeb.ProcessLive do
           {@word}
           <:note>{process_line(@row) || "Nothing to report"}</:note>
         </.annunciator>
-        <.annunciator label="Spent, 24 h">
-          {spent_text(@row, :day)}
-          <:note :if={@row[:priced] != false}>{count(@row.spent.tokens)} tokens</:note>
+        <.annunciator label="API estimate, 24 h">
+          {count(@row.spent.tokens_day)} tokens
+          <:note>{api_cost(@row.spent, :day) || "No estimate"}</:note>
         </.annunciator>
       </.figures>
       <.section label="What it is">

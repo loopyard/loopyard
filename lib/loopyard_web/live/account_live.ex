@@ -200,9 +200,9 @@ defmodule LoopyardWeb.AccountLive do
 
       <.section label="Inference">
         <.note :if={Accounts.windows(@account) == []} quiet class="px-mid pb-mid">
-          Nothing reported yet. It shows after an agent's first turn on this account.
+          No plan limits reported yet.
         </.note>
-        <%!-- Every limit Claude reports, each as a line and a calm bar. --%>
+        <%!-- Every reported limit, each as a line and a calm bar. --%>
         <div
           :if={Accounts.windows(@account) != []}
           id="account-limits"
@@ -211,9 +211,10 @@ defmodule LoopyardWeb.AccountLive do
           <.meter :for={window <- windows_in_order(Accounts.windows(@account))} window={window} />
         </div>
         <.figures id="account-figures">
-          <.annunciator :if={@row} label="Spent, 24 h">
-            {spent_text(@row, :day)}
-            <:note>{spent_text(@row, :week)} in 7 days</:note>
+          <.annunciator :if={@row} label="API estimate, 24 h">
+            {count(@row.spent.tokens_day)} tokens
+            <:note>{api_cost(@row.spent, :day) || "No estimate"}</:note>
+            <:foot><span class="text-meta">7 days · {spent_text(@row, :week)}</span></:foot>
           </.annunciator>
           <.annunciator :if={@row} label="Working" tone={@row.working > 0 && :live}>
             {@row.working} of {@row.agents}

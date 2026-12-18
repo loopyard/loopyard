@@ -58,6 +58,8 @@ defmodule Loopyard.Inference.Reader do
             # `%{at: ms, account: id, usd: number, tokens: count}`.
             account: nil,
             session: nil,
+            usage_model: nil,
+            legacy_usage: false,
             cost: 0,
             # Every running total Claude has reported since Loopyard last
             # started it afresh.
@@ -577,6 +579,8 @@ defmodule Loopyard.Inference.Reader do
        grounded(r)
        | incarnation: entry["i"],
          provider: Providers.recorded(entry),
+         usage_model: nil,
+         legacy_usage: is_nil(entry["provider"]) and is_nil(entry["harness"]),
          harness: entry["harness"],
          proc: :starting
      }, ops}

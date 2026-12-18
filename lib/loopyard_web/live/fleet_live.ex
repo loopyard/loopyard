@@ -99,8 +99,9 @@ defmodule LoopyardWeb.FleetLive do
 
       <.section gutter>
         <.note small quiet>
-          Spent is what Claude Code says each turn would have cost at API prices. On a subscription
-          it is a measure of use, not a bill. Codex says no price, so its agents are counted in tokens.
+          Usage includes cached tokens. Dollar amounts estimate API cost using Claude’s
+          reported totals or standard short-context Codex rates. Partial estimates exclude
+          tokens without a known price. Subscription charges are separate.
         </.note>
       </.section>
     </.shell>

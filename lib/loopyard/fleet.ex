@@ -4,10 +4,8 @@ defmodule Loopyard.Fleet do
   behind it, each account with its limits and what was spent on it, and each
   machine.
 
-  Money here is what Claude Code says a turn would have cost at API prices. On
-  a subscription nothing is billed per turn; it is the one measure of use that
-  can be compared across models, agents and accounts. Codex says no price, so
-  its accounts are `priced: false` and their turns are counted in tokens.
+  Token counts include cache traffic. Dollar figures are API equivalents
+  for priced turns. Subscription limits are reported independently.
   """
 
   alias Loopyard.{Accounts, Agents, Machines}
@@ -50,9 +48,7 @@ defmodule Loopyard.Fleet do
     machines = Machines.list()
     procs = procs(machines)
     looks = looks(Agents.list())
-    # Accounts whose agent says no price for a turn (Codex).
-    unpriced = for a <- Accounts.list(), not Accounts.priced?(a), into: MapSet.new(), do: a.id
-    agents = Enum.map(looks, &agent(&1, procs, unpriced, now))
+    agents = Enum.map(looks, &agent(&1, procs, now))
     turns = Enum.flat_map(looks, & &1.spent)
     accounts = Enum.map(Accounts.list(), &account(&1, agents, turns, now))
 
@@ -61,11 +57,7 @@ defmodule Loopyard.Fleet do
       agents: Enum.sort_by(agents, &{rank(&1), String.downcase(&1.agent.name)}),
       accounts: accounts,
       machines: machines,
-      spent: %{
-        hour: since(turns, now - @hour),
-        day: since(turns, now - @day),
-        week: since(turns, now - @week)
-      },
+      spent: totals(turns, now),
       trend: trend(turns, now),
       advice: advice(accounts)
     }
@@ -100,7 +92,7 @@ defmodule Loopyard.Fleet do
     end
   end
 
-  defp agent(look, procs, unpriced, now) do
+  defp agent(look, procs, now) do
     proc =
       case procs[Agents.proc_id(look.agent)] do
         %{"exited" => false} = row -> row
@@ -109,8 +101,6 @@ defmodule Loopyard.Fleet do
 
     %{
       agent: look.agent,
-      # Whether its turns have a price (see `account/4`).
-      priced: not MapSet.member?(unpriced, look.agent.account_id),
       status: look.status,
       model: look.model_now || look.agent.model,
       meter: look.meter,
@@ -118,12 +108,7 @@ defmodule Loopyard.Fleet do
       going: length(Map.get(look, :going, [])),
       proc: proc,
       health: health(look.status, proc, div(now, 1000)),
-      spent: %{
-        hour: since(look.spent, now - @hour),
-        day: since(look.spent, now - @day),
-        tokens: since(look.spent, now - @day, :tokens),
-        tokens_day: since(look.spent, now - @day, :tokens)
-      },
+      spent: totals(look.spent, now),
       # The last day hour by hour, oldest first: what its turns cost.
       hours: hourly(look.spent, now)
     }
@@ -183,15 +168,7 @@ defmodule Loopyard.Fleet do
         end,
       agents: length(mine),
       working: Enum.count(mine, &(&1.status.phase in [:working, :starting])),
-      # Whether what its turns cost is known: Claude says, Codex does not,
-      # and its turns are counted by their tokens instead.
-      priced: Accounts.priced?(account),
-      spent: %{
-        day: since(spent, now - @day),
-        week: since(spent, now - @week),
-        tokens_day: since(spent, now - @day, :tokens),
-        tokens_week: since(spent, now - @week, :tokens)
-      },
+      spent: totals(spent, now),
       trend: trend(spent, now)
     }
   end
@@ -302,11 +279,28 @@ defmodule Loopyard.Fleet do
     end
   end
 
-  # What the turns since `from` add up to.
-  defp since(turns, from, what \\ :usd) do
+  defp totals(turns, now) do
+    hour = since(turns, now - @hour)
+    day = since(turns, now - @day)
+    week = since(turns, now - @week)
+
+    %{
+      hour: hour.usd,
+      day: day.usd,
+      week: week.usd,
+      tokens: day.tokens,
+      tokens_hour: hour.tokens,
+      tokens_day: day.tokens,
+      tokens_week: week.tokens,
+      unpriced_hour: hour.unpriced,
+      unpriced_day: day.unpriced,
+      unpriced_week: week.unpriced
+    }
+  end
+
+  defp since(turns, from) do
     turns
     |> Enum.filter(&(is_integer(&1.at) and &1.at >= from))
-    |> Enum.map(&Map.fetch!(&1, what))
-    |> Enum.sum()
+    |> Loopyard.Inference.Pricing.totals()
   end
 end

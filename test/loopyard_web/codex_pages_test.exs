@@ -38,8 +38,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     {:ok, inference, html} = live(conn, ~p"/inference")
     refute html =~ key
 
-    # On Inference it says whose it is, and is counted in tokens: Codex says
-    # no price, so none is shown, and its limits come once an agent runs.
+    # There is no estimate before the first turn.
     row = inference |> element("#account-#{account.id}") |> render()
     assert row =~ "OpenAI"
     assert row =~ "0 tokens"
@@ -313,6 +312,25 @@ defmodule LoopyardWeb.CodexPagesTest do
     eventually(fn -> has_element?(chat, ~s|[data-pictures] img[src^="#{path}"]|) end)
     assert get(conn, path).resp_body == generated
     refute Jason.encode!(Loopyard.Agents.Log.read(agent.id)) =~ "iVBORw0KGgo"
+  end
+
+  test "Codex usage flows through ACP to Inference and the account", %{conn: conn} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    install_bridge(ctx, "fake_codex_pricing")
+    %{id: id} = agent(ctx, %{"account_id" => codex.id})
+    :ok = Agents.send_message(id, "Work")
+    eventually(fn -> Agents.summary(id).spent != [] end)
+    assert [%{price: :estimated, tokens: 610_000, usd: 1.4}] = Agents.summary(id).spent
+
+    {:ok, inference, _} = live(conn, ~p"/inference")
+    assert has_element?(inference, "#account-#{codex.id}", "610k tokens · ≈$1.40")
+    {:ok, page, _} = live(conn, ~p"/accounts/#{codex.id}")
+    assert has_element?(page, "#account-figures", "610k tokens")
+    assert has_element?(page, "#account-figures", "≈$1.40")
+    {:ok, _, settings} = live(conn, ~p"/agents/#{id}/settings")
+    assert settings =~ "API estimate"
+    assert settings =~ "≈$1.40"
   end
 
   test "a queued follow-up can stop its own turn and is delivered once after cancellation",

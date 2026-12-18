@@ -420,9 +420,9 @@ defmodule LoopyardWeb.UI.Display do
             else: Enum.map_join(@waiting, ", ", & &1.agent.name)}
         </:note>
       </.annunciator>
-      <.annunciator label="Spent, 24 h">
-        {money(@fleet.spent.day)}
-        <:note>{money(@fleet.spent.hour)} in the last hour</:note>
+      <.annunciator label="API estimate, 24 h">
+        {count(@fleet.spent.tokens_day)} tokens
+        <:note>{api_cost(@fleet.spent, :day) || "No estimate"}</:note>
       </.annunciator>
       <.annunciator
         label="Fullest limit"

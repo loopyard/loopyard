@@ -27,7 +27,7 @@ defmodule Loopyard.FleetTest do
       )
 
     Machines.vitals(ctx.machine.id, %{"load" => [1.0], "procs" => [proc]})
-    eventually(fn -> row(Fleet.snapshot(), agent).proc end, "the runner's report")
+    eventually(fn -> row(Fleet.snapshot(), agent).proc == proc end, "the runner's report")
   end
 
   test "an agent shows with its process, its model, its account and what it spent", ctx do

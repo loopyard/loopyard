@@ -1,6 +1,6 @@
 defmodule Loopyard.Inference.Usage do
   @moduledoc "Fold session totals, turn tokens, context and limits from the durable event stream."
-  # --- what it cost ---
+  alias Loopyard.Inference.Pricing
 
   # Claude reports one running total for a session, at API prices. The total
   # carries on through a resume, onto another account too, and into the fork
@@ -10,21 +10,39 @@ defmodule Loopyard.Inference.Usage do
   # down, to where the transcript last recorded it (a rewind, or a process
   # that went before its total was written): the step is then from the
   # highest total seen at or under the new one, never the whole total.
-  def spend(r, %{"type" => "system", "subtype" => "init", "session_id" => id}, _at)
-      when is_binary(id),
-      do: %{r | session: id}
+  def spend(r, %{"type" => "system", "subtype" => "init"} = m, _at) do
+    %{r | session: m["session_id"] || r.session, usage_model: m["model"] || r.usage_model}
+  end
 
   def spend(r, %{"type" => "result", "total_cost_usd" => total} = m, at) when is_number(total) do
     base = if total >= r.cost, do: r.cost, else: floor_total(r.totals, total)
-    turn = %{at: at, account: r.account, usd: total - base, tokens: tokens(m["usage"])}
+
+    turn = %{
+      at: at,
+      account: r.account,
+      usd: total - base,
+      price: :reported,
+      model: r.usage_model,
+      tokens: tokens(m["usage"])
+    }
+
     %{r | cost: total, totals: [total | r.totals], spent: [turn | r.spent], turn_tokens: %{}}
   end
 
-  # A coding agent that reports no price (Codex, over ACP): the turn is
-  # counted by its tokens alone.
-  def spend(r, %{"type" => "result", "usage" => %{} = usage} = m, at)
-      when not is_map_key(m, "total_cost_usd") do
-    turn = %{at: at, account: r.account, usd: 0, tokens: tokens(usage)}
+  # Resolve the quote while replaying the model and provider of this turn.
+  def spend(r, %{"type" => "result", "usage" => %{} = usage} = m, at) do
+    model = m["model"] || r.usage_model
+    quote = Pricing.estimate(Pricing.provider(r, m), model, usage)
+
+    turn = %{
+      at: at,
+      account: r.account,
+      model: model,
+      usd: quote || 0,
+      price: if(quote, do: :estimated, else: :unknown),
+      tokens: tokens(usage)
+    }
+
     %{r | spent: [turn | r.spent], turn_tokens: %{}}
   end
 

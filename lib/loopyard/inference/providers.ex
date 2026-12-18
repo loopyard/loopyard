@@ -53,7 +53,7 @@ defmodule Loopyard.Inference.Providers do
     %{
       kind: "codex",
       credentials: Loopyard.Codex.Credentials,
-      pricing: :tokens,
+      pricing: Loopyard.Codex.Pricing,
       sign_in: %{
         path: "/accounts/new/codex",
         renew: "codex",

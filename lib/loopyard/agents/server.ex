@@ -1909,7 +1909,7 @@ defmodule Loopyard.Agents.Server do
 
       n ->
         [
-          %{at: Loopyard.now(), account: state.reader.account, usd: 0, tokens: n}
+          %{at: Loopyard.now(), account: state.reader.account, usd: 0, price: :pending, tokens: n}
           | state.reader.spent
         ]
     end
