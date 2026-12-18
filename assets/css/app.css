@@ -248,9 +248,7 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
 @media (min-width: 768px) {
   .pb-safe { padding-bottom: max(1rem, var(--safe-bottom), var(--bar)); }
 }
-/* Under the message box. The box floats, so on a phone it sits as far from
- * the bottom edge as from the sides (16px with its own margin), inside the
- * home indicator's strip as Messages does, not a whole safe area above it. */
+/* Continue the composer surface under the controls to the bottom inset. */
 .pb-box { padding-bottom: max(var(--space-near), var(--bar)); }
 @media (min-width: 768px) {
   .pb-box { padding-bottom: max(1rem, var(--safe-bottom), var(--bar)); }
@@ -512,33 +510,23 @@ html.shell-pane-sidebar main { display: none !important; }
 }
 
 
-/* The composer's only edge. Keep it out of layout so focusing the field
- * or starting dictation never shifts the controls or the conversation. */
-[data-dropbox] {
-  --rule-ink: theme('colors.brand.iris.DEFAULT');
-}
-[data-dropbox]::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 1px;
-  background: rgb(127 127 127 / 0.24);
-  pointer-events: none;
-}
+/* Draft, queued and delivered turns keep the same measure. The toolbar
+ * stays below the draft and the focus treatment never changes its size. */
+[data-turn-card="draft"] { --draft-edge: theme('colors.brand.iris.DEFAULT'); }
 @media (prefers-color-scheme: dark) {
-  [data-dropbox] { --rule-ink: theme('colors.brand.iris.bright'); }
+  [data-turn-card="draft"] { --draft-edge: theme('colors.brand.iris.bright'); }
 }
-[data-dropbox]:focus-within::before,
-.phx-drop-target-active [data-dropbox]::before {
-  height: 2px;
-  background: var(--rule-ink);
+[data-turn-card="draft"]:focus-within {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--draft-edge) 65%, transparent);
 }
-.phx-drop-target-active #composer {
-  @apply bg-brand-iris/5 dark:bg-brand-iris-bright/10;
+.phx-drop-target-active [data-turn-card="draft"] {
+  @apply bg-brand-iris/10 dark:bg-brand-iris-bright/20;
+  box-shadow: inset 0 0 0 2px var(--draft-edge);
 }
 @media (forced-colors: active) {
-  [data-dropbox]:focus-within { outline: 2px solid Highlight; }
+  [data-turn-card="draft"]:focus-within { outline: 2px solid Highlight; }
 }
+#composer-box textarea::placeholder { @apply text-neutral-500 dark:text-neutral-400; }
 
 /* The message box grows with its text by itself where the browser can
  * (up to its `max-h-64`); the Composer hook measures it elsewhere. */
@@ -749,19 +737,26 @@ html.shell-pane-sidebar main { display: none !important; }
 }
 [data-decide]::after { inset: -4px; padding: 4px; filter: blur(6px); opacity: 0.55; }
 
-/* The microphone ring turns. The rule uses the same audio level for
- * brightness and glow, settling when speech pauses. */
+/* The microphone ring turns. The draft edge uses the same audio level for
+ * brightness, settling when speech pauses. */
 @property --listen-turn { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
 @keyframes listen-turn { to { --listen-turn: 360deg; } }
-[data-dropbox][data-dictating]::before {
-  height: 2px;
-  background: linear-gradient(90deg, var(--rule-ink), theme('colors.brand.voice.bright') 65%, var(--rule-ink));
+[data-dictating] [data-turn-card="draft"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 2px;
+  pointer-events: none;
+  background: linear-gradient(105deg, var(--draft-edge), theme('colors.brand.voice.bright') 65%, var(--draft-edge));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   opacity: 0.7;
   transition: opacity 1.4s ease-in-out;
 }
-[data-dropbox][data-dictating][data-hearing]::before {
+[data-dictating][data-hearing] [data-turn-card="draft"]::before {
   opacity: calc(0.8 + var(--level, 0) * 0.2);
-  filter: drop-shadow(0 0 calc(var(--level, 0) * 4px) theme('colors.brand.voice.bright'));
   transition: opacity 120ms ease-out;
 }
 .mic:not([data-hearing]) [data-mic-ring] { animation-play-state: paused; opacity: 0 !important; }
@@ -848,15 +843,10 @@ html:not([data-hearing]) .dictation-mark {
 }
 @media (prefers-reduced-motion: reduce) {
   .mic [data-mic-ring] { transition: none; transform: none; }
-  [data-dropbox][data-dictating]::before { transition: none; filter: none; opacity: 1; }
+  [data-dropbox][data-dictating] [data-turn-card="draft"]::before { transition: none; opacity: 1; }
   .mic [data-mic-ring] { animation: none; transition: none; }
   .mic[data-state="preparing"], .mic[data-state="downloading"] { animation: none; }
 }
-
-/* The message box's ends do not fade. A long message scrolls up under the
- * box's top edge, which cuts it off, and the line being typed sits on the
- * bottom (Brad, 2026-12-10: "the purple line cuts it off up top and it
- * just kinda goes under there. The bottom should never need a fade"). */
 
 /* While dictation listens, the words are drawn over the box (which holds
  * the same text, unseen): a new piece fades in from the accent, and the

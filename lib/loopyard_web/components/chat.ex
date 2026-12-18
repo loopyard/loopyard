@@ -147,6 +147,34 @@ defmodule LoopyardWeb.Chat do
   @doc "The id an item takes in the page."
   def dom_id(%{id: id}), do: "i-" <> String.replace(id, ~r/[^A-Za-z0-9_-]/, "-")
 
+  attr :state, :string, required: true, values: ~w(draft sending queued sent)
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  def turn_card(assigns) do
+    ~H"""
+    <div
+      data-turn-card={@state}
+      class="relative min-w-0 rounded-2xl rounded-br-lg bg-brand-iris-wash/50 px-mid py-mid text-body dark:bg-brand-iris-wash-faint-dark"
+      {@rest}
+    >
+      {render_slot(@inner_block)}
+    </div>
+    """
+  end
+
+  attr :item, :map, required: true
+  attr :base, :string, required: true
+  attr :pictures, :string, default: nil
+
+  def turn_content(assigns) do
+    ~H"""
+    <p :if={@item.text != ""} class="whitespace-pre-wrap break-words text-body">{@item.text}</p>
+    <.images id={dom_id(@item) <> "-pictures"} images={@item.images} base={@base} shell={@pictures} />
+    <.files files={@item[:files] || []} base={@base} preview={@pictures == "preview"} />
+    """
+  end
+
   attr :item, :map, required: true
   attr :base, :string, required: true
   attr :watching, :boolean, default: false
@@ -162,9 +190,7 @@ defmodule LoopyardWeb.Chat do
 
   def item(%{item: %{kind: :user}} = assigns) do
     ~H"""
-    <%!-- Off-white with a little of the brand's violet in it: a person's
-    words are set apart, not shouted. --%>
-    <div class="ml-auto w-fit max-w-full rounded-2xl rounded-br-lg bg-brand-iris-wash/50 px-mid py-mid dark:bg-brand-iris-wash-faint-dark md:max-w-[90%]">
+    <.turn_card state={if @item[:waiting], do: "queued", else: "sent"} data-turn-stamp={@item[:stamp]}>
       <div :if={@item[:by] || @at} class="flex items-center gap-near pb-minor">
         <% name = @item[:by] && author(@item.by) %>
         <p :if={name} class="placard min-w-0 truncate" title={name}>
@@ -194,16 +220,14 @@ defmodule LoopyardWeb.Chat do
           <.permalink to={@at} what="message" class="h-8" />
         </div>
       </div>
-      <p :if={@item.text != ""} class="whitespace-pre-wrap break-words text-body">{@item.text}</p>
-      <.images id={dom_id(@item) <> "-pictures"} images={@item.images} base={@base} shell={@pictures} />
-      <.files files={@item[:files] || []} base={@base} preview={@pictures == "preview"} />
+      <.turn_content item={@item} base={@base} pictures={@pictures} />
       <%!-- Not with Claude yet: it goes when the turn ends, unless taken back. --%>
       <div :if={@item[:waiting]} class="flex flex-wrap items-center gap-near pt-near">
         <span class={["placard mr-auto", tone_class(:warn)]}>Waiting to send</span>
         <.button :if={@at} phx-click="send_now" phx-value-n={@item.n}>Send now</.button>
         <.button :if={@at} phx-click="unsend" phx-value-n={@item.n}>Remove</.button>
       </div>
-    </div>
+    </.turn_card>
     """
   end
 

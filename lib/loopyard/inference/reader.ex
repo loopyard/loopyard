@@ -214,6 +214,7 @@ defmodule Loopyard.Inference.Reader do
             images: images(content),
             files: files(content),
             by: entry["by"],
+            stamp: entry["stamp"],
             at: entry["t"],
             n: n,
             waiting: entry["d"] == false,

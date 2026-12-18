@@ -932,7 +932,7 @@ defmodule LoopyardWeb.AgentLive do
     socket = if lost == [], do: socket, else: put_flash(socket, :error, Enum.join(lost, " "))
 
     if text == "" and files == [] do
-      {:noreply, socket}
+      {:noreply, push_event(socket, "send_empty", %{})}
     else
       # What is sent is seen arrive: a page that stops short of the end is
       # drawn on it first.
@@ -1299,6 +1299,7 @@ defmodule LoopyardWeb.AgentLive do
         }
         status={@status}
         queued={@queued}
+        pictures={@pictures}
         agent_id={@id}
         working={@status.phase == :working}
         doing={@status[:doing]}
@@ -1308,8 +1309,18 @@ defmodule LoopyardWeb.AgentLive do
         going={@going}
         account={(a = @agent && account(@accounts, @agent.account_id)) && a.name}
       />
-      <%!-- The app's window for a turn or a picture shows only that: no box to
-      write in, so dictation stays with the window that has one. --%>
+      <%!-- The local echo lasts until the matching server card arrives. --%>
+      <div :if={not @alone} id="outgoing" phx-update="ignore" aria-live="polite" class="space-y-mid">
+        <template>
+          <div class="pt-mid">
+            <.turn_card state="sending">
+              <p data-send-state class={["placard pb-minor", quiet_class()]}>Queued</p>
+              <p data-send-text class="whitespace-pre-wrap break-words"></p>
+            </.turn_card>
+          </div>
+        </template>
+      </div>
+      <%!-- A window showing a single turn has no composer. --%>
       <:foot :if={not @alone}>
         <.asks :if={assigns[:asks] not in [nil, []] and not @alone} asks={@asks} id={@id} />
         <%!-- What Claude waits on the person to allow takes the box's place
@@ -1334,132 +1345,133 @@ defmodule LoopyardWeb.AgentLive do
             >
               {upload_error(error)}
             </p>
-            <%!-- The rule shares the reading column. Focus, drag and voice change
-            its colour without moving the draft or its controls. --%>
+            <%!-- Only what will enter the conversation belongs in the card. --%>
             <div
               data-dropbox
               data-files={@uploads.files.entries != [] or @attached != []}
-              class="group relative pt-mid"
+              class="group relative"
             >
-              <%!-- The files going with this message, inside the box over
+              <.turn_card state="draft">
+                <%!-- The files going with this message, inside the box over
               what is typed. A press on one shows it whole (a web popover:
               light-dismissed, no script); × takes it out. --%>
-              <div
-                :if={@uploads.files.entries != [] or @attached != []}
-                id="composer-files"
-                class="flex flex-wrap gap-mid pt-minor"
-              >
-                <%!-- From the Attach sheet, waiting for this message. --%>
-                <%!-- Each has an id of its own: without one the page reused a
+                <div
+                  :if={@uploads.files.entries != [] or @attached != []}
+                  id="composer-files"
+                  class="flex flex-wrap gap-mid pb-mid"
+                >
+                  <%!-- From the Attach sheet, waiting for this message. --%>
+                  <%!-- Each has an id of its own: without one the page reused a
                 file's box for the next file when one was taken off, and the
                 ✕'s own hiding (below) stayed on it, so a file still attached
                 was not shown, could not be taken off, and came back with every
                 reload. --%>
-                <div
-                  :for={file <- @attached}
-                  id={"attached-" <> file.ref}
-                  class="relative min-w-0 max-w-full"
-                  data-attachment
-                >
-                  <.file_chip
-                    name={file.name}
-                    href={
-                      if @app and Loopyard.Attached.previewable?(file),
-                        do: ~p"/agents/#{@id}/attached/#{file.ref}"
-                    }
-                    delivery={:preview}
-                  />
-                  <.unattach event="drop_attached" ref={file.ref} name={file.name} />
-                </div>
-                <div
-                  :for={entry <- @uploads.files.entries}
-                  id={"file-" <> entry.ref}
-                  class="relative min-w-0 max-w-full"
-                  data-upload-entry
-                  data-attachment
-                >
-                  <.dynamic_tag
-                    tag_name={if @upload_previews[entry.ref], do: "a", else: "button"}
-                    {if preview = @upload_previews[entry.ref],
+                  <div
+                    :for={file <- @attached}
+                    id={"attached-" <> file.ref}
+                    class="relative min-w-0 max-w-full"
+                    data-attachment
+                  >
+                    <.file_chip
+                      name={file.name}
+                      href={
+                        if @app and Loopyard.Attached.previewable?(file),
+                          do: ~p"/agents/#{@id}/attached/#{file.ref}"
+                      }
+                      delivery={:preview}
+                    />
+                    <.unattach event="drop_attached" ref={file.ref} name={file.name} />
+                  </div>
+                  <div
+                    :for={entry <- @uploads.files.entries}
+                    id={"file-" <> entry.ref}
+                    class="relative min-w-0 max-w-full"
+                    data-upload-entry
+                    data-attachment
+                  >
+                    <.dynamic_tag
+                      tag_name={if @upload_previews[entry.ref], do: "a", else: "button"}
+                      {if preview = @upload_previews[entry.ref],
                       do: [href: ~p"/agents/#{@id}/attached/#{preview}"],
                       else: [type: "button", popovertarget: "see-" <> entry.ref]}
-                    data-preview-ref={entry.ref}
-                    title={entry.client_name}
-                    class="focus-ring block max-w-full rounded-lg"
-                  >
-                    <.live_img_preview
-                      :if={String.starts_with?(entry.client_type || "", "image/")}
-                      entry={entry}
-                      class="h-14 w-14 rounded-lg object-cover ring-1 ring-black/10 dark:ring-white/15"
-                    />
-                    <.file_chip
-                      :if={not String.starts_with?(entry.client_type || "", "image/")}
-                      name={entry.client_name}
-                    />
-                  </.dynamic_tag>
-                  <div id={"see-" <> entry.ref} popover class="file-look">
-                    <.live_img_preview
-                      :if={String.starts_with?(entry.client_type || "", "image/")}
-                      entry={entry}
-                      id={"see-img-" <> entry.ref}
-                      class="block max-h-[80vh] max-w-full rounded-xl object-contain"
-                    />
-                    <p class="truncate pt-near text-meta">
-                      {entry.client_name}
-                      <span class={quiet_class()}>· {LoopyardWeb.UI.Words.size(entry.client_size)}</span>
+                      data-preview-ref={entry.ref}
+                      title={entry.client_name}
+                      class="focus-ring block max-w-full rounded-lg"
+                    >
+                      <.live_img_preview
+                        :if={String.starts_with?(entry.client_type || "", "image/")}
+                        entry={entry}
+                        class="h-14 w-14 rounded-lg object-cover ring-1 ring-black/10 dark:ring-white/15"
+                      />
+                      <.file_chip
+                        :if={not String.starts_with?(entry.client_type || "", "image/")}
+                        name={entry.client_name}
+                      />
+                    </.dynamic_tag>
+                    <div id={"see-" <> entry.ref} popover class="file-look">
+                      <.live_img_preview
+                        :if={String.starts_with?(entry.client_type || "", "image/")}
+                        entry={entry}
+                        id={"see-img-" <> entry.ref}
+                        class="block max-h-[80vh] max-w-full rounded-xl object-contain"
+                      />
+                      <p class="truncate pt-near text-meta">
+                        {entry.client_name}
+                        <span class={quiet_class()}>· {LoopyardWeb.UI.Words.size(entry.client_size)}</span>
+                      </p>
+                    </div>
+                    <.unattach event="drop_file" ref={entry.ref} name={entry.client_name} />
+                    <p
+                      :for={error <- upload_errors(@uploads.files, entry)}
+                      class={["text-meta", tone_class(:bad)]}
+                    >
+                      {upload_error(error)}
                     </p>
                   </div>
-                  <.unattach event="drop_file" ref={entry.ref} name={entry.client_name} />
-                  <p
-                    :for={error <- upload_errors(@uploads.files, entry)}
-                    class={["text-meta", tone_class(:bad)]}
-                  >
-                    {upload_error(error)}
-                  </p>
                 </div>
-              </div>
-              <div id="composer-box" phx-update="ignore">
-                <textarea
-                  name="text"
-                  rows="1"
-                  placeholder="Message"
-                  aria-label="Message"
-                  enterkeyhint="send"
-                  class="block max-h-64 min-h-11 w-full resize-none border-0 bg-transparent px-0 pt-near pb-mid text-lead leading-6 outline-none focus:outline-none focus:ring-0"
-                ></textarea>
-                <%!-- Shown by the Composer hook while a send waits for the connection. --%>
-                <p data-owed hidden class={["px-near pb-minor text-meta", tone_class(:warn)]}>
-                  Not connected. This sends itself when the page is back; type to take it back.
-                </p>
-                <%!-- What dictation has to say when it cannot hear (Composer hook). --%>
-                <p
-                  data-dictation-said
-                  hidden
-                  role="status"
-                  class={["px-near pb-minor text-meta", tone_class(:warn)]}
-                >
-                </p>
-                <%!-- In a browser on a Mac, an iPhone or an iPad: dictation is the
+                <div id="composer-box" phx-update="ignore">
+                  <textarea
+                    name="text"
+                    rows="1"
+                    placeholder="Message"
+                    aria-label="Message"
+                    enterkeyhint="send"
+                    class="block max-h-64 min-h-6 w-full resize-none border-0 bg-transparent p-0 text-body outline-none focus:outline-none focus:ring-0"
+                  ></textarea>
+                  <%!-- Shown by the Composer hook while a send waits for the connection. --%>
+                  <p data-owed hidden class={["px-near pb-minor text-meta", tone_class(:warn)]}>
+                    Not connected. This sends itself when the page is back; type to take it back.
+                  </p>
+                  <%!-- What dictation has to say when it cannot hear (Composer hook). --%>
+                  <p
+                    data-dictation-said
+                    hidden
+                    role="status"
+                    class={["px-near pb-minor text-meta", tone_class(:warn)]}
+                  >
+                  </p>
+                  <%!-- In a browser on a Mac, an iPhone or an iPad: dictation is the
                 app's, and the crossed-out microphone opens this page there
                 (dictation.js). This line is where to get it, should nothing open. --%>
-                <p
-                  data-dictation-app
-                  hidden
-                  role="status"
-                  class="px-near pb-minor text-meta text-neutral-500 dark:text-neutral-400"
-                >
-                  Opening the Loopyard app, where you can dictate.
-                  <a
-                    href="https://loopyard.ai/features/dictation"
-                    target="_blank"
-                    rel="noopener"
-                    class="underline underline-offset-2 hover:text-neutral-900 dark:hover:text-neutral-100"
-                  >Don't have it? Get the app</a>
-                </p>
-              </div>
+                  <p
+                    data-dictation-app
+                    hidden
+                    role="status"
+                    class="px-near pb-minor text-meta text-neutral-500 dark:text-neutral-400"
+                  >
+                    Opening the Loopyard app, where you can dictate.
+                    <a
+                      href="https://loopyard.ai/features/dictation"
+                      target="_blank"
+                      rel="noopener"
+                      class="underline underline-offset-2 hover:text-neutral-900 dark:hover:text-neutral-100"
+                    >Don't have it? Get the app</a>
+                  </p>
+                </div>
+              </.turn_card>
               <%!-- Files, the model, the microphone and Send: shown on a
               phone too, used or not (app.css). --%>
-              <div data-box-tools class="-ml-mid flex items-center justify-between">
+              <div data-box-tools class="-ml-mid mt-minor flex items-center justify-between">
                 <%!-- A native sheet in a phone-width window; in a wide one (a
                 Mac, an iPad) the menu over the box and the system's file
                 panel, as in a browser. --%>
@@ -1826,6 +1838,7 @@ defmodule LoopyardWeb.AgentLive do
     """
   end
 
+  attr :pictures, :string, default: nil
   attr :queued, :list, required: true
   attr :status, :map, required: true
   attr :agent_id, :string, required: true
@@ -1839,8 +1852,7 @@ defmodule LoopyardWeb.AgentLive do
 
   # The end of the conversation while Claude works: a line that says so, with
   # Stop at its far end (nowhere near Send), and under it what has been typed
-  # and not yet sent, each where it will land when it is. A waiting message
-  # is a fainter copy of a said one: it is not said yet. Each can be taken back;
+  # and not yet sent. Queued turns have a removable header until delivery.
   # "Send now" hands all of them to Claude as one message.
   defp waiting(assigns) do
     ~H"""
@@ -1929,30 +1941,33 @@ defmodule LoopyardWeb.AgentLive do
           <span aria-hidden="true" class="h-3 w-3 rounded-sm bg-current md:h-3.5 md:w-3.5"></span>
         </button>
       </div>
-      <div
+      <.turn_card
         :for={item <- @queued}
         id={"q-#{item.n}"}
-        class="rounded-xl bg-brand-iris-wash/50 px-mid py-mid dark:bg-brand-iris-wash-dark/50"
+        state="queued"
+        data-turn-stamp={item[:stamp]}
       >
-        <button
-          type="button"
-          phx-click="unsend"
-          phx-value-n={item.n}
-          aria-label="Remove"
-          title="Remove"
-          class={[
-            "focus-ring tap-target float-right -mr-near -mt-minor ml-near inline-flex h-8 w-8 items-center justify-center rounded-full",
-            faint_class(),
-            hover_class()
-          ]}
-        >
-          <.line_icon name={:cross} class="h-3.5 w-3.5" weight="2.74" />
-        </button>
-        <p class={["placard pb-minor", quiet_class()]}>
-          {if next_turn, do: "Queued until this turn ends", else: "Waiting"}
-        </p>
-        <p class={["whitespace-pre-wrap break-words text-body", soft_class()]} phx-no-format>{if item.text == "", do: "Images", else: item.text}</p>
-      </div>
+        <div class="flex items-center gap-near pb-minor">
+          <p class={["placard min-w-0", quiet_class()]}>
+            {if next_turn, do: "Queued until this turn ends", else: "Queued"}
+          </p>
+          <button
+            type="button"
+            phx-click="unsend"
+            phx-value-n={item.n}
+            aria-label="Remove"
+            title="Remove"
+            class={[
+              "focus-ring tap-target -my-minor -mr-near ml-auto flex-none inline-flex h-8 w-8 items-center justify-center rounded-full",
+              faint_class(),
+              hover_class()
+            ]}
+          >
+            <.line_icon name={:cross} class="h-3.5 w-3.5" weight="2.74" />
+          </button>
+        </div>
+        <.turn_content item={item} base={"/agents/#{@agent_id}"} pictures={@pictures} />
+      </.turn_card>
       <div
         :if={
           @queued != [] and is_nil(@status[:moving]) and

@@ -492,16 +492,70 @@ Hooks.Composer = {
       // again with its stamp. If it went, the server says so and that is all.
       let pending = null
       try { pending = JSON.parse(localStorage.getItem("sending:" + form.dataset.agent) || "null") } catch (_) {}
-      if (pending?.stamp && box.value.trim() === "") { box.value = pending.text; size() }
-      if (pending?.stamp || this.owed) setTimeout(() => form.requestSubmit(), 300)
+      if (pending?.stamp && !this.sending && !this.retry) this.retry = pending
+      if (this.retry || this.owed) setTimeout(() => {
+        if (!this.gone && (this.retry || this.owed)) form.requestSubmit()
+      }, 300)
     })
 
-    // Sent is when the server says so, not when Send is pressed: until then
-    // the words and files stay, and go again if the link went first.
+    // LiveView may serialize the form later, after an upload finishes.
+    // Freeze the submitted words and stamp while the next draft is editable.
+    form.addEventListener("formdata", e => {
+      if (!this.sending) return
+      e.formData.set("text", this.sending.text)
+      e.formData.set("stamp", this.sending.stamp)
+    })
+
+    // Show the turn immediately. The server acknowledges storage before
+    // broadcasting the transcript, so reconcile by stamp, never by text.
+    const outgoing = document.getElementById("outgoing")
+    const conversation = document.getElementById("conversation")
+    const echoes = new Map()
+    const reconcile = () => {
+      for (const [stamp, card] of echoes) {
+        if (conversation.querySelector(`[data-turn-stamp="${CSS.escape(stamp)}"]`)) {
+          card.remove()
+          echoes.delete(stamp)
+        }
+      }
+      if (!echoes.size) observer.disconnect()
+    }
+    const observer = new MutationObserver(reconcile)
+    this.clearEchoes = () => {
+      observer.disconnect()
+      for (const card of echoes.values()) card.remove()
+      echoes.clear()
+    }
+    this.waitForConnection = stamp => {
+      const card = echoes.get(stamp)
+      if (card) card.querySelector("[data-send-state]").textContent = "Waiting for connection"
+    }
+    const echo = ({stamp, text}) => {
+      const template = outgoing?.querySelector("template")
+      if (!template) return
+      echoes.get(stamp)?.remove()
+      const files = form.querySelectorAll("[data-attachment]")
+      if (!text.trim() && !files.length) return
+      const card = template.content.firstElementChild.cloneNode(true)
+      card.querySelector("[data-send-text]").textContent = text.trim()
+      if (files.length) card.querySelector("[data-send-state]").textContent =
+        files.length === 1 ? "Sending attachment…" : "Sending attachments…"
+      echoes.set(stamp, card)
+      outgoing.append(card)
+      observer.observe(conversation, {childList: true, subtree: true})
+      reconcile()
+    }
+    this.handleEvent("send_empty", () => {
+      this.sending = null
+      this.clearEchoes()
+      try { localStorage.removeItem("sending:" + form.dataset.agent) } catch (_) {}
+    })
+
+    // The acknowledgement frees the stored submission. The textarea
+    // already belongs to the next draft, even if the two texts match.
     // Only the files the message took are let go: one given while it was
     // on its way, or not yet up when it went, stays for the next.
     this.handleEvent("sent", ({files, refs} = {}) => {
-      const sent = this.sending
       this.sending = null
       try { localStorage.removeItem("sending:" + form.dataset.agent) } catch (_) {}
       form.querySelector("[data-stamp]").value = ""
@@ -516,12 +570,6 @@ Hooks.Composer = {
         if (i >= 0) this.held.splice(i, 1)
       }
       keep()
-      if (sent == null) return
-      const now = box.value
-      box.value = now.startsWith(sent) ? now.slice(sent.length).trimStart() : (now.trim() === sent.trim() ? "" : now)
-      size()
-      try { box.value ? localStorage.setItem(key, box.value) : localStorage.removeItem(key) } catch (_) {}
-      draftsChanged()
     })
 
     box.addEventListener("paste", (e) => {
@@ -632,20 +680,28 @@ Hooks.Composer = {
         this.owe(box.value.trim() !== "")
         return
       }
+      if (this.sending != null) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        return
+      }
       this.owe(false)
-      this.sending = box.value
-      // One stamp per message, kept until the server says it went: a page
-      // reloaded before then sends it again with the same one.
-      const stampField = form.querySelector("[data-stamp]")
-      let pending = null
-      try { pending = JSON.parse(localStorage.getItem("sending:" + form.dataset.agent) || "null") } catch (_) {}
-      const stamp = pending?.text === box.value && pending.stamp
-        ? pending.stamp
-        : (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random())
-      stampField.value = stamp
-      try { localStorage.setItem("sending:" + form.dataset.agent, JSON.stringify({stamp, text: box.value})) } catch (_) {}
-      // Everything heard so far goes with this message; listening goes on.
-      this.dictation?.sent()
+      const retry = this.retry
+      this.retry = null
+      this.sending = retry || {
+        stamp: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random(),
+        text: box.value
+      }
+      form.querySelector("[data-stamp]").value = this.sending.stamp
+      echo(this.sending)
+      try { localStorage.setItem("sending:" + form.dataset.agent, JSON.stringify(this.sending)) } catch (_) {}
+      if (!retry) {
+        this.dictation?.sent()
+        box.value = ""
+        size()
+        try { localStorage.removeItem(key) } catch (_) {}
+        draftsChanged()
+      }
     }, true)
   },
   destroyed() {
@@ -655,6 +711,7 @@ Hooks.Composer = {
     removeEventListener("pointerup", this.up)
     removeEventListener("touchstart", this.touchStart)
     removeEventListener("touchmove", this.touchMove)
+    this.clearEchoes()
     this.boxSized?.disconnect()
     this.dictation?.destroy()
   },
@@ -666,7 +723,11 @@ Hooks.Composer = {
   // The link went with a message on its way: it is owed, and sent again on
   // the way back, with its files given again first.
   disconnected() {
-    if (this.sending != null) { this.sending = null; this.owe(this.el.querySelector("textarea").value.trim() !== "" || this.held.length > 0) }
+    if (this.sending) {
+      this.retry = this.sending
+      this.waitForConnection(this.retry.stamp)
+      this.sending = null
+    }
   },
   // Back after the link went: the server's new page process says so
   // (`fresh`, above), and the files and an owed message go then.

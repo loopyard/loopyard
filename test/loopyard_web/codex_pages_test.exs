@@ -367,19 +367,40 @@ defmodule LoopyardWeb.CodexPagesTest do
     {:ok, chat, _} = live(conn, "/agents/#{id}")
     :ok = Agents.send_message(id, "Work")
     eventually(fn -> render(chat) =~ "First prompt running" end)
-    :ok = Agents.send_message(id, "Check status")
+
+    chat
+    |> form("#composer", %{text: "Check status"})
+    |> render_submit(%{"stamp" => "queue-test"})
 
     eventually(fn ->
       has_element?(chat, "#queue", "Check status") and
         has_element?(chat, "#queue button[phx-click=stop_and_send]", "Stop and send")
     end)
 
-    assert has_element?(chat, "#queue", "Queued until this turn ends")
+    assert has_element?(chat, "#composer [data-turn-card=draft] textarea")
+
+    assert has_element?(
+             chat,
+             "#queue [data-turn-card=queued][data-turn-stamp=queue-test]",
+             "Queued until this turn ends"
+           )
+
+    assert has_element?(chat, "#queue [data-turn-card=queued] button[phx-click=unsend]")
     [%{n: n}] = Enum.filter(items(id, :user), & &1[:waiting])
     since = Agents.summary(id).status.since
     assert {:error, _} = Agents.stop_and_send(id, n, since - 1)
     chat |> element("#queue button[phx-click=stop_and_send]") |> render_click()
     eventually(fn -> phase(id) == :ready and render(chat) =~ "Status delivered" end)
+
+    eventually(fn ->
+      has_element?(
+        chat,
+        "#items [data-turn-card=sent][data-turn-stamp=queue-test]",
+        "Check status"
+      )
+    end)
+
+    refute has_element?(chat, "#queue [data-turn-stamp=queue-test]")
     assert {:error, _} = Agents.stop_and_send(id, n, since)
     assert [%{text: "Work"}, %{text: "Check status", waiting: false}] = items(id, :user)
     assert Agents.summary(id).status.queued == 0

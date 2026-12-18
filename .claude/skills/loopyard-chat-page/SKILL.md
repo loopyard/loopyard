@@ -21,6 +21,19 @@ workaround. Each line below was a bug on the phone.
 - A running step shows only after a second (`.shows-late`, CSS only): a quick
   step never flashes a "Bash" row.
 
+## Draft and queued turns
+
+- Use `Chat.turn_card/1` for the draft, local echo, queue and transcript.
+  The toolbar stays outside the card. Keep queue controls in a flex header
+  so the remove button cannot change the text wrapping.
+- LiveView can serialize the form after uploads finish. Keep the submitted
+  words and stamp separate from the next editable draft. The server can
+  acknowledge storage before the transcript update arrives, so replace the
+  echo by stamp when the corresponding card appears.
+- In WebKit, submit during a running turn, type again immediately, reload,
+  then release the queue. Check for exactly one sent turn and an intact
+  second draft. Scope message selectors to `#items` to skip the sidebar.
+
 ## Scrolling (the Scroll hook)
 
 - Earlier messages load by an IntersectionObserver on the scroller
