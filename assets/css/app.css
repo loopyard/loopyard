@@ -248,12 +248,6 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
 @media (min-width: 768px) {
   .pb-safe { padding-bottom: max(1rem, var(--safe-bottom), var(--bar)); }
 }
-/* Continue the composer surface under the controls to the bottom inset. */
-.pb-box { padding-bottom: max(var(--space-near), var(--bar)); }
-@media (min-width: 768px) {
-  .pb-box { padding-bottom: max(1rem, var(--safe-bottom), var(--bar)); }
-}
-
 /* The message box on a phone shows its row (files, the model, the
  * microphone, send) whether or not it is in use, so each is one tap away;
  * the box grows with what is typed or said. (It was one line until in use,

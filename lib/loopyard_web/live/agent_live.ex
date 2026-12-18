@@ -1333,7 +1333,7 @@ defmodule LoopyardWeb.AgentLive do
           phx-change="validate"
           phx-submit="send"
           data-agent={@id}
-          class={["pb-box", assigns[:proposals] not in [nil, []] && "hidden"]}
+          class={["pb-safe", assigns[:proposals] not in [nil, []] && "hidden"]}
         >
           <%!-- The stamp a send goes with (app.js): sent again after a reload,
           the same message goes once. --%>
@@ -1471,7 +1471,10 @@ defmodule LoopyardWeb.AgentLive do
               </.turn_card>
               <%!-- Files, the model, the microphone and Send: shown on a
               phone too, used or not (app.css). --%>
-              <div data-box-tools class="-ml-mid mt-minor flex items-center justify-between">
+              <div
+                data-box-tools
+                class="mt-minor flex items-center justify-between px-mid md:-ml-mid md:px-0"
+              >
                 <%!-- A native sheet in a phone-width window; in a wide one (a
                 Mac, an iPad) the menu over the box and the system's file
                 panel, as in a browser. --%>
@@ -1617,7 +1620,7 @@ defmodule LoopyardWeb.AgentLive do
   # answered, it goes into the conversation as what was decided.
   defp proposals(assigns) do
     ~H"""
-    <section id="proposals" aria-label="Decide" class="pb-box">
+    <section id="proposals" aria-label="Decide" class="pb-safe">
       <div class="chat-column relative">
         <%!-- The box's own shape and place (`data-dropbox`'s corners, edge and
         shadow), its edge lit flame (app.css `[data-decide]`): blocked on a
