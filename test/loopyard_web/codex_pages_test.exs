@@ -116,6 +116,51 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert Agents.summary(agent.id).status.queued == 1
   end
 
+  @tag :tmp_dir
+  test "a Codex image view reaches the chat as an agent-scoped artifact",
+       %{conn: conn, tmp_dir: dir} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+
+    bytes =
+      Base.decode64!(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+      )
+
+    File.write!(Path.join(dir, "shot.png"), bytes)
+
+    # Use the real ACP bridge with a stand-in for just the provider.
+    fixture = Path.expand("../support/fake_codex_image", __DIR__)
+    ebin = Application.app_dir(:loopyard_runner, "ebin")
+
+    bridge = %{
+      "command" => System.find_executable("elixir"),
+      "args" => [
+        "--erl",
+        "+S 2:2",
+        "-pa",
+        ebin,
+        "-e",
+        ~s|LoopyardRunner.Acp.main(["--", "/bin/sh", hd(System.argv()), "shot.png"])|,
+        "--",
+        fixture
+      ]
+    }
+
+    Machines.learned(ctx.machine.id, &Map.put(&1, "acp", bridge))
+    eventually(fn -> Machines.facts(ctx.machine.id)["acp"] == bridge end)
+    agent = agent(ctx, %{"folder" => dir, "account_id" => codex.id})
+    {:ok, chat, _} = live(conn, "/agents/#{agent.id}")
+    :ok = Agents.send_message(agent.id, "Show me the screenshot")
+    eventually(fn -> has_element?(chat, "[data-pictures] img") end)
+
+    [_, url] =
+      Regex.run(~r|<img src="(/agents/#{agent.id}/artifacts/[0-9a-f]{64})\?w=960"|, render(chat))
+
+    assert get(conn, url).resp_body == bytes
+    refute Jason.encode!(Loopyard.Agents.Log.read(agent.id)) =~ "iVBORw0KGgo"
+  end
+
   test "only the local packed server supplies a missing bridge" do
     alias Loopyard.LocalRunner
     exe = "/test/loopyard"

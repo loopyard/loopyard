@@ -14,7 +14,7 @@ defmodule LoopyardRunner.Acp.Translate do
   `start/1` gives the first state and the lines for the agent;
   `from_loopyard/2` and `from_agent/2` take one decoded message and answer
   `{state, out}`, where `out` is a list of `{:loopyard, map}`,
-  `{:agent, map}` and `{:exit, status, why}`.
+  `{:view_image, tool_id, path}`, `{:agent, map}` and `{:exit, status, why}`.
 
   The shapes were taken from `@agentclientprotocol/codex-acp` 2.16.0 driving
   Codex (test/fixtures/acp); what an agent sends that is not understood here
@@ -433,8 +433,7 @@ defmodule LoopyardRunner.Acp.Translate do
   defp maybe_done(t, id, %{"status" => status}) when status in ["completed", "failed"] do
     case t.tools[id] do
       %{done: false} = tool ->
-        {%{t | tools: Map.put(t.tools, id, %{tool | done: true})},
-         [{:loopyard, user_result(id, output(tool), status == "failed")}]}
+        {%{t | tools: Map.put(t.tools, id, %{tool | done: true})}, [completed(id, tool, status)]}
 
       _ ->
         {t, []}
@@ -442,6 +441,28 @@ defmodule LoopyardRunner.Acp.Translate do
   end
 
   defp maybe_done(t, _id, _u), do: {t, []}
+
+  # The resource link and location must agree with the native image tool.
+  # Ordinary reads, failed calls and third-party resource links stay text.
+  defp completed(
+         id,
+         %{
+           raw: %{
+             "name" => "view_image",
+             "kind" => "read",
+             "rawInput" => %{"path" => path},
+             "locations" => [%{"path" => path}],
+             "content" => [
+               %{"type" => "content", "content" => %{"type" => "resource_link", "uri" => path}}
+             ]
+           }
+         },
+         "completed"
+       )
+       when is_binary(path) and path != "", do: {:view_image, id, path}
+
+  defp completed(id, tool, status),
+    do: {:loopyard, user_result(id, output(tool), status == "failed")}
 
   # Steps still open when the turn ends (it was stopped) end with it.
   defp settle_tools(t) do
@@ -503,7 +524,8 @@ defmodule LoopyardRunner.Acp.Translate do
       "message" => %{"id" => id, "role" => "assistant", "content" => content}
     }
 
-  defp user_result(id, text, error?),
+  @doc false
+  def user_result(id, text, error?),
     do: %{
       "type" => "user",
       "parent_tool_use_id" => nil,
