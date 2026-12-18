@@ -435,6 +435,7 @@ defmodule LoopyardWeb.PagesTest do
     rail = find_live_child(switcher, "rail")
     # A new agent opens as a sheet.
     assert has_element?(rail, ~s|a#new-agent[href="/agents/new"][data-shell="sheet"]|)
+    assert has_element?(rail, ~s|#new-agent[class~="dark:bg-neutral-800"]|)
     refute has_element?(rail, "#sound")
     refute has_element?(rail, ~s|a[href="/inference"]|)
     # At its top, you and how many agents work; pressed, the overview.

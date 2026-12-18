@@ -74,7 +74,7 @@ defmodule LoopyardWeb.UI.Rail do
           data-shell="sheet"
           class={[
             "focus-ring rail-tool rail-add pointer-events-auto ml-auto inline-flex h-10 flex-none items-center gap-minor rounded-full pl-near pr-mid text-body font-medium shadow-lg transition-colors",
-            "bg-brand-ink text-brand-paper hover:bg-neutral-800 dark:bg-brand-paper dark:text-brand-ink dark:hover:bg-white"
+            "bg-brand-ink text-brand-paper hover:bg-neutral-800 dark:bg-neutral-800 dark:text-neutral-100 dark:ring-1 dark:ring-inset dark:ring-white/10 dark:hover:bg-neutral-700"
           ]}
         >
           <.line_icon name={:plus} class="h-5 w-5" weight="2" /> New agent
