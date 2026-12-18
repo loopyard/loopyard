@@ -2707,8 +2707,7 @@ defmodule LoopyardWeb.AgentLive do
   defp account_word(account) do
     cond do
       Accounts.out?(account) and Accounts.credit?(account) -> {"On credit", :warn}
-      Accounts.out?(account) -> {"Plan used up", :bad}
-      true -> nil
+      true -> account_block(account)
     end
   end
 

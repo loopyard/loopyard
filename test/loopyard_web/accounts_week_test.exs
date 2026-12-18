@@ -45,6 +45,12 @@ defmodule LoopyardWeb.AccountsWeekTest do
       limits: %{"status" => "rejected", "unifiedWindows" => %{"five_hour" => short}}
     }
 
+    assert is_nil(Display.week_used_share([account]))
+    week = %{"utilization" => 0.76, "resetsAt" => System.system_time(:second) + 86_400}
+    blocked = put_in(account.limits["unifiedWindows"]["seven_day"], week)
+    other = row("a", "Studio", 0.48, 86_400).account
+    assert Display.week_used([blocked, other, account]) == "62% used"
+
     assert {"5-hour limit", :bad} = Look.status_words(%{phase: :ready}, account)
     assert {"5-hour limit", :bad} = Look.status_words(%{phase: :idle}, account)
     assert {"Needs you", :ask} = Look.status_words(%{waiting: true}, account)

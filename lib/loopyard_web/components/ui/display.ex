@@ -599,10 +599,15 @@ defmodule LoopyardWeb.UI.Display do
     end)
   end
 
-  @doc "How much of the week is left across the accounts, 0 to 1, or nil before any is read."
+  @doc "Average reported weekly usage. A shorter limit can block an account independently."
   def week_used_share(accounts) do
-    known = accounts |> pool_parts() |> Enum.filter(& &1.used)
-    if known != [], do: Enum.sum(Enum.map(known, & &1.used)) / length(known)
+    known =
+      for account <- accounts,
+          %{name: "seven_day", used: used} when is_number(used) <-
+            Loopyard.Accounts.windows(account),
+          do: min(max(used, 0.0), 1.0)
+
+    if known != [], do: Enum.sum(known) / length(known)
   end
 
   @doc "How much of the week is used across the accounts, in words, or nil before any is read."
@@ -678,19 +683,6 @@ defmodule LoopyardWeb.UI.Display do
       </div>
     </div>
     """
-  end
-
-  defp pool_parts(accounts) do
-    Enum.map(accounts, fn account ->
-      week = Enum.find(Loopyard.Accounts.windows(account), &(&1.name == "seven_day"))
-      out = Loopyard.Accounts.out?(account)
-
-      %{
-        account: account,
-        used: if(out, do: 1.0, else: week && min(max(week.used, 0.0), 1.0)),
-        out: out
-      }
-    end)
   end
 
   attr :to, :string, required: true
