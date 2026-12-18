@@ -60,6 +60,49 @@ defmodule LoopyardWeb.ActionsTest do
     refute Agents.status(Agents.get(agent.id)).waiting
   end
 
+  test "a restart always waits for approval, then resumes the same session once",
+       %{conn: conn} = ctx do
+    {agent, view} = running(conn, ctx)
+    :ok = Agents.set_auto_approve(agent.id, true)
+    assert Loopyard.Actions.describe(agent, []) =~ "restart"
+
+    request = %{
+      "kind" => "do",
+      "action" => "restart",
+      "value" => "now",
+      "routine" => true,
+      "why" => "Pick up image support."
+    }
+
+    assert {:error, _} = Loopyard.Actions.plan(agent, %{request | "value" => "other-agent"}, [])
+    assert :ok = Agents.send_message(agent.id, "slow work")
+    eventually(fn -> phase(agent.id) == :working end)
+    propose(agent, "restart", request)
+    eventually(fn -> has_element?(view, "#proposal-restart", "Restart Bugs?") end)
+    assert has_element?(view, "#proposal-restart", "Needs your approval")
+    assert has_element?(view, "#proposal-restart", "Your conversation and settings stay saved")
+    assert has_element?(view, "#proposal-restart", "Pick up image support.")
+    view |> element(~s(#proposal-restart button[phx-value-answer="no"])) |> render_click()
+    assert Agents.get(agent.id).incarnation == agent.incarnation
+    assert phase(agent.id) == :working
+
+    propose(agent, "retry", request)
+    eventually(fn -> has_element?(view, "#proposal-retry") end)
+    [%{generation: generation}] = Agents.summary(agent.id).proposals
+    view |> element(~s(#proposal-retry button[phx-value-answer="yes"])) |> render_click()
+
+    eventually(fn ->
+      Agents.get(agent.id).incarnation == agent.incarnation + 1 and phase(agent.id) == :ready
+    end)
+
+    assert Agents.get(agent.id).session_id == agent.session_id
+    assert Agents.get(agent.id).account_id == agent.account_id
+    assert {:error, _} = Agents.decide(agent.id, "retry", true, nil, generation)
+    eventually(fn -> has_element?(view, "#items", "Asked the agent to continue.") end)
+    assert has_element?(view, "#items", "slow work")
+    assert has_element?(view, "[data-decision]", "Approved by Pat")
+  end
+
   test "a browser cannot approve a different proposal that reused a ref", %{conn: conn} = ctx do
     {agent, view} = running(conn, ctx)
     request = %{"kind" => "do", "action" => "rename", "value" => "Design"}

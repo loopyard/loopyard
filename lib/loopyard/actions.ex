@@ -15,7 +15,7 @@ defmodule Loopyard.Actions do
 
   alias Loopyard.{Accounts, Agents}
 
-  @actions ~w(rename group model effort account)
+  @actions ~w(rename group model effort account restart)
 
   @doc "The names `do_action` takes."
   def names, do: @actions
@@ -52,6 +52,7 @@ defmodule Loopyard.Actions do
           do: " (there is no other).",
           else: "; may move to " <> Enum.map_join(others, ", ", &inspect/1) <> "."
         ),
+      "- restart: use value now to restart only this agent and resume its work. Always needs approval. Give the reason in why.",
       "For something outside Loopyard (a deploy, a push), use confirm instead."
     ]
     |> Enum.reject(&is_nil/1)
@@ -68,6 +69,20 @@ defmodule Loopyard.Actions do
   where `change` is what `Agents.Server` does once it is approved (nil for a
   `confirm`, which changes nothing here: the agent does the thing).
   """
+  def plan(agent, %{"kind" => "do", "action" => "restart"} = request, _models) do
+    if request["value"] == "now" do
+      notice =
+        "This ends the current turn and may interrupt running tasks. Your conversation and settings stay saved. Loopyard will start this agent again and ask it to continue."
+
+      why = Enum.join(Enum.reject([notice, blank(request["why"])], &is_nil/1), " ")
+
+      {:ok,
+       %{title: "Restart #{agent.name}?", rows: [], why: why, routine: false, change: :restart}}
+    else
+      {:error, "Use restart with value now to restart this agent."}
+    end
+  end
+
   def plan(agent, %{"kind" => "do", "action" => action} = request, models) do
     value = String.trim(request["value"] || "")
 
@@ -233,6 +248,8 @@ defmodule Loopyard.Actions do
 
   def told(%{change: nil, title: title}, false),
     do: "Declined: #{title}. Do not do it; ask the person what they would like instead."
+
+  def told(%{change: :restart}, true), do: "Restart approved. Loopyard will resume this agent."
 
   def told(%{rows: rows}, true),
     do:

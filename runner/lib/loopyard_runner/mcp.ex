@@ -67,7 +67,7 @@ defmodule LoopyardRunner.MCP do
       "description" =>
         @intro <>
           "Lists what you can change about this agent in Loopyard (its name, group, model, " <>
-          "effort, account), each with its value now and what it may become. Change one with " <>
+          "effort, account) and how to request a restart. Use " <>
           "do_action.",
       "inputSchema" => %{"type" => "object", "properties" => %{}}
     },
@@ -76,7 +76,8 @@ defmodule LoopyardRunner.MCP do
       "description" =>
         @intro <>
           "Change something about this agent in Loopyard (see list_actions), such as renaming it " <>
-          "when the person asks. The person is shown the change and approves or declines it; " <>
+          "when the person asks. To restart this agent, use action restart, value now, and give a reason in why. " <>
+          "Restart always requires the person's approval and ends this process. For other changes, " <>
           "this waits for their answer, which it returns. Never change Loopyard's files or " <>
           "server any other way.",
       "inputSchema" => %{

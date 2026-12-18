@@ -73,6 +73,11 @@ bin/live rollback        # the build before this one, back on :4040
 
 - Restarting does not stop agents: they live under the runner and the
   server picks them up again from `~/.loopyard2/agents/<id>/log.jsonl`.
+- Existing Codex processes keep the bridge they started with. If an older
+  process needs a new bridge, it can ask through MCP `do_action` with
+  `action: "restart"`, `value: "now"` and a short reason in `why`. The server
+  lists this action even for older clients. It always requires approval,
+  ends the current turn, and resumes the same agent with its saved chat.
 - After deploying, commit by explicit paths, then fast-forward local main from
   the main checkout: `git merge --ff-only <branch>`. Never push main to GitHub
   unless the owner asks.

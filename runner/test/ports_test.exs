@@ -210,6 +210,33 @@ defmodule LoopyardRunner.PortsTest do
     assert Ports.rows() == []
   end
 
+  test "restart asks for this agent only and cannot mark itself routine", ctx do
+    ports(ctx, owns?: fn _proc, _peer -> true end)
+    agent = agent(ctx)
+
+    args = %{
+      "action" => "restart",
+      "value" => "now",
+      "why" => "Load image support",
+      "routine" => true,
+      "agent" => "another"
+    }
+
+    session = mcp(ctx, agent, [call(1, "do_action", args)])
+    assert_receive {:sent, {:propose, ^agent, ref, request}}, 5_000
+
+    assert request == %{
+             "kind" => "do",
+             "action" => "restart",
+             "value" => "now",
+             "why" => "Load image support"
+           }
+
+    Ports.proposed(agent, ref, {:ok, "Declined."})
+    assert [reply] = replies(session)
+    assert text(reply) == "Declined."
+  end
+
   test "a proposal waits for the mothership's answer, holding up nothing else", ctx do
     ports(ctx, owns?: fn _proc, _peer -> true end)
     agent = agent(ctx)

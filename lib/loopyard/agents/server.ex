@@ -369,7 +369,12 @@ defmodule Loopyard.Agents.Server do
           end
 
         send_runner(state, {:proposed, proc, ref, told})
-        state = decided(state, plan, approved? and match?({:ok, _}, reply), by)
+        accepted? = approved? and reply == {:ok, true}
+        state = decided(state, plan, accepted?, by)
+        # Answer the requesting MCP process and record the decision before stopping it.
+        state =
+          if accepted? and plan.change == :restart, do: stop_process(state, :restart), else: state
+
         {:reply, :ok, publish(state, true)}
 
       _ ->
@@ -425,11 +430,7 @@ defmodule Loopyard.Agents.Server do
 
   def handle_call(:stop, _from, %{proc: nil} = state), do: {:reply, :ok, state}
 
-  def handle_call(:stop, _from, state) do
-    send_runner(state, {:stop, state.proc})
-    Process.send_after(self(), {:stop_timeout, state.proc}, @stop_ms)
-    {:reply, :ok, publish(%{state | phase: :stopping, stopping: :user})}
-  end
+  def handle_call(:stop, _from, state), do: {:reply, :ok, publish(stop_process(state, :user))}
 
   def handle_call({:answer, request_id, answer}, _from, state) do
     item = Transcript.get(state.transcript, "ask:" <> request_id)
@@ -1402,6 +1403,12 @@ defmodule Loopyard.Agents.Server do
   # nothing here; its agent does the thing.
   defp action_agent(state), do: Map.put(state.agent, :inference, Session.snapshot(state))
 
+  defp carry_out(state, %{change: :restart}) do
+    if alive?(state) and is_nil(state.move) and is_nil(state.stopping),
+      do: {state, {:ok, true}},
+      else: {state, {:error, "This agent is no longer available to restart."}}
+  end
+
   defp carry_out(state, %{change: nil}), do: {state, {:ok, true}}
 
   defp carry_out(state, %{change: {:update, fields}}),
@@ -1449,6 +1456,12 @@ defmodule Loopyard.Agents.Server do
   end
 
   # --- the process ---
+
+  defp stop_process(state, reason) do
+    send_runner(state, {:stop, state.proc})
+    Process.send_after(self(), {:stop_timeout, state.proc}, @stop_ms)
+    %{state | phase: :stopping, stopping: reason}
+  end
 
   defp maybe_start(%{proc: nil, phase: :idle, move: nil} = state),
     do: if(map_size(state.reader.pending) > 0, do: start(state), else: state)
@@ -1640,7 +1653,7 @@ defmodule Loopyard.Agents.Server do
     why =
       cond do
         match?(%{stage: :stopping}, state.move) -> "move"
-        state.stopping in [:user, :rewind] -> "stop"
+        state.stopping in [:user, :rewind, :restart] -> "stop"
         true -> "unexpected"
       end
 
@@ -1651,6 +1664,7 @@ defmodule Loopyard.Agents.Server do
       why == "unexpected" and state.phase == :starting and state.agent.session_id != nil and
         tail =~ ~r/No conversation found/i
 
+    restart? = why == "stop" and state.stopping == :restart
     never_up? = why == "unexpected" and state.phase == :starting and not lost_session?
     state = retire_process(state)
     rolled = never_up? && roll_back(%{state | move: nil}, status, tail)
@@ -1681,7 +1695,21 @@ defmodule Loopyard.Agents.Server do
             note("exited", %{"why" => why, "status" => status, "tail" => tail})
           )
 
-        if why == "stop", do: maybe_start(state), else: state
+        # Only a confirmed exit may start a replacement. A message already
+        # waiting takes precedence over a synthetic continuation.
+        cond do
+          restart? and map_size(state.reader.pending) == 0 ->
+            prompt =
+              "Loopyard restarted this agent with the person's approval. Continue the previous task. Check what already finished before retrying anything. Do not request another restart."
+
+            say(state, Protocol.user(prompt), %{"ly" => "continue"})
+
+          why == "stop" ->
+            maybe_start(state)
+
+          true ->
+            state
+        end
     end
   end
 
