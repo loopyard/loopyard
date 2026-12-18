@@ -8,6 +8,35 @@ defmodule LoopyardRunner.Acp.Image do
   # Stay within the server's artifact limit and the runner's 48 MB line limit.
   @max 30_000_000
 
+  # Generation carries the image itself, sometimes repeated in rawOutput.
+  # Never open a path supplied by a generation or a resource link.
+  def generated(raw, text) do
+    inline =
+      Enum.find_value(List.wrap(raw["content"]), fn
+        %{"type" => "content", "content" => %{"type" => "image", "data" => data}} -> data
+        _ -> nil
+      end)
+
+    result =
+      case raw["rawOutput"] do
+        %{"result" => data} -> data
+        _ -> nil
+      end
+
+    with data when is_binary(data) and byte_size(data) <= 40_000_000 <- inline || result,
+         {:ok, bytes} when byte_size(bytes) <= @max <- Base.decode64(data),
+         mime when is_binary(mime) <- type(bytes) do
+      image = %{
+        "type" => "image",
+        "source" => %{"type" => "base64", "media_type" => mime, "data" => data}
+      }
+
+      if text == "", do: [image], else: [%{"type" => "text", "text" => text}, image]
+    else
+      _ -> text
+    end
+  end
+
   def content(path, cwd) do
     file = Path.expand(path, cwd)
 

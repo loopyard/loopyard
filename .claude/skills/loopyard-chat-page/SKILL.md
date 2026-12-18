@@ -94,6 +94,11 @@ A browser still gets the columns.
 
 ## Pictures
 
+- Codex sends viewed screenshots as local resource links and generated
+  images as inline bytes. Check both through the real ACP bridge in
+  `codex_pages_test.exs`. An existing Codex process keeps the bridge it
+  started with across server deploys.
+
 - Drawn from a copy the width the page needs: `?w=160|480|960` with a
   `srcset` (`Hyperkit.Images.srcset/1`), `sizes="8rem"` in a grid.
 - Copies are made **by width** (`<sha>.w480.png`). Bounded on the longer side,
