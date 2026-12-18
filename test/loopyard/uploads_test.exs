@@ -1,7 +1,7 @@
 defmodule Loopyard.UploadsTest do
   use ExUnit.Case, async: true
 
-  alias Loopyard.{Claude, Uploads}
+  alias Loopyard.{Inference.Protocol, Uploads}
 
   test "a message says where its files were kept, and they are read back from it by name" do
     files = [
@@ -11,7 +11,7 @@ defmodule Loopyard.UploadsTest do
     ]
 
     message =
-      Claude.user("Use these", files, ["/f/a1/shot.png", "/f/a1/paper.pdf", "/f/a1/notes.md"])
+      Protocol.user("Use these", files, ["/f/a1/shot.png", "/f/a1/paper.pdf", "/f/a1/notes.md"])
 
     note = List.last(message["message"]["content"])
 
@@ -26,15 +26,15 @@ defmodule Loopyard.UploadsTest do
   end
 
   test "a file from before notes were written is not sent anywhere" do
-    old = Claude.user("Look", [%{media_type: "image/png", data: Base.encode64("old")}])
+    old = Protocol.user("Look", [%{media_type: "image/png", data: Base.encode64("old")}])
 
     new =
-      Claude.user("And this", [%{media_type: "image/png", data: Base.encode64("new")}], [
+      Protocol.user("And this", [%{media_type: "image/png", data: Base.encode64("new")}], [
         "/f/a1/b.png"
       ])
 
     assert Uploads.carried(old) == []
-    assert Uploads.carried(Loopyard.Claude.Reader.together([old, new])) == [{"b.png", "new"}]
+    assert Uploads.carried(Loopyard.Inference.Reader.together([old, new])) == [{"b.png", "new"}]
   end
 
   test "two files of one name are both kept, the second under its hash" do
@@ -86,7 +86,7 @@ defmodule Loopyard.UploadsTest do
     shot = %{media_type: "image/png", data: Base.encode64("png"), name: "shot.png"}
     files = [shot, clip]
     saved = Uploads.keep(id, "/f/#{id}", files)
-    message = Claude.user("Look", files, saved)
+    message = Protocol.user("Look", files, saved)
     content = message["message"]["content"]
 
     # The video is in no block; only its path is said.
@@ -96,7 +96,7 @@ defmodule Loopyard.UploadsTest do
     assert Uploads.carried(message, id) == [{"shot.png", "png"}, {"clip.mp4", clip.file}]
 
     {_reader, items} =
-      Loopyard.Claude.Reader.read(%Loopyard.Claude.Reader{}, %{
+      Loopyard.Inference.Reader.read(%Loopyard.Inference.Reader{}, %{
         "k" => "in",
         "m" => message,
         "n" => 1,

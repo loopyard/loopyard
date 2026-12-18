@@ -404,13 +404,15 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   defp summary(socket, view) do
+    {agent, effort_now} = for_session(view)
+
     assign(socket,
-      agent: view.agent,
+      agent: agent,
       status: view.status,
       meter: view.meter,
       models: available(view),
       model_now: view.model_now,
-      effort_now: view[:effort_now],
+      effort_now: effort_now,
       going: view.going,
       proposals: view[:proposals] || [],
       spent: view.spent,
@@ -742,7 +744,7 @@ defmodule LoopyardWeb.AgentLive do
     else
       answers =
         Map.new(answers, fn
-          {question, ""} -> {question, Loopyard.Claude.unanswered()}
+          {question, ""} -> {question, Loopyard.Inference.Protocol.unanswered()}
           pair -> pair
         end)
 
@@ -757,15 +759,33 @@ defmodule LoopyardWeb.AgentLive do
         Agents.move(socket.assigns.id, to, String.to_existing_atom(mode))
       )
 
-  def handle_event("model", %{"model" => model}, socket),
-    do: act(assign(socket, editing: nil), Agents.set_model(socket.assigns.id, model))
+  def handle_event("model", %{"model" => model} = params, socket),
+    do:
+      act(
+        assign(socket, editing: nil),
+        Agents.change_setting(socket.assigns.id, params["generation"], :model, model)
+      )
 
-  def handle_event("effort", %{"effort" => effort}, socket),
-    do: act(assign(socket, editing: nil), Agents.set_effort(socket.assigns.id, effort))
+  def handle_event("effort", %{"effort" => effort} = params, socket),
+    do:
+      act(
+        assign(socket, editing: nil),
+        Agents.change_setting(socket.assigns.id, params["generation"], :effort, effort)
+      )
 
-  def handle_event("decide", %{"ref" => ref, "answer" => answer}, socket)
+  def handle_event("decide", %{"ref" => ref, "answer" => answer} = params, socket)
       when answer in ["yes", "no"],
-      do: act(socket, Agents.decide(socket.assigns.id, ref, answer == "yes", person_id(socket)))
+      do:
+        act(
+          socket,
+          Agents.decide(
+            socket.assigns.id,
+            ref,
+            answer == "yes",
+            person_id(socket),
+            params["generation"]
+          )
+        )
 
   def handle_event("auto_approve", %{"auto" => auto}, socket),
     do:
@@ -1153,7 +1173,8 @@ defmodule LoopyardWeb.AgentLive do
         accounts={@accounts}
         there={there(@origin, @ports)}
       >
-        Nothing yet. Claude starts in <span class="literal">{Agents.full_folder(@agent)}</span>
+        Nothing yet. {@agent.inference.name} starts in
+        <span class="literal">{Agents.full_folder(@agent)}</span>
         when you send the first message.
       </.items>
       <%!-- The page stops short of the end: reaching the bottom asks for the
@@ -1531,7 +1552,7 @@ defmodule LoopyardWeb.AgentLive do
           <div class="px-mid pb-mid pt-near">
             <p class={["text-meta", tone_class(:ask)]}>
               <span class="font-semibold">
-                {if p.routine, do: "Claude asks", else: "Needs your approval"}
+                {if p.routine, do: "Agent asks", else: "Needs your approval"}
               </span>
               <span :if={length(@proposals) > 1}>· 1 of {length(@proposals)}</span>
             </p>
@@ -1554,6 +1575,7 @@ defmodule LoopyardWeb.AgentLive do
               type="button"
               phx-click="decide"
               phx-value-ref={p.ref}
+              phx-value-generation={p.generation}
               phx-value-answer="no"
               class={[
                 "focus-ring inline-flex h-11 items-center rounded-full px-mid text-body",
@@ -1567,6 +1589,7 @@ defmodule LoopyardWeb.AgentLive do
               type="button"
               phx-click="decide"
               phx-value-ref={p.ref}
+              phx-value-generation={p.generation}
               phx-value-answer="yes"
               data-shell-feedback
               class="focus-ring inline-flex h-11 items-center gap-near rounded-full bg-brand-flame px-major text-body font-semibold text-white hover:brightness-110 dark:bg-brand-flame-bright dark:text-brand-ink"
@@ -1611,7 +1634,9 @@ defmodule LoopyardWeb.AgentLive do
             "min-w-0 flex-1 text-meta",
             ask.kind == :permission && "max-sm:basis-full"
           ]}>
-            <span class={["block font-semibold", tone_class(:ask)]}>Waiting on you</span>
+            <span class={["block font-semibold", tone_class(:ask)]}>Waiting on you<span :if={
+              ask[:task_name]
+            }> · {ask.task_name}</span></span>
             <span class="line-clamp-1 sm:line-clamp-2">{ask_line(ask)}</span>
           </p>
           <span class="flex flex-none gap-near">
@@ -1689,17 +1714,17 @@ defmodule LoopyardWeb.AgentLive do
   defp handoff?(ask), do: ask[:tool] == "SendMessage"
 
   defp ask_line(%{kind: :permission, tool: "SendMessage"} = ask),
-    do: "Claude wants to send a message to #{LoopyardWeb.Chat.handoff_to(ask)}"
+    do: "#{ask.harness} wants to send a message to #{LoopyardWeb.Chat.handoff_to(ask)}"
 
   defp ask_line(%{kind: :permission} = ask),
     do:
-      "Claude wants to use #{ask.tool}" <>
+      "#{ask.harness} wants to use #{ask.tool}" <>
         if(ask[:description], do: ": #{ask.description}", else: "")
 
   defp ask_line(%{questions: [%{"question" => text} | rest]}),
     do: text <> if(rest != [], do: " (and #{length(rest)} more)", else: "")
 
-  defp ask_line(_ask), do: "Claude has a question"
+  defp ask_line(_ask), do: "The agent has a question"
 
   attr :event, :string, required: true
   attr :ref, :string, required: true
@@ -1854,7 +1879,12 @@ defmodule LoopyardWeb.AgentLive do
         <p class={["placard pb-minor", quiet_class()]}>Waiting</p>
         <p class={["whitespace-pre-wrap break-words text-body", soft_class()]} phx-no-format>{if item.text == "", do: "Images", else: item.text}</p>
       </div>
-      <div :if={@queued != []} class="flex justify-end">
+      <div
+        :if={
+          @queued != [] and is_nil(@status[:moving]) and (not @working or @status[:steering] == true)
+        }
+        class="flex justify-end"
+      >
         <button
           type="button"
           phx-click="send_now"
@@ -2190,6 +2220,7 @@ defmodule LoopyardWeb.AgentLive do
             </p>
           </.setting>
           <.setting
+            :if={not @agent.inference.draining}
             row="model"
             label="Model"
             value={model_label(@models, @agent.model, @model_now) || "Not set"}
@@ -2199,6 +2230,7 @@ defmodule LoopyardWeb.AgentLive do
             <%!-- Opened from the message box it may be below the fold: taking
             the focus brings it into view, with no script of ours. --%>
             <form id={"model-" <> @at} phx-change="model" phx-mounted={JS.focus_first()}>
+              <input type="hidden" name="generation" value={@agent.inference.token} />
               <.choice
                 label="Model"
                 quiet
@@ -2217,6 +2249,7 @@ defmodule LoopyardWeb.AgentLive do
             </form>
           </.setting>
           <.setting
+            :if={@agent.inference.efforts != []}
             row="effort"
             label="Effort"
             value={effort_label(@agent.effort, @effort_now)}
@@ -2224,16 +2257,17 @@ defmodule LoopyardWeb.AgentLive do
             at={@at}
           >
             <form id={"effort-" <> @at} phx-change="effort">
+              <input type="hidden" name="generation" value={@agent.inference.token} />
               <.choice
                 label="Effort"
                 quiet
                 name="effort"
                 value={@agent.effort || @effort_now}
-                options={for e <- Agents.efforts(), do: {effort_name(e), e}}
+                options={for e <- @agent.inference.efforts, do: {effort_name(e), e}}
               />
             </form>
             <.note small quiet class="pt-mid">
-              How hard Claude thinks before it answers. Takes hold with its next message.
+              How hard the agent thinks before it answers. Takes hold with its next message.
             </.note>
           </.setting>
           <.setting
@@ -2261,12 +2295,12 @@ defmodule LoopyardWeb.AgentLive do
             at={@at}
           >
             <.note small class="pb-mid">
-              Claude can ask to change this agent (its name, model, effort, group, account) and to do things outside Loopyard, such as a deploy. You approve each, and it waits until you do. Routine changes can be made without asking; anything else always asks.
+              The agent can ask to change its settings (its name, model, effort, group, account) and to do things outside Loopyard, such as a deploy. You approve each, and it waits until you do. Routine changes can be made without asking; anything else always asks.
             </.note>
             <form id={"auto-approve-" <> @at} phx-change="auto_approve">
               <.choice
                 quiet
-                label="Changes Claude asks for"
+                label="Changes the agent asks for"
                 name="auto"
                 value={to_string(@agent.auto_approve == true)}
                 options={[{"Ask me", "false"}, {"Make routine ones", "true"}]}
@@ -2593,19 +2627,26 @@ defmodule LoopyardWeb.AgentLive do
           :for={{name, value} <- model_choices(@models, @agent.model)}
           on={value == @model}
           sub={LoopyardWeb.Models.model_out(@agent, name)}
-          disabled={value != @model and LoopyardWeb.Models.model_out(@agent, name) != nil}
-          phx-click={JS.push("model", value: %{"model" => value})}
+          disabled={
+            @agent.inference.draining or
+              (value != @model and LoopyardWeb.Models.model_out(@agent, name) != nil)
+          }
+          phx-click={
+            JS.push("model", value: %{"generation" => @agent.inference.token, "model" => value})
+          }
           popovertarget={@id}
           popovertargetaction="hide"
         >
           {name}
         </.menu_choice>
       </.menu_group>
-      <.menu_group label="Effort">
+      <.menu_group :if={@agent.inference.efforts != []} label="Effort">
         <.menu_choice
-          :for={effort <- Agents.efforts()}
+          :for={effort <- @agent.inference.efforts}
           on={effort == @effort}
-          phx-click={JS.push("effort", value: %{"effort" => effort})}
+          phx-click={
+            JS.push("effort", value: %{"generation" => @agent.inference.token, "effort" => effort})
+          }
           popovertarget={@id}
           popovertargetaction="hide"
         >

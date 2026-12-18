@@ -146,16 +146,15 @@ defmodule Loopyard.Accounts do
   The providers an account can come from, in the order they are offered:
   `{kind, agent, maker}`. The kind is the account's own (nil for Claude).
   """
-  def providers, do: [{nil, "Claude", "Anthropic"}, {"codex", "Codex", "OpenAI"}]
+  def providers, do: Loopyard.Inference.Providers.choices()
 
   @doc "The coding agent an account runs: \"Claude\" or \"Codex\"."
-  def agent_name(account), do: account |> provider() |> elem(1)
+  def agent_name(account), do: provider(account).name
 
   @doc "Who makes it, and so whose sign-in it is: \"Anthropic\" or \"OpenAI\"."
-  def maker(account), do: account |> provider() |> elem(2)
+  def maker(account), do: provider(account).maker
 
-  defp provider(account),
-    do: List.keyfind(providers(), if(codex?(account), do: "codex"), 0)
+  defp provider(account), do: Loopyard.Inference.Providers.for_account(account)
 
   defp create(name, token, kind \\ nil) do
     now = Loopyard.now()

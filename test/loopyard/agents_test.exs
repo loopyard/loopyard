@@ -279,7 +279,7 @@ defmodule Loopyard.AgentsTest do
              %{"type" => "document", "title" => "plan.pdf", "source" => %{"type" => "base64"}},
              %{"type" => "document", "title" => "rows.csv", "source" => %{"data" => "a,b\n1,2\n"}}
            ] =
-             Loopyard.Claude.user("read these", [a, b])["message"]["content"]
+             Loopyard.Inference.Protocol.user("read these", [a, b])["message"]["content"]
 
     :ok = Agents.send_message(agent.id, "read these", [a, b])
     ready(agent.id)
@@ -317,7 +317,7 @@ defmodule Loopyard.AgentsTest do
 
     # A line recorded for delivery but lost before reaching the runner.
     :sys.replace_state(pid, fn state ->
-      {_, message} = Loopyard.Claude.request("get_settings")
+      {_, message} = Loopyard.Inference.Protocol.request("get_settings")
       n = state.reader.input + 1
       flying = Map.put(state.reader.flying, n, {[], message})
       %{state | reader: %{state.reader | input: n, flying: flying}}
@@ -525,7 +525,7 @@ defmodule Loopyard.AgentsTest do
       eventually(fn -> answers(agent.id, "turn 1") != [] end, "the first answer")
 
       # Line 2 was the message above (line 1 is Loopyard's own hello).
-      again = Loopyard.Claude.line(Loopyard.Claude.user("hello"))
+      again = Loopyard.Inference.Protocol.line(Loopyard.Inference.Protocol.user("hello"))
       proc = Agents.proc_id(Agents.get(agent.id))
       :ok = Machines.send_to(ctx.machine.id, {:input, proc, 2, again})
       :ok = Agents.send_message(agent.id, "next")

@@ -129,8 +129,108 @@ defmodule LoopyardWeb.CodexPagesTest do
 
     File.write!(Path.join(dir, "shot.png"), bytes)
 
+    install_bridge(ctx, "fake_codex_image")
+    agent = agent(ctx, %{"folder" => dir, "account_id" => codex.id})
+    {:ok, chat, _} = live(conn, "/agents/#{agent.id}")
+    :ok = Agents.send_message(agent.id, "Show me the screenshot")
+    eventually(fn -> has_element?(chat, "[data-pictures] img") end)
+
+    [_, url] =
+      Regex.run(~r|<img src="(/agents/#{agent.id}/artifacts/[0-9a-f]{64})\?w=960"|, render(chat))
+
+    assert get(conn, url).resp_body == bytes
+    refute Jason.encode!(Loopyard.Agents.Log.read(agent.id)) =~ "iVBORw0KGgo"
+  end
+
+  test "two chats, task and model sheet survive a child approval and a crash during handoff",
+       %{conn: conn} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    install_bridge(ctx, "fake_codex_child")
+    %{id: id} = agent(ctx, %{"account_id" => codex.id})
+    {:ok, chat, _} = live(conn, "/agents/#{id}")
+    {:ok, second, _} = live(conn, "/agents/#{id}")
+    {:ok, sheet, _} = live(conn, "/agents/#{id}/model")
+    :ok = Agents.send_message(id, "Review")
+    eventually(fn -> Agents.summary(id).status.waiting end)
+    [%{request_id: rid, parent: key}] = items(id, :permission)
+    assert is_binary(key)
+    {:ok, task, _} = live(conn, "/agents/#{id}/tasks/#{key}")
+
+    eventually(fn ->
+      render(task) =~ "Review release" and render(task) =~ "Checking the patch"
+    end)
+
+    eventually(fn -> render(chat) =~ "Run tests" and render(second) =~ "Run tests" end)
+    assert render(chat) =~ "Codex wants to use"
+    refute render(task) =~ "Claude wants to use"
+    assert has_element?(task, "a[href='/agents/#{id}?at=ask-#{rid}']", "Answer in chat")
+    eventually(fn -> render(sheet) =~ "Test Model" end)
+    refute render(sheet) =~ "Extra high"
+    old = Agents.summary(id).session
+    assert old.efforts == ["low", "high"]
+    :ok = Agents.send_message(id, "Follow up")
+    eventually(fn -> Agents.summary(id).status.queued == 1 end)
+    refute has_element?(chat, "#queue button[phx-click=send_now]")
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, id)
+    Process.exit(pid, :kill)
+
+    eventually(fn ->
+      match?([{new, _}] when new != pid, Registry.lookup(Loopyard.Agents.Registry, id))
+    end)
+
+    assert Agents.summary(id).session == old
+    assert [%{request_id: ^rid, status: :open}] = items(id, :permission)
+    assert [%{text: "Checking the patch"} | _] = Agents.task(id, key).items
+    assert Agents.summary(id).status.queued == 1
+    assert {:error, _} = Agents.change_setting(id, old.token, :effort, "max")
+    :ok = Agents.move(id, ctx.a.id, :drain)
+    eventually(fn -> Agents.get(id).account_id == ctx.a.id and phase(id) == :ready end)
+    assert Agents.get(id).incarnation == 2
+    assert {:error, _} = Agents.answer(id, rid, :allow)
+    assert {:error, _} = Agents.change_setting(id, old.token, :model, "test-model")
+    assert [%{status: :cancelled}] = items(id, :permission)
+    assert Agents.task(id, key).head.task.status == "stopped"
+    eventually(fn -> render(task) =~ "Stopped" end)
+    refute has_element?(task, "[phx-click=stop_task]")
+    assert {:error, _} = Agents.stop_task(id, key, old.token)
+    eventually(fn -> render(sheet) =~ "Extra high" and not (render(sheet) =~ "Test Model") end)
+
+    for client <- [chat, second] do
+      eventually(fn -> not has_element?(client, "[phx-value-id='#{rid}']") end)
+      assert render(client) =~ "Review release"
+    end
+
+    assert [%{text: "Review"}, %{text: "Follow up", waiting: false}] = items(id, :user)
+  end
+
+  test "the task page stops only its advertised child and releases its permission",
+       %{conn: conn} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    install_bridge(ctx, "fake_codex_child")
+    %{id: id} = agent(ctx, %{"account_id" => codex.id})
+    :ok = Agents.send_message(id, "Review")
+    eventually(fn -> Agents.summary(id).status.waiting end)
+    [%{parent: key}] = items(id, :permission)
+    {:ok, task, _} = live(conn, "/agents/#{id}/tasks/#{key}")
+    eventually(fn -> has_element?(task, "[phx-click=stop_task]") end)
+    {:ok, token} = Agents.watch_link(id)
+    {:ok, viewer, _} = live(conn, "/watch/#{token}/tasks/#{key}")
+    assert render(viewer) =~ "Run tests"
+    refute has_element?(viewer, "#stop-task")
+    refute render(viewer) =~ "Answer in chat"
+    task |> element("[phx-click=stop_task]") |> render_click()
+    eventually(fn -> render(viewer) =~ "Stopped" end)
+    eventually(fn -> render(task) =~ "Stopped" end)
+    refute has_element?(task, "[phx-click=stop_task]")
+    assert %{phase: :working, waiting: false, agents: 0} = Agents.summary(id).status
+    assert [%{status: :cancelled}] = items(id, :permission)
+  end
+
+  defp install_bridge(ctx, script) do
     # Use the real ACP bridge with a stand-in for just the provider.
-    fixture = Path.expand("../support/fake_codex_image", __DIR__)
+    fixture = Path.expand("../support/" <> script, __DIR__)
     ebin = Application.app_dir(:loopyard_runner, "ebin")
 
     bridge = %{
@@ -149,16 +249,6 @@ defmodule LoopyardWeb.CodexPagesTest do
 
     Machines.learned(ctx.machine.id, &Map.put(&1, "acp", bridge))
     eventually(fn -> Machines.facts(ctx.machine.id)["acp"] == bridge end)
-    agent = agent(ctx, %{"folder" => dir, "account_id" => codex.id})
-    {:ok, chat, _} = live(conn, "/agents/#{agent.id}")
-    :ok = Agents.send_message(agent.id, "Show me the screenshot")
-    eventually(fn -> has_element?(chat, "[data-pictures] img") end)
-
-    [_, url] =
-      Regex.run(~r|<img src="(/agents/#{agent.id}/artifacts/[0-9a-f]{64})\?w=960"|, render(chat))
-
-    assert get(conn, url).resp_body == bytes
-    refute Jason.encode!(Loopyard.Agents.Log.read(agent.id)) =~ "iVBORw0KGgo"
   end
 
   test "only the local packed server supplies a missing bridge" do

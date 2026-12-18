@@ -306,13 +306,20 @@ defmodule LoopyardWeb.Chat do
       when kind in [:question, :permission] do
     ~H"""
     <div class={ask_class()}>
-      <p class={["placard", tone_class(:ask)]}>Waiting for its owner</p>
+      <p class={["placard", tone_class(:ask)]}>
+        {if @item[:answer_in_chat], do: "Waiting on you", else: "Waiting for its owner"}
+      </p>
       <p :for={question <- @item[:questions] || []} class="pt-minor text-body">
         {question["question"]}
       </p>
       <p :if={@item.kind == :permission} class="pt-minor text-body">
-        Claude wants to use {@item.tool}<span :if={@item.description}>: {@item.description}</span>
+        {@item[:harness] || "The agent"} wants to use {@item.tool}<span :if={@item.description}>: {@item.description}</span>
       </p>
+      <.link
+        :if={@item[:answer_in_chat]}
+        navigate={@base <> "?at=" <> String.replace_prefix(dom_id(@item),"i-","")}
+        class={button_class()}
+      >Answer in chat</.link>
     </div>
     """
   end
@@ -372,7 +379,7 @@ defmodule LoopyardWeb.Chat do
           Pick an answer or type one first.
         </p>
         <p :if={!@item[:blank] and length(@item.questions) > 1} class={["text-meta", quiet_class()]}>
-          Any you leave blank are left to Claude.
+          Any you leave blank are left to the agent.
         </p>
       </div>
     </form>
@@ -398,7 +405,9 @@ defmodule LoopyardWeb.Chat do
       class={if(@item.status == :open, do: ask_class(), else: ["rounded-xl p-mid", surface_class()])}
       data-handoff
     >
-      <p class="text-body font-semibold">Claude wants to send a message to another agent</p>
+      <p class="text-body font-semibold">
+        {@item[:harness] || "The agent"} wants to send a message to another agent
+      </p>
       <%!-- Whom: the name the other Claude session goes by on this computer. --%>
       <p :if={@item.status != :open or @watching} class="pt-minor text-body">
         <span class={quiet_class()}>To</span>
@@ -471,7 +480,7 @@ defmodule LoopyardWeb.Chat do
       if(@item.status == :open, do: ask_class(), else: ["rounded-xl p-mid", surface_class()])
     }>
       <p class="text-body">
-        <span class="font-semibold">Claude wants to use {@item.tool}</span><span :if={
+        <span class="font-semibold">{@item[:harness] || "The agent"} wants to use {@item.tool}</span><span :if={
           @item.description
         }>: {@item.description}</span>
       </p>

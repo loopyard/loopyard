@@ -26,23 +26,24 @@ defmodule LoopyardWeb.ModelLive do
   defp load(socket) do
     view = Agents.summary(socket.assigns.id)
     models = Models.available(view)
+    {agent, effort_now} = Models.for_session(view)
 
     assign(socket,
-      agent: view.agent,
+      agent: agent,
       models: models,
       model: Models.chosen(models, view.agent.model, view.model_now),
-      effort: view.agent.effort || view[:effort_now]
+      effort: agent.effort || effort_now
     )
   end
 
   @impl true
-  def handle_event("model", %{"model" => model}, socket) do
-    Agents.set_model(socket.assigns.id, model)
+  def handle_event("model", %{"model" => model} = params, socket) do
+    Agents.change_setting(socket.assigns.id, params["generation"], :model, model)
     {:noreply, load(socket)}
   end
 
-  def handle_event("effort", %{"effort" => effort}, socket) do
-    Agents.set_effort(socket.assigns.id, effort)
+  def handle_event("effort", %{"effort" => effort} = params, socket) do
+    Agents.change_setting(socket.assigns.id, params["generation"], :effort, effort)
     {:noreply, load(socket)}
   end
 
@@ -63,18 +64,24 @@ defmodule LoopyardWeb.ModelLive do
           on={value == @model}
           size="text-lead"
           sub={Models.model_out(@agent, name)}
-          disabled={value != @model and Models.model_out(@agent, name) != nil}
-          phx-click={JS.push("model", value: %{"model" => value})}
+          disabled={
+            @agent.inference.draining or (value != @model and Models.model_out(@agent, name) != nil)
+          }
+          phx-click={
+            JS.push("model", value: %{"generation" => @agent.inference.token, "model" => value})
+          }
         >
           {name}
         </.menu_choice>
       </.menu_group>
-      <.menu_group label="Effort" class="mt-mid">
+      <.menu_group :if={@agent.inference.efforts != []} label="Effort" class="mt-mid">
         <.menu_choice
-          :for={effort <- Agents.efforts()}
+          :for={effort <- @agent.inference.efforts}
           on={effort == @effort}
           size="text-lead"
-          phx-click={JS.push("effort", value: %{"effort" => effort})}
+          phx-click={
+            JS.push("effort", value: %{"generation" => @agent.inference.token, "effort" => effort})
+          }
         >
           {Models.effort_name(effort)}
         </.menu_choice>

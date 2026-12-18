@@ -2,7 +2,7 @@ defmodule Loopyard.Transcript do
   @moduledoc """
   What a conversation shows: an ordered set of items, each with a stable id.
 
-  It knows nothing about any harness. A reader (today `Loopyard.Claude.Reader`)
+  It knows nothing about any harness. A reader (today `Loopyard.Inference.Reader`)
   turns a stream into `put` and `patch` operations on it. Because items keep
   their id and place when they change, a screen can update one in place.
 
@@ -110,8 +110,9 @@ defmodule Loopyard.Transcript do
     t
     |> list()
     |> Enum.flat_map(fn
+      %{kind: :user, waiting: true} -> []
       %{kind: :user, text: text} -> ["PERSON: " <> clip(text, 2_000)]
-      %{kind: :text, text: text, parent: nil} -> ["CLAUDE: " <> clip(text, 2_000)]
+      %{kind: :text, text: text, parent: nil} -> ["ASSISTANT: " <> clip(text, 2_000)]
       %{kind: :tool, name: name, parent: nil} = tool -> ["[tool #{name}: #{tool.status}]"]
       _ -> []
     end)

@@ -14,7 +14,7 @@ defmodule Loopyard.Codex do
 
   @behaviour Loopyard.Inference.Launcher
 
-  alias Loopyard.{Agent, Claude}
+  alias Loopyard.{Agent, Inference.Context}
 
   @agent "codex-acp"
   @image_instruction "call view_image on that file. Loopyard shows it inline in chat. Do not embed local file paths in Markdown."
@@ -33,7 +33,7 @@ defmodule Loopyard.Codex do
       when is_binary(credential) do
     with %{"command" => command, "args" => args} <- acp do
       mcp = mcp_servers(tools)
-      cwd = Claude.expand(agent.folder, home)
+      cwd = Context.expand(agent.folder, home)
 
       flags =
         ["--cwd", cwd, "--codex-account", agent.account_id] ++
@@ -42,7 +42,7 @@ defmodule Loopyard.Codex do
           opt("--model", agent.model) ++
           opt("--effort", agent.effort) ++
           if(mcp == [], do: [], else: ["--mcp", Jason.encode!(mcp)]) ++
-          ["--brief", Claude.brief(mcp != [], files, @image_instruction)]
+          ["--brief", Context.brief(mcp != [], files, @image_instruction)]
 
       %{
         cmd: command,

@@ -335,7 +335,7 @@ defmodule LoopyardRunner.AcpTest do
       "id" => 7,
       "method" => "session/request_permission",
       "params" => %{
-        "sessionId" => "s",
+        "sessionId" => t.session,
         "toolCall" => %{
           "toolCallId" => "exec-1",
           "kind" => "execute",

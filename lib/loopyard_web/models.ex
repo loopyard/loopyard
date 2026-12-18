@@ -5,6 +5,14 @@ defmodule LoopyardWeb.Models do
   """
   import LoopyardWeb.UI.Words, only: [model_name: 1]
 
+  @doc "Only display an effort that applies to the active model."
+  def for_session(view) do
+    choices = view.session.efforts
+    agent = Map.put(view.agent, :inference, view.session)
+    agent = if agent.effort in choices, do: agent, else: %{agent | effort: nil}
+    {agent, if(view[:effort_now] in choices, do: view[:effort_now])}
+  end
+
   @doc "An effort as it is said: `Extra high`, `Medium`."
   def effort_name("xhigh"), do: "Extra high"
   def effort_name(effort), do: String.capitalize(effort)

@@ -1,10 +1,10 @@
-defmodule Loopyard.Claude.Reader do
+defmodule Loopyard.Inference.Reader do
   @moduledoc """
   Reads an agent's record (`Loopyard.Agents.Log`) one entry at a time and says
   what each entry means: changes to the conversation on screen, and facts the
   agent's server acts on.
 
-  This is the only place that understands what Claude Code prints. It is a
+  Claude Code and the ACP bridge both emit these events. This is a
   pure fold: the same entries always give the same result, so the conversation
   can be rebuilt from the record at any time, and a better reading here applies
   to everything already recorded.
@@ -26,7 +26,10 @@ defmodule Loopyard.Claude.Reader do
     * `{:api_error, kind}` — the API refused the turn (`"rate_limit"`, …)
   """
 
-  defstruct blocks: %{},
+  defstruct incarnation: nil,
+            harness: nil,
+            capabilities: %{},
+            blocks: %{},
             live: %{},
             running: %{},
             asks: MapSet.new(),
@@ -151,7 +154,7 @@ defmodule Loopyard.Claude.Reader do
   # answer, an interrupt, Loopyard's own asides) meant something only to it.
   defp grounded(r) do
     back = for {_x, {back, m}} <- r.flying, pair <- owed(back, m), into: %{}, do: pair
-    %{r | flying: %{}, input: 0, pending: Map.merge(r.pending, back)}
+    %{r | capabilities: %{}, flying: %{}, input: 0, pending: Map.merge(r.pending, back)}
   end
 
   @doc "Several messages from the person as the one message Claude is given."
@@ -338,6 +341,8 @@ defmodule Loopyard.Claude.Reader do
   # --- what Claude printed ---
 
   defp out(r, %{"type" => "system", "subtype" => "init"} = m) do
+    r = if is_map(m["capabilities"]), do: %{r | capabilities: m["capabilities"]}, else: r
+
     {r,
      for(
        {key, value} <- [
@@ -362,6 +367,8 @@ defmodule Loopyard.Claude.Reader do
        when is_binary(tool) do
     fields = %{
       id: task,
+      incarnation: r.incarnation,
+      cancel: m["cancel"] == true,
       description: m["description"],
       type: m["subagent_type"],
       prompt: m["prompt"],
@@ -393,9 +400,21 @@ defmodule Loopyard.Claude.Reader do
          "type" => "system",
          "subtype" => "task_updated",
          "task_id" => task,
-         "patch" => %{"status" => status}
-       }),
-       do: task_op(r, task, %{status: status})
+         "patch" => patch
+       })
+       when is_map(patch) do
+    fields =
+      for key <- [:status, :prompt, :description],
+          value = patch[Atom.to_string(key)],
+          is_binary(value),
+          into: %{},
+          do: {key, value}
+
+    fields =
+      if is_boolean(patch["cancel"]), do: Map.put(fields, :cancel, patch["cancel"]), else: fields
+
+    task_op(r, task, fields)
+  end
 
   defp out(r, %{"type" => "system", "subtype" => "task_notification", "task_id" => task} = m),
     do:
@@ -591,7 +610,7 @@ defmodule Loopyard.Claude.Reader do
        }) do
     # A message to its own sub-agent is not a question for anyone: the
     # agent's server answers it, and no card is made.
-    if Loopyard.Claude.own?(request), do: {r, []}, else: asked(r, rid, request)
+    if Loopyard.Inference.Protocol.own?(request), do: {r, []}, else: asked(r, rid, request)
   end
 
   defp out(r, %{"type" => "control_request", "request_id" => rid}), do: {r, [{:unsupported, rid}]}
@@ -602,13 +621,20 @@ defmodule Loopyard.Claude.Reader do
 
   # A refusal's words and what still holds are beside its subtype, not in a
   # `response` of their own.
-  defp out(r, %{"type" => "control_response", "response" => %{"request_id" => rid} = response}),
-    do:
-      {r,
-       [
-         {:response, rid, response["subtype"],
-          response["response"] || Map.drop(response, ["request_id", "subtype"])}
-       ]}
+  defp out(r, %{"type" => "control_response", "response" => %{"request_id" => rid} = response}) do
+    r =
+      case response["response"] do
+        %{"models" => models} when is_list(models) -> put_in(r.capabilities["models"], models)
+        %{"applied" => %{"effort" => effort}} -> put_in(r.capabilities["effort"], effort)
+        _ -> r
+      end
+
+    {r,
+     [
+       {:response, rid, response["subtype"],
+        response["response"] || Map.drop(response, ["request_id", "subtype"])}
+     ]}
+  end
 
   defp out(r, _other), do: {r, []}
 
@@ -644,6 +670,13 @@ defmodule Loopyard.Claude.Reader do
           }
       end
 
+    parent = request["parent_tool_use_id"]
+
+    task =
+      if parent,
+        do: Enum.find_value(r.open, fn {_, task} -> task.tool == parent && task.description end)
+
+    item = Map.merge(item, %{parent: parent, harness: r.harness || "The agent", task_name: task})
     {%{r | asks: MapSet.put(r.asks, rid)}, [{:put, item}, {:ask, rid}]}
   end
 
@@ -849,7 +882,7 @@ defmodule Loopyard.Claude.Reader do
   end
 
   defp limit_text(_, _),
-    do: "Claude's limit is reached. Pick another model or account to go on now."
+    do: "The account reached its limit. Pick another model or account to go on now."
 
   defp error_text(m) do
     case m["result"] do
@@ -863,7 +896,7 @@ defmodule Loopyard.Claude.Reader do
   defp note(r, %{"e" => "starting"} = entry) do
     {r, ops} = close_tasks(r)
     r = if entry["resume"] == false, do: %{r | cost: 0, totals: []}, else: r
-    {%{grounded(r) | proc: :starting}, ops}
+    {%{grounded(r) | incarnation: entry["i"], harness: entry["harness"], proc: :starting}, ops}
   end
 
   defp note(r, %{"e" => "started"} = entry) do
@@ -959,7 +992,7 @@ defmodule Loopyard.Claude.Reader do
     why =
       if (entry["why"] || "") =~ ~r/rate limit|429/i,
         do: "its limit is reached",
-        else: "Claude would not change to it"
+        else: "the agent could not switch to it"
 
     item =
       note_item("n:#{entry["n"]}", :error, nil, nil, entry)

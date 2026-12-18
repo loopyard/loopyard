@@ -1,0 +1,42 @@
+defmodule Loopyard.Inference.Context do
+  @moduledoc "Workspace paths and instructions shared by harness launchers."
+
+  @intro """
+  You are being run through Loopyard. The person reads this conversation as a \
+  chat, often on a phone, and cannot see your screen or terminal. When something \
+  visual matters (an app window, a simulator, a web page, a chart), save a \
+  screenshot to a file and \
+  """
+
+  # Said too when the runner gives the agent its Loopyard tools.
+  @ports_brief " If you start a dev server or anything else that listens on a port, \
+  register it with Loopyard's open_port tool so the person can open it. To change this \
+  agent in Loopyard (its name, model, effort, group, account), use do_action (list_actions \
+  lists them); never change Loopyard's files or server another way. Before anything \
+  outside Loopyard that reaches other people or cannot be undone (a deploy, a push, \
+  publishing, deleting), ask with Loopyard's confirm tool and do it only if approved. \
+  Both wait until the person answers. Before something heavy (a large build or \
+  download, a long test run, sub-agents), Loopyard's health tool says how the \
+  machines and accounts you share are doing. If a message seems meant for another \
+  agent, list_agents names them; ask the person which they meant."
+
+  # Said too when the runner keeps what the person attaches.
+  defp files_brief(dir),
+    do:
+      " Every file the person attaches to a message is also saved on this machine in " <>
+        dir <>
+        ", and the message says under which name. Look there when they " <>
+        "mean a file from an earlier message, or when you need one as a file."
+
+  @doc "Combine the shared instructions with the agent’s own screenshot tool."
+  def brief(tools?, files, image_instruction) do
+    base = @intro <> image_instruction <> " Keep them posted in short messages."
+    base = if tools?, do: base <> @ports_brief, else: base
+    if files, do: base <> files_brief(files), else: base
+  end
+
+  @doc "A folder as the machine sees it: `~` is that machine's home."
+  def expand("~", home) when is_binary(home), do: home
+  def expand("~/" <> rest, home) when is_binary(home), do: Path.join(home, rest)
+  def expand(folder, _home), do: folder
+end

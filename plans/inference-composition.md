@@ -13,12 +13,39 @@ Use the existing agent ID and process incarnation as the generation. Scope reque
 ## Delivery checklist
 
 - [x] Extract provider launch and session policy. Separate handoff prompts from Claude. Clear incompatible model, effort and context on moves, including replay.
-- [ ] Bind interactive controls to their generation. During drain, keep necessary responses available and block new incompatible work. Expire controls on confirmed exit. Reject late replies and events even when request IDs repeat.
-- [ ] Reconcile the chat, open sheets and task windows from the same capability snapshot. Preserve scroll, drafts, attachments and historical links. Stop obsolete polling and subscriptions.
-- [ ] Separate plan checklists from running work. Map Claude tasks and Codex child sessions into shared task history. Route child messages, usage and approvals by session. Test nested and parallel children, completion, failure, cancellation and replay before enabling ACP subagents.
-- [ ] Add background command tracking, questions, steering, rewind and usage per supported adapter. Expose provider-specific features without requiring a counterpart.
-- [ ] Test both switch directions, same-provider account moves, model changes, startup failure, limit recovery, crash during drain and reconnect to a surviving process. Ensure interrupted work is marked accurately and no message or approval is replayed twice.
-- [ ] Verify on an isolated server at phone and desktop widths with two clients. Keep an approval and task page open across a switch. Test old logs and a provider missing optional integrations.
+- [x] Bind browser settings, approvals, tasks and proposals to their owner. Reject stale actions during a handoff. Preserve pending responses when reconnecting to the same process.
+- [x] Share the capability snapshot across the conversation, model sheet and task window. Check ownership again before polling for task output or cancelling a child.
+- [x] Keep plans distinct from running work. Translate ACP child sessions into task history, including nested and parallel children, streamed messages, approvals, completion, failure, cancellation and reported usage.
+- [x] Keep Claude background commands and mid-turn steering. Queue Codex follow-ups in the durable record. Support ACP string questions and per-child cancellation when advertised.
+- [x] Exercise process restart, model and account changes, failed startup, limits, and a process dying during handoff with fixture-backed tests.
+- [x] Exercise two chats, an open model sheet, a task window and an approval across a provider change in LiveView tests. Render captured fragments at 390 and 1280 pixels in WebKit.
+- [ ] Verify a real authenticated Codex turn, child and approval on an isolated server. Verify moving between real providers with drafts, attachments and scrolling intact in the native app.
+- [ ] Rehearse recovery on the packaged build, then integrate once the host has headroom and the approval connection is working.
+
+## Integration boundaries
+
+The registry in `Inference.Providers` supplies initial choices, launchers and
+optional features. `Inference.Context` builds the instructions shared across
+harnesses. `Inference.Protocol` and `Inference.Reader` own the conversation
+format. A harness that speaks another protocol can translate at the runner
+boundary. Keep its sign-in, install and launch code with the adapter.
+
+Claude Code reports background commands. The current Codex ACP bridge
+uses protocol v1 and does not advertise terminal hosting. It tracks command
+tool calls and child sessions separately. A child can outlive the parent
+turn. Per-task token totals use reported usage and never add a second charge
+to the account. Unsupported or secret forms are cancelled.
+
+## Regression checks
+
+- `runner/test/acp_sessions_test.exs` covers interleaved child IDs, replayed
+  notifications, cancellation, child usage and form routing.
+- `test/loopyard_web/codex_pages_test.exs` runs the real bridge with scripted
+  provider frames. The handoff test restarts the agent server while a child
+  is waiting, then causes the old harness to exit during a drain.
+- `test/loopyard/inference_session_test.exs` includes a minimal launcher and
+  reused wire IDs. `test/loopyard_web/actions_test.exs` checks reused proposal
+  references.
 
 ## Completion criteria
 
