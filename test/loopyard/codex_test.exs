@@ -52,6 +52,7 @@ defmodule Loopyard.CodexTest do
       assert program == "codex-acp"
       brief = Enum.at(flags, Enum.find_index(flags, &(&1 == "--brief")) + 1)
       assert brief =~ "call view_image"
+      assert brief =~ "Do not start a viewer to share screenshots"
       refute brief =~ "Read that file"
       assert ["runner", "acp", "--home", _ | _] = flags
       assert "--codex-account" in flags and "acc1" in flags

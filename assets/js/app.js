@@ -11,6 +11,25 @@ import * as purchases from "hyperkit/elixir/priv/static/purchases.js"
 
 const Hooks = {}
 
+// Chat blocks cross-origin images, including previews on another port.
+// Keep the original destination available on tap without fetching it for
+// the reader. A failed image may already be inside a link.
+function imageFallback(image) {
+  if (!image.matches?.(".markdown-body img") || !image.complete || image.naturalWidth) return
+  const label = image.alt.trim() || "Open image"
+  if (image.closest("a")) return image.replaceWith(document.createTextNode(label))
+  if (!/^https?:\/\//i.test(image.src)) return
+  const link = document.createElement("a")
+  link.href = image.src
+  link.textContent = label
+  link.target = "_blank"
+  link.rel = "noopener noreferrer"
+  image.replaceWith(link)
+}
+document.addEventListener("error", event => imageFallback(event.target), true)
+// Initial HTML can finish loading before this script runs.
+document.querySelectorAll(".markdown-body img").forEach(imageFallback)
+
 // Keeps the conversation at the bottom while new output arrives, unless the
 // reader has scrolled up to look at something; then it keeps what is being
 // read where it is, whatever is put in or taken out above it.

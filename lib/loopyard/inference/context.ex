@@ -30,7 +30,12 @@ defmodule Loopyard.Inference.Context do
 
   @doc "Combine the shared instructions with the agent’s own screenshot tool."
   def brief(tools?, files, image_instruction) do
-    base = @intro <> image_instruction <> " Keep them posted in short messages."
+    base =
+      @intro <>
+        image_instruction <>
+        " For screenshots, use that tool for each image. Chat blocks images embedded " <>
+        "from other ports or sites. Do not start a viewer to share screenshots. " <>
+        "Keep them posted in short messages."
     base = if tools?, do: base <> @ports_brief, else: base
     if files, do: base <> files_brief(files), else: base
   end
