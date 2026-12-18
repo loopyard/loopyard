@@ -1327,10 +1327,14 @@ defmodule LoopyardWeb.PagesTest do
     agent = agent(ctx)
     {:ok, page, _html} = live(conn, ~p"/agents")
     rail = find_live_child(page, "rail")
-    refute has_element?(rail, ~s|a[href="/agents/#{agent.id}"][aria-current=page]|)
+    row = ~s|a[href="/agents/#{agent.id}"]|
+    name = row <> " span.text-body.font-medium"
+    refute has_element?(rail, row <> "[aria-current=page]")
+    assert has_element?(rail, name, agent.name)
 
     rail |> element("#switcher-nav") |> render_hook("main_at", %{"path" => "/agents/#{agent.id}"})
-    assert has_element?(rail, ~s|a[href="/agents/#{agent.id}"][aria-current=page]|)
+    assert has_element?(rail, row <> "[aria-current=page]")
+    assert has_element?(rail, name, agent.name)
     # Its rows still open beside it, never in the sidebar itself.
     assert has_element?(rail, ~s|a[href="/agents/#{agent.id}"][data-shell="push"]|)
     assert has_element?(rail, ~s|a#rail-home[data-shell="push"]|)

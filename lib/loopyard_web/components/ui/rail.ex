@@ -526,11 +526,8 @@ defmodule LoopyardWeb.UI.Rail do
       <%!-- The mark holds the icons' column, so the names fall on one line down the page. --%>
       <.agent_mark tone={tone} />
       <span class="min-w-0 flex-1">
-        <%!-- The names are a sidebar's size, as the system's are (on a phone that size is the body's). --%>
-        <span class={[
-          "block truncate text-body leading-5",
-          if(@on, do: "font-semibold", else: "font-medium")
-        ]}>
+        <%!-- Selection changes the row fill only, so the name keeps its width. --%>
+        <span class="block truncate text-body font-medium leading-5">
           {@agent.name}
         </span>
         <%!-- Which group it is filed in, where no heading over it says so,
@@ -552,7 +549,7 @@ defmodule LoopyardWeb.UI.Rail do
           >·</span>
           <span class={[
             "min-w-0 truncate",
-            tone in [:ask, :bad, :warn] && [tone_class(tone), "font-medium"]
+            tone in [:ask, :bad, :warn] && tone_class(tone)
           ]}>
             {(tone == :live && @status[:doing] && going_words(@status) == nil && @status[:doing]) ||
               doing}
