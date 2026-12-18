@@ -1,0 +1,17 @@
+#!/bin/sh
+# Simulate a lost tool connection, a retry, recovery, then a second outage.
+read -r init || exit 1
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read -r session || exit 1
+echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"tools"}}'
+read -r prompt || exit 1
+step() {
+  printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"tools","update":{"sessionUpdate":"tool_call","toolCallId":"%s","kind":"execute","title":"%s","status":"%s"}}}\n' "$1" "$2" "$3"
+}
+step first 'loopyard: confirm' failed
+step shell 'pwd' completed
+step retry 'loopyard: health' failed
+step healthy 'loopyard: health' completed
+step again 'loopyard: confirm' failed
+echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+cat >/dev/null

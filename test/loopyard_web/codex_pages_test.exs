@@ -152,6 +152,39 @@ defmodule LoopyardWeb.CodexPagesTest do
     refute Jason.encode!(Loopyard.Agents.Log.read(agent.id)) =~ Base.encode64(bytes)
   end
 
+  def capture_health(_name, %{count: 1}, metadata, pid), do: send(pid, {:health, metadata})
+
+  test "a tool outage warns once until recovery and replay never raises a new alarm",
+       %{conn: conn} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    install_bridge(ctx, "fake_codex_tools")
+    %{id: id} = agent(ctx, %{"account_id" => codex.id})
+    event = [:loopyard, :inference, :integration]
+    :ok = :telemetry.attach(id, event, &__MODULE__.capture_health/4, self())
+    on_exit(fn -> :telemetry.detach(id) end)
+
+    {:ok, chat, _} = live(conn, "/agents/#{id}")
+    :ok = Agents.send_message(id, "test tools")
+
+    for status <- [:failed, :recovered, :failed] do
+      assert_receive {:health, %{agent_id: ^id, provider: "codex", status: ^status}}, 5000
+    end
+
+    warnings = fn view -> length(Regex.scan(~r/Approvals may be unavailable/, render(view))) end
+    eventually(fn -> warnings.(chat) == 2 end)
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, id)
+    Process.exit(pid, :kill)
+
+    eventually(fn ->
+      match?([{new, _}] when new != pid, Registry.lookup(Loopyard.Agents.Registry, id))
+    end)
+
+    {:ok, again, _} = live(conn, "/agents/#{id}")
+    assert warnings.(again) == 2
+    refute_receive {:health, %{agent_id: ^id}}
+  end
+
   @tag :tmp_dir
   test "missing screenshot warns in chat even when the next generated image succeeds",
        %{conn: conn, tmp_dir: dir} = ctx do

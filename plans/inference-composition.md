@@ -36,6 +36,22 @@ tool calls and child sessions separately. A child can outlive the parent
 turn. Per-task token totals use reported usage and never add a second charge
 to the account. Unsupported or secret forms are cancelled.
 
+## Runtime integration health
+
+Each provider selects observers in `Inference.Providers`. The bridge owns
+wire details and labels results that promise an image. The reader supplies
+a completed step after artifact storage. Observers implement
+`Inference.IntegrationHealth.observe/1` and return `:skip`, `:ok`, or
+`{:error, safe_message}`. Keep tool arguments, paths and output out of
+warnings and telemetry.
+
+A first observed failure writes a chat note. A successful observation
+of that integration clears suppression. Starting a new process clears
+all checks. Replay shows recorded notes without re-emitting telemetry.
+The server emits `[:loopyard, :inference, :integration]` on failure and
+recovery. This is passive monitoring. It cannot detect a silent disconnect
+before a tool call, or a browser failing to display a stored artifact.
+
 ## Regression checks
 
 - `runner/test/acp_sessions_test.exs` covers interleaved child IDs, replayed
