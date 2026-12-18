@@ -445,7 +445,7 @@ Hooks.Composer = {
       }
     }, true)
     // Quick Look can read the original before its upload finishes. Let the
-    // HTML popover handle the click everywhere else, including older apps.
+    // link or HTML popover handle the click everywhere else.
     form.addEventListener("click", e => {
       const ref = e.target.closest("[data-preview-ref]")?.dataset.previewRef
       if (!ref || e.defaultPrevented || typeof window.shellPreview !== "function") return
@@ -963,7 +963,7 @@ const liveSocket = new LiveSocket(location.protocol === "https:" ? "/live/secure
   // The app draws the page's columns as panes of their own (Hyperkit's
   // split, whose pages talk over `shellBus`): the server leaves its copies
   // empty (LoopyardWeb.Me).
-  params: {_csrf_token: csrfToken, panes: !!window.shellBus},
+  params: {_csrf_token: csrfToken, panes: !!window.shellBus, localPreview: typeof window.shellPreview === "function"},
   hooks: Hooks,
   dom: {onBeforeElUpdated: (from, to) => { keepListening(from, to); return true }},
   // A WebSocket that has not opened in this long is given up on for long

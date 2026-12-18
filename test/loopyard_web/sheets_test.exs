@@ -42,6 +42,36 @@ defmodule LoopyardWeb.SheetsTest do
     assert html =~ ~s(id="attach")
   end
 
+  test "native draft previews stay private and work until removal or send", %{conn: conn} = ctx do
+    a = agent(ctx)
+    {:ok, chat, _} = live(app(conn), ~p"/agents/#{a.id}")
+    pdf = %{name: "Notes.pdf", content: "%PDF-1.4", type: "application/pdf"}
+
+    for action <- [:drop, :send] do
+      chat |> file_input("#composer", :files, [pdf]) |> render_upload(pdf.name)
+
+      [path] =
+        render(chat)
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("[data-upload-entry] a[data-preview-ref]")
+        |> LazyHTML.attribute("href")
+
+      assert get(conn, path).resp_body == pdf.content
+      assert get(Loopyard.TestSession.conn(build_conn(), "Another"), path).status == 404
+
+      case action do
+        :drop ->
+          chat |> element("[data-upload-entry] button[data-drop-name]") |> render_click()
+
+        :send ->
+          chat |> form("#composer", %{text: "read this"}) |> render_submit()
+          assert_push_event(chat, "sent", %{files: ["Notes.pdf"]})
+      end
+
+      assert get(conn, path).status == 404
+    end
+  end
+
   test "a sheet preview belongs to its sender and ends when removed", %{conn: conn} = ctx do
     a = agent(ctx)
     {person, _, _} = Loopyard.TestSession.device()

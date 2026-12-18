@@ -63,6 +63,25 @@ defmodule Loopyard.Attached do
   def previewable?(%{type: type}),
     do: type == "application/pdf" or Loopyard.Artifacts.image?(type)
 
+  # The chat owns its temporary files. Register only a reference for native
+  # viewers, so leaving the chat also revokes its previews without a copy.
+  def register_preview(id, by, file) do
+    ref = "draft-" <> Loopyard.new_id()
+    {:ok, _} = Registry.register(__MODULE__.Previews, {id, by, ref}, file)
+    ref
+  end
+
+  def forget_preview(id, by, ref), do: Registry.unregister(__MODULE__.Previews, {id, by, ref})
+
+  def preview(id, by, "draft-" <> _ = ref) do
+    case Registry.lookup(__MODULE__.Previews, {id, by, ref}) do
+      [{_, file}] -> file
+      [] -> nil
+    end
+  end
+
+  def preview(id, by, ref), do: Enum.find(list(id, by), &(&1.ref == ref))
+
   @doc "Take one back."
   def drop(id, by, ref) do
     if ref =~ ~r/\A[a-z0-9]+\z/ do

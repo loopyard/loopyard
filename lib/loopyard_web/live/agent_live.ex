@@ -51,6 +51,9 @@ defmodule LoopyardWeb.AgentLive do
             # "native_sheets": true in settings.json turns them on.
             native_sheets:
               LoopyardWeb.Shell.app?(socket) and Loopyard.Settings.get("native_sheets", false),
+            upload_previews: %{},
+            local_preview:
+              connected?(socket) and get_connect_params(socket)["localPreview"] == true,
             attached: Loopyard.Attached.list(id, attaching(socket)),
             # Sent while a file was still on its way up: the words, sent
             # once every file is up.
@@ -631,7 +634,7 @@ defmodule LoopyardWeb.AgentLive do
   # is up. A file that never came up (one the device could no longer read)
   # kept the message waiting for good.
   def handle_event("drop_file", %{"ref" => ref}, socket) do
-    socket = cancel_upload(socket, :files, ref)
+    socket = cancel_upload(forget_preview(ref, socket), :files, ref)
 
     # A cancelled entry stays listed until the page lets go of it.
     {_done, coming} = uploaded_entries(socket, :files)
@@ -842,7 +845,45 @@ defmodule LoopyardWeb.AgentLive do
     end
   end
 
+  # Older shells preview by URL. Postpone consumption so Send still owns the file.
+  defp up(
+         :files,
+         %{done?: true, cancelled?: false} = entry,
+         %{assigns: %{app: true, local_preview: false}} = socket
+       ) do
+    file = %{type: entry.client_type, name: entry.client_name}
+
+    if Loopyard.Attached.previewable?(file) and
+         upload_errors(socket.assigns.uploads.files, entry) == [] and
+         not Map.has_key?(socket.assigns.upload_previews, entry.ref) do
+      ref =
+        consume_uploaded_entry(socket, entry, fn %{path: path} ->
+          {:postpone,
+           Loopyard.Attached.register_preview(
+             socket.assigns.id,
+             attaching(socket),
+             Map.put(file, :path, path)
+           )}
+        end)
+
+      {:noreply, update(socket, :upload_previews, &Map.put(&1, entry.ref, ref))}
+    else
+      {:noreply, socket}
+    end
+  end
+
   defp up(:files, _entry, socket), do: {:noreply, socket}
+
+  defp forget_preview(ref, socket) do
+    case Map.pop(socket.assigns.upload_previews, ref) do
+      {nil, _} ->
+        socket
+
+      {preview, rest} ->
+        Loopyard.Attached.forget_preview(socket.assigns.id, attaching(socket), preview)
+        assign(socket, upload_previews: rest)
+    end
+  end
 
   # A file that could not come up (too big, the link gone) is not waited for.
   defp drop_failed(socket) do
@@ -873,6 +914,7 @@ defmodule LoopyardWeb.AgentLive do
       |> Enum.unzip()
 
     {refs, names} = Enum.unzip(taken)
+    socket = Enum.reduce(refs, socket, &forget_preview/2)
 
     fitted =
       fitted ++
@@ -1343,9 +1385,11 @@ defmodule LoopyardWeb.AgentLive do
                   data-upload-entry
                   data-attachment
                 >
-                  <button
-                    type="button"
-                    popovertarget={"see-" <> entry.ref}
+                  <.dynamic_tag
+                    tag_name={if @upload_previews[entry.ref], do: "a", else: "button"}
+                    {if preview = @upload_previews[entry.ref],
+                      do: [href: ~p"/agents/#{@id}/attached/#{preview}"],
+                      else: [type: "button", popovertarget: "see-" <> entry.ref]}
                     data-preview-ref={entry.ref}
                     title={entry.client_name}
                     class="focus-ring block max-w-full rounded-lg"
@@ -1359,7 +1403,7 @@ defmodule LoopyardWeb.AgentLive do
                       :if={not String.starts_with?(entry.client_type || "", "image/")}
                       name={entry.client_name}
                     />
-                  </button>
+                  </.dynamic_tag>
                   <div id={"see-" <> entry.ref} popover class="file-look">
                     <.live_img_preview
                       :if={String.starts_with?(entry.client_type || "", "image/")}

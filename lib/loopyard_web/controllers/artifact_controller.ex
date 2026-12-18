@@ -7,13 +7,14 @@ defmodule LoopyardWeb.ArtifactController do
 
   def show(conn, %{"id" => id, "sha" => sha}), do: image(conn, id, sha)
 
-  # Files chosen in a separate sheet wait on the server. Only the person
+  # Completed uploads can be opened by the native viewer. Only the person
   # who attached one can preview it, and only until it is sent or dropped.
   def attached(conn, %{"id" => id, "ref" => ref}) do
     with true <- Loopyard.id?(id),
          %{archived: false} <- Loopyard.Agents.get(id),
          %{} = file <-
-           Enum.find(Loopyard.Attached.list(id, conn.assigns.person.id), &(&1.ref == ref)),
+           Loopyard.Attached.preview(id, conn.assigns.person.id, ref),
+         true <- File.regular?(file.path),
          true <- Loopyard.Attached.previewable?(file) do
       filename =
         if LoopyardRunner.Outbox.valid?(file.name), do: file.name, else: name(ref, file.type)
