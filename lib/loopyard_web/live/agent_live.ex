@@ -1285,7 +1285,7 @@ defmodule LoopyardWeb.AgentLive do
           <%!-- The stamp a send goes with (app.js): sent again after a reload,
           the same message goes once. --%>
           <input type="hidden" name="stamp" value="" data-stamp />
-          <div class="relative mx-auto max-w-3xl px-mid md:px-major">
+          <div class="chat-column relative">
             <p
               :for={error <- upload_errors(@uploads.files)}
               class={["pt-near text-meta", tone_class(:bad)]}
@@ -1300,13 +1300,11 @@ defmodule LoopyardWeb.AgentLive do
             while one is held over it. --%>
             <%!-- Its own corners, rounder than a card's: `card_class` would
             bring its smaller radius with it. It sits under the conversation,
-            not over it (`focus`), solid, with a shadow. On a wide page it
-            stands out past the conversation's edges; on a phone it keeps the
-            text's own edge, the same distance from each side as from the bottom. --%>
+            not over it (`focus`), solid, with a shadow. Its sides follow the reading column. --%>
             <div
               data-dropbox
               data-files={@uploads.files.entries != [] or @attached != []}
-              class="group relative mb-near rounded-4xl bg-white md:-mx-mid p-near shadow-[0_6px_14px_-6px_rgb(0_0_0/0.18)] ring-1 ring-black/10 focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised dark:shadow-[0_6px_14px_-6px_rgb(0_0_0/0.6)] dark:ring-white/10"
+              class="group relative mb-near rounded-4xl bg-white p-near shadow-[0_6px_14px_-6px_rgb(0_0_0/0.18)] ring-1 ring-black/10 focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised dark:shadow-[0_6px_14px_-6px_rgb(0_0_0/0.6)] dark:ring-white/10"
             >
               <%!-- The files going with this message, inside the box over
               what is typed. A press on one shows it whole (a web popover:
@@ -1565,7 +1563,7 @@ defmodule LoopyardWeb.AgentLive do
   defp proposals(assigns) do
     ~H"""
     <section id="proposals" aria-label="Decide" class="pb-box">
-      <div class="relative mx-auto max-w-3xl px-mid md:px-major">
+      <div class="chat-column relative">
         <%!-- The box's own shape and place (`data-dropbox`'s corners, edge and
         shadow), its edge lit flame (app.css `[data-decide]`): blocked on a
         person. Words where the typing goes, answers where the box's
@@ -1577,7 +1575,7 @@ defmodule LoopyardWeb.AgentLive do
           data-decide
           role="alertdialog"
           aria-labelledby={"proposal-title-" <> p.ref}
-          class="relative mb-near rounded-4xl bg-white p-near md:-mx-mid dark:bg-brand-ink-raised"
+          class="relative mb-near rounded-4xl bg-white p-near dark:bg-brand-ink-raised"
         >
           <div class="px-mid pb-mid pt-near">
             <p class={["text-meta", tone_class(:ask)]}>
@@ -1645,7 +1643,7 @@ defmodule LoopyardWeb.AgentLive do
       id="asks"
       phx-hook="Asks"
       aria-label="Waiting on you"
-      class="mx-auto w-full max-w-3xl space-y-near px-mid pb-near md:px-major"
+      class="chat-column space-y-near pb-near"
     >
       <div
         :for={ask <- @asks}

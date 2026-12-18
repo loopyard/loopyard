@@ -693,7 +693,7 @@ defmodule LoopyardWeb.UI.Frame do
             @side != [] && "xl:!pt-0"
           ]}
         >
-          <div class="mx-auto w-full max-w-3xl flex-1 px-mid pt-mid pb-major md:px-major">
+          <div class="chat-column flex-1 pt-mid pb-major">
             <.flash_line flash={@flash} />
             {render_slot(@inner_block)}
           </div>

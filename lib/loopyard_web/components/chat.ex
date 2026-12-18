@@ -905,7 +905,7 @@ defmodule LoopyardWeb.Chat do
   # everything else does: a hairline in the margin beside it says whose it is.
   defp nested(%{parent: parent}) when is_binary(parent),
     do:
-      "relative before:absolute before:inset-y-0 before:-left-near before:w-0.5 before:rounded-full before:bg-black/15 dark:before:bg-white/20"
+      "chat-nested relative before:absolute before:inset-y-0 before:right-full before:w-0.5 before:rounded-full before:bg-black/15 dark:before:bg-white/20"
 
   defp nested(_), do: nil
 

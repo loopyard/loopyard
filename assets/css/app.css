@@ -436,6 +436,19 @@ html.shell-pane-sidebar main { display: none !important; }
   .markdown-body pre { background: rgba(0, 0, 0, 0.4); }
 }
 
+/* The Mac shell can give chat a separate web view. Size the gutter from
+ * the space between panes in either layout. Keep phones at mid and cap
+ * the inset at major, including when the reading column is centered. */
+.chat-column {
+  @apply mx-auto w-full max-w-3xl;
+  padding-inline: clamp(var(--space-mid), 5% - var(--space-near), var(--space-major));
+}
+
+/* Keep the sub-agent rule in the gutter without indenting its text. */
+.chat-nested::before {
+  margin-right: clamp(calc(var(--space-near) - 2px), 2.5% - var(--space-minor), var(--space-mid));
+}
+
 /* The conversation keeps the reader's place by the browser's own scroll
  * anchoring where it has it; the Scroll hook keeps it only elsewhere. */
 

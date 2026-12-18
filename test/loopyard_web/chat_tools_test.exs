@@ -27,6 +27,12 @@ defmodule LoopyardWeb.ChatToolsTest do
   # The words on the page, tags taken out.
   defp words(html), do: html |> String.replace(~r/<[^>]*>/, "") |> String.replace(~r/\s+/, " ")
 
+  test "only nested replies get the sub-agent rule" do
+    reply = %{kind: :text, text: "Ready", parent: nil}
+    refute draw(reply) =~ "chat-nested"
+    assert draw(%{reply | parent: "task"}) =~ "chat-nested"
+  end
+
   test "Bash is a terminal: the prompt and the command, then what it printed, with no JSON" do
     html =
       draw(

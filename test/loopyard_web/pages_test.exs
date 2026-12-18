@@ -131,6 +131,12 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "at-flash"
   end
 
+  test "the conversation and composer share the reading column", %{conn: conn} = ctx do
+    {_, view, _} = open_agent(conn, ctx)
+    assert has_element?(view, "#conversation > .chat-column")
+    assert has_element?(view, "#composer > .chat-column [data-dropbox]")
+  end
+
   test "an agent's process has a page of its own, where it is stopped or the agent archived",
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "billing"})
