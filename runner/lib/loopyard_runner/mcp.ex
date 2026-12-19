@@ -137,8 +137,28 @@ defmodule LoopyardRunner.MCP do
       "description" =>
         "The person's other agents in Loopyard, one line each: name, group, folder, " <>
           "machine and what it is doing. Use it when a message seems meant for another " <>
-          "agent, then ask the person which they meant.",
+          "agent, then ask the person which they meant. IDs identify recipients for send_message.",
       "inputSchema" => %{"type" => "object", "properties" => %{}}
+    },
+    %{
+      "name" => "send_message",
+      "description" =>
+        @intro <>
+          "Propose sending plain text to another Loopyard agent. Get its exact ID from list_agents. " <>
+          "The person reviews the full message before delivery. Never retry uncertain delivery. " <>
+          "Delivery does not wait for a reply.",
+      "inputSchema" => %{
+        "type" => "object",
+        "properties" => %{
+          "recipient" => %{"type" => "string", "description" => "The recipient agent ID."},
+          "message" => %{
+            "type" => "string",
+            "maxLength" => 1200,
+            "description" => "The message for the agent."
+          }
+        },
+        "required" => ["recipient", "message"]
+      }
     },
     %{
       "name" => "list_ports",
@@ -219,7 +239,14 @@ defmodule LoopyardRunner.MCP do
           # A proposal waits for the person: in a process of its own, so
           # nothing else waits behind it. One write is one line, whole.
           {:ok, %{"method" => "tools/call", "params" => %{"name" => name}} = message}
-          when name in ["do_action", "confirm", "health", "list_actions", "list_agents"] ->
+          when name in [
+                 "do_action",
+                 "confirm",
+                 "health",
+                 "list_actions",
+                 "list_agents",
+                 "send_message"
+               ] ->
             {pid, ref} = spawn_monitor(fn -> reply(message, ask, agent) end)
             loop(ask, agent, Map.put(waiting, ref, pid))
 
@@ -318,6 +345,16 @@ defmodule LoopyardRunner.MCP do
 
         {"list_agents", _} ->
           ask.({:propose, %{"kind" => "agents"}})
+
+        {"send_message", _} ->
+          ask.(
+            {:propose,
+             %{
+               "kind" => "message",
+               "recipient" => args["recipient"],
+               "message" => args["message"]
+             }}
+          )
 
         {"list_actions", _} ->
           ask.({:propose, %{"kind" => "list"}})
@@ -434,7 +471,7 @@ defmodule LoopyardRunner.MCP do
         {:list} ->
           {:list, agent}
 
-        {:propose, %{"kind" => kind} = request} when kind in ["do", "confirm"] ->
+        {:propose, %{"kind" => kind} = request} when kind in ["do", "confirm", "message"] ->
           # Timestamp once, before a disconnected runner can buffer or replay it.
           if System.get_env("LOOPYARD_TIMED_APPROVALS") == "1" do
             {:propose, agent,

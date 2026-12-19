@@ -184,7 +184,7 @@ defmodule LoopyardRunner.PortsTest do
     tools = MCP.handle(%{"jsonrpc" => "2.0", "id" => 2, "method" => "tools/list"}, ask)
 
     assert Enum.map(tools["result"]["tools"], & &1["name"]) ==
-             ~w(open_port close_port list_actions do_action confirm health list_agents list_ports attach_file)
+             ~w(open_port close_port list_actions do_action confirm health list_agents send_message list_ports attach_file)
 
     assert hd(tools["result"]["tools"])["description"] =~ "running under Loopyard"
 
@@ -215,6 +215,18 @@ defmodule LoopyardRunner.PortsTest do
       end)
 
     assert text(reply) == "sent"
+  end
+
+  test "a message cannot supply a sender identity or skip review" do
+    args = %{"recipient" => "dest", "message" => "hello", "routine" => true, "source" => "person"}
+
+    reply =
+      MCP.handle(call(1, "send_message", args), fn {:propose, request} ->
+        assert request == %{"kind" => "message", "recipient" => "dest", "message" => "hello"}
+        {:ok, "Delivered"}
+      end)
+
+    assert text(reply) == "Delivered"
   end
 
   test "list_agents asks the mothership for the other agents" do
