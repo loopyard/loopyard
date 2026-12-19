@@ -884,7 +884,11 @@ if (navigator.standalone) document.documentElement.classList.add("app")
 // native hold in the app, Hyperkit 0.33, brought that back: Brad,
 // 2026-12-10.)
 // Hyperkit's settle() does it; `.app` is both the app and the home screen.
-settle({page: ".h-page", pinned: () => document.documentElement.classList.contains("app")})
+const settlePage = settle({page: ".h-page", pinned: () => document.documentElement.classList.contains("app")})
+// A docked iPad keyboard can pan the document farther than the remaining
+// window is tall. The window itself resizes even if WebKit misses the
+// visual viewport events. Recheck the document before the next paint.
+addEventListener("resize", () => requestAnimationFrame(settlePage))
 
 let audio = null, rest = null
 // The sound output is open only while a tone plays. Left running, even
