@@ -7,7 +7,7 @@ defmodule Loopyard.Transcript do
   their id and place when they change, a screen can update one in place.
 
   Kinds of item: `:user`, `:text`, `:thinking`, `:tool`, `:question`,
-  `:permission`, `:note`.
+  `:permission`, `:plan`, `:note`.
   """
   defstruct items: %{}, next: 0
 
@@ -99,6 +99,15 @@ defmodule Loopyard.Transcript do
     end
   end
 
+  @doc "The last visible items, even when a child generated hundreds of events."
+  def conversation(%__MODULE__{items: items}, count) do
+    items
+    |> Map.values()
+    |> Enum.filter(&Loopyard.Inference.Tasks.in_conversation?/1)
+    |> Enum.sort_by(& &1.pos)
+    |> Enum.take(-count)
+  end
+
   @doc "The last `count` items."
   def tail(%__MODULE__{} = t, count), do: t |> list() |> Enum.take(-count)
 
@@ -110,11 +119,30 @@ defmodule Loopyard.Transcript do
     t
     |> list()
     |> Enum.flat_map(fn
-      %{kind: :user, waiting: true} -> []
-      %{kind: :user, text: text} -> ["PERSON: " <> clip(text, 2_000)]
-      %{kind: :text, text: text, parent: nil} -> ["ASSISTANT: " <> clip(text, 2_000)]
-      %{kind: :tool, name: name, parent: nil} = tool -> ["[tool #{name}: #{tool.status}]"]
-      _ -> []
+      %{kind: :user, waiting: true} ->
+        []
+
+      %{kind: :user, native: true} ->
+        []
+
+      %{kind: :user, sender: %{"name" => name, "id" => id}, text: text} ->
+        ["PEER AGENT #{inspect(name)} (#{id}): " <> clip(text, 2_000)]
+
+      %{kind: :user, text: text} ->
+        ["PERSON: " <> clip(text, 2_000)]
+
+      %{kind: :text, text: text, parent: nil} ->
+        ["ASSISTANT: " <> clip(text, 2_000)]
+
+      %{kind: :plan, parent: nil, steps: [_ | _] = steps} ->
+        summary = Enum.map_join(steps, "\n", fn {text, status} -> "[#{status}] " <> text end)
+        ["ASSISTANT PLAN\n" <> clip(summary, 2_000)]
+
+      %{kind: :tool, name: name, parent: nil} = tool ->
+        ["[tool #{name}: #{tool.status}]"]
+
+      _ ->
+        []
     end)
     |> Enum.reverse()
     |> Enum.reduce_while({[], 0}, fn line, {acc, size} ->

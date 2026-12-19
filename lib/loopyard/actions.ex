@@ -69,6 +69,9 @@ defmodule Loopyard.Actions do
   where `change` is what `Agents.Server` does once it is approved (nil for a
   `confirm`, which changes nothing here: the agent does the thing).
   """
+  def plan(agent, %{"kind" => "message"} = request, _models),
+    do: Loopyard.Inference.AgentMessages.plan(agent, request)
+
   def plan(agent, %{"kind" => "do", "action" => "restart"} = request, _models) do
     if request["value"] == "now" do
       notice =

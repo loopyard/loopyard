@@ -4,12 +4,12 @@ defmodule Loopyard.Inference.Approvals do
   request identity and response. Replay never sends an automatic response.
   """
   alias Loopyard.Inference.{Protocol, Providers}
-  @callback route(map()) :: :person | :internal | :automatic
+  @callback route(map(), map()) :: :person | :internal | :automatic
 
   def read(r, rid, request) do
     policy = Providers.fetch(r.provider).approvals
 
-    case policy.route(request) do
+    case policy.route(request, r.capabilities) do
       :person ->
         asked(r, rid, request)
 
@@ -81,5 +81,5 @@ end
 defmodule Loopyard.Inference.Approvals.Manual do
   @behaviour Loopyard.Inference.Approvals
   @impl true
-  def route(_), do: :person
+  def route(_, _), do: :person
 end

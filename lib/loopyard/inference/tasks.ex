@@ -6,6 +6,15 @@ defmodule Loopyard.Inference.Tasks do
   """
   alias Loopyard.Inference.Providers
 
+  @doc "A child speaks on its task page. Questions, errors and output files still surface in chat."
+  def in_conversation?(%{child: true, kind: kind}) when kind in [:text, :thinking, :plan],
+    do: false
+
+  def in_conversation?(%{child: true, kind: :tool, images: [], task: nil, status: status})
+      when status in [:running, :ok], do: false
+
+  def in_conversation?(_), do: true
+
   @callback controls() :: [:cancel_task | :background]
   @callback read(map(), map()) :: {map(), list()}
   @callback writes_to(term(), binary(), binary()) :: list()

@@ -29,7 +29,11 @@ defmodule Loopyard.Agents.Server do
     Artifacts,
     AgentVersions,
     Inference.Approvals,
+    Inference.AgentMessages,
     Inference.Capabilities,
+    Inference.Commands,
+    Inference.Controls,
+    Inference.Recovery,
     Inference.IntegrationHealth,
     Inference.Protocol,
     Inference.Handoff,
@@ -76,7 +80,8 @@ defmodule Loopyard.Agents.Server do
       id: id,
       # The stamps of the messages sent from a page, so one sent again after
       # a reload goes once (`{:send, …, stamp}`).
-      stamps: Map.new(for(%{"stamp" => stamp} <- entries, do: {stamp, true})),
+      stamps: Map.new(for(%{"stamp" => stamp} <- entries, is_binary(stamp), do: {stamp, true})),
+      receipts: AgentMessages.receipts(entries, proc),
       agent: agent,
       log: Log.open(id),
       n: entries |> Enum.map(&(&1["n"] || 0)) |> Enum.max(fn -> 0 end),
@@ -112,6 +117,9 @@ defmodule Loopyard.Agents.Server do
       # each is told once, and again only after it cleared and came back.
       told: [],
       integration_down: MapSet.new(),
+      tools_connected: nil,
+      repair: nil,
+      delayed: nil,
       kind: AgentVersions.kind(Accounts.get(agent.account_id)),
       models: Capabilities.models(reader.capabilities),
       model_now: model,
@@ -145,6 +153,7 @@ defmodule Loopyard.Agents.Server do
     }
 
     schedule_minute()
+    Recovery.restore(state)
     # A model's own limit read back from the record, still holding: the
     # account keeps it (one said before Loopyard kept them, too).
     with {family, resets} <- state.reader.model_out,
@@ -222,6 +231,11 @@ defmodule Loopyard.Agents.Server do
     do:
       {:reply, Map.put(summary(state), :items, Transcript.tail(state.transcript, @shown)), state}
 
+  def handle_call(:conversation, _from, state) do
+    items = Transcript.conversation(state.transcript, @shown)
+    {:reply, Map.put(summary(state), :items, items), state}
+  end
+
   def handle_call({:item, id}, _from, state),
     do: {:reply, Transcript.get(state.transcript, id), state}
 
@@ -255,6 +269,18 @@ defmodule Loopyard.Agents.Server do
       end
 
     {:reply, reply, state}
+  end
+
+  def handle_call({:receive_message, _, stamp}, _, state) when is_map_key(state.stamps, stamp),
+    do: {:reply, :ok, state}
+
+  def handle_call({:receive_message, message, stamp}, _, state) do
+    if AgentMessages.accepts?(state, message) do
+      extra = %{"stamp" => stamp, "sender" => message.sender, "peer_text" => message.text}
+      deliver(AgentMessages.input(message), [], extra, put_in(state.stamps[stamp], true))
+    else
+      {:reply, {:error, :changed}, state}
+    end
   end
 
   # `by` is who typed it, where the page knows: kept beside the message in the
@@ -368,7 +394,23 @@ defmodule Loopyard.Agents.Server do
         {:reply, {:error, "Approval expired."},
          expire_proposal(%{state | proposals: rest}, proc, ref)}
 
-      {%{proc: proc, plan: plan, generation: ^generation}, rest} ->
+      {%{proc: proc, plan: %{change: {:message, message}} = plan, generation: ^generation}, rest}
+      when proc == state.proc ->
+        state = %{state | proposals: rest}
+        # Persist before dispatch. A server restart in the gap before a
+        # receipt must neither re-authorize nor silently send a second copy.
+        result = if approved?, do: "pending", else: "declined"
+        state = state |> message_receipt(ref, result) |> decided(plan, approved?, by)
+
+        if approved? do
+          AgentMessages.deliver(message, proc, ref)
+        else
+          send_runner(state, {:proposed, proc, ref, AgentMessages.reply(result)})
+        end
+
+        {:reply, :ok, publish(state, true)}
+
+      {%{proc: proc, plan: plan, generation: ^generation}, rest} when proc == state.proc ->
         state = %{state | proposals: rest}
         {state, reply} = if approved?, do: carry_out(state, plan), else: {state, {:ok, false}}
 
@@ -474,10 +516,68 @@ defmodule Loopyard.Agents.Server do
     end
   end
 
+  def handle_call({:commands, token, query, page}, _from, state) do
+    session = Session.snapshot(state)
+
+    matches =
+      if session.token == token and :commands in session.features,
+        do: Commands.page(state.reader.capabilities, query, page),
+        else: Commands.page(%{}, query, page)
+
+    {:reply, matches, state}
+  end
+
+  def handle_call({:command, _, _, _, stamp}, _, state)
+      when is_binary(stamp) and is_map_key(state.stamps, stamp), do: {:reply, :ok, state}
+
+  def handle_call({:command, token, text, by, stamp}, _from, state) do
+    session = Session.snapshot(state)
+
+    with true <- session.token == token and :commands in session.features and is_binary(text),
+         [name | _] <- String.split(text, ~r/\s/u, parts: 2),
+         %{} <- Commands.find(state.reader.capabilities, name) do
+      if session.ready and alive?(state) do
+        extra = Map.merge(by_extra(by), %{"native" => true, "stamp" => stamp})
+        state = if is_binary(stamp), do: put_in(state.stamps[stamp], true), else: state
+        # Keep a native command on its own line, only for the process
+        # whose catalog the person saw. Never batch or steer it.
+        {:reply, :ok, state |> say(Protocol.user(text), extra) |> publish()}
+      else
+        {:reply, {:error, "Wait for the agent to be ready before running a command."}, state}
+      end
+    else
+      _ -> {:reply, {:error, "The commands changed. Choose again."}, state}
+    end
+  end
+
+  def handle_call({:session_option, token, key, value}, _from, state) do
+    session = Session.snapshot(state)
+
+    with true <- session.token == token and session.ready and alive?(state),
+         {request, kind} <- Controls.prepare(session, key, value) do
+      {:reply, :ok, state |> tracked(request, kind) |> publish(true)}
+    else
+      _ ->
+        {:reply, {:error, "This option is no longer available. Check the current session."},
+         state}
+    end
+  end
+
+  def handle_call({:reconnect_tools, token}, _from, state) do
+    session = Session.snapshot(state)
+
+    if session.token == token and session.ready and alive?(state) and
+         session.diagnostics.repair != nil do
+      {:reply, :ok, state |> repair_tools(Recovery.action(state, session)) |> publish(true)}
+    else
+      {:reply, {:error, "Check the tool connection when the agent is ready."}, state}
+    end
+  end
+
   def handle_call({:setting, token, {key, value} = change}, from, state) do
     snapshot = Session.snapshot(state)
 
-    if snapshot.token == token and not snapshot.draining and
+    if snapshot.token == token and not snapshot.draining and is_nil(snapshot.pending) and
          ((key == :model and Session.selectable?(state, value)) or
             (key == :effort and value in snapshot.efforts)) do
       handle_call(change, from, state)
@@ -686,6 +786,15 @@ defmodule Loopyard.Agents.Server do
       Map.has_key?(state.proposals, ref) ->
         {:noreply, state}
 
+      request["kind"] == "message" and state.receipts[ref] == "pending" ->
+        # A reconnect while the recipient is accepting the message.
+        # The original worker will answer this same request.
+        {:noreply, state}
+
+      request["kind"] == "message" and Map.has_key?(state.receipts, ref) ->
+        send_runner(state, {:proposed, proc, ref, AgentMessages.reply(state.receipts[ref])})
+        {:noreply, state}
+
       request["kind"] == "attachment" ->
         name = request["name"]
 
@@ -838,7 +947,12 @@ defmodule Loopyard.Agents.Server do
         %{agent: %{machine_id: machine}, proc: proc, stopping: nil, move: nil} = state
       )
       when is_binary(proc) and is_boolean(connected) do
-    state = observe_integrations(state, %{kind: :tools_connection, connected: connected})
+    state =
+      observe_integrations(Recovery.connection(state, connected), %{
+        kind: :tools_connection,
+        connected: connected
+      })
+
     {:noreply, publish(state, true)}
   end
 
@@ -976,6 +1090,57 @@ defmodule Loopyard.Agents.Server do
     end
   end
 
+  def handle_info({:message_result, proc, ref, result}, %{proc: proc} = state) do
+    if state.receipts[ref] == "pending" do
+      state = message_receipt(state, ref, result)
+      reply = AgentMessages.reply(result)
+      send_runner(state, {:proposed, proc, ref, reply})
+
+      case reply do
+        {:ok, _} ->
+          {:noreply, state}
+
+        {:error, text} ->
+          {:noreply, state |> record(note("error", %{"text" => text})) |> publish(true)}
+      end
+    else
+      {:noreply, state}
+    end
+  end
+
+  def handle_info({:repair_tools, proc}, %{proc: proc, tools_connected: false} = state) do
+    case Recovery.automatic(state) do
+      :attempt -> {:noreply, state |> repair_tools(:targeted) |> publish(true)}
+      :defer -> {:noreply, %{state | repair: :deferred}}
+      :skip -> {:noreply, state}
+    end
+  end
+
+  def handle_info({:repair_timeout, proc, ref}, %{proc: proc, repair: ref} = state)
+      when not is_nil(ref) do
+    {:noreply, publish(%{state | repair: nil, requests: Map.delete(state.requests, ref)}, true)}
+  end
+
+  def handle_info({:protocol_timeout, proc, id}, %{proc: proc} = state) do
+    case state.requests[id] do
+      nil ->
+        {:noreply, state}
+
+      _ ->
+        # A missing protocol reply is actionable. A silent turn alone isn't.
+        # Keep the turn, permissions and unsent text exactly where they are.
+        state = %{state | delayed: id}
+        text = "The agent has not confirmed a request. Check the connection in Agent settings."
+
+        :telemetry.execute([:loopyard, :inference, :timeout], %{count: 1}, %{
+          agent_id: state.id,
+          provider: state.kind
+        })
+
+        {:noreply, state |> record(note("error", %{"text" => text})) |> publish(true)}
+    end
+  end
+
   def handle_info(:settled, state), do: {:noreply, publish(state)}
 
   # Once a minute the screens hear the last ten minutes of steps (and only
@@ -1040,6 +1205,9 @@ defmodule Loopyard.Agents.Server do
         check: check,
         status: status
       })
+
+      state = Recovery.transition(state, check, result)
+      Loopyard.broadcast("agent:" <> state.id, {:agent_view, state.id})
 
       case result do
         {:error, text} -> record(state, note("error", %{"text" => text}))
@@ -1165,9 +1333,38 @@ defmodule Loopyard.Agents.Server do
 
   defp apply_op({:response, request_id, subtype, body}, state) do
     {kind, requests} = Map.pop(state.requests, request_id)
-    state = %{state | requests: requests}
+
+    state = %{
+      state
+      | requests: requests,
+        delayed: if(state.delayed != request_id, do: state.delayed)
+    }
 
     case kind do
+      :repair when state.repair == request_id and subtype == "error" ->
+        publish(%{state | repair: nil}, true)
+
+      {:control, _, _} when subtype == "error" ->
+        state
+        |> record(
+          note("error", %{
+            "text" => "The agent declined the setting. The previous selection is still shown."
+          })
+        )
+        |> publish(true)
+
+      {:control, key, :read_back} ->
+        state |> ask(:settings, {:control, key, :ack}) |> publish(true)
+
+      {:control, _, _} ->
+        publish(state, true)
+
+      {:effort, was, wanted} when subtype == "error" and state.agent.effort == wanted ->
+        state
+        |> save(%{state.agent | effort: was})
+        |> record(note("error", %{"text" => "The agent declined the effort change."}))
+        |> publish(true)
+
       :stop_task when subtype == "error" ->
         state
         |> record(note("error", %{"text" => "The harness could not stop this task."}))
@@ -1177,7 +1374,7 @@ defmodule Loopyard.Agents.Server do
         applied(%{state | models: with([] <- Capabilities.models(body), do: state.models)})
 
       # Refused: still on the model in force, and the setting says so again.
-      {:model, was, wanted} when subtype == "error" ->
+      {:model, was, wanted} when subtype == "error" and state.agent.model == wanted ->
         now = body["model"] || state.model_now
 
         state
@@ -1189,7 +1386,8 @@ defmodule Loopyard.Agents.Server do
         |> publish(true)
 
       # A model may not take the effort the last one did: ask what holds now.
-      kind when kind in [:model, :effort] or (is_tuple(kind) and elem(kind, 0) == :model) ->
+      kind
+      when kind in [:model, :effort] or (is_tuple(kind) and elem(kind, 0) in [:model, :effort]) ->
         applied(state)
 
       :settings ->
@@ -1237,10 +1435,11 @@ defmodule Loopyard.Agents.Server do
   # Ask Claude what it will use for its next message: the effort in force
   # is its to say (a default, a model without effort, a cap).
   defp apply_effort(state, effort) do
+    was = state.agent.effort
     state = save(state, %{state.agent | effort: effort})
 
     state =
-      ask(state, {:effort, effort}, :effort)
+      ask(state, {:effort, effort}, {:effort, was, effort})
 
     {:reply, :ok, publish(state, true)}
   end
@@ -1348,6 +1547,13 @@ defmodule Loopyard.Agents.Server do
     end)
   end
 
+  # The session was checked just before this write. If the link disappears
+  # now, only this same process may collect the numbered line on reconnect.
+  defp say(state, message, %{"native" => true} = extra) do
+    entry = Map.put(stored(state, message, extra), "d", true)
+    write(state, entry, Session.encode(state.kind, message, state.proc))
+  end
+
   defp say(state, message, extra) do
     stored = stored(state, message, extra)
 
@@ -1436,14 +1642,33 @@ defmodule Loopyard.Agents.Server do
     state
   end
 
+  defp repair_tools(state, :targeted) do
+    {id, message} = Session.integrations(state.kind).recovery.request()
+    Process.send_after(self(), {:repair_timeout, state.proc, id}, 30_000)
+    tell(%{state | repair: id, requests: Map.put(state.requests, id, :repair)}, message)
+  end
+
+  defp repair_tools(state, {:command, command, _}) do
+    ref = make_ref()
+    Process.send_after(self(), {:repair_timeout, state.proc, ref}, 30_000)
+    say(%{state | repair: ref}, Protocol.user(command), %{"ly" => "reconnect", "native" => true})
+  end
+
+  defp tracked(state, {request_id, message}, kind) do
+    if is_tuple(kind) and elem(kind, 0) in [:control, :model, :effort] do
+      Process.send_after(self(), {:protocol_timeout, state.proc, request_id}, 25_000)
+    end
+
+    tell(%{state | requests: Map.put(state.requests, request_id, kind)}, message)
+  end
+
   # A request to the CLI whose answer is expected.
   defp ask(state, operation, kind) do
     if alive?(state) do
       # The runner accepts only consecutive input numbers. Repair any gap
       # before Stop, even if the link hasn't reconnected to trigger resend.
       if kind == :interrupt, do: resend(state)
-      {request_id, message} = Session.request(state.kind, operation)
-      tell(%{state | requests: Map.put(state.requests, request_id, kind)}, message)
+      tracked(state, Session.request(state.kind, operation), kind)
     else
       state
     end
@@ -1453,6 +1678,7 @@ defmodule Loopyard.Agents.Server do
   # the line that shows the process is up.
   defp hello(state) do
     {request_id, message} = Session.initialize(state.kind)
+    Process.send_after(self(), {:protocol_timeout, state.proc, request_id}, 90_000)
 
     write(
       %{state | requests: Map.put(state.requests, request_id, :initialize)},
@@ -1522,9 +1748,14 @@ defmodule Loopyard.Agents.Server do
   defp done({:reply, :ok, state}), do: {state, {:ok, true}}
   defp done({:reply, {:error, why}, state}), do: {state, {:error, why}}
 
-  # What was decided goes into the conversation where Claude asked: what,
-  # before → after, and who decided (a person's id; `:auto` for a routine
-  # change made without asking).
+  defp message_receipt(state, ref, result) do
+    record(
+      put_in(state.receipts[ref], result),
+      note("delivery", %{"proc" => state.proc, "ref" => ref, "result" => result})
+    )
+  end
+
+  # Record the change and who decided it. Only routine changes can be automatic.
   defp decided(state, plan, approved?, by) do
     record(
       state,
@@ -1576,6 +1807,9 @@ defmodule Loopyard.Agents.Server do
           | agent: agent,
             proc: Agents.proc_id(agent),
             integration_down: MapSet.new(),
+            tools_connected: nil,
+            repair: nil,
+            delayed: nil,
             seq: 0,
             os_pid: nil,
             phase: :starting
@@ -1626,6 +1860,13 @@ defmodule Loopyard.Agents.Server do
         GenServer.cast(self(), {:runner, {:start_failed, state.proc, why}})
 
       spec ->
+        spec =
+          if is_map(facts["mcp"]) and Session.integrations(state.kind)[:recovery] do
+            put_in(spec.env["LOOPYARD_EXPECT_TOOLS"], "1")
+          else
+            spec
+          end
+
         send_runner(state, {:start, state.proc, spec})
     end
   end
@@ -1717,11 +1958,15 @@ defmodule Loopyard.Agents.Server do
       state
       | proc: nil,
         integration_down: MapSet.new(),
+        tools_connected: nil,
+        repair: nil,
+        delayed: nil,
         os_pid: nil,
         phase: :idle,
         stopping: nil,
         ack: cancel(state.ack),
         proposals: %{},
+        receipts: %{},
         requests: %{}
     }
   end
@@ -2062,6 +2307,7 @@ defmodule Loopyard.Agents.Server do
   end
 
   # Claude's own steps and words (not a sub-agent's), each in a few words.
+  defp doing(%{kind: :plan, parent: nil}), do: "Planning"
   defp doing(%{kind: :tool, parent: nil, name: name, input: input}), do: step_words(name, input)
 
   defp doing(%{kind: :text, parent: nil, text: text}) when is_binary(text) do
@@ -2125,6 +2371,7 @@ defmodule Loopyard.Agents.Server do
 
   defp publish(state, force \\ false) do
     state = if state.phase == :working, do: state, else: %{state | interrupt: nil}
+    state = Recovery.resume(state)
     status = status(state)
     going = Reader.going(state.reader)
 

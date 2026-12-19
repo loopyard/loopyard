@@ -18,7 +18,7 @@ defmodule Loopyard.Claude do
   # person: it shows them what goes and to whom, and nothing is sent until
   # they say so. An `ask` rule holds in every permission mode, bypass too.
   # The rule cannot tell whom a message is for, so it also stops an agent
-  # talking to the sub-agents it started itself: `Loopyard.Claude.Approvals.route/1` tells those apart,
+  # talking to the sub-agents it started itself: `Loopyard.Claude.Approvals.route/2` tells those apart,
   # and they are answered without the person.
   @base ~w(-p --input-format stream-json --output-format stream-json --verbose
            --include-partial-messages --forward-subagent-text --permission-prompt-tool stdio
@@ -38,7 +38,7 @@ defmodule Loopyard.Claude do
   # person's approval already, shown by Loopyard.
   @tools ~w(mcp__loopyard__open_port mcp__loopyard__close_port mcp__loopyard__list_ports
             mcp__loopyard__list_actions mcp__loopyard__do_action mcp__loopyard__confirm
-            mcp__loopyard__health mcp__loopyard__list_agents)
+            mcp__loopyard__health mcp__loopyard__list_agents mcp__loopyard__send_message)
 
   # How long Claude Code lets one Loopyard tool call run: do_action and
   # confirm wait for the person, who may be away for hours. Both of its

@@ -36,6 +36,7 @@ defmodule Loopyard.Inference.StreamJSON do
   def request({:cancel_task, id}), do: Protocol.request("stop_task", %{"task_id" => id})
 
   # Compatibility with saved stream-json from before ACP support.
+  def version(%{"response" => %{"response" => %{"claude_code_version" => v}}}), do: v
   def version(m), do: m["claude_code_version"] || m["agent_version"]
 
   # Codex reports MCP calls as execute steps with the title in both fields.

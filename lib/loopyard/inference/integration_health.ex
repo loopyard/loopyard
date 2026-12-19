@@ -45,7 +45,7 @@ defmodule Loopyard.Inference.IntegrationHealth.Tools do
   def observe(%{kind: :tools_connection, connected: false}),
     do:
       {:error,
-       "This agent lost its Loopyard tools. Approvals are unavailable. In Agent settings, open Process, stop it and send a new message."}
+       "This agent lost its Loopyard tools. Approvals are unavailable. Check the tool connection in Agent settings."}
 
   def observe(%{kind: :tools_connection, connected: true}), do: :ok
 
@@ -55,7 +55,7 @@ defmodule Loopyard.Inference.IntegrationHealth.Tools do
       when is_binary(text) do
     if text == "" or String.contains?(text, "Transport closed") do
       {:error,
-       "A Loopyard tool failed to respond. Approvals may be unavailable. If this continues, stop the process in Agent settings and send a new message."}
+       "A Loopyard tool failed to respond. Approvals may be unavailable. If this continues, check the tool connection in Agent settings."}
     else
       :skip
     end

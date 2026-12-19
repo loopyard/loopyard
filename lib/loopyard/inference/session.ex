@@ -20,7 +20,14 @@ defmodule Loopyard.Inference.Session do
       {Agents.proc_id(agent), state.proc, agent.account_id, agent.model || state.model_now,
        Enum.map(state.models, & &1.value)}
 
-    state |> resolve() |> sign(identity) |> Map.put(:provider, state.kind)
+    session = resolve(state)
+    pending = Loopyard.Inference.Controls.pending(state)
+
+    session
+    |> Map.merge(%{pending: pending, ready: available?(state) and is_nil(pending)})
+    |> sign(identity)
+    |> Map.put(:provider, state.kind)
+    |> Map.put(:diagnostics, Loopyard.Inference.Diagnostics.snapshot(state, session))
   end
 
   # UI and settings validation must agree even when the handshake
@@ -37,6 +44,14 @@ defmodule Loopyard.Inference.Session do
       (value == state.agent.model or
          Enum.any?(available_models(state.kind, state.models), &(&1.value == value)))
   end
+
+  defp available?(%{phase: :ready, proc: proc, online: true, move: nil} = state)
+       when is_binary(proc) do
+    map_size(state.reader.pending) == 0 and map_size(state.reader.steers) == 0 and
+      MapSet.size(state.reader.asks) == 0 and map_size(state.proposals) == 0
+  end
+
+  defp available?(_), do: false
 
   def features(state), do: resolve(state).features
 
@@ -108,7 +123,8 @@ defmodule Loopyard.Inference.Session do
 
   defp sign(session, identity) do
     token =
-      {identity, session.features, session.efforts, session.draining}
+      {identity, session.features, session.efforts, session.draining, session.controls,
+       session.catalog, session[:pending]}
       |> :erlang.term_to_binary()
       |> then(&:crypto.hash(:sha256, &1))
       |> Base.url_encode64(padding: false)

@@ -161,7 +161,7 @@ defmodule Loopyard.Health do
 
         "- #{a.name}" <>
           if(is_binary(a.group) and a.group != "", do: " (#{a.group})", else: "") <>
-          if(where != "", do: ", " <> where, else: "") <> ": " <> state(status) <> "."
+          if(where != "", do: ", " <> where, else: "") <> ": " <> state(status) <> ". ID #{a.id}."
       end
 
     case lines do
