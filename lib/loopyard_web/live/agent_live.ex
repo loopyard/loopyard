@@ -1345,136 +1345,142 @@ defmodule LoopyardWeb.AgentLive do
             >
               {upload_error(error)}
             </p>
-            <%!-- Only what will enter the conversation belongs in the card. --%>
             <div
               data-dropbox
               data-files={@uploads.files.entries != [] or @attached != []}
-              class="group relative"
+              class="group relative md:mb-near rounded-4xl bg-white p-near shadow-[0_6px_14px_-6px_rgb(0_0_0/0.18)] ring-1 ring-black/10 focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised dark:shadow-[0_6px_14px_-6px_rgb(0_0_0/0.6)] dark:ring-white/10"
             >
-              <.turn_card state="draft">
-                <%!-- The files going with this message, inside the box over
+              <%!-- The files going with this message, inside the box over
               what is typed. A press on one shows it whole (a web popover:
               light-dismissed, no script); × takes it out. --%>
-                <div
-                  :if={@uploads.files.entries != [] or @attached != []}
-                  id="composer-files"
-                  class="flex flex-wrap gap-mid pb-mid"
-                >
-                  <%!-- From the Attach sheet, waiting for this message. --%>
-                  <%!-- Each has an id of its own: without one the page reused a
+              <div
+                :if={@uploads.files.entries != [] or @attached != []}
+                id="composer-files"
+                class="flex flex-wrap gap-mid px-near pb-minor pt-near"
+              >
+                <%!-- From the Attach sheet, waiting for this message. --%>
+                <%!-- Each has an id of its own: without one the page reused a
                 file's box for the next file when one was taken off, and the
                 ✕'s own hiding (below) stayed on it, so a file still attached
                 was not shown, could not be taken off, and came back with every
                 reload. --%>
-                  <div
-                    :for={file <- @attached}
-                    id={"attached-" <> file.ref}
-                    class="relative min-w-0 max-w-full"
-                    data-attachment
-                  >
+                <div
+                  :for={file <- @attached}
+                  id={"attached-" <> file.ref}
+                  class="relative min-w-0 max-w-full"
+                  data-attachment
+                >
+                  <% path = ~p"/agents/#{@id}/attached/#{file.ref}" %>
+                  <%= if Loopyard.Artifacts.image?(file.type) do %>
+                    <.link
+                      href={path}
+                      target={unless @app, do: "_blank"}
+                      rel="noopener"
+                      title={file.name}
+                      class="focus-ring block rounded-lg"
+                    >
+                      <img src={path} alt={file.name} class={thumbnail_class()} />
+                    </.link>
+                  <% else %>
                     <.file_chip
                       name={file.name}
-                      href={
-                        if @app and Loopyard.Attached.previewable?(file),
-                          do: ~p"/agents/#{@id}/attached/#{file.ref}"
-                      }
+                      href={if @app and Loopyard.Attached.previewable?(file), do: path}
                       delivery={:preview}
                     />
-                    <.unattach event="drop_attached" ref={file.ref} name={file.name} />
-                  </div>
-                  <div
-                    :for={entry <- @uploads.files.entries}
-                    id={"file-" <> entry.ref}
-                    class="relative min-w-0 max-w-full"
-                    data-upload-entry
-                    data-attachment
-                  >
-                    <.dynamic_tag
-                      tag_name={if @upload_previews[entry.ref], do: "a", else: "button"}
-                      {if preview = @upload_previews[entry.ref],
+                  <% end %>
+                  <.unattach event="drop_attached" ref={file.ref} name={file.name} />
+                </div>
+                <div
+                  :for={entry <- @uploads.files.entries}
+                  id={"file-" <> entry.ref}
+                  class="relative min-w-0 max-w-full"
+                  data-upload-entry
+                  data-attachment
+                >
+                  <.dynamic_tag
+                    tag_name={if @upload_previews[entry.ref], do: "a", else: "button"}
+                    {if preview = @upload_previews[entry.ref],
                       do: [href: ~p"/agents/#{@id}/attached/#{preview}"],
                       else: [type: "button", popovertarget: "see-" <> entry.ref]}
-                      data-preview-ref={entry.ref}
-                      title={entry.client_name}
-                      class="focus-ring block max-w-full rounded-lg"
-                    >
-                      <.live_img_preview
-                        :if={String.starts_with?(entry.client_type || "", "image/")}
-                        entry={entry}
-                        class="h-14 w-14 rounded-lg object-cover ring-1 ring-black/10 dark:ring-white/15"
-                      />
-                      <.file_chip
-                        :if={not String.starts_with?(entry.client_type || "", "image/")}
-                        name={entry.client_name}
-                      />
-                    </.dynamic_tag>
-                    <div id={"see-" <> entry.ref} popover class="file-look">
-                      <.live_img_preview
-                        :if={String.starts_with?(entry.client_type || "", "image/")}
-                        entry={entry}
-                        id={"see-img-" <> entry.ref}
-                        class="block max-h-[80vh] max-w-full rounded-xl object-contain"
-                      />
-                      <p class="truncate pt-near text-meta">
-                        {entry.client_name}
-                        <span class={quiet_class()}>· {LoopyardWeb.UI.Words.size(entry.client_size)}</span>
-                      </p>
-                    </div>
-                    <.unattach event="drop_file" ref={entry.ref} name={entry.client_name} />
-                    <p
-                      :for={error <- upload_errors(@uploads.files, entry)}
-                      class={["text-meta", tone_class(:bad)]}
-                    >
-                      {upload_error(error)}
+                    data-preview-ref={entry.ref}
+                    title={entry.client_name}
+                    class="focus-ring block max-w-full rounded-lg"
+                  >
+                    <.live_img_preview
+                      :if={String.starts_with?(entry.client_type || "", "image/")}
+                      entry={entry}
+                      class={thumbnail_class()}
+                    />
+                    <.file_chip
+                      :if={not String.starts_with?(entry.client_type || "", "image/")}
+                      name={entry.client_name}
+                    />
+                  </.dynamic_tag>
+                  <div id={"see-" <> entry.ref} popover class="file-look">
+                    <.live_img_preview
+                      :if={String.starts_with?(entry.client_type || "", "image/")}
+                      entry={entry}
+                      id={"see-img-" <> entry.ref}
+                      class="block max-h-[80vh] max-w-full rounded-xl object-contain"
+                    />
+                    <p class="truncate pt-near text-meta">
+                      {entry.client_name}
+                      <span class={quiet_class()}>· {LoopyardWeb.UI.Words.size(entry.client_size)}</span>
                     </p>
                   </div>
-                </div>
-                <div id="composer-box" phx-update="ignore">
-                  <textarea
-                    name="text"
-                    rows="1"
-                    placeholder="Message"
-                    aria-label="Message"
-                    enterkeyhint="send"
-                    class="block max-h-64 min-h-6 w-full resize-none border-0 bg-transparent p-0 text-body outline-none focus:outline-none focus:ring-0"
-                  ></textarea>
-                  <%!-- Shown by the Composer hook while a send waits for the connection. --%>
-                  <p data-owed hidden class={["px-near pb-minor text-meta", tone_class(:warn)]}>
-                    Not connected. This sends itself when the page is back; type to take it back.
-                  </p>
-                  <%!-- What dictation has to say when it cannot hear (Composer hook). --%>
+                  <.unattach event="drop_file" ref={entry.ref} name={entry.client_name} />
                   <p
-                    data-dictation-said
-                    hidden
-                    role="status"
-                    class={["px-near pb-minor text-meta", tone_class(:warn)]}
+                    :for={error <- upload_errors(@uploads.files, entry)}
+                    class={["text-meta", tone_class(:bad)]}
                   >
+                    {upload_error(error)}
                   </p>
-                  <%!-- In a browser on a Mac, an iPhone or an iPad: dictation is the
+                </div>
+              </div>
+              <%!-- The box's top padding is the text's own, so a long message
+              scrolls up under the box's edge and is cut off by it. --%>
+              <div id="composer-box" phx-update="ignore" class="-mt-near">
+                <textarea
+                  name="text"
+                  rows="1"
+                  placeholder="Message"
+                  aria-label="Message"
+                  enterkeyhint="send"
+                  class="block max-h-64 min-h-11 w-full resize-none rounded-t-[1.6rem] border-0 bg-transparent px-near pt-major pb-near text-lead leading-6 outline-none focus:outline-none focus:ring-0"
+                ></textarea>
+                <%!-- Shown by the Composer hook while a send waits for the connection. --%>
+                <p data-owed hidden class={["px-near pb-minor text-meta", tone_class(:warn)]}>
+                  Not connected. This sends itself when the page is back; type to take it back.
+                </p>
+                <%!-- What dictation has to say when it cannot hear (Composer hook). --%>
+                <p
+                  data-dictation-said
+                  hidden
+                  role="status"
+                  class={["px-near pb-minor text-meta", tone_class(:warn)]}
+                >
+                </p>
+                <%!-- In a browser on a Mac, an iPhone or an iPad: dictation is the
                 app's, and the crossed-out microphone opens this page there
                 (dictation.js). This line is where to get it, should nothing open. --%>
-                  <p
-                    data-dictation-app
-                    hidden
-                    role="status"
-                    class="px-near pb-minor text-meta text-neutral-500 dark:text-neutral-400"
-                  >
-                    Opening the Loopyard app, where you can dictate.
-                    <a
-                      href="https://loopyard.ai/features/dictation"
-                      target="_blank"
-                      rel="noopener"
-                      class="underline underline-offset-2 hover:text-neutral-900 dark:hover:text-neutral-100"
-                    >Don't have it? Get the app</a>
-                  </p>
-                </div>
-              </.turn_card>
+                <p
+                  data-dictation-app
+                  hidden
+                  role="status"
+                  class="px-near pb-minor text-meta text-neutral-500 dark:text-neutral-400"
+                >
+                  Opening the Loopyard app, where you can dictate.
+                  <a
+                    href="https://loopyard.ai/features/dictation"
+                    target="_blank"
+                    rel="noopener"
+                    class="underline underline-offset-2 hover:text-neutral-900 dark:hover:text-neutral-100"
+                  >Don't have it? Get the app</a>
+                </p>
+              </div>
               <%!-- Files, the model, the microphone and Send: shown on a
               phone too, used or not (app.css). --%>
-              <div
-                data-box-tools
-                class="mt-minor flex items-center justify-between px-mid md:-ml-mid md:px-0"
-              >
+              <div data-box-tools class="px-minor md:px-0 flex items-center justify-between">
                 <%!-- A native sheet in a phone-width window; in a wide one (a
                 Mac, an iPad) the menu over the box and the system's file
                 panel, as in a browser. --%>
@@ -1811,6 +1817,9 @@ defmodule LoopyardWeb.AgentLive do
     do: text <> if(rest != [], do: " (and #{length(rest)} more)", else: "")
 
   defp ask_line(_ask), do: "The agent has a question"
+
+  defp thumbnail_class,
+    do: "h-20 w-20 rounded-lg object-contain ring-1 ring-black/10 dark:ring-white/15"
 
   attr :event, :string, required: true
   attr :ref, :string, required: true

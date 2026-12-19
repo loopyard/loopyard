@@ -23,8 +23,9 @@ workaround. Each line below was a bug on the phone.
 
 ## Draft and queued turns
 
-- Use `Chat.turn_card/1` for the draft, local echo, queue and transcript.
-  The toolbar stays outside the card. Keep queue controls in a flex header
+- Use `Chat.turn_card/1` for the local echo, queue and transcript.
+  The rounded composer contains the draft, previews and toolbar. Keep the
+  safe area outside the composer. Keep queue controls in a flex header
   so the remove button cannot change the text wrapping.
 - LiveView can serialize the form after uploads finish. Keep the submitted
   words and stamp separate from the next editable draft. The server can

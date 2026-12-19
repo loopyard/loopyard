@@ -147,7 +147,7 @@ defmodule LoopyardWeb.Chat do
   @doc "The id an item takes in the page."
   def dom_id(%{id: id}), do: "i-" <> String.replace(id, ~r/[^A-Za-z0-9_-]/, "-")
 
-  attr :state, :string, required: true, values: ~w(draft sending queued sent)
+  attr :state, :string, required: true, values: ~w(sending queued sent)
   attr :rest, :global
   slot :inner_block, required: true
 
