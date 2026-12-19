@@ -169,26 +169,12 @@ defmodule Loopyard.RemoteTest do
     relay(ctx, mitm: fn event -> send(test, {:mitm, event}) end)
 
     machine = runner_through_relay(ServerKey.pin())
-    assert_receive {:mitm, {:handshake, "studio.localhost"}}, 5_000
-
-    # The runner sees a key that is not the server's and stops before its
-    # hello: all an impostor reads is Tether's opening (the protocol's name
-    # and versions, and a random nonce), never the machine's name.
-    Process.sleep(1_500)
-    read = mitm_read()
-    assert read =~ "loopyard.wire"
-    refute read =~ machine.name
-    refute read =~ "machine"
+    # The runner now checks the joined pin during TLS. Even Tether's
+    # opening must never cross a connection to the wrong server.
+    assert_receive {:mitm, {:refused, {:tls_alert, _}}}, 5_000
+    refute_received {:mitm, {:handshake, _}}
+    refute_received {:mitm, {:read, _}}
     refute Machines.attached?(machine.id)
-  end
-
-  defp mitm_read(so_far \\ "") do
-    receive do
-      {:mitm, {:read, data}} -> mitm_read(so_far <> data)
-      {:mitm, _other} -> mitm_read(so_far)
-    after
-      50 -> so_far
-    end
   end
 
   test "the flags that name a relay" do

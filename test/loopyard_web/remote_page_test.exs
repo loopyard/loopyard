@@ -24,22 +24,24 @@ defmodule LoopyardWeb.RemotePageTest do
     start_supervised!({Relay.Store, dir: dir})
     start_supervised!({Relay.Admission.Open, []})
 
-    start_supervised!(
-      {Relay.Server,
-       public_port: @public,
-       tunnel_port: @tunnel,
-       domain: "localhost",
-       admission:
-         if(ctx[:granted],
-           do: {Relay.Admission.Granted, []},
-           else: {Relay.Admission.Open, []}
-         ),
-       recheck_ms: 60_000,
-       ports: 4100..4199,
-       ports_port: 4996,
-       dir: Path.join(dir, "relay"),
-       ip: {127, 0, 0, 1}}
-    )
+    # The listener still uses loopback. A .localhost name is intentionally
+    # never a relay address, even when configured as one.
+    start_supervised!({
+      Relay.Server,
+      public_port: @public,
+      tunnel_port: @tunnel,
+      domain: "relay.test",
+      admission:
+        if(ctx[:granted],
+          do: {Relay.Admission.Granted, []},
+          else: {Relay.Admission.Open, []}
+        ),
+      recheck_ms: 60_000,
+      ports: 4100..4199,
+      ports_port: 4996,
+      dir: Path.join(dir, "relay"),
+      ip: {127, 0, 0, 1}
+    })
 
     :ok
   end
@@ -94,7 +96,7 @@ defmodule LoopyardWeb.RemotePageTest do
     assert has_element?(view, "#remote-turn-off button")
 
     # Add a device gives the app the relay's address, which works anywhere.
-    link = "loopyard://connect?url=https%3A%2F%2Fstudio.localhost%3A#{@public}"
+    link = "loopyard://connect?url=https%3A%2F%2Fstudio.relay.test%3A#{@public}"
     {:ok, add, _html} = live(signed_in("owner"), "/devices/new")
     assert has_element?(add, ~s(#add-app-qr[data-link^="#{link}"] svg))
     assert has_element?(add, ~s(button#add-app-copy[data-text^="#{link}"]))
@@ -143,15 +145,21 @@ defmodule LoopyardWeb.RemotePageTest do
           "user-agent",
           "Mozilla/5.0 (iPhone) LoopyardShell/66"
         ),
-        "https://studio.localhost:#{@public}/welcome"
+        "https://studio.relay.test:#{@public}/welcome"
       )
 
-    assert render(waiting) =~ "Through the relay"
+    assert has_element?(waiting, "#welcome-where-connection", "Reached through the relay")
     html = waiting |> element("#welcome-start") |> render_click()
     [_, shown] = Regex.run(~r/aria-label="Code (\d{3} \d{3})"/, html)
-    digits = String.replace(shown, " ", "")
-    eventually(fn -> has_element?(add, "#asking-0") end, "the page showing the code")
-    Process.sleep(120)
+
+    eventually(
+      fn ->
+        has_element?(add, ~s(#asking-0 [aria-label="Code #{shown}"])) and
+          has_element?(add, "#asking-0-allow:not([disabled])")
+      end,
+      "the matching code ready to approve"
+    )
+
     add |> element("#asking-0-allow") |> render_click()
     assert has_element?(add, "#add-done")
     eventually(fn -> render(waiting) =~ "welcome-paired" end, "the app signing in")
@@ -163,7 +171,7 @@ defmodule LoopyardWeb.RemotePageTest do
     {:ok, browser, _html} =
       live(
         Plug.Conn.put_req_header(build_conn(), "user-agent", safari),
-        "https://studio.localhost:#{@public}/welcome"
+        "https://studio.relay.test:#{@public}/welcome"
       )
 
     assert has_element?(browser, "#welcome-browser")
@@ -171,7 +179,7 @@ defmodule LoopyardWeb.RemotePageTest do
 
     # It offers the way into the app: the address alone, never the key,
     # since this page came past a certificate warning.
-    open = "loopyard://open?url=" <> URI.encode_www_form("https://studio.localhost:#{@public}/")
+    open = "loopyard://open?url=" <> URI.encode_www_form("https://studio.relay.test:#{@public}/")
     assert has_element?(browser, ~s(a#welcome-open[href="#{open}"]))
     assert has_element?(browser, ~s(#welcome-open-qr[data-link="#{open}"] svg))
     assert has_element?(browser, ~s(a#welcome-get[href="https://loopyard.ai/apps"]))
@@ -183,9 +191,9 @@ defmodule LoopyardWeb.RemotePageTest do
     invite = Loopyard.Links.mint("person", %{}, 600_000)
 
     joined =
-      build_conn(:get, "https://studio.localhost:#{@public}/join/#{invite}")
+      build_conn(:get, "https://studio.relay.test:#{@public}/join/#{invite}")
       |> Plug.Conn.put_req_header("user-agent", safari)
-      |> get("https://studio.localhost:#{@public}/join/#{invite}")
+      |> get("https://studio.relay.test:#{@public}/join/#{invite}")
 
     assert redirected_to(joined) == "/welcome"
 
@@ -198,7 +206,7 @@ defmodule LoopyardWeb.RemotePageTest do
 
     # The app's code offers the relay's address first; a browser's links do
     # not, since the relay carries no browser.
-    assert [{"https://studio.localhost:4993", "Anywhere"} | _] = Loopyard.Connect.addresses()
+    assert [{"https://studio.relay.test:4993", "Anywhere"} | _] = Loopyard.Connect.addresses()
     refute Enum.any?(Loopyard.Connect.browser_addresses(), &(elem(&1, 1) == "Anywhere"))
 
     # A dev server's port is the same name at the port's number, when the
@@ -206,9 +214,9 @@ defmodule LoopyardWeb.RemotePageTest do
     # key. A browser is offered nothing there while browsers are off.
     assert Loopyard.Remote.ports() == 4100..4199
 
-    for {listen, there} <- [{4100, "https://studio.localhost:4100"}, {4200, nil}] do
-      assert Loopyard.Ports.reach("studio.localhost", listen, true) == there
-      assert Loopyard.Ports.reach("studio.localhost", listen, false) == nil
+    for {listen, there} <- [{4100, "https://studio.relay.test:4100"}, {4200, nil}] do
+      assert Loopyard.Ports.reach("studio.relay.test", listen, true) == there
+      assert Loopyard.Ports.reach("studio.relay.test", listen, false) == nil
     end
 
     assert Loopyard.Ports.reach("10.0.1.20", 4100) == "https://10.0.1.20:4100"
@@ -223,7 +231,7 @@ defmodule LoopyardWeb.RemotePageTest do
 
     assert has_element?(
              trying,
-             ~s|#remote-browser-form input[name=name][value="studio.localhost"]|
+             ~s|#remote-browser-form input[name=name][value="studio.relay.test"]|
            )
 
     refute Loopyard.Remote.browsers?()
@@ -234,7 +242,7 @@ defmodule LoopyardWeb.RemotePageTest do
 
     # Through the relay, turning it off cuts off whoever does it: the page
     # says so, and it takes typing the word.
-    {:ok, away, _html} = live(signed_in("owner"), "https://studio.localhost:#{@public}/remote")
+    {:ok, away, _html} = live(app, "https://studio.relay.test:#{@public}/remote")
     away |> element("#remote-off-button") |> render_click()
     assert has_element?(away, "#remote-said", "Through the relay")
     refute has_element?(away, "#remote-way-direct")
