@@ -217,6 +217,10 @@ stored image or detect every hung child.
 - `test/loopyard/approval_transport_test.exs` follows an actual stdio helper through the ACP bridge, OS ownership check and runner link. It verifies that a pending approval leaves unrelated tools responsive.
 - `test/loopyard/harness_features_test.exs` checks capability withdrawal,
   permission and speed changes, scoped commands, receipts and long tasks.
+- With Claude Code and codex-acp installed, run `mix test --only harness_cli`
+  after a CLI update. Both processes use disposable homes and dummy keys.
+  The test checks the real model and command catalogs, then enters and
+  leaves Plan through the session controls. It sends no model prompt.
 - After `mix assets.build`, run `node test/commands.mjs`, `node test/keyboard.mjs`
   and `mix test --only harness_browser test/loopyard_web/harness_browser_test.exs`
   with Playwright WebKit and `NODE_PATH` set. The last check opens two
