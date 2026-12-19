@@ -131,6 +131,12 @@ defmodule LoopyardWeb.AccountsWeekTest do
              1
 
     assert length(Regex.scan(~r/data-account-key/, list)) == 5
+
+    for {maker, icon} <- [{"Anthropic", "claude"}, {"OpenAI", "openai"}] do
+      selector = ~s|[data-provider="#{maker}"] h2 img[src="/icons/providers/#{icon}.svg"]|
+      assert Enum.count(LazyHTML.query(LazyHTML.from_fragment(list), selector)) == 1
+    end
+
     assert list =~ ~r/Week 40%, resets (Today|Tomorrow) \d{1,2}:\d{2}\x{A0}(AM|PM)/u
 
     colors =

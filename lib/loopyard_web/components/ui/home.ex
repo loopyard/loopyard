@@ -540,6 +540,26 @@ defmodule LoopyardWeb.UI.Home do
     """
   end
 
+  # Original site icons from https://claude.com/icon.svg and
+  # https://openai.com/favicon.svg. Keep provider identity separate from
+  # the account colours used for spend and reset times.
+  attr :maker, :string, required: true
+
+  def provider_mark(assigns) do
+    ~H"""
+    <img
+      :if={src = provider_icon(@maker)}
+      src={src}
+      alt=""
+      class="size-6 flex-none"
+    />
+    """
+  end
+
+  defp provider_icon("Anthropic"), do: ~p"/icons/providers/claude.svg"
+  defp provider_icon("OpenAI"), do: ~p"/icons/providers/openai.svg"
+  defp provider_icon(_), do: nil
+
   attr :fleet, :map, required: true
   attr :now, :integer, default: nil, doc: "unix seconds; now when not given"
 
@@ -561,7 +581,16 @@ defmodule LoopyardWeb.UI.Home do
     ~H"""
     <div id="account-rows" class="space-y-major px-mid">
       <section :for={{provider, rows} <- @providers} data-provider={provider}>
-        <h2 class="text-title font-semibold">{provider}</h2>
+        <h2 class="flex items-center gap-near text-title font-semibold">
+          <.provider_mark maker={provider} />
+          {provider}
+          <span
+            :if={provider in ["Anthropic", "OpenAI"]}
+            class={["text-meta font-medium", quiet_class()]}
+          >
+            {if provider == "Anthropic", do: "Claude Code", else: "Codex"}
+          </span>
+        </h2>
         <ul>
           <li
             :for={{row, i} <- rows}
