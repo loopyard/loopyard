@@ -39,7 +39,9 @@ workaround. Each line below was a bug on the phone.
   in the agent's input. Check that expanding fetches it once, that the
   first line clears the toolbar, and that Show less works from either end.
   Use the scroller's scroll padding when moving to the card. Its top is
-  behind the toolbar in a phone browser.
+  behind the toolbar in a phone browser. Check for just one visible Show
+  all control before and after connecting. A flex utility can override
+  the browser's hidden attribute on the fallback link.
 
 ## Scrolling (the Scroll hook)
 

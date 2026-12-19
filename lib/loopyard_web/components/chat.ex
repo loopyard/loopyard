@@ -238,13 +238,6 @@ defmodule LoopyardWeb.Chat do
       data-preview-lines={is_nil(@id) && @preview_lines}
       data-preview-chars={is_nil(@id) && @preview_chars}
     >
-      <%!-- Until the chat connects, the message has a page of its own. --%>
-      <a
-        :if={@at}
-        href={@at}
-        class={disclosure_class()}
-        phx-mounted={Phoenix.LiveView.JS.set_attribute({"hidden", ""})}
-      >{@label}</a>
       <details
         class="peer group/turn"
         data-turn-raw={@at && @at <> "/raw"}
@@ -261,6 +254,10 @@ defmodule LoopyardWeb.Chat do
           Show less <.line_icon name={:down} class="h-3.5 w-3.5 rotate-180" weight="2" />
         </button>
       </details>
+      <%!-- Until the chat connects, the message has a page of its own. --%>
+      <a :if={@at} href={@at} class={[disclosure_class(), "peer-[:not([hidden])]:hidden"]}>
+        {@label}
+      </a>
       <p
         data-send-text
         class="line-clamp-6 whitespace-pre-wrap break-words peer-open:hidden"
