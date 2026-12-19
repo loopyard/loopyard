@@ -1072,6 +1072,7 @@ defmodule LoopyardWeb.UI.Display do
         cond do
           @m.attached -> "Attached"
           @m.outdated -> "Needs updating"
+          @m[:refused] == :needs_remote_access -> "Needs remote access"
           true -> "Offline"
         end
       }

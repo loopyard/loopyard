@@ -160,10 +160,6 @@ Other points from the review, with what was done:
   LAN, and are not carried by the relay. They get their door with device
   keys (step 2), and names under the server's (`3000.brad…`, which the relay
   already routes to `brad`).
-- **A runner through the relay still holds a bearer token** (inside pinned
-  TLS, over the WebSocket). Directly linked runners are known by their own
-  keys since Dec 18 ("Machines, phase 1"); relayed ones move to that in
-  phase 2.
 - **The session cookie** is not marked Secure, because loopback is plain
   http. Device sessions replace it.
 
@@ -310,8 +306,8 @@ runner    ─┘
   and never see a warning.
 - Each runner machine has its own keypair in place of the bearer token. The
   runner authenticates by key over TLS, so nothing reusable is on the wire.
-  Revoke = delete its public key. **Built for direct links (Dec 18):** the
-  machine link, Tether over TLS 1.3 (`Loopyard.RunnerLink`).
+  Revoke = delete its public key. **Built (Dec 18, direct; Dec 19, through
+  the relay):** the machine link, Tether over TLS 1.3 (`Loopyard.RunnerLink`).
 - The join line carries the pin:
   `curl -fsSLk --pinnedpubkey 'sha256//…' https://<addr>/machines/join/<code> | bash`.
 - Plain HTTP stays only on loopback (the Mac app on the same machine).
@@ -400,16 +396,46 @@ Pairing  one-time code hash, kind (device | machine | person),
   starts the new one.
 - **The page** says how each machine is linked: "Direct, from <its address>".
 
-### Phase 2 and after (not built)
+### Machines, phase 2: through the relay (built Dec 19 2026)
 
-- **Relayed machine links, gated by the subscription.** A direct link is
-  free; a machine reaching the server through the relay is what remote
-  access is paid for. The relay carries the machine link (Tether, keys both
-  ways, sealed end to end) as it carries https now; then the runner
-  WebSocket (`LoopyardWeb.RunnerSocket`) and machine join tokens go. Until
-  then a runner that already reaches the server through the relay keeps the
-  WebSocket, and Add a machine opened through the relay gives the direct line
-  and says the relay comes later.
+- **What the relay carries.** Its public port (443) carries any TLS
+  connection sealed, by the name in the hello, to the server holding that
+  name; the server's end (`Relay.Client`) picks one of its own listeners for
+  it. Nothing else reaches a server through it, and nothing needed changing
+  there: the relay never knew which listener a visitor went to.
+- **The transport.** The runner dials `<name>.loopyard.link:443` and names
+  `loopyard.wire` in its TLS hello by ALPN. The server's end reads the hello
+  (in the clear, `Relay.Hello`) and hands it to the machine link's relayed
+  listener on loopback (`RunnerLink.start_relayed/1`, started and stopped with
+  remote access) instead of to the web; `acme-tls/1` goes to the certificate
+  proof the same way (`alpn_target`, which replaced `proof_target`). TLS is
+  end to end, so the machine proves its own key exactly as on the direct link
+  (client certificate, looked up by `Machines.by_key/1`) and the server its
+  key to the runner's pin. A machine has one identity on both paths; the
+  runner WebSocket (`LoopyardWeb.RunnerSocket`) and join tokens for machines
+  are gone. The relay sees the name, the label `loopyard.wire` and the sizes;
+  one that answered for the server itself would read Tether's opening (the
+  protocol's name and versions and a nonce), never a hello or the machine's
+  name, as the runner stops at the wrong key.
+- **Direct first.** The join line gives `--link` and, with remote access on,
+  `--relay`; the server also says its relay to every runner elsewhere as it
+  attaches and when it changes (`relay_at`), and the runner keeps it. It
+  dials directly, falls back to the relay after 15 s, and tries directly every
+  minute while on the relay, moving over once that is up. A line made
+  through the relay works from anywhere.
+- **The gate.** Through the relay, a machine is let in only while remote
+  access is paid for, by the people rule (`Loopyard.Remote.Paid`): never
+  heard from the shop, a place for everyone, or any owner's own subscription
+  within its three days' grace. Machines are the owners', so a member's does
+  not count. Asked at each hello; refused, the runner is told
+  `{:refused, :needs_remote_access}` (Tether's own refusal would reach it
+  only as `:not_allowed`), says so once and tries again every minute, and the
+  Machines page says "Through the relay needs remote access", linking to the
+  subscription. Direct links are never gated.
+- **The page** says "Direct, from <address>" or "Through the relay".
+
+### After (not built)
+
 - **Linux:** a way to keep the runner going (a systemd user unit) before the
   line joins one.
 - **Pooled placement:** putting agents on whichever machine has room, rather
@@ -434,8 +460,8 @@ for a join token. Target:
   offers to join; PIN on both, Allow on a trusted device. Away from home:
   "Join with a code" (scan the QR from a phone).
 - **Headless / Linux:** Machines → Add shows one line whose path carries a
-  single-use code, so there is no token to paste (built for direct links in
-  phase 1, Macs only; through the relay in phase 2). The PIN-and-Allow step
+  single-use code, so there is no token to paste (built, Macs only: directly
+  in phase 1, through the relay in phase 2). The PIN-and-Allow step
   was not built: the code itself, shown only to a signed-in owner and spent
   once within the hour, is the approval.
 - **Runner stays joined:** installed as a LaunchAgent / systemd unit, starts

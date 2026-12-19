@@ -4,7 +4,10 @@ defmodule Loopyard.MachineLinkTest do
   # by its key. One runner link per VM, so not async.
   use Loopyard.Case, async: false
 
-  alias Loopyard.{RunnerLink, ServerKey}
+  alias Loopyard.{RunnerLink, ServerKey, Settings}
+  alias Loopyard.Remote.Paid
+
+  @day 86_400_000
 
   defmodule Probe do
     # A runner of another build, as far as the server can tell: a Tether
@@ -186,6 +189,234 @@ defmodule Loopyard.MachineLinkTest do
     assert text =~ "did not start"
     assert File.read!(exe) == "old"
     refute File.exists?(exe <> ".new")
+  end
+
+  describe "through the relay" do
+    # The relayed machine link as the server runs it with remote access on
+    # (`RunnerLink.start_relayed/1`), dialled straight: what the relay does
+    # in between (carry it sealed, by the protocol its hello names) is
+    # `Loopyard.RemoteTest`'s, against a real relay.
+    setup ctx do
+      on_exit(fn ->
+        Settings.put("remote_place", nil)
+        Settings.put("remote_paid", nil)
+      end)
+
+      Settings.put("remote_place", nil)
+      Settings.put("remote_paid", nil)
+
+      start_supervised!(%{
+        id: :relayed,
+        start: {RunnerLink, :start_relayed, [ServerKey.certfile()]},
+        type: :supervisor
+      })
+
+      stop_supervised!(LoopyardRunner.Link)
+      eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
+      {:ok, relay: {"127.0.0.1", Tether.Listener.port(RunnerLink.relayed())}}
+    end
+
+    defp relayed_runner(ctx, extra \\ []) do
+      # Under the runner's own name, which its processes send through.
+      opts = ctx.link |> Keyword.delete(:link) |> Keyword.merge([relay: ctx.relay] ++ extra)
+      start_supervised!({LoopyardRunner.Link, opts}, id: :relayed_runner)
+    end
+
+    defp m(ctx), do: Enum.find(Machines.list(), &(&1.machine.id == ctx.machine.id))
+
+    test "a machine attaches with its own key, as through the relay", ctx do
+      runner = relayed_runner(ctx)
+      eventually(fn -> m(ctx).via == :relayed end, "the machine attaching through the relay")
+      assert LoopyardRunner.Link.way(runner) == :relayed
+
+      # What would say where it is on a network is not said: it is not on one.
+      refute Map.has_key?(m(ctx).facts, "link")
+      refute Map.has_key?(m(ctx).facts, "address")
+
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "hello")
+      eventually(fn -> Enum.any?(said(agent.id), &(&1 =~ "echo:")) end, "an answer")
+    end
+
+    test "a key no machine joined with is turned away", ctx do
+      runner = relayed_runner(ctx, key: machine_key())
+
+      eventually(
+        fn -> match?({:ok, %{dial_error: {:refused, _}}}, peer_info(runner)) end,
+        "the server refusing the runner"
+      )
+
+      refute Machines.attached?(ctx.machine.id)
+    end
+
+    test "only while remote access is paid for; directly, always", ctx do
+      # The shop said this server's place is a subscriber's, and no owner pays.
+      Settings.put("remote_place", %{
+        "product" => nil,
+        "until" => now() + @day,
+        "for" => "subscriber"
+      })
+
+      refute Paid.machines?()
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          runner = relayed_runner(ctx, return_ms: 300)
+          eventually(fn -> m(ctx).refused == :needs_remote_access end, "the page saying why")
+          refute Machines.attached?(ctx.machine.id)
+
+          # The runner was told, said why, and leaves the relay alone a while.
+          eventually(fn -> :sys.get_state(runner).turned_away end, "the runner told")
+          first = :sys.get_state(runner).relay_again
+
+          # It asks again later, and is turned away again, without saying so again.
+          eventually(fn -> :sys.get_state(runner).relay_again != first end, "a second try")
+          refute LoopyardRunner.Link.up?(runner)
+          stop_supervised!(:relayed_runner)
+        end)
+
+      assert length(String.split(log, "needs its remote access")) == 2
+
+      # The same machine directly: let in, and the mark goes.
+      start_runner(ctx.link, :direct_runner)
+      eventually(fn -> m(ctx).via == :direct end, "the machine attaching directly")
+      assert m(ctx).refused == nil
+      stop_supervised!(:direct_runner)
+      eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
+
+      # An owner pays: through the relay again, by itself.
+      {owner, _device, _secret} = Loopyard.TestSession.device("Owner #{ctx.machine.id}", "owner")
+      Paid.put(owner.id, "ai.loopyard.app.remote.monthly", now() + @day)
+      assert Paid.machines?()
+      relayed_runner(ctx, return_ms: 300)
+      eventually(fn -> m(ctx).via == :relayed end, "the machine attaching through the relay")
+    end
+
+    test "a runner falls back to the relay, and back to the machine link when it answers", ctx do
+      # Where the machine link will be: nothing answers there yet.
+      {:ok, spare} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
+      {:ok, port} = :inet.port(spare)
+      :gen_tcp.close(spare)
+
+      opts =
+        ctx.link
+        |> Keyword.merge(link: {"127.0.0.1", port}, relay: ctx.relay)
+        |> Keyword.merge(direct_ms: 800, return_ms: 800)
+
+      runner = start_runner(opts, :both_ways)
+      eventually(fn -> m(ctx).via == :relayed end, "the runner falling back to the relay")
+
+      # The machine link answers there now (carried on to the real one).
+      {:ok, door} =
+        :gen_tcp.listen(port, [:binary, ip: {127, 0, 0, 1}, active: false, reuseaddr: true])
+
+      on_exit(fn -> :gen_tcp.close(door) end)
+      forward(door, RunnerLink.link_port())
+
+      eventually(fn -> m(ctx).via == :direct end, "the runner moving to the machine link")
+      assert LoopyardRunner.Link.way(runner) == :direct
+    end
+
+    test "the server tells a runner where its relay is, and the runner keeps it", ctx do
+      dir = Path.join(System.tmp_dir!(), "relay-at-#{System.unique_integer([:positive])}")
+      was = Application.get_env(:loopyard_runner, :state_dir)
+      Application.put_env(:loopyard_runner, :state_dir, dir)
+
+      on_exit(fn ->
+        if was,
+          do: Application.put_env(:loopyard_runner, :state_dir, was),
+          else: Application.delete_env(:loopyard_runner, :state_dir)
+
+        :persistent_term.erase({Loopyard.Remote, :origin})
+        Loopyard.broadcast("remote", :remote)
+        File.rm_rf(dir)
+      end)
+
+      runner = start_runner(ctx.link, :told)
+      eventually(fn -> m(ctx).via == :direct end, "the machine attaching directly")
+
+      :persistent_term.put({Loopyard.Remote, :origin}, "https://studio.relay.test")
+      Loopyard.broadcast("remote", :remote)
+
+      eventually(fn -> LoopyardRunner.RelayAt.kept() == {"studio.relay.test", 443} end, "it kept")
+      assert :sys.get_state(runner).relay == {"studio.relay.test", 443}
+
+      # Remote access turned off: forgotten.
+      :persistent_term.erase({Loopyard.Remote, :origin})
+      Loopyard.broadcast("remote", :remote)
+      eventually(fn -> LoopyardRunner.RelayAt.kept() == nil end, "it forgot")
+    end
+  end
+
+  describe "who remote access covers" do
+    setup do
+      on_exit(fn ->
+        Settings.put("remote_place", nil)
+        Settings.put("remote_paid", nil)
+      end)
+
+      Settings.put("remote_paid", nil)
+      :ok
+    end
+
+    test "machines are covered as the owners are" do
+      # Never heard from the shop: open.
+      Settings.put("remote_place", nil)
+      assert Paid.machines?()
+
+      # A place for everyone.
+      Settings.put("remote_place", %{
+        "product" => nil,
+        "until" => now() + @day,
+        "for" => "everyone"
+      })
+
+      assert Paid.machines?()
+
+      # A subscriber's place: an owner's own subscription, with three days' grace.
+      Settings.put("remote_place", %{
+        "product" => nil,
+        "until" => now() + @day,
+        "for" => "subscriber"
+      })
+
+      refute Paid.machines?()
+
+      {member, _, _} = Loopyard.TestSession.device("Member #{now()}", "member")
+      Paid.put(member.id, "ai.loopyard.app.remote.monthly", now() + @day)
+      refute Paid.machines?()
+
+      {owner, _, _} = Loopyard.TestSession.device("Owner #{now()}", "owner")
+      Paid.put(owner.id, "ai.loopyard.app.remote.monthly", now() - 2 * @day)
+      assert Paid.machines?()
+      Paid.put(owner.id, "ai.loopyard.app.remote.monthly", now() - 4 * @day)
+      refute Paid.machines?()
+    end
+  end
+
+  defp now, do: System.os_time(:millisecond)
+
+  # Carries each connection accepted at `door` on to `port` on loopback.
+  defp forward(door, port) do
+    spawn_link(fn -> forwarding(door, port) end)
+  end
+
+  defp forwarding(door, port) do
+    with {:ok, near} <- :gen_tcp.accept(door) do
+      {:ok, far} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+
+      pid =
+        spawn(fn ->
+          receive do
+            :go -> Relay.Splice.run({:tcp, near}, {:tcp, far})
+          end
+        end)
+
+      :ok = :gen_tcp.controlling_process(near, pid)
+      :ok = :gen_tcp.controlling_process(far, pid)
+      send(pid, :go)
+      forwarding(door, port)
+    end
   end
 
   defp peer_info(runner) do

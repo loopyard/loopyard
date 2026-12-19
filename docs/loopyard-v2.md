@@ -118,19 +118,20 @@ Plain Elixir terms, each a Tether message (`Loopyard.Wire.Shapes`): Tether
 lets only plain data through, and each side has a handler with one clause per
 message, its guards the shape of every field; a message none matches is not
 understood, and dropped. The runner dials (so it works from behind NAT) and the
-mothership listens, on one of two links that end in the same handler
+mothership listens, on one of three links that end in the same handler
 (`Loopyard.RunnerLink`), so nothing above them knows which one a runner came
 over:
 
 - **The socket file**, for the runner on the mothership's own machine: a Unix
-  socket in a folder only its owner can open, the local join token proven as
-  Tether's shared secret without being sent.
+  socket in a folder only its owner can open (in the home, or for a home whose
+  path is too long for a socket, in a folder of the user's own under `/tmp`),
+  the local join token proven as Tether's shared secret without being sent.
 - **The machine link**, for every other machine: Tether over TLS 1.3 on the
   mothership's port plus two (4042 beside 4040; the plain-http guide is plus
   one), at the address it listens at (`--lan`, `--bind`). Each end is known by
   its key. The mothership shows its own certificate (`Loopyard.ServerKey`);
-  the runner checks the key in it against the pin it joined with before it
-  says anything. The runner shows the certificate of its machine's own key,
+  the runner checks the key in it against the pin it joined with before its
+  hello goes. The runner shows the certificate of its machine's own key,
   made on that machine when it joined (`LoopyardRunner.MachineKey`); TLS proves
   it holds the key, and the mothership looks the key's pin up among its
   machines. Nothing secret crosses, and no hello holds one. Tether's
@@ -139,12 +140,41 @@ over:
   root of trust beside the server's key and would not let the runner hold the
   server to its pin; both ends' pin checks are ones Tether cannot see, so both
   are started `anyone: true`, which says exactly that.
+- **The machine link through the relay**, for a machine that cannot reach the
+  other (a laptop away from home, a Mac at another site): the same listener
+  on loopback, started with remote access (`RunnerLink.start_relayed/1`). The
+  runner dials the mothership's address at the relay and names the link's
+  protocol (`loopyard.wire`) in its TLS hello, by ALPN. The relay carries it
+  sealed, as it carries every visitor, by the name in the hello; the
+  mothership's end of the relay reads the hello (the one part of TLS in the
+  clear, `Relay.Hello`) and hands a connection that names the protocol to this
+  listener instead of to the web. TLS runs between the runner and the
+  mothership, so both keys are proven exactly as on the machine link, and the
+  relay sees the name, the protocol's label and the sizes, never what is said.
+  Nothing in the relay changed for it. A machine is let in this way only while
+  remote access is paid for (`Loopyard.Remote.Paid.machines?/0`, below); one
+  that is not is told `refused` at its hello and let go. Direct links are
+  never gated.
 
-A runner that reaches the mothership through the relay still dials a WebSocket
-at `/runner/websocket` with a join token in a header (`LoopyardWeb.RunnerSocket`,
-the same terms one per frame, `runner/lib/loopyard/wire.ex`): the relay carries
-https to the mothership and nothing else yet. Phase 2 carries the machine link
-through the relay; then the WebSocket and machine join tokens go.
+A runner given both prefers the machine link: it dials that first, falls back
+to the relay when it cannot reach it for 15 seconds, and while on the relay
+dials the machine link again every minute beside the link it has, moving over
+only once that is up (`LoopyardRunner.Link`). The mothership tells every
+runner elsewhere where its relay is as it attaches and whenever that changes
+(`relay_at`); the runner keeps it (`LoopyardRunner.RelayAt`), so one that
+joined at home finds the mothership away. Told `refused`, it says why once,
+leaves the relay alone for a minute, and goes on trying directly. The
+WebSocket runners used to dial through the relay, and join tokens for any
+machine but the mothership's own, are gone.
+
+**Who remote access covers, for machines.** A machine has nobody signed in on
+it, and machines are the owners': so a machine may link through the relay by
+the same rule and the same code as people (`Loopyard.Remote.Paid`), as an
+owner would. Covered when the shop was never heard from (it fails open), when
+the shop gave the server a place for everyone, or when any owner's own
+subscription is paid until less than three days ago. A member's subscription
+covers that member's own way in, not the server's machines. It is asked at
+each hello, so paying lets the next one in.
 
 | Direction | Message | Meaning |
 |---|---|---|
@@ -153,6 +183,8 @@ through the relay; then the WebSocket and machine join tokens go.
 | to runner | `stop` | end the process and everything it started |
 | to runner | `peek` | the end of the file a background command of that process writes its output to |
 | to runner | `unwelcome` | said to a runner from another version, with the version the mothership speaks, just before the link is closed |
+| to runner | `refused` | said to a runner that came through the relay while remote access is not paid for (`:needs_remote_access`), just before the link is closed |
+| to runner | `relay_at` | where the mothership is reached through the relay (`host:port`), or nil: said as a runner elsewhere attaches, and whenever it changes |
 | to runner | `ack` / `resume` | "I have stored output up to line N" / "send again everything after line N" |
 | to runner | `port_ready` / `port_refused` | the answer to `port_opened`: the addresses Loopyard serves that port at, or why it will not |
 | to runner | `tcp_open` | someone connected to Loopyard's port for this process's port: dial it on this machine's loopback and carry it as connection N |
@@ -693,7 +725,7 @@ curl -fsSLk --pinnedpubkey 'sha256//…' https://ADDRESS:4040/machines/join/CODE
 `GET /machines/join/:code` is the script for that code (`InstallController`);
 fetching it does not spend the code. It works out the system and chip, fetches
 `/download/loopyard-<os>-<arch>` into `~/.local/bin/loopyard`, and runs
-`runner install` with the address, the key, the machine link and the code, the
+`runner install` with the address, the key, the ways it may link and the code, the
 machine named as macOS names it (`scutil --get ComputerName`) and agents
 allowed to start in its home folder. The runner makes the machine's own key,
 posts the code, the name and the key's certificate to `POST
@@ -703,8 +735,12 @@ key. The machine shows on the page by itself when it joins, named, and is
 renamed on its own page; "Make a new join line" there joins it again with a new
 key. `LOOPYARD_RUNNER_FOREGROUND=1` before `bash` runs the runner in the
 terminal instead of installing it. The address is the one the page was opened
-at, or the server's first network address when it was opened on its own
-machine or through the relay; adding a machine through the relay is phase 2.
+at (the relay's too), or, opened on the server's own machine, its first
+network address, or its address at the relay. The ways it may link are the
+machine link (`--link`, at the host the line was fetched from, or the
+server's first network address when that was the relay) and, when remote
+access is on, the relay (`--relay`); so a line made through the relay works
+from anywhere, and a machine at home links directly, for free.
 On Linux the script says joining that way is not built yet and stops. The
 mothership hands out its own program for machines of its own kind, and
 whatever builds are in `downloads/` in its home for the others. Neither the
@@ -1708,11 +1744,9 @@ picture is the picture's.
   It prints one warning there at start (no `libsctp`), which means nothing.
   Neither file is signed by anyone, and what macOS says about a copy
   downloaded with a browser is untested.
-- **Machines join directly only (phase 1).** The machine link is reached at
-  an address the new machine can dial: the same network, Tailscale or a VPN.
-  Phase 2 is relayed machine links, gated by the subscription: a direct link
-  is free, one through the relay is what remote access is paid for. Not built
-  either: joining a Linux machine with the line (there is no way yet to keep
+- **Machines link directly, or through the relay when they cannot (phase
+  2).** Through the relay is gated by remote access; directly is free. Not
+  built: joining a Linux machine with the line (there is no way yet to keep
   its runner going), changing a machine's folders from its page (they are the
   `--path` its runner was started with; the line gives the home folder), and
   placing agents across a pool of machines (each agent is put on the machine
@@ -1879,7 +1913,7 @@ agent, send it a message.
 | `loopyard server install` | keep it running on this Mac: now, at every login, and again if it ends. Takes the flags of `server start`. After that `server stop` starts it afresh, which is how a new file is taken up; its log is `~/.loopyard2/server.log` |
 | `loopyard server uninstall` | stop it and no longer start it at login |
 | `loopyard server password` | set or change the password every page asks for. Needed before `--bind` |
-| `loopyard runner start --url URL --key KEY --name NAME` | let a server on another machine run agents on this one. `--url` is https (plain http only for this machine's own loopback); `--key` is the server's key from the Machines page, kept after the first start, and a different one is refused. It asks for the join token the first time and keeps it |
+| `loopyard runner start --url URL --key KEY --link HOST:PORT --relay HOST:PORT --name NAME` | let a server on another machine run agents on this one; the join line from Add a machine gives every flag. `--url` is https (plain http only for this machine's own loopback); `--key` is the server's key, kept after the first start, and a different one is refused. `--link` is the server's machine link and `--relay` its address at the relay (kept, and kept current by the server); the runner prefers the first. The first start joins with `--join CODE` and makes this machine's key |
 
 From a phone: set a password, then start with `--bind` and an address of this
 machine that the phone can reach (over https: the phone's browser warns about

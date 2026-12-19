@@ -75,6 +75,10 @@ defmodule Loopyard.LocalRunner do
             %{state | unattached_since: since}
           end
 
+        # No socket to reach this server by (`Loopyard.RunnerLink` said why).
+        not Loopyard.RunnerLink.listening?() ->
+          state
+
         true ->
           launch()
           %{state | unattached_since: now(), launched: alive()}
@@ -99,12 +103,6 @@ defmodule Loopyard.LocalRunner do
     {:noreply, %{state | unattached_since: nil}}
   end
 
-  # Without the runner link (a home too long for a socket file), the
-  # runner reaches this server over the WebSocket like any other.
-  defp socket,
-    do:
-      if(Loopyard.RunnerLink.listening?(), do: ["--socket", Loopyard.RunnerLink.path()], else: [])
-
   defp launch do
     machine = Machines.local()
     log = Loopyard.path("runner.log")
@@ -117,8 +115,10 @@ defmodule Loopyard.LocalRunner do
       "--name",
       machine.name,
       "--home",
-      Loopyard.path("runner")
-      | socket() ++ Enum.flat_map(paths(), &["--path", &1])
+      Loopyard.path("runner"),
+      "--socket",
+      Loopyard.RunnerLink.path()
+      | Enum.flat_map(paths(), &["--path", &1])
     ]
 
     with {:ok, command, opts} <- command(flags) do

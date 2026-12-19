@@ -16,8 +16,14 @@ defmodule LoopyardWeb.InstallController do
   the certificate of the key it made for itself (`Loopyard.Machines.join/3`).
   After that the script is gone too.
 
+  The line works from wherever its address reaches: the server's own
+  network, or the relay when it was opened through it. The script gives the
+  runner both ways it may link (`--link`, the machine link on the server's
+  network, and `--relay`, its address at the relay, when remote access is
+  on), and the runner prefers the first (`LoopyardRunner.Link`).
+
   Neither carries a secret. The script holds the code, the server's
-  address and its key; the program is the public one. Every fetch, the
+  addresses and its key; the program is the public one. Every fetch, the
   line's own included, is held to the server's key with curl's
   `--pinnedpubkey` (`-k` only because nobody signed the certificate; the
   key is still checked), so from the first byte the new machine talks only
@@ -103,29 +109,41 @@ defmodule LoopyardWeb.InstallController do
 
   # The script for `code`, as this request reached the server. A machine
   # joins where the line was fetched from: that address reaches this server
-  # from there, and its machine link is on the same host.
+  # from there. It links directly at that host when the line came that way,
+  # or at the server's first network address when it came through the
+  # relay; and through the relay when remote access is on.
   defp script_for(conn, code) do
-    cond do
-      LoopyardWeb.Remote.relayed?(conn) ->
-        refusal(
-          "Adding a machine through the relay comes in a later step. Run the line from " <>
-            "the server's Add a machine page opened on its own network."
-        )
+    relay = Loopyard.Remote.address()
+    relayed = relay != nil and conn.host == relay |> String.split(":") |> hd()
 
+    link =
+      with port when is_integer(port) <- Loopyard.RunnerLink.link_port(),
+           host when is_binary(host) <- if(relayed, do: network_host(), else: host(conn)),
+           do: "#{host}:#{port}"
+
+    cond do
       conn.scheme != :https ->
         refusal(
           "Run the line from the server's Add a machine page as it gives it: an https " <>
             "address held to the server's key."
         )
 
-      Loopyard.RunnerLink.link_port() == nil ->
+      link == nil and relay == nil ->
         refusal(
           "This Loopyard is not listening for machines: its machine link's port was taken " <>
-            "when it started. Its log says which."
+            "when it started, and remote access is off. Its log says which."
         )
 
       true ->
-        joining(origin(conn), "#{host(conn)}:#{Loopyard.RunnerLink.link_port()}", code)
+        joining(if(relayed, do: https(relay), else: origin(conn)), link, relay, code)
+    end
+  end
+
+  # The server's first address on its own network, as a browser there would use it.
+  defp network_host do
+    case Loopyard.Connect.browser_addresses() do
+      [{origin, _kind} | _] -> origin |> URI.parse() |> Map.fetch!(:host) |> bracket()
+      [] -> nil
     end
   end
 
@@ -137,7 +155,13 @@ defmodule LoopyardWeb.InstallController do
     """
   end
 
-  defp joining(origin, link, code) do
+  defp joining(origin, link, relay, code) do
+    ways =
+      Enum.map_join([{"--link", link}, {"--relay", relay}], fn
+        {_flag, nil} -> ""
+        {flag, address} -> " #{flag} #{quote_sh(address)}"
+      end)
+
     """
     #!/bin/sh
     # Joins this machine to the Loopyard at #{origin}, to run its agents.
@@ -146,7 +170,6 @@ defmodule LoopyardWeb.InstallController do
 
     url=#{quote_sh(origin)}
     key=#{quote_sh(Loopyard.ServerKey.pin())}
-    link=#{quote_sh(link)}
     code=#{quote_sh(code)}
 
     case "$(uname -s)" in
@@ -180,19 +203,21 @@ defmodule LoopyardWeb.InstallController do
     # this Mac starts.
     if [ -n "${LOOPYARD_RUNNER_FOREGROUND:-}" ]; then
       echo "Joining as \\"$name\\". The runner runs in this terminal until it is stopped."
-      exec "$dir/loopyard" runner start --url "$url" --key "$key" --link "$link" --name "$name" --path "$HOME" --join "$code" </dev/null
+      exec "$dir/loopyard" runner start --url "$url" --key "$key"#{ways} --name "$name" --path "$HOME" --join "$code" </dev/null
     fi
     echo "Joining as \\"$name\\". The runner then starts at every login."
-    exec "$dir/loopyard" runner install --url "$url" --key "$key" --link "$link" --name "$name" --path "$HOME" --join "$code" </dev/null
+    exec "$dir/loopyard" runner install --url "$url" --key "$key"#{ways} --name "$name" --path "$HOME" --join "$code" </dev/null
     """
   end
 
-  defp origin(conn) do
-    port = if conn.port == 443, do: "", else: ":#{conn.port}"
-    "https://#{host(conn)}#{port}"
-  end
+  defp origin(conn), do: https("#{host(conn)}:#{conn.port}")
 
-  defp host(conn), do: if(String.contains?(conn.host, ":"), do: "[#{conn.host}]", else: conn.host)
+  # `host:port` as an https address, the port left out where it goes without saying.
+  defp https(address), do: "https://" <> String.replace_suffix(address, ":443", "")
+
+  defp host(conn), do: bracket(conn.host)
+
+  defp bracket(host), do: if(String.contains?(host, ":"), do: "[#{host}]", else: host)
 
   # Single quotes, for sh and bash alike: nothing inside is read as shell.
   defp quote_sh(text), do: "'" <> String.replace(text, "'", ~S('\'')) <> "'"

@@ -7,10 +7,49 @@ defmodule Loopyard.Remote.Paid do
   (`Loopyard.Remote.Shop.subscribed/2`), never from what a page says.
 
   Kept in settings (`remote_paid`: `%{person_id => %{"product", "until"}}`).
+
+  What is let in through the relay is decided here, one rule for people
+  and machines (`covered?/1`, `machines?/0`). Something is covered when:
+
+  - this server has never heard from the shop (`Loopyard.Remote.Shop.heard?/0`
+    is false: no answer kept at all, say the shop was unreachable since it
+    started). The one case it fails open: a server whose last answer said
+    the place is not for everyone gates;
+  - the shop's last answer gave this server a place for everyone (an
+    operator's place);
+  - the subscription that counts for it is paid until a time less than
+    three days gone: a renewal not heard of yet does not lock a paying
+    person, or their machines, out. A person's own subscription counts for
+    them. A machine has nobody signed in on it: it is the owners', so an
+    owner's subscription counts for every machine. A member's does not,
+    since what a member pays for is their own way in, not the server's.
   """
-  alias Loopyard.Settings
+  alias Loopyard.{People, Settings}
+  alias Loopyard.Remote.Shop
 
   @key "remote_paid"
+  @grace :timer.hours(72)
+
+  @doc "Whether `person` may use this Loopyard through the relay."
+  def covered?(%{id: id}), do: open?() or paid?(id)
+  def covered?(_nobody), do: false
+
+  @doc """
+  Whether a machine's runner may link through the relay: as for an owner
+  (`covered?/1`). Direct links are never asked.
+  """
+  def machines? do
+    open?() or Enum.any?(People.list(), &(People.owner?(&1) and paid?(&1.id)))
+  end
+
+  defp open?, do: not Shop.heard?() or Shop.everyone?()
+
+  defp paid?(id) do
+    case get(id) do
+      %{until: until} -> until + @grace > System.os_time(:millisecond)
+      nil -> false
+    end
+  end
 
   @doc "`%{product:, until:}` (milliseconds) for `person_id`, or nil."
   def get(person_id) do

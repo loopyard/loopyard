@@ -838,12 +838,14 @@ defmodule LoopyardWeb.PagesTest do
     assert script =~ "uname -s"
     assert script =~ "url='https://www.example.com:4040'"
     assert script =~ "key='#{Loopyard.ServerKey.pin()}'"
-    assert script =~ "link='www.example.com:#{Loopyard.RunnerLink.link_port()}'"
+    link = "--link 'www.example.com:#{Loopyard.RunnerLink.link_port()}'"
     assert script =~ "code='#{code}'"
     assert script =~ "set -eu"
     assert script =~ "scutil --get ComputerName"
     assert script =~ ~s(--path "$HOME")
-    assert script =~ ~s(runner install --url "$url" --key "$key" --link "$link")
+    assert script =~ ~s(runner install --url "$url" --key "$key" #{link} --name)
+    # Remote access is off: no way through the relay.
+    refute script =~ "--relay"
     assert script =~ "LOOPYARD_RUNNER_FOREGROUND"
     # Every fetch in it is held to the key.
     assert length(Regex.scan(~r/curl /, script)) ==
@@ -864,7 +866,7 @@ defmodule LoopyardWeb.PagesTest do
     old = Loopyard.Links.mint("machine", %{}, -1)
     assert conn |> get("https://www.example.com:4040/machines/join/#{old}") |> response(404)
 
-    # Over plain http, or through the relay, the script says why and stops.
+    # Over plain http the script says why and stops.
     refused = conn |> get("/machines/join/#{code}") |> response(200)
     assert refused =~ "https"
     assert refused =~ "exit 1"
@@ -1793,6 +1795,8 @@ defmodule LoopyardWeb.PagesTest do
     # Linked, it says how.
     :ok = Machines.attach(machine.id, self(), %{"address" => "10.0.1.31"}, [], :direct)
     eventually(fn -> render(list) =~ "Direct, from 10.0.1.31" end, "the list saying how")
+    :ok = Machines.attach(machine.id, self(), %{}, [], :relayed)
+    eventually(fn -> render(list) =~ "Through the relay" end, "the list saying how")
 
     # It can be renamed on its page.
     {:ok, page, _html} = live(conn, "/machines/#{machine.id}")
@@ -1818,6 +1822,63 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, view, html} = live(conn, "/machines/new")
     assert html =~ "listening on this computer only"
     refute has_element?(view, "#make-join-line")
+
+    # With remote access on, a line that works from anywhere: through the relay.
+    :persistent_term.put({Loopyard.Remote, :origin}, "https://studio.relay.test")
+    on_exit(fn -> :persistent_term.erase({Loopyard.Remote, :origin}) end)
+    {:ok, view, _html} = live(conn, "/machines/new")
+    view |> element("#make-join-line") |> render_click()
+    assert render(view) =~ "https://studio.relay.test/machines/join/"
+
+    # Opened through the relay, the same.
+    {:ok, view, _html} = live(conn, "https://studio.relay.test/machines/new")
+    view |> element("#make-join-line") |> render_click()
+    assert render(view) =~ "https://studio.relay.test/machines/join/"
+  end
+
+  test "the join script fetched through the relay links through it, and directly when it can",
+       %{conn: conn} do
+    :persistent_term.put({Loopyard.Remote, :origin}, "https://studio.relay.test")
+    on_exit(fn -> :persistent_term.erase({Loopyard.Remote, :origin}) end)
+    code = Machines.invite()
+
+    # Through the relay: fetched there, and the runner told the relay.
+    script = conn |> get("https://studio.relay.test/machines/join/#{code}") |> response(200)
+    assert script =~ "url='https://studio.relay.test'"
+    assert script =~ ~s(runner install --url "$url" --key "$key" --relay 'studio.relay.test:443')
+    file = Path.join(System.tmp_dir!(), "join-#{System.unique_integer([:positive])}.sh")
+    File.write!(file, script)
+    on_exit(fn -> File.rm(file) end)
+    assert {_, 0} = System.cmd("sh", ["-n", file], stderr_to_stdout: true)
+
+    # On the server's network: directly first, the relay to fall back to.
+    script = conn |> get("https://10.0.1.5:4040/machines/join/#{code}") |> response(200)
+    assert script =~ "url='https://10.0.1.5:4040'"
+
+    assert script =~
+             "--link '10.0.1.5:#{Loopyard.RunnerLink.link_port()}' --relay 'studio.relay.test:443'"
+  end
+
+  test "a machine turned away through the relay says what would let it in", %{conn: conn} do
+    {machine, _link} = joined("away-#{System.unique_integer([:positive])}")
+    on_exit(fn -> Machines.remove(machine.id) end)
+    Machines.subscribe()
+    Machines.refused(machine.id, :needs_remote_access)
+    assert_receive {:machines, :changed}, 1_000
+
+    {:ok, list, html} = live(conn, "/machines")
+    assert html =~ "Through the relay needs"
+    assert has_element?(list, "#machine-#{machine.id} a[href='/remote/subscription']")
+
+    {:ok, page, html} = live(conn, "/machines/#{machine.id}")
+    assert html =~ "Needs remote access"
+    assert html =~ "links directly, for free"
+    assert has_element?(page, "a[href='/remote/subscription']", "remote access")
+
+    # Once it is attached, the mark goes.
+    :ok = Machines.attach(machine.id, self(), %{}, [], :direct)
+    {:ok, _list, html} = live(conn, "/machines")
+    refute html =~ "Through the relay needs"
   end
 
   test "a Mac that may not look at its screen says which app to allow", %{conn: conn} do

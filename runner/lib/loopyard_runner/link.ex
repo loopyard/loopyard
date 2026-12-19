@@ -3,27 +3,39 @@ defmodule LoopyardRunner.Link do
   The runner's one connection to its mothership.
 
   The runner dials out (so it works from behind NAT, and the mothership never
-  needs a way in), and then both sides exchange `Loopyard.Wire` terms. It
-  dials one of three ways, and everything after the dial is the same:
+  needs a way in), and both sides exchange `Loopyard.Wire` terms over Tether
+  (`Loopyard.Wire.Shapes`). It dials one of three ways, and everything after
+  the dial is the same:
 
-    * `link:` `{host, port}`, the server's machine link: Tether over TLS 1.3
-      (`Loopyard.Wire.Shapes`). Each end is known by its key. The server
-      shows its own certificate, and the runner checks the key in it
-      against the pin it joined with (`Loopyard.Pin`) before it says
-      anything (`pinned/2`). The runner shows the certificate of this
-      machine's key (`key:`, `LoopyardRunner.MachineKey`), and the server
-      looks that key up among its machines. Nothing secret crosses.
-    * `socket:`, a mothership on the same machine: Tether through a Unix
-      socket in a folder only this user can open, the join token proven as
-      the shared secret without being sent.
-    * neither: a WebSocket at `url:` with the join token in a header, inside
-      TLS held to the server's key. This is how a runner reaches a server
-      through the relay, until relayed machine links are built (phase 2);
-      then it goes.
+    * `socket:`, a mothership on the same machine: a Unix socket in a folder
+      only this user can open, the join token proven as the shared secret
+      without being sent.
+    * `link:` `{host, port}`, the server's machine link, directly: TLS 1.3.
+      Each end is known by its key. The server shows its own certificate, and
+      the runner checks the key in it against the pin it joined with
+      (`Loopyard.Pin`) before it says anything (`pinned/2`). The runner shows
+      the certificate of this machine's key (`key:`,
+      `LoopyardRunner.MachineKey`), and the server looks that key up among
+      its machines. Nothing secret crosses.
+    * `relay:` `{host, port}`, the server's address at the relay: the same
+      link, keys and all, carried sealed. The runner names the link's
+      protocol in its TLS hello (ALPN), which is how the server's end of the
+      relay tells it from a browser; the relay reads nothing of it. The
+      server lets a machine in this way only while its remote access is paid
+      for, and says so when it does not (`:needs_remote_access`).
+
+  A runner that has both prefers the machine link: it dials that first, falls
+  back to the relay when it cannot reach it for 15 seconds, and while on
+  the relay tries the machine link again every minute beside the link
+  it has, moving over only once the direct one is up, so a laptop that comes
+  home is linked directly again without a gap. The server tells the runner
+  where its relay is as it attaches (`{:relay_at, address}`,
+  `LoopyardRunner.RelayAt`), so a runner that joined at home finds it away.
 
   Over Tether, what arrives is checked by `LoopyardRunner.Link.Handler`
-  against `Loopyard.Wire.Shapes`, and Tether keeps the link up (heartbeats,
-  reconnects); this module only acts on what arrives.
+  against `Loopyard.Wire.Shapes`, and Tether keeps each connection up
+  (heartbeats, reconnects); this module chooses the way and acts on what
+  arrives.
 
   While the link is down nothing is queued here: every process keeps its own
   unacknowledged output, and the mothership asks each one to resume once the
@@ -37,16 +49,16 @@ defmodule LoopyardRunner.Link do
   alias Loopyard.Wire
   alias Loopyard.Wire.Shapes
   alias LoopyardRunner.Link.Handler
-  alias LoopyardRunner.{Files, OS, Peek, Ports, Proc, Procs}
+  alias LoopyardRunner.{Files, OS, Peek, Ports, Proc, Procs, RelayAt}
 
-  @ping_ms 15_000
-  # Nothing heard for this long (pongs included) means the link is dead even
-  # if the socket has not noticed, as after a laptop sleeps.
-  @silence_ms 50_000
   @backoff_min 500
   @backoff_max 10_000
-  # A link that has held this long is taken to be a good one.
-  @steady_ms 10_000
+  # How long the machine link has to come up before the relay is tried.
+  @direct_ms 15_000
+  # How often the machine link is tried again while on the relay.
+  @return_ms 60_000
+  # How often the way is looked at.
+  @tick_ms 1_000
 
   def start_link(opts) do
     {name, opts} = Keyword.pop(opts, :name, __MODULE__)
@@ -59,77 +71,106 @@ defmodule LoopyardRunner.Link do
   @doc "Whether the link is up."
   def up?(server \\ __MODULE__), do: GenServer.call(server, :up?)
 
+  @doc "How it is linked now: `:local`, `:direct`, `:relayed`, or nil while it is not."
+  def way(server \\ __MODULE__), do: GenServer.call(server, :way)
+
   # --- server ---
 
   @impl true
   def init(opts) do
     state = %{
-      uri: URI.parse(Keyword.fetch!(opts, :url)),
+      url: Keyword.fetch!(opts, :url),
       token: Keyword.get(opts, :token),
       key: Keyword.get(opts, :key),
       pin: Keyword.get(opts, :pin),
       machine: Keyword.fetch!(opts, :machine),
       socket: Keyword.get(opts, :socket),
       link: Keyword.get(opts, :link),
-      # Which of the three ways it dials (see the moduledoc).
-      over:
-        cond do
-          Keyword.get(opts, :link) -> :tls
-          Keyword.get(opts, :socket) -> :local
-          true -> :websocket
-        end,
+      relay: Keyword.get(opts, :relay),
+      # How long the machine link has, and how often it is tried again from
+      # the relay (`@direct_ms`, `@return_ms`; shorter in tests).
+      direct_ms: Keyword.get(opts, :direct_ms, @direct_ms),
+      return_ms: Keyword.get(opts, :return_ms, @return_ms),
       # Whether it has started bringing itself up to the server's version.
       updating: false,
       # This start of the runner, as the server tells runs apart.
       run: 12 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false),
+      # The connection it keeps, which way it goes, and its
+      # `Tether.watch/1` (its messages carry it).
       peer: nil,
-      # The `Tether.watch/1` of `peer`: its messages carry this.
+      on: nil,
       watch: nil,
       up: false,
-      facts: facts(Keyword.get(opts, :link)),
-      conn: nil,
-      ref: nil,
-      ws: nil,
-      status: nil,
-      headers: [],
-      heard_at: now(),
-      up_at: nil,
-      # The last reason given for not reaching the mothership, so that an
-      # outage is one line in the log, not one every few seconds.
-      said: nil,
-      backoff: @backoff_min
+      # Since when it has been dialling the way it is on without being up.
+      since: now(),
+      # A dial of the machine link while on the relay: `{peer, watch, since}`.
+      trial: nil,
+      next_trial: now() + Keyword.get(opts, :return_ms, @return_ms),
+      # Not before then is the relay dialled again (the server said no).
+      relay_again: 0,
+      # Turned away through the relay, and not let in since: dialling it
+      # again is not news until the server lets it in.
+      turned_away: false,
+      facts: facts(),
+      # What was said about not reaching the mothership since it was last
+      # up, so an outage is a line or two in the log, not one every second.
+      said: MapSet.new()
     }
 
     send(self(), :connect)
-    Process.send_after(self(), :ping, @ping_ms)
+    Process.send_after(self(), :tick, @tick_ms)
     {:ok, state}
   end
 
   @impl true
-  def handle_call(:up?, _from, state), do: {:reply, state.ws != nil or state.up, state}
+  def handle_call(:up?, _from, state), do: {:reply, state.up, state}
+  def handle_call(:way, _from, state), do: {:reply, state.up && state.on, state}
 
   @doc false
   # What arrived over Tether, from `LoopyardRunner.Link.Handler`.
-  def arrived(term, _peer), do: GenServer.cast(__MODULE__, {:arrived, term})
+  def arrived(term, peer), do: GenServer.cast(peer.assigns[:link] || __MODULE__, {:arrived, term})
 
   @impl true
   def handle_cast({:push, term}, state), do: {:noreply, send_term(state, term)}
   def handle_cast({:arrived, term}, state), do: {:noreply, act(term, state)}
 
   @impl true
-  def handle_info(:connect, %{over: over, peer: nil} = state) when over in [:tls, :local],
-    do: {:noreply, dial(state)}
+  def handle_info(:connect, %{peer: nil} = state) do
+    cond do
+      state.socket -> {:noreply, dial(state, :local)}
+      state.link -> {:noreply, dial(state, :direct)}
+      true -> {:noreply, dial(state, :relayed)}
+    end
+  end
 
-  def handle_info(:connect, %{over: over} = state) when over in [:tls, :local],
-    do: {:noreply, state}
+  def handle_info(:connect, state), do: {:noreply, state}
+
+  def handle_info(:tick, state) do
+    Process.send_after(self(), :tick, @tick_ms)
+
+    {:noreply,
+     state
+     |> fall_back()
+     |> try_direct()
+     |> end_trial()
+     |> relay_again()}
+  end
 
   def handle_info({:tether, ref, :up}, %{watch: ref} = state),
-    do: {:noreply, attached(%{state | up: true}, where(state))}
+    do: {:noreply, attached(%{state | up: true})}
+
+  # The machine link came up while on the relay: it is the link from now.
+  def handle_info({:tether, ref, :up}, %{trial: {peer, ref, _since}} = state) do
+    Logger.info("runner: #{where(state.link)} answers directly again; leaving the relay")
+    if state.up, do: Ports.link_down()
+    state = stop(state)
+    {:noreply, attached(%{state | peer: peer, watch: ref, on: :direct, up: true, trial: nil})}
+  end
 
   def handle_info({:tether, ref, :down}, %{watch: ref, up: true} = state) do
     Logger.warning("runner: link down (the connection closed); processes keep running")
     Ports.link_down()
-    {:noreply, %{state | up: false}}
+    {:noreply, %{state | up: false, since: now()}}
   end
 
   # Another client came in as this machine, and Tether gave it this
@@ -150,24 +191,19 @@ defmodule LoopyardRunner.Link do
 
   # The replaced connection is kept until now, so what it says of itself
   # (`Tether.info/1`) is true while this waits.
-  def handle_info({:redial, peer}, %{peer: peer} = state) do
-    Tether.unwatch(state.watch)
-    Process.unlink(peer)
-    Process.exit(peer, :shutdown)
-    {:noreply, dial(%{state | peer: nil, watch: nil}, rejoin: true)}
-  end
+  def handle_info({:redial, peer}, %{peer: peer} = state),
+    do: {:noreply, state |> stop() |> dial(state.on, rejoin: true)}
 
   def handle_info({:redial, _peer}, state), do: {:noreply, state}
 
-  # What answered at the machine link did not show the server's key
-  # (`pinned/2`); said once, not at every dial.
+  # What answered at an address did not show the server's key (`pinned/2`).
   def handle_info({:not_the_server, where}, state) do
-    why =
-      "what answered at #{where} did not prove it holds the key this runner joined " <>
-        "(#{state.pin}); nothing was sent to it"
-
-    if why != state.said, do: Logger.warning("runner: cannot reach the mothership: #{why}")
-    {:noreply, %{state | said: why}}
+    {:noreply,
+     say(
+       state,
+       "what answered at #{where} did not prove it holds the key this runner joined " <>
+         "(#{state.pin}); nothing was sent to it"
+     )}
   end
 
   # The server's build is in place of this one's: stop, for it to start.
@@ -191,76 +227,121 @@ defmodule LoopyardRunner.Link do
     {:noreply, %{state | updating: :failed}}
   end
 
-  def handle_info(:connect, %{conn: nil} = state), do: {:noreply, connect(state)}
-  def handle_info(:connect, state), do: {:noreply, state}
+  def handle_info(_message, state), do: {:noreply, state}
 
-  def handle_info(:ping, state) do
-    Process.send_after(self(), :ping, @ping_ms)
+  # --- choosing the way ---
 
-    cond do
-      state.ws == nil -> {:noreply, state}
-      now() - state.heard_at > @silence_ms -> {:noreply, drop(state, "the mothership went quiet")}
-      true -> {:noreply, send_frame(state, :ping)}
+  # The machine link has not come up for long enough: the relay, if there
+  # is one.
+  defp fall_back(%{on: :direct, up: false, relay: relay} = state) when relay != nil do
+    if now() - state.since > state.direct_ms do
+      Logger.warning(
+        "runner: cannot reach #{where(state.link)} directly; linking through the relay at " <>
+          where(relay)
+      )
+
+      state |> stop() |> dial(:relayed)
+    else
+      state
     end
   end
 
-  def handle_info(_message, %{conn: nil} = state), do: {:noreply, state}
+  defp fall_back(state), do: state
 
-  def handle_info(message, state) do
-    case Mint.WebSocket.stream(state.conn, message) do
-      {:ok, conn, responses} ->
-        {:noreply, Enum.reduce(responses, %{state | conn: conn}, &response/2)}
-
-      {:error, conn, reason, _responses} ->
-        {:noreply, drop(%{state | conn: conn}, Exception.message(reason))}
-
-      :unknown ->
-        {:noreply, state}
+  # On the relay, the machine link is dialled now and then beside it.
+  defp try_direct(%{on: :relayed, link: link, trial: nil} = state) when link != nil do
+    if now() >= state.next_trial do
+      {:ok, peer} = connect(state, :direct, [])
+      %{state | trial: {peer, Tether.watch(peer), now()}, next_trial: now() + state.return_ms}
+    else
+      state
     end
   end
 
-  # --- connecting ---
+  defp try_direct(state), do: state
+
+  defp end_trial(%{trial: {peer, ref, since}} = state) do
+    if now() - since > state.direct_ms do
+      Tether.unwatch(ref)
+      quit(peer)
+      %{state | trial: nil}
+    else
+      state
+    end
+  end
+
+  defp end_trial(state), do: state
+
+  defp relay_again(%{on: :relayed, peer: nil, relay: relay} = state) when relay != nil do
+    if now() >= state.relay_again, do: dial(state, :relayed), else: state
+  end
+
+  defp relay_again(state), do: state
 
   # Tether dials, and dials again whenever the link drops; this hears
-  # about it through `watch`.
-  # `rejoin:` after this runner was replaced: the server lets it in only
-  # once the other has gone, and Tether keeps asking until then.
-  defp dial(state, opts \\ []) do
+  # about it through `watch`. `rejoin:` after this runner was replaced: the
+  # server lets it in only once the other has gone, and Tether keeps asking
+  # until then.
+  defp dial(state, way, opts \\ []) do
+    {:ok, peer} = connect(state, way, opts)
+    %{state | peer: peer, on: way, watch: Tether.watch(peer), up: false, since: now()}
+  end
+
+  defp connect(state, way, opts) do
     hello = %{machine: state.machine, run: state.run}
     hello = if opts[:rejoin], do: Map.put(hello, :rejoin, true), else: hello
 
-    {:ok, peer} =
-      Tether.connect(
-        transport(state) ++
-          [
-            protocol: Shapes.protocol(),
-            versions: Shapes.versions(),
-            handler: Handler,
-            hello: hello,
-            max_frame_bytes: Shapes.max_frame_bytes(),
-            max_casts: 50_000,
-            backoff_ms: {@backoff_min, @backoff_max}
-          ]
-      )
-
-    %{state | peer: peer, watch: Tether.watch(peer)}
+    Tether.connect(
+      transport(state, way) ++
+        [
+          protocol: Shapes.protocol(),
+          versions: Shapes.versions(),
+          handler: Handler,
+          hello: hello,
+          assigns: %{link: self()},
+          max_frame_bytes: Shapes.max_frame_bytes(),
+          max_casts: 50_000,
+          backoff_ms: {@backoff_min, @backoff_max}
+        ]
+    )
   end
 
-  defp transport(%{over: :local} = state),
+  # The connection it keeps is let go (a way given up, or replaced).
+  defp stop(%{peer: nil} = state), do: state
+
+  defp stop(state) do
+    Tether.unwatch(state.watch)
+    quit(state.peer)
+    %{state | peer: nil, watch: nil, up: false}
+  end
+
+  defp quit(peer) do
+    Process.unlink(peer)
+    Process.exit(peer, :shutdown)
+  end
+
+  defp transport(state, :local),
     do: [transport: :local, path: state.socket, secret: state.token]
 
   # TLS 1.3, Tether's default link. Neither end is known by who signed its
   # certificate, so Tether is told `anyone: true`: the checks it cannot see
   # are this runner's of the server's key (`pinned/2`, before its hello
   # goes) and the server's of this machine's (`Loopyard.RunnerLink`).
-  defp transport(%{over: :tls, link: {host, port}} = state) do
+  defp transport(state, :direct), do: tls(state, state.link, [])
+
+  # Through the relay, the hello names the protocol, for the server's end
+  # of the relay to hand it to the machine link.
+  defp transport(state, :relayed),
+    do: tls(state, state.relay, alpn_advertised_protocols: [Shapes.protocol()])
+
+  defp tls(state, {host, port} = address, socket) do
     [
       transport: :tls,
       host: host,
       port: port,
       anyone: true,
-      socket: [certs_keys: LoopyardRunner.MachineKey.certs_keys(state.key)],
-      authenticate: pinned(state.pin, {self(), "#{host}:#{port}"})
+      socket: [certs_keys: LoopyardRunner.MachineKey.certs_keys(state.key)] ++ socket,
+      authenticate: pinned(state.pin, {self(), where(address)})
     ]
   end
 
@@ -280,89 +361,49 @@ defmodule LoopyardRunner.Link do
     end
   end
 
-  defp where(%{over: :tls, link: {host, port}}), do: "#{host}:#{port}"
-  defp where(%{socket: socket}), do: socket
+  defp where({host, port}), do: RelayAt.text({host, port})
+  defp where(path) when is_binary(path), do: path
 
-  defp connect(state) do
-    %URI{host: host, port: port, scheme: scheme, path: path} = state.uri
-    {http, ws} = if scheme in ["https", "wss"], do: {:https, :wss}, else: {:http, :ws}
-    path = String.trim_trailing(path || "", "/") <> "/runner/websocket"
-    headers = [{"x-loopyard-token", state.token}, {"x-loopyard-machine", state.machine}]
-
-    with {:ok, conn} <-
-           Mint.HTTP.connect(http, host, port,
-             protocols: [:http1],
-             transport_opts: transport(http, state.pin)
-           ),
-         :ok <- proven(conn, http, state.pin),
-         {:ok, conn, ref} <- Mint.WebSocket.upgrade(ws, conn, path, headers) do
-      %{state | conn: conn, ref: ref, ws: nil, status: nil, headers: [], heard_at: now()}
+  # Said once since the link was last up.
+  defp say(state, why) do
+    if MapSet.member?(state.said, why) do
+      state
     else
-      {:error, reason} -> retry(state, reason)
-      {:error, conn, reason} -> retry(%{state | conn: conn}, reason)
+      Logger.warning("runner: cannot reach the mothership: #{why}")
+      %{state | said: MapSet.put(state.said, why)}
     end
   end
 
-  # A server held to a pin has a certificate nobody signed, so the ordinary
-  # check (who signed it, for which name) is off and the key is checked
-  # instead, in `proven/3`. Without a pin, https is checked the ordinary way:
-  # a proxy in front with a certificate from a public authority.
-  defp transport(:https, pin) when is_binary(pin),
-    do: [timeout: 10_000, verify: :verify_none, log_level: :error]
+  # Asking through the relay again after being turned away: the server's
+  # answer says whether it is in (`{:relay_at, _}` when let in), so the log
+  # has the refusal once, not a line for every try.
+  defp attached(%{on: :relayed, turned_away: true} = state), do: hello(state)
 
-  defp transport(_scheme, _pin), do: [timeout: 10_000]
-
-  # The handshake proved the server holds the key of the certificate it
-  # showed; this checks that key is the one this runner joined. Before any
-  # request, so the token is not sent to anything else.
-  defp proven(conn, :https, pin) when is_binary(pin) do
-    with {:ok, der} <- conn |> Mint.HTTP.get_socket() |> :ssl.peercert(),
-         true <- Loopyard.Pin.matches?(der, pin) do
-      :ok
-    else
-      _ ->
-        {:error, conn,
-         "the server there did not prove it holds the key this runner joined (#{pin}); " <>
-           "nothing was sent to it"}
-    end
+  defp attached(state) do
+    say_attached(state)
+    hello(%{state | said: MapSet.new(), turned_away: false})
   end
 
-  defp proven(_conn, _scheme, _pin), do: :ok
+  defp say_attached(state) do
+    via =
+      case state.on do
+        :local -> state.socket
+        :direct -> where(state.link) <> ", directly"
+        :relayed -> where(state.relay) <> ", through the relay"
+      end
 
-  defp response(_response, %{conn: nil} = state), do: state
-  defp response({:status, ref, status}, %{ref: ref} = state), do: %{state | status: status}
-  defp response({:headers, ref, headers}, %{ref: ref} = state), do: %{state | headers: headers}
-
-  defp response({:done, ref}, %{ref: ref, ws: nil} = state) do
-    case Mint.WebSocket.new(state.conn, ref, state.status, state.headers) do
-      {:ok, conn, ws} ->
-        attached(%{state | conn: conn, ws: ws}, "#{state.uri.host}:#{state.uri.port}")
-
-      {:error, conn, _reason} ->
-        retry(%{state | conn: conn}, refused(state.status))
-    end
-  end
-
-  defp response({:data, ref, data}, %{ref: ref, ws: ws} = state) when ws != nil do
-    case Mint.WebSocket.decode(ws, data) do
-      {:ok, ws, frames} -> Enum.reduce(frames, %{state | ws: ws, heard_at: now()}, &frame/2)
-      {:error, ws, reason} -> drop(%{state | ws: ws}, inspect(reason))
-    end
-  end
-
-  defp response(_other, state), do: state
-
-  defp attached(state, where) do
     Logger.info(
-      "runner: attached to #{where} as #{state.machine}" <>
+      "runner: attached to #{via} as #{state.machine}" <>
         if(roots = LoopyardRunner.roots(),
           do: "; agents may be started in #{Enum.join(roots, ", ")}",
           else: ""
         )
     )
+  end
 
-    %{state | heard_at: now(), up_at: now(), said: nil}
-    |> send_term({:hello, state.machine, Wire.version(), Procs.rows(), state.facts})
+  defp hello(state) do
+    state
+    |> send_term({:hello, state.machine, Wire.version(), Procs.rows(), facts(state)})
     # The ports open now, for a mothership that has just started or that
     # missed what was said while the link was down.
     |> send_term({:ports, Ports.rows()})
@@ -371,24 +412,7 @@ defmodule LoopyardRunner.Link do
     |> then(&Enum.reduce(Ports.proposals(), &1, fn p, st -> send_term(st, p) end))
   end
 
-  defp refused(401), do: "the mothership refused this runner's join token"
-  defp refused(403), do: "the mothership refused this runner's join token"
-  defp refused(status), do: "the mothership answered #{inspect(status)} instead of a WebSocket"
-
-  # --- frames in ---
-
-  defp frame(_frame, %{ws: nil} = state), do: state
-
-  defp frame({:binary, bin}, state) do
-    case Wire.decode_from_mothership(bin) do
-      {:ok, term} -> act(term, state)
-      :error -> state
-    end
-  end
-
-  defp frame({:ping, data}, state), do: send_frame(state, {:pong, data})
-  defp frame({:close, _code, _reason}, state), do: drop(state, "the mothership closed the link")
-  defp frame(_other, state), do: state
+  # --- what arrives ---
 
   defp act({:start, id, spec}, state), do: send_term(state, Procs.start(id, spec))
   defp act({:input, id, n, data}, state), do: gone(Proc.input(id, n, data), id, state)
@@ -423,32 +447,75 @@ defmodule LoopyardRunner.Link do
   # One on another machine takes the server's build and starts again
   # (`LoopyardRunner.Update`), once; the server replaces the one on its own
   # machine itself.
-  defp act({:unwelcome, wire}, %{over: over, updating: false} = state) when over != :local do
+  defp act({:unwelcome, wire}, %{on: on, updating: false} = state) when on != :local do
     Logger.warning(
       "runner: turned away: this runner speaks version #{Wire.version()} and the mothership " <>
         "speaks #{wire}; fetching the server's build"
     )
 
     link = self()
-    url = URI.to_string(state.uri)
+    url = fetch_from(state)
     exe = System.get_env("LOOPYARD_EXE")
 
     Task.start(fn ->
       send(link, {:updated, LoopyardRunner.Update.replace(exe, url, state.pin)})
     end)
 
-    %{state | updating: true, said: nil, backoff: @backoff_max, up_at: nil}
+    %{state | updating: true}
   end
 
   # Otherwise it keeps asking, slowly: the mothership may be the one that
   # changes.
   defp act({:unwelcome, wire}, state) do
-    why =
-      "this runner speaks version #{Wire.version()} and the mothership speaks #{wire}. " <>
-        "Put the mothership's loopyard file on this machine and start the runner again"
+    Logger.warning(
+      "runner: turned away: this runner speaks version #{Wire.version()} and the " <>
+        "mothership speaks #{wire}. Put the mothership's loopyard file on this machine and " <>
+        "start the runner again"
+    )
 
-    if why != state.said, do: Logger.warning("runner: turned away: #{why}")
-    %{state | said: why, backoff: @backoff_max, up_at: nil}
+    state
+  end
+
+  # Turned away through the relay (its remote access is not paid for):
+  # said once, and the relay is left alone for a while rather than asked
+  # every few seconds. The machine link goes on being tried.
+  defp act({:refused, :needs_remote_access}, %{on: :relayed} = state) do
+    if state.up, do: Ports.link_down()
+
+    state
+    |> say(
+      "the server turned this machine away through the relay: linking through the relay " <>
+        "needs its remote access, which is not paid for. On its own network it links " <>
+        "directly, for free; trying both again every minute"
+    )
+    |> stop()
+    |> Map.merge(%{relay_again: now() + state.return_ms, turned_away: true})
+  end
+
+  defp act({:refused, _reason}, state), do: state
+
+  # Where the server is through the relay now, kept for the next start too.
+  defp act({:relay_at, text}, state) do
+    state =
+      if state.turned_away do
+        say_attached(state)
+        %{state | said: MapSet.new(), turned_away: false}
+      else
+        state
+      end
+
+    relay =
+      case text && LoopyardRunner.CLI.address(text) do
+        {:ok, address} -> address
+        _ -> nil
+      end
+
+    if relay != state.relay do
+      RelayAt.keep(relay && RelayAt.text(relay))
+      Logger.info("runner: the server is reached through the relay at #{text || "nowhere now"}")
+    end
+
+    %{state | relay: relay}
   end
 
   defp act({:port_ready, id, port, urls}, state) do
@@ -502,7 +569,7 @@ defmodule LoopyardRunner.Link do
     state
   end
 
-  defp send_term(state, term), do: send_frame(state, {:binary, Wire.encode(term)})
+  defp send_term(state, _term), do: state
 
   # A line the link would not take is replaced by the marker a process uses
   # for one too long to keep, so the gap is said, not silent.
@@ -513,52 +580,10 @@ defmodule LoopyardRunner.Link do
 
   defp instead(_state, _term), do: :ok
 
-  defp send_frame(%{ws: nil} = state, _frame), do: state
-
-  defp send_frame(state, frame) do
-    with {:ok, ws, data} <- Mint.WebSocket.encode(state.ws, frame),
-         {:ok, conn} <- Mint.WebSocket.stream_request_body(state.conn, state.ref, data) do
-      %{state | ws: ws, conn: conn}
-    else
-      {:error, %Mint.WebSocket{} = ws, reason} -> drop(%{state | ws: ws}, inspect(reason))
-      {:error, conn, reason} -> drop(%{state | conn: conn}, inspect(reason))
-    end
-  end
-
-  # --- going down ---
-
-  # A link that held for a while is made again at once. One that keeps being
-  # closed as soon as it is made (something else is attached as this machine)
-  # is tried less and less often.
-  defp drop(state, why) do
-    Logger.warning("runner: link down (#{why}); processes keep running")
-    Ports.link_down()
-    steady? = state.up_at != nil and now() - state.up_at > @steady_ms
-    retry(%{state | up_at: nil, backoff: if(steady?, do: @backoff_min, else: state.backoff)}, nil)
-  end
-
-  defp retry(state, reason) do
-    why = reason && describe(reason)
-
-    if why && why != state.said,
-      do: Logger.warning("runner: cannot reach the mothership: #{why}; trying until it answers")
-
-    if state.conn, do: Mint.HTTP.close(state.conn)
-    Process.send_after(self(), :connect, state.backoff)
-
-    %{
-      state
-      | conn: nil,
-        ref: nil,
-        ws: nil,
-        said: why || state.said,
-        backoff: min(state.backoff * 2, @backoff_max)
-    }
-  end
-
-  defp describe(reason) when is_binary(reason), do: reason
-  defp describe(reason) when is_exception(reason), do: Exception.message(reason)
-  defp describe(reason), do: inspect(reason)
+  # The server's build is fetched the way the runner reaches it now: at the
+  # relay through the relay, otherwise at the address it was given.
+  defp fetch_from(%{on: :relayed, relay: relay}), do: "https://" <> where(relay)
+  defp fetch_from(state), do: state.url
 
   # What the runner says about itself in `hello`. The folders it may start
   # processes in ride along as "roots", so the vocabulary is unchanged and an
@@ -571,18 +596,25 @@ defmodule LoopyardRunner.Link do
   #
   # "files" is the folder it keeps attached files in (`LoopyardRunner.Files`).
   #
-  # "link" is the address of the server's machine link it dials, and
-  # "address" this machine's own on the network it dials over, for the
-  # server's page to say how the machine is linked.
-  defp facts(link) do
+  # "link" is the address of the server's machine link it dials directly,
+  # and "address" this machine's own on the network it dials over, for the
+  # server's page to say how the machine is linked; neither through the
+  # relay, where they say nothing true.
+  defp facts do
     OS.facts()
-    |> put_fact("link", with({host, port} <- link, do: "#{host}:#{port}"))
-    |> put_fact("address", with({host, _port} <- link, do: OS.address_towards(host)))
     |> put_fact("roots", LoopyardRunner.roots())
     |> put_fact("mcp", LoopyardRunner.mcp())
     |> put_fact("acp", LoopyardRunner.acp())
     |> put_fact("files", Files.dir())
   end
+
+  defp facts(%{on: :direct, link: {host, _port} = link} = state) do
+    state.facts
+    |> put_fact("link", where(link))
+    |> put_fact("address", OS.address_towards(host))
+  end
+
+  defp facts(state), do: state.facts
 
   defp put_fact(facts, _key, nil), do: facts
   defp put_fact(facts, key, value), do: Map.put(facts, key, value)

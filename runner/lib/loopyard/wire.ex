@@ -2,11 +2,10 @@ defmodule Loopyard.Wire do
   @moduledoc """
   Everything a mothership and a runner say to each other.
 
-  Messages are plain Elixir terms, one per WebSocket frame, serialized with
-  Erlang's external term format. The runner on Loopyard's own machine
-  carries the same terms over a Unix socket with Tether instead
-  (`Loopyard.Wire.Shapes`, which bounds each of them). This module is the whole vocabulary: a term
-  that is not listed here is refused on decode, so neither side can be made to
+  Messages are plain Elixir terms, each a Tether message, over whichever
+  link a runner came by (`Loopyard.RunnerLink`). This module is the whole
+  vocabulary; `Loopyard.Wire.Shapes` bounds every field, and each side's
+  handler takes only what is listed here, so neither side can be made to
   act on a shape it does not know.
 
   Mothership to runner:
@@ -43,6 +42,14 @@ defmodule Loopyard.Wire do
       that owner's files
     * `{:proposed, proc, ref, {:ok | :error, text}}` — the answer to that
       process's `propose`: words for the Claude that asked
+    * `{:refused, :needs_remote_access}` — said instead of anything else to
+      a runner that came through the relay while this server's remote
+      access is not paid for, just before the link is closed; it links
+      directly, for free
+    * `{:relay_at, address}` — where this server is reached through the
+      relay (`"host:port"`), for the runner to fall back to when it cannot
+      reach it directly; nil when it uses no relay. Said to a runner on
+      another machine as it attaches, and again whenever it changes
 
   Runner to mothership:
 
@@ -84,8 +91,8 @@ defmodule Loopyard.Wire do
   not in its vocabulary), so it keeps working and its processes simply have
   no ports.
 
-  The file messages were added the same way, and so were `propose` and
-  `proposed`. A runner that keeps files says
+  The file messages were added the same way, and so were `propose`,
+  `proposed`, `relay_at` and `refused`. A runner that keeps files says
   where in its facts ("files"), and the mothership sends none to a runner
   that does not.
 
@@ -95,162 +102,6 @@ defmodule Loopyard.Wire do
 
   @version 3
 
-  @type proc :: String.t()
-  @type spec :: %{
-          cmd: String.t(),
-          args: [String.t()],
-          cwd: String.t(),
-          env: %{String.t() => String.t()}
-        }
-
   @doc "The vocabulary version; a runner reports it in `hello`."
   def version, do: @version
-
-  @doc "Serialize a message."
-  @spec encode(term()) :: binary()
-  def encode(term), do: :erlang.term_to_binary(term)
-
-  @doc "Decode a frame a RUNNER sent. Unknown shapes are `:error`."
-  @spec decode_from_runner(binary()) :: {:ok, term()} | :error
-  def decode_from_runner(bin), do: decode(bin, &from_runner?/1)
-
-  @doc "Decode a frame the MOTHERSHIP sent. Unknown shapes are `:error`."
-  @spec decode_from_mothership(binary()) :: {:ok, term()} | :error
-  def decode_from_mothership(bin), do: decode(bin, &from_mothership?/1)
-
-  defp decode(bin, valid?) when is_binary(bin) do
-    term = :erlang.binary_to_term(bin, [:safe])
-    if valid?.(term), do: {:ok, term}, else: :error
-  rescue
-    ArgumentError -> :error
-  end
-
-  defp decode(_bin, _valid?), do: :error
-
-  @doc false
-  def from_mothership?({:start, proc, %{cmd: cmd, args: args, cwd: cwd, env: env}})
-      when is_binary(proc) and is_binary(cmd) and is_list(args) and is_binary(cwd) and is_map(env),
-      do:
-        Enum.all?(args, &is_binary/1) and
-          Enum.all?(env, fn {k, v} -> is_binary(k) and is_binary(v) end)
-
-  def from_mothership?({:input, proc, n, data})
-      when is_binary(proc) and is_integer(n) and n > 0 and is_binary(data),
-      do: true
-
-  def from_mothership?({:stop, proc}) when is_binary(proc), do: true
-  def from_mothership?({:ack, proc, seq}) when is_binary(proc) and is_integer(seq), do: true
-  def from_mothership?({:resume, proc, seq}) when is_binary(proc) and is_integer(seq), do: true
-
-  def from_mothership?({:peek, proc, ref, path})
-      when is_binary(proc) and is_binary(ref) and is_binary(path) and byte_size(path) <= 1024,
-      do: true
-
-  def from_mothership?({:unwelcome, wire}) when is_integer(wire), do: true
-
-  def from_mothership?({:port_ready, proc, port, urls})
-      when is_binary(proc) and is_integer(port) and is_list(urls),
-      do: Enum.all?(urls, &is_binary/1)
-
-  def from_mothership?({:port_refused, proc, port, reason})
-      when is_binary(proc) and is_integer(port) and is_binary(reason),
-      do: true
-
-  def from_mothership?({:tcp_open, conn, proc, port})
-      when is_integer(conn) and is_binary(proc) and is_integer(port),
-      do: true
-
-  def from_mothership?({:files, owner}) when is_binary(owner), do: true
-
-  def from_mothership?({:file, owner, name, bytes})
-      when is_binary(owner) and is_binary(name) and is_binary(bytes) and
-             byte_size(bytes) <= 41_943_040,
-      do: true
-
-  def from_mothership?({:unfile, owner, name})
-      when is_binary(owner) and (is_binary(name) or is_nil(name)),
-      do: true
-
-  def from_mothership?({:proposed, proc, ref, {kind, text}})
-      when is_binary(proc) and is_binary(ref) and kind in [:ok, :error] and is_binary(text),
-      do: true
-
-  def from_mothership?(term), do: tunnel?(term)
-
-  @doc false
-  def from_runner?({:hello, machine, wire, procs, facts})
-      when is_binary(machine) and is_integer(wire) and is_list(procs) and is_map(facts),
-      do: Enum.all?(procs, &proc_row?/1) and plain?(facts)
-
-  def from_runner?({:started, proc, os_pid}) when is_binary(proc) and is_integer(os_pid), do: true
-
-  def from_runner?({:start_failed, proc, reason}) when is_binary(proc) and is_binary(reason),
-    do: true
-
-  def from_runner?({:output, proc, seq, line})
-      when is_binary(proc) and is_integer(seq) and is_binary(line),
-      do: true
-
-  def from_runner?({:taken, proc, n}) when is_binary(proc) and is_integer(n) and n >= 0, do: true
-
-  def from_runner?({:exited, proc, seq, status, tail})
-      when is_binary(proc) and is_integer(seq) and is_integer(status) and is_binary(tail),
-      do: true
-
-  def from_runner?({:gone, proc}) when is_binary(proc), do: true
-
-  def from_runner?({:peeked, proc, ref, tail})
-      when is_binary(proc) and is_binary(ref) and (is_binary(tail) or is_nil(tail)),
-      do: true
-
-  def from_runner?({:vitals, report}) when is_map(report), do: plain?(report)
-
-  def from_runner?({:ports, rows}) when is_list(rows),
-    do: Enum.all?(rows, &port_row?/1)
-
-  def from_runner?({:port_opened, proc, port, info}), do: port_row?({proc, port, info})
-
-  def from_runner?({:port_closed, proc, port}) when is_binary(proc) and is_integer(port),
-    do: true
-
-  def from_runner?({:propose, proc, ref, request})
-      when is_binary(proc) and is_binary(ref) and is_map(request),
-      do: plain?(request)
-
-  def from_runner?(term), do: tunnel?(term)
-
-  # A connection carried over the link, the same both ways. A piece is at most
-  # what one end reads at a time, with room to spare.
-  defp tunnel?({:tcp_data, conn, data})
-       when is_integer(conn) and is_binary(data) and byte_size(data) <= 1_048_576,
-       do: true
-
-  defp tunnel?({:tcp_ack, conn}) when is_integer(conn), do: true
-  defp tunnel?({:tcp_close, conn}) when is_integer(conn), do: true
-  defp tunnel?(_), do: false
-
-  defp port_row?({proc, port, info}) when is_binary(proc) and is_integer(port) and is_map(info),
-    do: plain?(info)
-
-  defp port_row?(_), do: false
-
-  defp proc_row?({proc, seq, os_pid})
-       when is_binary(proc) and is_integer(seq) and is_integer(os_pid),
-       do: true
-
-  defp proc_row?(_), do: false
-
-  # Facts and vitals are free-form but must be plain data with string keys: no
-  # pids, funs, references or ports can ride in from a runner, and no atoms
-  # beyond true/false/nil (decoding is `:safe`, so an unknown atom would refuse
-  # the whole frame).
-  defp plain?(term) when is_binary(term) or is_number(term) or is_boolean(term) or is_nil(term),
-    do: true
-
-  defp plain?(term) when is_list(term), do: Enum.all?(term, &plain?/1)
-
-  defp plain?(term) when is_map(term),
-    do: Enum.all?(term, fn {k, v} -> plain?(k) and plain?(v) end)
-
-  defp plain?(_), do: false
 end

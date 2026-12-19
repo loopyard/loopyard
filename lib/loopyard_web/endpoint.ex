@@ -22,19 +22,6 @@ defmodule LoopyardWeb.Endpoint do
       longpoll: [connect_info: info]
   end
 
-  # Where a runner dials in through the relay (`LoopyardWeb.RunnerSocket`),
-  # until relayed machine links are built (phase 2); every other runner is
-  # on Tether (`Loopyard.RunnerLink`). The join token rides in a header, and
-  # one frame may carry a whole screenshot, so frames are allowed to be large.
-  socket "/runner", LoopyardWeb.RunnerSocket,
-    websocket: [
-      connect_info: [:x_headers],
-      timeout: 60_000,
-      max_frame_size: 96_000_000,
-      compress: false
-    ],
-    longpoll: false
-
   # Every answer says it is a Loopyard's. The app asks an address before it
   # opens it, and opens only one that says so (or presents the key the app
   # keeps for it): another site typed by mistake is never shown in the app,

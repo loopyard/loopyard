@@ -24,23 +24,6 @@ defmodule Loopyard.ServerKeyTest do
     :ok
   end
 
-  defp tls_link(pin) do
-    {:ok, {machine, token}} = Machines.create("tls-#{System.unique_integer([:positive])}")
-    on_exit(fn -> Machines.remove(machine.id) end)
-
-    start_supervised!(
-      {LoopyardRunner.Link,
-       name: :tls_link,
-       url: "https://127.0.0.1:#{@tls_port}",
-       pin: pin,
-       token: token,
-       machine: machine.name},
-      id: :tls_link
-    )
-
-    machine
-  end
-
   test "the key is made once and its pin does not change" do
     pin = ServerKey.pin()
     assert {:ok, ^pin} = Pin.parse(pin)
@@ -62,18 +45,6 @@ defmodule Loopyard.ServerKeyTest do
     assert {:ok, ^good} = Pin.parse("  " <> good <> "\n")
   end
 
-  test "a runner holding the server's key attaches over TLS" do
-    machine = tls_link(ServerKey.pin())
-    eventually(fn -> Machines.attached?(machine.id) end, "the runner attaching over TLS")
-  end
-
-  test "a runner holding another key does not attach" do
-    machine = tls_link("sha256//" <> Base.encode64(:crypto.strong_rand_bytes(32)))
-    Process.sleep(1_500)
-    refute Machines.attached?(machine.id)
-    refute LoopyardRunner.Link.up?(:tls_link)
-  end
-
   @tag :curl
   test "the join line's curl accepts this server's key and refuses any other" do
     if System.find_executable("curl") == nil, do: flunk("curl is needed for this test")
@@ -91,7 +62,7 @@ defmodule Loopyard.ServerKeyTest do
     # The script carries the key on: to the program's download and the runner.
     assert script =~ "key='#{pin}'"
     assert script =~ ~s(curl -fsSLk --pinnedpubkey "$key" "$url/download/)
-    assert script =~ ~s(runner install --url "$url" --key "$key" --link "$link")
+    assert script =~ ~s(runner install --url "$url" --key "$key" --link '127.0.0.1:)
 
     other = "sha256//" <> Base.encode64(:crypto.strong_rand_bytes(32))
 
