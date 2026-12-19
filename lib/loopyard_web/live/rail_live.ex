@@ -28,6 +28,8 @@ defmodule LoopyardWeb.RailLive do
       # everyone signed in: nobody has to know where to look for it.
       Loopyard.subscribe(LoopyardWeb.Asking.topic())
       if me, do: Loopyard.subscribe(LoopyardWeb.Asking.topic(me))
+      # So is a machine asking to join, to the owners who can allow it.
+      Loopyard.Machines.subscribe()
     end
 
     {:ok,
@@ -54,9 +56,23 @@ defmodule LoopyardWeb.RailLive do
         []
       end
 
+    # Machines asking to join, for whoever can allow them: the owners.
+    machines =
+      if connected?(socket) and owner?(socket.assigns.me) do
+        for request <- Loopyard.Machines.requests() do
+          %{id: request.id, name: request.name, tail: Loopyard.Pin.tail(request.key)}
+        end
+      else
+        []
+      end
+
+    waiting = waiting ++ machines
     if waiting != [] and connected?(socket), do: Process.send_after(self(), :asking, 5_000)
     assign(socket, asking: waiting)
   end
+
+  defp owner?(nil), do: false
+  defp owner?(id), do: Loopyard.People.owner?(Loopyard.People.get(id))
 
   defp refresh(socket) do
     agents = Agents.list()
@@ -205,6 +221,12 @@ defmodule LoopyardWeb.RailLive do
 
   def handle_info({:asking, _digits, _info, _pid}, socket), do: {:noreply, asking(socket)}
   def handle_info(:asking, socket), do: {:noreply, asking(socket)}
+
+  def handle_info({:machines, event}, socket)
+      when is_tuple(event) and elem(event, 0) in [:asking, :answered],
+      do: {:noreply, asking(socket)}
+
+  def handle_info({:machines, _changed}, socket), do: {:noreply, socket}
   def handle_info({:asking_ready, _digits, _mark}, socket), do: {:noreply, socket}
   def handle_info({:DOWN, _ref, :process, _pid, _why}, socket), do: {:noreply, asking(socket)}
 

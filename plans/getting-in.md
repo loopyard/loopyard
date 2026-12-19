@@ -45,6 +45,7 @@ direct or through the relay, the six digits) is `plans/staying-connected.md`.
 | 5 | Someone else | People, Make an invitation link | Their name |
 | 6 | Owner, reach it from anywhere | Remote access, Turn on | Flow 2 |
 | 7 | The app at home, going anywhere | Nothing: the app finds the relay by itself | Nothing: its pass signs it in |
+| 8 | Another Mac, to run agents (a machine) | Machines, Add a machine | Allow, on Add a machine or wherever it is shown |
 
 Add a device is reached from Home, Settings, your own page under People,
 and Remote access. Nothing else adds a device. `/connect` redirects to it.
@@ -114,6 +115,45 @@ cannot tell whether the app is installed, so the page tries it as it opens
 or the app arriving at its link. Neither within three seconds, and it shows
 Get the app with the button to launch by hand.
 
+### 8. A machine (`/machines/new`)
+
+A machine is not a device: nobody signs in on it. It runs agents for this
+Loopyard with its accounts. It gets in the same way, though: by being
+allowed, with the same card and the same words.
+
+Nobody needs to know a word for the command: the page speaks of adding a
+Mac, the Mac asking to join, and Allow or Not mine, the same pair a device
+asking gets.
+
+1. Run this in Terminal on the Mac you are adding: "Show the command"
+   makes it (a tap, so a page merely opened mints nothing; one live
+   command per page, a new one cancels the page's last). Then the command,
+   Copy (and in the app, Share, for AirDrop or Messages), and one sentence
+   on how it gets there (Universal Clipboard between an iPhone and a Mac
+   with the same Apple Account). When it is fetched the step says
+   Loopyard is downloading on that Mac.
+2. Allow it here: the request arrives by itself as a card
+   (`Asking.cards/1`): "<Mac> is asking to join <Loopyard>", its model and
+   macOS, "Direct, from <address>" or "Through the relay", when, and the
+   end of its key as eight tiles (`Flow.key_tail/1`). Terminal on that Mac
+   prints the same ending. Allow (after a moment, as for a device) or Not
+   mine. Joined, the page says what to do next: Start an agent on <name>
+   (`/agents/new?machine=<id>`), Open <name>, Add another.
+
+The terminal says the same from the other side: curl's progress bar,
+installed, "Asking to join <Loopyard> as <name>. Allow it on a device
+where you are signed in to <Loopyard>", "This Mac's key ends  XXXXXXXX",
+and that it waits up to an hour and carries on by itself; then "Allowed.
+<name> is now a machine of <Loopyard>" with the next step, or "Not
+allowed. Nothing was added" / "Nobody allowed this Mac within the hour",
+each with the `rm -r` that removes what was installed.
+
+A machine asking is shown on Add a machine (the request of that page's
+command), on Machines above the list, at `/machines/asking`, on a machine's
+own page when its "Set up again" line asks, and at the top of the column
+on every owner's pages, as a device asking is. A member sees the card
+with "Waiting for an owner to allow it" and the owners' names.
+
 ## What can go wrong, and the way out
 
 | Where | What happened | What the screen offers |
@@ -135,6 +175,14 @@ Get the app with the button to launch by hand.
 | Remote access | Name taken or refused, wrong relay key | Turn off, turn on with another |
 | Remote access | Turning it off while it is on | Asked first: what is cut off, and that it can only go on again at the computer or on its network. Through the relay it is the device in hand that is cut off, and the word "disconnect" is typed. Keep it on is the filled button |
 | The app | The key at the address is not the one it knows | The app refuses and shows both endings (apps repo) |
+| The command, in Terminal | It was used, ran out or was mistyped | The server's own words: it works once, for an hour; show a new one on Add a machine |
+| The command, in Terminal | The key does not match (someone else answered) | curl's "public key does not match pinned public key"; nothing was sent |
+| The command, in Terminal | Run on a second Mac | "That command was already run on another Mac" |
+| Add a machine, Machines | Two machines asking at once | Both listed, and a warning to allow only the one whose ending Terminal shows |
+| Terminal | Not mine pressed | "Not allowed", nothing runs or asks, and what to remove |
+| Terminal | Nobody answered within the hour | It says so; show a new command to ask again |
+| Terminal | The server unreachable while it waits | Said once; it keeps trying until the request would have run out |
+| Add a machine, as a member | Only owners add or allow | The owners' names |
 
 ## The parts
 
@@ -145,7 +193,8 @@ Get the app with the button to launch by hand.
 | `Flow.handoff` | A link for another device: code for a camera, copy for a computer, open here |
 | `Flow.qr` | The code alone |
 | `Flow.problem` | Something that went wrong, with its way out |
-| `Asking.cards` | A device waiting: what it is, from where, its digits, Allow and Not mine |
+| `Asking.cards` | A device or a machine waiting: what it is, from where, its digits or key ending, Allow and Not mine |
+| `Flow.key_tail` | A key's last eight characters as tiles, to compare with Terminal |
 
 ## What the app's link carries
 

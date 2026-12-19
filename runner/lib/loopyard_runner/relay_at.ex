@@ -4,7 +4,7 @@ defmodule LoopyardRunner.RelayAt do
   runner's folder (`relay`, `"host:port"`): the way it falls back to when it
   cannot reach the server directly (`LoopyardRunner.Link`).
 
-  The join line gives it when the server has remote access on (`--relay`),
+  The command gives it when the server has remote access on (`--relay`),
   and the server says it again each time the runner attaches and whenever
   it changes (`{:relay_at, address}`), so a runner that joined before is
   told by itself. Whatever answers there is held to the server's key like

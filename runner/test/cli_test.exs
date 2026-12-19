@@ -14,13 +14,20 @@ defmodule LoopyardRunner.CLITest do
     assert opts[:home] == "/tmp/r"
   end
 
-  test "a machine that joined says the end of its key, as the server's page shows it" do
+  test "a machine asking to join says what it waits for, the end of its key, and what to do" do
     key = %{certificate: Tether.Authority.new("loopyard machine").certificate, key: nil}
     pin = LoopyardRunner.MachineKey.pin(key)
-    said = CLI.joined("Studio", key)
-    assert said =~ "Joined as Studio."
-    assert said =~ "…" <> Loopyard.Pin.tail(pin)
+    said = CLI.asking_words("studio", "Mac mini", key)
+    assert said =~ ~s(Asking to join studio as "Mac mini".)
+    assert said =~ "Allow it on a device where you are signed in to studio."
+    assert said =~ "This Mac's key ends  " <> Loopyard.Pin.tail(pin)
+    assert said =~ "carries on by itself"
     assert String.ends_with?(pin, Loopyard.Pin.tail(pin) <> "=")
+
+    assert CLI.allowed_words("Mac mini", "studio") =~ "Allowed. Mac mini is now a machine of studio."
+    assert CLI.allowed_words("Mac mini", "studio") =~ "Start an agent here"
+    assert CLI.refused_words("studio") =~ "Not allowed. Nothing was added to studio"
+    assert CLI.expired_words("studio") =~ "show a new command on studio's Add a machine page"
   end
 
   test "a refusal past the flags is one line; wrong flags come with the usage" do

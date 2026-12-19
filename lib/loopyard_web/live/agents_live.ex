@@ -53,6 +53,17 @@ defmodule LoopyardWeb.AgentsLive do
     form =
       if is_binary(params["folder"]), do: Map.put(form, "folder", params["folder"]), else: form
 
+    # "Start an agent here", from a machine's page: that machine, and a
+    # folder of its own, not the one typed for another.
+    form =
+      with id when is_binary(id) <- params["machine"],
+           true <- id != form["machine_id"],
+           true <- Enum.any?(socket.assigns.machines, &(&1.machine.id == id)) do
+        Map.merge(form, %{"machine_id" => id, "folder" => ""})
+      else
+        _ -> form
+      end
+
     # The plus beside a group's heading makes the agent in that group.
     form = if is_binary(params["group"]), do: Map.put(form, "group", params["group"]), else: form
 
@@ -83,9 +94,21 @@ defmodule LoopyardWeb.AgentsLive do
     roots = roots(form["machine_id"])
 
     form =
-      if String.trim(form["folder"] || "") == "" and local?(form, socket.assigns.machines),
-        do: Map.put(form, "folder", Folders.tilde(hd(roots || [home()])) <> "/"),
-        else: form
+      cond do
+        String.trim(form["folder"] || "") != "" ->
+          form
+
+        local?(form, socket.assigns.machines) ->
+          Map.put(form, "folder", Folders.tilde(hd(roots || [home()])) <> "/")
+
+        # Another machine: where its agents may start, as that machine
+        # writes it.
+        match?([_ | _], roots) ->
+          Map.put(form, "folder", far_tilde(hd(roots), form["machine_id"]) <> "/")
+
+        true ->
+          form
+      end
 
     assign(socket,
       form: form,
@@ -96,6 +119,21 @@ defmodule LoopyardWeb.AgentsLive do
   end
 
   defp home, do: System.user_home() || "/"
+
+  # A folder on another machine, with that machine's home as ~.
+  defp far_tilde(path, machine_id) do
+    case Machines.get(machine_id) do
+      %{home: home} when is_binary(home) and home != "" ->
+        cond do
+          path == home -> "~"
+          String.starts_with?(path, home <> "/") -> "~" <> String.replace_prefix(path, home, "")
+          true -> path
+        end
+
+      _ ->
+        path
+    end
+  end
 
   # The folders the machine's runner said agents may use; nil when it has not said.
   defp roots(machine_id), do: machine_id && Machines.roots(machine_id)
@@ -364,8 +402,10 @@ defmodule LoopyardWeb.AgentsLive do
           phx-debounce="80"
         />
       </span>
-      <p :if={@place.mode == :far} class={["pt-near text-meta", quiet_class()]}>
-        Folders on another machine cannot be looked through from here. Type the path.
+      <p :if={@place.mode == :far} id="far-note" class={["pt-near text-meta", quiet_class()]}>
+        Folders on {@machine} cannot be looked through from here: type the path there. A folder
+        that is not there is made, empty. Nothing is copied from another machine, so a project
+        must already be on {@machine}.
       </p>
       <%!-- The folders that match, under the box while it is being typed
       in: with a mouse it is a list that drops down over the page and goes

@@ -5,9 +5,11 @@ defmodule LoopyardRunner.CLI do
       loopyard runner start --url https://mothership:4040 --key sha256//… --link mothership:4042 --relay studio.loopyard.link:443 --path ~/Projects --name studio
 
   A runner on another machine is known by its own key
-  (`LoopyardRunner.MachineKey`), made the first time it joins (`--join`,
-  the one-time code in the line the Add a machine page gives); it keeps no
-  token. It reaches the server one of two ways, and prefers the first:
+  (`LoopyardRunner.MachineKey`), made the first time it asks to join
+  (`--join`, the one-time code in the line the Add a machine page gives);
+  it keeps no token. It is let in only once an owner allows it on the
+  server (`LoopyardRunner.Join`): until then it waits, and a runner
+  started again while it waits goes on waiting. It reaches the server one of two ways, and prefers the first:
 
     * `--link`, the server's machine link (Tether over TLS,
       `Loopyard.RunnerLink`), where the server listens on its network;
@@ -22,7 +24,7 @@ defmodule LoopyardRunner.CLI do
   what Claude Code does once started; it is not a sandbox
   (`LoopyardRunner.Roots`).
 
-  The server is known by its key (`--key`, the pin in the join line), not
+  The server is known by its key (`--key`, the pin in the command), not
   by its address: any address that reaches it works, a LAN address,
   Tailscale, a VPN or the relay alike. The first start keeps the key, and
   every connection after checks it before anything is said.
@@ -32,6 +34,8 @@ defmodule LoopyardRunner.CLI do
   token, proven without being sent. A token is never an argument (arguments
   show in the process list).
   """
+
+  require Logger
 
   @flags [
     url: :string,
@@ -51,21 +55,22 @@ defmodule LoopyardRunner.CLI do
          loopyard runner install (the same flags): keep it running on this Mac, from now and at every login
 
     --url URL          where the Loopyard server is, as this machine reaches it
-    --key KEY          the server's key, as the join line gives it
+    --key KEY          the server's key, as the command gives it
                        (sha256//…). Needed the first time; kept after that.
     --link HOST:PORT   where the server's machine link listens on its network.
-                       The join line gives it.
+                       The command gives it.
     --relay HOST:PORT  the server's address at the relay, tried when the
-                       machine link cannot be reached. The join line gives it
+                       machine link cannot be reached. The command gives it
                        when the server has remote access on; it is kept, and
                        the server keeps it current.
     --path DIR         a folder agents may be started in, and every folder inside
                        it. Give it once for each such folder; --path / allows the
                        whole machine. Claude Code started there can still reach
                        other folders, asking first as it always does.
-    --join CODE        the one-time code from the join line on the server's
-                       Add a machine page: the runner joins with it, showing
-                       the server this machine's own key. Needed the first
+    --join CODE        the one-time code from the command on the server's
+                       Add a machine page: the runner asks to join with it,
+                       showing the server this machine's own key, and waits
+                       for an owner there to allow it. Needed the first
                        time only.
     --name NAME        what the server calls this machine (default: its host name)
     --home DIR         where the runner keeps its files (default: ~/.loopyard-runner)
@@ -132,7 +137,7 @@ defmodule LoopyardRunner.CLI do
         do:
           {:error,
            "--join needs --link or --relay, where the server is reached: " <>
-             "take the whole line from the server's Add a machine page."},
+             "take the whole command from the server's Add a machine page."},
         else: paths(opts)
     end
   end
@@ -187,10 +192,16 @@ defmodule LoopyardRunner.CLI do
 
   @doc """
   Become a runner for the mothership named in `args`. Returns `:ok` once the
-  link is being kept, or `{:error, text}` with something to tell the person.
+  link is being kept, `{:error, text}` with something to tell the person,
+  or `{:gone, text}` when an owner turned this machine away or its request
+  ran out: there is nothing to run as, now or later.
+
+  With `--join` it asks to join and waits, saying what it is waiting for
+  and what to do, until an owner allows it. Started again while a request
+  waits (as launchd does), it goes on waiting for it.
   """
   def start(args) do
-    with {:ok, opts, pin, credential} <- prepare(args) do
+    with {:ok, opts, pin, credential} <- prepare(args, say: &IO.puts/1) do
       Application.put_env(:loopyard_runner, :roots, opts[:path])
 
       LoopyardRunner.attach(
@@ -220,17 +231,22 @@ defmodule LoopyardRunner.CLI do
 
   Through a socket file (`--socket`) that is the server's machine's join
   token (`--token-file`). Anywhere else it is this machine's own key
-  (`LoopyardRunner.MachineKey`), made and shown to the server when it joins
-  (`--join`). The credential comes back as the options `LoopyardRunner.Link`
-  takes: `[token: token]` or `[key: identity]`.
+  (`LoopyardRunner.MachineKey`), made as it asks to join (`--join`). The
+  credential comes back as the options `LoopyardRunner.Link` takes:
+  `[token: token]` or `[key: identity]`.
+
+  `opts`: `say`, where what a person should read goes (the terminal);
+  `wait: false` to ask and return without waiting for the answer (`runner
+  install`, which leaves the waiting to the runner launchd starts and then
+  follows it with `follow/2`).
   """
-  def prepare(args) do
-    with {:ok, opts} <- parse(args),
-         :ok <- home(opts[:home]),
-         {:ok, pin} <- pin(opts[:key]),
-         :ok <- keep_relay(opts),
-         {:ok, credential} <- credential(opts, pin) do
-      {:ok, opts, pin, credential}
+  def prepare(args, opts \\ []) do
+    with {:ok, flags} <- parse(args),
+         :ok <- home(flags[:home]),
+         {:ok, pin} <- pin(flags[:key]),
+         :ok <- keep_relay(flags),
+         {:ok, credential} <- credential(flags, pin, opts) do
+      {:ok, flags, pin, credential}
     end
   end
 
@@ -243,8 +259,9 @@ defmodule LoopyardRunner.CLI do
          else: (_ -> :ok)
   end
 
-  defp credential(opts, pin) do
+  defp credential(opts, pin, how) do
     elsewhere? = opts[:link] || opts[:relay] || LoopyardRunner.RelayAt.kept()
+    say = Keyword.get(how, :say, fn _ -> :ok end)
 
     cond do
       opts[:socket] ->
@@ -252,33 +269,171 @@ defmodule LoopyardRunner.CLI do
 
       !elsewhere? ->
         {:error,
-         "Say how to reach the server: take the whole line from its Add a machine page " <>
+         "Say how to reach the server: take the whole command from its Add a machine page " <>
            "(it gives --link, and --relay when the server has remote access on)."}
 
       is_nil(pin) ->
         {:error,
          "The server is held to its key: give --key sha256//… " <>
-           "as the line from the server's Add a machine page does."}
+           "as the command from the server's Add a machine page does."}
 
       opts[:join] ->
         key = LoopyardRunner.MachineKey.ensure()
+        facts = LoopyardRunner.OS.hardware()
 
-        with {:ok, called} <-
-               LoopyardRunner.Join.join(opts[:url], pin, opts[:join], name(opts), key.certificate) do
-          IO.puts(joined(called, key))
-          {:ok, [key: key]}
+        case LoopyardRunner.Join.ask(opts[:url], pin, opts[:join], name(opts), key.certificate, facts) do
+          {:allowed, called, server} ->
+            LoopyardRunner.Join.forget()
+            say.(already(called, server, key))
+            {:ok, [key: key]}
+
+          {:asking, server, expires_at} ->
+            asking = %{
+              "url" => opts[:url],
+              "code" => opts[:join],
+              "server" => server,
+              "expires_at" => expires_at,
+              "name" => name(opts)
+            }
+
+            LoopyardRunner.Join.keep(asking)
+            say.(asking_words(server, name(opts), key))
+
+            if Keyword.get(how, :wait, true),
+              do: waited(asking, pin, key, say, &waiting_here/0),
+              else: {:ok, [key: key]}
+
+          {:error, text} ->
+            {:error, text}
         end
 
       true ->
         case LoopyardRunner.MachineKey.read() do
           {:ok, key} ->
-            {:ok, [key: key]}
+            case LoopyardRunner.Join.kept() do
+              nil ->
+                {:ok, [key: key]}
+
+              # Started again while its request waits (launchd, after a
+              # restart): it goes on waiting, into its log.
+              asking ->
+                Logger.info(
+                  "runner: waiting for an owner of #{asking["server"]} to allow this machine " <>
+                    "(its key ends …#{Loopyard.Pin.tail(LoopyardRunner.MachineKey.pin(key))})"
+                )
+
+                waited(asking, pin, key, &Logger.info("runner: " <> &1), fn -> "" end)
+            end
 
           :error ->
             {:error,
              "This machine has not joined that server yet (#{LoopyardRunner.MachineKey.file()} " <>
-               "is missing). Run the line from the server's Add a machine page."}
+               "is missing). Run the command from the server's Add a machine page."}
         end
+    end
+  end
+
+  # Waiting for the answer, then what it means here.
+  defp waited(asking, pin, key, say, after_allowed) do
+    case LoopyardRunner.Join.wait(asking, pin, LoopyardRunner.MachineKey.pin(key), say) do
+      {:allowed, called, server} ->
+        LoopyardRunner.Join.forget()
+        say.(allowed_words(called, server) <> after_allowed.())
+        {:ok, [key: key]}
+
+      {:refused, server} -> gave_up(refused_words(server))
+      {:expired, server} -> gave_up(expired_words(server))
+    end
+  end
+
+  # Nothing to run as: the request and the key it asked with are
+  # forgotten, and the words say what else is left.
+  defp gave_up(words) do
+    LoopyardRunner.Join.give_up()
+    {:gone, words}
+  end
+
+  @doc """
+  For `runner install`, after it handed the runner to launchd: follow the
+  request that runner waits on, saying what happens, and return
+  `{:allowed, text}` or `{:gone, text}`. The runner under launchd hears the
+  same answer and acts on it itself.
+  """
+  def follow(pin, say \\ &IO.puts/1) do
+    with asking when is_map(asking) <- LoopyardRunner.Join.kept(),
+         {:ok, key} <- LoopyardRunner.MachineKey.read() do
+      case LoopyardRunner.Join.wait(asking, pin, LoopyardRunner.MachineKey.pin(key), say) do
+        {:allowed, called, server} ->
+          LoopyardRunner.Join.forget()
+          {:allowed, allowed_words(called, server)}
+
+        {:refused, server} -> gave_up(refused_words(server))
+        {:expired, server} -> gave_up(expired_words(server))
+      end
+    else
+      # Answered already: the runner launchd started heard it first.
+      _ ->
+        if LoopyardRunner.MachineKey.exists?(),
+          do: {:allowed, "Allowed."},
+          else: {:gone, "This Mac was not let in." <> remove_words()}
+    end
+  end
+
+  @doc """
+  What a machine asking to join says: what it is waiting for, the end of
+  its key to compare, and what to do. Words for a person who has never
+  seen this before.
+  """
+  def asking_words(server, name, key) do
+    """
+    Asking to join #{server} as "#{name}".
+    Allow it on a device where you are signed in to #{server}.
+
+        This Mac's key ends  #{Loopyard.Pin.tail(LoopyardRunner.MachineKey.pin(key))}
+
+    Allow it only if the same ending is shown there. This waits until then,
+    up to an hour, and carries on by itself once allowed.
+    """
+  end
+
+  @doc "What a machine says once it is allowed in."
+  def allowed_words(called, server) do
+    """
+
+    Allowed. #{called} is now a machine of #{server}.
+    Next: on #{server}, open #{called} under Machines and press
+    Start an agent here.\
+    """
+  end
+
+  defp waiting_here do
+    "
+It runs in this terminal until you stop it with Control-C.
+"
+  end
+
+  defp already(called, server, key) do
+    "This Mac is already #{called} on #{server}, by its key (it ends …" <>
+      Loopyard.Pin.tail(LoopyardRunner.MachineKey.pin(key)) <> "). Nothing to allow."
+  end
+
+  @doc "What a machine an owner turned away says."
+  def refused_words(server) do
+    "\nNot allowed. Nothing was added to #{server}, nothing of Loopyard runs here now, " <>
+      "and it will not ask again." <> remove_words()
+  end
+
+  @doc "What a machine says when nobody answered within the hour."
+  def expired_words(server) do
+    "\nNobody allowed this Mac within the hour, so its request ran out. Nothing of " <>
+      "Loopyard runs here now. To ask again, show a new command on #{server}'s Add a machine " <>
+      "page and run it here." <> remove_words()
+  end
+
+  defp remove_words do
+    case LoopyardRunner.Join.leftovers() do
+      nil -> ""
+      command -> "\nTo remove what was installed:\n    " <> command
     end
   end
 
@@ -292,16 +447,6 @@ defmodule LoopyardRunner.CLI do
       {:error, _} -> text <> "\n\n" <> usage()
       {:ok, _} -> text
     end
-  end
-
-  @doc """
-  What a machine that joined says, for whoever ran the line to match
-  against the server's page for it: the end of its key, as the page shows it.
-  """
-  def joined(called, key) do
-    "Joined as #{called}. This machine's key ends …" <>
-      Loopyard.Pin.tail(LoopyardRunner.MachineKey.pin(key)) <>
-      ", as the server's page for it shows."
   end
 
   @doc """

@@ -61,7 +61,7 @@ defmodule Loopyard.ServerKeyTest do
 
     # The script carries the key on: to the program's download and the runner.
     assert script =~ "key='#{pin}'"
-    assert script =~ ~s(curl -fsSLk --pinnedpubkey "$key" "$url/download/)
+    assert script =~ ~s(curl -fLk --progress-bar --pinnedpubkey "$key" "$url/download/)
     assert script =~ ~s(runner install --url "$url" --key "$key" --link '127.0.0.1:)
 
     other = "sha256//" <> Base.encode64(:crypto.strong_rand_bytes(32))

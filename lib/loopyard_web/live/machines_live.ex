@@ -6,15 +6,22 @@ defmodule LoopyardWeb.MachinesLive do
 
   Adding a machine, setting one up again and removing one are an owner's:
   a machine runs agents with the accounts' sign-ins, so which machines
-  hold a key here is the owners' to say, as remote access is. Anyone here
+  hold a key here is the owners' to say, as remote access is. A machine
+  that ran its command asks (`Loopyard.Machines.ask/4`) and is shown
+  wherever machines are, as a card like a device's asking
+  (`LoopyardWeb.Asking.cards/1`): on Add a machine as its third step, on
+  Machines above the list, at `/machines/asking` (where the column's "is
+  asking to join" leads), and on the machine's own page when it is that
+  machine set up again. Only an owner's Allow lets it in; a member sees it
+  waiting for one. Anyone here
   may rename one, install a coding agent on it and pin or unpin the
   version agents use, as they may rename an account or an agent: none of
   that changes which machines are trusted.
   """
   use LoopyardWeb, :live_view
 
-  alias Loopyard.{Agents, Fleet, Machines, People, Vitals}
-  alias LoopyardWeb.{Flow, InstallController}
+  alias Loopyard.{Agents, Fleet, MachineRequest, Machines, People, Vitals}
+  alias LoopyardWeb.{Asking, Flow, InstallController}
   @kinds Loopyard.AgentVersions.kinds()
   alias LoopyardWeb.UI.Vitals, as: UIVitals
 
@@ -39,8 +46,16 @@ defmodule LoopyardWeb.MachinesLive do
      |> assign(
        page_title: "Machines",
        owner?: People.owner?(socket.assigns.person),
+       app: LoopyardWeb.Shell.app?(socket),
        code: nil,
        joined: nil,
+       request: nil,
+       fetched: false,
+       turned_away: false,
+       asking: [],
+       wrong: nil,
+       tick: nil,
+       renamed: false,
        address: nil,
        due: false,
        installs: %{}
@@ -77,7 +92,15 @@ defmodule LoopyardWeb.MachinesLive do
 
     socket =
       if {socket.assigns.live_action, params["id"]} != socket.assigns[:page],
-        do: assign(socket, code: nil, joined: nil),
+        do:
+          assign(socket,
+            code: nil,
+            joined: nil,
+            request: nil,
+            fetched: false,
+            turned_away: false,
+            renamed: false
+          ),
         else: socket
 
     socket =
@@ -97,6 +120,7 @@ defmodule LoopyardWeb.MachinesLive do
 
   # The page's title is what its heading says.
   defp title(%{live_action: :new}), do: "Add a machine"
+  defp title(%{live_action: :asking}), do: "Asking to join"
 
   defp title(%{live_action: :show, id: id, machines: machines}) do
     case Enum.find(machines, &(&1.machine.id == id)) do
@@ -110,29 +134,108 @@ defmodule LoopyardWeb.MachinesLive do
   defp load(socket) do
     fleet = Fleet.snapshot()
 
-    assign(socket,
+    socket
+    |> assign(
       fleet: fleet,
       machines: fleet.machines,
       agents: Enum.map(fleet.agents, & &1.agent),
       ports: Loopyard.Ports.list(),
       due: false
     )
+    |> asking()
+    |> then(&assign(&1, page_title: title(&1.assigns)))
   end
+
+  # The machines asking to join, as cards that keep their place and their
+  # wait while the page is read again. Looked at again when the first of
+  # them would run out, and each half minute meanwhile, so "asked 2
+  # minutes ago" stays true and a request that ran out goes by itself.
+  defp asking(socket) do
+    if connected?(socket) do
+      requests = Machines.requests()
+      if socket.assigns.tick, do: Process.cancel_timer(socket.assigns.tick)
+
+      tick =
+        case requests do
+          [] ->
+            nil
+
+          _ ->
+            soonest = requests |> Enum.map(& &1.expires_at) |> Enum.min()
+            Process.send_after(self(), :look, min(max(soonest - Loopyard.now(), 0) + 100, 30_000))
+        end
+
+      assign(socket, asking: Asking.machines(socket.assigns.asking, requests), tick: tick)
+    else
+      socket
+    end
+  end
+
+  # The cards a page shows: on Add a machine only its own line's request,
+  # on a machine's page only one to set that machine up again, elsewhere
+  # every one.
+  defp cards(%{live_action: :new, request: id, asking: asking}),
+    do: Enum.filter(asking, &(&1.id == id))
+
+  defp cards(%{live_action: :show, id: machine_id, asking: asking}),
+    do: Enum.filter(asking, &(&1.again && &1.again.id == machine_id))
+
+  defp cards(%{asking: asking}), do: asking
 
   # A machine runs agents with the accounts' sign-ins: adding one, giving
   # one a new key and removing one are an owner's (the moduledoc).
   @impl true
   def handle_event(event, _params, %{assigns: %{owner?: false}} = socket)
-      when event in ["invite", "rejoin", "remove"],
+      when event in ["invite", "rejoin", "remove", "allow", "deny"],
       do: {:noreply, socket}
+
+  # Allow names the card's own request, never its place in the list, and
+  # only once that card has been on screen a moment (`Asking.pick/3`).
+  def handle_event("allow", params, socket) do
+    with %{id: id} <- Asking.pick(socket.assigns.asking, params, :allow),
+         {:ok, machine} <- Machines.allow(id, socket.assigns.person) do
+      socket = socket |> assign(joined: machine.id, wrong: nil) |> load()
+
+      # Add a machine and Asking to join say so in full; on a list, a word.
+      {:noreply,
+       if(socket.assigns.live_action in [:index, :show],
+         do: put_flash(socket, :info, "#{machine.name} joined."),
+         else: socket
+       )}
+    else
+      _ ->
+        {:noreply,
+         socket
+         |> assign(wrong: "That machine is no longer asking. Run the command on it again.")
+         |> load()}
+    end
+  end
+
+  def handle_event("deny", params, socket) do
+    with %{id: id} <- Asking.pick(socket.assigns.asking, params, :deny) do
+      Machines.refuse(id, socket.assigns.person)
+    end
+
+    {:noreply, socket |> assign(wrong: nil) |> load()}
+  end
 
   # A new line replaces the one this page made before, which stops working.
   def handle_event("invite", _params, socket),
-    do: {:noreply, assign(socket, code: Machines.invite(nil, socket.assigns.code), joined: nil)}
+    do:
+      {:noreply,
+       assign(socket,
+         code: Machines.invite(nil, socket.assigns.code),
+         joined: nil,
+         request: nil,
+         fetched: false,
+         turned_away: false
+       )}
 
   def handle_event("rename", %{"machine" => id, "name" => name}, socket) do
     case Machines.rename(id, name) do
-      :ok -> {:noreply, load(socket)}
+      # Said beside the button: a flash shows at the top of the page, far
+      # above the form when it is reached by scrolling.
+      :ok -> {:noreply, socket |> assign(renamed: true) |> load()}
       {:error, text} -> {:noreply, put_flash(socket, :error, text)}
     end
   end
@@ -156,12 +259,15 @@ defmodule LoopyardWeb.MachinesLive do
     end
   end
 
-  # A new join line for a machine already added: it joins again with a new
+  # A new command for a machine already added: it joins again with a new
   # key, and whatever held the old one is let go.
   def handle_event("rejoin", %{"id" => id}, socket) do
     case Machines.invite(id, socket.assigns.code) do
-      code when is_binary(code) -> {:noreply, assign(socket, code: code)}
-      {:error, text} -> {:noreply, put_flash(socket, :error, text)}
+      code when is_binary(code) ->
+        {:noreply, assign(socket, code: code, request: nil, fetched: false, turned_away: false)}
+
+      {:error, text} ->
+        {:noreply, put_flash(socket, :error, text)}
     end
   end
 
@@ -185,9 +291,28 @@ defmodule LoopyardWeb.MachinesLive do
       {:noreply,
        assign(socket, installs: Map.put(socket.assigns.installs, {machine_id, name}, install))}
 
-  # The machine this page's line was for has joined: said here at once.
-  def handle_info({:machines, {:joined, code, id}}, %{assigns: %{code: code}} = socket),
-    do: {:noreply, socket |> assign(joined: id) |> load()}
+  # This page's line was fetched: the Mac it was run on is installing.
+  def handle_info({:machines, {:fetched, code}}, %{assigns: %{code: code}} = socket),
+    do: {:noreply, assign(socket, fetched: true)}
+
+  # The Mac this page's line was run on is asking: its card, here at once.
+  def handle_info({:machines, {:asking, code, id}}, %{assigns: %{code: code}} = socket),
+    do: {:noreply, socket |> assign(request: id) |> load()}
+
+  # This page's request was answered, here or on another page.
+  def handle_info({:machines, {:answered, id}}, %{assigns: %{request: id}} = socket) do
+    socket =
+      case Loopyard.Store.get(MachineRequest, id) do
+        %MachineRequest{answer: "allowed", machine: machine} -> assign(socket, joined: machine)
+        %MachineRequest{answer: "refused"} -> assign(socket, turned_away: true)
+        _ -> socket
+      end
+
+    {:noreply, load(socket)}
+  end
+
+  def handle_info({:asking_ready, id, mark}, socket),
+    do: {:noreply, assign(socket, asking: Asking.ready(socket.assigns.asking, id, mark))}
 
   def handle_info(:look, socket), do: {:noreply, load(socket)}
   def handle_info(_changed, %{assigns: %{due: true}} = socket), do: {:noreply, socket}
@@ -332,10 +457,11 @@ defmodule LoopyardWeb.MachinesLive do
 
   defp screen_capture(_facts), do: nil
 
-  # Where Add a machine is: making the line, running it, or done.
-  defp step(nil, _joined), do: 1
-  defp step(_code, nil), do: 2
-  defp step(_code, _joined), do: 4
+  # Where Add a machine is: running the command, allowing what asked, or
+  # done.
+  defp at_step(%{joined: joined}) when joined != nil, do: 3
+  defp at_step(%{request: nil}), do: 1
+  defp at_step(_assigns), do: 2
 
   defp joined(_machines, nil), do: nil
 
@@ -346,13 +472,24 @@ defmodule LoopyardWeb.MachinesLive do
     end
   end
 
-  defp owner_only, do: "Only an owner adds, sets up again or removes a machine."
+  defp owner_only do
+    case for(%{role: "owner", name: name} <- People.list(), do: name) do
+      [] ->
+        "Only an owner adds, allows, sets up again or removes a machine."
+
+      names ->
+        "Only an owner adds, allows, sets up again or removes a machine: ask #{or_list(names)}."
+    end
+  end
+
+  defp or_list([one]), do: one
+  defp or_list(names), do: Enum.join(Enum.drop(names, -1), ", ") <> " or " <> List.last(names)
 
   # The end of a machine's key, as its runner printed it when it joined,
   # for whoever ran the line to see the right machine joined. Nil for this
   # machine, which has no key of its own.
   defp key_words(%{key: key}) when is_binary(key),
-    do: "Its key ends …#{Loopyard.Pin.tail(key)}, as the join line printed on that machine."
+    do: "Its key ends …#{Loopyard.Pin.tail(key)}: the same ending Terminal showed on that Mac."
 
   defp key_words(_machine), do: nil
 
@@ -535,13 +672,23 @@ defmodule LoopyardWeb.MachinesLive do
       </.section>
 
       <.section :if={@m} label={"Agents on " <> @m.machine.name}>
-        <.note :if={@use.agents == []} quiet class="px-mid">None.</.note>
+        <.note :if={@use.agents == []} quiet class="px-mid">None yet.</.note>
         <.board
           rows={@use.agents}
           prefix="machine-agent-"
           at={@fleet.at}
           accounts={@fleet.accounts}
         />
+        <div class="px-mid pt-mid">
+          <.link
+            id="start-here"
+            navigate={~p"/agents/new?machine=#{@m.machine.id}"}
+            data-shell="sheet"
+            class={button_class(if @use.agents == [], do: :primary, else: :plain)}
+          >
+            Start an agent here
+          </.link>
+        </div>
       </.section>
 
       <.section :if={@m} id="machine-folders" label="Folders agents may use">
@@ -623,22 +770,31 @@ defmodule LoopyardWeb.MachinesLive do
             <.field label="Name">
               <.input name="name" value={@m.machine.name} autocomplete="off" maxlength="80" />
             </.field>
-            <.button type="submit">Rename</.button>
+            <div class="flex items-center gap-mid">
+              <.button type="submit">Rename</.button>
+              <span :if={@renamed} id="renamed" role="status" class={["text-meta", tone_class(:good)]}>
+                Renamed.
+              </span>
+            </div>
           </form>
         </.section>
         <.section :if={@owner?} label="Set up again" gutter>
           <.note small>
-            Set it up again from nothing, or moved it to new hardware? Run a new join line there.
-            It joins with a new key, and a runner still using the old one is let go.
+            Set it up again from nothing, or moved it to new hardware? Run this command there. It
+            asks to take this machine's place with a new key; once you allow it, a runner still
+            using the old key is let go.
           </.note>
-          <.button phx-click="rejoin" phx-value-id={@m.machine.id}>Make a new join line</.button>
+          <.button phx-click="rejoin" phx-value-id={@m.machine.id}>Show the command</.button>
           <.code
             :if={join_line(@address, @code)}
             copy
             id="join-line"
             text={join_line(@address, @code)}
           />
-          <.note :if={@code && join_line(@address, @code)} small>It works once, for an hour.</.note>
+          <.note :if={@code && join_line(@address, @code)} small>
+            It works once, for an hour.
+          </.note>
+          <Asking.cards entries={cards(assigns)} wrong={@wrong} />
           <.note :if={@code && no_line(@address)} small>
             {no_line(@address)}
           </.note>
@@ -648,7 +804,7 @@ defmodule LoopyardWeb.MachinesLive do
             kind={:danger}
             phx-click="remove"
             phx-value-id={@m.machine.id}
-            data-confirm={"Remove #{@m.machine.name}?"}
+            data-confirm={"Remove #{@m.machine.name}? Its runner is let go at once, and it can come back only by asking to join again."}
           >
             Remove machine
           </.button>
@@ -676,54 +832,154 @@ defmodule LoopyardWeb.MachinesLive do
       </div>
       <div :if={@owner?} class="space-y-major px-mid">
         <.note>
-          A machine is another Mac that runs agents for {Flow.name()}. Loopyard installs Claude Code
-          and Codex there when an agent first needs one; neither needs signing in there.
+          A machine is another Mac that runs agents for {Flow.name()}, with its accounts: nothing
+          needs signing in there. It is in only once you allow it here.
         </.note>
         <Flow.steps id="join-steps">
-          <Flow.step n={1} now={step(@code, @joined)} title="Make a join line">
+          <Flow.step
+            n={1}
+            now={at_step(assigns)}
+            title="Run this in Terminal on the Mac you are adding"
+          >
             <.note :if={no_line(@address)}>{no_line(@address)}</.note>
             <.button
-              :if={!no_line(@address)}
+              :if={!no_line(@address) and !join_line(@address, @code)}
               id="make-join-line"
               phx-click="invite"
               kind={:primary}
               class="mt-near"
             >
-              Make a join line
+              Show the command
             </.button>
-          </Flow.step>
-          <Flow.step n={2} now={step(@code, @joined)} title="Run it in Terminal on that Mac">
-            <div :if={join_line(@address, @code)} class="space-y-near">
-              <.code copy id="join-line" text={join_line(@address, @code)} />
+            <div :if={join_line(@address, @code)} class="space-y-mid">
+              <.code id="join-line" text={join_line(@address, @code)} />
+              <div class="flex flex-wrap gap-near">
+                <button
+                  id="join-line-copy"
+                  type="button"
+                  phx-hook="Copy"
+                  data-text={join_line(@address, @code)}
+                  class={button_class(:plain)}
+                >
+                  Copy
+                </button>
+                <button
+                  :if={@app}
+                  id="join-line-share"
+                  type="button"
+                  phx-hook="ShareLink"
+                  data-text={join_line(@address, @code)}
+                  class={button_class(:plain)}
+                >
+                  Share
+                </button>
+              </div>
               <p>
-                It installs Loopyard there and joins under the Mac's own name, then starts at every
-                login. Agents there start in its home folder. The line works once, for an hour.
+                Paste it into Terminal on that Mac and press Return. From an iPhone or iPad with the
+                same Apple Account as the Mac, Copy here pastes there; or send it with AirDrop or
+                Messages.
+              </p>
+              <p :if={!@fetched} class={["text-meta", quiet_class()]}>
+                It downloads Loopyard there (a minute at most), then asks to join. It works once, for an hour.
+              </p>
+              <p :if={@fetched} id="join-fetched" class={["text-meta", quiet_class()]}>
+                Loopyard is downloading on that Mac now. It asks to join next.
               </p>
             </div>
           </Flow.step>
-          <Flow.step
-            n={3}
-            now={step(@code, @joined)}
-            title={
-              if joined = joined(@machines, @joined), do: "#{joined.name} joined", else: "It joins"
-            }
-          >
-            It shows here and under Machines by itself, named, as soon as it joins.
+          <Flow.step n={2} now={at_step(assigns)} title={step_two(assigns)}>
+            <p :if={at_step(assigns) < 2}>
+              That Mac asks to join here, and Terminal there shows the end of its key. Allow it if the
+              two match.
+            </p>
+            <p :if={at_step(assigns) == 2 and @turned_away} id="join-turned-away">
+              Not allowed. Terminal on that Mac says so and stops asking. Nothing was added.
+            </p>
+            <Asking.cards :if={at_step(assigns) == 2} entries={cards(assigns)} wrong={@wrong} />
           </Flow.step>
         </Flow.steps>
-        <.note :if={joined(@machines, @joined)} id="joined-key" small quiet>
-          {key_words(joined(@machines, @joined))}
-        </.note>
-        <div :if={joined(@machines, @joined)} class="flex flex-wrap gap-near">
-          <.link
-            id="open-joined"
-            navigate={~p"/machines/#{@joined}"}
-            data-shell="push"
-            class={button_class(:primary)}
-          >
-            Open {joined(@machines, @joined).name}
-          </.link>
-          <.button id="make-another" phx-click="invite">Add another</.button>
+        <div :if={joined(@machines, @joined)} id="joined" class="space-y-mid">
+          <p>
+            It runs agents for {Flow.name()} from now. Start one there, in a folder on that Mac.
+          </p>
+          <div class="flex flex-wrap gap-near">
+            <.link
+              id="start-on-joined"
+              navigate={~p"/agents/new?machine=#{@joined}"}
+              data-shell="sheet"
+              class={button_class(:primary)}
+            >
+              Start an agent on {joined(@machines, @joined).name}
+            </.link>
+            <.link
+              id="open-joined"
+              navigate={~p"/machines/#{@joined}"}
+              data-shell="push"
+              class={button_class(:plain)}
+            >
+              Open {joined(@machines, @joined).name}
+            </.link>
+            <.button id="make-another" phx-click="invite">Add another</.button>
+          </div>
+        </div>
+      </div>
+    </.shell>
+    """
+  end
+
+  def render(%{live_action: :asking} = assigns) do
+    ~H"""
+    <.shell
+      panes={assigns[:panes] == true}
+      active={:machines}
+      socket={@socket}
+      me={assigns[:person]}
+      flash={@flash}
+      narrow
+      title="Asking to join"
+      back={~p"/machines"}
+      back_label="Machines"
+    >
+      <div id="machines-asking" class="space-y-major px-mid">
+        <p :if={@asking != [] and @owner?} id="asking-lead">
+          Allow a machine only if you ran the command on it and Terminal there shows the same key
+          ending. Allowed, it runs agents for {Flow.name()} with its accounts.
+        </p>
+        <p :if={@asking != [] and !@owner?} id="asking-lead">
+          {owner_only()}
+        </p>
+        <Asking.cards entries={@asking} wrong={@wrong} allow={@owner?} />
+        <div :if={@asking == [] and joined(@machines, @joined)} id="joined" class="space-y-mid">
+          <Flow.head title={"#{joined(@machines, @joined).name} joined"}>
+            <p>
+              It runs agents for {Flow.name()} from now. Start one there, in a folder on that Mac.
+            </p>
+          </Flow.head>
+          <div class="flex flex-wrap gap-near">
+            <.link
+              id="start-on-joined"
+              navigate={~p"/agents/new?machine=#{@joined}"}
+              data-shell="sheet"
+              class={button_class(:primary)}
+            >
+              Start an agent on {joined(@machines, @joined).name}
+            </.link>
+            <.link
+              id="open-joined"
+              navigate={~p"/machines/#{@joined}"}
+              data-shell="push"
+              class={button_class(:plain)}
+            >
+              Open {joined(@machines, @joined).name}
+            </.link>
+          </div>
+        </div>
+        <div :if={@asking == [] and !joined(@machines, @joined)} id="asking-none">
+          <Flow.head title="No machine is asking">
+            <p>
+              A Mac asks here once the command from Add a machine has installed Loopyard on it, and for an hour after. If one was waiting, it was answered or its request ran out: show a new command on Add a machine.
+            </p>
+          </Flow.head>
         </div>
       </div>
     </.shell>
@@ -744,6 +1000,11 @@ defmodule LoopyardWeb.MachinesLive do
       <:action :if={@owner?}>
         <.link navigate={~p"/machines/new"} class={button_class(:primary)}>Add a machine</.link>
       </:action>
+      <.section :if={@asking != []} id="machines-asking" label="Asking to join" gutter>
+        <div class="max-w-md pb-major">
+          <Asking.cards entries={@asking} wrong={@wrong} allow={@owner?} />
+        </div>
+      </.section>
       <.listing
         id="machines"
         lead="Machine"
@@ -761,6 +1022,15 @@ defmodule LoopyardWeb.MachinesLive do
       </.note>
     </.shell>
     """
+  end
+
+  # Step two's name: what is happening there now.
+  defp step_two(assigns) do
+    cond do
+      machine = joined(assigns.machines, assigns.joined) -> "#{machine.name} joined"
+      assigns.turned_away -> "Not allowed"
+      true -> "Allow it here"
+    end
   end
 
   attr :m, :map, required: true, doc: "a machine, as `Loopyard.Fleet.snapshot/0` gives it"

@@ -169,13 +169,28 @@ hello and the key check (`handshake_timeout:`); the relayed one holds at most
 64 machines, and the server's end of the relay hands on at most 32 visitors
 at once, turning away the rest as it does a port nobody serves.
 
-Removing a machine, or giving its key to another with a new join line, cuts
-the link of the runner holding that key at once and tells its agents; the
-runner dials again and is refused, as its key is no machine's (or is the other
-machine's now). A new join line made on a page cancels the one that page made
-before for the same purpose. The runner prints the end of its machine's key
-as it joins ("This machine's key ends …"), and the machine's page shows the
-same. Adding, setting up again and removing a machine are an owner's.
+A machine is let in by hand, as a device is (`Loopyard.Machines`). Its
+command's code buys a request, not a place: the runner shows the code,
+the Mac's name, model and macOS and its key's certificate, and waits. The
+request is bound to that key, and an owner sees it as a card wherever
+machines are (Add a machine's third step, Machines, `/machines/asking`,
+the column of every owner's pages), with the last eight characters of the
+key that Terminal printed there ("This Mac's key ends"), and presses Allow or Not
+mine. Until then the key is not a machine's, so the machine link refuses it
+before any message; the runner waits over pinned https
+(`POST /machines/join/<code>/wait`, held up to ten seconds) rather than on
+the link. A request runs out after an hour, at most ten ask at once, and a
+runner turned away or run out stops and says what is left to remove. The
+code stays because it bounds who can ask at all: without it anyone who
+reached the server could fill the list.
+
+Removing a machine, or giving its key to another with a new command (which
+asks and is allowed the same way), cuts the link of the runner holding that
+key at once and tells its agents; the runner dials again and is refused, as
+its key is no machine's (or is the other machine's now). A new command made
+on a page cancels the one that page made before for the same purpose. The
+machine's page shows the end of its key as Terminal printed it. Adding,
+allowing, setting up again and removing a machine are an owner's.
 
 A runner given both prefers the machine link: it dials that first, falls back
 to the relay when it cannot reach it for 15 seconds, and while on the relay
@@ -755,7 +770,7 @@ posts the code, the name and the key's certificate to `POST
 /machines/join/:code`, which spends the code and makes the machine, and
 launchd keeps it going from then on. Every fetch is held to the mothership's
 key. The machine shows on the page by itself when it joins, named, and is
-renamed on its own page; "Make a new join line" there joins it again with a new
+renamed on its own page; "Show a new command" there joins it again with a new
 key. `LOOPYARD_RUNNER_FOREGROUND=1` before `bash` runs the runner in the
 terminal instead of installing it. The address is the one the page was opened
 at (the relay's too), or, opened on the server's own machine, its first
@@ -1938,7 +1953,7 @@ agent, send it a message.
 | `loopyard server install` | keep it running on this Mac: now, at every login, and again if it ends. Takes the flags of `server start`. After that `server stop` starts it afresh, which is how a new file is taken up; its log is `~/.loopyard2/server.log` |
 | `loopyard server uninstall` | stop it and no longer start it at login |
 | `loopyard server password` | set or change the password every page asks for. Needed before `--bind` |
-| `loopyard runner start --url URL --key KEY --link HOST:PORT --relay HOST:PORT --name NAME` | let a server on another machine run agents on this one; the join line from Add a machine gives every flag. `--url` is https (plain http only for this machine's own loopback); `--key` is the server's key, kept after the first start, and a different one is refused. `--link` is the server's machine link and `--relay` its address at the relay (kept, and kept current by the server); the runner prefers the first. The first start joins with `--join CODE` and makes this machine's key |
+| `loopyard runner start --url URL --key KEY --link HOST:PORT --relay HOST:PORT --name NAME` | let a server on another machine run agents on this one; the command from Add a machine gives every flag. `--url` is https (plain http only for this machine's own loopback); `--key` is the server's key, kept after the first start, and a different one is refused. `--link` is the server's machine link and `--relay` its address at the relay (kept, and kept current by the server); the runner prefers the first. The first start joins with `--join CODE` and makes this machine's key |
 
 From a phone: set a password, then start with `--bind` and an address of this
 machine that the phone can reach (over https: the phone's browser warns about

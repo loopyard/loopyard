@@ -142,18 +142,36 @@ defmodule Loopyard.MachineLinkSecurityTest do
       {proxy, {host, proxied}} = proxy({"127.0.0.1", port})
       code = Machines.invite()
       key = machine_key()
+      url = "https://#{host}:#{proxied}"
+      pin = LoopyardRunner.MachineKey.pin(key)
 
-      assert {:ok, name} =
-               LoopyardRunner.Join.join(
-                 "https://#{host}:#{proxied}",
+      assert {:asking, server, _until} =
+               LoopyardRunner.Join.ask(
+                 url,
                  ServerKey.pin(),
                  code,
                  "joining-#{@mark}",
-                 key.certificate
+                 key.certificate,
+                 %{
+                   "model" => "Mac #{@mark}"
+                 }
                )
 
-      machine = Machines.by_key(LoopyardRunner.MachineKey.pin(key))
+      assert server == Machines.local().name
+
+      # Waiting, over the same https, while an owner allows it.
+      asking = %{
+        "url" => url,
+        "code" => code,
+        "server" => server,
+        "expires_at" => Loopyard.now() + 60_000
+      }
+
+      waiting = Task.async(fn -> LoopyardRunner.Join.wait(asking, ServerKey.pin(), pin) end)
+      [request] = Enum.filter(Machines.requests(), &(&1.key == pin))
+      assert {:ok, machine} = Machines.allow(request.id, owner())
       on_exit(fn -> Machines.remove(machine.id) end)
+      assert {:allowed, name, ^server} = Task.await(waiting, 5_000)
       assert name =~ @mark
 
       %{up: up, down: down} = RecordingProxy.bytes(proxy)
@@ -163,7 +181,158 @@ defmodule Loopyard.MachineLinkSecurityTest do
         refute readable?(bytes, code)
       end
 
-      assert [<<0x16, 0x03, _::binary>>] = RecordingProxy.openings(proxy)
+      assert [<<0x16, 0x03, _::binary>> | _] = RecordingProxy.openings(proxy)
+    end
+  end
+
+  describe "a machine is allowed by hand" do
+    # A runner that has asked and is not allowed: its link, with its key.
+    defp asking_runner(name) do
+      key = machine_key()
+      code = Machines.invite()
+
+      {:ok, request} =
+        Machines.ask(code, name, key.certificate, %{via: :direct, from: "10.0.1.9"})
+
+      on_exit(fn -> Machines.refuse(request.id, owner()) end)
+      {code, key, request}
+    end
+
+    test "an unallowed machine cannot attach, is no machine, and learns only that it waits",
+         ctx do
+      {code, key, request} = asking_runner("unallowed-#{@mark}")
+      pin = LoopyardRunner.MachineKey.pin(key)
+      assert request.key == pin
+      assert Machines.by_key(pin) == nil
+      refute Enum.any?(Machines.list(), &(&1.machine.key == pin))
+
+      # Its link, with its own key, is turned away in the handshake.
+      Machines.subscribe()
+      link = ctx.link |> Keyword.put(:key, key) |> Keyword.put(:name, :unallowed)
+      runner = start_supervised!({LoopyardRunner.Link, link}, id: :unallowed)
+
+      eventually(
+        fn ->
+          match?(
+            {:ok, %{dial_error: {:refused, _}}},
+            case :sys.get_state(runner) do
+              %{peer: peer} when is_pid(peer) -> Tether.info(peer)
+              _ -> :none
+            end
+          )
+        end,
+        "the server refusing the unallowed runner"
+      )
+
+      # Nothing was said to it: no relay address, no work, no account.
+      refute_received {:machines, :changed}
+      assert Enum.count(Machines.list(), &(&1.machine.key == pin)) == 0
+
+      # What it can learn: that it waits. Nobody else can, without both
+      # its code and its key.
+      assert {:asking, %{id: id}} = Machines.answer(code, pin)
+      assert id == request.id
+      assert Machines.answer(code, LoopyardRunner.MachineKey.pin(machine_key())) == :unknown
+      assert Machines.answer(Machines.invite(), pin) == :unknown
+    end
+
+    test "Allow lets in the key that asked, and no other" do
+      {code, key, request} = asking_runner("allow-#{@mark}")
+      pin = LoopyardRunner.MachineKey.pin(key)
+
+      # The same code with another key: turned away; with the same key, the same request.
+      assert {:error, text} = Machines.ask(code, "impostor", machine_key().certificate)
+      assert text =~ "already run on another Mac"
+      assert {:ok, %{id: same}} = Machines.ask(code, "again", key.certificate)
+      assert same == request.id
+
+      assert {:ok, machine} = Machines.allow(request.id, owner())
+      on_exit(fn -> Machines.remove(machine.id) end)
+      assert machine.key == pin
+      assert Machines.by_key(pin).id == machine.id
+      assert {:allowed, %{id: id}} = Machines.answer(code, pin)
+      assert id == machine.id
+      # Allowed once: a second Allow does nothing.
+      assert {:error, _} = Machines.allow(request.id, owner())
+      assert Machines.requests() |> Enum.all?(&(&1.id != request.id))
+    end
+
+    test "Not mine turns it away: it is told, and nothing of it is kept as a machine" do
+      {code, key, request} = asking_runner("refuse-#{@mark}")
+      pin = LoopyardRunner.MachineKey.pin(key)
+      Machines.subscribe()
+      assert :ok = Machines.refuse(request.id, owner())
+      id = request.id
+      assert_receive {:machines, {:answered, ^id}}, 1_000
+      assert Machines.answer(code, pin) == :refused
+      assert Machines.by_key(pin) == nil
+      assert {:error, _} = Machines.allow(request.id, owner())
+      # Asking again with the spent code is turned away too.
+      assert {:error, text} = Machines.ask(code, "again", key.certificate)
+      assert text =~ "not allowed"
+    end
+
+    test "a request runs out after an hour, and then cannot be allowed" do
+      {code, key, request} = asking_runner("expire-#{@mark}")
+      pin = LoopyardRunner.MachineKey.pin(key)
+      assert request.expires_at - request.created_at == Machines.ask_ms()
+      assert Machines.ask_ms() == 60 * 60_000
+      Loopyard.Store.put(%{request | expires_at: Loopyard.now() - 1})
+      assert Machines.answer(code, pin) == :expired
+      assert Machines.request(request.id) == nil
+      assert {:error, _} = Machines.allow(request.id, owner())
+      assert Machines.by_key(pin) == nil
+      refute Enum.any?(Machines.requests(), &(&1.id == request.id))
+    end
+
+    test "only an owner can allow or turn away; a member cannot" do
+      {_code, key, request} = asking_runner("member-#{@mark}")
+
+      {:ok, member} =
+        Loopyard.People.create("Member #{System.unique_integer([:positive])}", "member")
+
+      assert {:error, _} = Machines.allow(request.id, member)
+      assert {:error, _} = Machines.refuse(request.id, member)
+      assert Machines.request(request.id)
+      assert Machines.by_key(LoopyardRunner.MachineKey.pin(key)) == nil
+    end
+
+    test "at most ten machines ask at once" do
+      for n <- 1..10, length(Machines.requests()) < 10, do: asking_runner("crowd-#{n}")
+      assert length(Machines.requests()) == 10
+
+      assert {:error, text} =
+               Machines.ask(Machines.invite(), "eleventh", machine_key().certificate)
+
+      assert text =~ "Too many machines"
+    end
+
+    test "waiting is held, not hot: the answer comes at once when given, else after the hold" do
+      {code, key, request} = asking_runner("await-#{@mark}")
+      pin = LoopyardRunner.MachineKey.pin(key)
+      started = System.monotonic_time(:millisecond)
+      assert {:asking, _} = Machines.await(code, pin, 300)
+      assert System.monotonic_time(:millisecond) - started >= 290
+
+      waiter = Task.async(fn -> Machines.await(code, pin, 5_000) end)
+      Process.sleep(100)
+      :ok = Machines.refuse(request.id, owner())
+      assert Task.await(waiter, 1_000) == :refused
+    end
+
+    test "a line to set a machine up again asks too, and Allow moves the key", ctx do
+      key = machine_key()
+
+      {:ok, request} =
+        Machines.ask(Machines.invite(ctx.machine.id), "new hardware", key.certificate)
+
+      assert request.machine_id == ctx.machine.id
+      # Until allowed, the machine keeps its old key and its runner.
+      assert Machines.attached?(ctx.machine.id)
+      assert Machines.get(ctx.machine.id).key != LoopyardRunner.MachineKey.pin(key)
+      assert {:ok, moved} = Machines.allow(request.id, owner())
+      assert moved.id == ctx.machine.id
+      assert Machines.get(ctx.machine.id).key == LoopyardRunner.MachineKey.pin(key)
     end
   end
 

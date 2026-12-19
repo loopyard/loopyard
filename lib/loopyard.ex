@@ -23,6 +23,7 @@ defmodule Loopyard do
   def now, do: System.system_time(:millisecond)
 
   def subscribe(topic), do: Phoenix.PubSub.subscribe(Loopyard.PubSub, topic)
+  def unsubscribe(topic), do: Phoenix.PubSub.unsubscribe(Loopyard.PubSub, topic)
   def broadcast(topic, message), do: Phoenix.PubSub.broadcast(Loopyard.PubSub, topic, message)
 
   @doc "Write a file so that a reader never sees half of it, readable by the owner only."

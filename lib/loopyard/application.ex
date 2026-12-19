@@ -23,26 +23,39 @@ defmodule Loopyard.Application do
         if exe = CLI.exe(),
           do: Application.put_env(:loopyard_runner, :program, {exe, ["runner"], %{}})
 
-        case LoopyardRunner.CLI.start(args) do
-          :ok -> Supervisor.start_link([], strategy: :one_for_one)
-          {:error, text} -> quit(LoopyardRunner.CLI.failed(args, text))
-        end
+        # Started beside the application rather than inside its start: a
+        # machine asking to join waits for an owner, as long as an hour.
+        spawn(fn ->
+          Process.group_leader(self(), Process.whereis(:user))
+          :io.setopts(:standard_io, encoding: :unicode)
+
+          case LoopyardRunner.CLI.start(args) do
+            :ok -> :ok
+            {:error, text} -> quit(LoopyardRunner.CLI.failed(args, text))
+            {:gone, text} -> gone(text)
+          end
+        end)
+
+        Supervisor.start_link([], strategy: :one_for_one)
 
       {:runner_install, args} ->
         with exe when is_binary(exe) <- CLI.exe() || {:error, :checkout},
-             {:ok, opts, pin, _credential} <- LoopyardRunner.CLI.prepare(args),
+             {:ok, opts, pin, _credential} <-
+               LoopyardRunner.CLI.prepare(args, say: &say/1, wait: false),
              home = LoopyardRunner.state_dir(),
              flags =
                ["--url", opts[:url], "--name", LoopyardRunner.CLI.name(opts), "--home", home] ++
                  if(pin, do: ["--key", pin], else: []) ++
                  link_flag(opts[:link]) ++
                  Enum.flat_map(opts[:path], &["--path", &1]),
-             :ok <- Loopyard.Login.install_runner(exe, flags, Path.join(home, "runner.log")) do
+             :ok <- Loopyard.Login.install_runner(exe, flags, Path.join(home, "runner.log")),
+             {:allowed, words} <- LoopyardRunner.CLI.follow(pin, &say/1) do
           say("""
-          This Mac now runs agents for the Loopyard at #{opts[:url]}: from now, at every login, and again if it ends.
+          #{words}
+          It runs in the background from now, and again at every login and if it ends.
           Agents may be started in #{Enum.join(opts[:path], ", ")}.
           Its log is #{Path.join(home, "runner.log")}.
-          To end this: loopyard runner uninstall
+          To stop it: #{Path.join(Path.dirname(exe), "loopyard")} runner uninstall
           """)
 
           System.halt(0)
@@ -52,6 +65,10 @@ defmodule Loopyard.Application do
 
           {:error, text} when is_binary(text) ->
             quit(LoopyardRunner.CLI.failed(args, text))
+
+          {:gone, text} ->
+            Loopyard.Login.uninstall_runner()
+            quit(text)
 
           _ ->
             quit("Not installed.")
@@ -728,6 +745,16 @@ defmodule Loopyard.Application do
   defp quit(text) do
     IO.puts(:stderr, text)
     System.halt(1)
+  end
+
+  # A runner turned away, or whose request ran out: it says so and stops.
+  # One that launchd keeps going takes itself off first, or launchd would
+  # start it again, and it would ask nobody about nothing.
+  defp gone(text) do
+    if System.get_env("XPC_SERVICE_NAME") == Loopyard.Login.runner_label(),
+      do: Loopyard.Login.uninstall_runner()
+
+    quit(text)
   end
 
   # Reached from anywhere through a relay: the one named here (`--relay`), or

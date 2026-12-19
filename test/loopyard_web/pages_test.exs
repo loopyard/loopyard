@@ -849,7 +849,7 @@ defmodule LoopyardWeb.PagesTest do
     assert script =~ "LOOPYARD_RUNNER_FOREGROUND"
     # Every fetch in it is held to the key.
     assert length(Regex.scan(~r/curl /, script)) ==
-             length(Regex.scan(~r/curl -fsSLk --pinnedpubkey "\$key"/, script))
+             length(Regex.scan(~r/curl [^\n]*--pinnedpubkey "\$key"/, script))
 
     # It reads as a script to sh and to bash.
     file = Path.join(System.tmp_dir!(), "join-#{System.unique_integer([:positive])}.sh")
@@ -1780,6 +1780,69 @@ defmodule LoopyardWeb.PagesTest do
     render_hook(page, "remove", %{"id" => ctx.machine.id})
     assert Machines.get(ctx.machine.id)
     assert Machines.attached?(ctx.machine.id)
+
+    # A machine asking: a member sees it waiting for an owner, named, and
+    # cannot allow it or turn it away.
+    key = machine_key()
+    {:ok, request} = Machines.ask(Machines.invite(), "Asking Mac", key.certificate)
+
+    for path <- ["/machines", "/machines/asking"] do
+      {:ok, view, html} = live(get(member, "https://www.example.com:4040" <> path))
+      assert html =~ "Asking Mac" or render(view) =~ "Asking Mac"
+      assert render(view) =~ "Waiting for an owner to allow it."
+      refute has_element?(view, "#asking-0-allow")
+      Process.sleep(120)
+      render_hook(view, "allow", %{"code" => request.id})
+      render_hook(view, "deny", %{"code" => request.id})
+    end
+
+    assert Machines.request(request.id)
+    refute Machines.by_key(LoopyardRunner.MachineKey.pin(key))
+
+    assert {:error, _} =
+             Machines.allow(request.id, elem(Loopyard.TestSession.device("Ana", "member"), 0))
+
+    assert {:error, _} =
+             Machines.refuse(request.id, elem(Loopyard.TestSession.device("Ana", "member"), 0))
+
+    :ok = Machines.refuse(request.id, owner())
+  end
+
+  test "a machine asking is said in every owner's column, and allowed from where it leads", %{
+    conn: conn
+  } do
+    {:ok, page, _html} = live(conn, "/ports")
+    rail = find_live_child(page, "rail")
+    refute render(rail) =~ "Asking to join"
+
+    key = machine_key()
+    {:ok, request} = Machines.ask(Machines.invite(), "Garage Mac", key.certificate)
+    tail = Loopyard.Pin.tail(LoopyardRunner.MachineKey.pin(key))
+
+    eventually(fn ->
+      has_element?(rail, "a#rail-asking-#{request.id}[href='/machines/asking']")
+    end)
+
+    assert render(rail) =~ "Garage Mac"
+    assert render(rail) =~ tail
+
+    # Not in a member's: they cannot allow it.
+    member = Loopyard.TestSession.conn(build_conn(), "Ana", "member")
+    {:ok, theirs, _html} = live(member, "/ports")
+    refute render(find_live_child(theirs, "rail")) =~ "Garage Mac"
+
+    {:ok, asking, _html} = live(conn, "/machines/asking")
+    assert has_element?(asking, "#asking-0", "Garage Mac")
+    Process.sleep(120)
+    asking |> element("#asking-0-allow") |> render_click()
+    machine = Machines.by_key(LoopyardRunner.MachineKey.pin(key))
+    on_exit(fn -> Machines.remove(machine.id) end)
+    assert has_element?(asking, "#start-on-joined[href='/agents/new?machine=#{machine.id}']")
+    eventually(fn -> not has_element?(rail, "#rail-asking-#{request.id}") end)
+
+    # Started from there, the new agent is on that machine.
+    {:ok, form, _html} = live(conn, "/agents/new?machine=#{machine.id}")
+    assert has_element?(form, ~s(input[name="agent[machine_id]"][value="#{machine.id}"][checked]))
   end
 
   test "a new join line on a page cancels the one it made before for the same purpose", %{
@@ -1840,7 +1903,7 @@ defmodule LoopyardWeb.PagesTest do
     assert {_, 0} = System.cmd("sh", ["-n", file])
   end
 
-  test "Add a machine: one tap makes a line, and the machine shows by itself when it joins", %{
+  test "Add a machine: one tap makes a line, the Mac asks, and Allow lets it in", %{
     conn: conn
   } do
     {:ok, view, html} = live(get(conn, "https://www.example.com:4040/machines/new"))
@@ -1850,41 +1913,86 @@ defmodule LoopyardWeb.PagesTest do
 
     html = view |> element("#make-join-line") |> render_click()
 
-    # The address the page was opened at, held to this server's key.
+    # The address the page was opened at, held to this server's key; no
+    # -f, so a refusal's words reach the person instead of a bare 404.
     pin = Regex.escape(Loopyard.ServerKey.pin())
 
     assert [_, code] =
              Regex.run(
-               ~r"curl -fsSLk --pinnedpubkey &#39;#{pin}&#39; https://www.example.com:4040/machines/join/([\w-]{40,}) \| bash",
+               ~r"curl -sSLk --pinnedpubkey &#39;#{pin}&#39; https://www.example.com:4040/machines/join/([\w-]{40,}) \| bash",
                html
              )
 
-    assert has_element?(view, "#join-line + button[data-copy-text]")
+    assert has_element?(view, "#join-line-copy[data-text]", "Copy")
+    refute html =~ "join line"
     assert html =~ "works once, for an hour"
+    assert html =~ "same Apple Account"
 
-    # The runner joins with the code, its machine's name and its key.
+    # Fetched (the Mac it was pasted on, downloading): said at once.
+    assert conn |> get("https://www.example.com:4040/machines/join/#{code}") |> response(200)
+    eventually(fn -> has_element?(view, "#join-fetched") end, "the page saying it was fetched")
+
+    # The runner asks with the code, its machine's name, model and macOS, and its key.
     name = "Mac mini #{System.unique_integer([:positive])}"
-    certificate = Base.encode64(machine_key().certificate)
-    params = %{"name" => name, "certificate" => certificate}
-    assert post(build_conn(), "/machines/join/#{code}", params) |> response(200) =~ name
+    key = machine_key()
+    certificate = Base.encode64(key.certificate)
+
+    params = %{
+      "name" => name,
+      "certificate" => certificate,
+      "model" => "Mac mini",
+      "system" => "macOS 27.3"
+    }
+
+    asked = post(build_conn(), "/machines/join/#{code}", params) |> response(200)
+    assert asked =~ "asking\n"
+    # Asking is not being in: no machine, and its key opens nothing.
+    refute Enum.find(Machines.list(), &(&1.machine.name == name))
+    refute Machines.by_key(LoopyardRunner.MachineKey.pin(key))
+
+    # The card arrives by itself, on step three, with what helps decide.
+    tail = Loopyard.Pin.tail(LoopyardRunner.MachineKey.pin(key))
+    eventually(fn -> has_element?(view, "#asking-0") end, "the request arriving")
+    assert has_element?(view, ~s(#join-steps li[aria-current="step"]), "Allow it here")
+    card = view |> element("#asking-0") |> render()
+    assert card =~ "#{name} is asking to join #{Loopyard.Machines.local().name}"
+    assert card =~ "Mac mini · macOS 27.3"
+    assert card =~ "Direct, from 127.0.0.1"
+    assert card =~ "asked just now"
+
+    assert has_element?(
+             view,
+             ~s(#asking-0-key[aria-label="Key ending #{tail |> String.graphemes() |> Enum.join(" ")}"])
+           )
+
+    assert card =~ "Not mine"
+
+    # Allow, once the card has been there a moment.
+    Process.sleep(120)
+    view |> element("#asking-0-allow") |> render_click()
     machine = Enum.find(Machines.list(), &(&1.machine.name == name)).machine
     on_exit(fn -> Machines.remove(machine.id) end)
+    assert machine.key == LoopyardRunner.MachineKey.pin(key)
 
-    # The page says so by itself, and leads to it, with the end of the key
-    # its runner printed, to tell the right machine joined.
-    eventually(fn -> has_element?(view, "#open-joined") end, "the page saying it joined")
+    # The page moves on: joined, what to do next, and the way to it.
     assert render(view) =~ "#{name} joined"
-    tail = Loopyard.Pin.tail(machine.key)
-    assert view |> element("#joined-key") |> render() =~ "Its key ends …#{tail}"
+    assert has_element?(view, "#start-on-joined[href='/agents/new?machine=#{machine.id}']")
+    assert has_element?(view, "#open-joined")
 
-    assert tail ==
-             Loopyard.Pin.tail(
-               LoopyardRunner.MachineKey.pin(%{certificate: Base.decode64!(certificate)})
-             )
+    # The runner hears it, by its code and key.
+    allowed =
+      post(build_conn(), "/machines/join/#{code}/wait", %{"key" => machine.key}) |> response(200)
 
-    # The code is spent: the line and the join both stop working.
-    assert get(build_conn(), "https://www.example.com:4040/machines/join/#{code}").status == 404
-    assert post(build_conn(), "/machines/join/#{code}", params).status == 404
+    assert allowed == "allowed\n#{name}\n#{Loopyard.Machines.local().name}\n"
+
+    # The code is spent: the line says so, and another key gets nothing.
+    gone = get(build_conn(), "https://www.example.com:4040/machines/join/#{code}")
+    assert gone.status == 404
+    assert gone.resp_body =~ "That command does not work any more"
+    assert gone.resp_body =~ "exit 1"
+
+    other = %{params | "certificate" => Base.encode64(machine_key().certificate)}
+    assert post(build_conn(), "/machines/join/#{code}", other).status == 404
 
     {:ok, list, html} = live(conn, "/machines")
     assert html =~ name
@@ -1895,11 +2003,16 @@ defmodule LoopyardWeb.PagesTest do
     :ok = Machines.attach(machine.id, self(), %{}, [], :relayed)
     eventually(fn -> render(list) =~ "Through the relay" end, "the list saying how")
 
-    # It can be renamed on its page, which shows the end of its key too.
+    # It can be renamed on its page, which shows the end of its key too,
+    # and starts an agent there.
     {:ok, page, _html} = live(conn, "/machines/#{machine.id}")
     assert page |> element("#machine-key") |> render() =~ "…#{tail}"
+    assert has_element?(page, "#start-here[href='/agents/new?machine=#{machine.id}']")
     page |> form("#rename-machine", %{name: "Studio B"}) |> render_submit()
     assert Machines.get(machine.id).name == "Studio B"
+    # Said beside the button, where the person is, and in the title.
+    assert page |> element("#renamed") |> render() =~ "Renamed."
+    assert page_title(page) =~ "Studio B"
 
     # A runner that came with another version's words is said to need updating.
     Machines.subscribe()

@@ -7,15 +7,17 @@ defmodule Loopyard.Store do
   and machines, tens of agents. Files can be read, copied and fixed by hand.
 
       accounts/<id>.json     machines/<id>.json     agents/<id>/agent.json
+      machine_requests/<id>.json  (a machine asking to join, until it is answered and a while after)
   """
   use GenServer
 
-  alias Loopyard.{Account, Agent, Device, Machine, Person}
+  alias Loopyard.{Account, Agent, Device, Machine, MachineRequest, Person}
 
   @table __MODULE__
   @kinds %{
     Account => :accounts,
     Machine => :machines,
+    MachineRequest => :machine_requests,
     Agent => :agents,
     Person => :people,
     Device => :devices

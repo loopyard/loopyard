@@ -92,7 +92,7 @@ defmodule Loopyard.RunnerLink do
   The machine link's port for a server on `web_port`: two above it, as the
   guide is one above (`Loopyard.Application`). Derived rather than another
   setting, so a server is one number to remember and to open on a firewall
-  with its neighbours; the join line carries it to the runner.
+  with its neighbours; the command carries it to the runner.
   """
   def network_port(web_port), do: web_port + 2
 

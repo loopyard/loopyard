@@ -5,16 +5,27 @@ defmodule LoopyardWeb.InstallController do
   The Add a machine page gives one line to run on the new machine
   (`line/2`):
 
-      curl -fsSLk --pinnedpubkey 'sha256//…' https://ADDRESS:4040/machines/join/CODE | bash
+      curl -sSLk --pinnedpubkey 'sha256//…' https://ADDRESS:4040/machines/join/CODE | bash
 
   `GET /machines/join/:code` is the script for that code: it works out what
   the machine is, fetches the matching program from here, installs it, and
-  starts the runner so it is kept going, joining with the code. The code
-  works once, for an hour (`Loopyard.Machines.invite/1`); fetching the
-  script does not spend it, so a preview of the link costs nothing. The
-  runner spends it: `POST /machines/join/:code` with the machine's name and
-  the certificate of the key it made for itself (`Loopyard.Machines.join/3`).
-  After that the script is gone too.
+  starts the runner, asking with the code. The code works once, for an hour
+  (`Loopyard.Machines.invite/2`); fetching the script does not spend it, so
+  a preview of the link costs nothing. The runner spends it asking to join:
+  `POST /machines/join/:code` with the machine's name, its model and macOS,
+  and the certificate of the key it made for itself
+  (`Loopyard.Machines.ask/4`). The machine is in only once an owner allows
+  it; until then the runner asks after its request at
+  `POST /machines/join/:code/wait` with its key's pin, which the server
+  holds for up to ten seconds (`Loopyard.Machines.await/3`). Once the
+  request is made the script is gone too: the runner it started keeps
+  asking by itself, through a restart as well.
+
+  Every answer is plain text, one word on the first line (`asking`,
+  `allowed`, `refused`, `expired`), then what goes with it. Every refusal,
+  including a script for a code that no longer works, is a script that says
+  why and stops: the line has no `-f`, so curl hands it to the shell rather
+  than printing only a status.
 
   The line works from wherever its address reaches: the server's own
   network, or the relay when it was opened through it. The script gives the
@@ -27,7 +38,7 @@ defmodule LoopyardWeb.InstallController do
   line's own included, is held to the server's key with curl's
   `--pinnedpubkey` (`-k` only because nobody signed the certificate; the
   key is still checked), so from the first byte the new machine talks only
-  to this server.
+  to this server, and only this server's words reach the shell.
   """
   use LoopyardWeb, :controller
 
@@ -41,37 +52,48 @@ defmodule LoopyardWeb.InstallController do
   takes the key as it is.
   """
   def line(origin, code) do
-    "curl -fsSLk --pinnedpubkey #{quote_sh(Loopyard.ServerKey.pin())} #{origin}/machines/join/#{code} | bash"
+    "curl -sSLk --pinnedpubkey #{quote_sh(Loopyard.ServerKey.pin())} #{origin}/machines/join/#{code} | bash"
   end
 
   def script(conn, %{"code" => code}) do
     case Machines.invitation(code) do
       {:ok, _machine} ->
+        Loopyard.broadcast("machines", {:machines, {:fetched, code}})
+
         conn
         |> put_resp_content_type("text/x-shellscript")
         |> send_resp(200, script_for(conn, code))
 
       :error ->
         conn
-        |> put_resp_content_type("text/plain")
+        |> put_resp_content_type("text/x-shellscript")
         |> send_resp(
           404,
-          "That join line does not work any more: it works once, for an hour. " <>
-            "Make a new one on the server's Add a machine page.\n"
+          refusal(
+            "That command does not work any more: it works once, for an hour. " <>
+              "Show a new one on #{name()}'s Add a machine page and run that."
+          )
         )
     end
   end
 
   @doc """
-  A runner joining with the code in its line: its machine's name and the
-  certificate (base64 DER) of its own key. The code is the proof; it works
-  once.
+  A runner asking to join with the code in its line: its machine's name,
+  model and macOS, and the certificate (base64 DER) of its own key. The
+  code is what lets it ask; an owner's Allow is what lets it in.
   """
-  def join(conn, %{"code" => code, "name" => name, "certificate" => certificate})
+  def join(conn, %{"code" => code, "name" => name, "certificate" => certificate} = params)
       when is_binary(name) and is_binary(certificate) do
+    info = %{
+      model: params["model"],
+      system: params["system"],
+      via: if(Loopyard.Remote.relayed?(conn.host), do: :relayed, else: :direct),
+      from: conn.remote_ip |> :inet.ntoa() |> to_string()
+    }
+
     with {:ok, der} <- Base.decode64(certificate),
-         {:ok, machine} <- Machines.join(code, name, der) do
-      conn |> put_resp_content_type("text/plain") |> send_resp(200, machine.name <> "\n")
+         {:ok, answer} <- Machines.ask(code, name, der, info) do
+      say(conn, answer)
     else
       {:error, text} -> send_resp(conn, 404, text <> "\n")
       :error -> send_resp(conn, 400, "That is not a certificate.\n")
@@ -79,6 +101,42 @@ defmodule LoopyardWeb.InstallController do
   end
 
   def join(conn, _params), do: send_resp(conn, 400, "Give the machine's name and certificate.\n")
+
+  # How long a runner's question is held while nobody has answered: under
+  # the runner's own fifteen seconds for an answer.
+  @hold_ms Application.compile_env(:loopyard, :machine_hold_ms, 10_000)
+
+  @doc """
+  A runner that asked, asking what became of it: by the code it asked with
+  and its key's pin. Held up to ten seconds while nobody has answered.
+  """
+  def wait(conn, %{"code" => code, "key" => pin}) when is_binary(pin) do
+    case Machines.await(code, pin, @hold_ms) do
+      :unknown -> send_resp(conn, 404, "#{name()} has no request from this Mac.\n")
+      answer -> say(conn, answer)
+    end
+  end
+
+  def wait(conn, _params), do: send_resp(conn, 400, "Give the key the machine asked with.\n")
+
+  defp say(conn, answer) do
+    text =
+      case answer do
+        %Loopyard.MachineRequest{} = request -> ["asking", name(), request.expires_at]
+        {:asking, request} -> ["asking", name(), request.expires_at]
+        %Loopyard.Machine{name: called} -> ["allowed", called, name()]
+        {:allowed, %Loopyard.Machine{name: called}} -> ["allowed", called, name()]
+        :refused -> ["refused", name()]
+        :expired -> ["expired", name()]
+      end
+
+    conn
+    |> put_resp_content_type("text/plain")
+    |> send_resp(200, Enum.join(text, "\n") <> "\n")
+  end
+
+  # What this Loopyard is called, as its pages say it.
+  defp name, do: Machines.local().name
 
   def download(conn, %{"file" => file}) do
     case file in @builds && build(file) do
@@ -124,7 +182,7 @@ defmodule LoopyardWeb.InstallController do
     cond do
       conn.scheme != :https ->
         refusal(
-          "Run the line from the server's Add a machine page as it gives it: an https " <>
+          "Run the command from the server's Add a machine page as it gives it: an https " <>
             "address held to the server's key."
         )
 
@@ -191,8 +249,8 @@ defmodule LoopyardWeb.InstallController do
 
       dir="$HOME/.local/bin"
       mkdir -p "$dir"
-      echo "Fetching Loopyard for $os $arch from $url"
-      if ! curl -fsSLk --pinnedpubkey "$key" "$url/download/loopyard-$os-$arch" -o "$dir/loopyard.new"; then
+      echo "Downloading Loopyard for this Mac from $url"
+      if ! curl -fLk --progress-bar --pinnedpubkey "$key" "$url/download/loopyard-$os-$arch" -o "$dir/loopyard.new"; then
         rm -f "$dir/loopyard.new"
         echo "That Loopyard has no build for $os $arch." >&2
         exit 1
@@ -201,14 +259,14 @@ defmodule LoopyardWeb.InstallController do
       mv "$dir/loopyard.new" "$dir/loopyard"
       echo "Installed $dir/loopyard"
 
+      echo
+
       # LOOPYARD_RUNNER_FOREGROUND=1 runs the runner in this terminal instead of
       # keeping it going at every login: for trying a join without changing what
       # this Mac starts.
       if [ -n "${LOOPYARD_RUNNER_FOREGROUND:-}" ]; then
-        echo "Joining as \\"$name\\". The runner runs in this terminal until it is stopped."
         exec "$dir/loopyard" runner start --url "$url" --key "$key"#{ways} --name "$name" --path "$HOME" --join "$code" </dev/null
       fi
-      echo "Joining as \\"$name\\". The runner then starts at every login."
       exec "$dir/loopyard" runner install --url "$url" --key "$key"#{ways} --name "$name" --path "$HOME" --join "$code" </dev/null
     }
 

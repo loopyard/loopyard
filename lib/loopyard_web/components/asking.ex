@@ -1,9 +1,14 @@
 defmodule LoopyardWeb.Asking do
   @moduledoc """
-  A device waiting to be let in, as shown beside Allow: what it is, where
-  it asks from, and the code its screen shows, to be checked against the
-  device in your hand. Used wherever a sign-in is approved (Add a device,
-  Remote access), so it looks and reads the same in both.
+  A device or a machine waiting to be let in, as shown beside Allow: what
+  it is, where it asks from, and what to check it by: the code a device's
+  screen shows, to be checked against the device in your hand, or the end
+  of the key Terminal printed on a machine asking to join. Used wherever a
+  device's sign-in or a machine's join is approved (Add a device, Remote
+  access, Add a machine, Machines), so it looks and reads the same in all.
+
+  An entry is known by its digits (a device) or its `id` (a machine's
+  request), never by its place in the list.
   """
   use Phoenix.Component
   import LoopyardWeb.UI.Look, only: [tone_class: 1, quiet_class: 0, inset_class: 0]
@@ -42,10 +47,53 @@ defmodule LoopyardWeb.Asking do
   stranger asking and going again and again keeps no other card waiting.)
   """
   def add(entries, new) do
-    entries |> drop(&(&1.digits == new.digits)) |> Kernel.++([new])
+    entries |> drop(&(key(&1) == key(new))) |> Kernel.++([new])
   end
 
   def gone(entries, pid), do: drop(entries, &(&1.pid == pid))
+
+  @doc """
+  The machines asking (`Loopyard.Machines.requests/0`) as entries: those
+  already listed keep their place and their wait, new ones go at the end,
+  and those answered or run out go (`add/2`, `gone/2`).
+  """
+  def machines(entries, requests) do
+    ids = MapSet.new(requests, & &1.id)
+
+    kept =
+      Enum.reduce(entries, entries, fn entry, acc ->
+        if MapSet.member?(ids, key(entry)), do: acc, else: drop(acc, &(key(&1) == key(entry)))
+      end)
+
+    listed = MapSet.new(kept, &key/1)
+
+    Enum.reduce(requests, kept, fn request, acc ->
+      if MapSet.member?(listed, request.id), do: acc, else: add(acc, machine(request))
+    end)
+  end
+
+  # A machine's request as a card: what helps a person decide, and the
+  # key's end Terminal printed there.
+  defp machine(request) do
+    arm(%{
+      id: request.id,
+      kind: "machine",
+      name: request.name,
+      server: Loopyard.Machines.local().name,
+      what: Enum.join(Enum.filter([request.model, request.system], & &1), " · "),
+      how:
+        case request.via do
+          "relayed" -> "Through the relay"
+          _ -> if request.from, do: "Direct, from " <> request.from, else: "Direct"
+        end,
+      at: request.created_at,
+      tail: Loopyard.Pin.tail(request.key),
+      again: request.machine_id && Loopyard.Machines.get(request.machine_id)
+    })
+  end
+
+  defp key(%{id: id}), do: id
+  defp key(%{digits: digits}), do: digits
 
   defp drop(entries, gone?) do
     case Enum.find_index(entries, gone?) do
@@ -60,14 +108,14 @@ defmodule LoopyardWeb.Asking do
 
   defp arm(entry) do
     mark = make_ref()
-    Process.send_after(self(), {:asking_ready, entry.digits, mark}, hold())
+    Process.send_after(self(), {:asking_ready, key(entry), mark}, hold())
     Map.merge(entry, %{ready: false, mark: mark})
   end
 
-  @doc "The entries, with the one showing `digits` able to be allowed, if `mark` is its latest wait."
+  @doc "The entries, with the one showing `digits` (or of `id`) able to be allowed, if `mark` is its latest wait."
   def ready(entries, digits, mark) do
     Enum.map(entries, fn entry ->
-      if entry.digits == digits and entry[:mark] == mark,
+      if key(entry) == digits and entry[:mark] == mark,
         do: Map.put(entry, :ready, true),
         else: entry
     end)
@@ -75,19 +123,28 @@ defmodule LoopyardWeb.Asking do
 
   attr :entries, :list,
     required: true,
-    doc: "maps from `entry/3`, or with `typed` once its digits were typed here"
+    doc: "maps from `entry/3` or `machines/2`, or with `typed` once its digits were typed here"
 
   attr :wrong, :string, default: nil
 
+  attr :allow, :boolean,
+    default: true,
+    doc: "whoever looks may answer; a member looking at machines may not, and is told who can"
+
   @doc """
-  The devices asking, each with the code its own screen shows and its own
-  Allow. Whoever allows compares the two screens: a device somewhere else,
-  asking at the same moment (anyone can ask), shows other digits than the
-  one in their hand. Allow waits a moment after a code appears, so it is
+  The devices or machines asking, each with what to check it by and its
+  own Allow. Whoever allows compares the two screens: a device somewhere
+  else, asking at the same moment (anyone can ask), shows other digits
+  than the one in their hand, and another machine another key's end than
+  Terminal printed. Allow waits a moment after a card appears, so it is
   looked at before it is pressed.
   """
   def cards(assigns) do
-    assigns = assign(assigns, :rows, Enum.with_index(assigns.entries))
+    assigns =
+      assign(assigns,
+        rows: Enum.with_index(assigns.entries),
+        machines?: Enum.any?(assigns.entries, &(&1[:kind] == "machine"))
+      )
 
     ~H"""
     <div :if={@entries != []} id="asking" class="mt-mid space-y-mid">
@@ -104,34 +161,80 @@ defmodule LoopyardWeb.Asking do
             <.line_icon name={icon(entry[:kind])} class="h-5 w-5" />
           </span>
           <div class="min-w-0">
-            <p class="truncate text-lead font-semibold text-neutral-900 dark:text-white">
+            <p
+              :if={entry[:kind] != "machine"}
+              class="truncate text-lead font-semibold text-neutral-900 dark:text-white"
+            >
               {entry.name}
             </p>
-            <p class={["truncate text-meta", quiet_class()]}>{from(entry[:ip])}</p>
+            <p
+              :if={entry[:kind] == "machine"}
+              class="text-lead font-semibold text-neutral-900 dark:text-white"
+            >
+              {entry.name} is asking to join {entry.server}
+            </p>
+            <p :if={entry[:kind] != "machine"} class={["truncate text-meta", quiet_class()]}>
+              {from(entry[:ip])}
+            </p>
+            <p
+              :if={entry[:kind] == "machine" and entry.what != ""}
+              class={["text-meta", quiet_class()]}
+            >
+              {entry.what}
+            </p>
           </div>
         </div>
-        <Flow.code id={"asking-#{n}-digits"} digits={entry.digits} class="mt-major" />
-        <p class="pt-mid text-body">
+        <p :if={entry[:kind] == "machine"} class={["pt-mid text-meta", quiet_class()]}>
+          {entry.how} · asked {LoopyardWeb.UI.Words.ago(entry.at)}
+        </p>
+        <p :if={entry[:kind] == "machine" && entry.again} class="pt-minor text-meta">
+          To set up {entry.again.name} again, with a new key
+        </p>
+        <Flow.code
+          :if={entry[:kind] != "machine"}
+          id={"asking-#{n}-digits"}
+          digits={entry.digits}
+          class="mt-major"
+        />
+        <Flow.key_tail
+          :if={entry[:kind] == "machine"}
+          id={"asking-#{n}-key"}
+          tail={entry.tail}
+          class="mt-major"
+        />
+        <p :if={entry[:kind] != "machine"} class="pt-mid text-body">
           Does your {thing(entry[:kind])} show this code?
         </p>
-        <div class="flex items-center justify-between gap-apart pt-major">
+        <p :if={entry[:kind] == "machine" and @allow} class="pt-mid text-body">
+          Does Terminal on that Mac show the same key ending?
+        </p>
+        <p :if={!@allow} class={["pt-mid text-body", quiet_class()]}>
+          Waiting for an owner to allow it.
+        </p>
+        <div :if={@allow} class="flex items-center justify-between gap-apart pt-major">
           <.button
             kind={:primary}
             phx-click="allow"
-            phx-value-code={entry.digits}
+            phx-value-code={key(entry)}
             disabled={!ready?(entry)}
             id={"asking-#{n}-allow"}
           >
             Allow
           </.button>
-          <.button phx-click="deny" phx-value-code={entry.digits} id={"asking-#{n}-deny"}>
+          <.button phx-click="deny" phx-value-code={key(entry)} id={"asking-#{n}-deny"}>
             Not mine
           </.button>
         </div>
       </div>
       <p :if={@wrong} id="asking-wrong" class={["text-meta", tone_class(:warn)]}>{@wrong}</p>
-      <p :if={length(@entries) > 1} class={["text-meta", tone_class(:warn)]}>
+      <p
+        :if={@allow and length(@entries) > 1 and !@machines?}
+        class={["text-meta", tone_class(:warn)]}
+      >
         More than one device is asking. Allow only the one showing the code on the screen in your hand.
+      </p>
+      <p :if={@allow and length(@entries) > 1 and @machines?} class={["text-meta", tone_class(:warn)]}>
+        More than one machine is asking. Allow only the one whose key ending Terminal shows on the Mac you are adding.
       </p>
     </div>
     """
@@ -147,7 +250,7 @@ defmodule LoopyardWeb.Asking do
   card has been where it is a moment (`hold/0`), or was typed here.
   """
   def pick(entries, %{"code" => code}, kind) when is_binary(code) do
-    with %{} = entry <- Enum.find(entries, &(&1.digits == code)),
+    with %{} = entry <- Enum.find(entries, &(key(&1) == code)),
          true <- kind == :deny or ready?(entry) do
       entry
     else

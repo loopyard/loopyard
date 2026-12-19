@@ -4,8 +4,8 @@ defmodule Loopyard.Machine do
 
   `key` is the pin (`Loopyard.Pin`) of the machine's own key, which its
   runner proves it holds on the machine link, directly or through the
-  relay (`Loopyard.RunnerLink`): set when it joins with a code
-  (`Loopyard.Machines.join/3`). This server's own machine has none: its
+  relay (`Loopyard.RunnerLink`): set when an owner allows it in
+  (`Loopyard.Machines.allow/2`). This server's own machine has none: its
   runner proves the join token kept in an owner-only file
   (`Loopyard.Machines.local_token/0`) through the socket file.
 
@@ -17,32 +17,106 @@ defmodule Loopyard.Machine do
   defstruct [:id, :name, :key, :created_at, :roots, :home, local: false]
 end
 
+defmodule Loopyard.MachineRequest do
+  @moduledoc """
+  A machine asking to join, made when its runner runs a command
+  (`Loopyard.Machines.ask/4`) and kept until an owner answers it or it runs
+  out an hour later (`expires_at`).
+
+  It is bound to the key the runner showed (`key`, the pin of its
+  certificate): allowing it lets in that key and no other, the one whose
+  end Terminal printed on that machine. `code_hash` is the SHA-256 of the
+  command's code, which the runner keeps and asks after its request by;
+  the code itself is not kept. `machine_id` is the machine a line made to
+  set one up again was for (nil for a new one).
+
+  What a person needs to decide is all it holds: the Mac's name, its model
+  and macOS (`model`, `system`), how it reached the server (`via`
+  `"direct"` from `from`, or `"relayed"`) and when. `answer` is nil while
+  it asks, then `"allowed"` (with `machine`, the machine it became) or
+  `"refused"`; an answered request stays until it runs out, so a runner
+  that was away (restarted, or its network gone a while) still hears it.
+  """
+  defstruct [
+    :id,
+    :code_hash,
+    :key,
+    :name,
+    :model,
+    :system,
+    :via,
+    :from,
+    :machine_id,
+    :created_at,
+    :expires_at,
+    :answer,
+    :answered_by,
+    :machine
+  ]
+end
+
 defmodule Loopyard.Machines do
   @moduledoc """
   The machines Loopyard knows and which of them have a runner attached now.
 
   A machine is whatever a runner runs on; this Mac is one like any other.
 
-  Another machine joins with a code that works once, for an hour
-  (`invite/0`), in the line the Add a machine page gives. Its runner posts
-  the code with the machine's name and the certificate of a key it made
-  for itself (`join/3`); from then on the machine is that key, and its
-  runner proves it holds it each time it links. Besides the code, the line
-  carries only what is not secret: the server's addresses and its key's
-  pin. The code is spent by the join, and a newer line made for the same
-  purpose cancels it first (`invite/2`).
+  ## Joining: a line, then an owner's Allow
+
+  Another machine is let in by hand, as a device is. The Add a machine page
+  gives an owner a line with a code that works once, for an hour
+  (`invite/2`). Run on the other Mac, the line installs Loopyard and its
+  runner makes the machine's own key and asks (`ask/4`): it shows the code,
+  the Mac's name, model and macOS, and the certificate of that key. The
+  code is spent then, and what it buys is the request, not a place: the
+  machine is in only once an owner presses Allow (`allow/2`), wherever
+  they are signed in, after comparing the end of the key on the card with
+  the one Terminal printed. Not mine refuses it (`refuse/2`).
+
+  Why the code stays, now that a person allows each machine: it bounds who
+  can ask at all. Without it anyone who reached the server's address could
+  fill the list with requests, and an owner could be asked to allow
+  something they never started. With it, a request exists only because an
+  owner made a line in the last hour, and one line makes one request.
+
+  What an unallowed machine has: nothing. Its key is not among the
+  machines (`by_key/1`), so the machine link turns it away in the TLS
+  handshake before any message, and it is never handed accounts, agents,
+  folders or the relay's address. It can ask after its own request and
+  nothing else (`answer/2`, by the code it holds and the key it showed),
+  and that tells it only whether it is waiting, allowed (and the name it
+  was given), refused or run out. At most ten machines ask at once, and a
+  request runs out an hour after it was made, the same as a line.
+
+  The runner waits over the same pinned https it asked by, asking every
+  few seconds while the server holds each question for up to ten seconds
+  (`await/3`), so an Allow is heard at once and nothing loops hot. It does
+  not use the machine link to wait: an unallowed key never reaches the
+  machine handler.
+
+  A machine already here that runs a line again with the key it has is
+  the same machine, and nothing needs allowing. A line made to set one up
+  again (`invite/2` with its id) asks the same way; allowing it gives that
+  machine the new key and lets go of a runner holding the old one.
 
   Removing a machine, or giving its key to another, cuts the link of the
   runner holding it at once (`drop/1`), and its agents are told it went.
   """
   use GenServer
 
-  alias Loopyard.{Machine, Store}
+  alias Loopyard.{Machine, MachineRequest, People, Person, Store}
 
   @topic "machines"
   @local "local"
-  # How long a join line works.
+  # How long a command works.
   @invite_ms 60 * 60_000
+  # How long a machine asks before its request runs out.
+  @ask_ms 60 * 60_000
+  # How many machines may ask at once.
+  @most_asking 10
+  # How long an answered or run-out request is kept, for a runner that was
+  # away to hear what became of it.
+  @kept_ms 24 * 60 * 60_000
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
   def subscribe, do: Loopyard.subscribe(@topic)
@@ -131,15 +205,15 @@ defmodule Loopyard.Machines do
     end
   end
 
-  @doc "How long a join line works, in milliseconds."
+  @doc "How long a command works, in milliseconds."
   def invite_ms, do: @invite_ms
 
   @doc """
-  What a join code is for, without using it: `{:ok, machine | nil}` (nil
+  What a code is for, without using it: `{:ok, machine | nil}` (nil
   for a new machine), or `:error` when it is unknown, spent or run out.
   """
   def invitation(code) do
-    # A code of another kind (an invitation, a device asking) is no join code.
+    # A code of another kind (an invitation, a device asking) is no code.
     case Loopyard.Links.peek(code) do
       {:ok, %{"kind" => "machine"} = record} ->
         case record["machine_id"] do
@@ -153,28 +227,137 @@ defmodule Loopyard.Machines do
   end
 
   @doc """
-  A runner joining with a code: the machine's `name` (its host's) and the
-  certificate (DER) of its own key. Spends the code. `{:ok, machine}` or
-  `{:error, text}`.
+  A runner asking to join with the code in its line: the machine's `name`
+  (its host's), the certificate (DER) of its own key, and `info`, what
+  helps a person decide (`model`, `system`, and how it came: `via`
+  `:direct` from `from`, or `:relayed`).
 
-  A new machine is made with that name. A machine that joined with this
-  key before is the same machine again, whatever the code was made for,
-  so running the line twice is harmless. A code made for a machine gives
-  it this key, and a runner linked with the old one is let go at once.
+  `{:ok, %MachineRequest{}}` when it now waits to be allowed: the code is
+  spent on it. Asking again with the same code and the same key (the
+  runner started again while it waited) is that request again; the same
+  code with another key is turned away, so one line makes one request.
+  `{:ok, %Machine{}}` when the key is already this machine's (the line run
+  twice): it is that machine, with nothing to allow. `{:error, text}`
+  otherwise.
   """
-  def join(code, name, certificate) do
+  def ask(code, name, certificate, info \\ %{}) do
     with {:ok, pin} <- key_pin(certificate),
-         {:ok, name} <- machine_name(name),
-         {:ok, meant} <- invitation(code),
-         {:ok, %{"kind" => "machine"}} <- Loopyard.Links.redeem(code) do
-      machine = GenServer.call(__MODULE__, {:join, meant, name, pin})
-      Loopyard.broadcast(@topic, {:machines, {:joined, code, machine.id}})
-      {:ok, machine}
-    else
-      {:error, text} -> {:error, text}
-      _ -> {:error, "That join code does not work: it works once, for an hour."}
+         {:ok, name} <- machine_name(name) do
+      GenServer.call(__MODULE__, {:ask, code, name, pin, info})
     end
   end
+
+  @doc """
+  What became of the request made with `code` by the runner holding the
+  key `pin`: `{:asking, request}`, `{:allowed, machine}`, `:refused`,
+  `:expired`, or `:unknown` (no such request for that key, or the machine
+  it became was removed since). Only the runner that asked can learn it:
+  both the code and the key must be its.
+  """
+  def answer(code, pin) when is_binary(code) and is_binary(pin) do
+    case asked(code, pin) do
+      nil ->
+        :unknown
+
+      %MachineRequest{answer: "allowed", machine: id} ->
+        if machine = get(id), do: {:allowed, machine}, else: :unknown
+
+      %MachineRequest{answer: "refused"} ->
+        :refused
+
+      %MachineRequest{} = request ->
+        if expired?(request), do: :expired, else: {:asking, request}
+    end
+  end
+
+  def answer(_code, _pin), do: :unknown
+
+  @doc """
+  `answer/2`, waiting up to `ms` for it to change while it is still
+  asking: an Allow or a Not mine is said at once, and the request running
+  out ends the wait. For the runner's question over https, which the
+  server holds rather than have it ask again and again.
+  """
+  def await(code, pin, ms) do
+    case answer(code, pin) do
+      {:asking, %MachineRequest{id: id} = request} ->
+        subscribe()
+        left = max(request.expires_at - Loopyard.now(), 0) + 50
+
+        receive do
+          {:machines, {:answered, ^id}} -> :ok
+        after
+          min(ms, left) -> :ok
+        end
+
+        Loopyard.unsubscribe(@topic)
+        answer(code, pin)
+
+      other ->
+        other
+    end
+  end
+
+  @doc "The machines asking to join now, oldest first."
+  def requests do
+    now = Loopyard.now()
+
+    MachineRequest
+    |> Store.all()
+    |> Enum.filter(&(&1.answer == nil and &1.expires_at > now))
+  end
+
+  @doc "A machine asking to join, by its id, while it asks; nil otherwise."
+  def request(id) do
+    case Store.get(MachineRequest, id) do
+      %MachineRequest{answer: nil} = request -> if expired?(request), do: nil, else: request
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Let the machine asking as `id` in, with the key it asked with: an owner's
+  to do. `{:ok, machine}` or `{:error, text}`.
+  """
+  def allow(id, %Person{} = person) do
+    if People.owner?(person),
+      do: GenServer.call(__MODULE__, {:allow, id, person.id}),
+      else: {:error, "Only an owner can allow a machine."}
+  end
+
+  @doc """
+  Turn the machine asking as `id` away: its runner is told, and stops. An
+  owner's to do. `:ok` or `{:error, text}`.
+  """
+  def refuse(id, %Person{} = person) do
+    if People.owner?(person),
+      do: GenServer.call(__MODULE__, {:refuse, id, person.id}),
+      else: {:error, "Only an owner can turn a machine away."}
+  end
+
+  @doc "How long a machine asks before its request runs out, in milliseconds."
+  def ask_ms, do: @ask_ms
+
+  defp asked(code, pin) do
+    hash = code_hash(code)
+
+    Enum.find(Store.all(MachineRequest), fn request ->
+      Plug.Crypto.secure_compare(request.code_hash, hash) and
+        Plug.Crypto.secure_compare(request.key, pin)
+    end)
+  end
+
+  defp by_code(code) do
+    hash = code_hash(code)
+    Enum.find(Store.all(MachineRequest), &Plug.Crypto.secure_compare(&1.code_hash, hash))
+  end
+
+  defp code_hash(code) when is_binary(code),
+    do: :crypto.hash(:sha256, code) |> Base.url_encode64(padding: false)
+
+  defp code_hash(_), do: ""
+
+  defp expired?(%MachineRequest{expires_at: at}), do: at <= Loopyard.now()
 
   defp key_pin(certificate) when is_binary(certificate) and byte_size(certificate) <= 16_384 do
     {:ok, Loopyard.Pin.of_cert(certificate)}
@@ -366,39 +549,78 @@ defmodule Loopyard.Machines do
     {:reply, :ok, state}
   end
 
-  # One at a time, so two runners joining with one key at once make one machine.
-  def handle_call({:join, meant, name, pin}, _from, state) do
-    known = by_key(pin)
+  # One at a time, so two runners asking with one code at once make one
+  # request, and two Allows of one request make one machine.
+  def handle_call({:ask, code, name, pin, info}, _from, state) do
+    sweep_requests()
 
-    machine =
-      cond do
-        # The same machine again: its key, its place.
-        known != nil and (meant == nil or meant.id == known.id) ->
-          known
+    reply =
+      case by_code(code) do
+        # The same runner asking again (it started again while it waited):
+        # what became of its request.
+        %MachineRequest{key: key} when key == pin ->
+          case answer(code, pin) do
+            {:asking, request} ->
+              {:ok, request}
 
-        # Given to a machine already here: the key is that machine's now.
-        # The runner that held its old key is let go, and so is one linked
-        # with this key as another machine, which no longer is that one.
-        meant != nil ->
-          if known do
-            Store.put(%{known | key: nil})
-            drop(known.id)
+            {:allowed, machine} ->
+              {:ok, machine}
+
+            :refused ->
+              {:error,
+               "This Mac was not allowed. Show a new command on Add a machine to ask again."}
+
+            _ ->
+              {:error,
+               "This Mac's request ran out. Show a new command on Add a machine to ask again."}
           end
 
-          drop(meant.id)
-          Store.put(%{get(meant.id) | key: pin})
+        %MachineRequest{} ->
+          {:error,
+           "That command was already run on another Mac: it adds one Mac. " <>
+             "Show a new one on the Add a machine page."}
 
-        true ->
-          Store.put(%Machine{
-            id: Loopyard.new_id(),
-            name: name,
-            key: pin,
-            created_at: Loopyard.now()
-          })
+        nil ->
+          new_request(code, name, pin, info)
       end
 
-    Loopyard.broadcast(@topic, {:machines, :changed})
-    {:reply, machine, state}
+    {:reply, reply, state}
+  end
+
+  def handle_call({:allow, id, by}, _from, state) do
+    reply =
+      with %MachineRequest{} = request <- request(id) || {:error, gone()},
+           meant = request.machine_id && get(request.machine_id),
+           :ok <- still_there(request, meant) do
+        machine = seat(meant, request.name, request.key)
+
+        Store.put(%{
+          request
+          | answer: "allowed",
+            answered_by: by,
+            machine: machine.id
+        })
+
+        answered(request.id)
+        {:ok, machine}
+      end
+
+    {:reply, reply, state}
+  end
+
+  def handle_call({:refuse, id, by}, _from, state) do
+    reply =
+      case request(id) do
+        %MachineRequest{} = request ->
+          Store.put(%{request | answer: "refused", answered_by: by})
+          answered(request.id)
+          :ok
+
+        nil ->
+          {:error, gone()}
+      end
+
+    {:reply, reply, state}
   end
 
   # Its key goes first, so the runner let go is not let back in.
@@ -520,6 +742,122 @@ defmodule Loopyard.Machines do
   end
 
   defp absolute?(path), do: is_binary(path) and Path.type(path) == :absolute
+
+  defp still_there(%MachineRequest{machine_id: nil}, _meant), do: :ok
+  defp still_there(_request, %Machine{}), do: :ok
+
+  defp still_there(_request, nil),
+    do: {:error, "The machine it was to take the place of was removed."}
+
+  defp gone,
+    do: "That machine is no longer asking. Show a new command on Add a machine and run it there."
+
+  defp answered(id) do
+    Loopyard.broadcast(@topic, {:machines, {:answered, id}})
+    Loopyard.broadcast(@topic, {:machines, :changed})
+  end
+
+  defp new_request(code, name, pin, info) do
+    known = by_key(pin)
+
+    with {:ok, meant} <- invitation(code) do
+      cond do
+        # Already one of these machines, by its key: the line run twice on
+        # it. The key is trusted already, so there is nothing to allow.
+        known != nil and (meant == nil or meant.id == known.id) ->
+          with {:ok, _} <- Loopyard.Links.redeem(code), do: {:ok, known}
+
+        length(requests()) >= @most_asking ->
+          {:error,
+           "Too many machines are asking to join at once. Allow or turn some away " <>
+             "on the Machines page, then run the line again."}
+
+        true ->
+          with {:ok, %{"kind" => "machine"}} <- Loopyard.Links.redeem(code) do
+            now = Loopyard.now()
+
+            request =
+              Store.put(%MachineRequest{
+                id: Loopyard.new_id(),
+                code_hash: code_hash(code),
+                key: pin,
+                name: name,
+                model: text(info[:model]),
+                system: text(info[:system]),
+                via: if(info[:via] == :relayed, do: "relayed", else: "direct"),
+                from: if(info[:via] == :relayed, do: nil, else: text(info[:from])),
+                machine_id: meant && meant.id,
+                created_at: now,
+                expires_at: now + @ask_ms
+              })
+
+            Loopyard.broadcast(@topic, {:machines, {:asking, code, request.id}})
+            Loopyard.broadcast(@topic, {:machines, :changed})
+            {:ok, request}
+          end
+      end
+    end
+    |> case do
+      {:ok, _} = ok -> ok
+      {:error, text} when is_binary(text) -> {:error, text}
+      _ -> {:error, "That command does not work: it works once, for an hour."}
+    end
+  end
+
+  # What a runner says about its machine, kept short and only as text.
+  defp text(value) when is_binary(value) do
+    case value |> String.trim() |> String.slice(0, 80) do
+      "" -> nil
+      text -> if String.valid?(text), do: text
+    end
+  end
+
+  defp text(_), do: nil
+
+  # Requests long over are forgotten.
+  defp sweep_requests do
+    old = Loopyard.now() - @kept_ms
+
+    for %MachineRequest{expires_at: at, id: id} <- Store.all(MachineRequest),
+        at < old,
+        do: Store.delete(MachineRequest, id)
+  end
+
+  # A key given a place: the machine it already is, the machine a line to
+  # set one up again was for, or a new one.
+  defp seat(meant, name, pin) do
+    known = by_key(pin)
+
+    machine =
+      cond do
+        # The same machine again: its key, its place.
+        known != nil and (meant == nil or meant.id == known.id) ->
+          known
+
+        # Given to a machine already here: the key is that machine's now.
+        # The runner that held its old key is let go, and so is one linked
+        # with this key as another machine, which no longer is that one.
+        meant != nil ->
+          if known do
+            Store.put(%{known | key: nil})
+            drop(known.id)
+          end
+
+          drop(meant.id)
+          Store.put(%{get(meant.id) | key: pin})
+
+        true ->
+          Store.put(%Machine{
+            id: Loopyard.new_id(),
+            name: name,
+            key: pin,
+            created_at: Loopyard.now()
+          })
+      end
+
+    Loopyard.broadcast(@topic, {:machines, :changed})
+    machine
+  end
 
   # A machine's runner let go now, not when its link's end is noticed:
   # the row goes with its monitor, so its agents are told here (the

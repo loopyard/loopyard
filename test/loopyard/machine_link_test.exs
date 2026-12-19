@@ -272,27 +272,31 @@ defmodule Loopyard.MachineLinkTest do
     key = machine_key()
     code = Machines.invite()
     assert {:ok, nil} = Machines.invitation(code)
-    assert {:ok, machine} = Machines.join(code, "  Mac mini  ", key.certificate)
+    assert {:ok, machine} = join_now(code, "  Mac mini  ", key.certificate)
     on_exit(fn -> Machines.remove(machine.id) end)
     assert machine.name == "Mac mini"
     assert machine.key == Loopyard.Pin.of_cert(key.certificate)
     assert Machines.invitation(code) == :error
-    assert {:error, _} = Machines.join(code, "Mac mini", key.certificate)
+    # The same runner asking again with its code: it is that machine.
+    assert {:ok, %{id: id}} = Machines.ask(code, "Mac mini", key.certificate)
+    assert id == machine.id
+    # Another key with the spent code: nothing.
+    assert {:error, _} = join_now(code, "Mac mini", machine_key().certificate)
 
     # The line run twice on one machine: one machine.
-    assert {:ok, again} = Machines.join(Machines.invite(), "Other name", key.certificate)
+    assert {:ok, again} = join_now(Machines.invite(), "Other name", key.certificate)
     assert again.id == machine.id
     assert Enum.count(Machines.list(), &(&1.machine.key == machine.key)) == 1
 
     # A code made for it takes a new key, and the old one no longer is it.
     fresh = machine_key()
-    assert {:ok, moved} = Machines.join(Machines.invite(machine.id), "x", fresh.certificate)
+    assert {:ok, moved} = join_now(Machines.invite(machine.id), "x", fresh.certificate)
     assert moved.id == machine.id
     assert Machines.by_key(Loopyard.Pin.of_cert(key.certificate)) == nil
     assert Machines.by_key(Loopyard.Pin.of_cert(fresh.certificate)).id == machine.id
 
-    assert {:error, _} = Machines.join(Machines.invite(), "x", "not a certificate")
-    assert {:error, _} = Machines.join(Machines.invite(), "  ", fresh.certificate)
+    assert {:error, _} = join_now(Machines.invite(), "x", "not a certificate")
+    assert {:error, _} = join_now(Machines.invite(), "  ", fresh.certificate)
   end
 
   test "two runners joining with one code at once: exactly one joins" do
@@ -301,7 +305,7 @@ defmodule Loopyard.MachineLinkTest do
 
     results =
       keys
-      |> Task.async_stream(&Machines.join(code, "Racer", &1.certificate), max_concurrency: 8)
+      |> Task.async_stream(&join_now(code, "Racer", &1.certificate), max_concurrency: 8)
       |> Enum.map(fn {:ok, result} -> result end)
 
     assert [{:ok, machine}] = Enum.filter(results, &match?({:ok, _}, &1))
@@ -360,7 +364,7 @@ defmodule Loopyard.MachineLinkTest do
     ref = Process.monitor(peer)
 
     assert {:ok, moved} =
-             Machines.join(Machines.invite(other.id), "x", ctx.link[:key].certificate)
+             join_now(Machines.invite(other.id), "x", ctx.link[:key].certificate)
 
     assert moved.id == other.id
     refute Machines.attached?(ctx.machine.id)

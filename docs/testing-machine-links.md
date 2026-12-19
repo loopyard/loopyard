@@ -4,13 +4,13 @@ How to check, for real, that another Mac joins a Loopyard server as a
 machine: directly over a network address, and through the relay. It needs
 one Mac; the "other Mac" is a runner with a scratch `HOME`. Never use the
 owner's server or its ports, never install a login service (`server
-install`, `runner install`), and never print a join code, a sign-in link
+install`, `runner install`), and never print a code, a sign-in link
 or a token. Pins are public; codes are not.
 
 Placeholders: `BIN` a packed build (`dist/loopyard-macos-arm64`, copied to
 `/tmp/ly/loopyard`), `PORT` a free port outside 40xx (the machine link is
 `PORT+2`), `LAN` this Mac's network address, `PIN` the server's key as the
-join line gives it, `NAME` the server's name at the relay. Check ports are
+command gives it, `NAME` the server's name at the relay. Check ports are
 free with `lsof -nP -iTCP:PORT -sTCP:LISTEN`. The browser is
 `agent-browser --session ly --ignore-https-errors`.
 
@@ -26,9 +26,9 @@ pin() { echo | openssl s_client -connect "$1" ${2:+-servername $2} ${3:+-alpn $3
    `/tmp/ly/loopyard server start --lan --port PORT --ports P1-P2 --home /tmp/ly/srv`.
    Open the printed `localhost` setup link at `https://LAN:PORT/join/…`
    instead (same path), name the owner "Test Owner". Proves nothing yet.
-2. **Make a join line at the network address.** Open
-   `https://LAN:PORT/machines/new`, press Make a join line. The line is
-   `curl -fsSLk --pinnedpubkey 'PIN' https://LAN:PORT/machines/join/CODE | bash`;
+2. **Make a command at the network address.** Open
+   `https://LAN:PORT/machines/new`, press Show the command. It is
+   `curl -sSLk --pinnedpubkey 'PIN' https://LAN:PORT/machines/join/CODE | bash`;
    the script it fetches (fetching does not spend the code) ends in
    `runner start … --link 'LAN:PORT+2' --join CODE`.
 3. **The machine link is TLS 1.3 with the server's key.**
@@ -36,11 +36,21 @@ pin() { echo | openssl s_client -connect "$1" ${2:+-servername $2} ${3:+-alpn $3
    shows TLSv1.3 and "certificate required" (alert 116): no client
    certificate, no link. `-tls1_2` gets "protocol version" (alert 70).
    `pin LAN:PORT+2` equals `PIN`. Repeat for every address the Mac has.
-4. **Join.** In a scratch home, the line exactly as shown, with only the
-   foreground switch in front:
+4. **Ask, then allow.** In a scratch home, the line exactly as shown, with
+   only the foreground switch in front:
    `mkdir /tmp/ly/m1 && cd /tmp/ly/m1 && HOME=/tmp/ly/m1 LOOPYARD_RUNNER_FOREGROUND=1 bash -c "<the line>"`.
-   Its log says `attached to LAN:PORT+2, directly`. Machines says
-   "Attached · Direct, from LAN".
+   It downloads, then prints "Asking to join NAME" and "This Mac's key
+   ends  XXXXXXXX", and waits. Add a machine's step 3 shows the card by
+   itself with the same ending, "Direct, from LAN"; so do Machines and the
+   column. Until Allow, `pin` of nothing changes and a runner started with
+   that key is refused at the link. Press Allow: the terminal says
+   "Allowed. …" within a second, its log `attached to LAN:PORT+2, directly`,
+   and Machines "Attached · Direct, from LAN". Again in a fresh home and
+   press Not mine: "Not allowed. Nothing was added …", the `rm -r` that
+   removes it, exit 1, no `asking.json` or `machine.pem` left. Again and
+   let it run out (in a test server, edit `machine_requests/<id>.json`'s
+   `expires_at` into the past and restart it): "Nobody allowed this Mac
+   within the hour".
 5. **Strangers are refused.** A runner home holding a self-made machine
    certificate (`openssl req -x509 -newkey ec …`, written as
    `.loopyard-runner/machine.pem`: certificate, key, certificate) gets
@@ -69,7 +79,8 @@ pin() { echo | openssl s_client -connect "$1" ${2:+-servername $2} ${3:+-alpn $3
    without `--join`:
    `HOME=/tmp/ly/m1 /tmp/ly/m1/.local/bin/loopyard runner start --url https://LAN:PORT --key PIN --link LAN:PORT+2 --name NAME --path /private/tmp/ly/m1`.
    It attaches with no new line. A server restart is picked up in about
-   ten seconds. Running the first line again: `curl: (22) … 404`.
+   ten seconds. Running the first line again prints the server's own words:
+   "That command does not work any more: a line works once, for an hour."
 
 ## B. Through the relay
 
@@ -126,13 +137,14 @@ loopback.
 | `machine_link_security_test.exs`, "no clear text on the wire" | A proxy that keeps every byte (`test/support/recording_proxy.ex`) sits between the runner and the machine link, directly and to the relayed listener. A machine named with a marker, an account token holding it (in the agent's environment, and echoed back by the stand-in), a message, a file and a forwarded port's bytes all cross: none is in the recorded bytes either way, as is or as base64. Every connection opens with a TLS record whose ClientHello offers TLS 1.3 alone. The join (`LoopyardRunner.Join`) through the same proxy to the server's https listener: the code and the name are not readable. |
 | same file, "doors that stay shut" | A TLS 1.2 client is refused; a client with no certificate is refused; plain bytes to the link get no answer in kind; a server with the wrong key is shown no client certificate and no application bytes. |
 | same file, "nothing offers TLS older than 1.3", and `ports_test.exs` | No listener or client in the source names an older TLS than 1.3, except the loopback proof shown to the certificate authority; a forwarded port refuses a TLS 1.2 visitor. |
-| same file, "plain http" | At a network name over plain http the server gives no join script with the code, no join and no build. The plain-http guide serves its one page for an asking code, no cookie, and a 404 or 410 for anything else (a join code included). |
+| same file, "plain http" | At a network name over plain http the server gives no join script with the code, no join and no build. The plain-http guide serves its one page for an asking code, no cookie, and a 404 or 410 for anything else (a code included). |
 | `no_clear_text_test.exs` | Every place in the code that listens or dials is listed with why it is safe; a new one fails until looked at. The machine links are `transport: :tls` and only the socket file is `:local`. On a network address plain http listens on loopback only. |
 | `machine_link_test.exs` | A wrong key never sees the machine's certificate (and the right one does); a client with a machine's certificate but not its key is refused; a key no machine joined with is refused; two joins racing on one code make one machine; a removed machine's link is cut and it is not let back; a key given to another machine lets the old holder go; a slow connection is let go 5 s after it came, directly and through the relay; remote access lapsing lets relayed machines go. |
 | `relay_client_test.exs` | The server's end of the relay hands on at most 32 visitors at once. |
 | `ports_test.exs`, "from another address the door speaks TLS" | A forwarded port reached from another address speaks TLS with the server's key first; plain http from there gets no answer. |
 | `runner/test/fetch_test.exs` | Held to a key, the runner sends nothing over plain http (a fake listener receives zero bytes), for a fetch, a download and a join. |
-| `pages_test.exs` | A member cannot make a join line, re-key or remove a machine; a hostile Host is only ever text in the join script; the script cut short runs nothing. |
+| `pages_test.exs` | A member cannot make a command, re-key or remove a machine, nor allow or turn away one asking (and sees it waiting for an owner); Add a machine shows the request live with its model, macOS, way in and key ending, and Allow moves it on to joined with Start an agent; a hostile Host is only ever text in the join script; the script cut short runs nothing. |
+| `machine_link_security_test.exs`, "a machine is allowed by hand" | An unallowed key is refused at the link, is no machine and learns only that it waits (and only with both its code and its key); Allow lets in the key that asked and no other; a second key with the same code is turned away; Not mine is heard and keeps nothing; a request runs out after an hour; a member cannot allow or refuse; at most ten ask at once; the wait is held, not hot, and ends at once on an answer; a line to set a machine up again asks too. The join over https through the recording proxy: asking, waiting and the Allow cross with nothing readable. |
 
 ## Results
 
@@ -148,3 +160,8 @@ loopback.
 | 2026-12-19 | 12 prefer direct | pass | learned the relay on a direct attach; fell to the relay 15 s after direct stopped; back to direct 34 s after it returned |
 | 2026-12-19 | 13 remote access ends | pass, by the relay | server dropped by the relay within 2 s; relayed machine "Offline", not "needs remote access"; the server's own gate seen only in tests |
 | 2026-12-19 | 14 cleanup | pass | name released, everything stopped and removed |
+| 2026-12-19 | 4 ask, then allow (direct) | pass | Terminal and card showed the same key ending; card live on Add a machine, the Machines list and the column; Allow attached within a poll; member saw "Waiting for an owner to allow it." |
+| 2026-12-19 | 4 Not mine | pass | Terminal said nothing was added and exited 0; no asking.json or machine.pem left; the request left every page |
+| 2026-12-19 | 4 request runs out | pass | expiry set into the past and the server restarted: "Cannot reach ... just now", then the run-out words; nothing left asking |
+| 2026-12-19 | 8 command reused | pass | the server's own words printed ("That command does not work any more ..."), exit 1 |
+| 2026-12-19 | upgrade | pass | a machine joined by the earlier build reattached by key with no new command; the wire is unchanged |

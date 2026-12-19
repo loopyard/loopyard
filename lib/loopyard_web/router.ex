@@ -56,7 +56,7 @@ defmodule LoopyardWeb.Router do
     get "/:token/artifacts/:sha", ArtifactController, :watch, log: false
   end
 
-  # What another machine fetches to join: the script for its join code, and
+  # What another machine fetches to join: the script for its code, and
   # the program. No secrets in either, so no password; see
   # `InstallController`. The code is not written to the log.
   scope "/", LoopyardWeb do
@@ -64,10 +64,12 @@ defmodule LoopyardWeb.Router do
     get "/download/:file", InstallController, :download
   end
 
-  # A runner joining with the code in its line, showing its machine's key.
+  # A runner asking to join with the code in its line, showing its
+  # machine's key, and then asking what became of that.
   scope "/", LoopyardWeb do
     pipe_through :plain
     post "/machines/join/:code", InstallController, :join, log: false
+    post "/machines/join/:code/wait", InstallController, :wait, log: false
   end
 
   # Getting in: a link that works once, or a code to be allowed by. Outside
@@ -139,6 +141,7 @@ defmodule LoopyardWeb.Router do
       live "/accounts/:id/codex", CodexAccountLive, :renew
       live "/machines", MachinesLive, :index
       live "/machines/new", MachinesLive, :new
+      live "/machines/asking", MachinesLive, :asking
       live "/machines/:id", MachinesLive, :show
       live "/ports", PortsLive, :index
       live "/ports/:listen", PortLive, :show

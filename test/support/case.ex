@@ -30,13 +30,32 @@ defmodule Loopyard.Case do
     Map.take(identity, [:certificate, :key])
   end
 
+  @doc "An owner, to allow machines as."
+  def owner do
+    Enum.find(Loopyard.People.list(), &(&1.name == "Case owner")) ||
+      elem(Loopyard.People.create("Case owner", "owner"), 1)
+  end
+
   @doc """
-  Join a machine called `name` as its runner does (`Loopyard.Machines.join/3`),
-  and the options its runner link is started with.
+  A machine asking with `code`, `name` and `certificate` as its runner does
+  (`Loopyard.Machines.ask/4`), allowed at once by an owner: `{:ok,
+  machine}` or `{:error, text}`.
+  """
+  def join_now(code, name, certificate) do
+    case Machines.ask(code, name, certificate) do
+      {:ok, %Loopyard.MachineRequest{id: id}} -> Machines.allow(id, owner())
+      other -> other
+    end
+  end
+
+  @doc """
+  Join a machine called `name` as its runner does (asking with a line's
+  code, then allowed by an owner), and the options its runner link is
+  started with.
   """
   def joined(name) do
     key = machine_key()
-    {:ok, machine} = Machines.join(Machines.invite(), name, key.certificate)
+    {:ok, machine} = join_now(Machines.invite(), name, key.certificate)
 
     link = [
       url: url(),

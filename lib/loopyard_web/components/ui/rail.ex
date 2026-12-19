@@ -86,30 +86,44 @@ defmodule LoopyardWeb.UI.Rail do
 
   attr :device, :map,
     required: true,
-    doc: "`%{digits:, name:, relayed:}`: one waiting to be let in"
+    doc:
+      "`%{digits:, name:, relayed:}`, a device waiting to be let in, or " <>
+        "`%{id:, name:, tail:}`, a machine asking to join"
 
   @doc """
-  A device asking to be let in, said at the top of the column on every
-  page of everyone signed in, for as long as it waits: the one thing here
-  that is not about an agent, and coloured for it. It leads to the page
-  of what is asking (`AskingLive`), where it and its code are shown in
-  full before anything is allowed; the code is said here too, so the two screens can
-  be matched at a glance.
+  A device asking to be let in, or a machine asking to join, said at the
+  top of the column on every page of everyone who can allow it, for as
+  long as it waits: the one thing here that is not about an agent, and
+  coloured for it. It leads to the page of what is asking (`AskingLive`,
+  or the machines asking), where it and its code or key ending are shown
+  in full before anything is allowed; the code or key ending is said here
+  too, so the two screens can be matched at a glance.
   """
   def rail_asking(assigns) do
     ~H"""
     <.link
-      id={"rail-asking-" <> @device.digits}
-      navigate="/devices/asking"
+      id={"rail-asking-" <> (@device[:digits] || @device[:id])}
+      navigate={if @device[:id], do: "/machines/asking", else: "/devices/asking"}
       data-shell="push"
       class="focus-ring tap-target mt-near flex min-h-14 items-center gap-mid rounded-lg bg-brand-flame/10 px-mid py-near ring-1 ring-brand-flame/30 hover:bg-brand-flame/15"
     >
-      <.line_icon name={:phone} class={["size-5 flex-none", tone_class(:ask)]} />
+      <.line_icon
+        name={if @device[:id], do: :laptop, else: :phone}
+        class={["size-5 flex-none", tone_class(:ask)]}
+      />
       <span class="min-w-0 flex-1">
-        <span class="block truncate text-body font-semibold leading-5">
+        <span :if={!@device[:id]} class="block truncate text-body font-semibold leading-5">
           {short(@device.name)} is asking to connect
         </span>
-        <span class={["block truncate text-meta leading-4", quiet_class()]}>
+        <%!-- A machine's name is long ("Brad's Mac Studio"): the name on
+        its own line, what it wants under it. --%>
+        <span :if={@device[:id]} class="block truncate text-body font-semibold leading-5">
+          {@device.name}
+        </span>
+        <span :if={@device[:id]} class={["block truncate text-meta leading-4", quiet_class()]}>
+          Asking · key ends <span class="literal">{@device.tail}</span>
+        </span>
+        <span :if={!@device[:id]} class={["block truncate text-meta leading-4", quiet_class()]}>
           Code {spaced(@device.digits)}{if @device.relayed, do: " · through the relay"}
         </span>
       </span>

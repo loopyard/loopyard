@@ -81,6 +81,7 @@ defmodule Loopyard.Login do
   # under a name of its own so both can live on one Mac.
   @runner_label "ai.loopyard2.runner"
 
+  def runner_label, do: @runner_label
   def runner_file, do: Path.join(Path.dirname(file()), @runner_label <> ".plist")
 
   @doc """

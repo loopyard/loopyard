@@ -37,7 +37,13 @@ defmodule LoopyardRunner.FetchTest do
     url = listening()
 
     assert {:error, text} =
-             LoopyardRunner.Join.join(url, pin, String.duplicate("c", 43), "studio", "cert")
+             LoopyardRunner.Join.ask(url, pin, String.duplicate("c", 43), "studio", "cert")
+
+    assert text =~ "https"
+    refute_receive {:came, _}, 300
+
+    assert {:error, text} =
+             LoopyardRunner.Join.answer(url, pin, String.duplicate("c", 43), pin)
 
     assert text =~ "https"
     refute_receive {:came, _}, 300

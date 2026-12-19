@@ -33,7 +33,7 @@ defmodule LoopyardWeb.OtherWaysInReviewFableTest do
     :ok = Machines.attach(machine.id, runner, %{}, [], :direct)
 
     code = Machines.invite(machine.id)
-    {:ok, _} = Machines.join(code, "again", machine_key().certificate)
+    {:ok, _} = join_now(code, "again", machine_key().certificate)
     assert_receive :closed, 1_000
   end
 end

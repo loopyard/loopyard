@@ -20,9 +20,10 @@
   `/join/:code`), allowing a device by the six digits it shows
   (`Loopyard.Pairing`, `/welcome`), the People page, `loopyard server link`
   for the way back in. The password, its throttle and `--lan`'s open door
-  are gone. A machine joins with one line and a code
-  (`LoopyardRunner.Join`, `runner install`); see "Machines, phase 1" below
-  for how that changed on Dec 18. Forwarded ports are behind
+  are gone. A machine joins with one line and a code, and is let in only
+  when an owner allows it (`LoopyardRunner.Join`, `runner install`); see
+  "Machines, phase 1" and "phase 3" below for how that changed on Dec 18
+  and Dec 19. Forwarded ports are behind
   TLS, sign-in and a cookie strip (`Loopyard.Ports.Door`). A device holds a
   secret in its session cookie, kept here as a hash; hardware-held device
   keys are still to come. Documented at loopyard.ai/docs.
@@ -308,7 +309,7 @@ runner    ─┘
   runner authenticates by key over TLS, so nothing reusable is on the wire.
   Revoke = delete its public key. **Built (Dec 18, direct; Dec 19, through
   the relay):** the machine link, Tether over TLS 1.3 (`Loopyard.RunnerLink`).
-- The join line carries the pin:
+- The command carries the pin:
   `curl -fsSLk --pinnedpubkey 'sha256//…' https://<addr>/machines/join/<code> | bash`.
 - Plain HTTP stays only on loopback (the Mac app on the same machine).
 - Plain browsers on the LAN get a self-signed warning; there is no way round
@@ -369,8 +370,9 @@ Pairing  one-time code hash, kind (device | machine | person),
 
 - **One line.** Add a machine is one tap: it makes a code that works once,
   for an hour (`Loopyard.Machines.invite/1`), and shows
-  `curl -fsSLk --pinnedpubkey 'sha256//…' https://<addr>/machines/join/<code> | bash`
-  with a Copy button. The address is the one the page was opened at, or the
+  `curl -sSLk --pinnedpubkey 'sha256//…' https://<addr>/machines/join/<code> | bash`
+  with a Copy button (no `-f` since Dec 19: a refusal is a script that
+  says why, which `-f` used to swallow into "curl: (22) … 404"). The address is the one the page was opened at, or the
   server's first network address when opened on its own machine or through
   the relay. Nothing is asked first: the machine names itself
   (`scutil --get ComputerName`), shows on the page by itself when it joins,
@@ -384,7 +386,8 @@ Pairing  one-time code hash, kind (device | machine | person),
 - **The join.** The runner makes the machine's own key
   (`LoopyardRunner.MachineKey`, `machine.pem`, owner-only) and posts the
   code, the name and the key's certificate to `POST /machines/join/<code>`,
-  pinned. That spends the code and makes the machine, known by the key's pin.
+  pinned. Since Dec 19 that spends the code on a request, not a place:
+  "phase 3" below.
 - **The machine link.** Tether over TLS 1.3 on the server's port plus two,
   where it listens. The server shows its own certificate; the runner holds
   it to the pin inside the TLS handshake, before it shows its own
@@ -418,7 +421,7 @@ Pairing  one-time code hash, kind (device | machine | person),
   one that answered for the server itself would see only the runner's TLS
   hello: the runner ends the handshake at the wrong key, before its own
   certificate or anything of Tether's.
-- **Direct first.** The join line gives `--link` and, with remote access on,
+- **Direct first.** The command gives `--link` and, with remote access on,
   `--relay`; the server also says its relay to every runner elsewhere as it
   attaches and when it changes (`relay_at`), and the runner keeps it. It
   dials directly, falls back to the relay after 15 s, and tries directly every
@@ -436,6 +439,44 @@ Pairing  one-time code hash, kind (device | machine | person),
   relayed machine go at once, to meet the gate again. Direct links are
   never gated.
 - **The page** says "Direct, from <address>" or "Through the relay".
+
+### Machines, phase 3: allowed by hand (built Dec 19 2026)
+
+- **Asking is not being in.** The runner's post makes a request
+  (`Loopyard.MachineRequest`, kept under `machine_requests/`), bound to the
+  key it showed, with the Mac's name, model and macOS, how it came ("Direct,
+  from <address>" or "Through the relay") and when. The code is spent on it,
+  so one line makes one request; the same key asking again (a restart) is
+  that request again, another key is turned away. Nothing else changes for
+  an unallowed key: it is not in `Machines.by_key/1`, so the machine link
+  refuses it in the handshake and it is told nothing, given nothing.
+- **Allow, as for a device.** The request is a card in the same part as a
+  device asking (`LoopyardWeb.Asking.cards/1`): the name, model and macOS,
+  how and when, the key's last eight characters as tiles
+  (`Flow.key_tail/1`) to compare with what Terminal printed, Allow (which
+  waits a moment after the card appears) and Not mine. It is step 3 of Add
+  a machine, live; on Machines above the list; at `/machines/asking`; on a
+  machine's page when it is that machine set up again; and in the column of
+  every owner's pages ("<Mac> is asking to join", as a device's asking is).
+  Only an owner's Allow or Not mine counts (`Machines.allow/2`,
+  `refuse/2` check it too); a member sees "Waiting for an owner to allow it".
+- **Waiting.** The runner keeps the code, the server's name and when the
+  request runs out in `asking.json` (owner-only) and asks after it at
+  `POST /machines/join/<code>/wait` with its key's pin; the server holds each
+  question up to ten seconds and answers at once when someone decides. A
+  runner started again (launchd, a restart) goes on waiting. Not the machine
+  link in a waiting state: that would put an unallowed key in front of the
+  machine handler.
+- **Bounds.** A request runs out an hour after it was made; at most ten ask
+  at once; answered and run-out requests are kept a day so a runner that
+  was away still hears, then swept.
+- **Turned away or run out,** the runner forgets the request and its key,
+  says what is left on the Mac and the `rm -r` that removes it, and stops;
+  one that launchd keeps takes itself off launchd first, and `runner
+  install` (which follows the request in the terminal) does the same.
+- **Machines joined before** keep their keys and attach as before: the
+  change is only in how a key gets in. The server and the runner need not
+  be deployed together: a new join fetches the server's own build.
 
 ### After (not built)
 
