@@ -33,7 +33,6 @@ defmodule LoopyardWeb.MachinesLive do
        page_title: "Machines",
        code: nil,
        joined: nil,
-       relayed: false,
        address: nil,
        due: false,
        installs: %{}
@@ -42,27 +41,30 @@ defmodule LoopyardWeb.MachinesLive do
   end
 
   # The address a machine joins at: the one this page was opened at, which
-  # reaches this server from where the person is, unless that is this
-  # machine's own name for itself or the relay. Then it is the first
-  # address this server has on its own network, if it listens on one.
-  # Machines join directly; through the relay is a later step.
+  # reaches this server from where the person is (through the relay too),
+  # unless that is this machine's own name for itself. Then it is the first
+  # address this server has on its own network, or its address at the
+  # relay.
   @impl true
   def handle_params(params, uri, socket) do
     %URI{scheme: scheme, host: host, port: port} = URI.parse(uri)
-    relayed = LoopyardWeb.Remote.relayed?(socket)
-
-    direct =
-      case Loopyard.Connect.browser_addresses() do
-        [{origin, _kind} | _] -> origin
-        [] -> nil
-      end
 
     address =
-      if scheme == "https" and not relayed and host not in ["localhost", "127.0.0.1", "::1"],
-        do: "https://#{host}#{if port == 443, do: "", else: ":#{port}"}",
-        else: direct
+      cond do
+        scheme == "https" and host not in ["localhost", "127.0.0.1", "::1"] ->
+          "https://#{host}#{if port == 443, do: "", else: ":#{port}"}"
 
-    socket = assign(socket, address: address, relayed: relayed, id: params["id"])
+        network = List.first(Loopyard.Connect.browser_addresses()) ->
+          elem(network, 0)
+
+        relay = Loopyard.Remote.address() ->
+          "https://" <> String.replace_suffix(relay, ":443", "")
+
+        true ->
+          nil
+      end
+
+    socket = assign(socket, address: address, id: params["id"])
     {:noreply, assign(socket, page_title: title(socket.assigns))}
   end
 
@@ -315,30 +317,41 @@ defmodule LoopyardWeb.MachinesLive do
   defp linked(%{attached: true, via: :direct, facts: facts}),
     do: if(from = facts["address"], do: "Direct, from #{from}", else: "Direct")
 
-  defp linked(%{attached: true, via: :relay}), do: "Through the relay"
+  defp linked(%{attached: true, via: :relayed}), do: "Through the relay"
   defp linked(_m), do: nil
+
+  # A machine turned away through the relay: the one thing on the list in
+  # colour, and the way to what would let it in.
+  attr :m, :map, required: true
+
+  defp needs_remote(assigns) do
+    ~H"""
+    <span :if={@m.refused == :needs_remote_access} class={tone_class(:bad)}>
+      Through the relay needs
+      <.link navigate={~p"/remote/subscription"} class="underline">remote access</.link>
+    </span>
+    """
+  end
 
   # The line to run there, for this page's code, or nil when no other
   # machine could reach this server.
   defp join_line(address, code) do
-    if address && code && Loopyard.RunnerLink.link_port(),
-      do: InstallController.line(address, code)
+    if address && code && reachable?(), do: InstallController.line(address, code)
   end
 
-  # What the line is waiting on, while it is not a line.
-  defp no_line(address, relayed) do
-    cond do
-      Loopyard.RunnerLink.link_port() == nil ->
-        "#{Flow.name()} is not listening for machines: the port for them was taken when it " <>
-          "started. Its log says which; start it again on another --port."
+  # Whether a machine anywhere could link: directly or through the relay.
+  defp reachable?, do: Loopyard.RunnerLink.link_port() != nil or Loopyard.Remote.address() != nil
 
-      address == nil and relayed ->
-        "Adding a machine through the relay comes in a later step. Open this page on " <>
-          "#{Flow.name()}'s own network to add one directly."
+  # What the line is waiting on, while it is not a line.
+  defp no_line(address) do
+    cond do
+      not reachable?() ->
+        "#{Flow.name()} is not listening for machines: the port for them was taken when it " <>
+          "started. Its log says which; start it again on another --port, or turn on remote access."
 
       address == nil ->
         "#{Flow.name()} is listening on this computer only, so no other machine can reach it. " <>
-          "Start it with --lan, then come back here."
+          "Start it with --lan, or turn on remote access, then come back here."
 
       true ->
         nil
@@ -381,7 +394,16 @@ defmodule LoopyardWeb.MachinesLive do
         <p :if={@m.outdated} class="text-body">
           Its runner is from another version of Loopyard and was turned away. Run the install line on that machine again to bring it up to date.
         </p>
-        <.note :if={!@m.outdated}>No runner is attached. Agents here wait until one is.</.note>
+        <p :if={!@m.outdated and @m.refused == :needs_remote_access} class="text-body">
+          It tried to link through the relay, which needs <.link
+            navigate={~p"/remote/subscription"}
+            class="underline"
+          >remote access</.link>.
+          On {Flow.name()}'s own network it links directly, for free. Agents here wait until it does.
+        </p>
+        <.note :if={!@m.outdated and @m.refused != :needs_remote_access}>
+          No runner is attached. Agents here wait until one is.
+        </.note>
       </div>
 
       <.portrait
@@ -570,8 +592,8 @@ defmodule LoopyardWeb.MachinesLive do
             text={join_line(@address, @code)}
           />
           <.note :if={@code && join_line(@address, @code)} small>It works once, for an hour.</.note>
-          <.note :if={@code && no_line(@address, @relayed)} small>
-            {no_line(@address, @relayed)}
+          <.note :if={@code && no_line(@address)} small>
+            {no_line(@address)}
           </.note>
         </.section>
         <.section gutter>
@@ -607,14 +629,11 @@ defmodule LoopyardWeb.MachinesLive do
           A machine is another Mac that runs agents for {Flow.name()}. Loopyard installs Claude Code
           and Codex there when an agent first needs one; neither needs signing in there.
         </.note>
-        <.note :if={@relayed and @address}>
-          Adding a machine through the relay comes in a later step. This line adds one on {Flow.name()}'s own network, directly.
-        </.note>
         <Flow.steps id="join-steps">
           <Flow.step n={1} now={step(@code, @joined)} title="Make a join line">
-            <.note :if={no_line(@address, @relayed)}>{no_line(@address, @relayed)}</.note>
+            <.note :if={no_line(@address)}>{no_line(@address)}</.note>
             <.button
-              :if={!no_line(@address, @relayed)}
+              :if={!no_line(@address)}
               id="make-join-line"
               phx-click="invite"
               kind={:primary}
@@ -717,7 +736,10 @@ defmodule LoopyardWeb.MachinesLive do
         </.listing_link>
       </:title>
       <:sub>
-        <span class={!@m.attached && tone_class(:bad)}>{cond do
+        <.needs_remote :if={!@m.attached and !@m.outdated} m={@m} /><span
+          :if={@m.attached or @m.outdated or @m.refused != :needs_remote_access}
+          class={!@m.attached && tone_class(:bad)}
+        >{cond do
           @m.attached -> "Attached"
           @m.outdated -> "Needs updating"
           true -> "Offline"

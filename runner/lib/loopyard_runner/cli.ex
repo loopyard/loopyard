@@ -2,38 +2,42 @@ defmodule LoopyardRunner.CLI do
   @moduledoc """
   `loopyard runner start`: what a runner is told on its command line.
 
-      loopyard runner start --url https://mothership:4040 --key sha256//… --link mothership:4042 --path ~/Projects --name studio
+      loopyard runner start --url https://mothership:4040 --key sha256//… --link mothership:4042 --relay studio.loopyard.link:443 --path ~/Projects --name studio
 
-  `--link` is where the server's machine link listens (Tether over TLS,
-  `Loopyard.RunnerLink`). A runner linked there is known by its own key
+  A runner on another machine is known by its own key
   (`LoopyardRunner.MachineKey`), made the first time it joins (`--join`,
   the one-time code in the line the Add a machine page gives); it keeps no
-  token. Without `--link` the runner dials the WebSocket at `--url` with a
-  join token instead: that is how a runner reaches a server through the
-  relay, until relayed machine links are built (phase 2).
+  token. It reaches the server one of two ways, and prefers the first:
+
+    * `--link`, the server's machine link (Tether over TLS,
+      `Loopyard.RunnerLink`), where the server listens on its network;
+    * `--relay`, the server's address at the relay, when it has remote
+      access on. The machine link is carried there sealed, so it is the same
+      link with the same keys; it is what remote access is paid for. The
+      address is kept (`LoopyardRunner.RelayAt`) and the server keeps it
+      current, so later starts need not say it.
 
   `--path` is required, once or more: the folders agents may be started in
   (`--path /` for the whole machine). It limits where an agent starts, not
   what Claude Code does once started; it is not a sandbox
   (`LoopyardRunner.Roots`).
 
-  A join token is a secret, so it is never an argument (arguments show in
-  the process list and stay in shell history). The first start asks for it
-  without showing it and keeps it in the runner's own folder; later starts
-  need nothing. A program that starts runners passes `--token-file`.
+  The server is known by its key (`--key`, the pin in the join line), not
+  by its address: any address that reaches it works, a LAN address,
+  Tailscale, a VPN or the relay alike. The first start keeps the key, and
+  every connection after checks it before anything is said.
 
-  The server is known by its key (`--key`, the pin the Machines page shows in
-  the join command), not by its address: any address that reaches it works,
-  a LAN address, Tailscale or a VPN alike. The first start keeps the key, and
-  every connection after checks it, so a runner never sends its token to a
-  server that cannot prove it holds that key. Plain `http` is taken only for
-  this machine's own loopback, where nothing crosses a network.
+  The runner on the server's own machine is started by the server itself
+  with `--socket` and `--token-file`: a socket file, and that machine's join
+  token, proven without being sent. A token is never an argument (arguments
+  show in the process list).
   """
 
   @flags [
     url: :string,
     key: :string,
     link: :string,
+    relay: :string,
     join: :string,
     path: :keep,
     name: :string,
@@ -43,15 +47,18 @@ defmodule LoopyardRunner.CLI do
   ]
 
   @usage """
-  Usage: loopyard runner start --url URL --key KEY --link HOST:PORT --path DIR [--path DIR ...] [--join CODE] [--name NAME] [--home DIR]
+  Usage: loopyard runner start --url URL --key KEY [--link HOST:PORT] [--relay HOST:PORT] --path DIR [--path DIR ...] [--join CODE] [--name NAME] [--home DIR]
          loopyard runner install (the same flags): keep it running on this Mac, from now and at every login
 
     --url URL          where the Loopyard server is, as this machine reaches it
-    --key KEY          the server's key, as the Machines page shows it
+    --key KEY          the server's key, as the join line gives it
                        (sha256//…). Needed the first time; kept after that.
-    --link HOST:PORT   where the server's machine link listens. The join line
-                       gives it. Without it the runner dials the WebSocket at
-                       --url with a join token (through the relay).
+    --link HOST:PORT   where the server's machine link listens on its network.
+                       The join line gives it.
+    --relay HOST:PORT  the server's address at the relay, tried when the
+                       machine link cannot be reached. The join line gives it
+                       when the server has remote access on; it is kept, and
+                       the server keeps it current.
     --path DIR         a folder agents may be started in, and every folder inside
                        it. Give it once for each such folder; --path / allows the
                        whole machine. Claude Code started there can still reach
@@ -59,14 +66,13 @@ defmodule LoopyardRunner.CLI do
     --join CODE        the one-time code from the join line on the server's
                        Add a machine page: the runner joins with it, showing
                        the server this machine's own key. Needed the first
-                       time only; needs --link.
+                       time only.
     --name NAME        what the server calls this machine (default: its host name)
     --home DIR         where the runner keeps its files (default: ~/.loopyard-runner)
-    --token-file FILE  read the join token from FILE instead of asking for it
-                       (a runner without --link)
     --socket FILE      a server on this machine: reach it through this socket
-                       file (Tether, `Loopyard.Wire.Shapes`) instead of
-                       --url. Loopyard passes it to the runner it starts itself.
+                       file, proving --token-file's token. Loopyard passes both
+                       to the runner it starts itself.
+    --token-file FILE  the token for --socket
   """
 
   def usage, do: @usage
@@ -117,24 +123,29 @@ defmodule LoopyardRunner.CLI do
     end
   end
 
-  # Where the machine link is, as `{host, port}` in place of the text.
+  # Where the machine link and the relay are, as `{host, port}` in place of
+  # the text.
   defp link(opts) do
-    case {opts[:link], opts[:join]} do
-      {nil, join} when is_binary(join) ->
-        {:error,
-         "--join needs --link, where the server's machine link listens: " <>
-           "take the whole line from the server's Add a machine page."}
+    with {:ok, opts} <- way(opts, :link, "--link takes the address of the server's machine link"),
+         {:ok, opts} <- way(opts, :relay, "--relay takes the server's address at the relay") do
+      if opts[:join] && !opts[:link] && !opts[:relay],
+        do:
+          {:error,
+           "--join needs --link or --relay, where the server is reached: " <>
+             "take the whole line from the server's Add a machine page."},
+        else: paths(opts)
+    end
+  end
 
-      {nil, _} ->
-        paths(opts)
+  defp way(opts, flag, otherwise) do
+    case opts[flag] do
+      nil ->
+        {:ok, opts}
 
-      {text, _} ->
+      text ->
         case address(text) do
-          {:ok, address} ->
-            paths(Keyword.put(opts, :link, address))
-
-          :error ->
-            {:error, "--link takes the address of the server's machine link: --link HOST:PORT"}
+          {:ok, address} -> {:ok, Keyword.put(opts, flag, address)}
+          :error -> {:error, otherwise <> ": --#{flag} HOST:PORT"}
         end
     end
   end
@@ -188,6 +199,7 @@ defmodule LoopyardRunner.CLI do
           pin: pin,
           socket: opts[:socket],
           link: opts[:link],
+          relay: opts[:relay] || LoopyardRunner.RelayAt.kept(),
           machine: name(opts)
         ] ++ credential
       )
@@ -202,39 +214,60 @@ defmodule LoopyardRunner.CLI do
 
   @doc """
   Read the flags and get this machine ready to be a runner without becoming
-  one: its folder, the server's key kept, and what it proves itself with in
-  hand. `runner install` stops here and hands the rest to launchd.
+  one: its folder, the server's key and relay address kept, and what it
+  proves itself with in hand. `runner install` stops here and hands the rest
+  to launchd.
 
-  On the machine link (`--link`) that is this machine's own key
+  Through a socket file (`--socket`) that is the server's machine's join
+  token (`--token-file`). Anywhere else it is this machine's own key
   (`LoopyardRunner.MachineKey`), made and shown to the server when it joins
-  (`--join`). Otherwise it is a join token: kept from before, read from
-  `--token-file`, or asked for. The credential comes back as the options
-  `LoopyardRunner.Link` takes: `[key: identity]` or `[token: token]`.
+  (`--join`). The credential comes back as the options `LoopyardRunner.Link`
+  takes: `[token: token]` or `[key: identity]`.
   """
   def prepare(args) do
     with {:ok, opts} <- parse(args),
          :ok <- home(opts[:home]),
          {:ok, pin} <- pin(opts[:key]),
+         :ok <- keep_relay(opts),
          {:ok, credential} <- credential(opts, pin) do
       {:ok, opts, pin, credential}
     end
   end
 
+  # A relay address given with a code is this join's; otherwise it seeds
+  # the kept one, which after that is the server's to keep current.
+  defp keep_relay(opts) do
+    with {_host, _port} = relay <- opts[:relay],
+         true <- opts[:join] != nil or LoopyardRunner.RelayAt.kept() == nil,
+         do: LoopyardRunner.RelayAt.keep(LoopyardRunner.RelayAt.text(relay)),
+         else: (_ -> :ok)
+  end
+
   defp credential(opts, pin) do
+    elsewhere? = opts[:link] || opts[:relay] || LoopyardRunner.RelayAt.kept()
+
     cond do
-      opts[:link] && is_nil(pin) ->
+      opts[:socket] ->
+        token(opts[:token_file])
+
+      !elsewhere? ->
         {:error,
-         "The machine link is held to the server's key: give --key sha256//… " <>
+         "Say how to reach the server: take the whole line from its Add a machine page " <>
+           "(it gives --link, and --relay when the server has remote access on)."}
+
+      is_nil(pin) ->
+        {:error,
+         "The server is held to its key: give --key sha256//… " <>
            "as the line from the server's Add a machine page does."}
 
-      opts[:link] && opts[:join] ->
+      opts[:join] ->
         key = LoopyardRunner.MachineKey.ensure()
 
         with :ok <-
                LoopyardRunner.Join.join(opts[:url], pin, opts[:join], name(opts), key.certificate),
              do: {:ok, [key: key]}
 
-      opts[:link] ->
+      true ->
         case LoopyardRunner.MachineKey.read() do
           {:ok, key} ->
             {:ok, [key: key]}
@@ -244,9 +277,6 @@ defmodule LoopyardRunner.CLI do
              "This machine has not joined that server yet (#{LoopyardRunner.MachineKey.file()} " <>
                "is missing). Run the line from the server's Add a machine page."}
         end
-
-      true ->
-        with {:ok, token} <- token(opts[:token_file]), do: {:ok, [token: token]}
     end
   end
 
@@ -293,71 +323,16 @@ defmodule LoopyardRunner.CLI do
 
   defp token(file) when is_binary(file) do
     case File.read(file) do
-      {:ok, text} -> present(text, "#{file} is empty.")
-      {:error, reason} -> {:error, "Cannot read #{file}: #{:file.format_error(reason)}"}
-    end
-  end
-
-  defp token(nil) do
-    kept = Path.join(LoopyardRunner.state_dir(), "token")
-
-    case File.read(kept) do
       {:ok, text} ->
-        present(text, "#{kept} is empty. Remove it and start again.")
-
-      {:error, _} ->
-        with {:ok, token} <- ask_token(),
-             {:ok, token} <- present(token, "No token given.") do
-          File.mkdir_p!(Path.dirname(kept))
-          File.chmod(Path.dirname(kept), 0o700)
-          File.write!(kept, token)
-          File.chmod!(kept, 0o600)
-          {:ok, token}
+        case String.trim(text) do
+          "" -> {:error, "#{file} is empty."}
+          token -> {:ok, [token: token]}
         end
+
+      {:error, reason} ->
+        {:error, "Cannot read #{file}: #{:file.format_error(reason)}"}
     end
   end
 
-  defp ask_token do
-    with {:error, :no_terminal} <- secret("Join token (from the server's Machines page): ") do
-      {:error,
-       "There is no terminal to ask for the join token on. " <>
-         "Run this where you can type, or pass --token-file."}
-    end
-  end
-
-  defp present(text, otherwise) do
-    case String.trim(text) do
-      "" -> {:error, otherwise}
-      token -> {:ok, token}
-    end
-  end
-
-  @doc """
-  Ask for a line that must not be shown as it is typed. Without a terminal
-  there is nobody to ask: `{:error, :no_terminal}`.
-  """
-  def secret(prompt) do
-    case :shell.start_interactive({:noshell, :raw}) do
-      :ok ->
-        IO.write(prompt)
-        line = read_hidden("")
-        :shell.start_interactive({:noshell, :cooked})
-        IO.write("\n")
-        {:ok, line}
-
-      _ ->
-        {:error, :no_terminal}
-    end
-  end
-
-  defp read_hidden(so_far) do
-    case IO.getn("", 1) do
-      key when key in ["\r", "\n"] -> so_far
-      key when key in ["\d", "\b"] -> read_hidden(String.slice(so_far, 0..-2//1))
-      # Ctrl-C and Ctrl-D: give up with nothing.
-      key when key in [<<3>>, <<4>>] -> ""
-      key when is_binary(key) -> read_hidden(so_far <> key)
-      _ -> so_far
-    end
-  end
+  defp token(nil), do: {:error, "--socket needs --token-file, the token it proves."}
 end

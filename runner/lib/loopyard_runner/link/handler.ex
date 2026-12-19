@@ -63,6 +63,13 @@ defmodule LoopyardRunner.Link.Handler do
       when proc(proc) and ref(ref) and kind in [:ok, :error] and text(text),
       do: take(m, peer, utf8?([proc, ref, text]))
 
+  def handle_cast({:refused, :needs_remote_access} = m, peer), do: take(m, peer, true)
+
+  def handle_cast({:relay_at, nil} = m, peer), do: take(m, peer, true)
+
+  def handle_cast({:relay_at, address} = m, peer) when bytes(address, 300),
+    do: take(m, peer, utf8?([address]) and match?({:ok, _}, LoopyardRunner.CLI.address(address)))
+
   def handle_cast({:tcp_data, conn, bytes} = m, peer) when conn(conn) and bytes(bytes, 1_048_576),
     do: take(m, peer, true)
 

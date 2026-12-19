@@ -1,7 +1,7 @@
 defmodule Loopyard.RemoteTest do
   # A relay in this VM, this server attached to it, and the real runner link
-  # dialling the server through the relay by name: every part is the code
-  # that runs in production, on loopback.
+  # dialling the server's machine link through the relay by name: every part
+  # is the code that runs in production, on loopback.
   use Loopyard.Case, async: false
 
   alias Loopyard.{Remote, ServerKey}
@@ -12,6 +12,18 @@ defmodule Loopyard.RemoteTest do
   setup do
     dir = Path.join(System.tmp_dir!(), "remote-test-#{System.unique_integer([:positive])}")
     on_exit(fn -> File.rm_rf(dir) end)
+
+    # A runner keeps where the relay is (`LoopyardRunner.RelayAt`): here,
+    # not in the folder a runner on this machine would use.
+    was = Application.get_env(:loopyard_runner, :state_dir)
+    Application.put_env(:loopyard_runner, :state_dir, Path.join(dir, "runner"))
+
+    on_exit(fn ->
+      if was,
+        do: Application.put_env(:loopyard_runner, :state_dir, was),
+        else: Application.delete_env(:loopyard_runner, :state_dir)
+    end)
+
     {:ok, dir: dir}
   end
 
@@ -38,17 +50,16 @@ defmodule Loopyard.RemoteTest do
     eventually(fn -> Remote.origin() end, "the server attaching to the relay")
   end
 
+  # A machine joined with its own key, whose runner knows only the relay.
   defp runner_through_relay(pin) do
-    {:ok, {machine, token}} = Machines.create("far-#{System.unique_integer([:positive])}")
+    {machine, link} = joined("far-#{System.unique_integer([:positive])}")
     on_exit(fn -> Machines.remove(machine.id) end)
 
     start_supervised!(
       {LoopyardRunner.Link,
-       name: :far_link,
-       url: "https://studio.localhost:#{@public}",
-       pin: pin,
-       token: token,
-       machine: machine.name},
+       link
+       |> Keyword.delete(:link)
+       |> Keyword.merge(name: :far_link, pin: pin, relay: {"studio.localhost", @public})},
       id: :far_link
     )
 
@@ -56,21 +67,46 @@ defmodule Loopyard.RemoteTest do
   end
 
   @tag :relay
-  test "a runner far away reaches this server through the relay, by its key", ctx do
+  test "a machine far away links to this server through the relay, by its key", ctx do
     test = self()
     relay(ctx, tap: fn _name, _way, data -> send(test, {:carried, data}) end)
     assert attached() == "https://studio.localhost:#{@public}"
+    assert Loopyard.Remote.address() == "studio.localhost:#{@public}"
 
     machine = runner_through_relay(ServerKey.pin())
-    eventually(fn -> Machines.attached?(machine.id) end, "the runner attaching through the relay")
 
-    # The relay carried the join token and everything after it, sealed.
-    assert_received {:carried, _}
-    refute carried() =~ "x-loopyard-token"
-    refute carried() =~ machine.name
+    eventually(
+      fn ->
+        match?(%{via: :relayed}, Enum.find(Machines.list(), &(&1.machine.id == machine.id)))
+      end,
+      "the machine attaching through the relay"
+    )
+
+    # The relay carried the machine link sealed: it saw the hello name the
+    # protocol (as it sees the server's name), and nothing of what was said.
+    carried = carried()
+    assert carried =~ "loopyard.wire"
+    refute carried =~ machine.name
 
     # The page that shows the code offers the relay's address first.
     assert [{"https://studio.localhost:4991", "Anywhere"} | _] = Loopyard.Connect.addresses()
+  end
+
+  @tag :relay
+  test "the join line works through the relay, and gives the relay to the runner", ctx do
+    relay(ctx, [])
+    attached()
+
+    assert {:ok, 200, script} =
+             LoopyardRunner.Fetch.request(
+               "https://studio.localhost:#{@public}",
+               ServerKey.pin(),
+               "GET",
+               "/machines/join/" <> Machines.invite()
+             )
+
+    assert script =~ "url='https://studio.localhost:#{@public}'"
+    assert script =~ "--relay 'studio.localhost:#{@public}'"
   end
 
   @tag :relay
@@ -83,6 +119,32 @@ defmodule Loopyard.RemoteTest do
     assert Remote.status() == nil
     assert Remote.origin() == nil
     assert Loopyard.Settings.get("remote") == nil
+  end
+
+  test "a TLS hello is read for the protocols it names, and nothing else is" do
+    {:ok, listen} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
+    {:ok, port} = :inet.port(listen)
+
+    hello = fn protocols ->
+      opts = [
+        verify: :verify_none,
+        versions: [:"tlsv1.3"],
+        server_name_indication: ~c"studio.test"
+      ]
+
+      opts = if protocols == [], do: opts, else: [alpn_advertised_protocols: protocols] ++ opts
+      Task.start(fn -> :ssl.connect(~c"127.0.0.1", port, opts, 2_000) end)
+      {:ok, socket} = :gen_tcp.accept(listen, 2_000)
+      {:ok, first} = Relay.Hello.read(&:gen_tcp.recv(socket, 0, &1), 2_000)
+      :gen_tcp.close(socket)
+      first
+    end
+
+    assert Relay.Hello.alpn(hello.(["loopyard.wire"])) == ["loopyard.wire"]
+    assert Relay.Hello.alpn(hello.(["acme-tls/1", "h2"])) == ["acme-tls/1", "h2"]
+    assert Relay.Hello.alpn(hello.([])) == []
+    assert Relay.Hello.alpn("GET / HTTP/1.1\r\n\r\n") == []
+    assert Relay.Hello.alpn(<<22, 3, 1, 0, 200, 1, 0>>) == []
   end
 
   test "words that are not a relay or a name are refused" do
@@ -102,15 +164,31 @@ defmodule Loopyard.RemoteTest do
   end
 
   @tag :relay
-  test "a relay that answers for this server itself gets nothing from the runner", ctx do
+  test "a relay that answers for this server itself learns nothing of the machine", ctx do
     test = self()
     relay(ctx, mitm: fn event -> send(test, {:mitm, event}) end)
 
     machine = runner_through_relay(ServerKey.pin())
     assert_receive {:mitm, {:handshake, "studio.localhost"}}, 5_000
-    assert_receive {:mitm, {:refused, _}}, 5_000
-    refute_received {:mitm, {:read, _}}
+
+    # The runner sees a key that is not the server's and stops before its
+    # hello: all an impostor reads is Tether's opening (the protocol's name
+    # and versions, and a random nonce), never the machine's name.
+    Process.sleep(1_500)
+    read = mitm_read()
+    assert read =~ "loopyard.wire"
+    refute read =~ machine.name
+    refute read =~ "machine"
     refute Machines.attached?(machine.id)
+  end
+
+  defp mitm_read(so_far \\ "") do
+    receive do
+      {:mitm, {:read, data}} -> mitm_read(so_far <> data)
+      {:mitm, _other} -> mitm_read(so_far)
+    after
+      50 -> so_far
+    end
   end
 
   test "the flags that name a relay" do

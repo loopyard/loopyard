@@ -7,18 +7,8 @@ defmodule LoopyardWeb.RemoteGate do
   else that way. On this computer or its own network nothing is ever
   gated, and the owner is not special.
 
-  A person is covered when (`covered?/1`):
-
-  - this server has never heard from the shop (`Loopyard.Remote.Shop.heard?/0`
-    is false: no answer kept at all, say the shop was unreachable since it
-    started). The one case it fails open: a server whose last answer said
-    the place is not for everyone gates;
-  - the shop's last answer gave this server a place for everyone (an
-    operator's place);
-  - their own subscription is paid until a time less than three days gone
-    (`Loopyard.Remote.Paid`): a renewal not heard of yet does not lock a
-    paying person out. Their app hands their receipts on again whenever
-    the subscription page or Remote access opens.
+  Who is covered is `Loopyard.Remote.Paid.covered?/1`, the rule machines
+  through the relay are held to as well.
 
   Through the relay, uncovered, these still work, or nobody could ever be
   let in or subscribe: everything outside the front door (`/welcome`,
@@ -31,25 +21,16 @@ defmodule LoopyardWeb.RemoteGate do
   import Plug.Conn
   import Phoenix.LiveView, only: [redirect: 2]
 
-  alias Loopyard.Remote.{Paid, Shop}
+  alias Loopyard.Remote.Paid
 
-  @grace :timer.hours(72)
   @to "/remote/subscription"
 
   # Paths (and pages) an uncovered person may still reach through the relay.
   @open ["/remote/subscription", "/signout", "/hello", "/devices/new", "/people/devices/new"]
   @open_views [LoopyardWeb.RemoteSubscriptionLive, LoopyardWeb.AddDeviceLive]
 
-  @doc "Whether `person` may use this Loopyard through the relay."
-  def covered?(%{id: id}) do
-    not Shop.heard?() or Shop.everyone?() or
-      case Paid.get(id) do
-        %{until: until} -> until + @grace > System.os_time(:millisecond)
-        nil -> false
-      end
-  end
-
-  def covered?(_nobody), do: false
+  @doc "Whether `person` may use this Loopyard through the relay (`Paid.covered?/1`)."
+  defdelegate covered?(person), to: Paid
 
   @doc "Where an uncovered person is taken."
   def to, do: @to

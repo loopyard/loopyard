@@ -124,6 +124,18 @@ defmodule Loopyard.Remote do
   """
   def certfile, do: :persistent_term.get({__MODULE__, :certfile}, nil) || ServerKey.certfile()
 
+  @doc """
+  Where a machine's runner reaches this server through the relay, as
+  `"host:port"`: kept while the relay is used, as `host/0` is, so a
+  moment's drop does not make machines forget it. Nil when no relay is.
+  """
+  def address do
+    case :persistent_term.get({__MODULE__, :origin}, nil) do
+      nil -> nil
+      origin -> with %URI{host: host, port: port} <- URI.parse(origin), do: "#{host}:#{port}"
+    end
+  end
+
   @doc "This server's name at the relay, while the relay is used; else nil."
   def host, do: :persistent_term.get({__MODULE__, :host}, nil)
 
@@ -199,7 +211,15 @@ defmodule Loopyard.Remote do
 
     {:ok,
      attach(
-       %{config: nil, listener: nil, client: nil, status: nil, asking: nil, failed: nil},
+       %{
+         config: nil,
+         listener: nil,
+         link: nil,
+         client: nil,
+         status: nil,
+         asking: nil,
+         failed: nil
+       },
        config
      )}
   end
@@ -246,6 +266,10 @@ defmodule Loopyard.Remote do
 
     {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
 
+    # Machines through the relay: the machine link, on loopback, gated by
+    # what remote access is paid for (`Loopyard.RunnerLink`).
+    {:ok, link} = Loopyard.RunnerLink.start_relayed(certfile)
+
     [{:ECPrivateKey, _, _} = entry] =
       ServerKey.keyfile() |> File.read!() |> :public_key.pem_decode()
 
@@ -258,7 +282,10 @@ defmodule Loopyard.Remote do
         key: :public_key.pem_entry_decode(entry),
         cert: cert,
         target: {{127, 0, 0, 1}, port},
-        proof_target: fn -> :persistent_term.get({__MODULE__, :proving}, nil) end,
+        # A visitor's TLS hello that names what it speaks goes to the
+        # listener for that: a machine's runner to the relayed machine
+        # link, a certificate authority to the proof of this name.
+        alpn_target: &by_alpn(&1, link),
         # A forwarded port asked for by its name at the relay.
         sealed_port_target: &Loopyard.Ports.entrance/1,
         notify: self()
@@ -268,9 +295,23 @@ defmodule Loopyard.Remote do
       state
       | config: config,
         listener: listener,
+        link: link,
         client: client,
         status: %{up: false, origin: nil, error: nil}
     }
+  end
+
+  defp by_alpn(protocols, link) do
+    cond do
+      protocols == [Loopyard.Wire.Shapes.protocol()] ->
+        {{127, 0, 0, 1}, Tether.Listener.port(link)}
+
+      protocols == ["acme-tls/1"] ->
+        :persistent_term.get({__MODULE__, :proving}, nil)
+
+      true ->
+        nil
+    end
   end
 
   defp detach(%{client: nil} = state), do: state
@@ -278,9 +319,11 @@ defmodule Loopyard.Remote do
   defp detach(state) do
     GenServer.stop(state.client)
     Supervisor.stop(state.listener)
+    Supervisor.stop(state.link)
     :persistent_term.erase({__MODULE__, :host})
+    :persistent_term.erase({__MODULE__, :origin})
     :persistent_term.put({__MODULE__, :browsers}, false)
-    %{state | config: nil, listener: nil, client: nil, status: nil}
+    %{state | config: nil, listener: nil, link: nil, client: nil, status: nil}
   end
 
   @impl true
@@ -381,6 +424,12 @@ defmodule Loopyard.Remote do
          true <- relay_name?(host),
          false <- :persistent_term.get({__MODULE__, :host}, nil) == host,
          do: :persistent_term.put({__MODULE__, :host}, host)
+
+    # Where machines dial, whatever the name: told only to runners, which
+    # hold whatever answers there to this server's key.
+    with origin when is_binary(origin) <- status[:origin],
+         false <- :persistent_term.get({__MODULE__, :origin}, nil) == origin,
+         do: :persistent_term.put({__MODULE__, :origin}, origin)
 
     ports =
       case status[:ports] do
@@ -515,7 +564,7 @@ defmodule Loopyard.Remote do
 
   # Show the authority its challenge: a listener on loopback that answers
   # `acme-tls/1` with a certificate carrying it, which the relay's client
-  # hands the authority's connection to (`proof_target`). Returns what to
+  # hands the authority's connection to (`by_alpn/2`). Returns what to
   # call when the authority has looked.
   defp prove(name, digest) do
     key = :public_key.der_encode(:ECPrivateKey, ServerKey.key())

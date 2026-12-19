@@ -264,13 +264,13 @@ defmodule Loopyard.Ports.Door do
   @doc """
   Whether what let a request in (`who/2`) may go on to the port: through
   the relay (`here.relayed`), a signed-in person must be covered
-  (`LoopyardWeb.RemoteGate.covered?/1`). A grant or the port being open to
+  (`Loopyard.Remote.Paid.covered?/1`). A grant or the port being open to
   anyone was given by a person who was let in to give it.
   """
   def admit?(who, here), do: here[:relayed] != true or covered?(who)
 
   defp covered?({:device, device}),
-    do: LoopyardWeb.RemoteGate.covered?(People.get(device.person_id))
+    do: Loopyard.Remote.Paid.covered?(People.get(device.person_id))
 
   defp covered?(_grant_or_probe), do: true
 

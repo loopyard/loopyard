@@ -96,7 +96,7 @@ defmodule LoopyardRunner.CLITest do
     empty = Path.join(dir, "empty")
     File.write!(empty, "\n")
 
-    url = ~w(--url http://127.0.0.1:1) ++ @path
+    url = ~w(--url http://127.0.0.1:1 --socket #{dir}/link.sock) ++ @path
     assert {:error, text} = CLI.start(url ++ ["--token-file", Path.join(dir, "nowhere")])
     assert text =~ "Cannot read"
     assert {:error, text} = CLI.start(url ++ ["--token-file", empty])
@@ -114,7 +114,45 @@ defmodule LoopyardRunner.CLITest do
     assert {:error, text} = CLI.parse(url ++ ~w(--link 10.0.0.5:99999))
     assert text =~ "HOST:PORT"
     assert {:error, text} = CLI.parse(url ++ ~w(--join abc))
+    assert text =~ "--link or --relay"
+
+    # Through the relay alone, as a machine away from the server's network.
+    assert {:ok, opts} = CLI.parse(url ++ ~w(--relay studio.loopyard.link:443 --join abc))
+    assert opts[:relay] == {"studio.loopyard.link", 443}
+    assert {:error, text} = CLI.parse(url ++ ~w(--relay studio.loopyard.link))
+    assert text =~ "--relay HOST:PORT"
+  end
+
+  test "the relay's address is kept, and the server's word keeps it current" do
+    dir = Path.join(System.tmp_dir!(), "runner-relay-#{System.unique_integer([:positive])}")
+    was = Application.get_env(:loopyard_runner, :state_dir)
+
+    on_exit(fn ->
+      if was,
+        do: Application.put_env(:loopyard_runner, :state_dir, was),
+        else: Application.delete_env(:loopyard_runner, :state_dir)
+
+      File.rm_rf(dir)
+    end)
+
+    pin = "sha256//" <> Base.encode64(:crypto.strong_rand_bytes(32))
+    args = ~w(--url https://10.0.0.5:4040 --home #{dir} --key #{pin}) ++ @path
+
+    # Nothing to reach it by: said.
+    assert {:error, text} = CLI.prepare(args)
     assert text =~ "--link"
+
+    # Given once, kept: a later start needs no --relay (and has not joined).
+    assert {:error, text} = CLI.prepare(args ++ ~w(--relay studio.loopyard.link:443))
+    assert text =~ "has not joined"
+    assert LoopyardRunner.RelayAt.kept() == {"studio.loopyard.link", 443}
+    assert {:error, text} = CLI.prepare(args)
+    assert text =~ "has not joined"
+
+    # A later --relay without a code does not override what the server said.
+    LoopyardRunner.RelayAt.keep("elsewhere.loopyard.link:443")
+    CLI.prepare(args ++ ~w(--relay studio.loopyard.link:443))
+    assert LoopyardRunner.RelayAt.kept() == {"elsewhere.loopyard.link", 443}
   end
 
   test "on the machine link a runner is its key: none yet says to join, and none is asked for" do

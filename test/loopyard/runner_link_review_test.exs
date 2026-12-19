@@ -272,7 +272,6 @@ defmodule Loopyard.RunnerLinkReviewTest do
     watch({LoopyardRunner.Link, :arrived, 2})
     proc = proc_id()
     line = :binary.copy("A", 35_000_000)
-    assert Wire.from_mothership?({:input, proc, 1, line}), "the WebSocket would carry it"
     assert :ok = Machines.send_to("local", {:input, proc, 1, line})
     assert_receive {:called, [{:input, ^proc, 1, _}, _]}, 10_000
   end
@@ -294,7 +293,6 @@ defmodule Loopyard.RunnerLinkReviewTest do
     proc = proc_id()
     # What `Proc` emits for a line under its @max_line of 48 MB.
     line = :binary.copy("a", 40_000_000)
-    assert Wire.from_runner?({:output, proc, 1, line}), "the WebSocket would carry it"
     LoopyardRunner.Link.push({:output, proc, 1, line})
     assert_receive {:called, ["local", {:output, ^proc, 1, _line}]}, 10_000
   end
@@ -352,8 +350,13 @@ defmodule Loopyard.RunnerLinkReviewTest do
     Loopyard.write_private!(Path.join(long, "machines/local.token"), ctx.link[:token])
     on_exit(fn -> File.rm_rf!(long) end)
     Application.put_env(:loopyard, :home, long)
-    assert byte_size(RunnerLink.path()) > 104
+    assert byte_size(Loopyard.path(["link", "runner.sock"])) > 104
+    # The socket goes where its path fits, in a folder of this user's own.
+    assert byte_size(RunnerLink.path()) <= 103
     assert {:ok, _} = start_supervised(RunnerLink)
+    assert RunnerLink.listening?()
+    assert %File.Stat{mode: mode} = File.stat!(Path.dirname(RunnerLink.path()))
+    assert Bitwise.band(mode, 0o777) == 0o700
   end
 
   # Scenario: another client connects with the token while the runner is

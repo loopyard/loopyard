@@ -25,11 +25,14 @@ defmodule Relay.Client do
   - `:port_target` — a function from a port's number to the `{ip, port}`
     a browser asking for that forwarded port is carried to, or nil for a
     port this server does not offer. Without it no port is carried.
-  - `:proof_target` — a function giving the `{ip, port}` of a listener
-    that is, just now, proving this server's name to a certificate
-    authority (ACME's TLS-ALPN-01), or nil the rest of the time. While it
-    gives one, a visitor whose TLS hello asks for that proof and nothing
-    else (`acme-tls/1`) is handed there, not to `target`.
+  - `:alpn_target` — a function from the protocols a sealed visitor's
+    TLS hello asks for by name (ALPN, `Relay.Hello`) to the `{ip, port}`
+    of another listener of this server's for it, or nil for `target`. The
+    hello is read to know, and passed on as it came; the TLS is still
+    between the visitor and whichever listener it goes to. For a listener
+    proving this server's name to a certificate authority (ACME's
+    `acme-tls/1`), or one that speaks something other than https on the
+    same name. Without it nothing of a visitor is read.
   - `:notify` — a pid told `{:relay, status}` when the status changes
 
   The relay is trusted with nothing: not this server's key, not what
@@ -73,7 +76,7 @@ defmodule Relay.Client do
       web_target: Keyword.get(opts, :web_target),
       port_target: Keyword.get(opts, :port_target),
       sealed_port_target: Keyword.get(opts, :sealed_port_target),
-      proof_target: Keyword.get(opts, :proof_target),
+      alpn_target: Keyword.get(opts, :alpn_target),
       web_origin: nil,
       ports: nil,
       notify: Keyword.get(opts, :notify),
@@ -180,15 +183,18 @@ defmodule Relay.Client do
         end
 
       if target do
-        # Only a sealed visitor can be the authority asking for proof.
-        proof = if asked["web"] != true, do: state.proof_target
+        # Only a sealed visitor to this server's own name is read: a
+        # browser in the clear has no TLS hello here, and a forwarded port
+        # is that port's.
+        by_alpn = if target == state.target, do: state.alpn_target
 
         me = %{
           relay: state.relay,
           relay_pin: state.relay_pin,
           target: target,
-          proof_target: proof
+          alpn_target: by_alpn
         }
+
         Task.start(fn -> stream(me, id) end)
       else
         # Nothing there (a port not forwarded): said, so the visitor is
@@ -272,12 +278,12 @@ defmodule Relay.Client do
   end
 
   # One visitor: a fresh connection to the relay, named by the id it just
-  # gave us, joined to our own TLS listener.
+  # gave us, joined to the listener it is for.
   defp stream(%{relay: relay, relay_pin: pin, target: target} = state, id) do
     with {:ok, tunnel} <- dial(relay, pin),
          :ok <- :ssl.send(tunnel, Jason.encode!(%{t: "stream", id: id})),
          :ok <- :ssl.setopts(tunnel, packet: 0),
-         {:ok, {ip, port}, first} <- aim(tunnel, target, state[:proof_target]),
+         {:ok, {ip, port}, first} <- aim(tunnel, target, state[:alpn_target]),
          {:ok, local} <-
            :gen_tcp.connect(ip, port, [:binary, active: false, nodelay: true], @timeout),
          :ok <- if(first == "", do: :ok, else: :gen_tcp.send(local, first)) do
@@ -285,19 +291,14 @@ defmodule Relay.Client do
     end
   end
 
-  # Where this visitor goes, and what was read of it to know. Nothing is
-  # read unless a name is being proved just now: then the visitor's hello,
-  # which is in the clear, says whether it is the authority asking for the
-  # proof. The hello is passed on as it came.
-  defp aim(tunnel, target, proof) do
-    case proof && proof.() do
-      {_ip, _port} = proving ->
-        with {:ok, first} <- :ssl.recv(tunnel, 0, @timeout) do
-          {:ok, if(:binary.match(first, "acme-tls/1") == :nomatch, do: target, else: proving), first}
-        end
+  # Where this visitor goes, and what was read of it to know: with an
+  # `alpn_target`, its TLS hello, which is in the clear, and is passed on
+  # as it came.
+  defp aim(_tunnel, target, nil), do: {:ok, target, ""}
 
-      _ ->
-        {:ok, target, ""}
+  defp aim(tunnel, target, by_alpn) do
+    with {:ok, first} <- Relay.Hello.read(&:ssl.recv(tunnel, 0, &1), @timeout) do
+      {:ok, by_alpn.(Relay.Hello.alpn(first)) || target, first}
     end
   end
 

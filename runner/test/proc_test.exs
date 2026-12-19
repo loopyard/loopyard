@@ -265,17 +265,13 @@ defmodule LoopyardRunner.ProcTest do
     assert is_float(cpu) and cpu >= 0
     assert is_float(report["cpu"])
 
-    assert {:ok, {:vitals, ^report}} =
-             Loopyard.Wire.decode_from_runner(Loopyard.Wire.encode({:vitals, report}))
+    assert Loopyard.Wire.Shapes.plain?(report)
   end
 
   test "what the runner says about its machine is plain data the wire accepts" do
     facts = OS.facts()
 
-    assert {:ok, {:hello, "m", _wire, [], ^facts}} =
-             Loopyard.Wire.decode_from_runner(
-               Loopyard.Wire.encode({:hello, "m", Loopyard.Wire.version(), [], facts})
-             )
+    assert Loopyard.Wire.Shapes.plain?(facts)
 
     # A Mac knows whether it may look at its own screen, and who to allow if not.
     if :os.type() == {:unix, :darwin} do

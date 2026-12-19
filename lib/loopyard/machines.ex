@@ -3,12 +3,11 @@ defmodule Loopyard.Machine do
   A machine a runner runs on.
 
   `key` is the pin (`Loopyard.Pin`) of the machine's own key, which its
-  runner proves it holds on the machine link (`Loopyard.RunnerLink`): set
-  when it joins with a code (`Loopyard.Machines.join/3`). `token_hash` is
-  the hash of a join token, for the runner on this server's own machine
-  (through the socket file) and for one that reaches this server through
-  the relay over the WebSocket (`LoopyardWeb.RunnerSocket`), until relayed
-  machine links are built (phase 2).
+  runner proves it holds on the machine link, directly or through the
+  relay (`Loopyard.RunnerLink`): set when it joins with a code
+  (`Loopyard.Machines.join/3`). `token_hash` is the hash of the join token
+  of this server's own machine, whose runner proves it through the socket
+  file; no other machine has one.
 
   `roots` are the folders its runner said it may start agents in, and `home`
   its home folder, both as the runner last said when it attached; nil when it
@@ -55,9 +54,12 @@ defmodule Loopyard.Machines do
         attached: attached != nil,
         # A runner that came with another version's vocabulary and was refused.
         outdated: attached == nil and live({:turned_away, machine.id}) != nil,
+        # Why its runner was last turned away at the door while none is
+        # attached: `:needs_remote_access` (through the relay, unpaid).
+        refused: if(attached == nil, do: live({:refused, machine.id})),
         # How its runner is linked now: `:local` (the socket file on this
-        # machine), `:direct` (the machine link) or `:relay` (the WebSocket,
-        # through the relay); nil when none is attached.
+        # machine), `:direct` (the machine link) or `:relayed` (the machine
+        # link through the relay); nil when none is attached.
         via: attached[:via],
         facts: attached[:facts] || %{},
         vitals: attached[:vitals]
@@ -198,20 +200,6 @@ defmodule Loopyard.Machines do
     end
   end
 
-  @doc """
-  A machine known by a join token rather than a key: for a runner that
-  reaches this server through the relay, over the WebSocket
-  (`LoopyardWeb.RunnerSocket`), until relayed machine links are built
-  (phase 2). Returns it with its token, which is not kept and cannot be
-  shown again. Nothing on the pages makes one.
-  """
-  def create(name) do
-    case machine_name(name) do
-      {:ok, name} -> {:ok, save(Loopyard.new_id(), name, false)}
-      error -> error
-    end
-  end
-
   def remove(@local), do: {:error, "This machine cannot be removed."}
 
   def remove(id) do
@@ -233,8 +221,19 @@ defmodule Loopyard.Machines do
 
       nil ->
         {:ok, host} = :inet.gethostname()
-        {machine, token} = save(@local, to_string(host), true)
+        token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+
+        machine = %Machine{
+          id: @local,
+          name: to_string(host),
+          token_hash: hash(token),
+          created_at: Loopyard.now(),
+          local: true
+        }
+
+        Store.put(machine)
         Loopyard.write_private!(local_token_file(), token)
+        Loopyard.broadcast(@topic, {:machines, :changed})
         machine
     end
   end
@@ -265,37 +264,6 @@ defmodule Loopyard.Machines do
     end
   end
 
-  defp save(id, name, local) do
-    token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
-
-    machine = %Machine{
-      id: id,
-      name: name,
-      token_hash: hash(token),
-      created_at: Loopyard.now(),
-      local: local
-    }
-
-    Store.put(machine)
-    Loopyard.broadcast(@topic, {:machines, :changed})
-    {machine, token}
-  end
-
-  @doc "Which machine a join token belongs to."
-  def authenticate(token) when is_binary(token) and token != "" do
-    hashed = hash(token)
-
-    case Enum.find(
-           Store.all(Machine),
-           &(is_binary(&1.token_hash) and Plug.Crypto.secure_compare(&1.token_hash, hashed))
-         ) do
-      %Machine{} = machine -> {:ok, machine}
-      nil -> :error
-    end
-  end
-
-  def authenticate(_), do: :error
-
   defp hash(token), do: :sha256 |> :crypto.hash(token) |> Base.encode16(case: :lower)
 
   # --- the live side ---
@@ -315,10 +283,16 @@ defmodule Loopyard.Machines do
 
   @doc """
   A runner for `id` is attached through `pid`, linked `via` `:local`,
-  `:direct` or `:relay`, and said this about itself.
+  `:direct` or `:relayed`, and said this about itself.
   """
-  def attach(id, pid, facts, procs, via) when via in [:local, :direct, :relay],
+  def attach(id, pid, facts, procs, via) when via in [:local, :direct, :relayed],
     do: GenServer.call(__MODULE__, {:attach, id, pid, facts, procs, via})
+
+  @doc """
+  A runner for `id` was turned away at the door for `reason`
+  (`:needs_remote_access`): said on the Machines page until one attaches.
+  """
+  def refused(id, reason), do: GenServer.cast(__MODULE__, {:refused, id, reason})
 
   def vitals(id, report) do
     # The history of what it takes is kept apart (`Loopyard.Vitals`).
@@ -359,7 +333,8 @@ defmodule Loopyard.Machines do
   @impl true
   def init(nil) do
     :ets.new(@live, [:named_table, :set, :protected, read_concurrency: true])
-    {:ok, nil}
+    Loopyard.Remote.subscribe()
+    {:ok, %{relay: Loopyard.Remote.address()}}
   end
 
   @impl true
@@ -375,6 +350,10 @@ defmodule Loopyard.Machines do
 
     remember(id, facts)
     :ets.delete(@live, {:turned_away, id})
+    :ets.delete(@live, {:refused, id})
+    # A runner elsewhere is told where it finds this server through the
+    # relay, to fall back to when it cannot reach it directly.
+    if via != :local, do: send(pid, {:send, {:relay_at, state.relay}})
     Loopyard.broadcast(@topic, {:machines, :changed})
     Loopyard.Agents.machine_attached(id, procs)
     {:reply, :ok, state}
@@ -416,6 +395,15 @@ defmodule Loopyard.Machines do
   end
 
   @impl true
+  def handle_cast({:refused, id, reason}, state) do
+    if live({:refused, id}) != reason do
+      :ets.insert(@live, {{:refused, id}, reason})
+      Loopyard.broadcast(@topic, {:machines, :changed})
+    end
+
+    {:noreply, state}
+  end
+
   def handle_cast({:turned_away, id, wire}, state) do
     if live({:turned_away, id}) != wire do
       :ets.insert(@live, {{:turned_away, id}, wire})
@@ -443,7 +431,24 @@ defmodule Loopyard.Machines do
     {:noreply, state}
   end
 
+  # Remote access changed: every runner elsewhere hears where the relay
+  # is now, or that there is none.
   @impl true
+  def handle_info(:remote, state) do
+    case Loopyard.Remote.address() do
+      same when same == state.relay ->
+        {:noreply, state}
+
+      relay ->
+        for {id, %{pid: pid, via: via}} <- :ets.tab2list(@live),
+            is_binary(id),
+            via != :local,
+            do: send(pid, {:send, {:relay_at, relay}})
+
+        {:noreply, %{state | relay: relay}}
+    end
+  end
+
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
     case :ets.match_object(@live, {:_, %{ref: ref}}) do
       [{id, _}] ->
@@ -481,5 +486,6 @@ defmodule Loopyard.Machines do
     with %{pid: pid} <- live(id), do: send(pid, :close)
     :ets.delete(@live, id)
     :ets.delete(@live, {:turned_away, id})
+    :ets.delete(@live, {:refused, id})
   end
 end

@@ -6,11 +6,10 @@ defmodule Loopyard.CLI do
       loopyard server stop
       loopyard server link
       loopyard server install
-      loopyard runner start --url http://100.64.0.7:4040 --path ~/Projects --name studio
+      loopyard runner start --url https://100.64.0.7:4040 --key sha256//… --link 100.64.0.7:4042 --path ~/Projects
 
-  Everything a person chooses is a flag. A runner's join token is never a
-  flag: it is fetched with a code that works once, or asked for without being
-  shown.
+  Everything a person chooses is a flag. Nothing secret is: a runner joins
+  with a code that works once and is known by a key it made itself.
 
   The words come from the packed program (`rel/launcher.sh` passes them on and
   names itself in `LOOPYARD_EXE`) or from `mix loopyard`. With neither, as
@@ -31,7 +30,7 @@ defmodule Loopyard.CLI do
     loopyard server link [--home DIR] [--port N]
     loopyard server install [--port 4040] [--bind ADDRESS] [--path DIR ...] [--home DIR]
     loopyard server uninstall
-    loopyard runner start --url URL --path DIR [--path DIR ...] [--name NAME] [--home DIR]
+    loopyard runner start --url URL --key KEY [--link HOST:PORT] [--relay HOST:PORT] --path DIR [--path DIR ...] [--join CODE] [--name NAME] [--home DIR]
     loopyard version
     loopyard help
 
@@ -94,8 +93,14 @@ defmodule Loopyard.CLI do
     Stop Loopyard and no longer start it at login. Agents keep working.
 
   runner start
-    Let a Loopyard server on another machine run agents on this one.
+    Let a Loopyard server on another machine run agents on this one. The
+    line from its Add a machine page gives every flag.
       --url URL       where that server is, as this machine reaches it
+      --key KEY       the server's key (sha256//…), kept after the first start
+      --link H:P      its machine link, on its network
+      --relay H:P     its address at the relay, when it has remote access on;
+                      tried when the machine link cannot be reached
+      --join CODE     the one-time code the first start joins with
       --path DIR      a folder agents may be started in, and every folder
                       inside it. Required: give it once for each folder, or
                       --path / for the whole machine. Claude Code started there
