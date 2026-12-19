@@ -72,6 +72,30 @@ defmodule LoopyardWeb.SheetsTest do
     end
   end
 
+  test "an image from the phone sheet has a private thumbnail inside the composer",
+       %{conn: conn} = ctx do
+    a = agent(ctx)
+    {:ok, chat, _} = live(app(conn), ~p"/agents/#{a.id}")
+    {:ok, sheet, _} = live(conn, ~p"/agents/#{a.id}/attach")
+    image = %{name: "Sketch.png", content: <<137, 80, 78, 71, 13, 10, 26, 10>>, type: "image/png"}
+    sheet |> file_input("#attach-form", :files, [image]) |> render_upload(image.name)
+    {person, _, _} = Loopyard.TestSession.device()
+    [%{ref: ref}] = Loopyard.Attached.list(a.id, person.id)
+    path = ~p"/agents/#{a.id}/attached/#{ref}"
+
+    eventually(fn ->
+      has_element?(
+        chat,
+        ~s|#composer [data-dropbox] a[href="#{path}"] img[src="#{path}"][alt="Sketch.png"]|
+      )
+    end)
+
+    assert get(conn, path).resp_body == image.content
+    assert get(Loopyard.TestSession.conn(build_conn(), "Another"), path).status == 404
+    chat |> element("#composer-files button[data-drop-name]") |> render_click()
+    assert get(conn, path).status == 404
+  end
+
   test "a sheet preview belongs to its sender and ends when removed", %{conn: conn} = ctx do
     a = agent(ctx)
     {person, _, _} = Loopyard.TestSession.device()

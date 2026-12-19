@@ -135,10 +135,10 @@ defmodule LoopyardWeb.PagesTest do
     {_, view, _} = open_agent(conn, ctx)
     assert has_element?(view, "#conversation > .chat-column")
     assert has_element?(view, "#composer > .chat-column [data-dropbox] #composer-box textarea")
-    assert has_element?(view, "#composer.pb-safe [data-dropbox] [data-box-tools].px-mid")
+    assert has_element?(view, "#composer.pb-safe [data-dropbox] [data-box-tools].px-minor")
     refute has_element?(view, "#composer [data-box-tools].-ml-mid")
-    refute has_element?(view, ~s|#composer [data-dropbox][class*="rounded"]|)
-    refute has_element?(view, ~s|#composer [data-dropbox][class*="ring-"]|)
+    assert has_element?(view, ~s|#composer [data-dropbox][class*="rounded"]|)
+    assert has_element?(view, ~s|#composer [data-dropbox][class*="ring-"]|)
   end
 
   test "an agent's process has a page of its own, where it is stopped or the agent archived",
