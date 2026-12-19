@@ -14,7 +14,8 @@ defmodule Loopyard.RunnerLink do
       at the address the server listens at (`--lan` or `--bind`). Each end
       is known by its key, as SSH hosts are. The server shows its own
       certificate (`Loopyard.ServerKey`); the runner checks the key in it
-      against the pin it joined with before it says anything. The runner
+      against the pin it joined with inside the TLS handshake, before it
+      shows its own certificate (`LoopyardRunner.Link.pinned/3`). The runner
       shows the certificate of its machine's own key, made on that machine
       when it joined (`LoopyardRunner.MachineKey`); TLS proves it holds the
       key, and `authenticate:` looks the key's pin up among the machines
@@ -60,6 +61,15 @@ defmodule Loopyard.RunnerLink do
 
   # The system caps a socket file's whole path at about a hundred bytes.
   @socket_path_limit 103
+
+  # How long a connection to a machine link has to be through TLS, its
+  # hello and `authenticate:`: a runner on a slow network takes well under
+  # a second, and one that says nothing holds a slot no longer than this.
+  @handshake_ms 5_000
+
+  # Machines linked through the relay at once: more than any one server
+  # has, and few enough that a flood through the relay is bounded here too.
+  @relayed_peers 64
 
   @doc """
   Where the socket is: in the home, or, for a home whose path is too long
@@ -159,7 +169,8 @@ defmodule Loopyard.RunnerLink do
         # The pins are checked where Tether cannot see them: see the moduledoc.
         anyone: true,
         authenticate: fn hello, identity -> by_key(hello, identity, :direct) end,
-        max_peers_per_address: 16
+        max_peers_per_address: 16,
+        handshake_timeout: @handshake_ms
       ] ++ shared()
     )
     |> tap(fn
@@ -172,7 +183,10 @@ defmodule Loopyard.RunnerLink do
   The machine link through the relay: the same as the machine link, on
   loopback at a port of the system's choosing, for `Loopyard.Remote` to
   hand relayed runners to (`Tether.Listener.port/1`). `certfile` is the
-  certificate shown to everyone through the relay, for this server's key.
+  certificate for this server's key that says nothing of this machine
+  (`Loopyard.ServerKey.remote_cert!/0`), never one an authority signed:
+  a runner takes only certificates for that key, and a signed one comes
+  with its authority's.
   Linked to the caller, which stops it with the relay.
   """
   def start_relayed(certfile) do
@@ -183,7 +197,12 @@ defmodule Loopyard.RunnerLink do
         port: 0,
         socket: keys(certfile) ++ [alpn_preferred_protocols: [Shapes.protocol()]],
         anyone: true,
-        authenticate: fn hello, identity -> by_key(hello, identity, :relayed) end
+        authenticate: fn hello, identity -> by_key(hello, identity, :relayed) end,
+        # Every peer here comes from loopback, through the relay client,
+        # so a cap per address would be a cap on everyone: Tether's is
+        # left at `max_peers:` (its default), the one bound here.
+        max_peers: @relayed_peers,
+        handshake_timeout: @handshake_ms
       ] ++ shared()
     )
     |> tap(fn
@@ -237,20 +256,23 @@ defmodule Loopyard.RunnerLink do
   defp by_key(_hello, _identity, _via), do: {:error, :unknown_machine}
 
   # Who may take the seat. A run (one start of a runner, `run:` in its
-  # hello) turned away as outdated is not let in again: it would be told
-  # the same, and each time the local runner would be replaced. A runner
-  # coming back after another took its place (`rejoin:`) is let in only to
-  # an empty seat, or to one its own run holds (its own stale connection).
+  # hello) of a machine already turned away as outdated is let in beside
+  # the seat, never to it: it is told `unwelcome` again at its hello (so
+  # it can still bring itself up to date) without taking the place of the
+  # runner there, or replacing the local runner once more. A runner coming
+  # back after another took its place (`rejoin:`) is let in only to an
+  # empty seat, or to one its own run holds (its own stale connection).
   # The hello is the client's word, so it is checked first: a machine, and
   # perhaps a run and `rejoin`, nothing else (`Loopyard.Wire.Shapes.hello?/1`).
   defp let_in(hello, id, via) do
     run = hello[:run]
+    assigns = %{machine: id, run: run, via: via}
 
     cond do
       not Shapes.hello?(hello) -> {:error, :bad_hello}
-      turned_away?(run) -> {:error, :turned_away}
+      turned_away?(id, run) -> {:ok, {:turned_away, id, run}, assigns}
       hello[:rejoin] == true and taken?(id) and run != seated(id) -> {:error, :taken}
-      true -> {:ok, id, %{machine: id, run: run, via: via}}
+      true -> {:ok, id, assigns}
     end
   end
 
@@ -261,16 +283,23 @@ defmodule Loopyard.RunnerLink do
 
   defp seated(id), do: :persistent_term.get({__MODULE__, :seat, id}, nil)
 
-  # Kept for as long as this server runs: a run is one process, which is
-  # not updated in place. A runner from before runs (`run: nil`) counts as
-  # one.
-  defp turned_away?(run), do: run in :persistent_term.get({__MODULE__, :turned_away}, [])
+  # Kept for as long as this server runs, by machine and run: a run is one
+  # process, which is not updated in place. A runner from before runs
+  # (`run: nil`) counts as one run of its machine, and holds back no other
+  # machine's.
+  defp turned_away?(id, run),
+    do: {id, run} in :persistent_term.get({__MODULE__, :turned_away}, [])
 
-  defp turn_away(run) do
+  # Whether this is the first time this run is turned away.
+  defp turn_away(id, run) do
     runs = :persistent_term.get({__MODULE__, :turned_away}, [])
 
-    unless run in runs,
-      do: :persistent_term.put({__MODULE__, :turned_away}, Enum.take([run | runs], 64))
+    if {id, run} in runs do
+      false
+    else
+      :persistent_term.put({__MODULE__, :turned_away}, Enum.take([{id, run} | runs], 64))
+      true
+    end
   end
 
   @doc false
@@ -370,7 +399,7 @@ defmodule Loopyard.RunnerLink do
         _ = Tether.cast(peer.pid, {:refused, :needs_remote_access})
         close(peer.pid)
 
-      wire == Wire.version() ->
+      wire == Wire.version() and peer.id == machine ->
         welcome(machine, peer, procs, facts)
 
       true ->
@@ -395,13 +424,16 @@ defmodule Loopyard.RunnerLink do
   defp unwelcome(machine, peer, wire) do
     # A runner from another version: the one this server started is
     # replaced at once, one elsewhere fetches this server's build
-    # (`LoopyardRunner.Update`), and the Machines page says why.
+    # (`LoopyardRunner.Update`), and the Machines page says why. The
+    # first time for a run; after that (`let_in/3`), it is only told again.
     # A runner whose messages changed shape without the Wire version
     # moving speaks another `Loopyard.Wire.Shapes.versions/0`, and
     # Tether refuses it before it gets here.
-    turn_away(peer.assigns[:run])
-    Loopyard.LocalRunner.outdated(machine)
-    Machines.turned_away(machine, wire)
+    if turn_away(machine, peer.assigns[:run]) do
+      Loopyard.LocalRunner.outdated(machine)
+      Machines.turned_away(machine, wire)
+    end
+
     _ = Tether.cast(peer.pid, {:unwelcome, Wire.version()})
     close(peer.pid)
   end

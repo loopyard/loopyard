@@ -238,14 +238,15 @@ defmodule Loopyard.Remote do
   defp attach(state, config) do
     # A certificate that says nothing of this machine: anyone who knows the
     # relay's name for it can read the one shown there.
-    {certfile, cert} = ServerKey.remote_cert!()
+    {own, cert} = ServerKey.remote_cert!()
 
     # With browser access on and a signed certificate for the same key in
     # hand, that is what visitors are shown. The relay is still told of
-    # this server by the plain one.
+    # this server by the plain one, and machines are shown it too: a
+    # runner holds every certificate it is shown to this server's key.
     shown = if(browser_wanted?(), do: signed(), else: nil)
     :persistent_term.put({__MODULE__, :browsers}, shown != nil)
-    certfile = if(shown, do: shown.file, else: certfile)
+    certfile = if(shown, do: shown.file, else: own)
     :persistent_term.put({__MODULE__, :certfile}, certfile)
 
     # The listener visitors' sealed connections are handed to. Loopback, a
@@ -268,7 +269,7 @@ defmodule Loopyard.Remote do
 
     # Machines through the relay: the machine link, on loopback, gated by
     # what remote access is paid for (`Loopyard.RunnerLink`).
-    {:ok, link} = Loopyard.RunnerLink.start_relayed(certfile)
+    {:ok, link} = Loopyard.RunnerLink.start_relayed(own)
 
     [{:ECPrivateKey, _, _} = entry] =
       ServerKey.keyfile() |> File.read!() |> :public_key.pem_decode()

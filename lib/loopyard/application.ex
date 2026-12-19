@@ -25,7 +25,7 @@ defmodule Loopyard.Application do
 
         case LoopyardRunner.CLI.start(args) do
           :ok -> Supervisor.start_link([], strategy: :one_for_one)
-          {:error, text} -> quit(text <> "\n\n" <> LoopyardRunner.CLI.usage())
+          {:error, text} -> quit(LoopyardRunner.CLI.failed(args, text))
         end
 
       {:runner_install, args} ->
@@ -51,7 +51,7 @@ defmodule Loopyard.Application do
             quit("Only the packed loopyard program can be installed, not a checkout.")
 
           {:error, text} when is_binary(text) ->
-            quit(text <> "\n\n" <> LoopyardRunner.CLI.usage())
+            quit(LoopyardRunner.CLI.failed(args, text))
 
           _ ->
             quit("Not installed.")
