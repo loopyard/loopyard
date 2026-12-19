@@ -62,6 +62,21 @@ page. A native hold of the document's scroll view (Hyperkit 0.33.0) passed the
 simulator and failed on the phone; it was pulled in 0.33.1. Don't move this
 to native without a device test.
 
+On a landscape 13-inch iPad, opening the keyboard can pan the document
+498 points while only 448 remain for the page. To exercise the fallback,
+suppress document scroll and visual viewport events in a fixture, keep
+window resize, tap Message, type and rotate. Both the draft and transcript
+must remain visible. Run test/keyboard.mjs against the built JS for a
+repeatable WebKit check. The inner transcript keeps its own scroll position.
+
+Also test a real first send against a scripted demo agent. Tap Message,
+type, send, tap Message again, and type a second draft. Check the first
+text in the agent log and the next draft in a screenshot. An active field
+and a visible keyboard can both pass while the entire pane is blank.
+Compare native contentOffset to innerHeight and scrollY. Both web readings
+can be zero while the native offset is 498. A plain scrollTo(0, 0) then
+does nothing.
+
 ## Panes in the app
 
 The app's screens have `window.shellBus` (phones too). The LiveSocket sends
