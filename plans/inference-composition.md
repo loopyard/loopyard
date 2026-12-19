@@ -19,7 +19,8 @@ Use the existing agent ID and process incarnation as the generation. Scope reque
 - [x] Keep Claude background commands and mid-turn steering. Negotiate Codex steering and keep declined inputs in the durable queue. Support ACP string questions and per-child cancellation when advertised.
 - [x] Exercise process restart, model and account changes, failed startup, limits, and a process dying during handoff with fixture-backed tests.
 - [x] Exercise two chats, an open model sheet, a task window and an approval across a provider change in LiveView tests. Render captured fragments at 390 and 1280 pixels in WebKit.
-- [ ] Verify a real authenticated Codex turn, child and approval on an isolated server. Verify moving between real providers with drafts, attachments and scrolling intact in the native app.
+- [x] Verify a draft, an attachment and scroll position across both directions in the iPhone simulator with the real app, an isolated test server and scripted providers.
+- [ ] Verify an authenticated Codex turn, child and approval on an isolated server, then a handoff with both providers authenticated.
 - [x] Rehearse recovery on the packaged build, then integrate once the host has headroom and the approval connection is working.
 
 ## Harness composition
@@ -213,6 +214,7 @@ stored image or detect every hung child.
   reused wire IDs. `test/loopyard_web/actions_test.exs` checks reused proposal
   references.
 
+- `test/loopyard/approval_transport_test.exs` follows an actual stdio helper through the ACP bridge, OS ownership check and runner link. It verifies that a pending approval leaves unrelated tools responsive.
 - `test/loopyard/harness_features_test.exs` checks capability withdrawal,
   permission and speed changes, scoped commands, receipts and long tasks.
 - After `mix assets.build`, run `node test/commands.mjs`, `node test/keyboard.mjs`

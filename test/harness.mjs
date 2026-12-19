@@ -133,6 +133,17 @@ try {
   await phone.locator("#using-menu-controls [phx-value-choice=read-only]").waitFor()
   await guard(phone, 402)
   await shot(phone, "controls")
+  // A cancelled permission expansion must never reach the harness.
+  const dialog = phone.waitForEvent("dialog", {timeout: 5000})
+  const dismiss = dialog.then(async d => {
+    await d.dismiss()
+    assert.equal(d.type(), "confirm")
+    assert.match(d.message(), /unrestricted access/)
+  })
+  await Promise.all([dismiss, controls(phone).locator("[phx-value-choice=agent-full-access]").tap()])
+  await controls(phone).locator("[phx-value-choice=read-only]").tap()
+  await modelControls.locator("[phx-value-key=mode]").filter({hasText: "Read-only"}).waitFor()
+  await settings.locator("#setting-session-panel [phx-value-key=mode]").filter({hasText: "Read-only"}).waitFor()
   for (const width of [390, 820, 1440]) {
     await guard(settings, width)
     await guard(models, width)
