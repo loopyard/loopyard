@@ -204,12 +204,21 @@ defmodule LoopyardWeb.UI.Graph do
     """
   end
 
-  @doc """
-  An account's own shade of the brand's ink, by its place in the list: the
-  same on every graph that splits the week by account, so a slice of the
-  bar and a layer of the stacked spark are known as one account's without
-  a key.
-  """
+  # The Inference page keys the overview, reset pins and rows by the
+  # original account order, even after grouping rows by provider.
+  @account_shades [
+    "bg-brand-iris dark:bg-brand-iris-bright",
+    "bg-sky-600 dark:bg-sky-400",
+    "bg-teal-600 dark:bg-teal-400",
+    "bg-fuchsia-700/75 dark:bg-fuchsia-300/80",
+    "bg-slate-600 dark:bg-slate-400",
+    "bg-amber-600 dark:bg-amber-400",
+    "bg-rose-500 dark:bg-rose-400",
+    "bg-indigo-400 dark:bg-indigo-300"
+  ]
+
+  @doc "A chart series colour, shared with its key."
+  def shade({:account, i}), do: Enum.at(@account_shades, rem(i, length(@account_shades)))
   def shade(0), do: "bg-brand-iris dark:bg-brand-iris-bright"
   def shade(1), do: "bg-brand-iris/70 dark:bg-brand-iris-bright/70"
   def shade(2), do: "bg-brand-iris/45 dark:bg-brand-iris-bright/45"

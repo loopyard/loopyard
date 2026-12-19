@@ -93,7 +93,7 @@ defmodule LoopyardWeb.AccountsWeekTest do
 
     # Each account's spend in the shade the ring and Home give it.
     assert html =~ ~r/title="Work"[^>]*class="block flex-none bg-brand-iris dark/
-    assert html =~ ~r/title="Home"[^>]*class="block flex-none bg-brand-iris\/70/
+    assert html =~ ~r/title="Home"[^>]*class="block flex-none bg-sky-600/
 
     # A mark at each reset, in the account's shade, saying whose and when;
     # nothing else is drawn ahead.
@@ -110,9 +110,44 @@ defmodule LoopyardWeb.AccountsWeekTest do
     assert html =~ "Now"
     assert html =~ "7 days ahead"
     refute html =~ "The week ahead"
-    # Under the chart, each pin said in words.
-    assert html =~ ~r/id="accounts-resets"/
-    assert html =~ "starts a new week"
+    refute html =~ "accounts-resets"
+  end
+
+  test "the rows key all five series across providers and simultaneous resets" do
+    now = System.system_time(:second)
+
+    rows =
+      for i <- 0..4 do
+        r = row("a#{i}", "Plan #{i}", 0.4, 3600, 1.0)
+        r = put_in(r.account.kind, if(i == 1, do: "codex"))
+        %{r | windows: Enum.map(r.windows, &%{&1 | resets_at: now + 3600})}
+      end
+
+    chart = render_component(&Home.inference_week/1, fleet: fleet(rows), now: now)
+    list = render_component(&Home.account_rows/1, fleet: fleet(rows), now: now)
+    assert length(Regex.scan(~r/data-reset-mark/, chart)) == 5
+
+    assert Enum.count(LazyHTML.query(LazyHTML.from_fragment(chart), "[data-week-ahead] > span")) ==
+             1
+
+    assert length(Regex.scan(~r/data-account-key/, list)) == 5
+    assert list =~ ~r/Week 40%, resets (Today|Tomorrow) \d{1,2}:\d{2}\x{A0}(AM|PM)/u
+
+    colors =
+      for i <- 0..4 do
+        color = LoopyardWeb.UI.Graph.shade({:account, i})
+        assert chart =~ ~s|title="Plan #{i}" class="block flex-none #{color}"|
+
+        row =
+          LazyHTML.from_fragment(list)
+          |> LazyHTML.query("#account-a#{i} [data-account-key]")
+          |> LazyHTML.attribute("class")
+
+        assert String.ends_with?(hd(row), color)
+        color
+      end
+
+    assert length(Enum.uniq(colors)) == 5
   end
 
   test "every account is a row: its ring, its figures and its own fourteen days, opening its page" do

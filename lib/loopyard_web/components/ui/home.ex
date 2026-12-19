@@ -387,13 +387,8 @@ defmodule LoopyardWeb.UI.Home do
   attr :now, :integer, default: nil, doc: "unix seconds; now when not given"
 
   @doc """
-  The inference of every account as one chart: the last seven days of
-  spend stacked by account, each in its own shade (as the column's ring and
-  Home draw them), then "Now", then the seven days ahead, empty but for a
-  pin in each account's shade where its week starts again, and under it a
-  line for each pin saying whose it is and when. Nothing is guessed about
-  the days ahead. Over it, the week used across the accounts: the same
-  figure as the badge atop the column and Home's first card.
+  Spend by account over the past week and reset times over the week ahead.
+  The account rows below the chart serve as its key.
   """
   def inference_week(assigns) do
     now = assigns.now || System.system_time(:second)
@@ -430,32 +425,25 @@ defmodule LoopyardWeb.UI.Home do
       <p class={["text-meta font-medium", quiet_class()]}>Inference this week</p>
       <h2 id="accounts-week-title" class="text-hero font-semibold tabular-nums">{@said}</h2>
       <p class={["text-meta", quiet_class()]}>
-        {@count} {if @count == 1, do: "account", else: "accounts"} · {@usage} in 7 days
+        {@count} {if @count == 1, do: "account", else: "accounts"} · {@usage}
+        <span class="whitespace-nowrap">in 7 days</span>
       </p>
       <p class={["text-meta", quiet_class()]}>
         API estimates use Claude’s reported cost and standard short-context rates for Codex.
       </p>
+      <div class={["mt-major flex justify-between text-meta font-medium", quiet_class()]}>
+        <span>Estimated API cost</span>
+        <span>Weekly resets</span>
+      </div>
       <.week_chart
         series={@series}
         keys={@keys}
         names={@names}
         marks={@marks}
         label="Estimated API cost by account over the last 7 days, six hours a bar"
-        class="mt-mid h-24"
+        class="mt-near h-24"
         axis
       />
-      <%!-- What the pins are: whose week starts again, and when. --%>
-      <ul
-        :if={@marks != []}
-        id="accounts-resets"
-        class="flex flex-wrap gap-x-major gap-y-minor pt-mid text-meta"
-      >
-        <li :for={m <- @marks} class="flex items-center gap-near">
-          <span class={["size-2 flex-none rounded-full", shade(m.i)]}></span>
-          <span class="font-medium">{m.name}</span>
-          <span class={quiet_class()}>starts a new week {m.day} {m.time}</span>
-        </li>
-      </ul>
     </section>
     """
   end
@@ -472,9 +460,7 @@ defmodule LoopyardWeb.UI.Home do
 
       %{
         i: i,
-        name: row.account.name,
-        day: day,
-        time: time,
+        reset: day <> " " <> String.replace(time, " ", "\u00A0"),
         x: Float.round((window.resets_at - now) / week * 100, 2),
         title: "#{row.account.name} resets #{day} #{time}"
       }
@@ -494,6 +480,11 @@ defmodule LoopyardWeb.UI.Home do
   # starts again. The whole page reads on this one axis: every account's
   # row is drawn on it under the chart of them all, so now lines up.
   defp week_chart(assigns) do
+    # Share a stem at the same position. Keep every account visible and
+    # individually labelled, including accounts with a common renewal.
+    pins = assigns.marks |> Enum.group_by(& &1.x) |> Enum.sort()
+    assigns = assign(assigns, pins: pins, keys: Enum.map(assigns.keys, &{:account, &1}))
+
     ~H"""
     <div>
       <div class={["relative flex items-end", @class]} data-week-chart>
@@ -508,16 +499,24 @@ defmodule LoopyardWeb.UI.Home do
         <span :if={@series == []} class="h-full w-1/2"></span>
         <span class="relative h-full w-1/2" data-week-ahead>
           <span
-            :for={m <- @marks}
-            role="img"
-            aria-label={m.title}
-            title={m.title}
-            data-reset-mark
+            :for={{x, marks} <- @pins}
             class="absolute bottom-0 flex h-3/5 w-3 -translate-x-1/2 flex-col items-center"
-            style={"left: #{m.x}%"}
+            style={"left: #{x}%"}
           >
-            <span class={["size-2 flex-none rounded-full", shade(m.i)]}></span>
-            <span class={["w-0.5 flex-1", shade(m.i)]}></span>
+            <span class="flex max-h-12 flex-none flex-col flex-wrap content-center gap-px">
+              <span
+                :for={m <- marks}
+                role="img"
+                aria-label={m.title}
+                title={m.title}
+                data-reset-mark
+                class={["size-2 flex-none rounded-full", shade({:account, m.i})]}
+              ></span>
+            </span>
+            <span class={[
+              "w-0.5 flex-1",
+              if(length(marks) == 1, do: shade({:account, hd(marks).i}), else: "bg-neutral-400")
+            ]}></span>
           </span>
         </span>
         <span
@@ -545,11 +544,8 @@ defmodule LoopyardWeb.UI.Home do
   attr :now, :integer, default: nil, doc: "unix seconds; now when not given"
 
   @doc """
-  Every account as a row to scan: its week as a ring in its shade, its
-  name, when it starts again and its short window, what it cost and what
-  runs on it; then its own fourteen days on the axis of the chart over the
-  rows, what it spent behind now and the pin where its week starts again
-  ahead. Each opens the account, where its agents are.
+  Each account carries its chart colour beside its name. Its cost bars and
+  weekly reset share the overview's timeline. The name opens the account.
   """
   def account_rows(assigns) do
     # Keep the chart's original index when grouping rows by provider.
@@ -570,7 +566,7 @@ defmodule LoopyardWeb.UI.Home do
           <li
             :for={{row, i} <- rows}
             id={"account-" <> row.account.id}
-            class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-mid border-t border-black/5 py-major first:border-t-0 dark:border-white/10 md:items-start md:gap-x-major"
+            class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-mid border-t border-black/5 py-mid first:border-t-0 dark:border-white/10 md:items-start md:gap-x-major"
           >
             <% week = Enum.find(row.windows, &(&1.name == "seven_day"))
             short = Enum.find(row.windows, &(&1.name == "five_hour"))
@@ -593,9 +589,14 @@ defmodule LoopyardWeb.UI.Home do
                 <.link
                   navigate={"/accounts/" <> row.account.id}
                   data-shell="push"
-                  class="focus-ring min-w-0 truncate text-title font-semibold hover:underline"
+                  class="focus-ring inline-flex items-center gap-near min-w-0 text-title font-semibold hover:underline"
                 >
-                  {row.account.name}
+                  <span
+                    aria-hidden="true"
+                    data-account-key
+                    class={["size-2.5 flex-none rounded-full", shade({:account, i})]}
+                  ></span>
+                  <span class="truncate">{row.account.name}</span>
                 </.link>
                 <span class={[
                   "flex-none text-meta",
@@ -610,19 +611,18 @@ defmodule LoopyardWeb.UI.Home do
                 <.limit_key
                   limits={if row.windows == [], do: [], else: limits(row.windows)}
                   login={row.account.login}
+                  week_reset={mark && mark.reset}
                 />
               </p>
             </div>
-            <%!-- On a phone the figures and the chart take the row's whole
-        width, under the ring; beside a desk's, under the name. --%>
             <div class="col-span-2 min-w-0 md:col-span-1 md:col-start-2">
-              <p class="mt-mid flex flex-wrap gap-x-mid text-body tabular-nums">
+              <p class="mt-mid flex flex-wrap gap-x-mid gap-y-minor text-meta tabular-nums">
                 <span class="inline-flex gap-near">
                   <span class={quiet_class()}>24 h</span>
                   <span class="font-semibold">{spent_text(row, :day)}</span>
                 </span>
                 <span class="inline-flex gap-near">
-                  <span class={quiet_class()}>7 days</span>
+                  <span class={["whitespace-nowrap", quiet_class()]}>7 days</span>
                   <span class="font-semibold">{spent_text(row, :week)}</span>
                 </span>
                 <span class="inline-flex gap-near">
@@ -633,6 +633,8 @@ defmodule LoopyardWeb.UI.Home do
                   {row.working} working
                 </span>
               </p>
+            </div>
+            <div class="col-span-2 min-w-0">
               <.week_chart
                 series={if (row[:trend] || []) != [], do: [Enum.map(row.trend, & &1.usd)], else: []}
                 keys={[i]}
@@ -642,7 +644,7 @@ defmodule LoopyardWeb.UI.Home do
               "Estimated API cost on " <>
                 row.account.name <> " over the last 7 days, and when its week starts again"
             }
-                class="mt-mid h-12"
+                class="mt-mid h-10"
               />
             </div>
           </li>
@@ -785,10 +787,11 @@ defmodule LoopyardWeb.UI.Home do
   attr :login, :string, default: nil, doc: "who the account signs in as, said after them"
   attr :provider, :string, default: nil, doc: "whose it is, Anthropic or OpenAI, said first"
 
+  attr :week_reset, :string, default: nil
+
   @doc """
-  An account's limits in words, each after a swatch of its colour, so the
-  rings and bars are read by them: "Week 62%, resets in 2 days · 5 hours
-  100%, resets in 3 hours". A reset is said where the limit is nearly spent.
+  Limit readings and reset times. On Inference the weekly reset uses the
+  exact time shown by the account’s pin. Other views use relative times.
   """
   def limit_key(assigns) do
     ~H"""
@@ -800,7 +803,7 @@ defmodule LoopyardWeb.UI.Home do
           quota_tone(w.used) && tone_class(quota_tone(w.used))
         ]}
       >
-        {key_words(w)}
+        {key_words(w, @week_reset)}
       </span>
       <span :if={@provider} class="whitespace-nowrap">{@provider}</span>
       <span :if={@login not in [nil, ""]} class="truncate">{@login}</span>
@@ -809,12 +812,12 @@ defmodule LoopyardWeb.UI.Home do
   end
 
   # Keep both reset times visible for direct comparison.
-  defp key_words(w) do
+  defp key_words(w, week_reset) do
     said =
       first_cap(window_name(w.name)) <>
         if(is_number(w.used), do: " " <> percent_text(w.used) <> "%", else: " not heard yet")
 
-    reset = until(w.resets_at)
+    reset = if w.name == "seven_day" && week_reset, do: week_reset, else: until(w.resets_at)
 
     if reset && is_number(w.used),
       do: said <> ", resets " <> reset,
