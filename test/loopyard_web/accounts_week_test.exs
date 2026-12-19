@@ -156,6 +156,33 @@ defmodule LoopyardWeb.AccountsWeekTest do
     assert length(Enum.uniq(colors)) == 5
   end
 
+  test "usage keeps partial and unavailable estimates in the cost column" do
+    r = row("a", "Studio", 0.5, 3600)
+
+    spent = %{
+      tokens_day: 120,
+      unpriced_day: 120,
+      tokens_week: 20_000,
+      unpriced_week: 120,
+      week: 4.5
+    }
+
+    html = render_component(&Home.account_rows/1, fleet: fleet([%{r | spent: spent}]))
+
+    table =
+      html |> LazyHTML.from_fragment() |> LazyHTML.query(~s|table[aria-label="Usage for Studio"]|)
+
+    cells = fn selector ->
+      table |> LazyHTML.query(selector) |> Enum.map(&String.trim(LazyHTML.text(&1)))
+    end
+
+    assert cells.("thead th") == ["Period", "Tokens", "API estimate"]
+    assert cells.("tbody th") == ["24 h", "7 days"]
+    assert cells.("tbody td:first-of-type") == ["120", "20k"]
+    assert ["No estimate", partial] = cells.("tbody td:last-child")
+    assert partial =~ ~r/Partial\s*≈\$4.50/
+  end
+
   test "every account is a row: its ring, its figures and its own fourteen days, opening its page" do
     rows = [row("a", "Work", 0.4, 2 * 86_400, 4.5), row("b", "Home", 0.95, 9 * 86_400)]
     html = render_component(&Home.account_rows/1, fleet: %{accounts: rows, agents: []})
