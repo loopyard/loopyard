@@ -516,6 +516,7 @@ Hooks.Composer = {
     })
     if (!fits) this.boxSized.observe(box)
     try { box.value = localStorage.getItem(key) || "" } catch (_) {}
+    this.commands.updated()
     size()
 
     box.addEventListener("input", () => {
@@ -660,11 +661,7 @@ Hooks.Composer = {
       this.clearEchoes()
       try { localStorage.removeItem("sending:" + form.dataset.agent) } catch (_) {}
       form.querySelector("[data-stamp]").value = ""
-      if (!box.value) {
-        this.commands.restore(pending.text, pending.command)
-        box.value = pending.text
-        box.dispatchEvent(new Event("input", {bubbles: true}))
-      }
+      this.commands.refused(pending.text, pending.command)
     })
     this.handleEvent("send_empty", () => {
       this.sending = null
@@ -680,6 +677,7 @@ Hooks.Composer = {
       this.sending = null
       try { localStorage.removeItem("sending:" + form.dataset.agent) } catch (_) {}
       form.querySelector("[data-stamp]").value = ""
+      this.commands.updated()
       // Known by the upload's ref first: a pasted picture has no name, and
       // kept here it was given to the server again at its next restart
       // (`fresh`) and came back in the box.

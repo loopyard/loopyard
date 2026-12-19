@@ -33,8 +33,63 @@ export function commandPicker(hook, form, box) {
     return selection.generation
   }
 
+  // A refusal can arrive after the person started another draft. Keep
+  // those drafts separate. One button, only while there is text to recover.
+  const unsentKey = "unsent-" + key
+  let unsent = [], restoreButton
+  try {
+    const saved = JSON.parse(localStorage.getItem(unsentKey) || "[]")
+    if (Array.isArray(saved)) unsent = saved.filter(draft => typeof draft?.text === "string")
+  } catch (_) {}
+
+  function storeDrafts() {
+    try {
+      if (unsent.length) localStorage.setItem(unsentKey, JSON.stringify(unsent))
+      else localStorage.removeItem(unsentKey)
+    } catch (_) {}
+    recovery()
+  }
+
+  function restore({text, command}) {
+    remember(command ? {name: text.split(/\s/, 1)[0], generation: command} : null)
+    box.value = text
+    box.dispatchEvent(new Event("input", {bubbles: true}))
+    close()
+  }
+
+  function hasFiles() {
+    return hook.held?.length || form.querySelector("[data-files]")
+  }
+
+  function recovery() {
+    if (!unsent.length) {
+      restoreButton?.remove()
+      restoreButton = null
+      return
+    }
+    if (!restoreButton) {
+      restoreButton = document.createElement("button")
+      restoreButton.type = "button"
+      restoreButton.className = "focus-ring block min-h-11 max-w-full truncate px-near text-meta font-medium disabled:opacity-60"
+      restoreButton.addEventListener("click", () => {
+        if (hasFiles() || !unsent.length) return
+        const next = unsent.shift()
+        if (box.value) unsent.push({text: box.value, command: match()})
+        restore(next)
+        storeDrafts()
+        box.focus()
+      })
+      box.after(restoreButton)
+    }
+    const first = unsent[0]
+    const name = first.command ? first.text.split(/\s/, 1)[0] : "draft"
+    restoreButton.disabled = !!hasFiles()
+    restoreButton.textContent = restoreButton.disabled ? "Send or remove files to restore " + name :
+      (box.value ? "Switch to " : "Restore ") + name
+  }
+
   function available() {
-    return generation && !form.querySelector("[data-files]") &&
+    return generation && !hasFiles() &&
       form.dataset.commandReady === "true" && document.activeElement === box && !hook.gone
   }
 
@@ -126,6 +181,7 @@ export function commandPicker(hook, form, box) {
 
   function refresh() {
     close()
+    recovery()
     if (selection && !match()) remember(null)
     const query = box.value
     if (!menu || !available() || !/^[/$][^\s/]{0,120}$/.test(query)) return
@@ -168,10 +224,13 @@ export function commandPicker(hook, form, box) {
   return {
     match, close,
     submitted() { close(); remember(null) },
-    restore(text, token) {
-      remember({name: text.split(/\s/, 1)[0], generation: token})
+    refused(text, command) {
+      if (!box.value && !hasFiles()) return restore({text, command})
+      unsent.push({text, command})
+      storeDrafts()
     },
     updated() {
+      recovery()
       if (generation !== form.dataset.commandToken || !available()) {
         generation = form.dataset.commandToken
         close()
