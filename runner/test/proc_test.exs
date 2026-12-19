@@ -62,6 +62,21 @@ defmodule LoopyardRunner.ProcTest do
     end)
   end
 
+  test "checks for an expected tool helper after startup and ignores stale timers", ctx do
+    {id, {:started, _, _}} = start(ctx, "/bin/cat", [], env: %{"LOOPYARD_EXPECT_TOOLS" => "1"})
+    [{pid, _}] = Registry.lookup(LoopyardRunner.Registry, id)
+    assert :sys.get_state(pid).tools == :expected
+    Proc.input(id, 1, "hello")
+    assert_receive {:output, ^id, 1, "hello"}, 2_000
+    timer = :sys.get_state(pid).tools
+    assert is_reference(timer)
+    send(pid, {:tools_lost, timer})
+    assert Proc.vitals(pid)["tools_connected"] == false
+    assert Proc.watch_tools(id) == :watch_tools
+    send(pid, {:tools_lost, timer})
+    assert Proc.vitals(pid)["tools_connected"] == true
+  end
+
   test "carries input in and numbered lines out", ctx do
     {id, {:started, id, os_pid}} = start(ctx, "/bin/cat", [])
     assert os_pid > 1

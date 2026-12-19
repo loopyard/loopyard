@@ -201,6 +201,12 @@ defmodule LoopyardRunner.Ports do
       ref = Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
       state.sink.({:propose, proc, ref, request})
       state = watch(state, proc)
+      # A disconnected server may outlive the client. Read-only lookups
+      # have no human deadline and must not accumulate in the replay list.
+      if request["kind"] in ["agents", "list", "health"] do
+        Process.send_after(self(), {:lookup_expired, ref}, 25_000)
+      end
+
       {:noreply, put_in(state.asks[ref], %{proc: proc, request: request, from: from})}
     end
   end
@@ -265,6 +271,17 @@ defmodule LoopyardRunner.Ports do
   end
 
   @impl true
+  def handle_info({:lookup_expired, ref}, state) do
+    case Map.pop(state.asks, ref) do
+      {nil, _} ->
+        {:noreply, state}
+
+      {%{from: from}, asks} ->
+        GenServer.reply(from, {:error, "Loopyard is reconnecting. Try the lookup again."})
+        {:noreply, %{state | asks: asks}}
+    end
+  end
+
   def handle_info({:no_answer, proc, port}, state) do
     text =
       "Port #{port} is registered with Loopyard and listed on its Ports page. " <>
@@ -438,7 +455,7 @@ defmodule LoopyardRunner.Ports do
   defp handle(request, peer, owns?) do
     cond do
       not owns?.(elem(request, 1), peer) ->
-        {:error, "Only the agent's own Claude Code can use its Loopyard tools."}
+        {:error, "Only the agent's own process can use its Loopyard tools."}
 
       elem(request, 0) in [:open, :close] and elem(request, 2) not in 1..65_535 ->
         {:error, "A port is a number from 1 to 65535."}

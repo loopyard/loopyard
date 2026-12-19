@@ -1,10 +1,10 @@
 defmodule LoopyardRunner.MCP do
   @moduledoc """
-  The Loopyard tools a Claude Code process gets: a small MCP server on stdio.
+  The Loopyard tools a harness process gets: a small MCP server on stdio.
 
       loopyard runner mcp --home ~/.loopyard2/runner --agent <proc>
 
-  Claude Code starts it (the mothership names it in `--mcp-config`) and
+  The harness starts it (the mothership names it in `--mcp-config`) and
   speaks JSON-RPC to it, one message per line: `initialize`, `tools/list`,
   `tools/call`. Each call is passed to the runner working out of `--home`
   over its socket file (`LoopyardRunner.Ports`), which checks that this
@@ -18,6 +18,8 @@ defmodule LoopyardRunner.MCP do
   `do_action` and `confirm` are answered in a process of their own, so one
   waiting for the person holds up no other call.
   """
+
+  alias LoopyardRunner.MCP.Connection
 
   @version Mix.Project.config()[:version]
 
@@ -162,7 +164,7 @@ defmodule LoopyardRunner.MCP do
       {[home: home, agent: agent], [], []} ->
         socket = LoopyardRunner.Ports.socket(Path.expand(home))
         # Lifetime only. No proposals, secrets or periodic requests pass here.
-        monitor = watch(socket, agent)
+        monitor = Connection.monitor(socket, agent)
 
         try do
           # One private directory per MCP process. Never resolve arbitrary
@@ -183,7 +185,7 @@ defmodule LoopyardRunner.MCP do
             agent
           )
         after
-          if monitor, do: :gen_tcp.close(monitor)
+          send(monitor, :stop)
         end
 
       {[agent: agent, home: home], [], []} ->
@@ -196,24 +198,19 @@ defmodule LoopyardRunner.MCP do
   end
 
   @doc false
-  def watch(socket, agent) do
-    case :gen_tcp.connect({:local, socket}, 0, [:binary, active: false, packet: 4], 1_000) do
-      {:ok, conn} ->
-        case :gen_tcp.send(conn, :erlang.term_to_binary({:watch_tools, agent})) do
-          :ok ->
-            conn
+  defdelegate watch(socket, agent), to: Connection
 
-          _ ->
-            :gen_tcp.close(conn)
-            nil
-        end
-
-      _ ->
-        nil
+  # Retire completed workers between reads, including in very long sessions.
+  defp reap(waiting) do
+    receive do
+      {:DOWN, ref, :process, _, _} when is_map_key(waiting, ref) -> reap(Map.delete(waiting, ref))
+    after
+      0 -> waiting
     end
   end
 
-  defp loop(ask, agent, waiting \\ []) do
+  defp loop(ask, agent, waiting \\ %{}) do
+    waiting = reap(waiting)
     # The packed CLI uses Unicode stdio. Binary reads request Latin-1 and
     # can end the transport on a single non-Latin character in a tool call.
     case IO.read(:stdio, :line) do
@@ -222,9 +219,9 @@ defmodule LoopyardRunner.MCP do
           # A proposal waits for the person: in a process of its own, so
           # nothing else waits behind it. One write is one line, whole.
           {:ok, %{"method" => "tools/call", "params" => %{"name" => name}} = message}
-          when name in ["do_action", "confirm"] ->
-            {pid, _ref} = spawn_monitor(fn -> reply(message, ask, agent) end)
-            loop(ask, agent, [pid | waiting])
+          when name in ["do_action", "confirm", "health", "list_actions", "list_agents"] ->
+            {pid, ref} = spawn_monitor(fn -> reply(message, ask, agent) end)
+            loop(ask, agent, Map.put(waiting, ref, pid))
 
           {:ok, message} ->
             reply(message, ask, agent)
@@ -236,9 +233,9 @@ defmodule LoopyardRunner.MCP do
 
       _eof ->
         # What is still waiting is answered before this ends.
-        for pid <- waiting do
+        for {ref, pid} <- waiting do
           receive do
-            {:DOWN, _, :process, ^pid, _} -> :ok
+            {:DOWN, ^ref, :process, ^pid, _} -> :ok
           end
         end
 
@@ -273,6 +270,14 @@ defmodule LoopyardRunner.MCP do
       result ->
         %{"jsonrpc" => "2.0", "id" => id, "result" => result}
     end
+  rescue
+    # A malformed call must not bring down the shared stdio transport.
+    _ ->
+      %{
+        "jsonrpc" => "2.0",
+        "id" => id,
+        "error" => %{"code" => -32603, "message" => "Loopyard could not handle the request."}
+      }
   end
 
   def handle(_notification, _ask), do: nil
@@ -442,22 +447,6 @@ defmodule LoopyardRunner.MCP do
           {:propose, agent, request}
       end
 
-    # The agent server owns the approval deadline.
-    wait = if elem(term, 0) == :propose, do: :infinity, else: 30_000
-
-    with {:ok, conn} <-
-           :gen_tcp.connect({:local, socket}, 0, [:binary, active: false, packet: 4], 5_000),
-         :ok <- :gen_tcp.send(conn, :erlang.term_to_binary(term)),
-         {:ok, bin} <- :gen_tcp.recv(conn, 0, wait) do
-      :gen_tcp.close(conn)
-
-      case :erlang.binary_to_term(bin, [:safe]) do
-        {kind, text} when kind in [:ok, :error] and is_binary(text) -> {kind, text}
-        _ -> {:error, "The runner gave an answer this does not understand."}
-      end
-    else
-      _ ->
-        {:error, "Loopyard's runner on this machine is not answering."}
-    end
+    Connection.request(socket, term)
   end
 end

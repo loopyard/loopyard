@@ -127,7 +127,7 @@ defmodule LoopyardRunner.Proc do
     File.chmod(dir, 0o700)
     stderr = Path.join(dir, safe_name(id) <> ".stderr")
     File.write!(stderr, "")
-    env = child_env(spec.env, stderr)
+    env = child_env(Map.delete(spec.env, "LOOPYARD_EXPECT_TOOLS"), stderr)
 
     with :ok <- folder(spec.cwd),
          {:ok, exe} <- find_executable(spec.cmd, env) do
@@ -169,7 +169,7 @@ defmodule LoopyardRunner.Proc do
          partial_size: 0,
          dropping: false,
          tool_helpers: MapSet.new(),
-         tools: nil,
+         tools: if(spec.env["LOOPYARD_EXPECT_TOOLS"] == "1", do: :expected),
          tree: [],
          orphan_looks: 0,
          stopping: false,
@@ -278,6 +278,14 @@ defmodule LoopyardRunner.Proc do
     do: {:noreply, %{state | tools: false}}
 
   def handle_info({:tools_lost, _}, state), do: {:noreply, state}
+
+  def handle_info({port, {:data, {:eol, _}}} = line, %{port: port, tools: :expected} = state) do
+    # Start the grace period only after the CLI starts speaking. Installation
+    # and startup can take much longer than the MCP handshake.
+    ref = make_ref()
+    Process.send_after(self(), {:tools_lost, ref}, 60_000)
+    handle_info(line, %{state | tools: ref})
+  end
 
   def handle_info({port, {:data, {:eol, chunk}}}, %{port: port} = state) do
     state =
