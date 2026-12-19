@@ -4,9 +4,12 @@ defmodule LoopyardRunner.Fetch do
 
   The server's certificate is its own, signed by nobody, so the ordinary
   check is off and the key it proved it holds is checked against the pin
-  (`Loopyard.Pin`) before anything is sent. Without a pin, https is checked
-  the ordinary way (a proxy in front with a certificate from a public
-  authority), and plain http is for this machine's own loopback.
+  (`Loopyard.Pin`) before anything is sent. This side shows no certificate,
+  so nothing is learnt of it before that check. A pin is only ever
+  checked over https: given one, plain http is refused, since nothing
+  there could prove a key. Without a pin, https is checked the ordinary
+  way (a proxy in front with a certificate from a public authority), and
+  plain http is for this machine's own loopback.
   """
 
   @timeout 15_000
@@ -50,8 +53,21 @@ defmodule LoopyardRunner.Fetch do
   end
 
   defp open(url, pin, method, path, body) do
-    %URI{scheme: scheme, host: host, port: port, path: base} = URI.parse(url)
-    http = if scheme == "https", do: :https, else: :http
+    case URI.parse(url) do
+      %URI{scheme: "https"} = uri ->
+        open(:https, uri, pin, method, path, body)
+
+      %URI{} when is_binary(pin) ->
+        {:error,
+         "The server is held to its key, which only https can prove; #{url} is not https, " <>
+           "so nothing was sent."}
+
+      uri ->
+        open(:http, uri, nil, method, path, body)
+    end
+  end
+
+  defp open(http, %URI{host: host, port: port, path: base}, pin, method, path, body) do
     trust = if http == :https and is_binary(pin), do: [verify: :verify_none, log_level: :error]
 
     headers =

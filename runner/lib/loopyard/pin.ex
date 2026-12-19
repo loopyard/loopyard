@@ -44,6 +44,13 @@ defmodule Loopyard.Pin do
 
   def parse(_), do: :error
 
+  @doc """
+  The end of a pin, as it is shown to people to check by eye: the last
+  eight characters, without base64's padding. The server shows its own
+  this way, and a machine's runner and page show the machine's.
+  """
+  def tail(@prefix <> _ = pin), do: pin |> String.trim_trailing("=") |> String.slice(-8, 8)
+
   @doc "Whether a DER certificate carries the key `pin` names. Constant time."
   def matches?(der, pin) when is_binary(der) and is_binary(pin) do
     mine = of_cert(der)

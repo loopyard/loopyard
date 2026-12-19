@@ -3,10 +3,17 @@ defmodule LoopyardWeb.MachinesLive do
   The machines: which have a runner attached, what is on them, what they are
   running, and what each agent's processes take of the machine. It keeps
   itself current from the runners' reports.
+
+  Adding a machine, setting one up again and removing one are an owner's:
+  a machine runs agents with the accounts' sign-ins, so which machines
+  hold a key here is the owners' to say, as remote access is. Anyone here
+  may rename one, install a coding agent on it and pin or unpin the
+  version agents use, as they may rename an account or an agent: none of
+  that changes which machines are trusted.
   """
   use LoopyardWeb, :live_view
 
-  alias Loopyard.{Agents, Fleet, Machines, Vitals}
+  alias Loopyard.{Agents, Fleet, Machines, People, Vitals}
   alias LoopyardWeb.{Flow, InstallController}
   @kinds Loopyard.AgentVersions.kinds()
   alias LoopyardWeb.UI.Vitals, as: UIVitals
@@ -31,6 +38,7 @@ defmodule LoopyardWeb.MachinesLive do
      socket
      |> assign(
        page_title: "Machines",
+       owner?: People.owner?(socket.assigns.person),
        code: nil,
        joined: nil,
        address: nil,
@@ -45,27 +53,46 @@ defmodule LoopyardWeb.MachinesLive do
   # unless that is this machine's own name for itself. Then it is the first
   # address this server has on its own network, or its address at the
   # relay.
+  #
+  # A line made on one machine's page is that page's: another page starts
+  # with none.
   @impl true
   def handle_params(params, uri, socket) do
     %URI{scheme: scheme, host: host, port: port} = URI.parse(uri)
 
     address =
       cond do
+        Loopyard.Remote.relayed?(host) ->
+          relay_origin()
+
         scheme == "https" and host not in ["localhost", "127.0.0.1", "::1"] ->
           "https://#{host}#{if port == 443, do: "", else: ":#{port}"}"
 
         network = List.first(Loopyard.Connect.browser_addresses()) ->
           elem(network, 0)
 
-        relay = Loopyard.Remote.address() ->
-          "https://" <> String.replace_suffix(relay, ":443", "")
-
         true ->
-          nil
+          relay_origin()
       end
 
-    socket = assign(socket, address: address, id: params["id"])
+    socket =
+      if {socket.assigns.live_action, params["id"]} != socket.assigns[:page],
+        do: assign(socket, code: nil, joined: nil),
+        else: socket
+
+    socket =
+      assign(socket,
+        address: address,
+        id: params["id"],
+        page: {socket.assigns.live_action, params["id"]}
+      )
+
     {:noreply, assign(socket, page_title: title(socket.assigns))}
+  end
+
+  defp relay_origin do
+    if relay = Loopyard.Remote.address(),
+      do: "https://" <> String.replace_suffix(relay, ":443", "")
   end
 
   # The page's title is what its heading says.
@@ -92,9 +119,16 @@ defmodule LoopyardWeb.MachinesLive do
     )
   end
 
+  # A machine runs agents with the accounts' sign-ins: adding one, giving
+  # one a new key and removing one are an owner's (the moduledoc).
   @impl true
+  def handle_event(event, _params, %{assigns: %{owner?: false}} = socket)
+      when event in ["invite", "rejoin", "remove"],
+      do: {:noreply, socket}
+
+  # A new line replaces the one this page made before, which stops working.
   def handle_event("invite", _params, socket),
-    do: {:noreply, assign(socket, code: Machines.invite(), joined: nil)}
+    do: {:noreply, assign(socket, code: Machines.invite(nil, socket.assigns.code), joined: nil)}
 
   def handle_event("rename", %{"machine" => id, "name" => name}, socket) do
     case Machines.rename(id, name) do
@@ -125,7 +159,7 @@ defmodule LoopyardWeb.MachinesLive do
   # A new join line for a machine already added: it joins again with a new
   # key, and whatever held the old one is let go.
   def handle_event("rejoin", %{"id" => id}, socket) do
-    case Machines.invite(id) do
+    case Machines.invite(id, socket.assigns.code) do
       code when is_binary(code) -> {:noreply, assign(socket, code: code)}
       {:error, text} -> {:noreply, put_flash(socket, :error, text)}
     end
@@ -312,6 +346,16 @@ defmodule LoopyardWeb.MachinesLive do
     end
   end
 
+  defp owner_only, do: "Only an owner adds, sets up again or removes a machine."
+
+  # The end of a machine's key, as its runner printed it when it joined,
+  # for whoever ran the line to see the right machine joined. Nil for this
+  # machine, which has no key of its own.
+  defp key_words(%{key: key}) when is_binary(key),
+    do: "Its key ends …#{Loopyard.Pin.tail(key)}, as the join line printed on that machine."
+
+  defp key_words(_machine), do: nil
+
   # How a machine's runner is linked, in words: nil when none is attached,
   # and for this machine itself, which says so already.
   defp linked(%{attached: true, via: :direct, facts: facts}),
@@ -388,6 +432,9 @@ defmodule LoopyardWeb.MachinesLive do
       <:action :if={@m}><.attached m={@m} /></:action>
       <:sub :if={@m && @m.machine.local}>
         <.note class="pt-minor">The machine Loopyard itself runs on</.note>
+      </:sub>
+      <:sub :if={@m && key_words(@m.machine)}>
+        <.note id="machine-key" class="pt-minor" small quiet>{key_words(@m.machine)}</.note>
       </:sub>
       <p :if={!@m} class="px-mid text-body">There is no such machine.</p>
       <div :if={@m && !@m.attached} class="max-w-2xl space-y-near px-mid">
@@ -579,7 +626,7 @@ defmodule LoopyardWeb.MachinesLive do
             <.button type="submit">Rename</.button>
           </form>
         </.section>
-        <.section label="Set up again" gutter>
+        <.section :if={@owner?} label="Set up again" gutter>
           <.note small>
             Set it up again from nothing, or moved it to new hardware? Run a new join line there.
             It joins with a new key, and a runner still using the old one is let go.
@@ -596,7 +643,7 @@ defmodule LoopyardWeb.MachinesLive do
             {no_line(@address)}
           </.note>
         </.section>
-        <.section gutter>
+        <.section :if={@owner?} gutter>
           <.button
             kind={:danger}
             phx-click="remove"
@@ -624,7 +671,10 @@ defmodule LoopyardWeb.MachinesLive do
       back={~p"/machines"}
       back_label="Machines"
     >
-      <div class="space-y-major px-mid">
+      <div :if={!@owner?} class="px-mid">
+        <.note id="machines-owner-only">{owner_only()}</.note>
+      </div>
+      <div :if={@owner?} class="space-y-major px-mid">
         <.note>
           A machine is another Mac that runs agents for {Flow.name()}. Loopyard installs Claude Code
           and Codex there when an agent first needs one; neither needs signing in there.
@@ -661,6 +711,9 @@ defmodule LoopyardWeb.MachinesLive do
             It shows here and under Machines by itself, named, as soon as it joins.
           </Flow.step>
         </Flow.steps>
+        <.note :if={joined(@machines, @joined)} id="joined-key" small quiet>
+          {key_words(joined(@machines, @joined))}
+        </.note>
         <div :if={joined(@machines, @joined)} class="flex flex-wrap gap-near">
           <.link
             id="open-joined"
@@ -688,7 +741,7 @@ defmodule LoopyardWeb.MachinesLive do
       title="Machines"
       tabs
     >
-      <:action>
+      <:action :if={@owner?}>
         <.link navigate={~p"/machines/new"} class={button_class(:primary)}>Add a machine</.link>
       </:action>
       <.listing
@@ -703,6 +756,9 @@ defmodule LoopyardWeb.MachinesLive do
           ports={Enum.count(@ports, &(&1.machine_id == m.machine.id))}
         />
       </.listing>
+      <.note :if={!@owner?} id="machines-owner-only" class="px-mid pt-major" small quiet>
+        {owner_only()}
+      </.note>
     </.shell>
     """
   end

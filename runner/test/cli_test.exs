@@ -14,6 +14,15 @@ defmodule LoopyardRunner.CLITest do
     assert opts[:home] == "/tmp/r"
   end
 
+  test "a machine that joined says the end of its key, as the server's page shows it" do
+    key = %{certificate: Tether.Authority.new("loopyard machine").certificate, key: nil}
+    pin = LoopyardRunner.MachineKey.pin(key)
+    said = CLI.joined("Studio", key)
+    assert said =~ "Joined as Studio."
+    assert said =~ "…" <> Loopyard.Pin.tail(pin)
+    assert String.ends_with?(pin, Loopyard.Pin.tail(pin) <> "=")
+  end
+
   test "without an address there is nothing to dial" do
     assert {:error, text} = CLI.parse(~w(--name studio))
     assert text =~ "--url"

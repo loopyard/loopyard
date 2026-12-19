@@ -11,14 +11,17 @@ defmodule LoopyardRunner.Join do
 
   @timeout 15_000
 
-  @doc "`:ok` or `{:error, text}`."
+  @doc """
+  `{:ok, name}`, what the server calls this machine (its own name for a
+  machine joining again), or `{:error, text}`.
+  """
   def join(url, pin, code, name, certificate) do
     body =
       URI.encode_query(%{"name" => name, "certificate" => Base.encode64(certificate)})
 
     case LoopyardRunner.Fetch.request(url, pin, "POST", "/machines/join/" <> code, body) do
-      {:ok, 200, _body} ->
-        :ok
+      {:ok, 200, called} ->
+        {:ok, String.trim(called)}
 
       {:ok, _status, _body} ->
         {:error,

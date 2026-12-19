@@ -52,17 +52,115 @@ defmodule Loopyard.MachineLinkTest do
 
     other = "sha256//" <> Base.encode64(:crypto.strong_rand_bytes(32))
     refute other == ServerKey.pin()
-    runner = start_runner(Keyword.put(ctx.link, :pin, other), :wrong_pin)
 
-    # It dials, sees a key that is not the one it joined, and stops there.
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        runner = start_runner(Keyword.put(ctx.link, :pin, other), :wrong_pin)
+
+        # It dials, sees a key that is not the one it joined, and the TLS
+        # handshake ends there, again at each try.
+        eventually(
+          fn -> match?({:ok, %{dial_error: {:tls_alert, _}}}, peer_info(runner)) end,
+          "the runner refusing the server"
+        )
+
+        eventually(fn -> :sys.get_state(runner).said != MapSet.new() end, "the runner saying so")
+        Process.sleep(1_500)
+        refute Machines.attached?(ctx.machine.id)
+        stop_supervised!(:wrong_pin)
+      end)
+
+    # Said once, however often it tried.
+    assert length(String.split(log, "did not prove it holds the key")) == 2
+  end
+
+  # A server is held to its pin inside the TLS handshake: in TLS 1.3 the
+  # server's certificate comes before the client's, so what answers with
+  # another key never sees this machine's certificate. The same server
+  # with the right key does, which shows the stand-in would see it.
+  test "what answers with another key never sees the machine's certificate", ctx do
+    test = self()
+
+    serve = fn shows ->
+      {:ok, listen} =
+        :ssl.listen(
+          0,
+          [
+            :binary,
+            ip: {127, 0, 0, 1},
+            active: false,
+            versions: [:"tlsv1.3"],
+            verify: :verify_peer,
+            cacerts: [],
+            fail_if_no_peer_cert: false,
+            verify_fun:
+              {fn certificate, _event, state ->
+                 send(test, {:shown, :public_key.pkix_encode(:OTPCertificate, certificate, :otp)})
+                 {:valid, state}
+               end, nil}
+          ] ++ shows
+        )
+
+      spawn_link(fn -> accepting(listen) end)
+      {:ok, {_ip, port}} = :ssl.sockname(listen)
+      {"127.0.0.1", port}
+    end
+
+    stop_supervised!(LoopyardRunner.Link)
+    eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
+
+    # Another key: refused before the runner shows anything.
+    impostor = Tether.Authority.new("impostor")
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      at = serve.(certs_keys: [%{cert: impostor.certificate, key: {:ECPrivateKey, impostor.key}}])
+      runner = start_runner(Keyword.put(ctx.link, :link, at), :impostor)
+      eventually(fn -> :sys.get_state(runner).said != MapSet.new() end, "the runner refusing it")
+      stop_supervised!(:impostor)
+    end)
+
+    refute_received {:shown, _}
+
+    # This server's own key: shown it, as TLS does.
+    ExUnit.CaptureLog.capture_log(fn ->
+      at = serve.(certfile: ServerKey.certfile(), keyfile: ServerKey.keyfile())
+      start_runner(Keyword.put(ctx.link, :link, at), :right_key)
+      assert_receive {:shown, shown}, 5_000
+      assert shown == ctx.link[:key].certificate
+      stop_supervised!(:right_key)
+    end)
+  end
+
+  test "a client showing a machine's certificate without its key is refused", ctx do
+    stop_supervised!(LoopyardRunner.Link)
+    eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
+
+    # The machine's certificate is no secret: anything it was shown to has it.
+    stranger = machine_key()
+
+    {:ok, client} =
+      Tether.connect(
+        transport: :tls,
+        host: "127.0.0.1",
+        port: RunnerLink.link_port(),
+        anyone: true,
+        socket: [
+          certs_keys: [%{cert: ctx.link[:key].certificate, key: {:ECPrivateKey, stranger.key}}]
+        ],
+        protocol: Loopyard.Wire.Shapes.protocol(),
+        versions: Loopyard.Wire.Shapes.versions(),
+        handler: Probe,
+        hello: %{machine: ctx.machine.name}
+      )
+
     eventually(
-      fn ->
-        match?({:ok, %{dial_error: {:server_refused, :not_the_server}}}, peer_info(runner))
-      end,
-      "the runner refusing the server"
+      fn -> match?({:ok, %{dial_error: {:tls_alert, _}}}, Tether.info(client)) end,
+      "the TLS handshake refusing it"
     )
 
+    Process.sleep(500)
     refute Machines.attached?(ctx.machine.id)
+    Tether.stop(client)
   end
 
   test "a key no machine joined with is turned away", ctx do
@@ -100,12 +198,10 @@ defmodule Loopyard.MachineLinkTest do
     Tether.stop(client)
   end
 
-  test "a runner of another version is told the server's, and the machine says so", ctx do
-    stop_supervised!(LoopyardRunner.Link)
-    eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
-    Machines.subscribe()
-    key = ctx.link[:key]
-    pin = ServerKey.pin()
+  # A Tether client as a runner of another build: it says hello with
+  # another wire version as soon as it is up.
+  defp old_runner(key, name, run) do
+    hello = if run, do: %{machine: name, run: run}, else: %{machine: name}
 
     {:ok, client} =
       Tether.connect(
@@ -113,18 +209,28 @@ defmodule Loopyard.MachineLinkTest do
         host: "127.0.0.1",
         port: RunnerLink.link_port(),
         anyone: true,
-        socket: [certs_keys: LoopyardRunner.MachineKey.certs_keys(key)],
-        authenticate: LoopyardRunner.Link.pinned(pin, {self(), "here"}),
+        socket:
+          [certs_keys: LoopyardRunner.MachineKey.certs_keys(key)] ++
+            LoopyardRunner.Link.held_to(ServerKey.pin(), {self(), "here"}),
         protocol: Loopyard.Wire.Shapes.protocol(),
         versions: Loopyard.Wire.Shapes.versions(),
         handler: Probe,
         assigns: %{test: self()},
-        hello: %{machine: ctx.machine.name, run: "old-run"}
+        hello: hello
       )
 
     eventually(fn -> match?({:ok, %{status: :up}}, Tether.info(client)) end, "the link up")
-    :ok = Tether.cast(client, {:hello, ctx.machine.name, Loopyard.Wire.version() - 1, [], %{}})
+    :ok = Tether.cast(client, {:hello, name, Loopyard.Wire.version() - 1, [], %{}})
+    client
+  end
 
+  test "a runner of another version is told the server's, and the machine says so", ctx do
+    stop_supervised!(LoopyardRunner.Link)
+    eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
+    on_exit(fn -> RunnerLink.forget_turned_away() end)
+    Machines.subscribe()
+
+    client = old_runner(ctx.link[:key], ctx.machine.name, "old-run")
     assert_receive {:said, {:unwelcome, version}}, 5_000
     assert version == Loopyard.Wire.version()
 
@@ -134,7 +240,32 @@ defmodule Loopyard.MachineLinkTest do
     )
 
     Tether.stop(client)
-    RunnerLink.forget_turned_away()
+
+    # The same run asking again is told again, so it can still bring
+    # itself up to date: let in beside the machine's seat, never to it.
+    client = old_runner(ctx.link[:key], ctx.machine.name, "old-run")
+    assert_receive {:said, {:unwelcome, _}}, 5_000
+    refute Machines.attached?(ctx.machine.id)
+    Tether.stop(client)
+  end
+
+  test "a runner from before runs, turned away, holds back no other machine's", ctx do
+    on_exit(fn -> RunnerLink.forget_turned_away() end)
+    {other, other_link} = joined("other-#{System.unique_integer([:positive])}")
+    on_exit(fn -> Machines.remove(other.id) end)
+
+    client = old_runner(ctx.link[:key], ctx.machine.name, nil)
+    assert_receive {:said, {:unwelcome, _}}, 5_000
+    Tether.stop(client)
+
+    client = old_runner(other_link[:key], other.name, nil)
+    assert_receive {:said, {:unwelcome, _}}, 5_000
+    Tether.stop(client)
+
+    eventually(
+      fn -> Enum.find(Machines.list(), &(&1.machine.id == other.id)).outdated end,
+      "the other machine showing as needing an update"
+    )
   end
 
   test "a join code works once, and joining again with the same key is the same machine" do
@@ -162,6 +293,118 @@ defmodule Loopyard.MachineLinkTest do
 
     assert {:error, _} = Machines.join(Machines.invite(), "x", "not a certificate")
     assert {:error, _} = Machines.join(Machines.invite(), "  ", fresh.certificate)
+  end
+
+  test "two runners joining with one code at once: exactly one joins" do
+    code = Machines.invite()
+    keys = for _ <- 1..8, do: machine_key()
+
+    results =
+      keys
+      |> Task.async_stream(&Machines.join(code, "Racer", &1.certificate), max_concurrency: 8)
+      |> Enum.map(fn {:ok, result} -> result end)
+
+    assert [{:ok, machine}] = Enum.filter(results, &match?({:ok, _}, &1))
+    on_exit(fn -> Machines.remove(machine.id) end)
+    assert Enum.count(results, &match?({:error, _}, &1)) == 7
+    assert Enum.count(Machines.list(), &(&1.machine.name == "Racer")) == 1
+  end
+
+  test "a newer line for the same purpose cancels the one before; others are left alone", ctx do
+    first = Machines.invite()
+    other = Machines.invite(ctx.machine.id)
+    second = Machines.invite(nil, first)
+    assert Machines.invitation(first) == :error
+    assert {:ok, nil} = Machines.invitation(second)
+
+    # A line for something else is not this one's to cancel.
+    assert {:ok, again} = Machines.invitation(Machines.invite(ctx.machine.id, second))
+    assert again.id == ctx.machine.id
+    assert {:ok, nil} = Machines.invitation(second)
+
+    # One for this machine again replaces the one before for it.
+    third = Machines.invite(ctx.machine.id, other)
+    assert Machines.invitation(other) == :error
+    assert {:ok, %{id: id}} = Machines.invitation(third)
+    assert id == ctx.machine.id
+  end
+
+  test "a removed machine's link is cut at once, its agents told, and it is not let back", ctx do
+    agent = agent(ctx)
+    assert Agents.view(agent.id).status.online
+    peer = Machines.runner(ctx.machine.id)
+    ref = Process.monitor(peer)
+
+    :ok = Machines.remove(ctx.machine.id)
+    refute Machines.attached?(ctx.machine.id)
+    assert_receive {:DOWN, ^ref, _, _, _}, 5_000
+    eventually(fn -> not Agents.view(agent.id).status.online end, "its agent told")
+
+    # Its runner dials again and is refused: its key is no machine's now.
+    runner = Process.whereis(LoopyardRunner.Link)
+
+    eventually(
+      fn -> match?({:ok, %{dial_error: {:refused, _}}}, peer_info(runner)) end,
+      "the runner refused"
+    )
+
+    refute Machines.attached?(ctx.machine.id)
+  end
+
+  test "a key given to another machine is let go as the machine it was", ctx do
+    # Another machine here; a line made for it is run on the machine
+    # holding the test machine's key (set up again, the old hardware moved).
+    {other, _link} = joined("other-#{System.unique_integer([:positive])}")
+    on_exit(fn -> Machines.remove(other.id) end)
+    peer = Machines.runner(ctx.machine.id)
+    ref = Process.monitor(peer)
+
+    assert {:ok, moved} =
+             Machines.join(Machines.invite(other.id), "x", ctx.link[:key].certificate)
+
+    assert moved.id == other.id
+    refute Machines.attached?(ctx.machine.id)
+    assert Machines.get(ctx.machine.id).key == nil
+    assert_receive {:DOWN, ^ref, _, _, _}, 5_000
+
+    # The runner holding that key comes back as the machine it now is.
+    eventually(fn -> Machines.attached?(other.id) end, "the key's runner back as the other")
+    refute Machines.attached?(ctx.machine.id)
+  end
+
+  # A connection that takes its time over TLS, and then says nothing,
+  # holds a slot five seconds in all, not Tether's ten (each of its steps
+  # may take five).
+  test "a slow connection is let go five seconds after it came", ctx do
+    assert held(RunnerLink.link_port(), ctx.link[:key]) < 7_000
+  end
+
+  # How long a connection to `port` that takes its time over TLS, and then
+  # says nothing, is held before the server closes it.
+  defp held(port, key) do
+    started = System.monotonic_time(:millisecond)
+    {:ok, tcp} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+    Process.sleep(3_500)
+
+    {:ok, socket} =
+      :ssl.connect(
+        tcp,
+        [:binary, active: false, versions: [:"tlsv1.3"], verify: :verify_none] ++
+          [certs_keys: LoopyardRunner.MachineKey.certs_keys(key)],
+        5_000
+      )
+
+    assert closed(socket, 9_000)
+    System.monotonic_time(:millisecond) - started
+  end
+
+  # Whether the server closes `socket` within `ms`, whatever it says first.
+  defp closed(socket, ms) do
+    case :ssl.recv(socket, 0, ms) do
+      {:ok, _said} -> closed(socket, ms)
+      {:error, :closed} -> true
+      {:error, _} -> false
+    end
   end
 
   test "a runner turned away fetches the server's build, checks it starts, and puts it in place" do
@@ -292,6 +535,59 @@ defmodule Loopyard.MachineLinkTest do
       eventually(fn -> m(ctx).via == :relayed end, "the machine attaching through the relay")
     end
 
+    test "remote access lapsing lets relayed machines go, to meet the door; direct stay", ctx do
+      # Never heard from the shop: open, so it links through the relay.
+      relayed_runner(ctx, return_ms: 300)
+      eventually(fn -> m(ctx).via == :relayed end, "the machine attaching through the relay")
+
+      {near, near_link} = joined("near-#{System.unique_integer([:positive])}")
+      on_exit(fn -> Machines.remove(near.id) end)
+      start_runner(near_link, :near)
+      eventually(fn -> Machines.attached?(near.id) end, "a machine attaching directly")
+
+      # The shop answers a receipt with no place: nothing covers machines.
+      shop = fn conn, _opts ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{place: nil, reason: nil}))
+      end
+
+      bandit =
+        start_supervised!({Bandit, plug: shop, port: 0, ip: {127, 0, 0, 1}, startup_log: false})
+
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(bandit)
+
+      Application.put_env(:loopyard, :gateway, %{
+        relay: "127.0.0.1:1",
+        key: nil,
+        shop: "http://127.0.0.1:#{port}"
+      })
+
+      on_exit(fn -> Application.delete_env(:loopyard, :gateway) end)
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:ok, %{place: nil}} =
+                 Loopyard.Remote.Shop.subscribed([String.duplicate("r", 300)], "p")
+
+        refute Paid.machines?()
+
+        # Let go at once, and turned away as it links back.
+        eventually(
+          fn -> m(ctx).refused == :needs_remote_access end,
+          "the relayed machine refused"
+        )
+
+        refute Machines.attached?(ctx.machine.id)
+        assert Machines.attached?(near.id)
+        stop_supervised!(:relayed_runner)
+      end)
+    end
+
+    test "a slow relayed connection is let go five seconds after it came", ctx do
+      {_host, port} = ctx.relay
+      assert held(port, ctx.link[:key]) < 7_000
+    end
+
     test "a runner falls back to the relay, and back to the machine link when it answers", ctx do
       # Where the machine link will be: nothing answers there yet.
       {:ok, spare} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
@@ -416,6 +712,13 @@ defmodule Loopyard.MachineLinkTest do
       :ok = :gen_tcp.controlling_process(far, pid)
       send(pid, :go)
       forwarding(door, port)
+    end
+  end
+
+  defp accepting(listen) do
+    with {:ok, socket} <- :ssl.transport_accept(listen) do
+      _ = :ssl.handshake(socket, 5_000)
+      accepting(listen)
     end
   end
 

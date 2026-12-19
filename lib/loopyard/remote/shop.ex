@@ -39,7 +39,10 @@ defmodule Loopyard.Remote.Shop do
   What it said is kept: the server's place, and, for the person whose
   receipts these are, until when they are paid (none when the shop gave
   their receipts no place, or they have none). Given a place, the relay is
-  tried again at once.
+  tried again at once. Left with nothing that covers machines
+  (`Loopyard.Remote.Paid.machines?/0`), the machines linked through the
+  relay are let go at once, to meet the door again: it was asked only as
+  each linked. Machines linked directly are not touched.
   """
   def subscribed(receipts, person_id \\ nil)
 
@@ -72,6 +75,8 @@ defmodule Loopyard.Remote.Shop do
         nil -> Paid.clear(person_id)
       end
     end
+
+    unless Paid.machines?(), do: Loopyard.Machines.cut(:relayed)
   end
 
   defp kept(place),

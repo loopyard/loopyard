@@ -387,7 +387,8 @@ Pairing  one-time code hash, kind (device | machine | person),
   pinned. That spends the code and makes the machine, known by the key's pin.
 - **The machine link.** Tether over TLS 1.3 on the server's port plus two,
   where it listens. The server shows its own certificate; the runner holds
-  it to the pin before it says anything. The runner shows its machine's
+  it to the pin inside the TLS handshake, before it shows its own
+  certificate or says anything. The runner shows its machine's
   certificate; the server looks the key up. No bearer token, nothing secret
   on the wire or in a hello. Everything above the link is the code the local
   runner's socket file uses.
@@ -414,9 +415,9 @@ Pairing  one-time code hash, kind (device | machine | person),
   key to the runner's pin. A machine has one identity on both paths; the
   runner WebSocket (`LoopyardWeb.RunnerSocket`) and join tokens for machines
   are gone. The relay sees the name, the label `loopyard.wire` and the sizes;
-  one that answered for the server itself would read Tether's opening (the
-  protocol's name and versions and a nonce), never a hello or the machine's
-  name, as the runner stops at the wrong key.
+  one that answered for the server itself would see only the runner's TLS
+  hello: the runner ends the handshake at the wrong key, before its own
+  certificate or anything of Tether's.
 - **Direct first.** The join line gives `--link` and, with remote access on,
   `--relay`; the server also says its relay to every runner elsewhere as it
   attaches and when it changes (`relay_at`), and the runner keeps it. It
@@ -431,7 +432,9 @@ Pairing  one-time code hash, kind (device | machine | person),
   `{:refused, :needs_remote_access}` (Tether's own refusal would reach it
   only as `:not_allowed`), says so once and tries again every minute, and the
   Machines page says "Through the relay needs remote access", linking to the
-  subscription. Direct links are never gated.
+  subscription. A shop answer that leaves machines uncovered lets every
+  relayed machine go at once, to meet the gate again. Direct links are
+  never gated.
 - **The page** says "Direct, from <address>" or "Through the relay".
 
 ### After (not built)

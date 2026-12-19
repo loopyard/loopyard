@@ -263,9 +263,11 @@ defmodule LoopyardRunner.CLI do
       opts[:join] ->
         key = LoopyardRunner.MachineKey.ensure()
 
-        with :ok <-
-               LoopyardRunner.Join.join(opts[:url], pin, opts[:join], name(opts), key.certificate),
-             do: {:ok, [key: key]}
+        with {:ok, called} <-
+               LoopyardRunner.Join.join(opts[:url], pin, opts[:join], name(opts), key.certificate) do
+          IO.puts(joined(called, key))
+          {:ok, [key: key]}
+        end
 
       true ->
         case LoopyardRunner.MachineKey.read() do
@@ -278,6 +280,16 @@ defmodule LoopyardRunner.CLI do
                "is missing). Run the line from the server's Add a machine page."}
         end
     end
+  end
+
+  @doc """
+  What a machine that joined says, for whoever ran the line to match
+  against the server's page for it: the end of its key, as the page shows it.
+  """
+  def joined(called, key) do
+    "Joined as #{called}. This machine's key ends …" <>
+      Loopyard.Pin.tail(LoopyardRunner.MachineKey.pin(key)) <>
+      ", as the server's page for it shows."
   end
 
   @doc """

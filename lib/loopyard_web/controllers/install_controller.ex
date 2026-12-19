@@ -114,7 +114,7 @@ defmodule LoopyardWeb.InstallController do
   # relay; and through the relay when remote access is on.
   defp script_for(conn, code) do
     relay = Loopyard.Remote.address()
-    relayed = relay != nil and conn.host == relay |> String.split(":") |> hd()
+    relayed = Loopyard.Remote.relayed?(conn.host)
 
     link =
       with port when is_integer(port) <- Loopyard.RunnerLink.link_port(),
@@ -162,51 +162,57 @@ defmodule LoopyardWeb.InstallController do
         {flag, address} -> " #{flag} #{quote_sh(address)}"
       end)
 
+    # All of it in a function called on the last line: a download cut
+    # short ends inside the function, which is then never called.
     """
     #!/bin/sh
-    # Joins this machine to the Loopyard at #{origin}, to run its agents.
-    # Every fetch is held to that Loopyard's key, so this talks to nothing else.
+    # Joins this machine to a Loopyard, to run its agents. Every fetch is
+    # held to that Loopyard's key, so this talks to nothing else.
     set -eu
 
-    url=#{quote_sh(origin)}
-    key=#{quote_sh(Loopyard.ServerKey.pin())}
-    code=#{quote_sh(code)}
+    join_machine() {
+      url=#{quote_sh(origin)}
+      key=#{quote_sh(Loopyard.ServerKey.pin())}
+      code=#{quote_sh(code)}
 
-    case "$(uname -s)" in
-      Darwin) os=macos ;;
-      Linux) echo "Joining a Linux machine with this line is not built yet; only Macs join this way." >&2; exit 1 ;;
-      *) echo "Loopyard runs agents on Macs; this is $(uname -s)." >&2; exit 1 ;;
-    esac
-    case "$(uname -m)" in
-      arm64|aarch64) arch=arm64 ;;
-      x86_64|amd64) arch=x86_64 ;;
-      *) echo "Loopyard has no build for $(uname -m)." >&2; exit 1 ;;
-    esac
+      case "$(uname -s)" in
+        Darwin) os=macos ;;
+        Linux) echo "Joining a Linux machine with this line is not built yet; only Macs join this way." >&2; exit 1 ;;
+        *) echo "Loopyard runs agents on Macs; this is $(uname -s)." >&2; exit 1 ;;
+      esac
+      case "$(uname -m)" in
+        arm64|aarch64) arch=arm64 ;;
+        x86_64|amd64) arch=x86_64 ;;
+        *) echo "Loopyard has no build for $(uname -m)." >&2; exit 1 ;;
+      esac
 
-    # What the server calls this machine. It can be renamed there.
-    name="$(scutil --get ComputerName 2>/dev/null || hostname)"
+      # What the server calls this machine. It can be renamed there.
+      name="$(scutil --get ComputerName 2>/dev/null || hostname)"
 
-    dir="$HOME/.local/bin"
-    mkdir -p "$dir"
-    echo "Fetching Loopyard for $os $arch from $url"
-    if ! curl -fsSLk --pinnedpubkey "$key" "$url/download/loopyard-$os-$arch" -o "$dir/loopyard.new"; then
-      rm -f "$dir/loopyard.new"
-      echo "That Loopyard has no build for $os $arch." >&2
-      exit 1
-    fi
-    chmod +x "$dir/loopyard.new"
-    mv "$dir/loopyard.new" "$dir/loopyard"
-    echo "Installed $dir/loopyard"
+      dir="$HOME/.local/bin"
+      mkdir -p "$dir"
+      echo "Fetching Loopyard for $os $arch from $url"
+      if ! curl -fsSLk --pinnedpubkey "$key" "$url/download/loopyard-$os-$arch" -o "$dir/loopyard.new"; then
+        rm -f "$dir/loopyard.new"
+        echo "That Loopyard has no build for $os $arch." >&2
+        exit 1
+      fi
+      chmod +x "$dir/loopyard.new"
+      mv "$dir/loopyard.new" "$dir/loopyard"
+      echo "Installed $dir/loopyard"
 
-    # LOOPYARD_RUNNER_FOREGROUND=1 runs the runner in this terminal instead of
-    # keeping it going at every login: for trying a join without changing what
-    # this Mac starts.
-    if [ -n "${LOOPYARD_RUNNER_FOREGROUND:-}" ]; then
-      echo "Joining as \\"$name\\". The runner runs in this terminal until it is stopped."
-      exec "$dir/loopyard" runner start --url "$url" --key "$key"#{ways} --name "$name" --path "$HOME" --join "$code" </dev/null
-    fi
-    echo "Joining as \\"$name\\". The runner then starts at every login."
-    exec "$dir/loopyard" runner install --url "$url" --key "$key"#{ways} --name "$name" --path "$HOME" --join "$code" </dev/null
+      # LOOPYARD_RUNNER_FOREGROUND=1 runs the runner in this terminal instead of
+      # keeping it going at every login: for trying a join without changing what
+      # this Mac starts.
+      if [ -n "${LOOPYARD_RUNNER_FOREGROUND:-}" ]; then
+        echo "Joining as \\"$name\\". The runner runs in this terminal until it is stopped."
+        exec "$dir/loopyard" runner start --url "$url" --key "$key"#{ways} --name "$name" --path "$HOME" --join "$code" </dev/null
+      fi
+      echo "Joining as \\"$name\\". The runner then starts at every login."
+      exec "$dir/loopyard" runner install --url "$url" --key "$key"#{ways} --name "$name" --path "$HOME" --join "$code" </dev/null
+    }
+
+    join_machine
     """
   end
 

@@ -13,10 +13,11 @@ defmodule LoopyardRunner.Link do
     * `link:` `{host, port}`, the server's machine link, directly: TLS 1.3.
       Each end is known by its key. The server shows its own certificate, and
       the runner checks the key in it against the pin it joined with
-      (`Loopyard.Pin`) before it says anything (`pinned/2`). The runner shows
-      the certificate of this machine's key (`key:`,
-      `LoopyardRunner.MachineKey`), and the server looks that key up among
-      its machines. Nothing secret crosses.
+      (`Loopyard.Pin`) inside the TLS handshake (`pinned/3`), before it
+      shows its own: what fails the check learns nothing of this machine,
+      not even its certificate. The runner shows the certificate of this
+      machine's key (`key:`, `LoopyardRunner.MachineKey`), and the server
+      looks that key up among its machines. Nothing secret crosses.
     * `relay:` `{host, port}`, the server's address at the relay: the same
       link, keys and all, carried sealed. The runner names the link's
       protocol in its TLS hello (ALPN), which is how the server's end of the
@@ -91,7 +92,9 @@ defmodule LoopyardRunner.Link do
       # the relay (`@direct_ms`, `@return_ms`; shorter in tests).
       direct_ms: Keyword.get(opts, :direct_ms, @direct_ms),
       return_ms: Keyword.get(opts, :return_ms, @return_ms),
-      # Whether it has started bringing itself up to the server's version.
+      # Whether it was turned away as another version: false, or `true`
+      # while it brings itself up to the server's, `:failed` when that did
+      # not work, `:told` when it is not its to do (the local runner).
       updating: false,
       # This start of the runner, as the server tells runs apart.
       run: 12 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false),
@@ -325,8 +328,8 @@ defmodule LoopyardRunner.Link do
 
   # TLS 1.3, Tether's default link. Neither end is known by who signed its
   # certificate, so Tether is told `anyone: true`: the checks it cannot see
-  # are this runner's of the server's key (`pinned/2`, before its hello
-  # goes) and the server's of this machine's (`Loopyard.RunnerLink`).
+  # are this runner's of the server's key (`pinned/3`, in the handshake)
+  # and the server's of this machine's (`Loopyard.RunnerLink`).
   defp transport(state, :direct), do: tls(state, state.link, [])
 
   # Through the relay, the hello names the protocol, for the server's end
@@ -340,24 +343,37 @@ defmodule LoopyardRunner.Link do
       host: host,
       port: port,
       anyone: true,
-      socket: [certs_keys: LoopyardRunner.MachineKey.certs_keys(state.key)] ++ socket,
-      authenticate: pinned(state.pin, {self(), where(address)})
+      socket:
+        [certs_keys: LoopyardRunner.MachineKey.certs_keys(state.key)] ++
+          held_to(state.pin, {self(), where(address)}) ++ socket
     ]
   end
 
+  @doc """
+  The TLS options that hold a server to `pin`, for `:ssl` (or Tether's
+  `socket:`) on the side that dials. `told` is `{pid, where}`: the pid
+  hears `{:not_the_server, where}` when what answered is refused.
+  """
+  def held_to(pin, told),
+    do: [verify: :verify_peer, cacerts: [], verify_fun: {&__MODULE__.pinned/3, {pin, told}}]
+
   @doc false
-  # The server proved in the TLS handshake that it holds the key of the
-  # certificate it showed; this checks that key is the one this runner
-  # joined. Tether runs it before this side's hello goes, so a server that
-  # fails it is told nothing.
-  def pinned(pin, {link, where}) do
-    fn _server_hello, identity ->
-      if is_binary(identity[:certificate]) and Loopyard.Pin.matches?(identity.certificate, pin) do
-        :ok
-      else
-        send(link, {:not_the_server, where})
-        {:error, :not_the_server}
-      end
+  # TLS's check of each certificate the server shows, as it shows it. In
+  # TLS 1.3 the server's certificate comes before this side's, so a server
+  # refused here ends the handshake before it is shown this machine's
+  # certificate, and before anything is said. Every certificate shown must
+  # carry the pinned key: the machine link shows only its own, which
+  # nobody signed. TLS still checks that the server holds that key.
+  def pinned(_certificate, {:extension, _}, state), do: {:unknown, state}
+
+  def pinned(certificate, _event, {pin, {link, where}} = state) do
+    der = :public_key.pkix_encode(:OTPCertificate, certificate, :otp)
+
+    if Loopyard.Pin.matches?(der, pin) do
+      {:valid, state}
+    else
+      send(link, {:not_the_server, where})
+      {:fail, :not_the_server}
     end
   end
 
@@ -378,6 +394,9 @@ defmodule LoopyardRunner.Link do
   # answer says whether it is in (`{:relay_at, _}` when let in), so the log
   # has the refusal once, not a line for every try.
   defp attached(%{on: :relayed, turned_away: true} = state), do: hello(state)
+
+  # Turned away as another version, and asking again: not news either.
+  defp attached(%{updating: updating} = state) when updating != false, do: hello(state)
 
   defp attached(state) do
     say_attached(state)
@@ -464,17 +483,20 @@ defmodule LoopyardRunner.Link do
     %{state | updating: true}
   end
 
-  # Otherwise it keeps asking, slowly: the mothership may be the one that
-  # changes.
-  defp act({:unwelcome, wire}, state) do
+  # Otherwise it keeps asking (Tether dials again, at most ten seconds
+  # apart), and is told the same each time: the mothership may be the one
+  # that changes. Said once.
+  defp act({:unwelcome, wire}, %{updating: false} = state) do
     Logger.warning(
       "runner: turned away: this runner speaks version #{Wire.version()} and the " <>
         "mothership speaks #{wire}. Put the mothership's loopyard file on this machine and " <>
         "start the runner again"
     )
 
-    state
+    %{state | updating: :told}
   end
+
+  defp act({:unwelcome, _wire}, state), do: state
 
   # Turned away through the relay (its remote access is not paid for):
   # said once, and the relay is left alone for a while rather than asked
