@@ -111,6 +111,26 @@ defmodule LoopyardRunner.ProcTest do
     assert Proc.os_pid(id) == root
   end
 
+  test "a busy owner cannot block identity checks, and an exited port is never reused", ctx do
+    {id, {:started, _, root}} = start(ctx, "/bin/cat", [])
+    [{pid, port}] = Registry.lookup(LoopyardRunner.Registry, id)
+    assert is_port(port)
+    :ok = :sys.suspend(pid)
+
+    try do
+      assert Proc.os_pid(id) == root
+      assert LoopyardRunner.Ports.owns?(id, root)
+      refute LoopyardRunner.Ports.owns?(id, 1)
+    after
+      :ok = :sys.resume(pid)
+    end
+
+    Proc.stop(id)
+    assert_receive {:exited, ^id, _, _, _}, 10_000
+    assert Proc.os_pid(id) == nil
+    refute LoopyardRunner.Ports.owns?(id, root)
+  end
+
   test "periodic checks share one listing, including previously seen children" do
     owner = self()
 

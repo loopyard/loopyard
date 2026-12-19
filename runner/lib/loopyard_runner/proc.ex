@@ -81,9 +81,24 @@ defmodule LoopyardRunner.Proc do
 
   @doc "The OS pid of process `id` while it runs; nil when it is not here or has ended."
   def os_pid(id) do
+    # Read the live port directly. A process flooded with output may take
+    # seconds to answer a call, which used to look like an ownership refusal.
+    # A closed port cannot return a stale PID while its exit is buffered.
     case Registry.lookup(LoopyardRunner.Registry, id) do
-      [{pid, _}] -> GenServer.call(pid, :os_pid, 2_000)
-      _ -> nil
+      [{pid, port}] when is_port(port) ->
+        with {:connected, ^pid} <- Port.info(port, :connected),
+             {:os_pid, root} when root > 1 <- Port.info(port, :os_pid) do
+          root
+        else
+          _ -> nil
+        end
+
+      # A helper can arrive during init, before the port is registered.
+      [{pid, nil}] ->
+        GenServer.call(pid, :os_pid, 2_000)
+
+      _ ->
+        nil
     end
   catch
     :exit, _ -> nil
@@ -141,6 +156,8 @@ defmodule LoopyardRunner.Proc do
           # stderr goes to a file so it can never interleave with the stream.
           {:args, ["-c", ~s(exec "$0" "$@" 2>>"$LOOPYARD_STDERR"), exe | spec.args]}
         ])
+
+      Registry.update_value(LoopyardRunner.Registry, id, fn _ -> port end)
 
       os_pid =
         case Port.info(port, :os_pid) do
@@ -387,6 +404,7 @@ defmodule LoopyardRunner.Proc do
   # (scoped to its own tree; nothing else on the machine is touched), and its
   # exit becomes the last numbered item.
   defp finish(state, status) do
+    Registry.update_value(LoopyardRunner.Registry, state.id, fn _ -> :ended end)
     leftovers = Enum.uniq(OS.descendants(state.os_pid) ++ state.tree)
     OS.signal("KILL", OS.alive(leftovers))
 

@@ -486,8 +486,13 @@ defmodule LoopyardRunner.Ports do
   """
   def owns?(proc, peer) do
     case Proc.os_pid(proc) do
-      nil -> false
-      root -> peer == root or peer in OS.descendants(root)
+      nil ->
+        false
+
+      root ->
+        # A slow OS listing can straddle an exit. Check that the same port
+        # still owns this agent before accepting a descendant.
+        peer == root or (peer in OS.descendants(root) and Proc.os_pid(proc) == root)
     end
   end
 end
