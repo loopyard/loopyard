@@ -802,6 +802,28 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert [%{status: :denied}] = items(id, :permission)
   end
 
+  test "a declined Codex step leaves a connected helper available until a real loss", ctx do
+    id = live_session(ctx)
+    agent = Agents.get(id)
+    proc = Agents.proc_id(agent)
+    Agents.tools_status(agent.machine_id, proc, true)
+    {:ok, settings, _} = live(ctx.conn, "/agents/#{id}/settings")
+    {:ok, chat, _} = live(ctx.conn, "/agents/#{id}")
+    eventually(fn -> has_element?(settings, "#session-diagnostics", "Tools connected") end)
+
+    :ok = Agents.send_message(id, "empty tool failure")
+    eventually(fn -> "The request was declined." in said(id) and phase(id) == :ready end)
+    assert [%{status: :error, output: ""}] = items(id, :tool)
+    refute render(chat) =~ "Approvals may be unavailable"
+    assert has_element?(settings, "#session-diagnostics", "Tools connected")
+    refute render(settings) =~ "Reconnect tools"
+
+    Agents.tools_status(agent.machine_id, proc, false)
+    eventually(fn -> has_element?(settings, "#session-diagnostics", "Tools disconnected") end)
+    assert render(settings) =~ "Reconnect tools"
+    eventually(fn -> render(chat) =~ "lost its Loopyard tools" end)
+  end
+
   test "a delayed setting warns once, remains unconfirmed and accepts a late refusal", ctx do
     id = live_session(ctx)
     {:ok, settings, _} = live(ctx.conn, "/agents/#{id}/settings")

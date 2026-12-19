@@ -51,6 +51,12 @@ defmodule Loopyard.Inference.IntegrationHealth.Tools do
 
   def observe(%{name: "mcp__loopyard__" <> _, status: :ok}), do: :ok
 
+  # ACP can finish a refused permission or failed review with an empty
+  # result. Keep that step failed, but trust the connected helper. Older
+  # runners without a monitor still have the output-based warning below.
+  def observe(%{name: "mcp__loopyard__" <> _, status: :error, output: "", tools_connected: true}),
+    do: :skip
+
   def observe(%{name: "mcp__loopyard__" <> _, status: :error, output: text})
       when is_binary(text) do
     if text == "" or String.contains?(text, "Transport closed") do

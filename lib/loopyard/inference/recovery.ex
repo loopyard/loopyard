@@ -42,7 +42,9 @@ defmodule Loopyard.Inference.Recovery do
     %{
       state
       | repair: nil,
-        tools_connected: true,
+        # A successful call clears the warning. It cannot promise that an
+        # older runner will report the next disconnect.
+        tools_connected: if(is_boolean(state.tools_connected), do: true),
         requests: Map.delete(state.requests, state.repair)
     }
   end

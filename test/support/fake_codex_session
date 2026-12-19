@@ -31,6 +31,10 @@ while IFS= read -r line; do
         *'/status'*) chunk "Session status" ;;
         *'/review'*) chunk "Review requested" ;;
         *'remove commands'*) update '{"sessionUpdate":"available_commands_update","availableCommands":[]}' ;;
+        *'empty tool failure'*)
+          update '{"sessionUpdate":"tool_call","toolCallId":"review","kind":"execute","title":"loopyard: confirm","status":"in_progress"}'
+          update '{"sessionUpdate":"tool_call_update","toolCallId":"review","status":"failed"}'
+          chunk "The request was declined." ;;
         *'supervised command'*)
           if [ "$supervised" = yes ]; then
             echo '{"jsonrpc":"2.0","id":200,"method":"session/request_permission","params":{"sessionId":"session","toolCall":{"toolCallId":"shell","kind":"execute","title":"Build","rawInput":{"command":"make"}},"options":[{"kind":"allow_once","optionId":"yes"},{"kind":"reject_once","optionId":"no"}]}}'

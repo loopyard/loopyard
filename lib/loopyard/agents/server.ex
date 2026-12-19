@@ -1197,7 +1197,9 @@ defmodule Loopyard.Agents.Server do
 
   defp observe_integrations(state, item) do
     checks = Session.integrations(state.kind).checks
-    {down, events} = IntegrationHealth.observe(checks, state.integration_down, item)
+    # Include the monitor's verdict only for observers, never in the transcript.
+    observed = Map.put(item, :tools_connected, state.tools_connected)
+    {down, events} = IntegrationHealth.observe(checks, state.integration_down, observed)
 
     Enum.reduce(events, %{state | integration_down: down}, fn {check, result}, state ->
       status = if result == :recovered, do: :recovered, else: :failed
