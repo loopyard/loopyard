@@ -70,6 +70,29 @@ defmodule Loopyard.Case do
     {:ok, machine: machine, link: link, a: a, b: b}
   end
 
+  def install_bridge(ctx, script) do
+    # Use the real ACP bridge with a stand-in for just the provider.
+    fixture = Path.expand(script, __DIR__)
+    ebin = Application.app_dir(:loopyard_runner, "ebin")
+
+    bridge = %{
+      "command" => System.find_executable("elixir"),
+      "args" => [
+        "--erl",
+        "+S 2:2",
+        "-pa",
+        ebin,
+        "-e",
+        ~s|LoopyardRunner.Acp.main(["--", "/bin/sh", hd(System.argv()), "shot.png"])|,
+        "--",
+        fixture
+      ]
+    }
+
+    Machines.learned(ctx.machine.id, &Map.put(&1, "acp", bridge))
+    eventually(fn -> Machines.facts(ctx.machine.id)["acp"] == bridge end)
+  end
+
   @doc "Make an agent on the test machine, archived when the test ends."
   def agent(ctx, attrs \\ %{}) do
     {:ok, agent} =

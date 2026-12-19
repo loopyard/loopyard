@@ -1,0 +1,49 @@
+#!/bin/sh
+# Model actual ACP option and command updates. No network, no credentials.
+read -r init || exit 1
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"version":"2.16.1"},"_meta":{"steering":{"supported":true}}}}'
+read -r session || exit 1
+echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"session","configOptions":[{"id":"model","currentValue":"gpt-6.3-astra","options":[{"value":"gpt-6.3-astra","name":"6.3 Astra"},{"value":"gpt-6.2-sol","name":"6.2 Sol"}]},{"id":"reasoning_effort","currentValue":"medium","options":[{"value":"medium"},{"value":"high"},{"value":"persistent"}]},{"id":"fast-mode","type":"select","currentValue":"off","options":[{"value":"off","name":"Standard"},{"value":"fast","name":"Fast"}]},{"id":"mode","type":"select","currentValue":"agent","options":[{"value":"read-only","name":"Read-only"},{"value":"agent","name":"Auto review"},{"value":"agent-full-access","name":"Full access"}]},{"id":"collaboration_mode","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"plan","name":"Plan"}]}]}}'
+update() {
+  printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session","update":%s}}\n' "$1"
+}
+chunk() {
+  update '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"'"$1"'"}}'
+}
+update '{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"plan","description":"Turn plan mode on."},{"name":"mcp","input":{"hint":"[reconnect]"}},{"name":"status","description":"Show session details."},{"name":"review","input":{"hint":"optional review instructions"}},{"name":"compact","description":"Compact this session."},{"name":"goal","input":{"hint":"objective"}},{"name":"$find-skills","description":"Find available skills."}]}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *session/set_config_option*)
+      case "$line" in
+        *'"value":"fast"'*) printf '{"jsonrpc":"2.0","id":%s,"error":{"message":"Private error must not be shown"}}\n' "$id"; continue ;;
+        *'"value":"plan"'*) ;;
+        *'"value":"read-only"'*) supervised=yes ;;
+        *'"value":"agent"'*) supervised=no ;;
+      esac
+      printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
+    *session/prompt*)
+      case "$line" in
+        *'the earlier session'*'bluefin'*) chunk "Recalled bluefin from Claude." ;;
+        *'save marigold'*) chunk "Keeping that for the next agent." ;;
+        *'/mcp reconnect'*) chunk "Reconnecting tools" ;;
+        *'/status'*) chunk "Session status" ;;
+        *'/review'*) chunk "Review requested" ;;
+        *'remove commands'*) update '{"sessionUpdate":"available_commands_update","availableCommands":[]}' ;;
+        *'supervised command'*)
+          if [ "$supervised" = yes ]; then
+            echo '{"jsonrpc":"2.0","id":200,"method":"session/request_permission","params":{"sessionId":"session","toolCall":{"toolCallId":"shell","kind":"execute","title":"Build","rawInput":{"command":"make"}},"options":[{"kind":"allow_once","optionId":"yes"},{"kind":"reject_once","optionId":"no"}]}}'
+            read -r answer || exit 1
+            case "$answer" in *'"optionId":"no"'*) chunk "Command declined" ;; *) chunk "Command approved" ;; esac
+          else chunk "No request"
+          fi ;;
+        *'plan steps'*)
+          update '{"sessionUpdate":"plan","entries":[{"content":"Check the change","status":"in_progress"},{"content":"Run the tests","status":"pending"}]}'
+          chunk "Checking the change."
+          update '{"sessionUpdate":"plan","entries":[{"content":"Check the change","status":"completed"},{"content":"Run the tests","status":"in_progress"}]}'
+          chunk "Tests are running." ;;
+        *) chunk "Ready to help." ;;
+      esac
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
+  esac
+done

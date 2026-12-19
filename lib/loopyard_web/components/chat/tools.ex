@@ -157,7 +157,7 @@ defmodule LoopyardWeb.Chat.Tools do
 
   def body(%{item: %{name: name, input: input}} = assigns)
       when name in ["TodoWrite", "update_plan", "UpdatePlan"] do
-    case todos(input) do
+    case Loopyard.Inference.Plans.Checklist.steps(name, input) do
       nil ->
         generic(assigns)
 
@@ -171,19 +171,7 @@ defmodule LoopyardWeb.Chat.Tools do
 
         ~H"""
         <.panel>
-          <ul class="space-y-minor">
-            <li :for={{text, state} <- @todos} class="flex min-w-0 items-baseline gap-near">
-              <span class={["w-4 flex-none text-center", todo_tone(state)]} aria-label={state}>
-                {todo_mark(state)}
-              </span>
-              <span class={[
-                "min-w-0 flex-1 break-words",
-                state == "completed" && quiet_class()
-              ]}>
-                {text}
-              </span>
-            </li>
-          </ul>
+          <.checklist todos={@todos} />
           <.out value={@out} status={@item.status} />
         </.panel>
         """
@@ -436,19 +424,24 @@ defmodule LoopyardWeb.Chat.Tools do
     end
   end
 
-  # A plan as a list of `{content, status}` (Claude's TodoWrite) or
-  # `{step, status}` (an update-plan tool); anything else is not one.
-  defp todos(%{"todos" => list}) when is_list(list), do: todo_list(list, "content")
-  defp todos(%{"plan" => list}) when is_list(list), do: todo_list(list, "step")
-  defp todos(_), do: nil
+  attr :todos, :list, required: true
 
-  defp todo_list(list, key) do
-    todos =
-      for %{^key => text} = entry <- list,
-          is_binary(text),
-          do: {text, to_string(entry["status"] || "pending")}
-
-    if todos != [] and length(todos) == length(list), do: todos
+  def checklist(assigns) do
+    ~H"""
+    <ul class="space-y-minor">
+      <li :for={{text, state} <- @todos} class="flex min-w-0 items-baseline gap-near">
+        <span class={["w-4 flex-none text-center", todo_tone(state)]} aria-label={state}>
+          {todo_mark(state)}
+        </span>
+        <span class={[
+          "min-w-0 flex-1 break-words",
+          state == "completed" && quiet_class()
+        ]}>
+          {text}
+        </span>
+      </li>
+    </ul>
+    """
   end
 
   defp todo_mark("completed"), do: "✓"

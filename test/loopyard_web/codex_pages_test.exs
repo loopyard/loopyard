@@ -603,6 +603,8 @@ defmodule LoopyardWeb.CodexPagesTest do
 
     eventually(fn -> render(chat) =~ "Run tests" and render(second) =~ "Run tests" end)
     assert render(chat) =~ "Codex wants to use"
+    refute render(chat) =~ "Checking the patch"
+    refute render(second) =~ "Checking the patch"
     refute render(task) =~ "Claude wants to use"
     assert has_element?(task, "a[href='/agents/#{id}?at=ask-#{rid}']", "Answer in chat")
     eventually(fn -> render(sheet) =~ "Test Model" end)
@@ -669,27 +671,300 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert [%{status: :cancelled}] = items(id, :permission)
   end
 
-  defp install_bridge(ctx, script) do
-    # Use the real ACP bridge with a stand-in for just the provider.
-    fixture = Path.expand("../support/" <> script, __DIR__)
-    ebin = Application.app_dir(:loopyard_runner, "ebin")
+  defp live_session(ctx) do
+    {:ok, account} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(account.id) end)
+    install_bridge(ctx, "fake_codex_session")
+    %{id: id} = agent(ctx, %{"account_id" => account.id})
+    :ok = Agents.send_message(id, "hello")
 
-    bridge = %{
-      "command" => System.find_executable("elixir"),
-      "args" => [
-        "--erl",
-        "+S 2:2",
-        "-pa",
-        ebin,
-        "-e",
-        ~s|LoopyardRunner.Acp.main(["--", "/bin/sh", hd(System.argv()), "shot.png"])|,
-        "--",
-        fixture
-      ]
+    eventually(
+      fn -> Agents.summary(id).session.ready and "Ready to help." in said(id) end,
+      "ACP session ready",
+      800
+    )
+
+    id
+  end
+
+  test "the model sheet, chat menu and settings follow the same live options across a move",
+       ctx do
+    id = live_session(ctx)
+    {:ok, settings, _} = live(ctx.conn, "/agents/#{id}/settings")
+    {:ok, chat, _} = live(ctx.conn, "/agents/#{id}")
+    {:ok, sheet, _} = live(ctx.conn, "/agents/#{id}/model")
+    assert has_element?(settings, "#session-diagnostics", "Codex 2.16.1")
+    assert has_element?(settings, "#session-diagnostics", "7 commands")
+    assert has_element?(settings, "#session-diagnostics", "steer active work")
+    assert has_element?(chat, "#using-menu-controls", "Collaboration")
+
+    assert has_element?(
+             chat,
+             ~s|#using-menu [aria-label="Codex model"] [aria-checked=true]|,
+             "Astra"
+           )
+
+    assert has_element?(sheet, ~s|[aria-label="Codex model"] [aria-checked=true]|, "Astra")
+    assert has_element?(sheet, "#model-sheet-controls", "Permissions")
+    refute has_element?(chat, "#using-menu-controls [phx-value-choice]")
+    generation = Agents.summary(id).session.token
+    assert {:error, _} = Agents.change_control(id, generation, "mode", "forged")
+
+    sheet |> element("#model-sheet-controls [phx-value-key=collaboration_mode]") |> render_click()
+    sheet |> element("#model-sheet-controls [phx-value-choice=plan]") |> render_click()
+    eventually(fn -> has_element?(chat, "#using-menu-controls", "Plan") end)
+    eventually(fn -> has_element?(settings, "#setting-session-panel", "Plan") end)
+    assert {:error, _} = Agents.change_control(id, generation, "mode", "read-only")
+
+    settings |> element("#setting-session-panel [phx-value-key=fast-mode]") |> render_click()
+    assert has_element?(settings, "[phx-value-choice=fast][data-confirm]")
+    settings |> element("#setting-session-panel [phx-value-choice=fast]") |> render_click()
+    eventually(fn -> has_element?(chat, "#conversation", "declined the setting") end)
+    assert has_element?(settings, "#setting-session-panel", "Standard")
+    refute render(chat) =~ "Private error"
+    current = Agents.summary(id).session.token
+    :ok = Agents.move(id, ctx.a.id)
+    eventually(fn -> Agents.get(id).account_id == ctx.a.id end)
+    eventually(fn -> not has_element?(chat, "#using-menu-controls") end)
+    refute has_element?(sheet, "#model-sheet-controls")
+    assert {:error, _} = Agents.change_control(id, current, "mode", "agent-full-access")
+    assert {:error, _} = Agents.send_command(id, current, "/status", "person", "old")
+    refute has_element?(settings, "#session-diagnostics", "Codex")
+  end
+
+  test "a chosen command goes once and cannot be sent after the catalog is withdrawn", ctx do
+    id = live_session(ctx)
+    {:ok, chat, _} = live(ctx.conn, "/agents/#{id}")
+    token = Agents.summary(id).session.token
+    assert has_element?(chat, ~s|#composer[data-command-token="#{token}"]|)
+    assert [%{name: "$find-skills"}] = Agents.commands(id, token, "$find")
+
+    assert [%{name: "/review", hint: "optional review instructions"}] =
+             Agents.commands(id, token, "/rev")
+
+    first = Agents.commands(id, token, "/")
+    assert length(first) == 6
+    assert %{page: 1, pages: pages, matches: rest} = Agents.command_page(id, token, "/", 1)
+    assert pages >= 2 and rest != []
+    refute Enum.any?(rest, &(&1 in first))
+
+    for _ <- 1..2 do
+      chat
+      |> form("#composer", %{"text" => "/status"})
+      |> render_submit(%{"command" => token, "stamp" => "once"})
+    end
+
+    eventually(fn -> "Session status" in said(id) and phase(id) == :ready end)
+    assert Enum.count(items(id, :user), &(&1.text == "/status")) == 1
+    assert :ok = Agents.send_command(id, token, "/review changes", nil, "another")
+    eventually(fn -> "Review requested" in said(id) and phase(id) == :ready end)
+    :ok = Agents.send_message(id, "remove commands")
+    eventually(fn -> not has_element?(chat, "#composer[data-command-token]") end)
+    assert Agents.commands(id, token, "/") == []
+    assert {:error, _} = Agents.send_command(id, token, "/status", nil, "nope")
+
+    chat
+    |> form("#composer", %{"text" => "/status"})
+    |> render_submit(%{"command" => token, "stamp" => "late"})
+
+    assert_push_event(chat, "command_refused", %{})
+    assert Enum.count(items(id, :user), &(&1.text == "/status")) == 1
+  end
+
+  test "read-only asks for permission and a pending approval blocks mode changes", ctx do
+    id = live_session(ctx)
+    :ok = Agents.change_control(id, Agents.summary(id).session.token, "mode", "read-only")
+
+    eventually(fn ->
+      Enum.any?(Agents.summary(id).session.controls, &(&1.value == "read-only"))
+    end)
+
+    :ok = Agents.send_message(id, "supervised command")
+    eventually(fn -> items(id, :permission) != [] end)
+    assert [%{status: :open, tool: "Bash", request_id: request}] = items(id, :permission)
+
+    assert {:error, _} =
+             Agents.change_control(id, Agents.summary(id).session.token, "mode", "agent")
+
+    :ok = Agents.answer(id, request, :deny)
+    eventually(fn -> "Command declined" in said(id) and phase(id) == :ready end)
+    :ok = Agents.change_control(id, Agents.summary(id).session.token, "mode", "agent")
+    eventually(fn -> Enum.any?(Agents.summary(id).session.controls, &(&1.value == "agent")) end)
+    :ok = Agents.send_message(id, "supervised command")
+    eventually(fn -> "No request" in said(id) end)
+    assert [%{status: :denied}] = items(id, :permission)
+  end
+
+  test "Codex reconnect is explicit, scoped to the advertised command and confirmed by tools",
+       ctx do
+    id = live_session(ctx)
+    agent = Agents.get(id)
+    proc = Agents.proc_id(agent)
+    {:ok, page, _} = live(ctx.conn, "/agents/#{id}/settings")
+    Agents.tools_status(agent.machine_id, proc, false)
+    eventually(fn -> has_element?(page, "#reconnect-tools[data-confirm]") end)
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, id)
+    send(pid, {:repair_tools, proc})
+    assert Agents.summary(id).session.diagnostics.tools == :down
+    page |> element("#reconnect-tools") |> render_click()
+    eventually(fn -> "Reconnecting tools" in said(id) end)
+    assert Agents.summary(id).session.diagnostics.tools == :repairing
+    Agents.tools_status(agent.machine_id, proc, true)
+    eventually(fn -> has_element?(page, "#session-diagnostics", "Tools connected") end)
+    refute has_element?(page, "#reconnect-tools")
+    assert {:error, _} = Agents.reconnect_tools(id, Agents.summary(id).session.token)
+  end
+
+  test "Claude permissions, skills and targeted recovery use the same views", ctx do
+    %{id: id} = agent(ctx)
+    :ok = Agents.send_message(id, "show controls")
+    eventually(fn -> phase(id) == :ready end)
+    {:ok, settings, html} = live(ctx.conn, "/agents/#{id}/settings")
+    assert html =~ "Claude Code 2.1.346"
+    assert has_element?(settings, "#setting-session-panel", "Default")
+    session = Agents.summary(id).session
+    assert [%{name: "/deploy-test"}] = Agents.commands(id, session.token, "/deploy")
+    :ok = Agents.change_control(id, session.token, "permission", "plan")
+    eventually(fn -> has_element?(settings, "#setting-session-panel", "Plan") end)
+    :ok = Agents.send_message(id, "risky delete")
+    eventually(fn -> items(id, :permission) != [] end)
+    assert [%{status: :open, request_id: request}] = items(id, :permission)
+    agent = Agents.get(id)
+    proc = Agents.proc_id(agent)
+    Agents.tools_status(agent.machine_id, proc, false)
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, id)
+    send(pid, {:repair_tools, proc <> ".old"})
+    send(pid, {:repair_tools, proc})
+    assert Agents.summary(id).session.diagnostics.tools == :down
+    assert [%{status: :open}] = items(id, :permission)
+    :ok = Agents.answer(id, request, :deny)
+    eventually(fn -> phase(id) == :ready end)
+    eventually(fn -> Agents.summary(id).session.diagnostics.tools == :repairing end)
+
+    reconnects =
+      for %{"k" => "in", "m" => %{"request" => %{"subtype" => "mcp_reconnect"} = req}} <-
+            Loopyard.Agents.Log.read(id),
+          do: req
+
+    assert [%{"serverName" => "loopyard"}] = reconnects
+    Agents.tools_status(agent.machine_id, proc, true)
+    eventually(fn -> has_element?(settings, "#session-diagnostics", "Tools connected") end)
+  end
+
+  test "one checklist for the turn survives refresh and another turn starts a new one", ctx do
+    id = live_session(ctx)
+    {:ok, chat, _} = live(ctx.conn, "/agents/#{id}")
+    :ok = Agents.send_message(id, "plan steps")
+    eventually(fn -> has_element?(chat, "[data-kind=plan]", "1 of 2 done") end)
+    assert has_element?(chat, "[data-kind=plan] [aria-label=completed]")
+    assert has_element?(chat, "[data-kind=plan] [aria-label=in_progress]")
+    {:ok, again, _} = live(ctx.conn, "/agents/#{id}")
+    assert has_element?(again, "[data-kind=plan]", "1 of 2 done")
+    assert [%{steps: [{_, "completed"}, {_, "in_progress"}]}] = items(id, :plan)
+    :ok = Agents.send_message(id, "plan steps")
+    eventually(fn -> length(items(id, :plan)) == 2 end)
+  end
+
+  defp ask_message(sender, recipient, text, ref) do
+    from = Agents.get(sender)
+
+    request = %{
+      "kind" => "message",
+      "recipient" => recipient,
+      "message" => text,
+      "routine" => true,
+      "source" => "forged"
     }
 
-    Machines.learned(ctx.machine.id, &Map.put(&1, "acp", bridge))
-    eventually(fn -> Machines.facts(ctx.machine.id)["acp"] == bridge end)
+    Agents.from_runner(from.machine_id, {:propose, Agents.proc_id(from), ref, request})
+    Agents.summary(sender).proposals
+  end
+
+  test "Claude and Codex messages require a preview and a decision in either direction", ctx do
+    codex = live_session(ctx)
+    %{id: claude} = agent(ctx, %{"name" => "Reviewer", "group" => "Tools"})
+    :ok = Agents.send_message(claude, "hello")
+    eventually(fn -> phase(claude) == :ready end)
+    text = "/compact\nRead the patch & <check> before shipping."
+
+    for {sender, recipient} <- [{codex, claude}, {claude, codex}] do
+      ref = Loopyard.new_id()
+      :ok = Agents.set_auto_approve(sender, true)
+      assert Loopyard.Health.others(Agents.get(sender)) =~ "ID #{recipient}"
+      {:ok, page, _} = live(ctx.conn, "/agents/#{sender}")
+      {:ok, other, _} = live(ctx.conn, "/agents/#{recipient}")
+
+      assert [%{routine: false, preview: ^text, generation: gen}] =
+               ask_message(sender, recipient, text, ref)
+
+      eventually(fn -> has_element?(page, "[data-message-preview]", "Read the patch") end)
+      assert has_element?(page, "[data-decide]", recipient)
+      refute Enum.any?(items(recipient, :user), &(&1.text == text))
+      assert {:error, _} = Agents.decide(sender, ref, true, nil, "old")
+      :ok = Agents.decide(sender, ref, true, nil, gen)
+      eventually(fn -> Enum.any?(items(recipient, :user), &(&1.text == text)) end)
+
+      eventually(fn ->
+        has_element?(other, "[data-turn-card]", "Agent · " <> Agents.get(sender).name)
+      end)
+
+      assert [] = ask_message(sender, recipient, text, ref)
+
+      assert [%{sender: %{"id" => ^sender}, by: nil}] =
+               Enum.filter(items(recipient, :user), &(&1.text == text))
+
+      assert Enum.any?(Loopyard.Agents.Log.read(recipient), fn
+               %{
+                 "sender" => %{"id" => ^sender},
+                 "m" => %{
+                   "message" => %{
+                     "content" => [%{"text" => "[Message from Loopyard agent " <> _}]
+                   }
+                 }
+               } ->
+                 true
+
+               _ ->
+                 false
+             end)
+
+      eventually(fn -> phase(recipient) == :ready end)
+    end
+  end
+
+  test "a declined or stale recipient, self and a pending question cannot get a peer message",
+       ctx do
+    %{id: a} = agent(ctx, %{"name" => "Reviewer"})
+    %{id: b} = agent(ctx, %{"name" => "Reviewer"})
+    :ok = Agents.send_message(a, "hello")
+    eventually(fn -> phase(a) == :ready end)
+    assert [] == ask_message(a, a, "hello", "self")
+    assert [] == ask_message(a, b, "", "empty")
+    assert [] == ask_message(a, b, String.duplicate("a", 1201), "long")
+    [%{generation: gen}] = ask_message(a, b, "no", "declined")
+    :ok = Agents.decide(a, "declined", false, nil, gen)
+    assert [] == ask_message(a, b, "no", "declined")
+    [%{generation: gen}] = ask_message(a, b, "stale", "changed")
+    :ok = Agents.update(b, %{"name" => "Someone else"})
+    :ok = Agents.decide(a, "changed", true, nil, gen)
+    eventually(fn -> Enum.any?(items(a, :note), &(&1[:text] =~ "receiving agent changed")) end)
+    assert [] == items(b, :user)
+    :ok = Agents.send_message(b, "ask here")
+    eventually(fn -> items(b, :question) != [] end)
+    [%{generation: gen}] = ask_message(a, b, "not an answer", "busy")
+    :ok = Agents.decide(a, "busy", true, nil, gen)
+
+    eventually(fn ->
+      Enum.any?(
+        Loopyard.Agents.Log.read(a),
+        &match?(%{"e" => "delivery", "ref" => "busy", "result" => "changed"}, &1)
+      )
+    end)
+
+    assert [%{status: :open}] = items(b, :question)
+    assert [%{text: "ask here"}] = items(b, :user)
+    :ok = Agents.archive(b)
+    assert [] == ask_message(a, b, "gone", "archived")
   end
 
   test "only the local packed server supplies a missing bridge" do
