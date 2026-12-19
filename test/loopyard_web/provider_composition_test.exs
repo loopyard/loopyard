@@ -90,7 +90,11 @@ defmodule LoopyardWeb.ProviderCompositionTest do
     :ok = Agents.send_message(id, "Hello")
     eventually(fn -> phase(id) == :ready and "Fixture answered" in said(id) end)
     assert %{features: [], provider: "fixture", token: token} = Agents.summary(id).session
+    assert {:error, _} = Agents.set_effort(id, "high")
     assert {:error, _} = Agents.change_setting(id, token, :model, "opus")
+    :ok = Agents.send_message(id, "unsupported question")
+    eventually(fn -> phase(id) == :ready and "Question declined" in said(id) end)
+    refute has_element?(chat, "#asks")
     assert :ok = Agents.move(id, ctx.a.id)
     eventually(fn -> has_element?(sheet, "[aria-label='Claude model']") end)
     refute has_element?(sheet, "button", "Fixture Model")

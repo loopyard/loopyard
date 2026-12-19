@@ -88,13 +88,13 @@ defmodule LoopyardWeb.CodexPagesTest do
 
     eventually(fn -> has_element?(sheet, "[aria-label='Codex model']", "GPT-6.3 Astra") end)
     refute has_element?(sheet, "button", "Opus")
-    refute has_element?(sheet, "[aria-label=Effort]")
-    refute has_element?(chat, "#using-menu [aria-label=Effort]")
+    assert has_element?(sheet, "[aria-label=Effort]", "Persistent")
+    assert has_element?(chat, "#using-menu [aria-label=Effort]", "Persistent")
     render_click(sheet, "model", %{"generation" => old, "model" => "opus"})
     assert has_element?(sheet, "[role=alert]", "Choose again")
     current = Agents.summary(id).session.token
     assert {:error, _} = Agents.change_setting(id, current, :model, "opus")
-    assert {:error, _} = Agents.change_setting(id, current, :effort, "xhigh")
+    assert {:error, _} = Agents.change_setting(id, current, :effort, "unknown")
     assert Agents.get(id).effort == nil
     assert Agents.get(id).model == nil
     sheet |> element("button", "GPT-6.3 Astra") |> render_click()
@@ -103,6 +103,41 @@ defmodule LoopyardWeb.CodexPagesTest do
     choices = Loopyard.Inference.Session.available_models("codex", [%{value: "default"}])
     assert Enum.any?(choices, &(&1.value == "gpt-6.3-astra"))
     refute Enum.any?(choices, &(&1.value == "opus"))
+  end
+
+  test "Persistent agrees in chat, the model sheet and settings before launch and after a move",
+       %{conn: conn} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    %{id: id} = agent(ctx, %{"account_id" => codex.id})
+    {:ok, sheet, _} = live(conn, "/agents/#{id}/model")
+    {:ok, chat, _} = live(conn, "/agents/#{id}")
+    {:ok, settings, _} = live(conn, "/agents/#{id}/settings")
+    sheet |> element("button", "GPT-6.3 Astra") |> render_click()
+    request = %{"kind" => "do", "action" => "effort", "value" => "persistent"}
+
+    assert {:ok, %{change: {:effort, "persistent"}}} =
+             Loopyard.Actions.plan(Agents.get(id), request, [])
+
+    sheet |> element("button", "Persistent") |> render_click()
+    eventually(fn -> has_element?(chat, "#using-menu [aria-checked=true]", "Persistent") end)
+    assert has_element?(sheet, "[aria-checked=true]", "Persistent")
+
+    eventually(fn ->
+      has_element?(settings, "#setting-effort-panel input[value=persistent][checked]")
+    end)
+
+    assert Agents.get(id).effort == "persistent"
+    stale = Agents.summary(id).session.token
+    :ok = Agents.set_model(id, "gpt-6.2-sol")
+    eventually(fn -> not has_element?(sheet, "button", "Persistent") end)
+    assert Agents.get(id).effort == nil
+    assert {:error, _} = Loopyard.Actions.plan(Agents.get(id), request, [])
+    assert {:error, _} = Agents.change_setting(id, stale, :effort, "persistent")
+    :ok = Agents.move(id, ctx.a.id)
+    eventually(fn -> has_element?(sheet, "[aria-label='Claude model']") end)
+    refute has_element?(chat, "#using-menu", "Persistent")
+    refute has_element?(settings, "#setting-effort-panel", "Persistent")
   end
 
   test "an agent can move to a Codex API key and back to Claude", ctx do
@@ -358,6 +393,89 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert settings =~ "≈$1.40"
   end
 
+  test "Codex expires unanswered approvals and rejects stale requests before auto approval",
+       %{conn: conn} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    install_bridge(ctx, "fake_codex_steering")
+    %{id: id} = agent(ctx, %{"account_id" => codex.id})
+    {:ok, chat, _} = live(conn, "/agents/#{id}")
+    :ok = Agents.send_message(id, "First")
+    eventually(fn -> render(chat) =~ "Working on the first prompt" end)
+
+    proc = Agents.proc_id(Agents.get(id))
+
+    propose = fn ref, request ->
+      Agents.from_runner(ctx.machine.id, {:propose, proc, ref, request})
+    end
+
+    confirm = %{"kind" => "confirm", "what" => "Deploy the build"}
+    propose.("short", Map.put(confirm, "approval_started_at", Loopyard.now() - 1_738_500))
+    eventually(fn -> has_element?(chat, "#proposal-short", "Expires") end)
+    [%{generation: generation}] = Agents.summary(id).proposals
+    propose.("next", confirm)
+    eventually(fn -> has_element?(chat, "#proposal-next") end)
+    assert {:error, _} = Agents.decide(id, "short", true, nil, generation)
+    assert [%{ref: "next", generation: next}] = Agents.summary(id).proposals
+    assert :ok = Agents.decide(id, "next", true, nil, next)
+    :ok = Agents.set_auto_approve(id, true)
+
+    propose.("stale", %{
+      "approval_started_at" => Loopyard.now() - 1_800_000,
+      "kind" => "do",
+      "action" => "rename",
+      "value" => "Too late"
+    })
+
+    eventually(fn -> length(Regex.scan(~r/Approval expired/, render(chat))) >= 2 end)
+    refute Agents.get(id).name == "Too late"
+    assert [] = Agents.summary(id).proposals
+  end
+
+  test "a negotiated steer reaches a live Codex turn and a racing refusal falls back once",
+       %{conn: conn} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    install_bridge(ctx, "fake_codex_steering")
+    %{id: id} = agent(ctx, %{"account_id" => codex.id})
+    {:ok, chat, _} = live(conn, "/agents/#{id}")
+    :ok = Agents.send_message(id, "First")
+    eventually(fn -> render(chat) =~ "Working on the first prompt" end)
+    assert %{steering: true, since: since} = Agents.summary(id).status
+
+    chat
+    |> form("#composer", %{text: "Change direction"})
+    |> render_submit(%{"stamp" => "steer-test"})
+
+    eventually(fn -> has_element?(chat, "#queue", "Sending to current turn") end)
+    refute has_element?(chat, "#queue button[phx-click=unsend]")
+    refute has_element?(chat, "#queue button[phx-click=send_now]")
+    :ok = Agents.send_message(id, "Keep the tests")
+    eventually(fn -> render(chat) =~ "Direction changed" end)
+    assert %{phase: :working, since: ^since, queued: 0} = Agents.summary(id).status
+
+    eventually(fn ->
+      has_element?(
+        chat,
+        "#items [data-turn-card=sent][data-turn-stamp=steer-test]",
+        "Change direction"
+      ) and
+        not has_element?(chat, "#queue [data-turn-card=queued]")
+    end)
+
+    :ok = Agents.send_message(id, "One more thing")
+    eventually(fn -> phase(id) == :ready and render(chat) =~ "Fallback delivered" end)
+
+    assert ["First", "Change direction", "Keep the tests", "One more thing"] ==
+             Enum.map(items(id, :user), & &1.text)
+
+    assert Enum.all?(items(id, :user), &(not &1.waiting))
+    assert ["Working on the first prompt", "Direction changed", "Fallback delivered"] == said(id)
+
+    assert [%{"of" => [_]}, %{"of" => [_]}] =
+             Enum.filter(Loopyard.Agents.Log.read(id), &(&1["k"] == "sent"))
+  end
+
   test "a queued follow-up can stop its own turn and is delivered once after cancellation",
        %{conn: conn} = ctx do
     {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
@@ -432,6 +550,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     eventually(fn -> render(sheet) =~ "Test Model" end)
     refute render(sheet) =~ "Extra high"
     old = Agents.summary(id).session
+    refute has_element?(sheet, "button", "Persistent")
     assert old.efforts == ["low", "high"]
     :ok = Agents.send_message(id, "Follow up")
     eventually(fn -> Agents.summary(id).status.queued == 1 end)

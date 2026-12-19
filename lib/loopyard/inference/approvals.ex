@@ -28,11 +28,11 @@ defmodule Loopyard.Inference.Approvals do
         # A hand-off the person sent elsewhere goes there.
         Protocol.allow(
           request_id,
-          if(item[:to], do: Map.put(input, "to", item[:to]), else: input)
+          if(item[:messaging] && item[:to], do: Map.put(input, "to", item[:to]), else: input)
         )
 
       {%{status: :open, kind: :question, input: input}, {:answers, %{} = answers}} ->
-        Protocol.allow(request_id, Map.put(input, "answers", answers))
+        Loopyard.Inference.Questions.reply(request_id, input, answers)
 
       {%{status: :open}, :deny} ->
         Protocol.deny(request_id, "The person declined this.")
@@ -48,20 +48,13 @@ defmodule Loopyard.Inference.Approvals do
     item =
       case request["tool_name"] do
         "AskUserQuestion" ->
-          %{
-            id: "ask:" <> rid,
-            kind: :question,
-            request_id: rid,
-            input: input,
-            questions: List.wrap(input["questions"]),
-            status: :open,
-            answers: %{}
-          }
+          Loopyard.Inference.Questions.item(rid, input)
 
         name ->
           %{
             id: "ask:" <> rid,
             kind: :permission,
+            messaging: Loopyard.Inference.Messaging.for_request(r.provider, request),
             request_id: rid,
             tool: name,
             input: input,
@@ -88,18 +81,5 @@ end
 defmodule Loopyard.Inference.Approvals.Manual do
   @behaviour Loopyard.Inference.Approvals
   @impl true
-  def route(_), do: :person
-end
-
-defmodule Loopyard.Claude.Approvals do
-  @behaviour Loopyard.Inference.Approvals
-  @impl true
-  def route(%{"tool_name" => "AskUserQuestion"}), do: :person
-
-  def route(%{"tool_name" => "SendMessage", "input" => %{"recipient_kind" => kind}})
-      when kind in ["agent", "main"], do: :internal
-
-  def route(%{"tool_name" => "SendMessage"}), do: :person
-  def route(%{"decision_reason_type" => "safetyCheck"}), do: :automatic
   def route(_), do: :person
 end

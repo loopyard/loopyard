@@ -1,27 +1,24 @@
 defmodule Loopyard.TestProvider do
   @moduledoc false
+  @behaviour Loopyard.Inference.Harness
   @behaviour Loopyard.Inference.Launcher
   @behaviour Loopyard.Inference.Credentials
 
   def registration do
-    %{
-      kind: "fixture",
-      account: "fixture",
-      name: "Fixture",
-      maker: "Local",
-      cli: "Fixture",
-      sign_in: nil,
-      credentials: __MODULE__,
-      pricing: :tokens,
-      launch: __MODULE__,
-      models: [%{value: "fixture-model", title: "Fixture Model", line: "Offline"}],
-      wire: Loopyard.Inference.StreamJSON,
-      approvals: Loopyard.Inference.Approvals.Manual,
-      tasks: Loopyard.Inference.Tasks.None,
-      rewind: :rebuild,
-      features: [],
-      checks: []
-    }
+    Loopyard.Inference.Harness.compose(
+      %{
+        kind: "fixture",
+        account: "fixture",
+        name: "Fixture",
+        maker: "Local",
+        cli: "Fixture",
+        credentials: __MODULE__,
+        launch: __MODULE__,
+        models: [%{value: "fixture-model", title: "Fixture Model", line: "Offline"}],
+        wire: Loopyard.Inference.StreamJSON
+      },
+      []
+    )
   end
 
   def parse("fixture-token"), do: {:ok, "fixture-token", nil}
@@ -33,6 +30,13 @@ defmodule Loopyard.TestProvider do
     echo '{"type":"system","subtype":"init","model":"fixture-model","session_id":"fixture-session"}'
     while IFS= read -r line; do
       case "$line" in
+        *'"type":"user"'*'unsupported question'*|*'unsupported question'*'"type":"user"'*)
+          echo '{"type":"control_request","request_id":"q","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which?"}]}}}'
+          ;;
+        *'"behavior":"deny"'*)
+          echo '{"type":"assistant","message":{"id":"denied","content":[{"type":"text","text":"Question declined"}]}}'
+          echo '{"type":"result","subtype":"success","is_error":false,"queued_turn_count":0,"terminal_reason":"completed"}'
+          ;;
         *'"type":"user"'*)
           echo '{"type":"assistant","message":{"id":"reply","content":[{"type":"text","text":"Fixture answered"}]}}'
           echo '{"type":"result","subtype":"success","usage":{"input_tokens":7,"output_tokens":3},"is_error":false,"queued_turn_count":0,"terminal_reason":"completed"}'

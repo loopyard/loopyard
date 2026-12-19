@@ -40,20 +40,58 @@ defmodule Loopyard.Inference.Session do
 
   def features(state), do: resolve(state).features
 
+  # An acknowledged transport needs a receipt for each individual message.
+  # Unmodified stream-json harnesses consume ordinary input while working.
+  def delivery(state) do
+    cond do
+      state.move != nil -> :queue
+      state.phase == :ready and map_size(state.reader.steers) > 0 -> :queue
+      state.phase != :working -> :send
+      state.interrupt != nil -> :queue
+      :steer not in features(state) -> :queue
+      true -> integrations(state.kind).steering.during_turn()
+    end
+  end
+
   defp resolve(state) do
     model = state.agent.model || state.model_now
     selected = model && Enum.find(state.models, &(&1.value == model or &1.resolved == model))
 
-    resolve(
-      integrations(state.kind),
-      state.reader.capabilities,
+    adapter = integrations(state.kind)
+    caps = Map.put(state.reader.capabilities, "deferred", state.reader.steer_deferred)
+
+    caps =
+      if state.phase in [:idle, :starting] and is_map(adapter[:launch_efforts]) do
+        Map.put_new_lazy(caps, "efforts", fn ->
+          launch_efforts(adapter, model, state.reader.last_efforts, state.agent.account_id)
+        end)
+      else
+        caps
+      end
+
+    Loopyard.Inference.Features.resolve(
+      adapter,
+      caps,
       selected,
       state.move != nil or state.phase == :stopping
     )
   end
 
+  def launch_efforts(adapter, model), do: launch_efforts(adapter, model, nil, nil)
+
+  defp launch_efforts(%{kind: kind, launch_efforts: choices}, model, last, account) do
+    model = if model in [nil, "", "default"], do: choices.default_model, else: model
+
+    case last do
+      {^kind, ^account, ^model, levels} -> levels
+      _ -> Map.get(choices, model, choices.fallback)
+    end
+  end
+
+  defp launch_efforts(adapter, _, _, _), do: adapter.initial_efforts
+
   def compose(adapter, negotiated, selected, identity, draining) do
-    resolve(adapter, negotiated, selected, draining) |> sign(identity)
+    Loopyard.Inference.Features.resolve(adapter, negotiated, selected, draining) |> sign(identity)
   end
 
   defp sign(session, identity) do
@@ -65,48 +103,6 @@ defmodule Loopyard.Inference.Session do
 
     Map.put(session, :token, token)
   end
-
-  defp resolve(adapter, negotiated, selected, draining) do
-    # A handshake or model can narrow the registered set, never expand it.
-    features = if draining, do: [], else: adapter.features
-    features = features |> restrict(negotiated["features"]) |> restrict(selected[:features])
-    features = if :tasks in features, do: features, else: features -- [:cancel_task, :background]
-
-    efforts =
-      cond do
-        :effort not in features ->
-          []
-
-        is_list(negotiated["efforts"]) and is_list(selected[:efforts]) ->
-          Enum.filter(negotiated["efforts"], &(&1 in selected.efforts))
-
-        is_list(negotiated["efforts"]) ->
-          negotiated["efforts"]
-
-        selected && selected[:efforts] != nil ->
-          selected.efforts
-
-        true ->
-          Map.get(adapter, :initial_efforts, [])
-      end
-
-    efforts = Enum.filter(efforts, &is_binary/1)
-    features = if efforts == [], do: List.delete(features, :effort), else: features
-
-    %{
-      name: adapter[:name] || "Agent",
-      features: features,
-      efforts: efforts,
-      draining: draining
-    }
-  end
-
-  defp restrict(features, nil), do: features
-
-  defp restrict(features, allowed) when is_list(allowed),
-    do: Enum.filter(features, &(&1 in allowed or Atom.to_string(&1) in allowed))
-
-  defp restrict(_, _), do: []
 
   # Keep wire ids inside the process boundary. Logs and browser replies
   # address the incarnation, even if a CLI restarts its request counter.
@@ -151,13 +147,5 @@ defmodule Loopyard.Inference.Session do
     end
   end
 
-  def rewind(agent, kind, checkpoint) do
-    if integrations(kind).rewind == :fork and is_binary(checkpoint.session) and
-         checkpoint.session == agent.session_id and
-         is_binary(checkpoint.at) do
-      %{agent | session_id: checkpoint.session, resume_at: checkpoint.at}
-    else
-      %{agent | session_id: nil, resume_at: nil}
-    end
-  end
+  def rewind(agent, kind, checkpoint), do: integrations(kind).rewind.restore(agent, checkpoint)
 end

@@ -227,11 +227,11 @@ defmodule Loopyard.Agents.Server do
   def handle_call({:stop_task, tool, generation}, _, state) do
     session = Session.snapshot(state)
 
-    with true <-
-           session.token == generation and :cancel_task in session.features and alive?(state),
-         %{task: %{cancel: true, incarnation: i, id: id, status: "running"}}
-         when i == state.agent.incarnation <- Transcript.get(state.transcript, "t:" <> tool),
-         {:cancel_task, _} = operation <- Session.integrations(state.kind).tasks.cancel(id) do
+    with true <- session.token == generation and alive?(state),
+         %{task: %{id: id} = task} <- Transcript.get(state.transcript, "t:" <> tool),
+         true <- Loopyard.Inference.Tasks.stoppable?(task, session, state.agent.incarnation),
+         %{tool: ^tool} <- state.reader.open[id],
+         {:cancel_task, ^id} = operation <- Session.integrations(state.kind).tasks.cancel(id) do
       {:reply, :ok, ask(state, operation, :stop_task)}
     else
       _ -> {:reply, {:error, "This task can no longer be stopped."}, state}
@@ -357,7 +357,14 @@ defmodule Loopyard.Agents.Server do
   end
 
   def handle_call({:decide, ref, approved?, by, generation}, _, state) do
+    now = Loopyard.now()
+
     case Map.pop(state.proposals, ref) do
+      {%{generation: ^generation, plan: %{expires_at: deadline}, proc: proc}, rest}
+      when is_integer(deadline) and deadline <= now ->
+        {:reply, {:error, "Approval expired."},
+         expire_proposal(%{state | proposals: rest}, proc, ref)}
+
       {%{proc: proc, plan: plan, generation: ^generation}, rest} ->
         state = %{state | proposals: rest}
         {state, reply} = if approved?, do: carry_out(state, plan), else: {state, {:ok, false}}
@@ -453,13 +460,14 @@ defmodule Loopyard.Agents.Server do
   end
 
   def handle_call({:readdress, request_id, to}, _from, state) do
-    case Transcript.get(state.transcript, "ask:" <> request_id) do
-      %{status: :open, kind: :permission, tool: "SendMessage"} ->
-        state = record(state, note("readdressed", %{"of" => request_id, "to" => to}))
-        {:reply, :ok, publish(state)}
-
-      _ ->
-        {:reply, {:error, "That is no longer waiting for an answer."}, state}
+    with %{status: :open, kind: :permission} = item <-
+           Transcript.get(state.transcript, "ask:" <> request_id),
+         true <- alive?(state) and is_nil(state.move),
+         true <- Loopyard.Inference.Messaging.recipient?(item, state.agent, to) do
+      state = record(state, note("readdressed", %{"of" => request_id, "to" => to}))
+      {:reply, :ok, publish(state)}
+    else
+      _ -> {:reply, {:error, "That message or recipient is no longer available."}, state}
     end
   end
 
@@ -481,7 +489,17 @@ defmodule Loopyard.Agents.Server do
 
   def handle_call({:model, model}, _from, state) do
     was = state.agent.model
-    state = save(state, %{state.agent | model: model})
+    next = %{state.agent | model: model}
+
+    next =
+      if state.phase == :idle and next.effort != nil and
+           next.effort not in Session.snapshot(%{state | agent: next}).efforts do
+        %{next | effort: nil}
+      else
+        next
+      end
+
+    state = save(state, next)
 
     # Claude may refuse (that model at its limit): the setting goes back to
     # what was in force, and the conversation says so.
@@ -497,9 +515,9 @@ defmodule Loopyard.Agents.Server do
   # from its next message on (`apply_flag_settings`, checked against CLI
   # 2.1.329; nil puts its own default back).
   def handle_call({:effort, effort}, _from, state) do
-    # A stopped agent can be configured for its next launch. Browser choices
-    # have already been checked against the advertised session above.
-    if state.phase != :idle and effort != nil and effort not in Session.snapshot(state).efforts do
+    choices = Session.snapshot(state).efforts
+
+    if effort != nil and effort not in choices do
       {:reply, {:error, "That effort is unavailable on this model."}, state}
     else
       apply_effort(state, effort)
@@ -696,13 +714,28 @@ defmodule Loopyard.Agents.Server do
         send_runner(
           state,
           {:proposed, proc, ref,
-           {:ok, Loopyard.Actions.describe(action_agent(state), state.models)}}
+           {:ok,
+            Loopyard.Actions.describe(
+              action_agent(state),
+              Session.available_models(state.kind, state.models)
+            )}}
         )
 
         {:noreply, state}
 
       true ->
-        case Loopyard.Actions.plan(action_agent(state), request, state.models) do
+        now = Loopyard.now()
+        policy = Session.integrations(state.kind)[:approval_deadline]
+        deadline = policy && policy.deadline(request, now)
+
+        case Loopyard.Actions.plan(
+               action_agent(state),
+               request,
+               Session.available_models(state.kind, state.models)
+             ) do
+          _ when is_integer(deadline) and deadline <= now ->
+            {:noreply, expire_proposal(state, proc, ref)}
+
           {:error, why} ->
             send_runner(state, {:proposed, proc, ref, {:error, why}})
             {:noreply, state}
@@ -721,7 +754,16 @@ defmodule Loopyard.Agents.Server do
             {:noreply, publish(state, true)}
 
           {:ok, plan} ->
-            plan = Map.put(plan, :at, Loopyard.now())
+            plan = Map.merge(plan, %{at: now, expires_at: deadline})
+            generation = Loopyard.new_id()
+
+            if deadline do
+              Process.send_after(
+                self(),
+                {:proposal_expired, ref, generation},
+                max(0, deadline - Loopyard.now())
+              )
+            end
 
             state = %{
               state
@@ -729,7 +771,7 @@ defmodule Loopyard.Agents.Server do
                   Map.put(state.proposals, ref, %{
                     proc: proc,
                     plan: plan,
-                    generation: Loopyard.new_id()
+                    generation: generation
                   })
             }
 
@@ -921,6 +963,16 @@ defmodule Loopyard.Agents.Server do
 
   def handle_info({:wait_over, _until}, state), do: {:noreply, state}
 
+  def handle_info({:proposal_expired, ref, generation}, state) do
+    case Map.pop(state.proposals, ref) do
+      {%{generation: ^generation, proc: proc}, rest} ->
+        {:noreply, expire_proposal(%{state | proposals: rest}, proc, ref)}
+
+      _ ->
+        {:noreply, state}
+    end
+  end
+
   def handle_info(:settled, state), do: {:noreply, publish(state)}
 
   # Once a minute the screens hear the last ten minutes of steps (and only
@@ -930,7 +982,8 @@ defmodule Loopyard.Agents.Server do
     state = tick_wait(state)
     cutoff = minute() - 11
     steps = Map.reject(state.steps, fn {m, _} -> m < cutoff end)
-    {:noreply, publish(%{state | steps: steps, activity: activity(steps)})}
+    timed? = Enum.any?(state.proposals, fn {_, p} -> is_integer(p.plan[:expires_at]) end)
+    {:noreply, publish(%{state | steps: steps, activity: activity(steps)}, timed?)}
   end
 
   def handle_info(:flush, state) do
@@ -1060,6 +1113,9 @@ defmodule Loopyard.Agents.Server do
 
   defp apply_op({:turn, :open}, state), do: %{state | since: state.since || Loopyard.now()}
 
+  # An idle refusal can reach us just after the previous result.
+  defp apply_op(:flush_if_ready, %{phase: :ready} = state), do: flush_queue(state)
+
   defp apply_op({:turn, :closed}, state) do
     state = if state.phase == :working, do: %{state | phase: :ready}, else: state
     state = %{state | doing: nil, since: nil, interrupt: nil}
@@ -1109,6 +1165,11 @@ defmodule Loopyard.Agents.Server do
     state = %{state | requests: requests}
 
     case kind do
+      :stop_task when subtype == "error" ->
+        state
+        |> record(note("error", %{"text" => "The harness could not stop this task."}))
+        |> publish(true)
+
       :initialize ->
         applied(%{state | models: with([] <- Capabilities.models(body), do: state.models)})
 
@@ -1141,6 +1202,21 @@ defmodule Loopyard.Agents.Server do
 
       :context ->
         %{state | meter: Map.merge(state.meter, Capabilities.context(body))}
+
+      _ ->
+        state
+    end
+  end
+
+  # Keep historical questions readable, but never leave a live request
+  # waiting for an editor the current session cannot offer.
+  defp apply_op({:ask, rid}, state) do
+    case Transcript.get(state.transcript, "ask:" <> rid) do
+      %{kind: :question} ->
+        if :questions in Session.features(state),
+          do: state,
+          else:
+            tell(state, Protocol.deny(rid, "This session cannot display questions. Ask in chat."))
 
       _ ->
         state
@@ -1232,11 +1308,17 @@ defmodule Loopyard.Agents.Server do
     # Only a steering-capable session can take another message mid-turn.
     # Keep the rest in the durable queue until this turn or handoff ends.
     state =
-      if state.move != nil or
-           (state.phase == :working and :steer not in Session.features(state)) do
-        record(state, Map.put(stored(state, message, extra), "d", false))
-      else
-        say(state, message, extra)
+      case Session.delivery(state) do
+        :queue ->
+          record(state, Map.put(stored(state, message, extra), "d", false))
+
+        :steer ->
+          if alive?(state),
+            do: say(state, Map.put(message, "steer_id", state.n + 1), extra),
+            else: record(state, Map.put(stored(state, message, extra), "d", false))
+
+        :send ->
+          say(state, message, extra)
       end
 
     {:reply, :ok, publish(state)}
@@ -1387,6 +1469,8 @@ defmodule Loopyard.Agents.Server do
 
   # Everything waiting goes as one message, so Claude takes it in one turn
   # however many times the person pressed send.
+  defp hand_over(%{reader: %{steers: steers}} = state) when map_size(steers) > 0, do: state
+
   defp hand_over(state) do
     case Enum.sort(state.reader.pending) do
       [] ->
@@ -1693,7 +1777,7 @@ defmodule Loopyard.Agents.Server do
             })
           )
 
-        start(save(state, %{state.agent | session_id: nil}))
+        start(save(state, %{state.agent | session_id: nil, resume_at: nil}))
 
       why == "move" ->
         state |> record(note("exited", %{"why" => why, "status" => status})) |> switch_account()
@@ -1904,6 +1988,12 @@ defmodule Loopyard.Agents.Server do
       going: Reader.going(state.reader),
       proposals: proposals(state)
     }
+
+  defp expire_proposal(state, proc, ref) do
+    text = "Approval expired. Nothing was authorized. Ask again if still needed."
+    send_runner(state, {:proposed, proc, ref, {:error, text}})
+    state |> record(note("error", %{"text" => text})) |> publish(true)
+  end
 
   # What waits on the person, oldest first, for the screens.
   defp proposals(state) do

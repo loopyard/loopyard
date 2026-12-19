@@ -1106,8 +1106,9 @@ with a private text and tool stream. Reusing the child session for another
 turn creates a new task. The task page links to the child's question or
 approval in the main chat. Stop appears only while the adapter advertises
 cancellation for that child. ACP form questions accept text and string
-choices. Secret and unsupported forms are cancelled. Codex follow-ups stay
-in the durable queue while the parent is busy. Claude can accept steering
+choices. Secret and unsupported forms are cancelled. Codex follow-ups
+steer the current turn when the running bridge advertises support. Older
+bridges and turns that decline input use the durable queue. Claude can accept steering
 mid-turn and report background commands. Historical tasks remain readable
 after a switch. See `plans/inference-composition.md` for verification scope.
 

@@ -416,7 +416,7 @@ defmodule LoopyardWeb.AgentLive do
       model_now: view.model_now,
       effort_now: effort_now,
       going: view.going,
-      proposals: view[:proposals] || [],
+      proposals: Enum.map(view[:proposals] || [], &proposal_expiry/1),
       spent: view.spent,
       # A window left open says what its agent is doing in its tab.
       page_title: "#{view.agent.name} · #{view.status |> status_words() |> elem(0)}"
@@ -1618,6 +1618,11 @@ defmodule LoopyardWeb.AgentLive do
     end)
   end
 
+  defp proposal_expiry(%{expires_at: ms} = plan) when is_integer(ms),
+    do: Map.put(plan, :expiry, until(div(ms, 1000)))
+
+  defp proposal_expiry(plan), do: plan
+
   attr :proposals, :list, required: true
 
   # The message box becomes the decision bar while Claude waits on the
@@ -1646,6 +1651,7 @@ defmodule LoopyardWeb.AgentLive do
               <span class="font-semibold">
                 {if p.routine, do: "Agent asks", else: "Needs your approval"}
               </span>
+              <span :if={p[:expiry]}>· Expires {p.expiry}</span>
               <span :if={length(@proposals) > 1}>· 1 of {length(@proposals)}</span>
             </p>
             <p id={"proposal-title-" <> p.ref} class="pt-minor text-title font-semibold">{p.title}</p>
@@ -1803,9 +1809,9 @@ defmodule LoopyardWeb.AgentLive do
     Enum.map(steps, &max(min(&1, top) / top, 0.08))
   end
 
-  defp handoff?(ask), do: ask[:tool] == "SendMessage"
+  defp handoff?(ask), do: not is_nil(ask[:messaging])
 
-  defp ask_line(%{kind: :permission, tool: "SendMessage"} = ask),
+  defp ask_line(%{kind: :permission, messaging: module} = ask) when not is_nil(module),
     do: "#{ask.harness} wants to send a message to #{LoopyardWeb.Chat.handoff_to(ask)}"
 
   defp ask_line(%{kind: :permission} = ask),
@@ -1961,9 +1967,14 @@ defmodule LoopyardWeb.AgentLive do
       >
         <div class="flex items-center gap-near pb-minor">
           <p class={["placard min-w-0", quiet_class()]}>
-            {if next_turn, do: "Queued until this turn ends", else: "Queued"}
+            {cond do
+              item[:sending] -> "Sending to current turn…"
+              next_turn -> "Queued until this turn ends"
+              true -> "Queued"
+            end}
           </p>
           <button
+            :if={!item[:sending]}
             type="button"
             phx-click="unsend"
             phx-value-n={item.n}
@@ -1982,7 +1993,7 @@ defmodule LoopyardWeb.AgentLive do
       </.turn_card>
       <div
         :if={
-          @queued != [] and is_nil(@status[:moving]) and
+          @queued != [] and not Enum.any?(@queued, & &1[:sending]) and is_nil(@status[:moving]) and
             (not @working or @status[:steering] == true or
                (next_turn and @status[:online] == true and is_integer(@since)))
         }

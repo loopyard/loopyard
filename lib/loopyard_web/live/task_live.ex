@@ -265,8 +265,8 @@ defmodule LoopyardWeb.TaskLive do
       </:status>
       <.section
         :if={
-          is_nil(@token) and @head.task[:cancel] == true and going?(@head) and
-            :cancel_task in @session.features and @head.task[:incarnation] == @agent.incarnation
+          is_nil(@token) and
+            Loopyard.Inference.Tasks.stoppable?(@head.task, @session, @agent.incarnation)
         }
         gutter
       >

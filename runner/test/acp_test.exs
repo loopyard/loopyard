@@ -172,6 +172,48 @@ defmodule LoopyardRunner.AcpTest do
     assert new["params"]["configOptions"] == [%{"configId" => "model", "value" => "gpt-6.2-sol"}]
   end
 
+  test "forking uses the negotiated parent cursor and never resumes a discarded future" do
+    {t, [{:agent, init}]} = Translate.start(%{cwd: "/work", resume: "s", fork_at: "after:t1"})
+    assert get_in(init, ["params", "clientCapabilities", "session", "cursors"]) == %{}
+
+    reply = %{
+      "id" => 1,
+      "result" => %{"agentCapabilities" => %{"sessionCapabilities" => %{"fork" => %{}}}}
+    }
+
+    assert {_, [{:exit, 1, why}]} = Translate.from_agent(t, %{"id" => 1, "result" => %{}})
+    assert why =~ "No conversation found"
+    {t, [{:agent, fork}]} = Translate.from_agent(t, reply)
+
+    assert %{
+             "method" => "session/fork",
+             "params" => %{"sessionId" => "s", "cursorId" => "after:t1"}
+           } = fork
+
+    assert {_, [{:exit, 1, _}]} =
+             Translate.from_agent(t, %{"id" => 2, "result" => %{"sessionId" => "s"}})
+
+    {t, _} = Translate.from_agent(t, %{"id" => 2, "result" => %{"sessionId" => "forked"}})
+
+    {t, [{:agent, prompt}]} =
+      Translate.from_loopyard(t, %{"type" => "user", "message" => %{"content" => "go"}})
+
+    assert prompt["params"]["sessionId"] == "forked"
+
+    update = %{
+      "sessionUpdate" => "cursor_update",
+      "cursorId" => "after:t2",
+      "capabilities" => %{"fork" => %{}}
+    }
+
+    {t, []} = Translate.stream_update(t, update)
+
+    {_, out} =
+      Translate.from_agent(t, %{"id" => prompt["id"], "result" => %{"stopReason" => "end_turn"}})
+
+    assert [%{"type" => "result", "checkpoint" => "after:t2"}] = to_loopyard(out)
+  end
+
   test "a session to go on from is resumed, not started again" do
     {t, _} = Translate.start(%{cwd: "/work", resume: "s-1"})
     {_t, [{:agent, resume}]} = Translate.from_agent(t, hd(recorded()))
@@ -310,12 +352,17 @@ defmodule LoopyardRunner.AcpTest do
     {t, [{:agent, set}]} = request.(t, "c", %{"subtype" => "set_model", "model" => "gpt-6.2-sol"})
     assert set["method"] == "session/set_config_option"
     assert set["params"]["configId"] == "model"
+    assert t.config["reasoning_effort"] == "medium"
 
     {t, out} = Translate.from_agent(t, %{"jsonrpc" => "2.0", "id" => set["id"], "result" => %{}})
 
     assert [
              %{"response" => %{"request_id" => "c", "subtype" => "success"}},
-             %{"subtype" => "init", "model" => "gpt-6.2-sol"}
+             %{
+               "subtype" => "init",
+               "model" => "gpt-6.2-sol",
+               "capabilities" => %{"effort" => nil, "efforts" => []}
+             }
            ] = to_loopyard(out)
 
     usage =
@@ -360,6 +407,62 @@ defmodule LoopyardRunner.AcpTest do
       })
 
     assert [%{"type" => "result", "terminal_reason" => "aborted" <> _}] = to_loopyard(out)
+  end
+
+  test "recorded Codex v1 steering injects each follow-up and never starts a shadow prompt" do
+    {t, _, session, _} = started()
+    {t, out} = Translate.from_agent(t, session)
+    assert Enum.any?(to_loopyard(out), &(&1["capabilities"]["steering"] == true))
+    user = fn text -> %{"type" => "user", "message" => %{"content" => text}} end
+    {t, [{:agent, first}]} = Translate.from_loopyard(t, user.("start"))
+
+    t =
+      Enum.reduce([7, 8], t, fn n, t ->
+        {t, [{:agent, req}]} =
+          Translate.from_loopyard(t, Map.put(user.("Ajuste #{n} 🚦"), "steer_id", n))
+
+        assert req["method"] == "_session/steering"
+        assert req["params"]["sessionId"] == t.session
+        assert req["params"]["_meta"]["steering"]["idleBehavior"] == "promptRequired"
+        assert req["params"]["prompt"] == [%{"type" => "text", "text" => "Ajuste #{n} 🚦"}]
+
+        {t, [{:loopyard, %{"type" => "steer_response", "of" => ^n, "status" => "accepted"}}]} =
+          Translate.from_agent(t, %{"id" => req["id"], "result" => %{"outcome" => "injected"}})
+
+        assert {^t, []} = Translate.steering_timeout(t, req["id"])
+        t
+      end)
+
+    assert t.prompting == first["id"]
+
+    assert {_, [{:loopyard, %{"type" => "result", "queued_turn_count" => 0}}]} =
+             Translate.from_agent(t, %{
+               "id" => first["id"],
+               "result" => %{"stopReason" => "end_turn"}
+             })
+  end
+
+  test "refusals defer to the host and lost acknowledgments cannot duplicate input" do
+    {t, _, session, _} = started()
+    {t, _} = Translate.from_agent(t, session)
+    m = %{"type" => "user", "message" => %{"content" => "one"}}
+    follow = Map.put(m, "steer_id", 9)
+    assert {_, [{:loopyard, %{"status" => "deferred"}}]} = Translate.from_loopyard(t, follow)
+    {t, _} = Translate.from_loopyard(t, m)
+    {t, [{:agent, req}]} = Translate.from_loopyard(t, follow)
+
+    for response <- [
+          %{"result" => %{"outcome" => "promptRequired"}},
+          %{"error" => %{"code" => -32601}}
+        ] do
+      assert {_, [{:loopyard, %{"of" => 9, "status" => "deferred"}}]} =
+               Translate.from_agent(t, Map.put(response, "id", req["id"]))
+    end
+
+    assert {t, [{:loopyard, %{"status" => "unknown"}}]} = Translate.steering_timeout(t, req["id"])
+
+    assert {^t, []} =
+             Translate.from_agent(t, %{"id" => req["id"], "result" => %{"outcome" => "injected"}})
   end
 
   test "a message sent during a turn waits for it, and the turn says one is waiting" do

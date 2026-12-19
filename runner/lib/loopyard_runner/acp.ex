@@ -17,6 +17,7 @@ defmodule LoopyardRunner.Acp do
 
   @flags [
     resume: :string,
+    fork_at: :string,
     model: :string,
     effort: :string,
     mode: :string,
@@ -38,6 +39,13 @@ defmodule LoopyardRunner.Acp do
          {:ok, env} <- codex_home(opts) do
       # The folder is said: started through `mix runner`, this program runs
       # in the checkout, not where the agent works.
+      {mcp, env} =
+        if opts[:codex_account] do
+          LoopyardRunner.Acp.CodexApprovals.configure(mcp, env, System.get_env("CODEX_CONFIG"))
+        else
+          {mcp, env}
+        end
+
       cwd = opts[:cwd] || File.cwd!()
       opts = opts |> Map.new() |> Map.put(:mcp, mcp) |> Map.put(:cwd, cwd)
       run(exe, cmd_args, env, opts)
@@ -197,6 +205,9 @@ defmodule LoopyardRunner.Acp do
 
         loop(port, t, [])
 
+      {:steering_timeout, id} ->
+        loop(port, step(port, t, &Translate.steering_timeout(&1, id)), partial)
+
       {^port, {:exit_status, status}} ->
         status
 
@@ -223,6 +234,9 @@ defmodule LoopyardRunner.Acp do
         IO.write(:stdio, JSON.encode!(Map.put(result, "parent_tool_use_id", parent)) <> "\n")
 
       {:agent, m} ->
+        if m["method"] == "_session/steering",
+          do: Process.send_after(self(), {:steering_timeout, m["id"]}, 30_000)
+
         Port.command(port, JSON.encode!(m) <> "\n")
 
       {:exit, status, why} ->

@@ -1418,6 +1418,9 @@ defmodule LoopyardWeb.PagesTest do
 
   test "a hand-off can be sent to another agent than the one Claude named", %{conn: conn} = ctx do
     other = agent(ctx, %{"name" => "Design"})
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    incompatible = agent(ctx, %{"name" => "Other harness", "account_id" => codex.id})
     {agent, view, _html} = open_agent(conn, ctx, %{"name" => "Remote"})
 
     say(view, "handoff")
@@ -1433,6 +1436,10 @@ defmodule LoopyardWeb.PagesTest do
            )
 
     refute has_element?(view, "#to-menu-#{rid}", "Remote")
+    refute has_element?(view, "#to-menu-#{rid}", "Other harness")
+
+    assert {:error, _} =
+             Agents.readdress(agent.id, rid, Loopyard.Claude.session_name(incompatible))
 
     render_hook(view, "readdress", %{"id" => rid, "to" => Loopyard.Claude.session_name(other)})
     shows(view, "Send to Design")
@@ -2004,6 +2011,25 @@ defmodule LoopyardWeb.PagesTest do
     )
 
     eventually(fn -> not has_element?(view, "a[data-going]") end, "nothing going on any more")
+  end
+
+  test "Claude stops the selected local child without interrupting the parent",
+       %{conn: conn} = ctx do
+    {agent, view, _} = open_agent(conn, ctx, %{"name" => "Child"})
+    say(view, "sub please")
+    eventually(fn -> has_element?(view, "a[data-going]") end)
+    [%{tool: key}] = Loopyard.Agents.summary(agent.id).going
+    {:ok, task, _} = live(conn, "/agents/#{agent.id}/tasks/#{key}")
+    assert has_element?(task, "[phx-click=stop_task]")
+    {:ok, token} = Loopyard.Agents.watch_link(agent.id)
+    {:ok, viewer, _} = live(conn, "/watch/#{token}/tasks/#{key}")
+    refute has_element?(viewer, "[phx-click=stop_task]")
+    generation = Loopyard.Agents.summary(agent.id).session.token
+    task |> element("[phx-click=stop_task]") |> render_click()
+    eventually(fn -> render(task) =~ "Stopped" end)
+    refute has_element?(task, "[phx-click=stop_task]")
+    assert %{phase: :working, agents: 0} = Loopyard.Agents.summary(agent.id).status
+    assert {:error, _} = Loopyard.Agents.stop_task(agent.id, key, generation)
   end
 
   test "a sub-agent started in the middle of a turn is listed on a page already open",

@@ -64,7 +64,9 @@ defmodule Loopyard.Codex do
   def auth_json(key),
     do: Jason.encode!(%{"auth_mode" => "apikey", "OPENAI_API_KEY" => String.trim(key)})
 
-  defp resume(%Agent{session_id: id}) when is_binary(id) and id != "", do: ["--resume", id]
+  defp resume(%Agent{session_id: id} = agent) when is_binary(id) and id != "",
+    do: ["--resume", id] ++ opt("--fork-at", agent.resume_at)
+
   defp resume(_), do: []
 
   defp opt(_flag, value) when value in [nil, ""], do: []
