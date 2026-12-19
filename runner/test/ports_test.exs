@@ -328,7 +328,11 @@ defmodule LoopyardRunner.PortsTest do
     # Unanswered, it is said again after the next hello.
     assert [{:propose, ^agent, ^ref, %{"action" => "rename"}}] = Ports.proposals()
 
-    # The person answers; the mothership says so.
+    # Observe the lookup while the proposal is still pending. If both
+    # responses are released together their wire order is unspecified.
+    {_, io} = session
+    assert wait_for(fn -> elem(StringIO.contents(io), 1) != "" end)
+
     Ports.proposed(agent, ref, {:ok, "Done: Name Bugs to Design."})
     [listed, done] = replies(session)
 

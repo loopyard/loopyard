@@ -52,16 +52,27 @@ defmodule LoopyardRunner.OS do
   @doc false
   def branch(:unavailable, _, _), do: :unavailable
 
-  def branch({live, children}, root, known) do
-    if root > 1 and MapSet.member?(live, root) do
-      retained = Enum.filter(known, &MapSet.member?(live, &1))
-      {:running, Enum.uniq(walk([root], children, []) ++ retained)}
-    else
-      :gone
-    end
+  def branch({live, _} = snapshot, root, known) do
+    if root > 1 and MapSet.member?(live, root),
+      do: {:running, remaining(snapshot, root, known)},
+      else: :gone
   end
 
+  # On exit, children may already have been reparented. Keep those we saw
+  # while the root was alive, but take only one fresh system-wide listing.
+  @doc false
+  def remaining(:unavailable, _root, _known), do: []
+
+  def remaining({live, children}, root, known) when root > 1 and is_integer(root) do
+    retained = Enum.filter(known, &(&1 > 1 and MapSet.member?(live, &1)))
+    Enum.uniq(walk([root], children, []) ++ retained)
+  end
+
+  def remaining(_, _, _), do: []
+
   @doc "Which of `pids` are still running."
+  def alive([]), do: []
+
   def alive(pids) do
     live = MapSet.new(table(), fn {pid, _} -> pid end)
     Enum.filter(pids, &(&1 > 1 and MapSet.member?(live, &1)))

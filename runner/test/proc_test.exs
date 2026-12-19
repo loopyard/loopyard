@@ -159,6 +159,16 @@ defmodule LoopyardRunner.ProcTest do
     refute_received :listed
   end
 
+  test "one exit snapshot keeps reparented children, discards gone pids and skips unrelated work" do
+    # The root exited before the last sample. 14 was seen earlier, before
+    # it was reparented. 19 belongs to another agent.
+    snapshot = {MapSet.new([1, 12, 13, 14, 19]), %{1 => [14, 19], 11 => [12], 12 => [13]}}
+    assert OS.remaining(snapshot, 11, [12, 14, 15]) == [13, 12, 14]
+    assert OS.remaining(:unavailable, 11, [14]) == []
+    assert OS.remaining(snapshot, 1, [14]) == []
+    assert OS.branch(snapshot, 11, [14]) == :gone
+  end
+
   test "carries input in and numbered lines out", ctx do
     {id, {:started, id, os_pid}} = start(ctx, "/bin/cat", [])
     assert os_pid > 1

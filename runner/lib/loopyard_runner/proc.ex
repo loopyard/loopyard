@@ -394,7 +394,7 @@ defmodule LoopyardRunner.Proc do
   @impl true
   def terminate(_reason, %{exited: false} = state) do
     # The runner itself is going down: don't leave the tree behind.
-    OS.signal("KILL", OS.alive([state.os_pid | OS.descendants(state.os_pid) ++ state.tree]))
+    OS.signal("KILL", OS.remaining(OS.tree_snapshot(), state.os_pid, [state.os_pid | state.tree]))
     :ok
   end
 
@@ -405,8 +405,7 @@ defmodule LoopyardRunner.Proc do
   # exit becomes the last numbered item.
   defp finish(state, status) do
     Registry.update_value(LoopyardRunner.Registry, state.id, fn _ -> :ended end)
-    leftovers = Enum.uniq(OS.descendants(state.os_pid) ++ state.tree)
-    OS.signal("KILL", OS.alive(leftovers))
+    OS.signal("KILL", OS.remaining(OS.tree_snapshot(), state.os_pid, state.tree))
 
     state = emit(state, {:exit, status, stderr_tail(state.stderr)})
     File.rm(state.stderr)
