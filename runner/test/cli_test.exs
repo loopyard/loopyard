@@ -102,4 +102,51 @@ defmodule LoopyardRunner.CLITest do
     assert {:error, text} = CLI.start(url ++ ["--token-file", empty])
     assert text =~ "is empty"
   end
+
+  test "the machine link is an address and a port, and a join code needs it" do
+    url = ~w(--url https://10.0.0.5:4040) ++ @path
+    assert {:ok, opts} = CLI.parse(url ++ ~w(--link 10.0.0.5:4042))
+    assert opts[:link] == {"10.0.0.5", 4042}
+    assert {:ok, opts} = CLI.parse(url ++ ~w(--link [fe80::1]:4042))
+    assert opts[:link] == {"fe80::1", 4042}
+    assert {:error, text} = CLI.parse(url ++ ~w(--link 10.0.0.5))
+    assert text =~ "HOST:PORT"
+    assert {:error, text} = CLI.parse(url ++ ~w(--link 10.0.0.5:99999))
+    assert text =~ "HOST:PORT"
+    assert {:error, text} = CLI.parse(url ++ ~w(--join abc))
+    assert text =~ "--link"
+  end
+
+  test "on the machine link a runner is its key: none yet says to join, and none is asked for" do
+    dir = Path.join(System.tmp_dir!(), "runner-link-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf(dir) end)
+    pin = "sha256//" <> Base.encode64(:crypto.strong_rand_bytes(32))
+
+    args =
+      ~w(--url https://10.0.0.5:4040 --link 10.0.0.5:4042 --home #{dir} --key #{pin}) ++ @path
+
+    assert {:error, text} = CLI.prepare(args)
+    assert text =~ "has not joined"
+
+    # Without the server's key there is nothing to hold the link to.
+    no_key = Path.join(dir, "no-key")
+    args = ~w(--url https://10.0.0.5:4040 --link 10.0.0.5:4042 --home #{no_key}) ++ @path
+    assert {:error, text} = CLI.prepare(args)
+    assert text =~ "--key"
+  end
+
+  test "a machine's key is made once, kept owner-only, and read back the same" do
+    dir = Path.join(System.tmp_dir!(), "runner-mkey-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf(dir) end)
+    Application.put_env(:loopyard_runner, :state_dir, dir)
+    on_exit(fn -> Application.delete_env(:loopyard_runner, :state_dir) end)
+
+    refute LoopyardRunner.MachineKey.exists?()
+    key = LoopyardRunner.MachineKey.ensure()
+    assert LoopyardRunner.MachineKey.exists?()
+    assert File.stat!(LoopyardRunner.MachineKey.file()).mode |> Bitwise.band(0o077) == 0
+    assert {:ok, ^key} = LoopyardRunner.MachineKey.read()
+    assert LoopyardRunner.MachineKey.ensure() == key
+    assert {:ok, _} = Loopyard.Pin.parse(LoopyardRunner.MachineKey.pin(key))
+  end
 end

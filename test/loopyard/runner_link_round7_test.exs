@@ -161,7 +161,7 @@ defmodule Loopyard.RunnerLinkRound7Test do
     start_supervised!({LoopyardRunner.Link, ctx.link})
     eventually(fn -> Machines.attached?(ctx.machine.id) end, "the first runner attached")
 
-    watch({Machines, :attach, 4})
+    watch({Machines, :attach, 5})
 
     start_supervised!(
       Supervisor.child_spec({LoopyardRunner.Link, [{:name, :second_runner} | ctx.link]},

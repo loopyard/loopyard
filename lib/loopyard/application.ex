@@ -5,6 +5,7 @@ defmodule Loopyard.Application do
   of the short commands that say something and end.
   """
   use Application
+  require Logger
 
   alias Loopyard.{CLI, Links, People}
   alias LoopyardRunner.Single
@@ -29,12 +30,12 @@ defmodule Loopyard.Application do
 
       {:runner_install, args} ->
         with exe when is_binary(exe) <- CLI.exe() || {:error, :checkout},
-             {:ok, opts, pin, _token} <- LoopyardRunner.CLI.prepare(args),
+             {:ok, opts, pin, _credential} <- LoopyardRunner.CLI.prepare(args),
              home = LoopyardRunner.state_dir(),
-             {:ok, host} = :inet.gethostname(),
              flags =
-               ["--url", opts[:url], "--name", opts[:name] || to_string(host), "--home", home] ++
+               ["--url", opts[:url], "--name", LoopyardRunner.CLI.name(opts), "--home", home] ++
                  if(pin, do: ["--key", pin], else: []) ++
+                 link_flag(opts[:link]) ++
                  Enum.flat_map(opts[:path], &["--path", &1]),
              :ok <- Loopyard.Login.install_runner(exe, flags, Path.join(home, "runner.log")) do
           say("""
@@ -306,7 +307,7 @@ defmodule Loopyard.Application do
            child_spec: Loopyard.ImageDelivery, name: Loopyard.ImageDelivery, partitions: 2},
           LoopyardWeb.Presence,
           LoopyardWeb.Endpoint
-        ] ++ guide(ip, port) ++ remote(opts) ++ local_runner()
+        ] ++ guide(ip, port) ++ machine_link(ip, port) ++ remote(opts) ++ local_runner()
 
       # rest_for_one: the endpoint (and with it every runner's socket) comes up
       # only after the things a runner's first message needs.
@@ -375,6 +376,25 @@ defmodule Loopyard.Application do
     else
       _ ->
         Application.delete_env(:loopyard, :guide_port)
+        []
+    end
+  end
+
+  # Where runners on other machines link (`Loopyard.RunnerLink`): TLS with
+  # this server's key, at the address it listens at, two ports up. Held like
+  # the main port. A server whose link port is taken still starts, says so,
+  # and its Add a machine page has no line to give.
+  defp machine_link(ip, port) do
+    link = Loopyard.RunnerLink.network_port(port)
+
+    with :ok <- free(ip, link),
+         :ok <- Loopyard.PortLock.hold(link, ip) do
+      Application.put_env(:loopyard, :link_port, link)
+      [{Loopyard.RunnerLink, {:network, ip, link}}]
+    else
+      {:error, text} ->
+        Logger.warning("machine link: not listening, so no other machine can join: #{text}")
+        Application.delete_env(:loopyard, :link_port)
         []
     end
   end
@@ -724,6 +744,14 @@ defmodule Loopyard.Application do
       do: [Loopyard.RunnerLink, Loopyard.LocalRunner],
       else: []
   end
+
+  defp link_flag({host, port}),
+    do: [
+      "--link",
+      if(String.contains?(host, ":"), do: "[#{host}]:#{port}", else: "#{host}:#{port}")
+    ]
+
+  defp link_flag(nil), do: []
 
   @impl true
   def config_change(changed, _new, removed) do

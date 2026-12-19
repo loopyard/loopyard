@@ -35,7 +35,7 @@ defmodule LoopyardWeb.HostsTest do
   end
 
   test "a page that gave its own name this machine's address is given nothing" do
-    for path <- ["/", "/inference", "/install.sh", "/assets/app.js", "/hello"] do
+    for path <- ["/", "/inference", "/machines/join/x", "/assets/app.js", "/hello"] do
       conn = build_conn() |> Map.put(:host, "rebound.evil.example") |> get(path)
       assert conn.status == 403, path
       assert conn.resp_body =~ "http://localhost"
@@ -46,15 +46,17 @@ defmodule LoopyardWeb.HostsTest do
   end
 
   test "under its own names it answers as before" do
-    assert build_conn() |> Map.put(:host, "localhost") |> get("/install.sh") |> Map.get(:status) ==
-             200
+    code = Loopyard.Machines.invite()
 
-    assert build_conn() |> Map.put(:host, "127.0.0.1") |> get("/install.sh") |> Map.get(:status) ==
-             200
+    for host <- ["localhost", "127.0.0.1"] do
+      conn = build_conn() |> Map.put(:host, host) |> get("/machines/join/#{code}")
+      assert conn.status == 200, host
+    end
   end
 
   test "over TLS the name is not looked at: the certificate is what a browser checks there" do
-    conn = get(build_conn(), "https://studio.tail1234.ts.net/install.sh")
+    code = Loopyard.Machines.invite()
+    conn = get(build_conn(), "https://studio.tail1234.ts.net/machines/join/#{code}")
     assert conn.scheme == :https
 
     assert conn.status == 200

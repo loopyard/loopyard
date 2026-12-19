@@ -109,6 +109,36 @@ defmodule LoopyardRunner.OS do
   end
 
   @doc """
+  This machine's own IPv4 address on the network that reaches `host` (an
+  address or a name): the one of its addresses in the same subnet, or nil
+  when none is (a route through a gateway, a name that does not resolve).
+  The server's page says it as where a machine linked from.
+  """
+  def address_towards(host) when is_binary(host) do
+    with {:ok, {a, b, c, d}} <- :inet.getaddr(String.to_charlist(host), :inet),
+         {:ok, interfaces} <- :inet.getifaddrs() do
+      target = <<a, b, c, d>>
+
+      Enum.find_value(interfaces, fn {_name, opts} ->
+        addrs = for {:addr, {_, _, _, _} = ip} <- opts, do: ip
+        masks = for {:netmask, {_, _, _, _} = mask} <- opts, do: mask
+
+        Enum.zip(addrs, masks)
+        |> Enum.find_value(fn {{w, x, y, z} = ip, {m1, m2, m3, m4}} ->
+          <<mine::32>> = <<w, x, y, z>>
+          <<theirs::32>> = target
+          <<mask::32>> = <<m1, m2, m3, m4>>
+
+          if Bitwise.band(mine, mask) == Bitwise.band(theirs, mask),
+            do: ip |> :inet.ntoa() |> to_string()
+        end)
+      end)
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
   What the machine is, as its maker names it, for its page: `model` (`Mac
   Studio`), `chip` (`Apple M1 Max`), `performance_cores` and
   `efficiency_cores` where the chip has both, `system` (`macOS 27.2`) and

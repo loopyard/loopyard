@@ -1,26 +1,49 @@
 defmodule Loopyard.RunnerLink do
   @moduledoc """
-  The runner on this machine, linked through a Unix socket with Tether
-  (`Loopyard.Wire.Shapes`), instead of the WebSocket remote runners use.
+  Runners linked with Tether (`Loopyard.Wire.Shapes`): two listeners, one
+  handler, and one way on from there (`Machines.attach/5`, `deliver/2`), so
+  nothing above the link knows which one a runner came over.
 
-  The socket file is in a folder of the home only its owner can open, so
-  the operating system is what keeps other users out; the runner also
-  proves it holds this machine's join token (Tether's `secret:`) without
-  sending it. Nothing is encrypted: nothing leaves the machine.
+    * **The socket file**, for the runner on this machine. It is in a folder
+      of the home only its owner can open, so the operating system keeps
+      other users out; the runner also proves it holds this machine's join
+      token (Tether's `secret:`) without sending it. Nothing is encrypted:
+      nothing leaves the machine.
+    * **The machine link**, for runners on other machines: TLS 1.3 on the
+      server's port plus two (`network_port/1`; the plain-http guide has plus one),
+      at the address the server listens at (`--lan` or `--bind`). Each end
+      is known by its key, as SSH hosts are. The server shows its own
+      certificate (`Loopyard.ServerKey`); the runner checks the key in it
+      against the pin it joined with before it says anything. The runner
+      shows the certificate of its machine's own key, made on that machine
+      when it joined (`LoopyardRunner.MachineKey`); TLS proves it holds the
+      key, and `authenticate:` looks the key's pin up among the machines
+      (`Machines.by_key/1`). Nothing secret crosses, and nothing secret is
+      in a hello, so nothing Tether keeps or reports about a connection
+      holds one.
 
-  What arrives is the same `Loopyard.Wire` term the WebSocket carries, and
-  goes to the same place (`deliver/2`). This module is the listener's
-  handler: a clause for each message a runner sends, its guards the shape
-  of each field (`Loopyard.Wire.Shapes`); a message none matches is not
-  understood, and dropped. Only the local machine is reached
-  this way; a runner elsewhere still dials `/runner/websocket`.
+  Why keys and not Tether's other ways: a `secret:` is one shared identity
+  (any machine holding it could pass for another, or for the server), and
+  `identity:` (`Tether.Authority`) would make a second root of trust beside
+  the server's key, with server certificates to renew every 30 days, and
+  takes `socket:` away, so the runner could not hold the server to the pin
+  it was given. Both ends' checks are pins Tether cannot see, so both are
+  started `anyone: true`, which says exactly that.
+
+  A runner through the relay still dials the WebSocket
+  (`LoopyardWeb.RunnerSocket`) until relayed machine links are built
+  (phase 2).
+
+  This module is the listeners' handler: a clause for each message a runner
+  sends, its guards the shape of each field (`Loopyard.Wire.Shapes`); a
+  message none matches is not understood, and dropped.
   """
   @behaviour Tether.Handler
 
   import Loopyard.Wire.Shapes
   require Logger
 
-  alias Loopyard.{Agents, Machines, Wire}
+  alias Loopyard.{Agents, Machine, Machines, ServerKey, Wire}
   alias Loopyard.Wire.Shapes
 
   # The system caps a socket file's whole path at about a hundred bytes.
@@ -29,7 +52,29 @@ defmodule Loopyard.RunnerLink do
   @doc "Where the socket is."
   def path, do: Loopyard.path(["link", "runner.sock"])
 
-  def child_spec(_opts),
+  @doc """
+  The machine link's port for a server on `web_port`: two above it, as the
+  guide is one above (`Loopyard.Application`). Derived rather than another
+  setting, so a server is one number to remember and to open on a firewall
+  with its neighbours; the join line carries it to the runner.
+  """
+  def network_port(web_port), do: web_port + 2
+
+  @doc "Where the machine link is listening on this server: its port, or nil."
+  def link_port, do: Application.get_env(:loopyard, :link_port)
+
+  @doc """
+  `{Loopyard.RunnerLink, {:network, ip, port}}` is the machine link;
+  `Loopyard.RunnerLink` alone is the socket file.
+  """
+  def child_spec({:network, ip, port}),
+    do: %{
+      id: __MODULE__.Network,
+      start: {__MODULE__, :start_network, [ip, port]},
+      type: :supervisor
+    }
+
+  def child_spec(_local),
     do: %{id: __MODULE__, start: {__MODULE__, :start_link, []}, type: :supervisor}
 
   def start_link do
@@ -53,22 +98,81 @@ defmodule Loopyard.RunnerLink do
     File.chmod!(dir, 0o700)
 
     Tether.Listener.start_link(
-      transport: :local,
-      path: path(),
-      protocol: Shapes.protocol(),
-      versions: Shapes.versions(),
-      handler: __MODULE__,
-      secret: Machines.local_token(),
-      authenticate: fn hello -> let_in(hello, machine.id) end,
-      max_frame_bytes: Shapes.max_frame_bytes(),
-      max_casts: 50_000,
-      max_peers: 4
+      [
+        transport: :local,
+        path: path(),
+        secret: Machines.local_token(),
+        authenticate: fn hello -> let_in(hello, machine.id, :local) end,
+        max_peers: 4
+      ] ++ shared()
     )
     |> tap(fn
       {:ok, pid} -> Process.register(pid, __MODULE__.Listener)
       _ -> :ok
     end)
   end
+
+  @doc "The machine link: Tether over TLS at `ip` and `port`, for runners on other machines."
+  def start_network(ip, port) do
+    :ok = ServerKey.ensure!()
+
+    Tether.Listener.start_link(
+      [
+        transport: :tls,
+        ip: ip,
+        port: port,
+        socket: [
+          certfile: ServerKey.certfile(),
+          keyfile: ServerKey.keyfile(),
+          # Every runner shows a certificate, or is refused in the TLS
+          # handshake. TLS takes any (`any_key/3`) and proves the runner
+          # holds its key; `authenticate:` says whose it is. `:ssl` asks for
+          # a list of authorities to ask for a certificate at all; this one
+          # trusts none.
+          verify: :verify_peer,
+          fail_if_no_peer_cert: true,
+          cacerts: [],
+          verify_fun: {&__MODULE__.any_key/3, nil}
+        ],
+        # The pins are checked where Tether cannot see them: see the moduledoc.
+        anyone: true,
+        authenticate: fn hello, identity -> by_key(hello, identity) end,
+        max_peers_per_address: 16
+      ] ++ shared()
+    )
+    |> tap(fn
+      {:ok, pid} -> Process.register(pid, __MODULE__.Network)
+      _ -> :ok
+    end)
+  end
+
+  defp shared do
+    [
+      protocol: Shapes.protocol(),
+      versions: Shapes.versions(),
+      handler: __MODULE__,
+      max_frame_bytes: Shapes.max_frame_bytes(),
+      max_casts: 50_000
+    ]
+  end
+
+  @doc false
+  # The TLS check of a runner's certificate: taken whoever signed it, since
+  # nobody did. The handshake still proves the runner holds the key in it,
+  # and `by_key/2` decides whether that key is a machine's.
+  def any_key(_certificate, _event, state), do: {:valid, state}
+
+  # A runner on the machine link is the machine whose key it proved it holds.
+  defp by_key(hello, %{certificate: certificate}) when is_binary(certificate) do
+    case Machines.by_key(Loopyard.Pin.of_cert(certificate)) do
+      %Machine{id: id, local: false} -> let_in(hello, id, :direct)
+      _ -> {:error, :unknown_machine}
+    end
+  rescue
+    _ -> {:error, :unknown_machine}
+  end
+
+  defp by_key(_hello, _identity), do: {:error, :unknown_machine}
 
   # Who may take the seat. A run (one start of a runner, `run:` in its
   # hello) turned away as outdated is not let in again: it would be told
@@ -77,14 +181,14 @@ defmodule Loopyard.RunnerLink do
   # an empty seat, or to one its own run holds (its own stale connection).
   # The hello is the client's word, so it is checked first: a machine, and
   # perhaps a run and `rejoin`, nothing else (`Loopyard.Wire.Shapes.hello?/1`).
-  defp let_in(hello, id) do
+  defp let_in(hello, id, via) do
     run = hello[:run]
 
     cond do
       not Shapes.hello?(hello) -> {:error, :bad_hello}
       turned_away?(run) -> {:error, :turned_away}
       hello[:rejoin] == true and taken?(id) and run != seated(id) -> {:error, :taken}
-      true -> {:ok, id, %{machine: id, run: run}}
+      true -> {:ok, id, %{machine: id, run: run, via: via}}
     end
   end
 
@@ -112,10 +216,10 @@ defmodule Loopyard.RunnerLink do
   def forget_turned_away, do: :persistent_term.erase({__MODULE__, :turned_away})
 
   defp taken?(id) do
-    case listener() do
+    Enum.any?([listener(), network()], fn
       nil -> false
       listener -> Tether.Listener.whereis(listener, id) != nil
-    end
+    end)
   catch
     :exit, _ -> false
   end
@@ -123,8 +227,11 @@ defmodule Loopyard.RunnerLink do
   @doc "Whether the local runner can reach this server through the socket."
   def listening?, do: listener() != nil
 
-  @doc "The listener, for `Tether.peers/1` and `Tether.info/1`."
+  @doc "The socket file's listener, for `Tether.peers/1` and `Tether.info/1`."
   def listener, do: Process.whereis(__MODULE__.Listener)
+
+  @doc "The machine link's listener, or nil when it is not listening."
+  def network, do: Process.whereis(__MODULE__.Network)
 
   # --- what a runner sends (`Tether.Handler`) ---
 
@@ -194,10 +301,11 @@ defmodule Loopyard.RunnerLink do
       seat(machine, peer.assigns[:run])
       # The machine sends to its runner through a process of its own, which
       # goes when the connection does: then the machine is detached.
-      Machines.attach(machine, bridge(peer.pid), facts, procs)
+      Machines.attach(machine, bridge(peer.pid), facts, procs, peer.assigns.via)
     else
-      # A runner from another version, as over the WebSocket: the one this
-      # server started is replaced at once, and the Machines page says why.
+      # A runner from another version: the one this server started is
+      # replaced at once, one elsewhere fetches this server's build
+      # (`LoopyardRunner.Update`), and the Machines page says why.
       # A runner whose messages changed shape without the Wire version
       # moving speaks another `Loopyard.Wire.Shapes.versions/0`, and
       # Tether refuses it before it gets here.

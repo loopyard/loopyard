@@ -795,13 +795,45 @@ defmodule LoopyardWeb.PagesTest do
     assert {:ok, ^token} = Accounts.token(account.id)
   end
 
-  test "another machine joins with one line: the script is served, and the build if there is one",
-       %{conn: conn} do
-    script = conn |> get("/install.sh") |> response(200)
+  test "another machine joins with one line: the script for its code, and the build", %{
+    conn: conn
+  } do
+    code = Machines.invite()
+    script = conn |> get("https://www.example.com:4040/machines/join/#{code}") |> response(200)
     assert script =~ "uname -s"
-    assert script =~ "/download/loopyard-$os-$arch"
-    assert script =~ "runner start --url"
-    refute script =~ "token="
+    assert script =~ "url='https://www.example.com:4040'"
+    assert script =~ "key='#{Loopyard.ServerKey.pin()}'"
+    assert script =~ "link='www.example.com:#{Loopyard.RunnerLink.link_port()}'"
+    assert script =~ "code='#{code}'"
+    assert script =~ "set -eu"
+    assert script =~ "scutil --get ComputerName"
+    assert script =~ ~s(--path "$HOME")
+    assert script =~ ~s(runner install --url "$url" --key "$key" --link "$link")
+    assert script =~ "LOOPYARD_RUNNER_FOREGROUND"
+    # Every fetch in it is held to the key.
+    assert length(Regex.scan(~r/curl /, script)) ==
+             length(Regex.scan(~r/curl -fsSLk --pinnedpubkey "\$key"/, script))
+
+    # It reads as a script to sh and to bash.
+    file = Path.join(System.tmp_dir!(), "join-#{System.unique_integer([:positive])}.sh")
+    File.write!(file, script)
+    on_exit(fn -> File.rm(file) end)
+    assert {_, 0} = System.cmd("sh", ["-n", file], stderr_to_stdout: true)
+    assert {_, 0} = System.cmd("bash", ["-n", file], stderr_to_stdout: true)
+
+    # Fetching it does not spend the code: a preview of the link costs nothing.
+    assert conn |> get("https://www.example.com:4040/machines/join/#{code}") |> response(200)
+
+    # A code nobody made, one run out, and one of another kind are not lines.
+    assert conn |> get("https://www.example.com:4040/machines/join/nosuchcode") |> response(404)
+    old = Loopyard.Links.mint("machine", %{}, -1)
+    assert conn |> get("https://www.example.com:4040/machines/join/#{old}") |> response(404)
+
+    # Over plain http, or through the relay, the script says why and stops.
+    refused = conn |> get("/machines/join/#{code}") |> response(200)
+    assert refused =~ "https"
+    assert refused =~ "exit 1"
+    refute refused =~ code
 
     assert conn |> get("/download/loopyard-plan9-arm64") |> response(404)
     assert conn |> get("/download/..%2F..%2Fpassword") |> response(404)
@@ -1682,43 +1714,61 @@ defmodule LoopyardWeb.PagesTest do
     assert {:error, {:live_redirect, %{to: "/"}}} = live(conn, "/agents/..%2F..")
   end
 
-  test "a new machine is given a join line that works once", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/machines/new")
-    name = "box-#{System.unique_integer([:positive])}"
-    box = view |> element("#add-machine input[name=name]") |> render()
-    html = view |> form("#add-machine", %{name: name}) |> render_submit()
-    # The address the page was opened at is the one the runner is told to dial.
-    # The token is shown beside the command, never as part of it.
-    # The line ends in a code that works once, in place of a token to paste.
+  test "Add a machine: one tap makes a line, and the machine shows by itself when it joins", %{
+    conn: conn
+  } do
+    {:ok, view, html} = live(get(conn, "https://www.example.com:4040/machines/new"))
+    # Nothing to fill in: the machine names itself.
+    refute html =~ ~s(name="name")
+    refute has_element?(view, "#join-line")
+
+    html = view |> element("#make-join-line") |> render_click()
+
+    # The address the page was opened at, held to this server's key.
+    pin = Regex.escape(Loopyard.ServerKey.pin())
+
     assert [_, code] =
              Regex.run(
-               ~r"curl -fsSL http://www.example.com/install.sh \| sh -s -- #{name} ([\w-]{40,})",
+               ~r"curl -fsSLk --pinnedpubkey &#39;#{pin}&#39; https://www.example.com:4040/machines/join/([\w-]{40,}) \| bash",
                html
              )
 
-    refute html =~ ~s(id="join-token")
-    machine = Enum.find(Loopyard.Machines.list(), &(&1.machine.name == name)).machine
+    assert has_element?(view, "#join-line + button[data-copy-text]")
+    assert html =~ "works once, for an hour"
 
-    # A runner trades the code for the machine's token, once.
-    joined = post(build_conn(), "/runner/join", %{"code" => code})
-    token = response(joined, 200)
-    assert {:ok, %{id: id}} = Loopyard.Machines.authenticate(token)
-    assert id == machine.id
-    assert post(build_conn(), "/runner/join", %{"code" => code}).status == 404
-    # The box is replaced, so the name does not sit there to be added twice.
-    refute view |> element("#add-machine input[name=name]") |> render() == box
-
+    # The runner joins with the code, its machine's name and its key.
+    name = "Mac mini #{System.unique_integer([:positive])}"
+    certificate = Base.encode64(machine_key().certificate)
+    params = %{"name" => name, "certificate" => certificate}
+    assert post(build_conn(), "/machines/join/#{code}", params) |> response(200) =~ name
     machine = Enum.find(Machines.list(), &(&1.machine.name == name)).machine
     on_exit(fn -> Machines.remove(machine.id) end)
 
-    {:ok, _view, html} = live(conn, "/machines")
+    # The page says so by itself, and leads to it.
+    eventually(fn -> has_element?(view, "#open-joined") end, "the page saying it joined")
+    assert render(view) =~ "#{name} joined"
+
+    # The code is spent: the line and the join both stop working.
+    assert get(build_conn(), "https://www.example.com:4040/machines/join/#{code}").status == 404
+    assert post(build_conn(), "/machines/join/#{code}", params).status == 404
+
+    {:ok, list, html} = live(conn, "/machines")
     assert html =~ name
-    refute html =~ "join-token"
+
+    # Linked, it says how.
+    :ok = Machines.attach(machine.id, self(), %{"address" => "10.0.1.31"}, [], :direct)
+    eventually(fn -> render(list) =~ "Direct, from 10.0.1.31" end, "the list saying how")
+
+    # It can be renamed on its page.
+    {:ok, page, _html} = live(conn, "/machines/#{machine.id}")
+    page |> form("#rename-machine", %{name: "Studio B"}) |> render_submit()
+    assert Machines.get(machine.id).name == "Studio B"
 
     # A runner that came with another version's words is said to need updating.
-    refute html =~ "Needs updating"
-    # Listening first: the cast may be handled before a later subscribe.
     Machines.subscribe()
+    # The stand-in runner (this test) is let go first: only one that is not
+    # attached is shown as needing it.
+    GenServer.call(Machines, {:drop, machine.id})
     Machines.turned_away(machine.id, 1)
     assert_receive {:machines, :changed}, 1_000
     eventually(fn -> Enum.find(Machines.list(), &(&1.machine.id == machine.id)).outdated end)
@@ -1726,11 +1776,17 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "Needs updating"
   end
 
+  test "Add a machine through the relay or on loopback says where a line can be had", %{
+    conn: conn
+  } do
+    # Opened on this machine with no network address, there is nowhere to join.
+    {:ok, view, html} = live(conn, "/machines/new")
+    assert html =~ "listening on this computer only"
+    refute has_element?(view, "#make-join-line")
+  end
+
   test "a Mac that may not look at its screen says which app to allow", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/machines/new")
-    name = "mac-#{System.unique_integer([:positive])}"
-    view |> form("#add-machine", %{name: name}) |> render_submit()
-    machine = Enum.find(Machines.list(), &(&1.machine.name == name)).machine
+    {machine, _link} = joined("mac-#{System.unique_integer([:positive])}")
     on_exit(fn -> Machines.remove(machine.id) end)
 
     row = fn ->
@@ -1738,11 +1794,11 @@ defmodule LoopyardWeb.PagesTest do
       html
     end
 
-    Machines.attach(machine.id, self(), %{"screen_capture" => true}, [])
+    Machines.attach(machine.id, self(), %{"screen_capture" => true}, [], :direct)
     refute row.() =~ "Screen Recording"
 
     facts = %{"screen_capture" => false, "screen_capture_app" => "Terminal"}
-    Machines.attach(machine.id, self(), facts, [])
+    Machines.attach(machine.id, self(), facts, [], :direct)
     assert row.() =~ "allow Terminal under System Settings"
     # It is about the Mac's own screen only, and says what works without it.
     assert row.() =~ "headless browser"

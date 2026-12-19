@@ -1,45 +1,78 @@
 defmodule LoopyardWeb.InstallController do
   @moduledoc """
-  Putting Loopyard on another machine with one line: a script that works out
-  what the machine is, fetches the matching program from this mothership and
-  starts its runner, which dials back here.
+  Adding a machine with one line, and the program it fetches.
 
-  Neither holds a secret, so both are served to anyone, signed in or not: the script
-  is the same for everyone and the program is the public one. The join token
-  is not in either; the runner asks for it on the machine.
+  The Add a machine page gives one line to run on the new machine
+  (`line/2`):
 
-  Fetched over this server's own TLS, the script carries the server's key
-  (`Loopyard.ServerKey.pin/0`): it fetches the program pinned to that key and
-  starts the runner with it, so from the first byte the new machine talks
-  only to this server. The join command on the Machines page fetches the
-  script pinned the same way.
+      curl -fsSLk --pinnedpubkey 'sha256//…' https://ADDRESS:4040/machines/join/CODE | bash
+
+  `GET /machines/join/:code` is the script for that code: it works out what
+  the machine is, fetches the matching program from here, installs it, and
+  starts the runner so it is kept going, joining with the code. The code
+  works once, for an hour (`Loopyard.Machines.invite/1`); fetching the
+  script does not spend it, so a preview of the link costs nothing. The
+  runner spends it: `POST /machines/join/:code` with the machine's name and
+  the certificate of the key it made for itself (`Loopyard.Machines.join/3`).
+  After that the script is gone too.
+
+  Neither carries a secret. The script holds the code, the server's
+  address and its key; the program is the public one. Every fetch, the
+  line's own included, is held to the server's key with curl's
+  `--pinnedpubkey` (`-k` only because nobody signed the certificate; the
+  key is still checked), so from the first byte the new machine talks only
+  to this server.
   """
   use LoopyardWeb, :controller
 
+  alias Loopyard.Machines
+
   @builds ~w(loopyard-macos-arm64 loopyard-macos-x86_64 loopyard-linux-arm64 loopyard-linux-x86_64)
 
-  def script(conn, _params) do
-    conn
-    |> put_resp_content_type("text/x-shellscript")
-    |> send_resp(200, script_for(origin(conn), pin(conn)))
+  @doc """
+  The line to run on a machine to join it with `code`, fetched from
+  `origin` (an https address of this server). Single-quoted, so a shell
+  takes the key as it is.
+  """
+  def line(origin, code) do
+    "curl -fsSLk --pinnedpubkey #{quote_sh(Loopyard.ServerKey.pin())} #{origin}/machines/join/#{code} | bash"
   end
 
-  @doc """
-  A runner trading the one-time code in its join line for its machine's
-  token (`Loopyard.Machines.redeem_join/1`). The code is the proof; it works
-  once.
-  """
-  def join(conn, %{"code" => code}) when is_binary(code) do
-    case Loopyard.Machines.redeem_join(code) do
-      {:ok, token} ->
-        conn |> put_resp_content_type("text/plain") |> send_resp(200, token)
+  def script(conn, %{"code" => code}) do
+    case Machines.invitation(code) do
+      {:ok, _machine} ->
+        conn
+        |> put_resp_content_type("text/x-shellscript")
+        |> send_resp(200, script_for(conn, code))
 
       :error ->
-        send_resp(conn, 404, "That join code does not work: it works once, for ten minutes.\n")
+        conn
+        |> put_resp_content_type("text/plain")
+        |> send_resp(
+          404,
+          "That join line does not work any more: it works once, for an hour. " <>
+            "Make a new one on the server's Add a machine page.\n"
+        )
     end
   end
 
-  def join(conn, _params), do: send_resp(conn, 400, "Give the join code.\n")
+  @doc """
+  A runner joining with the code in its line: its machine's name and the
+  certificate (base64 DER) of its own key. The code is the proof; it works
+  once.
+  """
+  def join(conn, %{"code" => code, "name" => name, "certificate" => certificate})
+      when is_binary(name) and is_binary(certificate) do
+    with {:ok, der} <- Base.decode64(certificate),
+         {:ok, machine} <- Machines.join(code, name, der) do
+      conn |> put_resp_content_type("text/plain") |> send_resp(200, machine.name <> "\n")
+    else
+      {:error, text} -> send_resp(conn, 404, text <> "\n")
+      :error -> send_resp(conn, 400, "That is not a certificate.\n")
+    end
+  end
+
+  def join(conn, _params), do: send_resp(conn, 400, "Give the machine's name and certificate.\n")
 
   def download(conn, %{"file" => file}) do
     case file in @builds && build(file) do
@@ -60,7 +93,7 @@ defmodule LoopyardWeb.InstallController do
 
     cond do
       File.regular?(kept) -> kept
-      file == own_build() and is_binary(own) and File.regular?(own) -> own
+      file == LoopyardRunner.Update.build_name() and is_binary(own) and File.regular?(own) -> own
       true -> nil
     end
   end
@@ -68,54 +101,58 @@ defmodule LoopyardWeb.InstallController do
   @doc "The builds this mothership can hand out."
   def builds, do: Enum.filter(@builds, &build/1)
 
-  # What this machine itself runs: the program it was started from serves
-  # machines of its own kind with nothing set up.
-  defp own_build do
-    os =
-      case :os.type() do
-        {:unix, :darwin} -> "macos"
-        _ -> "linux"
-      end
+  # The script for `code`, as this request reached the server. A machine
+  # joins where the line was fetched from: that address reaches this server
+  # from there, and its machine link is on the same host.
+  defp script_for(conn, code) do
+    cond do
+      LoopyardWeb.Remote.relayed?(conn) ->
+        refusal(
+          "Adding a machine through the relay comes in a later step. Run the line from " <>
+            "the server's Add a machine page opened on its own network."
+        )
 
-    arch = :erlang.system_info(:system_architecture) |> to_string()
-    arch = if arch =~ ~r/^(aarch64|arm)/, do: "arm64", else: "x86_64"
-    "loopyard-#{os}-#{arch}"
+      conn.scheme != :https ->
+        refusal(
+          "Run the line from the server's Add a machine page as it gives it: an https " <>
+            "address held to the server's key."
+        )
+
+      Loopyard.RunnerLink.link_port() == nil ->
+        refusal(
+          "This Loopyard is not listening for machines: its machine link's port was taken " <>
+            "when it started. Its log says which."
+        )
+
+      true ->
+        joining(origin(conn), "#{host(conn)}:#{Loopyard.RunnerLink.link_port()}", code)
+    end
   end
 
-  defp origin(conn) do
-    port = if conn.port in [80, 443], do: "", else: ":#{conn.port}"
-    "#{conn.scheme}://#{conn.host}#{port}"
-  end
-
-  # The key, when the script was fetched over this server's own TLS. Behind a
-  # proxy with a certificate from a public authority there is nothing to pin.
-  # Every TLS listener of this server (the network one, and the one a
-  # relay's visitors are handed to) answers with the server's own key.
-  defp pin(%Plug.Conn{scheme: :https}), do: Loopyard.ServerKey.pin()
-
-  defp pin(_conn), do: nil
-
-  @doc "The curl flags that hold a fetch to `pin`: the key, not a signature, is checked."
-  def curl_pin(nil), do: ""
-  def curl_pin(pin), do: "--pinnedpubkey #{pin} -k "
-
-  defp script_for(origin, pin) do
+  defp refusal(text) do
     """
     #!/bin/sh
-    # Installs Loopyard on this machine and starts its runner, which joins the
-    # Loopyard at #{origin}. Run as: curl -fsSL #{curl_pin(pin)}#{origin}/install.sh | sh -s -- NAME CODE [FOLDER]
-    # CODE is the one-time code in the line the Machines page gives. FOLDER is
-    # where agents may be started on this machine (default: your home folder).
+    echo #{quote_sh(text)} >&2
+    exit 1
+    """
+  end
+
+  defp joining(origin, link, code) do
+    """
+    #!/bin/sh
+    # Joins this machine to the Loopyard at #{origin}, to run its agents.
+    # Every fetch is held to that Loopyard's key, so this talks to nothing else.
     set -eu
-    url="#{origin}"
-    name="${1:-$(hostname -s 2>/dev/null || hostname)}"
-    code="${2:-}"
-    folder="${3:-$HOME}"
+
+    url=#{quote_sh(origin)}
+    key=#{quote_sh(Loopyard.ServerKey.pin())}
+    link=#{quote_sh(link)}
+    code=#{quote_sh(code)}
 
     case "$(uname -s)" in
       Darwin) os=macos ;;
-      Linux) os=linux ;;
-      *) echo "Loopyard runs on macOS and Linux; this is $(uname -s)." >&2; exit 1 ;;
+      Linux) echo "Joining a Linux machine with this line is not built yet; only Macs join this way." >&2; exit 1 ;;
+      *) echo "Loopyard runs agents on Macs; this is $(uname -s)." >&2; exit 1 ;;
     esac
     case "$(uname -m)" in
       arm64|aarch64) arch=arm64 ;;
@@ -123,31 +160,40 @@ defmodule LoopyardWeb.InstallController do
       *) echo "Loopyard has no build for $(uname -m)." >&2; exit 1 ;;
     esac
 
-    dir="${LOOPYARD_BIN:-$HOME/.local/bin}"
+    # What the server calls this machine. It can be renamed there.
+    name="$(scutil --get ComputerName 2>/dev/null || hostname)"
+
+    dir="$HOME/.local/bin"
     mkdir -p "$dir"
     echo "Fetching Loopyard for $os $arch from $url"
-    if ! curl -fsSL #{curl_pin(pin)}"$url/download/loopyard-$os-$arch" -o "$dir/loopyard.new"; then
+    if ! curl -fsSLk --pinnedpubkey "$key" "$url/download/loopyard-$os-$arch" -o "$dir/loopyard.new"; then
       rm -f "$dir/loopyard.new"
-      echo "That Loopyard has no build for $os $arch yet." >&2
-      echo "Put one in its downloads folder as loopyard-$os-$arch and run this again." >&2
+      echo "That Loopyard has no build for $os $arch." >&2
       exit 1
     fi
     chmod +x "$dir/loopyard.new"
     mv "$dir/loopyard.new" "$dir/loopyard"
     echo "Installed $dir/loopyard"
 
-    if [ -n "$code" ]; then
-      if [ "$os" = macos ]; then
-        echo "Joining as \\"$name\\" and keeping the runner going on this Mac."
-        exec "$dir/loopyard" runner install --url "$url" #{if pin, do: "--key #{pin} ", else: ""}--name "$name" --path "$folder" --join "$code"
-      fi
-      echo "Joining as \\"$name\\". The runner runs until this ends; start it again with the same line without the code."
-      exec "$dir/loopyard" runner start --url "$url" #{if pin, do: "--key #{pin} ", else: ""}--name "$name" --path "$folder" --join "$code"
+    # LOOPYARD_RUNNER_FOREGROUND=1 runs the runner in this terminal instead of
+    # keeping it going at every login: for trying a join without changing what
+    # this Mac starts.
+    if [ -n "${LOOPYARD_RUNNER_FOREGROUND:-}" ]; then
+      echo "Joining as \\"$name\\". The runner runs in this terminal until it is stopped."
+      exec "$dir/loopyard" runner start --url "$url" --key "$key" --link "$link" --name "$name" --path "$HOME" --join "$code" </dev/null
     fi
-
-    echo "Starting the runner as \\"$name\\". It asks for the join token."
-    # The script came in on standard input; the token is typed at the terminal.
-    exec "$dir/loopyard" runner start --url "$url" #{if pin, do: "--key #{pin} ", else: ""}--name "$name" --path "$folder" </dev/tty
+    echo "Joining as \\"$name\\". The runner then starts at every login."
+    exec "$dir/loopyard" runner install --url "$url" --key "$key" --link "$link" --name "$name" --path "$HOME" --join "$code" </dev/null
     """
   end
+
+  defp origin(conn) do
+    port = if conn.port == 443, do: "", else: ":#{conn.port}"
+    "https://#{host(conn)}#{port}"
+  end
+
+  defp host(conn), do: if(String.contains?(conn.host, ":"), do: "[#{conn.host}]", else: conn.host)
+
+  # Single quotes, for sh and bash alike: nothing inside is read as shell.
+  defp quote_sh(text), do: "'" <> String.replace(text, "'", ~S('\'')) <> "'"
 end

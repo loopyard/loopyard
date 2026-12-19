@@ -3,22 +3,27 @@ defmodule LoopyardRunner.Link do
   The runner's one connection to its mothership.
 
   The runner dials out (so it works from behind NAT, and the mothership never
-  needs a way in), presents its join token, and then both sides exchange
-  `Loopyard.Wire` terms, one per binary WebSocket frame.
+  needs a way in), and then both sides exchange `Loopyard.Wire` terms. It
+  dials one of three ways, and everything after the dial is the same:
 
-  A mothership on the same machine is reached instead through a Unix socket
-  (`socket:`), with Tether: the same terms, as `Loopyard.Wire.Shapes`,
-  in a folder only this user can open, the join token proven as the shared
-  secret without being sent. What arrives is checked by
-  `LoopyardRunner.Link.Handler` against `Loopyard.Wire.Shapes`. Tether keeps that link up (heartbeats,
-  reconnects); this module only acts on what arrives, as it does for the
-  WebSocket.
+    * `link:` `{host, port}`, the server's machine link: Tether over TLS 1.3
+      (`Loopyard.Wire.Shapes`). Each end is known by its key. The server
+      shows its own certificate, and the runner checks the key in it
+      against the pin it joined with (`Loopyard.Pin`) before it says
+      anything (`pinned/2`). The runner shows the certificate of this
+      machine's key (`key:`, `LoopyardRunner.MachineKey`), and the server
+      looks that key up among its machines. Nothing secret crosses.
+    * `socket:`, a mothership on the same machine: Tether through a Unix
+      socket in a folder only this user can open, the join token proven as
+      the shared secret without being sent.
+    * neither: a WebSocket at `url:` with the join token in a header, inside
+      TLS held to the server's key. This is how a runner reaches a server
+      through the relay, until relayed machine links are built (phase 2);
+      then it goes.
 
-  Off loopback the link is TLS, and the mothership is known by its key
-  (`Loopyard.Pin`): the key it proved it holds in the handshake is checked
-  against the pin before the join token is sent, so a token never goes to a
-  server that is not the one this runner joined, whatever address it was
-  reached at.
+  Over Tether, what arrives is checked by `LoopyardRunner.Link.Handler`
+  against `Loopyard.Wire.Shapes`, and Tether keeps the link up (heartbeats,
+  reconnects); this module only acts on what arrives.
 
   While the link is down nothing is queued here: every process keeps its own
   unacknowledged output, and the mothership asks each one to resume once the
@@ -60,17 +65,28 @@ defmodule LoopyardRunner.Link do
   def init(opts) do
     state = %{
       uri: URI.parse(Keyword.fetch!(opts, :url)),
-      token: Keyword.fetch!(opts, :token),
+      token: Keyword.get(opts, :token),
+      key: Keyword.get(opts, :key),
       pin: Keyword.get(opts, :pin),
       machine: Keyword.fetch!(opts, :machine),
       socket: Keyword.get(opts, :socket),
+      link: Keyword.get(opts, :link),
+      # Which of the three ways it dials (see the moduledoc).
+      over:
+        cond do
+          Keyword.get(opts, :link) -> :tls
+          Keyword.get(opts, :socket) -> :local
+          true -> :websocket
+        end,
+      # Whether it has started bringing itself up to the server's version.
+      updating: false,
       # This start of the runner, as the server tells runs apart.
       run: 12 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false),
       peer: nil,
       # The `Tether.watch/1` of `peer`: its messages carry this.
       watch: nil,
       up: false,
-      facts: facts(),
+      facts: facts(Keyword.get(opts, :link)),
       conn: nil,
       ref: nil,
       ws: nil,
@@ -101,16 +117,17 @@ defmodule LoopyardRunner.Link do
   def handle_cast({:arrived, term}, state), do: {:noreply, act(term, state)}
 
   @impl true
-  def handle_info(:connect, %{socket: path, peer: nil} = state) when is_binary(path),
+  def handle_info(:connect, %{over: over, peer: nil} = state) when over in [:tls, :local],
     do: {:noreply, dial(state)}
 
-  def handle_info(:connect, %{socket: path} = state) when is_binary(path), do: {:noreply, state}
+  def handle_info(:connect, %{over: over} = state) when over in [:tls, :local],
+    do: {:noreply, state}
 
   def handle_info({:tether, ref, :up}, %{watch: ref} = state),
-    do: {:noreply, attached(%{state | up: true}, state.socket)}
+    do: {:noreply, attached(%{state | up: true}, where(state))}
 
   def handle_info({:tether, ref, :down}, %{watch: ref, up: true} = state) do
-    Logger.warning("runner: link down (the socket closed); processes keep running")
+    Logger.warning("runner: link down (the connection closed); processes keep running")
     Ports.link_down()
     {:noreply, %{state | up: false}}
   end
@@ -141,6 +158,38 @@ defmodule LoopyardRunner.Link do
   end
 
   def handle_info({:redial, _peer}, state), do: {:noreply, state}
+
+  # What answered at the machine link did not show the server's key
+  # (`pinned/2`); said once, not at every dial.
+  def handle_info({:not_the_server, where}, state) do
+    why =
+      "what answered at #{where} did not prove it holds the key this runner joined " <>
+        "(#{state.pin}); nothing was sent to it"
+
+    if why != state.said, do: Logger.warning("runner: cannot reach the mothership: #{why}")
+    {:noreply, %{state | said: why}}
+  end
+
+  # The server's build is in place of this one's: stop, for it to start.
+  def handle_info({:updated, :ok}, state) do
+    Logger.warning(
+      "runner: this machine now has the server's build of Loopyard; stopping so it starts " <>
+        "(launchd starts it again where `runner install` keeps it going; otherwise run the " <>
+        "same command again)"
+    )
+
+    System.stop(0)
+    {:noreply, state}
+  end
+
+  def handle_info({:updated, {:error, text}}, state) do
+    Logger.warning(
+      "runner: could not bring this machine up to the server's version: #{text}. " <>
+        "Put the server's loopyard file on this machine and start the runner again"
+    )
+
+    {:noreply, %{state | updating: :failed}}
+  end
 
   def handle_info(:connect, %{conn: nil} = state), do: {:noreply, connect(state)}
   def handle_info(:connect, state), do: {:noreply, state}
@@ -182,20 +231,57 @@ defmodule LoopyardRunner.Link do
 
     {:ok, peer} =
       Tether.connect(
-        transport: :local,
-        path: state.socket,
-        secret: state.token,
-        protocol: Shapes.protocol(),
-        versions: Shapes.versions(),
-        handler: Handler,
-        hello: hello,
-        max_frame_bytes: Shapes.max_frame_bytes(),
-        max_casts: 50_000,
-        backoff_ms: {@backoff_min, @backoff_max}
+        transport(state) ++
+          [
+            protocol: Shapes.protocol(),
+            versions: Shapes.versions(),
+            handler: Handler,
+            hello: hello,
+            max_frame_bytes: Shapes.max_frame_bytes(),
+            max_casts: 50_000,
+            backoff_ms: {@backoff_min, @backoff_max}
+          ]
       )
 
     %{state | peer: peer, watch: Tether.watch(peer)}
   end
+
+  defp transport(%{over: :local} = state),
+    do: [transport: :local, path: state.socket, secret: state.token]
+
+  # TLS 1.3, Tether's default link. Neither end is known by who signed its
+  # certificate, so Tether is told `anyone: true`: the checks it cannot see
+  # are this runner's of the server's key (`pinned/2`, before its hello
+  # goes) and the server's of this machine's (`Loopyard.RunnerLink`).
+  defp transport(%{over: :tls, link: {host, port}} = state) do
+    [
+      transport: :tls,
+      host: host,
+      port: port,
+      anyone: true,
+      socket: [certs_keys: LoopyardRunner.MachineKey.certs_keys(state.key)],
+      authenticate: pinned(state.pin, {self(), "#{host}:#{port}"})
+    ]
+  end
+
+  @doc false
+  # The server proved in the TLS handshake that it holds the key of the
+  # certificate it showed; this checks that key is the one this runner
+  # joined. Tether runs it before this side's hello goes, so a server that
+  # fails it is told nothing.
+  def pinned(pin, {link, where}) do
+    fn _server_hello, identity ->
+      if is_binary(identity[:certificate]) and Loopyard.Pin.matches?(identity.certificate, pin) do
+        :ok
+      else
+        send(link, {:not_the_server, where})
+        {:error, :not_the_server}
+      end
+    end
+  end
+
+  defp where(%{over: :tls, link: {host, port}}), do: "#{host}:#{port}"
+  defp where(%{socket: socket}), do: socket
 
   defp connect(state) do
     %URI{host: host, port: port, scheme: scheme, path: path} = state.uri
@@ -334,7 +420,28 @@ defmodule LoopyardRunner.Link do
     do: filed(Files.drop(owner, name), "remove an attached file", state)
 
   # This runner and the mothership are from different versions of Loopyard.
-  # It keeps asking, slowly: the mothership may be the one that changes.
+  # One on another machine takes the server's build and starts again
+  # (`LoopyardRunner.Update`), once; the server replaces the one on its own
+  # machine itself.
+  defp act({:unwelcome, wire}, %{over: over, updating: false} = state) when over != :local do
+    Logger.warning(
+      "runner: turned away: this runner speaks version #{Wire.version()} and the mothership " <>
+        "speaks #{wire}; fetching the server's build"
+    )
+
+    link = self()
+    url = URI.to_string(state.uri)
+    exe = System.get_env("LOOPYARD_EXE")
+
+    Task.start(fn ->
+      send(link, {:updated, LoopyardRunner.Update.replace(exe, url, state.pin)})
+    end)
+
+    %{state | updating: true, said: nil, backoff: @backoff_max, up_at: nil}
+  end
+
+  # Otherwise it keeps asking, slowly: the mothership may be the one that
+  # changes.
   defp act({:unwelcome, wire}, state) do
     why =
       "this runner speaks version #{Wire.version()} and the mothership speaks #{wire}. " <>
@@ -463,8 +570,14 @@ defmodule LoopyardRunner.Link do
   # (one used as a library) leaves it out, and its processes get none.
   #
   # "files" is the folder it keeps attached files in (`LoopyardRunner.Files`).
-  defp facts do
+  #
+  # "link" is the address of the server's machine link it dials, and
+  # "address" this machine's own on the network it dials over, for the
+  # server's page to say how the machine is linked.
+  defp facts(link) do
     OS.facts()
+    |> put_fact("link", with({host, port} <- link, do: "#{host}:#{port}"))
+    |> put_fact("address", with({host, _port} <- link, do: OS.address_towards(host)))
     |> put_fact("roots", LoopyardRunner.roots())
     |> put_fact("mcp", LoopyardRunner.mcp())
     |> put_fact("acp", LoopyardRunner.acp())

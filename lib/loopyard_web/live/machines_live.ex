@@ -7,6 +7,7 @@ defmodule LoopyardWeb.MachinesLive do
   use LoopyardWeb, :live_view
 
   alias Loopyard.{Agents, Fleet, Machines, Vitals}
+  alias LoopyardWeb.{Flow, InstallController}
   @kinds Loopyard.AgentVersions.kinds()
   alias LoopyardWeb.UI.Vitals, as: UIVitals
 
@@ -30,9 +31,9 @@ defmodule LoopyardWeb.MachinesLive do
      socket
      |> assign(
        page_title: "Machines",
-       error: nil,
-       made: nil,
-       added: 0,
+       code: nil,
+       joined: nil,
+       relayed: false,
        address: nil,
        due: false,
        installs: %{}
@@ -40,26 +41,28 @@ defmodule LoopyardWeb.MachinesLive do
      |> load()}
   end
 
-  # The address this page was opened at is the one a runner should dial,
-  # unless it is this machine's own name for itself, which no other machine
-  # can reach.
+  # The address a machine joins at: the one this page was opened at, which
+  # reaches this server from where the person is, unless that is this
+  # machine's own name for itself or the relay. Then it is the first
+  # address this server has on its own network, if it listens on one.
+  # Machines join directly; through the relay is a later step.
   @impl true
   def handle_params(params, uri, socket) do
     %URI{scheme: scheme, host: host, port: port} = URI.parse(uri)
+    relayed = LoopyardWeb.Remote.relayed?(socket)
 
-    # Opened on this machine itself, the address another machine would use is
-    # the first one this server listens on beyond it, if there is one.
-    address =
-      if host in ["localhost", "127.0.0.1", "::1"] do
-        case Loopyard.Connect.addresses() do
-          [{origin, _kind} | _] -> origin
-          [] -> nil
-        end
-      else
-        "#{scheme}://#{host}#{if port in [80, 443], do: "", else: ":#{port}"}"
+    direct =
+      case Loopyard.Connect.browser_addresses() do
+        [{origin, _kind} | _] -> origin
+        [] -> nil
       end
 
-    socket = assign(socket, address: address, id: params["id"])
+    address =
+      if scheme == "https" and not relayed and host not in ["localhost", "127.0.0.1", "::1"],
+        do: "https://#{host}#{if port == 443, do: "", else: ":#{port}"}",
+        else: direct
+
+    socket = assign(socket, address: address, relayed: relayed, id: params["id"])
     {:noreply, assign(socket, page_title: title(socket.assigns))}
   end
 
@@ -88,25 +91,16 @@ defmodule LoopyardWeb.MachinesLive do
   end
 
   @impl true
-  def handle_event("add", %{"name" => name}, socket) do
-    case Machines.create(name) do
-      {:ok, {machine, token}} ->
-        {:noreply,
-         socket
-         |> assign(
-           made: %{name: machine.name, code: Machines.join_code(machine, token)},
-           error: nil
-         )
-         |> update(:added, &(&1 + 1))
-         |> load()}
+  def handle_event("invite", _params, socket),
+    do: {:noreply, assign(socket, code: Machines.invite(), joined: nil)}
 
-      {:error, text} ->
-        {:noreply, assign(socket, error: text)}
+  def handle_event("rename", %{"machine" => id, "name" => name}, socket) do
+    case Machines.rename(id, name) do
+      :ok -> {:noreply, load(socket)}
+      {:error, text} -> {:noreply, put_flash(socket, :error, text)}
     end
   end
 
-  # A new join line for a machine already added: its token is replaced, since
-  # the old one was never kept and cannot be shown.
   # Agents of that kind stay on this version, or roll forward again.
   def handle_event("pin", %{"name" => name, "version" => version}, socket)
       when name in @kinds do
@@ -126,16 +120,12 @@ defmodule LoopyardWeb.MachinesLive do
     end
   end
 
+  # A new join line for a machine already added: it joins again with a new
+  # key, and whatever held the old one is let go.
   def handle_event("rejoin", %{"id" => id}, socket) do
-    case Machines.rejoin(id) do
-      {:ok, {machine, token}} ->
-        {:noreply,
-         socket
-         |> assign(made: %{name: machine.name, code: Machines.join_code(machine, token)})
-         |> load()}
-
-      {:error, text} ->
-        {:noreply, put_flash(socket, :error, text)}
+    case Machines.invite(id) do
+      code when is_binary(code) -> {:noreply, assign(socket, code: code)}
+      {:error, text} -> {:noreply, put_flash(socket, :error, text)}
     end
   end
 
@@ -158,6 +148,10 @@ defmodule LoopyardWeb.MachinesLive do
     do:
       {:noreply,
        assign(socket, installs: Map.put(socket.assigns.installs, {machine_id, name}, install))}
+
+  # The machine this page's line was for has joined: said here at once.
+  def handle_info({:machines, {:joined, code, id}}, %{assigns: %{code: code}} = socket),
+    do: {:noreply, socket |> assign(joined: id) |> load()}
 
   def handle_info(:look, socket), do: {:noreply, load(socket)}
   def handle_info(_changed, %{assigns: %{due: true}} = socket), do: {:noreply, socket}
@@ -302,36 +296,52 @@ defmodule LoopyardWeb.MachinesLive do
 
   defp screen_capture(_facts), do: nil
 
-  # What to type on the machine being added. The token is not part of it: a
-  # command line shows in the process list and stays in shell history.
-  #
-  # Another machine reaches this server over TLS with a certificate nobody
-  # signed, so the command holds the fetch to the server's key; the script
-  # it fetches carries the key on to the runner.
-  defp join_command(address, name, code \\ nil) do
-    url = address || "https://ADDRESS:#{Application.get_env(:loopyard, :port, 4040)}"
+  # Where Add a machine is: making the line, running it, or done.
+  defp step(nil, _joined), do: 1
+  defp step(_code, nil), do: 2
+  defp step(_code, _joined), do: 4
 
-    name =
-      if name =~ ~r/\A[\w.-]+\z/, do: name, else: "'" <> String.replace(name, "'", "'\\''") <> "'"
+  defp joined(_machines, nil), do: nil
 
-    pin = if own_tls?(url), do: Loopyard.ServerKey.pin()
-
-    "curl -fsSL #{LoopyardWeb.InstallController.curl_pin(pin)}#{url}/install.sh | sh -s -- #{name}" <>
-      if(code, do: " " <> code, else: "")
+  defp joined(machines, id) do
+    case Enum.find(machines, &(&1.machine.id == id)) do
+      %{machine: machine} -> machine
+      nil -> nil
+    end
   end
 
-  # Whether `url` reaches this server's own TLS listener (and not a proxy in
-  # front of it with a certificate of its own): https on Loopyard's port.
-  defp own_tls?(url) do
-    case URI.parse(url) do
-      %URI{scheme: "https", port: port} ->
-        # Through a relay it is still this server's own TLS at the far end.
-        url == Loopyard.Remote.origin() or
-          (port == Application.get_env(:loopyard, :port, 4040) and
-             (Loopyard.ServerKey.serving?() or String.contains?(url, "ADDRESS")))
+  # How a machine's runner is linked, in words: nil when none is attached,
+  # and for this machine itself, which says so already.
+  defp linked(%{attached: true, via: :direct, facts: facts}),
+    do: if(from = facts["address"], do: "Direct, from #{from}", else: "Direct")
 
-      _ ->
-        false
+  defp linked(%{attached: true, via: :relay}), do: "Through the relay"
+  defp linked(_m), do: nil
+
+  # The line to run there, for this page's code, or nil when no other
+  # machine could reach this server.
+  defp join_line(address, code) do
+    if address && code && Loopyard.RunnerLink.link_port(),
+      do: InstallController.line(address, code)
+  end
+
+  # What the line is waiting on, while it is not a line.
+  defp no_line(address, relayed) do
+    cond do
+      Loopyard.RunnerLink.link_port() == nil ->
+        "#{Flow.name()} is not listening for machines: the port for them was taken when it " <>
+          "started. Its log says which; start it again on another --port."
+
+      address == nil and relayed ->
+        "Adding a machine through the relay comes in a later step. Open this page on " <>
+          "#{Flow.name()}'s own network to add one directly."
+
+      address == nil ->
+        "#{Flow.name()} is listening on this computer only, so no other machine can reach it. " <>
+          "Start it with --lan, then come back here."
+
+      true ->
+        nil
     end
   end
 
@@ -528,6 +538,7 @@ defmodule LoopyardWeb.MachinesLive do
         <div class="max-w-2xl space-y-near">
           <.facts facts={[
             {"System", machine_kind(@m.facts)},
+            {"Link", linked(@m)},
             {"Installed", installed(@m.facts)},
             {"Runner", @use.runner_kb && "#{memory(@use.runner_kb)}, Loopyard's own process"}
           ]} />
@@ -538,18 +549,32 @@ defmodule LoopyardWeb.MachinesLive do
       </.section>
       <:side :if={@m && !@m.machine.local}>
         <.section label="This machine" gutter>
-          <.note>To update it, run this there. It keeps the token it has:</.note>
-          <.code copy text={join_command(@address, @m.machine.name)} />
-          <.note small>Set it up again from nothing, or moved it to new hardware?</.note>
+          <form id="rename-machine" phx-submit="rename" class="space-y-near">
+            <input type="hidden" name="machine" value={@m.machine.id} />
+            <.field label="Name">
+              <.input name="name" value={@m.machine.name} autocomplete="off" maxlength="80" />
+            </.field>
+            <.button type="submit">Rename</.button>
+          </form>
+        </.section>
+        <.section label="Set up again" gutter>
+          <.note small>
+            Set it up again from nothing, or moved it to new hardware? Run a new join line there.
+            It joins with a new key, and a runner still using the old one is let go.
+          </.note>
           <.button phx-click="rejoin" phx-value-id={@m.machine.id}>Make a new join line</.button>
           <.code
-            :if={@made}
+            :if={join_line(@address, @code)}
+            copy
             id="join-line"
-            text={join_command(@address, @m.machine.name, @made.code)}
+            text={join_line(@address, @code)}
           />
-          <.note :if={@made} small>
-            It works once, for ten minutes. A runner still using the old token is turned away.
+          <.note :if={@code && join_line(@address, @code)} small>It works once, for an hour.</.note>
+          <.note :if={@code && no_line(@address, @relayed)} small>
+            {no_line(@address, @relayed)}
           </.note>
+        </.section>
+        <.section gutter>
           <.button
             kind={:danger}
             phx-click="remove"
@@ -577,36 +602,58 @@ defmodule LoopyardWeb.MachinesLive do
       back={~p"/machines"}
       back_label="Machines"
     >
-      <div class="px-mid">
-        <.note class="pb-mid">
-          A machine is anything a runner runs on: another Mac, a Linux server, a VM. Name it here and
-          you get one line to run there, which installs Loopyard and joins it. Loopyard installs
-          Claude Code and Codex there when an agent first needs one; neither needs signing in there.
+      <div class="space-y-major px-mid">
+        <.note>
+          A machine is another Mac that runs agents for {Flow.name()}. Loopyard installs Claude Code
+          and Codex there when an agent first needs one; neither needs signing in there.
         </.note>
-        <form id="add-machine" phx-submit="add" class="space-y-mid">
-          <.alert :if={@error}>{@error}</.alert>
-          <.field label="Name">
-            <.input id={"machine-name-#{@added}"} name="name" autocomplete="off" />
-          </.field>
-          <.button type="submit" kind={:primary}>Add machine</.button>
-        </form>
+        <.note :if={@relayed and @address}>
+          Adding a machine through the relay comes in a later step. This line adds one on {Flow.name()}'s own network, directly.
+        </.note>
+        <Flow.steps id="join-steps">
+          <Flow.step n={1} now={step(@code, @joined)} title="Make a join line">
+            <.note :if={no_line(@address, @relayed)}>{no_line(@address, @relayed)}</.note>
+            <.button
+              :if={!no_line(@address, @relayed)}
+              id="make-join-line"
+              phx-click="invite"
+              kind={:primary}
+              class="mt-near"
+            >
+              Make a join line
+            </.button>
+          </Flow.step>
+          <Flow.step n={2} now={step(@code, @joined)} title="Run it in Terminal on that Mac">
+            <div :if={join_line(@address, @code)} class="space-y-near">
+              <.code copy id="join-line" text={join_line(@address, @code)} />
+              <p>
+                It installs Loopyard there and joins under the Mac's own name, then starts at every
+                login. Agents there start in its home folder. The line works once, for an hour.
+              </p>
+            </div>
+          </Flow.step>
+          <Flow.step
+            n={3}
+            now={step(@code, @joined)}
+            title={
+              if joined = joined(@machines, @joined), do: "#{joined.name} joined", else: "It joins"
+            }
+          >
+            It shows here and under Machines by itself, named, as soon as it joins.
+          </Flow.step>
+        </Flow.steps>
+        <div :if={joined(@machines, @joined)} class="flex flex-wrap gap-near">
+          <.link
+            id="open-joined"
+            navigate={~p"/machines/#{@joined}"}
+            data-shell="push"
+            class={button_class(:primary)}
+          >
+            Open {joined(@machines, @joined).name}
+          </.link>
+          <.button id="make-another" phx-click="invite">Add another</.button>
+        </div>
       </div>
-      <.section :if={@made} id="made" label={"Join " <> @made.name} gutter>
-        <p class="text-body">
-          Run this on that machine. It works out what the machine is, fetches Loopyard from here and starts its runner:
-        </p>
-        <.code copy id="join-line" text={join_command(@address, @made.name, @made.code)} />
-        <.note :if={!@address} small>
-          Loopyard is listening on this machine only, so no other machine can reach it yet.
-          Start it with --lan, then come back for the line: it will carry the address to use.
-        </.note>
-        <.note small>
-          The line works once, for ten minutes: the code at its end is traded for the machine's
-          own token, so nothing is asked for. On a Mac the runner then starts at every login.
-          Agents there start in that machine's home folder; add a folder at the end of the line
-          to choose another.
-        </.note>
-      </.section>
     </.shell>
     """
   end
@@ -676,6 +723,7 @@ defmodule LoopyardWeb.MachinesLive do
           true -> "Offline"
         end}</span>{[
           @m.machine.local && "this machine",
+          linked(@m),
           @m.attached && machine_kind(@m.facts)
         ]
         |> Enum.filter(& &1)

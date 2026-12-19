@@ -1,9 +1,10 @@
 defmodule Loopyard.Case do
   @moduledoc """
-  For tests that run an agent for real: a machine with a join token, the real
-  runner link dialling the test endpoint from inside this VM, and the stand-in
-  for Claude (`test/support/fake_claude`). Everything between the two ends is
-  the code that runs in production.
+  For tests that run an agent for real: a machine joined with a code and a
+  key of its own, the real runner link dialling the test server's machine
+  link (Tether over TLS, `Loopyard.RunnerLink`) from inside this VM, and the
+  stand-in for Claude (`test/support/fake_claude`). Everything between the
+  two ends is the code that runs in production.
   """
   use ExUnit.CaseTemplate
 
@@ -18,11 +19,38 @@ defmodule Loopyard.Case do
 
   defp url, do: "http://127.0.0.1:#{Application.get_env(:loopyard, :port)}"
 
-  setup do
-    {:ok, {machine, token}} =
-      Machines.create("test-machine-#{System.unique_integer([:positive])}")
+  @doc """
+  A machine's own key, as `LoopyardRunner.MachineKey` makes one:
+  `%{certificate:, key:}`.
+  """
+  def machine_key do
+    identity =
+      Tether.Authority.issue(Tether.Authority.new("loopyard machine"), "loopyard machine")
 
-    link = [url: url(), token: token, machine: machine.name]
+    Map.take(identity, [:certificate, :key])
+  end
+
+  @doc """
+  Join a machine called `name` as its runner does (`Loopyard.Machines.join/3`),
+  and the options its runner link is started with.
+  """
+  def joined(name) do
+    key = machine_key()
+    {:ok, machine} = Machines.join(Machines.invite(), name, key.certificate)
+
+    link = [
+      url: url(),
+      pin: Loopyard.ServerKey.pin(),
+      key: key,
+      link: {"127.0.0.1", Loopyard.RunnerLink.link_port()},
+      machine: machine.name
+    ]
+
+    {machine, link}
+  end
+
+  setup do
+    {machine, link} = joined("test-machine-#{System.unique_integer([:positive])}")
     start_supervised!({LoopyardRunner.Link, link})
     eventually(fn -> Machines.attached?(machine.id) end)
     on_exit(fn -> Machines.remove(machine.id) end)

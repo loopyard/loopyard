@@ -78,7 +78,7 @@ shown.
 ```
  phone / desktop browser
           │  LiveView
-   ┌──────┴───────┐        one WebSocket per machine, dialled by the runner
+   ┌──────┴───────┐        one Tether link per machine, dialled by the runner
    │  mothership  │◄──────────────────────────────────────────┐
    │  (Phoenix)   │                                           │
    └──────────────┘                                    ┌──────┴──────┐
@@ -114,11 +114,37 @@ runs (the harness, Claude Code today), and how a machine came to exist
 
 ### What passes between mothership and runner
 
-Plain Elixir terms, serialized with Erlang's external term format, one term per
-WebSocket frame, decoded with `:safe` and accepted only if they are in this
-vocabulary (`runner/lib/loopyard/wire.ex`). The runner dials the mothership's
-normal web address and presents a join token in a header; without a known token
-the connection is refused before a frame is read.
+Plain Elixir terms, each a Tether message (`Loopyard.Wire.Shapes`): Tether
+lets only plain data through, and each side has a handler with one clause per
+message, its guards the shape of every field; a message none matches is not
+understood, and dropped. The runner dials (so it works from behind NAT) and the
+mothership listens, on one of two links that end in the same handler
+(`Loopyard.RunnerLink`), so nothing above them knows which one a runner came
+over:
+
+- **The socket file**, for the runner on the mothership's own machine: a Unix
+  socket in a folder only its owner can open, the local join token proven as
+  Tether's shared secret without being sent.
+- **The machine link**, for every other machine: Tether over TLS 1.3 on the
+  mothership's port plus two (4042 beside 4040; the plain-http guide is plus
+  one), at the address it listens at (`--lan`, `--bind`). Each end is known by
+  its key. The mothership shows its own certificate (`Loopyard.ServerKey`);
+  the runner checks the key in it against the pin it joined with before it
+  says anything. The runner shows the certificate of its machine's own key,
+  made on that machine when it joined (`LoopyardRunner.MachineKey`); TLS proves
+  it holds the key, and the mothership looks the key's pin up among its
+  machines. Nothing secret crosses, and no hello holds one. Tether's
+  `secret:` was not used because it is one identity shared by every machine,
+  and `identity:` (its own certificate authority) because it would be a second
+  root of trust beside the server's key and would not let the runner hold the
+  server to its pin; both ends' pin checks are ones Tether cannot see, so both
+  are started `anyone: true`, which says exactly that.
+
+A runner that reaches the mothership through the relay still dials a WebSocket
+at `/runner/websocket` with a join token in a header (`LoopyardWeb.RunnerSocket`,
+the same terms one per frame, `runner/lib/loopyard/wire.ex`): the relay carries
+https to the mothership and nothing else yet. Phase 2 carries the machine link
+through the relay; then the WebSocket and machine join tokens go.
 
 | Direction | Message | Meaning |
 |---|---|---|
@@ -160,11 +186,17 @@ The file messages (`files`, `file`, `unfile`) were added the same way.
 
 The two sides must speak the same wire version (now 3). A runner from another
 build is turned away. The one the mothership starts on its own machine is
-replaced at once. One on another machine has to be updated there: it is told
-which version the mothership speaks, writes that in its log with what to do,
-and asks again every ten seconds; the Machines page shows that machine as
-"Needs updating" until a runner of the right version attaches. The mothership
-does not send the new file to the machine.
+replaced at once. One on another machine is told which version the mothership
+speaks and brings itself up to it (`LoopyardRunner.Update`): it fetches the
+mothership's build for its kind of machine from `/download/<file>`, held to the
+mothership's key, runs it once to see that it starts, puts it in place of its
+own program with one rename, and stops; launchd starts the new one where
+`runner install` keeps it going, and a runner started by hand says to start it
+again. If that fails it says why in its log and asks again every ten seconds;
+the Machines page shows the machine as "Needs updating" until a runner of the
+right version attaches. A change to `Loopyard.Wire.Shapes.versions/0` without
+the wire version moving is refused by Tether before `hello`, and is not caught
+this way.
 
 ### Accounts
 
@@ -401,11 +433,12 @@ adapters and the containment machinery; system agents and the fleet watcher.
 everything needed, including images, questions, permissions and sub-agents. ACP
 flattened tool results to text and hid screenshots.
 
-**Runner dials home over a WebSocket; it does not join the Erlang cluster.**
+**Runner dials home over Tether; it does not join the Erlang cluster.**
 Clustering is all-or-nothing trust: any node can run any code on any other. The
 mothership holds every account's token and the runner machine is where an agent
-runs arbitrary commands. Dialling home also works through NAT. The cost is that
-remote inspection is limited to what the runner reports.
+runs arbitrary commands. Tether lets each side answer only the messages it has a
+clause for, with plain data only. Dialling home also works through NAT. The
+cost is that remote inspection is limited to what the runner reports.
 *Would change if:* every machine is equally trusted and the vitals report proves
 too thin.
 
@@ -650,13 +683,33 @@ the same request on the mothership's machine, to that port and path only.
 Pasting a token still works. Each account has a page (`/accounts/<id>`):
 usage, its agents, rename, sign in again, remove.
 
-**Another machine joins with one line.** `GET /install.sh` is a script that
-works out the system and chip, fetches `/download/loopyard-<os>-<arch>` from
-the mothership, installs it in `~/.local/bin` and starts the runner, which
-asks for the join token at the terminal. The mothership hands out its own
-program for machines of its own kind, and whatever builds are in
-`downloads/` in its home for the others. Neither holds a secret, so neither
-is behind the password. Each machine has a page (`/machines/<id>`).
+**Another machine joins with one line.** Add a machine makes a code that works
+once, for an hour, in one line to copy (a Copy button beside it):
+
+```
+curl -fsSLk --pinnedpubkey 'sha256//…' https://ADDRESS:4040/machines/join/CODE | bash
+```
+
+`GET /machines/join/:code` is the script for that code (`InstallController`);
+fetching it does not spend the code. It works out the system and chip, fetches
+`/download/loopyard-<os>-<arch>` into `~/.local/bin/loopyard`, and runs
+`runner install` with the address, the key, the machine link and the code, the
+machine named as macOS names it (`scutil --get ComputerName`) and agents
+allowed to start in its home folder. The runner makes the machine's own key,
+posts the code, the name and the key's certificate to `POST
+/machines/join/:code`, which spends the code and makes the machine, and
+launchd keeps it going from then on. Every fetch is held to the mothership's
+key. The machine shows on the page by itself when it joins, named, and is
+renamed on its own page; "Make a new join line" there joins it again with a new
+key. `LOOPYARD_RUNNER_FOREGROUND=1` before `bash` runs the runner in the
+terminal instead of installing it. The address is the one the page was opened
+at, or the server's first network address when it was opened on its own
+machine or through the relay; adding a machine through the relay is phase 2.
+On Linux the script says joining that way is not built yet and stops. The
+mothership hands out its own program for machines of its own kind, and
+whatever builds are in `downloads/` in its home for the others. Neither the
+script nor the program holds a secret. Each machine has a page
+(`/machines/<id>`).
 
 **Adding is a tile, not a column.** The lists of agents, accounts and
 machines each end in a dashed tile that opens the form on a screen of its own
@@ -1655,6 +1708,17 @@ picture is the picture's.
   It prints one warning there at start (no `libsctp`), which means nothing.
   Neither file is signed by anyone, and what macOS says about a copy
   downloaded with a browser is untested.
+- **Machines join directly only (phase 1).** The machine link is reached at
+  an address the new machine can dial: the same network, Tailscale or a VPN.
+  Phase 2 is relayed machine links, gated by the subscription: a direct link
+  is free, one through the relay is what remote access is paid for. Not built
+  either: joining a Linux machine with the line (there is no way yet to keep
+  its runner going), changing a machine's folders from its page (they are the
+  `--path` its runner was started with; the line gives the home folder), and
+  placing agents across a pool of machines (each agent is put on the machine
+  chosen when it is made). Tether does not tell a listener the address a
+  connection came from, so "Direct, from …" is the address the runner says it
+  has on the network it dials over.
 - **Starting at login is written but has not been switched on here.**
   `loopyard server install` writes a launchd agent (`ai.loopyard2.server`;
   Loopyard 1's service holds the name without the 2) that runs

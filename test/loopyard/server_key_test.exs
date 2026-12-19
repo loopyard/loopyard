@@ -75,7 +75,7 @@ defmodule Loopyard.ServerKeyTest do
   end
 
   @tag :curl
-  test "the join command's curl accepts this server's key and refuses any other" do
+  test "the join line's curl accepts this server's key and refuses any other" do
     if System.find_executable("curl") == nil, do: flunk("curl is needed for this test")
 
     endpoint = Application.get_env(:loopyard, LoopyardWeb.Endpoint)
@@ -83,14 +83,15 @@ defmodule Loopyard.ServerKeyTest do
     on_exit(fn -> Application.put_env(:loopyard, LoopyardWeb.Endpoint, endpoint) end)
 
     pin = ServerKey.pin()
-    url = "https://127.0.0.1:#{@tls_port}/install.sh"
+    url = "https://127.0.0.1:#{@tls_port}/machines/join/#{Machines.invite()}"
 
     {script, 0} =
       System.cmd("curl", ["-fsS", "--pinnedpubkey", pin, "-k", url], stderr_to_stdout: true)
 
     # The script carries the key on: to the program's download and the runner.
-    assert script =~ "--pinnedpubkey #{pin} -k \"$url/download/"
-    assert script =~ "runner start --url \"$url\" --key #{pin} "
+    assert script =~ "key='#{pin}'"
+    assert script =~ ~s(curl -fsSLk --pinnedpubkey "$key" "$url/download/)
+    assert script =~ ~s(runner install --url "$url" --key "$key" --link "$link")
 
     other = "sha256//" <> Base.encode64(:crypto.strong_rand_bytes(32))
 

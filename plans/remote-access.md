@@ -21,7 +21,8 @@
   (`Loopyard.Pairing`, `/welcome`), the People page, `loopyard server link`
   for the way back in. The password, its throttle and `--lan`'s open door
   are gone. A machine joins with one line and a code
-  (`LoopyardRunner.Join`, `runner install`). Forwarded ports are behind
+  (`LoopyardRunner.Join`, `runner install`); see "Machines, phase 1" below
+  for how that changed on Dec 18. Forwarded ports are behind
   TLS, sign-in and a cookie strip (`Loopyard.Ports.Door`). A device holds a
   secret in its session cookie, kept here as a hash; hardware-held device
   keys are still to come. Documented at loopyard.ai/docs.
@@ -159,8 +160,10 @@ Other points from the review, with what was done:
   LAN, and are not carried by the relay. They get their door with device
   keys (step 2), and names under the server's (`3000.brad…`, which the relay
   already routes to `brad`).
-- **Runners still hold a bearer token** (inside pinned TLS). Their own keys
-  come with device keys.
+- **A runner through the relay still holds a bearer token** (inside pinned
+  TLS, over the WebSocket). Directly linked runners are known by their own
+  keys since Dec 18 ("Machines, phase 1"); relayed ones move to that in
+  phase 2.
 - **The session cookie** is not marked Secure, because loopback is plain
   http. Device sessions replace it.
 
@@ -307,9 +310,10 @@ runner    ─┘
   and never see a warning.
 - Each runner machine has its own keypair in place of the bearer token. The
   runner authenticates by key over TLS, so nothing reusable is on the wire.
-  Revoke = delete its public key.
-- The join command carries the pin:
-  `curl --pinnedpubkey sha256//… -k https://<addr>/install.sh | sh`.
+  Revoke = delete its public key. **Built for direct links (Dec 18):** the
+  machine link, Tether over TLS 1.3 (`Loopyard.RunnerLink`).
+- The join line carries the pin:
+  `curl -fsSLk --pinnedpubkey 'sha256//…' https://<addr>/machines/join/<code> | bash`.
 - Plain HTTP stays only on loopback (the Mac app on the same machine).
 - Plain browsers on the LAN get a self-signed warning; there is no way round
   that without a real name. The apps don't hit it (pin), and with remote
@@ -365,8 +369,58 @@ Pairing  one-time code hash, kind (device | machine | person),
 
 ## 3a. Adding machines and reaching the server with almost no effort
 
-Today: `curl … /install.sh | sh -s -- <name>`, then paste a join token on the
-machine. Target:
+### Machines, phase 1: direct links (built Dec 18 2026)
+
+- **One line.** Add a machine is one tap: it makes a code that works once,
+  for an hour (`Loopyard.Machines.invite/1`), and shows
+  `curl -fsSLk --pinnedpubkey 'sha256//…' https://<addr>/machines/join/<code> | bash`
+  with a Copy button. The address is the one the page was opened at, or the
+  server's first network address when opened on its own machine or through
+  the relay. Nothing is asked first: the machine names itself
+  (`scutil --get ComputerName`), shows on the page by itself when it joins,
+  and is renamed on its own page.
+- **The script** (`GET /machines/join/<code>`, which does not spend the
+  code) works out the system and chip, fetches the server's build pinned,
+  installs `~/.local/bin/loopyard`, and runs `runner install` with
+  `--link` and `--join`, so launchd keeps it going. `sh` and `bash` both
+  read it. `LOOPYARD_RUNNER_FOREGROUND=1` runs the runner in the terminal
+  instead. On Linux it says joining that way is not built yet, and stops.
+- **The join.** The runner makes the machine's own key
+  (`LoopyardRunner.MachineKey`, `machine.pem`, owner-only) and posts the
+  code, the name and the key's certificate to `POST /machines/join/<code>`,
+  pinned. That spends the code and makes the machine, known by the key's pin.
+- **The machine link.** Tether over TLS 1.3 on the server's port plus two,
+  where it listens. The server shows its own certificate; the runner holds
+  it to the pin before it says anything. The runner shows its machine's
+  certificate; the server looks the key up. No bearer token, nothing secret
+  on the wire or in a hello. Everything above the link is the code the local
+  runner's socket file uses.
+- **Turned away as too old,** a runner fetches the server's build pinned,
+  checks it starts, renames it over its own program and stops; launchd
+  starts the new one.
+- **The page** says how each machine is linked: "Direct, from <its address>".
+
+### Phase 2 and after (not built)
+
+- **Relayed machine links, gated by the subscription.** A direct link is
+  free; a machine reaching the server through the relay is what remote
+  access is paid for. The relay carries the machine link (Tether, keys both
+  ways, sealed end to end) as it carries https now; then the runner
+  WebSocket (`LoopyardWeb.RunnerSocket`) and machine join tokens go. Until
+  then a runner that already reaches the server through the relay keeps the
+  WebSocket, and Add a machine opened through the relay gives the direct line
+  and says the relay comes later.
+- **Linux:** a way to keep the runner going (a systemd user unit) before the
+  line joins one.
+- **Pooled placement:** putting agents on whichever machine has room, rather
+  than the one chosen when an agent is made.
+- **Folders from the page:** a machine's folders are its runner's `--path`
+  (the line gives the home folder); changing them there is not built.
+
+### The target this started from
+
+Before phase 1: `curl … /install.sh | sh -s -- <name>`, then a code traded
+for a join token. Target:
 
 | Task | Effort |
 |---|---|
@@ -379,11 +433,11 @@ machine. Target:
   (the server advertises `_loopyard._tcp` with its name and key pin) and
   offers to join; PIN on both, Allow on a trusted device. Away from home:
   "Join with a code" (scan the QR from a phone).
-- **Headless / Linux:** Machines → Add shows
-  `curl -fsSL https://brad.loopyard.dev/join/XK4F9 | sh`. The path carries a
-  single-use pairing code (10 min), so there is no token to paste. Without
-  remote access the line uses the LAN address with `--pinnedpubkey`. The
-  runner prints its PIN; Allow on any trusted device.
+- **Headless / Linux:** Machines → Add shows one line whose path carries a
+  single-use code, so there is no token to paste (built for direct links in
+  phase 1, Macs only; through the relay in phase 2). The PIN-and-Allow step
+  was not built: the code itself, shown only to a signed-in owner and spent
+  once within the hour, is the approval.
 - **Runner stays joined:** installed as a LaunchAgent / systemd unit, starts
   on boot, reconnects by itself after sleep, network changes and server
   restarts.

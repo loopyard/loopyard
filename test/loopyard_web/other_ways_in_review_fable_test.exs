@@ -12,22 +12,28 @@ defmodule LoopyardWeb.OtherWaysInReviewFableTest do
     code = Links.mint("person", %{}, 60_000)
     on_exit(fn -> Links.cancel(code) end)
 
-    assert post(build_conn(), "/runner/join", %{"code" => code}).status == 404
+    certificate = Base.encode64(machine_key().certificate)
+
+    assert post(build_conn(), "/machines/join/#{code}", %{
+             "name" => "a machine",
+             "certificate" => certificate
+           }).status == 404
+
+    assert get(build_conn(), "https://www.example.com/machines/join/#{code}").status == 404
     # The invitation is not a runner's to use up.
     assert {:ok, %{"kind" => "person"}} = Links.peek(code)
   end
 
-  test "giving a machine a new token turns away the runner attached with the old one" do
-    {:ok, {machine, _token}} =
-      Machines.create("review-fable-#{System.unique_integer([:positive])}")
-
+  test "joining a machine again with a new key turns away the runner attached with the old one" do
+    {machine, _link} = joined("review-fable-#{System.unique_integer([:positive])}")
     on_exit(fn -> Machines.remove(machine.id) end)
 
     me = self()
     runner = spawn(fn -> receive do: (:close -> send(me, :closed)) end)
-    :ok = Machines.attach(machine.id, runner, %{}, [])
+    :ok = Machines.attach(machine.id, runner, %{}, [], :direct)
 
-    {:ok, _} = Machines.rejoin(machine.id)
+    code = Machines.invite(machine.id)
+    {:ok, _} = Machines.join(code, "again", machine_key().certificate)
     assert_receive :closed, 1_000
   end
 end

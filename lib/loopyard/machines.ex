@@ -1,22 +1,35 @@
 defmodule Loopyard.Machine do
   @moduledoc """
-  A machine a runner runs on. `token_hash` is the hash of its join token.
+  A machine a runner runs on.
+
+  `key` is the pin (`Loopyard.Pin`) of the machine's own key, which its
+  runner proves it holds on the machine link (`Loopyard.RunnerLink`): set
+  when it joins with a code (`Loopyard.Machines.join/3`). `token_hash` is
+  the hash of a join token, for the runner on this server's own machine
+  (through the socket file) and for one that reaches this server through
+  the relay over the WebSocket (`LoopyardWeb.RunnerSocket`), until relayed
+  machine links are built (phase 2).
 
   `roots` are the folders its runner said it may start agents in, and `home`
   its home folder, both as the runner last said when it attached; nil when it
   did not say (a runner from before roots were said).
   """
   @derive Jason.Encoder
-  defstruct [:id, :name, :token_hash, :created_at, :roots, :home, local: false]
+  defstruct [:id, :name, :key, :token_hash, :created_at, :roots, :home, local: false]
 end
 
 defmodule Loopyard.Machines do
   @moduledoc """
   The machines Loopyard knows and which of them have a runner attached now.
 
-  A machine is whatever a runner runs on; this Mac is one like any other. Each
-  has a join token, made here and shown once. A runner presents it when it
-  dials in; only its hash is kept.
+  A machine is whatever a runner runs on; this Mac is one like any other.
+
+  Another machine joins with a code that works once, for an hour
+  (`invite/0`), in the line the Add a machine page gives. Its runner posts
+  the code with the machine's name and the certificate of a key it made
+  for itself (`join/3`); from then on the machine is that key, and its
+  runner proves it holds it each time it links. The code is the only thing
+  the line carries, and it is spent by the join.
   """
   use GenServer
 
@@ -24,6 +37,8 @@ defmodule Loopyard.Machines do
 
   @topic "machines"
   @local "local"
+  # How long a join line works.
+  @invite_ms 60 * 60_000
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
   def subscribe, do: Loopyard.subscribe(@topic)
@@ -40,6 +55,10 @@ defmodule Loopyard.Machines do
         attached: attached != nil,
         # A runner that came with another version's vocabulary and was refused.
         outdated: attached == nil and live({:turned_away, machine.id}) != nil,
+        # How its runner is linked now: `:local` (the socket file on this
+        # machine), `:direct` (the machine link) or `:relay` (the WebSocket,
+        # through the relay); nil when none is attached.
+        via: attached[:via],
         facts: attached[:facts] || %{},
         vitals: attached[:vitals]
       }
@@ -79,57 +98,117 @@ defmodule Loopyard.Machines do
       Enum.any?(roots, &LoopyardRunner.Roots.within?(Path.expand(full), &1))
   end
 
-  @doc "Add a machine. Returns it with its join token, which is not kept and cannot be shown again."
-  def create(name) do
-    case String.trim(name) do
-      "" -> {:error, "Give the machine a name."}
-      name -> {:ok, save(Loopyard.new_id(), name, false)}
-    end
-  end
-
   @doc """
-  A code that works once, for ten minutes, which a runner trades for the
-  machine's token (`LoopyardRunner.Join`): what goes in the join line in
-  place of a token to paste.
+  A code another machine joins with: it works once, for an hour. Given a
+  machine, the code joins that one again (set up afresh, or moved to new
+  hardware): the key it joins with replaces the one it had.
   """
-  def join_code(%Machine{} = machine, token) do
-    Loopyard.Links.mint("machine", %{machine_id: machine.id, token: token}, 10 * 60_000)
-  end
+  def invite(id \\ nil)
 
-  @doc "The token a join code stands for: `{:ok, token}` once, `:error` after."
-  def redeem_join(code) do
-    # Looked at before it is spent: a code of another kind (an invitation,
-    # a device asking) posted here is left as it was.
-    with {:ok, %{"kind" => "machine"}} <- Loopyard.Links.peek(code),
-         {:ok, %{"kind" => "machine", "machine_id" => id, "token" => token}} <-
-           Loopyard.Links.redeem(code),
-         %Machine{} <- get(id) do
-      {:ok, token}
-    else
-      _ -> :error
-    end
-  end
+  def invite(nil), do: Loopyard.Links.mint("machine", %{}, @invite_ms)
+  def invite(@local), do: {:error, "This machine is joined by Loopyard itself."}
 
-  @doc """
-  Give a machine a new token, for joining it again. The token is not kept
-  here, so the old one cannot be shown: this replaces it, and a runner still
-  attached with the old one is let go at once and turned away after.
-  """
-  def rejoin(@local), do: {:error, "This machine is joined by Loopyard itself."}
-
-  def rejoin(id) do
+  def invite(id) do
     case get(id) do
-      %Machine{} = machine ->
-        token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
-        machine = Store.put(%{machine | token_hash: hash(token)})
-        # A runner attached with the old token is let go now, not whenever
-        # it next connects.
-        GenServer.call(__MODULE__, {:drop, id})
-        Loopyard.broadcast(@topic, {:machines, :changed})
-        {:ok, {machine, token}}
+      %Machine{} -> Loopyard.Links.mint("machine", %{machine_id: id}, @invite_ms)
+      nil -> {:error, "There is no such machine."}
+    end
+  end
 
-      nil ->
-        {:error, "There is no such machine."}
+  @doc "How long a join line works, in milliseconds."
+  def invite_ms, do: @invite_ms
+
+  @doc """
+  What a join code is for, without using it: `{:ok, machine | nil}` (nil
+  for a new machine), or `:error` when it is unknown, spent or run out.
+  """
+  def invitation(code) do
+    # A code of another kind (an invitation, a device asking) is no join code.
+    case Loopyard.Links.peek(code) do
+      {:ok, %{"kind" => "machine"} = record} ->
+        case record["machine_id"] do
+          nil -> {:ok, nil}
+          id -> if machine = get(id), do: {:ok, machine}, else: :error
+        end
+
+      _ ->
+        :error
+    end
+  end
+
+  @doc """
+  A runner joining with a code: the machine's `name` (its host's) and the
+  certificate (DER) of its own key. Spends the code. `{:ok, machine}` or
+  `{:error, text}`.
+
+  A new machine is made with that name. A machine that joined with this
+  key before is the same machine again, whatever the code was made for,
+  so running the line twice is harmless. A code made for a machine gives
+  it this key, and a runner linked with the old one is let go at once.
+  """
+  def join(code, name, certificate) do
+    with {:ok, pin} <- key_pin(certificate),
+         {:ok, name} <- machine_name(name),
+         {:ok, meant} <- invitation(code),
+         {:ok, %{"kind" => "machine"}} <- Loopyard.Links.redeem(code) do
+      machine = GenServer.call(__MODULE__, {:join, meant, name, pin})
+      Loopyard.broadcast(@topic, {:machines, {:joined, code, machine.id}})
+      {:ok, machine}
+    else
+      {:error, text} -> {:error, text}
+      _ -> {:error, "That join code does not work: it works once, for an hour."}
+    end
+  end
+
+  defp key_pin(certificate) when is_binary(certificate) and byte_size(certificate) <= 16_384 do
+    {:ok, Loopyard.Pin.of_cert(certificate)}
+  rescue
+    _ -> {:error, "That is not a certificate."}
+  end
+
+  defp key_pin(_), do: {:error, "That is not a certificate."}
+
+  defp machine_name(name) when is_binary(name) do
+    name = name |> String.trim() |> String.slice(0, 80)
+
+    if name == "" or not String.valid?(name),
+      do: {:error, "Give the machine a name."},
+      else: {:ok, name}
+  end
+
+  defp machine_name(_), do: {:error, "Give the machine a name."}
+
+  @doc "The machine a key's pin belongs to, or nil."
+  def by_key(pin) when is_binary(pin) do
+    Enum.find(Store.all(Machine), fn
+      %Machine{key: key} when is_binary(key) -> Plug.Crypto.secure_compare(key, pin)
+      _ -> false
+    end)
+  end
+
+  def by_key(_), do: nil
+
+  @doc "Call a machine something else."
+  def rename(id, name) do
+    with {:ok, name} <- machine_name(name),
+         %Machine{} = machine <- get(id) || {:error, "There is no such machine."} do
+      Store.put(%{machine | name: name})
+      Loopyard.broadcast(@topic, {:machines, :changed})
+      :ok
+    end
+  end
+
+  @doc """
+  A machine known by a join token rather than a key: for a runner that
+  reaches this server through the relay, over the WebSocket
+  (`LoopyardWeb.RunnerSocket`), until relayed machine links are built
+  (phase 2). Returns it with its token, which is not kept and cannot be
+  shown again. Nothing on the pages makes one.
+  """
+  def create(name) do
+    case machine_name(name) do
+      {:ok, name} -> {:ok, save(Loopyard.new_id(), name, false)}
+      error -> error
     end
   end
 
@@ -206,7 +285,10 @@ defmodule Loopyard.Machines do
   def authenticate(token) when is_binary(token) and token != "" do
     hashed = hash(token)
 
-    case Enum.find(Store.all(Machine), &Plug.Crypto.secure_compare(&1.token_hash, hashed)) do
+    case Enum.find(
+           Store.all(Machine),
+           &(is_binary(&1.token_hash) and Plug.Crypto.secure_compare(&1.token_hash, hashed))
+         ) do
       %Machine{} = machine -> {:ok, machine}
       nil -> :error
     end
@@ -231,9 +313,12 @@ defmodule Loopyard.Machines do
     end
   end
 
-  @doc "A runner for `id` is attached through `pid` and said this about itself."
-  def attach(id, pid, facts, procs),
-    do: GenServer.call(__MODULE__, {:attach, id, pid, facts, procs})
+  @doc """
+  A runner for `id` is attached through `pid`, linked `via` `:local`,
+  `:direct` or `:relay`, and said this about itself.
+  """
+  def attach(id, pid, facts, procs, via) when via in [:local, :direct, :relay],
+    do: GenServer.call(__MODULE__, {:attach, id, pid, facts, procs, via})
 
   def vitals(id, report) do
     # The history of what it takes is kept apart (`Loopyard.Vitals`).
@@ -278,11 +363,16 @@ defmodule Loopyard.Machines do
   end
 
   @impl true
-  def handle_call({:attach, id, pid, facts, procs}, _from, state) do
+  def handle_call({:attach, id, pid, facts, procs, via}, _from, state) do
     facts = Loopyard.LocalRunner.with_bridge(id, facts, Loopyard.CLI.exe())
     # A second runner for the same machine replaces the first.
     with %{pid: old} when old != pid <- live(id), do: send(old, :close)
-    :ets.insert(@live, {id, %{pid: pid, ref: Process.monitor(pid), facts: facts, vitals: nil}})
+
+    :ets.insert(
+      @live,
+      {id, %{pid: pid, ref: Process.monitor(pid), facts: facts, vitals: nil, via: via}}
+    )
+
     remember(id, facts)
     :ets.delete(@live, {:turned_away, id})
     Loopyard.broadcast(@topic, {:machines, :changed})
@@ -290,10 +380,38 @@ defmodule Loopyard.Machines do
     {:reply, :ok, state}
   end
 
+  # One at a time, so two runners joining with one key at once make one machine.
+  def handle_call({:join, meant, name, pin}, _from, state) do
+    known = by_key(pin)
+
+    machine =
+      cond do
+        # The same machine again: its key, its place.
+        known != nil and (meant == nil or meant.id == known.id) ->
+          known
+
+        # Given to a machine already here: the key is that machine's now,
+        # and whatever held the old key or a token is let go.
+        meant != nil ->
+          if known, do: Store.put(%{known | key: nil})
+          drop(meant.id)
+          Store.put(%{get(meant.id) | key: pin, token_hash: nil})
+
+        true ->
+          Store.put(%Machine{
+            id: Loopyard.new_id(),
+            name: name,
+            key: pin,
+            created_at: Loopyard.now()
+          })
+      end
+
+    Loopyard.broadcast(@topic, {:machines, :changed})
+    {:reply, machine, state}
+  end
+
   def handle_call({:drop, id}, _from, state) do
-    with %{pid: pid} <- live(id), do: send(pid, :close)
-    :ets.delete(@live, id)
-    :ets.delete(@live, {:turned_away, id})
+    drop(id)
     {:reply, :ok, state}
   end
 
@@ -358,4 +476,10 @@ defmodule Loopyard.Machines do
   end
 
   defp absolute?(path), do: is_binary(path) and Path.type(path) == :absolute
+
+  defp drop(id) do
+    with %{pid: pid} <- live(id), do: send(pid, :close)
+    :ets.delete(@live, id)
+    :ets.delete(@live, {:turned_away, id})
+  end
 end

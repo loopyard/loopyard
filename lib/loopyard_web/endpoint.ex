@@ -22,8 +22,10 @@ defmodule LoopyardWeb.Endpoint do
       longpoll: [connect_info: info]
   end
 
-  # Where runners dial in. The join token rides in a header, and one frame may
-  # carry a whole screenshot, so frames are allowed to be large.
+  # Where a runner dials in through the relay (`LoopyardWeb.RunnerSocket`),
+  # until relayed machine links are built (phase 2); every other runner is
+  # on Tether (`Loopyard.RunnerLink`). The join token rides in a header, and
+  # one frame may carry a whole screenshot, so frames are allowed to be large.
   socket "/runner", LoopyardWeb.RunnerSocket,
     websocket: [
       connect_info: [:x_headers],

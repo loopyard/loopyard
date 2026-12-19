@@ -16,8 +16,9 @@ defmodule Loopyard.Wire.Shapes do
   in its body. A message no clause matches is not understood, and dropped.
 
   Every field is bounded. A file goes in one message, up to 40 MB, as over
-  the WebSocket; the link it runs on (a Unix socket on one machine) carries
-  that in moments.
+  the WebSocket; the links it runs on (a Unix socket on one machine, TLS
+  across a network: `Loopyard.RunnerLink`) carry that in moments to seconds,
+  and Tether sends a big message in parts so small ones are not held up.
 
   Changing what a message means, or its shape, moves `versions/0` on both
   sides: Tether compares the numbers, not the shapes, and a runner that

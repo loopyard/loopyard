@@ -1,9 +1,15 @@
 defmodule LoopyardWeb.RunnerSocket do
   @moduledoc """
-  The mothership's end of a runner's connection.
+  The mothership's end of a runner's connection through the relay.
 
-  The runner on Loopyard's own machine is linked through a Unix socket
-  instead (`Loopyard.RunnerLink`); this is for runners elsewhere.
+  Every other runner links over Tether (`Loopyard.RunnerLink`): the one on
+  this machine through a socket file, the rest on the machine link, each
+  known by its own key. This WebSocket is kept only for a runner that
+  reaches this server through the relay (`loopyard.link`), which carries
+  https to this server and nothing else yet. Phase 2 carries the machine
+  link itself through the relay (paid, where direct links are free); then
+  this module, the `/runner` socket in `LoopyardWeb.Endpoint` and join
+  tokens for machines go.
 
   A runner dials `/runner/websocket` with its machine's join token in the
   `x-loopyard-token` header; without a known token the connection is refused
@@ -43,7 +49,7 @@ defmodule LoopyardWeb.RunnerSocket do
 
   defp receive_term({:hello, _name, wire, procs, facts}, state) do
     if wire == Wire.version() do
-      Machines.attach(state.machine, self(), facts, procs)
+      Machines.attach(state.machine, self(), facts, procs, :relay)
       {:ok, %{state | attached: true}}
     else
       # A runner from another version. The one this mothership started itself
