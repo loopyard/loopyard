@@ -144,6 +144,8 @@ defmodule LoopyardWeb.Chat do
   defp rewind_span(s) when s < 86_400, do: "#{div(s, 3600)} hours"
   defp rewind_span(s), do: "#{div(s, 86_400)} days"
 
+  defdelegate in_conversation?(item), to: Loopyard.Inference.Tasks
+
   @doc "The id an item takes in the page."
   def dom_id(%{id: id}), do: "i-" <> String.replace(id, ~r/[^A-Za-z0-9_-]/, "-")
 
@@ -286,8 +288,11 @@ defmodule LoopyardWeb.Chat do
   def item(%{item: %{kind: :user}} = assigns) do
     ~H"""
     <.turn_card state={if @item[:waiting], do: "queued", else: "sent"} data-turn-stamp={@item[:stamp]}>
-      <div :if={@item[:by] || @at} class="flex items-center gap-near pb-minor">
-        <% name = @item[:by] && author(@item.by) %>
+      <div :if={@item[:by] || @item[:sender] || @at} class="flex items-center gap-near pb-minor">
+        <% name =
+          if @item[:sender],
+            do: "Agent · " <> @item.sender["name"],
+            else: @item[:by] && author(@item.by) %>
         <p :if={name} class="placard min-w-0 truncate" title={name}>
           {name}
         </p>
@@ -323,6 +328,19 @@ defmodule LoopyardWeb.Chat do
         <.button :if={@at} phx-click="unsend" phx-value-n={@item.n}>Remove</.button>
       </div>
     </.turn_card>
+    """
+  end
+
+  def item(%{item: %{kind: :plan}} = assigns) do
+    steps = assigns.item.steps
+    done = Enum.count(steps, &(elem(&1, 1) == "completed"))
+    assigns = assign(assigns, completed: done, count: length(steps))
+
+    ~H"""
+    <section aria-label="Plan" class="min-w-0 space-y-near text-body">
+      <p class={["text-meta font-medium", quiet_class()]}>Plan · {@completed} of {@count} done</p>
+      <Tools.checklist todos={@item.steps} />
+    </section>
     """
   end
 
@@ -1009,6 +1027,12 @@ defmodule LoopyardWeb.Chat do
       _ -> asked
     end
   end
+
+  def raw(%{kind: :plan, steps: steps}),
+    do:
+      Enum.map_join(steps, "\n", fn {text, status} ->
+        if(status == "completed", do: "[x] ", else: "[ ] ") <> text
+      end)
 
   def raw(%{text: text}) when is_binary(text), do: text
   def raw(_item), do: ""

@@ -16,6 +16,15 @@ defmodule Loopyard.Inference.IntegrationHealthTest do
     assert {^down, [{Tools, {:error, _}}]} = observe.(empty, item)
   end
 
+  test "a connected helper can return an empty failure without losing its transport" do
+    step = %{name: "mcp__loopyard__confirm", status: :error, output: "", tools_connected: true}
+
+    assert :skip = Tools.observe(step)
+    assert {:error, _} = Tools.observe(%{step | output: "Transport closed"})
+    assert {:error, _} = Tools.observe(%{step | tools_connected: nil})
+    assert {:error, _} = Tools.observe(%{kind: :tools_connection, connected: false})
+  end
+
   defmodule Broken do
     def observe(_), do: raise("bad provider")
   end

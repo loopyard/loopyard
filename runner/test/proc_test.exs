@@ -40,6 +40,7 @@ defmodule LoopyardRunner.ProcTest do
       Procs.start(id, spec,
         sink: &send(test, &1),
         state_dir: Path.join(ctx.dir, "state"),
+        tree_watch: Keyword.get(opts, :tree_watch, LoopyardRunner.TreeWatch),
         tree_ms: Keyword.get(opts, :tree_ms, 3_000)
       )
 
@@ -60,6 +61,112 @@ defmodule LoopyardRunner.ProcTest do
     Enum.any?(1..40, fn _ ->
       OS.alive([pid]) == [] or (Process.sleep(50) && false)
     end)
+  end
+
+  test "checks for an expected tool helper after startup and ignores stale timers", ctx do
+    {id, {:started, _, _}} = start(ctx, "/bin/cat", [], env: %{"LOOPYARD_EXPECT_TOOLS" => "1"})
+    [{pid, _}] = Registry.lookup(LoopyardRunner.Registry, id)
+    assert :sys.get_state(pid).tools == :expected
+    Proc.input(id, 1, "hello")
+    assert_receive {:output, ^id, 1, "hello"}, 2_000
+    timer = :sys.get_state(pid).tools
+    assert is_reference(timer)
+    send(pid, {:tools_lost, timer})
+    assert Proc.vitals(pid)["tools_connected"] == false
+    assert Proc.watch_tools(id) == :watch_tools
+    send(pid, {:tools_lost, timer})
+    assert Proc.vitals(pid)["tools_connected"] == true
+  end
+
+  test "blocked tree sampling cannot block ownership checks or input, and a failed sample never retires an agent",
+       ctx do
+    owner = self()
+
+    sample = fn ->
+      send(owner, {:sampling, self()})
+
+      receive do
+        :release -> :unavailable
+      after
+        5_000 -> :unavailable
+      end
+    end
+
+    sampler =
+      start_supervised!({LoopyardRunner.TreeWatch, name: :stalled_sampler, sample: sample})
+
+    {id, {:started, _, root}} = start(ctx, "/bin/cat", [], tree_ms: 60_000, tree_watch: sampler)
+    [{pid, _}] = Registry.lookup(LoopyardRunner.Registry, id)
+    send(pid, :watch)
+    assert_receive {:sampling, ^sampler}, 2_000
+    assert Proc.os_pid(id) == root
+    assert Proc.watch_tools(id) == :watch_tools
+    Proc.input(id, 1, "still running")
+    assert_receive {:output, ^id, 1, "still running"}, 2_000
+    old = :sys.get_state(pid).sample
+    send(sampler, :release)
+    :sys.get_state(sampler)
+    send(pid, {:tree, old, :gone})
+    assert :sys.get_state(pid).orphan_looks == 0
+    assert Proc.os_pid(id) == root
+  end
+
+  test "a busy owner cannot block identity checks, and an exited port is never reused", ctx do
+    {id, {:started, _, root}} = start(ctx, "/bin/cat", [])
+    [{pid, port}] = Registry.lookup(LoopyardRunner.Registry, id)
+    assert is_port(port)
+    :ok = :sys.suspend(pid)
+
+    try do
+      assert Proc.os_pid(id) == root
+      assert LoopyardRunner.Ports.owns?(id, root)
+      refute LoopyardRunner.Ports.owns?(id, 1)
+    after
+      :ok = :sys.resume(pid)
+    end
+
+    Proc.stop(id)
+    assert_receive {:exited, ^id, _, _, _}, 10_000
+    assert Proc.os_pid(id) == nil
+    refute LoopyardRunner.Ports.owns?(id, root)
+  end
+
+  test "periodic checks share one listing, including previously seen children" do
+    owner = self()
+
+    sample = fn ->
+      send(owner, :listed)
+      {MapSet.new([3, 4, 5, 6, 8]), %{3 => [4], 4 => [5]}}
+    end
+
+    sampler = start_supervised!({LoopyardRunner.TreeWatch, name: :batch_sampler, sample: sample})
+
+    for root <- [3, 8] do
+      spawn(fn ->
+        LoopyardRunner.TreeWatch.check(sampler, root, [6, 7], root)
+
+        receive do
+          m -> send(owner, m)
+        after
+          2_000 -> :ok
+        end
+      end)
+    end
+
+    assert_receive :listed, 2_000
+    assert_receive {:tree, 3, {:running, [5, 4, 6]}}, 2_000
+    assert_receive {:tree, 8, {:running, [6]}}, 2_000
+    refute_received :listed
+  end
+
+  test "one exit snapshot keeps reparented children, discards gone pids and skips unrelated work" do
+    # The root exited before the last sample. 14 was seen earlier, before
+    # it was reparented. 19 belongs to another agent.
+    snapshot = {MapSet.new([1, 12, 13, 14, 19]), %{1 => [14, 19], 11 => [12], 12 => [13]}}
+    assert OS.remaining(snapshot, 11, [12, 14, 15]) == [13, 12, 14]
+    assert OS.remaining(:unavailable, 11, [14]) == []
+    assert OS.remaining(snapshot, 1, [14]) == []
+    assert OS.branch(snapshot, 11, [14]) == :gone
   end
 
   test "carries input in and numbered lines out", ctx do

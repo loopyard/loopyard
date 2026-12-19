@@ -9,6 +9,7 @@ defmodule Loopyard.Inference.Capabilities do
           description: model["description"],
           resolved: model["resolvedModel"],
           features: model["features"],
+          fast: model["supportsFastMode"] == true,
           efforts:
             if(model["supportsEffort"] == false,
               do: [],

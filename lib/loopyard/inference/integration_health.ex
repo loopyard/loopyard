@@ -45,17 +45,23 @@ defmodule Loopyard.Inference.IntegrationHealth.Tools do
   def observe(%{kind: :tools_connection, connected: false}),
     do:
       {:error,
-       "This agent lost its Loopyard tools. Approvals are unavailable. In Agent settings, open Process, stop it and send a new message."}
+       "This agent lost its Loopyard tools. Approvals are unavailable. Check the tool connection in Agent settings."}
 
   def observe(%{kind: :tools_connection, connected: true}), do: :ok
 
   def observe(%{name: "mcp__loopyard__" <> _, status: :ok}), do: :ok
 
+  # ACP can finish a refused permission or failed review with an empty
+  # result. Keep that step failed, but trust the connected helper. Older
+  # runners without a monitor still have the output-based warning below.
+  def observe(%{name: "mcp__loopyard__" <> _, status: :error, output: "", tools_connected: true}),
+    do: :skip
+
   def observe(%{name: "mcp__loopyard__" <> _, status: :error, output: text})
       when is_binary(text) do
     if text == "" or String.contains?(text, "Transport closed") do
       {:error,
-       "A Loopyard tool failed to respond. Approvals may be unavailable. If this continues, stop the process in Agent settings and send a new message."}
+       "A Loopyard tool failed to respond. Approvals may be unavailable. If this continues, check the tool connection in Agent settings."}
     else
       :skip
     end

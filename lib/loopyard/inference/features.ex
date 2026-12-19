@@ -34,7 +34,23 @@ defmodule Loopyard.Inference.Features do
     efforts = Enum.filter(efforts, &is_binary/1)
     features = if efforts == [], do: List.delete(features, :effort), else: features
 
+    controls =
+      if :controls in features and not is_nil(adapter[:controls]),
+        do: adapter.controls.choices(negotiated, selected),
+        else: []
+
+    commands =
+      if :commands in features and not is_nil(adapter[:commands]),
+        do: negotiated["commands"] || [],
+        else: []
+
+    features = if controls == [], do: List.delete(features, :controls), else: features
+    features = if commands == [], do: List.delete(features, :commands), else: features
+
     %{
+      controls: controls,
+      command_count: length(commands),
+      catalog: if(commands != [], do: negotiated["command_digest"]),
       name: adapter[:name] || "Agent",
       features: features,
       efforts: efforts,

@@ -81,9 +81,24 @@ defmodule LoopyardRunner.Proc do
 
   @doc "The OS pid of process `id` while it runs; nil when it is not here or has ended."
   def os_pid(id) do
+    # Read the live port directly. A process flooded with output may take
+    # seconds to answer a call, which used to look like an ownership refusal.
+    # A closed port cannot return a stale PID while its exit is buffered.
     case Registry.lookup(LoopyardRunner.Registry, id) do
-      [{pid, _}] -> GenServer.call(pid, :os_pid, 2_000)
-      _ -> nil
+      [{pid, port}] when is_port(port) ->
+        with {:connected, ^pid} <- Port.info(port, :connected),
+             {:os_pid, root} when root > 1 <- Port.info(port, :os_pid) do
+          root
+        else
+          _ -> nil
+        end
+
+      # A helper can arrive during init, before the port is registered.
+      [{pid, nil}] ->
+        GenServer.call(pid, :os_pid, 2_000)
+
+      _ ->
+        nil
     end
   catch
     :exit, _ -> nil
@@ -127,7 +142,7 @@ defmodule LoopyardRunner.Proc do
     File.chmod(dir, 0o700)
     stderr = Path.join(dir, safe_name(id) <> ".stderr")
     File.write!(stderr, "")
-    env = child_env(spec.env, stderr)
+    env = child_env(Map.delete(spec.env, "LOOPYARD_EXPECT_TOOLS"), stderr)
 
     with :ok <- folder(spec.cwd),
          {:ok, exe} <- find_executable(spec.cmd, env) do
@@ -142,6 +157,8 @@ defmodule LoopyardRunner.Proc do
           {:args, ["-c", ~s(exec "$0" "$@" 2>>"$LOOPYARD_STDERR"), exe | spec.args]}
         ])
 
+      Registry.update_value(LoopyardRunner.Registry, id, fn _ -> port end)
+
       os_pid =
         case Port.info(port, :os_pid) do
           {:os_pid, pid} -> pid
@@ -149,12 +166,14 @@ defmodule LoopyardRunner.Proc do
         end
 
       tree_ms = Keyword.get(opts, :tree_ms, @tree_ms)
-      Process.send_after(self(), :watch, tree_ms)
+      schedule_watch(tree_ms)
 
       {:ok,
        %{
          id: id,
          tree_ms: tree_ms,
+         tree_watch: Keyword.get(opts, :tree_watch, LoopyardRunner.TreeWatch),
+         sample: nil,
          port: port,
          os_pid: os_pid,
          sink: sink,
@@ -169,7 +188,7 @@ defmodule LoopyardRunner.Proc do
          partial_size: 0,
          dropping: false,
          tool_helpers: MapSet.new(),
-         tools: nil,
+         tools: if(spec.env["LOOPYARD_EXPECT_TOOLS"] == "1", do: :expected),
          tree: [],
          orphan_looks: 0,
          stopping: false,
@@ -244,7 +263,8 @@ defmodule LoopyardRunner.Proc do
     OS.signal("TERM", [state.os_pid])
     Process.send_after(self(), :kill, @grace_ms)
     Process.send_after(self(), :watch, @stopping_ms)
-    {:noreply, %{state | stopping: true, tree: tree}}
+    if state.sample, do: Process.cancel_timer(state.sample)
+    {:noreply, %{state | stopping: true, tree: tree, sample: nil}}
   end
 
   def handle_cast({:ack, seq}, state) do
@@ -279,6 +299,14 @@ defmodule LoopyardRunner.Proc do
 
   def handle_info({:tools_lost, _}, state), do: {:noreply, state}
 
+  def handle_info({port, {:data, {:eol, _}}} = line, %{port: port, tools: :expected} = state) do
+    # Start the grace period only after the CLI starts speaking. Installation
+    # and startup can take much longer than the MCP handshake.
+    ref = make_ref()
+    Process.send_after(self(), {:tools_lost, ref}, 60_000)
+    handle_info(line, %{state | tools: ref})
+  end
+
   def handle_info({port, {:data, {:eol, chunk}}}, %{port: port} = state) do
     state =
       cond do
@@ -312,15 +340,30 @@ defmodule LoopyardRunner.Proc do
     {:noreply, state}
   end
 
-  def handle_info(:watch, %{exited: false} = state) do
-    Process.send_after(self(), :watch, if(state.stopping, do: @stopping_ms, else: state.tree_ms))
+  def handle_info(:watch, %{exited: false, sample: nil} = state) do
+    # A worker restart or a failed listing is not evidence the agent died.
+    ref = :erlang.start_timer(30_000, self(), :sample)
+    LoopyardRunner.TreeWatch.check(state.tree_watch, state.os_pid, state.tree, ref)
+    {:noreply, %{state | sample: ref}}
+  end
+
+  def handle_info({:timeout, ref, :sample}, %{sample: ref, exited: false} = state) do
+    handle_info({:tree, ref, :unavailable}, state)
+  end
+
+  def handle_info({:tree, ref, result}, %{sample: ref, exited: false} = state)
+      when is_reference(ref) do
+    Process.cancel_timer(ref)
+    state = %{state | sample: nil}
+    schedule_watch(if(state.stopping, do: @stopping_ms, else: state.tree_ms))
 
     cond do
-      OS.alive([state.os_pid]) != [] ->
-        # Remembered so that leftovers can still be found after the root is
-        # gone and its children have been re-parented.
-        tree = Enum.uniq(OS.descendants(state.os_pid) ++ OS.alive(state.tree))
-        {:noreply, %{state | tree: tree}}
+      result == :unavailable ->
+        {:noreply, state}
+
+      match?({:running, _}, result) ->
+        {:running, tree} = result
+        {:noreply, %{state | tree: tree, orphan_looks: 0}}
 
       state.orphan_looks >= @orphan_looks ->
         # The root is long gone and the port still has not said so: something
@@ -339,10 +382,19 @@ defmodule LoopyardRunner.Proc do
   def handle_info(:linger_over, state), do: {:stop, :normal, state}
   def handle_info(_other, state), do: {:noreply, state}
 
+  # Align periodic scans across agents. One listing covers all agents
+  # on the same cadence, including those started minutes apart.
+  defp schedule_watch(@tree_ms) do
+    delay = @tree_ms - Integer.mod(System.monotonic_time(:millisecond), @tree_ms)
+    Process.send_after(self(), :watch, max(100, delay))
+  end
+
+  defp schedule_watch(ms), do: Process.send_after(self(), :watch, ms)
+
   @impl true
   def terminate(_reason, %{exited: false} = state) do
     # The runner itself is going down: don't leave the tree behind.
-    OS.signal("KILL", OS.alive([state.os_pid | OS.descendants(state.os_pid) ++ state.tree]))
+    OS.signal("KILL", OS.remaining(OS.tree_snapshot(), state.os_pid, [state.os_pid | state.tree]))
     :ok
   end
 
@@ -352,8 +404,8 @@ defmodule LoopyardRunner.Proc do
   # (scoped to its own tree; nothing else on the machine is touched), and its
   # exit becomes the last numbered item.
   defp finish(state, status) do
-    leftovers = Enum.uniq(OS.descendants(state.os_pid) ++ state.tree)
-    OS.signal("KILL", OS.alive(leftovers))
+    Registry.update_value(LoopyardRunner.Registry, state.id, fn _ -> :ended end)
+    OS.signal("KILL", OS.remaining(OS.tree_snapshot(), state.os_pid, state.tree))
 
     state = emit(state, {:exit, status, stderr_tail(state.stderr)})
     File.rm(state.stderr)

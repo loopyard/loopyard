@@ -36,6 +36,11 @@ defmodule Loopyard.Codex.Harness do
       [
         Harness.tasks(Loopyard.Codex.Tasks),
         Harness.questions(),
+        Harness.agent_messages(),
+        Harness.plans(Loopyard.Inference.Plans.Checklist),
+        Harness.controls(Loopyard.Codex.Controls),
+        Harness.commands(Loopyard.Codex.Commands),
+        Harness.recovery(Loopyard.Codex.Recovery),
         Harness.approvals(Loopyard.Inference.Approvals.Manual),
         Harness.usage(Loopyard.Codex.Pricing),
         # The default Astra session in runner/test/fixtures/acp/codex.jsonl.

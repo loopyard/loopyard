@@ -12,11 +12,12 @@ import secrets
 import sys
 import time
 
+from scenes import DEMO_ACCOUNTS
+
 root = os.path.abspath(sys.argv[1])
 home, state = os.path.join(root, "home"), os.path.join(root, "state")
 now = int(time.time() * 1000)
 
-ACCOUNTS = [("acctwork01", "Work", "demo-work"), ("acctpers01", "Personal", "demo-personal")]
 #          id            name            group   folder              account       model
 AGENTS = [("agcheckout1", "checkout-fix", "Shop", "~/code/storefront", "acctwork01", "opus"),
           ("agdocs00001", "api-docs", "Shop", "~/code/docs", "acctwork01", None),
@@ -42,7 +43,7 @@ h2{margin-top:2.5rem;font-size:1.1rem}.verb{color:#6d3ae6;font-weight:600}</styl
 """)
 
 os.makedirs(os.path.join(state, "accounts"), exist_ok=True)
-for id, name, token in ACCOUNTS:
+for id, name, token, _ in DEMO_ACCOUNTS:
     # Its tokens are not real, so it counts as checked and working, and is not
     # asked again for a long while (a real check would say sign-in refused).
     json.dump({"id": id, "name": name, "created_at": now, "limits": {}, "limits_at": None,

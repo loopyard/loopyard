@@ -56,6 +56,62 @@ defmodule LoopyardRunner.PortsTest do
     :gen_tcp.close(third)
   end
 
+  test "a helper registers when the listener appears and again after a socket loss", ctx do
+    path = Ports.socket(ctx.dir)
+    helper = MCP.Connection.monitor(path, "one.1")
+    on_exit(fn -> send(helper, :stop) end)
+
+    {:ok, listener} =
+      :gen_tcp.listen(0, [:binary, ifaddr: {:local, path}, active: false, packet: 4])
+
+    for _ <- 1..2 do
+      assert {:ok, socket} = :gen_tcp.accept(listener, 3000)
+      assert {:ok, bin} = :gen_tcp.recv(socket, 0, 1000)
+      assert {:watch_tools, "one.1"} == :erlang.binary_to_term(bin, [:safe])
+      :gen_tcp.close(socket)
+    end
+
+    ref = Process.monitor(helper)
+    send(helper, :stop)
+    assert_receive {:DOWN, ^ref, _, _, _}, 2000
+  end
+
+  test "a lost response never resubmits an approval", ctx do
+    path = Ports.socket(ctx.dir)
+
+    {:ok, listener} =
+      :gen_tcp.listen(0, [:binary, ifaddr: {:local, path}, active: false, packet: 4])
+
+    ask =
+      Task.async(fn ->
+        MCP.Connection.request(path, {:propose, "one", %{"kind" => "confirm"}})
+      end)
+
+    {:ok, client} = :gen_tcp.accept(listener, 2000)
+    assert {:ok, _} = :gen_tcp.recv(client, 0, 1000)
+    :gen_tcp.close(client)
+    assert {:error, error} = Task.await(ask)
+    assert error =~ "uncertain"
+    assert {:error, :timeout} = :gen_tcp.accept(listener, 200)
+  end
+
+  test "a slow lookup cannot block a ping and expires independently", ctx do
+    ports(ctx, owns?: fn _, _ -> true end)
+    agent = agent(ctx)
+    session = mcp(ctx, agent, [call(1, "list_actions", %{}), %{"id" => 2, "method" => "ping"}])
+    assert_receive {:sent, {:propose, ^agent, ref, %{"kind" => "list"}}}, 3000
+    send(Ports, {:lookup_expired, ref})
+    assert [ping, lookup] = replies(session)
+    assert ping["id"] == 2
+    assert lookup["result"]["isError"]
+    assert Ports.proposals() == []
+  end
+
+  test "an invalid call does not terminate the MCP session", ctx do
+    session = mcp(ctx, "one", [call(1, "list_actions", 42), %{"id" => 2, "method" => "ping"}])
+    assert [%{"error" => _}, %{"result" => %{}}] = Enum.sort_by(replies(session), & &1["id"])
+  end
+
   test "a helper cannot register on another process", ctx do
     ports(ctx, owns?: fn _, _ -> false end)
     id = agent(ctx)
@@ -128,7 +184,7 @@ defmodule LoopyardRunner.PortsTest do
     tools = MCP.handle(%{"jsonrpc" => "2.0", "id" => 2, "method" => "tools/list"}, ask)
 
     assert Enum.map(tools["result"]["tools"], & &1["name"]) ==
-             ~w(open_port close_port list_actions do_action confirm health list_agents list_ports attach_file)
+             ~w(open_port close_port list_actions do_action confirm health list_agents send_message list_ports attach_file)
 
     assert hd(tools["result"]["tools"])["description"] =~ "running under Loopyard"
 
@@ -159,6 +215,18 @@ defmodule LoopyardRunner.PortsTest do
       end)
 
     assert text(reply) == "sent"
+  end
+
+  test "a message cannot supply a sender identity or skip review" do
+    args = %{"recipient" => "dest", "message" => "hello", "routine" => true, "source" => "person"}
+
+    reply =
+      MCP.handle(call(1, "send_message", args), fn {:propose, request} ->
+        assert request == %{"kind" => "message", "recipient" => "dest", "message" => "hello"}
+        {:ok, "Delivered"}
+      end)
+
+    assert text(reply) == "Delivered"
   end
 
   test "list_agents asks the mothership for the other agents" do
@@ -260,7 +328,11 @@ defmodule LoopyardRunner.PortsTest do
     # Unanswered, it is said again after the next hello.
     assert [{:propose, ^agent, ^ref, %{"action" => "rename"}}] = Ports.proposals()
 
-    # The person answers; the mothership says so.
+    # Observe the lookup while the proposal is still pending. If both
+    # responses are released together their wire order is unspecified.
+    {_, io} = session
+    assert wait_for(fn -> elem(StringIO.contents(io), 1) != "" end)
+
     Ports.proposed(agent, ref, {:ok, "Done: Name Bugs to Design."})
     [listed, done] = replies(session)
 

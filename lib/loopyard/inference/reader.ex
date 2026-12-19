@@ -26,7 +26,7 @@ defmodule Loopyard.Inference.Reader do
     * `{:api_error, kind}` — the API refused the turn (`"rate_limit"`, …)
   """
 
-  alias Loopyard.Inference.{Approvals, Providers, Steering, Tasks, Usage, StreamJSON}
+  alias Loopyard.Inference.{Approvals, Plans, Providers, Steering, Tasks, Usage, StreamJSON}
   defdelegate live_tokens(r), to: Usage
 
   defstruct incarnation: nil,
@@ -34,6 +34,8 @@ defmodule Loopyard.Inference.Reader do
             harness: nil,
             capabilities: %{},
             last_efforts: nil,
+            plan_calls: %{},
+            plans: %{},
             blocks: %{},
             live: %{},
             running: %{},
@@ -116,6 +118,8 @@ defmodule Loopyard.Inference.Reader do
        | last_uuid: entry["at"],
          session: entry["session"],
          tasks: %{},
+         plans: %{},
+         plan_calls: %{},
          open: %{},
          running: %{},
          turn_open: false
@@ -168,6 +172,8 @@ defmodule Loopyard.Inference.Reader do
     %{
       r
       | capabilities: %{},
+        plans: %{},
+        plan_calls: %{},
         steer_deferred: false,
         flying: %{},
         input: 0,
@@ -190,6 +196,7 @@ defmodule Loopyard.Inference.Reader do
 
   # The messages a line was made of, to wait again.
   defp owed(nil, _m), do: []
+  defp owed({:native, _}, _m), do: []
   defp owed(pairs, _m) when is_list(pairs), do: pairs
   defp owed(n, m), do: [{n, m}]
 
@@ -219,7 +226,15 @@ defmodule Loopyard.Inference.Reader do
     r = if entry["d"] == false, do: %{r | pending: Map.put(r.pending, n, m)}, else: r
     r = Steering.track(r, n, m)
     sending = Map.has_key?(r.steers, n)
-    r = fly(r, entry, if(entry["ly"] || sending, do: nil, else: n), m)
+
+    back =
+      cond do
+        entry["native"] -> {:native, n}
+        entry["ly"] || sending -> nil
+        true -> n
+      end
+
+    r = fly(r, entry, back, m)
 
     item =
       case entry["ly"] do
@@ -227,7 +242,9 @@ defmodule Loopyard.Inference.Reader do
           %{
             id: "u:#{n}",
             kind: :user,
-            text: text(content),
+            text: entry["peer_text"] || text(content),
+            sender: entry["sender"],
+            native: entry["native"] == true,
             images: images(content),
             files: files(content),
             by: entry["by"],
@@ -280,6 +297,7 @@ defmodule Loopyard.Inference.Reader do
 
   defp sent(r, m, entry), do: {fly(r, entry, nil, m), []}
 
+  defp ly("reconnect"), do: "Asked the agent to reconnect its tools."
   defp ly("drain"), do: "Asked the agent for a note of where it is, before moving."
   defp ly("continue"), do: "Asked the agent to continue."
   defp ly("resume"), do: "The limit reset. Asked the agent to go on."
@@ -290,8 +308,37 @@ defmodule Loopyard.Inference.Reader do
 
   # --- what the agent printed ---
 
+  defp negotiate(r, %{"parent_tool_use_id" => id}) when not is_nil(id), do: r
+
+  defp negotiate(r, m) do
+    adapter = Providers.fetch(r.provider)
+    # A config snapshot replaces model options but the command catalog has
+    # its own update stream. Both expire when the process is grounded.
+    caps =
+      if is_map(m["capabilities"]) do
+        keys = ~w(commands command_digest version)
+        Map.merge(Map.drop(m["capabilities"], keys), Map.take(r.capabilities, keys))
+      else
+        r.capabilities
+      end
+
+    caps = Loopyard.Inference.Controls.observe(adapter[:controls], caps, m)
+    caps = Loopyard.Inference.Commands.observe(adapter[:commands], caps, m)
+
+    version = StreamJSON.version(m)
+
+    caps = if is_binary(version), do: Map.put(caps, "version", version), else: caps
+    %{r | capabilities: caps}
+  end
+
+  defp out(r, %{"type" => "system", "subtype" => kind} = m)
+       when kind in ~w(available_commands status), do: {negotiate(r, m), []}
+
+  defp out(r, %{"type" => "system", "subtype" => "init", "parent_tool_use_id" => id})
+       when not is_nil(id), do: {r, []}
+
   defp out(r, %{"type" => "system", "subtype" => "init"} = m) do
-    r = if is_map(m["capabilities"]), do: %{r | capabilities: m["capabilities"]}, else: r
+    r = negotiate(r, m)
 
     # Keep only the last model's choices across a stop. Runtime permissions
     # and steering still belong exclusively to the running process.
@@ -340,7 +387,8 @@ defmodule Loopyard.Inference.Reader do
         kind: :text,
         text: text,
         streaming: true,
-        parent: m["parent_tool_use_id"]
+        parent: m["parent_tool_use_id"],
+        child: task_child?(r, m["parent_tool_use_id"])
       }
 
       {%{r | live: Map.put(r.live, {mid, index}, text)}, [{:put, item}]}
@@ -439,9 +487,11 @@ defmodule Loopyard.Inference.Reader do
             do: Map.put(fields, :integration, :image),
             else: fields
 
-        {%{r | running: Map.delete(r.running, tool)},
+        {r, more} = Plans.finish(r, tool, fields)
+
+        {r,
          ops ++
-           [{:patch, "t:" <> tool, fields}] ++
+           more ++
            Providers.fetch(r.provider).tasks.writes_to(m["tool_use_result"], tool, output)}
 
       _other, acc ->
@@ -484,6 +534,8 @@ defmodule Loopyard.Inference.Reader do
     r = %{
       r
       | turn_open: not closed?,
+        plans: Map.delete(r.plans, nil),
+        plan_calls: Map.reject(r.plan_calls, fn {_, {item, _}} -> is_nil(item.parent) end),
         steer_deferred: not closed? and r.steer_deferred,
         live: %{},
         limit_said: false
@@ -506,9 +558,18 @@ defmodule Loopyard.Inference.Reader do
     do:
       {%{r | asks: MapSet.delete(r.asks, rid)}, [{:patch, "ask:" <> rid, %{status: :cancelled}}]}
 
+  # A child cannot acknowledge or reconfigure the parent's control channel.
+  defp out(r, %{"type" => "control_response", "parent_tool_use_id" => id})
+       when not is_nil(id), do: {r, []}
+
   # A refusal's words and what still holds are beside its subtype, not in a
   # `response` of their own.
-  defp out(r, %{"type" => "control_response", "response" => %{"request_id" => rid} = response}) do
+  defp out(
+         r,
+         %{"type" => "control_response", "response" => %{"request_id" => rid} = response} = m
+       ) do
+    r = negotiate(r, m)
+
     r =
       case response["response"] do
         %{"models" => models} when is_list(models) -> put_in(r.capabilities["models"], models)
@@ -531,12 +592,35 @@ defmodule Loopyard.Inference.Reader do
   defp block(r, %{"type" => "text", "text" => text}, mid, index, parent)
        when is_binary(text) and text != "" do
     {key, r} = settle(r, mid, index, text)
-    {r, [{:put, %{id: key, kind: :text, text: text, streaming: false, parent: parent}}]}
+
+    {r,
+     [
+       {:put,
+        %{
+          id: key,
+          kind: :text,
+          text: text,
+          streaming: false,
+          parent: parent,
+          child: task_child?(r, parent)
+        }}
+     ]}
   end
 
   defp block(r, %{"type" => "thinking", "thinking" => text}, mid, index, parent)
        when is_binary(text) and text != "",
-       do: {r, [{:put, %{id: "m:#{mid}:#{index}", kind: :thinking, text: text, parent: parent}}]}
+       do:
+         {r,
+          [
+            {:put,
+             %{
+               id: "m:#{mid}:#{index}",
+               kind: :thinking,
+               text: text,
+               parent: parent,
+               child: task_child?(r, parent)
+             }}
+          ]}
 
   # The question itself arrives as a request and is shown as a card.
   defp block(r, %{"type" => "tool_use", "name" => "AskUserQuestion"}, _mid, _index, _parent),
@@ -560,14 +644,19 @@ defmodule Loopyard.Inference.Reader do
       output: nil,
       images: [],
       parent: parent,
+      child: task_child?(r, parent),
       task: nil
     }
 
-    {if(parent == nil, do: %{r | running: Map.put(r.running, tool, name)}, else: r),
-     [{:put, item}]}
+    Plans.start(r, tool, item, Providers.fetch(r.provider))
   end
 
   defp block(r, _block, _mid, _index, _parent), do: {r, []}
+
+  defp task_child?(r, parent) when is_binary(parent),
+    do: Enum.any?(r.tasks, fn {_, tool} -> tool == parent end)
+
+  defp task_child?(_, _), do: false
 
   # The id of the item a finished text block replaces: the streamed one at the
   # same index, or, should the indexes ever disagree, the streamed one of the
@@ -613,6 +702,7 @@ defmodule Loopyard.Inference.Reader do
 
   defp note(r, %{"e" => "starting"} = entry) do
     {r, ops} = Tasks.close(r)
+    commands = Loopyard.Inference.Commands.unconfirmed(r)
     {r, receipts} = Steering.close(r)
     r = if entry["resume"] == false, do: %{r | cost: 0, totals: []}, else: r
 
@@ -624,7 +714,7 @@ defmodule Loopyard.Inference.Reader do
          legacy_usage: is_nil(entry["provider"]) and is_nil(entry["harness"]),
          harness: entry["harness"],
          proc: :starting
-     }, ops ++ receipts}
+     }, ops ++ commands ++ receipts}
   end
 
   defp note(r, %{"e" => "started"} = entry) do
@@ -810,6 +900,7 @@ defmodule Loopyard.Inference.Reader do
       for {{mid, index}, _text} <- r.live, do: {:patch, "m:#{mid}:#{index}", %{streaming: false}}
 
     {r, tasks} = Tasks.close(r)
+    commands = Loopyard.Inference.Commands.unconfirmed(r)
     {r, receipts} = Steering.close(r)
 
     r = %{
@@ -821,7 +912,7 @@ defmodule Loopyard.Inference.Reader do
         live: %{}
     }
 
-    {r, tools ++ asks ++ tasks ++ texts ++ receipts ++ ops ++ [{:turn, :closed}]}
+    {r, tools ++ asks ++ tasks ++ texts ++ commands ++ receipts ++ ops ++ [{:turn, :closed}]}
   end
 
   defp note_item(id, tone, text, detail, entry),

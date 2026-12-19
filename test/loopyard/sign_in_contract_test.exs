@@ -16,7 +16,7 @@ defmodule Loopyard.SignInContractTest do
 
   # The version this was last checked with. A newer CLI may print or read
   # differently: check it here, then move this on.
-  @checked "2.1.340"
+  @checked "2.1.346"
 
   setup do
     before = Application.get_env(:loopyard, :sign_in_command)

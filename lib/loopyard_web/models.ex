@@ -39,14 +39,26 @@ defmodule LoopyardWeb.Models do
     end
   end
 
-  # Which of the choices holds: the one set, else the one that is the model
-  # Claude says it is using.
+  # A live model's catalog label can differ from its formatted wire ID.
+  # Prefer the exact ID, then a resolved alias, before comparing labels.
   def chosen(models, set, now) do
     choices = model_choices(models, set)
 
     cond do
-      set not in [nil, "", "default"] -> set
-      true -> Enum.find_value(choices, fn {name, value} -> name == model_name(now) && value end)
+      set not in [nil, "", "default"] ->
+        set
+
+      now in [nil, "", "default"] ->
+        nil
+
+      Enum.any?(choices, fn {_name, value} -> value == now end) ->
+        now
+
+      true ->
+        Enum.find_value(models, fn model ->
+          (model.value != "default" and model[:resolved] == now) && model.value
+        end) ||
+          Enum.find_value(choices, fn {name, value} -> name == model_name(now) && value end)
     end
   end
 
@@ -145,6 +157,14 @@ defmodule LoopyardWeb.Models do
           {effort_name(effort)}
         </.menu_choice>
       </.menu_group>
+      <.live_component
+        :if={@agent.inference.controls != []}
+        module={LoopyardWeb.SessionControls}
+        id={(@target || "model-sheet") <> "-controls"}
+        agent_id={@agent.id}
+        session={@agent.inference}
+        size={@size}
+      />
     <% end %>
     """
   end

@@ -19,7 +19,8 @@ Use the existing agent ID and process incarnation as the generation. Scope reque
 - [x] Keep Claude background commands and mid-turn steering. Negotiate Codex steering and keep declined inputs in the durable queue. Support ACP string questions and per-child cancellation when advertised.
 - [x] Exercise process restart, model and account changes, failed startup, limits, and a process dying during handoff with fixture-backed tests.
 - [x] Exercise two chats, an open model sheet, a task window and an approval across a provider change in LiveView tests. Render captured fragments at 390 and 1280 pixels in WebKit.
-- [ ] Verify a real authenticated Codex turn, child and approval on an isolated server. Verify moving between real providers with drafts, attachments and scrolling intact in the native app.
+- [x] Verify a draft, an attachment and scroll position across both directions in the iPhone simulator with the real app, an isolated test server and scripted providers.
+- [ ] Verify an authenticated Codex turn, child and approval on an isolated server, then a handoff with both providers authenticated.
 - [x] Rehearse recovery on the packaged build, then integrate once the host has headroom and the approval connection is working.
 
 ## Harness composition
@@ -39,7 +40,14 @@ the same model and effort choices.
 | Stop task | Local agents and local shell tasks | Children advertising cancellation |
 | Background output | Validated task files | Streamed tool output only |
 | Questions | Structured questions | Supported ACP forms |
-| Recipient picker | Compatible sessions on the same machine | No native recipient addressing registered |
+| Native messages | Compatible Claude sessions on the same machine | No native recipient addressing registered |
+| Peer messages | Loopyard `send_message`, approved by the person | Same |
+| Permissions | Default, plan, accept edits | Live ACP mode choices |
+| Planning | Permission mode | Collaboration mode when advertised |
+| Speed | Fast with an eligible session and model | Only the tiers offered by the current model |
+| Commands | Slash commands and skills | Slash commands and `$` skills |
+| Plan updates | TodoWrite | ACP plan updates |
+| Tool repair | Targeted MCP reconnect | Explicit reconnect of disconnected servers when available |
 | Rewind | Fork compatible checkpoints, otherwise rebuild | Fork at an advertised end-of-turn cursor, otherwise rebuild |
 | Cost | Reported session deltas | Estimate for priced models |
 | Loopyard approvals | Manual or configured routine actions | Same rules, with MCP deadline |
@@ -122,6 +130,36 @@ answers offline over the runner link. The composition test checks its
 chat, model sheet, history and handoff back to Claude. It also checks
 isolation of sign-in windows and credentials.
 
+## Live controls and delivery
+
+`Inference.Controls`, `Commands`, `Plans` and `Recovery` each have a small
+adapter contract. Register them independently. The session exposes the
+intersection of the registration, the running process and the selected
+model. The three model pickers use `LoopyardWeb.SessionControls`. Only an
+expanded option creates menu rows. Provider-specific control values and
+commands stay on that instance of the CLI. The session signature covers
+the live catalog, current settings and pending changes. Check it again at
+submission, including a restored draft and a tap from a second viewer.
+
+The command picker fetches six filtered entries at a time. A new snapshot
+can withdraw any command, including the entire catalog. Picking a command
+with arguments edits the draft. A selection without arguments can submit
+directly. A command gets its own numbered input and the usual browser
+stamp. Never replay it as a person’s message to a different process.
+
+The plan integration keeps one checklist for each active turn and child.
+Only an accepted update replaces it. The task view shows its child's text,
+steps and plan. Chat keeps the parent, permissions, questions, failures
+and artifacts. Filter before applying history limits so a verbose child
+cannot displace the parent's answer.
+
+`Inference.AgentMessages` checks both registrations and takes a snapshot
+of the recipient before the person sees the proposal. Approval applies to
+that exact target and text. Delivery runs outside both agent mailboxes,
+is stamped and waits for the recipient to store or queue it. The sender
+records a pending receipt before dispatch. When a receipt is missing
+after a restart, report uncertainty and leave retry to the person.
+
 ## Runtime integration health
 
 Each provider selects observers in `Inference.Providers`. The bridge owns
@@ -140,9 +178,27 @@ The runner checks process ownership and reports loss of the last helper
 after a three-second grace period via normal vitals. No inference call
 or polling loop is needed. A moving or replaced process cannot report
 against its successor. Older runners and helpers keep their existing
-behavior until replaced. This detects exits after registration. It cannot
-detect a hung helper, a missing initial registration or a browser failing
-to display a stored artifact.
+behavior until replaced.
+
+The current runner also allows one minute after first output for expected
+tools to register. A helper retries a broken lifetime connection. It can
+retry a missing local listener before sending a call. After sending, only
+the same numbered request may resume. Read-only lookups have bounded
+waits. Approvals keep their own deadlines. A closed socket alone cannot
+authorize an action.
+
+Periodic process-tree checks share a snapshot across agents. A separate
+live port and fresh OS check authenticate each caller. A failed sample
+cannot prove that a process died. A lost connection can trigger a single
+non-interactive, targeted repair when the session is safe. A broader
+repair that can ask for sign-in requires the person's action. A successful
+control response alone does not prove that the connection is back.
+
+Agent settings show the version, connection, steering and available
+features. Unanswered initialization and setting requests emit
+`[:loopyard, :inference, :timeout]`. A long quiet turn by itself never
+triggers an interrupt. The checks cannot prove a browser displayed a
+stored image or detect every hung child.
 
 ## Regression checks
 
@@ -157,6 +213,20 @@ to display a stored artifact.
 - `test/loopyard/inference_session_test.exs` includes a minimal launcher and
   reused wire IDs. `test/loopyard_web/actions_test.exs` checks reused proposal
   references.
+
+- `test/loopyard/approval_transport_test.exs` follows an actual stdio helper through the ACP bridge, OS ownership check and runner link. It verifies that a pending approval leaves unrelated tools responsive.
+- `test/loopyard/harness_features_test.exs` checks capability withdrawal,
+  permission and speed changes, scoped commands, receipts and long tasks.
+- With Claude Code and codex-acp installed, run `mix test --only harness_cli`
+  after a CLI update. Both processes use disposable homes and dummy keys.
+  The test checks the real model and command catalogs, then enters and
+  leaves Plan through the session controls. It sends no model prompt.
+- After `mix assets.build`, run `node test/commands.mjs`, `node test/keyboard.mjs`
+  and `mix test --only harness_browser test/loopyard_web/harness_browser_test.exs`
+  with Playwright WebKit and `NODE_PATH` set. The last check opens two
+  test viewers and the account, model and settings pages. It uses the
+  real runner link with scripted provider executables. It consumes no
+  provider credentials.
 
 ## Completion criteria
 

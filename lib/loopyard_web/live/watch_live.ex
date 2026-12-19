@@ -19,7 +19,7 @@ defmodule LoopyardWeb.WatchLive do
     case Agents.watched(token) do
       %{id: id} ->
         if connected?(socket), do: Agents.subscribe(id)
-        view = Agents.view(id)
+        view = Agents.conversation(id)
 
         {:ok,
          socket
@@ -52,7 +52,11 @@ defmodule LoopyardWeb.WatchLive do
 
   @impl true
   def handle_info({:agent_items, _id, items}, %{assigns: %{id: id}} = socket) when is_binary(id),
-    do: {:noreply, Enum.reduce(items, socket, &stream_insert(&2, :items, &1))}
+    do:
+      {:noreply,
+       items
+       |> Enum.filter(&in_conversation?/1)
+       |> Enum.reduce(socket, &stream_insert(&2, :items, &1))}
 
   # The agent changed: its status, its name, or its watch links.
   def handle_info({:agent_view, id}, %{assigns: %{id: id, token: token}} = socket) do

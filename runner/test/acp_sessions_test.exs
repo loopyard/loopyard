@@ -105,6 +105,104 @@ defmodule LoopyardRunner.Acp.SessionsTest do
     refute new == a
   end
 
+  defp set_option(t, key, value) do
+    Translate.from_loopyard(t, %{
+      "type" => "control_request",
+      "request_id" => "request",
+      "request" => %{"subtype" => "set_session_option", "key" => key, "value" => value}
+    })
+  end
+
+  test "a root session owns its commands and settings, including withdrawals" do
+    commands = %{
+      "sessionUpdate" => "available_commands_update",
+      "availableCommands" => [
+        %{"name" => "review", "input" => %{"hint" => "instructions"}, "_meta" => "private"}
+      ]
+    }
+
+    {t, []} = update(%Translate{calls: %{1 => :session}, opts: %{cwd: "/tmp"}}, "root", commands)
+
+    {t, [{:loopyard, _}, {:loopyard, frame}]} =
+      Translate.from_agent(t, %{"id" => 1, "result" => %{"sessionId" => "root"}})
+
+    assert [%{"name" => "review", "hint" => "instructions"} = cmd] = frame["commands"]
+    refute Map.has_key?(cmd, "_meta")
+    {t, _} = start(t, "root", "child")
+    assert {^t, []} = update(t, "child", commands)
+
+    assert {^t, []} =
+             update(t, "child", %{
+               "sessionUpdate" => "current_mode_update",
+               "currentModeId" => "unsafe"
+             })
+
+    assert {^t, [{:loopyard, %{"commands" => []}}]} =
+             update(t, "root", %{commands | "availableCommands" => []})
+
+    change = %{
+      "sessionUpdate" => "config_option_update",
+      "configOptions" => [
+        %{
+          "id" => "fast-mode",
+          "type" => "select",
+          "currentValue" => "off",
+          "options" => [
+            %{"name" => "Fast", "value" => "fast"},
+            %{"name" => "Standard", "value" => "off"}
+          ]
+        }
+      ]
+    }
+
+    {t, [{:loopyard, frame}]} = update(t, "root", change)
+    assert frame["capabilities"]["controls"]["fast-mode"]["value"] == "off"
+
+    assert {^t, [{:loopyard, %{"response" => %{"subtype" => "error"}}}]} =
+             set_option(t, "fast-mode", "bad")
+
+    {t, [{:agent, req}]} = set_option(t, "fast-mode", "fast")
+    assert req["method"] == "session/set_config_option"
+    assert req["params"] == %{"sessionId" => "root", "configId" => "fast-mode", "value" => "fast"}
+    {t, _} = update(t, "root", %{change | "configOptions" => []})
+
+    {t, [{:loopyard, %{"response" => %{"subtype" => "error"}}}, {:loopyard, frame}]} =
+      Translate.from_agent(t, %{
+        "id" => req["id"],
+        "result" => Map.take(change, ["configOptions"])
+      })
+
+    assert frame["capabilities"]["controls"] == %{}
+
+    assert {^t, [{:loopyard, %{"response" => %{"subtype" => "error"}}}]} =
+             set_option(t, "fast-mode", "fast")
+  end
+
+  test "mode-only sessions use set_mode, reflect external switches and handle refusal" do
+    modes = %{
+      "currentModeId" => "read-only",
+      "availableModes" => [
+        %{"id" => "read-only", "name" => "Read-only"},
+        %{"id" => "agent", "name" => "Auto review"}
+      ]
+    }
+
+    t = LoopyardRunner.Acp.Settings.open(root(), %{"modes" => modes})
+    {t, [{:agent, req}]} = set_option(t, "mode", "agent")
+    assert req["method"] == "session/set_mode"
+    assert req["params"] == %{"modeId" => "agent", "sessionId" => "root"}
+
+    {t, [{:loopyard, %{"response" => %{"subtype" => "error"}}}]} =
+      Translate.from_agent(t, %{"id" => req["id"], "error" => %{"message" => "no"}})
+
+    assert t.config["mode"] == "read-only"
+
+    {_, [{:loopyard, frame}]} =
+      update(t, "root", %{"sessionUpdate" => "current_mode_update", "currentModeId" => "agent"})
+
+    assert frame["capabilities"]["controls"]["mode"]["value"] == "agent"
+  end
+
   defp form(sid, secret) do
     field = %{
       "title" => "Where?",

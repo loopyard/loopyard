@@ -2,6 +2,7 @@
 // server. The four hooks, and the tab title at the end, are the parts only a
 // browser can do.
 import "phoenix_html"
+import {commandPicker} from "./commands"
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
 import {dictate, dictating, draftsChanged} from "./dictation"
@@ -493,6 +494,7 @@ Hooks.Composer = {
     const form = this.el
     const box = form.querySelector("textarea")
     const key = "draft:" + form.dataset.agent
+    this.commands = commandPicker(this, form, box)
     // An empty box is one line, by its own CSS, and is not measured: iOS
     // counts the placeholder in what it measures, and a box measured while
     // the page was moving (the keys going) was left several lines tall.
@@ -514,6 +516,7 @@ Hooks.Composer = {
     })
     if (!fits) this.boxSized.observe(box)
     try { box.value = localStorage.getItem(key) || "" } catch (_) {}
+    this.commands.updated()
     size()
 
     box.addEventListener("input", () => {
@@ -609,6 +612,7 @@ Hooks.Composer = {
       if (!this.sending) return
       e.formData.set("text", this.sending.text)
       e.formData.set("stamp", this.sending.stamp)
+      e.formData.set("command", this.sending.command || "")
     })
 
     // Show the turn immediately. The server acknowledges storage before
@@ -650,6 +654,15 @@ Hooks.Composer = {
       observer.observe(conversation, {childList: true, subtree: true})
       reconcile()
     }
+    this.handleEvent("command_refused", () => {
+      const pending = this.sending
+      if (!pending?.command) return
+      this.sending = null
+      this.clearEchoes()
+      try { localStorage.removeItem("sending:" + form.dataset.agent) } catch (_) {}
+      form.querySelector("[data-stamp]").value = ""
+      this.commands.refused(pending.text, pending.command)
+    })
     this.handleEvent("send_empty", () => {
       this.sending = null
       this.clearEchoes()
@@ -664,6 +677,7 @@ Hooks.Composer = {
       this.sending = null
       try { localStorage.removeItem("sending:" + form.dataset.agent) } catch (_) {}
       form.querySelector("[data-stamp]").value = ""
+      this.commands.updated()
       // Known by the upload's ref first: a pasted picture has no name, and
       // kept here it was given to the server again at its next restart
       // (`fresh`) and came back in the box.
@@ -795,8 +809,10 @@ Hooks.Composer = {
       this.retry = null
       this.sending = retry || {
         stamp: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random(),
-        text: box.value
+        text: box.value,
+        command: this.commands.match()
       }
+      if (!retry) this.commands.submitted()
       form.querySelector("[data-stamp]").value = this.sending.stamp
       echo(this.sending)
       try { localStorage.setItem("sending:" + form.dataset.agent, JSON.stringify(this.sending)) } catch (_) {}
@@ -809,8 +825,10 @@ Hooks.Composer = {
       }
     }, true)
   },
+  updated() { this.commands.updated() },
   destroyed() {
     this.gone = true
+    this.commands.close()
     removeEventListener("drop", this.dropped, true)
     removeEventListener("pointerdown", this.down)
     removeEventListener("pointerup", this.up)
@@ -828,6 +846,7 @@ Hooks.Composer = {
   // The link went with a message on its way: it is owed, and sent again on
   // the way back, with its files given again first.
   disconnected() {
+    this.commands.close()
     if (this.sending) {
       this.retry = this.sending
       this.waitForConnection(this.retry.stamp)

@@ -24,6 +24,11 @@ defmodule Loopyard.Inference.Harness do
   end
 
   def tasks(module), do: %{tasks: module, features: [:tasks | module.controls()]}
+  def controls(module), do: %{controls: module, features: [:controls]}
+  def commands(module), do: %{commands: module, features: [:commands]}
+  def recovery(module), do: %{recovery: module}
+  def plans(module), do: %{plans: module, features: [:plans]}
+  def agent_messages, do: %{features: [:agent_messages]}
   def questions, do: %{features: [:questions]}
   def approvals(policy), do: %{approvals: policy}
   def usage(pricing), do: %{pricing: pricing, features: [:usage]}

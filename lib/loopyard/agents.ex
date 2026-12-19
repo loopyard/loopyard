@@ -237,6 +237,9 @@ defmodule Loopyard.Agents do
   @doc "Everything a screen needs to show an agent."
   def view(id), do: call(id, :view)
 
+  @doc "The conversation window, counted after routing each child's work to its task."
+  def conversation(id), do: call(id, :conversation)
+
   @doc "A single item by its transcript id, even after it leaves the latest page."
   def item(id, item_id), do: call(id, {:item, item_id})
 
@@ -325,6 +328,25 @@ defmodule Loopyard.Agents do
   def dont_wait(id), do: call(id, :dont_wait)
 
   def set_model(id, model), do: call(id, {:model, clean(model)})
+
+  @doc false
+  def receive_message(message, stamp),
+    do: call(message.target.id, {:receive_message, message, stamp}, 1)
+
+  def command_page(id, token, query, page), do: call(id, {:commands, token, query, page})
+
+  def commands(id, token, query) do
+    case command_page(id, token, query, 0) do
+      %{matches: matches} -> matches
+      _ -> []
+    end
+  end
+
+  def send_command(id, token, text, by, stamp), do: call(id, {:command, token, text, by, stamp})
+
+  def change_control(id, token, key, value), do: call(id, {:session_option, token, key, value})
+
+  def reconnect_tools(id, token), do: call(id, {:reconnect_tools, token})
 
   def change_setting(id, token, key, value) when key in [:model, :effort],
     do: call(id, {:setting, token, {key, clean(value)}})

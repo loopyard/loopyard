@@ -31,7 +31,7 @@ defmodule LoopyardWeb.AgentLive do
             do: LoopyardWeb.Presence.here(socket.assigns.person.id, id)
         end
 
-        view = Agents.view(id)
+        view = Agents.conversation(id)
 
         socket =
           socket
@@ -146,11 +146,11 @@ defmodule LoopyardWeb.AgentLive do
     socket =
       cond do
         socket.assigns.alone and socket.assigns.live_action not in [:picture, :side, :settings] ->
-          items = Agents.view(socket.assigns.id).items
+          items = Agents.conversation(socket.assigns.id).items
           socket |> assign(alone: false) |> tail(items, opening(items, at))
 
         is_binary(at) ->
-          items = Agents.view(socket.assigns.id).items
+          items = Agents.conversation(socket.assigns.id).items
 
           if Enum.any?(said(items), &(dom_id(&1) == at and &1.id in socket.assigns.held)),
             do: tail(socket, items, opening(items, at)),
@@ -177,7 +177,7 @@ defmodule LoopyardWeb.AgentLive do
   # one the conversation has.
   defp look(id, {:picture, sha} = at) when is_binary(sha) do
     seen? =
-      Enum.any?(Agents.view(id).items, fn item ->
+      Enum.any?(Agents.conversation(id).items, fn item ->
         Enum.any?(item[:images] || [], &(&1.sha == sha))
       end)
 
@@ -344,6 +344,9 @@ defmodule LoopyardWeb.AgentLive do
     %{stacks: stacks, in_stack: in_stack, last: last, open: open} = socket.assigns
 
     cond do
+      item.kind == :plan and item.id in socket.assigns.page ->
+        stream_insert(socket, :items, item)
+
       open or not Stack.stackable?(item) ->
         socket |> assign(last: nil) |> stream_insert(:items, item, opts) |> drawn(item.id)
 
@@ -410,6 +413,7 @@ defmodule LoopyardWeb.AgentLive do
 
     assign(socket,
       agent: agent,
+      inference: view.session,
       status: view.status,
       meter: view.meter,
       models: available(view),
@@ -487,7 +491,7 @@ defmodule LoopyardWeb.AgentLive do
         assign(socket, open: open)
 
       true ->
-        items = Agents.view(socket.assigns.id).items
+        items = Agents.conversation(socket.assigns.id).items
         {from, to} = bounds(socket, said(items))
         socket |> assign(open: open) |> tail(items, from, to)
     end
@@ -501,12 +505,18 @@ defmodule LoopyardWeb.AgentLive do
 
   @impl true
   def handle_info({:agent_items, _id, items}, socket),
-    do: {:noreply, items |> Enum.reduce(socket, &arrive/2) |> asked(items) |> look_changed()}
+    do:
+      {:noreply,
+       items
+       |> Enum.filter(&in_conversation?/1)
+       |> Enum.reduce(socket, &arrive/2)
+       |> asked(items)
+       |> look_changed()}
 
   # A rewind took items away: the page is drawn again from the conversation
   # as it now is, on its end.
   def handle_info({:agent_rewound, id}, socket),
-    do: {:noreply, socket |> assign(rewinding: nil) |> tail(Agents.view(id).items)}
+    do: {:noreply, socket |> assign(rewinding: nil) |> tail(Agents.conversation(id).items)}
 
   def handle_info({:agent_view, id}, socket) do
     case Agents.summary(id) do
@@ -570,7 +580,7 @@ defmodule LoopyardWeb.AgentLive do
   # The piece before what is on the page, put above it; as much comes off
   # the bottom as the page is then over the window.
   def handle_event("earlier", _params, socket) do
-    said = said(Agents.view(socket.assigns.id).items)
+    said = said(Agents.conversation(socket.assigns.id).items)
     {from, _to} = bounds(socket, said)
     piece = Enum.slice(said, max(from - @tail, 0), min(from, @tail))
     {shown, stacks, in_stack, _last} = stacked(piece, socket)
@@ -595,7 +605,7 @@ defmodule LoopyardWeb.AgentLive do
   # The piece after what is on the page, put below it, and as much off the
   # top. Once the page reaches the end it follows what arrives again.
   def handle_event("later", _params, socket) do
-    said = said(Agents.view(socket.assigns.id).items)
+    said = said(Agents.conversation(socket.assigns.id).items)
     {_from, to} = bounds(socket, said)
     piece = Enum.slice(said, to, @tail)
     rest = max(length(said) - to - length(piece), 0)
@@ -621,7 +631,7 @@ defmodule LoopyardWeb.AgentLive do
   # drawn again on the conversation's end.
   def handle_event("latest", _params, socket) do
     if socket.assigns.later > 0,
-      do: {:noreply, tail(socket, Agents.view(socket.assigns.id).items)},
+      do: {:noreply, tail(socket, Agents.conversation(socket.assigns.id).items)},
       else: {:noreply, socket}
   end
 
@@ -645,6 +655,37 @@ defmodule LoopyardWeb.AgentLive do
 
       _ ->
         {:noreply, socket}
+    end
+  end
+
+  def handle_event("commands", %{"query" => query, "generation" => token} = params, socket) do
+    case Agents.command_page(socket.assigns.id, token, query, params["page"] || 0) do
+      %{matches: _} = page -> {:reply, page, socket}
+      _ -> {:reply, %{matches: [], page: 0, pages: 0}, socket}
+    end
+  end
+
+  def handle_event("send", %{"text" => text, "command" => token} = params, socket)
+      when is_binary(token) and token != "" do
+    result =
+      if socket.assigns.attached == [] and uploaded_entries(socket, :files) == {[], []} do
+        Agents.send_command(
+          socket.assigns.id,
+          token,
+          String.trim(text),
+          person_id(socket),
+          params["stamp"]
+        )
+      else
+        {:error, "Send attachments separately from a command."}
+      end
+
+    case result do
+      :ok ->
+        {:noreply, push_event(socket, "sent", %{files: [], refs: []})}
+
+      {:error, reason} ->
+        {:noreply, socket |> put_flash(:error, reason) |> push_event("command_refused", %{})}
     end
   end
 
@@ -688,7 +729,7 @@ defmodule LoopyardWeb.AgentLive do
   # the place is brought into view. One at a time.
   def handle_event("rewind_ask", %{"n" => n}, socket) do
     socket = unask_rewind(socket)
-    items = Agents.view(socket.assigns.id).items
+    items = Agents.conversation(socket.assigns.id).items
     id = "u:#{n}"
 
     case Enum.find_index(items, &(&1.id == id)) do
@@ -771,6 +812,9 @@ defmodule LoopyardWeb.AgentLive do
         socket,
         Agents.move(socket.assigns.id, to, String.to_existing_atom(mode))
       )
+
+  def handle_event("reconnect_tools", params, socket),
+    do: act(socket, Agents.reconnect_tools(socket.assigns.id, params["generation"]))
 
   def handle_event("model", %{"model" => model} = params, socket),
     do:
@@ -938,7 +982,7 @@ defmodule LoopyardWeb.AgentLive do
       # drawn on it first.
       socket =
         if socket.assigns.later > 0,
-          do: tail(socket, Agents.view(socket.assigns.id).items),
+          do: tail(socket, Agents.conversation(socket.assigns.id).items),
           else: socket
 
       stamp =
@@ -954,7 +998,7 @@ defmodule LoopyardWeb.AgentLive do
   defp unask_rewind(%{assigns: %{rewinding: id}} = socket) when is_binary(id) do
     socket = assign(socket, rewinding: nil)
 
-    case Enum.find(Agents.view(socket.assigns.id).items, &(&1.id == id)) do
+    case Enum.find(Agents.conversation(socket.assigns.id).items, &(&1.id == id)) do
       nil -> socket
       item -> stream_insert(socket, :items, item)
     end
@@ -1067,6 +1111,7 @@ defmodule LoopyardWeb.AgentLive do
             class={button_class(:quiet)}
           >Files</.link>
         </div>
+        <LoopyardWeb.SessionDiagnostics.diagnostics session={@inference} />
         <p :if={@status.phase == :idle} class={["mt-near text-meta", quiet_class()]}>
           The next message starts a new process.
         </p>
@@ -1333,11 +1378,14 @@ defmodule LoopyardWeb.AgentLive do
           phx-change="validate"
           phx-submit="send"
           data-agent={@id}
+          data-command-token={if @agent.inference.command_count > 0, do: @agent.inference.token}
+          data-command-ready={to_string(@agent.inference.ready)}
           class={["pb-safe", assigns[:proposals] not in [nil, []] && "hidden"]}
         >
           <%!-- The stamp a send goes with (app.js): sent again after a reload,
           the same message goes once. --%>
           <input type="hidden" name="stamp" value="" data-stamp />
+          <input type="hidden" name="command" value="" />
           <div class="chat-column relative">
             <p
               :for={error <- upload_errors(@uploads.files)}
@@ -1440,6 +1488,15 @@ defmodule LoopyardWeb.AgentLive do
               <%!-- The box's top padding is the text's own, so a long message
               scrolls up under the box's edge and is cut off by it. --%>
               <div id="composer-box" phx-update="ignore" class="-mt-near">
+                <div
+                  id="command-palette"
+                  data-commands
+                  role="group"
+                  aria-label="Command picker"
+                  hidden
+                  class="absolute inset-x-0 bottom-full z-10 mb-near max-h-80 overflow-y-auto overscroll-contain rounded-2xl bg-white p-minor shadow-lg ring-1 ring-black/10 dark:bg-brand-ink-raised dark:ring-white/10"
+                >
+                </div>
                 <textarea
                   name="text"
                   rows="1"
@@ -1666,6 +1723,15 @@ defmodule LoopyardWeb.AgentLive do
                 </dd>
               </div>
             </dl>
+            <div
+              :if={p[:preview]}
+              class="max-h-56 space-y-near overflow-y-auto overscroll-contain pt-near"
+            >
+              <p class={["break-words text-meta", quiet_class()]}>{p.recipient}</p>
+              <p class="whitespace-pre-wrap break-words text-body" data-message-preview>
+                {p.preview}
+              </p>
+            </div>
             <p :if={p.why} class={["pt-near text-body", quiet_class()]}>{p.why}</p>
           </div>
           <div class="flex items-center justify-between gap-mid">
@@ -2374,6 +2440,14 @@ defmodule LoopyardWeb.AgentLive do
               Applies to the next message.
             </.note>
           </.settings_field>
+          <.live_component
+            :if={@agent.inference.controls != []}
+            module={LoopyardWeb.SessionControls}
+            id="setting-session-panel"
+            agent_id={@agent.id}
+            session={@agent.inference}
+            size="text-body"
+          />
         </.settings_group>
         <.settings_group title="Conversation" class="md:col-start-1 md:row-start-2">
           <.settings_field id="setting-tools-panel" label="Steps">
@@ -2753,6 +2827,9 @@ defmodule LoopyardWeb.AgentLive do
   defp first_up(other), do: other
 
   # The account it is on, or while it moves, from where to where.
+  # The destination already owns the agent while its new CLI starts.
+  defp moving_words(%{id: to, name: name}, _accounts, to), do: name
+
   defp moving_words(account, accounts, to) when is_binary(to) do
     case Enum.find(accounts, &(&1.id == to)) do
       %{name: name} -> "#{account.name} → #{name}"

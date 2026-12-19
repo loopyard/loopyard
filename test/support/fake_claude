@@ -58,6 +58,16 @@ while IFS= read -r line; do
   case "$line" in
     *'"subtype":"initialize"'*)
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"models":[{"value":"default","displayName":"Default","description":"The default"},{"value":"opus","displayName":"Opus","description":"Bigger"}]}}}\n' "$(rid "$line")" ;;
+    *'"subtype":"set_permission_mode"'*)
+      case "$line" in
+        *'"mode":"plan"'*) mode=plan ;;
+        *'"mode":"default"'*) mode=default ;;
+        *) printf '{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"Private error"}}\n' "$(rid "$line")"; continue ;;
+      esac
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"mode":"%s"}}}\n' "$(rid "$line")" "$mode"
+      printf '{"type":"system","subtype":"status","permissionMode":"%s"}\n' "$mode" ;;
+    *'"subtype":"mcp_reconnect"'*)
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$(rid "$line")" ;;
     *'"subtype":"get_context_usage"'*)
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"totalTokens":20000,"maxTokens":200000}}}\n' "$(rid "$line")" ;;
     *'"subtype":"stop_task"'*)
@@ -95,11 +105,17 @@ while IFS= read -r line; do
       turn=$((turn + 1))
       text=$(printf '%s' "$line" | sed 's/.*"text":"\([^"]*\)".*/\1/')
       printf '{"type":"system","subtype":"init","session_id":"%s","model":"fake-model","cwd":"%s"}\n' "$sid" "$PWD"
+      case "$line" in *'the earlier session'*'save marigold'*) text="recalled message" ;; esac
+      if [ "$text" = "show controls" ] || [ "$text" = "recalled message" ]; then
+        printf '{"type":"system","subtype":"init","session_id":"%s","model":"fake-model","permissionMode":"default","slash_commands":["compact","goal","review"],"skills":["deploy-test"],"claude_code_version":"2.1.346"}\n' "$sid"
+      fi
       printf '{"type":"rate_limit_event","rate_limit_info":{"status":"%s","resetsAt":1900000000,"rateLimitType":"seven_day","unifiedWindows":{"seven_day":{"utilization":0.5,"resetsAt":1900000000,"status":"%s"}}},"session_id":"%s"}\n' "$limit" "$limit" "$sid"
       # Still at the limit: every turn after "resets-always" is refused, at
       # a reset already past.
       [ "$always" = 1 ] && text="stillrefused"
       case "$text" in
+        "save bluefin"*|"show controls") say "Ready for the next step." ; done_ok ;;
+        "recalled message") say "Recalled marigold from Codex." ; done_ok ;;
         slow*)
           busy=1
           printf '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"thinking about it"}},"api_message_id":"msg_%s_%s","parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$sid"
