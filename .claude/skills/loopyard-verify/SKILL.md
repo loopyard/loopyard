@@ -108,6 +108,15 @@ root layout's UTF-8 charset, viewport and body classes, load the compiled
 stylesheet and let entry transitions finish. Verify live actions with the
 page tests separately.
 
+For both directions in a live browser, build assets and run
+`mix test --only harness_browser test/loopyard_web/harness_browser_test.exs`
+with Playwright WebKit in `NODE_PATH`. Use a fresh `LOOPYARD_TEST_PORT`.
+The browser check provisions two test devices. It uses the real runner
+link and scripted provider executables. Set `HARNESS_SHOTS` to an existing
+scratch directory for screenshots. Check the new controls in the other
+viewer after an account change, since the account sheet dismisses itself.
+A signed-in provider or device test still needs separate verification.
+
 ## Responsive lists and navigation
 
 Include a 768–900px window with the sidebar open. Check both a list with

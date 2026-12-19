@@ -1,0 +1,165 @@
+// Run with Playwright WebKit, after mix assets.build:
+// NODE_PATH=/path/to/node_modules mix test --only harness_browser test/loopyard_web/harness_browser_test.exs
+// Set HARNESS_SHOTS to an existing scratch directory for pictures of the test data.
+import {createRequire} from "node:module"
+import assert from "node:assert/strict"
+import {join} from "node:path"
+
+const {webkit} = createRequire(import.meta.url)("playwright-core")
+const [port, id, claude, codex] = process.argv.slice(2)
+assert(port && port !== "4040" && process.env.VIEWER_1 && process.env.VIEWER_2)
+const site = "http://127.0.0.1:" + port
+const url = site + "/agents/" + id
+// A plain HTTP request isolates endpoint problems from navigation and the socket.
+const check = await fetch(url, {
+  headers: {Cookie: "_loopyard2_" + port + "=" + process.env.VIEWER_1},
+  redirect: "manual", signal: AbortSignal.timeout(45000)
+})
+assert.equal(check.status, 200, "initial response")
+assert((await check.text()).includes('id="composer"'), "no composer in HTTP response")
+const browser = await webkit.launch()
+const errors = []
+const shot = async (page, name) => {
+  if (process.env.HARNESS_SHOTS)
+    await page.screenshot({path: join(process.env.HARNESS_SHOTS, name + ".png")})
+}
+const viewer = async (cookie, touch, width) => {
+  const context = await browser.newContext({
+    hasTouch: touch, isMobile: touch, colorScheme: "dark", reducedMotion: "reduce", viewport: {width, height: 844}
+  })
+  await context.addCookies([{url: site, name: "_loopyard2_" + port, value: cookie}])
+  context.setDefaultTimeout(18000)
+  return context
+}
+const open = async (context, path = "") => {
+  const page = await context.newPage()
+  page.on("pageerror", e => errors.push(e.message))
+  page.on("response", r => { if (r.status() >= 500) errors.push(r.status()) })
+  const response = await page.goto(url + path, {waitUntil: "commit", timeout: 60000})
+  assert.equal(response.status(), 200)
+  assert.equal(new URL(page.url()).pathname, "/agents/" + id + path)
+  await page.waitForSelector(".phx-connected")
+  return page
+}
+const guard = async (page, width) => {
+  await page.setViewportSize({width, height: 844})
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
+  await page.evaluate(() => Promise.allSettled(document.getAnimations()
+    .filter(animation => animation instanceof CSSTransition)
+    .map(animation => animation.finished)))
+  const size = await page.evaluate(() => {
+    const root = document.documentElement
+    const controls = Array.from(document.querySelectorAll("[phx-value-key]:not([disabled])"))
+      .map(el => el.getBoundingClientRect()).filter(r => r.width && r.height)
+    return {overflow: root.scrollWidth - root.clientWidth, min: Math.min(1000, ...controls.map(r => r.height))}
+  })
+  assert(size.overflow <= 1, "page overflow " + JSON.stringify({width, size}))
+  assert(size.min >= 44, "small control " + JSON.stringify({width, size}))
+}
+const ready = p => p.locator('#composer[data-command-ready=true][data-command-token]').waitFor()
+const displayed = (p, text) => p.locator("#conversation").getByText(text, {exact: true}).first().waitFor()
+
+let phone
+try {
+  const first = await viewer(process.env.VIEWER_1, true, 390)
+  const second = await viewer(process.env.VIEWER_2, false, 1280)
+  phone = await open(first)
+  const desktop = await open(second)
+  const models = await open(second, "/model")
+  const settings = await open(second, "/settings")
+  const draft = phone.locator("#composer textarea")
+  const attachment = phone.locator('[data-drop-name="notes.txt"]')
+  const move = async dest => {
+    const accounts = await open(second, "/account")
+    const choice = '[data-account-choice="' + dest + '"]'
+    await accounts.locator(choice).click()
+    // Choosing dismisses the sheet. Observe the switch in the other viewer.
+    const field = dest === codex ? "collaboration_mode" : "permission"
+    // The stop phase itself can take up to 20s before a replacement starts.
+    await models.locator("#model-sheet-controls [phx-value-key=" + field + "]").waitFor({timeout: 60000})
+    await accounts.close()
+  }
+  const controls = p => p.locator("#using-menu-controls")
+  const modelControls = models.locator("#model-sheet-controls")
+  const chat = phone.locator("#conversation")
+  await ready(phone)
+  await phone.locator("#conversation [data-show-text]").first().tap()
+  await draft.fill("Draft for later")
+  await phone.locator("#composer input[type=file]").first().setInputFiles({
+    name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("draft file")
+  })
+  await attachment.waitFor()
+  await draft.blur()
+  await phone.locator("#conversation").getByText("Inbox check 25", {exact: false}).first().waitFor()
+  const position = await chat.evaluate(el => {
+    el.scrollTop = 42
+    return el.scrollTop
+  })
+  assert(position > 0)
+  await phone.locator("#conversation[data-away]").waitFor()
+  await modelControls.locator("[phx-value-key=permission]").waitFor()
+  await move(codex)
+  await displayed(phone, "Recalled bluefin from Claude.")
+  await displayed(desktop, "Recalled bluefin from Claude.")
+  await controls(phone).locator("[phx-value-key=collaboration_mode]").waitFor({state: "attached"})
+  await ready(phone)
+  assert.equal(await draft.inputValue(), "Draft for later")
+  assert.equal(await attachment.count(), 1)
+  assert(Math.abs((await chat.evaluate(el => el.scrollTop)) - position) <= 1, "lost place in chat")
+  await draft.fill("/")
+  assert.equal(await phone.locator("#composer [data-files]").count(), 1)
+  assert.equal(await phone.locator("#command-palette [role=option]").count(), 0)
+  await attachment.tap()
+  await attachment.waitFor({state: "detached"})
+  await draft.fill("")
+  await draft.fill("/")
+  const palette = phone.locator("#command-palette")
+  await palette.getByText("/status", {exact: true}).waitFor()
+  assert.equal(await palette.getByRole("option").count(), 6)
+  await guard(phone, 390)
+  await shot(phone, "commands")
+  await palette.getByText("/status", {exact: true}).tap()
+  await displayed(desktop, "Session status")
+  await ready(phone)
+  assert.equal(await palette.locator("*").count(), 0)
+
+  await phone.locator("#using").tap()
+  await phone.locator('#using-menu [aria-label="Codex model"] [aria-checked=true]').filter({hasText: "Astra"}).waitFor()
+  await controls(phone).locator("[phx-value-key=collaboration_mode]").tap()
+  await controls(phone).locator("[phx-value-choice=plan]").tap()
+  await modelControls.locator("[phx-value-key=collaboration_mode]").filter({hasText: "Plan"}).waitFor()
+  await settings.locator("#setting-session-panel [phx-value-key=collaboration_mode]").filter({hasText: "Plan"}).waitFor()
+  await controls(phone).locator("button[phx-value-key=mode]").first().tap()
+  await phone.locator("#using-menu-controls [phx-value-choice=read-only]").waitFor()
+  await guard(phone, 402)
+  await shot(phone, "controls")
+  for (const width of [390, 820, 1440]) {
+    await guard(settings, width)
+    await guard(models, width)
+    await guard(desktop, width)
+  }
+  await settings.locator("#session-diagnostics").scrollIntoViewIfNeeded()
+  await shot(settings, "settings")
+
+  await desktop.locator("#composer textarea").fill("save marigold")
+  await desktop.locator("#composer [aria-label=Send]").click()
+  await displayed(desktop, "Keeping that for the next agent.")
+  await ready(desktop)
+  await models.locator('[aria-label="Codex model"] button').filter({hasText: "Sol"}).click()
+  await desktop.locator("#using").filter({hasText: "Sol"}).waitFor()
+  await move(claude)
+  await displayed(phone, "Recalled marigold from Codex.")
+  await displayed(desktop, "Recalled marigold from Codex.")
+  await ready(phone)
+  await modelControls.locator("[phx-value-key=permission]").waitFor()
+  assert.equal(await controls(phone).locator("[phx-value-key=mode]").count(), 0)
+  assert.equal(await models.getByText("Persistent", {exact: true}).count(), 0)
+  await settings.locator("#session-diagnostics").filter({hasText: "Claude Code"}).waitFor()
+  assert.deepEqual(errors, [])
+} catch (e) {
+  if (phone) await shot(phone, "failed").catch(() => {})
+  console.error("Browser errors", errors)
+  throw e
+} finally {
+  await browser.close()
+}
