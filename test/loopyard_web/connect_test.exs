@@ -296,20 +296,50 @@ defmodule LoopyardWeb.ConnectTest do
     end
   end
 
-  test "Home's Remote access card is the device in hand and how it is connected" do
+  test "Home's Remote access is this Loopyard's, not the device's: on or off, to Remote access" do
     name = "Lantern #{System.unique_integer([:positive])}"
     browser = Phoenix.ConnTest.build_conn() |> Loopyard.TestSession.conn(name)
 
     {:ok, view, _html} = live(browser, "/home")
-    assert has_element?(view, ~s(#home-this-device[href="/remote"]), "Direct")
+    assert has_element?(view, ~s(#home-remote a[href="/remote"]), "Off")
+    assert has_element?(view, "#home-remote", "This network only")
+    refute has_element?(view, "#home-remote", "Direct")
+    refute has_element?(view, "#home-this-device")
+  end
 
-    app =
-      Phoenix.ConnTest.build_conn()
-      |> Loopyard.TestSession.conn(name)
-      |> Plug.Conn.put_req_header("user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/137")
+  test "the device in hand leads on to its person's others and to adding one" do
+    name = "Harbor #{System.unique_integer([:positive])}"
+    {person, other, _} = Loopyard.TestSession.device(name)
+    {^person, device, secret} = Loopyard.TestSession.device(name)
 
-    {:ok, view, _html} = live(app, "https://10.0.1.77:4040/home")
-    assert has_element?(view, ~s(#home-this-device[href="loopyard://route?show=connection"]))
+    conn = Phoenix.ConnTest.build_conn() |> Plug.Test.init_test_session(%{"device" => secret})
+
+    {:ok, view, _html} = live(conn, "/devices/#{device.id}")
+    assert has_element?(view, "#device-face", "This device")
+    assert has_element?(view, "#device-face", "#{name}'s")
+    assert has_element?(view, ~s(#device-others a[href="/devices/#{other.id}"]))
+    refute has_element?(view, ~s(#device-others a[href="/devices/#{device.id}"]))
+    assert has_element?(view, ~s(#device-others a[href="/devices"]), "All devices")
+
+    assert has_element?(
+             view,
+             ~s(#device-others a[href="/devices/new"][data-shell="push"]),
+             "Add a device"
+           )
+
+    # Another of them is not in hand: no way on from its page.
+    {:ok, view, _html} = live(conn, "/devices/#{other.id}")
+    refute has_element?(view, "#device-others")
+    assert has_element?(view, "#device-face", "#{name}'s")
+  end
+
+  test "another person's device, seen by an owner, has no way on to devices" do
+    {_, theirs, _} =
+      Loopyard.TestSession.device("Juniper #{System.unique_integer([:positive])}", "member")
+
+    {:ok, view, _html} = live(conn(), "/devices/#{theirs.id}")
+    assert has_element?(view, "#device-face", "Juniper")
+    refute has_element?(view, "#device-others")
   end
 
   test "the device in hand, in the app: its page opens, and Now leads to the app's connection screen" do

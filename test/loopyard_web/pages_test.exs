@@ -213,6 +213,24 @@ defmodule LoopyardWeb.PagesTest do
     end
   end
 
+  test "Home's This device card is the device in hand, how it is connected now, and opens it" do
+    {_person, device, secret} = Loopyard.TestSession.device()
+
+    # On the network, not this computer: direct, in the words its page uses.
+    conn =
+      %{build_conn() | remote_ip: {10, 0, 1, 5}}
+      |> Plug.Test.init_test_session(%{"device" => secret})
+
+    {:ok, home, _html} = live(conn, "/")
+    card = ~s|a#card-device[href="/devices/#{device.id}"]|
+    assert has_element?(home, card, "This device")
+    assert has_element?(home, card, "Direct, on your network")
+    assert has_element?(home, card, "Mac")
+
+    {:ok, page, _html} = live(conn, "/devices/#{device.id}")
+    assert has_element?(page, "#device-connection-now", "Direct, on your network")
+  end
+
   test "home sums up each thing Loopyard has, and each summary opens the whole of it",
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "billing"})
@@ -222,8 +240,7 @@ defmodule LoopyardWeb.PagesTest do
     for {card, to} <- [
           {"card-activity", "/activity"},
           {"card-inference", "/inference"},
-          {"card-machines", "/machines"},
-          {"card-reach", "/remote"}
+          {"card-machines", "/machines"}
         ] do
       assert has_element?(home, ~s|a##{card}[href="#{to}"]|)
     end
@@ -252,8 +269,9 @@ defmodule LoopyardWeb.PagesTest do
            )
 
     assert has_element?(home, "a#home-new-agent[href=\"/agents/new\"]", "Start a new agent")
-    # Remote access says how this device reaches it, under a lock.
-    assert has_element?(home, "#card-reach", "Direct")
+    # This device: how the one in hand reaches it now, opening its page.
+    assert has_element?(home, ~s|a#card-device[href^="/devices/"]|, "This device")
+    refute has_element?(home, "#card-reach")
     assert has_element?(home, "#home-people", "Invite someone")
 
     # The agents are the last day's work, not a list of them: none yet.

@@ -59,6 +59,7 @@ defmodule LoopyardWeb.UI.Home do
   attr :fleet, :map, required: true
   attr :remote, :any, required: true
   attr :through?, :boolean, default: false, doc: "whether this page came through the relay"
+  attr :device, :any, default: nil, doc: "the device in hand"
   attr :ports, :integer, default: 0
 
   @doc """
@@ -115,7 +116,17 @@ defmodule LoopyardWeb.UI.Home do
           |> Enum.sort_by(fn {_, d} -> d.free_kb end)
           |> List.first(),
         machines: length(assigns.fleet.machines),
-        up: match?(%{up: true}, assigns.remote)
+        # How the device in hand is connected now, in the words its own
+        # page uses: by how this page came, else by where it came from.
+        route:
+          if(assigns.through?,
+            do: "Through the relay",
+            else:
+              case assigns.device && LoopyardWeb.UI.Devices.route(assigns.device) do
+                {_, words} -> words
+                _ -> "Direct"
+              end
+          )
       )
 
     ~H"""
@@ -186,24 +197,29 @@ defmodule LoopyardWeb.UI.Home do
         <span :if={@pool.on == 0 and @machines > 0} class="text-lead text-white/70">Offline</span>
         <:foot :if={@short}>On {elem(@short, 0)} · agents stop when it fills</:foot>
       </.big_card>
-      <%!-- How the device in hand reaches this Loopyard, and whether the
-      relay is there for when it is away: a lock, as what it is. --%>
+      <%!-- The device in hand and how it reaches this Loopyard now: in
+      colour only when it is away, through the relay, under its lock. --%>
       <.big_card
-        id="card-reach"
-        to={~p"/remote"}
-        eyebrow="Remote access"
-        title={if @through?, do: "Through the relay", else: "Direct"}
+        id="card-device"
+        to={if @device, do: ~p"/devices/#{@device.id}", else: ~p"/devices"}
+        eyebrow="This device"
+        title={@route}
         class={
-          if(@up,
+          if(@through?,
             do: "bg-gradient-to-br from-emerald-500 via-teal-700 to-cyan-950",
             else: "bg-gradient-to-br from-slate-500 via-slate-700 to-slate-900"
           )
         }
       >
-        <.line_icon name={:lock} class="h-20 w-20 text-white/90" weight="1.1" />
-        <:foot>
-          {if @up, do: "Relay on · end-to-end encrypted", else: "Relay off · this network only"}
-        </:foot>
+        <span class="flex items-end gap-near">
+          <.line_icon
+            name={LoopyardWeb.UI.Devices.icon(@device)}
+            class="h-20 w-20 text-white/90"
+            weight="1.1"
+          />
+          <.line_icon :if={@through?} name={:lock} class="h-8 w-8 text-white/90" weight="1.5" />
+        </span>
+        <:foot :if={@device}>{short_device(@device.name)}</:foot>
       </.big_card>
     </div>
     """
@@ -1173,19 +1189,15 @@ defmodule LoopyardWeb.UI.Home do
   defp cols(_), do: "grid-cols-8"
 
   attr :remote, :any, required: true
-  attr :through?, :boolean, default: false, doc: "whether this page came through the relay"
   attr :here, :any, default: nil, doc: "the device in hand"
-  attr :screens, :map, default: nil, doc: "the app's own screens, in the app (`Shell.screens/1`)"
   attr :devices, :list, required: true
   attr :ports, :integer, default: 0
   attr :others, :integer, default: 0, doc: "how many other people use this Loopyard"
 
   @doc """
-  How this Loopyard is reached: the device in hand, how it is connected
-  now (direct, or through the relay) and whether remote access is on; your
+  How this Loopyard is reached: remote access, on or off, and where; your
   devices, each drawn as what it is; and the ports open to the agents' work.
-  In the app the device in hand opens the app's connection screen, where
-  each address is checked and the way chosen; in a browser, Remote access.
+  How the device in hand is connected is its own, on the card atop Home.
   """
   def home_reach(assigns) do
     origin =
@@ -1198,11 +1210,6 @@ defmodule LoopyardWeb.UI.Home do
       assign(assigns,
         up: match?(%{up: true}, assigns.remote),
         origin: origin && String.replace(origin, ~r{^https?://}, ""),
-        connection:
-          if(assigns.screens && assigns.screens.connection,
-            do: {:loopyard, "//route?show=connection"},
-            else: ~p"/remote"
-          ),
         shown:
           assigns.devices
           |> Enum.sort_by(&{&1.id != (assigns.here && assigns.here.id), -(&1.last_seen_at || 0)})
@@ -1212,37 +1219,24 @@ defmodule LoopyardWeb.UI.Home do
     ~H"""
     <div class="grid gap-apart md:grid-cols-2 xl:grid-cols-4">
       <.home_section id="home-remote" label="Remote access" to={~p"/remote"}>
-        <%!-- The device in hand and its connection: one thing, not two. --%>
         <.link
-          id="home-this-device"
-          href={@connection}
-          data-shell={if is_binary(@connection), do: "push"}
+          navigate={~p"/remote"}
+          data-shell="push"
           class={["focus-ring mx-mid flex items-center gap-mid rounded-2xl p-minor", hover_class()]}
         >
           <span class={[
             "flex h-16 w-16 flex-none items-center justify-center rounded-full",
-            if(@through?,
+            if(@up,
               do: ["bg-brand-moss/15 dark:bg-brand-moss-bright/15", tone_class(:good)],
               else: [inset_class(), quiet_class()]
             )
           ]}>
-            <.line_icon
-              name={if @here, do: device_kind(@here.name), else: :lock}
-              class="h-8 w-8"
-              weight="1.5"
-            />
+            <.line_icon name={:lock} class="h-8 w-8" weight="1.5" />
           </span>
           <span class="min-w-0">
-            <span class="block truncate text-lead font-semibold">
-              {if @here, do: short_device(@here.name), else: "This device"}
-            </span>
-            <span class={["flex min-w-0 items-center gap-near text-meta", quiet_class()]}>
-              <.line_icon :if={@through?} name={:lock} class="h-3.5 w-3.5 flex-none" />
-              <span class="truncate">
-                {if @through?, do: "Relay", else: "Direct"} · {if @up,
-                  do: "remote access on",
-                  else: "remote access off"}
-              </span>
+            <span class="block text-lead font-semibold">{if @up, do: "On", else: "Off"}</span>
+            <span class={["block truncate text-meta", quiet_class()]}>
+              {if @up, do: @origin || "Reachable from anywhere", else: "This network only"}
             </span>
           </span>
         </.link>

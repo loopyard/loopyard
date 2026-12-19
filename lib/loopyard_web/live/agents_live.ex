@@ -29,7 +29,7 @@ defmodule LoopyardWeb.AgentsLive do
      # A browser starts on the agents, as the app's sidebar is (on a phone
      # the column is the whole page); Home is `/home`, one step in from
      # their top. The app keeps Home as its start, with its own switcher.
-     |> assign(app: LoopyardWeb.Shell.app?(socket), screens: LoopyardWeb.Shell.screens(socket))
+     |> assign(app: LoopyardWeb.Shell.app?(socket))
      |> assign(
        page_title: if(socket.assigns.live_action == :new, do: "New agent", else: loopyard_name()),
        people: LoopyardWeb.Presence.people()
@@ -558,6 +558,7 @@ defmodule LoopyardWeb.AgentsLive do
           fleet={@fleet}
           remote={@remote}
           through?={@through?}
+          device={assigns[:device]}
           ports={@ports}
         />
         <.home_agents :if={@accounts != []} fleet={@fleet} people={@people} me={assigns[:person]} />
@@ -565,9 +566,7 @@ defmodule LoopyardWeb.AgentsLive do
         <.home_apps :if={!@app} />
         <.home_reach
           remote={@remote}
-          through?={@through?}
           here={assigns[:device]}
-          screens={@screens}
           devices={@devices}
           ports={@ports}
           others={max(length(Loopyard.People.list()) - 1, 0)}

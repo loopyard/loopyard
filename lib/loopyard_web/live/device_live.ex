@@ -1,8 +1,9 @@
 defmodule LoopyardWeb.DeviceLive do
   @moduledoc """
-  One device: what it is, how it reaches this Loopyard, when it was added
-  and last here; and renaming it or signing it out. Its own person sees
-  it, and so does an owner.
+  One device: what it is and whose, how it reaches this Loopyard, when it
+  was added and last here; and renaming it or signing it out. Its own
+  person sees it, and so does an owner. The device in hand also leads on
+  to its person's other devices and to adding one.
   """
   use LoopyardWeb, :live_view
 
@@ -34,10 +35,22 @@ defmodule LoopyardWeb.DeviceLive do
       here? = socket.assigns.device && socket.assigns.device.id == device.id
       owner = People.get(device.person_id)
 
+      # The device in hand leads on to the person's others, the most
+      # lately used first.
+      others =
+        if here?,
+          do:
+            device.person_id
+            |> People.devices()
+            |> Enum.reject(&(&1.id == device.id))
+            |> Enum.sort_by(&(-(&1.last_seen_at || 0))),
+          else: []
+
       assign(socket,
         shown: device,
         here?: here?,
-        whose: owner && owner.id != socket.assigns.person.id && owner,
+        whose: owner,
+        others: others,
         page_title: device.name
       )
     else
@@ -102,7 +115,7 @@ defmodule LoopyardWeb.DeviceLive do
           <div class="min-w-0">
             <p class="truncate text-lead font-semibold">{@shown.name}</p>
             <p :if={@here?} class={["text-meta", tone_class(:good)]}>This device</p>
-            <p :if={@whose} class={["text-meta", quiet_class()]}>{@whose.name}'s</p>
+            <p :if={@whose && @whose.name} class={["text-meta", quiet_class()]}>{@whose.name}'s</p>
           </div>
         </div>
 
@@ -155,6 +168,39 @@ defmodule LoopyardWeb.DeviceLive do
               chevron
             >
               Other servers
+            </.row>
+          </.rows>
+        </.section>
+
+        <.section :if={@here?} id="device-others" label="Your devices">
+          <.rows>
+            <.row
+              :for={other <- Enum.take(@others, 5)}
+              id={"device-other-" <> other.id}
+              navigate={~p"/devices/#{other.id}"}
+              chevron
+            >
+              <:icon>
+                <.line_icon name={Devices.icon(other)} class="h-6 w-6 flex-none" weight="1.5" />
+              </:icon>
+              {other.name}
+              <:trail>
+                <span class={["text-meta", quiet_class()]}>{Devices.seen(other.last_seen_at)}</span>
+              </:trail>
+            </.row>
+            <.row :if={@others != []} id="device-others-all" navigate={~p"/devices"} chevron>
+              <%!-- On the devices' edge, under their names, not their signs. --%>
+              <:icon><span class="h-6 w-6 flex-none" aria-hidden="true"></span></:icon>
+              All devices
+            </.row>
+            <.row
+              id="device-others-add"
+              navigate={~p"/devices/new"}
+              data-shell="push"
+              tone={:link}
+            >
+              <:icon><.line_icon name={:plus} class="h-6 w-6 flex-none" /></:icon>
+              Add a device
             </.row>
           </.rows>
         </.section>
