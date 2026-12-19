@@ -131,6 +131,41 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ "at-flash"
   end
 
+  test "the preview keeps short messages intact and bounds very long single lines" do
+    preview = fn text ->
+      render_component(&LoopyardWeb.Chat.turn_content/1,
+        item: %{
+          id: "u:1",
+          text: text,
+          images: [%{sha: "shot", width: 390, height: 844}],
+          files: [%{name: "report.pdf", sha: "document"}]
+        },
+        base: "/agents/demo",
+        at: "/agents/demo/items/u-1"
+      )
+    end
+
+    refute preview.("a\nb\nc\nd\ne\nf") =~ "data-turn-excerpt"
+    assert preview.("a\nb\nc\nd\ne\nf\ng") =~ "Show all 7 lines"
+    line = String.duplicate("🍎", 480)
+    refute preview.(line) =~ "data-turn-excerpt"
+    html = preview.(line <> "oversize")
+    assert html =~ line
+    assert html =~ "Show full message"
+    refute html =~ "oversize"
+
+    # A collapsed paste never hides the files travelling with it.
+    fragment = LazyHTML.from_fragment(html)
+
+    assert [_] =
+             LazyHTML.query(fragment, "[data-turn-excerpt] ~ [data-pictures] img")
+             |> Enum.to_list()
+
+    assert [_] =
+             LazyHTML.query(fragment, ~s|[data-turn-excerpt] ~ p a[href$="/document"]|)
+             |> Enum.to_list()
+  end
+
   test "the conversation and composer share the reading column", %{conn: conn} = ctx do
     {_, view, _} = open_agent(conn, ctx)
     assert has_element?(view, "#conversation > .chat-column")
@@ -1839,6 +1874,15 @@ defmodule LoopyardWeb.PagesTest do
 
   defp numbers(view),
     do: Enum.map(on_page(view), &(&1 |> String.trim_leading("i-u-") |> String.to_integer()))
+
+  test "a message can still expand after newer steps fill the conversation window",
+       %{conn: conn} = ctx do
+    {agent, _} = long_agent(conn, ctx, 401)
+    refute Enum.any?(items(agent.id, :user), &(&1.id == "u:1"))
+    path = "/agents/#{agent.id}/items/u-1"
+    assert response(get(conn, path <> "/raw"), 200) == "note 1."
+    refute response(get(build_conn(), path <> "/raw"), 302) =~ "note 1."
+  end
 
   test "a long conversation is a window on the page: a piece added at one end comes off the other",
        %{conn: conn} = ctx do

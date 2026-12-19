@@ -30,6 +30,56 @@ document.addEventListener("error", event => imageFallback(event.target), true)
 // Initial HTML can finish loading before this script runs.
 document.querySelectorAll(".markdown-body img").forEach(imageFallback)
 
+// Drafts are already here. Fetch a saved message once, only on demand,
+// and let its text go when its card leaves the conversation window.
+const turnText = new WeakMap()
+
+function previewDraft(card, text) {
+  const excerpt = card.querySelector("[data-turn-excerpt]")
+  const limit = Number(excerpt.dataset.previewChars)
+  const lines = Number(excerpt.dataset.previewLines)
+  let preview = text.split("\n", lines).join("\n")
+  if (preview.length > limit && Intl.Segmenter) {
+    // Match String.slice/3 on the server, including emoji.
+    let count = 0
+    for (const {index} of new Intl.Segmenter().segment(preview)) {
+      if (count++ === limit) { preview = preview.slice(0, index); break }
+    }
+  } else if (preview.length > limit) {
+    preview = Array.from(preview.slice(0, limit * 2)).slice(0, limit).join("")
+  }
+  const paragraph = excerpt.querySelector("[data-send-text]")
+  paragraph.textContent = preview
+  if (preview === text) {
+    paragraph.classList.remove("line-clamp-6")
+  } else {
+    const details = excerpt.querySelector("details")
+    turnText.set(details, text)
+    details.hidden = false
+  }
+}
+
+async function loadTurn(details) {
+  if (turnText.has(details)) return true
+  if (details.hasAttribute("aria-busy")) return false
+  const label = details.querySelector("[data-show-text]")
+  label.dataset.original ||= label.textContent
+  details.setAttribute("aria-busy", "true")
+  label.textContent = "Loading…"
+  try {
+    const response = await fetch(details.dataset.turnRaw, {redirect: "error"})
+    if (!response.ok || !response.headers.get("content-type")?.startsWith("text/plain")) throw new Error()
+    turnText.set(details, await response.text())
+    label.textContent = label.dataset.original
+    return true
+  } catch {
+    label.textContent = "Couldn’t load message. Try again"
+    return false
+  } finally {
+    details.removeAttribute("aria-busy")
+  }
+}
+
 // Keeps the conversation at the bottom while new output arrives, unless the
 // reader has scrolled up to look at something; then it keeps what is being
 // read where it is, whatever is put in or taken out above it.
@@ -162,6 +212,28 @@ Hooks.Scroll = {
       // where the change left it: it is noted again once that is done.
       if (!queued) note()
     }
+    // A reader opening a long message wants its start, even when the
+    // conversation had been following the end. Measure before the resize
+    // observer mistakes this action for new output.
+    this.readTurn = async event => {
+      const control = event.target.closest("[data-turn-excerpt] summary, [data-collapse-turn]")
+      if (!control) return
+      event.preventDefault()
+      const details = control.parentElement
+      if (!details.open && !await loadTurn(details)) return
+      if (!el.contains(details)) return
+      const card = details.closest("[data-turn-card]")
+      // Don't take someone back to a message they left while it loaded.
+      const top = offset(card) - el.scrollTop
+      if (top + card.offsetHeight < 0 || top > el.clientHeight) return
+      details.open = !details.open
+      details.querySelector("[data-full-text]").textContent = details.open ? turnText.get(details) : ""
+      if (control.hasAttribute("data-collapse-turn")) details.querySelector("summary").focus({preventScroll: true})
+      card.scrollIntoView({block: card.offsetHeight > el.clientHeight ? "start" : "nearest"})
+      seen()
+      onScroll()
+    }
+    el.addEventListener("click", this.readTurn)
     el.addEventListener("scroll", () => {
       if (!scrolled) { scrolled = true; requestAnimationFrame(onScroll) }
     }, {passive: true})
@@ -235,6 +307,7 @@ Hooks.Scroll = {
   reconnected() { this.rewatch(); requestAnimationFrame(this.sync) },
   destroyed() {
     document.removeEventListener("visibilitychange", this.shown)
+    this.el.removeEventListener("click", this.readTurn)
     this.observer.disconnect()
     this.sized.disconnect()
     this.edges.disconnect()
@@ -537,7 +610,7 @@ Hooks.Composer = {
       const files = form.querySelectorAll("[data-attachment]")
       if (!text.trim() && !files.length) return
       const card = template.content.firstElementChild.cloneNode(true)
-      card.querySelector("[data-send-text]").textContent = text.trim()
+      previewDraft(card, text.trim())
       if (files.length) card.querySelector("[data-send-state]").textContent =
         files.length === 1 ? "Sending attachment…" : "Sending attachments…"
       echoes.set(stamp, card)

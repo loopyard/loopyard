@@ -18,7 +18,7 @@ defmodule LoopyardWeb.ItemLive do
     with true <- Loopyard.id?(id),
          %{archived: false} = agent <- Agents.get(id),
          true <- key =~ ~r/\A[A-Za-z0-9_-]{1,128}\z/,
-         %{} = item <- find(id, key) do
+         %{} = item <- find_item(id, key) do
       if connected?(socket), do: Agents.subscribe(id)
 
       {:ok,
@@ -39,8 +39,6 @@ defmodule LoopyardWeb.ItemLive do
          |> push_navigate(to: ~p"/")}
     end
   end
-
-  defp find(id, key), do: Enum.find(Agents.view(id).items, &(dom_id(&1) == "i-" <> key))
 
   @impl true
   def handle_info({:agent_items, _id, items}, socket) do

@@ -237,6 +237,9 @@ defmodule Loopyard.Agents do
   @doc "Everything a screen needs to show an agent."
   def view(id), do: call(id, :view)
 
+  @doc "A single item by its transcript id, even after it leaves the latest page."
+  def item(id, item_id), do: call(id, {:item, item_id})
+
   @doc "The same without the conversation: for a screen that already has it."
   def summary(id), do: call(id, :summary)
 

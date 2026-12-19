@@ -1,7 +1,7 @@
 defmodule LoopyardWeb.ItemController do
   @moduledoc """
-  The plain text of one message or command, for copying. The page asks for it
-  when Copy is pressed, so the text is not carried in the page twice.
+  The plain text of one message or command, fetched when a reader copies it
+  or expands a long message in chat.
   """
   use LoopyardWeb, :controller
 
@@ -12,7 +12,7 @@ defmodule LoopyardWeb.ItemController do
     with true <- Loopyard.id?(id),
          %{archived: false} <- Agents.get(id),
          true <- key =~ ~r/\A[A-Za-z0-9_-]{1,128}\z/,
-         %{} = item <- Enum.find(Agents.view(id).items, &(Chat.dom_id(&1) == "i-" <> key)) do
+         %{} = item <- Chat.find_item(id, key) do
       conn
       |> put_resp_content_type("text/plain")
       |> put_resp_header("x-content-type-options", "nosniff")

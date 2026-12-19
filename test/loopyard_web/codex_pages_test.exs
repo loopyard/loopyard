@@ -476,6 +476,50 @@ defmodule LoopyardWeb.CodexPagesTest do
              Enum.filter(Loopyard.Agents.Log.read(id), &(&1["k"] == "sent"))
   end
 
+  test "a queued paste stays compact through delivery, with the original available on demand",
+       %{conn: conn} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    install_bridge(ctx, "fake_codex_queue")
+    agent = agent(ctx, %{"account_id" => codex.id})
+    {:ok, view, _} = live(conn, "/agents/#{agent.id}")
+    :ok = Agents.send_message(agent.id, "Work")
+    eventually(fn -> render(view) =~ "First prompt running" end)
+    refute has_element?(view, "#items [data-turn-excerpt]")
+
+    report = Enum.map_join(1..1_000, "\n", &"Frame <#{&1}> on main thread")
+    # The scripted agent only acknowledges a follow-up containing the last line.
+    report = report <> " Check status"
+    view |> form("#composer", %{text: report}) |> render_submit(%{"stamp" => "report"})
+    eventually(fn -> has_element?(view, "#queue summary", "Show all 1,000 lines") end)
+    assert has_element?(view, "#queue [data-send-text]", "Frame <6>")
+    refute has_element?(view, "#queue", "Frame <7>")
+    assert has_element?(view, "#queue button[phx-click=unsend]")
+    [_, %{n: n, text: ^report, waiting: true}] = items(agent.id, :user)
+    path = "/agents/#{agent.id}/items/u-#{n}"
+    assert has_element?(view, ~s|#queue a[href="#{path}"]|, "Show all 1,000 lines")
+    assert has_element?(view, ~s|#queue details[data-turn-raw="#{path}/raw"]|)
+    assert response(get(conn, path <> "/raw"), 200) == report
+
+    # Removing another paste closes access to that text and leaves this one alone.
+    view |> form("#composer", %{text: report}) |> render_submit(%{"stamp" => "duplicate"})
+    remove = "#queue [data-turn-stamp=duplicate] button[phx-click=unsend]"
+    eventually(fn -> has_element?(view, remove) end)
+    %{n: duplicate} = List.last(items(agent.id, :user))
+    view |> element(remove) |> render_click()
+    assert response(get(conn, "/agents/#{agent.id}/items/u-#{duplicate}/raw"), 404)
+
+    view |> element("#queue button[phx-click=stop_and_send]") |> render_click()
+    eventually(fn -> has_element?(view, "#items summary", "Show all 1,000 lines") end)
+    eventually(fn -> render(view) =~ "Status delivered" end)
+    refute has_element?(view, "#queue [data-turn-excerpt]")
+    refute has_element?(view, "#items [data-kind=user]", "Frame <7>")
+    assert response(get(conn, path <> "/raw"), 200) == report
+    {:ok, message, _} = live(conn, path)
+    assert has_element?(message, "p", "Frame <1000>")
+    refute has_element?(message, "[data-turn-excerpt]")
+  end
+
   test "a queued follow-up can stop its own turn and is delivered once after cancellation",
        %{conn: conn} = ctx do
     {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))

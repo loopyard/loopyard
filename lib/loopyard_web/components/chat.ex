@@ -147,6 +147,18 @@ defmodule LoopyardWeb.Chat do
   @doc "The id an item takes in the page."
   def dom_id(%{id: id}), do: "i-" <> String.replace(id, ~r/[^A-Za-z0-9_-]/, "-")
 
+  # A paste can still be queued or on screen after hundreds of new steps.
+  # User messages have a reversible key, so fetch just the one being opened.
+  def find_item(agent, "u-" <> n) do
+    case Loopyard.Agents.item(agent, "u:" <> n) do
+      %{gone: true} -> nil
+      item -> item
+    end
+  end
+
+  def find_item(agent, key),
+    do: Enum.find(Loopyard.Agents.view(agent).items, &(dom_id(&1) == "i-" <> key))
+
   attr :state, :string, required: true, values: ~w(sending queued sent)
   attr :rest, :global
   slot :inner_block, required: true
@@ -166,13 +178,100 @@ defmodule LoopyardWeb.Chat do
   attr :item, :map, required: true
   attr :base, :string, required: true
   attr :pictures, :string, default: nil
+  attr :at, :string, default: nil, doc: "link to the original when the chat shows a preview"
 
   def turn_content(assigns) do
+    assigns = assign(assigns, :excerpt, assigns.at && excerpt(assigns.item.text))
+
     ~H"""
-    <p :if={@item.text != ""} class="whitespace-pre-wrap break-words text-body">{@item.text}</p>
+    <.turn_excerpt
+      :if={@excerpt}
+      id={dom_id(@item) <> "-excerpt"}
+      at={@at}
+      text={@excerpt.text}
+      label={@excerpt.label}
+    />
+    <p
+      :if={!@excerpt && @item.text != ""}
+      class="whitespace-pre-wrap break-words text-body"
+      phx-no-format
+    >{@item.text}</p>
     <.images id={dom_id(@item) <> "-pictures"} images={@item.images} base={@base} shell={@pictures} />
     <.files files={@item[:files] || []} base={@base} preview={@pictures == "preview"} />
     """
+  end
+
+  # Bound the page even for one enormous line. Only Show all asks for the
+  # original, using the same plain text as Copy on the message's own page.
+  @preview_lines 6
+  @preview_chars 480
+  defp excerpt(text) do
+    head = String.slice(text, 0, @preview_chars)
+    lines = String.split(head, "\n", parts: @preview_lines + 1)
+
+    if head != text or length(lines) > @preview_lines do
+      count = Enum.count(String.splitter(text, "\n"))
+
+      label =
+        if count > @preview_lines,
+          do: "Show all #{thousands(count)} lines",
+          else: "Show full message"
+
+      %{text: lines |> Enum.take(@preview_lines) |> Enum.join("\n"), label: label}
+    end
+  end
+
+  attr :id, :string, default: nil
+  attr :at, :string, default: nil
+  attr :text, :string, default: ""
+  attr :label, :string, default: "Show full message"
+
+  def turn_excerpt(assigns) do
+    assigns = assign(assigns, preview_lines: @preview_lines, preview_chars: @preview_chars)
+
+    ~H"""
+    <div
+      id={@id}
+      phx-update={@id && "ignore"}
+      class="flex min-w-0 flex-col-reverse"
+      data-turn-excerpt
+      data-preview-lines={is_nil(@id) && @preview_lines}
+      data-preview-chars={is_nil(@id) && @preview_chars}
+    >
+      <%!-- Until the chat connects, the message has a page of its own. --%>
+      <a
+        :if={@at}
+        href={@at}
+        class={disclosure_class()}
+        phx-mounted={Phoenix.LiveView.JS.set_attribute({"hidden", ""})}
+      >{@label}</a>
+      <details
+        class="peer group/turn"
+        data-turn-raw={@at && @at <> "/raw"}
+        hidden
+        phx-mounted={@at && Phoenix.LiveView.JS.remove_attribute("hidden")}
+      >
+        <summary class={["list-none", disclosure_class()]}>
+          <span class="group-open/turn:hidden" data-show-text>{@label}</span>
+          <span class="hidden group-open/turn:inline">Show less</span>
+          <.line_icon name={:down} class="h-3.5 w-3.5 group-open/turn:rotate-180" weight="2" />
+        </summary>
+        <p data-full-text class="whitespace-pre-wrap break-words"></p>
+        <button type="button" data-collapse-turn class={disclosure_class()}>
+          Show less <.line_icon name={:down} class="h-3.5 w-3.5 rotate-180" weight="2" />
+        </button>
+      </details>
+      <p
+        data-send-text
+        class="line-clamp-6 whitespace-pre-wrap break-words peer-open:hidden"
+        phx-no-format
+      >{@text}</p>
+    </div>
+    """
+  end
+
+  defp disclosure_class do
+    "focus-ring flex min-h-11 w-fit cursor-pointer items-center gap-minor text-meta font-medium text-brand-iris dark:text-brand-iris-bright"
   end
 
   attr :item, :map, required: true
@@ -220,7 +319,7 @@ defmodule LoopyardWeb.Chat do
           <.permalink to={@at} what="message" class="h-8" />
         </div>
       </div>
-      <.turn_content item={@item} base={@base} pictures={@pictures} />
+      <.turn_content item={@item} base={@base} pictures={@pictures} at={@at || nil} />
       <%!-- Not with Claude yet: it goes when the turn ends, unless taken back. --%>
       <div :if={@item[:waiting]} class="flex flex-wrap items-center gap-near pt-near">
         <span class={["placard mr-auto", tone_class(:warn)]}>Waiting to send</span>

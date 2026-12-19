@@ -34,6 +34,12 @@ workaround. Each line below was a bug on the phone.
 - In WebKit, submit during a running turn, type again immediately, reload,
   then release the queue. Check for exactly one sent turn and an intact
   second draft. Scope message selectors to `#items` to skip the sidebar.
+- For a long paste, check both a multiline report and a single unbroken
+  line. Keep the original out of the initial chat HTML and the full text
+  in the agent's input. Check that expanding fetches it once, that the
+  first line clears the toolbar, and that Show less works from either end.
+  Use the scroller's scroll padding when moving to the card. Its top is
+  behind the toolbar in a phone browser.
 
 ## Scrolling (the Scroll hook)
 

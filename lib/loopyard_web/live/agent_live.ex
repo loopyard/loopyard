@@ -1315,7 +1315,7 @@ defmodule LoopyardWeb.AgentLive do
           <div class="pt-mid">
             <.turn_card state="sending">
               <p data-send-state class={["placard pb-minor", quiet_class()]}>Queued</p>
-              <p data-send-text class="whitespace-pre-wrap break-words"></p>
+              <.turn_excerpt />
             </.turn_card>
           </div>
         </template>
@@ -1989,7 +1989,12 @@ defmodule LoopyardWeb.AgentLive do
             <.line_icon name={:cross} class="h-3.5 w-3.5" weight="2.74" />
           </button>
         </div>
-        <.turn_content item={item} base={"/agents/#{@agent_id}"} pictures={@pictures} />
+        <.turn_content
+          item={item}
+          base={"/agents/#{@agent_id}"}
+          pictures={@pictures}
+          at={~p"/agents/#{@agent_id}/items/#{key(item)}"}
+        />
       </.turn_card>
       <div
         :if={

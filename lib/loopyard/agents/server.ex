@@ -222,6 +222,9 @@ defmodule Loopyard.Agents.Server do
     do:
       {:reply, Map.put(summary(state), :items, Transcript.tail(state.transcript, @shown)), state}
 
+  def handle_call({:item, id}, _from, state),
+    do: {:reply, Transcript.get(state.transcript, id), state}
+
   def handle_call(:summary, _from, state), do: {:reply, summary(state), state}
 
   def handle_call({:stop_task, tool, generation}, _, state) do
