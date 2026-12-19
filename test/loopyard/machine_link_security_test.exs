@@ -178,6 +178,18 @@ defmodule Loopyard.MachineLinkSecurityTest do
                )
     end
 
+    test "nothing offers TLS older than 1.3 but the certificate authority's proof" do
+      older =
+        for path <- Enum.flat_map(~w(lib runner/lib packages), &Path.wildcard(&1 <> "/**/*.ex")),
+            {line, n} <- path |> File.read!() |> String.split("\n") |> Enum.with_index(1),
+            line =~ ~r/tlsv1(\.[012])?"/,
+            do: "#{path}:#{n}"
+
+      # `Loopyard.Remote.prove/2`: loopback, acme-tls/1, no data (RFC 8737).
+      assert [only] = older
+      assert only =~ "lib/loopyard/remote.ex"
+    end
+
     test "a client with no certificate is refused", ctx do
       {:ok, socket} =
         :ssl.connect(

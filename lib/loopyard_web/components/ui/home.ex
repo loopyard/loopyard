@@ -632,6 +632,10 @@ defmodule LoopyardWeb.UI.Home do
                     do: "Limits unavailable",
                     else: limit_word(word, row.state, week, short)}
                 </span>
+                <span class={["whitespace-nowrap text-meta tabular-nums", quiet_class()]}>
+                  {row.agents} {if row.agents == 1, do: "agent", else: "agents"}
+                  <span :if={row.working > 0} class={tone_class(:live)}> · {row.working} working</span>
+                </span>
               </div>
               <p class={["text-meta", quiet_class()]}>
                 <.limit_key
@@ -642,23 +646,7 @@ defmodule LoopyardWeb.UI.Home do
               </p>
             </div>
             <div class="col-span-2 min-w-0 md:col-span-1 md:col-start-2">
-              <p class="mt-mid flex flex-wrap gap-x-mid gap-y-minor text-meta tabular-nums">
-                <span class="inline-flex gap-near">
-                  <span class={quiet_class()}>24 h</span>
-                  <span class="font-semibold">{spent_text(row, :day)}</span>
-                </span>
-                <span class="inline-flex gap-near">
-                  <span class={["whitespace-nowrap", quiet_class()]}>7 days</span>
-                  <span class="font-semibold">{spent_text(row, :week)}</span>
-                </span>
-                <span class="inline-flex gap-near">
-                  <span class="font-semibold">{row.agents}</span>
-                  <span class={quiet_class()}>{if row.agents == 1, do: "agent", else: "agents"}</span>
-                </span>
-                <span :if={row.working > 0} class={["whitespace-nowrap", tone_class(:live)]}>
-                  {row.working} working
-                </span>
-              </p>
+              <.account_usage name={row.account.name} spent={row.spent} />
             </div>
             <div class="col-span-2 min-w-0">
               <.week_chart
@@ -677,6 +665,35 @@ defmodule LoopyardWeb.UI.Home do
         </ul>
       </section>
     </div>
+    """
+  end
+
+  attr :name, :string, required: true
+  attr :spent, :map, required: true
+
+  defp account_usage(assigns) do
+    ~H"""
+    <table aria-label={"Usage for " <> @name} class="mt-mid w-full table-fixed text-meta tabular-nums">
+      <thead class={quiet_class()}>
+        <tr>
+          <th scope="col" class="w-1/4 text-left font-medium">Period</th>
+          <th scope="col" class="w-1/4 text-right font-medium">Tokens</th>
+          <th scope="col" class="text-right font-medium">API estimate</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr :for={{span, label} <- [day: "24 h", week: "7 days"]}>
+          <% {amount, partial} = api_estimate(@spent, span) %>
+          <th scope="row" class={["pt-minor text-left font-medium", quiet_class()]}>{label}</th>
+          <td class="pt-minor text-right font-medium">{count(@spent[:"tokens_#{span}"] || 0)}</td>
+          <td class="pt-minor text-right">
+            <span :if={partial} class={["mr-minor", quiet_class()]}>Partial</span>
+            <span :if={amount} class="whitespace-nowrap font-medium">{amount}</span>
+            <span :if={!amount} class={quiet_class()}>No estimate</span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
     """
   end
 

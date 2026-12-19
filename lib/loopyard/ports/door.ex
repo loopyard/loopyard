@@ -435,7 +435,7 @@ defmodule Loopyard.Ports.Door do
     options = [
       certfile: String.to_charlist(certfile || ServerKey.certfile()),
       keyfile: String.to_charlist(ServerKey.keyfile()),
-      versions: [:"tlsv1.3", :"tlsv1.2"],
+      versions: [:"tlsv1.3"],
       alpn_preferred_protocols: ["http/1.1"]
     ]
 

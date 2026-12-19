@@ -67,6 +67,10 @@ defmodule LoopyardRunner.Fetch do
     end
   end
 
+  # TLS 1.3 and nothing older, as every Loopyard listener offers.
+  defp tls(:https), do: [versions: [:"tlsv1.3"]]
+  defp tls(_http), do: []
+
   defp open(http, %URI{host: host, port: port, path: base}, pin, method, path, body) do
     trust = if http == :https and is_binary(pin), do: [verify: :verify_none, log_level: :error]
 
@@ -77,7 +81,7 @@ defmodule LoopyardRunner.Fetch do
            Mint.HTTP.connect(http, host, port,
              protocols: [:http1],
              mode: :passive,
-             transport_opts: [timeout: @timeout] ++ (trust || [])
+             transport_opts: [timeout: @timeout] ++ tls(http) ++ (trust || [])
            ),
          :ok <- proven(conn, http, pin),
          {:ok, conn, ref} <-

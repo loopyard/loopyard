@@ -134,17 +134,21 @@ defmodule LoopyardWeb.UI.Words do
     if cost, do: "#{count(tokens)} tokens · #{cost}", else: "#{count(tokens)} tokens"
   end
 
-  def api_cost(spent, span) do
-    api_cost(spent[span] || 0, spent[:"unpriced_#{span}"] || 0, spent[:"tokens_#{span}"] || 0)
+  def api_cost(spent, span), do: format_estimate(api_estimate(spent, span))
+
+  def api_cost(usd, missing, tokens), do: format_estimate(estimate(usd, missing, tokens))
+
+  @doc "The displayed API amount and whether some tokens are unpriced."
+  def api_estimate(spent, span) do
+    estimate(spent[span] || 0, spent[:"unpriced_#{span}"] || 0, spent[:"tokens_#{span}"] || 0)
   end
 
-  def api_cost(usd, missing, tokens) do
-    cond do
-      usd == 0 and missing >= tokens -> nil
-      missing > 0 -> "≈#{money(usd)} (partial)"
-      true -> "≈#{money(usd)}"
-    end
+  defp estimate(usd, missing, tokens) do
+    if usd == 0 and missing >= tokens, do: {nil, false}, else: {"≈#{money(usd)}", missing > 0}
   end
+
+  defp format_estimate({amount, true}), do: amount <> " (partial)"
+  defp format_estimate({amount, false}), do: amount
 
   @doc "A whole number with its thousands marked: `2,218`, `1,204,000`."
   def thousands(n) when is_integer(n) and n < 0, do: "-" <> thousands(-n)

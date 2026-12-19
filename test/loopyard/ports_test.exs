@@ -296,6 +296,19 @@ defmodule Loopyard.PortsTest do
       refute_received {:forwarded, _}
       assert_receive {:DOWN, ^ref, :process, _, _}, 5_000
 
+      # TLS 1.3 and nothing older.
+      ref = Process.monitor(door.())
+
+      assert {:error, _} =
+               :ssl.connect(
+                 hd(lan),
+                 port,
+                 [versions: [:"tlsv1.2"], verify: :verify_none, log_level: :none],
+                 5_000
+               )
+
+      assert_receive {:DOWN, ^ref, :process, _, _}, 5_000
+
       # Plain http from there gets nothing at all.
       ref = Process.monitor(door.())
       {:ok, plain} = :gen_tcp.connect(hd(lan), port, [:binary, active: false], 5_000)
