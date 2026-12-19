@@ -41,7 +41,10 @@ workaround. Each line below was a bug on the phone.
   Use the scroller's scroll padding when moving to the card. Its top is
   behind the toolbar in a phone browser. Check for just one visible Show
   all control before and after connecting. A flex utility can override
-  the browser's hidden attribute on the fallback link.
+  the browser's hidden attribute on the fallback link. On iOS check the
+  accessibility tree too. WebKit can expose both a summary and its inner
+  text as buttons. Give the summary the name and hide only the inner text
+  from accessibility.
 
 ## Scrolling (the Scroll hook)
 
@@ -55,7 +58,11 @@ workaround. Each line below was a bug on the phone.
   stuck and nothing loaded again.
 - The browser keeps the reader's place (`overflow-anchor`, WebKit 27+). The
   hook only fixes the place itself where anchoring is unsupported, or at
-  `scrollTop` 0 (no browser anchors there).
+  `scrollTop` 0 (no browser anchors there), or when a queued message
+  moves into the transcript. Read midway through an expanded paste while
+  another window sends it. WebKit can follow the queue down by the full
+  height of the paste. Keep the same line across that move. Turning off
+  anchoring for the queue also lets streaming replies push the line away.
 - Keeping the place across a reconnect was tried and shelved: LiveView calls
   `params` again for every nested view's join, and `disconnected()` is not
   called on a clean close, so the page could not tell a reconnect from a

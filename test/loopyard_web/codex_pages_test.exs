@@ -491,7 +491,15 @@ defmodule LoopyardWeb.CodexPagesTest do
     # The scripted agent only acknowledges a follow-up containing the last line.
     report = report <> " Check status"
     view |> form("#composer", %{text: report}) |> render_submit(%{"stamp" => "report"})
-    eventually(fn -> has_element?(view, "#queue summary", "Show all 1,000 lines") end)
+
+    eventually(fn ->
+      has_element?(
+        view,
+        ~s|#queue summary[aria-label="Show all 1,000 lines"] span[aria-hidden=true]|,
+        "Show all 1,000 lines"
+      )
+    end)
+
     assert has_element?(view, "#queue [data-send-text]", "Frame <6>")
     refute has_element?(view, "#queue", "Frame <7>")
     assert has_element?(view, "#queue button[phx-click=unsend]")

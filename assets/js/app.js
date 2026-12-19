@@ -59,21 +59,28 @@ function previewDraft(card, text) {
   }
 }
 
+// iOS exposes a summary and its text as two buttons unless the summary
+// carries the name and its visible label is hidden from accessibility.
+function labelTurn(details, text) {
+  const label = details.querySelector("[data-show-text]")
+  label.dataset.original ||= label.textContent
+  label.textContent = text ?? label.dataset.original
+  label.parentElement.setAttribute("aria-label", label.textContent)
+}
+
 async function loadTurn(details) {
   if (turnText.has(details)) return true
   if (details.hasAttribute("aria-busy")) return false
-  const label = details.querySelector("[data-show-text]")
-  label.dataset.original ||= label.textContent
   details.setAttribute("aria-busy", "true")
-  label.textContent = "Loading…"
+  labelTurn(details, "Loading…")
   try {
     const response = await fetch(details.dataset.turnRaw, {redirect: "error"})
     if (!response.ok || !response.headers.get("content-type")?.startsWith("text/plain")) throw new Error()
     turnText.set(details, await response.text())
-    label.textContent = label.dataset.original
+    labelTurn(details)
     return true
   } catch {
-    label.textContent = "Couldn’t load message. Try again"
+    labelTurn(details, "Couldn’t load message. Try again")
     return false
   } finally {
     details.removeAttribute("aria-busy")
@@ -227,6 +234,7 @@ Hooks.Scroll = {
       const top = offset(card) - el.scrollTop
       if (top + card.offsetHeight < 0 || top > el.clientHeight) return
       details.open = !details.open
+      labelTurn(details, details.open ? "Show less" : null)
       details.querySelector("[data-full-text]").textContent = details.open ? turnText.get(details) : ""
       if (control.hasAttribute("data-collapse-turn")) details.querySelector("summary").focus({preventScroll: true})
       card.scrollIntoView({block: card.offsetHeight > el.clientHeight ? "start" : "nearest"})
@@ -300,8 +308,32 @@ Hooks.Scroll = {
     bottom()
     watch()
   },
-  // An update from the server rewrites the element's attributes.
-  updated() { this.mark() },
+  // When delivery moves an open report into the transcript, WebKit can
+  // follow the queue left behind it to the end. Keep the line being read
+  // across that move. Other changes still get normal scroll anchoring.
+  beforeUpdate() {
+    if (this.pinned) return
+    const queue = this.el.querySelector("#queue")
+    if (!queue) return
+    for (const report of queue.querySelectorAll("[data-turn-excerpt] details[open]")) {
+      const box = report.getBoundingClientRect()
+      const view = this.el.getBoundingClientRect()
+      if (box.bottom > view.top && box.top < view.bottom) {
+        this.reading = [report, box.top]
+        break
+      }
+    }
+  },
+  updated() {
+    this.mark()
+    if (!this.reading) return
+    const [report, top] = this.reading
+    this.reading = null
+    if (report.closest("#items")) {
+      const moved = report.getBoundingClientRect().top - top
+      if (moved) this.el.scrollTop += moved
+    }
+  },
   // Back after the link went: the page was drawn again from the server's
   // newest window, and what an ask was waiting for will not come.
   reconnected() { this.rewatch(); requestAnimationFrame(this.sync) },

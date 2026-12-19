@@ -244,9 +244,8 @@ defmodule LoopyardWeb.Chat do
         hidden
         phx-mounted={@at && Phoenix.LiveView.JS.remove_attribute("hidden")}
       >
-        <summary class={["list-none", disclosure_class()]}>
-          <span class="group-open/turn:hidden" data-show-text>{@label}</span>
-          <span class="hidden group-open/turn:inline">Show less</span>
+        <summary class={["list-none", disclosure_class()]} aria-label={@label}>
+          <span aria-hidden="true" data-show-text>{@label}</span>
           <.line_icon name={:down} class="h-3.5 w-3.5 group-open/turn:rotate-180" weight="2" />
         </summary>
         <p data-full-text class="whitespace-pre-wrap break-words"></p>
