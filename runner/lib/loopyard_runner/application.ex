@@ -7,6 +7,7 @@ defmodule LoopyardRunner.Application do
     # Idle until `LoopyardRunner.attach/1` adds the link to a mothership.
     children = [
       {Registry, keys: :unique, name: LoopyardRunner.Registry},
+      LoopyardRunner.TreeWatch,
       {DynamicSupervisor, name: LoopyardRunner.ProcSupervisor, strategy: :one_for_one}
     ]
 

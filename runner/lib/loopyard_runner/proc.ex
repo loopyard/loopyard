@@ -149,12 +149,14 @@ defmodule LoopyardRunner.Proc do
         end
 
       tree_ms = Keyword.get(opts, :tree_ms, @tree_ms)
-      Process.send_after(self(), :watch, tree_ms)
+      schedule_watch(tree_ms)
 
       {:ok,
        %{
          id: id,
          tree_ms: tree_ms,
+         tree_watch: Keyword.get(opts, :tree_watch, LoopyardRunner.TreeWatch),
+         sample: nil,
          port: port,
          os_pid: os_pid,
          sink: sink,
@@ -244,7 +246,8 @@ defmodule LoopyardRunner.Proc do
     OS.signal("TERM", [state.os_pid])
     Process.send_after(self(), :kill, @grace_ms)
     Process.send_after(self(), :watch, @stopping_ms)
-    {:noreply, %{state | stopping: true, tree: tree}}
+    if state.sample, do: Process.cancel_timer(state.sample)
+    {:noreply, %{state | stopping: true, tree: tree, sample: nil}}
   end
 
   def handle_cast({:ack, seq}, state) do
@@ -320,15 +323,30 @@ defmodule LoopyardRunner.Proc do
     {:noreply, state}
   end
 
-  def handle_info(:watch, %{exited: false} = state) do
-    Process.send_after(self(), :watch, if(state.stopping, do: @stopping_ms, else: state.tree_ms))
+  def handle_info(:watch, %{exited: false, sample: nil} = state) do
+    # A worker restart or a failed listing is not evidence the agent died.
+    ref = :erlang.start_timer(30_000, self(), :sample)
+    LoopyardRunner.TreeWatch.check(state.tree_watch, state.os_pid, state.tree, ref)
+    {:noreply, %{state | sample: ref}}
+  end
+
+  def handle_info({:timeout, ref, :sample}, %{sample: ref, exited: false} = state) do
+    handle_info({:tree, ref, :unavailable}, state)
+  end
+
+  def handle_info({:tree, ref, result}, %{sample: ref, exited: false} = state)
+      when is_reference(ref) do
+    Process.cancel_timer(ref)
+    state = %{state | sample: nil}
+    schedule_watch(if(state.stopping, do: @stopping_ms, else: state.tree_ms))
 
     cond do
-      OS.alive([state.os_pid]) != [] ->
-        # Remembered so that leftovers can still be found after the root is
-        # gone and its children have been re-parented.
-        tree = Enum.uniq(OS.descendants(state.os_pid) ++ OS.alive(state.tree))
-        {:noreply, %{state | tree: tree}}
+      result == :unavailable ->
+        {:noreply, state}
+
+      match?({:running, _}, result) ->
+        {:running, tree} = result
+        {:noreply, %{state | tree: tree, orphan_looks: 0}}
 
       state.orphan_looks >= @orphan_looks ->
         # The root is long gone and the port still has not said so: something
@@ -346,6 +364,15 @@ defmodule LoopyardRunner.Proc do
 
   def handle_info(:linger_over, state), do: {:stop, :normal, state}
   def handle_info(_other, state), do: {:noreply, state}
+
+  # Align periodic scans across agents. One listing covers all agents
+  # on the same cadence, including those started minutes apart.
+  defp schedule_watch(@tree_ms) do
+    delay = @tree_ms - Integer.mod(System.monotonic_time(:millisecond), @tree_ms)
+    Process.send_after(self(), :watch, max(100, delay))
+  end
+
+  defp schedule_watch(ms), do: Process.send_after(self(), :watch, ms)
 
   @impl true
   def terminate(_reason, %{exited: false} = state) do

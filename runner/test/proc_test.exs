@@ -40,6 +40,7 @@ defmodule LoopyardRunner.ProcTest do
       Procs.start(id, spec,
         sink: &send(test, &1),
         state_dir: Path.join(ctx.dir, "state"),
+        tree_watch: Keyword.get(opts, :tree_watch, LoopyardRunner.TreeWatch),
         tree_ms: Keyword.get(opts, :tree_ms, 3_000)
       )
 
@@ -75,6 +76,67 @@ defmodule LoopyardRunner.ProcTest do
     assert Proc.watch_tools(id) == :watch_tools
     send(pid, {:tools_lost, timer})
     assert Proc.vitals(pid)["tools_connected"] == true
+  end
+
+  test "blocked tree sampling cannot block ownership checks or input, and a failed sample never retires an agent",
+       ctx do
+    owner = self()
+
+    sample = fn ->
+      send(owner, {:sampling, self()})
+
+      receive do
+        :release -> :unavailable
+      after
+        5_000 -> :unavailable
+      end
+    end
+
+    sampler =
+      start_supervised!({LoopyardRunner.TreeWatch, name: :stalled_sampler, sample: sample})
+
+    {id, {:started, _, root}} = start(ctx, "/bin/cat", [], tree_ms: 60_000, tree_watch: sampler)
+    [{pid, _}] = Registry.lookup(LoopyardRunner.Registry, id)
+    send(pid, :watch)
+    assert_receive {:sampling, ^sampler}, 2_000
+    assert Proc.os_pid(id) == root
+    assert Proc.watch_tools(id) == :watch_tools
+    Proc.input(id, 1, "still running")
+    assert_receive {:output, ^id, 1, "still running"}, 2_000
+    old = :sys.get_state(pid).sample
+    send(sampler, :release)
+    :sys.get_state(sampler)
+    send(pid, {:tree, old, :gone})
+    assert :sys.get_state(pid).orphan_looks == 0
+    assert Proc.os_pid(id) == root
+  end
+
+  test "periodic checks share one listing, including previously seen children" do
+    owner = self()
+
+    sample = fn ->
+      send(owner, :listed)
+      {MapSet.new([3, 4, 5, 6, 8]), %{3 => [4], 4 => [5]}}
+    end
+
+    sampler = start_supervised!({LoopyardRunner.TreeWatch, name: :batch_sampler, sample: sample})
+
+    for root <- [3, 8] do
+      spawn(fn ->
+        LoopyardRunner.TreeWatch.check(sampler, root, [6, 7], root)
+
+        receive do
+          m -> send(owner, m)
+        after
+          2_000 -> :ok
+        end
+      end)
+    end
+
+    assert_receive :listed, 2_000
+    assert_receive {:tree, 3, {:running, [5, 4, 6]}}, 2_000
+    assert_receive {:tree, 8, {:running, [6]}}, 2_000
+    refute_received :listed
   end
 
   test "carries input in and numbered lines out", ctx do

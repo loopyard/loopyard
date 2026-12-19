@@ -41,6 +41,26 @@ defmodule LoopyardRunner.OS do
     _ -> []
   end
 
+  @doc false
+  def tree_snapshot do
+    case table() do
+      [] -> :unavailable
+      rows -> {MapSet.new(rows, &elem(&1, 0)), Enum.group_by(rows, &elem(&1, 1), &elem(&1, 0))}
+    end
+  end
+
+  @doc false
+  def branch(:unavailable, _, _), do: :unavailable
+
+  def branch({live, children}, root, known) do
+    if root > 1 and MapSet.member?(live, root) do
+      retained = Enum.filter(known, &MapSet.member?(live, &1))
+      {:running, Enum.uniq(walk([root], children, []) ++ retained)}
+    else
+      :gone
+    end
+  end
+
   @doc "Which of `pids` are still running."
   def alive(pids) do
     live = MapSet.new(table(), fn {pid, _} -> pid end)
