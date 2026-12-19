@@ -32,6 +32,74 @@ defmodule Loopyard.Inference.ProviderContractTest do
     end
   end
 
+  test "a name alone cannot enable a provider's recipient picker" do
+    for {kind, module} <- [
+          {"claude", Loopyard.Claude.Messaging},
+          {"codex", nil},
+          {"fixture", nil}
+        ] do
+      frame = %{
+        "type" => "control_request",
+        "request_id" => "r",
+        "request" => %{
+          "subtype" => "can_use_tool",
+          "tool_name" => "SendMessage",
+          "input" => %{"to" => "elsewhere"}
+        }
+      }
+
+      {_, [{:put, item}, {:ask, "r"}]} = read(%Reader{provider: kind}, frame)
+      assert item.messaging == module
+    end
+  end
+
+  test "an independent harness can combine either task protocol with either steering transport" do
+    alias Loopyard.Inference.{Delivery, Harness}
+
+    for tasks <- [Loopyard.Claude.Tasks, Loopyard.Codex.Tasks],
+        delivery <- [Delivery.Stream, Delivery.Acknowledged] do
+      adapter =
+        Harness.compose(%{name: "Mixed"}, [
+          Harness.tasks(tasks),
+          Harness.steering(delivery),
+          Harness.effort(["minimal"])
+        ])
+
+      live = Session.compose(adapter, %{"steering" => true}, nil, "p", false)
+      assert :steer in live.features and :cancel_task in live.features
+      assert :background in live.features == (tasks == Loopyard.Claude.Tasks)
+      assert live.efforts == ["minimal"]
+      assert Session.compose(adapter, %{}, nil, "p", true).features == []
+      refute :usage in live.features
+    end
+
+    assert_raise ArgumentError, fn ->
+      Harness.compose(%{}, [
+        Harness.steering(Delivery.Stream),
+        Harness.steering(Delivery.Acknowledged)
+      ])
+    end
+  end
+
+  test "Claude only enables cancellation for known local work, and can withdraw it" do
+    base = %{
+      "type" => "system",
+      "subtype" => "task_started",
+      "task_id" => "child",
+      "tool_use_id" => "tool"
+    }
+
+    for kind <- ["local_agent", "local_bash", "future"] do
+      {r, [{:patch, _, %{task: task}}]} =
+        read(%Reader{provider: "claude"}, Map.put(base, "task_type", kind))
+
+      assert task.cancel == (kind != "future")
+
+      {_, [{:merge, _, :task, %{cancel: false}}]} =
+        read(r, Map.merge(base, %{"subtype" => "task_updated", "patch" => %{"cancel" => false}}))
+    end
+  end
+
   test "a task keeps its provider, output rules and cancellation semantics" do
     for kind <- ["codex", "claude"] do
       frame = %{

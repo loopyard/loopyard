@@ -49,8 +49,7 @@ defmodule Loopyard.Inference.Session do
       state.phase != :working -> :send
       state.interrupt != nil -> :queue
       :steer not in features(state) -> :queue
-      integrations(state.kind)[:steering] == :acknowledged -> :steer
-      true -> :send
+      true -> integrations(state.kind).steering.during_turn()
     end
   end
 
@@ -58,7 +57,7 @@ defmodule Loopyard.Inference.Session do
     model = state.agent.model || state.model_now
     selected = model && Enum.find(state.models, &(&1.value == model or &1.resolved == model))
 
-    resolve(
+    Loopyard.Inference.Features.resolve(
       integrations(state.kind),
       Map.put(state.reader.capabilities, "deferred", state.reader.steer_deferred),
       selected,
@@ -67,7 +66,7 @@ defmodule Loopyard.Inference.Session do
   end
 
   def compose(adapter, negotiated, selected, identity, draining) do
-    resolve(adapter, negotiated, selected, draining) |> sign(identity)
+    Loopyard.Inference.Features.resolve(adapter, negotiated, selected, draining) |> sign(identity)
   end
 
   defp sign(session, identity) do
@@ -79,55 +78,6 @@ defmodule Loopyard.Inference.Session do
 
     Map.put(session, :token, token)
   end
-
-  defp resolve(adapter, negotiated, selected, draining) do
-    # A handshake or model can narrow the registered set, never expand it.
-    features = if draining, do: [], else: adapter.features
-
-    features =
-      if adapter[:steering] == :acknowledged and
-           (negotiated["steering"] != true or negotiated["deferred"] == true),
-         do: List.delete(features, :steer),
-         else: features
-
-    features = features |> restrict(negotiated["features"]) |> restrict(selected[:features])
-    features = if :tasks in features, do: features, else: features -- [:cancel_task, :background]
-
-    efforts =
-      cond do
-        :effort not in features ->
-          []
-
-        is_list(negotiated["efforts"]) and is_list(selected[:efforts]) ->
-          Enum.filter(negotiated["efforts"], &(&1 in selected.efforts))
-
-        is_list(negotiated["efforts"]) ->
-          negotiated["efforts"]
-
-        selected && selected[:efforts] != nil ->
-          selected.efforts
-
-        true ->
-          Map.get(adapter, :initial_efforts, [])
-      end
-
-    efforts = Enum.filter(efforts, &is_binary/1)
-    features = if efforts == [], do: List.delete(features, :effort), else: features
-
-    %{
-      name: adapter[:name] || "Agent",
-      features: features,
-      efforts: efforts,
-      draining: draining
-    }
-  end
-
-  defp restrict(features, nil), do: features
-
-  defp restrict(features, allowed) when is_list(allowed),
-    do: Enum.filter(features, &(&1 in allowed or Atom.to_string(&1) in allowed))
-
-  defp restrict(_, _), do: []
 
   # Keep wire ids inside the process boundary. Logs and browser replies
   # address the incarnation, even if a CLI restarts its request counter.
@@ -172,13 +122,5 @@ defmodule Loopyard.Inference.Session do
     end
   end
 
-  def rewind(agent, kind, checkpoint) do
-    if integrations(kind).rewind == :fork and is_binary(checkpoint.session) and
-         checkpoint.session == agent.session_id and
-         is_binary(checkpoint.at) do
-      %{agent | session_id: checkpoint.session, resume_at: checkpoint.at}
-    else
-      %{agent | session_id: nil, resume_at: nil}
-    end
-  end
+  def rewind(agent, kind, checkpoint), do: integrations(kind).rewind.restore(agent, checkpoint)
 end

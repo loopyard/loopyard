@@ -22,6 +22,45 @@ Use the existing agent ID and process incarnation as the generation. Scope reque
 - [ ] Verify a real authenticated Codex turn, child and approval on an isolated server. Verify moving between real providers with drafts, attachments and scrolling intact in the native app.
 - [x] Rehearse recovery on the packaged build, then integrate once the host has headroom and the approval connection is working.
 
+## Harness composition
+
+Each built-in harness has its own registration in `lib/loopyard/claude/harness.ex`
+or `lib/loopyard/codex/harness.ex`. The registry indexes registrations.
+`Inference.Harness.compose/2` combines the required launcher, credentials,
+wire format and model catalog with optional components. Two components
+cannot own the same setting. `Inference.Features` narrows the result for
+the current session. The model picker, agent API and MCP actions use
+the same model and effort choices.
+
+| Feature | Claude Code | OpenAI via Codex ACP |
+| --- | --- | --- |
+| Mid-turn input | Stream input | Acknowledged steering when negotiated |
+| Children | Local agents | ACP child sessions |
+| Stop task | Local agents and local shell tasks | Children advertising cancellation |
+| Background output | Validated task files | Streamed tool output only |
+| Questions | Structured questions | Supported ACP forms |
+| Recipient picker | Compatible sessions on the same machine | No native recipient addressing registered |
+| Rewind | Fork compatible checkpoints, otherwise rebuild | Fork at an advertised end-of-turn cursor, otherwise rebuild |
+| Cost | Reported session deltas | Estimate for priced models |
+| Loopyard approvals | Manual or configured routine actions | Same rules, with MCP deadline |
+
+The task adapter declares cancellation and background support. The task
+itself must also be stoppable, current and owned by the active process.
+Only a registered messaging adapter can classify a permission as a handoff.
+A matching tool name on its own never enables the recipient picker.
+A harness without questions receives a refusal so it can ask in chat.
+
+Codex must advertise fork support and report a forkable end cursor for
+the current root turn. A mid-turn steer has no independent boundary.
+Missing or rejected checkpoints use Loopyard history. A fork that returns
+the original session is rejected before any prompt can be sent.
+
+The ACP translator dispatches to `Checkpoint`, `Tools`, `Plan`, `Prompt`, `Permission`,
+`Settings`, `Usage`, `Children`, `Steering`, `Form` and `Image`. Keep ACP
+payloads there. The server and screens consume the common conversation
+format. On model changes, clear the previous reasoning level until the
+new model supplies applicable choices.
+
 ## Integration boundaries
 
 The registry in `Inference.Providers` supplies initial choices, launchers and
@@ -57,8 +96,10 @@ to the account. Unsupported or secret forms are cancelled.
 ## Adding a provider
 
 Register a module in the build configuration under `:loopyard, :provider_modules`.
-Its `registration/0` supplies the launcher, credentials, wire codec, task and
-approval adapters, initial choices, usage units and supported features.
+Implement the `Inference.Harness` behaviour and return
+`Harness.compose(base, components)` from `registration/0`. Start with
+the minimal fixture in `test/support/test_provider.ex`. Add components
+only when the wire adapter can perform their operations.
 The provider kind is the persisted account kind. The original Claude
 accounts also accept the legacy nil kind. A credential adapter parses local
 input and may implement a remote check. Account renewal verifies the kind

@@ -1803,9 +1803,9 @@ defmodule LoopyardWeb.AgentLive do
     Enum.map(steps, &max(min(&1, top) / top, 0.08))
   end
 
-  defp handoff?(ask), do: ask[:tool] == "SendMessage"
+  defp handoff?(ask), do: not is_nil(ask[:messaging])
 
-  defp ask_line(%{kind: :permission, tool: "SendMessage"} = ask),
+  defp ask_line(%{kind: :permission, messaging: module} = ask) when not is_nil(module),
     do: "#{ask.harness} wants to send a message to #{LoopyardWeb.Chat.handoff_to(ask)}"
 
   defp ask_line(%{kind: :permission} = ask),

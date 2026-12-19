@@ -20,6 +20,45 @@ defmodule Loopyard.Inference.SessionTest do
     end
   end
 
+  test "Codex keeps only a completed turn boundary in the matching session" do
+    alias Loopyard.Inference.Reader
+    agent = %Agent{session_id: "s", account_id: "a"}
+
+    done = %{
+      "type" => "result",
+      "session_id" => "s",
+      "checkpoint" => "after:t1",
+      "is_error" => false
+    }
+
+    {r, _} = Reader.read(%Reader{provider: "codex", session: "s"}, %{"k" => "out", "m" => done})
+
+    entry = %{
+      "k" => "in",
+      "n" => 2,
+      "m" => %{"type" => "user", "message" => %{"content" => "next"}}
+    }
+
+    {r, [{:put, item} | _]} = Reader.read(r, entry)
+    fork = Session.rewind(agent, "codex", item.before)
+    assert fork.resume_at == "after:t1"
+
+    spec =
+      Loopyard.Codex.start_spec(
+        fork,
+        "fixture",
+        "/h",
+        %{"command" => "runner", "args" => []},
+        {nil, "p"},
+        nil
+      )
+
+    assert Enum.join(spec.args, " ") =~ "--resume s --fork-at after:t1"
+    {_, [{:put, steer} | _]} = Reader.read(r, Map.put(entry, "n", 3))
+    assert Session.rewind(agent, "codex", steer.before).session_id == nil
+    assert Session.rewind(%{agent | session_id: "other"}, "codex", item.before).session_id == nil
+  end
+
   test "handoff instructions work in either direction" do
     refute Handoff.drain_prompt() =~ "Claude"
 

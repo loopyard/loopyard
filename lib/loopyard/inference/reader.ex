@@ -207,6 +207,10 @@ defmodule Loopyard.Inference.Reader do
   defp last_said(r, %{"type" => "assistant", "uuid" => uuid} = m) when is_binary(uuid),
     do: if(m["parent_tool_use_id"], do: r, else: %{r | last_uuid: uuid})
 
+  defp last_said(r, %{"type" => "result", "session_id" => session, "checkpoint" => cursor})
+       when session == r.session and (is_binary(cursor) or is_nil(cursor)),
+       do: %{r | last_uuid: cursor}
+
   defp last_said(r, _m), do: r
 
   defp sent(r, %{"type" => "user", "message" => %{"content" => content}} = m, entry) do
@@ -233,7 +237,7 @@ defmodule Loopyard.Inference.Reader do
             sending: sending,
             # Where Claude's session stood just before it: a rewind to this
             # message resumes there.
-            before: %{session: r.session, at: r.last_uuid}
+            before: %{session: r.session, at: Loopyard.Inference.Rewind.before_message(r)}
           }
 
         why ->

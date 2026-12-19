@@ -17,6 +17,7 @@ defmodule LoopyardRunner.Acp do
 
   @flags [
     resume: :string,
+    fork_at: :string,
     model: :string,
     effort: :string,
     mode: :string,

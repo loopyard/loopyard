@@ -426,7 +426,7 @@ defmodule LoopyardWeb.Chat do
 
   # Something handed to another agent: who it goes to and every word of it,
   # as the person would read it, and nothing goes until they say so.
-  def item(%{item: %{kind: :permission, tool: "SendMessage"}} = assigns) do
+  def item(%{item: %{kind: :permission, messaging: module}} = assigns) when not is_nil(module) do
     ~H"""
     <div
       class={if(@item.status == :open, do: ask_class(), else: ["rounded-xl p-mid", surface_class()])}
@@ -940,10 +940,11 @@ defmodule LoopyardWeb.Chat do
   def handoff_to(%{to: to} = item) when is_binary(to),
     do: handoff_to(%{item | input: Map.put(item.input || %{}, "to", to)} |> Map.delete(:to))
 
-  def handoff_to(%{input: %{"to" => to}}) when is_binary(to) and to != "" do
+  def handoff_to(%{messaging: module, input: %{"to" => to}})
+      when not is_nil(module) and is_binary(to) and to != "" do
     # One of this Loopyard's agents is said by the name it has now; anything
     # else (a session Loopyard did not start) by what Claude addressed.
-    with id when is_binary(id) <- Loopyard.Claude.addressed(to),
+    with id when is_binary(id) <- module.addressed(to),
          %{archived: false, name: name} when is_binary(name) and name != "" <-
            Loopyard.Agents.get(id) do
       name
@@ -952,20 +953,22 @@ defmodule LoopyardWeb.Chat do
     end
   end
 
+  # Old records predate provider tags and used the original addressing scheme.
+  def handoff_to(%{input: %{"to" => _}} = item) when not is_map_key(item, :messaging),
+    do:
+      handoff_to(
+        Map.put(
+          item,
+          :messaging,
+          Loopyard.Inference.Messaging.legacy()
+        )
+      )
+
   def handoff_to(_item), do: "another agent"
 
-  # Every agent here a hand-off could go to, by name, with the address
-  # Claude would use (`Claude.session_name/1`); not the agent sending it.
-  # What Claude addressed stays first when it is not one of them.
   defp handoff_choices(item, base) do
-    self = base |> String.split("/") |> List.last()
-
-    agents =
-      for agent <- Loopyard.Agents.list(),
-          agent.id != self,
-          is_binary(agent.name) and agent.name != "",
-          do: {agent.name, Loopyard.Claude.session_name(agent)}
-
+    sender = base |> String.split("/") |> List.last() |> Loopyard.Agents.get()
+    agents = if sender, do: Loopyard.Inference.Messaging.choices(item.messaging, sender), else: []
     agents = Enum.sort_by(agents, &String.downcase(elem(&1, 0)))
     current = handoff_to(item)
 

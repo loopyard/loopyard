@@ -11,7 +11,14 @@ defmodule Loopyard.Inference.Usage do
   # that went before its total was written): the step is then from the
   # highest total seen at or under the new one, never the whole total.
   def spend(r, %{"type" => "system", "subtype" => "init"} = m, _at) do
-    %{r | session: m["session_id"] || r.session, usage_model: m["model"] || r.usage_model}
+    session = m["session_id"] || r.session
+
+    %{
+      r
+      | session: session,
+        last_uuid: if(session == r.session, do: r.last_uuid),
+        usage_model: m["model"] || r.usage_model
+    }
   end
 
   def spend(r, %{"type" => "result", "total_cost_usd" => total} = m, at) when is_number(total) do

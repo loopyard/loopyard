@@ -21,9 +21,23 @@ defmodule LoopyardRunner.Acp.Translate do
   is let go.
   """
 
-  alias LoopyardRunner.Acp.{Children, Form, Steering}
+  alias LoopyardRunner.Acp.{
+    Children,
+    Form,
+    Steering,
+    Tools,
+    Settings,
+    Plan,
+    Prompt,
+    Permission,
+    Usage
+  }
 
-  defstruct children: %{},
+  alias LoopyardRunner.Acp.Checkpoint
+
+  defstruct fork: false,
+            cursor: nil,
+            children: %{},
             opts: %{},
             next: 1,
             calls: %{},
@@ -67,6 +81,7 @@ defmodule LoopyardRunner.Acp.Translate do
       "clientCapabilities" => %{
         "fs" => %{"readTextFile" => false, "writeTextFile" => false},
         "subagents" => %{},
+        "session" => %{"cursors" => %{}},
         "elicitation" => %{"form" => %{}},
         "terminal" => false
       },
@@ -115,7 +130,7 @@ defmodule LoopyardRunner.Acp.Translate do
         {%{t | asks: asks}, [{:agent, reply(id, Form.answer(response, fields))}]}
 
       {{id, options, _}, asks} ->
-        outcome = permission_outcome(response, options)
+        outcome = Permission.outcome(response, options)
         {%{t | asks: asks}, [{:agent, reply(id, %{"outcome" => outcome})}]}
     end
   end
@@ -124,7 +139,7 @@ defmodule LoopyardRunner.Acp.Translate do
 
   defp prompt(t, blocks) do
     {t, out} =
-      call(%{t | cancelled: false}, "session/prompt", :prompt, %{
+      call(%{t | cancelled: false, cursor: nil}, "session/prompt", :prompt, %{
         "sessionId" => t.session,
         "prompt" => blocks
       })
@@ -255,7 +270,7 @@ defmodule LoopyardRunner.Acp.Translate do
 
   def from_agent(t, %{"method" => method, "params" => params})
       when method in ["quota/status_update", "_quota/status_update"],
-      do: {t, limits(params)}
+      do: {t, Usage.limits(params)}
 
   # A request this client does not serve (files, terminals): refused, so the
   # agent does not wait on it.
@@ -279,7 +294,7 @@ defmodule LoopyardRunner.Acp.Translate do
     tool_id = call["toolCallId"]
     stream = if owner, do: t.children[sid].stream, else: t
     known = stream.tools[tool_id] || %{}
-    {name, input} = tool_shape(Map.merge(known[:raw] || %{}, call))
+    {name, input} = Tools.tool_shape(Map.merge(known[:raw] || %{}, call))
 
     ask_person(t, id, owner, p["options"] || [], %{
       "subtype" => "can_use_tool",
@@ -312,7 +327,7 @@ defmodule LoopyardRunner.Acp.Translate do
   @doc false
   def finish_stream(t) do
     {t, flushed} = flush(t)
-    {_, settled} = settle_tools(t)
+    {_, settled} = Tools.settle(t)
     flushed ++ settled
   end
 
@@ -332,7 +347,8 @@ defmodule LoopyardRunner.Acp.Translate do
     t = %{
       t
       | version: get_in(result, ["agentInfo", "version"]),
-        steering: Steering.supported?(result)
+        steering: Steering.supported?(result),
+        fork: Checkpoint.supported?(result)
     }
 
     params =
@@ -340,21 +356,25 @@ defmodule LoopyardRunner.Acp.Translate do
         "cwd" => t.opts.cwd,
         "mcpServers" => t.opts[:mcp] || []
       }
-      |> put_if("systemPrompt", system_prompt(t.opts[:brief]))
-      |> put_if("configOptions", initial_config(t.opts))
+      |> put_if("systemPrompt", Prompt.system_prompt(t.opts[:brief]))
+      |> put_if("configOptions", Settings.initial_config(t.opts))
 
-    case t.opts[:resume] do
-      id when is_binary(id) ->
-        call(t, "session/resume", :session, Map.put(params, "sessionId", id))
-
-      _ ->
-        call(t, "session/new", :session, params)
+    case Checkpoint.open(t.opts, t.fork) do
+      :refused -> answered(t, :session, %{"error" => "Fork unavailable"})
+      {method, fields} -> call(t, method, :session, Map.merge(params, fields))
     end
+  end
+
+  defp answered(%{opts: %{fork_at: _, resume: original}} = t, :session, %{"result" => result})
+       when not is_map_key(result, "sessionId") or
+              not is_binary(:erlang.map_get("sessionId", result)) or
+              :erlang.map_get("sessionId", result) in ["", original] do
+    answered(t, :session, %{"error" => "The fork did not return a new session."})
   end
 
   defp answered(t, :session, %{"result" => result}) do
     session = result["sessionId"] || t.opts[:resume]
-    t = %{t | session: session, ready: true} |> configured(result["configOptions"])
+    t = %{t | session: session, ready: true} |> Settings.configured(result["configOptions"])
 
     init = %{
       "type" => "system",
@@ -362,7 +382,7 @@ defmodule LoopyardRunner.Acp.Translate do
       "session_id" => session,
       "model" => t.config["model"],
       "cwd" => t.opts.cwd,
-      "capabilities" => capabilities(t),
+      "capabilities" => Settings.capabilities(t),
       "agent_version" => t.version
     }
 
@@ -384,7 +404,7 @@ defmodule LoopyardRunner.Acp.Translate do
 
   defp answered(t, :prompt, m) do
     {t, flushed} = flush(t)
-    {t, settled} = settle_tools(t)
+    {t, settled} = Tools.settle(t)
 
     result =
       case m do
@@ -398,7 +418,7 @@ defmodule LoopyardRunner.Acp.Translate do
             "is_error" => stop in ["refusal"],
             "result" => if(stop == "refusal", do: "The agent refused this request."),
             "terminal_reason" => if(cancelled, do: "aborted_streaming", else: "completed"),
-            "usage" => usage(r["usage"])
+            "usage" => Usage.tokens(r["usage"])
           }
 
         %{"error" => error} ->
@@ -417,6 +437,7 @@ defmodule LoopyardRunner.Acp.Translate do
       Map.merge(result, %{
         "session_id" => t.session,
         "uuid" => "acp-result-#{t.session}-#{t.seq}",
+        "checkpoint" => t.cursor,
         "queued_turn_count" => length(t.queue)
       })
 
@@ -431,7 +452,7 @@ defmodule LoopyardRunner.Acp.Translate do
   end
 
   defp answered(t, {:config, rid, id, value}, %{"result" => result}) do
-    t = configured(%{t | config: Map.put(t.config, id, value)}, result["configOptions"])
+    t = Settings.applied(t, id, value, result["configOptions"])
 
     init =
       if id == "model",
@@ -441,7 +462,7 @@ defmodule LoopyardRunner.Acp.Translate do
              "type" => "system",
              "subtype" => "init",
              "session_id" => t.session,
-             "capabilities" => capabilities(t),
+             "capabilities" => Settings.capabilities(t),
              "model" => t.config["model"]
            }}
         ],
@@ -481,144 +502,34 @@ defmodule LoopyardRunner.Acp.Translate do
        do: {%{t | thought: (t.thought || "") <> text}, []}
 
   defp update(t, %{"sessionUpdate" => "tool_call", "toolCallId" => id} = call) do
-    if hidden?(call) do
+    if Tools.hidden?(call) do
       {%{t | hidden: MapSet.put(t.hidden, id)}, []}
     else
       {t, flushed} = flush(t)
-      tool = %{raw: call, title: call["title"], out: [], done: false}
-      t = %{t | tools: Map.put(t.tools, id, tool)}
-      {t, done} = maybe_done(t, id, call)
-      {t, flushed ++ [{:loopyard, tool_use(id, call)}] ++ done}
+      {t, frames} = Tools.start(t, id, call)
+      {t, flushed ++ frames}
     end
   end
 
-  defp update(t, %{"sessionUpdate" => "tool_call_update", "toolCallId" => id} = u) do
-    cond do
-      MapSet.member?(t.hidden, id) ->
-        {t, []}
-
-      # A late duplicate must not put megabytes of discarded output back.
-      match?(%{done: true}, t.tools[id]) ->
-        {t, []}
-
-      tool = t.tools[id] ->
-        raw = Map.merge(tool.raw, Map.drop(u, ["sessionUpdate", "_meta"]))
-        delta = get_in(u, ["_meta", "terminal_output_delta", "data"])
-        out = if is_binary(delta), do: [tool.out, delta], else: tool.out
-        # A step whose input arrives after it began (an edit's diff) is said again.
-        again =
-          if Map.has_key?(u, "rawInput") or diff?(u["content"]),
-            do: [{:loopyard, tool_use(id, raw)}],
-            else: []
-
-        t = %{t | tools: Map.put(t.tools, id, %{tool | raw: raw, out: out})}
-        {t, done} = maybe_done(t, id, u)
-        {t, again ++ done}
-
-      true ->
-        {t, []}
-    end
-  end
+  defp update(t, %{"sessionUpdate" => "tool_call_update", "toolCallId" => _} = update),
+    do: Tools.update(t, update)
 
   defp update(t, %{"sessionUpdate" => "plan", "entries" => entries}) when is_list(entries) do
     {t, flushed} = flush(t)
-    {t, id} = {%{t | seq: t.seq + 1}, "acp-plan-#{t.session}-#{t.seq + 1}"}
-
-    todos =
-      for e <- entries,
-          do: %{
-            "content" => e["content"],
-            "activeForm" => e["content"],
-            "status" => plan_status(e["status"])
-          }
-
-    use = %{
-      "type" => "assistant",
-      "parent_tool_use_id" => nil,
-      "message" => %{
-        "id" => "acp-msg-" <> id,
-        "role" => "assistant",
-        "content" => [
-          %{
-            "type" => "tool_use",
-            "id" => id,
-            "name" => "TodoWrite",
-            "input" => %{"todos" => todos}
-          }
-        ]
-      }
-    }
-
-    done = user_result(id, "Plan updated.", false)
-    {t, flushed ++ [{:loopyard, use}, {:loopyard, done}]}
+    {t, frames} = Plan.update(t, entries)
+    {t, flushed ++ frames}
   end
 
   defp update(t, %{"sessionUpdate" => "usage_update"} = u),
     do: {%{t | usage: Map.take(u, ["used", "size"])}, []}
 
   defp update(t, %{"sessionUpdate" => "config_option_update", "configOptions" => options}),
-    do: config_update(configured(t, options))
+    do: Settings.config_update(Settings.configured(t, options))
+
+  defp update(%{fork: true, prompting: id} = t, %{"sessionUpdate" => "cursor_update"} = update)
+       when not is_nil(id), do: {%{t | cursor: Checkpoint.cursor(update)}, []}
 
   defp update(t, _other), do: {t, []}
-
-  # Done: the step's result goes to Loopyard as a tool_result, once.
-  defp maybe_done(t, id, %{"status" => status}) when status in ["completed", "failed"] do
-    case t.tools[id] do
-      %{done: false} = tool ->
-        # A generation can include megabytes of PNG data twice. Keep only
-        # the completion marker once the result has been emitted.
-        done = %{tool | done: true, raw: %{}, out: []}
-        {%{t | tools: Map.put(t.tools, id, done)}, [completed(id, tool, status)]}
-
-      _ ->
-        {t, []}
-    end
-  end
-
-  defp maybe_done(t, _id, _u), do: {t, []}
-
-  # The resource link and location must agree with the native image tool.
-  # Ordinary reads, failed calls and third-party resource links stay text.
-  defp completed(
-         id,
-         %{
-           raw: %{
-             "name" => "view_image",
-             "kind" => "read",
-             "rawInput" => %{"path" => path},
-             "locations" => [%{"path" => path}],
-             "content" => [
-               %{"type" => "content", "content" => %{"type" => "resource_link", "uri" => path}}
-             ]
-           }
-         },
-         "completed"
-       )
-       when is_binary(path) and path != "", do: {:view_image, id, path, nil}
-
-  # Never guess a file from incomplete metadata or report silent success.
-  defp completed(id, %{raw: %{"name" => "view_image"}}, "completed"),
-    do: {:loopyard, image_result(id, "Image preview unavailable.")}
-
-  defp completed(
-         id,
-         %{raw: %{"kind" => "other", "title" => "Image generation"} = raw} = tool,
-         "completed"
-       ) do
-    {:loopyard, image_result(id, LoopyardRunner.Acp.Image.generated(raw, output(tool)))}
-  end
-
-  defp completed(id, tool, status),
-    do: {:loopyard, user_result(id, output(tool), status == "failed")}
-
-  # Steps still open when the turn ends (it was stopped) end with it.
-  defp settle_tools(t) do
-    out =
-      for {id, %{done: false} = tool} <- t.tools,
-          do: {:loopyard, user_result(id, blank_or(output(tool), "Stopped."), true)}
-
-    {%{t | tools: %{}}, out}
-  end
 
   # --- the assistant message being streamed ---
 
@@ -671,294 +582,9 @@ defmodule LoopyardRunner.Acp.Translate do
       "message" => %{"id" => id, "role" => "assistant", "content" => content}
     }
 
-  @doc false
-  def user_result(id, text, error?),
-    do: %{
-      "type" => "user",
-      "parent_tool_use_id" => nil,
-      "message" => %{
-        "role" => "user",
-        "content" => [
-          %{"type" => "tool_result", "tool_use_id" => id, "content" => text, "is_error" => error?}
-        ]
-      }
-    }
-
-  @doc false
-  def image_result(id, content) do
-    result =
-      user_result(id, blank_or(content, "Image preview unavailable."), not is_list(content))
-
-    put_in(result, ["message", "content", Access.at(0), "integration"], "image")
-  end
-
-  defp tool_use(id, call) do
-    {name, input} = tool_shape(call)
-
-    %{
-      "type" => "assistant",
-      "parent_tool_use_id" => nil,
-      "message" => %{
-        "id" => "acp-tool-" <> id,
-        "role" => "assistant",
-        "content" => [%{"type" => "tool_use", "id" => id, "name" => name, "input" => input}]
-      }
-    }
-  end
-
-  @doc """
-  An ACP tool call as one of Claude Code's tools, so it is shown the way the
-  same step of Claude's is: a command as Bash, a change to a file as Edit,
-  and so on. Anything else keeps the agent's own title.
-  """
-  def tool_shape(call) do
-    raw = if is_map(call["rawInput"]), do: call["rawInput"], else: %{}
-    path = first_path(call)
-
-    case call["kind"] do
-      "execute" ->
-        {"Bash",
-         %{"command" => command(raw["command"]) || call["title"], "description" => call["title"]}}
-
-      "edit" ->
-        case diff(call["content"]) do
-          %{"path" => p, "oldText" => old, "newText" => new} when is_binary(old) ->
-            {"Edit", %{"file_path" => p, "old_string" => old, "new_string" => new}}
-
-          %{"path" => p, "newText" => new} ->
-            {"Write", %{"file_path" => p, "content" => new}}
-
-          _ ->
-            {"Edit", Map.merge(raw, %{"file_path" => path || call["title"]})}
-        end
-
-      "read" ->
-        {"Read", %{"file_path" => path || call["title"]}}
-
-      "search" ->
-        {"Grep", Map.merge(%{"pattern" => call["title"]}, raw)}
-
-      "fetch" ->
-        {"WebFetch", Map.merge(%{"url" => call["title"]}, raw)}
-
-      _ ->
-        {call["title"] || call["name"] || "Tool", raw}
-    end
-  end
-
-  defp command(list) when is_list(list), do: Enum.join(list, " ")
-  defp command(text) when is_binary(text), do: text
-  defp command(_), do: nil
-
-  defp first_path(%{"locations" => [%{"path" => p} | _]}) when is_binary(p), do: p
-  defp first_path(_), do: nil
-
-  defp diff(content) when is_list(content),
-    do: Enum.find(content, &match?(%{"type" => "diff"}, &1))
-
-  defp diff(_), do: nil
-
-  defp diff?(content), do: diff(content) != nil
-
-  # The agent's review of its own step before it runs: not a step of its own.
-  defp hidden?(%{"kind" => "think", "toolCallId" => "guardian_assessment:" <> _}), do: true
-  defp hidden?(_), do: false
-
-  defp output(tool) do
-    terminal = IO.iodata_to_binary(tool.out)
-
-    content =
-      for %{"type" => "content", "content" => %{"type" => "text", "text" => text}} <-
-            List.wrap(tool.raw["content"]),
-          do: text
-
-    raw_out =
-      case tool.raw["rawOutput"] do
-        %{"output" => text} when is_binary(text) -> text
-        %{"stdout" => text} when is_binary(text) -> text
-        text when is_binary(text) -> text
-        _ -> ""
-      end
-
-    [terminal, Enum.join(content, "\n"), if(terminal == "", do: raw_out, else: "")]
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.join("\n")
-  end
-
-  defp blank_or("", other), do: other
-  defp blank_or(text, _), do: text
-
-  defp plan_status("in_progress"), do: "in_progress"
-  defp plan_status("completed"), do: "completed"
-  defp plan_status(_), do: "pending"
-
-  # --- a person's message ---
-
-  @doc "Claude message content as ACP prompt blocks."
-  def prompt_blocks(text) when is_binary(text), do: [%{"type" => "text", "text" => text}]
-
-  def prompt_blocks(content) when is_list(content) do
-    Enum.flat_map(content, fn
-      %{"type" => "text", "text" => text} ->
-        [%{"type" => "text", "text" => text}]
-
-      %{
-        "type" => "image",
-        "source" => %{"type" => "base64", "media_type" => type, "data" => data}
-      } ->
-        [%{"type" => "image", "mimeType" => type, "data" => data}]
-
-      %{"type" => "document", "source" => %{"media_type" => type}} = doc ->
-        [
-          %{
-            "type" => "text",
-            "text" => "(A #{type} file#{named(doc)} was attached; it is saved on this machine.)"
-          }
-        ]
-
-      _ ->
-        []
-    end)
-  end
-
-  defp named(%{"title" => t}) when is_binary(t), do: " \"#{t}\""
-  defp named(_), do: ""
-
-  defp permission_outcome(response, options) do
-    behaviour = get_in(response, ["response", "behavior"])
-
-    kinds =
-      if behaviour == "allow",
-        do: ["allow_once", "allow_always"],
-        else: ["reject_once", "reject_always"]
-
-    case Enum.find(kinds, fn k -> Enum.find(options, &(&1["kind"] == k)) end) do
-      nil ->
-        %{"outcome" => "cancelled"}
-
-      kind ->
-        %{
-          "outcome" => "selected",
-          "optionId" => Enum.find(options, &(&1["kind"] == kind))["optionId"]
-        }
-    end
-  end
-
-  # --- limits, as Claude reports them ---
-
-  defp limits(%{"pools" => pools}) when is_list(pools) do
-    windows =
-      for %{"poolId" => "codex", "meters" => meters} <- pools,
-          %{"usedPercent" => used} = meter <- meters,
-          is_number(used),
-          into: %{} do
-        {window_name(meter["window"]),
-         %{
-           "utilization" => used / 100,
-           "resetsAt" => unix(meter["resetsAt"]),
-           "status" => if(used >= 100, do: "rejected", else: "allowed")
-         }}
-      end
-
-    case Enum.max_by(windows, fn {_, w} -> w["utilization"] end, fn -> nil end) do
-      nil ->
-        []
-
-      {name, top} ->
-        info = %{
-          "status" => top["status"],
-          "resetsAt" => top["resetsAt"],
-          "rateLimitType" => name,
-          "unifiedWindows" => windows
-        }
-
-        [{:loopyard, %{"type" => "rate_limit_event", "rate_limit_info" => info}}]
-    end
-  end
-
-  defp limits(_), do: []
-
-  defp window_name("P7D"), do: "seven_day"
-  defp window_name("PT5H"), do: "five_hour"
-  defp window_name(other) when is_binary(other), do: String.downcase(other)
-  defp window_name(_), do: "window"
-
-  defp unix(iso) when is_binary(iso) do
-    case DateTime.from_iso8601(iso) do
-      {:ok, at, _} -> DateTime.to_unix(at)
-      _ -> nil
-    end
-  end
-
-  defp unix(_), do: nil
-
-  # --- config ---
-
-  defp capabilities(t),
-    do: %{
-      "efforts" => t.efforts,
-      "models" => t.models,
-      "effort" => t.config["reasoning_effort"],
-      "steering" => t.steering
-    }
-
-  defp config_update(t) do
-    {t,
-     [
-       {:loopyard,
-        %{
-          "type" => "system",
-          "subtype" => "init",
-          "model" => t.config["model"],
-          "capabilities" => capabilities(t)
-        }}
-     ]}
-  end
-
-  defp configured(t, options) when is_list(options) do
-    config = Map.new(for %{"id" => id, "currentValue" => v} <- options, do: {id, v})
-
-    models =
-      case Enum.find(options, &(&1["id"] == "model")) do
-        %{"options" => list} when is_list(list) ->
-          for o <- list,
-              do: %{
-                "value" => o["value"],
-                "displayName" => o["name"],
-                # As Claude says its own: "Name · what it is for".
-                "description" =>
-                  Enum.join(Enum.reject([o["name"], o["description"]], &is_nil/1), " · ")
-              }
-
-        _ ->
-          t.models
-      end
-
-    efforts =
-      case Enum.find(options, &(&1["id"] == "reasoning_effort")) do
-        %{"options" => choices} when is_list(choices) ->
-          for %{"value" => v} <- choices, is_binary(v), do: v
-
-        _ ->
-          []
-      end
-
-    %{t | config: Map.merge(t.config, config), models: models, efforts: efforts}
-  end
-
-  defp configured(t, _), do: t
-
-  defp initial_config(opts) do
-    for {key, id} <- [model: "model", effort: "reasoning_effort", mode: "mode"],
-        value = opts[key],
-        is_binary(value) and value != "",
-        do: %{"configId" => id, "value" => value}
-  end
-
-  defp system_prompt(text) when is_binary(text) and text != "",
-    do: %{"mode" => "append", "content" => [%{"type" => "text", "text" => text}]}
-
-  defp system_prompt(_), do: nil
+  defdelegate user_result(id, text, error?), to: Tools
+  defdelegate image_result(id, content), to: Tools
+  defdelegate prompt_blocks(content), to: Prompt
 
   # --- JSON-RPC ---
 
@@ -992,18 +618,4 @@ defmodule LoopyardRunner.Acp.Translate do
   defp put_if(map, _key, nil), do: map
   defp put_if(map, _key, []), do: map
   defp put_if(map, key, value), do: Map.put(map, key, value)
-
-  # A turn's tokens, in the names Claude Code gives them, so Loopyard counts
-  # them as it counts Claude's. ACP reports no price: what a turn cost is
-  # left unsaid rather than guessed.
-  defp usage(%{} = u) do
-    %{
-      "input_tokens" => u["inputTokens"] || 0,
-      "output_tokens" => (u["outputTokens"] || 0) + (u["thoughtTokens"] || 0),
-      "cache_read_input_tokens" => u["cachedReadTokens"] || 0,
-      "cache_creation_input_tokens" => u["cachedWriteTokens"] || 0
-    }
-  end
-
-  defp usage(_), do: nil
 end

@@ -13,7 +13,7 @@ defmodule Loopyard.Actions do
   Adding an action: a clause of `plan/3` and of `describe/2`.
   """
 
-  alias Loopyard.{Accounts, Agents}
+  alias Loopyard.Accounts
 
   @actions ~w(rename group model effort account restart)
 
@@ -178,6 +178,9 @@ defmodule Loopyard.Actions do
 
   defp plan_do("effort", value, agent, _models) do
     cond do
+      efforts(agent) == [] ->
+        {:error, "This model does not offer effort settings."}
+
       value not in efforts(agent) ->
         {:error, "Effort is one of #{Enum.join(efforts(agent), ", ")}."}
 
@@ -225,7 +228,13 @@ defmodule Loopyard.Actions do
     do: %{title: title, rows: [{label, from, to}], change: change}
 
   defp efforts(%{inference: session}), do: session.efforts
-  defp efforts(_), do: Agents.efforts()
+
+  defp efforts(agent),
+    do:
+      agent.account_id
+      |> Accounts.get()
+      |> Loopyard.Inference.Providers.for_account()
+      |> Map.get(:initial_efforts, [])
 
   defp name_of(value, models) do
     case Enum.find(models, &(&1.value == value)) do

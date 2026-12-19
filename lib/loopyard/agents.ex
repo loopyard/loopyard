@@ -326,14 +326,8 @@ defmodule Loopyard.Agents do
   def change_setting(id, token, key, value) when key in [:model, :effort],
     do: call(id, {:setting, token, {key, clean(value)}})
 
-  @doc "The effort levels Claude Code takes, least first."
-  def efforts, do: Loopyard.Inference.Providers.fetch("claude").initial_efforts
-
-  @doc """
-  How hard the agent's Claude thinks from its next message on: one of
-  `efforts/0`, or anything else for Claude's own default.
-  """
-  def set_effort(id, effort), do: call(id, {:effort, if(effort in efforts(), do: effort)})
+  @doc "Choose an effort offered by this session. A blank choice restores the default."
+  def set_effort(id, effort), do: call(id, {:effort, clean(effort)})
 
   defp call(id, message, tries \\ 3) do
     case ensure(id) do
