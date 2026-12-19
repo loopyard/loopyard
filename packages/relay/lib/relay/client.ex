@@ -335,7 +335,8 @@ defmodule Relay.Client do
 
   defp dial({host, port}, pin) do
     host = if is_binary(host), do: String.to_charlist(host), else: host
-    base = [:binary, active: false, packet: 4, nodelay: true]
+    # TLS 1.3 and nothing older: the relay is ours and offers nothing else.
+    base = [:binary, active: false, packet: 4, nodelay: true, versions: [:"tlsv1.3"]]
 
     trust =
       if pin,

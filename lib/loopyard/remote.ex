@@ -578,6 +578,9 @@ defmodule Loopyard.Remote do
         reuseaddr: true,
         cert: ServerKey.proof_cert(name, digest),
         key: {:ECPrivateKey, key},
+        # The one listener that still takes TLS 1.2: its only visitor is the
+        # certificate authority checking this key (acme-tls/1, RFC 8737, which
+        # asks for 1.2 or newer), on loopback, and it carries no data.
         versions: [:"tlsv1.2", :"tlsv1.3"],
         alpn_preferred_protocols: ["acme-tls/1"],
         log_level: :error
