@@ -29,7 +29,6 @@ defmodule Loopyard.Codex.Harness do
         models: @codex_models,
         maker: "OpenAI",
         launch: Loopyard.Codex,
-        launch_efforts: ~w(low medium high xhigh),
         rewind: Loopyard.Codex.Rewind,
         checks: [Tools, Images],
         approval_deadline: LoopyardRunner.Acp.CodexApprovals
@@ -39,7 +38,13 @@ defmodule Loopyard.Codex.Harness do
         Harness.questions(),
         Harness.approvals(Loopyard.Inference.Approvals.Manual),
         Harness.usage(Loopyard.Codex.Pricing),
-        Harness.effort([]),
+        # The default Astra session in runner/test/fixtures/acp/codex.jsonl.
+        # Other models must report their own extended levels.
+        Harness.effort([], %{
+          :default_model => "gpt-6.3-astra",
+          :fallback => ~w(low medium high xhigh),
+          "gpt-6.3-astra" => ~w(low medium high xhigh max ultra persistent)
+        }),
         Harness.steering(Delivery.Acknowledged)
       ]
     )

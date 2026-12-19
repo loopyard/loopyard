@@ -3,6 +3,51 @@ defmodule Loopyard.Inference.SessionTest do
   alias Loopyard.Agent
   alias Loopyard.Inference.{Handoff, Session}
 
+  test "stopped agents reuse only matching effort choices without reviving live controls" do
+    alias Loopyard.Inference.Reader
+    model = "gpt-6.3-astra"
+
+    for levels <- [[], ["low", "high"], ["low", "future"]] do
+      entries = [
+        %{"k" => "note", "e" => "starting", "provider" => "codex", "i" => 1},
+        %{"k" => "note", "e" => "started", "account" => "a", "n" => 1},
+        %{
+          "k" => "out",
+          "m" => %{
+            "type" => "system",
+            "subtype" => "init",
+            "model" => model,
+            "capabilities" => %{"steering" => true, "efforts" => levels}
+          }
+        },
+        %{"k" => "note", "e" => "exited", "why" => "stop", "n" => 2}
+      ]
+
+      reader = Enum.reduce(entries, %Reader{}, fn e, r -> elem(Reader.read(r, e), 0) end)
+      agent = %Agent{id: "id", account_id: "a", model: model}
+
+      state = %{
+        agent: agent,
+        kind: "codex",
+        reader: reader,
+        phase: :idle,
+        models: [],
+        model_now: nil,
+        move: nil,
+        proc: nil
+      }
+
+      assert Session.snapshot(state).efforts == levels
+      assert Session.snapshot(%{state | agent: %{agent | model: nil}}).efforts == levels
+      assert reader.capabilities == %{}
+
+      assert "persistent" in Session.snapshot(%{state | agent: %{agent | account_id: "b"}}).efforts
+
+      assert Session.snapshot(%{state | agent: %{agent | model: "gpt-6.2-sol"}}).efforts ==
+               ~w(low medium high xhigh)
+    end
+  end
+
   test "only a compatible session forks at a message checkpoint" do
     agent = %Agent{session_id: "current", resume_at: "older", model: "chosen"}
     checkpoint = %{session: "current", at: "point"}

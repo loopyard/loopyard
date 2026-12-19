@@ -88,13 +88,13 @@ defmodule LoopyardWeb.CodexPagesTest do
 
     eventually(fn -> has_element?(sheet, "[aria-label='Codex model']", "GPT-6.3 Astra") end)
     refute has_element?(sheet, "button", "Opus")
-    refute has_element?(sheet, "[aria-label=Effort]")
-    refute has_element?(chat, "#using-menu [aria-label=Effort]")
+    assert has_element?(sheet, "[aria-label=Effort]", "Persistent")
+    assert has_element?(chat, "#using-menu [aria-label=Effort]", "Persistent")
     render_click(sheet, "model", %{"generation" => old, "model" => "opus"})
     assert has_element?(sheet, "[role=alert]", "Choose again")
     current = Agents.summary(id).session.token
     assert {:error, _} = Agents.change_setting(id, current, :model, "opus")
-    assert {:error, _} = Agents.change_setting(id, current, :effort, "xhigh")
+    assert {:error, _} = Agents.change_setting(id, current, :effort, "unknown")
     assert Agents.get(id).effort == nil
     assert Agents.get(id).model == nil
     sheet |> element("button", "GPT-6.3 Astra") |> render_click()
@@ -103,6 +103,41 @@ defmodule LoopyardWeb.CodexPagesTest do
     choices = Loopyard.Inference.Session.available_models("codex", [%{value: "default"}])
     assert Enum.any?(choices, &(&1.value == "gpt-6.3-astra"))
     refute Enum.any?(choices, &(&1.value == "opus"))
+  end
+
+  test "Persistent agrees in chat, the model sheet and settings before launch and after a move",
+       %{conn: conn} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    %{id: id} = agent(ctx, %{"account_id" => codex.id})
+    {:ok, sheet, _} = live(conn, "/agents/#{id}/model")
+    {:ok, chat, _} = live(conn, "/agents/#{id}")
+    {:ok, settings, _} = live(conn, "/agents/#{id}/settings")
+    sheet |> element("button", "GPT-6.3 Astra") |> render_click()
+    request = %{"kind" => "do", "action" => "effort", "value" => "persistent"}
+
+    assert {:ok, %{change: {:effort, "persistent"}}} =
+             Loopyard.Actions.plan(Agents.get(id), request, [])
+
+    sheet |> element("button", "Persistent") |> render_click()
+    eventually(fn -> has_element?(chat, "#using-menu [aria-checked=true]", "Persistent") end)
+    assert has_element?(sheet, "[aria-checked=true]", "Persistent")
+
+    eventually(fn ->
+      has_element?(settings, "#setting-effort-panel input[value=persistent][checked]")
+    end)
+
+    assert Agents.get(id).effort == "persistent"
+    stale = Agents.summary(id).session.token
+    :ok = Agents.set_model(id, "gpt-6.2-sol")
+    eventually(fn -> not has_element?(sheet, "button", "Persistent") end)
+    assert Agents.get(id).effort == nil
+    assert {:error, _} = Loopyard.Actions.plan(Agents.get(id), request, [])
+    assert {:error, _} = Agents.change_setting(id, stale, :effort, "persistent")
+    :ok = Agents.move(id, ctx.a.id)
+    eventually(fn -> has_element?(sheet, "[aria-label='Claude model']") end)
+    refute has_element?(chat, "#using-menu", "Persistent")
+    refute has_element?(settings, "#setting-effort-panel", "Persistent")
   end
 
   test "an agent can move to a Codex API key and back to Claude", ctx do
@@ -515,6 +550,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     eventually(fn -> render(sheet) =~ "Test Model" end)
     refute render(sheet) =~ "Extra high"
     old = Agents.summary(id).session
+    refute has_element?(sheet, "button", "Persistent")
     assert old.efforts == ["low", "high"]
     :ok = Agents.send_message(id, "Follow up")
     eventually(fn -> Agents.summary(id).status.queued == 1 end)

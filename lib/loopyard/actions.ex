@@ -234,7 +234,7 @@ defmodule Loopyard.Actions do
       agent.account_id
       |> Accounts.get()
       |> Loopyard.Inference.Providers.for_account()
-      |> Map.get(:initial_efforts, [])
+      |> Loopyard.Inference.Session.launch_efforts(agent.model)
 
   defp name_of(value, models) do
     case Enum.find(models, &(&1.value == value)) do

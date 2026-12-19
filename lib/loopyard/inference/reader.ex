@@ -33,6 +33,7 @@ defmodule Loopyard.Inference.Reader do
             provider: "claude",
             harness: nil,
             capabilities: %{},
+            last_efforts: nil,
             blocks: %{},
             live: %{},
             running: %{},
@@ -291,6 +292,17 @@ defmodule Loopyard.Inference.Reader do
 
   defp out(r, %{"type" => "system", "subtype" => "init"} = m) do
     r = if is_map(m["capabilities"]), do: %{r | capabilities: m["capabilities"]}, else: r
+
+    # Keep only the last model's choices across a stop. Runtime permissions
+    # and steering still belong exclusively to the running process.
+    r =
+      case m["capabilities"] do
+        %{"efforts" => levels} when is_list(levels) ->
+          %{r | last_efforts: {r.provider, r.account, m["model"], levels}}
+
+        _ ->
+          r
+      end
 
     {r,
      for(
@@ -735,7 +747,14 @@ defmodule Loopyard.Inference.Reader do
     # Close the old account's wait even if starting the new process fails.
     # This also repairs the displayed state when replaying earlier moves.
     {r, ops} =
-      wait_passed(%{r | limited: nil, limit_said: false, limit_note: nil, model_out: nil})
+      wait_passed(%{
+        r
+        | limited: nil,
+          limit_said: false,
+          limit_note: nil,
+          model_out: nil,
+          last_efforts: nil
+      })
 
     {r, ops ++ [{:model, nil}, {:put, item}]}
   end

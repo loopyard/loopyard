@@ -28,5 +28,6 @@ defmodule Loopyard.Inference.Harness do
   def approvals(policy), do: %{approvals: policy}
   def usage(pricing), do: %{pricing: pricing, features: [:usage]}
   def effort(levels), do: %{initial_efforts: levels, features: [:effort]}
+  def effort(levels, launch), do: Map.put(effort(levels), :launch_efforts, launch)
   def steering(module), do: %{steering: module, features: [:steer]}
 end

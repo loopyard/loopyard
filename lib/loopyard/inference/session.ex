@@ -57,13 +57,38 @@ defmodule Loopyard.Inference.Session do
     model = state.agent.model || state.model_now
     selected = model && Enum.find(state.models, &(&1.value == model or &1.resolved == model))
 
+    adapter = integrations(state.kind)
+    caps = Map.put(state.reader.capabilities, "deferred", state.reader.steer_deferred)
+
+    caps =
+      if state.phase in [:idle, :starting] and is_map(adapter[:launch_efforts]) do
+        Map.put_new_lazy(caps, "efforts", fn ->
+          launch_efforts(adapter, model, state.reader.last_efforts, state.agent.account_id)
+        end)
+      else
+        caps
+      end
+
     Loopyard.Inference.Features.resolve(
-      integrations(state.kind),
-      Map.put(state.reader.capabilities, "deferred", state.reader.steer_deferred),
+      adapter,
+      caps,
       selected,
       state.move != nil or state.phase == :stopping
     )
   end
+
+  def launch_efforts(adapter, model), do: launch_efforts(adapter, model, nil, nil)
+
+  defp launch_efforts(%{kind: kind, launch_efforts: choices}, model, last, account) do
+    model = if model in [nil, "", "default"], do: choices.default_model, else: model
+
+    case last do
+      {^kind, ^account, ^model, levels} -> levels
+      _ -> Map.get(choices, model, choices.fallback)
+    end
+  end
+
+  defp launch_efforts(adapter, _, _, _), do: adapter.initial_efforts
 
   def compose(adapter, negotiated, selected, identity, draining) do
     Loopyard.Inference.Features.resolve(adapter, negotiated, selected, draining) |> sign(identity)
