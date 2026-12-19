@@ -263,6 +263,7 @@ defmodule LoopyardRunner.AcpTest do
     types = said |> Enum.map(& &1["type"]) |> Enum.reject(&(&1 == "stream_event")) |> Enum.dedup()
 
     assert types == [
+             "system",
              "rate_limit_event",
              "assistant",
              "user",

@@ -142,7 +142,9 @@ defmodule LoopyardRunner.Acp.Children do
 
   defp dispatch(t, nil, _, u), do: Translate.stream_update(t, u)
 
-  defp dispatch(t, _, _, %{"sessionUpdate" => "config_option_update"}), do: {t, []}
+  defp dispatch(t, _, _, %{"sessionUpdate" => kind})
+       when kind in ~w(config_option_update current_mode_update available_commands_update),
+       do: {t, []}
 
   defp dispatch(t, key, sid, u) do
     {stream, out} = Translate.stream_update(t.children[sid].stream, scope(key, u))

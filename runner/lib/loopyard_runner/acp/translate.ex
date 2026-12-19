@@ -60,6 +60,10 @@ defmodule LoopyardRunner.Acp.Translate do
             # A permission asked of the person: Loopyard's id => {rpc id, options}.
             asks: %{},
             config: %{},
+            controls: %{},
+            legacy_mode: false,
+            revision: 0,
+            early_commands: nil,
             efforts: [],
             models: [],
             usage: nil,
@@ -170,6 +174,22 @@ defmodule LoopyardRunner.Acp.Translate do
        when is_binary(effort),
        do: set_config(t, rid, "reasoning_effort", effort)
 
+  defp control(t, rid, %{"subtype" => "set_session_option", "key" => key, "value" => value}) do
+    case Settings.option(t, key, value) do
+      :config ->
+        set_config(t, rid, key, value)
+
+      :mode ->
+        call(t, "session/set_mode", {:config, rid, key, value, t.revision}, %{
+          "sessionId" => t.session,
+          "modeId" => value
+        })
+
+      :unsupported ->
+        {t, [{:loopyard, error(rid, "This option is no longer available.")}]}
+    end
+  end
+
   defp control(t, rid, %{"subtype" => "get_settings"}),
     do:
       {t,
@@ -205,7 +225,7 @@ defmodule LoopyardRunner.Acp.Translate do
 
   defp set_config(t, rid, id, value) do
     if Map.has_key?(t.config, id) do
-      call(t, "session/set_config_option", {:config, rid, id, value}, %{
+      call(t, "session/set_config_option", {:config, rid, id, value, t.revision}, %{
         "sessionId" => t.session,
         "configId" => id,
         "value" => value
@@ -224,6 +244,21 @@ defmodule LoopyardRunner.Acp.Translate do
       {kind, calls} -> answered(%{t | calls: calls}, kind, m)
     end
   end
+
+  # Some adapters announce commands just before replying to session/new.
+  # Do not accept them until the root's identity is known.
+  def from_agent(%{ready: false} = t, %{
+        "method" => "session/update",
+        "params" => %{
+          "sessionId" => sid,
+          "update" => %{
+            "sessionUpdate" => "available_commands_update",
+            "availableCommands" => commands
+          }
+        }
+      })
+      when is_binary(sid) and is_list(commands),
+      do: {%{t | early_commands: {sid, Settings.commands(commands)}}, []}
 
   def from_agent(t, %{"method" => "session/update", "params" => %{"update" => update} = p}),
     do: Children.route(t, p["sessionId"] || t.session, update)
@@ -374,7 +409,7 @@ defmodule LoopyardRunner.Acp.Translate do
 
   defp answered(t, :session, %{"result" => result}) do
     session = result["sessionId"] || t.opts[:resume]
-    t = %{t | session: session, ready: true} |> Settings.configured(result["configOptions"])
+    t = %{t | session: session, ready: true} |> Settings.open(result)
 
     init = %{
       "type" => "system",
@@ -386,8 +421,14 @@ defmodule LoopyardRunner.Acp.Translate do
       "agent_version" => t.version
     }
 
-    {t, out} = replay(%{t | early: []}, t.early)
-    {t, [{:loopyard, init} | out]}
+    before =
+      case t.early_commands do
+        {^session, commands} -> [commands_frame(commands)]
+        _ -> []
+      end
+
+    {t, out} = replay(%{t | early: [], early_commands: nil}, t.early)
+    {t, [{:loopyard, init} | before ++ out]}
   end
 
   defp answered(t, :session, %{"error" => error}) do
@@ -451,11 +492,13 @@ defmodule LoopyardRunner.Acp.Translate do
     {t, flushed ++ settled ++ cancels ++ [{:loopyard, result}] ++ next}
   end
 
-  defp answered(t, {:config, rid, id, value}, %{"result" => result}) do
-    t = Settings.applied(t, id, value, result["configOptions"])
+  defp answered(t, {:config, rid, id, value, rev}, %{"result" => result}) do
+    # If a notification has taken this setting away, a late response
+    # cannot restore it or overwrite the newly advertised selection.
+    t = if rev == t.revision, do: Settings.applied(t, id, value, result["configOptions"]), else: t
 
     init =
-      if id == "model",
+      if id != "reasoning_effort" or result["configOptions"] != nil,
         do: [
           {:loopyard,
            %{
@@ -468,10 +511,15 @@ defmodule LoopyardRunner.Acp.Translate do
         ],
         else: []
 
-    {t, [{:loopyard, success(rid, %{})} | init]}
+    response =
+      if t.config[id] == value,
+        do: success(rid, %{}),
+        else: error(rid, "The setting changed. Check the current selection.")
+
+    {t, [{:loopyard, response} | init]}
   end
 
-  defp answered(t, {:config, rid, _id, _value}, %{"error" => error}),
+  defp answered(t, {:config, rid, _id, _value, _rev}, %{"error" => error}),
     do: {t, [{:loopyard, error(rid, message(error))}]}
 
   defp answered(t, _kind, _m), do: {t, []}
@@ -523,6 +571,17 @@ defmodule LoopyardRunner.Acp.Translate do
   defp update(t, %{"sessionUpdate" => "usage_update"} = u),
     do: {%{t | usage: Map.take(u, ["used", "size"])}, []}
 
+  defp update(t, %{
+         "sessionUpdate" => "available_commands_update",
+         "availableCommands" => commands
+       })
+       when is_list(commands),
+       do: {t, [commands_frame(Settings.commands(commands))]}
+
+  defp update(t, %{"sessionUpdate" => "current_mode_update", "currentModeId" => mode})
+       when is_binary(mode),
+       do: Settings.config_update(Settings.mode_changed(t, mode))
+
   defp update(t, %{"sessionUpdate" => "config_option_update", "configOptions" => options}),
     do: Settings.config_update(Settings.configured(t, options))
 
@@ -530,6 +589,11 @@ defmodule LoopyardRunner.Acp.Translate do
        when not is_nil(id), do: {%{t | cursor: Checkpoint.cursor(update)}, []}
 
   defp update(t, _other), do: {t, []}
+
+  defp commands_frame(commands),
+    do:
+      {:loopyard,
+       %{"type" => "system", "subtype" => "available_commands", "commands" => commands}}
 
   # --- the assistant message being streamed ---
 
