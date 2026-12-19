@@ -21,6 +21,12 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert has_element?(new, ~s|#providers a#provider-codex[href="/accounts/new/codex"]|)
     assert html =~ "Anthropic" and html =~ "OpenAI"
 
+    for {kind, icon} <- [{"claude", "claude"}, {"codex", "openai"}] do
+      path = "/icons/providers/#{icon}.svg"
+      assert has_element?(new, ~s|#provider-#{kind} img[alt=""][src="#{path}"]|)
+      assert get(conn, path).status == 200
+    end
+
     {:ok, codex, html} = live(conn, ~p"/accounts/new/codex")
     # The steps, each named for where it happens.
     assert html =~ "Open OpenAI&#39;s sign-in page"

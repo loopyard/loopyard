@@ -2,7 +2,7 @@ defmodule LoopyardWeb.AccountsLive do
   @moduledoc "Inference usage and provider selection. Each provider owns its sign-in page."
   use LoopyardWeb, :live_view
 
-  import LoopyardWeb.UI.Home, only: [account_rows: 1, inference_week: 1]
+  import LoopyardWeb.UI.Home, only: [account_rows: 1, inference_week: 1, provider_mark: 1]
 
   alias Loopyard.{Accounts, Agents, Fleet}
 
@@ -80,6 +80,7 @@ defmodule LoopyardWeb.AccountsLive do
               data-shell="push"
               chevron
             >
+              <:icon><.provider_mark maker={provider.maker} /></:icon>
               <span class="min-w-0 grow">
                 <span class="block font-semibold">{provider.name}</span>
                 <span class={["block text-meta", quiet_class()]}>
