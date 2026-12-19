@@ -547,12 +547,9 @@ defmodule LoopyardWeb.UI.Home do
 
   def provider_mark(assigns) do
     ~H"""
-    <img
-      :if={src = provider_icon(@maker)}
-      src={src}
-      alt=""
-      class="size-6 flex-none"
-    />
+    <span :if={src = provider_icon(@maker)} class="flex size-5 flex-none items-center justify-center">
+      <img src={src} alt="" class={if @maker == "Anthropic", do: "size-4", else: "size-5"} />
+    </span>
     """
   end
 
@@ -581,7 +578,7 @@ defmodule LoopyardWeb.UI.Home do
     ~H"""
     <div id="account-rows" class="space-y-major px-mid">
       <section :for={{provider, rows} <- @providers} data-provider={provider}>
-        <h2 class="flex items-center gap-near text-title font-semibold">
+        <h2 class="flex items-center gap-near text-body font-medium">
           <.provider_mark maker={provider} />
           {provider}
           <span
