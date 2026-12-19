@@ -1751,6 +1751,95 @@ defmodule LoopyardWeb.PagesTest do
     assert {:error, {:live_redirect, %{to: "/"}}} = live(conn, "/agents/..%2F..")
   end
 
+  test "a member sees the machines, and adding, setting up again and removing are an owner's",
+       ctx do
+    member = Loopyard.TestSession.conn(build_conn(), "Ana", "member")
+    {:ok, list, html} = live(get(member, "https://www.example.com:4040/machines"))
+    refute html =~ ~s(href="/machines/new")
+    assert list |> element("#machines-owner-only") |> render() =~ "Only an owner"
+
+    {:ok, adding, html} = live(get(member, "https://www.example.com:4040/machines/new"))
+    refute has_element?(adding, "#make-join-line")
+    assert html =~ "Only an owner"
+
+    # Asked for anyway: no code made.
+    render_hook(adding, "invite", %{})
+    refute render(adding) =~ "/machines/join/"
+    refute has_element?(adding, "#join-line")
+
+    {:ok, page, html} =
+      live(get(member, "https://www.example.com:4040/machines/#{ctx.machine.id}"))
+
+    refute html =~ "Make a new join line"
+    refute html =~ "Remove machine"
+    # Renaming is anyone's, as for accounts and agents.
+    assert has_element?(page, "#rename-machine")
+
+    render_hook(page, "rejoin", %{"id" => ctx.machine.id})
+    refute render(page) =~ "/machines/join/"
+    render_hook(page, "remove", %{"id" => ctx.machine.id})
+    assert Machines.get(ctx.machine.id)
+    assert Machines.attached?(ctx.machine.id)
+  end
+
+  test "a new join line on a page cancels the one it made before for the same purpose", %{
+    conn: conn
+  } do
+    {:ok, view, _html} = live(get(conn, "https://www.example.com:4040/machines/new"))
+    first = line_code(view |> element("#make-join-line") |> render_click())
+    second = line_code(render_hook(view, "invite", %{}))
+    refute first == second
+    assert Machines.invitation(first) == :error
+    assert {:ok, nil} = Machines.invitation(second)
+  end
+
+  defp line_code(html) do
+    [_, code] = Regex.run(~r"/machines/join/([\w-]{40,})", html)
+    code
+  end
+
+  test "the join script is one function called on its last line: cut short, it runs nothing", %{
+    conn: conn
+  } do
+    code = Machines.invite()
+    script = conn |> get("https://www.example.com:4040/machines/join/#{code}") |> response(200)
+    assert script |> String.trim_trailing() |> String.ends_with?("\njoin_machine")
+
+    home = Path.join(System.tmp_dir!(), "join-home-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(home)
+    on_exit(fn -> File.rm_rf(home) end)
+    [head, _rest] = String.split(script, ~s(mkdir -p "$dir"\n), parts: 2)
+    file = Path.join(home, "cut.sh")
+    File.write!(file, head <> ~s(mkdir -p "$dir"\n))
+
+    {_out, status} = System.cmd("sh", [file], env: [{"HOME", home}], stderr_to_stdout: true)
+    refute status == 0
+    refute File.exists?(Path.join(home, ".local"))
+  end
+
+  test "a hostile Host is only ever text in the join script", %{conn: conn} do
+    code = Machines.invite()
+    host = "evil'$(touch pwned)`id`;x.example"
+
+    script =
+      conn
+      |> Map.merge(%{host: host, port: 4040})
+      |> Plug.Adapters.Test.Conn.conn(:get, "/machines/join/#{code}", nil)
+      |> Map.merge(%{scheme: :https, host: host, port: 4040})
+      |> LoopyardWeb.Endpoint.call([])
+      |> response(200)
+
+    file = Path.join(System.tmp_dir!(), "hostile-#{System.unique_integer([:positive])}.sh")
+    on_exit(fn -> File.rm(file) end)
+    [url_line] = Regex.run(~r/^\s*url=.*$/m, script)
+    File.write!(file, url_line <> ~s(\nprintf %s "$url"\n))
+    dir = Path.dirname(file)
+    assert {"https://" <> rest, 0} = System.cmd("sh", [file], cd: dir)
+    assert rest == host <> ":4040"
+    refute File.exists?(Path.join(dir, "pwned"))
+    assert {_, 0} = System.cmd("sh", ["-n", file])
+  end
+
   test "Add a machine: one tap makes a line, and the machine shows by itself when it joins", %{
     conn: conn
   } do
@@ -1781,9 +1870,17 @@ defmodule LoopyardWeb.PagesTest do
     machine = Enum.find(Machines.list(), &(&1.machine.name == name)).machine
     on_exit(fn -> Machines.remove(machine.id) end)
 
-    # The page says so by itself, and leads to it.
+    # The page says so by itself, and leads to it, with the end of the key
+    # its runner printed, to tell the right machine joined.
     eventually(fn -> has_element?(view, "#open-joined") end, "the page saying it joined")
     assert render(view) =~ "#{name} joined"
+    tail = Loopyard.Pin.tail(machine.key)
+    assert view |> element("#joined-key") |> render() =~ "Its key ends …#{tail}"
+
+    assert tail ==
+             Loopyard.Pin.tail(
+               LoopyardRunner.MachineKey.pin(%{certificate: Base.decode64!(certificate)})
+             )
 
     # The code is spent: the line and the join both stop working.
     assert get(build_conn(), "https://www.example.com:4040/machines/join/#{code}").status == 404
@@ -1798,8 +1895,9 @@ defmodule LoopyardWeb.PagesTest do
     :ok = Machines.attach(machine.id, self(), %{}, [], :relayed)
     eventually(fn -> render(list) =~ "Through the relay" end, "the list saying how")
 
-    # It can be renamed on its page.
+    # It can be renamed on its page, which shows the end of its key too.
     {:ok, page, _html} = live(conn, "/machines/#{machine.id}")
+    assert page |> element("#machine-key") |> render() =~ "…#{tail}"
     page |> form("#rename-machine", %{name: "Studio B"}) |> render_submit()
     assert Machines.get(machine.id).name == "Studio B"
 
@@ -1807,7 +1905,7 @@ defmodule LoopyardWeb.PagesTest do
     Machines.subscribe()
     # The stand-in runner (this test) is let go first: only one that is not
     # attached is shown as needing it.
-    GenServer.call(Machines, {:drop, machine.id})
+    Machines.cut(:relayed)
     Machines.turned_away(machine.id, 1)
     assert_receive {:machines, :changed}, 1_000
     eventually(fn -> Enum.find(Machines.list(), &(&1.machine.id == machine.id)).outdated end)
@@ -1839,8 +1937,19 @@ defmodule LoopyardWeb.PagesTest do
   test "the join script fetched through the relay links through it, and directly when it can",
        %{conn: conn} do
     :persistent_term.put({Loopyard.Remote, :origin}, "https://studio.relay.test")
-    on_exit(fn -> :persistent_term.erase({Loopyard.Remote, :origin}) end)
+    :persistent_term.put({Loopyard.Remote, :host}, "studio.relay.test")
+
+    on_exit(fn ->
+      :persistent_term.erase({Loopyard.Remote, :origin})
+      :persistent_term.erase({Loopyard.Remote, :host})
+    end)
+
     code = Machines.invite()
+
+    # The relay's name however the request wrote it (`Loopyard.Remote.relayed?/1`).
+    script = conn |> get("https://Studio.Relay.TEST./machines/join/#{code}") |> response(200)
+    assert script =~ "url='https://studio.relay.test'"
+    refute script =~ "--link"
 
     # Through the relay: fetched there, and the runner told the relay.
     script = conn |> get("https://studio.relay.test/machines/join/#{code}") |> response(200)

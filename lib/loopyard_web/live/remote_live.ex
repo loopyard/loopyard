@@ -226,6 +226,9 @@ defmodule LoopyardWeb.RemoteLive do
       text =~ "refused the name" ->
         {:name, "The relay did not allow that name", said(text)}
 
+      text =~ "refused this server" ->
+        {:name, "The relay did not let this Loopyard in", said(text)}
+
       text =~ "nxdomain" ->
         {:away, "Can't find the relay",
          "Its address was not found. Check this computer is online."}

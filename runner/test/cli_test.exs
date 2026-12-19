@@ -14,6 +14,26 @@ defmodule LoopyardRunner.CLITest do
     assert opts[:home] == "/tmp/r"
   end
 
+  test "a machine that joined says the end of its key, as the server's page shows it" do
+    key = %{certificate: Tether.Authority.new("loopyard machine").certificate, key: nil}
+    pin = LoopyardRunner.MachineKey.pin(key)
+    said = CLI.joined("Studio", key)
+    assert said =~ "Joined as Studio."
+    assert said =~ "…" <> Loopyard.Pin.tail(pin)
+    assert String.ends_with?(pin, Loopyard.Pin.tail(pin) <> "=")
+  end
+
+  test "a refusal past the flags is one line; wrong flags come with the usage" do
+    args = ~w(--url https://10.0.0.5:4040 --key sha256//x) ++ @path
+    assert {:error, _} = CLI.parse(args)
+    assert CLI.failed(args, "bad key") =~ "Usage"
+
+    args = ~w(--url https://10.0.0.5:4040 --link 10.0.0.5:4042) ++ @path
+    assert {:ok, _} = CLI.parse(args)
+    said = "What answered there did not prove it holds the server's key."
+    assert CLI.failed(args, said) == said
+  end
+
   test "without an address there is nothing to dial" do
     assert {:error, text} = CLI.parse(~w(--name studio))
     assert text =~ "--url"

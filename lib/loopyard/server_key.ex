@@ -271,7 +271,7 @@ defmodule Loopyard.ServerKey do
   end
 
   @doc "The end of the key, as it is shown to people to check by eye."
-  def tail, do: pin() |> String.replace_suffix("=", "") |> String.slice(-8, 8)
+  def tail, do: Loopyard.Pin.tail(pin())
 
   @doc "Whether the server is speaking TLS on a network address now."
   def serving? do

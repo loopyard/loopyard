@@ -52,6 +52,11 @@ defmodule Relay.Client do
   @deaf_ms 50_000
   # Attached for this long: the link is taken for steady.
   @steady_ms 30_000
+  # Visitors being handed on at once (dialling the relay back, reading a
+  # hello, reaching the listener): one more is refused as a port nobody
+  # serves is, so a flood of visitors costs a few processes, not one each.
+  # Once handed on, a visitor counts against the listener it reached.
+  @handing_max 32
 
   def start_link(opts) do
     {name, opts} = Keyword.pop(opts, :process_name, __MODULE__)
@@ -80,6 +85,8 @@ defmodule Relay.Client do
       web_origin: nil,
       ports: nil,
       notify: Keyword.get(opts, :notify),
+      # The visitors being handed on now: their processes, each monitored.
+      handing: %{},
       socket: nil,
       origin: nil,
       error: nil,
@@ -182,7 +189,7 @@ defmodule Relay.Client do
             state.target
         end
 
-      if target do
+      if target && map_size(state.handing) < @handing_max do
         # Only a sealed visitor to this server's own name is read: a
         # browser in the clear has no TLS hello here, and a forwarded port
         # is that port's.
@@ -192,20 +199,33 @@ defmodule Relay.Client do
           relay: state.relay,
           relay_pin: state.relay_pin,
           target: target,
-          alpn_target: by_alpn
+          alpn_target: by_alpn,
+          client: self()
         }
 
-        Task.start(fn -> stream(me, id) end)
+        {:ok, pid} = Task.start(fn -> stream(me, id) end)
+        {:noreply, next(socket, put_in(state.handing[pid], Process.monitor(pid)))}
       else
-        # Nothing there (a port not forwarded): said, so the visitor is
-        # not kept waiting. A relay from before this takes it for a ping.
+        # Nothing there (a port not forwarded), or too many on their way
+        # in: said, so the visitor is not kept waiting. A relay from
+        # before this takes it for a ping.
         :ssl.send(socket, Jason.encode!(%{no: id}))
+        {:noreply, next(socket, state)}
       end
+    else
+      _ -> {:noreply, next(socket, state)}
     end
-
-    :ssl.setopts(socket, active: :once)
-    {:noreply, state}
   end
+
+  # A visitor handed on, or that never was: no longer on its way in.
+  def handle_info({:handed, pid}, state) do
+    {ref, handing} = Map.pop(state.handing, pid)
+    if ref, do: Process.demonitor(ref, [:flush])
+    {:noreply, %{state | handing: handing}}
+  end
+
+  def handle_info({:DOWN, _ref, :process, pid, _reason}, state),
+    do: {:noreply, %{state | handing: Map.delete(state.handing, pid)}}
 
   def handle_info({closed, socket}, %{socket: socket} = state) when closed in [:ssl_closed],
     do: {:noreply, dropped(state, "the relay closed the connection")}
@@ -224,6 +244,16 @@ defmodule Relay.Client do
   end
 
   defp now, do: System.monotonic_time(:millisecond)
+
+  @doc false
+  # Why the relay said no, naming the name only when one was asked for.
+  def refused(name, reason) when name in [nil, ""], do: "the relay refused this server: #{reason}"
+  def refused(name, reason), do: "the relay refused the name #{name}: #{reason}"
+
+  defp next(socket, state) do
+    :ssl.setopts(socket, active: :once)
+    state
+  end
 
   defp tell(state) do
     if state.notify, do: send(state.notify, {:relay, status_of(state)})
@@ -264,7 +294,7 @@ defmodule Relay.Client do
 
         %{"error" => reason} ->
           :ssl.close(socket)
-          {:error, "the relay refused the name #{state.name}: #{reason}"}
+          {:error, refused(state.name, reason)}
 
         _ ->
           :ssl.close(socket)
@@ -287,6 +317,7 @@ defmodule Relay.Client do
          {:ok, local} <-
            :gen_tcp.connect(ip, port, [:binary, active: false, nodelay: true], @timeout),
          :ok <- if(first == "", do: :ok, else: :gen_tcp.send(local, first)) do
+      send(state.client, {:handed, self()})
       Splice.run({:ssl, tunnel}, {:tcp, local})
     end
   end

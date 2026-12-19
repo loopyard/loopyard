@@ -130,8 +130,13 @@ over:
   mothership's port plus two (4042 beside 4040; the plain-http guide is plus
   one), at the address it listens at (`--lan`, `--bind`). Each end is known by
   its key. The mothership shows its own certificate (`Loopyard.ServerKey`);
-  the runner checks the key in it against the pin it joined with before its
-  hello goes. The runner shows the certificate of its machine's own key,
+  the runner checks the key in it against the pin it joined with inside the
+  TLS handshake (`LoopyardRunner.Link.pinned/3`, its `verify_fun`): TLS 1.3
+  sends the server's certificate first, so what fails the check never sees
+  the runner's certificate, and nothing is said to it. Every certificate
+  shown must carry the pinned key, so the machine links show only the
+  server's own, never one an authority signed. The runner shows the
+  certificate of its machine's own key,
   made on that machine when it joined (`LoopyardRunner.MachineKey`); TLS proves
   it holds the key, and the mothership looks the key's pin up among its
   machines. Nothing secret crosses, and no hello holds one. Tether's
@@ -153,8 +158,24 @@ over:
   relay sees the name, the protocol's label and the sizes, never what is said.
   Nothing in the relay changed for it. A machine is let in this way only while
   remote access is paid for (`Loopyard.Remote.Paid.machines?/0`, below); one
-  that is not is told `refused` at its hello and let go. Direct links are
-  never gated.
+  that is not is told `refused` at its hello and let go. When the shop's
+  answer leaves machines uncovered, the machines linked this way are let go
+  at once (`Loopyard.Remote.Shop`, `Machines.cut/1`) and meet the gate as
+  they link back; a lapse by time alone is met at their next hello. Direct
+  links are never gated.
+
+Both machine listeners give a connection five seconds in all for TLS, its
+hello and the key check (`handshake_timeout:`); the relayed one holds at most
+64 machines, and the server's end of the relay hands on at most 32 visitors
+at once, turning away the rest as it does a port nobody serves.
+
+Removing a machine, or giving its key to another with a new join line, cuts
+the link of the runner holding that key at once and tells its agents; the
+runner dials again and is refused, as its key is no machine's (or is the other
+machine's now). A new join line made on a page cancels the one that page made
+before for the same purpose. The runner prints the end of its machine's key
+as it joins ("This machine's key ends …"), and the machine's page shows the
+same. Adding, setting up again and removing a machine are an owner's.
 
 A runner given both prefers the machine link: it dials that first, falls back
 to the relay when it cannot reach it for 15 seconds, and while on the relay
@@ -224,8 +245,10 @@ mothership's build for its kind of machine from `/download/<file>`, held to the
 mothership's key, runs it once to see that it starts, puts it in place of its
 own program with one rename, and stops; launchd starts the new one where
 `runner install` keeps it going, and a runner started by hand says to start it
-again. If that fails it says why in its log and asks again every ten seconds;
-the Machines page shows the machine as "Needs updating" until a runner of the
+again. If that fails it says why in its log once and goes on asking, at most
+ten seconds apart (Tether's redial), told `unwelcome` each time: a run turned
+away is let in beside the machine's place, never to it, so it neither replaces
+the runner there nor is kept from hearing why. The Machines page shows the machine as "Needs updating" until a runner of the
 right version attaches. A change to `Loopyard.Wire.Shapes.versions/0` without
 the wire version moving is refused by Tether before `hello`, and is not caught
 this way.
@@ -746,6 +769,8 @@ mothership hands out its own program for machines of its own kind, and
 whatever builds are in `downloads/` in its home for the others. Neither the
 script nor the program holds a secret. Each machine has a page
 (`/machines/<id>`).
+How to check all of this by hand, directly and through the relay, with
+what was seen last time: [testing-machine-links.md](testing-machine-links.md).
 
 **Adding is a tile, not a column.** The lists of agents, accounts and
 machines each end in a dashed tile that opens the form on a screen of its own

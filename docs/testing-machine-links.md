@@ -1,0 +1,149 @@
+# Testing machine links by hand
+
+How to check, for real, that another Mac joins a Loopyard server as a
+machine: directly over a network address, and through the relay. It needs
+one Mac; the "other Mac" is a runner with a scratch `HOME`. Never use the
+owner's server or its ports, never install a login service (`server
+install`, `runner install`), and never print a join code, a sign-in link
+or a token. Pins are public; codes are not.
+
+Placeholders: `BIN` a packed build (`dist/loopyard-macos-arm64`, copied to
+`/tmp/ly/loopyard`), `PORT` a free port outside 40xx (the machine link is
+`PORT+2`), `LAN` this Mac's network address, `PIN` the server's key as the
+join line gives it, `NAME` the server's name at the relay. Check ports are
+free with `lsof -nP -iTCP:PORT -sTCP:LISTEN`. The browser is
+`agent-browser --session ly --ignore-https-errors`.
+
+```bash
+pin() { echo | openssl s_client -connect "$1" ${2:+-servername $2} ${3:+-alpn $3} 2>/dev/null \
+  | openssl x509 -pubkey -noout | openssl pkey -pubin -outform der \
+  | openssl dgst -sha256 -binary | base64 | sed 's#^#sha256//#'; }
+```
+
+## A. Directly, over a network address
+
+1. **Start a throwaway server on the network.**
+   `/tmp/ly/loopyard server start --lan --port PORT --ports P1-P2 --home /tmp/ly/srv`.
+   Open the printed `localhost` setup link at `https://LAN:PORT/join/…`
+   instead (same path), name the owner "Test Owner". Proves nothing yet.
+2. **Make a join line at the network address.** Open
+   `https://LAN:PORT/machines/new`, press Make a join line. The line is
+   `curl -fsSLk --pinnedpubkey 'PIN' https://LAN:PORT/machines/join/CODE | bash`;
+   the script it fetches (fetching does not spend the code) ends in
+   `runner start … --link 'LAN:PORT+2' --join CODE`.
+3. **The machine link is TLS 1.3 with the server's key.**
+   `echo | openssl s_client -connect LAN:PORT+2 2>&1 | grep -E 'Protocol|alert'`
+   shows TLSv1.3 and "certificate required" (alert 116): no client
+   certificate, no link. `-tls1_2` gets "protocol version" (alert 70).
+   `pin LAN:PORT+2` equals `PIN`. Repeat for every address the Mac has.
+4. **Join.** In a scratch home, the line exactly as shown, with only the
+   foreground switch in front:
+   `mkdir /tmp/ly/m1 && cd /tmp/ly/m1 && HOME=/tmp/ly/m1 LOOPYARD_RUNNER_FOREGROUND=1 bash -c "<the line>"`.
+   Its log says `attached to LAN:PORT+2, directly`. Machines says
+   "Attached · Direct, from LAN".
+5. **Strangers are refused.** A runner home holding a self-made machine
+   certificate (`openssl req -x509 -newkey ec …`, written as
+   `.loopyard-runner/machine.pem`: certificate, key, certificate) gets
+   "the server did not accept this side's proof". A runner given a wrong
+   `--key` with an unspent code prints "did not prove it holds the server's
+   key …; nothing was sent to it", and the code still fetches (200). Pointed
+   at `openssl s_server -msg` holding another key, it closes after the
+   handshake with only `close_notify`: the code never crossed.
+6. **Nothing readable on the wire.** Capturing needs root; instead put a
+   byte-copying TCP proxy on `127.0.0.1:Q` in front of `LAN:PORT+2`,
+   start the runner with `--link 127.0.0.1:Q`, send an agent a message
+   with a unique word in it, and `grep -a -c` the copied bytes for that
+   word, the machine's name and the agent's answer: all zero.
+7. **An agent works there.** Agents need an account; for a stand-in,
+   write an account with a token that is not real into
+   `/tmp/ly/srv/accounts/` (as `demo/seed.py` does), restart the server,
+   and start the runner with `demo/` first on its `PATH`. Claude Code
+   prefers the `claude` on the `PATH`; without that the real one runs and
+   answers 401. Make an agent on the machine in
+   `/private/tmp/ly/m1/code/docs` (the real path: `/tmp/…` is refused as
+   outside the folders), send a message: the `docs` scene answers, serves
+   `code/docs/site` on 8000 and registers it. Ports shows it "Opens at
+   LAN:P1"; Open in browser shows the page; `curl -sk https://LAN:P1/`
+   without the ticket is 404.
+8. **It comes back by its key.** Kill the runner and start it again
+   without `--join`:
+   `HOME=/tmp/ly/m1 /tmp/ly/m1/.local/bin/loopyard runner start --url https://LAN:PORT --key PIN --link LAN:PORT+2 --name NAME --path /private/tmp/ly/m1`.
+   It attaches with no new line. A server restart is picked up in about
+   ten seconds. Running the first line again: `curl: (22) … 404`.
+
+## B. Through the relay
+
+Needs a server with remote access on. Use the same home, started without
+`--lan`, so the machine link is on loopback and nothing else can reach it.
+
+9. **Turn remote access on** at `http://localhost:PORT/remote`. It names
+   the server `NAME.loopyard.link`.
+10. **The relay carries it sealed.**
+    `pin NAME.loopyard.link:443 NAME.loopyard.link loopyard.wire` equals
+    `PIN`, and `openssl s_client … -alpn loopyard.wire` shows TLSv1.3,
+    `ALPN protocol: loopyard.wire` and the server's own self-made
+    certificate (`CN=Loopyard`), not the relay's or a public authority's.
+11. **Join through the relay.** With browser access off, a browser at
+    `https://NAME.loopyard.link` gets "Open this in the Loopyard app"; the
+    app is the way. To stand in for it, give the browser the app's user
+    agent (`--user-agent "… LoopyardShell/140"`) and open a `server link`
+    path at the relay name (test-only). Add a machine there; the fetched
+    script has `--relay 'NAME.loopyard.link:443'` and no `--link`. Join in
+    a scratch home as in 4: `attached to NAME.loopyard.link:443, through
+    the relay`. Machines: "Attached · Through the relay". An agent there
+    answers; Ports says "Opens at: In the Loopyard app". Restart the
+    runner with `--relay` instead of `--link` (8): it attaches again.
+12. **Direct is preferred.** Restart the server with `--lan`. A machine that
+    joined directly learns the relay as it attaches (`the server is reached
+    through the relay at …`). Put the proxy of 6 in front of its link and
+    stop the proxy: after 15 s `cannot reach … directly; linking through the
+    relay`. Start the proxy again: within a minute `answers directly again;
+    leaving the relay`. The proxy is test-only; it stands for a network
+    the Mac leaves and comes back to.
+13. **When remote access ends.** End the server's remote access. The relay
+    lets it go at once (`relay: not attached: … not let in at this relay`),
+    the relayed machine's link drops (`link down`, once, then quiet) and
+    Machines shows it "Offline". The server's own gate ("Through the relay
+    needs remote access", `refused`) is only reached while the relay still
+    carries the server but nothing on the server covers machines (an owner
+    unpaid for more than three days, a member's subscription only); it is
+    covered by `test/loopyard/machine_link_test.exs` ("only while remote
+    access is paid for").
+14. **Clean up.** Turn remote access off (Leave it off), confirm
+    `settings.json` has `"remote": null` and `NAME.loopyard.link` no
+    longer answers; `server stop --agents --home /tmp/ly/srv`, kill the
+    scratch runners, close the browsers, remove `/tmp/ly`.
+
+## In the automated suite
+
+What the checks above prove by hand, the suite proves on every run
+(`LOOPYARD_TEST_PORT=… LOOPYARD_RELAY=/nonexistent mix test`, and
+`cd runner && mix test`). Each runs the real runner and server code on
+loopback.
+
+| test | proves |
+|---|---|
+| `machine_link_security_test.exs`, "no clear text on the wire" | A proxy that keeps every byte (`test/support/recording_proxy.ex`) sits between the runner and the machine link, directly and to the relayed listener. A machine named with a marker, an account token holding it (in the agent's environment, and echoed back by the stand-in), a message, a file and a forwarded port's bytes all cross: none is in the recorded bytes either way, as is or as base64. Every connection opens with a TLS record whose ClientHello offers TLS 1.3 alone. The join (`LoopyardRunner.Join`) through the same proxy to the server's https listener: the code and the name are not readable. |
+| same file, "doors that stay shut" | A TLS 1.2 client is refused; a client with no certificate is refused; plain bytes to the link get no answer in kind; a server with the wrong key is shown no client certificate and no application bytes. |
+| same file, "plain http" | At a network name over plain http the server gives no join script with the code, no join and no build. The plain-http guide serves its one page for an asking code, no cookie, and a 404 or 410 for anything else (a join code included). |
+| `no_clear_text_test.exs` | Every place in the code that listens or dials is listed with why it is safe; a new one fails until looked at. The machine links are `transport: :tls` and only the socket file is `:local`. On a network address plain http listens on loopback only. |
+| `machine_link_test.exs` | A wrong key never sees the machine's certificate (and the right one does); a client with a machine's certificate but not its key is refused; a key no machine joined with is refused; two joins racing on one code make one machine; a removed machine's link is cut and it is not let back; a key given to another machine lets the old holder go; a slow connection is let go 5 s after it came, directly and through the relay; remote access lapsing lets relayed machines go. |
+| `relay_client_test.exs` | The server's end of the relay hands on at most 32 visitors at once. |
+| `ports_test.exs`, "from another address the door speaks TLS" | A forwarded port reached from another address speaks TLS with the server's key first; plain http from there gets no answer. |
+| `runner/test/fetch_test.exs` | Held to a key, the runner sends nothing over plain http (a fake listener receives zero bytes), for a fetch, a download and a join. |
+| `pages_test.exs` | A member cannot make a join line, re-key or remove a machine; a hostile Host is only ever text in the join script; the script cut short runs nothing. |
+
+## Results
+
+| date | check | result | seen |
+|---|---|---|---|
+| 2026-12-19 | 3 TLS, key | pass | TLSv1.3, TLS_AES_256_GCM_SHA384; pin equal to the line's on both network addresses; TLS 1.2 refused (alert 70) |
+| 2026-12-19 | 3, 5 strangers | pass | no certificate: alert 116; self-made certificate: proof refused; wrong pin: "nothing was sent", code still 200; impostor saw only close_notify |
+| 2026-12-19 | 6 wire | pass | 22 kB through the proxy, 0 hits for the message, machine name or answer, 7.97 bits per byte |
+| 2026-12-19 | 4, 7 direct, agent, port | pass | "Direct, from 10.0.1.77"; stand-in agent answered; port 8000 opened through the server's port, 404 without a ticket |
+| 2026-12-19 | 8 back by key, line reused | pass | reattached by key after runner and server restarts (about 10 s); second use 404 |
+| 2026-12-19 | 10 sealed through the relay | pass | relay name showed the server's own certificate, pin equal, ALPN loopyard.wire |
+| 2026-12-19 | 11 join through the relay | pass | line had only `--relay`; "Through the relay"; agent answered; restart reattached |
+| 2026-12-19 | 12 prefer direct | pass | learned the relay on a direct attach; fell to the relay 15 s after direct stopped; back to direct 34 s after it returned |
+| 2026-12-19 | 13 remote access ends | pass, by the relay | server dropped by the relay within 2 s; relayed machine "Offline", not "needs remote access"; the server's own gate seen only in tests |
+| 2026-12-19 | 14 cleanup | pass | name released, everything stopped and removed |

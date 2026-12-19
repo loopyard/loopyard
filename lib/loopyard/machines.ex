@@ -5,16 +5,16 @@ defmodule Loopyard.Machine do
   `key` is the pin (`Loopyard.Pin`) of the machine's own key, which its
   runner proves it holds on the machine link, directly or through the
   relay (`Loopyard.RunnerLink`): set when it joins with a code
-  (`Loopyard.Machines.join/3`). `token_hash` is the hash of the join token
-  of this server's own machine, whose runner proves it through the socket
-  file; no other machine has one.
+  (`Loopyard.Machines.join/3`). This server's own machine has none: its
+  runner proves the join token kept in an owner-only file
+  (`Loopyard.Machines.local_token/0`) through the socket file.
 
   `roots` are the folders its runner said it may start agents in, and `home`
   its home folder, both as the runner last said when it attached; nil when it
   did not say (a runner from before roots were said).
   """
   @derive Jason.Encoder
-  defstruct [:id, :name, :key, :token_hash, :created_at, :roots, :home, local: false]
+  defstruct [:id, :name, :key, :created_at, :roots, :home, local: false]
 end
 
 defmodule Loopyard.Machines do
@@ -27,8 +27,13 @@ defmodule Loopyard.Machines do
   (`invite/0`), in the line the Add a machine page gives. Its runner posts
   the code with the machine's name and the certificate of a key it made
   for itself (`join/3`); from then on the machine is that key, and its
-  runner proves it holds it each time it links. The code is the only thing
-  the line carries, and it is spent by the join.
+  runner proves it holds it each time it links. Besides the code, the line
+  carries only what is not secret: the server's addresses and its key's
+  pin. The code is spent by the join, and a newer line made for the same
+  purpose cancels it first (`invite/2`).
+
+  Removing a machine, or giving its key to another, cuts the link of the
+  runner holding it at once (`drop/1`), and its agents are told it went.
   """
   use GenServer
 
@@ -104,16 +109,25 @@ defmodule Loopyard.Machines do
   A code another machine joins with: it works once, for an hour. Given a
   machine, the code joins that one again (set up afresh, or moved to new
   hardware): the key it joins with replaces the one it had.
+
+  `replacing` is the code the same page made before, if it did: one made
+  for the same purpose (a new machine, or this machine again) and not yet
+  used is cancelled, so one line at a time works for it. A code for
+  anything else is left alone.
   """
-  def invite(id \\ nil)
+  def invite(id \\ nil, replacing \\ nil)
 
-  def invite(nil), do: Loopyard.Links.mint("machine", %{}, @invite_ms)
-  def invite(@local), do: {:error, "This machine is joined by Loopyard itself."}
+  def invite(@local, _replacing), do: {:error, "This machine is joined by Loopyard itself."}
 
-  def invite(id) do
-    case get(id) do
-      %Machine{} -> Loopyard.Links.mint("machine", %{machine_id: id}, @invite_ms)
-      nil -> {:error, "There is no such machine."}
+  def invite(id, replacing) do
+    meant = id && get(id)
+
+    if id != nil and meant == nil do
+      {:error, "There is no such machine."}
+    else
+      with {:ok, ^meant} <- invitation(replacing), do: Loopyard.Links.cancel(replacing)
+      attrs = if meant, do: %{machine_id: meant.id}, else: %{}
+      Loopyard.Links.mint("machine", attrs, @invite_ms)
     end
   end
 
@@ -203,9 +217,8 @@ defmodule Loopyard.Machines do
   def remove(@local), do: {:error, "This machine cannot be removed."}
 
   def remove(id) do
-    GenServer.call(__MODULE__, {:drop, id})
+    GenServer.call(__MODULE__, {:remove, id})
     Loopyard.Vitals.forget(id)
-    Store.delete(Machine, id)
     Loopyard.broadcast(@topic, {:machines, :changed})
     :ok
   end
@@ -221,18 +234,16 @@ defmodule Loopyard.Machines do
 
       nil ->
         {:ok, host} = :inet.gethostname()
-        token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 
         machine = %Machine{
           id: @local,
           name: to_string(host),
-          token_hash: hash(token),
           created_at: Loopyard.now(),
           local: true
         }
 
         Store.put(machine)
-        Loopyard.write_private!(local_token_file(), token)
+        Loopyard.write_private!(local_token_file(), new_token())
         Loopyard.broadcast(@topic, {:machines, :changed})
         machine
     end
@@ -247,7 +258,7 @@ defmodule Loopyard.Machines do
   the local runner can always be let in.
   """
   def local_token do
-    machine = local()
+    local()
 
     # Trimmed as the runner reads it (`--token-file`), so a file someone
     # ended with a newline is the same token on both sides.
@@ -257,14 +268,13 @@ defmodule Loopyard.Machines do
       token
     else
       _ ->
-        token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
-        Store.put(%{machine | token_hash: hash(token)})
+        token = new_token()
         Loopyard.write_private!(local_token_file(), token)
         token
     end
   end
 
-  defp hash(token), do: :sha256 |> :crypto.hash(token) |> Base.encode16(case: :lower)
+  defp new_token, do: 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 
   # --- the live side ---
   #
@@ -307,6 +317,14 @@ defmodule Loopyard.Machines do
   def learned(id, fun) when is_function(fun, 1),
     do: GenServer.cast(__MODULE__, {:learned, id, fun})
 
+  @doc """
+  Let go of every runner linked `via` (`:relayed`): each meets the door
+  again as it links back. For when remote access stops covering machines
+  (`Loopyard.Remote.Shop`).
+  """
+  def cut(via) when via in [:local, :direct, :relayed],
+    do: GenServer.call(__MODULE__, {:cut, via})
+
   @doc "A runner for `id` spoke vocabulary version `wire`, not ours, and was refused."
   def turned_away(id, wire), do: GenServer.cast(__MODULE__, {:turned_away, id, wire})
 
@@ -338,24 +356,13 @@ defmodule Loopyard.Machines do
   end
 
   @impl true
+  # A machine removed while its runner was on its way in is let go, not
+  # attached.
   def handle_call({:attach, id, pid, facts, procs, via}, _from, state) do
-    facts = Loopyard.LocalRunner.with_bridge(id, facts, Loopyard.CLI.exe())
-    # A second runner for the same machine replaces the first.
-    with %{pid: old} when old != pid <- live(id), do: send(old, :close)
+    if get(id),
+      do: attach_now(id, pid, facts, procs, via, state),
+      else: send(pid, :close)
 
-    :ets.insert(
-      @live,
-      {id, %{pid: pid, ref: Process.monitor(pid), facts: facts, vitals: nil, via: via}}
-    )
-
-    remember(id, facts)
-    :ets.delete(@live, {:turned_away, id})
-    :ets.delete(@live, {:refused, id})
-    # A runner elsewhere is told where it finds this server through the
-    # relay, to fall back to when it cannot reach it directly.
-    if via != :local, do: send(pid, {:send, {:relay_at, state.relay}})
-    Loopyard.broadcast(@topic, {:machines, :changed})
-    Loopyard.Agents.machine_attached(id, procs)
     {:reply, :ok, state}
   end
 
@@ -369,12 +376,17 @@ defmodule Loopyard.Machines do
         known != nil and (meant == nil or meant.id == known.id) ->
           known
 
-        # Given to a machine already here: the key is that machine's now,
-        # and whatever held the old key or a token is let go.
+        # Given to a machine already here: the key is that machine's now.
+        # The runner that held its old key is let go, and so is one linked
+        # with this key as another machine, which no longer is that one.
         meant != nil ->
-          if known, do: Store.put(%{known | key: nil})
+          if known do
+            Store.put(%{known | key: nil})
+            drop(known.id)
+          end
+
           drop(meant.id)
-          Store.put(%{get(meant.id) | key: pin, token_hash: nil})
+          Store.put(%{get(meant.id) | key: pin})
 
         true ->
           Store.put(%Machine{
@@ -389,8 +401,15 @@ defmodule Loopyard.Machines do
     {:reply, machine, state}
   end
 
-  def handle_call({:drop, id}, _from, state) do
+  # Its key goes first, so the runner let go is not let back in.
+  def handle_call({:remove, id}, _from, state) do
+    Store.delete(Machine, id)
     drop(id)
+    {:reply, :ok, state}
+  end
+
+  def handle_call({:cut, via}, _from, state) do
+    for {id, %{via: ^via}} <- :ets.tab2list(@live), do: drop(id)
     {:reply, :ok, state}
   end
 
@@ -463,6 +482,26 @@ defmodule Loopyard.Machines do
     {:noreply, state}
   end
 
+  defp attach_now(id, pid, facts, procs, via, state) do
+    facts = Loopyard.LocalRunner.with_bridge(id, facts, Loopyard.CLI.exe())
+    # A second runner for the same machine replaces the first.
+    with %{pid: old} when old != pid <- live(id), do: send(old, :close)
+
+    :ets.insert(
+      @live,
+      {id, %{pid: pid, ref: Process.monitor(pid), facts: facts, vitals: nil, via: via}}
+    )
+
+    remember(id, facts)
+    :ets.delete(@live, {:turned_away, id})
+    :ets.delete(@live, {:refused, id})
+    # A runner elsewhere is told where it finds this server through the
+    # relay, to fall back to when it cannot reach it directly.
+    if via != :local, do: send(pid, {:send, {:relay_at, state.relay}})
+    Loopyard.broadcast(@topic, {:machines, :changed})
+    Loopyard.Agents.machine_attached(id, procs)
+  end
+
   # What the runner said that matters while it is away: its folders and home.
   # A runner that does not say its roots leaves them unknown (nil), even if an
   # earlier one said them, since it does not hold to them.
@@ -482,9 +521,22 @@ defmodule Loopyard.Machines do
 
   defp absolute?(path), do: is_binary(path) and Path.type(path) == :absolute
 
+  # A machine's runner let go now, not when its link's end is noticed:
+  # the row goes with its monitor, so its agents are told here (the
+  # `:DOWN` that would have told them no longer finds it).
   defp drop(id) do
-    with %{pid: pid} <- live(id), do: send(pid, :close)
-    :ets.delete(@live, id)
+    case live(id) do
+      %{pid: pid, ref: ref} ->
+        Process.demonitor(ref, [:flush])
+        send(pid, :close)
+        :ets.delete(@live, id)
+        Loopyard.broadcast(@topic, {:machines, :changed})
+        Loopyard.Agents.machine_detached(id)
+
+      nil ->
+        :ok
+    end
+
     :ets.delete(@live, {:turned_away, id})
     :ets.delete(@live, {:refused, id})
   end
