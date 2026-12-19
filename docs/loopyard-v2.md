@@ -769,6 +769,8 @@ mothership hands out its own program for machines of its own kind, and
 whatever builds are in `downloads/` in its home for the others. Neither the
 script nor the program holds a secret. Each machine has a page
 (`/machines/<id>`).
+How to check all of this by hand, directly and through the relay, with
+what was seen last time: [testing-machine-links.md](testing-machine-links.md).
 
 **Adding is a tile, not a column.** The lists of agents, accounts and
 machines each end in a dashed tile that opens the form on a screen of its own
