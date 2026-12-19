@@ -114,6 +114,25 @@ Needs a server with remote access on. Use the same home, started without
     longer answers; `server stop --agents --home /tmp/ly/srv`, kill the
     scratch runners, close the browsers, remove `/tmp/ly`.
 
+## In the automated suite
+
+What the checks above prove by hand, the suite proves on every run
+(`LOOPYARD_TEST_PORT=… LOOPYARD_RELAY=/nonexistent mix test`, and
+`cd runner && mix test`). Each runs the real runner and server code on
+loopback.
+
+| test | proves |
+|---|---|
+| `machine_link_security_test.exs`, "no clear text on the wire" | A proxy that keeps every byte (`test/support/recording_proxy.ex`) sits between the runner and the machine link, directly and to the relayed listener. A machine named with a marker, an account token holding it (in the agent's environment, and echoed back by the stand-in), a message, a file and a forwarded port's bytes all cross: none is in the recorded bytes either way, as is or as base64. Every connection opens with a TLS record whose ClientHello offers TLS 1.3 alone. The join (`LoopyardRunner.Join`) through the same proxy to the server's https listener: the code and the name are not readable. |
+| same file, "doors that stay shut" | A TLS 1.2 client is refused; a client with no certificate is refused; plain bytes to the link get no answer in kind; a server with the wrong key is shown no client certificate and no application bytes. |
+| same file, "plain http" | At a network name over plain http the server gives no join script with the code, no join and no build. The plain-http guide serves its one page for an asking code, no cookie, and a 404 or 410 for anything else (a join code included). |
+| `no_clear_text_test.exs` | Every place in the code that listens or dials is listed with why it is safe; a new one fails until looked at. The machine links are `transport: :tls` and only the socket file is `:local`. On a network address plain http listens on loopback only. |
+| `machine_link_test.exs` | A wrong key never sees the machine's certificate (and the right one does); a client with a machine's certificate but not its key is refused; a key no machine joined with is refused; two joins racing on one code make one machine; a removed machine's link is cut and it is not let back; a key given to another machine lets the old holder go; a slow connection is let go 5 s after it came, directly and through the relay; remote access lapsing lets relayed machines go. |
+| `relay_client_test.exs` | The server's end of the relay hands on at most 32 visitors at once. |
+| `ports_test.exs`, "from another address the door speaks TLS" | A forwarded port reached from another address speaks TLS with the server's key first; plain http from there gets no answer. |
+| `runner/test/fetch_test.exs` | Held to a key, the runner sends nothing over plain http (a fake listener receives zero bytes), for a fetch, a download and a join. |
+| `pages_test.exs` | A member cannot make a join line, re-key or remove a machine; a hostile Host is only ever text in the join script; the script cut short runs nothing. |
+
 ## Results
 
 | date | check | result | seen |

@@ -283,6 +283,18 @@ defmodule LoopyardRunner.CLI do
   end
 
   @doc """
+  What a runner that would not start says for `text`, its refusal: with
+  the usage only when the flags themselves were wrong. A refusal past them
+  (a key that did not match, a code that did not work) is its one line.
+  """
+  def failed(args, text) do
+    case parse(args) do
+      {:error, _} -> text <> "\n\n" <> usage()
+      {:ok, _} -> text
+    end
+  end
+
+  @doc """
   What a machine that joined says, for whoever ran the line to match
   against the server's page for it: the end of its key, as the page shows it.
   """

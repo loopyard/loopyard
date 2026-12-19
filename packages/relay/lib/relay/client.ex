@@ -245,6 +245,11 @@ defmodule Relay.Client do
 
   defp now, do: System.monotonic_time(:millisecond)
 
+  @doc false
+  # Why the relay said no, naming the name only when one was asked for.
+  def refused(name, reason) when name in [nil, ""], do: "the relay refused this server: #{reason}"
+  def refused(name, reason), do: "the relay refused the name #{name}: #{reason}"
+
   defp next(socket, state) do
     :ssl.setopts(socket, active: :once)
     state
@@ -289,7 +294,7 @@ defmodule Relay.Client do
 
         %{"error" => reason} ->
           :ssl.close(socket)
-          {:error, "the relay refused the name #{state.name}: #{reason}"}
+          {:error, refused(state.name, reason)}
 
         _ ->
           :ssl.close(socket)

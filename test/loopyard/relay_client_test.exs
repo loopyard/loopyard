@@ -73,6 +73,11 @@ defmodule Loopyard.RelayClientTest do
     end
   end
 
+  test "a refusal names the name only when one was asked for" do
+    assert Relay.Client.refused("", "not let in") == "the relay refused this server: not let in"
+    assert Relay.Client.refused("studio", "taken") == "the relay refused the name studio: taken"
+  end
+
   test "visitors on their way in at once are bounded; past it each is turned away", ctx do
     {:ok, target} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
     {:ok, target_port} = :inet.port(target)

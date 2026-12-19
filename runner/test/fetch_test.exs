@@ -32,6 +32,17 @@ defmodule LoopyardRunner.FetchTest do
     refute_receive {:came, _}, 300
   end
 
+  test "a join over plain http sends nothing: not its code, its name or its certificate" do
+    pin = "sha256//" <> Base.encode64(:crypto.strong_rand_bytes(32))
+    url = listening()
+
+    assert {:error, text} =
+             LoopyardRunner.Join.join(url, pin, String.duplicate("c", 43), "studio", "cert")
+
+    assert text =~ "https"
+    refute_receive {:came, _}, 300
+  end
+
   test "without a key, plain http is for loopback, and is sent" do
     url = listening()
     assert {:error, _} = Fetch.request(url, nil, "GET", "/nothing")
