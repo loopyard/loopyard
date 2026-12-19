@@ -3,6 +3,60 @@ defmodule Loopyard.Inference.SessionTest do
   alias Loopyard.Agent
   alias Loopyard.Inference.{Handoff, Session}
 
+  test "a reconnected bridge with a model catalog but no effort list keeps known levels" do
+    alias Loopyard.Inference.{Capabilities, Reader}
+    model = "gpt-6.3-astra"
+    init = %{"type" => "system", "subtype" => "init", "model" => model}
+    catalog = %{"models" => [%{"value" => model, "displayName" => "Astra"}]}
+
+    reply = %{
+      "type" => "control_response",
+      "response" => %{"request_id" => "1", "response" => catalog}
+    }
+
+    reader =
+      Enum.reduce([init, reply], %Reader{provider: "codex"}, fn m, r ->
+        elem(Reader.read(r, %{"k" => "out", "m" => m}), 0)
+      end)
+
+    [selected] = models = Capabilities.models(reader.capabilities)
+
+    for phase <- [:ready, :working] do
+      state = %{
+        agent: %Agent{id: "id", account_id: "a"},
+        kind: "codex",
+        reader: reader,
+        phase: phase,
+        models: models,
+        model_now: model,
+        move: nil,
+        proc: "proc"
+      }
+
+      assert "persistent" in Session.snapshot(state).efforts
+      assert Session.snapshot(%{state | models: []}).efforts == []
+
+      assert Session.snapshot(%{state | models: [%{selected | efforts: ["future"]}]}).efforts == [
+               "future"
+             ]
+
+      assert Session.snapshot(%{state | models: [%{selected | efforts: []}]}).efforts == []
+
+      for levels <- [[], ["low"]] do
+        assert Session.snapshot(put_in(state.reader.capabilities["efforts"], levels)).efforts ==
+                 levels
+      end
+
+      assert Session.snapshot(%{
+               state
+               | model_now: "other",
+                 models: [%{selected | value: "other"}]
+             }).efforts == []
+
+      assert Session.snapshot(%{state | phase: :stopping}).efforts == []
+    end
+  end
+
   test "stopped agents reuse only matching effort choices without reviving live controls" do
     alias Loopyard.Inference.Reader
     model = "gpt-6.3-astra"

@@ -61,12 +61,24 @@ defmodule Loopyard.Inference.Session do
     caps = Map.put(state.reader.capabilities, "deferred", state.reader.steer_deferred)
 
     caps =
-      if state.phase in [:idle, :starting] and is_map(adapter[:launch_efforts]) do
-        Map.put_new_lazy(caps, "efforts", fn ->
-          launch_efforts(adapter, model, state.reader.last_efforts, state.agent.account_id)
-        end)
-      else
-        caps
+      cond do
+        Map.has_key?(caps, "efforts") or not is_map(adapter[:launch_efforts]) ->
+          caps
+
+        state.phase in [:idle, :starting] ->
+          levels =
+            launch_efforts(adapter, model, state.reader.last_efforts, state.agent.account_id)
+
+          Map.put(caps, "efforts", levels)
+
+        # Older bridges accept effort changes but only send a model catalog.
+        # Use a known model's levels only when neither source specifies them.
+        selected != nil and is_nil(selected[:efforts]) and is_binary(model) and
+            Map.has_key?(adapter.launch_efforts, model) ->
+          Map.put(caps, "efforts", adapter.launch_efforts[model])
+
+        true ->
+          caps
       end
 
     Loopyard.Inference.Features.resolve(
