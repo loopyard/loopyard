@@ -888,7 +888,32 @@ const settlePage = settle({page: ".h-page", pinned: () => document.documentEleme
 // A docked iPad keyboard can pan the document farther than the remaining
 // window is tall. The window itself resizes even if WebKit misses the
 // visual viewport events. Recheck the document before the next paint.
-addEventListener("resize", () => requestAnimationFrame(settlePage))
+// On iPad the web view can also be panned entirely out of sight. WebKit
+// then reports both height and scroll position as zero, so scrollTo(0, 0)
+// alone does nothing. Give the pinned document one real scroll step and
+// return it to the origin. Leave the transcript and focused draft alone.
+let recoveringPage = false
+function recoverComposer() {
+  const root = document.documentElement
+  if (recoveringPage || innerHeight || !root.classList.contains("app") ||
+      !document.activeElement?.matches("#composer textarea")) return
+  const height = document.querySelector(".h-page")?.offsetHeight
+  if (!height) return
+  recoveringPage = true
+  const previous = root.style.minHeight
+  root.style.minHeight = (height + 2) + "px"
+  scrollTo(0, 1)
+  requestAnimationFrame(() => {
+    scrollTo(0, 0)
+    root.style.minHeight = previous
+    recoveringPage = false
+  })
+}
+window.visualViewport?.addEventListener("resize", recoverComposer)
+addEventListener("resize", () => {
+  recoverComposer()
+  requestAnimationFrame(settlePage)
+})
 
 let audio = null, rest = null
 // The sound output is open only while a tone plays. Left running, even

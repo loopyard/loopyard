@@ -15,7 +15,7 @@ try {
       <meta name="csrf-token" content="test">
       <body style="height:3000px"><main class="h-page">
         <div id="history" style="height:80px;overflow:auto"><div style="height:900px"></div></div>
-        <textarea style="position:fixed;bottom:0">draft</textarea></main></body></html>`)
+        <form id="composer"><textarea style="position:fixed;bottom:0">draft</textarea></form></main></body></html>`)
     await page.evaluate(() => {
       for (const target of [window, visualViewport]) {
         target.addEventListener("scroll", e => e.stopImmediatePropagation())
@@ -36,6 +36,22 @@ try {
     assert.deepEqual(await page.evaluate(() => [
       scrollY, document.querySelector("#history").scrollTop, document.activeElement.value
     ]), [app ? 0 : offset, 140, "draft"])
+    // With the entire view panned away even scrollY reads zero. Simulate
+    // those readings with a real offset and check the actual scroll root.
+    const afterSend = await page.evaluate(async y => {
+      const root = document.documentElement
+      root.style.minHeight = "100%"
+      document.querySelector(".h-page").style.height = "448px"
+      document.activeElement.value = "next draft"
+      window.scrollTo(0, y)
+      Object.defineProperty(window, "innerHeight", {value: 0})
+      Object.defineProperty(window, "scrollY", {value: 0})
+      dispatchEvent(new Event("resize"))
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      return [document.scrollingElement.scrollTop, root.style.minHeight,
+        document.activeElement.value, document.querySelector("#history").scrollTop]
+    }, offset)
+    assert.deepEqual(afterSend, [app ? 0 : offset, "100%", "next draft", 140])
     await page.close()
   }
 } finally {

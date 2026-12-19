@@ -69,6 +69,14 @@ window resize, tap Message, type and rotate. Both the draft and transcript
 must remain visible. Run test/keyboard.mjs against the built JS for a
 repeatable WebKit check. The inner transcript keeps its own scroll position.
 
+Also test a real first send against a scripted demo agent. Tap Message,
+type, send, tap Message again, and type a second draft. Check the first
+text in the agent log and the next draft in a screenshot. An active field
+and a visible keyboard can both pass while the entire pane is blank.
+Compare native contentOffset to innerHeight and scrollY. Both web readings
+can be zero while the native offset is 498. A plain scrollTo(0, 0) then
+does nothing.
+
 ## Panes in the app
 
 The app's screens have `window.shellBus` (phones too). The LiveSocket sends
