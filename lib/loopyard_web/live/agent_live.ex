@@ -416,7 +416,7 @@ defmodule LoopyardWeb.AgentLive do
       model_now: view.model_now,
       effort_now: effort_now,
       going: view.going,
-      proposals: view[:proposals] || [],
+      proposals: Enum.map(view[:proposals] || [], &proposal_expiry/1),
       spent: view.spent,
       # A window left open says what its agent is doing in its tab.
       page_title: "#{view.agent.name} · #{view.status |> status_words() |> elem(0)}"
@@ -1612,6 +1612,11 @@ defmodule LoopyardWeb.AgentLive do
     end)
   end
 
+  defp proposal_expiry(%{expires_at: ms} = plan) when is_integer(ms),
+    do: Map.put(plan, :expiry, until(div(ms, 1000)))
+
+  defp proposal_expiry(plan), do: plan
+
   attr :proposals, :list, required: true
 
   # The message box becomes the decision bar while Claude waits on the
@@ -1640,6 +1645,7 @@ defmodule LoopyardWeb.AgentLive do
               <span class="font-semibold">
                 {if p.routine, do: "Agent asks", else: "Needs your approval"}
               </span>
+              <span :if={p[:expiry]}>· Expires {p.expiry}</span>
               <span :if={length(@proposals) > 1}>· 1 of {length(@proposals)}</span>
             </p>
             <p id={"proposal-title-" <> p.ref} class="pt-minor text-title font-semibold">{p.title}</p>

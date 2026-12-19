@@ -74,6 +74,7 @@ defmodule Loopyard.Inference.Providers do
       launch: Loopyard.Codex,
       rewind: :rebuild,
       checks: [Tools, Images],
+      approval_deadline: LoopyardRunner.Acp.CodexApprovals,
       steering: :acknowledged,
       features: [:tasks, :cancel_task, :questions, :usage, :effort, :steer]
     }

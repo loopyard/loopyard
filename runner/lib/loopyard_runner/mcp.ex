@@ -420,13 +420,29 @@ defmodule LoopyardRunner.MCP do
   defp ask(socket, {request, agent}) do
     term =
       case request do
-        {:open, port, name} -> {:open, agent, port, name}
-        {:close, port} -> {:close, agent, port}
-        {:list} -> {:list, agent}
-        {:propose, request} -> {:propose, agent, request}
+        {:open, port, name} ->
+          {:open, agent, port, name}
+
+        {:close, port} ->
+          {:close, agent, port}
+
+        {:list} ->
+          {:list, agent}
+
+        {:propose, %{"kind" => kind} = request} when kind in ["do", "confirm"] ->
+          # Timestamp once, before a disconnected runner can buffer or replay it.
+          if System.get_env("LOOPYARD_TIMED_APPROVALS") == "1" do
+            {:propose, agent,
+             Map.put(request, "approval_started_at", System.system_time(:millisecond))}
+          else
+            {:propose, agent, request}
+          end
+
+        {:propose, request} ->
+          {:propose, agent, request}
       end
 
-    # A proposal waits for the person, as long as they take.
+    # The agent server owns the approval deadline.
     wait = if elem(term, 0) == :propose, do: :infinity, else: 30_000
 
     with {:ok, conn} <-

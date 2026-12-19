@@ -38,6 +38,13 @@ defmodule LoopyardRunner.Acp do
          {:ok, env} <- codex_home(opts) do
       # The folder is said: started through `mix runner`, this program runs
       # in the checkout, not where the agent works.
+      {mcp, env} =
+        if opts[:codex_account] do
+          LoopyardRunner.Acp.CodexApprovals.configure(mcp, env, System.get_env("CODEX_CONFIG"))
+        else
+          {mcp, env}
+        end
+
       cwd = opts[:cwd] || File.cwd!()
       opts = opts |> Map.new() |> Map.put(:mcp, mcp) |> Map.put(:cwd, cwd)
       run(exe, cmd_args, env, opts)

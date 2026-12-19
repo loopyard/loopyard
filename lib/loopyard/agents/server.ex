@@ -357,7 +357,14 @@ defmodule Loopyard.Agents.Server do
   end
 
   def handle_call({:decide, ref, approved?, by, generation}, _, state) do
+    now = Loopyard.now()
+
     case Map.pop(state.proposals, ref) do
+      {%{generation: ^generation, plan: %{expires_at: deadline}, proc: proc}, rest}
+      when is_integer(deadline) and deadline <= now ->
+        {:reply, {:error, "Approval expired."},
+         expire_proposal(%{state | proposals: rest}, proc, ref)}
+
       {%{proc: proc, plan: plan, generation: ^generation}, rest} ->
         state = %{state | proposals: rest}
         {state, reply} = if approved?, do: carry_out(state, plan), else: {state, {:ok, false}}
@@ -702,7 +709,14 @@ defmodule Loopyard.Agents.Server do
         {:noreply, state}
 
       true ->
+        now = Loopyard.now()
+        policy = Session.integrations(state.kind)[:approval_deadline]
+        deadline = policy && policy.deadline(request, now)
+
         case Loopyard.Actions.plan(action_agent(state), request, state.models) do
+          _ when is_integer(deadline) and deadline <= now ->
+            {:noreply, expire_proposal(state, proc, ref)}
+
           {:error, why} ->
             send_runner(state, {:proposed, proc, ref, {:error, why}})
             {:noreply, state}
@@ -721,7 +735,16 @@ defmodule Loopyard.Agents.Server do
             {:noreply, publish(state, true)}
 
           {:ok, plan} ->
-            plan = Map.put(plan, :at, Loopyard.now())
+            plan = Map.merge(plan, %{at: now, expires_at: deadline})
+            generation = Loopyard.new_id()
+
+            if deadline do
+              Process.send_after(
+                self(),
+                {:proposal_expired, ref, generation},
+                max(0, deadline - Loopyard.now())
+              )
+            end
 
             state = %{
               state
@@ -729,7 +752,7 @@ defmodule Loopyard.Agents.Server do
                   Map.put(state.proposals, ref, %{
                     proc: proc,
                     plan: plan,
-                    generation: Loopyard.new_id()
+                    generation: generation
                   })
             }
 
@@ -921,6 +944,16 @@ defmodule Loopyard.Agents.Server do
 
   def handle_info({:wait_over, _until}, state), do: {:noreply, state}
 
+  def handle_info({:proposal_expired, ref, generation}, state) do
+    case Map.pop(state.proposals, ref) do
+      {%{generation: ^generation, proc: proc}, rest} ->
+        {:noreply, expire_proposal(%{state | proposals: rest}, proc, ref)}
+
+      _ ->
+        {:noreply, state}
+    end
+  end
+
   def handle_info(:settled, state), do: {:noreply, publish(state)}
 
   # Once a minute the screens hear the last ten minutes of steps (and only
@@ -930,7 +963,8 @@ defmodule Loopyard.Agents.Server do
     state = tick_wait(state)
     cutoff = minute() - 11
     steps = Map.reject(state.steps, fn {m, _} -> m < cutoff end)
-    {:noreply, publish(%{state | steps: steps, activity: activity(steps)})}
+    timed? = Enum.any?(state.proposals, fn {_, p} -> is_integer(p.plan[:expires_at]) end)
+    {:noreply, publish(%{state | steps: steps, activity: activity(steps)}, timed?)}
   end
 
   def handle_info(:flush, state) do
@@ -1915,6 +1949,12 @@ defmodule Loopyard.Agents.Server do
       going: Reader.going(state.reader),
       proposals: proposals(state)
     }
+
+  defp expire_proposal(state, proc, ref) do
+    text = "Approval expired. Nothing was authorized. Ask again if still needed."
+    send_runner(state, {:proposed, proc, ref, {:error, text}})
+    state |> record(note("error", %{"text" => text})) |> publish(true)
+  end
 
   # What waits on the person, oldest first, for the screens.
   defp proposals(state) do

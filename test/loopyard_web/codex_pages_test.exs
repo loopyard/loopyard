@@ -358,6 +358,45 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert settings =~ "≈$1.40"
   end
 
+  test "Codex expires unanswered approvals and rejects stale requests before auto approval",
+       %{conn: conn} = ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    install_bridge(ctx, "fake_codex_steering")
+    %{id: id} = agent(ctx, %{"account_id" => codex.id})
+    {:ok, chat, _} = live(conn, "/agents/#{id}")
+    :ok = Agents.send_message(id, "First")
+    eventually(fn -> render(chat) =~ "Working on the first prompt" end)
+
+    proc = Agents.proc_id(Agents.get(id))
+
+    propose = fn ref, request ->
+      Agents.from_runner(ctx.machine.id, {:propose, proc, ref, request})
+    end
+
+    confirm = %{"kind" => "confirm", "what" => "Deploy the build"}
+    propose.("short", Map.put(confirm, "approval_started_at", Loopyard.now() - 1_738_500))
+    eventually(fn -> has_element?(chat, "#proposal-short", "Expires") end)
+    [%{generation: generation}] = Agents.summary(id).proposals
+    propose.("next", confirm)
+    eventually(fn -> has_element?(chat, "#proposal-next") end)
+    assert {:error, _} = Agents.decide(id, "short", true, nil, generation)
+    assert [%{ref: "next", generation: next}] = Agents.summary(id).proposals
+    assert :ok = Agents.decide(id, "next", true, nil, next)
+    :ok = Agents.set_auto_approve(id, true)
+
+    propose.("stale", %{
+      "approval_started_at" => Loopyard.now() - 1_800_000,
+      "kind" => "do",
+      "action" => "rename",
+      "value" => "Too late"
+    })
+
+    eventually(fn -> length(Regex.scan(~r/Approval expired/, render(chat))) >= 2 end)
+    refute Agents.get(id).name == "Too late"
+    assert [] = Agents.summary(id).proposals
+  end
+
   test "a negotiated steer reaches a live Codex turn and a racing refusal falls back once",
        %{conn: conn} = ctx do
     {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
