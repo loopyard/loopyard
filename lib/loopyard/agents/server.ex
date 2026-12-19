@@ -1121,6 +1121,9 @@ defmodule Loopyard.Agents.Server do
     {:noreply, publish(%{state | repair: nil, requests: Map.delete(state.requests, ref)}, true)}
   end
 
+  def handle_info({:protocol_timeout, proc, id}, %{proc: proc, delayed: id} = state),
+    do: {:noreply, state}
+
   def handle_info({:protocol_timeout, proc, id}, %{proc: proc} = state) do
     case state.requests[id] do
       nil ->
@@ -1313,6 +1316,7 @@ defmodule Loopyard.Agents.Server do
         effort_now: nil,
         version_now: nil,
         meter: %{},
+        delayed: nil,
         requests: %{}
     }
 

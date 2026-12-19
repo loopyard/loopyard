@@ -802,6 +802,54 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert [%{status: :denied}] = items(id, :permission)
   end
 
+  test "a delayed setting warns once, remains unconfirmed and accepts a late refusal", ctx do
+    id = live_session(ctx)
+    {:ok, settings, _} = live(ctx.conn, "/agents/#{id}/settings")
+    {:ok, sheet, _} = live(ctx.conn, "/agents/#{id}/model")
+
+    :ok =
+      :telemetry.attach(
+        id,
+        [:loopyard, :inference, :timeout],
+        &__MODULE__.capture_health/4,
+        self()
+      )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+    :ok = Agents.change_control(id, Agents.summary(id).session.token, "mode", "agent-full-access")
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, id)
+    %{proc: proc, requests: requests} = :sys.get_state(pid)
+    [rid] = for {rid, {:control, "mode", _}} <- requests, do: rid
+    send(pid, {:protocol_timeout, "retired", rid})
+    refute Agents.summary(id).session.diagnostics.delayed
+    assert Agents.summary(id).session.pending == "mode"
+    for _ <- 1..2, do: send(pid, {:protocol_timeout, proc, rid})
+    assert_receive {:health, %{agent_id: ^id, provider: "codex"}}, 2000
+    eventually(fn -> has_element?(settings, "#session-diagnostics", "Waiting for the agent") end)
+    eventually(fn -> has_element?(sheet, "#model-sheet-controls", "Unconfirmed") end)
+    refute Agents.summary(id).session.ready
+    refute_received {:health, %{agent_id: ^id}}
+    assert phase(id) == :ready
+
+    # The transport returns after the warning. The request was never retried.
+    reply =
+      Jason.encode!(%{
+        "type" => "control_response",
+        "response" => %{"subtype" => "error", "request_id" => rid, "error" => "denied"}
+      })
+
+    Agents.from_runner(ctx.machine.id, {:output, proc, :sys.get_state(pid).seq + 1, reply})
+    eventually(fn -> Agents.summary(id).session.ready end)
+    send(pid, {:protocol_timeout, proc, rid})
+    refute Agents.summary(id).session.diagnostics.delayed
+
+    assert [%{value: "agent"}] =
+             Enum.filter(Agents.summary(id).session.controls, &(&1.key == "mode"))
+
+    eventually(fn -> has_element?(sheet, "#model-sheet-controls", "Auto review") end)
+    refute_received {:health, %{agent_id: ^id}}
+  end
+
   test "Codex reconnect is explicit, scoped to the advertised command and confirmed by tools",
        ctx do
     id = live_session(ctx)

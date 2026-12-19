@@ -18,6 +18,7 @@ while IFS= read -r line; do
       case "$line" in
         *'"value":"fast"'*) printf '{"jsonrpc":"2.0","id":%s,"error":{"message":"Private error must not be shown"}}\n' "$id"; continue ;;
         *'"value":"plan"'*) ;;
+        *'"value":"agent-full-access"'*) continue ;; # withhold until the test supplies a late reply
         *'"value":"read-only"'*) supervised=yes ;;
         *'"value":"agent"'*) supervised=no ;;
       esac

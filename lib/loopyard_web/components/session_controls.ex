@@ -30,6 +30,12 @@ defmodule LoopyardWeb.SessionControls do
     end
   end
 
+  defp selection(%{pending: key, diagnostics: %{delayed: true}}, %{key: key}),
+    do: "Unconfirmed"
+
+  defp selection(%{pending: key}, %{key: key}), do: "Applying…"
+  defp selection(_, field), do: field.name
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -49,7 +55,7 @@ defmodule LoopyardWeb.SessionControls do
           >
             {field.label}
             <span class={["min-w-0 truncate", quiet_class()]}>
-              {if @session.pending == field.key, do: "Applying…", else: field.name}
+              {selection(@session, field)}
               <span aria-hidden="true">{if field.key == @expanded, do: "⌃", else: "⌄"}</span>
             </span>
           </button>
