@@ -24,8 +24,13 @@ MODELS = [
      "displayName": "Haiku", "description": "Haiku 5.5"},
 ]
 
-# How much of the week each demo account has used, by its (made-up) token.
-USED = {"demo-work": 0.62, "demo-personal": 0.18}
+# Moves check the shape of a token before asking the stand-in to use it.
+# These invented credentials and weekly usage figures are only for the demo.
+DEMO_ACCOUNTS = [
+    ("acctwork01", "Work", "sk-ant-demo-work-" + "x" * 40, 0.62),
+    ("acctpers01", "Personal", "sk-ant-demo-personal-" + "x" * 40, 0.18),
+]
+USED = {token: used for _, _, token, used in DEMO_ACCOUNTS}
 
 DEFAULT = {"turns": [{"steps": [("say", "Done.")], "cost": 0.05}]}
 

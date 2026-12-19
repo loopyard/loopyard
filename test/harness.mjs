@@ -65,6 +65,16 @@ try {
   const second = await viewer(process.env.VIEWER_2, false, 1280)
   phone = await open(first)
   const desktop = await open(second)
+  await desktop.evaluate(() => {
+    const identity = () => document.querySelector("#inference-side [data-panel-head]")?.textContent
+    if (!identity()) throw new Error("Missing inference panel heading")
+    window.moveLabels = []
+    const observer = new MutationObserver(() => {
+      const text = identity()?.replace(/\s+/g, " ").trim()
+      if (text?.includes("→") && text !== window.moveLabels.at(-1)) window.moveLabels.push(text)
+    })
+    observer.observe(document.getElementById("inference-side"), {subtree: true, characterData: true, childList: true})
+  })
   const models = await open(second, "/model")
   const settings = await open(second, "/settings")
   const draft = phone.locator("#composer textarea")
@@ -103,6 +113,8 @@ try {
   await displayed(desktop, "Recalled bluefin from Claude.")
   await controls(phone).locator("[phx-value-key=collaboration_mode]").waitFor({state: "attached"})
   await ready(phone)
+  const moveLabels = await desktop.evaluate(() => window.moveLabels)
+  assert(!moveLabels.some(text => text.includes("Codex → Codex")), JSON.stringify(moveLabels))
   assert.equal(await draft.inputValue(), "Draft for later")
   assert.equal(await attachment.count(), 1)
   assert(Math.abs((await chat.evaluate(el => el.scrollTop)) - position) <= 1, "lost place in chat")

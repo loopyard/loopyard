@@ -2827,6 +2827,9 @@ defmodule LoopyardWeb.AgentLive do
   defp first_up(other), do: other
 
   # The account it is on, or while it moves, from where to where.
+  # The destination already owns the agent while its new CLI starts.
+  defp moving_words(%{id: to, name: name}, _accounts, to), do: name
+
   defp moving_words(account, accounts, to) when is_binary(to) do
     case Enum.find(accounts, &(&1.id == to)) do
       %{name: name} -> "#{account.name} → #{name}"
