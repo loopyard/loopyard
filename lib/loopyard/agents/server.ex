@@ -730,6 +730,12 @@ defmodule Loopyard.Agents.Server do
 
   def handle_cast({:runner, {:output, proc, seq, line}}, %{proc: proc} = state)
       when seq > state.seq do
+    # A program can print bytes that are not text (a file read in Latin-1).
+    # The record is JSON, which cannot hold them: left in, the server dies
+    # writing the line, comes back, is sent the same line again, and so on
+    # (2026-12-20: 44 restarts in 47 minutes, the page stalling each time).
+    line = if String.valid?(line), do: line, else: String.replace_invalid(line)
+
     entry =
       case Session.decode(state.kind, line) do
         {:ok, %{} = message} ->

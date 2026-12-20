@@ -45,9 +45,14 @@ export ERL_CRASH_DUMP_SECONDS=0
 
 # +Bd: Ctrl-C stops it, without the Erlang break menu. +fnu: file names are
 # UTF-8 whatever the machine's locale says (a bare Linux box says none).
+# standard_io_encoding: the same for what a program reads and writes, since
+# without a locale (launchd starts the server with none) Erlang says Latin-1,
+# and "·" went out as one byte that is not text and "🚀" as \x{1F680}, which
+# is not JSON (2026-12-20: an agent's server restarted every five seconds).
 # Code is loaded when it is first used, which starts a short command three
 # times sooner than loading all of it up front.
 exec "$root/erts-@ERTS@/bin/erl" -noshell +Bd +fnu -mode interactive \
+  -kernel standard_io_encoding unicode \
   -boot "$root/releases/@VSN@/start" -boot_var RELEASE_LIB "$root/lib" \
   -config "$root/releases/@VSN@/sys" \
   -extra "$@"
