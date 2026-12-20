@@ -2321,6 +2321,17 @@ defmodule LoopyardWeb.PagesTest do
     assert row.() =~ "allow Terminal under System Settings"
     # It is about the Mac's own screen only, and says what works without it.
     assert row.() =~ "headless browser"
+
+    # A detached screen probe may only be able to identify itself.
+    Machines.attach(
+      machine.id,
+      self(),
+      %{facts | "screen_capture_app" => "osascript"},
+      [],
+      :direct
+    )
+
+    refute row.() =~ "Screen Recording"
   end
 
   # An agent whose record already holds `n` messages, opened.

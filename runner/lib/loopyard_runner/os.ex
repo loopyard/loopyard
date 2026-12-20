@@ -299,8 +299,9 @@ defmodule LoopyardRunner.OS do
   ObjC.bindFunction('CGPreflightScreenCaptureAccess', ['bool', []]);
   ObjC.bindFunction('responsibility_get_pid_responsible_for_pid', ['int', ['int']]);
   var me = $.NSProcessInfo.processInfo.processIdentifier;
+  var owner = $.responsibility_get_pid_responsible_for_pid(me);
   ($.CGPreflightScreenCaptureAccess() ? 'yes' : 'no') + ' ' +
-    $.responsibility_get_pid_responsible_for_pid(me);
+    (owner === me ? 'self' : owner);
   """
 
   defp screen do
@@ -315,6 +316,10 @@ defmodule LoopyardRunner.OS do
   rescue
     _ -> %{}
   end
+
+  # A detached launch can leave the probe itself responsible. That PID is
+  # already gone by the time ps could inspect it.
+  defp app_name("self"), do: "osascript"
 
   # "Terminal" from /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal;
   # for a program that is not an app, its own name.
