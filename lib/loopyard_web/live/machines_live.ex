@@ -57,6 +57,7 @@ defmodule LoopyardWeb.MachinesLive do
        tick: nil,
        ends: nil,
        renamed: false,
+       editing: nil,
        address: nil,
        due: false,
        installs: %{}
@@ -222,7 +223,7 @@ defmodule LoopyardWeb.MachinesLive do
   # one a new key and removing one are an owner's (the moduledoc).
   @impl true
   def handle_event(event, _params, %{assigns: %{owner?: false}} = socket)
-      when event in ["another", "rejoin", "remove", "allow", "deny"],
+      when event in ["another", "rejoin", "remove", "allow", "deny", "login"],
       do: {:noreply, socket}
 
   # Allow names the card's own request, never its place in the list, and
@@ -265,6 +266,25 @@ defmodule LoopyardWeb.MachinesLive do
       # above the form when it is reached by scrolling.
       :ok -> {:noreply, socket |> assign(renamed: true) |> load()}
       {:error, text} -> {:noreply, put_flash(socket, :error, text)}
+    end
+  end
+
+  # A setting's row opened to change it, or closed.
+  def handle_event("edit", %{"row" => row}, socket),
+    do: {:noreply, update(socket, :editing, &if(&1 == row, do: nil, else: row))}
+
+  # Start at login, on or off: what the machine says afterwards is what
+  # the page shows (`Machines.login/2`), not what was pressed.
+  def handle_event("login", %{"id" => id, "on" => on}, socket) when on in ["true", "false"] do
+    case Machines.set_login(id, on == "true") do
+      :ok ->
+        {:noreply, assign(socket, editing: nil)}
+
+      :unavailable ->
+        {:noreply, put_flash(socket, :error, "That machine's runner cannot change this yet.")}
+
+      :offline ->
+        {:noreply, put_flash(socket, :error, "That machine is not linked now.")}
     end
   end
 
@@ -499,6 +519,133 @@ defmodule LoopyardWeb.MachinesLive do
 
   defp screen_capture(_facts), do: nil
 
+  # Start at login, as the machine said it (`LoopyardRunner.Login.report/2`,
+  # its "login" fact): the value on the row, the line under it, what
+  # opening the row says, and the change it offers (nil for none).
+  @doc false
+  def at_login(nil) do
+    %{
+      value: "Needs an update",
+      line:
+        "Its runner is from an older Loopyard, which does not say. Run the command from " <>
+          "Add a machine on that Mac to bring it up to date, and it can be set here.",
+      detail: nil,
+      offer: nil,
+      tone: nil
+    }
+  end
+
+  def at_login(%{"service" => "unsupported"}) do
+    %{
+      value: "Not on this system",
+      line: "Starting at login is made for macOS only so far.",
+      detail: nil,
+      offer: nil,
+      tone: nil
+    }
+  end
+
+  def at_login(%{"self" => how, "manager" => label}) when how in ["submitted", "other"] do
+    live? = String.starts_with?(label, "ai.loopyard.local-")
+    by = if live?, do: "loopyard-live", else: "the launchd job #{label}"
+
+    %{
+      value: if(live?, do: "loopyard-live", else: "Another job"),
+      line:
+        if(how == "submitted",
+          do:
+            "Started by #{by}, which starts it again if it ends, but not after this Mac restarts.",
+          else: "Started by #{by}, not by its own login item."
+        ),
+      detail:
+        "This is #{by}'s to keep, so it is not changed here: a login item of its own " <>
+          "would start a second copy.",
+      offer: nil,
+      tone: nil
+    }
+  end
+
+  def at_login(%{"service" => service} = report)
+      when service in ["on", "off", "none", "waiting"] do
+    by_hand? = report["self"] == "hand"
+    checkout? = report["installable"] == false
+
+    {value, line, offer} =
+      case service do
+        "on" ->
+          {"On", restart_line(report), false}
+
+        "waiting" ->
+          {"On",
+           "It starts at the next login; until then it runs in Terminal. " <>
+             restart_line(report), false}
+
+        "off" ->
+          {"Off",
+           "Loopyard keeps running until this Mac restarts, then stays off until someone " <>
+             "starts it there.", true}
+
+        "none" when by_hand? and checkout? ->
+          {"Off", "Started from a checkout; it will not come back by itself.", nil}
+
+        "none" when by_hand? ->
+          {"Off", "Started by hand in Terminal; it will not come back by itself.", true}
+
+        "none" ->
+          {"Off", "It keeps running until this Mac restarts, and does not come back after.", true}
+      end
+
+    %{
+      value: value,
+      line: line,
+      detail:
+        case offer do
+          false ->
+            "Turned off, Loopyard keeps running until this Mac restarts, then stays off " <>
+              "until someone starts it there."
+
+          true when by_hand? ->
+            "Turned on, it starts at every login from the next one, and again if it ends. " <>
+              "Until then it keeps running in Terminal."
+
+          true ->
+            "Turned on, it starts at every login, and again if it ends."
+
+          nil ->
+            nil
+        end,
+      offer: offer,
+      tone: nil
+    }
+    |> failed(report["error"])
+  end
+
+  def at_login(report) do
+    %{value: "Not known", line: nil, detail: nil, offer: nil, tone: nil}
+    |> failed(report["error"])
+  end
+
+  # A change launchd refused: the one thing here in colour.
+  defp failed(words, nil), do: words
+  defp failed(words, error), do: %{words | line: "It could not be changed: #{error}", tone: :warn}
+
+  # What a restart does on that Mac, true for it: a per-user login item
+  # starts at login, not at power-on.
+  defp restart_line(%{"auto_login" => true}),
+    do: "After a restart this Mac logs in and Loopyard comes back by itself."
+
+  defp restart_line(%{"filevault" => true}),
+    do:
+      "After a restart this Mac waits at its login window, and Loopyard comes back when " <>
+        "someone logs in. FileVault is on, and macOS does not allow automatic login with " <>
+        "FileVault, so someone must unlock this Mac after a restart."
+
+  defp restart_line(_report),
+    do:
+      "After a restart this Mac waits at its login window, and Loopyard comes back when " <>
+        "someone logs in. To have it come back by itself, turn on automatic login there, " <>
+        "in System Settings → Users & Groups."
+
   # Where Add a machine is: running the command, allowing what asked, or
   # done.
   defp at_step(%{joined: joined}) when joined != nil, do: 3
@@ -542,6 +689,45 @@ defmodule LoopyardWeb.MachinesLive do
 
   defp linked(%{attached: true, via: :relayed}), do: "Through the relay"
   defp linked(_m), do: nil
+
+  attr :id, :string, required: true, doc: "the machine's"
+  attr :words, :map, required: true, doc: "`at_login/1`'s"
+  attr :owner?, :boolean, required: true
+  attr :editing, :string, default: nil
+  attr :class, :any, default: nil
+
+  # Start at login: the row says how it is, the line under it what a
+  # restart does there, and opening the row says what the change would do,
+  # with the one button that makes it (an owner's).
+  defp start_at_login(assigns) do
+    ~H"""
+    <div id="start-at-login" class={["space-y-near", @class]}>
+      <div class={box_class()}>
+        <.setting row="login" label="Start at login" value={@words.value} editing={@editing}>
+          <.note :if={@words.detail} small class="pb-near">{@words.detail}</.note>
+          <.button
+            :if={@owner? and @words.offer != nil}
+            id="login-change"
+            phx-click="login"
+            phx-value-id={@id}
+            phx-value-on={to_string(@words.offer)}
+          >
+            {if @words.offer, do: "Turn on", else: "Turn off"}
+          </.button>
+          <.note :if={!@owner? and @words.offer != nil} small>Only an owner changes this.</.note>
+          <.note :if={!@words.detail and @words.offer == nil} small>Nothing to change here.</.note>
+        </.setting>
+      </div>
+      <p
+        :if={@words.line}
+        id="start-at-login-line"
+        class={["px-mid text-meta", if(@words.tone, do: tone_class(@words.tone), else: soft_class())]}
+      >
+        {@words.line}
+      </p>
+    </div>
+    """
+  end
 
   # A machine turned away through the relay: the one thing on the list in
   # colour, and the way to what would let it in.
@@ -805,9 +991,14 @@ defmodule LoopyardWeb.MachinesLive do
           </.note>
         </div>
       </.section>
-      <:side :if={@m && !@m.machine.local}>
+      <:side :if={@m}>
         <.section label="This machine" gutter>
-          <form id="rename-machine" phx-submit="rename" class="space-y-near">
+          <form
+            :if={!@m.machine.local}
+            id="rename-machine"
+            phx-submit="rename"
+            class="space-y-near"
+          >
             <input type="hidden" name="machine" value={@m.machine.id} />
             <.field label="Name">
               <.input name="name" value={@m.machine.name} autocomplete="off" maxlength="80" />
@@ -819,8 +1010,16 @@ defmodule LoopyardWeb.MachinesLive do
               </span>
             </div>
           </form>
+          <.start_at_login
+            :if={@m.attached}
+            id={@m.machine.id}
+            words={at_login(@m.facts["login"])}
+            owner?={@owner?}
+            editing={@editing}
+            class={!@m.machine.local && "pt-mid"}
+          />
         </.section>
-        <.section :if={@owner?} label="Set up again" gutter>
+        <.section :if={@owner? and !@m.machine.local} label="Set up again" gutter>
           <.note small>
             Set it up again from nothing, or moved it to new hardware? Run this command there. It
             asks to take this machine's place with a new key; once you allow it, a runner still
@@ -841,7 +1040,7 @@ defmodule LoopyardWeb.MachinesLive do
             {no_line(@address)}
           </.note>
         </.section>
-        <.section :if={@owner?} gutter>
+        <.section :if={@owner? and !@m.machine.local} gutter>
           <.button
             kind={:danger}
             phx-click="remove"

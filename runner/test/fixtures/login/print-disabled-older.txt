@@ -1,0 +1,4 @@
+	disabled services = {
+		"ai.loopyard2.runner" => true
+		"ai.loopyard2.server" => false
+	}

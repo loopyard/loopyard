@@ -753,7 +753,7 @@ anyone in, and if it tried to fool a browser your Mac would tell you.*
 ## 6. App and server start each other
 
 - The Mac app checks for a server; if none, it starts it through the
-  LaunchAgent (`Loopyard.Login`). `server start` opens the app if installed.
+  LaunchAgent (`LoopyardRunner.Login`). `server start` opens the app if installed.
 - The Mac app ships outside the Mac App Store (Developer ID, notarized): the
   sandbox would not let it start the server.
 

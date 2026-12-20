@@ -35,3 +35,7 @@ config :loopyard, asking_hold_ms: 50
 
 # A headless provider exercises the real registration path without a live account.
 config :loopyard, provider_modules: [Loopyard.TestProvider]
+
+# Nothing in a test asks launchd or changes what this Mac starts at login
+# (`LoopyardRunner.Login.Fake`).
+config :loopyard_runner, login_system: LoopyardRunner.Login.Fake

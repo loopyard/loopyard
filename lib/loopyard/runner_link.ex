@@ -362,6 +362,9 @@ defmodule Loopyard.RunnerLink do
 
   def handle_cast({:vitals, report} = m, peer), do: take(m, peer, plain?(report))
 
+  def handle_cast({:login, report} = m, peer) when is_map(report),
+    do: take(m, peer, plain?(report))
+
   def handle_cast({:ports, rows} = m, peer) when list(rows, 10_000),
     do: take(m, peer, port_rows?(rows))
 
@@ -463,6 +466,7 @@ defmodule Loopyard.RunnerLink do
     do: Loopyard.Ports.tunnel(machine, tunnel)
 
   def deliver(machine, {:vitals, report}), do: Machines.vitals(machine, report)
+  def deliver(machine, {:login, report}), do: Machines.login(machine, report)
   def deliver(machine, message), do: Agents.from_runner(machine, message)
 
   # `Machines` sends `{:send, term}` and `:close` to whatever a runner is
