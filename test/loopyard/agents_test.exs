@@ -464,6 +464,20 @@ defmodule Loopyard.AgentsTest do
     assert ^block = Artifacts.externalize("nobody", block)
   end
 
+  test "a line from a Latin-1 process is given back as the text it meant" do
+    clean = &Loopyard.Agents.Line.clean/1
+
+    # "·" as the one byte 0xB7, and "×" as 0xD7: the characters, not "�".
+    assert clean.(<<"6.3 Astra ", 0xB7, " best 2", 0xD7>>) == "6.3 Astra · best 2×"
+    # What was already text is left alone beside it.
+    assert clean.(<<"é · ", 0xB7>>) == "é · ·"
+
+    # `\x{2019}` is how the old output said "’", and it is not JSON.
+    line = ~S({"text":"I\x{2019}m \x{1F680}"})
+    assert {:ok, %{"text" => "I’m 🚀"}} = line |> clean.() |> Jason.decode()
+    assert clean.(~S(\x{D800} \x{110000})) == ~S(\x{D800} \x{110000})
+  end
+
   test "a line with stray bytes is written as text, not refused" do
     path = Path.join(System.tmp_dir!(), "ly-log-#{System.unique_integer([:positive])}")
     {:ok, io} = File.open(path, [:write, :binary])

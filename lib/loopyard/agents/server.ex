@@ -731,9 +731,9 @@ defmodule Loopyard.Agents.Server do
 
   def handle_cast({:runner, {:output, proc, seq, line}}, %{proc: proc} = state)
       when seq > state.seq do
-    # A program can print bytes that are not text (a file read in Latin-1).
-    # The record is JSON, which cannot hold them.
-    line = if String.valid?(line), do: line, else: String.replace_invalid(line)
+    # A program can print bytes that are not text. The record is JSON, which
+    # cannot hold them (see `Loopyard.Agents.Line`).
+    line = Loopyard.Agents.Line.clean(line)
 
     # A line that cannot be taken must not be sent again and again: the
     # runner holds every line until it is acknowledged, so a server that dies
