@@ -2216,11 +2216,9 @@ defmodule LoopyardWeb.AgentLive do
             rows={@choices}
             current={@account.id}
             moving={@status[:moving]}
+            working={@status.phase == :working}
             popover={"inference-" <> @at <> "-pop"}
           />
-          <p class={["px-mid pb-near pt-minor text-meta", quiet_class()]}>
-            Switches after the current turn.
-          </p>
         </:popover>
         <%!-- The model it thinks with, and how hard: a menu in place, the
         same one the message box opens. --%>
@@ -2381,8 +2379,7 @@ defmodule LoopyardWeb.AgentLive do
           </p>
           <.settings_field id="setting-account-panel" label="Account">
             <.note :if={length(@accounts) < 2}>
-              <.text_link navigate={~p"/inference"}>Add a second account</.text_link>
-              to move this agent when one runs low.
+              <.text_link navigate={~p"/accounts/new"}>Add an account</.text_link>
             </.note>
             <%!-- The same menu the Inference group opens: every account with
             its week as a bar, so they are compared at a glance, the one in
@@ -2392,13 +2389,8 @@ defmodule LoopyardWeb.AgentLive do
               rows={@choices}
               current={@agent.account_id || ""}
               moving={@status[:moving]}
+              working={@status.phase == :working}
             />
-            <p
-              :if={length(@choices) > 1}
-              class={["px-mid pb-near pt-minor text-meta", quiet_class()]}
-            >
-              Switches after the current turn.
-            </p>
           </.settings_field>
           <.settings_field :if={not @agent.inference.draining} id="setting-model-panel" label="Model">
             <form id={"model-" <> @at} phx-change="model">
@@ -2436,7 +2428,7 @@ defmodule LoopyardWeb.AgentLive do
                 options={for e <- @agent.inference.efforts, do: {effort_name(e), e}}
               />
             </form>
-            <.note small quiet class="pt-mid">
+            <.note :if={@status.phase == :working} small quiet class="pt-mid">
               Applies to the next message.
             </.note>
           </.settings_field>

@@ -110,7 +110,7 @@ defmodule LoopyardWeb.ProcessLive do
           <:note>{api_cost(@row.spent, :day) || "No estimate"}</:note>
         </.annunciator>
       </.figures>
-      <.section label="What it is">
+      <.section label="Details">
         <.facts
           id="process-facts"
           facts={[
@@ -127,9 +127,9 @@ defmodule LoopyardWeb.ProcessLive do
           ]}
         />
       </.section>
-      <.section label="Stop" gutter>
-        <.note small quiet>
-          Stopping ends this agent’s process. Your conversation stays here. The next message starts a new process.
+      <.section gutter>
+        <.note :if={@row.status.phase != :idle} small quiet>
+          Stopping keeps the conversation. Your next message starts a new process.
         </.note>
         <.actions>
           <.button phx-click="stop" disabled={@row.status.phase == :idle}>Stop the process</.button>

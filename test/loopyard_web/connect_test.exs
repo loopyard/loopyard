@@ -197,11 +197,10 @@ defmodule LoopyardWeb.ConnectTest do
   end
 
   test "a new Loopyard's home page leads to Add a device" do
-    # Someone new, so with the one device: the card is for exactly them.
     one = Loopyard.TestSession.conn(build_conn(), "Solo #{System.unique_integer([:positive])}")
-    {:ok, _view, html} = live(one, "/")
-    assert html =~ ~s(id="home-phone")
-    assert html =~ ~s(href="/devices/new")
+    {:ok, view, _html} = live(one, "/")
+    refute has_element?(view, "#home-phone")
+    assert has_element?(view, ~s|#home-summaries a[href="/devices/new"]|, "Add a device")
   end
 
   describe "Open in the app" do

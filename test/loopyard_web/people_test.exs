@@ -304,12 +304,12 @@ defmodule LoopyardWeb.PeopleTest do
       assert Pairing.waiting(shown) == nil
     end
 
-    test "someone with one device is offered their phone, which makes a link at once" do
+    test "someone with one device can add another without a phone prompt" do
       {conn, person, _device} = signed_in(unique("Uma"))
       {:ok, _home, html} = live(conn, "/")
 
-      assert html =~ "Use Loopyard on your other devices" and
-               html =~ ~s(href="/devices/new")
+      refute html =~ "Use Loopyard on your other devices"
+      assert html =~ ~s(href="/devices/new")
 
       {:ok, people, _html} = live(conn, "/devices/new?with=browser")
       html = render(people)

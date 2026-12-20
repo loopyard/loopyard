@@ -469,6 +469,7 @@ defmodule LoopyardWeb.UI.Panel do
   attr :rows, :list, required: true, doc: "as `LoopyardWeb.AgentAccountLive.choices/0` gives them"
   attr :current, :string, required: true, doc: "the id of the account in use"
   attr :moving, :string, default: nil, doc: "the id of the account a move is going to"
+  attr :working, :boolean, required: true
   attr :popover, :string, default: nil, doc: "the popover it is in, closed by a choice"
   attr :label, :string, default: nil
 
@@ -506,6 +507,12 @@ defmodule LoopyardWeb.UI.Panel do
         </.menu_choice>
       </.menu_group>
     </div>
+    <p
+      :if={@working and is_nil(@moving) and length(@rows) > 1}
+      class={["px-mid pb-near pt-minor text-meta", quiet_class()]}
+    >
+      Switches after the current turn.
+    </p>
     """
   end
 

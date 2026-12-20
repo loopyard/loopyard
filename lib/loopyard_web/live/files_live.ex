@@ -88,23 +88,19 @@ defmodule LoopyardWeb.FilesLive do
       back_label={@agent.name}
       narrow
     >
-      <.section label="Attached files" gutter>
-        <.note :if={@dir} small quiet>
-          What you attach to a message is also kept as a file on {(@machine && @machine.name) ||
-            "the agent's machine"}, where the agent can open it later.
+      <.section :if={@files == [] or !@dir} gutter>
+        <.note :if={@dir} quiet>
+          No attachments yet.
         </.note>
         <.note :if={!@dir and !@online} small quiet>
-          Its machine is offline. What you attach is kept there as a file, for the agent to open
-          later; a file can be removed once the machine is back.
+          This machine is offline. You can remove files when it reconnects.
         </.note>
         <.note :if={!@dir and @online} small quiet>
-          This agent's machine runs an older Loopyard that does not keep attached files. Once it is
-          updated, what you attach is kept there for the agent to open later.
+          Update Loopyard on this machine to keep attachments.
         </.note>
       </.section>
-      <.section>
-        <.note :if={@files == []}>Nothing is kept yet.</.note>
-        <.rows :if={@files != []} id="files">
+      <.section :if={@files != []} label="Attached files">
+        <.rows id="files">
           <.row :for={file <- @files}>
             <:icon>
               <img
@@ -129,12 +125,13 @@ defmodule LoopyardWeb.FilesLive do
           </.row>
         </.rows>
       </.section>
-      <.section :if={@dir} label="Where they are">
+      <.section :if={@dir} label="Attachment storage">
         <.facts
           id="files-facts"
           facts={[
+            {"Machine", @machine && @machine.name},
             {"Folder", @dir, :literal},
-            {"Kept", @files != [] && "#{length(@files)}, #{size(Uploads.bytes(@id))}"}
+            {"Total", @files != [] && "#{length(@files)} · #{size(Uploads.bytes(@id))}"}
           ]}
         />
       </.section>

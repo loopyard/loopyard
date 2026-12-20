@@ -302,9 +302,7 @@ defmodule LoopyardWeb.RemoteLive do
         />
 
         <.note :if={!@owner?} id="remote-owner-only">
-          Only an owner can turn remote access on or off. {if @config,
-            do: "It is on.",
-            else: "It is off."}
+          Only an owner can turn remote access on or off.
         </.note>
 
         <%!-- Off: one thing to do. --%>

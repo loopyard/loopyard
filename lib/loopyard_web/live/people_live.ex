@@ -116,9 +116,6 @@ defmodule LoopyardWeb.PeopleLive do
           me?={person.id == @person.id}
         />
       </.listing>
-      <.note :if={@owner? and !@made} class="px-mid pt-major" small quiet>
-        An invitation is a link that lets one new person in, once, within a day.
-      </.note>
 
       <.section :if={@made} id="made" label="Invite someone" gutter>
         <Flow.problem

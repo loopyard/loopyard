@@ -93,7 +93,6 @@ defmodule LoopyardWeb.SettingsLive do
           navigate={~p"/devices/new"}
           icon={:phone}
           label="Add a device"
-          detail="Phone, tablet or computer"
         />
       </.rows>
       <%!-- What is this device's and this person's own: the chime, the name. --%>
@@ -121,7 +120,7 @@ defmodule LoopyardWeb.SettingsLive do
   attr :navigate, :string, required: true
   attr :icon, :atom, required: true
   attr :label, :string, required: true
-  attr :detail, :string, required: true
+  attr :detail, :string, default: nil
 
   defp destination(assigns) do
     ~H"""

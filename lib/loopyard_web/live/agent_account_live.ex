@@ -29,11 +29,12 @@ defmodule LoopyardWeb.AgentAccountLive do
 
   defp load(socket) do
     agent = Agents.get(socket.assigns.id)
-    moving = Agents.status(agent)[:moving]
+    status = Agents.status(agent)
 
     assign(socket,
       current: agent.account_id,
-      moving: moving,
+      moving: status[:moving],
+      working: status.phase == :working,
       rows: choices()
     )
   end
@@ -86,10 +87,7 @@ defmodule LoopyardWeb.AgentAccountLive do
       class="px-near pb-mid"
     >
       <p :if={@error} class={["px-mid pb-near text-meta", tone_class(:bad)]}>{@error}</p>
-      <.account_choices rows={@rows} current={@current} moving={@moving} />
-      <p :if={@moving == nil} class={["px-mid pt-mid text-meta", quiet_class()]}>
-        A move lets the agent finish its thought, then it carries on there.
-      </p>
+      <.account_choices rows={@rows} current={@current} moving={@moving} working={@working} />
       <%!-- A restored main window has no sheet to dismiss and hides the web header. --%>
       <.link
         href={~p"/agents/#{@id}"}

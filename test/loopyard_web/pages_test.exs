@@ -190,6 +190,8 @@ defmodule LoopyardWeb.PagesTest do
 
     {:ok, process, html} = live(conn, "/agents/#{agent.id}/process")
     assert html =~ "Stop the process"
+    assert has_element?(process, ~s|button[phx-click="stop"][disabled]|)
+    refute html =~ "Your next message starts a new process"
     assert html =~ agent.folder
 
     # A folder kept as `~/...` is shown in full, as its machine has it.
@@ -199,6 +201,10 @@ defmodule LoopyardWeb.PagesTest do
     assert Agents.full_folder(tilde) == Path.join(home, "somewhere")
     assert Agents.full_folder(%{agent | folder: "~"}) == home
     assert has_element?(process, "#process-facts")
+
+    :ok = Agents.send_message(agent.id, "hello")
+    shows(process, "Your next message starts a new process")
+    refute has_element?(process, ~s|button[phx-click="stop"][disabled]|)
 
     process |> element("button", "Archive agent") |> render_click()
     assert_redirect(process, "/")
@@ -230,6 +236,8 @@ defmodule LoopyardWeb.PagesTest do
 
     {:ok, fleet, _html} = live(conn, "/activity")
     assert has_element?(fleet, ~s|#fleet-empty a[href="/agents/new"]|)
+    refute has_element?(fleet, "#agents-day")
+    refute has_element?(home, "#home-agents")
   end
 
   test "every page renders", %{conn: conn} = ctx do
@@ -313,12 +321,21 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(home, "#home-agents", "Quiet for the last 24 hours")
     refute has_element?(home, ~s|#home-agents a[href="/agents/#{agent.id}"]|)
 
-    # The way on from the line of devices: with only this one, adding the
-    # next; with more, all of them.
-    assert has_element?(
-             home,
-             ~s|#home-devices a#home-devices-add[href="/devices/new"], #home-devices a#home-devices-all[href="/devices"]|
-           )
+    assert has_element?(home, ~s|#home-grow a[href="/machines/new"]|, "Add a machine")
+    assert has_element?(home, ~s|#home-grow a[href="/devices/new"]|, "Add a device")
+    refute has_element?(home, ~s|#home-devices a[href="/devices/new"]|)
+    refute has_element?(home, "#home-phone")
+    refute render(home) =~ "More inference to burn"
+  end
+
+  test "Home only suggests actions a member can take" do
+    member = Loopyard.TestSession.conn(build_conn(), "Ana", "member")
+    {:ok, home, _} = live(member, "/")
+    assert has_element?(home, ~s|#home-people a[href="/people"]|)
+    refute has_element?(home, "#home-people", "Invite someone")
+    refute has_element?(home, ~s|#home-summaries a[href="/machines/new"]|)
+    assert has_element?(home, ~s|#home-grow a[href="/devices/new"]|)
+    assert has_element?(home, ~s|#home-grow a[href="/accounts/new"]|)
   end
 
   test "Inference leads with seven-day usage and estimated cost, then account details",
@@ -675,9 +692,10 @@ defmodule LoopyardWeb.PagesTest do
   test "the ports page says how ports get there, then lists one that opens it; so does its agent's page",
        %{conn: conn} = ctx do
     {:ok, view, html} = live(conn, "/ports")
-    # Shown, not told: what one becomes, and a line.
-    assert html =~ "No ports open yet" and html =~ "dev server shows up here"
-    assert has_element?(view, "#ports-empty", "npm run dev")
+    assert html =~ "No ports open yet" and html =~ "start a dev server"
+    refute has_element?(view, "#ports-empty", ":4240")
+    refute has_element?(view, "#ports-empty", "npm run dev")
+    assert has_element?(view, ~s|#ports-empty a[href="/agents/new"]|)
     assert has_element?(view, ~s|a[href="/ports"]|)
 
     # The runner's side of ports, in this VM like the case's link.
@@ -689,6 +707,7 @@ defmodule LoopyardWeb.PagesTest do
     )
 
     agent = agent(ctx, %{"name" => "shop"})
+    eventually(fn -> not has_element?(view, ~s|#ports-empty a[href="/agents/new"]|) end)
     :ok = Agents.send_message(agent.id, "hello")
     eventually(fn -> phase(agent.id) == :ready end, "the agent being ready")
     proc = Agents.proc_id(Agents.get(agent.id))
@@ -1652,6 +1671,7 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "A long build")
 
     {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
+    assert has_element?(settings, "#setting-account-panel", "Switches after the current turn.")
 
     # Every account as the same menu as elsewhere, each with its week as a
     # bar; the one in use ticked, another a tap that moves it.
@@ -1685,6 +1705,7 @@ defmodule LoopyardWeb.PagesTest do
     # It says it is a sheet: a page in a sheet that does not is taken by the
     # app as where the sheet's flow ends, and opened in the main window.
     assert has_element?(sheet, ~s|#account-sheet[data-shell-present="sheet"]|)
+    refute has_element?(sheet, "#account-sheet", "Switches after the current turn.")
     {:ok, model, _html} = live(conn, "/agents/#{agent.id}/model")
     assert has_element?(model, ~s|[data-shell-present="sheet"]|)
     assert has_element?(sheet, ~s|[data-account-choice="#{ctx.a.id}"][aria-checked=true]|)
@@ -2868,14 +2889,21 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, accounts, _html} = live(conn, "/inference")
     assert has_element?(accounts, "#account-#{ctx.a.id} summary", "At its weekly limit")
 
+    {:ok, account, html} = live(conn, "/accounts/#{ctx.a.id}")
+    assert html =~ "Weekly limit"
+    assert has_element?(account, "#account-limits")
+    refute html =~ "can be moved to another account"
+
     Accounts.observe(ctx.b.id, limit)
     {:ok, home, _html} = live(conn, "/")
     refute has_element?(home, "#home-advice")
     refute render(home) =~ "Every account is at its limit"
   end
 
-  test "Fleet keeps to its figures and agent rows", %{conn: conn} do
+  test "Fleet keeps to its figures and agent rows", %{conn: conn} = ctx do
+    agent(ctx)
     {:ok, fleet, _html} = live(conn, "/activity")
+    refute render(fleet) =~ "Usage includes cached tokens"
     refute has_element?(fleet, "#fleet-advice")
     assert has_element?(fleet, "#agents-day")
     refute has_element?(fleet, "#fleet-accounts")
@@ -2923,11 +2951,16 @@ defmodule LoopyardWeb.PagesTest do
            ]
 
     {:ok, page, _html} = live(conn, "/agents/#{agent.id}/files")
+    refute render(page) =~ "No attachments yet"
+    assert has_element?(page, "#files-facts", "Machine")
+    assert has_element?(page, "#files-facts", "Folder")
     assert page |> element("#files") |> render() =~ "table.csv"
     assert page |> element("#files") |> render() =~ "desk.jpg"
 
     refute render_click(page, "remove", %{"name" => "table.csv"}) =~ "table.csv"
     assert [%{"name" => "desk.jpg"}] = Loopyard.Uploads.list(agent.id)
+    assert render_click(page, "remove", %{"name" => "desk.jpg"}) =~ "No attachments yet"
+    refute has_element?(page, "#files")
   end
 
   test "the way down to the latest, and its New, are ink: conspicuous, and neither Send's iris nor flame",

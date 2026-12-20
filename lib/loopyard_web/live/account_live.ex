@@ -165,16 +165,11 @@ defmodule LoopyardWeb.AccountLive do
       <:sub>
         <%!-- One line: a long login ends in an ellipsis, and is whole under This account. --%>
         <.note class="truncate pt-minor">
-          {[Accounts.agent_name(@account), @account.login, signed(@account)]
+          <% block = account_block(@account) %>
+          {[block && elem(block, 0), Accounts.agent_name(@account), @account.login, signed(@account)]
           |> Enum.reject(&is_nil/1)
           |> Enum.join(" · ")}
         </.note>
-        <p
-          :if={Accounts.out?(@account) and not Accounts.credit?(@account)}
-          class={["pt-near text-body", tone_class(:bad)]}
-        >
-          At its plan limit for now. Agents on it wait, or can be moved to another account.
-        </p>
         <p :if={Accounts.credit?(@account)} class="pt-near text-body">
           Its plan is used up until it resets. It can still run on credit, which is billed.
         </p>
@@ -216,9 +211,8 @@ defmodule LoopyardWeb.AccountLive do
             <:note>{api_cost(@row.spent, :day) || "No estimate"}</:note>
             <:foot><span class="text-meta">7 days · {spent_text(@row, :week)}</span></:foot>
           </.annunciator>
-          <.annunciator :if={@row} label="Working" tone={@row.working > 0 && :live}>
+          <.annunciator :if={@row} label="Agents working" tone={@row.working > 0 && :live}>
             {@row.working} of {@row.agents}
-            <:note>{agents(@row.agents)} on it</:note>
           </.annunciator>
         </.figures>
       </.section>

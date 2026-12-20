@@ -120,7 +120,7 @@ defmodule LoopyardWeb.AccountsLive do
         </.link>
       </:action>
       <.empty :if={@fleet.accounts == []} id="accounts-empty" title="No accounts yet">
-        Add an account to start an agent. If you reach a limit, you can move the agent to another account.
+        Add an account to start an agent.
         <:action>
           <.link navigate={~p"/accounts/new"} data-shell="push" class={button_class(:primary)}>
             Add an account

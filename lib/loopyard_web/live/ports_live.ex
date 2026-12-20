@@ -69,49 +69,9 @@ defmodule LoopyardWeb.PortsLive do
       title="Ports"
       tabs
     >
-      <:sub :if={@ports != []}>
-        <.note class="pt-minor">
-          Each opens an agent's dev server through Loopyard, from wherever this page opens.
-          Only people signed in here can open one, or a browser you open it in from here.
-          Its address alone opens nothing.
-        </.note>
-      </:sub>
       <.empty :if={@ports == []} id="ports-empty" title="No ports open yet">
-        An agent's dev server shows up here, to open from any device.
-        <%!-- What one will be, drawn as the tile it becomes, an agent's dev
-        server on the way to any screen. --%>
-        <:picture>
-          <div class="flex w-full items-center justify-center gap-mid">
-            <span class={[
-              "flex h-14 w-14 flex-none items-center justify-center rounded-2xl",
-              inset_class(),
-              tone_class(:live)
-            ]}>
-              <.line_icon name={:terminal} class="h-7 w-7" weight="1.5" />
-            </span>
-            <span class="h-0.5 w-4 flex-none rounded-full bg-black/15 sm:w-6 dark:bg-white/20"></span>
-            <span class="min-w-0 flex-1 rounded-2xl border border-dashed border-black/20 p-mid text-left dark:border-white/20">
-              <span class="flex items-center gap-near">
-                <.line_icon
-                  name={:plug}
-                  class={["h-4 w-4 flex-none", tone_class(:live)]}
-                  weight="1.8"
-                />
-                <span class="literal truncate text-meta font-semibold">:4240</span>
-              </span>
-              <span class={["block truncate pt-minor text-meta", quiet_class()]}>npm run dev</span>
-            </span>
-            <span class="h-0.5 w-4 flex-none rounded-full bg-black/15 sm:w-6 dark:bg-white/20"></span>
-            <span class={[
-              "flex h-14 w-14 flex-none items-center justify-center rounded-2xl",
-              inset_class(),
-              tone_class(:live)
-            ]}>
-              <.line_icon name={:phone} class="h-7 w-7" weight="1.5" />
-            </span>
-          </div>
-        </:picture>
-        <:action>
+        Ask an agent to start a dev server and share its port here.
+        <:action :if={map_size(@agents) == 0}>
           <.link navigate={~p"/agents/new"} data-shell="sheet" class={button_class(:primary)}>
             New agent
           </.link>

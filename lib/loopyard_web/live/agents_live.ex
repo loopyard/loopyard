@@ -493,7 +493,7 @@ defmodule LoopyardWeb.AgentsLive do
           <%!-- Where first (the machine, then the folder on it), then who
           thinks, then whose subscription pays: each account with its week as
           a bar, as every list of accounts shows it. --%>
-          <.step n={1} label="Where" hint="Choose a machine and a working folder.">
+          <.step n={1} label="Machine and folder">
             <.pick
               label="Machine"
               name="agent[machine_id]"
@@ -510,10 +510,10 @@ defmodule LoopyardWeb.AgentsLive do
               />
             </div>
           </.step>
-          <.step n={2} label="Model" hint="Choose a model. You can change it later.">
+          <.step n={2} label="Model">
             <.pick label="Model" name="agent[model]" value={@form["model"]} options={@models} />
           </.step>
-          <.step n={3} label="Account" hint="The subscription it runs on. It can be moved later.">
+          <.step n={3} label="Account">
             <.pick
               label="Account"
               name="agent[account_id]"
@@ -526,7 +526,7 @@ defmodule LoopyardWeb.AgentsLive do
               navigate={~p"/inference"}
               class="mt-mid inline-flex min-h-11 items-center px-mid md:min-h-9"
             >
-              Use a different account
+              Manage accounts
             </.text_link>
           </.step>
           <.actions>
@@ -585,9 +585,7 @@ defmodule LoopyardWeb.AgentsLive do
         </:action>
       </.empty>
       <.empty :if={@accounts != [] and @agents == []} id="home-empty" title="No agents yet">
-        An agent is one conversation with Claude or Codex, working in a folder on this machine.
-        Give it something to do, then put the phone down: it keeps going, and asks here when
-        it needs you.
+        Start a conversation with Claude or Codex in a project folder.
         <:action>
           <.link navigate={~p"/agents/new"} data-shell="sheet" class={button_class(:primary)}>
             New agent
@@ -597,25 +595,31 @@ defmodule LoopyardWeb.AgentsLive do
       <%!-- Home: each thing Loopyard has, drawn so it is known at a
       glance, each heading opening the whole of it. --%>
       <div :if={@fleet} id="home-summaries" class="space-y-apart pb-major">
+        <% owner? = Loopyard.People.owner?(assigns[:person]) %>
         <.home_cards
           :if={@accounts != []}
           fleet={@fleet}
-          remote={@remote}
           through?={@through?}
           device={assigns[:device]}
-          ports={@ports}
         />
-        <.home_agents :if={@accounts != []} fleet={@fleet} people={@people} me={assigns[:person]} />
+        <.home_agents
+          :if={@accounts != [] and @agents != []}
+          fleet={@fleet}
+          people={@people}
+          me={assigns[:person]}
+        />
         <.home_machines :if={@accounts != [] and length(@fleet.machines) > 1} fleet={@fleet} />
-        <.home_apps :if={!@app} />
         <.home_reach
           remote={@remote}
           here={assigns[:device]}
           devices={@devices}
           ports={@ports}
+          owner?={owner?}
+          setup?={@accounts == []}
           others={max(length(Loopyard.People.list()) - 1, 0)}
         />
-        <.home_grow :if={@accounts != []} />
+        <.home_apps :if={!@app} />
+        <.home_grow :if={@accounts != []} owner?={owner?} />
       </div>
     </.shell>
     """

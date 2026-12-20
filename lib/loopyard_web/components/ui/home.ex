@@ -10,6 +10,7 @@ defmodule LoopyardWeb.UI.Home do
   use Phoenix.Component
   use LoopyardWeb, :verified_routes
 
+  import LoopyardWeb.UI, only: [button_class: 1]
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Words
   import LoopyardWeb.UI.Graph
@@ -20,7 +21,6 @@ defmodule LoopyardWeb.UI.Home do
       line_icon: 1,
       busy_tone: 1,
       week_used_share: 1,
-      app_icon: 1,
       app_store_badge: 1
     ]
 
@@ -57,10 +57,8 @@ defmodule LoopyardWeb.UI.Home do
   end
 
   attr :fleet, :map, required: true
-  attr :remote, :any, required: true
   attr :through?, :boolean, default: false, doc: "whether this page came through the relay"
   attr :device, :any, default: nil, doc: "the device in hand"
-  attr :ports, :integer, default: 0
 
   @doc """
   The fleet at a glance, as the system's apps lead their home: a row of
@@ -91,10 +89,8 @@ defmodule LoopyardWeb.UI.Home do
       assign(assigns,
         working: Enum.count(agents, &(tone.(&1) == :live)),
         asking: Enum.count(agents, &(tone.(&1) == :ask)),
-        all: length(agents),
         series: series,
         keys: Enum.to_list(0..(length(top) - 1)//1) ++ if(rest != [], do: [:rest], else: []),
-        leader: List.first(top),
         week: week_used_share(Enum.map(rows, & &1.account)),
         rings: rings,
         resets:
@@ -134,13 +130,12 @@ defmodule LoopyardWeb.UI.Home do
       id="home-cards"
       class="-mx-mid flex snap-x snap-mandatory scroll-px-6 gap-mid overflow-x-auto px-major pb-near md:mx-0 md:grid md:grid-cols-2 md:overflow-visible md:px-mid xl:grid-cols-4"
     >
-      <%!-- First, and the same number as the badge atop the column: the
-      week's inference used, the anchor everything else is read against. --%>
+      <%!-- The ring shows quota, the heading shows actual usage. --%>
       <.big_card
         id="card-inference"
         to={~p"/inference"}
         eyebrow="Inference this week"
-        title={if @week, do: "#{percent_text(@week)}% used", else: "Not read yet"}
+        title={spent_text(@fleet, :week)}
         class="bg-gradient-to-br from-fuchsia-600 via-purple-700 to-violet-950"
       >
         <.burn_ring rings={@rings} week={@week} />
@@ -166,9 +161,7 @@ defmodule LoopyardWeb.UI.Home do
           class="h-28 w-full"
         />
         <p :if={@series == []} class="text-lead text-white/70">All quiet today.</p>
-        <:foot>
-          {spent_text(@fleet, :day)}<span :if={@leader}> · most by {@leader.agent.name}</span>
-        </:foot>
+        <:foot>{spent_text(@fleet, :day)}</:foot>
       </.big_card>
       <.big_card
         id="card-machines"
@@ -936,7 +929,6 @@ defmodule LoopyardWeb.UI.Home do
 
     ~H"""
     <section id="agents-day" class="mx-mid mb-major" aria-labelledby="agents-day-title">
-      <p class={["text-meta font-medium", quiet_class()]}>Agents now</p>
       <h2
         id="agents-day-title"
         class={["text-hero font-semibold tabular-nums", @asking > 0 && tone_class(:ask)]}
@@ -944,10 +936,9 @@ defmodule LoopyardWeb.UI.Home do
         {@said}
       </h2>
       <p class={["text-meta", quiet_class()]}>
-        {@all} {if @all == 1, do: "agent", else: "agents"} · {spent_text(@fleet, :day)} in 24 hours · {spent_text(
-          @fleet,
-          :hour
-        )} in the last hour
+        {@all} {if @all == 1, do: "agent", else: "agents"} · {spent_text(@fleet, :day)} in 24 hours<span :if={
+          @fleet.spent.tokens_hour > 0
+        }> · {spent_text(@fleet, :hour)} in the last hour</span>
       </p>
       <div :if={@series != []} class="mt-mid">
         <.stack_spark
@@ -985,35 +976,17 @@ defmodule LoopyardWeb.UI.Home do
   attr :me, :any, default: nil, doc: "the person this page is for (`Loopyard.Person`)"
 
   @doc """
-  The agents as one picture of the last day: hour by hour, what their turns
-  cost, stacked by agent, the four that did the most in their own shades
-  and the rest together in grey; then those four, each with its share.
+  The four agents with the highest estimated API cost over the last day.
   """
   def home_agents(assigns) do
     agents = assigns.fleet.agents
     tone = fn row -> row.status |> status_words() |> elem(1) end
     busy = agents |> Enum.filter(&(&1.spent.day > 0)) |> Enum.sort_by(&(-&1.spent.day))
     {top, rest} = Enum.split(busy, 4)
-    rest_hours = rest |> Enum.map(& &1.hours) |> sum_hours()
-
-    series =
-      Enum.map(top, & &1.hours) ++ if(rest != [], do: [rest_hours], else: [])
-
-    keys = Enum.to_list(0..(length(top) - 1)//1) ++ if(rest != [], do: [:rest], else: [])
-
-    names =
-      Enum.map(top, & &1.agent.name) ++ if(rest != [], do: ["#{length(rest)} others"], else: [])
-
     peak = top |> Enum.map(& &1.spent.day) |> Enum.max(fn -> 0 end)
 
     assigns =
       assign(assigns,
-        all: length(agents),
-        asking: Enum.count(agents, &(tone.(&1) == :ask)),
-        working: Enum.count(agents, &(tone.(&1) == :live)),
-        series: series,
-        keys: keys,
-        names: names,
         leaders:
           top
           |> Enum.with_index()
@@ -1032,7 +1005,7 @@ defmodule LoopyardWeb.UI.Home do
 
     ~H"""
     <.home_section id="home-agents" label="Top agents today" to={~p"/activity"}>
-      <div :if={@series != []} class="px-mid">
+      <div :if={@leaders != []} class="px-mid">
         <ul class="space-y-minor">
           <li :for={l <- @leaders}>
             <.link
@@ -1066,7 +1039,7 @@ defmodule LoopyardWeb.UI.Home do
           </li>
         </ul>
       </div>
-      <p :if={@series == []} class={["px-mid text-body", quiet_class()]}>
+      <p :if={@leaders == []} class={["px-mid text-body", quiet_class()]}>
         Quiet for the last 24 hours.
       </p>
       <div class="px-mid pt-near">
@@ -1262,6 +1235,8 @@ defmodule LoopyardWeb.UI.Home do
   attr :devices, :list, required: true
   attr :ports, :integer, default: 0
   attr :others, :integer, default: 0, doc: "how many other people use this Loopyard"
+  attr :owner?, :boolean, required: true
+  attr :setup?, :boolean, required: true
 
   @doc """
   How this Loopyard is reached: remote access, on or off, and where; your
@@ -1344,10 +1319,9 @@ defmodule LoopyardWeb.UI.Home do
               </span>
             </.link>
           </div>
-          <%!-- With only this device there is nothing more to see: the way
-          on is to add the next one. --%>
+          <%!-- Before the first account, the shortcuts below are absent. --%>
           <.link
-            :if={length(@devices) <= 1}
+            :if={@setup? and length(@devices) <= 1}
             id="home-devices-add"
             navigate={~p"/devices/new"}
             data-shell="push"
@@ -1376,19 +1350,9 @@ defmodule LoopyardWeb.UI.Home do
             ]}>
               {length(@devices)}
             </span>
-            <span>
-              <span class="block text-body font-semibold">All devices</span>
-              <span class={["block text-meta", quiet_class()]}>Manage</span>
-            </span>
+            <span class="text-body font-semibold">All devices</span>
           </.link>
         </div>
-        <p
-          :if={length(@devices) <= 1}
-          id="home-phone"
-          class={["px-mid pt-mid text-meta", quiet_class()]}
-        >
-          Use Loopyard on your other devices: a phone signs in as you in about a minute.
-        </p>
       </.home_section>
       <.home_section id="home-people" label="People" to={~p"/people"}>
         <.link
@@ -1409,7 +1373,7 @@ defmodule LoopyardWeb.UI.Home do
                 do: "Just you",
                 else: "You and #{@others} #{if @others == 1, do: "other", else: "others"}"}
             </span>
-            <span class={["block text-meta font-semibold", tone_class(:live)]}>Invite someone</span>
+            <span :if={@owner?} class={["block text-meta font-semibold", tone_class(:live)]}>Invite someone</span>
           </span>
         </.link>
       </.home_section>
@@ -1428,85 +1392,49 @@ defmodule LoopyardWeb.UI.Home do
           ]}>
             <.line_icon name={:plug} class="h-8 w-8" weight="1.5" />
           </span>
-          <span class="min-w-0">
-            <span class="block text-lead font-semibold tabular-nums">{@ports} open</span>
-            <span class={["block truncate text-meta", quiet_class()]}>
-              What the agents serve, to open from anywhere
-            </span>
-          </span>
+          <span class="text-lead font-semibold tabular-nums">{@ports} open</span>
         </.link>
       </.home_section>
     </div>
     """
   end
 
-  @doc """
-  The Loopyard app, offered on Home in a browser (never in the app): its
-  icon, what it does, the App Store, and the page that opens it.
-  """
+  @doc "Launch or install the app from a browser."
   def home_apps(assigns) do
     ~H"""
-    <.home_section id="home-apps" label="Apps" to="/app/here">
-      <div class={[
-        "mx-mid flex flex-col gap-major rounded-2xl p-major sm:flex-row sm:items-center",
-        inset_class()
-      ]}>
-        <.app_icon class="size-16" />
-        <div class="min-w-0 flex-1">
-          <p class="text-lead font-semibold">Loopyard on macOS, iOS and iPadOS</p>
-          <p class={["pt-minor text-body", soft_class()]}>
-            Your agents in your pocket. It taps you when one needs an answer, and you reply by voice, photo or file.
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-mid">
-          <.app_store_badge id="home-app-store" />
-          <a
-            href="/app/here"
-            id="home-open-app"
-            class={["focus-ring text-body font-semibold", tone_class(:live)]}
-          >
-            Launch the app
-          </a>
-        </div>
-      </div>
-    </.home_section>
+    <div id="home-apps" class="flex flex-wrap items-center gap-mid px-mid">
+      <.app_store_badge id="home-app-store" />
+      <a href="/app/here" id="home-open-app" class={button_class(:quiet)}>Launch the app</a>
+    </div>
     """
   end
 
-  @doc "Ways to make the fleet bigger: another account, machine or device."
+  attr :owner?, :boolean, required: true
+
+  @doc "Home shortcuts for adding an account, machine or device."
   def home_grow(assigns) do
     ~H"""
-    <.home_section id="home-grow" label="Grow your fleet" to={~p"/machines/new"}>
-      <div class="grid gap-mid px-mid sm:grid-cols-3">
-        <.link
-          :for={
-            {to, sign, title, note} <- [
-              {~p"/accounts/new", :plus, "Add an account", "More inference to burn"},
-              {~p"/machines/new", :laptop, "Add a machine", "More cores for more agents"},
-              {~p"/devices/new", :phone, "Add a device", "Follow along from anywhere"}
-            ]
-          }
-          navigate={to}
-          data-shell="push"
-          class={[
-            "focus-ring flex items-center gap-mid rounded-2xl border border-dashed border-black/15 p-mid transition-colors dark:border-white/15",
-            hover_class()
-          ]}
-        >
-          <span class={[
-            "flex h-10 w-10 flex-none items-center justify-center rounded-full",
-            inset_class(),
-            tone_class(:live)
-          ]}>
-            <.line_icon name={sign} class="h-5 w-5" />
-          </span>
-          <span class="min-w-0">
-            <span class="block truncate text-body font-semibold">{title}</span>
-            <span class={["block truncate text-meta", quiet_class()]}>{note}</span>
-          </span>
-        </.link>
-      </div>
-    </.home_section>
+    <nav
+      id="home-grow"
+      aria-label="Add to Loopyard"
+      class={["grid gap-near px-mid", if(@owner?, do: "sm:grid-cols-3", else: "sm:grid-cols-2")]}
+    >
+      <.link
+        :for={
+          {to, sign, title} <- [
+            {~p"/accounts/new", :plus, "Add an account"},
+            @owner? && {~p"/machines/new", :laptop, "Add a machine"},
+            {~p"/devices/new", :phone, "Add a device"}
+          ]
+        }
+        navigate={to}
+        data-shell="push"
+        class={[button_class(:plain), "gap-near"]}
+      >
+        <.line_icon name={sign} class="size-5" />
+        {title}
+      </.link>
+    </nav>
     """
   end
 

@@ -76,12 +76,18 @@ defmodule LoopyardWeb.FleetLive do
       title="Agents"
       tabs
     >
-      <LoopyardWeb.UI.Home.agents_day fleet={@fleet} />
+      <LoopyardWeb.UI.Home.agents_day :if={@fleet.agents != []} fleet={@fleet} />
 
-      <.section id="fleet-agents" label="Agents">
-        <.empty :if={@fleet.agents == []} id="fleet-empty" title="Nothing running yet">
-          Every agent shows here with what its process is using on its machine and what it
-          spends of its account, so you can see at a glance what is busy and what it costs.
+      <div id="fleet-agents">
+        <.empty :if={@fleet.agents == []} id="fleet-empty" title="No agents yet">
+          {if @fleet.accounts == [],
+            do: "Connect an account to start your first agent.",
+            else: "Start an agent to see its activity here."}
+          <:action :if={@fleet.accounts == []}>
+            <.link navigate={~p"/accounts/new"} data-shell="push" class={button_class()}>
+              Add an account
+            </.link>
+          </:action>
           <:action :if={@fleet.accounts != []}>
             <.link navigate={~p"/agents/new"} data-shell="sheet" class={button_class()}>
               New agent
@@ -89,21 +95,14 @@ defmodule LoopyardWeb.FleetLive do
           </:action>
         </.empty>
         <.board
+          :if={@fleet.agents != []}
           rows={@fleet.agents}
           prefix="fleet-agent-"
           at={@fleet.at}
           accounts={@fleet.accounts}
           machines={@fleet.machines}
         />
-      </.section>
-
-      <.section gutter>
-        <.note small quiet>
-          Usage includes cached tokens. Dollar amounts estimate API cost using Claude’s
-          reported totals or standard short-context Codex rates. Partial estimates exclude
-          tokens without a known price. Subscription charges are separate.
-        </.note>
-      </.section>
+      </div>
     </.shell>
     """
   end

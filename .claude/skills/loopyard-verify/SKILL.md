@@ -20,6 +20,12 @@ seen in the engine and the size it broke in. ui-build covers how to measure.
 
 Always test against the demo server (loopyard-ship), never :4040.
 
+When running the demo alongside `mix test`, keep the three ports starting
+at `LOOPYARD_TEST_PORT` clear. The guide uses the next number and the
+machine link uses the one after that. A collision on the machine link can
+let the web listener start while runner tests time out in setup. The
+test agent port range starts 1,000 above the test port and spans 20 ports.
+
 ## Playwright WebKit
 
 Safari is WebKit, Chrome is not: scroll anchoring, `field-sizing`, and
