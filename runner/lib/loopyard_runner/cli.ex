@@ -200,6 +200,10 @@ defmodule LoopyardRunner.CLI do
   and what to do, until an owner allows it. Started again while a request
   waits (as launchd does), it goes on waiting for it.
 
+  `exe`, given, is the program, so turning start at login on from the
+  machine's page can write the agent `runner install` would
+  (`LoopyardRunner.Login`).
+
   `removed`, given, is called with the server's name if an owner removes
   this machine while it runs (`LoopyardRunner.Link`): the program's to
   stop, with `removed/1`'s words.
@@ -221,11 +225,45 @@ defmodule LoopyardRunner.CLI do
           relay: opts[:relay] || LoopyardRunner.RelayAt.kept(),
           machine: name(opts),
           server: LoopyardRunner.Join.server(),
-          gone: how[:removed]
+          gone: how[:removed],
+          login: login(opts, pin, how[:exe])
         ] ++ credential
       )
     end
   end
+
+  # What turning start at login on writes when there is no agent yet: this
+  # start, as `runner install` would keep it. None for the runner on the
+  # server's own machine, which the server starts, or from a checkout.
+  defp login(opts, pin, exe) do
+    if is_binary(exe) and !opts[:socket],
+      do:
+        LoopyardRunner.Login.spec(
+          exe,
+          install_flags(opts, pin),
+          Path.join(LoopyardRunner.state_dir(), "runner.log")
+        )
+  end
+
+  @doc """
+  The flags `runner install` keeps in the launchd agent: what this start
+  was told, its home written in, and not the one-time code (spent once it
+  joined).
+  """
+  def install_flags(opts, pin) do
+    ["--url", opts[:url], "--name", name(opts), "--home", LoopyardRunner.state_dir()] ++
+      if(pin, do: ["--key", pin], else: []) ++
+      link_flag(opts[:link]) ++
+      Enum.flat_map(opts[:path], &["--path", &1])
+  end
+
+  defp link_flag({host, port}),
+    do: [
+      "--link",
+      if(String.contains?(host, ":"), do: "[#{host}]:#{port}", else: "#{host}:#{port}")
+    ]
+
+  defp link_flag(nil), do: []
 
   @doc """
   Keep Tether's own line for a dial that failed out of the log: the link
@@ -311,7 +349,14 @@ defmodule LoopyardRunner.CLI do
         key = LoopyardRunner.MachineKey.ensure()
         facts = LoopyardRunner.OS.hardware()
 
-        case LoopyardRunner.Join.ask(opts[:url], pin, opts[:join], name(opts), key.certificate, facts) do
+        case LoopyardRunner.Join.ask(
+               opts[:url],
+               pin,
+               opts[:join],
+               name(opts),
+               key.certificate,
+               facts
+             ) do
           {:allowed, called, server} ->
             LoopyardRunner.Join.forget()
             LoopyardRunner.Join.keep_server(server)
@@ -377,8 +422,11 @@ defmodule LoopyardRunner.CLI do
         say.(allowed_words(called, server) <> after_allowed.())
         {:ok, [key: key]}
 
-      {:refused, server} -> gave_up(refused_words(server))
-      {:expired, server} -> gave_up(expired_words(server))
+      {:refused, server} ->
+        gave_up(refused_words(server))
+
+      {:expired, server} ->
+        gave_up(expired_words(server))
     end
   end
 
@@ -404,8 +452,11 @@ defmodule LoopyardRunner.CLI do
           LoopyardRunner.Join.keep_server(server)
           {:allowed, allowed_words(called, server)}
 
-        {:refused, server} -> gave_up(refused_words(server))
-        {:expired, server} -> gave_up(expired_words(server))
+        {:refused, server} ->
+          gave_up(refused_words(server))
+
+        {:expired, server} ->
+          gave_up(expired_words(server))
       end
     else
       # Answered already: the runner launchd started heard it first.
@@ -444,6 +495,7 @@ defmodule LoopyardRunner.CLI do
   defp waiting_here do
     "
 It runs in this terminal until you stop it with Control-C.
+Start at login is off: turn it on from this Mac's page to keep it going.
 "
   end
 

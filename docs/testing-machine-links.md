@@ -91,6 +91,29 @@ pin() { echo | openssl s_client -connect "$1" ${2:+-servername $2} ${3:+-alpn $3
    `runner install` or `runner uninstall` for this on a Mac you use: the
    launchd half (taking itself off at login) is in the unit tests.
 
+8c. **Start at login, by hand.** With the runner in the foreground, its
+   page's This machine shows "Start at login · Off" and "Started by hand in
+   Terminal; it will not come back by itself." Do not press Turn on on a
+   Mac you use: it writes `~/Library/LaunchAgents/ai.loopyard2.runner.plist`
+   for real. The launchd half (on, off, already on, by hand, a checkout)
+   is in `runner/test/login_test.exs` against a stand-in, and the page's
+   other states in `start_at_login_page_test.exs`. Read-only, the facts can
+   be checked against the Mac: `launchctl print gui/$(id -u)/ai.loopyard2.runner`
+   (exit 0 when loaded), `launchctl print-disabled gui/$(id -u)`,
+   `defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser`
+   and `fdesetup isactive`.
+
+   **On a real Mac (the owner, once).** On a joined Mac installed with the
+   line (not foreground): its page says On. Turn it off: the page says Off
+   at once, and the runner keeps running (`launchctl print-disabled` lists
+   `ai.loopyard2.runner => disabled`). Restart that Mac and log in: the
+   machine stays away, and the page says No runner is attached. Start it on
+   that Mac with the Add a machine line; it attaches and the page says On
+   (installing turns it on again). Then restart once more with it On: it
+   comes back after login, by itself if automatic login is on. The same on
+   the server's own Mac only where it was started by `server install`; one
+   kept by `loopyard-live` shows "loopyard-live" and is not changed here.
+
 ## B. Through the relay
 
 Needs a server with remote access on. Use the same home, started without

@@ -116,6 +116,11 @@ defmodule LoopyardRunner.Link do
       # server's name: the program's to act on. Nil, and the link only
       # stops (a runner used as a library, a test).
       gone: Keyword.get(opts, :gone),
+      # What turning start at login on writes when this Mac has no launchd
+      # agent for the runner yet (`LoopyardRunner.Login.spec/3`); nil for
+      # the runner the server starts on its own machine, whose life is the
+      # server's.
+      login: Keyword.get(opts, :login),
       # Removed: nothing is dialled again.
       removed: false,
       # Not let in by its key: false, or the way it waits to dial again.
@@ -368,7 +373,9 @@ defmodule LoopyardRunner.Link do
 
   defp end_trial(state, :now), do: state
 
-  defp relay_again(%{on: :relayed, peer: nil, relay: relay, unknown: false, removed: false} = state)
+  defp relay_again(
+         %{on: :relayed, peer: nil, relay: relay, unknown: false, removed: false} = state
+       )
        when relay != nil do
     if now() >= state.relay_again, do: dial(state, :relayed), else: state
   end
@@ -516,7 +523,9 @@ defmodule LoopyardRunner.Link do
 
   defp hello(state) do
     state
-    |> send_term({:hello, state.machine, Wire.version(), Procs.rows(), facts(state)})
+    |> send_term(
+      {:hello, state.machine, Wire.version(), Procs.rows(), facts(state) |> login(state)}
+    )
     # The ports open now, for a mothership that has just started or that
     # missed what was said while the link was down.
     |> send_term({:ports, Ports.rows()})
@@ -620,6 +629,15 @@ defmodule LoopyardRunner.Link do
     state |> stop() |> Map.merge(%{removed: true, on: nil, trial: nil})
   end
 
+  # An owner turned starting at login on or off on this machine's page.
+  # Done here, at once (a few quick launchctl calls), and what launchd says
+  # then goes back, so the page shows what is true rather than what was
+  # asked. This process keeps running either way (`LoopyardRunner.Login`).
+  defp act({:set_login, on}, %{socket: nil} = state),
+    do: send_term(state, {:login, LoopyardRunner.Login.set(:runner, on, state.login)})
+
+  defp act({:set_login, _on}, state), do: state
+
   # Where the server is through the relay now, kept for the next start too.
   defp act({:relay_at, text}, state) do
     state =
@@ -722,6 +740,11 @@ defmodule LoopyardRunner.Link do
   #
   # "files" is the folder it keeps attached files in (`LoopyardRunner.Files`).
   #
+  # "login" is whether it starts at login (`LoopyardRunner.Login.report/2`),
+  # read afresh at each hello. A runner that says it can be told to change
+  # it (`{:set_login, on}`); one from before it says nothing, and the
+  # server does not ask.
+  #
   # "link" is the address of the server's machine link it dials directly,
   # and "address" this machine's own on the network it dials over, for the
   # server's page to say how the machine is linked; neither through the
@@ -741,6 +764,15 @@ defmodule LoopyardRunner.Link do
   end
 
   defp facts(state), do: state.facts
+
+  # Whether it starts at login, read from launchd at every hello, so a
+  # change made on this Mac (`runner uninstall`) is true on the page the
+  # next time it links. The runner the server starts says nothing: the
+  # server says it for its own machine.
+  defp login(facts, %{socket: nil} = state),
+    do: Map.put(facts, "login", LoopyardRunner.Login.report(:runner, state.login))
+
+  defp login(facts, _state), do: facts
 
   defp put_fact(facts, _key, nil), do: facts
   defp put_fact(facts, key, value), do: Map.put(facts, key, value)

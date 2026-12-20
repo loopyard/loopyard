@@ -8,7 +8,7 @@ defmodule Loopyard.Application do
   require Logger
 
   alias Loopyard.{CLI, Links, People}
-  alias LoopyardRunner.Single
+  alias LoopyardRunner.{Login, Single}
 
   @impl true
   def start(_type, _args) do
@@ -29,7 +29,7 @@ defmodule Loopyard.Application do
           Process.group_leader(self(), Process.whereis(:user))
           :io.setopts(:standard_io, encoding: :unicode)
 
-          case LoopyardRunner.CLI.start(args, removed: &removed/1) do
+          case LoopyardRunner.CLI.start(args, removed: &removed/1, exe: CLI.exe()) do
             :ok -> :ok
             {:error, text} -> quit(LoopyardRunner.CLI.failed(args, text))
             {:gone, text} -> gone(text)
@@ -43,16 +43,17 @@ defmodule Loopyard.Application do
              {:ok, opts, pin, _credential} <-
                LoopyardRunner.CLI.prepare(args, say: &say/1, wait: false),
              home = LoopyardRunner.state_dir(),
-             flags =
-               ["--url", opts[:url], "--name", LoopyardRunner.CLI.name(opts), "--home", home] ++
-                 if(pin, do: ["--key", pin], else: []) ++
-                 link_flag(opts[:link]) ++
-                 Enum.flat_map(opts[:path], &["--path", &1]),
-             :ok <- Loopyard.Login.install_runner(exe, flags, Path.join(home, "runner.log")),
+             spec =
+               Login.spec(
+                 exe,
+                 LoopyardRunner.CLI.install_flags(opts, pin),
+                 Path.join(home, "runner.log")
+               ),
+             :ok <- Login.install(:runner, spec),
              {:allowed, words} <- LoopyardRunner.CLI.follow(pin, &say/1) do
           say("""
           #{words}
-          It runs in the background from now, and again at every login and if it ends.
+          Start at login is on: it runs in the background now, at every login, and again if it ends.
           Agents may be started in #{Enum.join(opts[:path], ", ")}.
           Its log is #{Path.join(home, "runner.log")}.
           To stop it: #{Path.join(Path.dirname(exe), "loopyard")} runner uninstall
@@ -67,7 +68,7 @@ defmodule Loopyard.Application do
             quit(LoopyardRunner.CLI.failed(args, text))
 
           {:gone, text} ->
-            Loopyard.Login.uninstall_runner()
+            Login.uninstall(:runner)
             quit(text)
 
           _ ->
@@ -75,7 +76,7 @@ defmodule Loopyard.Application do
         end
 
       :runner_uninstall ->
-        case Loopyard.Login.uninstall_runner() do
+        case Login.uninstall(:runner) do
           :ok -> say("The runner has stopped and no longer starts at login.")
           :not_installed -> say("No runner was set to start at login.")
           {:error, text} -> quit(text)
@@ -159,18 +160,10 @@ defmodule Loopyard.Application do
       {:install, opts} ->
         put_home(opts)
         {:ok, ip} = CLI.address(opts[:bind] || "127.0.0.1")
-        # The home is always written in, so the agent does not depend on a default.
-        flags =
-          opts
-          |> Keyword.put(:home, Loopyard.home())
-          |> Enum.flat_map(fn
-            {name, true} -> ["--#{name}"]
-            {name, value} -> ["--#{name}", to_string(value)]
-          end)
 
         with exe when is_binary(exe) <- CLI.exe() || {:error, :checkout},
              _ = Single.stop(server_socket()),
-             :ok <- Loopyard.Login.install(exe, flags) do
+             :ok <- Login.install(:server, server_spec(exe, opts)) do
           say("""
           Loopyard now runs on this Mac by itself: from now, at every login, and again if it ends.
           Open it at:
@@ -178,7 +171,7 @@ defmodule Loopyard.Application do
 
           #{folders(CLI.runner_paths(opts), opts)}
 
-          Its log is #{Loopyard.Login.log()}.
+          Its log is #{server_log()}.
           After putting a new loopyard file in place: loopyard server stop (it starts afresh).
           To end this: loopyard server uninstall
           """)
@@ -196,7 +189,7 @@ defmodule Loopyard.Application do
         end
 
       :uninstall ->
-        case Loopyard.Login.uninstall() do
+        case Login.uninstall(:server) do
           :ok -> say("Loopyard has stopped and no longer starts at login. Agents keep working.")
           :not_installed -> say("Loopyard was not set to start at login.")
           {:error, text} -> quit(text)
@@ -213,7 +206,7 @@ defmodule Loopyard.Application do
             say("Loopyard and this machine's agents have stopped.")
 
           {:ok, _} ->
-            if Loopyard.Login.installed?(),
+            if Login.installed?(:server),
               do:
                 say(
                   "Loopyard has stopped and this Mac is starting it afresh. Agents keep working."
@@ -270,6 +263,9 @@ defmodule Loopyard.Application do
       # For `loopyard server link`, run beside it without --port.
       Loopyard.write_private!(Loopyard.path("port"), Integer.to_string(port))
       Application.put_env(:loopyard, :runner_paths, CLI.runner_paths(opts))
+      # What turning start at login on writes for this server, from its
+      # machine's page, when it has no launchd agent yet: this start.
+      Application.put_env(:loopyard, :login_spec, (exe = CLI.exe()) && server_spec(exe, opts))
 
       # A proxy in front passes its own name on; plain http answers to it
       # too (`LoopyardWeb.Hosts`).
@@ -735,6 +731,23 @@ defmodule Loopyard.Application do
         "Agents on this machine may be started in #{listed}. Choose other folders with --path."
   end
 
+  # What starts this server at login (`server install`, or start at login
+  # turned on from its machine's page): its flags as given, with its home
+  # written in, so the agent does not depend on a default.
+  defp server_spec(exe, opts) do
+    flags =
+      opts
+      |> Keyword.put(:home, Loopyard.home())
+      |> Enum.flat_map(fn
+        {name, true} -> ["--#{name}"]
+        {name, value} -> ["--#{name}", to_string(value)]
+      end)
+
+    Login.spec(exe, flags, server_log())
+  end
+
+  defp server_log, do: Loopyard.path("server.log")
+
   # Under -noshell standard output is not in unicode mode, and a QR code's
   # blocks would be printed as escapes. Said once, then everything is text.
   defp say(text) do
@@ -752,10 +765,10 @@ defmodule Loopyard.Application do
   # first, or launchd would start it again, and it would ask nobody about
   # nothing. One started by hand beside a login item says how to stop that.
   defp gone(text, status \\ 1) do
-    launchd? = System.get_env("XPC_SERVICE_NAME") == Loopyard.Login.runner_label()
+    launchd? = System.get_env("XPC_SERVICE_NAME") == Login.label(:runner)
 
     text =
-      if !launchd? and Loopyard.Login.runner_installed?(),
+      if !launchd? and Login.installed?(:runner),
         do:
           text <>
             "\nIt is also set to start at login. To stop that: " <>
@@ -764,7 +777,7 @@ defmodule Loopyard.Application do
 
     # Said first: taking itself off launchd stops this process.
     if status == 0, do: say(text), else: IO.puts(:stderr, text)
-    if launchd?, do: Loopyard.Login.uninstall_runner()
+    if launchd?, do: Login.uninstall(:runner)
     System.halt(status)
   end
 
@@ -786,14 +799,6 @@ defmodule Loopyard.Application do
       do: [Loopyard.RunnerLink, Loopyard.LocalRunner],
       else: []
   end
-
-  defp link_flag({host, port}),
-    do: [
-      "--link",
-      if(String.contains?(host, ":"), do: "[#{host}]:#{port}", else: "#{host}:#{port}")
-    ]
-
-  defp link_flag(nil), do: []
 
   @impl true
   def config_change(changed, _new, removed) do

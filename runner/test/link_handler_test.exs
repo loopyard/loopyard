@@ -44,6 +44,8 @@ defmodule LoopyardRunner.Link.HandlerTest do
           {:relay_at, nil},
           {:refused, :needs_remote_access},
           {:removed, "Brad's Mac Studio"},
+          {:set_login, true},
+          {:set_login, false},
           {:tcp_data, 17, "bytes"},
           {:tcp_ack, 17},
           {:tcp_close, 17}
@@ -56,6 +58,8 @@ defmodule LoopyardRunner.Link.HandlerTest do
     long = fn n -> :binary.copy("a", n) end
 
     for message <- [
+          {:set_login, "yes"},
+          {:set_login, nil},
           {:start, long.(257), @spec_},
           {:start, "p1", Map.put(@spec_, :cmd, long.(4_097))},
           {:start, "p1", Map.put(@spec_, :args, List.duplicate("a", 10_001))},

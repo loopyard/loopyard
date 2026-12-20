@@ -54,6 +54,10 @@ defmodule Loopyard.Wire do
       relay (`"host:port"`), for the runner to fall back to when it cannot
       reach it directly; nil when it uses no relay. Said to a runner on
       another machine as it attaches, and again whenever it changes
+    * `{:set_login, on}` — an owner turned starting at login on (`true`) or
+      off on this machine's page: the runner enables or disables its
+      launchd agent (`LoopyardRunner.Login`), keeps running either way,
+      and answers with `login`
 
   Runner to mothership:
 
@@ -83,6 +87,10 @@ defmodule Loopyard.Wire do
       map. Said again after every `hello` until it is answered, so the same
       `ref` may come more than once
 
+    * `{:login, report}` — whether it starts at login now, as launchd says
+      it (a plain map, the same as the "login" fact in `hello`): the answer
+      to `set_login`
+
   Both ways, for a connection carried over the link (`LoopyardRunner.Tunnel`):
 
     * `{:tcp_data, conn, bytes}` — bytes that arrived on one end
@@ -97,7 +105,10 @@ defmodule Loopyard.Wire do
 
   The file messages were added the same way, and so were `propose`,
   `proposed`, `relay_at`, `refused` and `removed` (a runner from before
-  it is told nothing, and is let go as before). A runner that keeps files
+  it is told nothing, and is let go as before), and `set_login` and
+  `login`: a runner from before them says no "login" fact, and the server
+  sends it no `set_login` (its page says the setting comes with an update);
+  an older server never sends one, so a newer runner never answers. A runner that keeps files
   says where in its facts ("files"), and the mothership sends none to a
   runner that does not.
 

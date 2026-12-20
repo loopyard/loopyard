@@ -69,7 +69,8 @@ a link, and whoever has it open is turned away at once.
 It is not yet in daily use. Not done: the second account's own token (its
 sign-in was reached another way for the eval, see [Evals](#evals)), a real
 phone, a second machine (Linux included), a file that runs on machines other
-than this one, starting by itself at login. See
+than this one, a Mac that comes back by itself after a restart (the setting
+is built; no Mac has been restarted with it). See
 [Evals](#evals) and [Known gaps](#known-gaps) for exactly what was and was not
 shown.
 
@@ -202,6 +203,46 @@ started with no key at all stops the same way instead of being restarted
 by launchd for ever. Tether's own line for a refused dial is kept out of
 the runner's log (`LoopyardRunner.CLI.quiet_dials/0`): the link says it.
 
+**Start at login (2026-12-20).** Every machine's page, this server's own
+included, has one setting in This machine: Start at login, On or Off,
+tapped open to change it (an owner's). It shows what launchd on that Mac
+says, never a stored wish (`LoopyardRunner.Login.report/2`): the runner
+reads whether its launchd agent's file is there, whether launchd has it
+loaded (`launchctl print gui/<uid>/ai.loopyard2.runner`) and whether it is
+turned off (`launchctl print-disabled`), and how it was itself started
+(`XPC_SERVICE_NAME`), and says it as the "login" fact in every `hello`. For
+this server's own machine the server says it for its own agent
+(`ai.loopyard2.server`); the runner it starts says nothing. Off is
+`launchctl disable`: launchd keeps it across restarts, the file and its
+flags stay, and the process doing it keeps running until the Mac restarts
+or it is stopped (rewriting the file with RunAtLoad off means nothing until
+it is loaded again, which ends the process; removing the file loses the
+flags). On is `launchctl enable`, writing the file first when there is none,
+as `runner install` would from this start's flags; it is not loaded while a
+runner started by hand runs, since the copy launchd started would find the
+folder held and stop every ten seconds, so it starts at the next login.
+`server install` and `runner install` enable before they load, or launchd
+refuses an agent that was turned off. The change goes over the link as
+`{:set_login, on}`, and the runner answers `{:login, report}`; both were
+added without moving the version, and an older runner, which says no
+"login" fact, is sent nothing and shows "Needs an update".
+
+A per-user agent starts at login, not at power-on, so under the setting one
+line says what a restart does on that Mac: with automatic login on (`defaults
+read /Library/Preferences/com.apple.loginwindow autoLoginUser` is that
+user), "After a restart this Mac logs in and Loopyard comes back by itself";
+otherwise it waits at its login window and comes back when someone logs
+in, with where to turn automatic login on, or, with FileVault on (`fdesetup
+isactive`), that macOS does not allow automatic login with FileVault so
+someone must unlock it. A runner started in Terminal says "Started by hand
+in Terminal; it will not come back by itself". A server kept going by
+`loopyard-live` (a `launchctl submit` job, `ai.loopyard.local-<port>`, which
+launchd keeps alive but not past a restart or a logout) shows
+"loopyard-live" and is not changed from the page: a login item of its own
+would start a second copy. Nothing is in colour unless launchd refused a
+change. Only `LoopyardRunner.Login` touches launchd, through an injectable
+system (`LoopyardRunner.Login.Mac`; `Login.Fake` in tests).
+
 Add a machine shows its command as it opens: the owner's one live command
 for a new machine (`Machines.command/1`, the code kept owner-only under
 `machines/commands/<person>` while it can be shown), so a reload, a
@@ -247,6 +288,7 @@ each hello, so paying lets the next one in.
 | to runner | `unwelcome` | said to a runner from another version, with the version the mothership speaks, just before the link is closed |
 | to runner | `refused` | said to a runner that came through the relay while remote access is not paid for (`:needs_remote_access`), just before the link is closed |
 | to runner | `relay_at` | where the mothership is reached through the relay (`host:port`), or nil: said as a runner elsewhere attaches, and whenever it changes |
+| to runner | `set_login` | an owner turned start at login on or off on the machine's page: enable or disable the runner's launchd agent, and keep running |
 | to runner | `ack` / `resume` | "I have stored output up to line N" / "send again everything after line N" |
 | to runner | `port_ready` / `port_refused` | the answer to `port_opened`: the addresses Loopyard serves that port at, or why it will not |
 | to runner | `tcp_open` | someone connected to Loopyard's port for this process's port: dial it on this machine's loopback and carry it as connection N |
@@ -257,6 +299,7 @@ each hello, so paying lets the next one in.
 | to mothership | `taken` | "I have written input up to line N" |
 | to mothership | `gone` | the answer to anything about a process the runner does not have |
 | to mothership | `peeked` | the answer to `peek`: the file's last 32 kB as text, or nothing |
+| to mothership | `login` | the answer to `set_login`: whether it starts at login now, as launchd says it (the same map as the "login" fact in `hello`) |
 | to mothership | `vitals` | every ten seconds: each process tree's CPU and memory, and the machine's load, CPUs and memory |
 | to mothership | `ports` | every port its processes have registered, said once after every `hello` |
 | to mothership | `port_opened` / `port_closed` | a process registered a port it serves (with a name, and the pid and program name of what listens there if `lsof` can tell), or no longer does |
@@ -276,7 +319,9 @@ The port and connection messages were added without moving the version, as
 `unwelcome` was: a runner from before them never sends them, and drops what it
 does not know unread, so it keeps working and its agents simply have no ports.
 
-The file messages (`files`, `file`, `unfile`) were added the same way.
+The file messages (`files`, `file`, `unfile`) were added the same way, and so
+were `set_login` and `login`: the server sends `set_login` only to a runner
+whose hello said a "login" fact.
 
 The two sides must speak the same wire version (now 3). A runner from another
 build is turned away. The one the mothership starts on its own machine is
@@ -1819,13 +1864,18 @@ picture is the picture's.
   chosen when it is made). Tether does not tell a listener the address a
   connection came from, so "Direct, from …" is the address the runner says it
   has on the network it dials over.
-- **Starting at login is written but has not been switched on here.**
-  `loopyard server install` writes a launchd agent (`ai.loopyard2.server`;
-  Loopyard 1's service holds the name without the 2) that runs
-  `server start` now, at login and again if it ends, with the PATH of the
-  terminal it was installed from. Its text and the commands are tested; the
-  agent itself has not been loaded on this Mac yet, so what macOS shows for
-  it under Screen Recording is still unknown. macOS only.
+- **Start at login has not been tried on a real restart.** `server install`
+  and `runner install` write launchd agents (`ai.loopyard2.server`,
+  `ai.loopyard2.runner`; Loopyard 1's service holds the name without the 2),
+  and the machine page's setting disables and enables them. The commands and
+  files are tested against a stand-in for launchd; no agent has turned it off
+  and restarted a Mac. The owner's own server on :4040 is a `loopyard-live`
+  job (`launchctl submit`), which does not come back after a restart; the
+  page says so rather than writing a second agent. What macOS shows for these
+  agents under Screen Recording is still unknown. macOS only.
+- **Nothing comes back with nobody logged in.** The agents are per-user:
+  after a restart to the login window, nothing of Loopyard runs until
+  someone logs in. Automatic login closes that gap where FileVault is off.
 - **Ctrl-C is immediate.** For the server nothing is lost: records are written
   as they happen and the runner keeps the agents. A runner started by hand and
   stopped with Ctrl-C does not get to end its agents' process trees;
@@ -1837,9 +1887,10 @@ picture is the picture's.
 - **Signing in from the page has not been finished against Claude itself.**
   The address is read from the real command and a stand-in proves the rest;
   a whole real sign-in has yet to be watched to the end.
-- **The install line starts a runner; it does not keep one.** It runs in the
-  terminal it was started in and is not started again at login. Only this
-  Mac's own build is handed out unless others are put in `downloads/`.
+- **Only this Mac's own build is handed out** to joining machines unless
+  others are put in `downloads/`. (The install line keeps the runner going at
+  every login, `runner install`; `LOOPYARD_RUNNER_FOREGROUND=1` runs it in the
+  terminal instead.)
 - **Chimes need the rail**, so a phone has none. (Aural plays on a phone.)
 - **Aural has been measured, not heard.** Chrome played it (4.5 s of sound
   in 5 s), Apple's player played it muted (10.6 s in 12 s, and said it

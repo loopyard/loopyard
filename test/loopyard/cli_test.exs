@@ -104,7 +104,7 @@ defmodule Loopyard.CLITest do
 
   test "the launchd agent runs server start with its flags, kept alive, and escapes what it is given" do
     plist =
-      Loopyard.Login.plist(
+      LoopyardRunner.Login.plist(
         "/Users/a&b/bin/loopyard",
         ["--port", "4141"],
         "/usr/bin:/bin",

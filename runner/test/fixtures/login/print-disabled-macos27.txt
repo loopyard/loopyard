@@ -1,0 +1,6 @@
+	disabled services = {
+		"com.docker.helper" => enabled
+		"ai.loopyard2.runner" => disabled
+		"com.apple.ManagedClientAgent.enrollagent" => disabled
+		"ai.loopyard2.server" => enabled
+	}

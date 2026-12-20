@@ -538,6 +538,36 @@ defmodule Loopyard.Machines do
     do: GenServer.cast(__MODULE__, {:learned, id, fun})
 
   @doc """
+  Whether `id` starts at login, as launchd on it says now
+  (`LoopyardRunner.Login.report/2`): its "login" fact, until it says hello
+  again.
+  """
+  def login(id, report) when is_map(report), do: learned(id, &Map.put(&1, "login", report))
+
+  @doc """
+  Turn starting at login on or off for machine `id`, an owner's to do. This
+  server's own machine is this server's launchd agent, changed here; any
+  other is its runner's, asked over its link (`{:set_login, on}`), which
+  answers with what is true then (`login/2`). `:unavailable` for a runner
+  that does not say it can (one from before this was added) and
+  `:offline` for one not attached.
+  """
+  def set_login(@local, on) when is_boolean(on) do
+    login(
+      @local,
+      LoopyardRunner.Login.set(:server, on, Application.get_env(:loopyard, :login_spec))
+    )
+  end
+
+  def set_login(id, on) when is_boolean(on) do
+    cond do
+      not attached?(id) -> :offline
+      facts(id)["login"] == nil -> :unavailable
+      true -> send_to(id, {:set_login, on})
+    end
+  end
+
+  @doc """
   Let go of every runner linked `via` (`:relayed`): each meets the door
   again as it links back. For when remote access stops covering machines
   (`Loopyard.Remote.Shop`).
@@ -779,6 +809,19 @@ defmodule Loopyard.Machines do
 
   defp attach_now(id, pid, facts, procs, via, state) do
     facts = Loopyard.LocalRunner.with_bridge(id, facts, Loopyard.CLI.exe())
+
+    # This machine starts at login as this server does, not as the runner
+    # it started: the server says it, from launchd.
+    facts =
+      if id == @local,
+        do:
+          Map.put(
+            facts,
+            "login",
+            LoopyardRunner.Login.report(:server, Application.get_env(:loopyard, :login_spec))
+          ),
+        else: facts
+
     # A second runner for the same machine replaces the first.
     with %{pid: old} when old != pid <- live(id), do: send(old, :close)
 

@@ -26,8 +26,12 @@ defmodule LoopyardRunner.CLITest do
     assert said =~ "carries on by itself"
     assert String.ends_with?(pin, Loopyard.Pin.tail(pin) <> "=")
 
-    assert CLI.allowed_words("Mac mini", "studio") =~ "Allowed. Mac mini is now a machine of studio."
-    assert CLI.allowed_words("Mac mini", "studio") =~ "Next: press Start an agent on Mac mini, where you allowed it."
+    assert CLI.allowed_words("Mac mini", "studio") =~
+             "Allowed. Mac mini is now a machine of studio."
+
+    assert CLI.allowed_words("Mac mini", "studio") =~
+             "Next: press Start an agent on Mac mini, where you allowed it."
+
     assert CLI.refused_words("studio") =~ "Not allowed. Nothing was added to studio"
     assert CLI.expired_words("studio") =~ "open studio's Add a machine page for a new command"
   end
@@ -247,5 +251,17 @@ defmodule LoopyardRunner.CLITest do
     assert {:ok, ^key} = LoopyardRunner.MachineKey.read()
     assert LoopyardRunner.MachineKey.ensure() == key
     assert {:ok, _} = Loopyard.Pin.parse(LoopyardRunner.MachineKey.pin(key))
+  end
+
+  test "start at login keeps what this start was told, without the spent code" do
+    {:ok, opts} =
+      CLI.parse(
+        ~w(--url https://s.local:4040 --key sha256//#{String.duplicate("A", 43)}= --link [fd00::1]:4042 --join abc --name Studio --path /tmp)
+      )
+
+    flags = CLI.install_flags(opts, opts[:key])
+    refute "--join" in flags
+    assert ["--url", "https://s.local:4040", "--name", "Studio", "--home", _home | rest] = flags
+    assert ["--key", "sha256//" <> _, "--link", "[fd00::1]:4042", "--path", _tmp] = rest
   end
 end
