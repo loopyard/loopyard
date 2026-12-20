@@ -43,9 +43,6 @@ defmodule Loopyard.Fleet do
     * `other_usage` — this week's usage that no longer has an account row
     * `previous_week` — totals for the seven days before those, or nil
       until the record goes back at least two weeks
-    * `advice` — whether another account is needed: `:none`, `:first`,
-      `{:all_out, resets_at}`, `:all_low` or `{:stranded, [row], row}` (agents
-      sitting on accounts that are out, and an account with room)
   """
   def snapshot(now \\ nil) do
     machines = Machines.list()
@@ -72,8 +69,7 @@ defmodule Loopyard.Fleet do
       spent: totals(turns, now),
       trend: trend(turns, now),
       previous_week: previous_week(turns, now),
-      other_usage: other_usage(other, now),
-      advice: advice(accounts)
+      other_usage: other_usage(other, now)
     }
   end
 
@@ -250,30 +246,6 @@ defmodule Loopyard.Fleet do
 
   defp disk_of(vitals),
     do: %{disk_total_kb: vitals["disk_total_kb"], disk_free_kb: vitals["disk_free_kb"]}
-
-  @doc """
-  Whether another account is needed, from the accounts' rows: `:first` when
-  there is none, `{:all_out, resets_at}` when every one is at its limit,
-  `:all_low` when none has room to spare, `{:stranded, rows, to}` when agents
-  sit on accounts that are out while `to` has room, otherwise `:none`.
-  """
-  def advice([]), do: :first
-
-  def advice(accounts) do
-    {out, usable} = Enum.split_with(accounts, &(&1.state == :out))
-    roomy = Enum.reject(usable, &(&1.state == :low))
-    stranded = Enum.filter(out, &(&1.agents > 0))
-
-    cond do
-      usable == [] -> {:all_out, out |> Enum.map(&resets/1) |> Enum.min()}
-      roomy == [] -> :all_low
-      stranded != [] -> {:stranded, stranded, hd(roomy)}
-      true -> :none
-    end
-  end
-
-  defp resets(%{account: %{limits: %{"resetsAt" => at}}}) when is_integer(at), do: at
-  defp resets(_), do: nil
 
   @doc "The seven 24-hour periods ending now, oldest first, including quiet days."
   def trend(turns, now) do

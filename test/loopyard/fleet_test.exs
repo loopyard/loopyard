@@ -109,41 +109,6 @@ defmodule Loopyard.FleetTest do
     assert %{health: :offline, proc: nil} = row(Fleet.snapshot(), agent)
   end
 
-  describe "whether another account is needed" do
-    defp account(name, state, agents \\ 0, resets_at \\ nil),
-      do: %{
-        account: %Loopyard.Account{id: name, name: name, limits: %{"resetsAt" => resets_at}},
-        state: state,
-        agents: agents
-      }
-
-    test "the first account is always needed" do
-      assert Fleet.advice([]) == :first
-    end
-
-    test "nothing is said while an account has room" do
-      assert Fleet.advice([account("a", :low), account("b", :ok)]) == :none
-      assert Fleet.advice([account("a", :unknown)]) == :none
-      # An account that is out with nobody on it is nobody's problem.
-      assert Fleet.advice([account("a", :out), account("b", :ok)]) == :none
-    end
-
-    test "every account at its limit: add one, or wait for the first to reset" do
-      rows = [account("a", :out, 2, 2_000), account("b", :out, 0, 1_000)]
-      assert Fleet.advice(rows) == {:all_out, 1_000}
-    end
-
-    test "every usable account running low: add one before agents stop" do
-      assert Fleet.advice([account("a", :low), account("b", :out)]) == :all_low
-    end
-
-    test "agents on an account that is out are pointed at one with room" do
-      out = account("a", :out, 2)
-      roomy = account("b", :ok)
-      assert Fleet.advice([out, account("c", :low), roomy]) == {:stranded, [out], roomy}
-    end
-  end
-
   test "the last day hour by hour: each turn in its hour, oldest first, nothing older" do
     now = 100 * 3_600_000
     hour = 3_600_000

@@ -617,7 +617,6 @@ defmodule LoopyardWeb.AgentsLive do
         />
         <.home_grow :if={@accounts != []} />
       </div>
-      <.fleet_advice :if={@fleet && @agents != []} id="home-advice" fleet={@fleet} />
     </.shell>
     """
   end

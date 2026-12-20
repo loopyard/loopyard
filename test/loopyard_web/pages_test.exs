@@ -2848,31 +2848,38 @@ defmodule LoopyardWeb.PagesTest do
     refute html =~ "Running as"
   end
 
-  test "when another account is needed Home says so; Fleet keeps to its figures", %{conn: conn} do
-    for account <- Accounts.list() do
-      Accounts.observe(account.id, %{
-        "status" => "rejected",
-        "resetsAt" => System.system_time(:second) + 7_000
-      })
-    end
+  test "account limits stay in Inference without a recommendation below Home's cards",
+       %{conn: conn} = ctx do
+    agent(ctx)
 
-    # Fleet is figures and rows to compare, with no sentence of advice
-    # under them; the advice is Home's (`fleet_advice`, shown with agents).
+    limit = %{
+      "status" => "rejected",
+      "resetsAt" => System.system_time(:second) + 7_000,
+      "unifiedWindows" => %{"seven_day" => %{"utilization" => 1.0}}
+    }
+
+    Accounts.observe(ctx.a.id, limit)
+    {:ok, home, _html} = live(conn, "/home")
+    assert has_element?(home, ~s|#card-inference[href="/inference"]|)
+    assert has_element?(home, ~s|#home-grow a[href="/devices/new"]|, "Add a device")
+    refute has_element?(home, "#home-advice")
+    refute render(home) =~ "move them from each agent"
+
+    {:ok, accounts, _html} = live(conn, "/inference")
+    assert has_element?(accounts, "#account-#{ctx.a.id} summary", "At its weekly limit")
+
+    Accounts.observe(ctx.b.id, limit)
+    {:ok, home, _html} = live(conn, "/")
+    refute has_element?(home, "#home-advice")
+    refute render(home) =~ "Every account is at its limit"
+  end
+
+  test "Fleet keeps to its figures and agent rows", %{conn: conn} do
     {:ok, fleet, _html} = live(conn, "/activity")
     refute has_element?(fleet, "#fleet-advice")
     assert has_element?(fleet, "#agents-day")
     refute has_element?(fleet, "#fleet-accounts")
     refute has_element?(fleet, "#fleet-machines")
-
-    advice =
-      render_component(&LoopyardWeb.UI.Display.fleet_advice/1,
-        id: "home-advice",
-        fleet: Loopyard.Fleet.snapshot()
-      )
-
-    assert advice =~ "Every account is at its limit."
-    assert advice =~ "The first one resets in 2 hours."
-    assert advice =~ ~s(href="/inference")
   end
 
   test "a token typed into a form is never written to a log" do
