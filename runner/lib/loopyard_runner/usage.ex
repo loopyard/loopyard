@@ -200,7 +200,10 @@ defmodule LoopyardRunner.Usage do
 
   defp cpu(_pids, _now, nil), do: nil
 
-  defp cpu(pids, {at, table}, {was_at, was}) when at > was_at do
+  # A timed-out ps returns an empty table. It cannot establish a baseline.
+  # The next sample would charge every process's lifetime to one interval.
+  defp cpu(pids, {at, table}, {was_at, was})
+       when at > was_at and map_size(table) > 0 and map_size(was) > 0 do
     used =
       Enum.reduce(pids, 0.0, fn pid, sum ->
         {_ppid, _rss, secs} = table[pid]

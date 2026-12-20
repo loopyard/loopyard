@@ -236,6 +236,27 @@ defmodule LoopyardRunner.PortsTest do
     assert text(reply) == "- Email (Boringware): ready."
   end
 
+  test "a health timeout ends the scan itself and discards partial measurements", ctx do
+    command = Path.join(ctx.dir, "slow-scan")
+    pidfile = Path.join(ctx.dir, "scan.pid")
+
+    File.write!(command, """
+    #!/bin/sh
+    echo $$ > "#{pidfile}"
+    printf '1024\\t./partial\\n'
+    exec /bin/sleep 30
+    """)
+
+    File.chmod!(command, 0o700)
+    assert MCP.Footprint.read(command, 1_000) =~ "too large to measure quickly"
+    pid = File.read!(pidfile) |> String.trim()
+
+    assert wait_for(fn ->
+             {_, status} = System.cmd("kill", ["-0", pid], stderr_to_stdout: true)
+             status != 0
+           end)
+  end
+
   test "health is the fleet's figures from the mothership, and this folder's size from here" do
     ask = fn
       {:propose, %{"kind" => "health"}} ->

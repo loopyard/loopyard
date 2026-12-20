@@ -115,6 +115,15 @@ defmodule Loopyard.VitalsTest do
     assert Vitals.agent(ctx.b) == nil
   end
 
+  test "impossible CPU readings stay out of machine and agent history", ctx do
+    record(ctx.m, report([proc(ctx.a, %{"tree_cpu" => 16_000})], %{"cpu" => 11_494_220}), 0)
+    assert %{cpu: nil, history: [%{cpu: nil}], headroom: %{cpus: 8.0}} = Vitals.machine(ctx.m)
+    assert %{cpu: nil, history: [%{cpu: nil}]} = Vitals.agent(ctx.a)
+    record(ctx.m, report([proc(ctx.a, %{"tree_cpu" => 400})], %{"cpu" => 1000}), 1)
+    assert Vitals.machine(ctx.m).cpu == 1000.0
+    assert Vitals.agent(ctx.a).cpu == 400.0
+  end
+
   test "an older runner's report: no CPU measure, no cpus, no available memory", ctx do
     old = %{
       "load" => [3.0],

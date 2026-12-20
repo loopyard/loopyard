@@ -96,6 +96,21 @@ defmodule LoopyardRunner.UsageTest do
       assert Usage.machine_cpu(@before, nil) == nil
     end
 
+    test "an empty process sample neither reports idle nor charges lifetimes on recovery" do
+      missing = {5_000, %{}}
+      restored = {10_000, elem(@before, 1)}
+      later = {15_000, Map.put(elem(@before, 1), 10, {1, 1000, 12.5})}
+
+      assert Usage.machine_cpu(missing, @before) == nil
+      assert Usage.machine_cpu(restored, missing) == nil
+
+      assert %{10 => %{"tree_cpu" => nil, "tree_rss_kb" => 6000}} =
+               Usage.trees([10], restored, missing)
+
+      assert Usage.machine_cpu(later, restored) == 50.0
+      assert %{10 => %{"tree_cpu" => 50.0}} = Usage.trees([10], later, restored)
+    end
+
     test "a pid used again counts the new process's time alone" do
       now = {10_000, %{10 => {1, 1000, 2.0}}}
       assert %{10 => %{"tree_cpu" => 20.0}} = Usage.trees([10], now, @before)
