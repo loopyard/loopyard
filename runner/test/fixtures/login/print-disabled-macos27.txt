@@ -2,5 +2,5 @@
 		"com.docker.helper" => enabled
 		"ai.loopyard2.runner" => disabled
 		"com.apple.ManagedClientAgent.enrollagent" => disabled
-		"ai.loopyard2.server" => enabled
+		"ai.loopyard.local-4040" => enabled
 	}

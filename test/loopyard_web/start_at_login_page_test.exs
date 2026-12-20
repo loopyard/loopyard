@@ -64,7 +64,12 @@ defmodule LoopyardWeb.StartAtLoginPageTest do
     attach(ctx, %{"service" => "none", "self" => "hand", "installable" => true})
     view = page(ctx.conn, ctx)
     assert row(view) =~ "Off"
-    assert line(view) == "Started by hand in Terminal; it will not come back by itself."
+
+    assert line(view) ==
+             "Started by hand in Terminal; it will not come back after this Mac restarts."
+
+    # Not coming back after a restart is the exception, and says so in colour.
+    assert view |> element("#start-at-login-line") |> render() =~ "text-brand-amber"
 
     attach(ctx, %{@on | "service" => "waiting", "self" => "hand"})
     view = page(ctx.conn, ctx)
@@ -116,26 +121,124 @@ defmodule LoopyardWeb.StartAtLoginPageTest do
     refute_receive {:send, {:set_login, _}}, 100
   end
 
-  test "this server's own machine, kept by loopyard-live, says so and offers nothing", ctx do
+  defp local(ctx, opts) do
+    port = Application.get_env(:loopyard, :port)
+    label = "ai.loopyard.local-#{port}"
+    dir = Path.join(System.tmp_dir!(), "login-page-#{System.unique_integer([:positive])}")
     Fake.stop()
 
     {:ok, _} =
       Fake.start(
-        dir: Path.join(System.tmp_dir!(), "login-page-#{System.unique_integer([:positive])}"),
-        env: %{"USER" => "ana", "XPC_SERVICE_NAME" => "ai.loopyard.local-4040"},
-        submitted: MapSet.new(["ai.loopyard.local-4040"])
+        # Started from Terminal, XPC_SERVICE_NAME names no launchd job.
+        [
+          dir: dir,
+          env:
+            if(opts[:hand],
+              do: %{"USER" => "ana"},
+              else: %{"USER" => "ana", "XPC_SERVICE_NAME" => label}
+            )
+        ] ++
+          Keyword.take(opts, [:submitted, :loaded, :disabled])
       )
 
-    on_exit(&Fake.stop/0)
+    if file = opts[:file] do
+      File.mkdir_p!(dir)
+      File.write!(Path.join(dir, label <> ".plist"), file)
+    end
+
+    if Keyword.get(opts, :packed, true) do
+      Application.put_env(
+        :loopyard,
+        :login_spec,
+        Loopyard.CLI.login_spec("/Users/ana/.local/bin/loopyard", [lan: true], port)
+      )
+    end
+
+    on_exit(fn ->
+      Fake.stop()
+      Application.delete_env(:loopyard, :login_spec)
+      File.rm_rf!(dir)
+    end)
+
     Machines.local()
     :ok = Machines.attach("local", self(), %{}, [], :local)
     {:ok, view, _html} = live(ctx.conn, "/machines/local")
-    assert row(view) =~ "loopyard-live"
-    assert line(view) =~ "starts it again if it ends, but not after this Mac restarts"
-    view |> element("#setting-login-page") |> render_click()
-    refute has_element?(view, "#login-change")
+    {view, label, dir}
+  end
+
+  test "this server, kept by loopyard-live: will not come back, in colour, and adds itself",
+       ctx do
+    port = Application.get_env(:loopyard, :port)
+
+    {view, label, dir} =
+      local(ctx, submitted: MapSet.new(["ai.loopyard.local-#{port}"]))
+
+    assert row(view) =~ "Off"
+    assert line(view) =~ "Started by loopyard-live"
+    assert line(view) =~ "it will not come back after this Mac restarts"
+    assert view |> element("#start-at-login-line") |> render() =~ "text-brand-amber"
     # This machine is not renamed, set up again or removed here.
     refute has_element?(view, "#rename-machine")
+
+    view |> element("#setting-login-page") |> render_click()
+    assert render(view) =~ "its next deploy hands it over"
+    view |> element("#login-change", "Turn on") |> render_click()
+
+    # Written and turned on, never loaded: loopyard-live's job keeps serving.
+    assert File.read!(Path.join(dir, label <> ".plist")) =~ "<string>--lan</string>"
+    for [_, verb | _] <- Fake.calls(), do: refute(verb in ["bootout", "bootstrap", "remove"])
+
+    {:ok, view, _html} = live(ctx.conn, "/machines/local")
+    assert row(view) =~ "On"
+    assert line(view) =~ "It starts at the next login; until then loopyard-live keeps it running"
+    refute view |> element("#start-at-login-line") |> render() =~ "text-brand-amber"
+  end
+
+  test "this server, started by hand: the same offer, kept in Terminal until the next login",
+       ctx do
+    {view, label, dir} = local(ctx, hand: true)
+
+    assert line(view) ==
+             "Started by hand in Terminal; it will not come back after this Mac restarts."
+
+    view |> element("#setting-login-page") |> render_click()
+    view |> element("#login-change", "Turn on") |> render_click()
+    assert File.exists?(Path.join(dir, label <> ".plist"))
+    {:ok, view, _html} = live(ctx.conn, "/machines/local")
+    assert line(view) =~ "until then it runs in Terminal"
+  end
+
+  test "this server, from a checkout: a development server, nothing to press", ctx do
+    {view, _label, _dir} = local(ctx, packed: false)
+
+    assert line(view) ==
+             "This is a development server; start at login is for an installed Loopyard."
+
+    view |> element("#setting-login-page") |> render_click()
+    refute has_element?(view, "#login-change")
+  end
+
+  test "this server, kept by its own agent: on, calm, and off from the page", ctx do
+    label = "ai.loopyard.local-#{Application.get_env(:loopyard, :port)}"
+    {view, ^label, _dir} = local(ctx, loaded: MapSet.new([label]), file: "<plist/>")
+    assert row(view) =~ "On"
+    refute render(view) =~ "text-brand-amber"
+    view |> element("#setting-login-page") |> render_click()
+    view |> element("#login-change", "Turn off") |> render_click()
+    assert ["/bin/launchctl", "disable", "gui/501/" <> label] in Fake.calls()
+    for [_, verb | _] <- Fake.calls(), do: refute(verb in ["bootout", "remove"])
+  end
+
+  test "this server's row is an owner's to change", ctx do
+    port = Application.get_env(:loopyard, :port)
+    {_view, label, dir} = local(ctx, submitted: MapSet.new(["ai.loopyard.local-#{port}"]))
+    member = Loopyard.TestSession.conn(build_conn(), "Ana", "member")
+    {:ok, view, _html} = live(member, "/machines/local")
+    view |> element("#setting-login-page") |> render_click()
+    assert render(view) =~ "Only an owner changes this."
+    refute has_element?(view, "#login-change")
+    render_hook(view, "login", %{"id" => "local", "on" => "true"})
+    refute File.exists?(Path.join(dir, label <> ".plist"))
   end
 
   test "no long dashes in what the setting says" do
@@ -149,9 +252,12 @@ defmodule LoopyardWeb.StartAtLoginPageTest do
           %{"service" => "none", "self" => "hand", "installable" => true},
           %{"service" => "none", "self" => "hand", "installable" => false},
           %{"service" => "none", "self" => "submitted", "manager" => "ai.loopyard.local-4040"},
+          %{"service" => "waiting", "self" => "submitted", "manager" => "ai.loopyard.local-4040"},
+          %{"service" => "none", "self" => "other", "manager" => "com.example.keeper"},
           %{"service" => "unsupported"}
         ],
-        words = LoopyardWeb.MachinesLive.at_login(report),
+        server? <- [false, true],
+        words = LoopyardWeb.MachinesLive.at_login(report, server?),
         text <- [words.value, words.line, words.detail],
         is_binary(text),
         do: refute(text =~ "—", text)

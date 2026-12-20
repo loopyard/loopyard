@@ -555,7 +555,7 @@ defmodule Loopyard.Machines do
   def set_login(@local, on) when is_boolean(on) do
     login(
       @local,
-      LoopyardRunner.Login.set(:server, on, Application.get_env(:loopyard, :login_spec))
+      LoopyardRunner.Login.set(server_login(), on, Application.get_env(:loopyard, :login_spec))
     )
   end
 
@@ -566,6 +566,9 @@ defmodule Loopyard.Machines do
       true -> send_to(id, {:set_login, on})
     end
   end
+
+  # This server, as launchd knows it: by the port it serves on.
+  defp server_login, do: {:server, Application.get_env(:loopyard, :port) || 4040}
 
   @doc """
   Let go of every runner linked `via` (`:relayed`): each meets the door
@@ -818,7 +821,10 @@ defmodule Loopyard.Machines do
           Map.put(
             facts,
             "login",
-            LoopyardRunner.Login.report(:server, Application.get_env(:loopyard, :login_spec))
+            LoopyardRunner.Login.report(
+              server_login(),
+              Application.get_env(:loopyard, :login_spec)
+            )
           ),
         else: facts
 

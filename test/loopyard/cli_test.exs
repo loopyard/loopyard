@@ -96,10 +96,15 @@ defmodule Loopyard.CLITest do
     assert :runner_uninstall = CLI.parse(~w(runner uninstall))
   end
 
-  test "server install takes the flags of server start; uninstall takes none" do
+  test "server install takes the flags of server start; uninstall says which server" do
     assert CLI.parse(~w(server install --port 4141)) == {:install, [port: 4141]}
     assert {:error, _} = CLI.parse(~w(server install --agents))
-    assert CLI.parse(~w(server uninstall)) == :uninstall
+    assert CLI.parse(~w(server uninstall)) == {:uninstall, []}
+
+    assert CLI.parse(~w(server uninstall --port 4050 --home /tmp/y)) ==
+             {:uninstall, [port: 4050, home: "/tmp/y"]}
+
+    assert {:error, _} = CLI.parse(~w(server uninstall --lan))
   end
 
   test "the launchd agent runs server start with its flags, kept alive, and escapes what it is given" do
@@ -108,7 +113,8 @@ defmodule Loopyard.CLITest do
         "/Users/a&b/bin/loopyard",
         ["--port", "4141"],
         "/usr/bin:/bin",
-        "/tmp/l.log"
+        "/tmp/l.log",
+        "ai.loopyard.local-4141"
       )
 
     assert plist =~

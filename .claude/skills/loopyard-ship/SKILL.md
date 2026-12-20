@@ -48,6 +48,14 @@ bin/live rollback        # the build before this one, back on :4040
 - `deploy` keeps every build in `~/.loopyard-releases/` (the last eight),
   starts the new one, and waits for it to answer. If it does not, the build
   before it is put back by itself and the command fails saying so.
+- What keeps :4040 going: its login item `ai.loopyard.local-4040` once the
+  owner turned Start at login on on its machine page (then `bin/live` stops
+  and starts it with `launchctl bootout` and `bootstrap`, and it comes back
+  after a restart); until then the job `bin/live` submitted under the same
+  name, which does not survive a restart. The first deploy after Turn on
+  moves it from that job to the login item. `bin/live status` says which,
+  and where the log is (`~/.loopyard2/server.log` under the login item,
+  `/tmp/loopyard-4040.log` otherwise). Only the owner turns it on.
 - A build can start and still be wrong (a page that crashes, sign-in that
   loops). After a deploy, load the page you changed on the demo, not :4040,
   and tell the owner the way back: `loopyard-live rollback`, from any
@@ -59,7 +67,8 @@ bin/live rollback        # the build before this one, back on :4040
   is deployed.
 - `main` is always what is deployed (there is no stable branch). The
   safety is the kept builds, not a second server.
-- The relay's name for it is in the log: `grep relay: /tmp/loopyard-4040.log`.
+- The relay's name for it is in the log (`bin/live status` says which file):
+  `grep relay: /tmp/loopyard-4040.log` or `~/.loopyard2/server.log`.
   The runner: `tail -1 ~/.loopyard2/runner.log` says attached.
 
 - Tell the other sessions when main moves (`ListAgents`, `SendMessage`): a
@@ -84,7 +93,10 @@ bin/live rollback        # the build before this one, back on :4040
 - Never deploy another session's work in progress: package only from your own
   worktree, and look at `git status` first.
 - Never sign in on :4040 for a test. Use the demo server.
-- Never install a LaunchAgent (`server install`) on this machine.
+- Never install a LaunchAgent on this machine (`server install`, or Turn on
+  under Start at login on a page of a server here), and never run `bin/live`
+  deploy or rollback for a test: its launchctl calls are tested with a
+  stand-in (`test/loopyard/bin_live_test.exs`).
 
 ## The demo server on :4143 (for tests and screenshots)
 

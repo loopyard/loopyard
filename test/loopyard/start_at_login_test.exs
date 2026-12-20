@@ -90,20 +90,37 @@ defmodule Loopyard.StartAtLoginTest do
     end
   end
 
-  test "this server's own machine is this server's launchd agent" do
+  test "this server's own machine is this server's launchd agent, named for its port" do
+    port = Application.get_env(:loopyard, :port)
+    label = "ai.loopyard.local-#{port}"
+
     Fake.set(
-      env: %{"USER" => "ana", "XPC_SERVICE_NAME" => "ai.loopyard.local-4040"},
-      submitted: MapSet.new(["ai.loopyard.local-4040"])
+      env: %{"USER" => "ana", "XPC_SERVICE_NAME" => label},
+      submitted: MapSet.new([label])
     )
 
     Machines.local()
     :ok = Machines.attach("local", self(), %{}, [], :local)
     eventually(fn -> is_map(login("local")) end, "the server saying it")
-    assert %{"self" => "submitted", "manager" => "ai.loopyard.local-4040"} = login("local")
+    assert %{"self" => "submitted", "manager" => ^label} = login("local")
 
-    # Kept by loopyard-live: not changed here, and no second agent written.
+    # A checkout (these tests) has no packed program to write in.
     Machines.set_login("local", true)
     eventually(fn -> is_binary(login("local")["error"]) end, "the refusal")
-    refute File.exists?(Path.join(Fake.get(:dir), "ai.loopyard2.server.plist"))
+    assert login("local")["error"] =~ "development server"
+    refute File.exists?(Path.join(Fake.get(:dir), label <> ".plist"))
+
+    # Packed and kept by loopyard-live: the agent is written, not loaded.
+    Application.put_env(
+      :loopyard,
+      :login_spec,
+      Loopyard.CLI.login_spec("/Users/ana/.local/bin/loopyard", [lan: true], port)
+    )
+
+    on_exit(fn -> Application.delete_env(:loopyard, :login_spec) end)
+    Machines.set_login("local", true)
+    eventually(fn -> login("local")["service"] == "waiting" end, "the agent written")
+    assert File.exists?(Path.join(Fake.get(:dir), label <> ".plist"))
+    for [_, verb | _] <- Fake.calls(), do: refute(verb in ["bootout", "bootstrap", "remove"])
   end
 end

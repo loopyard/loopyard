@@ -211,8 +211,9 @@ reads whether its launchd agent's file is there, whether launchd has it
 loaded (`launchctl print gui/<uid>/ai.loopyard2.runner`) and whether it is
 turned off (`launchctl print-disabled`), and how it was itself started
 (`XPC_SERVICE_NAME`), and says it as the "login" fact in every `hello`. For
-this server's own machine the server says it for its own agent
-(`ai.loopyard2.server`); the runner it starts says nothing. Off is
+this server's own machine the server says it for its own agent, named for
+its port (`ai.loopyard.local-<port>`, so :4040 and :4050 on one Mac have
+two); the runner it starts says nothing. Off is
 `launchctl disable`: launchd keeps it across restarts, the file and its
 flags stay, and the process doing it keeps running until the Mac restarts
 or it is stopped (rewriting the file with RunAtLoad off means nothing until
@@ -234,14 +235,43 @@ user), "After a restart this Mac logs in and Loopyard comes back by itself";
 otherwise it waits at its login window and comes back when someone logs
 in, with where to turn automatic login on, or, with FileVault on (`fdesetup
 isactive`), that macOS does not allow automatic login with FileVault so
-someone must unlock it. A runner started in Terminal says "Started by hand
-in Terminal; it will not come back by itself". A server kept going by
-`loopyard-live` (a `launchctl submit` job, `ai.loopyard.local-<port>`, which
-launchd keeps alive but not past a restart or a logout) shows
-"loopyard-live" and is not changed from the page: a login item of its own
-would start a second copy. Nothing is in colour unless launchd refused a
-change. Only `LoopyardRunner.Login` touches launchd, through an injectable
-system (`LoopyardRunner.Login.Mac`; `Login.Fake` in tests).
+someone must unlock it. A runner or server started in Terminal says
+"Started by hand in Terminal; it will not come back after this Mac
+restarts", in the warning colour with Turn on under it: not coming back is
+the exception. Nothing else is in colour unless launchd refused a change.
+Only `LoopyardRunner.Login` touches launchd, through an injectable system
+(`LoopyardRunner.Login.Mac`; `Login.Fake` in tests).
+
+**The server adds itself (2026-12-20).** Turn on works for the server
+however it was started, and writes what `server install` writes: one
+description of a server, `Loopyard.CLI.login_spec/3`. The program is the
+packed file it was started as (`LOOPYARD_EXE`: `~/.local/bin/loopyard`
+under `loopyard-live`, which deploys over that very file; a file started by
+hand, its own path), then `server start --port <port>`, the flags it was
+given (`--lan`, `--bind`, `--path`, `--ports`, `--url`, `--relay`,
+`--relay-name`, `--relay-key`), and `--home <home>`; PATH as it was
+started, without the unpacked build's own folders; the log
+`<home>/server.log`. Relay settings come from those flags or from the
+Remote access page's choice kept in the home, never from the environment.
+A development server (no packed program) says "This is a development
+server; start at login is for an installed Loopyard" and offers nothing.
+Started by hand, the server also says in Terminal that it will not come
+back after a restart, and where to turn it on; it is never turned on for
+the person.
+
+No double start, by construction: the agent's name is the one `loopyard-live`
+gives the job it submits (`ai.loopyard.local-<port>`), and launchd keeps one
+job to a name, so the two can never both be loaded. Turn on never loads the
+agent while the server runs (it would find the port and its folder held);
+it is loaded at the next login, or at `loopyard-live`'s next deploy, which
+removes its submitted job and bootstraps the agent (`bin/live`'s header
+says which verbs, and why). `server install` takes whatever launchd keeps
+under the name off first (`bootout` for the agent, `remove` for a submitted
+job), stops one started by hand, and loads the agent; after the page, or
+twice, it ends the same. `runner install` stops a runner started by hand
+the same way. `server uninstall [--port N]` removes the agent and leaves a
+submitted job running. A server kept by a launchd job of another name is
+still that job's, and is not changed from the page.
 
 Add a machine shows its command as it opens: the owner's one live command
 for a new machine (`Machines.command/1`, the code kept owner-only under
@@ -1865,14 +1895,14 @@ picture is the picture's.
   connection came from, so "Direct, from …" is the address the runner says it
   has on the network it dials over.
 - **Start at login has not been tried on a real restart.** `server install`
-  and `runner install` write launchd agents (`ai.loopyard2.server`,
-  `ai.loopyard2.runner`; Loopyard 1's service holds the name without the 2),
-  and the machine page's setting disables and enables them. The commands and
-  files are tested against a stand-in for launchd; no agent has turned it off
-  and restarted a Mac. The owner's own server on :4040 is a `loopyard-live`
-  job (`launchctl submit`), which does not come back after a restart; the
-  page says so rather than writing a second agent. What macOS shows for these
-  agents under Screen Recording is still unknown. macOS only.
+  and `runner install` write launchd agents (`ai.loopyard.local-<port>`,
+  `ai.loopyard2.runner`; Loopyard 1 used `ai.loopyard.server` and
+  `ai.loopyard.runner`), and the machine page's setting writes, disables and
+  enables them. The commands, the files and `bin/live`'s launchctl calls are
+  tested against stand-ins for launchd; no agent has restarted a Mac, and
+  the first deploy of :4040 through its agent (`bootout`, `bootstrap`) has
+  not run on a real launchd. What macOS shows for these agents under Screen
+  Recording is still unknown. macOS only.
 - **Nothing comes back with nobody logged in.** The agents are per-user:
   after a restart to the login window, nothing of Loopyard runs until
   someone logs in. Automatic login closes that gap where FileVault is off.
@@ -2028,7 +2058,7 @@ agent, send it a message.
 | `loopyard server start` | run it here. `--port 4040`; `--home ~/.loopyard2` (accounts, tokens, machines, every agent's record); `--bind ADDRESS` to let other devices in; `--url URL` the address people open it at when a proxy in front speaks https for it (the live connection is taken only from pages of that address); `--ports 4100-4199` where agents' dev servers get a port of Loopyard's own |
 | `loopyard server stop` | stop it. Agents keep working and are there when it starts again; `--agents` stops them too |
 | `loopyard server install` | keep it running on this Mac: now, at every login, and again if it ends. Takes the flags of `server start`. After that `server stop` starts it afresh, which is how a new file is taken up; its log is `~/.loopyard2/server.log` |
-| `loopyard server uninstall` | stop it and no longer start it at login |
+| `loopyard server uninstall` | stop it and no longer start it at login. `--port N` for a server other than the one in `--home` |
 | `loopyard server password` | set or change the password every page asks for. Needed before `--bind` |
 | `loopyard runner start --url URL --key KEY --link HOST:PORT --relay HOST:PORT --name NAME` | let a server on another machine run agents on this one; the command from Add a machine gives every flag. `--url` is https (plain http only for this machine's own loopback); `--key` is the server's key, kept after the first start, and a different one is refused. `--link` is the server's machine link and `--relay` its address at the relay (kept, and kept current by the server); the runner prefers the first. The first start joins with `--join CODE` and makes this machine's key |
 

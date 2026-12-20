@@ -6,11 +6,25 @@
 #
 #   bin/live deploy [FILE]   put FILE (default dist/loopyard-macos-arm64) on :4040
 #   bin/live rollback        put the build before this one back
-#   bin/live status          what is running, and the builds kept
+#   bin/live status          what is running, what keeps it, and the builds kept
 #
 # A deploy also installs this script as ~/.local/bin/loopyard-live, so
 # `loopyard-live rollback` works from any terminal, whatever state the
 # repository or Loopyard itself is in.
+#
+# What keeps the server going, decided once below:
+#   agent      its login item, ~/Library/LaunchAgents/$job.plist, written by
+#              Start at login on its machine's page or by `loopyard server
+#              install`, and not turned off there. Stopped with `launchctl
+#              bootout` (launchd ends it and waits for it) and started with
+#              `launchctl bootstrap` (launchd loads it: started now, at every
+#              login, and again if it ends). A job submitted before the agent
+#              was written is removed first; from then on the agent alone.
+#   submitted  a job handed to launchd with `launchctl submit`: kept going,
+#              gone after a restart. Removed, and submitted again.
+#   hand       neither: started with nohup.
+# The agent and the submitted job have the one name $job, and launchd keeps
+# one job to a name, so the two are never both loaded.
 set -eu
 
 PORT="${LOOPYARD_LIVE_PORT:-4040}"
@@ -18,6 +32,8 @@ BIN="$HOME/.local/bin/loopyard"
 KEPT="$HOME/.loopyard-releases"
 LOG="/tmp/loopyard-$PORT.log"
 KEEP=8
+job="ai.loopyard.local-$PORT"
+agent="$HOME/Library/LaunchAgents/$job.plist"
 
 say() { printf '%s\n' "$*"; }
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -54,23 +70,68 @@ start() {
   chmod 600 "$LOG" "$LOG.1" 2>/dev/null || true
   printf '\n=== started %s ===\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" >>"$LOG"
   # Clear of mix's and this shell's Erlang: the packed program brings its own.
-  if [ "$managed" = yes ]; then
-    launchctl submit -l "$job" -o "$LOG" -e "$LOG" -- "$BIN" --lan || return 0
-  else
-    (nohup "$BIN" --lan >>"$LOG" 2>&1 &)
+  case "$keeper" in
+    agent)
+      launchctl bootstrap "$domain" "$agent" && return 0
+      # Never left with nothing: kept as before, until the next deploy.
+      say "launchd would not load $agent; starting it with launchctl submit instead."
+      launchctl submit -l "$job" -o "$LOG" -e "$LOG" -- "$BIN" --lan || return 0
+      ;;
+    submitted)
+      launchctl submit -l "$job" -o "$LOG" -e "$LOG" -- "$BIN" --lan || return 0
+      ;;
+    *)
+      (nohup "$BIN" --lan >>"$LOG" 2>&1 &)
+      ;;
+  esac
+}
+
+# What keeps it (see the top). A launchd job with KeepAlive would otherwise
+# start the old build again while stop waits for the port, so the keeper is
+# taken off launchd before and given it again after, deploy or rollback.
+off=no
+if [ -f "$agent" ]; then
+  domain="gui/$(id -u)"
+  if launchctl print-disabled "$domain" 2>/dev/null | grep -q "\"$job\" => \(disabled\|true\)"; then
+    off=yes
   fi
+fi
+if [ -f "$agent" ] && [ "$off" = no ]; then
+  keeper=agent
+  # It writes where the agent says (the server's home), not in /tmp.
+  LOG=$(plutil -extract StandardOutPath raw -o - "$agent" 2>/dev/null || echo "$LOG")
+elif launchctl list "$job" >/dev/null 2>&1; then
+  keeper=submitted
+else
+  keeper=hand
+fi
+
+# The agent runs the program it names: a deploy changes what runs only when
+# that is the file a deploy replaces.
+through_agent() {
+  [ "$keeper" = agent ] || return 0
+  runs=$(plutil -extract ProgramArguments.0 raw -o - "$agent" 2>/dev/null || true)
+  [ "$runs" = "$BIN" ] ||
+    fail "The login item for :$PORT, $agent, runs ${runs:-nothing}, not $BIN: a deploy would not change what it runs. Start $BIN --lan by hand, then turn Start at login off and on again on its machine's page."
 }
 
 # Put a kept build in place and start it. Agents are not touched: they live
 # under the runner and are there when the server is back.
-# A launchd job with KeepAlive would otherwise restart the old binary
-# while stop waits for the port. Keep the same supervisor on rollback.
-job="ai.loopyard.local-$PORT"
-managed=no
-if launchctl list "$job" >/dev/null 2>&1; then managed=yes; fi
-
 run() {
-  if [ "$managed" = yes ]; then launchctl remove "$job" 2>/dev/null || true; fi
+  case "$keeper" in
+    agent)
+      # Started by loopyard-live before the agent was written: that job
+      # goes, and the agent keeps the server from now on.
+      if launchctl print "$domain/$job" 2>/dev/null | grep -q "(submitted by"; then
+        launchctl remove "$job" 2>/dev/null || true
+      else
+        launchctl bootout "$domain/$job" 2>/dev/null || true
+      fi
+      ;;
+    submitted)
+      launchctl remove "$job" 2>/dev/null || true
+      ;;
+  esac
   stop
   cp "$KEPT/$1" "$BIN.new" && chmod +x "$BIN.new" && mv "$BIN.new" "$BIN"
   start
@@ -96,6 +157,7 @@ case "${1:-}" in
   deploy)
     file="${2:-dist/loopyard-macos-arm64}"
     [ -f "$file" ] || fail "No build at $file. Make one: MIX_ENV=prod mix package"
+    through_agent
     sha=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
     [ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ] ||
       say "Note: this worktree has changes that are not committed; the build may not match $sha."
@@ -137,6 +199,7 @@ case "${1:-}" in
   rollback)
     to=$(previous)
     [ -n "$to" ] && [ -f "$KEPT/$to" ] || fail "No earlier build is kept in $KEPT."
+    through_agent
     was=$(current)
     say "Going back from ${was:-?} to $to."
     run "$to"
@@ -154,6 +217,13 @@ case "${1:-}" in
     if answers; then say ":$PORT answers."; else say ":$PORT does not answer."; fi
     say "Running: $(current)"
     say "Before it: $(previous)"
+    case "$keeper" in
+      agent) say "Kept by its login item, $job: it starts at login, and again if it ends." ;;
+      submitted) say "Kept by the launchd job $job until this Mac restarts; it does not come back after." ;;
+      *) say "Started by hand; it does not come back after this Mac restarts." ;;
+    esac
+    [ "$off" = no ] || say "Its login item is turned off (Start at login, on its machine's page)."
+    say "Log: $LOG"
     say "Kept in $KEPT:"
     ls -1 "$KEPT" 2>/dev/null | grep -v '^current$\|^previous$' | sort | sed 's/^/  /'
     ;;

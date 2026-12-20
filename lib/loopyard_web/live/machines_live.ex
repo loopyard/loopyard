@@ -522,8 +522,11 @@ defmodule LoopyardWeb.MachinesLive do
   # Start at login, as the machine said it (`LoopyardRunner.Login.report/2`,
   # its "login" fact): the value on the row, the line under it, what
   # opening the row says, and the change it offers (nil for none).
+  # `server?` for this server's own machine.
   @doc false
-  def at_login(nil) do
+  def at_login(report, server? \\ false)
+
+  def at_login(nil, _server?) do
     %{
       value: "Needs an update",
       line:
@@ -535,7 +538,7 @@ defmodule LoopyardWeb.MachinesLive do
     }
   end
 
-  def at_login(%{"service" => "unsupported"}) do
+  def at_login(%{"service" => "unsupported"}, _server?) do
     %{
       value: "Not on this system",
       line: "Starting at login is made for macOS only so far.",
@@ -545,35 +548,57 @@ defmodule LoopyardWeb.MachinesLive do
     }
   end
 
-  def at_login(%{"self" => how, "manager" => label}) when how in ["submitted", "other"] do
-    live? = String.starts_with?(label, "ai.loopyard.local-")
-    by = if live?, do: "loopyard-live", else: "the launchd job #{label}"
+  # Kept going by a launchd job of another name: an agent of its own beside
+  # it would start a second copy at login, so it is not offered.
+  # loopyard-live's job (`ai.loopyard.local-<port>`) is not this: it has the
+  # agent's own name, and hands the server to the agent at its next deploy.
+  def at_login(%{"self" => how, "manager" => label} = report, server?)
+      when how in ["submitted", "other"] do
+    if how == "submitted" and String.starts_with?(label, "ai.loopyard.local-"),
+      do: settable(report, server?),
+      else: another_job(label)
+  end
 
+  def at_login(%{"service" => service} = report, server?)
+      when service in ["on", "off", "none", "waiting"],
+      do: settable(report, server?)
+
+  def at_login(report, _server?) do
+    %{value: "Not known", line: nil, detail: nil, offer: nil, tone: nil}
+    |> failed(report["error"])
+  end
+
+  defp another_job(label) do
     %{
-      value: if(live?, do: "loopyard-live", else: "Another job"),
-      line:
-        if(how == "submitted",
-          do:
-            "Started by #{by}, which starts it again if it ends, but not after this Mac restarts.",
-          else: "Started by #{by}, not by its own login item."
-        ),
+      value: "Another job",
+      line: "Started by the launchd job #{label}, not by its own login item.",
       detail:
-        "This is #{by}'s to keep, so it is not changed here: a login item of its own " <>
+        "This is that job's to keep, so it is not changed here: a login item of its own " <>
           "would start a second copy.",
       offer: nil,
       tone: nil
     }
   end
 
-  def at_login(%{"service" => service} = report)
-      when service in ["on", "off", "none", "waiting"] do
-    by_hand? = report["self"] == "hand"
+  defp settable(%{"service" => service} = report, server?) do
+    keeper =
+      case report["self"] do
+        "hand" -> :hand
+        "submitted" -> :live
+        _ -> :service
+      end
+
     checkout? = report["installable"] == false
 
     {value, line, offer} =
       case service do
         "on" ->
           {"On", restart_line(report), false}
+
+        "waiting" when keeper == :live ->
+          {"On",
+           "It starts at the next login; until then loopyard-live keeps it running, and its " <>
+             "next deploy hands it over. " <> restart_line(report), false}
 
         "waiting" ->
           {"On",
@@ -585,11 +610,21 @@ defmodule LoopyardWeb.MachinesLive do
            "Loopyard keeps running until this Mac restarts, then stays off until someone " <>
              "starts it there.", true}
 
-        "none" when by_hand? and checkout? ->
+        "none" when checkout? and server? ->
+          {"Off", "This is a development server; start at login is for an installed Loopyard.",
+           nil}
+
+        "none" when checkout? ->
           {"Off", "Started from a checkout; it will not come back by itself.", nil}
 
-        "none" when by_hand? ->
-          {"Off", "Started by hand in Terminal; it will not come back by itself.", true}
+        "none" when keeper == :live ->
+          {"Off",
+           "Started by loopyard-live, which starts it again if it ends, but it will not come " <>
+             "back after this Mac restarts.", true}
+
+        "none" when keeper == :hand ->
+          {"Off", "Started by hand in Terminal; it will not come back after this Mac restarts.",
+           true}
 
         "none" ->
           {"Off", "It keeps running until this Mac restarts, and does not come back after.", true}
@@ -604,7 +639,11 @@ defmodule LoopyardWeb.MachinesLive do
             "Turned off, Loopyard keeps running until this Mac restarts, then stays off " <>
               "until someone starts it there."
 
-          true when by_hand? ->
+          true when keeper == :live ->
+            "Turned on, it starts at every login from the next one, and again if it ends. " <>
+              "Until then loopyard-live keeps it running; its next deploy hands it over."
+
+          true when keeper == :hand ->
             "Turned on, it starts at every login from the next one, and again if it ends. " <>
               "Until then it keeps running in Terminal."
 
@@ -615,13 +654,10 @@ defmodule LoopyardWeb.MachinesLive do
             nil
         end,
       offer: offer,
-      tone: nil
+      # Not coming back after a restart is the exception: said in colour,
+      # with the one button that changes it.
+      tone: if(service == "none" and offer == true, do: :warn)
     }
-    |> failed(report["error"])
-  end
-
-  def at_login(report) do
-    %{value: "Not known", line: nil, detail: nil, offer: nil, tone: nil}
     |> failed(report["error"])
   end
 
@@ -1013,7 +1049,7 @@ defmodule LoopyardWeb.MachinesLive do
           <.start_at_login
             :if={@m.attached}
             id={@m.machine.id}
-            words={at_login(@m.facts["login"])}
+            words={at_login(@m.facts["login"], @m.machine.local)}
             owner?={@owner?}
             editing={@editing}
             class={!@m.machine.local && "pt-mid"}

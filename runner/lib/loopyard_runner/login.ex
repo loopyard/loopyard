@@ -4,9 +4,17 @@ defmodule LoopyardRunner.Login do
   again if it ends, with no terminal window to keep open.
 
   That is one launchd agent, a small file in `~/Library/LaunchAgents` that
-  runs `loopyard server start` (the server, `:server`) or `loopyard runner
-  start` (a runner for a server elsewhere, `:runner`) with the flags it was
-  installed with. launchd does the keeping; nothing here watches anything.
+  runs `loopyard server start` (the server on a port, `{:server, port}`) or
+  `loopyard runner start` (a runner for a server elsewhere, `:runner`) with
+  the flags it was installed with. launchd does the keeping; nothing here
+  watches anything.
+
+  A server's agent is named for its port, `ai.loopyard.local-4040`: two
+  servers on one Mac are on two ports, so they never share one, and it is
+  the very name `bin/live` (`loopyard-live`) hands its own job to launchd
+  under. launchd keeps one job to a name, so the agent and that job can
+  never both be loaded: whichever is loaded is the one keeping the server,
+  and `loopyard-live` moves the server to the agent at its next deploy.
 
   ## Start at login, as a setting
 
@@ -34,25 +42,32 @@ defmodule LoopyardRunner.Login do
   ends the process doing it; removing the file loses the flags, which "on"
   would have to make up again.
 
-  On never loads the job while this process was started by hand: the one
-  launchd started would find this one holding its folder
-  (`LoopyardRunner.Single`) and stop, and launchd would start it again
-  every ten seconds. It is loaded at the next login instead. Installing
-  (`install/4`) turns a disabled job on first, or launchd refuses to load it.
+  On never loads the job while this process runs: the one launchd started
+  would find this one holding its folder (`LoopyardRunner.Single`) and its
+  port and stop, and launchd would start it again every ten seconds. It is
+  loaded at the next login instead (or at `loopyard-live`'s next deploy).
+  This is how a server or runner started by hand, or by `loopyard-live`,
+  adds itself. Installing (`install/3`) turns a disabled job on first, or
+  launchd refuses to load it.
 
   Every call to the system goes through `system/0`: `LoopyardRunner.Login.Mac`,
   or `LoopyardRunner.Login.Fake` in tests, which records what would be
   run and writes the files into a folder of its own.
   """
 
-  # Loopyard 1 runs on these names without the 2; the two must not take
-  # each other's place.
-  @labels %{server: "ai.loopyard2.server", runner: "ai.loopyard2.runner"}
+  # Loopyard 1 ran its runner as ai.loopyard.runner and its server as
+  # ai.loopyard.server; neither name is taken here.
+  @runner "ai.loopyard2.runner"
 
   @doc "The module that talks to the system: `LoopyardRunner.Login.Mac` unless configured."
   def system, do: Application.get_env(:loopyard_runner, :login_system, LoopyardRunner.Login.Mac)
 
-  def label(kind), do: Map.fetch!(@labels, kind)
+  @doc """
+  The launchd name of `kind`: the runner's, or the server's on `port`
+  (the name `bin/live` gives its job for that port, on purpose).
+  """
+  def label(:runner), do: @runner
+  def label({:server, port}) when is_integer(port), do: "ai.loopyard.local-#{port}"
   def file(kind), do: Path.join(system().agents_dir(), label(kind) <> ".plist")
   def installed?(kind), do: File.exists?(file(kind))
 
@@ -62,7 +77,7 @@ defmodule LoopyardRunner.Login do
   from, so agents find what that terminal finds; launchd's own is nearly
   empty.
   """
-  def plist(exe, flags, path, log, label \\ @labels.server, words \\ ["server", "start"]) do
+  def plist(exe, flags, path, log, label, words \\ ["server", "start"]) do
     args =
       Enum.map_join([exe | words ++ flags], "\n", &"    <string>#{xml(&1)}</string>")
 
@@ -112,12 +127,17 @@ defmodule LoopyardRunner.Login do
 
   @doc """
   Write the agent for `kind` and hand it to launchd, which starts it at
-  once, at every login, and again if it ends.
+  once, at every login, and again if it ends. Whatever launchd keeps under
+  the same name goes first (the agent as it was, or `loopyard-live`'s job),
+  then `opts[:stop]` ends a copy started by hand, then the agent is loaded:
+  one keeper, never two. The same whether the page wrote the agent before
+  or not; run twice, it ends the same.
   """
-  def install(kind, %{exe: exe, flags: flags, log: log}) do
+  def install(kind, %{exe: exe, flags: flags, log: log}, opts \\ []) do
     with :ok <- mac() do
       write(kind, exe, flags, log)
-      launchctl(["bootout", service(kind)])
+      release(kind)
+      Keyword.get(opts, :stop, fn -> :ok end).()
       # Turned off on the machine's page before: installing turns it on.
       launchctl(["enable", service(kind)])
 
@@ -137,8 +157,30 @@ defmodule LoopyardRunner.Login do
     with :ok <- mac() do
       was = installed?(kind)
       File.rm(file(kind))
-      launchctl(["bootout", service(kind)])
+      # A job loopyard-live submitted under the name is its own, not this
+      # agent: it is left running.
+      if loaded(kind) == :agent, do: launchctl(["bootout", service(kind)])
       if was, do: :ok, else: :not_installed
+    end
+  end
+
+  # What launchd has under `kind`'s name now: its agent (`:agent`), a job
+  # handed to it with `launchctl submit` (`:submitted`), or nothing.
+  defp loaded(kind) do
+    case launchctl(["print", service(kind)]) do
+      {out, 0} -> if out =~ "(submitted by", do: :submitted, else: :agent
+      _ -> nil
+    end
+  end
+
+  # Take what launchd keeps under the name off it, ending the process it
+  # runs: `bootout` for the agent, `remove` for a submitted job (as
+  # loopyard-live does).
+  defp release(kind) do
+    case loaded(kind) do
+      :agent -> launchctl(["bootout", service(kind)])
+      :submitted -> launchctl(["remove", label(kind)])
+      nil -> :ok
     end
   end
 
@@ -154,7 +196,8 @@ defmodule LoopyardRunner.Login do
     if sys.mac?() do
       label = label(kind)
       present = installed?(kind)
-      loaded = match?({_, 0}, launchctl(["print", service(kind)]))
+      # A job loopyard-live submitted under the name is not the agent.
+      loaded = loaded(kind) == :agent
       disabled = disabled?(launchctl(["print-disabled", target()]), label)
       {started_by, manager} = started_by(kind)
 
@@ -230,17 +273,26 @@ defmodule LoopyardRunner.Login do
   defp written(kind, spec) do
     cond do
       installed?(kind) -> :ok
-      spec == nil -> {:error, "Only the packed loopyard program can start at login."}
+      spec == nil -> {:error, development(kind)}
       true -> write(kind, spec.exe, spec.flags, spec.log)
     end
   end
 
-  # Another launchd job keeps this process going (`loopyard-live`): this
-  # setting is not the way to change that, and a second job would start a
-  # second copy at login.
+  @doc "Why a start from a checkout (no packed program) cannot be one at login."
+  def development(:runner),
+    do: "This is a development runner; start at login is for an installed Loopyard."
+
+  def development(_server),
+    do: "This is a development server; start at login is for an installed Loopyard."
+
+  # Another launchd job keeps this process going under a name of its own:
+  # an agent beside it would start a second copy at login. loopyard-live's
+  # job has the agent's own name, so launchd never has both: that is not this.
   defp ours(kind) do
+    own = label(kind)
+
     case started_by(kind) do
-      {other, label} when other in ["submitted", "other"] ->
+      {how, label} when how in ["submitted", "other"] and label != own ->
         {:error, "This is started by the launchd job #{label}, not by its own login item."}
 
       _ ->
@@ -249,28 +301,41 @@ defmodule LoopyardRunner.Login do
   end
 
   defp write(kind, exe, flags, log) do
-    words = if kind == :server, do: ["server", "start"], else: ["runner", "start"]
+    words = if kind == :runner, do: ["runner", "start"], else: ["server", "start"]
     File.mkdir_p!(Path.dirname(file(kind)))
-    path = system().env("PATH") || ""
+    path = clean_path(system().env("PATH") || "")
     File.write!(file(kind), plist(exe, flags, path, log, label(kind), words))
     :ok
+  end
+
+  @doc """
+  The PATH an agent is given: this process's, without the folders of the
+  build it was unpacked to (`~/.local/share/loopyard/<build>/…`), which the
+  next build replaces; the packed program finds its own.
+  """
+  def clean_path(path) do
+    path
+    |> String.split(":", trim: true)
+    |> Enum.reject(&(&1 =~ ~r{/share/loopyard/[^/]+/}))
+    |> Enum.join(":")
   end
 
   @doc """
   How this process was started: `{"service", nil}` by its own agent,
   `{"hand", nil}` from a terminal (or anything else), and for the server
   also `{"submitted", label}`, a job handed to launchd with `launchctl
-  submit` (as `loopyard-live` does: kept going, but gone after a restart),
-  or `{"other", label}`, another login item.
+  submit` (as `loopyard-live` does, under the agent's own name: kept going,
+  but gone after a restart), or `{"other", label}`, another login item.
   """
   def started_by(kind) do
     label = label(kind)
 
     case system().env("XPC_SERVICE_NAME") do
+      # Its own name: the agent, or loopyard-live's job under that name.
       ^label ->
-        {"service", nil}
+        if loaded(kind) == :submitted, do: {"submitted", label}, else: {"service", nil}
 
-      name when kind == :server and is_binary(name) and name not in ["", "0"] ->
+      name when kind != :runner and is_binary(name) and name not in ["", "0"] ->
         if String.starts_with?(name, "application."),
           do: {"hand", nil},
           else: job(name)
@@ -431,9 +496,29 @@ defmodule LoopyardRunner.Login.Fake do
   defp run("/bin/launchctl", ["bootstrap", _target, file], s) do
     label = Path.basename(file, ".plist")
 
-    if MapSet.member?(s.disabled, label),
-      do: {{"Bootstrap failed: 119: Service is disabled", 119}, s},
-      else: {{"", 0}, %{s | loaded: MapSet.put(s.loaded, label)}}
+    cond do
+      MapSet.member?(s.disabled, label) ->
+        {{"Bootstrap failed: 119: Service is disabled", 119}, s}
+
+      # launchd keeps one job to a name: never a second.
+      MapSet.member?(s.loaded, label) or MapSet.member?(s.submitted, label) ->
+        {{"Bootstrap failed: 5: Input/output error", 5}, s}
+
+      true ->
+        {{"", 0}, %{s | loaded: MapSet.put(s.loaded, label)}}
+    end
+  end
+
+  defp run("/bin/launchctl", ["remove", label], s) do
+    if MapSet.member?(s.submitted, label) or MapSet.member?(s.loaded, label),
+      do:
+        {{"", 0},
+         %{
+           s
+           | submitted: MapSet.delete(s.submitted, label),
+             loaded: MapSet.delete(s.loaded, label)
+         }},
+      else: {{"Could not find specified service", 113}, s}
   end
 
   defp run("/usr/bin/defaults", _args, %{auto_login: nil} = s),

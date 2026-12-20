@@ -28,8 +28,8 @@ defmodule Loopyard.CLI do
     loopyard open [--home DIR]
     loopyard server stop [--agents] [--home DIR]
     loopyard server link [--home DIR] [--port N]
-    loopyard server install [--port 4040] [--bind ADDRESS] [--path DIR ...] [--home DIR]
-    loopyard server uninstall
+    loopyard server install [--port 4040] [--bind ADDRESS | --lan] [--path DIR ...] [--home DIR]
+    loopyard server uninstall [--port 4040] [--home DIR]
     loopyard runner start --url URL --key KEY [--link HOST:PORT] [--relay HOST:PORT] --path DIR [--path DIR ...] [--join CODE] [--name NAME] [--home DIR]
     loopyard version
     loopyard help
@@ -91,6 +91,7 @@ defmodule Loopyard.CLI do
 
   server uninstall
     Stop Loopyard and no longer start it at login. Agents keep working.
+    --port says which server, when it is not the one in --home.
 
   runner start
     Let a Loopyard server on another machine run agents on this one. The
@@ -151,6 +152,33 @@ defmodule Loopyard.CLI do
       true -> nil
     end
   end
+
+  @doc """
+  What starts the server on `port` at login, for `server install` and for
+  Start at login turned on from its machine's page alike, so the two write
+  the same agent: the packed program `exe` (the path it was started by,
+  which is where an update puts the next build), `server start` with the
+  flags this start was given, its port and home written in so nothing
+  depends on a default, and its log in its home.
+  """
+  def login_spec(exe, opts, port) do
+    flags =
+      ["--port", to_string(port)] ++
+        (opts
+         |> Keyword.drop([:port, :home])
+         |> Enum.flat_map(fn
+           {_name, false} -> []
+           {name, true} -> ["--#{flag(name)}"]
+           {name, value} -> ["--#{flag(name)}", to_string(value)]
+         end)) ++ ["--home", Loopyard.home()]
+
+    LoopyardRunner.Login.spec(exe, flags, server_log())
+  end
+
+  defp flag(name), do: name |> to_string() |> String.replace("_", "-")
+
+  @doc "Where a server kept by launchd writes what it says: `server.log` in its home."
+  def server_log, do: Loopyard.path("server.log")
 
   @doc "The packed program this is running from, or nil when run from a checkout."
   def exe, do: System.get_env("LOOPYARD_EXE")
@@ -252,7 +280,10 @@ defmodule Loopyard.CLI do
   def parse(["server", "stop" | flags]), do: flags(:stop, flags, home: :string, agents: :boolean)
   def parse(["server", "link" | flags]), do: flags(:link, flags, home: :string, port: :integer)
   def parse(["server", "install" | flags]), do: flags(:install, flags, @server_flags)
-  def parse(["server", "uninstall"]), do: :uninstall
+
+  def parse(["server", "uninstall" | flags]),
+    do: flags(:uninstall, flags, home: :string, port: :integer)
+
   def parse(["runner", "start" | rest]), do: {:runner, rest}
   def parse(["runner", "install" | rest]), do: {:runner_install, rest}
   def parse(["runner", "uninstall"]), do: :runner_uninstall

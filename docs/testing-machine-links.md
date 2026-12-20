@@ -92,8 +92,9 @@ pin() { echo | openssl s_client -connect "$1" ${2:+-servername $2} ${3:+-alpn $3
    launchd half (taking itself off at login) is in the unit tests.
 
 8c. **Start at login, by hand.** With the runner in the foreground, its
-   page's This machine shows "Start at login · Off" and "Started by hand in
-   Terminal; it will not come back by itself." Do not press Turn on on a
+   page's This machine shows "Start at login · Off" and, in amber, "Started
+   by hand in Terminal; it will not come back after this Mac restarts." Do
+   not press Turn on on a
    Mac you use: it writes `~/Library/LaunchAgents/ai.loopyard2.runner.plist`
    for real. The launchd half (on, off, already on, by hand, a checkout)
    is in `runner/test/login_test.exs` against a stand-in, and the page's
@@ -110,9 +111,32 @@ pin() { echo | openssl s_client -connect "$1" ${2:+-servername $2} ${3:+-alpn $3
    machine stays away, and the page says No runner is attached. Start it on
    that Mac with the Add a machine line; it attaches and the page says On
    (installing turns it on again). Then restart once more with it On: it
-   comes back after login, by itself if automatic login is on. The same on
-   the server's own Mac only where it was started by `server install`; one
-   kept by `loopyard-live` shows "loopyard-live" and is not changed here.
+   comes back after login, by itself if automatic login is on.
+
+8d. **The server adds itself.** A throwaway packed server started by hand
+   (a free port outside 40xx, a /tmp `--home`, `env -u XPC_SERVICE_NAME`)
+   shows the same amber line on its own machine's page; opened, the row
+   says "Turned on, it starts at every login from the next one…". Do not
+   press Turn on on a Mac you use: it writes
+   `~/Library/LaunchAgents/ai.loopyard.local-<port>.plist` for real. The
+   agent's content per start mode is in `server_self_add_test.exs`, the
+   page's states in `start_at_login_page_test.exs`, and `bin/live`'s
+   launchctl calls (no agent, agent loaded, the move from a submitted job,
+   a failed health check) in `bin_live_test.exs`, all against stand-ins.
+
+   **On the owner's Studio (the owner, once).** On :4040's own machine page,
+   Start at login says "Started by loopyard-live… it will not come back
+   after this Mac restarts". Turn on: it says On, "It starts at the next
+   login; until then loopyard-live keeps it running, and its next deploy
+   hands it over." `launchctl print gui/$(id -u)/ai.loopyard.local-4040`
+   still says "(submitted by"; the plist is there. The next `bin/live
+   deploy` removes the submitted job and bootstraps the agent: `bin/live
+   status` says "Kept by its login item", `print` shows the plist's path,
+   and the log is `~/.loopyard2/server.log`. Restart and log in: :4040
+   answers without anyone starting it, and `bin/live status` and `deploy`
+   keep working. Turn it off on the page to undo (it keeps running until
+   the next restart; `bin/live` goes back to its own job at its next
+   deploy).
 
 ## B. Through the relay
 
