@@ -6,7 +6,7 @@ defmodule Loopyard.Inference.Providers do
 
   @harnesses [Loopyard.Claude.Harness, Loopyard.Codex.Harness] ++
                Application.compile_env(:loopyard, :provider_modules, [])
-  @providers Enum.map(@harnesses, & &1.registration())
+  @providers Loopyard.Inference.Harness.registry!(Enum.map(@harnesses, & &1.registration()))
 
   def inline_sign_in(account) do
     case for_account(account).sign_in do

@@ -71,6 +71,30 @@ defmodule LoopyardWeb.ProviderCompositionTest do
     assert SignIn.state().phase == :idle
   end
 
+  test "a new agent uses the chosen provider and rejects a model from a stale form", ctx do
+    conn = Loopyard.TestSession.conn(build_conn())
+    {:ok, fixture} = Accounts.connect("fixture", "", "fixture-token")
+    on_exit(fn -> Accounts.remove(fixture.id) end)
+    {:ok, inference, _} = live(conn, "/inference")
+    assert has_element?(inference, ~s([data-provider="Local"] h3), "Fixture")
+    refute has_element?(inference, ~s([data-provider="Local"] img))
+    {:ok, view, _} = live(conn, "/agents/new")
+
+    fields = %{
+      "account_id" => fixture.id,
+      "model" => "opus",
+      "machine_id" => ctx.machine.id,
+      "folder" => System.tmp_dir!()
+    }
+
+    render_change(view, "change", %{"agent" => fields})
+    assert has_element?(view, ~s(input[name="agent[model]"][value="fixture-model"][checked]))
+    refute has_element?(view, ~s(input[name="agent[model]"][value="opus"]))
+    render_submit(view, "create", %{"agent" => fields})
+    assert render(view) =~ "The model choices changed"
+    assert has_element?(view, ~s(input[name="agent[model]"][value="fixture-model"][checked]))
+  end
+
   test "a third provider runs through the runner and chat with no optional features", ctx do
     conn = Loopyard.TestSession.conn(build_conn())
     {:ok, fixture} = Accounts.connect("fixture", "", "fixture-token")

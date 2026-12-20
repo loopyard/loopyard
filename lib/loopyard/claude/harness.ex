@@ -3,17 +3,6 @@ defmodule Loopyard.Claude.Harness do
   alias Loopyard.Inference.{Harness, Delivery}
   alias Loopyard.Inference.IntegrationHealth.{Tools}
 
-  @models [
-    %{value: "opus", title: "Opus 5.5", line: "Best for everyday, complex tasks"},
-    %{value: "sonnet", title: "Sonnet 5.5", line: "Efficient for routine tasks"},
-    %{
-      value: "claude-fable-5-2[1m]",
-      title: "Fable 5.2",
-      line: "Most capable, for the hardest and longest tasks"
-    },
-    %{value: "haiku", title: "Haiku 5.5", line: "Fastest for quick answers"}
-  ]
-
   @impl true
   def registration do
     Harness.compose(
@@ -29,16 +18,16 @@ defmodule Loopyard.Claude.Harness do
             "If Claude says your sign-in expired, sign in again. Your agents and account name stay the same."
         },
         wire: Loopyard.Claude.Wire,
-        account: nil,
         name: "Claude",
         cli: "Claude Code",
-        models: @models,
+        icon: %{file: "claude.svg", compact: true},
         maker: "Anthropic",
         launch: Loopyard.Claude,
         rewind: Loopyard.Inference.Rewind.Fork,
         checks: [Tools]
       },
       [
+        Harness.catalog(Loopyard.Claude.Catalog),
         %{messaging: Loopyard.Claude.Messaging},
         Harness.tasks(Loopyard.Claude.Tasks),
         Harness.questions(),

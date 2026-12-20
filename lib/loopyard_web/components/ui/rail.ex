@@ -417,8 +417,9 @@ defmodule LoopyardWeb.UI.Rail do
     ~H"""
     <.empty id="rail-empty" title="No agents yet" small>
       {if @need == :account,
-        do: "Connect a Claude or Codex account, then start an agent on it.",
-        else: "An agent is Claude or Codex at work in a folder on one of your machines."}
+        do: "Connect an account, then start an agent on it.",
+        else:
+          "An agent is #{LoopyardWeb.UI.Words.provider_names()} at work in a folder on one of your machines."}
       <:action>
         <.link
           :if={@need == :account}

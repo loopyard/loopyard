@@ -32,12 +32,8 @@ defmodule Loopyard.Inference.Session do
 
   # UI and settings validation must agree even when the handshake
   # contains only the "default" alias.
-  def available_models(kind, models) do
-    case Enum.reject(models, &(&1.value in [nil, "", "default"])) do
-      [] -> Enum.map(integrations(kind).models, &%{value: &1.value, name: &1.title})
-      choices -> choices
-    end
-  end
+  def available_models(kind, models),
+    do: Loopyard.Inference.Catalog.available(integrations(kind), models)
 
   def selectable?(state, value) do
     is_binary(value) and

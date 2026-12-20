@@ -1,6 +1,100 @@
 defmodule Loopyard.Inference.ProviderContractTest do
   use ExUnit.Case, async: true
-  alias Loopyard.Inference.{Capabilities, Reader, Session}
+  alias Loopyard.Inference
+  alias Loopyard.Inference.{Capabilities, Catalog, Harness, Providers, Reader, Session}
+
+  test "every registered adapter implements its required callbacks" do
+    for provider <- Providers.all() do
+      assert Providers.kind(%{kind: provider.account}) == provider.kind
+      assert Providers.recorded(%{"harness" => provider.name}) == provider.kind
+
+      for {key, contract} <- [
+            launch: Inference.Launcher,
+            credentials: Inference.Credentials,
+            wire: Inference.Wire,
+            approvals: Inference.Approvals,
+            tasks: Inference.Tasks,
+            rewind: Inference.Rewind,
+            steering: Inference.Delivery,
+            plans: Inference.Plans,
+            controls: Inference.Controls,
+            commands: Inference.Commands,
+            messaging: Inference.Messaging,
+            catalog: Catalog,
+            recovery: Inference.Recovery,
+            pricing: Inference.Pricing
+          ],
+          module = provider[key],
+          module not in [:usd, :tokens] do
+        assert_contract(module, contract)
+      end
+
+      for check <- provider.checks, do: assert_contract(check, Inference.IntegrationHealth)
+    end
+  end
+
+  defp assert_contract(module, contract) do
+    assert Code.ensure_loaded?(module), "missing #{inspect(module)} for #{inspect(contract)}"
+
+    for {fun, arity} <-
+          contract.behaviour_info(:callbacks) -- contract.behaviour_info(:optional_callbacks) do
+      assert function_exported?(module, fun, arity),
+             "#{inspect(module)} must implement #{fun}/#{arity} for #{inspect(contract)}"
+    end
+  end
+
+  test "ambiguous identities and duplicate components are rejected at registration" do
+    fixture = Loopyard.TestProvider.registration()
+    codex = Providers.fetch("codex")
+
+    assert_raise ArgumentError, ~r/duplicate provider kind/, fn ->
+      Harness.registry!([fixture, %{fixture | name: "Other"}])
+    end
+
+    assert_raise ArgumentError, ~r/duplicate harness name/, fn ->
+      Harness.registry!([fixture, %{fixture | kind: "other"}])
+    end
+
+    assert_raise ArgumentError, ~r/duplicate sign-in path/, fn ->
+      Harness.registry!([codex, %{fixture | sign_in: codex.sign_in}])
+    end
+
+    assert_raise ArgumentError, ~r/account kind does not match/, fn ->
+      Harness.registry!([Map.put(fixture, :account, nil)])
+    end
+
+    assert_raise ArgumentError, ~r/missing credentials/, fn ->
+      Harness.registry!([Map.delete(fixture, :credentials)])
+    end
+
+    assert_raise ArgumentError, ~r/duplicate feature/, fn ->
+      Harness.compose(%{}, [Harness.questions(), Harness.questions()])
+    end
+  end
+
+  test "only Claude prefers Opus and a reported name is enough for every picker" do
+    models =
+      Capabilities.models(%{
+        "models" => [
+          %{"value" => "default"},
+          %{"value" => "local", "displayName" => "Local Plus"},
+          %{"value" => "opus", "displayName" => "Opus"},
+          %{"value" => "local", "displayName" => "Repeated"}
+        ]
+      })
+
+    for kind <- Providers.kinds() do
+      {choices, first} = Catalog.initial(Providers.fetch(kind), models)
+      assert [%{value: "local", title: "Local Plus", line: nil}, %{value: "opus"}] = choices
+      assert first.value == if(kind == "claude", do: "opus", else: "local")
+      assert Enum.map(Session.available_models(kind, models), & &1.value) == ["local", "opus"]
+    end
+
+    provider = %{Providers.fetch("fixture") | models: []}
+    assert {[%{value: ""}], %{value: ""}} = Catalog.initial(provider, [])
+    assert [] == Catalog.available(provider, [])
+    assert Catalog.name("vendor-untouched-27") == "vendor-untouched-27"
+  end
 
   defp read(reader, message), do: Reader.read(reader, %{"k" => "out", "m" => message})
 
@@ -54,7 +148,7 @@ defmodule Loopyard.Inference.ProviderContractTest do
   end
 
   test "an independent harness can combine either task protocol with either steering transport" do
-    alias Loopyard.Inference.{Delivery, Harness}
+    alias Loopyard.Inference.Delivery
 
     for tasks <- [Loopyard.Claude.Tasks, Loopyard.Codex.Tasks],
         delivery <- [Delivery.Stream, Delivery.Acknowledged] do
