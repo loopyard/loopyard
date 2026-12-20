@@ -5,6 +5,42 @@ defmodule Loopyard.Inference.ReaderTest do
   alias Loopyard.{Artifacts, Transcript}
   alias Loopyard.Inference.Reader
 
+  test "the models a process listed are still offered after a restart that lost its list" do
+    models = [%{"value" => "gpt-x", "displayName" => "X"}, %{"value" => "gpt-y"}]
+
+    start =
+      &%{"k" => "note", "e" => "starting", "i" => &1, "provider" => "codex", "resume" => true}
+
+    hello = fn models ->
+      %{
+        "k" => "out",
+        "m" => %{"type" => "system", "subtype" => "init", "capabilities" => %{"models" => models}}
+      }
+    end
+
+    exited = %{"k" => "note", "e" => "exited", "status" => 0, "why" => "stop"}
+
+    read = fn r, entries ->
+      Enum.reduce(entries, r, fn e, r -> r |> Reader.read(e) |> elem(0) end)
+    end
+
+    r = read.(%Reader{}, [start.(1), hello.(models)])
+    assert [%{value: "gpt-x", name: "X"}, %{value: "gpt-y"}] = Reader.models(r)
+
+    # Stopped, then started again, and the new process's list never arrived.
+    r = read.(r, [exited, start.(2)])
+    assert r.capabilities["models"] == nil
+    assert [%{value: "gpt-x"}, %{value: "gpt-y"}] = Reader.models(r)
+
+    # A process that does list them replaces the old list.
+    r = read.(r, [hello.([%{"value" => "gpt-z"}])])
+    assert [%{value: "gpt-z"}] = Reader.models(r)
+
+    # Another provider's list is not offered for this one.
+    r = read.(r, [exited, %{start.(3) | "provider" => "claude"}])
+    assert [] = Reader.models(r)
+  end
+
   test "streaming a reused message id appends in replay order without overwriting earlier replies" do
     final = fn text ->
       %{

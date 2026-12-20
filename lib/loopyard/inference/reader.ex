@@ -29,10 +29,35 @@ defmodule Loopyard.Inference.Reader do
   alias Loopyard.Inference.{Approvals, Plans, Providers, Steering, Tasks, Usage, StreamJSON}
   defdelegate live_tokens(r), to: Usage
 
+  @doc """
+  The models to offer: what the running process listed, else what the last
+  process of this provider listed, else none (the caller's own short list).
+  """
+  def models(%__MODULE__{} = r) do
+    case Loopyard.Inference.Capabilities.models(r.capabilities) do
+      [] ->
+        case r.last_models do
+          {provider, models} when provider == r.provider ->
+            Loopyard.Inference.Capabilities.models(%{"models" => models})
+
+          _ ->
+            []
+        end
+
+      models ->
+        models
+    end
+  end
+
   defstruct incarnation: nil,
             provider: "claude",
             harness: nil,
             capabilities: %{},
+            # The models the last process listed: {provider, the list as sent}.
+            # A process says them once, as it starts. One whose list was lost
+            # (a line that could not be read) must not leave the picker with
+            # the two models built in.
+            last_models: nil,
             last_efforts: nil,
             plan_calls: %{},
             plans: %{},
@@ -167,6 +192,12 @@ defmodule Loopyard.Inference.Reader do
   # process never took goes to the next one; anything else it was owed (an
   # answer, an interrupt, Loopyard's own asides) meant something only to it.
   defp grounded(r) do
+    r =
+      case r.capabilities do
+        %{"models" => [_ | _] = models} -> %{r | last_models: {r.provider, models}}
+        _ -> r
+      end
+
     back = for {_x, {back, m}} <- r.flying, pair <- owed(back, m), into: %{}, do: pair
 
     %{

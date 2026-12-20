@@ -175,7 +175,7 @@ defmodule Loopyard.Artifacts do
         agent_id,
         %{"type" => kind, "source" => %{"type" => "base64", "data" => data} = source} = block
       )
-      when kind in ["image", "document"] do
+      when kind in ["image", "document"] and is_binary(data) do
     with true <- byte_size(data) <= @max * 4 / 3,
          {:ok, bytes} <- Base.decode64(data, ignore: :whitespace) do
       %{
