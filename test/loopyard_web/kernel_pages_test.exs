@@ -1,0 +1,119 @@
+defmodule LoopyardWeb.KernelPagesTest do
+  # A machine's kernel in one quiet line, on its page and in the Machines
+  # list, from what its kernel said (`Loopyard.Kernels`), set here as a
+  # kernel would say it. The kernel link itself is `Loopyard.KernelLinkTest`.
+  use Loopyard.Case, async: false
+  use LoopyardWeb, :verified_routes
+
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+
+  alias Loopyard.Kernels
+
+  @endpoint LoopyardWeb.Endpoint
+
+  @bundle String.duplicate("a1", 32)
+  @before String.duplicate("b2", 32)
+  @about %{
+    "build" => "0123456789abcdef",
+    "otp" => "28",
+    "erts" => "16.0",
+    "elixir" => "1.20.2",
+    "arch" => "aarch64-apple-darwin",
+    "os" => "darwin"
+  }
+
+  setup ctx do
+    # The kernel's connection: a process the page's state watches.
+    link = spawn(fn -> Process.sleep(:infinity) end)
+    on_exit(fn -> Process.exit(link, :kill) end)
+    {:ok, conn: Loopyard.TestSession.conn(build_conn()), link: link, id: ctx.machine.id}
+  end
+
+  defp said(ctx, running, state, steps) do
+    Kernels.checked_in(ctx.id, ctx.link, :direct, @about, running, state)
+    for step <- steps, do: Kernels.progress(ctx.id, step)
+    :sys.get_state(Kernels)
+  end
+
+  defp line(page, ctx, where) do
+    selector = if where == :page, do: "#machine-kernel", else: "#machine-kernel-#{ctx.id}"
+    page |> element(selector) |> render()
+  end
+
+  defp both(ctx) do
+    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}")
+    {:ok, list, _} = live(ctx.conn, ~p"/machines")
+    [page: page, list: list]
+  end
+
+  # Each state, in words, on both pages; amber only when it went back or
+  # would not take a bundle.
+  @states [
+    {"checked in", nil, :first_boot, [], "Checked in", false},
+    {"getting it", nil, :first_boot, [{:fetching, @bundle, 3, 12}],
+     "Getting the software, 3 of 12", false},
+    {"loading", nil, :first_boot, [{:loading, @bundle}], "Loading", false},
+    {"on trial", nil, :first_boot, [{:trial, @bundle}], "Starting a1a1a1a1", false},
+    {"running", @bundle, :good, [], "Running a1a1a1a1", false},
+    {"went back", @before, {:rolled_back, @bundle, "its entry raised: no such module"}, [],
+     "Went back to b2b2b2b2: its entry raised: no such module", true},
+    {"refused", @before, :good,
+     [{:refused, @bundle, :wrong_runtime, "it was built for OTP 27, and this is OTP 28"}],
+     "Did not take a1a1a1a1: it was built for OTP 27, and this is OTP 28", true}
+  ]
+
+  for {what, running, state, steps, words, warn} <- @states do
+    @tag running: running, state: state, steps: steps, words: words, warn: warn
+    test "#{what}", ctx do
+      said(ctx, ctx.running, ctx.state, ctx.steps)
+
+      for {where, page} <- both(ctx) do
+        html = line(page, ctx, where)
+        assert html =~ ctx.words, "#{where}: #{html}"
+        assert html =~ "kernel 01234567"
+        assert html =~ "text-brand-amber" == ctx.warn, "#{where}: tone"
+      end
+    end
+  end
+
+  test "the line follows the kernel live, and says when it is not heard from", ctx do
+    said(ctx, nil, :first_boot, [])
+    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}")
+    assert line(page, ctx, :page) =~ "Checked in"
+
+    Kernels.progress(ctx.id, {:fetching, @bundle, 7, 12})
+    eventually(fn -> line(page, ctx, :page) =~ "7 of 12" end, "the step, live")
+
+    Process.exit(ctx.link, :kill)
+
+    eventually(
+      fn -> line(page, ctx, :page) =~ "Waiting to hear from #{LoopyardWeb.Flow.name()}" end,
+      "the kernel away"
+    )
+  end
+
+  test "a bundle this server serves is named", ctx do
+    dir = Path.join(System.tmp_dir!(), "kernel-pages-#{System.unique_integer([:positive])}")
+    file = Path.join(dir, "runner.bundle")
+    lib = &List.to_string(:code.lib_dir(&1))
+    cut = Loopyard.Bundle.cut(lib, file, name: "2.0.7", apps: [:hpax], start: [], enter: nil)
+    Application.put_env(:loopyard, :bundle, file)
+
+    on_exit(fn ->
+      Application.delete_env(:loopyard, :bundle)
+      File.rm_rf!(dir)
+    end)
+
+    said(ctx, cut.hash, :good, [])
+    [page: page, list: list] = both(ctx)
+    assert line(page, ctx, :page) =~ "Running 2.0.7 (#{binary_part(cut.hash, 0, 8)})"
+    assert line(list, ctx, :list) =~ "Running 2.0.7"
+  end
+
+  test "a machine with no kernel has no line, as today", ctx do
+    [page: page, list: list] = both(ctx)
+    refute has_element?(page, "#machine-kernel")
+    refute has_element?(list, "#machine-kernel-#{ctx.id}")
+  end
+end

@@ -349,7 +349,11 @@ defmodule Loopyard.MachineLinkSecurityTest do
 
     test "nothing offers TLS older than 1.3 but the certificate authority's proof" do
       older =
-        for path <- Enum.flat_map(~w(lib runner/lib packages), &Path.wildcard(&1 <> "/**/*.ex")),
+        for path <-
+              Enum.flat_map(
+                ~w(lib runner/lib kernel/lib packages),
+                &Path.wildcard(&1 <> "/**/*.ex")
+              ),
             {line, n} <- path |> File.read!() |> String.split("\n") |> Enum.with_index(1),
             line =~ ~r/tlsv1(\.[012])?"/,
             do: "#{path}:#{n}"

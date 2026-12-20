@@ -473,6 +473,107 @@ script links emptied. Pages may load nothing from other sites, so an image
 address in agent output is never fetched. An image is addressed only by agent
 and content hash; no request can name a path.
 
+## Kernel
+
+Built on branch `runner-kernel`, proven with a throwaway server and a kernel
+release in the foreground. Nothing installed runs it yet.
+
+**What it is.** A small, separate program on each machine (`kernel/`, app
+`:loopyard_kernel`, about 900 lines of code and 1,460 with docs) whose one
+job is to run the runner the mothership hands it. It says what it is and
+what it runs, and the mothership answers keep or run. So the mothership
+updates every machine by being updated itself, and nobody visits a machine.
+It carries only what never changes often: the machine's key and the server's
+pin (`LoopyardKernel.MachineKey`, `Loopyard.Pin`, which the runner now uses
+from here), the bundle store, the loader, and the link. Its folder is the
+runner's (`~/.loopyard-runner`), so a joined machine keeps its key, its pin
+and its relay.
+
+**One transport.** Tether over TLS 1.3 with keys checked both ways, exactly
+as the machine link: the kernel holds the server to its pin inside the
+handshake (a wrong server never sees the machine's certificate) and the
+server looks the machine's key up among its machines (`Machines.by_key`).
+No https in the kernel.
+
+**The contract** (`LoopyardKernel.Contract`, defined once and used by both
+ends, protocol `loopyard.kernel`, version 1). Every field is bounded and
+the server checks everything a kernel sends.
+
+- Kernel asks `{:hello, about, running, state}`; the server answers `:keep`,
+  `{:run, offer}`, `{:retry, offer}` or `{:refused, :needs_remote_access}`.
+  `about` is the kernel's build, OTP, ERTS, Elixir, arch and OS; `state` is
+  `:first_boot`, `:good`, `:trial` or `{:rolled_back, from, why}`.
+- An offer is its hash, size, parts, name and what it needs (contract, OTP,
+  Elixir, and the kernel build it was cut against).
+- Kernel asks `{:part, hash, n}` (256 KB parts, at most 1,024); the server
+  answers `{:part, n, bytes}` or `:no_such_part`. A cut transfer resumes from
+  the last whole part.
+- Kernel tells `{:progress, event}`: fetching n of m, verifying, loading,
+  trial, good, rolled back (from, to, why) and refused (hash, why, reason).
+- Server tells `{:good, hash}` and `:ask_again`.
+
+**The state machine** (`LoopyardKernel.Link`, `Store`, `Loader`). At start it
+runs its good bundle (else the previous) from disk, then dials. A trial left
+from a crash is refused and the machine goes back to where it came from.
+Offered a bundle it refused before, it declines until told to retry; one for
+another runtime or kernel build it declines unfetched. Otherwise it fetches,
+checks the hash and every file's hash, unpacks owner-only and atomically,
+writes the trial, mounts it and waits for the server to say good. Good means
+the runner it started reached the server on the machine link and said, among
+its facts, that it runs that bundle (`Loopyard.Kernels`). A bundle whose
+start fails, or which is not good within 60 s, rolls back by itself and is
+remembered as refused. With the server away it keeps running what it has
+and tries the direct way and the relay in turn.
+
+**The port.** The kernel link listens one above the machine link (the web
+port plus three) on the same key, and through the relay by ALPN name
+`loopyard.kernel` to a loopback listener, exactly as `loopyard.wire` is.
+A Tether listener speaks one protocol; sharing the machine link's port would
+put a splicer in front of every runner and lose the per-address bound. The
+relay needs no change: it carries any ALPN name sealed. Relayed kernels are
+served only while remote access is paid for.
+
+**How the loaded runner connects.** The bundle's entry
+(`LoopyardRunner.UnderKernel.enter/1`) starts the runner with what the
+kernel knows (server, pin, key, link, relay), and the runner opens its own
+`loopyard.wire` link as every runner does. A kernel connected while its
+runner is not is shown by its kernel line; the bundle is not called good.
+
+**Bundles** (`Loopyard.Bundle`, `mix loopyard.bundle`, and `mix package`,
+which cuts `priv/runner.bundle` from the release it assembled). The runner
+and its libraries less what the kernel carries, protocols consolidated over
+both, a JSON manifest. The same build gives the same bytes. About 1 MB.
+`mix package` now starts from a clean `lib` and `releases`, so libraries
+dropped from the server no longer linger in the package.
+
+**On the pages.** One quiet line per machine, on its page and in the list:
+Checked in; Getting the software, 3 of 12; Loading; Starting; Running;
+Went back to ...; Did not take ...; Waiting to hear from <server>. Amber
+only for went back and did not take. A machine with no kernel shows none.
+
+**Traps found.**
+
+1. A manifest in ETF names atoms the kernel has never seen; JSON instead.
+2. Unmounting by deleting consolidated protocols left none in embedded mode;
+   the kernel's own are loaded back over them.
+3. Protocols consolidated without the bundle's implementations leak a derived
+   `Inspect`'s secrets; bundles carry their own consolidation.
+4. A crash in TLS options printed the machine's private key in the crash
+   report. The kernel's dial now reports only the kind of failure. The
+   runner's own link state still holds the key and would print it the same
+   way; Tether should redact it.
+5. Starting the bundle's applications inside the kernel's own start
+   deadlocked the application controller; it mounts after start now.
+6. Telemetry's beams differ by build folder (Erlang logger macros embed the
+   source path), so the kernel build fingerprint leaves it out.
+7. `mix package` kept libraries from earlier builds in the release.
+
+**Not built yet.** The shipped program does not carry the kernel, and the
+login service, the join script and installed machines run the runner as
+before. `Fetch` stays. No join over the kernel, no kernel self-upgrade, no
+Tether streams or ports, no Try again button (`Loopyard.KernelLink.retry/1`
+exists).
+
 ## What was measured
 
 All on Claude Code CLI 2.1.329, macOS, driven directly over stdio with
