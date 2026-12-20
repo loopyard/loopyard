@@ -137,6 +137,7 @@ defmodule LoopyardRunner.OS do
     }
     |> Map.merge(screen())
     |> Map.merge(hardware())
+    |> Map.merge(LoopyardRunner.UnderKernel.facts())
   end
 
   @doc """

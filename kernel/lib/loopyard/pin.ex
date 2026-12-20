@@ -51,6 +51,29 @@ defmodule Loopyard.Pin do
   """
   def tail(@prefix <> _ = pin), do: pin |> String.trim_trailing("=") |> String.slice(-8, 8)
 
+  @doc """
+  The TLS options that hold whoever answers to `pin`, on the side that
+  dials: every certificate it shows must carry that key, checked inside
+  the handshake. TLS 1.3 sends the server's certificate before asking for
+  this side's, so one refused here never sees this side's certificate,
+  and nothing is said to it. `refused`, given, is called with no
+  arguments when that happens (to say so once, in plain words).
+  """
+  def held_to(pin, refused \\ nil),
+    do: [verify: :verify_peer, cacerts: [], verify_fun: {&__MODULE__.pinned/3, {pin, refused}}]
+
+  @doc false
+  def pinned(_certificate, {:extension, _}, state), do: {:unknown, state}
+
+  def pinned(certificate, _event, {pin, refused} = state) do
+    if matches?(:public_key.pkix_encode(:OTPCertificate, certificate, :otp), pin) do
+      {:valid, state}
+    else
+      if refused, do: refused.()
+      {:fail, :not_the_server}
+    end
+  end
+
   @doc "Whether a DER certificate carries the key `pin` names. Constant time."
   def matches?(der, pin) when is_binary(der) and is_binary(pin) do
     mine = of_cert(der)
