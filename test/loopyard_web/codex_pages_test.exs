@@ -497,7 +497,17 @@ defmodule LoopyardWeb.CodexPagesTest do
              Enum.map(items(id, :user), & &1.text)
 
     assert Enum.all?(items(id, :user), &(not &1.waiting))
-    assert ["Working on the first prompt", "Direction changed", "Fallback delivered"] == said(id)
+
+    assert [
+             "Working on the first prompt",
+             "I’ll keep the tests.",
+             "Direction changed",
+             "Fallback delivered"
+           ] == said(id)
+
+    {:ok, reloaded, _} = live(conn, ~p"/agents/#{id}")
+    assert render(reloaded) =~ "I’ll keep the tests."
+    refute render(reloaded) =~ "tests.Direction changed"
 
     assert [%{"of" => [_]}, %{"of" => [_]}] =
              Enum.filter(Loopyard.Agents.Log.read(id), &(&1["k"] == "sent"))

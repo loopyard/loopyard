@@ -18,6 +18,29 @@ defmodule LoopyardRunner.AcpTest do
     |> Enum.map(& &1["msg"])
   end
 
+  test "recorded Codex messages stay separate even without the intervening commands" do
+    chunks =
+      for %{"params" => %{"update" => %{"sessionUpdate" => "agent_message_chunk"} = u}} <-
+            recorded(),
+          do: u
+
+    {frames, t} =
+      Enum.map_reduce(chunks, %Translate{session: "check"}, fn u, t ->
+        {t, frames} = Translate.stream_update(t, u)
+        {frames, t}
+      end)
+
+    messages =
+      for {:loopyard, %{"type" => "assistant", "message" => m}} <-
+            List.flatten(frames) ++ Translate.finish_stream(t),
+          do: {m["id"], hd(m["content"])["text"]}
+
+    assert [{a, "I’ll run those steps in order and verify the title."}, {b, "Ran " <> _}] =
+             messages
+
+    refute a == b
+  end
+
   # Start, let the agent answer `initialize` and `session/new`, and have the
   # person say something: as the runner sees it.
   defp started(opts \\ %{}) do
