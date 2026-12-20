@@ -77,6 +77,7 @@ defmodule LoopyardWeb.UI.Listing do
   slot :mark, doc: "its sign: a state's mark, an icon"
   slot :title, required: true, doc: "its name, most often a link to it"
   slot :sub, doc: "a line about it, under the name"
+  slot :aside, doc: "one more line under that, of its own: what a part of it is doing"
 
   slot :cell, doc: "a fact about it: as many, in the same order, as the list has `cols`" do
     attr :label, :string, doc: "the fact's name, said over it on a phone"
@@ -101,6 +102,9 @@ defmodule LoopyardWeb.UI.Listing do
             class={[if(@wrap, do: "line-clamp-2", else: "truncate"), "text-meta", quiet_class()]}
           >
             {render_slot(@sub)}
+          </div>
+          <div :if={@aside != []} class={["truncate text-meta", quiet_class()]}>
+            {render_slot(@aside)}
           </div>
         </div>
       </div>

@@ -177,6 +177,8 @@ defmodule LoopyardWeb.MachinesLive do
       machines: fleet.machines,
       agents: Enum.map(fleet.agents, & &1.agent),
       ports: Loopyard.Ports.list(),
+      kernels: Loopyard.Kernels.all(),
+      bundle: Loopyard.Bundle.current(),
       due: false
     )
     |> asking()
@@ -837,6 +839,11 @@ defmodule LoopyardWeb.MachinesLive do
       <:sub :if={@m && key_words(@m.machine)}>
         <.note id="machine-key" class="pt-minor" small quiet>{key_words(@m.machine)}</.note>
       </:sub>
+      <:sub :if={@m && @kernels[@m.machine.id]}>
+        <.note id="machine-kernel" class="pt-minor" small quiet>
+          <LoopyardWeb.KernelLine.line kernel={@kernels[@m.machine.id]} bundle={@bundle} />
+        </.note>
+      </:sub>
       <p :if={!@m} class="px-mid text-body">There is no such machine.</p>
       <div :if={@m && !@m.attached} class="max-w-2xl space-y-near px-mid">
         <p :if={@m.outdated} class="text-body">
@@ -1281,6 +1288,8 @@ defmodule LoopyardWeb.MachinesLive do
           m={m}
           use={Fleet.machine(@fleet, m)}
           ports={Enum.count(@ports, &(&1.machine_id == m.machine.id))}
+          kernel={@kernels[m.machine.id]}
+          bundle={@bundle}
         />
       </.listing>
       <.note :if={!@owner?} id="machines-owner-only" class="px-mid pt-major" small quiet>
@@ -1302,6 +1311,8 @@ defmodule LoopyardWeb.MachinesLive do
   attr :m, :map, required: true, doc: "a machine, as `Loopyard.Fleet.snapshot/0` gives it"
   attr :use, :map, required: true, doc: "`Loopyard.Fleet.machine/2`"
   attr :ports, :integer, required: true, doc: "how many ports its agents have open"
+  attr :kernel, :map, default: nil, doc: "its kernel, when it has one (`Loopyard.Kernels`)"
+  attr :bundle, :map, default: nil, doc: "this server's bundle, to name it"
 
   # A machine in the list of them: whether its runner is attached, how many
   # agents are on it and what they are at (a count, never one mark each: a
@@ -1348,6 +1359,11 @@ defmodule LoopyardWeb.MachinesLive do
           class="max-md:hidden"
         >{" · " <> machine_kind(@m.facts)}</span>
       </:sub>
+      <:aside :if={@kernel}>
+        <span id={"machine-kernel-" <> @m.machine.id}>
+          <LoopyardWeb.KernelLine.line kernel={@kernel} bundle={@bundle} />
+        </span>
+      </:aside>
       <:cell label="Agents">
         <.listing_link navigate={~p"/machines/#{@m.machine.id}"} block>
           <span class="block truncate tabular-nums">{agents(@n)}</span>
