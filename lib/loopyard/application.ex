@@ -327,6 +327,7 @@ defmodule Loopyard.Application do
           Loopyard.SignInLog,
           Loopyard.Pairing,
           Loopyard.Machines,
+          Loopyard.Kernels,
           {Registry, keys: :unique, name: Loopyard.Agents.Registry},
           {DynamicSupervisor, name: Loopyard.Agents.Supervisor, strategy: :one_for_one},
           {Registry, keys: :unique, name: Loopyard.Attached.Previews},
@@ -340,7 +341,9 @@ defmodule Loopyard.Application do
            child_spec: Loopyard.ImageDelivery, name: Loopyard.ImageDelivery, partitions: 2},
           LoopyardWeb.Presence,
           LoopyardWeb.Endpoint
-        ] ++ guide(ip, port) ++ machine_link(ip, port) ++ remote(opts) ++ local_runner()
+        ] ++
+          guide(ip, port) ++
+          machine_link(ip, port) ++ kernel_link(ip, port) ++ remote(opts) ++ local_runner()
 
       # rest_for_one: the endpoint (and with it every runner's socket) comes up
       # only after the things a runner's first message needs.
@@ -428,6 +431,24 @@ defmodule Loopyard.Application do
       {:error, text} ->
         Logger.warning("machine link: not listening, so no other machine can join: #{text}")
         Application.delete_env(:loopyard, :link_port)
+        []
+    end
+  end
+
+  # Where machines' kernels link (`Loopyard.KernelLink`): beside the machine
+  # link, one port up, held the same way. Without it, kernels wait and run
+  # what they have; runners are not touched.
+  defp kernel_link(ip, port) do
+    link = Loopyard.KernelLink.port(port)
+
+    with :ok <- free(ip, link),
+         :ok <- Loopyard.PortLock.hold(link, ip) do
+      Application.put_env(:loopyard, :kernel_port, link)
+      [{Loopyard.KernelLink, {:network, ip, link}}]
+    else
+      {:error, text} ->
+        Logger.warning("kernel link: not listening, so no machine's kernel can reach it: #{text}")
+        Application.delete_env(:loopyard, :kernel_port)
         []
     end
   end

@@ -97,7 +97,36 @@ defmodule Loopyard.MixProject do
   end
 
   defp releases do
-    [loopyard: [include_executables_for: [:unix], steps: [:assemble, &pack/1]]]
+    [
+      loopyard: [
+        include_executables_for: [:unix],
+        steps: [&afresh/1, :assemble, &bundle/1, &pack/1]
+      ]
+    ]
+  end
+
+  # `release --overwrite` writes over what is there and removes nothing, so
+  # every library a build ever had stayed in `lib/` and was packed (five
+  # Hyperkits, two castores and a library no longer used, found 2026-12-20).
+  # Each release starts from an empty `lib/` and `releases/`.
+  defp afresh(release) do
+    for dir <- ["lib", "releases"], do: File.rm_rf!(Path.join(release.path, dir))
+    release
+  end
+
+  # The runner as a bundle for machines' kernels, cut from the libraries
+  # this release just assembled, so it always matches this server
+  # (`Loopyard.Bundle`), and served from the server's own folder.
+  defp bundle(release) do
+    lib = fn app ->
+      vsn = release.applications[app][:vsn] || Mix.raise("The release has no #{app}.")
+      Path.join([release.path, "lib", "#{app}-#{vsn}"])
+    end
+
+    file = Path.join(lib.(:loopyard), "priv/runner.bundle")
+    cut = Loopyard.Bundle.cut(lib, file, name: release.version)
+    Mix.shell().info("Cut the runner bundle #{binary_part(cut.hash, 0, 12)} (#{cut.size} bytes)")
+    release
   end
 
   # The release, packed behind `rel/launcher.sh` as one file to run. The

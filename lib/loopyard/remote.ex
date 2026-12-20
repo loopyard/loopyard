@@ -215,6 +215,7 @@ defmodule Loopyard.Remote do
          config: nil,
          listener: nil,
          link: nil,
+         kernels: nil,
          client: nil,
          status: nil,
          asking: nil,
@@ -270,6 +271,8 @@ defmodule Loopyard.Remote do
     # Machines through the relay: the machine link, on loopback, gated by
     # what remote access is paid for (`Loopyard.RunnerLink`).
     {:ok, link} = Loopyard.RunnerLink.start_relayed(own)
+    # Machines' kernels through the relay, the same way (`Loopyard.KernelLink`).
+    {:ok, kernels} = Loopyard.KernelLink.start_relayed(own)
 
     [{:ECPrivateKey, _, _} = entry] =
       ServerKey.keyfile() |> File.read!() |> :public_key.pem_decode()
@@ -286,7 +289,7 @@ defmodule Loopyard.Remote do
         # A visitor's TLS hello that names what it speaks goes to the
         # listener for that: a machine's runner to the relayed machine
         # link, a certificate authority to the proof of this name.
-        alpn_target: &by_alpn(&1, link),
+        alpn_target: &by_alpn(&1, link, kernels),
         # A forwarded port asked for by its name at the relay.
         sealed_port_target: &Loopyard.Ports.entrance/1,
         notify: self()
@@ -297,15 +300,19 @@ defmodule Loopyard.Remote do
       | config: config,
         listener: listener,
         link: link,
+        kernels: kernels,
         client: client,
         status: %{up: false, origin: nil, error: nil}
     }
   end
 
-  defp by_alpn(protocols, link) do
+  defp by_alpn(protocols, link, kernels) do
     cond do
       protocols == [Loopyard.Wire.Shapes.protocol()] ->
         {{127, 0, 0, 1}, Tether.address(link)}
+
+      protocols == [LoopyardKernel.Contract.protocol()] ->
+        {{127, 0, 0, 1}, Tether.address(kernels)}
 
       protocols == ["acme-tls/1"] ->
         :persistent_term.get({__MODULE__, :proving}, nil)
@@ -321,10 +328,11 @@ defmodule Loopyard.Remote do
     GenServer.stop(state.client)
     Supervisor.stop(state.listener)
     Supervisor.stop(state.link)
+    Supervisor.stop(state.kernels)
     :persistent_term.erase({__MODULE__, :host})
     :persistent_term.erase({__MODULE__, :origin})
     :persistent_term.put({__MODULE__, :browsers}, false)
-    %{state | config: nil, listener: nil, link: nil, client: nil, status: nil}
+    %{state | config: nil, listener: nil, link: nil, kernels: nil, client: nil, status: nil}
   end
 
   @impl true
