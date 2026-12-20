@@ -4,47 +4,14 @@ defmodule LoopyardRunner.MCP.Footprint do
   entire scan, even when entries arrive slowly. Closing the Elixir task
   alone leaves du traversing a large tree until its next write.
   """
-  alias LoopyardRunner.OS
+  alias LoopyardRunner.OS.Probe
 
-  def read(executable \\ System.find_executable("du"), timeout \\ 2_000) do
-    port =
-      Port.open({:spawn_executable, executable}, [
-        :binary,
-        :exit_status,
-        {:args, ["-x", "-k", "-d", "1", "."]}
-      ])
-
-    collect(port, System.monotonic_time(:millisecond) + timeout, [])
-  rescue
-    _ -> ""
-  end
-
-  defp collect(port, deadline, chunks) do
-    remaining = deadline - System.monotonic_time(:millisecond)
-
-    if remaining > 0 do
-      receive do
-        {^port, {:data, bytes}} ->
-          collect(port, deadline, [bytes | chunks])
-
-        {^port, {:exit_status, _}} ->
-          chunks |> Enum.reverse() |> IO.iodata_to_binary() |> describe()
-      after
-        remaining -> stop(port)
-      end
-    else
-      stop(port)
+  def read(executable \\ "du", timeout \\ 2_000) do
+    case Probe.run(executable, ["-x", "-k", "-d", "1", "."], timeout) do
+      {:ok, {output, 0}} -> describe(output)
+      :timeout -> "\nThis folder: too large to measure quickly."
+      _ -> ""
     end
-  end
-
-  defp stop(port) do
-    # Only this call's direct child, while its port still exists.
-    case Port.info(port, :os_pid) do
-      {:os_pid, pid} -> OS.signal("KILL", [pid])
-      nil -> :ok
-    end
-
-    "\nThis folder: too large to measure quickly."
   end
 
   defp describe(out) do

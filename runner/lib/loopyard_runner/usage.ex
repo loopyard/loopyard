@@ -37,15 +37,9 @@ defmodule LoopyardRunner.Usage do
   # --- reading ---
 
   defp ps_table do
-    task =
-      Task.async(fn ->
-        System.cmd("ps", ["-axo", "pid=,ppid=,rss=,time=,stat="],
-          stderr_to_stdout: true,
-          env: [{"LC_ALL", "C"}]
-        )
-      end)
-
-    case Task.yield(task, 5_000) || Task.shutdown(task, :brutal_kill) do
+    case LoopyardRunner.OS.Probe.run("ps", ["-axo", "pid=,ppid=,rss=,time=,stat="], 5_000, [
+           {"LC_ALL", "C"}
+         ]) do
       {:ok, {out, 0}} -> parse_ps(out)
       _ -> %{}
     end

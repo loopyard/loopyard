@@ -4,6 +4,12 @@ defmodule LoopyardRunner.OS do
   a pid, signalling pids, the PATH processes start with, and what is installed.
   """
 
+  alias LoopyardRunner.OS.Probe
+
+  # Leave time for a process to answer a two-second runner query. A
+  # missing or incomplete listing is never proof of ownership or exit.
+  @tree_timeout 1_500
+
   @doc """
   Every descendant of `root`, by walking parent links. Process groups are not
   enough: a command an agent starts in the background gets its own group.
@@ -26,9 +32,11 @@ defmodule LoopyardRunner.OS do
 
   # `{pid, parent}` for every process that is still running. A zombie (ended,
   # not yet collected) is not running and is left out.
-  defp table do
-    case System.cmd("ps", ["-axo", "pid=,ppid=,stat="], stderr_to_stdout: true) do
-      {out, 0} ->
+  defp table, do: table("ps", @tree_timeout)
+
+  defp table(exe, timeout) do
+    case Probe.run(exe, ["-axo", "pid=,ppid=,stat="], timeout) do
+      {:ok, {out, 0}} ->
         for line <- String.split(out, "\n", trim: true),
             [pid, ppid, stat] <- [String.split(line, " ", trim: true)],
             not String.starts_with?(stat, "Z"),
@@ -42,8 +50,8 @@ defmodule LoopyardRunner.OS do
   end
 
   @doc false
-  def tree_snapshot do
-    case table() do
+  def tree_snapshot(exe \\ "ps", timeout \\ @tree_timeout) do
+    case table(exe, timeout) do
       [] -> :unavailable
       rows -> {MapSet.new(rows, &elem(&1, 0)), Enum.group_by(rows, &elem(&1, 1), &elem(&1, 0))}
     end
@@ -390,10 +398,7 @@ defmodule LoopyardRunner.OS do
     |> Enum.find(&File.regular?/1)
   end
 
-  defp within(ms, exe, args) do
-    task = Task.async(fn -> System.cmd(exe, args, stderr_to_stdout: true) end)
-    Task.yield(task, ms) || Task.shutdown(task, :brutal_kill)
-  end
+  defp within(ms, exe, args), do: Probe.run(exe, args, ms)
 
   defp cores(n) when is_integer(n), do: n
   defp cores(_unknown), do: :erlang.system_info(:schedulers_online)
@@ -414,12 +419,7 @@ defmodule LoopyardRunner.OS do
       |> Enum.find(&File.regular?/1)
 
     if exe do
-      task =
-        Task.async(fn ->
-          System.cmd(exe, args, stderr_to_stdout: true, env: [{"PATH", path()}])
-        end)
-
-      case Task.yield(task, 8_000) || Task.shutdown(task, :brutal_kill) do
+      case Probe.run(exe, args, 8_000, [{"PATH", path()}]) do
         {:ok, {out, 0}} -> out |> String.split("\n", trim: true) |> List.first()
         _ -> nil
       end
