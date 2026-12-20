@@ -319,6 +319,8 @@ each hello, so paying lets the next one in.
 | to runner | `refused` | said to a runner that came through the relay while remote access is not paid for (`:needs_remote_access`), just before the link is closed |
 | to runner | `relay_at` | where the mothership is reached through the relay (`host:port`), or nil: said as a runner elsewhere attaches, and whenever it changes |
 | to runner | `set_login` | an owner turned start at login on or off on the machine's page: enable or disable the runner's launchd agent, and keep running |
+| to runner | `run_build` | the server runs another build than the runner's: its build, the program's SHA-256 and size, and `:idle`, `:now` (Update now) or `:retry` (Try again) |
+| to runner | `build_good` | a runner on trial with this build attached: it becomes the program |
 | to runner | `ack` / `resume` | "I have stored output up to line N" / "send again everything after line N" |
 | to runner | `port_ready` / `port_refused` | the answer to `port_opened`: the addresses Loopyard serves that port at, or why it will not |
 | to runner | `tcp_open` | someone connected to Loopyard's port for this process's port: dial it on this machine's loopback and carry it as connection N |
@@ -330,6 +332,8 @@ each hello, so paying lets the next one in.
 | to mothership | `gone` | the answer to anything about a process the runner does not have |
 | to mothership | `peeked` | the answer to `peek`: the file's last 32 kB as text, or nothing |
 | to mothership | `login` | the answer to `set_login`: whether it starts at login now, as launchd says it (the same map as the "login" fact in `hello`) |
+| to mothership | `update` | where taking the server's build stands: taking (bytes so far), waiting (agents), switching, ready, trying, failed (from, reason, went back) |
+| call, to mothership | `build_part` | part N (256 KB) of the build with this hash, from the file; `:unknown_build` when the server has no such build now |
 | to mothership | `vitals` | every ten seconds: each process tree's CPU and memory, and the machine's load, CPUs and memory |
 | to mothership | `ports` | every port its processes have registered, said once after every `hello` |
 | to mothership | `port_opened` / `port_closed` | a process registered a port it serves (with a name, and the pid and program name of what listens there if `lsof` can tell), or no longer does |
@@ -368,6 +372,82 @@ the runner there nor is kept from hearing why. The Machines page shows the machi
 right version attaches. A change to `Loopyard.Wire.Shapes.versions/0` without
 the wire version moving is refused by Tether before `hello`, and is not caught
 this way.
+
+**Builds, updating, falling back (2026-12-20).** A build is the name the
+packed program unpacks under (`id="…"` in `rel/launcher.sh`, the version and
+the first twelve hex digits of the payload's hash), exported as
+`LOOPYARD_BUILD` and said by `loopyard version` ("loopyard 2.0.0-dev (build
+2.0.0-dev-c3ff0318c2d0)"). A runner elsewhere says its build and which
+program it runs ("build", "program": `loopyard-macos-arm64`) in its hello,
+with where an update stands ("update"). The server's build for that program
+is the one it would hand out (`Loopyard.Builds`: the home's `downloads/`
+file, else its own `LOOPYARD_EXE`), its build read from that file's
+launcher, its SHA-256 worked out once per file. When the two differ the
+server says so as the runner attaches: `{:run_build, build, sha, size,
+:idle}`. Nothing else asks; a normal deploy that keeps the wire version
+reaches every machine the next time it attaches, which a deploy causes.
+
+The program comes over the machine link, never over https: the runner
+pulls it with a Tether call per 256 KB part (`{:build_part, sha, n}`),
+answered from the file at that place (`:file.pread`), so each end holds one
+part. Tether sends anything over 64 KB in 64 KB pieces with other frames
+between them, so an agent's output goes between the pieces of a part, and a
+24 MB program is 93 calls one after another, never a queue. The parts go
+into `loopyard.next.part` beside the program (0600, made exclusively; one
+kept from before is taken up only for the same hash, as a plain file of
+this user's that is checked after opening to be the file that was looked
+at); a cut resumes from the last whole part, at once when the link comes
+back or at the next offer. The whole file is then hashed against the hash
+the server gave over the same key-checked link; only then is it made 0700,
+renamed to `loopyard.next`, and run once (`version`, which also unpacks it)
+to see that it says the build it was offered. A mismatch, a part of the
+wrong size, or a program that says another build is refused (below) and
+never run. The folder must be the owner's alone and the program a plain
+file, or nothing is changed. The pinned https download is kept only for
+`unwelcome` (a runner too old for the link to carry it), and says so.
+
+`~/.local/bin/loopyard`, the path launchd starts, is always the last
+program that proved itself on that Mac: it is never replaced by one that
+has not. The runner switches when no process runs there (an idle agent's
+process counts: stopping it is what Update now is for), counting every
+few seconds while it waits ("Update ready, waiting for N agents" with
+Update now, an owner's, which says that the N agents on that Mac will be
+stopped). It writes `loopyard.trial` (from, to, hash, a 180 s deadline) and
+stops; a runner started by hand does not stop itself, and the trial waits
+for its next start ("Update ready. … takes it the next time its runner is
+started"). Stopping is what a restart has always done to agents: the
+runner ends every process tree it runs (`Proc.terminate/2`); each agent
+keeps its conversation, says "The agent was no longer running on the
+machine. The next message starts it again", and does (seen in the run on
+2026-12-20, with the stand-in agent).
+
+The decision to try, and to go back, is in the launcher of the program at
+the fixed path: the one known to run here, never the new one. At `runner
+start` it claims the trial (a rename to `.trial.trying`), starts a watch
+let go of from the shell, and execs `loopyard.next` named as the fixed path
+(`LOOPYARD_EXE_AS`). The new runner says "trying" in its hello; the server
+answers `{:build_good, build}` as it attaches; the runner renames the trial
+to `.trial.good` (a rename the watch can no longer win), hard-links the old
+program to `loopyard.previous`, and renames `loopyard.next` over
+`loopyard`: the switch is that one rename. If the new program ends before
+that (it crashes at start, is killed, the Mac stops), the next start (launchd's
+KeepAlive) finds `.trial.trying` and runs the old program instead; if it
+runs but is not acknowledged within the deadline, the watch renames the
+trial to `.trial.expired` and ends it (TERM, then KILL after 20 s), and the
+next start does the same. Either way the trial becomes `loopyard.refused`
+with the reason, the new program is removed, and a crash loop is one
+bounce. A `.trial.good` with `loopyard.next` still there finishes the switch
+at the next start. The refused build is said in every hello ("Update
+failed, went back to <build>: <reason>", the one line here in the warning
+colour, with Try again) and not taken again until the server offers another
+build or an owner presses Try again (`:retry`). While its runner is away to
+switch, the machine says "Updating", calm, for up to ten minutes.
+
+An older runner (no "build" in its hello) is sent none of this and still
+meets `unwelcome` when the wire version moves. The server's own machine's
+runner is not updated this way: it runs the server's own program, which
+`bin/live` replaces, and it is replaced when the wire version moves
+(`Loopyard.LocalRunner`); its page shows its build.
 
 ### Accounts
 
@@ -1959,10 +2039,18 @@ picture is the picture's.
 - **A daemon outlives its agent.** A program that detaches itself is not in
   the process tree the runner remembers, so it keeps running after its agent's
   process is stopped or moved, and nothing in Loopyard lists it.
-- **An outdated runner is not updated for you.** The Machines page says it
-  needs updating and its own log says how, but the file has to be copied
-  there by hand. A runner built before `unwelcome` existed is only shown on
-  the page; its own log says no more than that the link was closed.
+- **A runner from before builds were said is updated only when the wire
+  version moves** (`unwelcome`, over pinned https, with no previous copy and
+  no fallback). Once a machine runs a build that says its build, every later
+  one comes over the link and is tried with a way back. A runner built
+  before `unwelcome` existed is only shown on the page.
+- **Acknowledged means attached once.** A new build that attaches and is
+  then broken in a way that ends it later is the program by then: it is
+  started again by launchd like any other, and `loopyard.previous` is put
+  back by hand (`mv ~/.local/bin/loopyard.previous ~/.local/bin/loopyard`).
+- **An idle agent holds an update.** Its process is still running, so the
+  machine waits for it (or for Update now) though the portrait says no agent
+  is running.
 - **Folder suggestions are this machine's.** They list the folders of the
   machine the mothership runs on, whichever machine the agent is for.
 - **A process that ends for any other reason is not picked up.** After a runner

@@ -181,6 +181,79 @@ Needs a server with remote access on. Use the same home, started without
     longer answers; `server stop --agents --home /tmp/ly/srv`, kill the
     scratch runners, close the browsers, remove `/tmp/ly`.
 
+## C. A machine taking the server's build
+
+The machine updates itself over its link, tries the new program and goes
+back by itself when it does not prove itself (`LoopyardRunner.Upgrade`,
+`docs/loopyard-v2.md`, "Builds, updating, falling back"). By hand on one
+Mac, in the foreground, with no login service:
+
+15. **Builds that differ.** `MIX_ENV=prod mix package`, then copies of
+    `dist/loopyard-macos-arm64` that differ only in their launcher's
+    header: another `id="…"` (so it unpacks apart and says another build),
+    and for the broken ones one line in place of `set -eu` that changes
+    only `runner`: `set -eu; [ "${1:-}" = runner ] && exit 3` (ends as it
+    starts) or `... && exec sleep 100000` (runs, never attaches). The line
+    count must not change (the payload starts at a fixed line). `version`
+    still works on all of them, so each passes the check before the
+    switch, as a real broken build could.
+16. **A server and a machine.** As in A, with the server's `XDG_DATA_HOME`
+    in `/tmp` too (so nothing unpacks in your own `~/.local/share`). Join a
+    scratch home, stop that runner, and keep it going the way launchd would:
+    a loop that starts `HOME=<scratch> <scratch>/.local/bin/loopyard runner
+    start … --link 127.0.0.1:Q` again three seconds after it ends, with
+    `XPC_SERVICE_NAME=ai.loopyard2.runner` (how a runner knows something
+    restarts it). Q is a small proxy in front of the machine link that slows
+    what comes down to about 3 MB/s and can cut one connection after 8 MB.
+    Restarting the proxy makes the runner attach again, which is when the
+    server offers its build.
+17. **Update, with an agent.** Put build B at `<server home>/downloads/loopyard-macos-arm64`
+    with a stand-in agent running on the machine (an account with a token
+    that is not real, as `demo/seed.py` writes one, and `demo/` first on
+    the runner's `PATH`). The page says "Updating to B (60%)", then "Update
+    ready, waiting for 1 agent" with Update now; its confirmation says the
+    agent on that Mac will be stopped. Press it: the runner says
+    "stopping to start build B", the loop starts it again, it attaches and
+    "the server acknowledged build B". `loopyard` is B, `loopyard.previous`
+    the build before. The agent says "The agent was no longer running on
+    the machine. The next message starts it again" and answers the next
+    message with its conversation.
+18. **A build that ends as it starts.** Serve the `exit 3` build: it is
+    taken, switched to, ends (status 3), and the next start prints "the new
+    program did not prove itself; this one runs instead". The page says
+    "Update failed, went back to B: it stopped before the server
+    acknowledged it" in amber with Try again. Restart the proxy: offered
+    again, it is not taken (no "taking" line).
+19. **A build that never attaches.** Serve the `sleep` build: while it is
+    away the page says "Updating to …" with the three minutes, the header
+    "Updating" in grey; after 180 s the watch ends it (the loop sees status
+    143), and the page says "… did not acknowledge it within 180 seconds".
+    The watch's shell is a child of launchd (`ppid 1`), not of the runner.
+20. **Cut and resume.** `touch /tmp/…/cut`, offer another build and
+    restart the proxy: the proxy cuts after 8 MB; `loopyard.next.part`
+    stays at its last whole part (7,864,320 bytes = 30 parts) and grows on
+    from there after the runner attaches again, and the build is taken and
+    acknowledged.
+21. **A deploy.** Restart the server on a new build with no downloads
+    file: the machine attaches, is offered the server's own build, and is
+    on it within a minute.
+
+**On a real Mac with the login service (the owner, once).** The above
+stands in for launchd with a loop; launchd's own restart, its throttle and
+what it does to a job's process group are not in it. On a Mac joined with
+the line (Start at login On): deploy a new server build (`bin/live
+deploy`). Within a minute of it attaching the Mac's page says Updating,
+then nothing, and What it is shows the new build. On that Mac:
+`ls -l ~/.local/bin/` shows `loopyard` (0700, new) and `loopyard.previous`;
+`launchctl print gui/$(id -u)/ai.loopyard2.runner` shows one run since,
+`tail ~/.loopyard-runner/runner.log` says "the server acknowledged build
+…". If it falls back, the page says why in amber; on the Mac
+`cat ~/.local/bin/loopyard.refused` has the build, its hash and the reason,
+and `runner.log` the lines around "did not prove itself". To put the
+previous program back by hand: `mv ~/.local/bin/loopyard.previous
+~/.local/bin/loopyard`, then `launchctl kickstart -k
+gui/$(id -u)/ai.loopyard2.runner`.
+
 ## In the automated suite
 
 What the checks above prove by hand, the suite proves on every run
@@ -198,6 +271,11 @@ loopback.
 | `machine_link_test.exs` | A wrong key never sees the machine's certificate (and the right one does); a client with a machine's certificate but not its key is refused; a key no machine joined with is refused; two joins racing on one code make one machine; a removed machine's runner is told, says "<Loopyard> removed this Mac." once and dials no more, and the program is handed the server's name to stop by; a key the server does not know is said once in plain words and asked after only slowly; a key given to another machine lets the old holder go; a slow connection is let go 5 s after it came, directly and through the relay; remote access lapsing lets relayed machines go. |
 | `relay_client_test.exs` | The server's end of the relay hands on at most 32 visitors at once. |
 | `ports_test.exs`, "from another address the door speaks TLS" | A forwarded port reached from another address speaks TLS with the server's key first; plain http from there gets no answer. |
+| `runner/test/upgrade_test.exs` | A program taken a part at a time is checked against the hash before it is made runnable or run; one part at a time, none over 256 KB; a cut resumes from the last whole part, and a part file for another build is not; a link at the part file or where the new program goes is not written through; a part file another made, or open to others, is started afresh; nothing changes in a folder others can write or through a link at the program; the records are 0600, a link or a large or non-text one is no record, and only known keys are read; promotion keeps the old program; a refusal is remembered by hash. |
+| `upgrade_trial_test.exs` | The real launcher, packed as `mix package` packs it, around a stand-in Erlang: a new program that ends at once is gone back from at the next start, once, under five restarts; one never acknowledged is ended at its deadline and gone back from; one killed mid-trial is gone back from, and the old watch leaves the next trial alone; one acknowledged takes the place with the old kept and the watch doing nothing; a switch cut short is finished; only `runner start` tries; a missing program is refused. |
+| `machine_upgrade_test.exs` | Over the real link: a machine on another build takes the server's, stages it and stops to switch when idle; on the server's build nothing is offered; with a process running it waits and says how many, switching when it ends, or at once on Update now; a refused build is said and not taken until Try again; another build than the one refused is taken; a build on trial is acknowledged and becomes the program; a 24 MB transfer cut on the wire resumes and arrives whole; a runner with no build in its hello is sent nothing new; the offer is by size and hash; a runner on trial is told it is good. |
+| `machine_link_security_test.exs`, "a machine's program" | Parts go only to a machine let in by its key on the link (direct or relayed), never to a run turned away or the local runner, and only of a build held here; a runner with another server's pin takes nothing; bytes that do not match the link's hash are not kept, not run, and refused; what is staged is 0700/0600 and a link at the staging paths is not written through. |
+| `machine_update_page_test.exs` | The build in What it is; the update line only when there is something to say, calm while taking or switching, Update now with the agents it stops (one or many), Updating rather than Offline while it is away switching, failure in amber with Try again, ready for a start by hand, and nothing to press for a member. |
 | `runner/test/fetch_test.exs` | Held to a key, the runner sends nothing over plain http (a fake listener receives zero bytes), for a fetch, a download and a join. |
 | `pages_test.exs` | A member cannot make a command, re-key or remove a machine, nor allow or turn away one asking (and sees it waiting for an owner); Add a machine shows its command as it opens, the same one on reload, in two tabs and for a reconnect, at Allow when reopened while its Mac asks, a new one once answered, and replaces one that ran out by itself; the request is one line of facts and one quiet key line, no tiles, and Allow moves it on to joined with Start an agent, which opens the form on that machine at `~/` with its box taken and the one line that the project must already be there; a machine asking is the column's row over a phone's Home and places; one name on Home, the column and Add a machine; a removed machine is said at the top of the list; a hostile Host is only ever text in the join script; the script cut short runs nothing. |
 | `machine_link_security_test.exs`, "a machine is allowed by hand" | An unallowed key is refused at the link, is no machine and learns only that it waits (and only with both its code and its key); Allow lets in the key that asked and no other; a second key with the same code is turned away; Not mine is heard and keeps nothing; a request runs out after an hour; a member cannot allow or refuse; at most ten ask at once; the wait is held, not hot, and ends at once on an answer; a line to set a machine up again asks too. The join over https through the recording proxy: asking, waiting and the Allow cross with nothing readable. |
@@ -230,5 +308,10 @@ loopback.
 | 2026-12-19 | 2 command at open | pass | there as the page opened; the same after a reload and in a new tab at another width; a new one only after the first was used |
 | 2026-12-19 | 4 one-glance card, phone row | pass | one facts line and one quiet key line, no tiles; the row over a phone's Home within a second of Terminal asking; a member saw it waiting |
 | 2026-12-19 | 7 start an agent | pass | Start an agent on the Mac opened the form on it, box taken, caret after the path; the stand-in agent answered there |
+| 2026-12-20 | 17 update with an agent | pass | B taken over the link (24 MB through the 3 MB/s proxy in 13 s), waited for 1 agent, Update now stopped it; acknowledged 2 s after the restart; `loopyard` = B (0700), `loopyard.previous` = A; the agent answered its next message with its conversation |
+| 2026-12-20 | 18 ends as it starts | pass | status 3, then "did not prove itself; this one runs instead"; amber line with Try again; offered again on reattach, not taken |
+| 2026-12-20 | 19 never attaches | pass | "Updating" in grey while away; ended at 180 s (status 143); back on B with "did not acknowledge it within 180 seconds"; the watch's shell had ppid 1 |
+| 2026-12-20 | 20 cut and resume | pass | cut after 8,016,555 bytes down; the part file stayed at 7,864,320 and grew on from there; taken, acknowledged |
+| 2026-12-20 | 21 deploy | pass | server restarted on a new build; the machine was offered it as it attached and acknowledged on it 6 s after its restart |
 | 2026-12-19 | 8b removed, unknown | pass | removed while attached: "Mac Studio removed this Mac.", key gone, process ended; started again: "not a machine of any Loopyard", exit 1; removed while away, started again: one plain line, no Tether line |
 | 2026-12-20 | kernel, for real | pass | a throwaway server (5830, kernel link 5833) and a kernel release with a scratch home: checked in, fetched 1,049,429 bytes, ran the runner, the demo agent answered; a new bundle taken after only the server restarted; a bad bundle went back by itself and the page said so in amber; server stopped and kernel restarted ran the last good bundle from disk (`/tmp/kern-terminal-*.txt`) |

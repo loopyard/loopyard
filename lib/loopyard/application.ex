@@ -241,7 +241,13 @@ defmodule Loopyard.Application do
         System.halt(0)
 
       :version ->
-        say("loopyard " <> CLI.version())
+        # The build too, as the server knows builds: a runner checks a new
+        # program says the build it was given before it tries it.
+        say(
+          "loopyard " <>
+            CLI.version() <> if(b = LoopyardRunner.Upgrade.own(), do: " (build #{b})", else: "")
+        )
+
         System.halt(0)
 
       :help ->

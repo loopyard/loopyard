@@ -52,6 +52,12 @@ defmodule LoopyardRunner.Link do
       same key): it says so once, and asks again every five minutes,
       quietly, in case it is the server that changes.
 
+  A runner elsewhere says its build in its hello, and takes the server's
+  when the server says it runs another (`{:run_build, ...}`): over this
+  link, tried, and gone back from by itself when it does not prove itself
+  (`LoopyardRunner.Upgrade`). It switches only when no process runs here,
+  or when an owner pressed Update now, which stops them.
+
   While the link is down nothing is queued here: every process keeps its own
   unacknowledged output, and the mothership asks each one to resume once the
   link is back. The mothership does the same for input, which it numbers and
@@ -121,6 +127,22 @@ defmodule LoopyardRunner.Link do
       # the runner the server starts on its own machine, whose life is the
       # server's.
       login: Keyword.get(opts, :login),
+      # The installed program and its build (`LOOPYARD_EXE`,
+      # `LOOPYARD_BUILD`), for taking the server's build
+      # (`LoopyardRunner.Upgrade`); nil from a checkout, which is not
+      # updated. `kept` says whether something starts this runner again
+      # when it stops (launchd), and `restart` stops it to switch.
+      exe: Keyword.get(opts, :exe, System.get_env("LOOPYARD_EXE")),
+      build: Keyword.get(opts, :build, LoopyardRunner.Upgrade.own()),
+      kept: Keyword.get(opts, :kept, &LoopyardRunner.Upgrade.kept?/0),
+      restart: Keyword.get(opts, :restart, fn -> System.stop(0) end),
+      deadline_s: Keyword.get(opts, :deadline_s, LoopyardRunner.Upgrade.deadline_s()),
+      # The server's build on its way here: `%{build, sha, size, now,
+      # phase}`, the phase `:taking`, `:staged`, `:switching` or `:ready`
+      # (waiting for a start by hand); nil when there is none.
+      upgrade: nil,
+      # When the processes were last counted for a staged build.
+      counted: 0,
       # Removed: nothing is dialled again.
       removed: false,
       # Not let in by its key: false, or the way it waits to dial again.
@@ -161,6 +183,7 @@ defmodule LoopyardRunner.Link do
   @impl true
   def handle_call(:up?, _from, state), do: {:reply, state.up, state}
   def handle_call(:way, _from, state), do: {:reply, state.up && state.on, state}
+  def handle_call(:peer, _from, state), do: {:reply, state.up && state.peer, state}
 
   @doc false
   # What arrived over Tether, from `LoopyardRunner.Link.Handler`.
@@ -190,7 +213,8 @@ defmodule LoopyardRunner.Link do
      |> fall_back()
      |> try_direct()
      |> end_trial()
-     |> relay_again()}
+     |> relay_again()
+     |> idle_yet()}
   end
 
   # The wait of a runner whose key was not known is over: it asks again.
@@ -268,6 +292,53 @@ defmodule LoopyardRunner.Link do
     )
 
     {:noreply, %{state | updating: :failed}}
+  end
+
+  # The server's build, taken over the link (`LoopyardRunner.Upgrade.take/6`).
+  def handle_info({:taken, sha, result}, %{upgrade: %{sha: sha} = upgrade} = state) do
+    case result do
+      :ok ->
+        Logger.info("runner: build #{upgrade.build} taken and checked; it is tried when idle")
+        {:noreply, gate(%{state | upgrade: %{upgrade | phase: :staged}})}
+
+      {:cut, text} ->
+        Logger.warning("runner: taking build #{upgrade.build} stopped: #{text}; it resumes")
+        Process.send_after(self(), {:retake, sha}, 2_000)
+        {:noreply, %{state | upgrade: %{upgrade | phase: :cut}}}
+
+      {:gone, text} ->
+        Logger.info("runner: build #{upgrade.build} is not taken: #{text}")
+        {:noreply, %{state | upgrade: nil}}
+
+      {:error, text} ->
+        Logger.warning("runner: build #{upgrade.build} is not taken: #{text}")
+        LoopyardRunner.Upgrade.refuse(state.exe, state.build, upgrade.build, sha, text)
+        {:noreply, %{state | upgrade: nil} |> report()}
+    end
+  end
+
+  def handle_info({:taking, sha, bytes}, %{upgrade: %{sha: sha} = upgrade} = state) do
+    {:noreply,
+     send_term(
+       state,
+       {:update,
+        %{"state" => "taking", "build" => upgrade.build, "done" => bytes, "size" => upgrade.size}}
+     )}
+  end
+
+  # A transfer cut short resumes from its last whole part once the link is
+  # up; while it is down, the server's offer at the next hello resumes it.
+  def handle_info(
+        {:retake, sha},
+        %{upgrade: %{sha: sha, phase: :cut} = upgrade, up: true} = state
+      ),
+      do: {:noreply, take(state, upgrade.build, sha, upgrade.size, upgrade.now)}
+
+  def handle_info({:retake, _sha}, state), do: {:noreply, state}
+
+  def handle_info(:restart, state) do
+    state.restart.()
+    {:noreply, state}
   end
 
   def handle_info(_message, state), do: {:noreply, state}
@@ -524,7 +595,8 @@ defmodule LoopyardRunner.Link do
   defp hello(state) do
     state
     |> send_term(
-      {:hello, state.machine, Wire.version(), Procs.rows(), facts(state) |> login(state)}
+      {:hello, state.machine, Wire.version(), Procs.rows(),
+       facts(state) |> login(state) |> program(state)}
     )
     # The ports open now, for a mothership that has just started or that
     # missed what was said while the link was down.
@@ -600,6 +672,68 @@ defmodule LoopyardRunner.Link do
   end
 
   defp act({:unwelcome, _wire}, state), do: state
+
+  # The server runs another build than this runner's: take it over this
+  # link, try it, and go back by itself if it does not prove itself
+  # (`LoopyardRunner.Upgrade`). Not for the runner the server starts on its
+  # own machine, nor one from a checkout, nor while this one is on trial.
+  # A build refused here is said again, not taken, until another build is
+  # offered or an owner presses Try again (`:retry`). `:now` is Update now:
+  # switch even with processes running, which stops them.
+  defp act({:run_build, build, sha, size, how}, state) do
+    upgrade = state.upgrade
+    exe = state.exe
+
+    cond do
+      not upgradable?(state) or build == state.build ->
+        state
+
+      LoopyardRunner.Upgrade.on_trial?(exe, state.build) ->
+        state
+
+      how != :retry and LoopyardRunner.Upgrade.refused?(exe, sha) ->
+        report(state)
+
+      upgrade != nil and upgrade.sha == sha and upgrade.phase == :cut ->
+        take(state, build, sha, size, upgrade.now or how == :now)
+
+      upgrade != nil and upgrade.sha == sha ->
+        state = %{state | upgrade: %{upgrade | now: upgrade.now or how == :now}}
+        if upgrade.phase == :staged, do: gate(state), else: state
+
+      upgrade != nil and upgrade.phase in [:taking, :switching] ->
+        state
+
+      # Another build than the one refused, or Try again: the refusal is
+      # over.
+      true ->
+        LoopyardRunner.Upgrade.forget_refusal(exe)
+        take(state, build, sha, size, how == :now)
+    end
+  end
+
+  # The server saw this build attach: if it is on trial, it is the program now.
+  defp act({:build_good, build}, %{build: build} = state) do
+    if upgradable?(state) and LoopyardRunner.Upgrade.on_trial?(state.exe, build) do
+      case LoopyardRunner.Upgrade.promote(state.exe) do
+        :ok ->
+          Logger.info(
+            "runner: the server acknowledged build #{build}; it is this machine's program now " <>
+              "(the one before is kept as #{LoopyardRunner.Upgrade.previous(state.exe)})"
+          )
+
+          send_term(state, {:update, %{}})
+
+        {:error, text} ->
+          Logger.warning("runner: build #{build} was acknowledged, but #{text}")
+          state
+      end
+    else
+      state
+    end
+  end
+
+  defp act({:build_good, _build}, state), do: state
 
   # Turned away through the relay (its remote access is not paid for):
   # said once, and the relay is left alone for a while rather than asked
@@ -701,6 +835,113 @@ defmodule LoopyardRunner.Link do
   defp gone(:gone, id, state), do: send_term(state, {:gone, id})
   defp gone(_ok, _id, state), do: state
 
+  # --- taking the server's build ---
+
+  defp upgradable?(state),
+    do: state.socket == nil and is_binary(state.exe) and is_binary(state.build)
+
+  # The parts are pulled one at a time by a process of its own, which asks
+  # this one for the link at each part: a cut ends the pull, and the next
+  # offer (at the next hello) resumes it.
+  defp take(state, build, sha, size, now) do
+    link = self()
+    exe = state.exe
+
+    call = fn n ->
+      case GenServer.call(link, :peer, 30_000) do
+        peer when is_pid(peer) ->
+          case Tether.call(peer, {:build_part, sha, n}, 60_000) do
+            {:ok, {:ok, bytes}} when is_binary(bytes) -> {:ok, bytes}
+            {:ok, {:error, :unknown_build}} -> {:error, :unknown_build}
+            {:ok, _other} -> {:ok, :not_a_part}
+            {:error, reason} -> {:error, reason}
+          end
+
+        _ ->
+          {:error, :down}
+      end
+    end
+
+    Task.start(fn ->
+      result =
+        LoopyardRunner.Upgrade.take(exe, build, sha, size, call, &send(link, {:taking, sha, &1}))
+
+      send(link, {:taken, sha, result})
+    end)
+
+    Logger.info("runner: the server runs build #{build}; taking it over the link")
+
+    %{state | upgrade: %{build: build, sha: sha, size: size, now: now, phase: :taking}}
+    |> send_term({:update, %{"state" => "taking", "build" => build, "done" => 0, "size" => size}})
+  end
+
+  # A staged build is tried once no process runs here, or at once after
+  # Update now.
+  defp gate(%{upgrade: %{phase: :staged} = upgrade} = state) do
+    running = Procs.running()
+
+    if upgrade.now or running == 0 do
+      switch(state)
+    else
+      send_term(
+        %{state | counted: now()},
+        {:update, %{"state" => "waiting", "build" => upgrade.build, "agents" => running}}
+      )
+    end
+  end
+
+  defp gate(state), do: state
+
+  # Looked at every few seconds while a staged build waits.
+  defp idle_yet(%{upgrade: %{phase: :staged}} = state) do
+    if now() - state.counted >= 5_000, do: gate(state), else: state
+  end
+
+  defp idle_yet(state), do: state
+
+  # The trial is written down, then the runner stops for launchd to start
+  # the program at its fixed path, whose launcher tries the new one. A
+  # runner started by hand does not stop itself: the trial waits for its
+  # next start.
+  defp switch(%{upgrade: upgrade} = state) do
+    case LoopyardRunner.Upgrade.ready(
+           state.exe,
+           state.build,
+           upgrade.build,
+           upgrade.sha,
+           state.deadline_s
+         ) do
+      :ok ->
+        if state.kept.() do
+          Logger.warning(
+            "runner: stopping to start build #{upgrade.build}; if it is not acknowledged " <>
+              "within #{state.deadline_s} s this build starts again"
+          )
+
+          Process.send_after(self(), :restart, 1_000)
+
+          %{state | upgrade: %{upgrade | phase: :switching}}
+          |> send_term({:update, %{"state" => "switching", "build" => upgrade.build}})
+        else
+          Logger.warning(
+            "runner: build #{upgrade.build} is ready; it is tried the next time this runner " <>
+              "is started"
+          )
+
+          %{state | upgrade: %{upgrade | phase: :ready}}
+          |> send_term({:update, %{"state" => "ready", "build" => upgrade.build}})
+        end
+
+      {:error, reason} ->
+        Logger.warning("runner: could not write down the trial: #{inspect(reason)}")
+        %{state | upgrade: nil}
+    end
+  end
+
+  # Where the program stands, said to the server (a refusal, a trial).
+  defp report(state),
+    do: send_term(state, {:update, LoopyardRunner.Upgrade.report(state.exe, state.build) || %{}})
+
   # --- frames out ---
 
   # Over Tether while it is up; dropped while it is down, as below.
@@ -773,6 +1014,20 @@ defmodule LoopyardRunner.Link do
     do: Map.put(facts, "login", LoopyardRunner.Login.report(:runner, state.login))
 
   defp login(facts, _state), do: facts
+
+  # Its build, said by every runner from a packed program; and for one that
+  # can take the server's, which program it runs and where that stands.
+  defp program(facts, state) do
+    facts = put_fact(facts, "build", state.build)
+
+    if upgradable?(state) do
+      facts
+      |> put_fact("program", LoopyardRunner.Upgrade.program())
+      |> put_fact("update", LoopyardRunner.Upgrade.report(state.exe, state.build))
+    else
+      facts
+    end
+  end
 
   defp put_fact(facts, _key, nil), do: facts
   defp put_fact(facts, key, value), do: Map.put(facts, key, value)

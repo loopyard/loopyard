@@ -44,7 +44,7 @@ defmodule LoopyardWeb.InstallController do
 
   alias Loopyard.Machines
 
-  @builds ~w(loopyard-macos-arm64 loopyard-macos-x86_64 loopyard-linux-arm64 loopyard-linux-x86_64)
+  @builds Loopyard.Builds.programs()
 
   @doc """
   The line to run on a machine to join it with `code`, fetched from
@@ -151,16 +151,7 @@ defmodule LoopyardWeb.InstallController do
   end
 
   @doc "The file for a build this mothership can hand out, or nil."
-  def build(file) do
-    kept = Loopyard.path(["downloads", file])
-    own = System.get_env("LOOPYARD_EXE")
-
-    cond do
-      File.regular?(kept) -> kept
-      file == LoopyardRunner.Update.build_name() and is_binary(own) and File.regular?(own) -> own
-      true -> nil
-    end
-  end
+  def build(file), do: Loopyard.Builds.file(file)
 
   @doc "The builds this mothership can hand out."
   def builds, do: Enum.filter(@builds, &build/1)

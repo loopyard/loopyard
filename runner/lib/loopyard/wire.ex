@@ -58,6 +58,17 @@ defmodule Loopyard.Wire do
       off on this machine's page: the runner enables or disables its
       launchd agent (`LoopyardRunner.Login`), keeps running either way,
       and answers with `login`
+    * `{:run_build, build, sha, size, how}` — this server runs `build`,
+      another than the one the runner said in its hello ("build"): its
+      program for that machine ("program") is `size` bytes with this
+      SHA-256. The runner takes it over the link (`build_part`), tries it
+      and goes back by itself if it does not prove itself
+      (`LoopyardRunner.Upgrade`). `how` is `:idle` (switch once no process
+      runs there), `:now` (an owner pressed Update now: switch, stopping
+      them) or `:retry` (an owner pressed Try again: forget that this build
+      was refused there). Said as it attaches, and when an owner asks
+    * `{:build_good, build}` — a runner on trial with `build` attached:
+      it is good, and becomes the program
 
   Runner to mothership:
 
@@ -90,6 +101,22 @@ defmodule Loopyard.Wire do
     * `{:login, report}` — whether it starts at login now, as launchd says
       it (a plain map, the same as the "login" fact in `hello`): the answer
       to `set_login`
+    * `{:update, report}` — where taking the server's build stands (a plain
+      map, the same as the "update" fact in `hello`): "state" is "taking"
+      ("done" and "size" bytes), "waiting" ("agents" running), "switching",
+      "ready" (started by hand: tried at its next start), "trying" (this
+      is the new build, not yet acknowledged) or "failed" ("from", the
+      build it is on, and "reason"; "went_back" when it was tried); an
+      empty map when there is nothing to say
+
+  A call, runner to mothership:
+
+    * `{:build_part, sha, n}` — part `n` (from 0) of the build with that
+      hash, `LoopyardRunner.Upgrade.part_bytes/0` long but the last:
+      answered `{:ok, bytes}`, or `{:error, :unknown_build}` when this
+      server has no such build now. Pulled one at a time, so a transfer
+      holds one part in memory at each end and other messages go between
+      the parts
 
   Both ways, for a connection carried over the link (`LoopyardRunner.Tunnel`):
 
@@ -111,6 +138,11 @@ defmodule Loopyard.Wire do
   an older server never sends one, so a newer runner never answers. A runner that keeps files
   says where in its facts ("files"), and the mothership sends none to a
   runner that does not.
+
+  The build messages were added the same way: a runner from before them
+  says no "build" in its hello, and is sent none (it is still brought up
+  to date by `unwelcome` when the version moves); an older server sends
+  none, so a newer runner stays on its build.
 
   `proc` is an id the mothership chooses. The runner never looks inside
   `data` or `line`.

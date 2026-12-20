@@ -10,6 +10,12 @@ defmodule LoopyardRunner.Update do
   from, in one rename, so the file is always one whole build or the other.
   The runner then stops: launchd starts the new one where `runner install`
   keeps it going, and someone running it by hand starts it again.
+
+  This is the one way a program still comes over https, and only for this
+  case: a runner that speaks another version cannot be let onto the link,
+  so the link cannot carry the program to it. Every other update comes over
+  the link, verified, tried and gone back from by itself
+  (`LoopyardRunner.Upgrade`); nothing else is to use this path.
   """
 
   alias LoopyardRunner.Fetch

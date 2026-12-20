@@ -225,7 +225,7 @@ defmodule LoopyardWeb.MachinesLive do
   # one a new key and removing one are an owner's (the moduledoc).
   @impl true
   def handle_event(event, _params, %{assigns: %{owner?: false}} = socket)
-      when event in ["another", "rejoin", "remove", "allow", "deny", "login"],
+      when event in ["another", "rejoin", "remove", "allow", "deny", "login", "update"],
       do: {:noreply, socket}
 
   # Allow names the card's own request, never its place in the list, and
@@ -287,6 +287,22 @@ defmodule LoopyardWeb.MachinesLive do
 
       :offline ->
         {:noreply, put_flash(socket, :error, "That machine is not linked now.")}
+    end
+  end
+
+  # Update now (stopping the agents there) or Try again (after it went
+  # back from this build): this server's build offered to it once more.
+  def handle_event("update", %{"id" => id, "how" => how}, socket) when how in ["now", "retry"] do
+    case Machines.offer_build(id, String.to_existing_atom(how)) do
+      :ok ->
+        {:noreply, load(socket)}
+
+      :offline ->
+        {:noreply, put_flash(socket, :error, "That machine is not linked now.")}
+
+      :unavailable ->
+        {:noreply,
+         put_flash(socket, :error, "That machine's runner cannot take an update this way.")}
     end
   end
 
@@ -520,6 +536,89 @@ defmodule LoopyardWeb.MachinesLive do
   end
 
   defp screen_capture(_facts), do: nil
+
+  @doc """
+  Taking this server's build, as the machine's runner says it (its
+  "update" fact, `LoopyardRunner.Upgrade`), in words for its page: `%{line,
+  tone, action, confirm}`, or nil when there is nothing to say. Calm while
+  it goes; the warning tone only when it failed and went back.
+  """
+  def build_update(%{"state" => state, "build" => build}, _name)
+      when state in ["asked", "switching", "trying"],
+      do: %{line: "Updating to #{build}", tone: nil, action: nil, confirm: nil}
+
+  def build_update(%{"state" => "taking", "build" => build} = u, _name) do
+    done =
+      with done when is_integer(done) <- u["done"],
+           size when is_integer(size) and size > 0 <- u["size"],
+           do: " (#{min(div(done * 100, size), 100)}%)",
+           else: (_ -> "")
+
+    %{line: "Updating to #{build}#{done}", tone: nil, action: nil, confirm: nil}
+  end
+
+  def build_update(%{"state" => "waiting", "agents" => n}, name) when is_integer(n) and n > 0 do
+    agents = if n == 1, do: "1 agent", else: "#{n} agents"
+
+    %{
+      line: "Update ready, waiting for #{agents}",
+      tone: nil,
+      action: {"now", "Update now"},
+      confirm:
+        if(n == 1,
+          do:
+            "Update now? The agent running on #{name} will be stopped. It keeps its " <>
+              "conversation and starts again with its next message.",
+          else:
+            "Update now? The #{agents} running on #{name} will be stopped. Each keeps its " <>
+              "conversation and starts again with its next message."
+        )
+    }
+  end
+
+  def build_update(%{"state" => "ready"}, name),
+    do: %{
+      line: "Update ready. #{name} takes it the next time its runner is started.",
+      tone: nil,
+      action: nil,
+      confirm: nil
+    }
+
+  def build_update(%{"state" => "failed"} = u, _name) do
+    back = if u["went_back"] == true, do: "went back to", else: "still on"
+    reason = if is_binary(u["reason"]), do: ": " <> u["reason"], else: ""
+
+    %{
+      line: "Update failed, #{back} #{u["from"] || "the build before"}#{reason}",
+      tone: :warn,
+      action: {"retry", "Try again"},
+      confirm: nil
+    }
+  end
+
+  def build_update(_update, _name), do: nil
+
+  attr :id, :string, required: true
+  attr :words, :map, required: true, doc: "`build_update/2`'s"
+  attr :owner?, :boolean, required: true
+
+  defp build_update(assigns) do
+    ~H"""
+    <div id="machine-update" class="max-w-2xl space-y-near px-mid pt-major">
+      <p id="machine-update-line" class={["text-body", tone_class(@words.tone)]}>{@words.line}</p>
+      <.button
+        :if={@owner? and @words.action}
+        id="machine-update-action"
+        phx-click="update"
+        phx-value-id={@id}
+        phx-value-how={elem(@words.action, 0)}
+        data-confirm={@words.confirm}
+      >
+        {elem(@words.action, 1)}
+      </.button>
+    </div>
+    """
+  end
 
   # Start at login, as the machine said it (`LoopyardRunner.Login.report/2`,
   # its "login" fact): the value on the row, the line under it, what
@@ -849,14 +948,20 @@ defmodule LoopyardWeb.MachinesLive do
         <p :if={@m.outdated} class="text-body">
           Its runner is from another version of Loopyard and was turned away. Run the install line on that machine again to bring it up to date.
         </p>
-        <p :if={!@m.outdated and @m.refused == :needs_remote_access} class="text-body">
+        <p :if={@m.switching} id="machine-switching" class="text-body">
+          Updating to {@m.switching}. Its runner stopped to start it; if the new build does not attach within three minutes, the one before starts again by itself.
+        </p>
+        <p
+          :if={!@m.switching and !@m.outdated and @m.refused == :needs_remote_access}
+          class="text-body"
+        >
           It tried to link through the relay, which needs <.link
             navigate={~p"/remote/subscription"}
             class="underline"
           >remote access</.link>.
           On {Flow.name()}'s own network it links directly, for free. Agents here wait until it does.
         </p>
-        <.note :if={!@m.outdated and @m.refused != :needs_remote_access}>
+        <.note :if={!@m.switching and !@m.outdated and @m.refused != :needs_remote_access}>
           No runner is attached. Agents here wait until one is.
         </.note>
       </div>
@@ -867,6 +972,13 @@ defmodule LoopyardWeb.MachinesLive do
         vitals={@vitals}
         up={@use.up}
         processes={@use.processes}
+      />
+
+      <.build_update
+        :if={@m && @m.attached && build_update(@m.facts["update"], @m.machine.name)}
+        id={@m.machine.id}
+        words={build_update(@m.facts["update"], @m.machine.name)}
+        owner?={@owner?}
       />
 
       <div :if={@m && @m.attached && @vitals} id="machine-vitals" class="pt-major">
@@ -1026,6 +1138,7 @@ defmodule LoopyardWeb.MachinesLive do
           <.facts facts={[
             {"System", machine_kind(@m.facts)},
             {"Link", linked(@m)},
+            {"Build", @m.facts["build"], :literal},
             {"Installed", installed(@m.facts)},
             {"Runner", @use.runner_kb && "#{memory(@use.runner_kb)}, Loopyard's own process"}
           ]} />
@@ -1341,9 +1454,10 @@ defmodule LoopyardWeb.MachinesLive do
       <:sub>
         <.needs_remote :if={!@m.attached and !@m.outdated} m={@m} /><span
           :if={@m.attached or @m.outdated or @m.refused != :needs_remote_access}
-          class={!@m.attached && tone_class(:bad)}
+          class={!@m.attached && !@m.switching && tone_class(:bad)}
         >{cond do
           @m.attached -> "Attached"
+          @m.switching -> "Updating"
           @m.outdated -> "Needs updating"
           true -> "Offline"
         end}</span>{[

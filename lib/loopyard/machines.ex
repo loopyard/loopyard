@@ -139,6 +139,9 @@ defmodule Loopyard.Machines do
         # Why its runner was last turned away at the door while none is
         # attached: `:needs_remote_access` (through the relay, unpaid).
         refused: if(attached == nil, do: live({:refused, machine.id})),
+        # The build its runner stopped to start, while none is attached:
+        # the new build is starting, or the one before is coming back.
+        switching: if(attached == nil, do: switching(machine.id)),
         # How its runner is linked now: `:local` (the socket file on this
         # machine), `:direct` (the machine link) or `:relayed` (the machine
         # link through the relay); nil when none is attached.
@@ -150,6 +153,18 @@ defmodule Loopyard.Machines do
   end
 
   def attached?(id), do: live(id) != nil
+
+  # How long a machine that stopped to switch builds is said to be
+  # updating: the new build's deadline and the start after it, with room.
+  # After that it is offline like any other.
+  @switching_ms 10 * 60_000
+
+  defp switching(id) do
+    case live({:switching, id}) do
+      {build, at} -> if System.monotonic_time(:millisecond) - at < @switching_ms, do: build
+      nil -> nil
+    end
+  end
 
   @doc "What the runner attached as `id` said about itself; empty when none is."
   def facts(id), do: (live(id) || %{})[:facts] || %{}
@@ -567,6 +582,72 @@ defmodule Loopyard.Machines do
     end
   end
 
+  @doc """
+  Where taking this server's build stands on machine `id`, as its runner
+  says (`{:update, report}`): its "update" fact, until it says hello again.
+  """
+  def update(id, report) when is_map(report) do
+    # Switching: the runner stops next, and the new build has until its
+    # deadline to attach. Kept while it is away, so the page says it is
+    # updating rather than only that nothing is attached.
+    with %{"state" => "switching", "build" => build} when is_binary(build) <- report,
+         do: GenServer.cast(__MODULE__, {:switching, id, build})
+
+    learned(id, &Map.put(&1, "update", report))
+  end
+
+  @doc """
+  Offer this server's build to machine `id` again, an owner's to do:
+  `:now` (Update now, which stops the agents running there) or `:retry`
+  (Try again, after it went back from this build). `:ok`, `:offline`, or
+  `:unavailable` when its runner cannot take a build this way or this
+  server has none for it.
+  """
+  def offer_build(id, how) when how in [:now, :retry] do
+    facts = facts(id)
+
+    cond do
+      not attached?(id) -> :offline
+      not upgradable?(facts) -> :unavailable
+      offer = Loopyard.Builds.offer(facts["program"]) -> offering(id, offer, how)
+      true -> :unavailable
+    end
+  end
+
+  defp upgradable?(facts), do: is_binary(facts["build"]) and is_binary(facts["program"])
+
+  defp offering(id, offer, how) do
+    learned(id, &Map.put(&1, "update", %{"state" => "asked", "build" => offer.build}))
+    send_to(id, {:run_build, offer.build, offer.sha, offer.size, how})
+  end
+
+  # A runner that attached: a build on trial is acknowledged (it attached,
+  # which is what it had to prove), and one that is not this server's is
+  # offered this server's. Worked out apart from this process: the first
+  # offer hashes the program.
+  defp offer_on_attach(pid, facts, via) when via != :local do
+    if upgradable?(facts) do
+      Task.start(fn ->
+        if match?(%{"state" => "trying"}, facts["update"]),
+          do: send(pid, {:send, {:build_good, facts["build"]}})
+
+        had = facts["build"]
+
+        case Loopyard.Builds.offer(facts["program"]) do
+          %{build: build} = offer when build != had ->
+            send(pid, {:send, {:run_build, build, offer.sha, offer.size, :idle}})
+
+          _ ->
+            :ok
+        end
+      end)
+    end
+
+    :ok
+  end
+
+  defp offer_on_attach(_pid, _facts, _via), do: :ok
+
   # This server, as launchd knows it: by the port it serves on.
   defp server_login, do: {:server, Application.get_env(:loopyard, :port) || 4040}
 
@@ -751,6 +832,12 @@ defmodule Loopyard.Machines do
     {:noreply, state}
   end
 
+  def handle_cast({:switching, id, build}, state) do
+    :ets.insert(@live, {{:switching, id}, {build, System.monotonic_time(:millisecond)}})
+    Loopyard.broadcast(@topic, {:machines, :changed})
+    {:noreply, state}
+  end
+
   def handle_cast({:turned_away, id, wire}, state) do
     if live({:turned_away, id}) != wire do
       :ets.insert(@live, {{:turned_away, id}, wire})
@@ -839,9 +926,11 @@ defmodule Loopyard.Machines do
     remember(id, facts)
     :ets.delete(@live, {:turned_away, id})
     :ets.delete(@live, {:refused, id})
+    :ets.delete(@live, {:switching, id})
     # A runner elsewhere is told where it finds this server through the
     # relay, to fall back to when it cannot reach it directly.
     if via != :local, do: send(pid, {:send, {:relay_at, state.relay}})
+    offer_on_attach(pid, facts, via)
     Loopyard.broadcast(@topic, {:machines, :changed})
     Loopyard.Agents.machine_attached(id, procs)
   end
@@ -999,5 +1088,6 @@ defmodule Loopyard.Machines do
 
     :ets.delete(@live, {:turned_away, id})
     :ets.delete(@live, {:refused, id})
+    :ets.delete(@live, {:switching, id})
   end
 end

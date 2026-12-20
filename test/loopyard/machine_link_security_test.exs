@@ -436,6 +436,158 @@ defmodule Loopyard.MachineLinkSecurityTest do
     end
   end
 
+  describe "a machine's program" do
+    # The program a machine takes from this server comes over the machine
+    # link alone, from the key it joined, checked against the hash that
+    # link gave before anything of it runs (`LoopyardRunner.Upgrade`).
+    import Bitwise
+
+    alias LoopyardRunner.Upgrade
+
+    setup ctx do
+      stop_supervised!(LoopyardRunner.Link)
+      eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the plain runner going")
+
+      dir = Path.join(System.tmp_dir!(), "program-sec-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      File.chmod!(dir, 0o700)
+      exe = Path.join(dir, "loopyard")
+      File.write!(exe, "installed")
+      File.chmod!(exe, 0o755)
+
+      File.mkdir_p!(Loopyard.path("downloads"))
+      served = Loopyard.path(["downloads", LoopyardRunner.Update.build_name()])
+
+      on_exit(fn ->
+        File.rm(served)
+        File.rm_rf(dir)
+      end)
+
+      {:ok, dir: dir, exe: exe, served: served}
+    end
+
+    # The server's program: one that leaves a mark in `dir` if it is ever run.
+    defp program(ctx, build, fill \\ "#") do
+      script = """
+      #!/bin/sh
+      id="#{build}"
+      : >"#{ctx.dir}/ran"
+      [ "$1" = version ] && echo "loopyard 2.0.0 (build #{build})"
+      exit 0
+      """
+
+      script <> :binary.copy(fill, 3 * Upgrade.part_bytes())
+    end
+
+    defp taking(ctx, opts \\ []) do
+      test = self()
+
+      link =
+        ctx.link
+        |> Keyword.merge(
+          exe: ctx.exe,
+          build: "run-A",
+          kept: fn -> true end,
+          restart: fn -> send(test, :restarted) end,
+          name: :taking
+        )
+        |> Keyword.merge(opts)
+
+      start_supervised!({LoopyardRunner.Link, link}, id: :taking)
+    end
+
+    defp mode(path), do: File.lstat!(path).mode &&& 0o777
+
+    test "parts go only to a machine let in by its key, and only of a build held here", ctx do
+      bytes = program(ctx, "srv-B")
+      File.write!(ctx.served, bytes)
+      %{sha: sha} = Loopyard.Builds.offer(LoopyardRunner.Update.build_name())
+      id = ctx.machine.id
+      peer = %{id: id, assigns: %{machine: id, via: :direct, run: "r"}}
+
+      assert {:ok, part} = RunnerLink.handle_call({:build_part, sha, 0}, peer)
+      assert part == binary_part(bytes, 0, Upgrade.part_bytes())
+
+      relayed = put_in(peer.assigns.via, :relayed)
+      assert {:ok, _} = RunnerLink.handle_call({:build_part, sha, 1}, relayed)
+
+      # A run turned away (its id is not the machine's), the runner on this
+      # server's own machine, a hash not held here, a part past the end.
+      away = %{peer | id: {:turned_away, id, "r"}}
+      local = put_in(peer.assigns.via, :local)
+      other = String.duplicate("0", 64)
+
+      for {p, s, n} <- [{away, sha, 0}, {local, sha, 0}, {peer, other, 0}, {peer, sha, 99}] do
+        assert RunnerLink.handle_call({:build_part, s, n}, p) == {:error, :unknown_build}
+      end
+    end
+
+    test "a runner held to another server's pin takes nothing from what answers", ctx do
+      File.write!(ctx.served, program(ctx, "srv-B"))
+      other = "sha256//" <> Base.encode64(:crypto.strong_rand_bytes(32))
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        taking(ctx, pin: other)
+        Process.sleep(3_000)
+        stop_supervised!(:taking)
+      end)
+
+      refute File.exists?(Upgrade.partial(ctx.exe))
+      refute File.exists?(Upgrade.next(ctx.exe))
+      refute File.exists?(Path.join(ctx.dir, "ran"))
+    end
+
+    test "a program that is not what the link's hash says is not kept, not run, and refused",
+         ctx do
+      File.write!(ctx.served, program(ctx, "srv-B"))
+      %{sha: sha} = Loopyard.Builds.offer(LoopyardRunner.Update.build_name())
+      # The same size and time, other bytes: what was offered is not what comes.
+      {:ok, stat} = File.stat(ctx.served, time: :posix)
+      File.write!(ctx.served, program(ctx, "srv-B", "%"))
+      File.touch!(ctx.served, stat.mtime)
+      assert Loopyard.Builds.offer(LoopyardRunner.Update.build_name()).sha == sha
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        taking(ctx)
+
+        eventually(
+          fn -> match?(%{"state" => "failed"}, Machines.facts(ctx.machine.id)["update"]) end,
+          "the build refused",
+          2_400
+        )
+      end)
+
+      assert Machines.facts(ctx.machine.id)["update"]["reason"] =~ "does not match"
+      refute File.exists?(Upgrade.next(ctx.exe))
+      refute File.exists?(Upgrade.partial(ctx.exe))
+      refute File.exists?(Path.join(ctx.dir, "ran"))
+      assert Upgrade.refused?(ctx.exe, sha)
+      refute_received :restarted
+    end
+
+    test "what is staged is the owner's alone, and a link there is not written through", ctx do
+      bytes = program(ctx, "srv-B")
+      File.write!(ctx.served, bytes)
+      victim = Path.join(ctx.dir, "victim")
+      File.write!(victim, "mine")
+      File.ln_s!(victim, Upgrade.partial(ctx.exe))
+      File.ln_s!(victim, Upgrade.next(ctx.exe))
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        taking(ctx)
+        assert_receive :restarted, 60_000
+      end)
+
+      assert File.read!(victim) == "mine"
+      assert File.read!(Upgrade.next(ctx.exe)) == bytes
+      assert File.lstat!(Upgrade.next(ctx.exe)).type == :regular
+      assert mode(Upgrade.next(ctx.exe)) == 0o700
+      assert mode(Upgrade.trial(ctx.exe)) == 0o600
+      # Run once, after the check: to see it says its build.
+      assert File.exists?(Path.join(ctx.dir, "ran"))
+    end
+  end
+
   describe "plain http" do
     import Phoenix.ConnTest
     @endpoint LoopyardWeb.Endpoint

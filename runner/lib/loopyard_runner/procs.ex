@@ -44,6 +44,16 @@ defmodule LoopyardRunner.Procs do
   @doc "`{id, last_seq, os_pid}` for every process, for the hello message."
   def rows, do: each(&Proc.row/1)
 
+  @doc """
+  How many processes are running now. One that has ended but whose end
+  the mothership has not yet taken (it lingers for that) is not counted.
+  """
+  def running do
+    LoopyardRunner.Registry
+    |> Registry.select([{{:_, :_, :"$1"}, [{:is_port, :"$1"}], [true]}])
+    |> length()
+  end
+
   @doc "A vitals row for every process."
   def vitals, do: each(&Proc.vitals/1)
 
