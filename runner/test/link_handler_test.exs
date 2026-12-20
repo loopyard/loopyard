@@ -43,6 +43,7 @@ defmodule LoopyardRunner.Link.HandlerTest do
           {:relay_at, "studio.loopyard.link:443"},
           {:relay_at, nil},
           {:refused, :needs_remote_access},
+          {:removed, "Brad's Mac Studio"},
           {:tcp_data, 17, "bytes"},
           {:tcp_ack, 17},
           {:tcp_close, 17}
@@ -89,6 +90,8 @@ defmodule LoopyardRunner.Link.HandlerTest do
           {:tcp_ack, "17"},
           {:relay_at, "no port"},
           {:refused, :something_else},
+          {:removed, :studio},
+          {:removed, @bad_utf8},
           {:relay_at, long.(301)},
           {:output, "p1", 1, "a runner's own message"},
           {:start, "p1"},

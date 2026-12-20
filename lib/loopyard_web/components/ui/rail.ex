@@ -90,6 +90,8 @@ defmodule LoopyardWeb.UI.Rail do
       "`%{digits:, name:, relayed:}`, a device waiting to be let in, or " <>
         "`%{id:, name:, tail:}`, a machine asking to join"
 
+  attr :prefix, :string, default: "rail-asking-", doc: "its id's start, where it is drawn twice"
+
   @doc """
   A device asking to be let in, or a machine asking to join, said at the
   top of the column on every page of everyone who can allow it, for as
@@ -102,7 +104,7 @@ defmodule LoopyardWeb.UI.Rail do
   def rail_asking(assigns) do
     ~H"""
     <.link
-      id={"rail-asking-" <> (@device[:digits] || @device[:id])}
+      id={@prefix <> (@device[:digits] || @device[:id])}
       navigate={if @device[:id], do: "/machines/asking", else: "/devices/asking"}
       data-shell="push"
       class="focus-ring tap-target mt-near flex min-h-14 items-center gap-mid rounded-lg bg-brand-flame/10 px-mid py-near ring-1 ring-brand-flame/30 hover:bg-brand-flame/15"

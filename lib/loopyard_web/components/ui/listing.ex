@@ -68,6 +68,11 @@ defmodule LoopyardWeb.UI.Listing do
   end
 
   attr :id, :string, default: nil
+
+  attr :wrap, :boolean,
+    default: false,
+    doc: "its line about it may take two lines, where it says several facts"
+
   attr :rest, :global
   slot :mark, doc: "its sign: a state's mark, an icon"
   slot :title, required: true, doc: "its name, most often a link to it"
@@ -91,7 +96,10 @@ defmodule LoopyardWeb.UI.Listing do
         {render_slot(@mark)}
         <div class="min-w-0 flex-1">
           <div class="truncate text-body font-semibold">{render_slot(@title)}</div>
-          <div :if={@sub != []} class={["truncate text-meta", quiet_class()]}>
+          <div
+            :if={@sub != []}
+            class={[if(@wrap, do: "line-clamp-2", else: "truncate"), "text-meta", quiet_class()]}
+          >
             {render_slot(@sub)}
           </div>
         </div>

@@ -46,6 +46,10 @@ defmodule Loopyard.Wire do
       a runner that came through the relay while this server's remote
       access is not paid for, just before the link is closed; it links
       directly, for free
+    * `{:removed, server}` — an owner removed this machine; `server` is
+      what this Loopyard is called. Said instead of anything else just
+      before the link is closed: the runner says so, forgets its key and
+      stops, rather than asking again at a door that will not open
     * `{:relay_at, address}` — where this server is reached through the
       relay (`"host:port"`), for the runner to fall back to when it cannot
       reach it directly; nil when it uses no relay. Said to a runner on
@@ -92,9 +96,10 @@ defmodule Loopyard.Wire do
   no ports.
 
   The file messages were added the same way, and so were `propose`,
-  `proposed`, `relay_at` and `refused`. A runner that keeps files says
-  where in its facts ("files"), and the mothership sends none to a runner
-  that does not.
+  `proposed`, `relay_at`, `refused` and `removed` (a runner from before
+  it is told nothing, and is let go as before). A runner that keeps files
+  says where in its facts ("files"), and the mothership sends none to a
+  runner that does not.
 
   `proc` is an id the mothership chooses. The runner never looks inside
   `data` or `line`.

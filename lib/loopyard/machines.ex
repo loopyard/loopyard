@@ -101,6 +101,9 @@ defmodule Loopyard.Machines do
 
   Removing a machine, or giving its key to another, cuts the link of the
   runner holding it at once (`drop/1`), and its agents are told it went.
+  A removed machine's runner is told so first (`{:removed, name}`), and
+  stops; one away then finds its key unknown, says so once, and asks
+  again only every few minutes (`LoopyardRunner.Link`).
   """
   use GenServer
 
@@ -207,6 +210,40 @@ defmodule Loopyard.Machines do
 
   @doc "How long a command works, in milliseconds."
   def invite_ms, do: @invite_ms
+
+  @doc """
+  The command an owner's Add a machine shows as it opens: the one this
+  owner made for a new machine that still works, else a new one. So the
+  page reloaded, opened again after a reconnect or on another device shows
+  the same command, and never cancels one just pasted; and one owner has
+  at most one live command for a new machine at a time.
+
+  `{:ok, %{code:, expires_at:, request:}}`. `request` is the request that
+  command made, while it asks: the page opened again then is at Allow,
+  with that card. A command that was used, ran out, or whose request was
+  answered makes way for a new one. `{:error, text}` for anyone not an
+  owner.
+
+  The code is kept, owner-only, beside the machines (`commands/<person>`),
+  for as long as it can be shown; the link itself is kept by its hash only
+  (`Loopyard.Links`).
+  """
+  def command(%Person{} = person) do
+    if People.owner?(person),
+      do: GenServer.call(__MODULE__, {:command, person.id}),
+      else: {:error, "Only an owner can add a machine."}
+  end
+
+  defp command_file(person_id), do: Loopyard.path(["machines", "commands", person_id])
+
+  defp kept_command(person_id) do
+    with true <- Loopyard.id?(person_id),
+         {:ok, code} <- File.read(command_file(person_id)) do
+      String.trim(code)
+    else
+      _ -> nil
+    end
+  end
 
   @doc """
   What a code is for, without using it: `{:ok, machine | nil}` (nil
@@ -568,23 +605,56 @@ defmodule Loopyard.Machines do
 
             :refused ->
               {:error,
-               "This Mac was not allowed. Show a new command on Add a machine to ask again."}
+               "This Mac was not allowed. To ask again, open Add a machine for a new command."}
 
             _ ->
               {:error,
-               "This Mac's request ran out. Show a new command on Add a machine to ask again."}
+               "This Mac's request ran out. To ask again, open Add a machine for a new command."}
           end
 
         %MachineRequest{} ->
           {:error,
            "That command was already run on another Mac: it adds one Mac. " <>
-             "Show a new one on the Add a machine page."}
+             "Open Add a machine for a new one."}
 
         nil ->
           new_request(code, name, pin, info)
       end
 
     {:reply, reply, state}
+  end
+
+  # One at a time, so two pages opening at once show one command.
+  def handle_call({:command, by}, _from, state) do
+    kept = kept_command(by)
+
+    shown =
+      with code when is_binary(code) <- kept,
+           {:ok, %{"kind" => "machine", "expires_at" => at} = record} <- Loopyard.Links.peek(code),
+           nil <- record["machine_id"] do
+        %{code: code, expires_at: at, request: nil}
+      else
+        _ ->
+          case kept && by_code(kept) do
+            %MachineRequest{answer: nil} = request ->
+              if expired?(request),
+                do: nil,
+                else: %{code: kept, expires_at: request.expires_at, request: request}
+
+            _ ->
+              nil
+          end
+      end
+
+    shown =
+      shown ||
+        (
+          code = Loopyard.Links.mint("machine", %{by: by}, @invite_ms)
+          if Loopyard.id?(by), do: Loopyard.write_private!(command_file(by), code)
+          %{code: code, expires_at: Loopyard.now() + @invite_ms, request: nil}
+        )
+
+    {:reply, {:ok, shown}, state}
   end
 
   def handle_call({:allow, id, by}, _from, state) do
@@ -623,9 +693,12 @@ defmodule Loopyard.Machines do
     {:reply, reply, state}
   end
 
-  # Its key goes first, so the runner let go is not let back in.
+  # Its key goes first, so the runner let go is not let back in. The
+  # runner is told why before its link is closed (in order, on the one
+  # process that holds it), so it stops rather than asking again.
   def handle_call({:remove, id}, _from, state) do
     Store.delete(Machine, id)
+    with %{pid: pid} <- live(id), do: send(pid, {:send, {:removed, Loopyard.name()}})
     drop(id)
     {:reply, :ok, state}
   end
@@ -750,7 +823,7 @@ defmodule Loopyard.Machines do
     do: {:error, "The machine it was to take the place of was removed."}
 
   defp gone,
-    do: "That machine is no longer asking. Show a new command on Add a machine and run it there."
+    do: "That machine is no longer asking. Open Add a machine for a new command and run it there."
 
   defp answered(id) do
     Loopyard.broadcast(@topic, {:machines, {:answered, id}})

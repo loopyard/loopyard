@@ -153,6 +153,18 @@ defmodule LoopyardWeb.UI.Frame do
               @narrow && !@centered && "max-w-2xl",
               @centered && "mx-auto max-w-4xl md:pt-[8vh] xl:[zoom:1.15] min-[2000px]:[zoom:1.4]"
             ]}>
+              <%!-- What is asking to be let in, on a phone's Home and
+              places, where the column that says it is not beside the page:
+              the column's own rows (`AskingLineLive`). --%>
+              <div
+                :if={@present != "sheet" and !@list_first and (@home or @tabs or @settings)}
+                class="md:hidden"
+              >
+                {Phoenix.Component.live_render(@socket, LoopyardWeb.AskingLineLive,
+                  id: "asking-line-live",
+                  session: %{"me" => me_id(assigns), "active" => @active && to_string(@active)}
+                )}
+              </div>
               <.flash_line flash={@flash} />
               <%!-- No link back drawn in the page: it named one place, and was
               wrong whenever the reader had come from another. The browser's

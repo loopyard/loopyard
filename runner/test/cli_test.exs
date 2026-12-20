@@ -19,15 +19,17 @@ defmodule LoopyardRunner.CLITest do
     pin = LoopyardRunner.MachineKey.pin(key)
     said = CLI.asking_words("studio", "Mac mini", key)
     assert said =~ ~s(Asking to join studio as "Mac mini".)
-    assert said =~ "Allow it on a device where you are signed in to studio."
+    assert said =~ "Allow it on studio, on a device where you are signed in: it shows there now."
+    # The ending is there for a second look; the command is the check.
+    refute said =~ "only if"
     assert said =~ "This Mac's key ends  " <> Loopyard.Pin.tail(pin)
     assert said =~ "carries on by itself"
     assert String.ends_with?(pin, Loopyard.Pin.tail(pin) <> "=")
 
     assert CLI.allowed_words("Mac mini", "studio") =~ "Allowed. Mac mini is now a machine of studio."
-    assert CLI.allowed_words("Mac mini", "studio") =~ "Start an agent here"
+    assert CLI.allowed_words("Mac mini", "studio") =~ "Next: press Start an agent on Mac mini, where you allowed it."
     assert CLI.refused_words("studio") =~ "Not allowed. Nothing was added to studio"
-    assert CLI.expired_words("studio") =~ "show a new command on studio's Add a machine page"
+    assert CLI.expired_words("studio") =~ "open studio's Add a machine page for a new command"
   end
 
   test "a refusal past the flags is one line; wrong flags come with the usage" do
@@ -170,11 +172,10 @@ defmodule LoopyardRunner.CLITest do
     assert text =~ "--link"
 
     # Given once, kept: a later start needs no --relay (and has not joined).
-    assert {:error, text} = CLI.prepare(args ++ ~w(--relay studio.loopyard.link:443))
-    assert text =~ "has not joined"
+    assert {:gone, text} = CLI.prepare(args ++ ~w(--relay studio.loopyard.link:443))
+    assert text =~ "not a machine of any Loopyard"
     assert LoopyardRunner.RelayAt.kept() == {"studio.loopyard.link", 443}
-    assert {:error, text} = CLI.prepare(args)
-    assert text =~ "has not joined"
+    assert {:gone, _} = CLI.prepare(args)
 
     # A later --relay without a code does not override what the server said.
     LoopyardRunner.RelayAt.keep("elsewhere.loopyard.link:443")
@@ -190,14 +191,47 @@ defmodule LoopyardRunner.CLITest do
     args =
       ~w(--url https://10.0.0.5:4040 --link 10.0.0.5:4042 --home #{dir} --key #{pin}) ++ @path
 
-    assert {:error, text} = CLI.prepare(args)
-    assert text =~ "has not joined"
+    # Gone, not failed: one kept going at login takes itself off rather
+    # than being started again and again.
+    assert {:gone, text} = CLI.prepare(args)
+    assert text =~ "This Mac is not a machine of any Loopyard"
 
     # Without the server's key there is nothing to hold the link to.
     no_key = Path.join(dir, "no-key")
     args = ~w(--url https://10.0.0.5:4040 --link 10.0.0.5:4042 --home #{no_key}) ++ @path
     assert {:error, text} = CLI.prepare(args)
     assert text =~ "--key"
+  end
+
+  test "removed, it forgets its key and its request, and says what is left to remove" do
+    dir = Path.join(System.tmp_dir!(), "runner-removed-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf(dir) end)
+    Application.put_env(:loopyard_runner, :state_dir, dir)
+    on_exit(fn -> Application.delete_env(:loopyard_runner, :state_dir) end)
+
+    LoopyardRunner.MachineKey.ensure()
+    LoopyardRunner.Join.keep_server("Studio")
+    assert LoopyardRunner.Join.server() == "Studio"
+
+    said = CLI.removed("Studio")
+    assert said =~ "Studio removed this Mac. Nothing of Loopyard runs here now"
+    refute LoopyardRunner.MachineKey.exists?()
+    assert said =~ "To remove what was installed:"
+    assert said =~ "rm -r"
+    refute said =~ "uninstall"
+  end
+
+  test "Tether's line for a refused dial is kept out of the runner's log; its others stay" do
+    refused = %{
+      meta: %{mfa: {Tether.Peer, :effect, 2}},
+      msg: {:string, "tether: loopyard.wire: could not connect: the server did not accept"}
+    }
+
+    assert CLI.dial_line(refused, nil) == :stop
+    other = %{refused | msg: {:string, "tether: loopyard.wire: refused a cast: :bad"}}
+    assert CLI.dial_line(other, nil) == :ignore
+    ours = %{refused | meta: %{mfa: {LoopyardRunner.Link, :say, 2}}}
+    assert CLI.dial_line(ours, nil) == :ignore
   end
 
   test "a machine's key is made once, kept owner-only, and read back the same" do

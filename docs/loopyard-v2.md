@@ -173,10 +173,14 @@ A machine is let in by hand, as a device is (`Loopyard.Machines`). Its
 command's code buys a request, not a place: the runner shows the code,
 the Mac's name, model and macOS and its key's certificate, and waits. The
 request is bound to that key, and an owner sees it as a card wherever
-machines are (Add a machine's third step, Machines, `/machines/asking`,
-the column of every owner's pages), with the last eight characters of the
-key that Terminal printed there ("This Mac's key ends"), and presses Allow or Not
-mine. Until then the key is not a machine's, so the machine link refuses it
+machines are (Add a machine's second step, Machines, `/machines/asking`,
+the column of every owner's pages, and over a phone's Home and places,
+where the column is not beside the page: `AskingLineLive`), and presses
+Allow or Not mine. The card is one glance: the sentence, one line of facts
+(model, macOS, the way it came, when), and one quiet line with the last
+eight characters of the key that Terminal printed there ("This Mac's key
+ends"), a second look rather than the check, since the command is a secret
+only an owner was shown and the request is bound to the key that asked. Until then the key is not a machine's, so the machine link refuses it
 before any message; the runner waits over pinned https
 (`POST /machines/join/<code>/wait`, held up to ten seconds) rather than on
 the link. A request runs out after an hour, at most ten ask at once, and a
@@ -186,11 +190,33 @@ reached the server could fill the list.
 
 Removing a machine, or giving its key to another with a new command (which
 asks and is allowed the same way), cuts the link of the runner holding that
-key at once and tells its agents; the runner dials again and is refused, as
-its key is no machine's (or is the other machine's now). A new command made
-on a page cancels the one that page made before for the same purpose. The
-machine's page shows the end of its key as Terminal printed it. Adding,
-allowing, setting up again and removing a machine are an owner's.
+key at once and tells its agents. A removed machine's runner is told first
+(`{:removed, name}`, added to the vocabulary without moving its version):
+it logs "<Loopyard> removed this Mac.", forgets its key, stops with status
+0 and takes itself off launchd (its plist goes before the bootout, so the
+next login does not start it again); started by hand beside a login item,
+it says the one command that removes that. A runner whose key the server
+does not know (removed while away, a home restored from before it joined)
+says so once in plain words and asks again every five minutes, and one
+started with no key at all stops the same way instead of being restarted
+by launchd for ever. Tether's own line for a refused dial is kept out of
+the runner's log (`LoopyardRunner.CLI.quiet_dials/0`): the link says it.
+
+Add a machine shows its command as it opens: the owner's one live command
+for a new machine (`Machines.command/1`, the code kept owner-only under
+`machines/commands/<person>` while it can be shown), so a reload, a
+reconnect, a second tab or another device shows the same one and never
+cancels one just pasted. A new one is made only when there is none, it was
+used, its request was answered or it ran out; one that runs out with the
+page open is replaced by itself. A command made for setting a machine up
+again on its page cancels the one that page made before. The machine's page
+shows the end of its key as Terminal printed it. Adding, allowing, setting
+up again and removing a machine are an owner's.
+
+This Loopyard has one name wherever a person reads it (`Loopyard.name/0`):
+the computer's, unless it was given one of its own. Home's title and the
+column said "Loopyard" until 2026-12-19 while the machine flow, the app's
+list of servers and Terminal said the computer's name.
 
 A runner given both prefers the machine link: it dials that first, falls back
 to the relay when it cannot reach it for 15 seconds, and while on the relay

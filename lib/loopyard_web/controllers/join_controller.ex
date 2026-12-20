@@ -178,7 +178,7 @@ defmodule LoopyardWeb.JoinController do
         error: error,
         host: conn.host <> if(conn.port in [80, 443], do: "", else: ":#{conn.port}"),
         name: conn.params["name"] || "",
-        server: Loopyard.Machines.local().name,
+        server: Loopyard.name(),
         device_name: device_name,
         to: LoopyardWeb.Local.path(conn.params["to"]),
         set_up?: People.any?(),

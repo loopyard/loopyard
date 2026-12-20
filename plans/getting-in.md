@@ -11,7 +11,12 @@ People get lost when the picture is fuzzy, so every page keeps to this one.
 
 - **Loopyard runs on one computer.** That computer has a name ("studio").
   Pages call it by its name, or "your Loopyard". Never "the server", and
-  never "this machine": the page is as often read on a phone.
+  never "this machine": the page is as often read on a phone. The name is
+  one, from one place (`Loopyard.name/0`): the computer's name, unless the
+  Loopyard was given one of its own. Home, the column, every page here,
+  a machine's request, Terminal on that machine and the app's list of
+  servers all say it; Home said "Loopyard" until 2026-12-19, which read as
+  a second Loopyard beside the one the machine flow named.
 - **Devices sign in to it.** A device is a phone, a tablet or a computer.
 - **A device gets in by being allowed**, on a device that is already signed
   in. No link, code or address lets anyone in by itself.
@@ -125,25 +130,35 @@ Nobody needs to know a word for the command: the page speaks of adding a
 Mac, the Mac asking to join, and Allow or Not mine, the same pair a device
 asking gets.
 
-1. Run this in Terminal on the Mac you are adding: "Show the command"
-   makes it (a tap, so a page merely opened mints nothing; one live
-   command per page, a new one cancels the page's last). Then the command,
-   Copy (and in the app, Share, for AirDrop or Messages), and one sentence
-   on how it gets there (Universal Clipboard between an iPhone and a Mac
-   with the same Apple Account). When it is fetched the step says
+1. Run this in Terminal on the Mac you are adding: the command is there
+   as the page opens, with Copy (and in the app, Share, for AirDrop or
+   Messages) and one sentence on how it gets there (Universal Clipboard
+   between an iPhone and a Mac with the same Apple Account). It is the
+   owner's one live command for a new machine (`Machines.command/1`): a
+   reload, a reconnect, a second tab or another device shows the same one
+   and never cancels the one just pasted; a new one is made only when
+   there is none, it was used or it ran out, and one that runs out with
+   the page open is replaced by itself. Opened again while that Mac asks,
+   the page is at Allow with its card. When it is fetched the step says
    Loopyard is downloading on that Mac.
 2. Allow it here: the request arrives by itself as a card
-   (`Asking.cards/1`): "<Mac> is asking to join <Loopyard>", its model and
-   macOS, "Direct, from <address>" or "Through the relay", when, and the
-   end of its key as eight tiles (`Flow.key_tail/1`). Terminal on that Mac
-   prints the same ending. Allow (after a moment, as for a device) or Not
-   mine. Joined, the page says what to do next: Start an agent on <name>
-   (`/agents/new?machine=<id>`), Open <name>, Add another.
+   (`Asking.cards/1`), one glance: "<Mac> is asking to join <Loopyard>",
+   one line of facts (model, macOS, "Direct, from <address>" or "Through
+   the relay", when), and one quiet line "Its key ends XXXXXXXX, as
+   Terminal there shows." Allow (after a moment, as for a device) or Not
+   mine. The key's end is a second look, not the check: the command is a
+   secret only the owner was shown, and the request is bound to the key
+   that asked. (A device's card keeps its code as tiles and its question:
+   anyone can ask to connect, so there the code is the check.) Joined, the
+   page's primary is Start an agent on <name>
+   (`/agents/new?machine=<id>`), which opens the form on that machine with
+   its folder box taken and at `~/`; then Open <name> and Add another.
 
 The terminal says the same from the other side: curl's progress bar,
-installed, "Asking to join <Loopyard> as <name>. Allow it on a device
-where you are signed in to <Loopyard>", "This Mac's key ends  XXXXXXXX",
-and that it waits up to an hour and carries on by itself; then "Allowed.
+installed, "Asking to join <Loopyard> as <name>. Allow it on <Loopyard>,
+on a device where you are signed in: it shows there now", "This Mac's key
+ends  XXXXXXXX", and that it waits up to an hour and carries on by itself;
+then "Allowed.
 <name> is now a machine of <Loopyard>" with the next step, or "Not
 allowed. Nothing was added" / "Nobody allowed this Mac within the hour",
 each with the `rm -r` that removes what was installed.
@@ -151,8 +166,20 @@ each with the `rm -r` that removes what was installed.
 A machine asking is shown on Add a machine (the request of that page's
 command), on Machines above the list, at `/machines/asking`, on a machine's
 own page when its "Set up again" line asks, and at the top of the column
-on every owner's pages, as a device asking is. A member sees the card
-with "Waiting for an owner to allow it" and the owners' names.
+on every owner's pages, as a device asking is. On a phone, where the column
+is not beside the page, the column's own rows are drawn over Home and the
+places' pages (`AskingLineLive`), for a device asking as for a machine,
+leading to the same pages. A member sees the card with "Waiting for an
+owner to allow it" and the owners' names.
+
+Removed later, a machine is told: its runner logs "<Loopyard> removed this
+Mac.", forgets its key, stops, and takes itself off what starts it at login
+(or, started by hand beside a login item, says the one command that does).
+One whose key the Loopyard does not know (removed while away, a Loopyard
+restored from before it joined) says so once in plain words and asks again
+every five minutes. The new-agent form for a machine elsewhere says in one
+line that the folder must already be on that Mac: Loopyard does not copy or
+clone projects between machines; each is set up there by hand.
 
 ## What can go wrong, and the way out
 
@@ -175,10 +202,14 @@ with "Waiting for an owner to allow it" and the owners' names.
 | Remote access | Name taken or refused, wrong relay key | Turn off, turn on with another |
 | Remote access | Turning it off while it is on | Asked first: what is cut off, and that it can only go on again at the computer or on its network. Through the relay it is the device in hand that is cut off, and the word "disconnect" is typed. Keep it on is the filled button |
 | The app | The key at the address is not the one it knows | The app refuses and shows both endings (apps repo) |
-| The command, in Terminal | It was used, ran out or was mistyped | The server's own words: it works once, for an hour; show a new one on Add a machine |
+| The command, in Terminal | It was used, ran out or was mistyped | The server's own words: it works once, for an hour; open Add a machine for the next one |
 | The command, in Terminal | The key does not match (someone else answered) | curl's "public key does not match pinned public key"; nothing was sent |
 | The command, in Terminal | Run on a second Mac | "That command was already run on another Mac" |
 | Add a machine, Machines | Two machines asking at once | Both listed, and a warning to allow only the one whose ending Terminal shows |
+| Add a machine | Reloaded, reconnected, opened on another device | The same command; at Allow if that Mac already asks |
+| Add a machine | The command ran out with the page open | The next one in its place, by itself |
+| Runner log | The machine was removed | "<Loopyard> removed this Mac."; it stops and is not started again |
+| Runner log | Its key is not known there | Said once; asks again every five minutes |
 | Terminal | Not mine pressed | "Not allowed", nothing runs or asks, and what to remove |
 | Terminal | Nobody answered within the hour | It says so; show a new command to ask again |
 | Terminal | The server unreachable while it waits | Said once; it keeps trying until the request would have run out |
@@ -193,8 +224,8 @@ with "Waiting for an owner to allow it" and the owners' names.
 | `Flow.handoff` | A link for another device: code for a camera, copy for a computer, open here |
 | `Flow.qr` | The code alone |
 | `Flow.problem` | Something that went wrong, with its way out |
-| `Asking.cards` | A device or a machine waiting: what it is, from where, its digits or key ending, Allow and Not mine |
-| `Flow.key_tail` | A key's last eight characters as tiles, to compare with Terminal |
+| `Asking.cards` | A device or a machine waiting: what it is, from where, a device's digits (or a machine's key ending, in one quiet line), Allow and Not mine |
+| `UI.Rail.rail_asking` | A device or a machine asking, as one row: the column's top, and over a phone's Home and places (`AskingLineLive`) |
 
 ## What the app's link carries
 
@@ -209,8 +240,9 @@ address, and an app too old to know of it opens the front door instead.
 
 ## Still open
 
-- **Allowing when nobody is on Add a device.** A waiting device could be
-  announced on any signed-in page.
+- **Allowing when nobody is on Add a device.** Said at the column's top on
+  every page, and over a phone's Home and places; a page deeper in on a
+  phone (an agent, a sheet) still says nothing.
 - **Browser access through the relay** (issue 2 in the relay repo).
 - **The app's Switch link** (Remote access, in the app) is made for each
   view of that page and lasts ten minutes. It cannot be cancelled when the

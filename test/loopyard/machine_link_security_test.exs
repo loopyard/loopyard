@@ -157,7 +157,7 @@ defmodule Loopyard.MachineLinkSecurityTest do
                  }
                )
 
-      assert server == Machines.local().name
+      assert server == Loopyard.name()
 
       # Waiting, over the same https, while an owner allows it.
       asking = %{

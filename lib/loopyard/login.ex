@@ -106,12 +106,19 @@ defmodule Loopyard.Login do
     end
   end
 
-  @doc "Stop keeping a runner going on this Mac."
+  @doc "Whether a runner is set to start at login on this Mac."
+  def runner_installed?, do: File.exists?(runner_file())
+
+  @doc """
+  Stop keeping a runner going on this Mac. Its file goes first: a runner
+  that takes itself off (removed, turned away) is stopped by the bootout,
+  and must not leave a file that starts it again at the next login.
+  """
   def uninstall_runner do
     with :ok <- mac() do
       was = File.exists?(runner_file())
-      launchctl(["bootout", target() <> "/" <> @runner_label])
       File.rm(runner_file())
+      launchctl(["bootout", target() <> "/" <> @runner_label])
       if was, do: :ok, else: :not_installed
     end
   end

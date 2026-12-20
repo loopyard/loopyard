@@ -55,6 +55,7 @@ defmodule LoopyardWeb.MachinesLive do
        asking: [],
        wrong: nil,
        tick: nil,
+       ends: nil,
        renamed: false,
        address: nil,
        due: false,
@@ -103,6 +104,8 @@ defmodule LoopyardWeb.MachinesLive do
           ),
         else: socket
 
+    opened? = {socket.assigns.live_action, params["id"]} != socket.assigns[:page]
+
     socket =
       assign(socket,
         address: address,
@@ -110,8 +113,41 @@ defmodule LoopyardWeb.MachinesLive do
         page: {socket.assigns.live_action, params["id"]}
       )
 
+    socket = if opened?, do: shown(socket), else: socket
     {:noreply, assign(socket, page_title: title(socket.assigns))}
   end
+
+  # Add a machine shows its command as it opens: this owner's command
+  # that still works, or a new one (`Machines.command/1`), so a reload, a
+  # reconnect or a second device shows the same one. Opened again while the
+  # Mac it was run on asks, the page is at Allow with its card. When the
+  # command (or its request) runs out with the page open, the page puts
+  # the next one in its place by itself.
+  defp shown(%{assigns: %{live_action: :new, owner?: true}} = socket) do
+    if socket.assigns.ends, do: Process.cancel_timer(socket.assigns.ends)
+
+    with nil <- no_line(socket.assigns.address),
+         {:ok, %{code: code, expires_at: at, request: request}} <-
+           Machines.command(socket.assigns.person) do
+      ends =
+        if connected?(socket),
+          do: Process.send_after(self(), :ran_out, max(at - Loopyard.now(), 0) + 100)
+
+      assign(socket,
+        code: code,
+        request: request && request.id,
+        joined: nil,
+        fetched: false,
+        turned_away: false,
+        ends: ends
+      )
+      |> load()
+    else
+      _ -> assign(socket, ends: nil)
+    end
+  end
+
+  defp shown(socket), do: socket
 
   defp relay_origin do
     if relay = Loopyard.Remote.address(),
@@ -186,7 +222,7 @@ defmodule LoopyardWeb.MachinesLive do
   # one a new key and removing one are an owner's (the moduledoc).
   @impl true
   def handle_event(event, _params, %{assigns: %{owner?: false}} = socket)
-      when event in ["invite", "rejoin", "remove", "allow", "deny"],
+      when event in ["another", "rejoin", "remove", "allow", "deny"],
       do: {:noreply, socket}
 
   # Allow names the card's own request, never its place in the list, and
@@ -219,17 +255,9 @@ defmodule LoopyardWeb.MachinesLive do
     {:noreply, socket |> assign(wrong: nil) |> load()}
   end
 
-  # A new line replaces the one this page made before, which stops working.
-  def handle_event("invite", _params, socket),
-    do:
-      {:noreply,
-       assign(socket,
-         code: Machines.invite(nil, socket.assigns.code),
-         joined: nil,
-         request: nil,
-         fetched: false,
-         turned_away: false
-       )}
+  # Joined or turned away, Add another shows the next command: the last
+  # one was used, so it is a new one.
+  def handle_event("another", _params, socket), do: {:noreply, shown(socket)}
 
   def handle_event("rename", %{"machine" => id, "name" => name}, socket) do
     case Machines.rename(id, name) do
@@ -272,6 +300,8 @@ defmodule LoopyardWeb.MachinesLive do
   end
 
   def handle_event("remove", %{"id" => id}, socket) do
+    name = with %{name: name} <- Machines.get(id), do: name
+
     cond do
       Enum.any?(socket.assigns.agents, &(&1.machine_id == id)) ->
         {:noreply, put_flash(socket, :error, "Agents still live on that machine.")}
@@ -280,7 +310,12 @@ defmodule LoopyardWeb.MachinesLive do
         {:noreply, put_flash(socket, :error, "This machine cannot be removed.")}
 
       true ->
-        {:noreply, socket |> load() |> push_patch(to: ~p"/machines")}
+        # Said at the top of the list, where the page opens: the button was
+        # at the foot of a long page, and the list kept that scroll.
+        {:noreply,
+         socket
+         |> put_flash(:info, "#{name || "The machine"} was removed.")
+         |> push_navigate(to: ~p"/machines")}
     end
   end
 
@@ -315,6 +350,13 @@ defmodule LoopyardWeb.MachinesLive do
     do: {:noreply, assign(socket, asking: Asking.ready(socket.assigns.asking, id, mark))}
 
   def handle_info(:look, socket), do: {:noreply, load(socket)}
+
+  # This page's command, or the request it made, ran out: the next one,
+  # unless the page has moved on to what was decided.
+  def handle_info(:ran_out, %{assigns: %{joined: nil, turned_away: false}} = socket),
+    do: {:noreply, shown(socket)}
+
+  def handle_info(:ran_out, socket), do: {:noreply, socket}
   def handle_info(_changed, %{assigns: %{due: true}} = socket), do: {:noreply, socket}
 
   def handle_info(_changed, socket) do
@@ -832,8 +874,8 @@ defmodule LoopyardWeb.MachinesLive do
       </div>
       <div :if={@owner?} class="space-y-major px-mid">
         <.note>
-          A machine is another Mac that runs agents for {Flow.name()}, with its accounts: nothing
-          needs signing in there. It is in only once you allow it here.
+          Another Mac that runs agents for {Flow.name()}, with its accounts. Nothing to sign in to
+          there: it is in once you allow it.
         </.note>
         <Flow.steps id="join-steps">
           <Flow.step
@@ -842,15 +884,6 @@ defmodule LoopyardWeb.MachinesLive do
             title="Run this in Terminal on the Mac you are adding"
           >
             <.note :if={no_line(@address)}>{no_line(@address)}</.note>
-            <.button
-              :if={!no_line(@address) and !join_line(@address, @code)}
-              id="make-join-line"
-              phx-click="invite"
-              kind={:primary}
-              class="mt-near"
-            >
-              Show the command
-            </.button>
             <div :if={join_line(@address, @code)} class="space-y-mid">
               <.code id="join-line" text={join_line(@address, @code)} />
               <div class="flex flex-wrap gap-near">
@@ -859,7 +892,7 @@ defmodule LoopyardWeb.MachinesLive do
                   type="button"
                   phx-hook="Copy"
                   data-text={join_line(@address, @code)}
-                  class={button_class(:plain)}
+                  class={button_class(:primary)}
                 >
                   Copy
                 </button>
@@ -875,12 +908,11 @@ defmodule LoopyardWeb.MachinesLive do
                 </button>
               </div>
               <p>
-                Paste it into Terminal on that Mac and press Return. From an iPhone or iPad with the
-                same Apple Account as the Mac, Copy here pastes there; or send it with AirDrop or
-                Messages.
+                An iPhone or iPad with the same Apple Account as that Mac pastes there what Copy
+                takes here; or send it with AirDrop or Messages.
               </p>
               <p :if={!@fetched} class={["text-meta", quiet_class()]}>
-                It downloads Loopyard there (a minute at most), then asks to join. It works once, for an hour.
+                It installs Loopyard there, then asks to join. It works once, for an hour.
               </p>
               <p :if={@fetched} id="join-fetched" class={["text-meta", quiet_class()]}>
                 Loopyard is downloading on that Mac now. It asks to join next.
@@ -888,19 +920,19 @@ defmodule LoopyardWeb.MachinesLive do
             </div>
           </Flow.step>
           <Flow.step n={2} now={at_step(assigns)} title={step_two(assigns)}>
-            <p :if={at_step(assigns) < 2}>
-              That Mac asks to join here, and Terminal there shows the end of its key. Allow it if the
-              two match.
-            </p>
+            <p :if={at_step(assigns) < 2}>That Mac asks to join here by itself.</p>
             <p :if={at_step(assigns) == 2 and @turned_away} id="join-turned-away">
-              Not allowed. Terminal on that Mac says so and stops asking. Nothing was added.
+              Terminal on that Mac says so and stops asking. Nothing was added.
             </p>
             <Asking.cards :if={at_step(assigns) == 2} entries={cards(assigns)} wrong={@wrong} />
           </Flow.step>
         </Flow.steps>
+        <.button :if={@turned_away} id="make-another" phx-click="another">
+          Show a new command
+        </.button>
         <div :if={joined(@machines, @joined)} id="joined" class="space-y-mid">
           <p>
-            It runs agents for {Flow.name()} from now. Start one there, in a folder on that Mac.
+            It runs agents for {Flow.name()} from now, in folders already on that Mac.
           </p>
           <div class="flex flex-wrap gap-near">
             <.link
@@ -919,7 +951,7 @@ defmodule LoopyardWeb.MachinesLive do
             >
               Open {joined(@machines, @joined).name}
             </.link>
-            <.button id="make-another" phx-click="invite">Add another</.button>
+            <.button id="make-another" phx-click="another">Add another</.button>
           </div>
         </div>
       </div>
@@ -942,8 +974,7 @@ defmodule LoopyardWeb.MachinesLive do
     >
       <div id="machines-asking" class="space-y-major px-mid">
         <p :if={@asking != [] and @owner?} id="asking-lead">
-          Allow a machine only if you ran the command on it and Terminal there shows the same key
-          ending. Allowed, it runs agents for {Flow.name()} with its accounts.
+          Allow a machine only if you ran the command on it. Allowed, it runs agents for {Flow.name()} with its accounts.
         </p>
         <p :if={@asking != [] and !@owner?} id="asking-lead">
           {owner_only()}
@@ -952,7 +983,7 @@ defmodule LoopyardWeb.MachinesLive do
         <div :if={@asking == [] and joined(@machines, @joined)} id="joined" class="space-y-mid">
           <Flow.head title={"#{joined(@machines, @joined).name} joined"}>
             <p>
-              It runs agents for {Flow.name()} from now. Start one there, in a folder on that Mac.
+              It runs agents for {Flow.name()} from now, in folders already on that Mac.
             </p>
           </Flow.head>
           <div class="flex flex-wrap gap-near">
@@ -977,7 +1008,7 @@ defmodule LoopyardWeb.MachinesLive do
         <div :if={@asking == [] and !joined(@machines, @joined)} id="asking-none">
           <Flow.head title="No machine is asking">
             <p>
-              A Mac asks here once the command from Add a machine has installed Loopyard on it, and for an hour after. If one was waiting, it was answered or its request ran out: show a new command on Add a machine.
+              A Mac asks here once the command from Add a machine has installed Loopyard on it, and for an hour after. If one was waiting, it was answered or its request ran out: open Add a machine for a new command.
             </p>
           </Flow.head>
         </div>
@@ -1052,7 +1083,7 @@ defmodule LoopyardWeb.MachinesLive do
     assigns = assign(assigns, states: states, n: length(assigns.use.agents))
 
     ~H"""
-    <.listing_row id={"machine-" <> @m.machine.id}>
+    <.listing_row id={"machine-" <> @m.machine.id} wrap>
       <:mark>
         <.line_icon name={:laptop} class={["h-6 w-6 flex-none", quiet_class()]} weight="1.5" />
       </:mark>
@@ -1071,11 +1102,16 @@ defmodule LoopyardWeb.MachinesLive do
           true -> "Offline"
         end}</span>{[
           @m.machine.local && "this machine",
-          linked(@m),
-          @m.attached && machine_kind(@m.facts)
+          linked(@m)
         ]
         |> Enum.filter(& &1)
-        |> Enum.map_join(&(" · " <> &1))}
+        |> Enum.map_join(&(" · " <> &1))}<%!-- What kind of Mac it is matters least
+        here (its page says it): left out on a phone, where the line has room
+        for the state and the way only; beside the columns of a wide window
+        the line may take two. --%><span
+          :if={@m.attached && machine_kind(@m.facts) != ""}
+          class="max-md:hidden"
+        >{" · " <> machine_kind(@m.facts)}</span>
       </:sub>
       <:cell label="Agents">
         <.listing_link navigate={~p"/machines/#{@m.machine.id}"} block>

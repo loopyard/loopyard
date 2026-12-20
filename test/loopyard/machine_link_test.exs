@@ -333,26 +333,66 @@ defmodule Loopyard.MachineLinkTest do
     assert id == ctx.machine.id
   end
 
-  test "a removed machine's link is cut at once, its agents told, and it is not let back", ctx do
+  test "a removed machine's runner is told, stops, and its agents are told it went", ctx do
     agent = agent(ctx)
     assert Agents.view(agent.id).status.online
     peer = Machines.runner(ctx.machine.id)
     ref = Process.monitor(peer)
-
-    :ok = Machines.remove(ctx.machine.id)
-    refute Machines.attached?(ctx.machine.id)
-    assert_receive {:DOWN, ^ref, _, _, _}, 5_000
-    eventually(fn -> not Agents.view(agent.id).status.online end, "its agent told")
-
-    # Its runner dials again and is refused: its key is no machine's now.
     runner = Process.whereis(LoopyardRunner.Link)
 
-    eventually(
-      fn -> match?({:ok, %{dial_error: {:refused, _}}}, peer_info(runner)) end,
-      "the runner refused"
-    )
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        :ok = Machines.remove(ctx.machine.id)
+        refute Machines.attached?(ctx.machine.id)
+        assert_receive {:DOWN, ^ref, _, _, _}, 5_000
+        eventually(fn -> not Agents.view(agent.id).status.online end, "its agent told")
+        # Told before its link closed: it dials no more.
+        eventually(fn -> :sys.get_state(runner).removed end, "the runner told")
+      end)
 
+    assert log =~ "runner: #{Loopyard.name()} removed this Mac."
+    state = :sys.get_state(runner)
+    assert state.peer == nil and state.on == nil
+    Process.sleep(1_500)
+    assert :sys.get_state(runner).peer == nil
     refute Machines.attached?(ctx.machine.id)
+  end
+
+  test "the program is handed a removal, with the server's name, to stop by", ctx do
+    test = self()
+    stop_supervised!(LoopyardRunner.Link)
+    eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the first runner gone")
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      start_runner(Keyword.put(ctx.link, :gone, &send(test, {:gone, &1})), :told)
+      eventually(fn -> Machines.attached?(ctx.machine.id) end, "attached")
+      :ok = Machines.remove(ctx.machine.id)
+      assert_receive {:gone, name}, 5_000
+      assert name == Loopyard.name()
+    end)
+  end
+
+  test "a runner whose key is not known says so once, plainly, and asks again only slowly",
+       ctx do
+    stop_supervised!(LoopyardRunner.Link)
+    eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the first runner gone")
+    stranger = Keyword.merge(ctx.link, key: machine_key(), unknown_ms: 1_500, server: "Studio")
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        runner = start_runner(stranger, :stranger)
+        eventually(fn -> :sys.get_state(runner).unknown != false end, "the runner refused")
+        # Let go between asks: nothing dials until the wait is over.
+        assert :sys.get_state(runner).peer == nil
+        # Asks again after the wait, and is refused again, said no more.
+        eventually(fn -> :sys.get_state(runner).peer != nil end, "asking again")
+        eventually(fn -> :sys.get_state(runner).peer == nil end, "refused again")
+        stop_supervised!(:stranger)
+      end)
+
+    assert [_, _] = String.split(log, "does not know this Mac's key")
+    assert log =~ "Studio does not know this Mac's key, so it is not let in"
+    assert log =~ "Asking again every"
   end
 
   test "a key given to another machine is let go as the machine it was", ctx do

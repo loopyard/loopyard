@@ -29,7 +29,7 @@ defmodule Loopyard.Application do
           Process.group_leader(self(), Process.whereis(:user))
           :io.setopts(:standard_io, encoding: :unicode)
 
-          case LoopyardRunner.CLI.start(args) do
+          case LoopyardRunner.CLI.start(args, removed: &removed/1) do
             :ok -> :ok
             {:error, text} -> quit(LoopyardRunner.CLI.failed(args, text))
             {:gone, text} -> gone(text)
@@ -747,15 +747,30 @@ defmodule Loopyard.Application do
     System.halt(1)
   end
 
-  # A runner turned away, or whose request ran out: it says so and stops.
-  # One that launchd keeps going takes itself off first, or launchd would
-  # start it again, and it would ask nobody about nothing.
-  defp gone(text) do
-    if System.get_env("XPC_SERVICE_NAME") == Loopyard.Login.runner_label(),
-      do: Loopyard.Login.uninstall_runner()
+  # A runner turned away, or whose request ran out, or with no key to run
+  # as: it says so and stops. One that launchd keeps going takes itself off
+  # first, or launchd would start it again, and it would ask nobody about
+  # nothing. One started by hand beside a login item says how to stop that.
+  defp gone(text, status \\ 1) do
+    launchd? = System.get_env("XPC_SERVICE_NAME") == Loopyard.Login.runner_label()
 
-    quit(text)
+    text =
+      if !launchd? and Loopyard.Login.runner_installed?(),
+        do:
+          text <>
+            "\nIt is also set to start at login. To stop that: " <>
+            "#{CLI.exe() || "loopyard"} runner uninstall",
+        else: text
+
+    # Said first: taking itself off launchd stops this process.
+    if status == 0, do: say(text), else: IO.puts(:stderr, text)
+    if launchd?, do: Loopyard.Login.uninstall_runner()
+    System.halt(status)
   end
+
+  # An owner removed this machine while its runner ran: the runner forgets
+  # its key and stops for good, cleanly, and is not started again.
+  defp removed(server), do: gone(LoopyardRunner.CLI.removed(server), 0)
 
   # Reached from anywhere through a relay: the one named here (`--relay`), or
   # the one the owner chose on the Remote access page.

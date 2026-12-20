@@ -38,6 +38,20 @@ defmodule LoopyardRunner.Link do
   (heartbeats, reconnects); this module chooses the way and acts on what
   arrives.
 
+  Two ways it stops being let in, each said once in a plain line, not in
+  Tether's words:
+
+    * **Removed.** An owner removed this machine: the server says so
+      (`{:removed, server}`) before it closes the link. The runner logs
+      "<server> removed this Mac.", dials no more, and hands the rest to
+      `gone:` (the program forgets this machine's key and stops, taking
+      itself off what starts it at login, `Loopyard.Application`).
+    * **Not known.** The server does not know this machine's key (its
+      home was restored from before this Mac joined, it was removed while
+      this Mac was away, or another server answers at the address with the
+      same key): it says so once, and asks again every five minutes,
+      quietly, in case it is the server that changes.
+
   While the link is down nothing is queued here: every process keeps its own
   unacknowledged output, and the mothership asks each one to resume once the
   link is back. The mothership does the same for input, which it numbers and
@@ -60,6 +74,8 @@ defmodule LoopyardRunner.Link do
   @return_ms 60_000
   # How often the way is looked at.
   @tick_ms 1_000
+  # How long a runner whose key the server does not know waits between asks.
+  @unknown_ms 5 * 60_000
 
   def start_link(opts) do
     {name, opts} = Keyword.pop(opts, :name, __MODULE__)
@@ -92,6 +108,18 @@ defmodule LoopyardRunner.Link do
       # the relay (`@direct_ms`, `@return_ms`; shorter in tests).
       direct_ms: Keyword.get(opts, :direct_ms, @direct_ms),
       return_ms: Keyword.get(opts, :return_ms, @return_ms),
+      unknown_ms: Keyword.get(opts, :unknown_ms, @unknown_ms),
+      # What the server is called, for the lines a person reads; its
+      # address when it was never said.
+      server: Keyword.get(opts, :server),
+      # Told when an owner removed this machine (`removed/2`), with the
+      # server's name: the program's to act on. Nil, and the link only
+      # stops (a runner used as a library, a test).
+      gone: Keyword.get(opts, :gone),
+      # Removed: nothing is dialled again.
+      removed: false,
+      # Not let in by its key: false, or the way it waits to dial again.
+      unknown: false,
       # Whether it was turned away as another version: false, or `true`
       # while it brings itself up to the server's, `:failed` when that did
       # not work, `:told` when it is not its to do (the local runner).
@@ -153,14 +181,21 @@ defmodule LoopyardRunner.Link do
 
     {:noreply,
      state
+     |> not_known()
      |> fall_back()
      |> try_direct()
      |> end_trial()
      |> relay_again()}
   end
 
+  # The wait of a runner whose key was not known is over: it asks again.
+  def handle_info({:ask_again, way}, %{unknown: way, peer: nil, removed: false} = state),
+    do: {:noreply, dial(state, way)}
+
+  def handle_info({:ask_again, _way}, state), do: {:noreply, state}
+
   def handle_info({:tether, ref, :up}, %{watch: ref} = state),
-    do: {:noreply, attached(%{state | up: true})}
+    do: {:noreply, attached(%{state | up: true, unknown: false})}
 
   # The machine link came up while on the relay: it is the link from now.
   def handle_info({:tether, ref, :up}, %{trial: {peer, ref, _since}} = state) do
@@ -234,9 +269,58 @@ defmodule LoopyardRunner.Link do
 
   # --- choosing the way ---
 
+  # Why the server would not have this runner, when it is something no
+  # dialling again changes, said once in plain words (the program keeps
+  # Tether's own words for these out of its log: `LoopyardRunner.CLI`).
+  #
+  # Its key not known: it is no machine of that server's (now). Then the
+  # link is let go, and asked again every five minutes rather than every
+  # few seconds, in case it is the server that changes
+  # (`handle_info({:ask_again, way}, _)`).
+  defp not_known(%{peer: peer, up: false, removed: false} = state) when peer != nil do
+    case Tether.info(peer) do
+      {:ok, %{dial_error: {:refused, :not_allowed}}} ->
+        if state.unknown == false do
+          Logger.warning(
+            "runner: #{server(state)} does not know this Mac's key, so it is not let in: it " <>
+              "was removed there, or that Loopyard was set up again. Asking again every " <>
+              "#{div(state.unknown_ms, 60_000)} minutes. To join it again, run the command " <>
+              "from its Add a machine page on this Mac."
+          )
+        end
+
+        way = state.on
+        Process.send_after(self(), {:ask_again, way}, state.unknown_ms)
+        state |> stop() |> end_trial(:now) |> Map.put(:unknown, way)
+
+      {:ok, %{dial_error: {kind, _theirs, _hint}}}
+      when kind in [:no_common_version, :no_common_revision] ->
+        say(
+          state,
+          "this Mac's Loopyard and #{server(state)}'s are versions too far apart to link. " <>
+            "Put #{server(state)}'s loopyard program on this Mac and start the runner again"
+        )
+
+      _ ->
+        state
+    end
+  end
+
+  defp not_known(state), do: state
+
+  defp server(%{server: server}) when is_binary(server), do: server
+
+  defp server(%{url: url}) do
+    case URI.parse(url) do
+      %URI{host: host} when is_binary(host) -> "The Loopyard at " <> host
+      _ -> "The Loopyard"
+    end
+  end
+
   # The machine link has not come up for long enough: the relay, if there
   # is one.
-  defp fall_back(%{on: :direct, up: false, relay: relay} = state) when relay != nil do
+  defp fall_back(%{on: :direct, up: false, relay: relay, unknown: false} = state)
+       when relay != nil do
     if now() - state.since > state.direct_ms do
       Logger.warning(
         "runner: cannot reach #{where(state.link)} directly; linking through the relay at " <>
@@ -252,7 +336,8 @@ defmodule LoopyardRunner.Link do
   defp fall_back(state), do: state
 
   # On the relay, the machine link is dialled now and then beside it.
-  defp try_direct(%{on: :relayed, link: link, trial: nil} = state) when link != nil do
+  defp try_direct(%{on: :relayed, link: link, trial: nil, unknown: false, removed: false} = state)
+       when link != nil do
     if now() >= state.next_trial do
       {:ok, peer} = connect(state, :direct, [])
       %{state | trial: {peer, Tether.watch(peer), now()}, next_trial: now() + state.return_ms}
@@ -275,7 +360,16 @@ defmodule LoopyardRunner.Link do
 
   defp end_trial(state), do: state
 
-  defp relay_again(%{on: :relayed, peer: nil, relay: relay} = state) when relay != nil do
+  defp end_trial(%{trial: {peer, ref, _since}} = state, :now) do
+    Tether.unwatch(ref)
+    quit(peer)
+    %{state | trial: nil}
+  end
+
+  defp end_trial(state, :now), do: state
+
+  defp relay_again(%{on: :relayed, peer: nil, relay: relay, unknown: false, removed: false} = state)
+       when relay != nil do
     if now() >= state.relay_again, do: dial(state, :relayed), else: state
   end
 
@@ -515,6 +609,16 @@ defmodule LoopyardRunner.Link do
   end
 
   defp act({:refused, _reason}, state), do: state
+
+  # An owner removed this machine: said once, in plain words; nothing is
+  # dialled again, and the program is told (`gone:`), to forget this
+  # machine's key and stop.
+  defp act({:removed, server}, state) do
+    Logger.warning("runner: #{server} removed this Mac.")
+    if state.up, do: Ports.link_down()
+    if gone = state.gone, do: Task.start(fn -> gone.(server) end)
+    state |> stop() |> Map.merge(%{removed: true, on: nil, trial: nil})
+  end
 
   # Where the server is through the relay now, kept for the next start too.
   defp act({:relay_at, text}, state) do

@@ -53,8 +53,9 @@ defmodule LoopyardWeb.AgentsLive do
     form =
       if is_binary(params["folder"]), do: Map.put(form, "folder", params["folder"]), else: form
 
-    # "Start an agent here", from a machine's page: that machine, and a
-    # folder of its own, not the one typed for another.
+    # "Start an agent here", from a machine's page or the machine just
+    # allowed: that machine, and a folder of its own, not the one typed for
+    # another; the folder's box is where the typing goes next.
     form =
       with id when is_binary(id) <- params["machine"],
            true <- id != form["machine_id"],
@@ -63,6 +64,8 @@ defmodule LoopyardWeb.AgentsLive do
       else
         _ -> form
       end
+
+    socket = assign(socket, focus: is_binary(params["machine"]))
 
     # The plus beside a group's heading makes the agent in that group.
     form = if is_binary(params["group"]), do: Map.put(form, "group", params["group"]), else: form
@@ -105,6 +108,11 @@ defmodule LoopyardWeb.AgentsLive do
         # writes it.
         match?([_ | _], roots) ->
           Map.put(form, "folder", far_tilde(hd(roots), form["machine_id"]) <> "/")
+
+        # One whose runner has not said yet (just allowed, still
+        # attaching): its home, where the command lets agents start.
+        is_binary(form["machine_id"]) ->
+          Map.put(form, "folder", "~/")
 
         true ->
           form
@@ -238,14 +246,9 @@ defmodule LoopyardWeb.AgentsLive do
         &(path == &1 or String.starts_with?(path, String.trim_trailing(&1, "/") <> "/"))
       )
 
-  # This Loopyard's own name, "Loopyard" until it is given one (Settings):
-  # Home's title, as on the column's card that leads here.
-  defp loopyard_name do
-    case Loopyard.Settings.get("loopyard_name") do
-      name when is_binary(name) and name != "" -> name
-      _ -> "Loopyard"
-    end
-  end
+  # Home's title, as on the column's card that leads here: this
+  # Loopyard's one name (`Loopyard.name/0`).
+  defp loopyard_name, do: Loopyard.name()
 
   defp load(socket) do
     agents = Agents.list()
@@ -377,6 +380,7 @@ defmodule LoopyardWeb.AgentsLive do
   attr :place, :map, required: true
   attr :roots, :any, required: true
   attr :machine, :string, required: true
+  attr :focus, :boolean, default: false, doc: "the box takes the typing as the form opens"
 
   # One box and one list. The box is the path, and the only place it is
   # written; the list is the folders inside it, with the way back up first.
@@ -400,12 +404,11 @@ defmodule LoopyardWeb.AgentsLive do
           autocapitalize="off"
           spellcheck="false"
           phx-debounce="80"
+          data-take={@focus}
         />
       </span>
       <p :if={@place.mode == :far} id="far-note" class={["pt-near text-meta", quiet_class()]}>
-        Folders on {@machine} cannot be looked through from here: type the path there. A folder
-        that is not there is made, empty. Nothing is copied from another machine, so a project
-        must already be on {@machine}.
+        Type its path on {@machine}: the project must already be there.
       </p>
       <%!-- The folders that match, under the box while it is being typed
       in: with a mouse it is a list that drops down over the page and goes
@@ -503,6 +506,7 @@ defmodule LoopyardWeb.AgentsLive do
                 place={@place}
                 roots={@roots}
                 machine={machine_name(@form, @machines)}
+                focus={assigns[:focus] == true}
               />
             </div>
           </.step>

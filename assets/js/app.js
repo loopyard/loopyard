@@ -958,6 +958,13 @@ Hooks.ShareLink = {
 Hooks.Picker = {
   mounted() {
     const box = () => this.el.querySelector("input[type=text]")
+    // Opened for a machine (Start an agent on it): the box takes the typing,
+    // after what is in it.
+    const taken = box()
+    if (taken?.hasAttribute("data-take")) {
+      taken.focus()
+      taken.setSelectionRange(taken.value.length, taken.value.length)
+    }
     this.el.addEventListener("keydown", (e) => {
       // Tab finishes what is being typed with the first folder that matches,
       // as a shell does. With nothing part-typed it moves on as Tab should.
