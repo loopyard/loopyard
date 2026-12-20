@@ -35,6 +35,11 @@ Keep scripts in `/tmp/pwtest/`. Sign in to the demo with a link (`server link`, 
 agent, then drive and read: `page.evaluate(() => el.scrollTop)`, wait on real
 signals (a stream item appearing), not sleeps.
 
+On the app's Home route (`/` with a LoopyardShell user agent), the LiveView
+wrapper can have zero height while its children are visible. Wait for
+`[data-phx-main].phx-connected` with `{state: "attached"}`, then check
+visibility on the actual card or section.
+
 To reproduce a real thread (e.g. "older messages don't load"), copy that
 agent's `log.jsonl` into a demo agent's folder, reproduce, then delete the
 copy. Real logs never leave this machine.
