@@ -47,7 +47,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     # There is no estimate before the first turn.
     row = inference |> element("#account-#{account.id}") |> render()
     assert has_element?(inference, ~s|[data-provider="OpenAI"] #account-#{account.id}|)
-    assert has_element?(inference, ~s|[data-provider="OpenAI"] h2|, "OpenAI")
+    assert has_element?(inference, ~s|[data-provider="OpenAI"] h3|, "OpenAI")
     assert has_element?(inference, "#account-#{account.id} tbody td:first-of-type", "0")
     assert row =~ "No estimate"
     refute row =~ "$"
@@ -391,6 +391,17 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert [%{price: :estimated, tokens: 610_000, usd: 1.4}] = Agents.summary(id).spent
 
     {:ok, inference, _} = live(conn, ~p"/inference")
+
+    assert has_element?(inference, ~s|#accounts-week [data-week-metric="Tokens"]|, "610k")
+
+    assert has_element?(
+             inference,
+             ~s|#accounts-week [data-week-metric="Est. API cost"]|,
+             "≈$1.40"
+           )
+
+    assert has_element?(inference, "#account-#{codex.id} summary", "610k")
+    assert has_element?(inference, "#account-#{codex.id} summary", "≈$1.40")
 
     for period <- [1, 2] do
       row = "#account-#{codex.id} tbody tr:nth-child(#{period})"

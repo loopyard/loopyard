@@ -321,31 +321,64 @@ defmodule LoopyardWeb.PagesTest do
            )
   end
 
-  test "the accounts: the week used and the inference drawn on top, then each account a row with its bar",
+  test "Inference leads with seven-day usage and estimated cost, then account details",
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "billing"})
     {:ok, accounts, _html} = live(conn, "/inference")
 
-    # The same figure as the badge atop the column.
-    figure = LoopyardWeb.UI.Display.week_used(Loopyard.Accounts.list()) || "Not read yet"
-    assert has_element?(accounts, "#accounts-week-title", figure)
-    assert has_element?(accounts, "#accounts-week [data-week-chart]")
-    assert has_element?(accounts, "#account-rows [data-provider] h2", "Anthropic")
-    refute has_element?(accounts, "#week-ahead")
-
-    row = "#account-#{agent.account_id}"
-
-    # Each account: its ring, its figures and its own fourteen days; its
-    # agents are on its own page, not listed here.
-    assert has_element?(accounts, ~s|#{row} a[href="/accounts/#{agent.account_id}"]|)
-    assert has_element?(accounts, ~s|#{row} [role="meter"]|)
-    assert has_element?(accounts, ~s|#{row} [data-week-chart]|)
-    assert has_element?(accounts, row, "agent")
-    refute has_element?(accounts, ~s|#{row} a[href="/agents/#{agent.id}"]|)
-
-    # It is the page Home's "Inference this week" opens, and says so.
     assert page_title(accounts) =~ "Inference"
-    assert has_element?(accounts, "#accounts-week", "Inference this week")
+    assert has_element?(accounts, "#accounts-week-title", "Last 7 days")
+    assert has_element?(accounts, "#accounts-week h3", "Tokens")
+    assert has_element?(accounts, "#accounts-week h3", "Est. API cost")
+    assert has_element?(accounts, "#accounts-week", "No estimate")
+    refute has_element?(accounts, "#accounts-week", "% used")
+
+    assert has_element?(
+             accounts,
+             "#accounts-week + #account-rows [data-provider] h3",
+             "Anthropic"
+           )
+
+    assert has_element?(accounts, "details#inference-estimates summary", "How estimates work")
+
+    row = "details#account-#{agent.account_id}"
+    assert has_element?(accounts, row <> " summary", "agent")
+    refute has_element?(accounts, ~s|#{row} [role="meter"]|)
+
+    Accounts.observe(agent.account_id, %{
+      "unifiedWindows" => %{
+        "seven_day" => %{"utilization" => 0.26},
+        "five_hour" => %{"utilization" => 0.91}
+      }
+    })
+
+    eventually(fn -> has_element?(accounts, ~s|#{row} [role="meter"]|) end, "limits to arrive")
+    assert has_element?(accounts, row <> " summary", "Week 26%")
+    assert has_element?(accounts, row <> " summary", "5 hours 91%")
+    refute has_element?(accounts, "#accounts-week", "26%")
+
+    assert has_element?(
+             accounts,
+             ~s|#{row} a[href="/accounts/#{agent.account_id}"][data-shell="push"]|
+           )
+
+    assert has_element?(accounts, ~s|#{row} [role="meter"]|)
+    assert has_element?(accounts, row <> " table", "24 h")
+    refute has_element?(accounts, ~s|#{row} a[href="/agents/#{agent.id}"]|)
+  end
+
+  test "usage stays in the weekly chart when the original account is gone", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> phase(agent.id) == :ready end)
+    :ok = Agents.move(agent.id, ctx.b.id)
+    eventually(fn -> Agents.get(agent.id).account_id == ctx.b.id end)
+    :ok = Accounts.remove(ctx.a.id)
+    {:ok, page, _} = live(ctx.conn, "/inference")
+    assert has_element?(page, ~s|#accounts-week [title="Other usage"]|)
+    assert has_element?(page, "#account-rows", "Other usage")
+    refute has_element?(page, "#account-#{ctx.a.id}")
+    assert %{other_usage: %{spent: %{tokens_week: 105}}} = Loopyard.Fleet.snapshot()
   end
 
   test "a machine whose disk is filling says so on Home's card and atop the column",

@@ -384,165 +384,120 @@ defmodule LoopyardWeb.UI.Home do
   end
 
   attr :fleet, :map, required: true
-  attr :now, :integer, default: nil, doc: "unix seconds; now when not given"
 
-  @doc """
-  Spend by account over the past week and reset times over the week ahead.
-  The account rows below the chart serve as its key.
-  """
+  @doc "Tokens and estimated API spend over the same seven days, keyed by the accounts below."
   def inference_week(assigns) do
-    now = assigns.now || System.system_time(:second)
-    rows = assigns.fleet.accounts
-    used = week_used_share(Enum.map(rows, & &1.account))
-    marks = for {row, i} <- Enum.with_index(rows), m = reset_mark(row, i, now), do: m
-    tokens = assigns.fleet.spent[:tokens_week] || 0
-    with_spend = for {row, i} <- Enum.with_index(rows), (row[:trend] || []) != [], do: {row, i}
+    %{spent: spent, accounts: rows, previous_week: prior} = assigns.fleet
+    {cost, partial} = api_estimate(spent, :week)
+    tokens = spent.tokens_week
+    other = assigns.fleet.other_usage
 
     assigns =
       assign(assigns,
-        said:
+        series: rows ++ List.wrap(other),
+        keys:
+          Enum.with_index(rows, fn _, i -> {:account, i} end) ++ if(other, do: [:rest], else: []),
+        names: Enum.map(rows, & &1.account.name) ++ if(other, do: ["Other usage"], else: []),
+        tokens: count(tokens),
+        cost: cost,
+        token_note:
+          comparison(tokens, prior && prior.tokens) || "#{count(round(tokens / 7))} per day",
+        cost_note:
           cond do
-            used -> "#{percent_text(used)}% used"
-            tokens > 0 -> "#{count(tokens)} tokens"
-            true -> "Not read yet"
-          end,
-        usage:
-          if(used || tokens == 0,
-            do: spent_text(assigns.fleet, :week),
-            else: api_cost(assigns.fleet.spent, :week) || "No estimate"
-          ),
-        count: length(rows),
-        series: Enum.map(with_spend, fn {row, _} -> Enum.map(row.trend, & &1.usd) end),
-        keys: Enum.map(with_spend, &elem(&1, 1)),
-        names: Enum.map(with_spend, fn {row, _} -> row.account.name end),
-        marks: marks
+            partial ->
+              "Partial estimate"
+
+            !cost ->
+              "No estimate"
+
+            true ->
+              comparison(spent.week, prior && prior.unpriced == 0 && prior.usd) ||
+                "#{money(spent.week / 7)} per day"
+          end
       )
 
     ~H"""
     <section id="accounts-week" class="mx-mid mb-major" aria-labelledby="accounts-week-title">
-      <%!-- Home's first card, said again where it leads: the same words
-      over the same figure. --%>
-      <p class={["text-meta font-medium", quiet_class()]}>Inference this week</p>
-      <h2 id="accounts-week-title" class="text-hero font-semibold tabular-nums">{@said}</h2>
-      <p class={["text-meta", quiet_class()]}>
-        {@count} {if @count == 1, do: "account", else: "accounts"} · {@usage}
-        <span class="whitespace-nowrap">in 7 days</span>
-      </p>
-      <p class={["text-meta", quiet_class()]}>
-        API estimates use Claude’s reported cost and standard short-context rates for Codex.
-      </p>
-      <div class={["mt-major flex justify-between text-meta font-medium", quiet_class()]}>
-        <span>Estimated API cost</span>
-        <span>Weekly resets</span>
+      <h2 id="accounts-week-title" class="mb-mid text-lead font-semibold">Last 7 days</h2>
+      <div class="grid grid-cols-2 gap-x-major">
+        <.week_metric
+          label="Tokens"
+          value={@tokens}
+          note={@token_note}
+          series={for row <- @series, do: Enum.map(row.trend, & &1.tokens)}
+          names={@names}
+          keys={@keys}
+        />
+        <.week_metric
+          label="Est. API cost"
+          value={@cost}
+          note={@cost_note}
+          series={for row <- @series, do: Enum.map(row.trend, & &1.usd)}
+          names={@names}
+          keys={@keys}
+        />
       </div>
-      <.week_chart
-        series={@series}
-        keys={@keys}
-        names={@names}
-        marks={@marks}
-        label="Estimated API cost by account over the last 7 days, six hours a bar"
-        class="mt-near h-24"
-        axis
-      />
     </section>
     """
   end
 
-  # Where an account's week starts again, when that is within the seven
-  # days the chart draws ahead: how far across the half ahead, and its words.
-  defp reset_mark(row, i, now) do
-    week = 7 * 86_400
-    window = Enum.find(row.windows, &(&1.name == "seven_day"))
+  defp comparison(current, previous) when is_number(previous) and previous > 0 do
+    change = round(100 * (current - previous) / previous)
 
-    if window && is_integer(window.resets_at) && window.resets_at > now &&
-         window.resets_at <= now + week do
-      {day, time} = when_words(window.resets_at, now)
-
-      %{
-        i: i,
-        reset: day <> " " <> String.replace(time, " ", "\u00A0"),
-        x: Float.round((window.resets_at - now) / week * 100, 2),
-        title: "#{row.account.name} resets #{day} #{time}"
-      }
+    cond do
+      change > 0 -> "+#{thousands(change)}% vs prior 7d"
+      change < 0 -> "−#{thousands(-change)}% vs prior 7d"
+      true -> "Same as prior 7d"
     end
   end
 
-  attr :series, :list, required: true, doc: "a list of readings per account, six hours each"
-  attr :keys, :list, required: true, doc: "each series' shade"
-  attr :names, :list, default: []
-  attr :marks, :list, default: [], doc: "`reset_mark/3`s: a pin each in the days ahead"
+  defp comparison(_, _), do: nil
+
   attr :label, :string, required: true
-  attr :axis, :boolean, default: false, doc: "the words under it: 7 days ago, Now, 7 days ahead"
-  attr :class, :any, default: "h-12"
+  attr :value, :string, required: true
+  attr :note, :string, required: true
+  attr :series, :list, required: true
+  attr :keys, :list, required: true
+  attr :names, :list, required: true
 
-  # Fourteen days around now: the seven behind as bars of what was spent,
-  # a hairline at now, and the seven ahead empty but for a pin where a week
-  # starts again. The whole page reads on this one axis: every account's
-  # row is drawn on it under the chart of them all, so now lines up.
-  defp week_chart(assigns) do
-    # Share a stem at the same position. Keep every account visible and
-    # individually labelled, including accounts with a common renewal.
-    pins = assigns.marks |> Enum.group_by(& &1.x) |> Enum.sort()
-    assigns = assign(assigns, pins: pins, keys: Enum.map(assigns.keys, &{:account, &1}))
-
+  defp week_metric(assigns) do
     ~H"""
-    <div>
-      <div class={["relative flex items-end", @class]} data-week-chart>
-        <.stack_spark
-          :if={@series != []}
-          series={@series}
-          keys={@keys}
-          names={@names}
-          label={@label}
-          class="h-full w-1/2 pr-px"
-        />
-        <span :if={@series == []} class="h-full w-1/2"></span>
-        <span class="relative h-full w-1/2" data-week-ahead>
-          <span
-            :for={{x, marks} <- @pins}
-            class="absolute bottom-0 flex h-3/5 w-3 -translate-x-1/2 flex-col items-center"
-            style={"left: #{x}%"}
-          >
-            <span class="flex max-h-12 flex-none flex-col flex-wrap content-center gap-px">
-              <span
-                :for={m <- marks}
-                role="img"
-                aria-label={m.title}
-                title={m.title}
-                data-reset-mark
-                class={["size-2 flex-none rounded-full", shade({:account, m.i})]}
-              ></span>
-            </span>
-            <span class={[
-              "w-0.5 flex-1",
-              if(length(marks) == 1, do: shade({:account, hd(marks).i}), else: "bg-neutral-400")
-            ]}></span>
-          </span>
-        </span>
-        <span
-          class="absolute inset-y-0 left-1/2 w-px bg-black/30 dark:bg-white/40"
-          aria-hidden="true"
-        ></span>
-      </div>
-      <div class="relative h-px bg-black/15 dark:bg-white/20" aria-hidden="true">
-        <span
-          :for={k <- 1..13}
-          class="absolute top-0 h-1 w-px bg-black/15 dark:bg-white/20"
-          style={"left: #{Float.round(k / 14 * 100, 2)}%"}
-        ></span>
-      </div>
-      <p :if={@axis} class={["grid grid-cols-3 pt-minor text-meta", quiet_class()]} aria-hidden="true">
-        <span>7 days ago</span>
-        <span class="text-center font-medium text-neutral-900 dark:text-neutral-100">Now</span>
-        <span class="text-right">7 days ahead</span>
+    <div class="flex min-w-0 flex-col tabular-nums" data-week-metric={@label}>
+      <h3 class={["text-meta font-medium", quiet_class()]}>{@label}</h3>
+      <p class="text-hero font-semibold tracking-tight">{@value || "—"}</p>
+      <p class={["grow text-meta", quiet_class()]}>{@note}</p>
+      <.stack_spark
+        :if={@value}
+        series={@series}
+        keys={@keys}
+        names={@names}
+        label={@label <> " by account over the last 7 days, one bar per 24 hours"}
+        daily
+        class="mt-mid h-16 w-full lg:h-24 xl:h-28"
+      />
+      <p
+        :if={@value}
+        class={["flex justify-between pt-minor text-meta", quiet_class()]}
+        aria-hidden="true"
+      >
+        <span>7 days ago</span><span>Now</span>
       </p>
     </div>
     """
   end
 
+  # The exact reset belongs with the account whose week is ending.
+  defp weekly_reset(%{resets_at: at}, now)
+       when is_integer(at) and at > now and at <= now + 7 * 86_400 do
+    {day, time} = when_words(at, now)
+    day <> " " <> String.replace(time, " ", "\u00A0")
+  end
+
+  defp weekly_reset(_, _), do: nil
+
   # Original site icons from https://claude.com/icon.svg and
   # https://openai.com/favicon.svg. Keep provider identity separate from
-  # the account colours used for spend and reset times.
+  # the account colours used for tokens and spend.
   attr :maker, :string, required: true
 
   def provider_mark(assigns) do
@@ -561,8 +516,8 @@ defmodule LoopyardWeb.UI.Home do
   attr :now, :integer, default: nil, doc: "unix seconds; now when not given"
 
   @doc """
-  Each account carries its chart colour beside its name. Its cost bars and
-  weekly reset share the overview's timeline. The name opens the account.
+  Compare weekly totals across providers. Each account expands to its
+  limits, reset times, recent usage and a link to its page.
   """
   def account_rows(assigns) do
     # Keep the chart's original index when grouping rows by provider.
@@ -576,95 +531,164 @@ defmodule LoopyardWeb.UI.Home do
       assign(assigns, providers: providers, now: assigns.now || System.system_time(:second))
 
     ~H"""
-    <div id="account-rows" class="space-y-major px-mid">
-      <section :for={{provider, rows} <- @providers} data-provider={provider}>
-        <h2 class="flex items-center gap-near text-body font-medium">
+    <section id="account-rows" class="px-mid" aria-labelledby="accounts-title">
+      <div class={[account_columns(), "mb-mid items-baseline"]}>
+        <h2 id="accounts-title" class="col-span-2 text-lead font-semibold">Accounts</h2>
+        <span class={["text-right text-meta font-medium", quiet_class()]}>Tokens</span>
+        <span class={["text-right text-meta font-medium", quiet_class()]}>Est. cost</span>
+      </div>
+      <section :for={{provider, rows} <- @providers} data-provider={provider} class="mb-major">
+        <h3 class="flex items-center gap-near text-body font-medium">
           <.provider_mark maker={provider} />
           {provider}
-          <span
-            :if={provider in ["Anthropic", "OpenAI"]}
-            class={["text-meta font-medium", quiet_class()]}
-          >
+          <span :if={provider in ["Anthropic", "OpenAI"]} class={["text-meta", quiet_class()]}>
             {if provider == "Anthropic", do: "Claude Code", else: "Codex"}
           </span>
-        </h2>
-        <ul>
-          <li
-            :for={{row, i} <- rows}
-            id={"account-" <> row.account.id}
-            class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-mid border-t border-black/5 py-mid first:border-t-0 dark:border-white/10 md:items-start md:gap-x-major"
-          >
-            <% week = Enum.find(row.windows, &(&1.name == "seven_day"))
-            short = Enum.find(row.windows, &(&1.name == "five_hour"))
-            {word, tone} = account_state(row.state)
-            mark = reset_mark(row, i, @now) %>
-            <.link
-              navigate={"/accounts/" <> row.account.id}
-              data-shell="push"
-              class="focus-ring rounded-full md:row-span-2"
-              aria-label={row.account.name}
-            >
-              <.ring
-                class="h-16 w-16 md:h-24 md:w-24"
-                limits={limits(row.windows)}
-                label={"The limits on " <> row.account.name}
-              />
-            </.link>
-            <div class="min-w-0">
-              <div class="flex flex-wrap items-baseline gap-x-mid">
-                <.link
-                  navigate={"/accounts/" <> row.account.id}
-                  data-shell="push"
-                  class="focus-ring inline-flex items-center gap-near min-w-0 text-title font-semibold hover:underline"
-                >
-                  <span
-                    aria-hidden="true"
-                    data-account-key
-                    class={["size-2.5 flex-none rounded-full", shade({:account, i})]}
-                  ></span>
-                  <span class="truncate">{row.account.name}</span>
-                </.link>
-                <span class={[
-                  "flex-none text-meta",
-                  if(exceptional(tone), do: tone_class(tone), else: quiet_class())
-                ]}>
-                  {if row.state == :unread and (row.spent[:tokens_week] || 0) > 0,
-                    do: "Limits unavailable",
-                    else: limit_word(word, row.state, week, short)}
-                </span>
-                <span class={["whitespace-nowrap text-meta tabular-nums", quiet_class()]}>
-                  {row.agents} {if row.agents == 1, do: "agent", else: "agents"}
-                  <span :if={row.working > 0} class={tone_class(:live)}> · {row.working} working</span>
-                </span>
-              </div>
-              <p class={["text-meta", quiet_class()]}>
-                <.limit_key
-                  limits={if row.windows == [], do: [], else: limits(row.windows)}
-                  login={row.account.login}
-                  week_reset={mark && mark.reset}
-                />
-              </p>
-            </div>
-            <div class="col-span-2 min-w-0 md:col-span-1 md:col-start-2">
-              <.account_usage name={row.account.name} spent={row.spent} />
-            </div>
-            <div class="col-span-2 min-w-0">
-              <.week_chart
-                series={if (row[:trend] || []) != [], do: [Enum.map(row.trend, & &1.usd)], else: []}
-                keys={[i]}
-                names={[row.account.name]}
-                marks={List.wrap(mark)}
-                label={
-              "Estimated API cost on " <>
-                row.account.name <> " over the last 7 days, and when its week starts again"
-            }
-                class="mt-mid h-10"
-              />
-            </div>
-          </li>
-        </ul>
+        </h3>
+        <.account_detail :for={{row, i} <- rows} row={row} index={i} now={@now} />
       </section>
-    </div>
+      <div
+        :if={other = @fleet.other_usage}
+        class={[account_columns(), "items-baseline py-mid tabular-nums"]}
+      >
+        <span class={["size-2.5 rounded-full", shade(:rest)]}></span>
+        <span class="text-body font-medium">Other usage</span>
+        <.weekly_values spent={other.spent} />
+        <span class={["col-start-2 col-end-[-1] text-meta", quiet_class()]}>
+          Usage without a current account{if elem(api_estimate(other.spent, :week), 1),
+            do: " · Partial estimate"}
+        </span>
+      </div>
+      <details
+        id="inference-estimates"
+        phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}
+        class={["text-meta", quiet_class()]}
+      >
+        <summary class="focus-ring min-h-11 cursor-pointer py-mid font-medium">
+          How estimates work
+        </summary>
+        <p>
+          Tokens include cache reads and writes. The API estimate uses Claude’s reported cost and
+          standard short-context rates for Codex. Your subscription bill can differ.
+          Partial estimates exclude tokens without a price.
+        </p>
+      </details>
+    </section>
+    """
+  end
+
+  # Use the same tracks for the headings and every disclosure, even
+  # across provider groups. Reserve one icon for the disclosure arrow.
+  defp account_columns, do: "grid grid-cols-[0.75rem_minmax(0,1fr)_22%_27%_1rem] gap-x-minor"
+
+  attr :spent, :map, required: true
+
+  defp weekly_values(assigns) do
+    {cost, _} = api_estimate(assigns.spent, :week)
+    assigns = assign(assigns, :cost, cost)
+
+    ~H"""
+    <span class="text-right font-medium">
+      <span class="sr-only">Tokens in 7 days </span>{count(@spent.tokens_week)}
+    </span>
+    <span class="text-right font-medium">
+      <span class="sr-only">Estimated API cost in 7 days </span>{@cost || "—"}
+    </span>
+    """
+  end
+
+  attr :row, :map, required: true
+  attr :index, :integer, required: true
+  attr :now, :integer, required: true
+
+  defp account_detail(assigns) do
+    row = assigns.row
+    week = Enum.find(row.windows, &(&1.name == "seven_day"))
+    short = Enum.find(row.windows, &(&1.name == "five_hour"))
+    {word, tone} = account_state(row.state)
+    {_, partial} = api_estimate(row.spent, :week)
+
+    status =
+      cond do
+        row.state == :unread and row.spent.tokens_week > 0 -> "Limits unavailable"
+        row.state in [:ok, :low] and (week != nil or short != nil) -> nil
+        true -> limit_word(word, row.state, week, short)
+      end
+
+    assigns =
+      assign(assigns,
+        week: week,
+        short: short,
+        status: status,
+        tone: tone,
+        partial: partial
+      )
+
+    ~H"""
+    <details
+      id={"account-" <> @row.account.id}
+      class="group border-b border-black/5 last:border-b-0 dark:border-white/10"
+      phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}
+    >
+      <summary class={[
+        account_columns(),
+        hover_class(),
+        "focus-ring -mx-mid min-h-11 cursor-pointer list-none items-center rounded-lg px-mid py-mid text-body tabular-nums [&::-webkit-details-marker]:hidden"
+      ]}>
+        <span
+          aria-hidden="true"
+          data-account-key
+          class={["size-2.5 rounded-full", shade({:account, @index})]}
+        ></span>
+        <span class="truncate font-medium">{@row.account.name}</span>
+        <.weekly_values spent={@row.spent} />
+        <.line_icon name={:down} class={["size-4 group-open:rotate-180", quiet_class()]} />
+        <span class={[
+          "col-start-2 col-end-[-1] flex flex-wrap items-center gap-x-near pt-minor text-meta",
+          quiet_class()
+        ]}>
+          <span :if={@status} class={exceptional(@tone) && tone_class(@tone)}>{@status}</span>
+          <span :if={!@status && @week} class={quota_tone(@week.used) && tone_class(:warn)}>Week {percent_text(
+            @week.used
+          )}%</span>
+          <span :if={!@status && @short} class={quota_tone(@short.used) && tone_class(:warn)}>{if @week,
+            do: "· "}5 hours {percent_text(@short.used)}%</span>
+          <span>· {@row.agents} {if @row.agents == 1, do: "agent", else: "agents"}</span>
+          <span :if={@row.working > 0} class={tone_class(:live)}>· {@row.working} working</span>
+          <span :if={@partial}>· Partial estimate</span>
+        </span>
+      </summary>
+      <div class={["mb-mid rounded-lg p-mid", surface_class()]}>
+        <div class="grid items-center gap-mid lg:grid-cols-2 lg:gap-major">
+          <div
+            :if={@row.windows != [] || @row.account.login}
+            class="flex min-w-0 items-center gap-mid"
+          >
+            <.ring
+              :if={@row.windows != []}
+              class="size-16"
+              limits={limits(@row.windows)}
+              label={"The limits on " <> @row.account.name}
+            />
+            <p class={["min-w-0 text-meta", quiet_class()]}>
+              <.limit_key
+                limits={if @row.windows == [], do: [], else: limits(@row.windows)}
+                login={@row.account.login}
+                week_reset={weekly_reset(@week, @now)}
+              />
+            </p>
+          </div>
+          <.account_usage name={@row.account.name} spent={@row.spent} />
+        </div>
+        <.link
+          navigate={"/accounts/" <> @row.account.id}
+          data-shell="push"
+          class="focus-ring mt-near inline-flex min-h-11 max-w-full items-center gap-near break-all text-body font-medium text-brand-iris hover:underline dark:text-brand-iris-bright"
+        >
+          View {@row.account.name} <span aria-hidden="true">›</span>
+        </.link>
+      </div>
+    </details>
     """
   end
 
@@ -673,7 +697,7 @@ defmodule LoopyardWeb.UI.Home do
 
   defp account_usage(assigns) do
     ~H"""
-    <table aria-label={"Usage for " <> @name} class="mt-mid w-full table-fixed text-meta tabular-nums">
+    <table aria-label={"Usage for " <> @name} class="w-full table-fixed text-meta tabular-nums">
       <thead class={quiet_class()}>
         <tr>
           <th scope="col" class="w-1/4 text-left font-medium">Period</th>
@@ -714,9 +738,8 @@ defmodule LoopyardWeb.UI.Home do
   attr :label, :string, required: true
   attr :class, :any, default: "h-24 w-24"
 
-  # The limits as rings, one inside another, the outermost the week: each
-  # the bar a list draws for it, curved round, in its own colour. The
-  # week's figure in the middle while there is room for it (two rings).
+  # Weekly limit on the outside, five hours inside. The centre always
+  # shows weekly utilization so the figures can be compared directly.
   defp ring(assigns) do
     width = 3
     step = width + 1.1
@@ -833,8 +856,8 @@ defmodule LoopyardWeb.UI.Home do
   attr :week_reset, :string, default: nil
 
   @doc """
-  Limit readings and reset times. On Inference the weekly reset uses the
-  exact time shown by the account’s pin. Other views use relative times.
+  Limit readings and reset times. Inference uses the exact weekly reset
+  time when known. Other views use relative times.
   """
   def limit_key(assigns) do
     ~H"""

@@ -37,20 +37,32 @@ defmodule Loopyard.Fleet do
       `%{day, week}`
     * `machines` — as `Loopyard.Machines.list/0`
     * `spent` — `%{hour, day, week}` across everything
-    * `trend` — what was spent across the last seven days, in six-hour
-      stretches, oldest first: `[%{at, usd}]`, `at` where each stretch starts
-      (account rows carry their own `trend` too)
+    * `trend` — what was spent in each of the last seven 24-hour periods,
+      oldest first: `[%{at, usd, tokens}]`, `at` where each stretch starts
+      (account rows carry their own trend too)
+    * `other_usage` — this week's usage that no longer has an account row
+    * `previous_week` — totals for the seven days before those, or nil
+      until the record goes back at least two weeks
     * `advice` — whether another account is needed: `:none`, `:first`,
       `{:all_out, resets_at}`, `:all_low` or `{:stranded, [row], row}` (agents
       sitting on accounts that are out, and an account with room)
   """
-  def snapshot(now \\ Loopyard.now()) do
+  def snapshot(now \\ nil) do
     machines = Machines.list()
     procs = procs(machines)
     looks = looks(Agents.list())
+    # Include in-flight tokens timestamped while the agents were answering.
+    now = now || Loopyard.now()
     agents = Enum.map(looks, &agent(&1, procs, now))
     turns = Enum.flat_map(looks, & &1.spent)
-    accounts = Enum.map(Accounts.list(), &account(&1, agents, turns, now))
+
+    # A turn keeps its original account even after a move. If that account
+    # has since been removed, keep its share in the charts and totals.
+    {accounts, other} =
+      Enum.map_reduce(Accounts.list(), Enum.group_by(turns, & &1.account), fn a, by_id ->
+        {spent, remaining} = Map.pop(by_id, a.id, [])
+        {account(a, agents, spent, now), remaining}
+      end)
 
     %{
       at: now,
@@ -59,6 +71,8 @@ defmodule Loopyard.Fleet do
       machines: machines,
       spent: totals(turns, now),
       trend: trend(turns, now),
+      previous_week: previous_week(turns, now),
+      other_usage: other_usage(other, now),
       advice: advice(accounts)
     }
   end
@@ -148,10 +162,17 @@ defmodule Loopyard.Fleet do
   defp rank(%{proc: %{}}), do: 3
   defp rank(_), do: 4
 
-  defp account(account, agents, turns, now) do
+  defp other_usage(other, now) do
+    turns = Enum.flat_map(other, &elem(&1, 1))
+    spent = totals(turns, now)
+
+    if spent.tokens_week > 0 or spent.week > 0,
+      do: %{spent: spent, trend: trend(turns, now)}
+  end
+
+  defp account(account, agents, spent, now) do
     windows = Accounts.windows(account)
     mine = Enum.filter(agents, &(&1.agent.account_id == account.id))
-    spent = Enum.filter(turns, &(&1.account == account.id))
 
     %{
       account: account,
@@ -254,35 +275,39 @@ defmodule Loopyard.Fleet do
   defp resets(%{account: %{limits: %{"resetsAt" => at}}}) when is_integer(at), do: at
   defp resets(_), do: nil
 
-  @stretch 6 * @hour
-
-  @doc "Turns' spend over the last week in six-hour stretches, oldest first: `[%{at, usd, tokens}]`."
+  @doc "The seven 24-hour periods ending now, oldest first, including quiet days."
   def trend(turns, now) do
     start = now - @week
 
-    sums =
+    days =
       turns
       |> Enum.filter(&(is_integer(&1.at) and &1.at >= start and &1.at <= now))
-      |> Enum.group_by(
-        &min(div(&1.at - start, @stretch), div(@week, @stretch) - 1),
-        &{&1.usd, &1.tokens}
-      )
+      |> Enum.group_by(&min(div(&1.at - start, @day), 6))
 
-    for i <- 0..(div(@week, @stretch) - 1) do
-      stretch = Map.get(sums, i, [])
+    for i <- 0..6 do
+      day = Loopyard.Inference.Pricing.totals(Map.get(days, i, []))
+      %{at: start + i * @day, usd: day.usd, tokens: day.tokens}
+    end
+  end
 
-      %{
-        at: start + i * @stretch,
-        usd: stretch |> Enum.map(&elem(&1, 0)) |> Enum.sum(),
-        tokens: stretch |> Enum.map(&elem(&1, 1)) |> Enum.sum()
-      }
+  @doc """
+  The preceding seven days, or nil when the record is too short.
+  A turn on the boundary belongs to the newer week.
+  """
+  def previous_week(turns, now) do
+    start = now - 2 * @week
+
+    if Enum.any?(turns, &(is_integer(&1.at) and &1.at <= start)) do
+      turns
+      |> Enum.filter(&(is_integer(&1.at) and &1.at >= start and &1.at < now - @week))
+      |> Loopyard.Inference.Pricing.totals()
     end
   end
 
   defp totals(turns, now) do
-    hour = since(turns, now - @hour)
-    day = since(turns, now - @day)
-    week = since(turns, now - @week)
+    hour = since(turns, now - @hour, now)
+    day = since(turns, now - @day, now)
+    week = since(turns, now - @week, now)
 
     %{
       hour: hour.usd,
@@ -298,9 +323,9 @@ defmodule Loopyard.Fleet do
     }
   end
 
-  defp since(turns, from) do
+  defp since(turns, from, now) do
     turns
-    |> Enum.filter(&(is_integer(&1.at) and &1.at >= from))
+    |> Enum.filter(&(is_integer(&1.at) and &1.at >= from and &1.at <= now))
     |> Loopyard.Inference.Pricing.totals()
   end
 end

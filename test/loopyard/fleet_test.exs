@@ -8,6 +8,30 @@ defmodule Loopyard.FleetTest do
   defp row(fleet, agent), do: Enum.find(fleet.agents, &(&1.agent.id == agent.id))
   defp on(fleet, account), do: Enum.find(fleet.accounts, &(&1.account.id == account.id))
 
+  test "seven consecutive 24-hour bars and the preceding week share a single boundary" do
+    day = 86_400_000
+    now = Loopyard.now()
+    turn = fn at, n -> %{at: at, usd: n / 10, tokens: n} end
+
+    turns = [
+      turn.(now - 14 * day, 1),
+      %{at: now - 7 * day - 1, tokens: 2, usd: 0, price: :unknown},
+      turn.(now - 7 * day, 3),
+      turn.(now - 6 * day, 4),
+      turn.(now - 1, 5),
+      turn.(now, 6),
+      turn.(now + 1, 7),
+      turn.(nil, 8)
+    ]
+
+    bars = Fleet.trend(turns, now)
+    assert Enum.map(bars, & &1.at) == Enum.map(7..1//-1, &(now - &1 * day))
+    assert Enum.map(bars, & &1.tokens) == [3, 4, 0, 0, 0, 0, 11]
+    assert_in_delta Enum.sum(Enum.map(bars, & &1.usd)), 1.8, 1.0e-9
+    assert %{tokens: 3, usd: 0.1, unpriced: 2} = Fleet.previous_week(turns, now)
+    assert Fleet.previous_week(tl(turns), now) == nil
+  end
+
   # What a runner says about a process every few seconds.
   defp report(ctx, agent, fields) do
     now = System.system_time(:second)

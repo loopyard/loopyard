@@ -127,12 +127,10 @@ defmodule LoopyardWeb.AccountsLive do
           </.link>
         </:action>
       </.empty>
-      <%!-- The whole of it first: the week used across every account, and
-      the inference drawn, the last seven days stacked by account and the
-      seven ahead pinned where each week resets; then each account, its own
-      fourteen days on the same axis. --%>
-      <.inference_week :if={@fleet.accounts != []} fleet={@fleet} />
-      <.account_rows :if={@fleet.accounts != []} fleet={@fleet} />
+      <div :if={@fleet.accounts != []} class="max-w-5xl">
+        <.inference_week fleet={@fleet} />
+        <.account_rows fleet={@fleet} />
+      </div>
     </.shell>
     """
   end

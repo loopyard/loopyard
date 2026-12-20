@@ -168,7 +168,8 @@ defmodule LoopyardWeb.UI.Words do
     cond do
       n < 1_000 -> "#{n}"
       n < 999_500 -> "#{round(n / 1_000)}k"
-      true -> "#{Float.round(n / 1_000_000, 1)}M"
+      n < 999_950_000 -> "#{Float.round(n / 1_000_000, 1)}M"
+      true -> "#{Float.round(n / 1_000_000_000, 2)}B"
     end
   end
 

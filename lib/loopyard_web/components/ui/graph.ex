@@ -204,7 +204,7 @@ defmodule LoopyardWeb.UI.Graph do
     """
   end
 
-  # The Inference page keys the overview, reset pins and rows by the
+  # The Inference page keys the weekly charts and rows by the
   # original account order, even after grouping rows by provider.
   @account_shades [
     "bg-brand-iris dark:bg-brand-iris-bright",
@@ -322,6 +322,7 @@ defmodule LoopyardWeb.UI.Graph do
   attr :label, :string, required: true
   attr :class, :any, default: "h-5 w-full"
   attr :on_colour, :boolean, default: false, doc: "drawn on a coloured card: white shades"
+  attr :daily, :boolean, default: false, doc: "space the seven bars of a week apart"
 
   @doc """
   All the inference at once: a bar for each stretch of time, now at the
@@ -348,10 +349,17 @@ defmodule LoopyardWeb.UI.Graph do
       )
 
     ~H"""
-    <span class={["flex items-end gap-px", @class]} role="img" aria-label={@label}>
+    <span
+      class={["flex items-end", if(@daily, do: "gap-minor", else: "gap-px"), @class]}
+      role="img"
+      aria-label={@label}
+    >
       <span
         :for={col <- @columns}
-        class="flex h-full min-w-0 flex-1 flex-col-reverse overflow-hidden rounded-[1px]"
+        class={[
+          "flex h-full min-w-0 flex-1 flex-col-reverse overflow-hidden",
+          if(@daily, do: "rounded-t-sm", else: "rounded-[1px]")
+        ]}
       >
         <span
           :if={Enum.all?(col, fn {_, h} -> h <= 0 end)}
