@@ -25,11 +25,9 @@ defmodule LoopyardWeb.RailLive do
       Loopyard.Vitals.subscribe()
       if me, do: Presence.here(me, session["current"])
       # A device asking to be let in is said here, on every page of
-      # everyone signed in: nobody has to know where to look for it.
-      Loopyard.subscribe(LoopyardWeb.Asking.topic())
-      if me, do: Loopyard.subscribe(LoopyardWeb.Asking.topic(me))
-      # So is a machine asking to join, to the owners who can allow it.
-      Loopyard.Machines.subscribe()
+      # everyone signed in: nobody has to know where to look for it. So
+      # is a machine asking to join, to the owners who can allow it.
+      LoopyardWeb.Asking.subscribe(me)
     end
 
     {:ok,
@@ -46,33 +44,10 @@ defmodule LoopyardWeb.RailLive do
   # read again whenever one asks or goes, and every few seconds while any
   # waits, since a code that runs out is told only to its own page.
   defp asking(socket) do
-    waiting =
-      if connected?(socket) do
-        for {digits, info, pid} <- Loopyard.Pairing.from_app(socket.assigns.me) do
-          if pid, do: Process.monitor(pid)
-          %{digits: digits, name: info[:name] || "A device", relayed: info[:ip] == "relay"}
-        end
-      else
-        []
-      end
-
-    # Machines asking to join, for whoever can allow them: the owners.
-    machines =
-      if connected?(socket) and owner?(socket.assigns.me) do
-        for request <- Loopyard.Machines.requests() do
-          %{id: request.id, name: request.name, tail: Loopyard.Pin.tail(request.key)}
-        end
-      else
-        []
-      end
-
-    waiting = waiting ++ machines
+    waiting = if connected?(socket), do: LoopyardWeb.Asking.waiting(socket.assigns.me), else: []
     if waiting != [] and connected?(socket), do: Process.send_after(self(), :asking, 5_000)
     assign(socket, asking: waiting)
   end
-
-  defp owner?(nil), do: false
-  defp owner?(id), do: Loopyard.People.owner?(Loopyard.People.get(id))
 
   defp refresh(socket) do
     agents = Agents.list()
@@ -81,17 +56,8 @@ defmodule LoopyardWeb.RailLive do
     socket
     |> assign(agents: agents, statuses: statuses, sorted: sorted(socket, statuses))
     |> assign(accounts: Loopyard.Accounts.list())
-    |> assign(name: loopyard_name())
+    |> assign(name: Loopyard.name())
     |> machine()
-  end
-
-  # This Loopyard's own name, "Loopyard" until it is given one (Settings).
-  # Not the machine's: it may have several. Shown to people signed in only.
-  defp loopyard_name do
-    case Loopyard.Settings.get("loopyard_name") do
-      name when is_binary(name) and name != "" -> name
-      _ -> "Loopyard"
-    end
   end
 
   # The machine the open agent is on, else this one: what it has left.

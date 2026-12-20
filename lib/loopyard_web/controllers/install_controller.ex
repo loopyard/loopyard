@@ -71,7 +71,7 @@ defmodule LoopyardWeb.InstallController do
           404,
           refusal(
             "That command does not work any more: it works once, for an hour. " <>
-              "Show a new one on #{name()}'s Add a machine page and run that."
+              "Open #{name()}'s Add a machine page for a new one and run that."
           )
         )
     end
@@ -136,7 +136,7 @@ defmodule LoopyardWeb.InstallController do
   end
 
   # What this Loopyard is called, as its pages say it.
-  defp name, do: Machines.local().name
+  defp name, do: Loopyard.name()
 
   def download(conn, %{"file" => file}) do
     case file in @builds && build(file) do

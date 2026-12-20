@@ -199,10 +199,18 @@ defmodule LoopyardRunner.CLI do
   With `--join` it asks to join and waits, saying what it is waiting for
   and what to do, until an owner allows it. Started again while a request
   waits (as launchd does), it goes on waiting for it.
+
+  `removed`, given, is called with the server's name if an owner removes
+  this machine while it runs (`LoopyardRunner.Link`): the program's to
+  stop, with `removed/1`'s words.
+
+  Its log is in its own words: a dial the server refuses for good is said
+  once by the link, so Tether's line for it is kept out (`quiet_dials/0`).
   """
-  def start(args) do
+  def start(args, how \\ []) do
     with {:ok, opts, pin, credential} <- prepare(args, say: &IO.puts/1) do
       Application.put_env(:loopyard_runner, :roots, opts[:path])
+      quiet_dials()
 
       LoopyardRunner.attach(
         [
@@ -211,11 +219,33 @@ defmodule LoopyardRunner.CLI do
           socket: opts[:socket],
           link: opts[:link],
           relay: opts[:relay] || LoopyardRunner.RelayAt.kept(),
-          machine: name(opts)
+          machine: name(opts),
+          server: LoopyardRunner.Join.server(),
+          gone: how[:removed]
         ] ++ credential
       )
     end
   end
+
+  @doc """
+  Keep Tether's own line for a dial that failed out of the log: the link
+  says each such refusal once in plain words (`LoopyardRunner.Link`), and
+  Tether's would say it again in its own, for every fresh dial. Anything
+  else Tether says stays. For the runner program only.
+  """
+  def quiet_dials do
+    :logger.add_primary_filter(:loopyard_runner_dials, {&__MODULE__.dial_line/2, nil})
+    :ok
+  end
+
+  @doc false
+  def dial_line(%{meta: %{mfa: {Tether.Peer, _, _}}, msg: {:string, text}}, _extra) do
+    if text |> IO.chardata_to_string() |> String.contains?(": could not connect: "),
+      do: :stop,
+      else: :ignore
+  end
+
+  def dial_line(_event, _extra), do: :ignore
 
   @doc "What this machine is called: `--name`, or its host name."
   def name(opts) do
@@ -284,6 +314,7 @@ defmodule LoopyardRunner.CLI do
         case LoopyardRunner.Join.ask(opts[:url], pin, opts[:join], name(opts), key.certificate, facts) do
           {:allowed, called, server} ->
             LoopyardRunner.Join.forget()
+            LoopyardRunner.Join.keep_server(server)
             say.(already(called, server, key))
             {:ok, [key: key]}
 
@@ -325,10 +356,14 @@ defmodule LoopyardRunner.CLI do
                 waited(asking, pin, key, &Logger.info("runner: " <> &1), fn -> "" end)
             end
 
+          # Nothing to run as: never joined, or removed and its key
+          # forgotten. Gone rather than failed, so one kept going at login
+          # takes itself off instead of being started again and again.
           :error ->
-            {:error,
-             "This machine has not joined that server yet (#{LoopyardRunner.MachineKey.file()} " <>
-               "is missing). Run the command from the server's Add a machine page."}
+            {:gone,
+             "This Mac is not a machine of any Loopyard: it has no key " <>
+               "(#{LoopyardRunner.MachineKey.file()}). To add it to one, run the command " <>
+               "from that Loopyard's Add a machine page."}
         end
     end
   end
@@ -338,6 +373,7 @@ defmodule LoopyardRunner.CLI do
     case LoopyardRunner.Join.wait(asking, pin, LoopyardRunner.MachineKey.pin(key), say) do
       {:allowed, called, server} ->
         LoopyardRunner.Join.forget()
+        LoopyardRunner.Join.keep_server(server)
         say.(allowed_words(called, server) <> after_allowed.())
         {:ok, [key: key]}
 
@@ -365,6 +401,7 @@ defmodule LoopyardRunner.CLI do
       case LoopyardRunner.Join.wait(asking, pin, LoopyardRunner.MachineKey.pin(key), say) do
         {:allowed, called, server} ->
           LoopyardRunner.Join.forget()
+          LoopyardRunner.Join.keep_server(server)
           {:allowed, allowed_words(called, server)}
 
         {:refused, server} -> gave_up(refused_words(server))
@@ -387,12 +424,11 @@ defmodule LoopyardRunner.CLI do
   def asking_words(server, name, key) do
     """
     Asking to join #{server} as "#{name}".
-    Allow it on a device where you are signed in to #{server}.
+    Allow it on #{server}, on a device where you are signed in: it shows there now.
 
         This Mac's key ends  #{Loopyard.Pin.tail(LoopyardRunner.MachineKey.pin(key))}
 
-    Allow it only if the same ending is shown there. This waits until then,
-    up to an hour, and carries on by itself once allowed.
+    This waits up to an hour, and carries on by itself once allowed.
     """
   end
 
@@ -401,8 +437,7 @@ defmodule LoopyardRunner.CLI do
     """
 
     Allowed. #{called} is now a machine of #{server}.
-    Next: on #{server}, open #{called} under Machines and press
-    Start an agent here.\
+    Next: press Start an agent on #{called}, where you allowed it.\
     """
   end
 
@@ -417,6 +452,18 @@ It runs in this terminal until you stop it with Control-C.
       Loopyard.Pin.tail(LoopyardRunner.MachineKey.pin(key)) <> "). Nothing to allow."
   end
 
+  @doc """
+  An owner removed this machine: its request and key are forgotten (no
+  server holds a place for it), and the words say so, with what else is
+  left to remove.
+  """
+  def removed(server) do
+    LoopyardRunner.Join.give_up()
+
+    "#{server} removed this Mac. Nothing of Loopyard runs here now, and it does not ask " <>
+      "again." <> remove_words()
+  end
+
   @doc "What a machine an owner turned away says."
   def refused_words(server) do
     "\nNot allowed. Nothing was added to #{server}, nothing of Loopyard runs here now, " <>
@@ -426,8 +473,8 @@ It runs in this terminal until you stop it with Control-C.
   @doc "What a machine says when nobody answered within the hour."
   def expired_words(server) do
     "\nNobody allowed this Mac within the hour, so its request ran out. Nothing of " <>
-      "Loopyard runs here now. To ask again, show a new command on #{server}'s Add a machine " <>
-      "page and run it here." <> remove_words()
+      "Loopyard runs here now. To ask again, open #{server}'s Add a machine page for a new " <>
+      "command and run it here." <> remove_words()
   end
 
   defp remove_words do

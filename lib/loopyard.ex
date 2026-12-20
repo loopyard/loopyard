@@ -10,6 +10,21 @@ defmodule Loopyard do
   @doc "The directory that holds everything Loopyard owns."
   def home, do: Application.fetch_env!(:loopyard, :home)
 
+  @doc """
+  What this Loopyard is called wherever a person reads it: Home and the
+  column, every page of getting in, a machine's request and Terminal on
+  it, and the app's list of servers (`LoopyardWeb.Pass`). It is the name
+  of the computer it runs on (`Loopyard.Machines.local/0`), unless it was
+  given one of its own (`loopyard_name` in the settings). One name, from
+  here only: two read as two Loopyards.
+  """
+  def name do
+    case Loopyard.Settings.get("loopyard_name") do
+      name when is_binary(name) and name != "" -> name
+      _ -> Loopyard.Machines.local().name
+    end
+  end
+
   @doc "A path under `home/0`."
   def path(parts), do: Path.join([home() | List.wrap(parts)])
 

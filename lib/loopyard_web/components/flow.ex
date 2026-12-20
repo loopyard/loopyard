@@ -21,8 +21,8 @@ defmodule LoopyardWeb.Flow do
   import LoopyardWeb.UI.Look,
     only: [quiet_class: 0, faint_class: 0, lamp_class: 1, inset_class: 0, text_link: 1]
 
-  @doc "What this Loopyard is called: the name its owner gave the computer it runs on."
-  def name, do: Loopyard.Machines.local().name
+  @doc "What this Loopyard is called (`Loopyard.name/0`)."
+  def name, do: Loopyard.name()
 
   attr :wide, :boolean, default: false, doc: "room for a list of steps beside the page"
   attr :id, :string, default: nil
@@ -325,43 +325,6 @@ defmodule LoopyardWeb.Flow do
   defp way(:direct), do: "Direct, encrypted"
   defp way(:relay), do: "Through the relay, encrypted"
   defp way(:here), do: "On this computer"
-
-  attr :tail, :string, required: true, doc: "the end of a key, as `Loopyard.Pin.tail/1` gives it"
-  attr :id, :string, default: nil
-  attr :class, :any, default: nil, doc: "where it sits: margin only"
-
-  @doc """
-  The end of a machine's key, as tiles in two fours, like a sign-in code:
-  the same eight characters Terminal printed on that machine ("Its key
-  ends"), compared a character at a time. Machine text, so in the literal
-  face, where a 0 and an O, an l and an I, differ.
-  """
-  def key_tail(assigns) do
-    assigns =
-      assign(assigns, groups: assigns.tail |> String.graphemes() |> Enum.chunk_every(4))
-
-    ~H"""
-    <div
-      id={@id}
-      class={["flex items-center gap-mid", @class]}
-      role="img"
-      aria-label={"Key ending " <> Enum.join(Enum.concat(@groups), " ")}
-    >
-      <div :for={group <- @groups} class="flex gap-minor">
-        <span
-          :for={char <- group}
-          class={[
-            "literal flex h-11 w-7 items-center justify-center rounded-lg text-lead font-semibold",
-            "text-neutral-900 dark:text-white",
-            inset_class()
-          ]}
-        >
-          {char}
-        </span>
-      </div>
-    </div>
-    """
-  end
 
   attr :digits, :string, default: nil, doc: "six digits; none draws their empty places"
   attr :id, :string, default: nil

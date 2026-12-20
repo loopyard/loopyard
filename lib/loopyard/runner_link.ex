@@ -476,6 +476,12 @@ defmodule Loopyard.RunnerLink do
 
   defp relay(peer, ref) do
     receive do
+      # Telling a runner it was removed is the last word to one that may
+      # already be gone: nothing to say if it does not arrive.
+      {:send, {:removed, _} = term} ->
+        _ = Tether.cast(peer, term)
+        relay(peer, ref)
+
       {:send, term} ->
         with {:error, reason} <- Tether.cast(peer, term),
              do:

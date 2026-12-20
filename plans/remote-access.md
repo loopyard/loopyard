@@ -451,13 +451,23 @@ Pairing  one-time code hash, kind (device | machine | person),
   an unallowed key: it is not in `Machines.by_key/1`, so the machine link
   refuses it in the handshake and it is told nothing, given nothing.
 - **Allow, as for a device.** The request is a card in the same part as a
-  device asking (`LoopyardWeb.Asking.cards/1`): the name, model and macOS,
-  how and when, the key's last eight characters as tiles
-  (`Flow.key_tail/1`) to compare with what Terminal printed, Allow (which
-  waits a moment after the card appears) and Not mine. It is step 3 of Add
-  a machine, live; on Machines above the list; at `/machines/asking`; on a
-  machine's page when it is that machine set up again; and in the column of
-  every owner's pages ("<Mac> is asking to join", as a device's asking is).
+  device asking (`LoopyardWeb.Asking.cards/1`), made one glance on
+  2026-12-19: the sentence, one line of the name's facts (model, macOS, how
+  and when), one quiet line with the key's last eight characters as
+  Terminal printed them (a second look: the command was the owner's secret
+  and the request is bound to the key), Allow (which waits a moment after
+  the card appears) and Not mine. It is step 2 of Add a machine, live; on
+  Machines above the list; at `/machines/asking`; on a machine's page when
+  it is that machine set up again; in the column of every owner's pages
+  ("<Mac> is asking to join", as a device's asking is); and over a phone's
+  Home and places, where the column is not beside the page.
+- **The command is there.** Add a machine shows the owner's one live
+  command as it opens (`Machines.command/1`): the same on reload, reconnect
+  or another device, a new one only once it was used, answered or ran out.
+- **Removed is told.** The server says `{:removed, name}` before it closes
+  a removed machine's link; the runner says so once, forgets its key and
+  stops for good. A key the server does not know is said once and asked
+  after every five minutes.
   Only an owner's Allow or Not mine counts (`Machines.allow/2`,
   `refuse/2` check it too); a member sees "Waiting for an owner to allow it".
 - **Waiting.** The runner keeps the code, the server's name and when the

@@ -26,8 +26,9 @@ pin() { echo | openssl s_client -connect "$1" ${2:+-servername $2} ${3:+-alpn $3
    `/tmp/ly/loopyard server start --lan --port PORT --ports P1-P2 --home /tmp/ly/srv`.
    Open the printed `localhost` setup link at `https://LAN:PORT/join/…`
    instead (same path), name the owner "Test Owner". Proves nothing yet.
-2. **Make a command at the network address.** Open
-   `https://LAN:PORT/machines/new`, press Show the command. It is
+2. **The command at the network address.** Open
+   `https://LAN:PORT/machines/new`: the command is there as it opens, and
+   the same after a reload or in a second tab. It is
    `curl -sSLk --pinnedpubkey 'PIN' https://LAN:PORT/machines/join/CODE | bash`;
    the script it fetches (fetching does not spend the code) ends in
    `runner start … --link 'LAN:PORT+2' --join CODE`.
@@ -40,9 +41,10 @@ pin() { echo | openssl s_client -connect "$1" ${2:+-servername $2} ${3:+-alpn $3
    only the foreground switch in front:
    `mkdir /tmp/ly/m1 && cd /tmp/ly/m1 && HOME=/tmp/ly/m1 LOOPYARD_RUNNER_FOREGROUND=1 bash -c "<the line>"`.
    It downloads, then prints "Asking to join NAME" and "This Mac's key
-   ends  XXXXXXXX", and waits. Add a machine's step 3 shows the card by
-   itself with the same ending, "Direct, from LAN"; so do Machines and the
-   column. Until Allow, `pin` of nothing changes and a runner started with
+   ends  XXXXXXXX", and waits. Add a machine's step 2 shows the card by
+   itself: one line of facts with "Direct, from LAN", and one quiet line
+   with the same ending; so do Machines, the column, and on a phone the
+   row over Home. Until Allow, `pin` of nothing changes and a runner started with
    that key is refused at the link. Press Allow: the terminal says
    "Allowed. …" within a second, its log `attached to LAN:PORT+2, directly`,
    and Machines "Attached · Direct, from LAN". Again in a fresh home and
@@ -81,6 +83,13 @@ pin() { echo | openssl s_client -connect "$1" ${2:+-servername $2} ${3:+-alpn $3
    It attaches with no new line. A server restart is picked up in about
    ten seconds. Running the first line again prints the server's own words:
    "That command does not work any more: a line works once, for an hour."
+8b. **Removed, it is told.** With the runner in the foreground, press
+   Remove machine on its page: the terminal says "NAME removed this Mac.
+   Nothing of Loopyard runs here now…" with the `rm -r` that removes it,
+   and exits 0; `machine.pem` is gone. Started again without `--join`, it
+   says "This Mac is not a machine of any Loopyard" and exits. Do not run
+   `runner install` or `runner uninstall` for this on a Mac you use: the
+   launchd half (taking itself off at login) is in the unit tests.
 
 ## B. Through the relay
 
@@ -139,11 +148,11 @@ loopback.
 | same file, "nothing offers TLS older than 1.3", and `ports_test.exs` | No listener or client in the source names an older TLS than 1.3, except the loopback proof shown to the certificate authority; a forwarded port refuses a TLS 1.2 visitor. |
 | same file, "plain http" | At a network name over plain http the server gives no join script with the code, no join and no build. The plain-http guide serves its one page for an asking code, no cookie, and a 404 or 410 for anything else (a code included). |
 | `no_clear_text_test.exs` | Every place in the code that listens or dials is listed with why it is safe; a new one fails until looked at. The machine links are `transport: :tls` and only the socket file is `:local`. On a network address plain http listens on loopback only. |
-| `machine_link_test.exs` | A wrong key never sees the machine's certificate (and the right one does); a client with a machine's certificate but not its key is refused; a key no machine joined with is refused; two joins racing on one code make one machine; a removed machine's link is cut and it is not let back; a key given to another machine lets the old holder go; a slow connection is let go 5 s after it came, directly and through the relay; remote access lapsing lets relayed machines go. |
+| `machine_link_test.exs` | A wrong key never sees the machine's certificate (and the right one does); a client with a machine's certificate but not its key is refused; a key no machine joined with is refused; two joins racing on one code make one machine; a removed machine's runner is told, says "<Loopyard> removed this Mac." once and dials no more, and the program is handed the server's name to stop by; a key the server does not know is said once in plain words and asked after only slowly; a key given to another machine lets the old holder go; a slow connection is let go 5 s after it came, directly and through the relay; remote access lapsing lets relayed machines go. |
 | `relay_client_test.exs` | The server's end of the relay hands on at most 32 visitors at once. |
 | `ports_test.exs`, "from another address the door speaks TLS" | A forwarded port reached from another address speaks TLS with the server's key first; plain http from there gets no answer. |
 | `runner/test/fetch_test.exs` | Held to a key, the runner sends nothing over plain http (a fake listener receives zero bytes), for a fetch, a download and a join. |
-| `pages_test.exs` | A member cannot make a command, re-key or remove a machine, nor allow or turn away one asking (and sees it waiting for an owner); Add a machine shows the request live with its model, macOS, way in and key ending, and Allow moves it on to joined with Start an agent; a hostile Host is only ever text in the join script; the script cut short runs nothing. |
+| `pages_test.exs` | A member cannot make a command, re-key or remove a machine, nor allow or turn away one asking (and sees it waiting for an owner); Add a machine shows its command as it opens, the same one on reload, in two tabs and for a reconnect, at Allow when reopened while its Mac asks, a new one once answered, and replaces one that ran out by itself; the request is one line of facts and one quiet key line, no tiles, and Allow moves it on to joined with Start an agent, which opens the form on that machine at `~/` with its box taken and the one line that the project must already be there; a machine asking is the column's row over a phone's Home and places; one name on Home, the column and Add a machine; a removed machine is said at the top of the list; a hostile Host is only ever text in the join script; the script cut short runs nothing. |
 | `machine_link_security_test.exs`, "a machine is allowed by hand" | An unallowed key is refused at the link, is no machine and learns only that it waits (and only with both its code and its key); Allow lets in the key that asked and no other; a second key with the same code is turned away; Not mine is heard and keeps nothing; a request runs out after an hour; a member cannot allow or refuse; at most ten ask at once; the wait is held, not hot, and ends at once on an answer; a line to set a machine up again asks too. The join over https through the recording proxy: asking, waiting and the Allow cross with nothing readable. |
 
 ## Results
@@ -165,3 +174,7 @@ loopback.
 | 2026-12-19 | 4 request runs out | pass | expiry set into the past and the server restarted: "Cannot reach ... just now", then the run-out words; nothing left asking |
 | 2026-12-19 | 8 command reused | pass | the server's own words printed ("That command does not work any more ..."), exit 1 |
 | 2026-12-19 | upgrade | pass | a machine joined by the earlier build reattached by key with no new command; the wire is unchanged |
+| 2026-12-19 | 2 command at open | pass | there as the page opened; the same after a reload and in a new tab at another width; a new one only after the first was used |
+| 2026-12-19 | 4 one-glance card, phone row | pass | one facts line and one quiet key line, no tiles; the row over a phone's Home within a second of Terminal asking; a member saw it waiting |
+| 2026-12-19 | 7 start an agent | pass | Start an agent on the Mac opened the form on it, box taken, caret after the path; the stand-in agent answered there |
+| 2026-12-19 | 8b removed, unknown | pass | removed while attached: "Mac Studio removed this Mac.", key gone, process ended; started again: "not a machine of any Loopyard", exit 1; removed while away, started again: one plain line, no Tether line |

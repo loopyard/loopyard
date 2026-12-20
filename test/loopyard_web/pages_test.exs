@@ -482,7 +482,10 @@ defmodule LoopyardWeb.PagesTest do
 
     # Home's bar is the app's: its title, a plus that makes an agent (in a
     # wide window's toolbar too), and no copy of it in the page there.
-    assert has_element?(home, ~s|header[data-shell-chrome="header"][data-shell-title="Loopyard"]|)
+    assert has_element?(
+             home,
+             ~s|header[data-shell-chrome="header"][data-shell-title="#{Loopyard.name()}"]|
+           )
 
     assert has_element?(
              home,
@@ -1792,11 +1795,12 @@ defmodule LoopyardWeb.PagesTest do
     assert list |> element("#machines-owner-only") |> render() =~ "Only an owner"
 
     {:ok, adding, html} = live(get(member, "https://www.example.com:4040/machines/new"))
-    refute has_element?(adding, "#make-join-line")
+    refute has_element?(adding, "#join-line")
+    refute html =~ "/machines/join/"
     assert html =~ "Only an owner"
 
     # Asked for anyway: no code made.
-    render_hook(adding, "invite", %{})
+    render_hook(adding, "another", %{})
     refute render(adding) =~ "/machines/join/"
     refute has_element?(adding, "#join-line")
 
@@ -1878,15 +1882,155 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(form, ~s(input[name="agent[machine_id]"][value="#{machine.id}"][checked]))
   end
 
-  test "a new join line on a page cancels the one it made before for the same purpose", %{
+  test "a machine asking is said over Home and the places on a phone, as a device is", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(get(conn, "https://www.example.com:4040/machines/new"))
-    first = line_code(view |> element("#make-join-line") |> render_click())
-    second = line_code(render_hook(view, "invite", %{}))
-    refute first == second
-    assert Machines.invitation(first) == :error
-    assert {:ok, nil} = Machines.invitation(second)
+    {:ok, home, _html} = live(conn, "/home")
+    line = find_live_child(home, "asking-line-live")
+    refute has_element?(line, "#asking-line")
+
+    key = machine_key()
+    {:ok, request} = Machines.ask(Machines.invite(), "Attic Mac", key.certificate)
+    on_exit(fn -> Machines.refuse(request.id, owner()) end)
+
+    # The column's own row, on Home, leading where the column's does; drawn
+    # only where the column is not beside the page.
+    eventually(fn ->
+      has_element?(line, "a#line-asking-#{request.id}[href='/machines/asking']", "Attic Mac")
+    end)
+
+    assert render(home) =~ ~s(class="md:hidden")
+
+    for path <- ["/accounts", "/ports", "/people"] do
+      {:ok, view, _html} = live(conn, path)
+      assert has_element?(find_live_child(view, "asking-line-live"), "#line-asking-#{request.id}")
+    end
+
+    # On Machines the request is the page's own card, so not said twice.
+    {:ok, machines, _html} = live(conn, "/machines")
+
+    refute has_element?(
+             find_live_child(machines, "asking-line-live"),
+             "#line-asking-#{request.id}"
+           )
+
+    assert has_element?(machines, "#asking-0", "Attic Mac")
+
+    # Not over a sheet, nor over the agents where the column is the page.
+    {:ok, form, _html} = live(conn, "/agents/new")
+    refute find_live_child(form, "asking-line-live")
+
+    # A member is not asked.
+    member = Loopyard.TestSession.conn(build_conn(), "Ana", "member")
+    {:ok, theirs, _html} = live(member, "/home")
+    refute has_element?(find_live_child(theirs, "asking-line-live"), "#line-asking-#{request.id}")
+  end
+
+  test "this Loopyard has one name: Home, the column, Add a machine and Terminal", %{conn: conn} do
+    name = Loopyard.name()
+    assert name == Loopyard.Machines.local().name
+    {:ok, home, html} = live(conn, "/home")
+    assert html =~ name
+    assert page_title(home) =~ name
+    assert render(find_live_child(home, "rail")) =~ name
+    refute render(find_live_child(home, "rail")) =~ ">Loopyard<"
+
+    {:ok, _adding, html} = live(get(conn, "https://www.example.com:4040/machines/new"))
+    assert html =~ "runs agents for #{name}"
+
+    # Given a name of its own, it is that name everywhere.
+    Loopyard.Settings.put("loopyard_name", "Studio")
+    on_exit(fn -> Loopyard.Settings.put("loopyard_name", nil) end)
+    assert Loopyard.name() == "Studio"
+    {:ok, home, _html} = live(conn, "/home")
+    assert page_title(home) =~ "Studio"
+    {:ok, _adding, html} = live(get(conn, "https://www.example.com:4040/machines/new"))
+    assert html =~ "runs agents for Studio"
+  end
+
+  test "a machine just allowed opens the new-agent form on it, at its folder", %{conn: conn} do
+    {machine, _link} = joined("fresh-#{System.unique_integer([:positive])}")
+    on_exit(fn -> Machines.remove(machine.id) end)
+
+    # Its runner has not said its folders yet: its home, ready to type in.
+    {:ok, form, _html} = live(conn, "/agents/new?machine=#{machine.id}")
+    assert has_element?(form, ~s(input[name="agent[machine_id]"][value="#{machine.id}"][checked]))
+    assert has_element?(form, ~s(input[name="agent[folder]"][value="~/"][data-take]))
+    note = form |> element("#far-note") |> render()
+    assert note =~ "Type its path on #{machine.name}: the project must already be there."
+    refute note =~ "copied"
+
+    # Opened plainly, the box is not taken.
+    {:ok, plain, _html} = live(conn, "/agents/new")
+    refute has_element?(plain, ~s(input[name="agent[folder]"][data-take]))
+  end
+
+  test "a machine removed from its page is said at the top of the list it lands on", %{
+    conn: conn
+  } do
+    {machine, _link} = joined("gone-#{System.unique_integer([:positive])}")
+    {:ok, page, _html} = live(conn, "/machines/#{machine.id}")
+
+    # A new page, opened at its top, where the notice is.
+    {:ok, list, html} =
+      page
+      |> element("button", "Remove machine")
+      |> render_click()
+      |> follow_redirect(conn, "/machines")
+
+    assert html =~ ~s(role="status")
+    assert list |> element("[role=status]") |> render() =~ "#{machine.name} was removed."
+    refute Machines.get(machine.id)
+  end
+
+  test "Add a machine shows one command per owner: reloaded, in two tabs, reconnected", %{
+    conn: conn
+  } do
+    at = "https://www.example.com:4040/machines/new"
+    {:ok, view, html} = live(get(conn, at))
+    # There as the page opens: nothing to tap first.
+    code = line_code(html)
+    assert line_code(render(view)) == code
+    assert {:ok, nil} = Machines.invitation(code)
+
+    # Reloaded, a second tab, the same page after a reconnect: the same
+    # command, and the one shown first still works.
+    {:ok, again, _html} = live(get(conn, at))
+    {:ok, other, _html} = live(get(conn, at))
+    assert line_code(render(again)) == code
+    assert line_code(render(other)) == code
+    assert {:ok, nil} = Machines.invitation(code)
+
+    # Another owner has a command of their own.
+    second = Loopyard.TestSession.conn(build_conn(), "Second owner", "owner")
+    {:ok, theirs, _html} = live(get(second, at))
+    refute line_code(render(theirs)) == code
+
+    # Run on a Mac: the page opened again is at Allow, with that request.
+    key = machine_key()
+    {:ok, request} = Machines.ask(code, "Reopened Mac", key.certificate)
+    {:ok, reopened, html} = live(get(conn, at))
+    refute html =~ "/machines/join/#{code}"
+    eventually(fn -> has_element?(reopened, "#asking-0", "Reopened Mac") end, "its card")
+
+    # Answered, the next opening is a new command; the old one stays spent.
+    :ok = Machines.refuse(request.id, owner())
+    {:ok, fresh, _html} = live(get(conn, at))
+    next = line_code(render(fresh))
+    refute next == code
+    assert Machines.invitation(code) == :error
+    assert {:ok, nil} = Machines.invitation(next)
+  end
+
+  test "a command that runs out with Add a machine open is replaced by itself", %{conn: conn} do
+    {:ok, view, html} = live(get(conn, "https://www.example.com:4040/machines/new"))
+    code = line_code(html)
+    # As if its hour were up.
+    Loopyard.Links.cancel(code)
+    send(view.pid, :ran_out)
+    next = line_code(render(view))
+    refute next == code
+    assert {:ok, nil} = Machines.invitation(next)
   end
 
   defp line_code(html) do
@@ -1936,15 +2080,14 @@ defmodule LoopyardWeb.PagesTest do
     assert {_, 0} = System.cmd("sh", ["-n", file])
   end
 
-  test "Add a machine: one tap makes a line, the Mac asks, and Allow lets it in", %{
+  test "Add a machine: the command is there, the Mac asks, and Allow lets it in", %{
     conn: conn
   } do
     {:ok, view, html} = live(get(conn, "https://www.example.com:4040/machines/new"))
-    # Nothing to fill in: the machine names itself.
+    # Nothing to fill in, nothing to tap: the machine names itself, and the
+    # command is there as the page opens.
     refute html =~ ~s(name="name")
-    refute has_element?(view, "#join-line")
-
-    html = view |> element("#make-join-line") |> render_click()
+    assert has_element?(view, "#join-line")
 
     # The address the page was opened at, held to this server's key; no
     # -f, so a refusal's words reach the person instead of a bare 404.
@@ -1988,16 +2131,17 @@ defmodule LoopyardWeb.PagesTest do
     eventually(fn -> has_element?(view, "#asking-0") end, "the request arriving")
     assert has_element?(view, ~s(#join-steps li[aria-current="step"]), "Allow it here")
     card = view |> element("#asking-0") |> render()
-    assert card =~ "#{name} is asking to join #{Loopyard.Machines.local().name}"
-    assert card =~ "Mac mini · macOS 27.3"
-    assert card =~ "Direct, from 127.0.0.1"
-    assert card =~ "asked just now"
+    assert card =~ "#{name} is asking to join #{Loopyard.name()}"
+    # One line of facts, one quiet line for the key's end, and the two buttons.
+    assert card =~ "Mac mini · macOS 27.3 · Direct, from 127.0.0.1 · asked just now"
+    key_line = view |> element("#asking-0-key") |> render()
 
-    assert has_element?(
-             view,
-             ~s(#asking-0-key[aria-label="Key ending #{tail |> String.graphemes() |> Enum.join(" ")}"])
-           )
+    assert key_line =~
+             ~s(Its key ends <span class="literal">#{tail}</span>, as Terminal there shows.)
 
+    assert key_line =~ "text-meta"
+    refute card =~ "Does Terminal"
+    refute card =~ ~s(role="img")
     assert card =~ "Not mine"
 
     # Allow, once the card has been there a moment.
@@ -2016,7 +2160,7 @@ defmodule LoopyardWeb.PagesTest do
     allowed =
       post(build_conn(), "/machines/join/#{code}/wait", %{"key" => machine.key}) |> response(200)
 
-    assert allowed == "allowed\n#{name}\n#{Loopyard.Machines.local().name}\n"
+    assert allowed == "allowed\n#{name}\n#{Loopyard.name()}\n"
 
     # The code is spent: the line says so, and another key gets nothing.
     gone = get(build_conn(), "https://www.example.com:4040/machines/join/#{code}")
@@ -2031,8 +2175,13 @@ defmodule LoopyardWeb.PagesTest do
     assert html =~ name
 
     # Linked, it says how.
-    :ok = Machines.attach(machine.id, self(), %{"address" => "10.0.1.31"}, [], :direct)
+    facts = %{"address" => "10.0.1.31", "os" => "unix/darwin", "arch" => "aarch64-apple"}
+    :ok = Machines.attach(machine.id, self(), facts, [], :direct)
     eventually(fn -> render(list) =~ "Direct, from 10.0.1.31" end, "the list saying how")
+    # The line may take two; what kind of Mac it is, the least of it, is
+    # left out on a phone.
+    assert has_element?(list, "#machine-#{machine.id} .line-clamp-2", "Direct, from 10.0.1.31")
+    assert has_element?(list, "#machine-#{machine.id} .max-md\\:hidden", "macOS · Apple silicon")
     :ok = Machines.attach(machine.id, self(), %{}, [], :relayed)
     eventually(fn -> render(list) =~ "Through the relay" end, "the list saying how")
 
@@ -2062,21 +2211,20 @@ defmodule LoopyardWeb.PagesTest do
   test "Add a machine through the relay or on loopback says where a line can be had", %{
     conn: conn
   } do
-    # Opened on this machine with no network address, there is nowhere to join.
+    # Opened on this machine with no network address, there is nowhere to
+    # join, and no command is made.
     {:ok, view, html} = live(conn, "/machines/new")
     assert html =~ "listening on this computer only"
-    refute has_element?(view, "#make-join-line")
+    refute has_element?(view, "#join-line")
 
     # With remote access on, a line that works from anywhere: through the relay.
     :persistent_term.put({Loopyard.Remote, :origin}, "https://studio.relay.test")
     on_exit(fn -> :persistent_term.erase({Loopyard.Remote, :origin}) end)
     {:ok, view, _html} = live(conn, "/machines/new")
-    view |> element("#make-join-line") |> render_click()
     assert render(view) =~ "https://studio.relay.test/machines/join/"
 
     # Opened through the relay, the same.
     {:ok, view, _html} = live(conn, "https://studio.relay.test/machines/new")
-    view |> element("#make-join-line") |> render_click()
     assert render(view) =~ "https://studio.relay.test/machines/join/"
   end
 

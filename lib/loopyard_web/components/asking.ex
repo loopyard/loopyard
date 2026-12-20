@@ -1,9 +1,12 @@
 defmodule LoopyardWeb.Asking do
   @moduledoc """
   A device or a machine waiting to be let in, as shown beside Allow: what
-  it is, where it asks from, and what to check it by: the code a device's
-  screen shows, to be checked against the device in your hand, or the end
-  of the key Terminal printed on a machine asking to join. Used wherever a
+  it is, where it asks from, and what to check it by. A device shows its
+  code, to be checked against the device in your hand: anyone can ask, so
+  the code is the check. A machine asks only with a command an owner was
+  given, and its request is bound to the key that asked, so it is one
+  glance: what it is, from where, and in one quiet line the end of its
+  key, as Terminal there printed it, for a second look. Used wherever a
   device's sign-in or a machine's join is approved (Add a device, Remote
   access, Add a machine, Machines), so it looks and reads the same in all.
 
@@ -25,6 +28,43 @@ defmodule LoopyardWeb.Asking do
 
   @doc "Where requests that came by `person_id`'s own Add a device link are announced."
   def topic(person_id), do: "asking:for:" <> person_id
+
+  @doc """
+  Hear whatever `me` (a person's id, or nil) could be asked to let in: a
+  device asking, and a machine asking to join (`Loopyard.Machines`). Read
+  what is asking now with `waiting/1`.
+  """
+  def subscribe(me) do
+    Loopyard.subscribe(topic())
+    if me, do: Loopyard.subscribe(topic(me))
+    Loopyard.Machines.subscribe()
+  end
+
+  @doc """
+  What is asking now that `me` can answer, as the column says it
+  (`LoopyardWeb.UI.Rail.rail_asking/1`): each device waiting to be let in
+  (`%{digits:, name:, relayed:}`; its waiting process is monitored by the
+  caller, so its going is heard as `:DOWN`), then, for an owner, each
+  machine asking to join (`%{id:, name:, tail:}`).
+  """
+  def waiting(me) do
+    devices =
+      for {digits, info, pid} <- Loopyard.Pairing.from_app(me) do
+        if pid, do: Process.monitor(pid)
+        %{digits: digits, name: info[:name] || "A device", relayed: info[:ip] == "relay"}
+      end
+
+    machines =
+      if me && Loopyard.People.owner?(Loopyard.People.get(me)) do
+        for request <- Loopyard.Machines.requests() do
+          %{id: request.id, name: request.name, tail: Loopyard.Pin.tail(request.key)}
+        end
+      else
+        []
+      end
+
+    devices ++ machines
+  end
 
   @doc """
   How long a code is on the screen, where it is, before its Allow can be
@@ -79,8 +119,8 @@ defmodule LoopyardWeb.Asking do
       id: request.id,
       kind: "machine",
       name: request.name,
-      server: Loopyard.Machines.local().name,
-      what: Enum.join(Enum.filter([request.model, request.system], & &1), " · "),
+      server: Loopyard.name(),
+      what: Enum.filter([request.model, request.system], & &1),
       how:
         case request.via do
           "relayed" -> "Through the relay"
@@ -176,19 +216,25 @@ defmodule LoopyardWeb.Asking do
             <p :if={entry[:kind] != "machine"} class={["truncate text-meta", quiet_class()]}>
               {from(entry[:ip])}
             </p>
-            <p
-              :if={entry[:kind] == "machine" and entry.what != ""}
-              class={["text-meta", quiet_class()]}
-            >
-              {entry.what}
-            </p>
           </div>
         </div>
-        <p :if={entry[:kind] == "machine"} class={["pt-mid text-meta", quiet_class()]}>
-          {entry.how} · asked {LoopyardWeb.UI.Words.ago(entry.at)}
+        <%!-- A machine: one glance. What it is and how it came, then its
+        key's end as a second look, beside the words Terminal there says. --%>
+        <p :if={entry[:kind] == "machine"} class={["pt-near text-meta", quiet_class()]}>
+          {Enum.join(
+            entry.what ++ [entry.how, "asked " <> LoopyardWeb.UI.Words.ago(entry.at)],
+            " · "
+          )}
         </p>
         <p :if={entry[:kind] == "machine" && entry.again} class="pt-minor text-meta">
           To set up {entry.again.name} again, with a new key
+        </p>
+        <p
+          :if={entry[:kind] == "machine"}
+          id={"asking-#{n}-key"}
+          class={["pt-minor text-meta", quiet_class()]}
+        >
+          Its key ends <span class="literal">{entry.tail}</span>, as Terminal there shows.
         </p>
         <Flow.code
           :if={entry[:kind] != "machine"}
@@ -196,17 +242,8 @@ defmodule LoopyardWeb.Asking do
           digits={entry.digits}
           class="mt-major"
         />
-        <Flow.key_tail
-          :if={entry[:kind] == "machine"}
-          id={"asking-#{n}-key"}
-          tail={entry.tail}
-          class="mt-major"
-        />
         <p :if={entry[:kind] != "machine"} class="pt-mid text-body">
           Does your {thing(entry[:kind])} show this code?
-        </p>
-        <p :if={entry[:kind] == "machine" and @allow} class="pt-mid text-body">
-          Does Terminal on that Mac show the same key ending?
         </p>
         <p :if={!@allow} class={["pt-mid text-body", quiet_class()]}>
           Waiting for an owner to allow it.

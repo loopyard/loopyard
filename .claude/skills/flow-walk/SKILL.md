@@ -118,3 +118,10 @@ Tests passing is not this. Do all of it:
   `LOOPYARD_TRACE=1` and read what it actually asked for before guessing.
   Many "Certificate Unknown" lines in a row, spaced like a backoff, are an
   old tab's socket retrying against a new certificate, not the page load.
+- A scratch runner from a join command is the packed program's unpacked
+  `beam` under that scratch home, not `loopyard`: stop it by the home's
+  path (`ps aux | grep <scratch home>`), or `pkill -f .local/bin/loopyard`
+  misses it and the "removed while away" case never happens.
+- `JS.focus()` on a prefilled box leaves the caret at the start in Chrome
+  and WebKit, so typing goes in front of the path. Focus from the hook
+  (`Picker`, `data-take`) and set the selection to the end.

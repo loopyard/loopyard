@@ -65,6 +65,9 @@ defmodule LoopyardRunner.Link.Handler do
 
   def handle_cast({:refused, :needs_remote_access} = m, peer), do: take(m, peer, true)
 
+  def handle_cast({:removed, server} = m, peer) when text(server),
+    do: take(m, peer, utf8?([server]))
+
   def handle_cast({:relay_at, nil} = m, peer), do: take(m, peer, true)
 
   def handle_cast({:relay_at, address} = m, peer) when bytes(address, 300),

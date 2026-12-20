@@ -277,7 +277,7 @@ defmodule Loopyard.Ports.Door do
   # Said where the port would be, with the way to the page that sells it.
   defp uncovered(visitor) do
     name =
-      Phoenix.HTML.html_escape(Loopyard.Machines.local().name) |> Phoenix.HTML.safe_to_string()
+      Phoenix.HTML.html_escape(Loopyard.name()) |> Phoenix.HTML.safe_to_string()
 
     host = Loopyard.Remote.host()
 

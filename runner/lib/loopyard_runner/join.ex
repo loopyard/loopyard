@@ -56,7 +56,7 @@ defmodule LoopyardRunner.Join do
       {:ok, _status, _text} ->
         {:error,
          "The server did not take that code: it works once, for an hour. " <>
-           "Show a new command on the server's Add a machine page."}
+           "Open the server's Add a machine page for a new command."}
 
       {:error, text} ->
         {:error, text}
@@ -176,6 +176,24 @@ defmodule LoopyardRunner.Join do
            JSON.decode(json) do
       asking
     else
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Keep what the server this machine joined is called, as it said it when
+  it allowed this machine, for the runner's lines to name it by.
+  """
+  def keep_server(server) when is_binary(server) do
+    dir = LoopyardRunner.state_dir()
+    File.mkdir_p!(dir)
+    File.write!(Path.join(dir, "server-name"), server)
+  end
+
+  @doc "What the server this machine joined is called, or nil when it was never said."
+  def server do
+    case File.read(Path.join(LoopyardRunner.state_dir(), "server-name")) do
+      {:ok, name} -> if String.trim(name) != "", do: String.trim(name)
       _ -> nil
     end
   end
