@@ -53,10 +53,14 @@ defmodule LoopyardWeb.BrowserStartTest do
     assert html =~ ~r/href="\/agents"[^>]*data-shell-item="back"/
   end
 
-  test "with no agents the list says how to start one", %{conn: conn} do
-    {:ok, _view, html} = live(conn, "/")
-    assert html =~ "No agents yet"
-    assert html =~ "Start a new agent"
+  test "the empty sidebar has a single setup action and no sorting controls", %{conn: conn} do
+    {:ok, view, _} = live(conn, "/")
+    rail = find_live_child(view, "rail")
+    assert has_element?(rail, "#rail-empty", "No agents yet")
+    assert has_element?(rail, ~s|#rail-empty a[href="/agents/new"]|, "Start a new agent")
+    refute has_element?(rail, "#rail-new-agent, #new-agent")
+    refute has_element?(rail, "#rail-sort")
+    assert has_element?(rail, "#rail-app")
   end
 
   test "with no account the list asks for one before an agent" do

@@ -1577,12 +1577,16 @@ defmodule LoopyardWeb.PagesTest do
 
   test "the column's foot: a new agent in words, the app in a browser, and anyone else here" do
     render = fn people ->
-      render_component(&LoopyardWeb.UI.Rail.rail_foot/1, me: "b1", people: people, agents: [])
+      render_component(&LoopyardWeb.UI.Rail.rail_foot/1,
+        me: "b1",
+        people: people,
+        agents: [%{id: "a1", name: "Atlas"}]
+      )
     end
 
     brad = %{id: "b1", name: "Brad", agents: []}
 
-    # Only me: a new agent, always, and the way to the app (a browser's only).
+    # Only me, with an agent already in the list.
     alone = render.([brad])
     assert alone =~ ~s(id="rail-new-agent") and alone =~ "New agent"
     assert alone =~ ~s(id="rail-app")
@@ -2956,6 +2960,7 @@ defmodule LoopyardWeb.PagesTest do
     assert [%{"name" => "desk.jpg"}] = Loopyard.Uploads.list(agent.id)
     assert render_click(page, "remove", %{"name" => "desk.jpg"}) =~ "No attachments yet"
     refute has_element?(page, "#files")
+    refute has_element?(page, "#files-facts")
   end
 
   test "the way down to the latest, and its New, are ink: conspicuous, and neither Send's iris nor flame",

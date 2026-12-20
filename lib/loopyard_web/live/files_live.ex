@@ -125,13 +125,13 @@ defmodule LoopyardWeb.FilesLive do
           </.row>
         </.rows>
       </.section>
-      <.section :if={@dir} label="Attachment storage">
+      <.section :if={@dir && @files != []} label="Attachment storage">
         <.facts
           id="files-facts"
           facts={[
             {"Machine", @machine && @machine.name},
             {"Folder", @dir, :literal},
-            {"Total", @files != [] && "#{length(@files)} · #{size(Uploads.bytes(@id))}"}
+            {"Total", "#{length(@files)} · #{size(Uploads.bytes(@id))}"}
           ]}
         />
       </.section>

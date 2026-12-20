@@ -130,7 +130,7 @@ defmodule LoopyardWeb.UI.Home do
     ~H"""
     <div
       id="home-cards"
-      class="-mx-mid flex snap-x snap-mandatory scroll-px-6 gap-mid overflow-x-auto px-major pb-near md:mx-0 md:grid md:grid-cols-2 md:overflow-visible md:px-mid xl:grid-cols-4"
+      class="-mx-mid flex snap-x snap-mandatory scroll-px-6 gap-mid overflow-x-auto px-major pb-near"
     >
       <%!-- The ring shows quota, the heading shows actual usage. --%>
       <.big_card
@@ -1232,7 +1232,7 @@ defmodule LoopyardWeb.UI.Home do
   @doc "Home links to the same destinations as Settings, with each state shown once."
   def home_reach(assigns) do
     ~H"""
-    <div class="grid items-start gap-mid md:grid-cols-2">
+    <div id="home-links" class="grid items-start gap-mid">
       <.rows>
         <.destination
           id="home-remote"
@@ -1286,9 +1286,9 @@ defmodule LoopyardWeb.UI.Home do
   @doc "Launch or install the app from a browser."
   def home_apps(assigns) do
     ~H"""
-    <div id="home-apps" class="flex flex-wrap items-center gap-mid px-mid">
+    <div id="home-apps" class="flex flex-wrap items-center gap-mid px-mid md:hidden">
       <.app_store_badge id="home-app-store" />
-      <a href="/app/here" id="home-open-app" class={[button_class(:quiet), "md:hidden"]}>Launch the app</a>
+      <a href="/app/here" id="home-open-app" class={button_class(:quiet)}>Launch the app</a>
     </div>
     """
   end
@@ -1301,7 +1301,7 @@ defmodule LoopyardWeb.UI.Home do
     <nav
       id="home-grow"
       aria-label="Add to Loopyard"
-      class={["grid gap-near px-mid", if(@owner?, do: "sm:grid-cols-3", else: "sm:grid-cols-2")]}
+      class="grid gap-near px-mid"
     >
       <.link
         :for={

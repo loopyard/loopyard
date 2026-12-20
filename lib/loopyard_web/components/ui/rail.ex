@@ -29,11 +29,8 @@ defmodule LoopyardWeb.UI.Rail do
         others: Enum.reject(assigns.people, &(&1.id == assigns.me))
       )
 
-    # Held to the bottom, and never empty: a new agent floats at its corner,
-    # a small filled pill that says what it is, where a phone's own apps
-    # keep the button that makes a new one. The list fades out under the
-    # foot rather than ending at a band. In a browser the app is beside it,
-    # calmly.
+    # The empty list has its own next step. Keep the app link and presence
+    # available there, without a second creation button.
     ~H"""
     <div class="pointer-events-none sticky bottom-0 mt-auto bg-gradient-to-t from-brand-paper-shade from-60% to-transparent pb-[max(0.75rem,var(--safe-bottom))] pt-apart dark:from-brand-ink-raised">
       <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
@@ -68,6 +65,7 @@ defmodule LoopyardWeb.UI.Rail do
           <span class="truncate">Launch app</span>
         </a>
         <.link
+          :if={@agents != []}
           id={if @switcher, do: "new-agent", else: "rail-new-agent"}
           navigate="/agents/new"
           title="New agent"

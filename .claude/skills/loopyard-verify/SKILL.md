@@ -46,6 +46,13 @@ wrapper can have zero height while its children are visible. Wait for
 `[data-phx-main].phx-connected` with `{state: "attached"}`, then check
 visibility on the actual card or section.
 
+For Home, include a 768px window with the sidebar open. Inside the
+remaining column, compare the reset time and each shortcut's scroll width
+with its client width. The document can fit while a label is clipped.
+Run previews that need an exact number of accounts in their own
+`mix test` invocation, since other cases can leave test accounts in the
+same server.
+
 To reproduce a real thread (e.g. "older messages don't load"), copy that
 agent's `log.jsonl` into a demo agent's folder, reproduce, then delete the
 copy. Real logs never leave this machine.

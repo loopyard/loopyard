@@ -991,6 +991,20 @@ html.app .panel-popover.pop-page::backdrop { background: rgb(0 0 0 / 0.2); }
 /* In such a column a menu is as wide as the column allows. */
 [data-pane-page] .panel-popover { width: min(22rem, calc(100vw - 2rem)); }
 
+/* The sidebar can resize independently of the window. Home needs room for
+ * two cards, then the links and setup buttons, then all four cards. */
+#home-summaries { container: home / inline-size; }
+@container home (min-width: 27rem) {
+  #home-cards { @apply mx-0 grid grid-cols-2 overflow-visible px-mid; }
+}
+@container home (min-width: 36rem) {
+  #home-links { @apply grid-cols-2; }
+  #home-grow { @apply grid-flow-col auto-cols-fr; }
+}
+@container home (min-width: 56rem) {
+  #home-cards { @apply grid-cols-4; }
+}
+
 /* A list can be narrow inside a wide window. Use its content width, so
  * native panes and browsers pick the same layout. The fallback is the
  * two-column stack with each label next to its own reading. */

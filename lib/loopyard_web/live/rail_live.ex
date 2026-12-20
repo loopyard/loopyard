@@ -300,7 +300,7 @@ defmodule LoopyardWeb.RailLive do
         beside={@current != nil and not @pane}
       />
       <.rail_asking :for={device <- @asking} device={device} />
-      <.rail_head switcher={@switcher}>
+      <.rail_head :if={@agents != []} switcher={@switcher}>
         <.rail_order sort={elem(@order, 0)} group={elem(@order, 1)} />
       </.rail_head>
       <.rail_empty :if={@agents == []} need={if @accounts == [], do: :account, else: :agent} />
