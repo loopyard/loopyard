@@ -444,7 +444,7 @@ defmodule LoopyardWeb.UI do
   """
   def step(assigns) do
     ~H"""
-    <section class="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-mid md:gap-x-mid">
+    <section class="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-mid gap-y-near">
       <span
         class={[
           "flex h-7 w-7 items-center justify-center rounded-full text-meta font-semibold",

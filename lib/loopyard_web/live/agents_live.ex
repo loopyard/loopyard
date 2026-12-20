@@ -564,17 +564,7 @@ defmodule LoopyardWeb.AgentsLive do
       }
       add_label={if @accounts == [], do: "Add an account", else: "New agent"}
     >
-      <:action>
-        <%!-- A phone has it as the plus in its bar, and the app in its
-        toolbar (`in-toolbar` hides this one there). --%>
-        <.link
-          navigate={if @accounts == [], do: ~p"/accounts/new", else: ~p"/agents/new"}
-          data-shell="sheet"
-          class={[button_class(:primary), "in-toolbar max-md:hidden"]}
-        >
-          {if @accounts == [], do: "Add an account", else: "New agent"}
-        </.link>
-      </:action>
+      <%!-- New agent lives in the desktop rail or the phone toolbar. --%>
       <%!-- Nothing here yet: what Loopyard is for, and the one next step. --%>
       <.empty :if={@accounts == []} id="home-empty" title="Connect an account">
         Agents run on your Claude or ChatGPT subscription.
@@ -595,7 +585,6 @@ defmodule LoopyardWeb.AgentsLive do
       <%!-- Home: each thing Loopyard has, drawn so it is known at a
       glance, each heading opening the whole of it. --%>
       <div :if={@fleet} id="home-summaries" class="space-y-apart pb-major">
-        <% owner? = Loopyard.People.owner?(assigns[:person]) %>
         <.home_cards
           :if={@accounts != []}
           fleet={@fleet}
@@ -611,15 +600,13 @@ defmodule LoopyardWeb.AgentsLive do
         <.home_machines :if={@accounts != [] and length(@fleet.machines) > 1} fleet={@fleet} />
         <.home_reach
           remote={@remote}
-          here={assigns[:device]}
           devices={@devices}
           ports={@ports}
-          owner?={owner?}
           setup?={@accounts == []}
           others={max(length(Loopyard.People.list()) - 1, 0)}
         />
         <.home_apps :if={!@app} />
-        <.home_grow :if={@accounts != []} owner?={owner?} />
+        <.home_grow :if={@accounts != []} owner?={Loopyard.People.owner?(assigns[:person])} />
       </div>
     </.shell>
     """

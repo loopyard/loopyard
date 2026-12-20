@@ -115,22 +115,4 @@ defmodule LoopyardWeb.SettingsLive do
     </.shell>
     """
   end
-
-  attr :id, :string, default: nil
-  attr :navigate, :string, required: true
-  attr :icon, :atom, required: true
-  attr :label, :string, required: true
-  attr :detail, :string, default: nil
-
-  defp destination(assigns) do
-    ~H"""
-    <.row id={@id} navigate={@navigate} data-shell="push" chevron>
-      <:icon><.line_icon name={@icon} class={["size-6", tone_class(:live)]} /></:icon>
-      <span class="flex flex-wrap items-baseline justify-between gap-x-near">
-        <span>{@label}</span>
-        <span :if={@detail} class={["min-w-0 truncate text-meta", quiet_class()]}>{@detail}</span>
-      </span>
-    </.row>
-    """
-  end
 end

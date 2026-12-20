@@ -296,26 +296,21 @@ defmodule LoopyardWeb.PagesTest do
            |> render()
            |> then(&(:binary.match(&1, "card-inference") < :binary.match(&1, "card-activity")))
 
-    for {section, to} <- [
-          {"home-agents", "/activity"},
-          {"home-devices", "/devices"},
-          {"home-people", "/people"}
-        ] do
-      assert has_element?(home, ~s|##{section} h2 a[href="#{to}"]|)
+    assert has_element?(home, ~s|#home-agents h2 a[href="/activity"]|)
+
+    for path <- ~w(devices people ports remote) do
+      assert has_element?(home, ~s|a#home-#{path}[href="/#{path}"][data-shell="push"]|)
     end
 
-    # Each of your devices opens to itself; this one says it is.
-    assert has_element?(
-             home,
-             ~s|#home-devices a[href^="/devices/"]:not([href="/devices/new"])|,
-             "This one"
-           )
+    # New agent is in the rail or phone bar. No extra copies in the page.
+    refute has_element?(home, ~s|main a[href="/agents/new"]|)
+    assert has_element?(home, ~s|header a[href="/agents/new"][data-shell-item="add"]|)
+    assert has_element?(home, "#card-inference", "tokens")
 
-    assert has_element?(home, "a#home-new-agent[href=\"/agents/new\"]", "Start a new agent")
     # This device: how the one in hand reaches it now, opening its page.
     assert has_element?(home, ~s|a#card-device[href^="/devices/"]|, "This device")
     refute has_element?(home, "#card-reach")
-    assert has_element?(home, "#home-people", "Invite someone")
+    refute has_element?(home, "#home-people", "Invite someone")
 
     # The agents are the last day's work, not a list of them: none yet.
     assert has_element?(home, "#home-agents", "Quiet for the last 24 hours")
@@ -323,7 +318,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(home, ~s|#home-grow a[href="/machines/new"]|, "Add a machine")
     assert has_element?(home, ~s|#home-grow a[href="/devices/new"]|, "Add a device")
-    refute has_element?(home, ~s|#home-devices a[href="/devices/new"]|)
+    refute has_element?(home, "#home-devices-add")
     refute has_element?(home, "#home-phone")
     refute render(home) =~ "More inference to burn"
   end
@@ -331,7 +326,7 @@ defmodule LoopyardWeb.PagesTest do
   test "Home only suggests actions a member can take" do
     member = Loopyard.TestSession.conn(build_conn(), "Ana", "member")
     {:ok, home, _} = live(member, "/")
-    assert has_element?(home, ~s|#home-people a[href="/people"]|)
+    assert has_element?(home, ~s|a#home-people[href="/people"]|)
     refute has_element?(home, "#home-people", "Invite someone")
     refute has_element?(home, ~s|#home-summaries a[href="/machines/new"]|)
     assert has_element?(home, ~s|#home-grow a[href="/devices/new"]|)
@@ -509,7 +504,7 @@ defmodule LoopyardWeb.PagesTest do
              ~s|header a[href="/agents/new"][data-shell="sheet"][data-shell-item="add"][data-shell-icon="plus"]|
            )
 
-    assert has_element?(home, ~s|a.in-toolbar[href="/agents/new"]|, "New agent")
+    refute has_element?(home, ~s|a.in-toolbar[href="/agents/new"]|)
     assert has_element?(home, ~s|header a[href="/settings"]|)
 
     # The settings: a phone's way to the places, each pushed.

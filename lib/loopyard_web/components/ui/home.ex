@@ -19,6 +19,8 @@ defmodule LoopyardWeb.UI.Home do
   import LoopyardWeb.UI.Display,
     only: [
       line_icon: 1,
+      destination: 1,
+      rows: 1,
       busy_tone: 1,
       week_used_share: 1,
       app_store_badge: 1
@@ -135,14 +137,17 @@ defmodule LoopyardWeb.UI.Home do
         id="card-inference"
         to={~p"/inference"}
         eyebrow="Inference this week"
-        title={spent_text(@fleet, :week)}
+        title={"#{count(@fleet.spent.tokens_week)} tokens"}
+        detail={api_cost(@fleet.spent, :week)}
         class="bg-gradient-to-br from-fuchsia-600 via-purple-700 to-violet-950"
       >
         <.burn_ring rings={@rings} week={@week} />
         <:foot>
-          {length(@rings)} {if length(@rings) == 1, do: "account", else: "accounts"}<span :if={
-            @resets
-          }> · next reset {@resets}</span>
+          {cond do
+            @resets -> "Next reset #{@resets}"
+            length(@rings) == 1 -> "1 account"
+            true -> "#{length(@rings)} accounts"
+          end}
         </:foot>
       </.big_card>
       <.big_card
@@ -314,6 +319,7 @@ defmodule LoopyardWeb.UI.Home do
   attr :to, :string, required: true
   attr :eyebrow, :string, required: true
   attr :title, :string, required: true
+  attr :detail, :string, default: nil
   attr :class, :any, required: true
   slot :inner_block, required: true
   slot :foot
@@ -333,6 +339,7 @@ defmodule LoopyardWeb.UI.Home do
     >
       <span class="text-meta font-semibold uppercase tracking-wide text-white/70">{@eyebrow}</span>
       <span class="mt-minor text-title font-semibold leading-tight">{@title}</span>
+      <span :if={@detail} class="text-body tabular-nums text-white/90">{@detail}</span>
       <span class="mt-auto pt-mid">{render_slot(@inner_block)}</span>
       <span :if={@foot != []} class="mt-mid truncate text-meta text-white/80">{render_slot(@foot)}</span>
     </.link>
@@ -1042,20 +1049,6 @@ defmodule LoopyardWeb.UI.Home do
       <p :if={@leaders == []} class={["px-mid text-body", quiet_class()]}>
         Quiet for the last 24 hours.
       </p>
-      <div class="px-mid pt-near">
-        <.link
-          id="home-new-agent"
-          navigate={~p"/agents/new"}
-          data-shell="sheet"
-          class={[
-            "focus-ring -mx-near flex min-h-9 items-center gap-mid rounded-lg px-near text-body font-semibold",
-            tone_class(:live),
-            hover_class()
-          ]}
-        >
-          <.line_icon name={:plus} class="h-4 w-4 flex-none" weight="2" /> Start a new agent
-        </.link>
-      </div>
       <p
         :if={@here != []}
         id="people-here"
@@ -1231,170 +1224,61 @@ defmodule LoopyardWeb.UI.Home do
   defp cols(_), do: "grid-cols-8"
 
   attr :remote, :any, required: true
-  attr :here, :any, default: nil, doc: "the device in hand"
   attr :devices, :list, required: true
   attr :ports, :integer, default: 0
   attr :others, :integer, default: 0, doc: "how many other people use this Loopyard"
-  attr :owner?, :boolean, required: true
   attr :setup?, :boolean, required: true
 
-  @doc """
-  How this Loopyard is reached: remote access, on or off, and where; your
-  devices, each drawn as what it is; and the ports open to the agents' work.
-  How the device in hand is connected is its own, on the card atop Home.
-  """
+  @doc "Home links to the same destinations as Settings, with each state shown once."
   def home_reach(assigns) do
-    origin =
-      case assigns.remote do
-        %{up: true, origin: origin} -> origin
-        _ -> nil
-      end
-
-    assigns =
-      assign(assigns,
-        up: match?(%{up: true}, assigns.remote),
-        origin: origin && String.replace(origin, ~r{^https?://}, ""),
-        shown:
-          assigns.devices
-          |> Enum.sort_by(&{&1.id != (assigns.here && assigns.here.id), -(&1.last_seen_at || 0)})
-          |> Enum.take(8)
-      )
-
     ~H"""
-    <div class="grid gap-apart md:grid-cols-2 xl:grid-cols-4">
-      <.home_section id="home-remote" label="Remote access" to={~p"/remote"}>
-        <.link
+    <div class="grid items-start gap-mid md:grid-cols-2">
+      <.rows>
+        <.destination
+          id="home-remote"
           navigate={~p"/remote"}
-          data-shell="push"
-          class={["focus-ring mx-mid flex items-center gap-mid rounded-2xl p-minor", hover_class()]}
-        >
-          <span class={[
-            "flex h-16 w-16 flex-none items-center justify-center rounded-full",
-            if(@up,
-              do: ["bg-brand-moss/15 dark:bg-brand-moss-bright/15", tone_class(:good)],
-              else: [inset_class(), quiet_class()]
-            )
-          ]}>
-            <.line_icon name={:lock} class="h-8 w-8" weight="1.5" />
-          </span>
-          <span class="min-w-0">
-            <span class="block text-lead font-semibold">{if @up, do: "On", else: "Off"}</span>
-            <span class={["block truncate text-meta", quiet_class()]}>
-              {if @up, do: @origin || "Reachable from anywhere", else: "This network only"}
-            </span>
-          </span>
-        </.link>
-      </.home_section>
-      <.home_section id="home-devices" label="Your devices" to={~p"/devices"}>
-        <%!-- One line of them, as tall as the sections beside this one: each
-        its sign with its name and when it was last used to the right, the
-        most lately used first and as many as the width holds (the rest are
-        cut off whole, never wrapped), then the way to all of them, where
-        one is added. --%>
-        <div class="flex min-h-16 items-center gap-mid px-mid">
-          <div class="flex h-12 min-w-0 flex-wrap items-center gap-x-mid overflow-hidden">
-            <.link
-              :for={device <- @shown}
-              navigate={~p"/devices/#{device.id}"}
-              data-shell="push"
-              title={device.name}
-              class={[
-                "focus-ring flex h-12 flex-none items-center gap-near rounded-xl",
-                hover_class()
-              ]}
-            >
-              <.line_icon name={device_kind(device.name)} class="h-8 w-8 flex-none" weight="1.3" />
-              <span>
-                <span class="block whitespace-nowrap text-body font-semibold">
-                  {short_device(device.name)}
-                </span>
-                <span class={[
-                  "block whitespace-nowrap text-meta",
-                  if(@here && @here.id == device.id, do: tone_class(:good), else: quiet_class())
-                ]}>
-                  {if @here && @here.id == device.id,
-                    do: "This one",
-                    else: ago(device.last_seen_at) || "–"}
-                </span>
-              </span>
-            </.link>
-          </div>
-          <%!-- Before the first account, the shortcuts below are absent. --%>
-          <.link
-            :if={@setup? and length(@devices) <= 1}
-            id="home-devices-add"
-            navigate={~p"/devices/new"}
-            data-shell="push"
-            class={[
-              "focus-ring flex h-12 flex-none items-center gap-near rounded-xl",
-              tone_class(:live)
-            ]}
-          >
-            <.line_icon
-              name={:plus}
-              class="h-8 w-8 flex-none rounded-lg border border-dashed border-current p-minor"
-              weight="1.5"
-            />
-            <span class="text-body font-semibold">Add a device</span>
-          </.link>
-          <.link
-            :if={length(@devices) > 1}
-            id="home-devices-all"
-            navigate={~p"/devices"}
-            data-shell="push"
-            class={["focus-ring flex h-12 flex-none items-center gap-near rounded-xl", hover_class()]}
-          >
-            <span class={[
-              "flex h-8 w-8 flex-none items-center justify-center rounded-lg text-meta font-semibold tabular-nums",
-              inset_class()
-            ]}>
-              {length(@devices)}
-            </span>
-            <span class="text-body font-semibold">All devices</span>
-          </.link>
-        </div>
-      </.home_section>
-      <.home_section id="home-people" label="People" to={~p"/people"}>
-        <.link
-          navigate={~p"/people"}
-          data-shell="push"
-          class={["focus-ring mx-mid flex items-center gap-mid rounded-2xl p-minor", hover_class()]}
-        >
-          <span class={[
-            "flex h-16 w-16 flex-none items-center justify-center rounded-full",
-            inset_class(),
-            quiet_class()
-          ]}>
-            <.line_icon name={:agent} class="h-8 w-8" weight="1.5" />
-          </span>
-          <span class="min-w-0">
-            <span class="block text-lead font-semibold">
-              {if @others == 0,
-                do: "Just you",
-                else: "You and #{@others} #{if @others == 1, do: "other", else: "others"}"}
-            </span>
-            <span :if={@owner?} class={["block text-meta font-semibold", tone_class(:live)]}>Invite someone</span>
-          </span>
-        </.link>
-      </.home_section>
-      <.home_section id="home-ports" label="Ports" to={~p"/ports"}>
-        <.link
+          icon={:globe}
+          label="Remote access"
+          detail={
+            case @remote do
+              nil -> "Off · This network only"
+              %{up: true} -> "On"
+              %{error: nil} -> "Connecting"
+              _ -> "Not connected"
+            end
+          }
+        />
+        <.destination
+          id="home-ports"
           navigate={~p"/ports"}
-          data-shell="push"
-          class={["focus-ring mx-mid flex items-center gap-mid rounded-2xl p-minor", hover_class()]}
-        >
-          <span class={[
-            "flex h-16 w-16 flex-none items-center justify-center rounded-full",
-            if(@ports > 0,
-              do: ["bg-brand-iris/15 dark:bg-brand-iris-bright/15", tone_class(:live)],
-              else: [inset_class(), quiet_class()]
-            )
-          ]}>
-            <.line_icon name={:plug} class="h-8 w-8" weight="1.5" />
-          </span>
-          <span class="text-lead font-semibold tabular-nums">{@ports} open</span>
-        </.link>
-      </.home_section>
+          icon={:plug}
+          label="Ports"
+          detail={if @ports == 0, do: "None open", else: "#{@ports} open"}
+        />
+      </.rows>
+      <.rows>
+        <.destination
+          id="home-devices"
+          navigate={~p"/devices"}
+          icon={:phone}
+          label="Your devices"
+          detail={if length(@devices) == 1, do: "1 device", else: "#{length(@devices)} devices"}
+        />
+        <.destination
+          id="home-people"
+          navigate={~p"/people"}
+          icon={:agent}
+          label="People"
+          detail={if @others == 0, do: "Just you", else: "#{@others + 1} people"}
+        />
+        <.destination
+          :if={@setup?}
+          id="home-devices-add"
+          navigate={~p"/devices/new"}
+          icon={:plus}
+          label="Add a device"
+        />
+      </.rows>
     </div>
     """
   end
@@ -1404,7 +1288,7 @@ defmodule LoopyardWeb.UI.Home do
     ~H"""
     <div id="home-apps" class="flex flex-wrap items-center gap-mid px-mid">
       <.app_store_badge id="home-app-store" />
-      <a href="/app/here" id="home-open-app" class={button_class(:quiet)}>Launch the app</a>
+      <a href="/app/here" id="home-open-app" class={[button_class(:quiet), "md:hidden"]}>Launch the app</a>
     </div>
     """
   end
@@ -1443,14 +1327,6 @@ defmodule LoopyardWeb.UI.Home do
     case String.split(name || "", " on ", parts: 2) do
       [_browser, thing] -> thing
       [whole] -> whole
-    end
-  end
-
-  defp device_kind(name) do
-    cond do
-      name =~ ~r/iphone|android|phone/i -> :phone
-      name =~ ~r/ipad|tablet/i -> :tablet
-      true -> :laptop
     end
   end
 end

@@ -300,7 +300,7 @@ defmodule LoopyardWeb.ConnectTest do
     browser = Phoenix.ConnTest.build_conn() |> Loopyard.TestSession.conn(name)
 
     {:ok, view, _html} = live(browser, "/home")
-    assert has_element?(view, ~s(#home-remote a[href="/remote"]), "Off")
+    assert has_element?(view, ~s(a#home-remote[href="/remote"]), "Off")
     assert has_element?(view, "#home-remote", "This network only")
     refute has_element?(view, "#home-remote", "Direct")
     refute has_element?(view, "#home-this-device")
