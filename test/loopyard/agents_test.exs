@@ -409,6 +409,23 @@ defmodule Loopyard.AgentsTest do
     eventually(fn -> :sys.get_state(pid)[:steps] == before end, "the steps counted again")
   end
 
+  test "a line that is not valid text is kept as text and does not take the server down", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    %{proc: proc, seq: seq} = :sys.get_state(pid)
+
+    # "caf" and "·" cut in half: 0xB7 alone is not a character.
+    GenServer.cast(pid, {:runner, {:output, proc, seq + 1, <<"not json caf", 0xB7, " end">>}})
+    GenServer.cast(pid, {:runner, {:output, proc, seq + 2, <<"{\"a\":\"x", 0xD7, "y\"}">>}})
+
+    eventually(fn -> :sys.get_state(pid).seq >= seq + 2 end, "both lines taken")
+    assert [{^pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    assert Process.alive?(pid)
+  end
+
   test "the agent's server can die mid-turn and pick the same process back up", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "slow build")
