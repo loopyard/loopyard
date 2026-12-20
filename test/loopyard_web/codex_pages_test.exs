@@ -31,6 +31,8 @@ defmodule LoopyardWeb.CodexPagesTest do
     # The steps, each named for where it happens.
     assert html =~ "Open OpenAI&#39;s sign-in page"
     assert html =~ "Enter this code there"
+    assert html =~ "Settings → Security"
+    assert html =~ "workspace admin"
 
     assert codex |> form("#codex-key", %{key: "not a key"}) |> render_submit() =~
              "not an OpenAI API key"
@@ -63,6 +65,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     {:ok, again, html} = live(conn, ~p"/accounts/#{account.id}/codex")
     assert html =~ "Sign in to #{account.name} again"
     assert html =~ "Enter this code there"
+    assert html =~ "Settings → Security"
     refute has_element?(again, "#codex-key")
   end
 

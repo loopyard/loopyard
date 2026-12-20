@@ -144,6 +144,9 @@ defmodule LoopyardWeb.ClaudeAccountLive do
               >
                 Sign in with Claude ↗
               </a>
+              <.button :if={@new? and @sign_in.phase == :installing} kind={:primary} disabled>
+                Installing Claude Code…
+              </.button>
               <.button :if={@new? and @sign_in.phase == :starting} kind={:primary} disabled>
                 Getting the sign-in ready…
               </.button>
