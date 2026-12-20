@@ -164,6 +164,23 @@ try {
   await settings.locator("#session-diagnostics").scrollIntoViewIfNeeded()
   await shot(settings, "settings")
 
+  // Codex's permission can carry just a reference to an earlier tool call.
+  // Both viewers must see the actual request before allowing it once.
+  await desktop.locator("#composer textarea").fill("check MCP permission")
+  await desktop.locator("#composer [aria-label=Send]").click()
+  for (const page of [phone, desktop]) {
+    const conversation = page.locator("#conversation")
+    await conversation.getByText("wants to use loopyard: confirm", {exact: false}).first().waitFor()
+    await conversation.getByText("Synthetic receipt check", {exact: false}).first().waitFor()
+    assert.equal(await conversation.getByText("wants to use Bash", {exact: false}).count(), 0)
+  }
+  await guard(phone, 402)
+  await shot(phone, "permission")
+  await desktop.locator("#conversation [phx-value-answer=allow]").click()
+  await displayed(phone, "Permitted once")
+  await ready(desktop)
+  assert.equal(await phone.locator("#conversation [phx-value-answer=allow]").count(), 0)
+
   await desktop.locator("#composer textarea").fill("save marigold")
   await desktop.locator("#composer [aria-label=Send]").click()
   await displayed(desktop, "Keeping that for the next agent.")

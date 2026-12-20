@@ -789,6 +789,20 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert Enum.count(items(id, :user), &(&1.text == "/status")) == 1
   end
 
+  test "a Codex tool approval shows the actual MCP request and only grants one use", ctx do
+    id = live_session(ctx)
+    {:ok, chat, _} = live(ctx.conn, "/agents/#{id}")
+    :ok = Agents.send_message(id, "check MCP permission")
+    eventually(fn -> items(id, :permission) != [] end)
+    assert [%{status: :open, tool: "loopyard: confirm", request_id: rid}] = items(id, :permission)
+    assert render(chat) =~ "wants to use loopyard: confirm"
+    assert render(chat) =~ "Synthetic receipt check"
+    refute render(chat) =~ "wants to use Bash"
+    :ok = Agents.answer(id, rid, :allow)
+    eventually(fn -> "Permitted once" in said(id) and phase(id) == :ready end)
+    assert {:error, _} = Agents.answer(id, rid, :allow)
+  end
+
   test "read-only asks for permission and a pending approval blocks mode changes", ctx do
     id = live_session(ctx)
     :ok = Agents.change_control(id, Agents.summary(id).session.token, "mode", "read-only")

@@ -329,16 +329,14 @@ defmodule LoopyardRunner.Acp.Translate do
     tool_id = call["toolCallId"]
     stream = if owner, do: t.children[sid].stream, else: t
     known = stream.tools[tool_id] || %{}
-    {name, input} = Tools.tool_shape(Map.merge(known[:raw] || %{}, call))
+    options = p["options"]
 
-    ask_person(t, id, owner, p["options"] || [], %{
-      "subtype" => "can_use_tool",
-      "tool_name" => name,
-      "display_name" => name,
-      "input" => input,
-      "description" => call["title"] || known[:title],
-      "tool_use_id" => tool_id
-    })
+    if Permission.can_ask?(options) do
+      request = Permission.request(Map.merge(known[:raw] || %{}, call), p["_meta"])
+      ask_person(t, id, owner, options, request)
+    else
+      {t, [{:agent, reply(id, %{"outcome" => %{"outcome" => "cancelled"}})}]}
+    end
   end
 
   defp ask_person(t, id, owner, options, request) do
