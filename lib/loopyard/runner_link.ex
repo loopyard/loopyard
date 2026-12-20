@@ -182,7 +182,7 @@ defmodule Loopyard.RunnerLink do
   @doc """
   The machine link through the relay: the same as the machine link, on
   loopback at a port of the system's choosing, for `Loopyard.Remote` to
-  hand relayed runners to (`Tether.Listener.port/1`). `certfile` is the
+  hand relayed runners to (`Tether.address/1`). `certfile` is the
   certificate for this server's key that says nothing of this machine
   (`Loopyard.ServerKey.remote_cert!/0`), never one an authority signed:
   a runner takes only certificates for that key, and a signed one comes
@@ -309,7 +309,7 @@ defmodule Loopyard.RunnerLink do
   defp taken?(id) do
     Enum.any?([listener(), network(), relayed()], fn
       nil -> false
-      listener -> Tether.Listener.whereis(listener, id) != nil
+      listener -> Tether.whereis(listener, id) != nil
     end)
   catch
     :exit, _ -> false

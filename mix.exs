@@ -79,7 +79,7 @@ defmodule Loopyard.MixProject do
       # well as in runner/ so the relay's tests, which bring their own, use it.
       {:tether,
        git: "https://github.com/loopyard/tether.git",
-       ref: "48aba10b4e201ca857b901e6f73396bcf7a8aa46",
+       ref: "e2d0415aaa3ebb0981edf1d727c53924c42ffde7",
        override: true}
     ] ++ relay_for_tests()
   end

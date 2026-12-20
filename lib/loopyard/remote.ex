@@ -305,7 +305,7 @@ defmodule Loopyard.Remote do
   defp by_alpn(protocols, link) do
     cond do
       protocols == [Loopyard.Wire.Shapes.protocol()] ->
-        {{127, 0, 0, 1}, Tether.Listener.port(link)}
+        {{127, 0, 0, 1}, Tether.address(link)}
 
       protocols == ["acme-tls/1"] ->
         :persistent_term.get({__MODULE__, :proving}, nil)
