@@ -1,0 +1,4 @@
+%{
+  "telemetry": {:hex, :telemetry, "1.4.3", "d0333fa869361e6833d6ff8e806ff4d8553fe1332fcce0af86c7381951a1dc2f", [:rebar3], [], "hexpm", "17a63581cf2e832a238287f5fe6811e8ca1f333249f1376ad653164a3c4770d4"},
+  "tether": {:git, "https://github.com/loopyard/tether.git", "e2d0415aaa3ebb0981edf1d727c53924c42ffde7", [ref: "e2d0415aaa3ebb0981edf1d727c53924c42ffde7"]},
+}
