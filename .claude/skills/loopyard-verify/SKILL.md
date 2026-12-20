@@ -146,6 +146,22 @@ Test a real disconnect immediately after that step. A local API fixture
 can check the installed CLI and steering receipts, but cannot establish
 the result of live inference or a provider's automatic review.
 
+For a rehearsal with the installed clients, use the [handoff and approval prompts](../loopyard-provider/references/prompts.md#4-test-conversations).
+Claude sign-in belongs to the Elixir app. A shell's `claude auth status` does
+not describe Loopyard's accounts. In the isolated test home exercise
+`Loopyard.SignIn.start/1` and the code exchange with a test executable.
+Check that the resulting test credential reaches the installed Claude CLI.
+A local endpoint should accept both streamed and ordinary responses.
+Keep the key out of requests to real endpoints, logs and screenshots.
+Identify this as a simulated response in the results. For real inference use
+a separate authorized test account. Never borrow the owner's accounts.
+
+Verify the request and the proposed action separately. An ACP client may
+send arguments on an early tool frame and only an ID when asking for
+permission. Check both viewers show the arguments and the right tool.
+A single approval can select only an explicit one-time option. Decline
+the test proposal itself and check that the agent sees that decision.
+
 ## Responsive lists and navigation
 
 Include a 768–900px window with the sidebar open. Check both a list with

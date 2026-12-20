@@ -1,0 +1,47 @@
+---
+name: loopyard-provider
+description: Add an inference provider, integrate a CLI or ACP harness, or change or review Claude Code and OpenAI Codex features in Loopyard. Use for account credentials, launch, capability negotiation, steering, tasks, approvals, artifacts, pricing, cross-provider handoff and regression checks.
+---
+
+# Working on an inference provider
+
+Start in an isolated server worktree. Read `AGENTS.md`, [the feature matrix](../../../plans/inference-composition.md) and the tests for the behavior you are changing. Use [the prompt collection](references/prompts.md) for a new provider, a parity audit or a release rehearsal. Follow `flow-walk` for account flows, the chat and UI skills for screens, `loopyard-verify` for evidence and `loopyard-ship` for release.
+
+## Establish what the provider actually supports
+
+Identify the CLI, version, protocol, identity and account type. Compare its handshake, a model-specific change and one completed turn with the installed adapters. Keep only synthetic, redacted examples. Record the source of each claim in the matrix. Distinguish provider support, session availability and the active model's choices. A plan update alone proves neither a running child nor cancellation.
+
+Use `test/support/test_provider.ex` and `config/test.exs` to start with a headless provider. Get one turn through the real runner, durable log, agent, chat and history with no optional controls. Then add one supported capability at a time. For a change to either existing provider, reproduce it at its boundary first.
+
+## Register an adapter
+
+1. Implement `Loopyard.Inference.Harness.registration/0` with `Harness.compose(base, components)`. Supply a stable string `kind`, human `name`, `maker` and `cli`, and modules for `credentials`, `launch` and `wire`. Optional `icon` supplies `file` in `priv/static/icons/providers/` and a `compact` flag. The registry derives the stored account kind. See `lib/loopyard/{claude,codex}/harness.ex`. Keep old recordings readable. Only historical Claude accounts use the nil account kind.
+2. Register the module in `config :loopyard, provider_modules: [...]` at compile time. The registry appends this list to Claude and Codex. Keep the test fixture in the test list. Keep experimental providers in test builds until they have a working account and launch path. Recompile when the list changes. Check for conflicting kinds, historical names and components.
+3. Let the Elixir app own each credential. Implement `Inference.Credentials.parse/1` and optionally `check/1`. Use `Accounts.connect/3` and `reconnect/3`. For a CLI exchange use `Inference.SignInCLI.open/4` with the provider’s config variable. Retain its port and private home until `SignInCLI.stop/1`. Match installer PID, port and timer reference before processing results. Never log CLI fragments. Add sensitive field names to the Phoenix parameter filter and prove redaction with `Phoenix.Logger.filter_values/1`. Scope code submission, cancellation and completion to the original account and provider. A headless registration leaves `sign_in` nil. For interactive setup add a route, page, renewal handler, and a `sign_in` descriptor like the built-ins. Test two windows, split output, expiry, cancellation during install and failed renewal. Delay an old timer past a retry. Test the installed client with no personal credentials. Keep credentials out of logs, chat, URLs, test artifacts and command arguments.
+4. Implement `Inference.Launcher.launch/6` and `current_version/1`. Give the runner an explicit working folder and per-account credential scope. Use `Inference.Context.brief/3` for shared instructions, including only tools available to this session. Provide a small provider-specific instruction for displaying an image. Preserve `Inference.Handoff` semantics on resume, drain and rebuild. Register installation separately through `LoopyardRunner.Tools.Installer` when needed.
+5. Implement `Inference.Wire` or reuse `Inference.StreamJSON`. Translate distinct protocols at the runner boundary. Normalize input, output, errors, partial UTF-8 lines, tool calls, terminal outcomes and cancellation. Handle retries with the same encoder. Scope every request to the process that owns it.
+
+## Compose optional features
+
+Choose the smallest matching integration under `lib/loopyard/inference/`. Inspect behavior callbacks and both built-ins before creating another abstraction.
+
+| Capability | Implementation and negative case |
+| --- | --- |
+| Catalog | Compose `Harness.catalog(MyProvider.Catalog)` for provider-specific `fallback/0`, `preferred?/1` and `name/1`. Return `nil` for unfamiliar IDs. A static provider can supply `models` on the base instead. Omit both for a dynamic-only provider. Check a live name without a description, an account switch and a stale creation form. |
+| Effort, speed and planning | `Capabilities`, `Features`, `Controls` and `Session` narrow choices using live reports. Withdraw old choices on model change. Test stale taps in the model sheet, settings and chat. |
+| Commands and skills | `Commands` owns the catalog. Bind selection to the session. Preserve arguments, later drafts and attachments after rejection. |
+| Steering | Use `Delivery.Stream` for concurrent input or `Delivery.Acknowledged` for per-message receipts. Explicit refusal queues once. An unknown outcome cannot be retried automatically. |
+| Plans and children | `Plans` holds checklists. `Tasks` scopes child text, progress, cancellation, questions and results. Test interleaved IDs and a child that outlives its parent. |
+| Permissions and questions | Start with `Approvals.Manual`. Bind decisions to the original request, child and generation. A one-time reply cannot authorize a lasting permission. Cancel unsupported or secret forms. |
+| Peer messages | Use `agent_messages` for proposals approved by a person. Native recipient routing needs a separate `Messaging` adapter. |
+| Usage | `Usage` counts a turn once and keeps child attribution separate. Prefer reported charges. Use `Pricing` for an estimate with a known model and rate. Keep unknown cost distinct from zero. |
+| Rewind and recovery | Default to rebuilding from history. Fork only supported checkpoints. `Recovery` must distinguish a safe targeted repair from one needing sign-in. |
+| Diagnostics | Register `IntegrationHealth` observers for actual outcomes. Emit safe failure and recovery events once per transition. Never report credentials, arguments, file paths or output. |
+
+The session snapshot drives every viewer and server-side validation. Reconcile on capability withdrawal, stop, crash, move and reconnect. Preserve history but discard obsolete authority. Keep provider branches out of shared chat and the agent server. Use the image server, width variants and a single keyed preview per artifact. Never point a phone at an agent's local filesystem.
+
+## Prove the result
+
+Run [the verification checklist](../../../plans/inference-composition.md#regression-checks) from this worktree. Start with the registry and headless provider, then the adapters, then a real runner and two viewers. Use a fresh test home on an unused port. Never redeem a live owner link, read production credentials or browse the live service for a test.
+
+Write down which responses were scripted, which binaries were installed, which accounts answered real prompts and which devices were used. A CLI handshake proves the catalog. A successful one-way reply proves only that direction. Check both moves, one supported same-process change, a stale permission, a lost connection, rollback and retained history. Record the tested build, limits and any gaps in the issue and design record.

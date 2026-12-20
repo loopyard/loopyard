@@ -17,10 +17,13 @@ Use the existing agent ID and process incarnation as the generation. Scope reque
 - [x] Share the capability snapshot across the conversation, model sheet and task window. Check ownership again before polling for task output or cancelling a child.
 - [x] Keep plans distinct from running work. Translate ACP child sessions into task history, including nested and parallel children, streamed messages, approvals, completion, failure, cancellation and reported usage.
 - [x] Keep Claude background commands and mid-turn steering. Negotiate Codex steering and keep declined inputs in the durable queue. Support ACP string questions and per-child cancellation when advertised.
+- [x] Confirm a signed-in Codex session accepts two mid-turn corrections in order. The live run returned both receipts after 188 ms and a single result containing the corrected answer. That run exposed joined progress and answer text. Recorded ACP and scripted chat tests verify the fix across reload.
 - [x] Exercise process restart, model and account changes, failed startup, limits, and a process dying during handoff with fixture-backed tests.
 - [x] Exercise two chats, an open model sheet, a task window and an approval across a provider change in LiveView tests. Render captured fragments at 390 and 1280 pixels in WebKit.
 - [x] Verify a draft, an attachment and scroll position across both directions in the iPhone simulator with the real app, an isolated test server and scripted providers.
-- [ ] Verify an authenticated Codex turn, child and approval on an isolated server, then a handoff with both providers authenticated.
+- [x] Use a signed-in Codex client on an isolated server. Start a native child, observe the child result, permit the synthetic confirmation tool once and decline its proposal. Verify the parent receives the outcome (#138).
+- [x] Move Claude → Codex → Claude in two WebKit viewers, retaining an unsent file, draft and reading position. Verify two session words and an in-place Codex model change. The installed Claude client used a local API fixture and a test account renewed through the Elixir app. Codex answered live (#92).
+- [ ] Repeat with both providers connected to their own live test accounts. Verify on a physical iPhone as well as the simulator.
 - [x] Rehearse recovery on the packaged build, then integrate once the host has headroom and the approval connection is working.
 
 ## Harness composition
@@ -28,7 +31,7 @@ Use the existing agent ID and process incarnation as the generation. Scope reque
 Each built-in harness has its own registration in `lib/loopyard/claude/harness.ex`
 or `lib/loopyard/codex/harness.ex`. The registry indexes registrations.
 `Inference.Harness.compose/2` combines the required launcher, credentials,
-wire format and model catalog with optional components. Two components
+and wire format with optional components. Two components
 cannot own the same setting. `Inference.Features` narrows the result for
 the current session. The model picker, agent API and MCP actions use
 the same model and effort choices.
@@ -101,9 +104,21 @@ tool calls and child sessions separately. A child can outlive the parent
 turn. Per-task token totals use reported usage and never add a second charge
 to the account. Unsupported or secret forms are cancelled.
 
+The ACP bridge keeps one `Acp.Messages` state per root or child stream.
+An ACP `messageId` identifies adjacent chunks of the same message.
+A changed ID or a transition between text and thought finishes the
+previous message before the next delta. A locally generated ID connects
+the live text to its durable frame. Older senders without IDs can still
+use contiguous chunks. Keep progress separate from the final answer
+even when there are no tools or turn boundaries between them.
+
 ## Adding a provider
 
+Start with the [provider skill](../.claude/skills/loopyard-provider/SKILL.md)
+and [test prompts](../.claude/skills/loopyard-provider/references/prompts.md).
 Register a module in the build configuration under `:loopyard, :provider_modules`.
+This extends both built-ins. The registry rejects duplicate kinds, historical
+names, sign-in routes, model IDs within a catalog and conflicting integrations.
 Implement the `Inference.Harness` behaviour and return
 `Harness.compose(base, components)` from `registration/0`. Start with
 the minimal fixture in `test/support/test_provider.ex`. Add components
@@ -113,11 +128,42 @@ accounts also accept the legacy nil kind. A credential adapter parses local
 input and may implement a remote check. Account renewal verifies the kind
 before writing credentials.
 
+The optional `Harness.catalog/1` component owns initial choices, preferred
+models and labels for historical IDs. A provider can supply plain fallback
+models or defer all choices to its launcher. A live catalog is scoped to
+the selected account. Ignore default placeholders, duplicate IDs and a
+draining session. A name without a description is still a valid choice.
+Recheck the choice when submitting the form. Never infer compatibility
+from another provider's model names.
+
 A provider without interactive login uses `sign_in: nil`. A provider that
 offers sign-in supplies a page path and renewal handler. Keep its routes and
 LiveView with its integration. Only those views listen to sign-in changes.
 Completion, cancellation and code submission belong to the original
 account target. Each built-in sign-in service still runs one flow at a time.
+
+A user connects Claude under **Inference → Add an account → Claude**.
+`Loopyard.SignIn` runs `claude setup-token` on the server.
+The user authorizes it in their browser and returns the code to the app.
+`Accounts` stores the resulting token, which the launcher passes to the
+selected agent as `CLAUDE_CODE_OAUTH_TOKEN`. No separate Mac login is
+needed.
+
+For **Inference → Add an account → Codex**, `Loopyard.CodexSignIn` runs
+`codex login --device-auth`. If the code is blocked, check the personal
+security setting or the workspace permission in [OpenAI’s authentication
+guide](https://learn.chatgpt.com/docs/auth). The page also accepts an
+OpenAI API key. The account selected in Loopyard determines the credential
+used for each launch. Codex has 30 seconds to show the complete device
+code. The fifteen-minute approval timer begins when it arrives.
+
+`Inference.SignInCLI` runs the command in a new private directory with
+a filtered environment. It keeps the CLI's configuration separate from
+the person's shell login. Both providers can install a missing CLI on
+the server machine. A late installer result, port or timeout belongs to
+its original attempt. Stop and clean up on cancellation, failure or
+completion. Log the phase only. Arbitrary output fragments may contain
+portions of an authorization code or token.
 
 Installation is optional. Register installable programs in
 `LoopyardRunner.Tools` and implement `LoopyardRunner.Tools.Installer`.
@@ -180,6 +226,13 @@ or polling loop is needed. A moving or replaced process cannot report
 against its successor. Older runners and helpers keep their existing
 behavior until replaced.
 
+A missed process sample leaves CPU unknown until two valid samples are
+available. Ignore impossible CPU totals from older runners.
+`LoopyardRunner.OS.Probe` gives a process-tree lookup 1.5 seconds,
+a CPU sample five seconds and a folder scan two seconds. Each worker
+discards partial output and stops its own command on expiry. A failed
+lookup cannot establish tool ownership or prove that an agent died.
+
 The current runner also allows one minute after first output for expected
 tools to register. A helper retries a broken lifetime connection. It can
 retry a missing local listener before sending a call. After sending, only
@@ -217,6 +270,13 @@ stored image or detect every hung child.
 - `test/loopyard/approval_transport_test.exs` follows an actual stdio helper through the ACP bridge, OS ownership check and runner link. It verifies that a pending approval leaves unrelated tools responsive.
 - `test/loopyard/harness_features_test.exs` checks capability withdrawal,
   permission and speed changes, scoped commands, receipts and long tasks.
+- `test/loopyard/sign_in_cli_test.exs` covers isolated sign-in, a split
+  device code, cancellation, retries, stale events and cleanup.
+  For the installed clients use `mix test --only claude_cli test/loopyard/sign_in_contract_test.exs`
+  and `mix test --only codex_cli test/loopyard/codex_sign_in_contract_test.exs`.
+  These two opt-in checks contact the providers. They exercise a rejected
+  Claude code and cancel an unredeemed OpenAI code. Neither needs an
+  account token. Keep them separate from the paid account check.
 - With Claude Code and codex-acp installed, run `mix test --only harness_cli`
   after a CLI update. Both processes use disposable homes and dummy keys.
   The test checks the real model and command catalogs, then enters and
@@ -224,7 +284,9 @@ stored image or detect every hung child.
 - After `mix assets.build`, run `node test/commands.mjs`, `node test/keyboard.mjs`
   and `mix test --only harness_browser test/loopyard_web/harness_browser_test.exs`
   with Playwright WebKit and `NODE_PATH` set. The last check opens two
-  test viewers and the account, model and settings pages. It uses the
+  test viewers and the account, model and settings pages. It also checks
+  provider marks, account selection, the new-agent catalog and a one-time
+  MCP request whose arguments arrived in an earlier frame. It uses the
   real runner link with scripted provider executables. It consumes no
   provider credentials.
 
