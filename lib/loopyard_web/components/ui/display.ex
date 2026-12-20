@@ -1040,12 +1040,20 @@ defmodule LoopyardWeb.UI.Display do
       label={
         cond do
           @m.attached -> "Attached"
+          @m[:switching] -> "Updating"
           @m.outdated -> "Needs updating"
           @m[:refused] == :needs_remote_access -> "Needs remote access"
           true -> "Offline"
         end
       }
-      tone={if @m.attached, do: :good, else: :bad}
+      tone={
+        cond do
+          @m.attached -> :good
+          # Away on purpose, for a moment: calm.
+          @m[:switching] -> nil
+          true -> :bad
+        end
+      }
     />
     """
   end

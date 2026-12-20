@@ -10,6 +10,96 @@ id="@ID@"
 dir="${XDG_DATA_HOME:-$HOME/.local/share}/loopyard"
 root="$dir/$id"
 
+# The program names itself, so that the server can start its runner as
+# `loopyard runner start`. A program on trial (below) is named for the place
+# it takes once it is good, which its trial is kept beside.
+case "$0" in
+  /*) LOOPYARD_EXE="$0" ;;
+  */*) LOOPYARD_EXE="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" ;;
+  *) LOOPYARD_EXE="$(command -v "$0" || echo "$PWD/$0")" ;;
+esac
+
+# A runner's new program is tried here, by the program it replaces, and
+# never by itself: whatever is wrong with the new one, this file is whole
+# and has run on this machine (`LoopyardRunner.Upgrade`). The runner keeps
+# the new one beside this file as `.next`, verified against the hash the
+# server gave over its link, and writes `.trial` before it stops. Then:
+#
+#   .trial          ready: claimed (renamed to .trial.trying) and started,
+#                   with a watch that ends it if the server has not
+#                   acknowledged it in time
+#   .trial.trying   started and gone before it was acknowledged (it
+#                   crashed, it was killed, the Mac stopped): this program
+#                   runs instead, and the new one is refused
+#   .trial.expired  the watch ended it: the same
+#   .trial.good     acknowledged: the new one takes this file's place (the
+#                   new program does that itself; this finishes a switch cut
+#                   short)
+#
+# Each step is one rename, so two starts, or a start and the watch, never
+# both act on one trial. Only `runner start` looks.
+trial() {
+  t="$LOOPYARD_EXE.trial"
+
+  if [ -f "$t.good" ]; then
+    if [ -f "$LOOPYARD_EXE.next" ]; then
+      ln -f "$LOOPYARD_EXE" "$LOOPYARD_EXE.previous" 2>/dev/null ||
+        cp -p "$LOOPYARD_EXE" "$LOOPYARD_EXE.previous" || true
+      if mv -f "$LOOPYARD_EXE.next" "$LOOPYARD_EXE"; then
+        rm -f "$t.good"
+        exec "$LOOPYARD_EXE" "$@"
+      fi
+    fi
+    rm -f "$t.good"
+  fi
+
+  for how in trying expired; do
+    if [ -f "$t.$how" ] && mv -f "$t.$how" "$LOOPYARD_EXE.refused" 2>/dev/null; then
+      grep -q '^reason=' "$LOOPYARD_EXE.refused" ||
+        printf 'reason=%s\n' "it stopped before the server acknowledged it" >>"$LOOPYARD_EXE.refused"
+      rm -f "$LOOPYARD_EXE.next"
+      echo "loopyard: the new program did not prove itself; this one runs instead" >&2
+      return 0
+    fi
+  done
+
+  [ -f "$t" ] || return 0
+  if [ ! -f "$LOOPYARD_EXE.next" ]; then
+    if mv -f "$t" "$LOOPYARD_EXE.refused" 2>/dev/null; then
+      printf 'reason=%s\n' "the new program was not where it was put" >>"$LOOPYARD_EXE.refused"
+    fi
+    return 0
+  fi
+  mv -f "$t" "$t.trying" 2>/dev/null || return 0
+  claim="$$.$(date +%s)"
+  printf 'claim=%s\n' "$claim" >>"$t.trying"
+  wait_s=$(sed -n 's/^deadline=\([0-9][0-9]*\)$/\1/p' "$t.trying" | head -n 1)
+  wait_s=${wait_s:-180}
+  pid=$$
+  # The watch, let go of (started from a shell that ends at once), so that
+  # it is no child of the program it watches, which would never reap it.
+  (
+    (
+      sleep "$wait_s"
+      if grep -qx "claim=$claim" "$t.trying" 2>/dev/null && mv "$t.trying" "$t.expired" 2>/dev/null; then
+        printf 'reason=%s\n' "the server did not acknowledge it within $wait_s seconds" >>"$t.expired"
+        kill -TERM "$pid" 2>/dev/null || exit 0
+        sleep 20
+        kill -KILL "$pid" 2>/dev/null || true
+      fi
+    ) </dev/null >/dev/null 2>&1 &
+  )
+  export LOOPYARD_EXE_AS="$LOOPYARD_EXE"
+  exec "$LOOPYARD_EXE.next" "$@"
+}
+
+if [ -n "${LOOPYARD_EXE_AS:-}" ]; then
+  LOOPYARD_EXE="$LOOPYARD_EXE_AS"
+  unset LOOPYARD_EXE_AS
+elif [ "${1:-}" = runner ] && [ "${2:-}" = start ]; then
+  trial "$@"
+fi
+
 if [ ! -f "$root/.unpacked" ]; then
   mkdir -p "$dir"
   tmp="$dir/.unpacking-$id-$$"
@@ -32,14 +122,9 @@ if [ ! -f "$root/.unpacked" ]; then
   fi
 fi
 
-# The program names itself, so that the server can start its runner as
-# `loopyard runner start`.
-case "$0" in
-  /*) LOOPYARD_EXE="$0" ;;
-  */*) LOOPYARD_EXE="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" ;;
-  *) LOOPYARD_EXE="$(command -v "$0" || echo "$PWD/$0")" ;;
-esac
 export LOOPYARD_EXE
+# Which build this is, as the server knows builds: the folder it unpacks to.
+export LOOPYARD_BUILD="$id"
 # A crash must not leave a dump in whatever folder the person happened to be in.
 export ERL_CRASH_DUMP_SECONDS=0
 

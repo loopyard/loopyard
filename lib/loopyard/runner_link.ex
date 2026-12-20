@@ -365,6 +365,9 @@ defmodule Loopyard.RunnerLink do
   def handle_cast({:login, report} = m, peer) when is_map(report),
     do: take(m, peer, plain?(report))
 
+  def handle_cast({:update, report} = m, peer) when is_map(report),
+    do: take(m, peer, plain?(report))
+
   def handle_cast({:ports, rows} = m, peer) when list(rows, 10_000),
     do: take(m, peer, port_rows?(rows))
 
@@ -382,6 +385,18 @@ defmodule Loopyard.RunnerLink do
 
   def handle_cast({:tcp_ack, conn} = m, peer) when conn(conn), do: take(m, peer, true)
   def handle_cast({:tcp_close, conn} = m, peer) when conn(conn), do: take(m, peer, true)
+
+  # A part of this server's program for a machine, by its hash
+  # (`Loopyard.Builds`), for a runner taking it (`LoopyardRunner.Upgrade`).
+  # Only to a machine let in by its key on the machine link, directly or
+  # through the relay: the program goes nowhere else this way, and never
+  # to a run turned away (whose id is not the machine's).
+  @impl true
+  def handle_call({:build_part, sha, n}, peer) when bytes(sha, 64) and int(n, 0) do
+    if peer.assigns[:via] in [:direct, :relayed] and peer.id == peer.assigns[:machine],
+      do: Loopyard.Builds.part(sha, n),
+      else: {:error, :unknown_build}
+  end
 
   # A message whose guards held but whose strings or items did not is
   # dropped here, as one no clause matched is by Tether.
@@ -467,6 +482,7 @@ defmodule Loopyard.RunnerLink do
 
   def deliver(machine, {:vitals, report}), do: Machines.vitals(machine, report)
   def deliver(machine, {:login, report}), do: Machines.login(machine, report)
+  def deliver(machine, {:update, report}), do: Machines.update(machine, report)
   def deliver(machine, message), do: Agents.from_runner(machine, message)
 
   # `Machines` sends `{:send, term}` and `:close` to whatever a runner is
