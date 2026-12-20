@@ -52,7 +52,7 @@ defmodule LoopyardKernel.MachineKey do
     root = Tether.Authority.new("loopyard machine")
     identity = Tether.Authority.issue(root, "loopyard machine", :client, days: :never)
 
-    LoopyardKernel.Store.write_private!(file(dir), Tether.Authority.to_pem(identity))
+    Keel.Store.write_private!(file(dir), Tether.Authority.to_pem(identity))
     %{certificate: identity.certificate, key: identity.key}
   end
 end

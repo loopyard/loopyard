@@ -1,14 +1,14 @@
 defmodule Loopyard.FakeKernel do
   @moduledoc """
   For tests: a machine's kernel reduced to its link, speaking the kernel
-  contract (`LoopyardKernel.Contract`) to the server's real listener
+  contract (`Keel.Contract`) to the server's real listener
   (`Loopyard.KernelLink`) over TLS 1.3, held to the server's key and
   showing a machine's, as the real one does. What the server casts to it
   is sent to `owner` as `{:kernel, message}`.
   """
   @behaviour Tether.Handler
 
-  alias LoopyardKernel.Contract
+  alias Keel.Contract
 
   @doc "Dial `{host, port}` with `key` (`%{certificate:, key:}`): the peer, once it is up or refused."
   def dial({host, port}, key, opts \\ []) do
@@ -22,7 +22,7 @@ defmodule Loopyard.FakeKernel do
           [certs_keys: LoopyardKernel.MachineKey.certs_keys(key)] ++
             Loopyard.Pin.held_to(Keyword.get(opts, :pin, Loopyard.ServerKey.pin())) ++
             Keyword.get(opts, :socket, []),
-        protocol: Contract.protocol(),
+        protocol: LoopyardKernel.protocol(),
         versions: Contract.versions(),
         handler: __MODULE__,
         hello: Keyword.get(opts, :hello, %{}),

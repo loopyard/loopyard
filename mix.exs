@@ -73,6 +73,8 @@ defmodule Loopyard.MixProject do
       # mothership depends on it for `Loopyard.Wire`, the one vocabulary both
       # ends share; with no mothership URL configured it starts idle here.
       {:loopyard_runner, path: "runner"},
+      # Offering bundles to machines' kernels (`Loopyard.KernelLink`).
+      {:keel, path: "keel"},
       # Being reached from anywhere through a relay: this server's end of it.
       {:relay, path: "packages/relay", override: true},
       # The runner's link on this machine (`Loopyard.RunnerLink`). Said here as
@@ -100,7 +102,7 @@ defmodule Loopyard.MixProject do
     [
       loopyard: [
         include_executables_for: [:unix],
-        steps: [&afresh/1, :assemble, &bundle/1, &pack/1]
+        steps: [&afresh/1, &kernel_boot/1, :assemble, &bundle/1, &pack/1]
       ]
     ]
   end
@@ -114,18 +116,57 @@ defmodule Loopyard.MixProject do
     release
   end
 
+  # A second boot script, `kernel`, beside `start`: only the kernel's
+  # applications (`:loopyard_kernel` and all it needs: the runtime, Tether,
+  # Keel), so `loopyard runner start` boots the machine's kernel and never
+  # this program's own runner or server (`rel/launcher.sh`). The runner it
+  # runs is a bundle (below).
+  defp kernel_boot(release) do
+    needs = fn app ->
+      case release.applications[app] do
+        nil ->
+          []
+
+        spec ->
+          Keyword.get(spec, :applications, []) ++ Keyword.get(spec, :included_applications, [])
+      end
+    end
+
+    kernel = closure([:loopyard_kernel], needs, [])
+    start = release.boot_scripts.start
+    script = for {app, mode} <- start, app in kernel, do: {app, mode}
+    %{release | boot_scripts: Map.put(release.boot_scripts, :kernel, script)}
+  end
+
+  defp closure([], _needs, seen), do: seen
+
+  defp closure([app | rest], needs, seen) do
+    if app in seen,
+      do: closure(rest, needs, seen),
+      else: closure(needs.(app) ++ rest, needs, [app | seen])
+  end
+
   # The runner as a bundle for machines' kernels, cut from the libraries
   # this release just assembled, so it always matches this server
-  # (`Loopyard.Bundle`), and served from the server's own folder.
+  # (`Loopyard.Bundle`): put in the kernel's own folder, where the server
+  # offers it from and where the packed program's kernel finds it as its
+  # first bundle (`LoopyardKernel.seed/0`).
   defp bundle(release) do
     lib = fn app ->
       vsn = release.applications[app][:vsn] || Mix.raise("The release has no #{app}.")
       Path.join([release.path, "lib", "#{app}-#{vsn}"])
     end
 
-    file = Path.join(lib.(:loopyard), "priv/runner.bundle")
-    cut = Loopyard.Bundle.cut(lib, file, name: release.version)
-    Mix.shell().info("Cut the runner bundle #{binary_part(cut.hash, 0, 12)} (#{cut.size} bytes)")
+    file = Path.join(lib.(:loopyard_kernel), "priv/runner.bundle")
+
+    cut =
+      Loopyard.Bundle.cut(lib, file, name: release.version, erts: to_string(release.erts_version))
+
+    Mix.shell().info(
+      "Cut the runner bundle #{binary_part(cut.hash, 0, 12)} (#{cut.size} bytes) " <>
+        "for kernel #{cut.build}"
+    )
+
     release
   end
 

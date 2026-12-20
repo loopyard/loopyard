@@ -1,7 +1,7 @@
 defmodule Loopyard.KernelLinkSecurityTest do
   # The kernel link read off the wire, as `Loopyard.MachineLinkSecurityTest`
-  # reads the machine link: the kernel's real link (`LoopyardKernel.Link`,
-  # with a folder of its own) dials the server's real listeners through a
+  # reads the machine link: the kernel's real link (`Keel.Node` as
+  # `LoopyardKernel` starts it, with a folder of its own) dials the server's real listeners through a
   # proxy that keeps every byte (`Loopyard.RecordingProxy`), fetches a
   # bundle named with a mark, and nothing of it may be read in what the
   # proxy kept. Then the doors that stay shut. Not async: one kernel link
@@ -42,7 +42,6 @@ defmodule Loopyard.KernelLinkSecurityTest do
   setup do
     home = Path.join(System.tmp_dir!(), "kernel-sec-#{System.unique_integer([:positive])}")
     File.mkdir_p!(home)
-    Application.put_env(:loopyard_kernel, :home, home)
     File.write!(Path.join(home, "server-key"), ServerKey.pin())
 
     key = LoopyardKernel.MachineKey.ensure(home)
@@ -50,11 +49,10 @@ defmodule Loopyard.KernelLinkSecurityTest do
 
     file = Path.join(home, "served.bundle")
     lib = &List.to_string(:code.lib_dir(&1))
-    Bundle.cut(lib, file, name: "build #{@mark}", apps: [:hpax], start: [], enter: nil)
+    Bundle.cut(lib, file, name: "build #{@mark}", apps: [:hpax], start: [])
     Application.put_env(:loopyard, :bundle, file)
 
     on_exit(fn ->
-      Application.delete_env(:loopyard_kernel, :home)
       Application.delete_env(:loopyard, :bundle)
       Machines.remove(machine.id)
       File.rm_rf!(home)
@@ -68,16 +66,16 @@ defmodule Loopyard.KernelLinkSecurityTest do
     {proxy, RecordingProxy.address(proxy)}
   end
 
-  # `kernel.json` with the machine link one below `{host, port}`, since the
-  # kernel dials one above it (`LoopyardKernel.beside/1`).
+  # The runner's command line, as the login service keeps it: the machine
+  # link one below `{host, port}`, since the kernel dials one above it
+  # (`LoopyardKernel.beside/1`).
   defp direct(ctx, {host, port}),
-    do:
-      File.write!(
-        Path.join(ctx.home, "kernel.json"),
-        JSON.encode!(%{"link" => "#{host}:#{port - 1}"})
-      )
+    do: Process.put(:kernel_args, ["--home", ctx.home, "--link", "#{host}:#{port - 1}"])
 
-  defp kernel, do: start_supervised!({LoopyardKernel.Link, []})
+  defp kernel do
+    args = Process.get(:kernel_args)
+    start_supervised!({Keel.Node, LoopyardKernel.node_options(args)})
+  end
 
   defp fetched_and_declined(ctx) do
     hash = Bundle.current().hash
@@ -89,7 +87,7 @@ defmodule Loopyard.KernelLinkSecurityTest do
     )
 
     {:rolled_back, _, _, why} = Kernels.get(id).step
-    assert why =~ "carries applications the kernel runs"
+    assert why =~ "carries applications the kernel has"
   end
 
   defp nothing_readable(proxy) do
@@ -129,7 +127,7 @@ defmodule Loopyard.KernelLinkSecurityTest do
       on_exit(fn -> Loopyard.Settings.put("remote_place", nil) end)
       Loopyard.Settings.put("remote_place", nil)
       {proxy, {host, port}} = proxy({"127.0.0.1", Tether.Listener.port(KernelLink.relayed())})
-      File.write!(Path.join(ctx.home, "relay"), "#{host}:#{port}")
+      Process.put(:kernel_args, ["--home", ctx.home, "--relay", "#{host}:#{port}"])
       ExUnit.CaptureLog.capture_log(fn -> kernel() && fetched_and_declined(ctx) end)
       assert Kernels.get(ctx.kernel_machine.id).via == :relayed
       nothing_readable(proxy)
@@ -199,7 +197,7 @@ defmodule Loopyard.KernelLinkSecurityTest do
         kernel()
         assert_receive :tried, 10_000
         refute_receive {:said, _}, 1_500
-        stop_supervised!(LoopyardKernel.Link)
+        stop_supervised!(Keel.Node)
       end)
 
       refute_received :shown_a_certificate

@@ -23,6 +23,8 @@ defmodule LoopyardRunner.MixProject do
       # server's pin (`Loopyard.Pin`), and the kernel that runs this runner
       # as a bundle (`LoopyardRunner.UnderKernel`).
       {:loopyard_kernel, path: "../kernel"},
+      # Generic: bundles, their transfer and the contract (`keel/`).
+      {:keel, path: "../keel"},
       # The link to a mothership on the same machine (`Loopyard.Wire.Shapes`).
       {:tether,
        git: "https://github.com/loopyard/tether.git",

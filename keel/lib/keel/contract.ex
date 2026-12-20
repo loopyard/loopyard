@@ -1,87 +1,81 @@
-defmodule LoopyardKernel.Contract do
+defmodule Keel.Contract do
   @moduledoc """
-  Everything a kernel and its server say to each other: the Tether
-  protocol `"loopyard.kernel"`, version 1. Both ends use this module, the
-  kernel's handler (`LoopyardKernel.Link.Handler`) and the server's
-  (`Loopyard.KernelLink`), so the contract is written once.
+  Everything a kernel and its mothership say to each other, version 1.
+  Both ends use this module (`Keel.Node.Handler`, `Keel.Mothership`), so
+  the contract is written once. The Tether protocol name is the host's
+  (`protocol:`); the messages are these.
 
-  The kernel dials, over TLS 1.3, each end known by its key as on the
-  machine link: the kernel holds the server to its pin inside the
-  handshake, and the server looks the machine's key up among its machines.
-  Its Tether hello is `%{}`: who it is, is its key.
+  The kernel dials. How each end proves who it is (TLS options, a pinned
+  key, a certificate looked up by the mothership) is the host's; Keel's
+  hello says nothing (`%{}`): who a kernel is, is how it connected.
 
-  ## Kernel to server
+  ## Kernel to mothership
 
     * call `{:hello, about, running, state}`: what the kernel is
-      (`about/0`'s map: its build, OTP, ERTS, Elixir, arch, OS), the bundle
+      (`Keel.about/1`: its build, OTP, ERTS, Elixir, arch, OS), the bundle
       it runs (a hash, or nil) and how it got there:
 
-        * `:first_boot`: nothing on disk yet
-        * `:good`: running the bundle it last took for good
+        * `:first_boot`: nothing run yet
+        * `:good`: running the bundle it last took for good (or the one it
+          was shipped with)
         * `:trial`: running one on trial, not yet taken for good
         * `{:rolled_back, from, reason}`: went back from bundle `from`
 
       Answered with one of:
 
         * `:keep`: go on with what you run
-        * `{:run, offer}`: run this bundle (`offer?/1`): its hash, size and
-          parts, its name and what it needs to run. A bundle that failed
-          here before is refused without being fetched
-        * `{:retry, offer}`: run it even though it failed here before (an
-          owner said to)
-        * `{:refused, :needs_remote_access}`: through the relay, which is
-          not paid for. Let go after it
+        * `{:run, offer}`: run this bundle (`offer?/1`). One that failed
+          there before is declined without being fetched
+        * `{:retry, offer}`: run it though it failed there before
+        * `{:refused, reason}`: this mothership serves this kernel nothing
+          now (a short text); the kernel tries its next way, if it has one
 
     * call `{:part, hash, n}`: part `n` (from 0) of a bundle offered,
       `part_bytes/0` each, the last shorter. Answered `{:part, n, bytes}`,
-      or `:no_such_part`. The kernel asks for one at a time, so it never
-      holds more than one in flight, and a fetch cut off resumes from the
+      or `:no_such_part`. One at a time: a fetch cut off resumes from the
       last whole part on disk.
 
-    * cast `{:progress, event}`, so the server can show what the machine
-      is doing (`event?/1`):
+    * cast `{:progress, event}` (`event?/1`):
 
         * `{:fetching, hash, have, of}`: `have` of `of` parts on disk
         * `{:verifying, hash}`, `{:loading, hash}`
-        * `{:trial, hash}`: started, and on trial until the server says good
+        * `{:waiting, hash}`: fetched and checked, waiting for the host to
+          say it may switch (its idle rule)
+        * `{:trial, hash}`: started, on trial until the mothership says good
         * `{:good, hash}`: taken for good
         * `{:rolled_back, from, to, reason}`: went back from `from` to `to`
           (nil when there was nothing to go back to)
         * `{:refused, hash, why, reason}`: not run; `why` is
           `:wrong_runtime`, `:hash_mismatch` or `:already_failed`
 
-  ## Server to kernel
+  ## Mothership to kernel
 
-    * cast `{:good, hash}`: the bundle on trial is the good one: its runner
-      reached the server on the machine link (`Loopyard.Wire`)
-    * cast `:ask_again`: say hello again (the server has another bundle)
+    * cast `{:good, hash}`: the bundle on trial is the good one
+    * cast `{:now, hash}`: switch to this fetched bundle now, though the
+      host's idle rule says not yet
+    * cast `:ask_again`: say hello again
 
   A message no clause matches is not understood and dropped, on both
-  sides. Every field is bounded here; a handler takes a message only when
-  its guards hold and the checks no guard can make (`hash?/1`, valid
-  UTF-8, the items of a map) pass.
+  sides. Every field is bounded here.
 
   Changing a message's meaning or shape adds a version to `versions/0`;
   adding one moves nothing (an older side does not understand it).
   """
 
-  @doc "The name both ends give Tether as `protocol:`, and the relay's ALPN."
-  def protocol, do: "loopyard.kernel"
-
   @doc "The versions of the contract both ends speak."
   def versions, do: [1]
 
   @doc "The size of a part of a bundle."
-  def part_bytes, do: 262_144
+  def part_bytes, do: Keel.Transfer.part_bytes()
 
   @doc "The largest frame either end reads: a part and its envelope."
   def max_frame_bytes, do: 393_216
 
-  @doc "The largest bundle: 1,024 parts."
-  def max_bundle_bytes, do: 1_024 * part_bytes()
-
   @doc "The largest number of parts."
   def max_parts, do: 1_024
+
+  @doc "The largest bundle: `max_parts/0` parts."
+  def max_bundle_bytes, do: max_parts() * part_bytes()
 
   # A bundle's hash: SHA-256, 64 lowercase hex digits (`hash?/1`).
   defguard hash(v) when is_binary(v) and byte_size(v) == 64
@@ -101,7 +95,7 @@ defmodule LoopyardKernel.Contract do
   def hash?(v) when hash(v), do: v =~ ~r/\A[0-9a-f]{64}\z/
   def hash?(_), do: false
 
-  @doc "The kernel's Tether hello: nothing (it is known by its key)."
+  @doc "A kernel's Tether hello: nothing (it is known by how it connected)."
   def hello?(hello), do: hello == %{}
 
   @doc "What a kernel says it is: exactly these keys, each a short line of text."
@@ -118,7 +112,7 @@ defmodule LoopyardKernel.Contract do
 
   def state?(_), do: false
 
-  @doc "What the server offers to run."
+  @doc "What a mothership offers to run."
   def offer?(
         %{
           "hash" => hash,
@@ -137,6 +131,9 @@ defmodule LoopyardKernel.Contract do
 
   def offer?(_), do: false
 
+  @doc "A mothership's refusal: a short line of text."
+  def refusal?(reason), do: short?(reason)
+
   defp needs?(needs) do
     Enum.all?(@needs, fn
       "contract" -> is_integer(needs["contract"]) and needs["contract"] in 1..1_000
@@ -148,8 +145,9 @@ defmodule LoopyardKernel.Contract do
   def event?({:fetching, hash, have, of}) when hash(hash) and parts(have) and parts(of),
     do: hash?(hash) and have <= of
 
-  def event?({step, hash}) when step in [:verifying, :loading, :trial, :good] and hash(hash),
-    do: hash?(hash)
+  def event?({step, hash})
+      when step in [:verifying, :loading, :waiting, :trial, :good] and hash(hash),
+      do: hash?(hash)
 
   def event?({:rolled_back, from, to, why}) when hash(from) and maybe_hash(to) and reason(why),
     do: hash?(from) and (is_nil(to) or hash?(to)) and String.valid?(why)
@@ -159,9 +157,9 @@ defmodule LoopyardKernel.Contract do
 
   def event?(_), do: false
 
-  # A short line of text: up to 128 bytes of printable UTF-8.
-  defp short?(v) when is_binary(v) and byte_size(v) in 1..128,
+  @doc "A short line of text: up to 128 bytes of printable UTF-8, one line."
+  def short?(v) when is_binary(v) and byte_size(v) in 1..128,
     do: String.valid?(v) and String.printable?(v) and not String.contains?(v, ["\n", "\r"])
 
-  defp short?(_), do: false
+  def short?(_), do: false
 end

@@ -1,7 +1,9 @@
 defmodule LoopyardWeb.KernelPagesTest do
-  # A machine's kernel in one quiet line, on its page and in the Machines
-  # list, from what its kernel said (`Loopyard.Kernels`), set here as a
-  # kernel would say it. The kernel link itself is `Loopyard.KernelLinkTest`.
+  # A machine's software in one quiet line (`LoopyardWeb.SoftwareLine`), on
+  # its page and in the Machines list, from what its kernel said
+  # (`Loopyard.Kernels`), set here as a kernel would say it. The program's
+  # own replacement, in the same line, is `MachineUpdatePageTest`; the
+  # kernel link itself is `Loopyard.KernelLinkTest`.
   use Loopyard.Case, async: false
   use LoopyardWeb, :verified_routes
 
@@ -37,7 +39,7 @@ defmodule LoopyardWeb.KernelPagesTest do
   end
 
   defp line(page, ctx, where) do
-    selector = if where == :page, do: "#machine-kernel", else: "#machine-kernel-#{ctx.id}"
+    selector = if where == :page, do: "#machine-update", else: "#machine-software-#{ctx.id}"
     page |> element(selector) |> render()
   end
 
@@ -71,7 +73,7 @@ defmodule LoopyardWeb.KernelPagesTest do
       for {where, page} <- both(ctx) do
         html = line(page, ctx, where)
         assert html =~ ctx.words, "#{where}: #{html}"
-        assert html =~ "kernel 01234567"
+        if where == :page, do: assert(html =~ "Kernel 01234567")
         assert html =~ "text-brand-amber" == ctx.warn, "#{where}: tone"
       end
     end
@@ -97,7 +99,7 @@ defmodule LoopyardWeb.KernelPagesTest do
     dir = Path.join(System.tmp_dir!(), "kernel-pages-#{System.unique_integer([:positive])}")
     file = Path.join(dir, "runner.bundle")
     lib = &List.to_string(:code.lib_dir(&1))
-    cut = Loopyard.Bundle.cut(lib, file, name: "2.0.7", apps: [:hpax], start: [], enter: nil)
+    cut = Loopyard.Bundle.cut(lib, file, name: "2.0.7", apps: [:hpax], start: [])
     Application.put_env(:loopyard, :bundle, file)
 
     on_exit(fn ->
@@ -113,7 +115,22 @@ defmodule LoopyardWeb.KernelPagesTest do
 
   test "a machine with no kernel has no line, as today", ctx do
     [page: page, list: list] = both(ctx)
-    refute has_element?(page, "#machine-kernel")
-    refute has_element?(list, "#machine-kernel-#{ctx.id}")
+    refute has_element?(page, "#machine-update")
+    refute has_element?(list, "#machine-software-#{ctx.id}")
+  end
+
+  test "waiting for its agents: one Update now, which tells the kernel to switch", ctx do
+    said(ctx, @before, :good, [{:waiting, @bundle}])
+    [page: page, list: _] = both(ctx)
+    assert line(page, ctx, :page) =~ "is ready, waiting for its agents to finish"
+    button = page |> element("#machine-update-action") |> render()
+    assert button =~ "Update now"
+    assert button =~ "will be stopped"
+  end
+
+  test "went back: one Try again", ctx do
+    said(ctx, @before, {:rolled_back, @bundle, "it did not start"}, [])
+    [page: page, list: _] = both(ctx)
+    assert page |> element("#machine-update-action") |> render() =~ "Try again"
   end
 end

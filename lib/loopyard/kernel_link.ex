@@ -1,9 +1,9 @@
 defmodule Loopyard.KernelLink do
   @moduledoc """
-  The server's end of the kernel contract (`LoopyardKernel.Contract`): the
-  link a machine's kernel keeps, to be told which bundle to run, to fetch
-  it, and to say each step so the Machines pages can show it
-  (`Loopyard.Kernels`).
+  The server's end of the kernel link: Loopyard's choices for a
+  `Keel.Mothership`. A machine's kernel keeps this link to be told which
+  bundle to run, to fetch it, and to say each step so the Machines pages
+  can show it (`Loopyard.Kernels`).
 
   It is the machine link's twin (`Loopyard.RunnerLink`), with the same
   identity and the same checks: TLS 1.3 with this server's own key, a
@@ -13,26 +13,22 @@ defmodule Loopyard.KernelLink do
   (`Machines.by_key/1`). Five seconds for TLS, hello and the key check.
 
     * **Directly**, one port above the machine link (`port/1`: the web
-      port plus three). A Tether listener speaks one protocol, so the
-      kernel's is a listener of its own; one port shared by ALPN would put
-      a splicer in front of the machine link for every runner, and take
-      away the per-address bound Tether keeps. Derived, as the machine
-      link's is, so a server is still one number to remember.
+      port plus three). A Tether listener holds its own socket and speaks
+      one protocol, and has no way to be handed a connection another
+      accepted: sharing the machine link's port by ALPN would need a
+      process splicing every runner's bytes through loopback, and every
+      runner would then come from 127.0.0.1, losing the per-address bound.
     * **Through the relay** (`start_relayed/1`): the same listener on
       loopback, handed the connections whose TLS hello names
       `"loopyard.kernel"` by ALPN (`Loopyard.Remote`), exactly as the
       machine link is handed `"loopyard.wire"`. Nothing in the relay
-      changes: it carries any sealed name by the hello. Let in only while
-      remote access is paid for: asked at its hello, the kernel is told
-      `{:refused, :needs_remote_access}` and served nothing.
+      changes. Served only while remote access is paid for: asked at its
+      hello, the kernel is refused and tries its direct way.
 
-  The runner a kernel runs opens its own link to the machine link, as
-  every runner does; whether it reached this server is the kernel's
-  health check (`Loopyard.Kernels`).
+  What is offered: this server's bundle (`Loopyard.Bundle.current/0`), to
+  every machine but the server's own (whose runner runs the bundle in the
+  program, the same one).
   """
-  @behaviour Tether.Handler
-
-  import LoopyardKernel.Contract
 
   alias Loopyard.{Bundle, Kernels, Machine, Machines, ServerKey}
 
@@ -53,16 +49,18 @@ defmodule Loopyard.KernelLink do
     :ok = ServerKey.ensure!()
 
     Tether.Listener.start_link(
-      [
-        transport: :tls,
-        ip: ip,
-        port: port,
-        socket: keys(ServerKey.certfile()),
-        anyone: true,
-        authenticate: fn hello, identity -> by_key(hello, identity, :direct) end,
-        max_peers_per_address: 16,
-        handshake_timeout: @handshake_ms
-      ] ++ shared()
+      Keel.Mothership.listener(
+        [
+          transport: :tls,
+          ip: ip,
+          port: port,
+          socket: keys(ServerKey.certfile()),
+          anyone: true,
+          max_peers_per_address: 16,
+          handshake_timeout: @handshake_ms
+        ],
+        keel(:direct)
+      )
     )
     |> tap(fn
       {:ok, pid} -> Process.register(pid, __MODULE__.Network)
@@ -77,16 +75,18 @@ defmodule Loopyard.KernelLink do
   """
   def start_relayed(certfile) do
     Tether.Listener.start_link(
-      [
-        transport: :tls,
-        ip: {127, 0, 0, 1},
-        port: 0,
-        socket: keys(certfile) ++ [alpn_preferred_protocols: [protocol()]],
-        anyone: true,
-        authenticate: fn hello, identity -> by_key(hello, identity, :relayed) end,
-        max_peers: @relayed_peers,
-        handshake_timeout: @handshake_ms
-      ] ++ shared()
+      Keel.Mothership.listener(
+        [
+          transport: :tls,
+          ip: {127, 0, 0, 1},
+          port: 0,
+          socket: keys(certfile) ++ [alpn_preferred_protocols: [LoopyardKernel.protocol()]],
+          anyone: true,
+          max_peers: @relayed_peers,
+          handshake_timeout: @handshake_ms
+        ],
+        keel(:relayed)
+      )
     )
     |> tap(fn
       {:ok, pid} -> Process.register(pid, __MODULE__.Relayed)
@@ -100,9 +100,19 @@ defmodule Loopyard.KernelLink do
   @doc "The relayed listener, or nil."
   def relayed, do: Process.whereis(__MODULE__.Relayed)
 
+  defp keel(via) do
+    [
+      protocol: LoopyardKernel.protocol(),
+      book: Kernels,
+      authenticate: fn _hello, identity -> by_key(identity, via) end,
+      offer: fn _peer -> Bundle.current() end,
+      served?: &served?/1
+    ]
+  end
+
   # As the machine link's (`Loopyard.RunnerLink`): every kernel shows a
   # certificate or is refused in the handshake; TLS proves it holds the
-  # key, and `by_key/3` says whose it is.
+  # key, and `by_key/2` says whose it is.
   defp keys(certfile) do
     [
       certfile: certfile,
@@ -114,88 +124,43 @@ defmodule Loopyard.KernelLink do
     ]
   end
 
-  defp shared do
-    [
-      protocol: protocol(),
-      versions: versions(),
-      handler: __MODULE__,
-      max_frame_bytes: max_frame_bytes()
-    ]
-  end
-
-  defp by_key(hello, %{certificate: certificate}, via) when is_binary(certificate) do
-    with true <- hello?(hello),
-         %Machine{id: id, local: false} <- Machines.by_key(Loopyard.Pin.of_cert(certificate)) do
-      {:ok, id, %{via: via}}
-    else
+  defp by_key(%{certificate: certificate}, via) when is_binary(certificate) do
+    case Machines.by_key(Loopyard.Pin.of_cert(certificate)) do
+      %Machine{id: id, local: false} -> {:ok, id, %{via: via}}
       _ -> {:error, :unknown_machine}
     end
   rescue
     _ -> {:error, :unknown_machine}
   end
 
-  defp by_key(_hello, _identity, _via), do: {:error, :unknown_machine}
-
-  @doc """
-  Tell a machine's kernel to run this server's bundle again, though it
-  failed there before (`{:retry, offer}` at its next hello, asked now).
-  """
-  def retry(machine_id) do
-    with %{hash: hash} <- Bundle.current(),
-         %{pid: pid} when is_pid(pid) <- Kernels.get(machine_id) do
-      :persistent_term.put({__MODULE__, :retry, machine_id}, hash)
-      Tether.cast(pid, :ask_again)
-    else
-      _ -> {:error, :not_linked}
-    end
-  end
-
-  # --- what a kernel says (`Tether.Handler`) ---
-
-  @impl true
-  def handle_call({:hello, about, running, state}, peer) when maybe_hash(running) do
-    if about?(about) and state?(state) and (running == nil or hash?(running)),
-      do: hello(peer, about, running, state),
-      else: :not_understood
-  end
-
-  def handle_call({:part, hash, n}, peer) when hash(hash) and part(n) do
-    with true <- served?(peer),
-         %{hash: ^hash} = bundle <- Bundle.current(),
-         bin when is_binary(bin) <- Bundle.part(bundle, n) do
-      {:part, n, bin}
-    else
-      _ -> :no_such_part
-    end
-  end
-
-  @impl true
-  def handle_cast({:progress, event}, peer) do
-    if event?(event), do: Kernels.progress(peer.id, event)
-    :ok
-  end
-
-  defp hello(peer, about, running, state) do
-    id = peer.id
-    Kernels.checked_in(id, peer.pid, peer.assigns.via, about, running, state)
-    bundle = Bundle.current()
-
-    cond do
-      not served?(peer) -> {:refused, :needs_remote_access}
-      bundle == nil or bundle.hash == running -> :keep
-      retried?(id, bundle.hash) -> {:retry, Bundle.offer(bundle)}
-      true -> {:run, Bundle.offer(bundle)}
-    end
-  end
+  defp by_key(_identity, _via), do: {:error, :unknown_machine}
 
   # Through the relay only while remote access is paid for; directly, always.
-  defp served?(%{assigns: %{via: :relayed}}), do: Loopyard.Remote.Paid.machines?()
+  defp served?(%{assigns: %{via: :relayed}}) do
+    if Loopyard.Remote.Paid.machines?(), do: true, else: {:refused, "remote access is off"}
+  end
+
   defp served?(_peer), do: true
 
-  defp retried?(id, hash) do
-    case :persistent_term.get({__MODULE__, :retry, id}, nil) do
-      ^hash -> :persistent_term.erase({__MODULE__, :retry, id})
-      _ -> false
+  @doc """
+  Offer a machine's kernel this server's bundle again, though it failed
+  there before (Try again).
+  """
+  def retry(machine_id) do
+    case Bundle.current() do
+      %{hash: hash} -> Keel.Mothership.retry(Kernels, machine_id, hash)
+      _ -> {:error, :no_bundle}
+    end
+  end
+
+  @doc """
+  Tell a machine's kernel waiting for its agents to finish to switch to
+  this server's bundle now (Update now): the agents running there stop.
+  """
+  def now(machine_id) do
+    case Bundle.current() do
+      %{hash: hash} -> Keel.Mothership.now(Kernels, machine_id, hash)
+      _ -> {:error, :no_bundle}
     end
   end
 end

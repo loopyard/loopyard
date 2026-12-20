@@ -19,23 +19,10 @@ defmodule Loopyard.Application do
         serve(opts, argv != nil)
 
       {:runner, args} ->
-        # The runner's Loopyard tools are this same file (`runner mcp`).
-        if exe = CLI.exe(),
-          do: Application.put_env(:loopyard_runner, :program, {exe, ["runner"], %{}})
-
-        # Started beside the application rather than inside its start: a
-        # machine asking to join waits for an owner, as long as an hour.
-        spawn(fn ->
-          Process.group_leader(self(), Process.whereis(:user))
-          :io.setopts(:standard_io, encoding: :unicode)
-
-          case LoopyardRunner.CLI.start(args, removed: &removed/1, exe: CLI.exe()) do
-            :ok -> :ok
-            {:error, text} -> quit(LoopyardRunner.CLI.failed(args, text))
-            {:gone, text} -> gone(text)
-          end
-        end)
-
+        # From a checkout, or a program run without its kernel: the runner
+        # in this program. The packed program starts `runner start` as a
+        # kernel (`rel/launcher.sh`, `LoopyardKernel`).
+        LoopyardRunner.Program.start(args, CLI.exe())
         Supervisor.start_link([], strategy: :one_for_one)
 
       {:runner_install, args} ->
@@ -804,35 +791,7 @@ defmodule Loopyard.Application do
     IO.puts(text)
   end
 
-  defp quit(text) do
-    IO.puts(:stderr, text)
-    System.halt(1)
-  end
-
-  # A runner turned away, or whose request ran out, or with no key to run
-  # as: it says so and stops. One that launchd keeps going takes itself off
-  # first, or launchd would start it again, and it would ask nobody about
-  # nothing. One started by hand beside a login item says how to stop that.
-  defp gone(text, status \\ 1) do
-    launchd? = System.get_env("XPC_SERVICE_NAME") == Login.label(:runner)
-
-    text =
-      if !launchd? and Login.installed?(:runner),
-        do:
-          text <>
-            "\nIt is also set to start at login. To stop that: " <>
-            "#{CLI.exe() || "loopyard"} runner uninstall",
-        else: text
-
-    # Said first: taking itself off launchd stops this process.
-    if status == 0, do: say(text), else: IO.puts(:stderr, text)
-    if launchd?, do: Login.uninstall(:runner)
-    System.halt(status)
-  end
-
-  # An owner removed this machine while its runner ran: the runner forgets
-  # its key and stops for good, cleanly, and is not started again.
-  defp removed(server), do: gone(LoopyardRunner.CLI.removed(server), 0)
+  defp quit(text), do: LoopyardRunner.Program.quit(text)
 
   # Reached from anywhere through a relay: the one named here (`--relay`), or
   # the one the owner chose on the Remote access page.

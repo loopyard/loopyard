@@ -537,87 +537,17 @@ defmodule LoopyardWeb.MachinesLive do
 
   defp screen_capture(_facts), do: nil
 
-  @doc """
-  Taking this server's build, as the machine's runner says it (its
-  "update" fact, `LoopyardRunner.Upgrade`), in words for its page: `%{line,
-  tone, action, confirm}`, or nil when there is nothing to say. Calm while
-  it goes; the warning tone only when it failed and went back.
-  """
-  def build_update(%{"state" => state, "build" => build}, _name)
-      when state in ["asked", "switching", "trying"],
-      do: %{line: "Updating to #{build}", tone: nil, action: nil, confirm: nil}
-
-  def build_update(%{"state" => "taking", "build" => build} = u, _name) do
-    done =
-      with done when is_integer(done) <- u["done"],
-           size when is_integer(size) and size > 0 <- u["size"],
-           do: " (#{min(div(done * 100, size), 100)}%)",
-           else: (_ -> "")
-
-    %{line: "Updating to #{build}#{done}", tone: nil, action: nil, confirm: nil}
-  end
-
-  def build_update(%{"state" => "waiting", "agents" => n}, name) when is_integer(n) and n > 0 do
-    agents = if n == 1, do: "1 agent", else: "#{n} agents"
-
-    %{
-      line: "Update ready, waiting for #{agents}",
-      tone: nil,
-      action: {"now", "Update now"},
-      confirm:
-        if(n == 1,
-          do:
-            "Update now? The agent running on #{name} will be stopped. It keeps its " <>
-              "conversation and starts again with its next message.",
-          else:
-            "Update now? The #{agents} running on #{name} will be stopped. Each keeps its " <>
-              "conversation and starts again with its next message."
-        )
-    }
-  end
-
-  def build_update(%{"state" => "ready"}, name),
-    do: %{
-      line: "Update ready. #{name} takes it the next time its runner is started.",
-      tone: nil,
-      action: nil,
-      confirm: nil
-    }
-
-  def build_update(%{"state" => "failed"} = u, _name) do
-    back = if u["went_back"] == true, do: "went back to", else: "still on"
-    reason = if is_binary(u["reason"]), do: ": " <> u["reason"], else: ""
-
-    %{
-      line: "Update failed, #{back} #{u["from"] || "the build before"}#{reason}",
-      tone: :warn,
-      action: {"retry", "Try again"},
-      confirm: nil
-    }
-  end
-
-  def build_update(_update, _name), do: nil
-
-  attr :id, :string, required: true
-  attr :words, :map, required: true, doc: "`build_update/2`'s"
-  attr :owner?, :boolean, required: true
-
-  defp build_update(assigns) do
-    ~H"""
-    <div id="machine-update" class="max-w-2xl space-y-near px-mid pt-major">
-      <p id="machine-update-line" class={["text-body", tone_class(@words.tone)]}>{@words.line}</p>
-      <.button
-        :if={@owner? and @words.action}
-        id="machine-update-action"
-        phx-click="update"
-        phx-value-id={@id}
-        phx-value-how={elem(@words.action, 0)}
-        data-confirm={@words.confirm}
-      >
-        {elem(@words.action, 1)}
-      </.button>
-    </div>
-    """
+  # A machine's software in one line (`LoopyardWeb.SoftwareLine`): its
+  # program being replaced, as its runner says while attached, or its
+  # kernel's bundle; nil when there is neither.
+  defp software(m, kernels, bundle) do
+    LoopyardWeb.SoftwareLine.words(
+      kernels[m.machine.id],
+      if(m.attached, do: m.facts["update"]),
+      bundle,
+      Flow.name(),
+      m.machine.name
+    )
   end
 
   # Start at login, as the machine said it (`LoopyardRunner.Login.report/2`,
@@ -938,11 +868,6 @@ defmodule LoopyardWeb.MachinesLive do
       <:sub :if={@m && key_words(@m.machine)}>
         <.note id="machine-key" class="pt-minor" small quiet>{key_words(@m.machine)}</.note>
       </:sub>
-      <:sub :if={@m && @kernels[@m.machine.id]}>
-        <.note id="machine-kernel" class="pt-minor" small quiet>
-          <LoopyardWeb.KernelLine.line kernel={@kernels[@m.machine.id]} bundle={@bundle} />
-        </.note>
-      </:sub>
       <p :if={!@m} class="px-mid text-body">There is no such machine.</p>
       <div :if={@m && !@m.attached} class="max-w-2xl space-y-near px-mid">
         <p :if={@m.outdated} class="text-body">
@@ -974,10 +899,10 @@ defmodule LoopyardWeb.MachinesLive do
         processes={@use.processes}
       />
 
-      <.build_update
-        :if={@m && @m.attached && build_update(@m.facts["update"], @m.machine.name)}
+      <LoopyardWeb.SoftwareLine.block
+        :if={@m && software(@m, @kernels, @bundle)}
         id={@m.machine.id}
-        words={build_update(@m.facts["update"], @m.machine.name)}
+        words={software(@m, @kernels, @bundle)}
         owner?={@owner?}
       />
 
@@ -1401,8 +1326,7 @@ defmodule LoopyardWeb.MachinesLive do
           m={m}
           use={Fleet.machine(@fleet, m)}
           ports={Enum.count(@ports, &(&1.machine_id == m.machine.id))}
-          kernel={@kernels[m.machine.id]}
-          bundle={@bundle}
+          software={software(m, @kernels, @bundle)}
         />
       </.listing>
       <.note :if={!@owner?} id="machines-owner-only" class="px-mid pt-major" small quiet>
@@ -1424,8 +1348,7 @@ defmodule LoopyardWeb.MachinesLive do
   attr :m, :map, required: true, doc: "a machine, as `Loopyard.Fleet.snapshot/0` gives it"
   attr :use, :map, required: true, doc: "`Loopyard.Fleet.machine/2`"
   attr :ports, :integer, required: true, doc: "how many ports its agents have open"
-  attr :kernel, :map, default: nil, doc: "its kernel, when it has one (`Loopyard.Kernels`)"
-  attr :bundle, :map, default: nil, doc: "this server's bundle, to name it"
+  attr :software, :map, default: nil, doc: "`LoopyardWeb.SoftwareLine.words/5`, or nil"
 
   # A machine in the list of them: whether its runner is attached, how many
   # agents are on it and what they are at (a count, never one mark each: a
@@ -1473,9 +1396,9 @@ defmodule LoopyardWeb.MachinesLive do
           class="max-md:hidden"
         >{" · " <> machine_kind(@m.facts)}</span>
       </:sub>
-      <:aside :if={@kernel}>
-        <span id={"machine-kernel-" <> @m.machine.id}>
-          <LoopyardWeb.KernelLine.line kernel={@kernel} bundle={@bundle} />
+      <:aside :if={@software}>
+        <span id={"machine-software-" <> @m.machine.id}>
+          <LoopyardWeb.SoftwareLine.line words={@software} />
         </span>
       </:aside>
       <:cell label="Agents">

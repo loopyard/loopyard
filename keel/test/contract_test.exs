@@ -1,10 +1,10 @@
-defmodule LoopyardKernel.ContractTest do
-  # Every field the kernel contract carries is bounded, and a message no
-  # clause takes is not understood and dropped, on the kernel's side as on
-  # the server's (`Loopyard.KernelLinkTest`).
+defmodule Keel.ContractTest do
+  # Every field the contract carries is bounded, and a message no clause
+  # takes is not understood and dropped, on the kernel's side as on the
+  # mothership's (`Keel.MothershipTest`).
   use ExUnit.Case, async: true
 
-  alias LoopyardKernel.Contract
+  alias Keel.Contract
 
   @hash String.duplicate("ab", 32)
 
@@ -17,7 +17,7 @@ defmodule LoopyardKernel.ContractTest do
   end
 
   test "what a kernel says it is: exactly its keys, each a short line" do
-    about = LoopyardKernel.about()
+    about = Keel.about(Keel.carried(:keel, [:keel]))
     assert Contract.about?(about)
     refute Contract.about?(Map.put(about, "extra", "x"))
     refute Contract.about?(Map.delete(about, "build"))
@@ -61,6 +61,7 @@ defmodule LoopyardKernel.ContractTest do
       {:fetching, @hash, 3, 12},
       {:verifying, @hash},
       {:loading, @hash},
+      {:waiting, @hash},
       {:trial, @hash},
       {:good, @hash},
       {:rolled_back, @hash, nil, "it did not start"},
@@ -85,19 +86,21 @@ defmodule LoopyardKernel.ContractTest do
     for event <- bad, do: refute(Contract.event?(event), inspect(event))
   end
 
-  test "the kernel's handler takes only what a server may say" do
-    peer = %{id: nil, hello: %{}, assigns: %{link: self()}, version: 1, pid: self()}
-    handler = LoopyardKernel.Link.Handler
+  test "the kernel's handler takes only what a mothership may say" do
+    peer = %{id: nil, hello: %{}, assigns: %{node: self()}, version: 1, pid: self()}
+    handler = Keel.Node.Handler
+    Code.ensure_loaded!(handler)
 
     assert {:ok, _} = Tether.Handler.run(handler, :handle_cast, {:good, @hash}, peer)
     assert_received {:good, @hash}
+    assert {:ok, _} = Tether.Handler.run(handler, :handle_cast, {:now, @hash}, peer)
+    assert_received {:now, @hash}
     assert {:ok, _} = Tether.Handler.run(handler, :handle_cast, :ask_again, peer)
     assert_received :ask_again
 
     for message <- [{:good, "short"}, {:run, %{}}, {:retry, @hash}, :stop, {:good, @hash, 1}],
         do: assert(Tether.Handler.run(handler, :handle_cast, message, peer) == :not_understood)
 
-    # It answers no call at all.
     assert Tether.Handler.run(handler, :handle_call, :ping, peer) == :not_understood
 
     # A hash of the right length that is not hex is taken by the clause and dropped.

@@ -13,11 +13,12 @@ defmodule Loopyard.Builds do
   the build, its size and its SHA-256, worked out once per file (a 24 MB
   program takes a moment) and kept while the file is unchanged. A runner
   pulls it a part at a time by that hash (`part/2`), read from the file at
-  that place, so no more than a part is held here.
+  that place, so no more than a part is held here: the same parts, the
+  same reading and the same taking (`Keel.Transfer`) as a kernel's
+  bundles, one implementation for both.
   """
 
   @programs ~w(loopyard-macos-arm64 loopyard-macos-x86_64 loopyard-linux-arm64 loopyard-linux-x86_64)
-  @part LoopyardRunner.Upgrade.part_bytes()
 
   @doc "The kinds of program a server can hand out."
   def programs, do: @programs
@@ -111,16 +112,9 @@ defmodule Loopyard.Builds do
         end
       end)
 
-    with %{path: path, size: size} when n * @part < size <- offered,
-         {:ok, io} <- File.open(path, [:read, :binary, :raw]) do
-      try do
-        case :file.pread(io, n * @part, @part) do
-          {:ok, bytes} -> {:ok, bytes}
-          _ -> {:error, :unknown_build}
-        end
-      after
-        File.close(io)
-      end
+    with %{path: path, size: size} <- offered,
+         {:ok, bytes} <- Keel.Transfer.part(path, size, n) do
+      {:ok, bytes}
     else
       _ -> {:error, :unknown_build}
     end

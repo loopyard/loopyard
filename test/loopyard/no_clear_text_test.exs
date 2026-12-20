@@ -6,7 +6,7 @@ defmodule Loopyard.NoClearTextTest do
   use ExUnit.Case, async: true
 
   @root Path.expand("../..", __DIR__)
-  @sources ["lib", "runner/lib", "kernel/lib", "packages/relay/lib"]
+  @sources ["lib", "runner/lib", "kernel/lib", "keel/lib", "packages/relay/lib"]
 
   @listens ~r/Tether\.Listener\.start_link|Tether\.connect\(|:gen_tcp\.listen|:ssl\.listen|Bandit\.start_link|\{Bandit,|ThousandIsland\.start_link|transport: :\w+/
 
@@ -19,9 +19,13 @@ defmodule Loopyard.NoClearTextTest do
     "lib/loopyard/runner_link.ex" => 6,
     "runner/lib/loopyard_runner/link.ex" => 3,
     # The kernel link (`:tls`, TLS 1.3 only), its two listeners and the
-    # kernel's one dialer: KernelLinkSecurityTest reads their bytes.
+    # kernel's one way of dialling: KernelLinkSecurityTest reads their bytes.
+    # Keel dials and listens only as its host says (its docs' examples
+    # say `:tls`); the host here is Loopyard, above.
     "lib/loopyard/kernel_link.ex" => 4,
-    "kernel/lib/loopyard_kernel/link.ex" => 2,
+    "kernel/lib/loopyard_kernel.ex" => 1,
+    "keel/lib/keel/node.ex" => 2,
+    "keel/lib/keel/mothership.ex" => 2,
     # Forwarded ports: on a network address the door speaks only TLS
     # (Loopyard.PortsTest, "from another address the door speaks TLS");
     # plain http only from this machine. The other listen is loopback.
@@ -69,7 +73,7 @@ defmodule Loopyard.NoClearTextTest do
 
   test "the kernel link is TLS, and nothing else" do
     server = File.read!(Path.join(@root, "lib/loopyard/kernel_link.ex"))
-    kernel = File.read!(Path.join(@root, "kernel/lib/loopyard_kernel/link.ex"))
+    kernel = File.read!(Path.join(@root, "kernel/lib/loopyard_kernel.ex"))
     assert length(Regex.scan(~r/transport: :\w+/, server)) == 2
     assert length(Regex.scan(~r/transport: :tls/, server)) == 2
     assert length(Regex.scan(~r/transport: :\w+/, kernel)) == 1

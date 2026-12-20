@@ -1,11 +1,11 @@
 defmodule LoopyardKernel.MixProject do
   use Mix.Project
 
-  # The part of Loopyard a machine keeps and never takes from the server:
-  # its key, the server's pin, the bundles on disk, and one Tether link
-  # that is told which bundle to run (`LoopyardKernel`). The runner is
-  # built on it (`runner/`), and the server on the runner, so the one
-  # contract both ends speak (`LoopyardKernel.Contract`) is one file.
+  # Loopyard's kernel: what a machine keeps and never takes from the
+  # server. The generic part (fetching, checking, loading and going back
+  # from bundles, and the contract) is `keel/`; this is Loopyard's choices
+  # on top of it: the machine's key and the server's pin, where its files
+  # are, the command line it is started with, and the kernel link's name.
   def project do
     [
       app: :loopyard_kernel,
@@ -35,6 +35,7 @@ defmodule LoopyardKernel.MixProject do
 
   defp deps do
     [
+      {:keel, path: "../keel"},
       {:tether,
        git: "https://github.com/loopyard/tether.git",
        ref: "e2d0415aaa3ebb0981edf1d727c53924c42ffde7"}

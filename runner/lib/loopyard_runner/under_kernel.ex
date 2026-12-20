@@ -1,66 +1,48 @@
 defmodule LoopyardRunner.UnderKernel do
   @moduledoc """
-  The runner as a bundle the kernel runs (`LoopyardKernel.Loader`): the
-  kernel starts `:loopyard_runner` and calls `enter/1` with what it knows,
-  and the runner links to the server as it does when started by hand.
+  The runner as the bundle a machine's kernel runs (`LoopyardKernel`, on
+  generic `Keel`): the entry the bundle's manifest names.
 
-  It opens its own link, `loopyard.wire` (`Loopyard.Wire`), a second
-  Tether connection from the same VM with the same key: each protocol is
-  its own listener and its own connection in Tether's model, and the
-  server knows both as this machine by the key. Whether the runner
-  reached the server is the kernel's health check: the server tells the
-  kernel `good` once the runner it runs has said hello on the machine link
-  with this bundle among its facts (`facts/0`, `Loopyard.KernelLink`).
-
-  What only the runner needs is in its own file beside the kernel's,
-  `runner.json`: `{"paths": [...]}`, the folders agents may be started in
-  (`--path` when started by hand).
+    * `enter/1`: the kernel started the runner (`loopyard runner start …`):
+      it becomes a runner exactly as when the full program starts it
+      (`LoopyardRunner.Program.start/2`), from the same command line, and
+      opens its own `loopyard.wire` link, a second Tether connection from
+      the same VM with the same key. Whether it reached the server is the
+      kernel's health check: the server calls the bundle good once the
+      runner it runs has said hello on the machine link with this bundle
+      among its facts (`facts/0`, `Loopyard.KernelLink`).
+    * `run/1`: a one-shot command started by an agent or by the runner
+      (`runner acp`, `runner mcp`, `runner install-agent`), run from the
+      same bundle the kernel runs (`Keel.Local`).
+    * `idle?/0`: whether the kernel may switch to another bundle now,
+      which stops this runner and every process it runs: only when none
+      runs. Until then it waits, or an owner presses Update now.
   """
 
-  require Logger
-
-  @doc "Link to the server as the machine the kernel is: `:ok` or `{:error, text}`."
-  def enter(%{home: home, key: key, pin: pin, machine: machine, server: server} = context) do
-    Application.put_env(:loopyard_runner, :state_dir, home)
-
-    with {:ok, paths} <- paths(home) do
-      Logger.info("runner: started by the kernel, bundle #{binary_part(context.bundle, 0, 12)}")
-      Application.put_env(:loopyard_runner, :roots, paths)
-      LoopyardRunner.CLI.quiet_dials()
-      {host, _port} = context.link || context.relay
-
-      LoopyardRunner.attach(
-        url: "https://" <> host,
-        pin: pin,
-        key: key,
-        link: context.link,
-        relay: context.relay || LoopyardRunner.RelayAt.kept(),
-        machine: machine,
-        server: server,
-        gone: &removed/1
-      )
-    end
+  @doc "Start the runner the kernel runs: `:ok`."
+  def enter(%{args: args}) do
+    LoopyardRunner.Program.start(args, System.get_env("LOOPYARD_EXE"))
   end
 
-  @doc "What the runner adds to its facts when a kernel runs it: the bundle."
+  @doc "A one-shot command: its exit status."
+  def run(args), do: LoopyardRunner.Program.run(args)
+
+  @doc "Whether no process runs here."
+  def idle?, do: LoopyardRunner.Procs.running() == 0
+
+  @doc """
+  What the runner adds to its facts when a kernel runs it: the bundle,
+  and what the kernel is (its build, OTP, ERTS, Elixir), so the server
+  can tell whether this machine's program needs replacing
+  (`Loopyard.Machines`) or only its bundle (`Loopyard.KernelLink`).
+  """
   def facts do
-    case LoopyardKernel.running() do
-      nil -> %{}
-      hash -> %{"kernel" => %{"bundle" => hash}}
+    case {Keel.running(), Keel.Node.about()} do
+      {hash, %{} = about} when is_binary(hash) ->
+        %{"kernel" => Map.put(Map.take(about, ~w(build otp erts elixir)), "bundle", hash)}
+
+      _ ->
+        %{}
     end
   end
-
-  defp paths(home) do
-    with {:ok, text} <- File.read(Path.join(home, "runner.json")),
-         {:ok, %{"paths" => [_ | _] = paths}} <- JSON.decode(text),
-         true <- Enum.all?(paths, &(is_binary(&1) and Path.type(&1) == :absolute)) do
-      {:ok, paths}
-    else
-      _ -> {:error, "#{home}/runner.json does not say which folders agents may use"}
-    end
-  end
-
-  # An owner removed this machine. Its kernel is turned away too, by the
-  # same key: the runner says so and goes on running nothing new.
-  defp removed(server), do: Logger.warning("runner: " <> LoopyardRunner.CLI.removed(server))
 end

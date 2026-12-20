@@ -2,12 +2,12 @@ defmodule Loopyard.KernelLinkTest do
   # The kernel link: the server's real listener (`Loopyard.KernelLink`) and
   # a machine's kernel reduced to its link (`Loopyard.FakeKernel`), known
   # by the joined machine's own key. The kernel's own side, with a real
-  # store and loader, is `kernel/test`; the real kernel against this
+  # store and loader, is `keel/test`; the real kernel against this
   # listener is in `Loopyard.KernelLinkSecurityTest`.
   use Loopyard.Case, async: false
 
   alias Loopyard.{Bundle, FakeKernel, KernelLink, Kernels, ServerKey, Settings}
-  alias LoopyardKernel.Contract
+  alias Keel.Contract
 
   @day 86_400_000
 
@@ -21,8 +21,7 @@ defmodule Loopyard.KernelLinkTest do
     Bundle.cut(lib, file,
       name: "test build",
       apps: [:castore, :hpax, :mint],
-      start: [],
-      enter: nil
+      start: []
     )
 
     on_exit(fn -> File.rm_rf!(dir) end)
@@ -58,11 +57,11 @@ defmodule Loopyard.KernelLinkTest do
     assert Contract.offer?(offer)
     assert offer["name"] == "test build"
     assert offer["parts"] > 1
-    assert offer["needs"]["build"] == LoopyardKernel.build()
+    assert offer["needs"]["build"] == LoopyardKernel.about()["build"]
 
     bytes = FakeKernel.fetch(peer, offer)
     assert byte_size(bytes) == offer["size"]
-    assert LoopyardKernel.Store.sha(bytes) == offer["hash"]
+    assert Keel.Transfer.sha(bytes) == offer["hash"]
 
     eventually(fn ->
       match?(
@@ -205,7 +204,11 @@ defmodule Loopyard.KernelLinkTest do
     end
 
     defp relayed(ctx),
-      do: kernel(ctx, at: ctx.relay, socket: [alpn_advertised_protocols: [Contract.protocol()]])
+      do:
+        kernel(ctx,
+          at: ctx.relay,
+          socket: [alpn_advertised_protocols: [LoopyardKernel.protocol()]]
+        )
 
     test "a kernel is served through the relay as directly", ctx do
       peer = relayed(ctx)
@@ -225,7 +228,7 @@ defmodule Loopyard.KernelLinkTest do
       refute Loopyard.Remote.Paid.machines?()
       peer = relayed(ctx)
       assert FakeKernel.up?(peer)
-      assert {:ok, {:refused, :needs_remote_access}} = FakeKernel.hello(peer)
+      assert {:ok, {:refused, "remote access is off"}} = FakeKernel.hello(peer)
       assert {:ok, :no_such_part} = Tether.call(peer, {:part, Bundle.current().hash, 0})
     end
   end

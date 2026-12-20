@@ -1,74 +1,157 @@
 defmodule LoopyardKernel do
   @moduledoc """
-  The kernel: what a machine keeps of Loopyard and never takes from the
-  server. It holds the machine's key and the server's pin
-  (`LoopyardKernel.MachineKey`, `Loopyard.Pin`), keeps the bundles it was
-  given on disk (`LoopyardKernel.Store`), runs one of them in this VM
-  (`LoopyardKernel.Loader`), and keeps one link to the server over Tether
-  that tells it which (`LoopyardKernel.Link`, speaking
-  `LoopyardKernel.Contract`).
+  Loopyard's kernel: what a machine keeps of Loopyard and never takes from
+  the server. Generic Keel (`keel/`) does the work: one link to the server
+  that says which bundle to run, the bundles on disk, loading one into
+  this VM and going back from a bad one. This module is Loopyard's choices
+  for it:
 
-  A bundle is the runner, cut from the same build as the server
-  (`Loopyard.Bundle`). The kernel is small and its conversation almost
-  never changes, so the server can change everything else on every
-  machine without anyone visiting it.
+    * **Who.** The machine's key (`LoopyardKernel.MachineKey`), shown in
+      the TLS handshake, and the server's pin (`Loopyard.Pin`), held inside
+      the handshake so a wrong server never sees the machine's
+      certificate. The server looks the key up among its machines.
+    * **Where.** The runner's own folder (`~/.loopyard-runner`, or
+      `--home`), so a machine that joined before the kernel keeps its key,
+      its pin and its relay; Keel's store is `kernel/` in it.
+    * **What it is told.** The same command line as the runner:
+      `loopyard runner start --url … --key … --link … --relay … --path …`,
+      as typed once and kept by the login service. The kernel reads only
+      where the server is and its key, and hands the whole line to the
+      runner it runs (`LoopyardRunner.UnderKernel`).
+    * **The ways.** The kernel link, one port above the machine link
+      (`beside/1`), and the relay by ALPN name `loopyard.kernel`. The
+      runner the server starts on its own machine (`--socket`) dials
+      nothing: it runs the bundle shipped in the program, which is the
+      server's own.
+    * **The first bundle.** The packed program carries its own build's
+      runner as a bundle (`seed/0`), so a fresh machine runs at once, with
+      the kernel link blocked or not.
 
   ## Its folder
 
-  The runner's own (`~/.loopyard-runner`), so a machine that joined before
-  the kernel keeps its key, its server's pin and its relay:
-
       machine.pem   this machine's key (`LoopyardKernel.MachineKey`)
       server-key    the server's pin, as the runner keeps it
-      relay         the server's address at the relay, kept current by it
-      kernel.json   {"link": "host:port", "server": name, "machine": name}
-      kernel/       the kernel's own: bundles, downloads, state.json
+      relay         the server's address at the relay, kept current
+      kernel/       Keel's store: bundles, downloads, state.json
   """
 
-  @doc "The folder the kernel works out of."
-  def home do
-    Application.get_env(:loopyard_kernel, :home) ||
-      Path.join(System.user_home() || System.tmp_dir!(), ".loopyard-runner")
+  @protocol "loopyard.kernel"
+  # So a command the kernel's VM starts (`runner acp`) runs its bundle.
+  @running_env "LOOPYARD_KERNEL_RUNS"
+  @exact [:keel, :loopyard_kernel, :tether]
+
+  @flags [
+    url: :string,
+    key: :string,
+    link: :string,
+    relay: :string,
+    home: :string,
+    socket: :string,
+    name: :string
+  ]
+
+  @doc "The Tether protocol, and the relay's ALPN name, of the kernel link."
+  def protocol, do: @protocol
+
+  @doc "The environment variable naming the bundle a kernel runs."
+  def running_env, do: @running_env
+
+  @doc "What this kernel carries (`Keel.carried/2`), worked out once."
+  def carried do
+    case :persistent_term.get({__MODULE__, :carried}, nil) do
+      nil ->
+        carried = Keel.carried(:loopyard_kernel, @exact)
+        :persistent_term.put({__MODULE__, :carried}, carried)
+        carried
+
+      carried ->
+        carried
+    end
   end
 
-  @doc "A path under the kernel's own folder (`home/kernel/...`)."
-  def path(parts), do: Path.join([home(), "kernel" | List.wrap(parts)])
+  @doc "The apps a kernel's build names by their modules."
+  def exact, do: @exact
+
+  @doc "What this kernel says it is (`Keel.about/1`)."
+  def about, do: Keel.about(carried())
+
+  @doc "The folder a kernel started with `args` works out of."
+  def home(args \\ []) do
+    {opts, _, _} = OptionParser.parse(args, switches: @flags)
+
+    cond do
+      opts[:home] -> Path.expand(opts[:home])
+      dir = Application.get_env(:loopyard_kernel, :home) -> dir
+      true -> Path.join(System.user_home() || System.tmp_dir!(), ".loopyard-runner")
+    end
+  end
+
+  @doc "Keel's store in `home`."
+  def store(home), do: Path.join(home, "kernel")
 
   @doc """
-  What `kernel.json` says, with the pin and the relay kept beside it:
-  `%{link:, relay:, pin:, server:, machine:}`. Addresses are `{host, port}`.
+  The bundle shipped in this program (`priv/runner.bundle`, cut by `mix
+  package` from the same release), or nil from a checkout.
   """
-  def settings do
-    kept =
-      with {:ok, text} <- File.read(Path.join(home(), "kernel.json")),
-           {:ok, map} when is_map(map) <- JSON.decode(text),
-           do: map,
-           else: (_ -> %{})
-
-    %{
-      link: address(kept["link"]),
-      relay: address(read("relay")),
-      pin:
-        with(
-          {:ok, pin} <- Loopyard.Pin.parse(read("server-key") || ""),
-          do: pin,
-          else: (_ -> nil)
-        ),
-      server: kept["server"] || "the server",
-      machine: kept["machine"] || hostname()
-    }
-  end
-
-  defp read(name) do
-    case File.read(Path.join(home(), name)) do
-      {:ok, text} -> String.trim(text)
+  def seed do
+    with dir when is_list(dir) <- :code.priv_dir(:loopyard_kernel),
+         file = Path.join(List.to_string(dir), "runner.bundle"),
+         true <- File.regular?(file) do
+      file
+    else
       _ -> nil
     end
   end
 
+  @doc """
+  What a kernel started with `args` reads of them and of its folder:
+  `%{home:, pin:, link:, relay:, local:, server:}`. Addresses are `{host,
+  port}`; `local` is whether it is the runner the server starts on its
+  own machine (`--socket`). Nothing is checked here that the runner does
+  not check again: what it cannot read, it leaves out.
+  """
+  def settings(args) do
+    {opts, _, _} = OptionParser.parse(args, switches: @flags)
+    home = home(args)
+
+    %{
+      home: home,
+      pin: pin(opts[:key]) || pin(read(home, "server-key")),
+      link: address(opts[:link]),
+      relay: address(opts[:relay]) || address(read(home, "relay")),
+      local: opts[:socket] != nil,
+      server: server(opts[:url])
+    }
+  end
+
+  defp pin(nil), do: nil
+
+  defp pin(text) do
+    case Loopyard.Pin.parse(text) do
+      {:ok, pin} -> pin
+      _ -> nil
+    end
+  end
+
+  defp server(url) do
+    case url && URI.parse(url) do
+      %URI{host: host} when is_binary(host) and host != "" -> host
+      _ -> "the server"
+    end
+  end
+
+  defp read(home, name) do
+    path = Path.join(home, name)
+
+    with {:ok, %File.Stat{type: :regular, size: size}} when size < 4_096 <- File.lstat(path),
+         {:ok, text} <- File.read(path),
+         do: String.trim(text),
+         else: (_ -> nil)
+  end
+
   @doc "`\"host:port\"` (or `\"[v6]:port\"`) as `{host, port}`, or nil."
   def address(text) when is_binary(text) do
-    with [_, host, port] <- Regex.run(~r/^\[?([^\[\]]+?)\]?:(\d{1,5})$/, String.trim(text)),
+    with [_, host, port] <- Regex.run(~r/^\[?([^\[\]\s]+?)\]?:(\d{1,5})$/, String.trim(text)),
          {port, ""} when port in 1..65_535 <- Integer.parse(port),
          do: {host, port},
          else: (_ -> nil)
@@ -78,99 +161,64 @@ defmodule LoopyardKernel do
 
   @doc """
   The kernel link of a server whose machine link is at `{host, port}`: one
-  port above it, as the machine link is two above the web port, so a
-  server stays one number to remember (`Loopyard.KernelLink`).
+  port above it (`Loopyard.KernelLink.port/1`).
   """
   def beside({host, port}), do: {host, port + 1}
 
-  @doc """
-  What this kernel is, for its hello and for a bundle's `needs`: its
-  `build` (a digest of the code it carries that a bundle is compiled
-  against), the runtime, and the machine. Every value a short string.
-  """
-  def about do
-    {family, name} = :os.type()
+  @doc "The options `Keel.Node` is started with for `args`."
+  def node_options(args) do
+    set = settings(args)
 
-    %{
-      "build" => build(),
-      "otp" => List.to_string(:erlang.system_info(:otp_release)),
-      "erts" => List.to_string(:erlang.system_info(:version)),
-      "elixir" => System.version(),
-      "arch" => List.to_string(:erlang.system_info(:system_architecture)) |> String.slice(0, 64),
-      "os" => "#{family}/#{name}"
-    }
+    [
+      store: store(set.home),
+      protocol: @protocol,
+      carried: carried(),
+      seed: seed(),
+      running_env: @running_env,
+      log: "kernel",
+      peer: set.server,
+      ways: fn node -> ways(set, node) end,
+      # The runner reads its key, its pin and the rest itself, as when it
+      # is started by hand: the entry is given the command line and
+      # nothing it must keep.
+      context: fn _hash -> %{args: args, home: set.home} end
+    ]
   end
 
   @doc """
-  The applications a bundle is compiled against, whose code must be
-  exactly the kernel's. The kernel carries its own application and every
-  one it needs, and a bundle carries none of them (`Loopyard.Bundle`); of
-  those, these are the Elixir ones, whose protocol
-  implementations a bundle's consolidated protocols list and whose
-  functions the runner calls. Not telemetry: an Erlang library's logger
-  calls hold the path it was compiled at, so the same source built in two
-  folders has two MD5s (found 2026-12-20); it has no protocols, and the
-  runner does not call it.
+  The ways to the server, direct first: none for the runner on the
+  server's own machine, or without a pin to hold the server to.
   """
-  def built_against, do: [:loopyard_kernel, :tether]
+  def ways(%{local: true}, _node), do: []
+  def ways(%{pin: nil}, _node), do: []
 
-  @doc """
-  The kernel's build: the first 16 hex digits of a SHA-256 over the MD5 of
-  every module of `built_against/0`, in order. Exact, and the same for the
-  same source on the same compiler wherever it was built (Tether's were
-  identical across two builds), so it needs no bookkeeping of versions.
-  `Loopyard.Bundle` computes it from the beams.
-  """
-  def build do
-    built_against()
-    |> Enum.flat_map(fn app ->
-      {:ok, mods} = :application.get_key(app, :modules)
-      Enum.map(mods, &{&1, &1.module_info(:md5)})
-    end)
-    |> fingerprint()
+  def ways(set, node) do
+    direct = if set.link, do: [direct: dial(set, beside(set.link), node, [])], else: []
+
+    relayed =
+      if set.relay,
+        do: [relayed: dial(set, set.relay, node, alpn_advertised_protocols: [@protocol])],
+        else: []
+
+    direct ++ relayed
   end
 
-  @doc false
-  def fingerprint(pairs) do
-    pairs
-    |> Enum.sort()
-    |> Enum.map(&elem(&1, 1))
-    |> then(&:crypto.hash(:sha256, &1))
-    |> Base.encode16(case: :lower)
-    |> binary_part(0, 16)
-  end
-
-  @doc """
-  Why this kernel cannot run a bundle that `needs` this, or nil when it
-  can: the contract, OTP, Elixir and the kernel's build must be the ones
-  it was cut against (its consolidated protocols are exact only then).
-  """
-  def cannot_run(needs) when is_map(needs) do
-    here = Map.put(about(), "contract", hd(LoopyardKernel.Contract.versions()))
-
-    Enum.find_value(~w(contract otp elixir build), fn key ->
-      if needs[key] != here[key], do: unlike(key, needs[key], here[key])
-    end)
-  end
-
-  defp unlike("build", need, have),
-    do: "it was cut for another kernel (#{need}), and this one is #{have}"
-
-  defp unlike("contract", need, have),
-    do: "it speaks kernel contract #{need}, and this kernel speaks #{have}"
-
-  defp unlike(key, need, have),
-    do:
-      "it was built for #{if key == "otp", do: "OTP", else: "Elixir"} #{need}, and this machine has #{have}"
-
-  @doc "The bundle running now, or nil: what a bundle says it is."
-  def running, do: :persistent_term.get({__MODULE__, :running}, nil)
-
-  @doc false
-  def put_running(hash), do: :persistent_term.put({__MODULE__, :running}, hash)
-
-  defp hostname do
-    {:ok, host} = :inet.gethostname()
-    to_string(host)
+  # TLS 1.3, this machine's key shown, the server held to its pin inside
+  # the handshake. The key goes into `socket:`: Keel says a failure to
+  # dial by its kind alone, never with these options.
+  defp dial(set, {host, port}, node, extra) do
+    [
+      transport: :tls,
+      host: host,
+      port: port,
+      anyone: true,
+      socket:
+        [
+          certs_keys:
+            LoopyardKernel.MachineKey.certs_keys(LoopyardKernel.MachineKey.ensure(set.home))
+        ] ++
+          Loopyard.Pin.held_to(set.pin, fn -> Keel.Node.not_the_mothership(node) end) ++ extra,
+      backoff_ms: {500, 5_000}
+    ]
   end
 end

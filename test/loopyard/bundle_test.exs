@@ -5,7 +5,7 @@ defmodule Loopyard.BundleTest do
   use ExUnit.Case, async: false
 
   alias Loopyard.Bundle
-  alias LoopyardKernel.{Contract, Store}
+  alias Keel.Contract
 
   @moduletag :tmp_dir
 
@@ -27,7 +27,7 @@ defmodule Loopyard.BundleTest do
     two = Bundle.cut(&lib/1, Path.join(dir, "two.bundle"), name: "test")
     assert one.hash == two.hash
     assert File.read!(Path.join(dir, "one.bundle")) == File.read!(Path.join(dir, "two.bundle"))
-    assert Store.sha_file(Path.join(dir, "one.bundle")) == one.hash
+    assert Keel.Transfer.sha_file(Path.join(dir, "one.bundle")) == one.hash
   end
 
   test "the runner and what it needs, less what the kernel carries", %{tmp_dir: dir} do
@@ -37,7 +37,7 @@ defmodule Loopyard.BundleTest do
 
     assert "loopyard_runner" in m["apps"]
 
-    for app <- ~w(loopyard_kernel tether telemetry elixir kernel stdlib),
+    for app <- ~w(loopyard_kernel keel tether telemetry elixir kernel stdlib),
         do: refute(app in m["apps"])
 
     assert m["start"] == ["loopyard_runner"]
@@ -48,8 +48,8 @@ defmodule Loopyard.BundleTest do
     # Cut for this kernel: the build read off the beams on disk is the one
     # the loaded kernel says it is (the MD5 a module was loaded with is the
     # one `:beam_lib` reads from its file).
-    assert m["needs"]["build"] == LoopyardKernel.build()
-    assert LoopyardKernel.cannot_run(m["needs"]) == nil
+    assert m["needs"]["build"] == LoopyardKernel.about()["build"]
+    assert Keel.cannot_run(m["needs"], LoopyardKernel.about()) == nil
 
     # Protocols consolidated over the kernel's code and the bundle's.
     assert "consolidated/Elixir.Inspect.beam" in Map.keys(m["files"])
