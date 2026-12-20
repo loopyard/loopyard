@@ -93,5 +93,20 @@ defmodule Loopyard.Agents.Log do
   end
 
   @doc "Append one entry."
-  def append(device, %{} = entry), do: IO.binwrite(device, [Jason.encode_to_iodata!(entry), ?\n])
+  def append(device, %{} = entry), do: IO.binwrite(device, [encode(entry), ?\n])
+
+  # The record is JSON and a program can print anything. An entry holding
+  # bytes that are not text is written with each such byte replaced, never
+  # refused: a refusal took the agent's server down, every time the line was
+  # sent again (2026-12-20).
+  defp encode(entry) do
+    Jason.encode_to_iodata!(entry)
+  rescue
+    Jason.EncodeError -> entry |> scrub() |> Jason.encode_to_iodata!()
+  end
+
+  defp scrub(text) when is_binary(text), do: String.replace_invalid(text)
+  defp scrub(%{} = map), do: Map.new(map, fn {k, v} -> {scrub(k), scrub(v)} end)
+  defp scrub(list) when is_list(list), do: Enum.map(list, &scrub/1)
+  defp scrub(other), do: other
 end

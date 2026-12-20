@@ -426,6 +426,71 @@ defmodule Loopyard.AgentsTest do
     assert Process.alive?(pid)
   end
 
+  test "a line the server cannot read is set aside, said so, and not sent again", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    %{proc: proc, seq: seq} = :sys.get_state(pid)
+
+    # A picture that cannot be kept: a file stands where its folder should.
+    dir = Loopyard.path(["agents", agent.id, "artifacts"])
+    File.rm_rf!(dir)
+    File.write!(dir, "not a folder")
+
+    picture =
+      ~s({"type":"user","message":{"content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}})
+
+    GenServer.cast(pid, {:runner, {:output, proc, seq + 1, picture}})
+    eventually(fn -> :sys.get_state(pid).seq == seq + 1 end, "the line taken")
+
+    # The same server, still up, past that line: nothing left to be sent again.
+    assert [{^pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+
+    assert Enum.any?(
+             items(agent.id, :note),
+             &(&1[:text] =~ "could not be read and was set aside")
+           )
+
+    # And the next line is read as usual.
+    File.rm!(dir)
+    :ok = Agents.send_message(agent.id, "again")
+    eventually(fn -> length(answers(agent.id, "echo:")) == 2 end, "the next answer")
+  end
+
+  test "a picture whose data is not text is passed over, not raised on" do
+    block = %{"type" => "image", "source" => %{"type" => "base64", "data" => 5}}
+    assert ^block = Artifacts.externalize("nobody", block)
+  end
+
+  test "a line from a Latin-1 process is given back as the text it meant" do
+    clean = &Loopyard.Agents.Line.clean/1
+
+    # "·" as the one byte 0xB7, and "×" as 0xD7: the characters, not "�".
+    assert clean.(<<"6.3 Astra ", 0xB7, " best 2", 0xD7>>) == "6.3 Astra · best 2×"
+    # What was already text is left alone beside it.
+    assert clean.(<<"é · ", 0xB7>>) == "é · ·"
+
+    # `\x{2019}` is how the old output said "’", and it is not JSON.
+    line = ~S({"text":"I\x{2019}m \x{1F680}"})
+    assert {:ok, %{"text" => "I’m 🚀"}} = line |> clean.() |> Jason.decode()
+    assert clean.(~S(\x{D800} \x{110000})) == ~S(\x{D800} \x{110000})
+  end
+
+  test "a line with stray bytes is written as text, not refused" do
+    path = Path.join(System.tmp_dir!(), "ly-log-#{System.unique_integer([:positive])}")
+    {:ok, io} = File.open(path, [:write, :binary])
+    entry = %{"m" => %{"content" => [<<"a", 0xB7, "b">>, %{"x" => <<0xD7>>}]}}
+    assert :ok = Loopyard.Agents.Log.append(io, entry)
+    File.close(io)
+
+    assert {:ok, %{"m" => %{"content" => ["a\uFFFDb", %{"x" => "\uFFFD"}]}}} =
+             path |> File.read!() |> Jason.decode()
+
+    File.rm!(path)
+  end
+
   test "the agent's server can die mid-turn and pick the same process back up", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "slow build")

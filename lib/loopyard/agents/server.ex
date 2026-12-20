@@ -44,6 +44,7 @@ defmodule Loopyard.Agents.Server do
     Uploads
   }
 
+  require Logger
   alias Loopyard.Agents.Log
   alias Loopyard.Inference.Reader
 
@@ -121,7 +122,7 @@ defmodule Loopyard.Agents.Server do
       repair: nil,
       delayed: nil,
       kind: AgentVersions.kind(Accounts.get(agent.account_id)),
-      models: Capabilities.models(reader.capabilities),
+      models: Reader.models(reader),
       model_now: model,
       # The effort Claude says is in force, once it has been asked.
       effort_now: reader.capabilities["effort"],
@@ -730,50 +731,24 @@ defmodule Loopyard.Agents.Server do
 
   def handle_cast({:runner, {:output, proc, seq, line}}, %{proc: proc} = state)
       when seq > state.seq do
-    # A program can print bytes that are not text (a file read in Latin-1).
-    # The record is JSON, which cannot hold them: left in, the server dies
-    # writing the line, comes back, is sent the same line again, and so on
-    # (2026-12-20: 44 restarts in 47 minutes, the page stalling each time).
-    line = if String.valid?(line), do: line, else: String.replace_invalid(line)
+    # A program can print bytes that are not text. The record is JSON, which
+    # cannot hold them (see `Loopyard.Agents.Line`).
+    line = Loopyard.Agents.Line.clean(line)
 
-    entry =
-      case Session.decode(state.kind, line) do
-        {:ok, %{} = message} ->
-          %{
-            "k" => "out",
-            "i" => state.agent.incarnation,
-            "s" => seq,
-            "m" => Artifacts.externalize(state.id, Session.incoming(message, proc))
-          }
-
-        _ ->
-          %{
-            "k" => "raw",
-            "i" => state.agent.incarnation,
-            "s" => seq,
-            "line" => String.slice(line, 0, 4_000)
-          }
+    # A line that cannot be taken must not be sent again and again: the
+    # runner holds every line until it is acknowledged, so a server that dies
+    # on one dies on it each time it comes back (2026-12-20: 44 restarts in
+    # 47 minutes, the page stalling at each). A bug in the reading is set
+    # aside, kept as the text it was and said so in the record, and the next
+    # line goes on. Only a bug: an exit (a server that did not answer) may
+    # pass by itself, so it still ends this process and the line comes again.
+    {state, entry} =
+      try do
+        take_output(state, proc, seq, line)
+      rescue
+        error ->
+          {set_aside(state, seq, line, error, __STACKTRACE__), nil}
       end
-
-    # Its first line is what says the process is up.
-    up? = state.phase == :starting
-    # Codex gives us the new session id on this very first line. Decide
-    # whether it needs the earlier conversation before recording that id.
-    fresh? = state.agent.session_id == nil
-    state = %{state | seq: seq, phase: if(up?, do: :ready, else: state.phase)}
-
-    # Partial text is shown as it arrives but not kept: the finished message
-    # that follows says the same thing in one line.
-    state =
-      case entry do
-        %{"m" => %{"type" => "stream_event"}} -> fold(state, entry)
-        _ -> record(state, entry)
-      end
-
-    state =
-      if up?,
-        do: state |> rebuild_prompt(fresh?) |> flush_queue() |> moved_and_started(),
-        else: state
 
     {:noreply,
      state |> schedule_ack() |> publish(match?(%{"m" => %{"subtype" => "init"}}, entry))}
@@ -1227,6 +1202,81 @@ defmodule Loopyard.Agents.Server do
     end)
   end
 
+  # --- a line from the process ---
+
+  defp take_output(state, proc, seq, line) do
+    entry =
+      case Session.decode(state.kind, line) do
+        {:ok, %{} = message} ->
+          %{
+            "k" => "out",
+            "i" => state.agent.incarnation,
+            "s" => seq,
+            "m" => Artifacts.externalize(state.id, Session.incoming(message, proc))
+          }
+
+        _ ->
+          raw_entry(state, seq, line)
+      end
+
+    # Its first line is what says the process is up.
+    up? = state.phase == :starting
+    # Codex gives us the new session id on this very first line. Decide
+    # whether it needs the earlier conversation before recording that id.
+    fresh? = state.agent.session_id == nil
+    state = %{state | seq: seq, phase: if(up?, do: :ready, else: state.phase)}
+
+    # Partial text is shown as it arrives but not kept: the finished message
+    # that follows says the same thing in one line.
+    state =
+      case entry do
+        %{"m" => %{"type" => "stream_event"}} -> fold(state, entry)
+        _ -> record(state, entry)
+      end
+
+    state =
+      if up?,
+        do: state |> rebuild_prompt(fresh?) |> flush_queue() |> moved_and_started(),
+        else: state
+
+    {state, entry}
+  end
+
+  defp raw_entry(state, seq, line) do
+    %{
+      "k" => "raw",
+      "i" => state.agent.incarnation,
+      "s" => seq,
+      "line" => String.slice(line, 0, 4_000)
+    }
+  end
+
+  # The line could not be read. Keep what it said as text, say that it was
+  # set aside, and go on from the next. The state is what it was before the
+  # line (a failed step leaves nothing half done), except that it is taken.
+  defp set_aside(state, seq, line, error, stacktrace) do
+    Logger.error(
+      "agent #{state.id}: line #{seq} set aside: " <>
+        Exception.format(:error, error, stacktrace)
+    )
+
+    state = %{state | seq: seq}
+
+    try do
+      state
+      |> record(raw_entry(state, seq, line))
+      |> record(
+        note("error", %{
+          "text" => "A line from the agent could not be read and was set aside.",
+          "detail" => Exception.message(error) |> String.slice(0, 300)
+        })
+      )
+    rescue
+      # Even the record refused it: the line is still taken, or it comes again.
+      _ -> state
+    end
+  end
+
   # --- the record ---
 
   # Write an entry to the record, then act on what it means.
@@ -1248,7 +1298,7 @@ defmodule Loopyard.Agents.Server do
 
         %{
           state
-          | models: Capabilities.models(reader.capabilities),
+          | models: Reader.models(reader),
             effort_now: reader.capabilities["effort"]
         }
       else
