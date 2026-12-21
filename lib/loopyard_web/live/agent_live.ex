@@ -1079,8 +1079,6 @@ defmodule LoopyardWeb.AgentLive do
     >
       <% machine = Loopyard.Machines.get(@agent.machine_id) %>
       <% account = account(@accounts, @agent.account_id) %>
-      <% can_control =
-        @status.online and @status.phase in [:ready, :working] and is_nil(@status.moving) %>
       <section
         id="agent-controls"
         class="mx-minor border-b border-black/10 py-mid dark:border-white/10"
@@ -1110,35 +1108,13 @@ defmodule LoopyardWeb.AgentLive do
             " · "
           )}
         </p>
-        <div class="mt-mid grid grid-cols-2 gap-near sm:flex sm:flex-wrap sm:items-center">
-          <.button
-            :for={
-              {action, label, confirm} <- [
-                {"restart", "Restart agent",
-                 "Restart #{@agent.name}? This ends active work and reopens the same conversation without sending a message."},
-                {"stop", "Stop process",
-                 "Stop #{@agent.name}? Active work ends. Your next message starts a new process."}
-              ]
-            }
-            id={"agent-" <> action}
-            disabled={!can_control}
-            phx-click="process"
-            phx-value-action={action}
-            phx-value-proc={Agents.proc_id(@agent)}
-            data-confirm={confirm}
-          >{label}</.button>
-          <.link navigate={~p"/agents/#{@id}/process"} data-shell="push" class={button_class(:quiet)}>Activity</.link>
-          <.link
-            navigate={~p"/agents/#{@id}/files"}
-            data-shell="push"
-            title={files_word(@id)}
-            class={button_class(:quiet)}
-          >Files</.link>
-        </div>
-        <LoopyardWeb.SessionDiagnostics.diagnostics session={@inference} />
-        <p :if={@status.phase == :idle} class={["mt-near text-meta", quiet_class()]}>
-          The next message starts a new process.
-        </p>
+        <.process_controls
+          id={@id}
+          agent={@agent}
+          status={@status}
+          inference={@inference}
+          class="mt-mid"
+        />
       </section>
       <.about
         at="panel"
@@ -1173,6 +1149,7 @@ defmodule LoopyardWeb.AgentLive do
         at="side"
         view={@view}
         naming_group={@naming_group}
+        inference={@inference}
         pane
         socket={@socket}
         id={@id}
@@ -1340,6 +1317,7 @@ defmodule LoopyardWeb.AgentLive do
           at="side"
           view={@view}
           naming_group={@naming_group}
+          inference={@inference}
           socket={@socket}
           id={@id}
           agent={@agent}
@@ -2156,6 +2134,8 @@ defmodule LoopyardWeb.AgentLive do
   attr :open, :boolean, default: false
   attr :naming_group, :boolean, default: false, doc: "a box for a new group in the menu's place"
 
+  attr :inference, :any, default: nil, doc: "the session, for its diagnostics"
+
   attr :view, :string,
     default: "both",
     doc: "the right column's view: activity, inference, agent; both is the first two"
@@ -2226,8 +2206,8 @@ defmodule LoopyardWeb.AgentLive do
         </:action>
       </.column_head>
       <%!-- Live machine usage belongs in the inspector. --%>
-      {@socket && @at != "panel" && @view in ~w(both activity) &&
-        live_render(@socket, LoopyardWeb.AgentVitalsLive,
+      <div :if={@socket && @at != "panel" && @view in ~w(both activity)} class="contents">
+        {live_render(@socket, LoopyardWeb.AgentVitalsLive,
           id: "agent-vitals-" <> @id,
           session: %{
             "id" => @id,
@@ -2236,6 +2216,7 @@ defmodule LoopyardWeb.AgentLive do
           },
           container: {:div, class: "empty:hidden"}
         )}
+      </div>
       <%!-- What it draws on: the account, named on the group's line, opens
       every account, where the agent is moved. Beside the conversation on a
       wide screen; in the panel only where there is no right column. --%>
@@ -2369,9 +2350,16 @@ defmodule LoopyardWeb.AgentLive do
           if @at == "panel",
             do:
               "grid min-w-0 items-start gap-major pt-major md:grid-cols-2 md:gap-apart xl:grid-cols-3",
-            else: "flex min-w-0 flex-col gap-major pt-mid"
+            else: "flex min-w-0 flex-col gap-major px-mid pt-mid"
         }
       >
+        <.process_controls
+          :if={@at != "panel"}
+          id={@id}
+          agent={@agent}
+          status={@status}
+          inference={@inference}
+        />
         <%!-- Columns that stack on their own, so a long one (Inference)
         leaves no hole beside a short one: two from a tablet's width, three
         on a wide window. A phone has one, in the order that matters there
@@ -2838,6 +2826,55 @@ defmodule LoopyardWeb.AgentLive do
         spent={@spent}
       />
     </.panel_popover>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :agent, :map, required: true
+  attr :status, :map, required: true
+  attr :inference, :any, default: nil
+  attr :class, :any, default: nil
+
+  # Its process, by hand: restart it, stop it, or look at what it did and
+  # what it has; in the settings and in the column's Agent view.
+  defp process_controls(assigns) do
+    assigns =
+      assign(assigns,
+        can_control:
+          assigns.status.online and assigns.status.phase in [:ready, :working] and
+            is_nil(assigns.status.moving)
+      )
+
+    ~H"""
+    <div class={["grid grid-cols-2 gap-near sm:flex sm:flex-wrap sm:items-center", @class]}>
+      <.button
+        :for={
+          {action, label, confirm} <- [
+            {"restart", "Restart agent",
+             "Restart #{@agent.name}? This ends active work and reopens the same conversation without sending a message."},
+            {"stop", "Stop process",
+             "Stop #{@agent.name}? Active work ends. Your next message starts a new process."}
+          ]
+        }
+        id={"agent-" <> action}
+        disabled={!@can_control}
+        phx-click="process"
+        phx-value-action={action}
+        phx-value-proc={Agents.proc_id(@agent)}
+        data-confirm={confirm}
+      >{label}</.button>
+      <.link navigate={~p"/agents/#{@id}/process"} data-shell="push" class={button_class(:quiet)}>Activity</.link>
+      <.link
+        navigate={~p"/agents/#{@id}/files"}
+        data-shell="push"
+        title={files_word(@id)}
+        class={button_class(:quiet)}
+      >Files</.link>
+    </div>
+    <LoopyardWeb.SessionDiagnostics.diagnostics :if={@inference} session={@inference} />
+    <p :if={@status.phase == :idle} class={["mt-near text-meta", quiet_class()]}>
+      The next message starts a new process.
+    </p>
     """
   end
 

@@ -1492,7 +1492,22 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(side, "#side-account") or html =~ "Inference"
     # No gear of its own: the app's toolbar has the agent's settings.
     refute has_element?(side, "#column-settings")
-    assert has_element?(view, "#column-settings[href]")
+
+    # A browser switches the column's views from the top right, Keynote's
+    # way; the gear is the Agent view, with the process's controls in it.
+    refute has_element?(view, "#column-settings")
+    assert has_element?(view, ~s(#view-activity[data-inspect="activity"][aria-pressed="true"]))
+    render_click(element(view, "#view-agent"))
+    assert has_element?(view, ~s(#view-agent[aria-pressed="true"]))
+    assert has_element?(view, ~s(#view-activity[aria-pressed="false"]))
+    assert has_element?(view, "#agent-view #agent-restart")
+    assert has_element?(view, ~s(#agent-view #rename-side select[name="group"]))
+    refute has_element?(view, "#agent-view #setting-account-panel")
+
+    # The app's column is a page whose view is in its address.
+    {:ok, side, _html} = live(conn, ~p"/agents/#{agent.id}/side?view=inference")
+    assert has_element?(side, "#inference-picker")
+    refute has_element?(side, "#agent-view")
   end
 
   test "where the app draws the columns as panes, the page's copies stay empty",
@@ -2947,11 +2962,16 @@ defmodule LoopyardWeb.PagesTest do
     # every account as a sheet, where the agent is moved. No list of what it
     # runs as.
     {:ok, beside, html} = live(conn, "/agents/#{agent.id}")
+    refute has_element?(beside, "#inference-side"), "Activity is the column's first view"
+    render_click(element(beside, "#view-inference"))
 
     assert has_element?(
              beside,
              ~s|#inference-side button[data-panel-head][popovertarget]:not([data-shell])|
            )
+
+    # The Inference view has the models as tiles, in place.
+    assert has_element?(beside, "#inference-picker [data-inference-picker]")
 
     {:ok, sheet, _html} = live(conn, "/agents/#{agent.id}/account")
 
