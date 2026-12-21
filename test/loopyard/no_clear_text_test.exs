@@ -39,6 +39,10 @@ defmodule Loopyard.NoClearTextTest do
     "lib/loopyard/port_lock.ex" => 3,
     "runner/lib/loopyard_runner/single.ex" => 1,
     "runner/lib/loopyard_runner/ports.ex" => 1,
+    # `loopyard shell`: a Unix socket in the server's home (0600), and only
+    # this Mac's own user is answered (TerminalsTest, "this Mac's command
+    # line"). The shell's bytes go on to the machine over the links above.
+    "lib/loopyard/terminals/local.ex" => 1,
     # Whether a port is free: opened and closed at once.
     "lib/loopyard/application.ex" => 1,
     # The plain-http guide: one page, no cookie (MachineLinkSecurityTest,

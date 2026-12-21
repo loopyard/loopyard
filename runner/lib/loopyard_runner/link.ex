@@ -977,6 +977,7 @@ defmodule LoopyardRunner.Link do
     |> put_fact("mcp", LoopyardRunner.mcp())
     |> put_fact("acp", LoopyardRunner.acp())
     |> put_fact("files", Files.dir())
+    |> put_fact("services", LoopyardRunner.Abilities.offered())
   end
 
   defp facts(%{on: :direct, link: {host, _port} = link} = state) do

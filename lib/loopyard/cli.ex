@@ -28,6 +28,7 @@ defmodule Loopyard.CLI do
     loopyard open [--home DIR]
     loopyard server stop [--agents] [--home DIR]
     loopyard server link [--home DIR] [--port N]
+    loopyard shell MACHINE [--home DIR]
     loopyard server install [--port 4040] [--bind ADDRESS | --lan] [--path DIR ...] [--home DIR]
     loopyard server uninstall [--port 4040] [--home DIR]
     loopyard runner start --url URL --key KEY [--link HOST:PORT] [--relay HOST:PORT] --path DIR [--path DIR ...] [--join CODE] [--name NAME] [--home DIR]
@@ -83,6 +84,13 @@ defmodule Loopyard.CLI do
     the link sets the first person up; later it signs a new device in as
     the owner. It works once.
 
+  shell MACHINE
+    A login shell on MACHINE (its name or its id), in this terminal, through
+    the Loopyard running on this Mac: the shell of its Terminal page. Being
+    at this Mac as the user Loopyard runs as is the proof. The machine's
+    Terminal must be on, and it must not have been set up with --no-shell.
+    It ends with the shell, and its exit status is the shell's.
+
   server install
     Keep Loopyard running on this Mac: started now, at every login, and again
     if it ends, with no terminal to keep open. Takes the flags of server
@@ -109,6 +117,11 @@ defmodule Loopyard.CLI do
                       does; this is where agents start, not a sandbox.
       --name NAME     what the server calls this machine (default: host name)
       --home DIR      where the runner keeps its files (default ~/.loopyard-runner)
+      --no-shell      never give a shell on this machine through the server
+                      (its Terminal), whatever the server says. Kept with
+                      the other flags; running the command again without it
+                      is the only way to change it.
+      --no-screen     the same for sharing this machine's screen
   """
 
   @server_flags [
@@ -279,6 +292,14 @@ defmodule Loopyard.CLI do
   def parse(["open" | flags]), do: flags(:open, flags, home: :string, port: :integer)
   def parse(["server", "stop" | flags]), do: flags(:stop, flags, home: :string, agents: :boolean)
   def parse(["server", "link" | flags]), do: flags(:link, flags, home: :string, port: :integer)
+
+  def parse(["shell", "-" <> _ | _]), do: {:error, "Say which machine: loopyard shell MACHINE"}
+
+  def parse(["shell", machine | flags]) do
+    with {:shell, opts} <- flags(:shell, flags, home: :string), do: {:shell, machine, opts}
+  end
+
+  def parse(["shell"]), do: {:error, "Say which machine: loopyard shell MACHINE"}
   def parse(["server", "install" | flags]), do: flags(:install, flags, @server_flags)
 
   def parse(["server", "uninstall" | flags]),

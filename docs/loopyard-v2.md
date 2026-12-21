@@ -796,6 +796,99 @@ cannot open, and to run the command under Set up again on it. The server's
 own runner from before streams is replaced as it attaches, once
 (`local_runner_streams_test.exs`).
 
+### Terminal
+
+A machine's page has Terminal: an owner opens a real login shell on that
+machine in the page (`/machines/:id/terminal`), from anywhere the page
+opens, phone included, and `loopyard shell MACHINE` puts the same shell
+in a terminal on the server's own Mac. There is no SSH: an authenticated,
+encrypted link to every machine already exists, so the shell's bytes ride
+it as a Tether stream, `{:service, "shell", id, %{rows:, cols:}}`, and a
+new size is a cast on the same link, `{:resize, id, rows, cols}`. Nothing
+in either is a pty's own (no signals, no termios): bytes and a size.
+
+**On the machine** (`LoopyardRunner.Abilities`). What a machine offers is
+composed, not switched on: an ability per service (`LoopyardRunner.Shell`,
+and `LoopyardRunner.Screen`, named for screen sharing, which has no way of
+doing it yet), a module per way of doing one (`LoopyardRunner.Shell.Pty`),
+and a small profile per operating system listing the ways it has
+(`LoopyardRunner.Systems`: macOS and Linux the pty shell, Windows and any
+other none). The runner says what each service is in its facts
+("services"): `available`, `refused` (started with `--no-shell` or
+`--no-screen`) or `unsupported`. The server and the pages only read those
+words. A runner from before them says nothing, which counts as allowing;
+its runner refuses the stream as not understood, said as needing its
+update. A Windows way would be ConPTY for the shell and RDP for a screen,
+behind the same abilities.
+
+The shell is the machine user's login shell (`$SHELL`, else their entry in
+the system's accounts), started as a login shell (its name with a dash,
+as login(1) starts it) in `$HOME`, with a login's environment rather than
+the runner's, on a real pty. Erlang has no pty, so a small C program does
+that part: `loopyard-pty` (`runner/c_src/loopyard_pty.c`), built by
+`mix compile` into the runner's `priv` with the C compiler of the machine
+that builds Loopyard, and carried like any other file of the runner's. It
+speaks length-framed messages with the runner (bytes, a size, how much
+output was passed on: at most 256 KB is out at once, so `cat` of a big
+file waits on a slow phone instead of piling up). When the stream ends
+(the person left, the link dropped, the runner stopped) or the shell
+exits, it hangs up the shell's whole session, and kills what is still
+there a second later: a background job, `nohup` included, goes with it.
+Something that starts a session of its own (tmux) outlives it, as after
+ssh. The shell exiting ends the stream with its status.
+
+Because the helper is in the runner's `priv`, it travels in the runner
+bundle (a bundle's `lib/<app>/priv`), so this is **a bundle change, not a
+new program**: the kernel's build fingerprint names only Keel's,
+`:loopyard_kernel`'s and Tether's modules and the runtime. A bundle's files
+are unpacked owner-only and not executable, so the runner runs a private
+copy (`~/.loopyard-runner/bin/loopyard-pty-<hash>`, 0700) made from the
+checked bytes. A machine's program built without a C compiler has no
+helper and says `unsupported`. Switching bundles stops the runner, and an
+open terminal with it (the page says the link dropped).
+
+**The machine's say comes first.** `runner start` and `runner install`
+take `--no-shell` and `--no-screen`; Add a machine offers that command as
+a quiet choice (the line ends `| bash -s -- --no-shell`). They are kept
+with the start's other flags (in the login item's arguments, as `--path`
+is), so a restart and an update keep them; the runner refuses the stream
+itself, whatever the server asks. Only running the command again on that
+Mac changes it. The server's own Mac is started by the server and offers a
+shell.
+
+**The gate is the server** (`Loopyard.Terminals`). The runner cannot know
+who asked: it carries a shell for whoever the server opens one for. So the
+server decides, at open and again whenever a person, a device or a
+machine changes: an owner, on a device still theirs (never a member), or
+this Mac's command line; the machine exists and its Terminal switch is on
+(`Machine.terminal`, on unless an owner turned it off on its page); the
+machine offers a shell; fewer than eight are open on it. Turning the
+switch off, removing the machine, signing the device out or no longer
+being an owner ends an open terminal at once. There is no idle timeout; a
+terminal ends 30 s after its page went away without coming back (a
+socket that reconnects in time takes the same shell back). Runners open no
+streams, so a machine's key cannot open a shell anywhere, its own machine
+included.
+
+**The page's leg** is a socket of its own beside the live socket
+(`LoopyardWeb.TerminalSocket`, `/terminal` and `/terminal/secure`),
+binary frames both ways, signed in by the page's session cookie and CSRF
+token and named for the device, so signing it out closes it. It is the
+same origin, so it works through the relay with nothing new there.
+xterm.js is vendored (`assets/vendor/xterm`) into its own file,
+`terminal.js`, fetched only by the Terminal page's hook. **The command
+line's leg** is a socket file in the server's home (`shell.sock`, 0600),
+taken only from a process of the user that owns the home (the peer's
+credentials); it is what `loopyard open` and `server stop` already
+assume: being at this Mac as that user. From another Mac the command
+would need a way for a command line to be a signed-in owner's device
+(a device key it holds, allowed as a device is), which does not exist yet.
+
+**Written down**: each open, refusal and end goes to the server's log
+with the terminal, the machine, who ("Pat (person …, device …)" or "this
+Mac's command line") and, at the end, how long and why. Never a byte of
+what was typed or shown.
+
 ### Not built yet
 
 The relay path has run only in tests, against the relayed listener, not
