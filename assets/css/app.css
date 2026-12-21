@@ -248,7 +248,7 @@ html.app .h-page { position: fixed; inset: 0; height: auto; }
 @media (min-width: 768px) {
   .pb-safe { padding-bottom: max(1rem, var(--safe-bottom), var(--bar)); }
 }
-/* The message box on a phone shows its row (files, the model, the
+/* The message box on a phone shows its row (files, the
  * microphone, send) whether or not it is in use, so each is one tap away;
  * the box grows with what is typed or said. (It was one line until in use,
  * with the arrow back to the latest inside it: Brad, 2026-12-08.) */
@@ -940,6 +940,19 @@ html:not([data-hearing]) .dictation-mark {
   overscroll-behavior: contain;
 }
 .panel-popover::backdrop { background: transparent; }
+/* The picker shows either current values or the choices for one field.
+   Keep its summary in reach when a long account list scrolls. */
+:is([data-inference-picker], [data-picker-group]):has(> [data-picker-field][open]) > :is([data-picker-caption], [data-picker-field]:not([open])),
+[data-picker-field]:has([data-picker-field][open]) > summary,
+[data-picker-field][open] > summary > .picker-value {
+  display: none;
+}
+[data-picker-field][open] > summary > .picker-back { display: block; }
+[data-picker-field] [role=menuitemradio] { @apply min-h-11; }
+[data-picker-field][open] > summary {
+  @apply sticky top-0 z-10 bg-white dark:bg-brand-ink;
+}
+.panel-popover [data-picker-field][open] > summary { @apply dark:bg-neutral-800; }
 /* A page of settings (one with a head): room for a row's word and its value
    side by side, and for a row opened under it. */
 .panel-popover.pop-page {
@@ -960,13 +973,11 @@ html:not([data-hearing]) .dictation-mark {
     right: auto;
     left: anchor(left);
   }
-  /* Opened from the message box: above it, from its leading edge. */
-  .panel-popover.pop-up {
-    margin: 0 0 var(--space-near);
-    top: auto;
-    right: auto;
-    bottom: anchor(top);
-    left: anchor(left);
+  /* Keep the top of a long choice list under the toolbar, even when
+     rotating a phone into a short landscape window. */
+  .panel-popover[data-toolbar-popover] {
+    position-try-fallbacks: none;
+    max-height: min(28rem, calc(100dvh - var(--safe-top) - var(--safe-bottom) - 4rem));
   }
 }
 /* In the app's wide window the settings are opened from its own toolbar,
@@ -985,7 +996,6 @@ html.app .panel-popover.pop-page::backdrop { background: rgb(0 0 0 / 0.2); }
      beside an agent), which is this narrow on a screen that is not: there
      a menu hangs under its row, as on any wide screen. */
   html:not(:has([data-pane-page])) .panel-popover,
-  html:not(:has([data-pane-page])) .panel-popover.pop-up,
   html:not(:has([data-pane-page])) .panel-popover.pop-page,
   html.app:not(:has([data-pane-page])) .panel-popover.pop-page {
     inset: auto 0 0 0;
@@ -1002,17 +1012,21 @@ html.app .panel-popover.pop-page::backdrop { background: rgb(0 0 0 / 0.2); }
 /* In such a column a menu is as wide as the column allows. */
 [data-pane-page] .panel-popover { width: min(22rem, calc(100vw - 2rem)); }
 
-/* The sidebar can resize independently of the window. Home needs room for
- * two cards, then the links and setup buttons, then all four cards. */
+/* Use the space left by the sidebar. Give the figures and chart room
+ * beside each other before adding another column. */
 #home-summaries { container: home / inline-size; }
 @container home (min-width: 27rem) {
-  #home-cards { @apply mx-0 grid grid-cols-2 overflow-visible px-mid; }
+  #home-cards { @apply mx-0 grid grid-cols-2 auto-rows-fr overflow-visible px-mid pb-0; }
 }
 @container home (min-width: 36rem) {
   #home-links { @apply grid-cols-2; }
   #home-grow { @apply grid-flow-col auto-cols-fr; }
 }
-@container home (min-width: 56rem) {
+@container home (min-width: 48rem) {
+  .home-card { @apply flex-row items-center; }
+  .home-card-visual { @apply w-2/5; }
+}
+@container home (min-width: 96rem) {
   #home-cards { @apply grid-cols-4; }
 }
 

@@ -1,7 +1,7 @@
 defmodule LoopyardWeb.AgentAccountLive do
   @moduledoc """
   Which account an agent draws on, in a sheet the native app draws itself
-  (`data-shell="sheet"`), as the model picker is: every account on one calm
+  (`data-shell="sheet"`). Every account has one
   row (its name, how much of its week is used, a tick beside the one in use),
   and a tap that moves the agent there. While a move is under way the row it
   is going to says so and nothing else can be tapped; the tick follows when
@@ -40,9 +40,9 @@ defmodule LoopyardWeb.AgentAccountLive do
   end
 
   @doc "Every account as a row to choose from: `%{account, used, word}`."
-  def choices,
+  def choices(accounts \\ Accounts.list()),
     do:
-      Accounts.list()
+      accounts
       |> Enum.sort_by(&{Accounts.maker(&1), String.downcase(&1.name)})
       |> Enum.map(&account_choice/1)
 

@@ -64,6 +64,21 @@ let phone
 try {
   const first = await viewer(process.env.VIEWER_1, true, 390)
   const second = await viewer(process.env.VIEWER_2, false, 1280)
+  // Match the available column, which changes independently of window width.
+  const home = await openPage(second, "/home")
+  for (const [width, columns] of [[320, 0], [390, 0], [820, 2], [1280, 2], [1440, 2], [2560, 4]]) {
+    await guard(home, width)
+    const cards = await home.locator("#home-cards").evaluate(grid => {
+      const list = [...grid.children]
+      const top = item => item.getBoundingClientRect().top
+      return {
+        columns: grid.scrollWidth > grid.clientWidth ? 0 : list.filter(item => top(item) === top(list[0])).length,
+        clipped: list.filter(item => item.scrollWidth > item.clientWidth + 1 || item.scrollHeight > item.clientHeight + 1).map(item => item.id)
+      }
+    })
+    assert.deepEqual(cards, {columns, clipped: []}, "Home at " + width)
+  }
+  await home.close()
   phone = await open(first)
   const desktop = await open(second)
   await desktop.evaluate(() => {
@@ -81,14 +96,22 @@ try {
   const draft = phone.locator("#composer textarea")
   const attachment = phone.locator('[data-drop-name="notes.txt"]')
   const move = async dest => {
-    const accounts = await open(second, "/account")
     const choice = '[data-account-choice="' + dest + '"]'
-    await accounts.locator(choice).click()
-    // Choosing dismisses the sheet. Observe the switch in the other viewer.
+    if (dest === codex) {
+      await desktop.locator("#using").click()
+      await desktop.locator("#using-menu-account summary").click()
+      assert.equal(await desktop.locator("#using-menu-model summary").isVisible(), false)
+      await desktop.locator("#using-menu-account " + choice).click()
+      await desktop.locator("#using-menu").waitFor({state: "hidden"})
+    } else {
+      const accounts = await open(second, "/account")
+      await accounts.locator(choice).click()
+      await accounts.close()
+    }
+    // Observe the switch in the other viewer.
     const field = dest === codex ? "collaboration_mode" : "permission"
     // The stop phase itself can take up to 20s before a replacement starts.
-    await models.locator("#model-sheet-controls [phx-value-key=" + field + "]").waitFor({timeout: 60000})
-    await accounts.close()
+    await models.locator("#model-sheet-controls [phx-value-key=" + field + "]").waitFor({state: "attached", timeout: 60000})
   }
   const controls = p => p.locator("#using-menu-controls")
   const modelControls = models.locator("#model-sheet-controls")
@@ -108,7 +131,8 @@ try {
   })
   assert(position > 0)
   await phone.locator("#conversation[data-away]").waitFor()
-  await modelControls.locator("[phx-value-key=permission]").waitFor()
+  await modelControls.locator("[phx-value-key=permission]").waitFor({state: "attached"})
+  assert.equal(await modelControls.isVisible(), false)
   await move(codex)
   await displayed(phone, "Recalled bluefin from Claude.")
   await displayed(desktop, "Recalled bluefin from Claude.")
@@ -136,13 +160,57 @@ try {
   await ready(phone)
   assert.equal(await palette.locator("*").count(), 0)
 
+  const picker = phone.locator("#using-menu")
+  const model = picker.locator("#using-menu-model summary")
+  const effort = picker.locator("#using-menu-effort summary")
+  assert.equal(await phone.locator("#composer #using").count(), 0)
+  for (const width of [320, 390]) {
+    await guard(phone, width)
+    const header = phone.locator("header").filter({has: phone.locator("#using")})
+    const title = await header.locator("[data-shell-title]").first().boundingBox()
+    const resources = await header.locator("#using").boundingBox()
+    assert(title.width > 0 && title.x + title.width <= resources.x)
+    assert(resources.height >= 44 && resources.x + resources.width <= width)
+    assert(await header.locator("[data-shell-subtitle]").isVisible())
+    assert.equal(await header.locator("[data-shell-mark]").isVisible(), width === 390)
+  }
+  await phone.locator("header #using").tap()
+  const machine = picker.locator("#using-menu-machine summary")
+  await machine.tap()
+  await picker.locator("#using-menu-usage").getByText("Path", {exact: true}).waitFor()
+  assert.equal(await model.isVisible(), false)
+  assert.equal(new URL(phone.url()).pathname, "/agents/" + id)
+  await machine.tap()
+  await model.filter({hasText: "Astra"}).waitFor()
+  await picker.locator("#using-menu-account summary").filter({hasText: "Codex"}).waitFor()
+  assert.equal(await picker.locator('[role=menuitemradio]:visible').count(), 0)
+  await shot(phone, "picker")
+  // In landscape this is an anchored popover. Even with session controls,
+  // its first row must be reachable and the trigger must stay clear.
+  await phone.setViewportSize({width: 812, height: 375})
+  const bounds = await picker.boundingBox()
+  const trigger = await phone.locator("#using").boundingBox()
+  assert(bounds.y >= trigger.y + trigger.height && bounds.y + bounds.height <= 375, JSON.stringify({bounds, trigger}))
+  await guard(phone, 390)
+  await effort.tap()
+  await picker.locator('[aria-label=Effort] button').first().waitFor()
+  assert.equal(await model.isVisible(), false)
+  await phone.keyboard.press("Escape")
+  await picker.waitFor({state: "hidden"})
   await phone.locator("#using").tap()
+  await model.tap()
   await phone.locator('#using-menu [aria-label="Codex model"] [aria-checked=true]').filter({hasText: "Astra"}).waitFor()
+  assert.equal(await effort.isVisible(), false)
+  await model.tap()
+  assert.equal(await controls(phone).isVisible(), false)
+  await phone.locator("#using-menu-session > summary").tap()
+  await models.locator("#model-sheet-session > summary").click()
   await controls(phone).locator("[phx-value-key=collaboration_mode]").tap()
+  assert.equal(await phone.locator("#using-menu-session > summary").isVisible(), false)
   await controls(phone).locator("[phx-value-choice=plan]").tap()
   await modelControls.locator("[phx-value-key=collaboration_mode]").filter({hasText: "Plan"}).waitFor()
   await settings.locator("#setting-session-panel [phx-value-key=collaboration_mode]").filter({hasText: "Plan"}).waitFor()
-  await controls(phone).locator("button[phx-value-key=mode]").first().tap()
+  await controls(phone).locator("summary[phx-value-key=mode]").first().tap()
   await phone.locator("#using-menu-controls [phx-value-choice=read-only]").waitFor()
   await guard(phone, 402)
   await shot(phone, "controls")
@@ -156,6 +224,20 @@ try {
   await Promise.all([dismiss, controls(phone).locator("[phx-value-choice=agent-full-access]").tap()])
   await controls(phone).locator("[phx-value-choice=read-only]").tap()
   await modelControls.locator("[phx-value-key=mode]").filter({hasText: "Read-only"}).waitFor()
+  await models.locator("#model-sheet-session > summary").click()
+  await controls(phone).locator("summary[phx-value-key=mode]").first().tap()
+  await phone.keyboard.press("Escape")
+  await picker.waitFor({state: "hidden"})
+  await phone.locator("#using").tap()
+  await model.waitFor()
+  // The outer menu closes locally. The previous field's LiveView reply
+  // can still be in flight if the next tap comes immediately.
+  await picker.locator("details[open]").first().waitFor({state: "detached"})
+  await phone.locator("#using-menu-session > summary").tap()
+  await controls(phone).locator("summary[phx-value-key=collaboration_mode]").waitFor()
+  assert.equal(await controls(phone).locator("details[open]").count(), 0)
+  await phone.locator("#using-menu-session > summary").tap()
+  await phone.keyboard.press("Escape")
   await settings.locator("#setting-session-panel [phx-value-key=mode]").filter({hasText: "Read-only"}).waitFor()
   for (const width of [390, 820, 1440]) {
     await guard(settings, width)
@@ -227,7 +309,14 @@ try {
   await editor.fill("/rev")
   await desktop.locator("#command-palette").getByText("/review", {exact: true}).click()
   await editor.fill("/review last release")
+  await models.locator("#model-sheet-model summary").click()
   await models.locator('[aria-label="Codex model"] button').filter({hasText: "Sol"}).click()
+  await models.locator("#model-sheet-model summary").filter({hasText: "Sol"}).waitFor()
+  await models.locator("#model-sheet-account summary").filter({hasText: "Codex"}).waitFor()
+  // Sol's acknowledgement supplies no effort choices. The old model's
+  // levels can still be present between the local change and the reply.
+  await models.locator("#model-sheet-effort").waitFor({state: "detached"})
+  await desktop.locator("#using-menu-effort").waitFor({state: "detached"})
   await desktop.locator("#using").filter({hasText: "Sol"}).waitFor()
   await ready(desktop)
   await editor.evaluate(box => {
@@ -252,7 +341,7 @@ try {
   await displayed(phone, "Recalled marigold from Codex.")
   await displayed(desktop, "Recalled marigold from Codex.")
   await ready(phone)
-  await modelControls.locator("[phx-value-key=permission]").waitFor()
+  await modelControls.locator("[phx-value-key=permission]").waitFor({state: "attached"})
   assert.equal(await controls(phone).locator("[phx-value-key=mode]").count(), 0)
   assert.equal(await models.getByText("Persistent", {exact: true}).count(), 0)
   await settings.locator("#session-diagnostics").filter({hasText: "Claude Code"}).waitFor()

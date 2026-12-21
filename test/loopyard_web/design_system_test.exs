@@ -38,6 +38,35 @@ defmodule LoopyardWeb.DesignSystemTest do
     refute outside_scale =~ ~r/--t-[a-z-]+:\s*[0-9]+px/
   end
 
+  test "the resource menu names the scope of an estimate and keeps unpriced tokens visible" do
+    import Phoenix.LiveViewTest
+
+    menu = fn spent ->
+      inference = %{name: "Example", efforts: [], controls: [], draining: false}
+      agent = %{model: nil, effort: nil, account_id: nil, inference: inference}
+
+      render_component(&LoopyardWeb.Models.model_picker/1,
+        agent: agent,
+        models: [],
+        model_now: nil,
+        effort_now: nil,
+        spent: spent
+      )
+    end
+
+    now = Loopyard.now()
+    unknown = %{at: now, tokens: 12, usd: 0, price: :unknown}
+    reported = %{at: now - 1_000, tokens: 25, usd: 1.25, price: :reported}
+    partial = menu.([unknown, reported])
+    assert partial =~ "This agent · Last 24 hours"
+    assert partial =~ "Tokens by hour over the last 24 hours"
+    assert partial =~ "37 tokens"
+    assert partial =~ "≈$1.25 (partial)"
+    assert menu.([unknown]) =~ "12 tokens"
+    refute menu.([unknown]) =~ "$"
+    refute menu.([%{reported | at: now - 86_401_000}]) =~ "data-agent-usage"
+  end
+
   test "sidebar rows retain a compact two-line tap target" do
     import Phoenix.LiveViewTest
 

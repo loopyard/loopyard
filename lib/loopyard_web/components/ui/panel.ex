@@ -152,6 +152,7 @@ defmodule LoopyardWeb.UI.Panel do
     default: nil,
     doc: "the id of a popover it opens, under it, to change it in place"
 
+  attr :popup_role, :string, default: "menu", values: ~w(menu dialog)
   attr :rest, :global
   slot :inner_block, required: true
 
@@ -165,7 +166,7 @@ defmodule LoopyardWeb.UI.Panel do
     <button
       type="button"
       popovertarget={@popover}
-      aria-haspopup="menu"
+      aria-haspopup={@popup_role}
       style={"anchor-name: --#{@popover}"}
       title={@title}
       class={[
@@ -292,10 +293,6 @@ defmodule LoopyardWeb.UI.Panel do
     doc:
       "a head that names it, with a cross: for a page of settings, which a choice does not close"
 
-  attr :up, :boolean,
-    default: false,
-    doc: "opens above its opener (the message box's), else below"
-
   attr :start, :boolean,
     default: false,
     doc:
@@ -319,7 +316,7 @@ defmodule LoopyardWeb.UI.Panel do
     <div
       id={@id}
       popover
-      class={["panel-popover", @up && "pop-up", @start && "pop-start", @title && "pop-page"]}
+      class={["panel-popover", @start && "pop-start", @title && "pop-page"]}
       style={"position-anchor: --#{@id}"}
       {@rest}
     >
@@ -334,6 +331,47 @@ defmodule LoopyardWeb.UI.Panel do
       </div>
       {render_slot(@inner_block)}
     </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :string, required: true
+  attr :open, :boolean, default: nil
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  @doc """
+  A setting and its current value. The summary doubles as Back.
+  A lazy list supplies `open` as it loads choices. For a local list the
+  browser owns that attribute, even while the conversation updates.
+  """
+  def picker_field(assigns) do
+    ~H"""
+    <details
+      id={@id}
+      data-picker-field
+      open={@open}
+      phx-mounted={if is_nil(@open), do: Phoenix.LiveView.JS.ignore_attributes("open")}
+    >
+      <summary
+        class={[
+          "focus-ring flex min-h-11 cursor-pointer list-none items-center gap-near rounded-md px-mid py-minor [&::-webkit-details-marker]:hidden",
+          hover_class()
+        ]}
+        {@rest}
+      >
+        <.line_icon name={:back} class="picker-back hidden h-3.5 w-3.5" weight="2" />
+        <span class="shrink-0">{@label}</span>
+        <span class={["picker-value ml-auto truncate", quiet_class()]}>{@value || "Choose"}</span>
+        <.line_icon
+          name={:back}
+          class={["picker-value h-3.5 w-3.5 shrink-0 rotate-180", faint_class()]}
+          weight="2"
+        />
+      </summary>
+      {render_slot(@inner_block)}
+    </details>
     """
   end
 
@@ -426,6 +464,7 @@ defmodule LoopyardWeb.UI.Panel do
 
   attr :on, :boolean, default: false, doc: "the choice in force: ticked"
   attr :sub, :string, default: nil, doc: "a line under it"
+  attr :multiline, :boolean, default: false, doc: "align the check with the first line"
   attr :disabled, :boolean, default: false
   attr :size, :string, default: "text-body"
   attr :rest, :global, include: ~w(popovertarget popovertargetaction)
@@ -453,7 +492,10 @@ defmodule LoopyardWeb.UI.Panel do
       {@rest}
     >
       <span
-        class="flex w-5 flex-none justify-center text-brand-iris dark:text-brand-iris-bright"
+        class={[
+          "flex w-5 flex-none justify-center text-brand-iris dark:text-brand-iris-bright",
+          @multiline && "h-[1lh] items-center self-start"
+        ]}
         aria-hidden="true"
       >
         <.line_icon :if={@on} name={:check} class="h-3.5 w-3.5" weight="3.3" />
@@ -475,9 +517,9 @@ defmodule LoopyardWeb.UI.Panel do
 
   @doc """
   Every account as a choice in a menu: its name, and under it how it stands
-  ("3% used", "Used up"); the one in use ticked. Any other is a tap that
-  moves the agent there (`move`, after its turn); while a move is under way
-  the one it goes to says so and nothing can be tapped.
+  ("3% used", "Used up"). The current account is ticked. Choosing another
+  starts a handoff that can interrupt an active turn. Until it completes,
+  the destination shows "Moving…" and all choices are disabled.
   """
   def account_choices(assigns) do
     ~H"""
@@ -490,6 +532,7 @@ defmodule LoopyardWeb.UI.Panel do
         <.menu_choice
           :for={row <- rows}
           on={row.account.id == @current}
+          multiline
           disabled={@moving != nil or row.account.id == @current}
           phx-click="move"
           phx-value-to={row.account.id}
@@ -511,7 +554,7 @@ defmodule LoopyardWeb.UI.Panel do
       :if={@working and is_nil(@moving) and length(@rows) > 1}
       class={["px-mid pb-near pt-minor text-meta", quiet_class()]}
     >
-      Switches after the current turn.
+      Switching accounts can interrupt this turn.
     </p>
     """
   end

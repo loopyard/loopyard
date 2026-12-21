@@ -1233,7 +1233,7 @@ defmodule LoopyardWeb.UI.Display do
             )
           ]}
         >
-          <span class="w-20 flex-none whitespace-normal break-words" title={window_name(w.name)}>{String.replace_prefix(
+          <span class="w-24 flex-none whitespace-normal break-words" title={window_name(w.name)}>{String.replace_prefix(
             window_name(w.name),
             "the week",
             "Week"

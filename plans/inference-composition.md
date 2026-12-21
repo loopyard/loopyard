@@ -181,8 +181,15 @@ isolation of sign-in windows and credentials.
 `Inference.Controls`, `Commands`, `Plans` and `Recovery` each have a small
 adapter contract. Register them independently. The session exposes the
 intersection of the registration, the running process and the selected
-model. The three model pickers use `LoopyardWeb.SessionControls`. Only an
-expanded option creates menu rows. Provider-specific control values and
+model. The composer keeps the model and effort in one short label. Its
+popover and native sheet share `LoopyardWeb.Models.model_picker/1`. They
+show current values first, with a separate Account row when there is a
+choice. The inspector already has an account row of its own. Opening a
+field shows just that list. Even an idle move must notify every viewer
+because the account and session token can change without a status change.
+
+All three pickers use `LoopyardWeb.SessionControls`. Only the expanded
+session option creates menu rows. Provider-specific control values and
 commands stay on that instance of the CLI. The session signature covers
 the live catalog, current settings and pending changes. Check it again at
 submission, including a restored draft and a tap from a second viewer.
@@ -284,7 +291,9 @@ stored image or detect every hung child.
 - After `mix assets.build`, run `node test/commands.mjs`, `node test/keyboard.mjs`
   and `mix test --only harness_browser test/loopyard_web/harness_browser_test.exs`
   with Playwright WebKit and `NODE_PATH` set. The last check opens two
-  test viewers and the account, model and settings pages. It also checks
+  test viewers and the account, model and settings pages. It switches
+  accounts from the composer with an unsent draft and attachment, checks
+  dismissal and reopening, then switches back from the account sheet. It also checks
   provider marks, account selection, the new-agent catalog and a one-time
   MCP request whose arguments arrived in an earlier frame. It uses the
   real runner link with scripted provider executables. It consumes no

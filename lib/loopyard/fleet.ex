@@ -124,14 +124,17 @@ defmodule Loopyard.Fleet do
     }
   end
 
-  @doc "Turns' spend over the last 24 hours, hour by hour, oldest first."
-  def hourly(turns, now) do
+  @doc "One agent's activity over the same rolling day used by the fleet."
+  def day_totals(turns, now), do: since(turns, now - @day, now)
+
+  @doc "A day of spend or tokens by hour, oldest first."
+  def hourly(turns, now, metric \\ :usd) when metric in [:usd, :tokens] do
     start = now - @day
 
     sums =
       turns
       |> Enum.filter(&(is_integer(&1.at) and &1.at >= start and &1.at <= now))
-      |> Enum.group_by(&min(div(&1.at - start, @hour), 23), & &1.usd)
+      |> Enum.group_by(&min(div(&1.at - start, @hour), 23), &Map.fetch!(&1, metric))
 
     for i <- 0..23, do: sums |> Map.get(i, []) |> Enum.sum()
   end
@@ -278,7 +281,7 @@ defmodule Loopyard.Fleet do
 
   defp totals(turns, now) do
     hour = since(turns, now - @hour, now)
-    day = since(turns, now - @day, now)
+    day = day_totals(turns, now)
     week = since(turns, now - @week, now)
 
     %{

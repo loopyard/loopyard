@@ -17,28 +17,31 @@ defmodule LoopyardWeb.SheetsTest do
 
   defp app(conn), do: put_req_header(conn, "user-agent", "Mozilla/5.0 (iPhone) LoopyardShell/40")
 
-  test "the app gets the menus over the box unless native sheets are turned on",
+  test "the resource item has one native destination regardless of attachment sheet preference",
        %{conn: conn} = ctx do
     agent = agent(ctx)
-    {:ok, _view, html} = live(app(conn), ~p"/agents/#{agent.id}")
+
+    item =
+      ~s|header [data-shell-item="resources"][data-shell="popover"][data-shell-href="/agents/#{agent.id}/model"][popovertarget="using-menu"]|
+
+    {:ok, view, html} = live(app(conn), ~p"/agents/#{agent.id}")
     refute html =~ ~s(href="/agents/#{agent.id}/attach" data-shell="sheet")
-    refute html =~ ~s(href="/agents/#{agent.id}/model" data-shell="sheet")
+    assert has_element?(view, item)
     assert html =~ ~s(id="attach")
 
     Loopyard.Settings.put("native_sheets", true)
     on_exit(fn -> Loopyard.Settings.put("native_sheets", false) end)
     {:ok, view, html} = live(app(conn), ~p"/agents/#{agent.id}")
     assert html =~ ~s(href="/agents/#{agent.id}/attach" data-shell="sheet")
-    assert html =~ ~s(href="/agents/#{agent.id}/model" data-shell="sheet")
+    assert has_element?(view, item)
     assert has_element?(view, ~s(a[href="/agents/#{agent.id}/attach"][data-shell="sheet"]))
-    assert has_element?(view, ~s(a[href="/agents/#{agent.id}/model"][data-shell="sheet"]))
 
     # By element, not by text: the order of attributes that pass through a
     # component's `rest` (the rail's New agent: `data-shell="sheet"`) follows
     # map key order, which differs from run to run.
     {:ok, view, html} = live(conn, ~p"/agents/#{agent.id}")
     refute has_element?(view, ~s(a[href="/agents/#{agent.id}/attach"][data-shell="sheet"]))
-    refute has_element?(view, ~s(a[href="/agents/#{agent.id}/model"][data-shell="sheet"]))
+    assert has_element?(view, item)
     assert html =~ ~s(id="attach")
   end
 
@@ -147,6 +150,10 @@ defmodule LoopyardWeb.SheetsTest do
   test "the Model sheet ticks the model in force and changes it at once", %{conn: conn} = ctx do
     agent = agent(ctx)
     {:ok, sheet, html} = live(conn, ~p"/agents/#{agent.id}/model")
+    assert has_element?(sheet, ~s|#model-sheet[data-shell-present="popover"]|)
+    assert has_element?(sheet, "#model-sheet-machine summary", "Machine")
+    sheet |> element("#model-sheet-machine summary") |> render_click()
+    assert has_element?(sheet, "#model-sheet-usage", agent.folder)
     refute html =~ "shell:sheet"
     assert html =~ "Effort"
 

@@ -584,7 +584,8 @@ defmodule LoopyardWeb.CodexPagesTest do
         has_element?(chat, "#queue button[phx-click=stop_and_send]", "Stop and send")
     end)
 
-    assert has_element?(chat, "#composer [data-dropbox] [data-box-tools] #using")
+    assert has_element?(chat, "header #using")
+    refute has_element?(chat, "#composer #using")
 
     assert has_element?(
              chat,
