@@ -49,6 +49,33 @@ defmodule Loopyard.VitalsTest do
     :sys.get_state(Vitals)
   end
 
+  test "a core is overloaded only when held high for five minutes, never by a peak or the sum",
+       ctx do
+    start = 60 * @minute
+    at = fn i -> start + i * 10_000 end
+    # Core 0 held at 97%, core 1 quiet with one moment at 100%, core 2 quiet.
+    for i <- 0..30 do
+      cores = [97, if(i == 25, do: 100, else: 10), 5]
+      record(ctx.m, report([], %{"per_cpu" => cores}), at.(i))
+
+      # Not five minutes yet: nothing is judged held.
+      if i < 29, do: assert(%{held_per_cpu: nil} = Vitals.machine(ctx.m))
+    end
+
+    # The machine's CPU is the cores' sum, not the processes' (150).
+    assert %{per_cpu: [97, 10, 5], held_per_cpu: [97, held, 5], cpu: 112.0} =
+             Vitals.machine(ctx.m)
+
+    assert held < 20
+    assert Vitals.overloaded?(97)
+    refute Vitals.overloaded?(held)
+    refute Vitals.overloaded?(nil)
+
+    # A runner that does not measure cores says nothing about them.
+    record(ctx.b, report([]), at.(0))
+    assert %{per_cpu: nil, held_per_cpu: nil} = Vitals.machine(ctx.b)
+  end
+
   test "a report gives the machine's figures, its headroom and each agent's", ctx do
     record(ctx.m, report([proc(ctx.a)]), 1_000)
 
