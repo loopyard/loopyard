@@ -40,6 +40,10 @@ Choose the smallest matching integration under `lib/loopyard/inference/`. Inspec
 
 The session snapshot drives every viewer and server-side validation. Reconcile on capability withdrawal, stop, crash, move and reconnect. Preserve history but discard obsolete authority. Keep provider branches out of shared chat and the agent server. Use the image server, width variants and a single keyed preview per artifact. Never point a phone at an agent's local filesystem.
 
+## When a harness version fails
+
+Going back from a version is one mechanism for every harness (`Loopyard.AgentVersions`, `did_not_work/4` in the agent server; the failure table is in `docs/loopyard-v2.md`). A new harness keeps it by: answering the first request only once really up; ending 77 when it cannot sign in and 69 (`Tools.unavailable/0`) when its program cannot be had; saying "Running PROGRAM VERSION." first on stderr. Tests stage each way with stand-ins (`test/support/fake_claude_*`, `fake_codex_*`; a codex-acp bridge with its own tools folder in `agent_versions_test.exs`). Traps: `function_exported?/3` is false for a module not yet loaded (`Code.ensure_loaded?` first); an `elixir` bridge given its own `PATH` still needs `erl` on it; tests must set `:tools_dir` and `:claude_versions_dir` (both configs do) or they write into the real `~/.local/share`.
+
 ## Prove the result
 
 Run [the verification checklist](../../../plans/inference-composition.md#regression-checks) from this worktree. Start with the registry and headless provider, then the adapters, then a real runner and two viewers. Use a fresh test home on an unused port. Never redeem a live owner link, read production credentials or browse the live service for a test.

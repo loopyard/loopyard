@@ -1127,6 +1127,80 @@ defmodule LoopyardWeb.CodexPagesTest do
     end
   end
 
+  test "a machine's page says calmly what went back, and what the machine lacks", ctx do
+    was = Loopyard.Settings.get("agent_versions")
+    on_exit(fn -> Loopyard.Settings.put("agent_versions", was) end)
+    Loopyard.Settings.put("agent_versions", %{})
+    Loopyard.AgentVersions.worked("codex", "2.16.1")
+    {:rolled_back, "2.16.1"} = Loopyard.AgentVersions.roll_back("codex", "2.17.0")
+
+    Machines.learned(
+      ctx.machine.id,
+      &Map.put(&1, "needs", %{"command-line-tools" => "missing", "git" => "missing"})
+    )
+
+    eventually(fn -> Machines.facts(ctx.machine.id)["needs"] end)
+
+    {:ok, machine, html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
+
+    assert has_element?(
+             machine,
+             "#coding-agent-codex",
+             "2.17.0 did not work, so agents went back to 2.16.1"
+           )
+
+    assert html =~ "This Mac has no command line tools"
+    assert html =~ "xcode-select --install"
+    # The tools bring git: it is not said twice.
+    refute html =~ "has no git"
+    # Calm: no warning tone on the line that went back.
+    refute has_element?(machine, "#coding-agent-codex .text-warn")
+
+    Machines.learned(
+      ctx.machine.id,
+      &Map.put(&1, "needs", %{"command-line-tools" => "here", "git" => "here"})
+    )
+
+    eventually(fn -> Machines.facts(ctx.machine.id)["needs"]["git"] == "here" end)
+    {:ok, _machine, html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
+    refute html =~ "command line tools"
+  end
+
+  test "Claude Code's version is the one agents run, never its name" do
+    v = &Loopyard.Claude.current_version/1
+    kept = %{"acp" => %{"versions" => %{"claude" => %{"2.1.340" => "/t/a", "2.1.346" => "/t/b"}}}}
+    assert v.(%{"claude" => "2.1.346 (Claude Code)"}) == "2.1.346"
+    # Only its name on the PATH: the newest the machine keeps.
+    assert v.(Map.put(kept, "claude", "Claude Code")) == "2.1.346"
+    # None on the PATH, one fetched into Loopyard's tools or its updater's folder.
+    assert v.(kept) == "2.1.346"
+    assert v.(%{"claude" => "Claude Code"}) == nil
+  end
+
+  test "a machine whose Claude Code says no version is not shown one", ctx do
+    Machines.learned(ctx.machine.id, fn facts ->
+      facts |> Map.put("claude", "Claude Code") |> Map.delete("acp")
+    end)
+
+    eventually(fn -> Machines.facts(ctx.machine.id)["claude"] == "Claude Code" end)
+    {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
+    assert has_element?(machine, "#coding-agent-claude", "Installed, version not read")
+    refute has_element?(machine, "#coding-agent-claude button", "Pin")
+    refute has_element?(machine, "#coding-agent-claude button", "Install")
+
+    # Kept by Loopyard (not on the PATH): its version, and it can be pinned.
+    Machines.learned(ctx.machine.id, fn facts ->
+      facts
+      |> Map.delete("claude")
+      |> Map.put("acp", %{"versions" => %{"claude" => %{"2.1.346" => "/t/claude"}}})
+    end)
+
+    eventually(fn -> Machines.facts(ctx.machine.id)["claude"] == nil end)
+    {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
+    assert has_element?(machine, "#coding-agent-claude", "2.1.346")
+    assert has_element?(machine, "#coding-agent-claude button", "Pin")
+  end
+
   test "an install runs as a process of its own on the machine" do
     facts = %{
       "home" => "/h",

@@ -4,12 +4,15 @@ defmodule Loopyard.AgentVersions do
 
   Agents roll forward by default: Claude Code updates itself, and the
   newest codex-acp is installed as agents start (`LoopyardRunner.Tools`).
-  Every version an agent came up on is remembered as one that works
-  (`worked/2`). When an agent will not come up on a newer one, Loopyard
+  Every version an agent showed works on (it answered, then finished a
+  turn or stayed up a while) is remembered as one that works (`worked/2`). When an agent will not come up on a newer one, Loopyard
   goes back to the newest that worked and pins it there (`roll_back/2`),
-  saying so; the pin holds until the person lifts it (`unpin/1`) or pins
-  another. A pin that does not help either is lifted again: the version
-  was not what was wrong.
+  saying so; the pin holds until a version newer than the one that failed
+  is on the machine, or the person lifts it (`unpin/1`) or pins another. A
+  pin that does not help either is lifted again: the version was not what
+  was wrong. An agent that ends because its account cannot sign in, or
+  because the version could not be fetched on its machine (`cause/2`),
+  changes no version.
 
   Kept in the owner's settings (`Loopyard.Settings`), one entry per agent:
   `%{"pin" => version | nil, "auto" => boolean, "good" => [version], "from" => version}`.
@@ -18,6 +21,8 @@ defmodule Loopyard.AgentVersions do
   alias Loopyard.{Inference.Providers, Settings}
 
   @key "agent_versions"
+  # What a CLI says when it cannot sign in.
+  @sign_in ~r/could not sign in|not (logged|signed) in|please run \/login|invalid api key|oauth token (has expired|is invalid)|authentication[_ ](failed|required)|unauthori[sz]ed/i
   @kinds Providers.kinds()
   @keep 10
 
@@ -77,6 +82,11 @@ defmodule Loopyard.AgentVersions do
     e = info(kind)
 
     cond do
+      # Another agent ended on the version already gone back from, or on
+      # one not yet known to be past it: it goes to the pin too.
+      e.pin && e.auto && version != nil && version != e.pin ->
+        {:rolled_back, e.pin}
+
       e.pin && e.auto ->
         unpin(kind)
         :unpinned
@@ -96,6 +106,40 @@ defmodule Loopyard.AgentVersions do
         :none
     end
   end
+
+  @doc """
+  Why an agent ended before it showed its version works, from its exit
+  status and the end of what it wrote to stderr:
+
+    * `:account`: it could not sign in (`LoopyardRunner.Acp` ends with 77
+      for that; Claude Code says it in words). Not the version's doing.
+    * `:fetch`: the version could not be had on the machine (not there,
+      and not fetched: no network, a full disk, no Node; the runner ends
+      with 69, `LoopyardRunner.Tools.unavailable/0`). Not the version's
+      doing either.
+    * `:version`: anything else. The version is what is gone back from.
+  """
+  def cause(status, tail) do
+    cond do
+      status == 77 -> :account
+      status == LoopyardRunner.Tools.unavailable() -> :fetch
+      is_binary(tail) and tail =~ @sign_in -> :account
+      true -> :version
+    end
+  end
+
+  @doc """
+  The version a process said it was running as it started ("Running
+  codex-acp 2.16.1." at the start of its stderr), or nil.
+  """
+  def tried(tail) when is_binary(tail) do
+    case Regex.run(~r/^Running \S+ (\d+\.\d+\.\d+[\w.-]*)\.$/m, tail) do
+      [_, version] -> version
+      _ -> nil
+    end
+  end
+
+  def tried(_), do: nil
 
   defp older?(a, b), do: LoopyardRunner.Tools.compare(a, b) == :lt
 

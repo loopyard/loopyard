@@ -141,7 +141,13 @@ defmodule LoopyardRunner.OS do
       "runner" => to_string(Application.spec(:loopyard_runner, :vsn) || "dev"),
       "claude" => version("claude", ["--version"]),
       "codex" => version("codex", ["--version"]),
-      "xcode" => version("xcodebuild", ["-version"])
+      # Without the command line tools, `xcodebuild` is a stand-in that
+      # asks to install them: it is not run then.
+      "xcode" =>
+        unless(LoopyardRunner.Needs.lacks?(LoopyardRunner.Needs.CommandLineTools),
+          do: version("xcodebuild", ["-version"])
+        ),
+      "needs" => LoopyardRunner.Needs.report()
     }
     |> Map.merge(screen())
     |> Map.merge(hardware())
@@ -411,8 +417,18 @@ defmodule LoopyardRunner.OS do
     end
   end
 
-  # The first line a tool prints for its version, or nil when it isn't there.
-  defp version(cmd, args) do
+  @doc """
+  The line of a tool's `--version` output that holds its version (a
+  banner or a warning may come first), else its first line.
+  """
+  def version_line(out) do
+    lines = out |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
+    Enum.find(lines, &(&1 =~ ~r/\d+\.\d+\.\d+/)) || List.first(lines)
+  end
+
+  # The line a tool prints for its version, or nil when it isn't there.
+  @doc false
+  def version(cmd, args) do
     exe =
       path()
       |> String.split(":", trim: true)
@@ -421,7 +437,7 @@ defmodule LoopyardRunner.OS do
 
     if exe do
       case Probe.run(exe, args, 8_000, [{"PATH", path()}]) do
-        {:ok, {out, 0}} -> out |> String.split("\n", trim: true) |> List.first()
+        {:ok, {out, 0}} -> version_line(out)
         _ -> nil
       end
     end

@@ -1,10 +1,19 @@
 defmodule LoopyardRunner.Tools.Codex do
   @behaviour LoopyardRunner.Tools.Installer
-  import LoopyardRunner.Tools, except: [install: 2, versions: 1, roll_forward: 1]
+  import LoopyardRunner.Tools, except: [install: 2, versions: 1, roll_forward: 1, run_env: 1]
   alias LoopyardRunner.OS
   @codex "@agentclientprotocol/codex-acp"
-  @node_dist "https://nodejs.org/dist"
   @day_s 24 * 60 * 60
+  # codex-acp is a JavaScript module for a current Node; an older Node on
+  # the machine is left to the person, and Loopyard uses its own.
+  @node_min 20
+  @room_mb 400
+
+  defp node_dist,
+    do: Application.get_env(:loopyard_runner, :node_dist, "https://nodejs.org/dist")
+
+  def title, do: "Codex"
+
   defp codex_program(version),
     do: Path.join([dir(), "codex-acp", version, "node_modules", ".bin", "codex-acp"])
 
@@ -25,28 +34,41 @@ defmodule LoopyardRunner.Tools.Codex do
       if File.exists?(codex_program(version)) do
         {:ok, codex_program(version)}
       else
-        part = target <> ".part"
-        File.rm_rf!(part)
-        File.mkdir_p!(part)
-        say.("Installing Codex (#{@codex} #{version}).")
-
-        args =
-          ~w(install --no-audit --no-fund --loglevel=error --prefix) ++
-            [part, "#{@codex}@#{version}"]
-
-        case run(npm, args, say, [{"PATH", Path.dirname(npm) <> ":" <> OS.path()}]) do
-          0 ->
-            File.rm_rf!(target)
-            # npm's links in .bin are relative, so the folder moves whole.
-            File.rename!(part, target)
-            done(say, "Codex #{version}", codex_program(version))
-
-          status ->
-            File.rm_rf!(part)
-            {:error, "npm could not install Codex (status #{status})."}
-        end
+        with :ok <- room(@room_mb), do: npm_install(npm, version, target, say)
       end
     end
+  end
+
+  defp npm_install(npm, version, target, say) do
+    part = part(target)
+    say.("Installing Codex (#{@codex} #{version}).")
+
+    args =
+      ~w(install --no-audit --no-fund --loglevel=error --prefix) ++
+        [part, "#{@codex}@#{version}"]
+
+    case run(npm, args, say, [{"PATH", Path.dirname(npm) <> ":" <> OS.path()}]) do
+      0 ->
+        # npm's links in .bin are relative, so the folder moves whole.
+        settle(part, target, &File.exists?(Path.join(&1, "node_modules/.bin/codex-acp")))
+        done(say, "Codex #{version}", codex_program(version))
+
+      status ->
+        File.rm_rf!(part)
+
+        {:error,
+         "Codex #{version} could not be installed: npm stopped (status #{status}). Nothing was changed."}
+    end
+  end
+
+  @doc """
+  Codex runs with the Node it was installed with: the machine's when it is
+  new enough, else Loopyard's own, first on the PATH.
+  """
+  def run_env do
+    if machine_node(),
+      do: [],
+      else: [{"PATH", node_bin() <> ":" <> OS.path()}]
   end
 
   @doc """
@@ -65,7 +87,7 @@ defmodule LoopyardRunner.Tools.Codex do
     unless fresh? do
       File.mkdir_p!(Path.dirname(stamp))
       File.touch!(stamp)
-      Task.start(fn -> install(nil, fn _ -> :ok end) end)
+      Task.start(fn -> LoopyardRunner.Tools.install("codex", nil, fn _ -> :ok end) end)
     end
 
     :ok
@@ -86,55 +108,81 @@ defmodule LoopyardRunner.Tools.Codex do
           _ -> {:error, "npm has no #{spec}."}
         end
 
-      _ ->
-        {:error, "npm has no #{spec}."}
+      {out, _} ->
+        if out =~ ~r/ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED|ECONNRESET|network/i,
+          do: {:error, "Codex could not be fetched: the npm registry could not be reached."},
+          else: {:error, "npm has no #{spec}."}
     end
   end
 
-  # The machine's npm, or the one with the Node Loopyard fetches for itself.
+  # The machine's npm when its Node is new enough, else the one with the
+  # Node Loopyard keeps for itself (fetched once).
   defp npm(say) do
-    case on_path("npm") do
-      nil -> fetch_node(say)
-      npm -> {:ok, npm}
+    with node when is_binary(node) <- machine_node(),
+         npm = Path.join(Path.dirname(node), "npm"),
+         true <- File.regular?(npm) do
+      {:ok, npm}
+    else
+      _ ->
+        own = Path.join(node_bin(), "npm")
+        if File.regular?(Path.join(node_bin(), "node")), do: {:ok, own}, else: fetch_node(say)
+    end
+  end
+
+  @doc false
+  # The machine's own Node (not Loopyard's), when it is #{@node_min} or newer.
+  def machine_node do
+    node =
+      OS.path()
+      |> String.split(":", trim: true)
+      |> Enum.reject(&(&1 == node_bin()))
+      |> Enum.map(&Path.join(&1, "node"))
+      |> Enum.find(&File.regular?/1)
+
+    with node when is_binary(node) <- node,
+         {:ok, {"v" <> v, 0}} <- LoopyardRunner.OS.Probe.run(node, ["--version"], 8_000),
+         {major, _} <- Integer.parse(v),
+         true <- major >= @node_min do
+      node
+    else
+      _ -> nil
     end
   end
 
   defp fetch_node(say) do
     with {:ok, os, arch} <- os_arch(),
-         {:ok, version} <- node_lts() do
+         {:ok, version} <- node_lts(),
+         :ok <- room(200) do
       file = "node-#{version}-#{os}-#{arch}.tar.gz"
+      target = Path.join(dir(), "node")
 
       say.(
-        "This machine has no Node, which Codex needs. Fetching Node #{version} for Loopyard's own use."
+        "This machine has no Node #{@node_min} or newer, which Codex needs. Fetching Node #{version} for Loopyard's own use."
       )
 
-      tmp = Path.join(dir(), "node.part")
-      File.rm_rf!(tmp)
-      File.mkdir_p!(tmp)
-      script = ~s(curl -fsSL "$0" | tar xz -C "$1" --strip-components 1)
+      tmp = part(target)
+      script = ~s(curl -fsSL --connect-timeout 20 "$0" | tar xz -C "$1" --strip-components 1)
 
-      case run("/bin/sh", ["-c", script, "#{@node_dist}/#{version}/#{file}", tmp], say) do
+      case run("/bin/sh", ["-c", script, "#{node_dist()}/#{version}/#{file}", tmp], say) do
         0 ->
-          File.rm_rf!(Path.join(dir(), "node"))
-          File.rename!(tmp, Path.join(dir(), "node"))
+          settle(tmp, target, &File.regular?(Path.join([&1, "bin", "node"])))
           {:ok, Path.join(node_bin(), "npm")}
 
         _ ->
           File.rm_rf!(tmp)
-          {:error, "Node could not be fetched from nodejs.org."}
+          {:error, "Codex could not be fetched: Node could not be fetched from nodejs.org."}
       end
     end
   end
 
   # The newest long-term release.
   defp node_lts do
-    with {json, 0} <-
-           System.cmd("curl", ["-fsSL", "#{@node_dist}/index.json"], stderr_to_stdout: true),
+    with {:ok, json} <- fetch("#{node_dist()}/index.json"),
          {:ok, list} <- JSON.decode(json),
          %{"version" => version} <- Enum.find(list, &(&1["lts"] not in [nil, false])) do
       {:ok, version}
     else
-      _ -> {:error, "Could not reach nodejs.org to find Node."}
+      _ -> {:error, "Codex could not be fetched: nodejs.org could not be reached to find Node."}
     end
   end
 end

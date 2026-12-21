@@ -1,0 +1,5 @@
+#!/bin/sh
+# A stand-in for Claude Code whose account cannot sign in: the version is
+# fine, the token is not, and it says so as it ends.
+echo "Invalid API key · Please run /login" >&2
+exit 1

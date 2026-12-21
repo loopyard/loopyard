@@ -1,0 +1,9 @@
+#!/bin/sh
+# A stand-in for a Claude Code update that answers as it starts, then
+# ends seconds later, before finishing anything.
+IFS= read -r line
+rid=$(printf '%s' "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"models":[]}}}\n' "$rid"
+sleep 0.2
+echo "fake claude: crashed after starting" >&2
+exit 3

@@ -15,7 +15,10 @@ defmodule Loopyard.Agents.Log do
       numbers of what was waiting says they were handed over as one message. `"ly"` marks a message Loopyard wrote
       itself (around an account move) rather than the person.
     * `"note"` — something Loopyard did or saw: `"e"` is `starting`, `started`,
-      `start_failed`, `exited`, `gone`, `moved` or `error`.
+      `start_failed` (`"wait": true` while its CLI is
+      installed first), `exited` (`"why": "handled"` when the line after it
+      says what happened), `gone`, `moved`, `rolled_back`, `harness` (its CLI
+      on the machine: not fetched, not installed) or `error`.
 
   Every entry has a number `"n"` and a time `"t"`. Tokens and environments are
   never written here.

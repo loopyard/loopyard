@@ -254,6 +254,20 @@ defmodule LoopyardRunner.ProcTest do
     assert tail =~ "oops"
   end
 
+  test "a coding agent's version is said first in its stderr, so an early end still names it",
+       ctx do
+    own = Application.get_env(:loopyard_runner, :claude_versions_dir)
+    File.mkdir_p!(own)
+    build = Path.join(own, "2.1.401")
+    File.write!(build, "#!/bin/sh\necho broken >&2\nexit 3\n")
+    File.chmod!(build, 0o755)
+    on_exit(fn -> File.rm(build) end)
+
+    {id, {:started, _, _}} = start(ctx, build, [])
+    assert_receive {:exited, ^id, _seq, 3, tail}, 3_000
+    assert tail =~ ~r/\ARunning claude 2.1.401.\nbroken/
+  end
+
   test "starts from a clean environment plus what the mothership gave", ctx do
     System.put_env("ANTHROPIC_API_KEY", "leaked-from-the-machine")
     System.put_env("LOOPYARD_RUNNER_TOKEN", "the-join-token")

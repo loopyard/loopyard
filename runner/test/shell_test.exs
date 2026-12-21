@@ -17,6 +17,10 @@ defmodule LoopyardRunner.ShellTest do
     @behaviour LoopyardRunner.Systems
     @impl true
     def abilities, do: %{}
+    @impl true
+    def platform, do: nil
+    @impl true
+    def needs, do: []
   end
 
   setup do

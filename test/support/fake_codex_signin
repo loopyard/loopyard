@@ -1,0 +1,8 @@
+#!/bin/sh
+# A stand-in for codex-acp with an account that cannot sign in: it
+# answers initialize, and refuses the session as codex-acp does.
+read -r init || exit 1
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"version":"2.17.0"}}}'
+read -r session || exit 1
+echo '{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Authentication required"}}'
+while IFS= read -r line; do :; done

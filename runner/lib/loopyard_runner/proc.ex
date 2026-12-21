@@ -146,6 +146,11 @@ defmodule LoopyardRunner.Proc do
 
     with :ok <- folder(spec.cwd),
          {:ok, exe} <- find_executable(spec.cmd, env) do
+      # Which version of a coding agent this is, first, so an agent that
+      # ends before saying so is still known by it.
+      with {program, version} <- LoopyardRunner.Tools.version_of(exe),
+           do: File.write(stderr, "Running #{program} #{version}.\n")
+
       port =
         Port.open({:spawn_executable, ~c"/bin/sh"}, [
           :binary,

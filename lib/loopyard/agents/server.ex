@@ -150,7 +150,17 @@ defmodule Loopyard.Agents.Server do
       # The version of its CLI asked for at the last start (a pin), and the
       # one it said it is once up (`Loopyard.AgentVersions`).
       trying: nil,
-      version_now: nil
+      version_now: nil,
+      # Whether this process has shown its version works: it answered, and
+      # then finished a turn or stayed up a while (`prove/1`). One that ends
+      # before then is counted as the version not working.
+      proven: false,
+      # The install a start is waiting for (`"claude@2.1.300"`), so a
+      # failed one is said in the conversation.
+      awaiting: nil,
+      # Versions a start fetched again because they had gone from the
+      # machine: once each, never in a loop.
+      refetched: MapSet.new()
     }
 
     schedule_minute()
@@ -712,15 +722,37 @@ defmodule Loopyard.Agents.Server do
     {:noreply, publish(state)}
   end
 
-  def handle_cast({:runner, {:start_failed, proc, reason}}, %{proc: proc} = state) do
+  # Waiting for its CLI to be installed on the machine first: said calmly,
+  # and it starts by itself when the install is done (`install_failed/2`
+  # says it when it is not).
+  def handle_cast({:runner, {:start_failed, proc, {:wait, why}}}, %{proc: proc} = state) do
     state =
       record(
-        %{retire_process(state) | move: nil},
-        note("start_failed", %{"reason" => reason})
+        %{retire_process(state) | move: nil, awaiting: kind(state)},
+        note("start_failed", %{"reason" => why, "wait" => true})
       )
 
     {:noreply, publish(state)}
   end
+
+  def handle_cast({:runner, {:start_failed, proc, reason}}, %{proc: proc} = state) do
+    {:noreply, state |> retire_process() |> Map.put(:move, nil) |> refetch(reason) |> publish()}
+  end
+
+  # An install this agent was waiting for did not finish: said once, in
+  # plain words; the next message tries again.
+  def handle_cast({:install_failed, kind, line}, %{awaiting: kind, proc: nil} = state) do
+    name = Session.integrations(kind).cli
+    why = if is_binary(line) and line != "", do: " " <> line, else: ""
+
+    text =
+      "#{name} could not be installed on this machine.#{why} Nothing else was changed; the next message tries again."
+
+    {:noreply,
+     state |> Map.put(:awaiting, nil) |> record(note("harness", %{"text" => text})) |> publish()}
+  end
+
+  def handle_cast({:install_failed, _kind, _line}, state), do: {:noreply, state}
 
   # Rewound while it was working: what it still says on its way out belongs
   # to the part that was taken back, so none of it is kept.
@@ -1107,6 +1139,21 @@ defmodule Loopyard.Agents.Server do
   def handle_info({:protocol_timeout, proc, id}, %{proc: proc, delayed: id} = state),
     do: {:noreply, state}
 
+  # The first request to a new process went unanswered: it started and
+  # hangs. It is stopped, and its end counts as the version not starting.
+  def handle_info({:protocol_timeout, proc, id}, %{proc: proc, phase: :starting} = state)
+      when is_map_key(state.requests, id) do
+    if on_machine?(state),
+      do: {:noreply, state |> stop_process(:hung) |> publish(true)},
+      else: {:noreply, state}
+  end
+
+  def handle_info({:prove, proc}, %{proc: proc} = state) do
+    {:noreply, if(alive?(state), do: prove(state, true), else: state)}
+  end
+
+  def handle_info({:prove, _proc}, state), do: {:noreply, state}
+
   def handle_info({:protocol_timeout, proc, id}, %{proc: proc} = state) do
     case state.requests[id] do
       nil ->
@@ -1238,7 +1285,12 @@ defmodule Loopyard.Agents.Server do
 
     state =
       if up?,
-        do: state |> rebuild_prompt(fresh?) |> flush_queue() |> moved_and_started(),
+        do:
+          state
+          |> schedule_prove()
+          |> rebuild_prompt(fresh?)
+          |> flush_queue()
+          |> moved_and_started(),
         else: state
 
     {state, entry}
@@ -1351,6 +1403,7 @@ defmodule Loopyard.Agents.Server do
   defp apply_op(:flush_if_ready, %{phase: :ready} = state), do: flush_queue(state)
 
   defp apply_op({:turn, :closed}, state) do
+    state = if alive?(state), do: prove(state, true), else: state
     state = if state.phase == :working, do: %{state | phase: :ready}, else: state
     state = %{state | doing: nil, since: nil, interrupt: nil}
     # What was typed while the turn ran goes now.
@@ -1382,11 +1435,9 @@ defmodule Loopyard.Agents.Server do
 
   defp apply_op({:model, model}, state), do: %{state | model_now: model}
 
-  # It came up on this version: one that works.
-  defp apply_op({:version, version}, state) do
-    AgentVersions.worked(kind(state), version)
-    %{state | version_now: version}
-  end
+  # It came up on this version: one that works once it has shown it does.
+  defp apply_op({:version, version}, state),
+    do: prove(%{state | version_now: version}, state.proven)
 
   defp apply_op({:meter, fields}, state), do: %{state | meter: Map.merge(state.meter, fields)}
 
@@ -1738,11 +1789,15 @@ defmodule Loopyard.Agents.Server do
     end
   end
 
+  # How long a new process has to answer the first thing said to it. One
+  # that has its version on the machine and has not answered by then hangs.
+  defp hello_ms, do: Application.get_env(:loopyard, :hello_ms, 90_000)
+
   # The first thing said to a new process. Its answer lists the models, and is
   # the line that shows the process is up.
   defp hello(state) do
     {request_id, message} = Session.initialize(state.kind)
-    Process.send_after(self(), {:protocol_timeout, state.proc, request_id}, 90_000)
+    Process.send_after(self(), {:protocol_timeout, state.proc, request_id}, hello_ms())
 
     write(
       %{state | requests: Map.put(state.requests, request_id, :initialize)},
@@ -1876,7 +1931,10 @@ defmodule Loopyard.Agents.Server do
             delayed: nil,
             seq: 0,
             os_pid: nil,
-            phase: :starting
+            phase: :starting,
+            proven: false,
+            version_now: nil,
+            awaiting: nil
         }
 
         {version, state} = version_to_run(state)
@@ -1920,7 +1978,10 @@ defmodule Loopyard.Agents.Server do
     spec = adapter.launch(agent, token, facts, tools, files, state.trying)
 
     case spec do
-      {status, why} when status in [:wait, :error] ->
+      {:wait, why} ->
+        GenServer.cast(self(), {:runner, {:start_failed, state.proc, {:wait, why}}})
+
+      {:error, why} ->
         GenServer.cast(self(), {:runner, {:start_failed, state.proc, why}})
 
       spec ->
@@ -1973,35 +2034,154 @@ defmodule Loopyard.Agents.Server do
     adapter.current_version(facts)
   end
 
-  # It did not come up. If the version is what changed, agents go back to
-  # the last one that worked and it starts again there.
-  defp roll_back(state, status, tail) do
+  # --- going back from a version that does not work ---
+
+  # How long a process that answered must stay up, when it has not yet
+  # finished a turn, before its version counts as one that works.
+  defp prove_ms, do: Application.get_env(:loopyard, :prove_ms, 30_000)
+
+  defp schedule_prove(state) do
+    Process.send_after(self(), {:prove, state.proc}, prove_ms())
+    state
+  end
+
+  # Shown to work (`now?`): the version it said is remembered as one that
+  # works. A version said after that is remembered as it comes.
+  defp prove(state, false), do: state
+
+  defp prove(state, true) do
+    if state.version_now, do: AgentVersions.worked(kind(state), state.version_now)
+    %{state | proven: true}
+  end
+
+  # It ended before it showed its version works. Why decides what happens:
+  # the account (it could not sign in) and the machine (the version could
+  # not be fetched there) change no version; only the version itself is
+  # gone back from. Answers the new state, or nil to end as any exit does.
+  defp did_not_work(state, status, tail, how_working) do
     name = Session.integrations(kind(state)).cli
-    tried = state.trying || current_version(state)
-    exited = note("exited", %{"why" => "unexpected", "status" => status, "tail" => tail})
+    tried = state.trying || AgentVersions.tried(tail) || current_version(state)
+    named = if tried, do: "#{name} #{tried}", else: name
+
+    case AgentVersions.cause(status, tail) do
+      :account ->
+        text =
+          "#{name} could not sign in with this agent's account. That is the account, not the version, " <>
+            "so nothing was rolled back. Sign in to the account again, then send the message again."
+
+        state
+        |> record(note("exited", %{"why" => "handled", "status" => status}))
+        |> record(note("error", %{"text" => text, "detail" => tail}))
+
+      :fetch ->
+        text =
+          "#{named} is not on this machine and could not be fetched. " <>
+            "Nothing was changed; the next message tries again."
+
+        state
+        |> record(note("exited", %{"why" => "handled", "status" => status}))
+        |> record(note("harness", %{"text" => text, "detail" => tail}))
+
+      :version ->
+        roll_back(state, tried, named, status, tail, how_working)
+    end
+  end
+
+  # If the version is what changed, agents go back to the last one that
+  # worked, and it starts again there. Once, never in a loop: if that one
+  # does not start either, the version was not the problem.
+  defp roll_back(state, tried, named, status, tail, {how, working?}) do
+    handled = note("exited", %{"why" => "handled", "status" => status})
 
     case AgentVersions.roll_back(kind(state), tried) do
       {:rolled_back, to} ->
         text =
-          "#{name}#{if tried, do: " " <> tried, else: ""} did not start. Went back to #{to}, " <>
-            "the last version that worked; agents stay on it until it is unpinned on the machine's page."
+          "#{named} #{how}. That's okay: went back to #{to}, the last version that worked. " <>
+            "Agents stay on it until a newer one comes."
 
         state
-        |> record(exited)
-        |> record(note("rolled_back", %{"text" => text, "from" => tried, "to" => to}))
+        |> record(handled)
+        |> record(
+          note("rolled_back", %{"text" => text, "from" => tried, "to" => to, "detail" => tail})
+        )
         |> start()
+        |> continue_on(working?, to)
 
       :unpinned ->
         text =
-          "#{name} #{tried} did not start either, so the version was not the problem. " <>
+          "#{named} #{how} either, so the version was not the problem. " <>
             "Agents roll forward again."
 
         state
-        |> record(exited)
-        |> record(note("rolled_back", %{"text" => text, "from" => tried, "to" => nil}))
+        |> record(handled)
+        |> record(
+          note("rolled_back", %{"text" => text, "from" => tried, "to" => nil, "detail" => tail})
+        )
 
       :none ->
         nil
+    end
+  end
+
+  # It had taken a message when it ended: the version gone back to is asked
+  # to go on with it, as it is after a restart.
+  defp continue_on(state, false, _to), do: state
+
+  defp continue_on(state, true, to) do
+    last =
+      state.transcript
+      |> Transcript.list()
+      |> Enum.filter(&(&1.kind == :user and is_binary(&1[:text])))
+      |> List.last()
+
+    said = if last, do: "\n\nThe person's last message was:\n\n" <> last.text, else: ""
+
+    prompt =
+      "Loopyard went back to version #{to} of you after a newer version stopped while working on this." <>
+        said <>
+        "\n\nContinue the previous task. Check what already finished before retrying anything."
+
+    say(state, Protocol.user(prompt), %{"ly" => "continue"})
+  end
+
+  # A start the runner could not make because the version asked for has
+  # gone from the machine since it last said what it has (an updater let
+  # it go): fetched again, once, and started when it is there.
+  defp refetch(state, reason) do
+    spec = state.trying && "#{kind(state)}@#{state.trying}"
+
+    gone? = is_binary(reason) and reason =~ "is not installed on this machine"
+
+    if gone? and is_binary(spec) and Loopyard.Installs.valid?(spec) and
+         not MapSet.member?(state.refetched, spec) and
+         Loopyard.Installs.start(state.agent.machine_id, spec) == :ok do
+      name = Session.integrations(kind(state)).cli
+
+      record(
+        %{state | awaiting: kind(state), refetched: MapSet.put(state.refetched, spec)},
+        note("start_failed", %{
+          "reason" =>
+            "#{name} #{state.trying} had gone from this machine. Fetching it again; the agent starts by itself when it is there.",
+          "wait" => true
+        })
+      )
+    else
+      record(state, note("start_failed", %{"reason" => reason}))
+    end
+  end
+
+  # Whether the version a start asked for was on the machine (as it last
+  # said), so a start that does not answer is not one still installing it.
+  defp on_machine?(state) do
+    case LoopyardRunner.Tools.tool(kind(state)) do
+      %{prefer_path: false, program: program} ->
+        versions =
+          get_in(Machines.facts(state.agent.machine_id), ["acp", "versions", program]) || %{}
+
+        if state.trying, do: Map.has_key?(versions, state.trying), else: versions != %{}
+
+      _ ->
+        true
     end
   end
 
@@ -2062,6 +2242,9 @@ defmodule Loopyard.Agents.Server do
         true -> "unexpected"
       end
 
+    # Stopped for not answering as it started (`:hung`): as if it ended.
+    hung? = state.stopping == :hung
+
     # A session the CLI cannot find is started over from Loopyard's own record
     # (see `rebuild_prompt/2`). It cannot happen twice in a row: the next start
     # resumes nothing.
@@ -2071,9 +2254,20 @@ defmodule Loopyard.Agents.Server do
 
     manual? = why == "stop" and state.stopping == :manual_restart
     restart? = why == "stop" and state.stopping == :restart
-    never_up? = why == "unexpected" and state.phase == :starting and not lost_session?
+    # It ended before showing its version works: before it answered, or
+    # seconds after (`prove/2`).
+    early? = why == "unexpected" and not state.proven and not lost_session?
+
+    how =
+      cond do
+        hung? -> "did not answer as it started"
+        state.phase == :starting -> "did not start"
+        true -> "stopped seconds after it started"
+      end
+
+    working? = state.phase == :working
     state = retire_process(state)
-    rolled = never_up? && roll_back(%{state | move: nil}, status, tail)
+    rolled = early? && did_not_work(%{state | move: nil}, status, tail, {how, working?})
 
     cond do
       rolled ->

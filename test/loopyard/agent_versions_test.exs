@@ -1,7 +1,7 @@
 defmodule Loopyard.AgentVersionsTest do
   use Loopyard.Case, async: false
 
-  alias Loopyard.AgentVersions
+  alias Loopyard.{AgentVersions, Machines}
 
   setup do
     was = Loopyard.Settings.get("agent_versions")
@@ -38,14 +38,110 @@ defmodule Loopyard.AgentVersionsTest do
     assert :none = AgentVersions.roll_back("codex", "1.0.0")
   end
 
-  test "an agent that will not come up on a new Claude Code goes back to the last one that worked, and says so",
+  # --- Claude Code: stand-ins for each way a new version fails ---
+
+  defp support(name), do: Path.expand("../support/#{name}", __DIR__)
+
+  # Agents on the test machine run `claude_cmd` with no version asked for
+  # (the new one, said to be 2.1.400), and the working stand-in at 2.1.300.
+  defp claude_on_machine(ctx, new_version) do
+    was = Application.get_env(:loopyard, :claude_cmd)
+    Application.put_env(:loopyard, :claude_cmd, support(new_version))
+    on_exit(fn -> Application.put_env(:loopyard, :claude_cmd, was) end)
+
+    Machines.learned(ctx.machine.id, fn facts ->
+      facts
+      |> Map.put("claude", "2.1.400 (Claude Code)")
+      |> Map.put("acp", %{"versions" => %{"claude" => %{"2.1.300" => support("fake_claude")}}})
+    end)
+
+    eventually(fn -> Machines.facts(ctx.machine.id)["claude"] == "2.1.400 (Claude Code)" end)
+  end
+
+  defp notes(id), do: for(%{text: t} = n when is_binary(t) <- items(id, :note), do: {n.tone, t})
+  defp noted?(id, pattern), do: Enum.any?(notes(id), fn {_, t} -> t =~ pattern end)
+
+  # One calm line: no alarm for an end that was handled.
+  defp calm!(id),
+    do: refute(Enum.any?(notes(id), fn {tone, _} -> tone == :error end), inspect(notes(id)))
+
+  test "a new Claude Code that does not start: went back to the last that worked, said so, and works there",
+       ctx do
+    AgentVersions.worked("claude", "2.1.300")
+    claude_on_machine(ctx, "fake_claude_broken")
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+
+    eventually(fn -> said(agent.id) != [] end, "an answer on 2.1.300", 800)
+
+    assert noted?(
+             agent.id,
+             "Claude Code 2.1.400 did not start. That's okay: went back to 2.1.300"
+           )
+
+    assert %{pin: "2.1.300", auto: true, from: "2.1.400"} = AgentVersions.info("claude")
+    calm!(agent.id)
+    # Why, for whoever looks: what it said as it ended.
+    assert Enum.any?(
+             items(agent.id, :note),
+             &(&1.detail && &1.detail =~ "this version is broken")
+           )
+  end
+
+  test "a new Claude Code that ends seconds after it answered: went back", ctx do
+    AgentVersions.worked("claude", "2.1.300")
+    claude_on_machine(ctx, "fake_claude_exits")
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+
+    eventually(fn -> said(agent.id) != [] end, "an answer on 2.1.300", 800)
+
+    assert noted?(
+             agent.id,
+             "2.1.400 stopped seconds after it started. That's okay: went back to 2.1.300"
+           )
+
+    assert AgentVersions.pin("claude") == "2.1.300"
+    calm!(agent.id)
+  end
+
+  test "a new Claude Code that starts and never answers: stopped, and went back", ctx do
+    Application.put_env(:loopyard, :hello_ms, 400)
+    on_exit(fn -> Application.delete_env(:loopyard, :hello_ms) end)
+    AgentVersions.worked("claude", "2.1.300")
+    claude_on_machine(ctx, "fake_claude_hangs")
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+
+    eventually(fn -> said(agent.id) != [] end, "an answer on 2.1.300", 800)
+
+    assert noted?(
+             agent.id,
+             "2.1.400 did not answer as it started. That's okay: went back to 2.1.300"
+           )
+
+    calm!(agent.id)
+  end
+
+  test "an account that cannot sign in changes no version", ctx do
+    AgentVersions.worked("claude", "2.1.300")
+    claude_on_machine(ctx, "fake_claude_signin")
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+
+    eventually(fn -> noted?(agent.id, "could not sign in") end, "the line", 800)
+    assert noted?(agent.id, "That is the account, not the version")
+    assert AgentVersions.pin("claude") == nil
+    refute noted?(agent.id, "went back")
+  end
+
+  test "an agent that will not come up on any version goes back once, then lets the pin go",
        ctx do
     AgentVersions.worked("claude", "2.1.300")
     agent = agent(ctx)
 
     was = Application.get_env(:loopyard, :claude_cmd)
-    broken = Path.expand("../support/fake_claude_broken", __DIR__)
-    Application.put_env(:loopyard, :claude_cmd, broken)
+    Application.put_env(:loopyard, :claude_cmd, support("fake_claude_broken"))
     on_exit(fn -> Application.put_env(:loopyard, :claude_cmd, was) end)
 
     :ok = Agents.send_message(agent.id, "hello")
@@ -53,15 +149,175 @@ defmodule Loopyard.AgentVersionsTest do
     # It went back, tried there (the stand-in is broken at every version),
     # and let the pin go again: the version was not what was wrong.
     eventually(
-      fn -> Enum.any?(items(agent.id, :note), &(&1.text =~ "did not start either")) end,
+      fn -> noted?(agent.id, "did not start either") end,
       "the second note",
       # Two starts, each ending, and the record of each: slow on a busy machine.
       800
     )
 
-    notes = for %{text: t} when is_binary(t) <- items(agent.id, :note), do: t
-    assert Enum.any?(notes, &(&1 =~ "Went back to 2.1.300"))
+    assert noted?(agent.id, "went back to 2.1.300")
     assert AgentVersions.pin("claude") == nil
+    # Never in a loop: two starts, and it waits for the next message.
+    Process.sleep(500)
+    assert length(for %{text: "Started" <> _} <- items(agent.id, :note), do: 1) <= 2
+  end
+
+  test "a Claude Code version gone from the machine is fetched again; when that fails it says so",
+       ctx do
+    AgentVersions.pin("claude", "2.1.300")
+
+    # The machine says it has 2.1.300 at a path that is no longer there,
+    # and installs run a program that fails, as one with no network would.
+    Machines.learned(ctx.machine.id, fn facts ->
+      Map.put(facts, "acp", %{
+        "command" => "/bin/sh",
+        "args" => [
+          "-c",
+          "echo 'Claude Code 2.1.300 could not be fetched: Anthropic'\"'\"'s release server could not be reached.'; exit 1",
+          "acp"
+        ],
+        "versions" => %{"claude" => %{"2.1.300" => "/nonexistent/claude/2.1.300/claude"}}
+      })
+    end)
+
+    eventually(fn -> Machines.facts(ctx.machine.id)["acp"]["versions"] end)
+    was = Application.get_env(:loopyard, :claude_cmd)
+    Application.delete_env(:loopyard, :claude_cmd)
+    on_exit(fn -> Application.put_env(:loopyard, :claude_cmd, was) end)
+
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+
+    eventually(
+      fn -> noted?(agent.id, "could not be installed on this machine") end,
+      "the line",
+      800
+    )
+
+    assert noted?(agent.id, "had gone from this machine. Fetching it again")
+    assert noted?(agent.id, "release server could not be reached")
+    assert AgentVersions.pin("claude") == "2.1.300"
+    calm!(agent.id)
+  end
+
+  # --- Codex: the same going back, through the real ACP bridge ---
+
+  # The runner's ACP bridge as a program of its own, with Loopyard's tools
+  # in `dir` (versions of codex-acp as stand-ins) and `bin` first on the PATH.
+  defp codex_on_machine(ctx, versions, bin \\ nil) do
+    dir = Path.join(System.tmp_dir!(), "ly-codex-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(dir) end)
+
+    paths =
+      for {v, script} <- versions, into: %{} do
+        program = Path.join([dir, "codex-acp", v, "node_modules", ".bin", "codex-acp"])
+        File.mkdir_p!(Path.dirname(program))
+        File.write!(program, "#!/bin/sh\nexec /bin/sh #{support(script)} \"$@\"\n")
+        File.chmod!(program, 0o755)
+        {v, program}
+      end
+
+    # Rolled forward today already: nothing is fetched in the background.
+    File.mkdir_p!(Path.join(dir, "codex-acp"))
+    File.touch!(Path.join([dir, "codex-acp", ".checked"]))
+
+    code =
+      ~s|[dir \| rest] = System.argv(); | <>
+        ~s|Application.put_env(:loopyard_runner, :tools_dir, dir); | <>
+        ~s|Application.put_env(:loopyard_runner, :claude_versions_dir, dir <> "/none"); | <>
+        ~s|System.halt(LoopyardRunner.Acp.main(rest))|
+
+    bridge = %{
+      "command" => System.find_executable("elixir"),
+      "args" => [
+        "--erl",
+        "+S 2:2",
+        "-pa",
+        Application.app_dir(:loopyard_runner, "ebin"),
+        "-e",
+        code,
+        "--",
+        dir
+      ],
+      "env" => if(bin, do: %{"PATH" => bin <> ":" <> System.get_env("PATH")}, else: %{}),
+      "versions" => %{"codex-acp" => paths}
+    }
+
+    Machines.learned(ctx.machine.id, &Map.put(&1, "acp", bridge))
+    eventually(fn -> Machines.facts(ctx.machine.id)["acp"] == bridge end)
+
+    {:ok, account} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(account.id) end)
+    agent(ctx, %{"account_id" => account.id})
+  end
+
+  test "a new Codex that does not start: went back to the last that worked, said so, and works there",
+       ctx do
+    AgentVersions.worked("codex", "2.16.1")
+
+    agent =
+      codex_on_machine(ctx, [{"2.16.1", "fake_codex_session"}, {"2.17.0", "fake_codex_broken"}])
+
+    :ok = Agents.send_message(agent.id, "hello")
+
+    eventually(fn -> Agents.summary(agent.id).session.ready end, "the session on 2.16.1", 1200)
+    assert noted?(agent.id, "Codex 2.17.0 did not start. That's okay: went back to 2.16.1")
+    assert %{pin: "2.16.1", auto: true, from: "2.17.0"} = AgentVersions.info("codex")
+    calm!(agent.id)
+  end
+
+  test "a Codex account that cannot sign in changes no version", ctx do
+    AgentVersions.worked("codex", "2.16.1")
+
+    agent =
+      codex_on_machine(ctx, [{"2.16.1", "fake_codex_session"}, {"2.17.0", "fake_codex_signin"}])
+
+    :ok = Agents.send_message(agent.id, "hello")
+
+    eventually(fn -> noted?(agent.id, "could not sign in") end, "the line", 1200)
+    assert AgentVersions.pin("codex") == nil
+    refute noted?(agent.id, "went back")
+  end
+
+  test "a Codex version that cannot be fetched on the machine changes nothing, and says so",
+       ctx do
+    AgentVersions.worked("codex", "2.16.1")
+    {:rolled_back, "2.16.1"} = AgentVersions.roll_back("codex", "2.17.0")
+
+    # 2.16.1 has gone from the machine, and npm cannot reach its registry.
+    bin = Path.join(System.tmp_dir!(), "ly-npm-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(bin)
+    on_exit(fn -> File.rm_rf!(bin) end)
+    File.write!(Path.join(bin, "node"), "#!/bin/sh\necho v22.1.0\n")
+    File.write!(Path.join(bin, "npm"), "#!/bin/sh\necho 'npm error code ENOTFOUND' >&2\nexit 1\n")
+    for f <- ~w(node npm), do: File.chmod!(Path.join(bin, f), 0o755)
+
+    agent = codex_on_machine(ctx, [{"2.17.0", "fake_codex_broken"}], bin)
+    :ok = Agents.send_message(agent.id, "hello")
+
+    eventually(fn -> noted?(agent.id, "could not be fetched") end, "the line", 1200)
+    assert noted?(agent.id, "Codex 2.16.1 is not on this machine and could not be fetched")
+    assert %{pin: "2.16.1", auto: true} = AgentVersions.info("codex")
+    calm!(agent.id)
+  end
+
+  test "two agents ending on the same new version both go to the one pin" do
+    AgentVersions.worked("codex", "2.16.1")
+    assert {:rolled_back, "2.16.1"} = AgentVersions.roll_back("codex", "2.17.0")
+    assert {:rolled_back, "2.16.1"} = AgentVersions.roll_back("codex", "2.17.0")
+    assert AgentVersions.pin("codex") == "2.16.1"
+    # Only the pin itself failing lets it go.
+    assert :unpinned = AgentVersions.roll_back("codex", "2.16.1")
+  end
+
+  test "why an agent ended: the account, the machine, or the version" do
+    assert AgentVersions.cause(77, "") == :account
+    assert AgentVersions.cause(69, "") == :fetch
+    assert AgentVersions.cause(1, "Invalid API key · Please run /login") == :account
+    assert AgentVersions.cause(1, "OAuth token has expired") == :account
+    assert AgentVersions.cause(3, "segmentation fault") == :version
+    assert AgentVersions.tried("Running codex-acp 2.17.0.\nboom") == "2.17.0"
+    assert AgentVersions.tried("boom") == nil
   end
 
   test "the version an agent says it is, as it starts, is read from its record" do
