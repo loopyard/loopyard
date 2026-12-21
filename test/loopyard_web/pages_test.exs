@@ -666,21 +666,32 @@ defmodule LoopyardWeb.PagesTest do
            )
   end
 
-  test "an agent is filed under a group there already with one press, or under a new one",
+  test "an agent's group is a menu before its name: one there already, a new one, or none",
        %{conn: conn} = ctx do
     agent(ctx, %{"name" => "billing", "group" => "shop"})
     agent = agent(ctx, %{"name" => "loose"})
     {:ok, view, _} = live(conn, "/agents/#{agent.id}/settings")
-    assert has_element?(view, ~s|#groups-panel button[name="group"][value="shop"]|)
-    view |> form("#groups-panel") |> render_submit(%{"group" => "shop"})
+    assert has_element?(view, ~s|#rename-panel select[name="group"] option[value="shop"]|)
+    refute has_element?(view, "#group-new-panel")
+
+    view |> form("#rename-panel") |> render_change(%{"name" => "loose", "group" => "shop"})
     assert Agents.get(agent.id).group == "shop"
 
-    view |> form("#group-new-panel", %{group: "ops"}) |> render_submit()
+    # "New group…" puts a box in the menu's place; nothing is filed yet.
+    view
+    |> form("#rename-panel")
+    |> render_change(%{"name" => "loose", "group" => "__new_group__"})
+
+    assert Agents.get(agent.id).group == "shop"
+    assert has_element?(view, "#rename-panel input#group-new-panel")
+    refute has_element?(view, ~s|#rename-panel select[name="group"]|)
+
+    view |> form("#rename-panel") |> render_submit(%{"name" => "loose", "group" => "ops"})
     assert Agents.get(agent.id).group == "ops"
     assert Agents.get(agent.id).name == "loose"
+    assert has_element?(view, ~s|#rename-panel select option[value="ops"][selected]|)
 
-    assert has_element?(view, ~s|#groups-panel button[value="ops"]|)
-    view |> form("#groups-panel") |> render_submit(%{"group" => ""})
+    view |> form("#rename-panel") |> render_change(%{"name" => "loose", "group" => ""})
     assert Agents.get(agent.id).group == nil
   end
 
@@ -1042,9 +1053,12 @@ defmodule LoopyardWeb.PagesTest do
     File.mkdir_p!(Path.join(folder, "inner"))
     on_exit(fn -> File.rm_rf(folder) end)
 
-    # The page is steps, each a choice in view; a model is always chosen, by
-    # its name and version, never left to a default nobody can see.
+    # A machine and account are already picked. Models are directly visible
+    # and directory listings only open on request.
     assert html =~ "Machine" and html =~ "Sonnet 5.5" and html =~ "Fable 5.2"
+    refute has_element?(view, "#found-pop")
+    assert has_element?(view, "#new-account summary")
+    assert has_element?(view, "#new-model [type=radio][checked]")
     assert view |> element(~s(input[name="agent[model]"][checked])) |> has_element?()
 
     # A folder is walked a level at a time in the one box, and the rest of the
@@ -1052,22 +1066,24 @@ defmodule LoopyardWeb.PagesTest do
     # Folders are walked on the machine Loopyard itself is on.
     here = Machines.local()
 
-    html =
-      view
-      |> form("#new-agent",
-        agent: %{machine_id: here.id, folder: folder <> "/", account_id: ctx.a.id, model: "haiku"}
-      )
-      |> render_change()
+    view
+    |> form("#new-agent",
+      agent: %{machine_id: here.id, folder: folder <> "/", account_id: ctx.a.id, model: "haiku"}
+    )
+    |> render_change()
+
+    html = render_async(view)
 
     # The path is written once, in the box, with the way back up in the list.
     assert html =~ "inner" and html =~ ~s(phx-value-path="#{Path.dirname(folder)}")
     refute html =~ "Claude will work in" or html =~ "Used before" or html =~ ~s(aria-label="Path")
-    html = view |> element("#found button", "inner") |> render_click()
+    view |> element("#found button", "inner") |> render_click()
+    html = render_async(view)
     assert html =~ ~s(value="#{folder}/inner/") and html =~ "No folders in here."
     assert view |> element(~s(input[name="agent[model]"][value=haiku][checked])) |> has_element?()
 
-    html = view |> form("#new-agent", agent: %{folder: folder <> "/new-one"}) |> render_change()
-    assert html =~ "Not there yet"
+    view |> form("#new-agent", agent: %{folder: folder <> "/new-one"}) |> render_change()
+    assert render_async(view) =~ "Not there yet"
 
     view
     |> form("#new-agent", agent: %{machine_id: ctx.machine.id, folder: folder <> "/"})
@@ -2039,6 +2055,40 @@ defmodule LoopyardWeb.PagesTest do
     refute Machines.get(machine.id)
   end
 
+  test "Remove machine cuts off a machine that has agents, and archives them",
+       %{conn: conn} = ctx do
+    {:ok, account} =
+      Loopyard.Accounts.add(
+        "kick-#{System.unique_integer([:positive])}",
+        "sk-ant-tok-k-" <> String.duplicate("x", 40)
+      )
+
+    {:ok, agent} =
+      Agents.create(%{
+        "folder" => System.tmp_dir!(),
+        "machine_id" => ctx.machine.id,
+        "account_id" => account.id
+      })
+
+    on_exit(fn -> Agents.archive(agent.id) end)
+
+    {:ok, page, html} = live(conn, "/machines/#{ctx.machine.id}")
+    assert html =~ "It is cut off at once. Its agent is stopped and archived."
+
+    {:ok, _list, html} =
+      page
+      |> element("button", "Remove machine")
+      |> render_click()
+      |> follow_redirect(conn, "/machines")
+
+    assert html =~ "#{ctx.machine.name} was removed."
+    refute html =~ "Agents still live"
+    refute Machines.get(ctx.machine.id)
+    refute Machines.attached?(ctx.machine.id)
+    assert %{archived: true} = Agents.get(agent.id)
+    refute Enum.any?(Agents.list(), &(&1.id == agent.id))
+  end
+
   test "Add a machine shows one command per owner: reloaded, in two tabs, reconnected", %{
     conn: conn
   } do
@@ -2100,7 +2150,7 @@ defmodule LoopyardWeb.PagesTest do
   } do
     code = Machines.invite()
     script = conn |> get("https://www.example.com:4040/machines/join/#{code}") |> response(200)
-    assert script |> String.trim_trailing() |> String.ends_with?("\njoin_machine")
+    assert script |> String.trim_trailing() |> String.ends_with?(~s(\njoin_machine "$@"))
 
     home = Path.join(System.tmp_dir!(), "join-home-#{System.unique_integer([:positive])}")
     File.mkdir_p!(home)
@@ -2564,7 +2614,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(chat, "header #settings-open[href]")
     {:ok, settings, _} = live(ana, "/agents/#{agent.id}/settings")
-    assert has_element?(settings, "#panel #group-new-panel")
+    assert has_element?(settings, ~s(#panel #rename-panel select[name="group"]))
     assert has_element?(settings, "#panel #rename-panel input[name=name]")
     refute has_element?(settings, "#panel #rename-panel button")
 
@@ -2997,7 +3047,7 @@ defmodule LoopyardWeb.PagesTest do
     end
 
     refute has_element?(view, "#using-menu [data-agent-usage]")
-    assert has_element?(view, "#using-menu-model summary", "Opus")
+    assert has_element?(view, "#using-menu-model button[aria-checked=true]", "Opus")
     assert has_element?(view, "#using-menu-effort summary", "Effort")
     assert has_element?(view, "#using-menu-account summary", ctx.a.name)
     refute has_element?(view, "#using-menu details[open]")

@@ -106,7 +106,8 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert {:error, _} = Agents.change_setting(id, current, :model, "opus")
     assert {:error, _} = Agents.change_setting(id, current, :effort, "unknown")
     assert Agents.get(id).effort == nil
-    assert Agents.get(id).model == nil
+    # The stale tap changed nothing: still Codex's first model, as the move set.
+    assert Agents.get(id).model == "gpt-6.3-astra"
     sheet |> element("button", "GPT-6.3 Astra") |> render_click()
     refute has_element?(sheet, "[role=alert]")
     eventually(fn -> has_element?(chat, "#using-menu [aria-checked=true]", "GPT-6.3 Astra") end)

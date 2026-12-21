@@ -67,12 +67,12 @@ defmodule LoopyardWeb.Models do
   "Limit reached · back in 3 days". Nil when it is free to pick.
   """
   def model_out(agent, name) do
-    with id when is_binary(id) <- agent.account_id,
-         %Loopyard.Account{} = account <- Loopyard.Accounts.get(id),
-         at when is_integer(at) <- Loopyard.Accounts.model_back(account, name) do
+    if id = agent.account_id, do: limit(Loopyard.Accounts.get(id), name)
+  end
+
+  def limit(account, name) do
+    if at = Loopyard.Accounts.model_back(account, name) do
       "Limit reached · back " <> LoopyardWeb.UI.Words.until(div(at, 1000))
-    else
-      _ -> nil
     end
   end
 
@@ -89,6 +89,150 @@ defmodule LoopyardWeb.Models do
 
   def moving_words(account, _accounts, _to), do: account.name
 
+  # A mnemonic, shared by the form and the live switcher. The provider's
+  # catalog alone determines the choices, labels, order and availability.
+  @symbols %{
+    "astra" => :polar_star,
+    "sol" => :sun,
+    "opus" => :waves,
+    "sonnet" => :quill,
+    "fable" => :book,
+    "haiku" => :peaks
+  }
+  defp symbol(title) do
+    title
+    |> String.downcase()
+    |> String.split(~r/[^a-z]+/)
+    |> Enum.find_value(:layers, &@symbols[&1])
+  end
+
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :options, :list, required: true
+  attr :value, :string, required: true
+  attr :name, :string, default: nil
+  attr :target, :string, default: nil
+  attr :token, :string, default: nil
+
+  @doc "The same models as form radios before creation and immediate choices in a chat."
+  def model_grid(assigns) do
+    assigns = assign(assigns, compact: length(assigns.options) > 4)
+
+    ~H"""
+    <div
+      id={@id}
+      role={if @name, do: "radiogroup", else: "menu"}
+      aria-label={@label}
+      data-model-grid
+      data-picker-caption
+      class="grid grid-cols-2 gap-near"
+    >
+      <%= for option <- @options do %>
+        <% on = @value == option.value %>
+        <% disabled = !on && !!option[:limit] %>
+        <%= if @name do %>
+          <label class="min-w-0 cursor-pointer last:odd:col-span-2">
+            <input
+              type="radio"
+              name={@name}
+              value={option.value}
+              checked={on}
+              disabled={disabled}
+              class="sr-only"
+            />
+            <.model_face option={option} compact={@compact} />
+          </label>
+        <% else %>
+          <button
+            type="button"
+            class="focus-ring min-w-0 rounded-xl text-left last:odd:col-span-2"
+            role="menuitemradio"
+            aria-checked={to_string(on)}
+            disabled={disabled}
+            phx-click={JS.push("model", value: %{generation: @token, model: option.value})}
+            popovertarget={@target}
+            popovertargetaction={@target && "hide"}
+          >
+            <.model_face option={option} compact={@compact} />
+          </button>
+        <% end %>
+      <% end %>
+    </div>
+    """
+  end
+
+  defp model_face(assigns) do
+    ~H"""
+    <span class={[
+      "model-face flex h-full min-h-11 items-center gap-near rounded-xl px-mid py-near",
+      !@compact && "flex-wrap",
+      surface_link_class()
+    ]}>
+      <.line_icon name={symbol(@option.title)} class={if @compact, do: "size-5", else: "size-6"} />
+      <span class={[
+        "model-check ml-auto flex size-5 shrink-0 items-center justify-center rounded-full",
+        @compact && "order-last"
+      ]}>
+        <.line_icon name={:check} class="size-3.5" weight="3" />
+      </span>
+      <span class={[
+        "min-w-0 text-body leading-tight [overflow-wrap:anywhere]",
+        if(@compact, do: "flex-1", else: "w-full")
+      ]}>
+        <span class="font-semibold">{@option.title}</span>
+        <span :if={@option[:limit]} class={["block text-meta", tone_class(:warn)]}>
+          {@option.limit}
+        </span>
+      </span>
+    </span>
+    """
+  end
+
+  attr :account, :map, required: true
+  attr :name, :string, required: true
+
+  @doc "An account and its actual weekly usage, if the provider has reported it."
+  def account_face(assigns) do
+    row = LoopyardWeb.AgentAccountLive.account_choice(assigns.account)
+    provider = Loopyard.Inference.Providers.for_account(assigns.account)
+    assigns = assign(assigns, used: row.used, provider: provider, word: row.word)
+
+    ~H"""
+    <LoopyardWeb.UI.Home.provider_mark icon={@provider[:icon]} />
+    <span class="min-w-0 flex-1 truncate font-medium">{@name}</span>
+    <span
+      :if={@word && @word != "Not read yet"}
+      class={["text-meta", tone_class(if @word == "Needs sign-in", do: :bad, else: :warn)]}
+    >
+      {@word}
+    </span>
+    <span
+      :if={!@word && is_number(@used)}
+      class={[
+        "flex shrink-0 items-center gap-near text-meta tabular-nums",
+        tone_class(quota_tone(@used))
+      ]}
+    >
+      <.fill class="w-12" used={@used} tone={quota_tone(@used)} label="Week used" />
+      {percent_text(@used)}%
+    </span>
+    """
+  end
+
+  defp effort_level(assigns) do
+    assigns = assign(assigns, :index, Enum.find_index(assigns.levels, &(&1 == assigns.value)))
+
+    ~H"""
+    <span :if={@index != nil} aria-hidden="true" class="inline-flex h-4 shrink-0 items-end gap-px">
+      <span
+        :for={n <- 0..(length(@levels) - 1)}
+        class={["w-1 rounded-sm bg-current", n > @index && "opacity-20"]}
+        style={"height: #{round(100 * (n + 1) / length(@levels))}%"}
+      />
+    </span>
+    """
+  end
+
   attr :target, :string, default: nil
   attr :agent, :map, required: true
   attr :models, :list, required: true
@@ -101,7 +245,7 @@ defmodule LoopyardWeb.Models do
   def model_picker(assigns) do
     choices =
       for {name, value} <- model_choices(assigns.models, assigns.agent.model),
-          do: {name, value, model_out(assigns.agent, name)}
+          do: %{title: name, value: value, limit: model_out(assigns.agent, name)}
 
     assigns =
       assign(assigns,
@@ -124,50 +268,17 @@ defmodule LoopyardWeb.Models do
     </p>
     <div :if={!@agent.inference.draining} data-inference-picker class={@size}>
       <.picker_field
-        id={@scope <> "-model"}
-        label="Model"
-        value={model_label(@models, @agent.model, @model_now)}
-      >
-        <div role="menu" aria-label={@agent.inference.name <> " model"}>
-          <.menu_choice
-            :for={{name, value, limit} <- @choices}
-            size={@size}
-            on={value == @model}
-            sub={limit}
-            disabled={value != @model and limit != nil}
-            phx-click={pick(@target, @agent.inference.token, "model", value)}
-            popovertarget={@target}
-            popovertargetaction={@target && "hide"}
-          >
-            {name}
-          </.menu_choice>
-        </div>
-      </.picker_field>
-      <.picker_field
-        :if={@agent.inference.efforts != []}
-        id={@scope <> "-effort"}
-        label="Effort"
-        value={@effort && effort_name(@effort)}
-      >
-        <div role="menu" aria-label="Effort">
-          <.menu_choice
-            :for={effort <- @agent.inference.efforts}
-            size={@size}
-            on={effort == @effort}
-            phx-click={pick(@target, @agent.inference.token, "effort", effort)}
-            popovertarget={@target}
-            popovertargetaction={@target && "hide"}
-          >
-            {effort_name(effort)}
-          </.menu_choice>
-        </div>
-      </.picker_field>
-      <.picker_field
         :if={@account}
         id={@scope <> "-account"}
         label="Account"
-        value={moving_words(@account, @accounts, @status[:moving])}
+        value={@account.name}
       >
+        <:face>
+          <.account_face
+            account={@account}
+            name={moving_words(@account, @accounts, @status[:moving])}
+          />
+        </:face>
         <.account_choices
           rows={LoopyardWeb.AgentAccountLive.choices(@accounts)}
           current={@account.id}
@@ -175,6 +286,45 @@ defmodule LoopyardWeb.Models do
           working={@status.phase == :working}
           popover={@target}
         />
+      </.picker_field>
+      <div :if={@choices != []} data-picker-caption class="px-mid py-near">
+        <.model_grid
+          id={@scope <> "-model"}
+          label={@agent.inference.name <> " model"}
+          value={@model}
+          options={@choices}
+          token={@agent.inference.token}
+          target={@target}
+        />
+      </div>
+      <.picker_field
+        :if={@agent.inference.efforts != []}
+        id={@scope <> "-effort"}
+        label="Effort"
+        value={@effort && effort_name(@effort)}
+      >
+        <:face>
+          <.effort_level levels={@agent.inference.efforts} value={@effort} />
+          <span aria-hidden="true">Effort</span>
+          <span class={["ml-auto truncate", quiet_class()]}>
+            {if @effort, do: effort_name(@effort), else: "Choose"}
+          </span>
+        </:face>
+        <div role="menu" aria-label="Effort">
+          <.menu_choice
+            :for={effort <- @agent.inference.efforts}
+            size={@size}
+            on={effort == @effort}
+            phx-click={pick_effort(@target, @agent.inference.token, effort)}
+            popovertarget={@target}
+            popovertargetaction={@target && "hide"}
+          >
+            <span class="flex items-center gap-mid">
+              <.effort_level levels={@agent.inference.efforts} value={effort} />
+              {effort_name(effort)}
+            </span>
+          </.menu_choice>
+        </div>
       </.picker_field>
       <.picker_field
         :if={@machine}
@@ -184,6 +334,10 @@ defmodule LoopyardWeb.Models do
         phx-click="read"
         phx-target={"##{@scope}-usage"}
       >
+        <:face>
+          <.line_icon name={:laptop} class="size-5" />
+          <span class="truncate">{@machine.name || @machine.id}</span>
+        </:face>
         <.live_component
           module={LoopyardWeb.MachineUsage}
           id={@scope <> "-usage"}
@@ -197,6 +351,10 @@ defmodule LoopyardWeb.Models do
         label="Session settings"
         value=""
       >
+        <:face>
+          <.line_icon name={:gear} class="size-5" />
+          <span aria-hidden="true">Session settings</span>
+        </:face>
         <.live_component
           module={LoopyardWeb.SessionControls}
           id={@scope <> "-controls"}
@@ -254,11 +412,11 @@ defmodule LoopyardWeb.Models do
 
   # A web choice dismisses the popover. The sheet stays available for
   # another adjustment, starting back at the current values.
-  defp pick(target, token, key, value) do
-    change = JS.push(key, value: %{"generation" => token, key => value})
+  defp pick_effort(target, token, value) do
+    change = JS.push("effort", value: %{generation: token, effort: value})
 
     if target,
       do: change,
-      else: JS.dispatch(change, "click", to: "#model-sheet-#{key}[open] > summary")
+      else: JS.dispatch(change, "click", to: "#model-sheet-effort[open] > summary")
   end
 end

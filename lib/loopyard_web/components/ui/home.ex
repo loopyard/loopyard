@@ -21,7 +21,6 @@ defmodule LoopyardWeb.UI.Home do
       line_icon: 1,
       destination: 1,
       rows: 1,
-      busy_tone: 1,
       week_used_share: 1,
       app_store_badge: 1
     ]
@@ -1153,6 +1152,7 @@ defmodule LoopyardWeb.UI.Home do
           cpus: cpus,
           busy: busy,
           lit: if(busy, do: round(busy * cpus), else: 0),
+          cores: cores(v),
           gb: is_number(total) && round(total / 1_048_576),
           mem:
             is_number(v[:mem_used_kb]) && is_number(total) && total > 0 && v[:mem_used_kb] / total,
@@ -1181,8 +1181,21 @@ defmodule LoopyardWeb.UI.Home do
               else: "bg-black/5 ring-black/5 dark:bg-white/5 dark:ring-white/10"
             )
           ]}>
+            <%!-- Each core its own lamp: lit by its own use, rose only when
+            held high for five minutes. Never coloured by the machine's sum. --%>
             <span
-              :if={chip.on && chip.cpus}
+              :if={chip.on && chip.cores}
+              class={["grid gap-minor", cols(length(chip.cores))]}
+              role="img"
+              aria-label={cores_words(chip.cores)}
+            >
+              <span
+                :for={core <- chip.cores}
+                class={["aspect-square rounded-sm", core_lamp(core)]}
+              ></span>
+            </span>
+            <span
+              :if={chip.on && chip.cpus && !chip.cores}
               class={["grid gap-minor", cols(chip.cpus)]}
               role="img"
               aria-label={"#{chip.lit} of #{chip.cpus} cores busy"}
@@ -1191,10 +1204,7 @@ defmodule LoopyardWeb.UI.Home do
                 :for={i <- 1..chip.cpus}
                 class={[
                   "aspect-square rounded-sm",
-                  if(i <= chip.lit,
-                    do: lamp_class(exceptional(busy_tone(chip.busy)) || :live),
-                    else: "bg-white/15"
-                  )
+                  if(i <= chip.lit, do: lamp_class(:live), else: "bg-white/15")
                 ]}
               ></span>
             </span>
@@ -1347,5 +1357,31 @@ defmodule LoopyardWeb.UI.Home do
       [_browser, thing] -> thing
       [whole] -> whole
     end
+  end
+
+  # Each core's use now and whether it has been held high (`Loopyard.Vitals`),
+  # or nil from a runner that does not measure cores.
+  defp cores(%{per_cpu: [_ | _] = now} = v) do
+    held = v[:held_per_cpu] || []
+
+    for {busy, i} <- Enum.with_index(now),
+        do: %{busy: busy, hot: Loopyard.Vitals.overloaded?(Enum.at(held, i))}
+  end
+
+  defp cores(_), do: nil
+
+  defp core_lamp(%{hot: true}), do: lamp_class(:bad)
+  defp core_lamp(%{busy: busy}) when busy >= 50, do: lamp_class(:live)
+
+  defp core_lamp(%{busy: busy}) when busy >= 15,
+    do: "bg-brand-iris/45 dark:bg-brand-iris-bright/45"
+
+  defp core_lamp(_), do: "bg-white/15"
+
+  defp cores_words(cores) do
+    busy = Enum.count(cores, &(&1.busy >= 50))
+    hot = Enum.count(cores, & &1.hot)
+    words = "#{busy} of #{length(cores)} cores busy"
+    if hot > 0, do: words <> ", #{hot} held high for five minutes", else: words
   end
 end

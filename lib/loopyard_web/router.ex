@@ -106,7 +106,7 @@ defmodule LoopyardWeb.Router do
       live "/", AgentsLive, :index
       live "/home", AgentsLive, :home
       live "/agents", RailPageLive, :index
-      live "/agents/new", AgentsLive, :new
+      live "/agents/new", NewAgentLive, :new
       live "/agents/:id", AgentLive, :show
       live "/agents/:id/chat", AgentLive, :chat
       # The right column alone: the app's wide window shows it as the
@@ -143,6 +143,7 @@ defmodule LoopyardWeb.Router do
       live "/machines/new", MachinesLive, :new
       live "/machines/asking", MachinesLive, :asking
       live "/machines/:id", MachinesLive, :show
+      live "/machines/:id/terminal", TerminalLive, :show
       live "/ports", PortsLive, :index
       live "/ports/:listen", PortLive, :show
       live "/people", PeopleLive, :index

@@ -860,7 +860,8 @@ defmodule Loopyard.AgentsTest do
     :ok = Agents.set_effort(agent.id, "high")
     :ok = Agents.set_model(agent.id, "opus")
     :ok = Agents.move(agent.id, codex.id)
-    assert %{session_id: nil, model: nil, effort: nil} = Agents.get(agent.id)
+    # On Codex: its first model, as New agent offers, not the CLI's default.
+    assert %{session_id: nil, model: "gpt-6.3-astra", effort: nil} = Agents.get(agent.id)
     [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
     Process.exit(pid, :kill)
 
@@ -873,7 +874,8 @@ defmodule Loopyard.AgentsTest do
     :ok = Agents.set_effort(agent.id, "xhigh")
     :ok = Agents.set_model(agent.id, "gpt-test")
     :ok = Agents.move(agent.id, ctx.a.id)
-    assert %{session_id: nil, model: nil, effort: nil} = Agents.get(agent.id)
+    # Back on Claude: Opus, as New agent offers first, not the account's default.
+    assert %{session_id: nil, model: "opus", effort: nil} = Agents.get(agent.id)
   end
 
   test "a Codex session id on the first line still gets the previous conversation", ctx do

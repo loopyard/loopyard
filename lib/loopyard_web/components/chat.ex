@@ -975,7 +975,9 @@ defmodule LoopyardWeb.Chat do
   attr :base, :string, required: true
 
   # A sub-agent or a command left running: what it is, and while it runs
-  # how long it has been at it, ticking; then the way in.
+  # how long it has been at it, ticking; then the way in. How it stands is
+  # the agents' own mark at the end of the row (turning while it runs, then
+  # a tick, a point or two bars), not a word: the word is its label.
   defp task_row(assigns) do
     {word, tone} = task_words(assigns.task)
     running = assigns.task[:status] in ["running", "pending"]
@@ -984,8 +986,6 @@ defmodule LoopyardWeb.Chat do
     ~H"""
     <.step_row
       icon={if @task[:agent] == false, do: :terminal, else: :agent}
-      live={@running}
-      tone={@tone in [:bad] && :bad}
       to={"#{@base}/tasks/#{String.replace_prefix(@id, "t:", "")}"}
     >
       <span class="min-w-0 truncate">{@task[:summary] || @task[:description] || task_kind(@task)}</span>
@@ -998,7 +998,7 @@ defmodule LoopyardWeb.Chat do
           data-since={@task[:at]}
           class={["tabular-nums", quiet_class()]}
         ></span>
-        <span :if={!@running} class={tone_class(@tone)}>{@word}</span>
+        <LoopyardWeb.UI.Rail.agent_mark tone={@tone} label={@word} />
       </:trail>
     </.step_row>
     """

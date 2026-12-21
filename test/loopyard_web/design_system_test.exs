@@ -67,6 +67,42 @@ defmodule LoopyardWeb.DesignSystemTest do
     refute menu.([%{reported | at: now - 86_401_000}]) =~ "data-agent-usage"
   end
 
+  test "new agent and a live session offer the same provider choices and limits" do
+    import Phoenix.LiveViewTest
+
+    options =
+      for i <- 1..5 do
+        %{value: "engine-#{i}", title: "Custom model #{i}", limit: if(i == 4, do: "At limit")}
+      end
+
+    render = fn name ->
+      render_component(&LoopyardWeb.Models.model_grid/1,
+        id: "models",
+        label: "Model",
+        name: name,
+        value: "engine-3",
+        options: options,
+        token: "current"
+      )
+      |> LazyHTML.from_fragment()
+    end
+
+    form = render.("agent[model]")
+    menu = render.(nil)
+
+    for {grid, selector} <- [{form, "label"}, {menu, "button[role=menuitemradio]"}] do
+      labels = grid |> LazyHTML.query(selector) |> Enum.map(&String.trim(LazyHTML.text(&1)))
+      assert length(labels) == 5
+      for {option, text} <- Enum.zip(options, labels), do: assert(text =~ option.title)
+      assert Enum.at(labels, 3) =~ "At limit"
+    end
+
+    assert LazyHTML.attribute(LazyHTML.query(form, "input[checked]"), "value") == ["engine-3"]
+    assert LazyHTML.attribute(LazyHTML.query(form, "input[disabled]"), "value") == ["engine-4"]
+    assert LazyHTML.text(LazyHTML.query(menu, "[aria-checked=true]")) =~ "Custom model 3"
+    assert LazyHTML.text(LazyHTML.query(menu, "button[disabled]")) =~ "Custom model 4"
+  end
+
   test "sidebar rows retain a compact two-line tap target" do
     import Phoenix.LiveViewTest
 

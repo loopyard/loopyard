@@ -2,7 +2,8 @@ defmodule LoopyardRunner.Vitals do
   @moduledoc """
   A short health report to the mothership every ten seconds.
 
-  About the machine: its load, logical CPUs (`cpus`), memory
+  About the machine: its load, logical CPUs (`cpus`) and each one's use
+  since the last report (`per_cpu`, percent), memory
   (`mem_total_kb`, `mem_used_kb`, `mem_available_kb`) and the runner's own
   memory. About each process: its pid, line count and when it last printed,
   and what its whole process tree takes (`tree_rss_kb`, `tree_cpu`,
@@ -46,6 +47,7 @@ defmodule LoopyardRunner.Vitals do
 
     report =
       OS.load()
+      |> Map.merge(OS.per_cpu())
       |> Map.merge(OS.memory())
       |> Map.merge(OS.disk())
       |> Map.merge(%{

@@ -9,6 +9,7 @@ defmodule LoopyardWeb.HarnessBrowserTest do
   @moduletag :harness_browser
   @moduletag timeout: 240_000
 
+  @tag :tmp_dir
   test "two viewers, unsent work and live session UI survive both provider moves", ctx do
     install_bridge(ctx, "fake_codex_session")
     {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
@@ -24,10 +25,23 @@ defmodule LoopyardWeb.HarnessBrowserTest do
     proc = Agents.proc_id(Agents.get(id))
     port = Application.fetch_env!(:loopyard, :port)
     assert port != 4040
+    Machines.local()
+    project = Path.join(ctx.tmp_dir, "Storefront")
+    File.mkdir_p!(project)
+
+    on_exit(fn ->
+      for a <- Agents.list(), a.folder == project, do: Agents.archive(a.id)
+    end)
 
     {output, exit} =
       System.cmd("node", ["test/harness.mjs", Integer.to_string(port), id, ctx.a.id, codex.id],
-        env: [{"VIEWER_1", cookie("Casey")}, {"VIEWER_2", cookie("Alex")}],
+        env: [
+          {"VIEWER_1", cookie("Casey")},
+          {"VIEWER_2", cookie("Alex")},
+          {"PROJECT", project},
+          {"LOCAL_PROJECT", Loopyard.Folders.tilde(project)},
+          {"MACHINE", ctx.machine.id}
+        ],
         stderr_to_stdout: true
       )
 
@@ -40,6 +54,11 @@ defmodule LoopyardWeb.HarnessBrowserTest do
     end
 
     assert Agents.get(id).account_id == ctx.a.id
+    assert [created] = Enum.filter(Agents.list(), &(&1.folder == project))
+    assert created.account_id == codex.id
+    assert created.machine_id == ctx.machine.id
+    assert created.group == "Shop"
+    assert created.name == "Storefront"
     refute Agents.proc_id(Agents.get(id)) == proc
     events = Agents.Log.read(id)
     assert Enum.count(events, &(&1["e"] == "moved")) == 2

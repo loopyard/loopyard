@@ -167,7 +167,22 @@ defmodule Loopyard.Inference.Session do
     if from && to && AgentVersions.kind(from) == AgentVersions.kind(to) do
       agent
     else
-      %{agent | session_id: nil, resume_at: nil, model: nil, effort: nil}
+      %{agent | session_id: nil, resume_at: nil, model: preferred_model(to), effort: nil}
+    end
+  end
+
+  # Another provider: the model New agent offers first, the one its catalog
+  # prefers for coding (Opus on Claude) or else its first (GPT-6.3 Astra on
+  # Codex). Left empty, the CLI chose the account's own default, which on
+  # Claude is Sonnet.
+  defp preferred_model(nil), do: nil
+
+  defp preferred_model(account) do
+    provider = integrations(AgentVersions.kind(account))
+
+    case Loopyard.Inference.Catalog.initial(provider, []) do
+      {_, %{value: value}} when value not in [nil, ""] -> value
+      _ -> nil
     end
   end
 

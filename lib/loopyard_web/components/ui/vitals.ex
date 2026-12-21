@@ -209,6 +209,188 @@ defmodule LoopyardWeb.UI.Vitals do
 
   defp part(whole, by_at), do: for({at, v} <- whole, do: {at, min(Map.get(by_at, at, 0), v)})
 
+  @bucket 30_000
+  @buckets div(@window, @bucket)
+  @held div(:timer.minutes(5), @bucket)
+
+  attr :vitals, :map, required: true, doc: "`Loopyard.Vitals.machine/1`, with `per_cpu`"
+
+  @doc """
+  Each core's half hour as a strip, one row a core: the darker, the busier,
+  half a minute a cell, its use now at the end. Any five minutes in which a
+  core averaged 90% or more are rose (`Vitals.overloaded?/1`), so a core held
+  high reads as one long rose run and a moment's peak as a dark cell only. The figure now is rose while it
+  is held. The sum of all cores and the load average never colour anything.
+
+  Each row is one element painted with a gradient, not a cell an element:
+  a machine of 24 cores is 24 strips, not 1,440 boxes.
+  """
+  def cores(assigns) do
+    v = assigns.vitals
+    now = v.per_cpu || []
+    held = v[:held_per_cpu] || []
+    cells = cells(v.history, length(now), v.at)
+
+    rows =
+      for {busy, i} <- Enum.with_index(now) do
+        row = Enum.map(cells, &(&1 && Enum.at(&1, i)))
+        held_at = Enum.at(held, i)
+        hot_cells = hot_cells(row, Loopyard.Vitals.overloaded?(held_at))
+
+        %{
+          n: i + 1,
+          busy: busy,
+          held: held_at,
+          hot: Loopyard.Vitals.overloaded?(held_at),
+          hot_minutes: Enum.count(hot_cells, & &1) * @bucket / 60_000,
+          paint: paint(row, hot_cells)
+        }
+      end
+
+    assigns = assign(assigns, rows: rows, any_hot: Enum.any?(rows, &(&1.hot_minutes > 0)))
+
+    ~H"""
+    <div
+      :if={@rows != []}
+      id="machine-cores"
+      class={["rounded-lg px-mid pb-mid pt-mid", surface_class()]}
+    >
+      <ul class="grid grid-cols-[auto_1fr_auto] items-center gap-x-mid gap-y-px [--core:#525252] [--hot:#e11d48] dark:[--core:#d4d4d4] dark:[--hot:#fb7185]">
+        <li
+          :for={r <- @rows}
+          class="contents"
+          aria-label={core_words(r)}
+          data-core={r.n}
+          data-hot={r.hot && "true"}
+        >
+          <span class={["text-meta leading-none tabular-nums", quiet_class()]} aria-hidden="true">
+            {r.n}
+          </span>
+          <span
+            class="block h-3 rounded-sm bg-black/[0.04] dark:bg-white/[0.06]"
+            style={"background-image: #{r.paint}"}
+            aria-hidden="true"
+          ></span>
+          <span
+            class={[
+              "min-w-[3ch] text-right text-meta leading-none tabular-nums",
+              r.hot && "font-semibold text-rose-600 dark:text-rose-400"
+            ]}
+            title={r.hot && "Held over 90% for five minutes"}
+            aria-hidden="true"
+          >
+            {r.busy}%
+          </span>
+        </li>
+      </ul>
+      <div
+        class={["grid grid-cols-[auto_1fr_auto] gap-x-mid pt-minor text-meta", quiet_class()]}
+        aria-hidden="true"
+      >
+        <span class="invisible tabular-nums">{length(@rows)}</span>
+        <span class="flex justify-between">
+          <span>30 min ago</span>
+          <span>15 min ago</span>
+          <span>Now</span>
+        </span>
+        <span class="invisible min-w-[3ch] tabular-nums">100%</span>
+      </div>
+      <p :if={@any_hot} class="flex items-center gap-near pt-mid text-meta">
+        <span class="h-2.5 w-2.5 flex-none rounded-sm bg-rose-600 dark:bg-rose-400" aria-hidden="true"></span>
+        <span class={quiet_class()}>Held over 90% for five minutes</span>
+      </p>
+    </div>
+    """
+  end
+
+  defp core_words(r) do
+    "Core #{r.n}: #{r.busy}%" <>
+      if(r.held, do: ", #{r.held}% over five minutes", else: "") <>
+      if(r.hot_minutes > 0,
+        do: ", held over 90% for #{minutes(r.hot_minutes)} of the last half hour",
+        else: ""
+      )
+  end
+
+  defp minutes(m) when m < 1, do: "under a minute"
+  defp minutes(m) when m == 1, do: "a minute"
+  defp minutes(m), do: "#{round(m)} minutes"
+
+  # The half hour in cells of half a minute, oldest first: each the average
+  # use of every core over the reports in it, or nil where none came (or a
+  # report counted another number of cores).
+  defp cells(history, n, end_at) do
+    start = end_at - @window
+
+    sums =
+      for %{at: at, per_cpu: [_ | _] = cores} <- history,
+          length(cores) == n,
+          at > start,
+          reduce: %{} do
+        acc ->
+          b = min(div(at - start - 1, @bucket), @buckets - 1)
+          Map.update(acc, b, {cores, 1}, fn {s, c} -> {Enum.zip_with(s, cores, &+/2), c + 1} end)
+      end
+
+    for b <- 0..(@buckets - 1) do
+      case sums do
+        %{^b => {s, c}} -> Enum.map(s, &(&1 / c))
+        _ -> nil
+      end
+    end
+  end
+
+  # A cell is rose where it lies in five minutes that were all measured and
+  # averaged 90% or more, so a core held high is one rose run from where it
+  # began. The last five minutes follow `held_per_cpu`, as the figure does.
+  defp hot_cells(row, held_now?) do
+    n = length(row)
+
+    held =
+      for i <- (@held - 1)..(n - 1)//1,
+          window = Enum.slice(row, i + 1 - @held, @held),
+          Enum.all?(window, &is_number/1),
+          Loopyard.Vitals.overloaded?(Enum.sum(window) / @held),
+          j <- (i + 1 - @held)..i,
+          into: MapSet.new(),
+          do: j
+
+    for {use, i} <- Enum.with_index(row) do
+      if i >= n - @held, do: held_now? and is_number(use), else: MapSet.member?(held, i)
+    end
+  end
+
+  # A row as a CSS gradient of hard stops, a run of like cells one stop. Use
+  # is taken in tenths so that a steady core is a few stops, not sixty.
+  defp paint(row, hot_cells) do
+    step = 100 / @buckets
+
+    row
+    |> Enum.zip(hot_cells)
+    |> Enum.map(fn
+      {nil, _} -> :none
+      {use, hot} -> {hot, min(round(use / 10), 10)}
+    end)
+    |> Enum.with_index()
+    |> Enum.chunk_by(&elem(&1, 0))
+    |> Enum.map_join(",", fn [{shade, i} | _] = run ->
+      from = Float.round(i * step, 2)
+      to = Float.round((i + length(run)) * step, 2)
+      "#{shade_colour(shade)} #{from}% #{to}%"
+    end)
+    |> then(&"linear-gradient(to right,#{&1})")
+  end
+
+  defp shade_colour(:none), do: "transparent"
+
+  defp shade_colour({true, tenths}),
+    do: "color-mix(in srgb,var(--hot) #{50 + tenths * 5}%,transparent)"
+
+  defp shade_colour({false, 0}), do: "color-mix(in srgb,var(--core) 6%,transparent)"
+
+  defp shade_colour({false, tenths}),
+    do: "color-mix(in srgb,var(--core) #{8 + tenths * 7}%,transparent)"
+
   attr :id, :string, required: true
   attr :label, :string, required: true, doc: "what is measured"
   attr :figure, :string, default: nil, doc: "the figure now"
@@ -220,6 +402,8 @@ defmodule LoopyardWeb.UI.Vitals do
   attr :part, :list, default: [], doc: "the agents' part of it, drawn under it in their colour"
   attr :ticks, :list, default: [], doc: "`{share of the top, words}` for lines across"
   attr :say, :any, required: true, doc: "a value in words, for a reader"
+
+  slot :plot, doc: "drawn instead of the chart, under the same heading and legend"
 
   attr :legend, :list,
     default: [],
@@ -276,7 +460,8 @@ defmodule LoopyardWeb.UI.Vitals do
           <span :if={@of} class={["text-body", quiet_class()]}>{@of}</span>
         </p>
       </div>
-      <div class={["rounded-lg px-mid pb-mid pt-mid", surface_class()]}>
+      {render_slot(@plot)}
+      <div :if={@plot == []} class={["rounded-lg px-mid pb-mid pt-mid", surface_class()]}>
         <div class="relative h-40 md:h-52">
           <svg
             viewBox={"0 0 #{@w} #{@h}"}
@@ -371,7 +556,11 @@ defmodule LoopyardWeb.UI.Vitals do
       </div>
       <dl :if={@legend != []} class="flex flex-wrap gap-x-major gap-y-near px-mid pt-mid">
         <div :for={{swatch, label, figure} <- @legend} class="flex items-center gap-near">
-          <span class={["h-2.5 w-2.5 flex-none rounded-sm", swatch_class(swatch)]} aria-hidden="true"></span>
+          <span
+            :if={Enum.any?(@legend, &elem(&1, 0))}
+            class={["h-2.5 w-2.5 flex-none rounded-sm", swatch_class(swatch)]}
+            aria-hidden="true"
+          ></span>
           <dt class={["text-meta", quiet_class()]}>{label}</dt>
           <dd class="text-meta font-semibold tabular-nums">{figure}</dd>
         </div>

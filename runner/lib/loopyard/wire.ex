@@ -133,6 +133,23 @@ defmodule Loopyard.Wire do
       `:closed` (nothing answers there). The runner opens no streams, and
       the mothership's handler takes none.
 
+    * `{:service, name, id, params}` — a person at the server opened a
+      service of this machine's (`LoopyardRunner.Abilities`): `"shell"`
+      with `%{rows:, cols:}`, a login shell on a pty whose bytes are the
+      stream's (`LoopyardRunner.Shell`). Refused `:refused` when the
+      machine was started without it (`--no-shell`), `:unsupported` when
+      its system has no way of doing it, `:busy` past 16. The shell
+      exiting resets the stream `{:exited, status}`; the stream ending
+      any other way hangs the shell up.
+
+  A cast, mothership to runner, for an open service:
+
+    * `{:resize, id, rows, cols}` — that shell's terminal is now this size
+
+  The service stream and `resize` were added without moving the version
+  too: a runner from before them refuses the stream as not understood,
+  which the server says as the machine needing its update.
+
   The port messages were added without moving the version: a runner from
   before them never sends them and drops them unread (they are not in its
   vocabulary), so it keeps working and its processes simply have no ports.

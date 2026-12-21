@@ -16,7 +16,11 @@ config :hyperkit, product: "LoopyardShell"
 config :esbuild,
   version: "0.17.11",
   loopyard: [
-    args: ~w(js/app.js --bundle --target=es2020 --outdir=../priv/static/assets),
+    # terminal.js is its own file, loaded only by a Terminal page (the
+    # `Terminal` hook), so xterm.js never weighs on the app's own JS. Its
+    # stylesheet goes in it as text (`--loader:.css=text`).
+    args:
+      ~w(js/app.js js/terminal.js --bundle --target=es2020 --outdir=../priv/static/assets --loader:.css=text),
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
   ]

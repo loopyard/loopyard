@@ -457,7 +457,8 @@ Pairing  one-time code hash, kind (device | machine | person),
   so one line makes one request; the same key asking again (a restart) is
   that request again, another key is turned away. Nothing else changes for
   an unallowed key: it is not in `Machines.by_key/1`, so the machine link
-  refuses it in the handshake and it is told nothing, given nothing.
+  turns it away at its key check, right after the TLS handshake and before
+  any message: it is told nothing, given nothing.
 - **Allow, as for a device.** The request is a card in the same part as a
   device asking (`LoopyardWeb.Asking.cards/1`), made one glance on
   2026-12-19: the sentence, one line of the name's facts (model, macOS, how

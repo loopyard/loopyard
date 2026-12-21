@@ -17,6 +17,10 @@ defmodule LoopyardWeb.AgentLive do
   alias LoopyardWeb.Chat.Stack
   import LoopyardWeb.Models
 
+  # The group menu's "New group…": no name a person would type.
+  @new_group "__new_group__"
+  defp new_group, do: @new_group
+
   @impl true
   def mount(%{"id" => id} = params, _session, socket) do
     case Loopyard.id?(id) && Agents.get(id) do
@@ -54,6 +58,7 @@ defmodule LoopyardWeb.AgentLive do
             # Sent while a file was still on its way up: the words, sent
             # once every file is up.
             send_waiting: nil,
+            naming_group: false,
             # A rewind being looked at: the message it goes back to before,
             # and what would go, said in the message box's place.
             rewinding: nil,
@@ -847,6 +852,10 @@ defmodule LoopyardWeb.AgentLive do
         Agents.set_auto_approve(socket.assigns.id, auto == "true")
       )
 
+  # "New group…" in the name's menu: a box takes the menu's place.
+  def handle_event("rename", %{"group" => @new_group}, socket),
+    do: {:noreply, assign(socket, naming_group: true)}
+
   # Sent as the name is typed: a name cleared on the way to another is not
   # one, and waits for the next.
   def handle_event("rename", %{"name" => name} = params, socket) when is_binary(name) do
@@ -1010,7 +1019,7 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   defp rename(socket, params),
-    do: act(socket, Agents.update(socket.assigns.id, params))
+    do: act(assign(socket, naming_group: false), Agents.update(socket.assigns.id, params))
 
   defp act(socket, :ok), do: {:noreply, socket}
   defp act(socket, {:error, text}), do: {:noreply, put_flash(socket, :error, text)}
@@ -1048,6 +1057,7 @@ defmodule LoopyardWeb.AgentLive do
       follow={false}
       flash={@flash}
       column
+      wide
     >
       <% machine = Loopyard.Machines.get(@agent.machine_id) %>
       <% account = account(@accounts, @agent.account_id) %>
@@ -1114,6 +1124,7 @@ defmodule LoopyardWeb.AgentLive do
       </section>
       <.about
         at="panel"
+        naming_group={@naming_group}
         id={@id}
         agent={@agent}
         accounts={@accounts}
@@ -2113,6 +2124,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :origin, :string, default: ""
   attr :watch_url, :string, default: nil
   attr :open, :boolean, default: false
+  attr :naming_group, :boolean, default: false, doc: "a box for a new group in the menu's place"
   attr :socket, :any, default: nil, doc: "for the line of what it takes, beside the conversation"
 
   # About the agent and what can be done to it. The same parts are the panel
@@ -2303,76 +2315,118 @@ defmodule LoopyardWeb.AgentLive do
       <div
         :if={@at == "panel"}
         id="panel"
-        class="grid min-w-0 gap-major pt-major md:grid-cols-2 md:gap-apart"
+        class="grid min-w-0 items-start gap-major pt-major md:grid-cols-2 md:gap-apart xl:grid-cols-3"
       >
-        <.settings_group title="Agent">
-          <%!-- The name is changed where it stands: typed over, and kept a
-          moment after the typing stops, on Enter, or on leaving the field.
-          No button beside it. Kept only on leaving, a sheet closed by the
-          app's own Done went with the field still in focus, and the new
-          name with it. --%>
-          <form
-            id={"rename-" <> @at}
-            phx-submit="rename"
-            phx-change="rename"
-            class={[
-              "flex min-h-11 w-full items-center gap-mid px-mid py-minor text-body",
-              box_class()
-            ]}
-          >
-            <input type="hidden" name="group" value={@agent.group} />
-            <label for={"name-" <> @at} class={["flex-none", quiet_class()]}>Name</label>
-            <input
-              id={"name-" <> @at}
-              name="name"
-              value={@agent.name}
-              phx-debounce="500"
-              autocomplete="off"
-              required
-              class="focus-ring min-w-0 flex-1 rounded-sm bg-transparent px-minor py-minor text-right"
-            />
-          </form>
-          <.settings_field id="setting-group-panel" label="Group">
-            <%!-- The groups there are, one press each; then a box for a new one. --%>
+        <%!-- Columns that stack on their own, so a long one (Inference)
+        leaves no hole beside a short one: two from a tablet's width, three
+        on a wide window. A phone has one, in the order that matters there
+        (`contents` lets `order` reach the groups). --%>
+        <div class="flex min-w-0 flex-col gap-major max-md:contents md:gap-apart">
+          <.settings_group title="Agent">
+            <%!-- The name is changed where it stands: typed over, and kept a
+            moment after the typing stops, on Enter, or on leaving the field.
+            No button beside it. Kept only on leaving, a sheet closed by the
+            app's own Done went with the field still in focus, and the new
+            name with it. --%>
+            <%!-- The group is only where the name sits in the sidebar, so
+            it is part of the name: a menu before it, `Loopyard / name`. "New
+            group…" puts a box in the menu's place, kept on Enter or leaving.
+            The name is changed where it stands: typed over, and kept a moment
+            after the typing stops, on Enter, or on leaving the field. No
+            button beside it. Kept only on leaving, a sheet closed by the app's
+            own Done went with the field still in focus, and the new name with
+            it. --%>
             <form
-              :if={@groups != [] or @agent.group}
-              id={"groups-" <> @at}
+              id={"rename-" <> @at}
               phx-submit="rename"
-              class="flex flex-wrap gap-near pb-mid"
+              phx-change="rename"
+              class={[
+                "flex min-h-11 w-full items-center gap-mid px-mid py-minor text-body",
+                box_class()
+              ]}
             >
-              <input type="hidden" name="name" value={@agent.name} />
-              <.button
-                :for={group <- @groups}
-                type="submit"
-                name="group"
-                value={group}
-                kind={if group == @agent.group, do: :primary, else: :plain}
-              >
-                {group}
-              </.button>
-              <.button
-                type="submit"
-                name="group"
-                value=""
-                kind={if @agent.group, do: :plain, else: :primary}
-              >
-                None
-              </.button>
+              <label for={"name-" <> @at} class={["flex-none", quiet_class()]}>Name</label>
+              <div class="flex min-w-0 flex-1 items-center justify-end gap-minor">
+                <input
+                  :if={@naming_group}
+                  id={"group-new-" <> @at}
+                  name="group"
+                  value=""
+                  aria-label="New group"
+                  placeholder="Group"
+                  autocomplete="off"
+                  phx-debounce="blur"
+                  phx-mounted={JS.focus()}
+                  class="focus-ring w-28 min-w-0 rounded-sm bg-transparent px-minor py-minor text-right"
+                />
+                <span
+                  :if={!@naming_group}
+                  class="relative flex min-w-0 max-w-[45%] flex-none items-center"
+                >
+                  <select
+                    id={"group-" <> @at}
+                    name="group"
+                    aria-label="Group in the sidebar"
+                    class={[
+                      "focus-ring w-full min-w-0 cursor-pointer appearance-none truncate rounded-sm bg-transparent py-minor pl-minor pr-5 text-right",
+                      hover_class(),
+                      (@agent.group && quiet_class()) || faint_class()
+                    ]}
+                  >
+                    <option value="" selected={!@agent.group}>No group</option>
+                    <option :for={group <- @groups} value={group} selected={group == @agent.group}>
+                      {group}
+                    </option>
+                    <option value={new_group()}>New group…</option>
+                  </select>
+                  <LoopyardWeb.UI.Display.line_icon
+                    name={:down}
+                    class={["pointer-events-none absolute right-minor h-3.5 w-3.5", faint_class()]}
+                  />
+                </span>
+                <span aria-hidden="true" class={["flex-none", faint_class()]}>/</span>
+                <input
+                  id={"name-" <> @at}
+                  name="name"
+                  value={@agent.name}
+                  phx-debounce="500"
+                  autocomplete="off"
+                  required
+                  class="focus-ring w-0 min-w-0 flex-1 rounded-sm bg-transparent px-minor py-minor"
+                />
+              </div>
             </form>
-            <form id={"group-new-" <> @at} phx-submit="rename" class="flex gap-near">
-              <input type="hidden" name="name" value={@agent.name} />
-              <.input
-                name="group"
-                value=""
-                aria-label="New group"
-                placeholder="A new group"
-                autocomplete="off"
-              />
-              <.button type="submit">Add</.button>
-            </form>
-          </.settings_field>
-        </.settings_group>
-        <.settings_group title="Inference" class="md:col-start-2 md:row-span-2 md:row-start-1">
+          </.settings_group>
+          <.settings_group title="Conversation" class="max-md:order-1">
+            <.settings_field id="setting-tools-panel" label="Steps">
+              <form id={"open-tools-" <> @at} phx-change="open_tools">
+                <.choice
+                  quiet
+                  label="Steps"
+                  compact
+                  name="open"
+                  value={to_string(@open)}
+                  options={[{"Summarised", "false"}, {"Every step", "true"}]}
+                />
+              </form>
+            </.settings_field>
+            <.settings_field id="setting-approve-panel" label="Changes it asks for">
+              <.note small class="pb-mid">
+                Allow routine changes automatically or review each request. Other actions always need approval.
+              </.note>
+              <form id={"auto-approve-" <> @at} phx-change="auto_approve">
+                <.choice
+                  quiet
+                  label="Changes the agent asks for"
+                  name="auto"
+                  value={to_string(@agent.auto_approve == true)}
+                  options={[{"Ask me", "false"}, {"Make routine ones", "true"}]}
+                />
+              </form>
+            </.settings_field>
+          </.settings_group>
+        </div>
+        <.settings_group title="Inference">
           <p :if={@used} class={["text-meta tabular-nums", quiet_class()]}>
             Last 24 hours · {count(@used.tokens)} tokens<span :if={@api_estimate}> · API estimate {@api_estimate}</span>
           </p>
@@ -2440,80 +2494,54 @@ defmodule LoopyardWeb.AgentLive do
             size="text-body"
           />
         </.settings_group>
-        <.settings_group title="Conversation" class="md:col-start-1 md:row-start-2">
-          <.settings_field id="setting-tools-panel" label="Steps">
-            <form id={"open-tools-" <> @at} phx-change="open_tools">
-              <.choice
-                quiet
-                label="Steps"
-                compact
-                name="open"
-                value={to_string(@open)}
-                options={[{"Summarised", "false"}, {"Every step", "true"}]}
-              />
-            </form>
-          </.settings_field>
-          <.settings_field id="setting-approve-panel" label="Changes it asks for">
-            <.note small class="pb-mid">
-              Allow routine changes automatically or review each request. Other actions always need approval.
-            </.note>
-            <form id={"auto-approve-" <> @at} phx-change="auto_approve">
-              <.choice
-                quiet
-                label="Changes the agent asks for"
-                name="auto"
-                value={to_string(@agent.auto_approve == true)}
-                options={[{"Ask me", "false"}, {"Make routine ones", "true"}]}
-              />
-            </form>
-          </.settings_field>
-        </.settings_group>
-        <.settings_group title="Sharing">
-          <.settings_field
-            id="setting-watch-panel"
-            label={"Watch links · #{watching(@agent.watch || [])}"}
-          >
-            <.note small class="pb-mid">
-              A watch link lets someone follow this agent as it works, without signing in. They see everything in the conversation and can press nothing.
-            </.note>
-            <div :if={@watch_url} class="pb-mid">
-              <.input
-                id={if @at == "panel", do: "watch-url", else: "watch-url-side"}
-                name="watch_url"
-                value={@watch_url}
-                literal
-                readonly
-                aria-label="The new watch link"
-              />
-              <.note small quiet class="pt-minor">
-                Copy it now. It is not kept, so it cannot be shown again.
+        <div class="grid min-w-0 gap-major max-md:contents md:col-span-2 md:grid-cols-2 md:gap-apart xl:col-span-1 xl:grid-cols-1 xl:content-start">
+          <.settings_group title="Sharing" class="max-md:order-2">
+            <.settings_field
+              id="setting-watch-panel"
+              label={"Watch links · #{watching(@agent.watch || [])}"}
+            >
+              <.note small class="pb-mid">
+                A watch link lets someone follow this agent as it works, without signing in. They see everything in the conversation and can press nothing.
               </.note>
+              <div :if={@watch_url} class="pb-mid">
+                <.input
+                  id={if @at == "panel", do: "watch-url", else: "watch-url-side"}
+                  name="watch_url"
+                  value={@watch_url}
+                  literal
+                  readonly
+                  aria-label="The new watch link"
+                />
+                <.note small quiet class="pt-minor">
+                  Copy it now. It is not kept, so it cannot be shown again.
+                </.note>
+              </div>
+              <ul class="space-y-near pb-mid">
+                <li :for={link <- @agent.watch || []} class="flex items-center gap-mid">
+                  <p class="min-w-0 flex-1 text-body">Made {ago(link["at"])}</p>
+                  <.button phx-click="unwatch" phx-value-id={link["id"]}>End it</.button>
+                </li>
+              </ul>
+              <.button phx-click="watch_link">Make a watch link</.button>
+            </.settings_field>
+          </.settings_group>
+          <.settings_group title="Window" class="hidden md:block">
+            <div class={box_class()}>
+              <%!-- The conversation alone, to set beside others; no use on a phone. --%>
+              <.setting
+                row="window"
+                label="Chat only"
+                value="New window"
+                window={~p"/agents/#{@id}/chat"}
+                at={@at}
+              />
             </div>
-            <ul class="space-y-near pb-mid">
-              <li :for={link <- @agent.watch || []} class="flex items-center gap-mid">
-                <p class="min-w-0 flex-1 text-body">Made {ago(link["at"])}</p>
-                <.button phx-click="unwatch" phx-value-id={link["id"]}>End it</.button>
-              </li>
-            </ul>
-            <.button phx-click="watch_link">Make a watch link</.button>
-          </.settings_field>
-        </.settings_group>
-        <.settings_group title="Window" class="hidden md:block">
-          <div class={box_class()}>
-            <%!-- The conversation alone, to set beside others; no use on a phone. --%>
-            <.setting
-              row="window"
-              label="Chat only"
-              value="New window"
-              window={~p"/agents/#{@id}/chat"}
-              at={@at}
-            />
-          </div>
-        </.settings_group>
+          </.settings_group>
+        </div>
         <%!-- The way to be rid of the agent, at the end of its settings where
         it is looked for, apart from the rows and asked about before it is
         done. (It is on the process's page too.) --%>
-        <.ruled class="md:col-span-2">
+        <.ruled class="max-md:order-3 md:col-span-2 xl:col-span-3">
           <.button
             id={"archive-" <> @at}
             kind={:danger}
