@@ -739,18 +739,29 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(view, ~s|#port-#{listen} a[href="https://www.example.com:#{listen}/"]|)
 
     # And opens in a browser of the person's own: a link the app hands to
-    # the system's browser, with a ticket in it, and the plain address to
-    # copy, with none. That browser will warn about the certificate here.
-    assert has_element?(
-             view,
-             ~s|#port-#{listen}-browser-open[data-shell="external"][href^="https://www.example.com:#{listen}/.loopyard/open?ticket="]|,
-             "Open in browser"
-           )
+    # the system's browser, with a ticket in it, and a link to copy for any
+    # other browser, with a ticket of its own (the plain address opens for
+    # nobody: pasted, it was a blank page). That browser will warn about
+    # the certificate here.
+    [_, open] =
+      Regex.run(
+        ~r/href="([^"]+)"/,
+        view
+        |> element(~s|#port-#{listen}-browser-open[data-shell="external"]|, "Open in browser")
+        |> render()
+      )
 
-    assert has_element?(
-             view,
-             ~s|#port-#{listen}-browser-copy[data-text="https://www.example.com:#{listen}"]|
-           )
+    assert open =~ "https://www.example.com:#{listen}/.loopyard/open?ticket="
+
+    [_, copy] =
+      Regex.run(
+        ~r/data-text="([^"]+)"/,
+        view |> element(~s|#port-#{listen}-browser-copy|) |> render()
+      )
+
+    assert copy =~ "https://www.example.com:#{listen}/.loopyard/open?ticket="
+    assert copy != open, "each is good once: the copy has a ticket of its own"
+    assert html =~ "A copied link opens it once"
 
     assert html =~ "Your browser will warn about this address"
 
@@ -768,6 +779,12 @@ defmodule LoopyardWeb.PagesTest do
     one |> element("#anyone-on") |> render_click()
     assert render(one) =~ "Anyone with the link can open it"
     assert Loopyard.Ports.Grants.public?(listen)
+    # Then the plain address is what is copied: it opens for anyone.
+    assert has_element?(
+             one,
+             ~s|button[id$="-copy"][data-text="https://www.example.com:#{listen}"]|
+           )
+
     one |> element("#anyone-off") |> render_click()
     refute Loopyard.Ports.Grants.public?(listen)
     refute render(one) =~ "Anyone with the link can open it"
