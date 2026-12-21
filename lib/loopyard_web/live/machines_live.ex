@@ -530,12 +530,14 @@ defmodule LoopyardWeb.MachinesLive do
   defp disk_percent(_kb, _total), do: ""
 
   # The coding agents Loopyard runs, each as this machine has it: its
-  # version, or a button to install it, or the install going on.
+  # version and a button to update it, or a button to install it, or the
+  # install going on. Updating installs the newest beside the others, so
+  # agents running keep theirs and the next to start rolls forward.
   defp coding_agents(m, installs) do
     for provider <- Loopyard.Installs.providers() do
       name = provider.kind
       title = provider.cli
-      tool = LoopyardRunner.Tools.tool(name)
+      tool = Loopyard.Installs.tool(name)
       have = provider.launch.current_version(m.facts) || (tool.fact && m.facts[tool.fact])
       install = installs[{m.machine.id, name}] || Loopyard.Installs.state(m.machine.id, name)
 
@@ -1242,12 +1244,16 @@ defmodule LoopyardWeb.MachinesLive do
                   Pin
                 </.button>
                 <.button
-                  :if={a.phase != :running and !a.have}
+                  :if={a.phase != :running and !a.pin.pin}
                   phx-click="install"
                   phx-value-id={@m.machine.id}
                   phx-value-name={a.name}
                 >
-                  {if a.phase == :failed, do: "Try again", else: "Install"}
+                  {cond do
+                    a.phase == :failed -> "Try again"
+                    a.have -> "Update"
+                    true -> "Install"
+                  end}
                 </.button>
               </:trail>
             </.row>

@@ -309,6 +309,14 @@ html.rail-folded [data-shell-sidebar] {
 @media (prefers-reduced-motion: reduce) {
   [data-shell-sidebar], [data-side] { transition: none !important; }
 }
+/* The right column's view buttons (`data-inspect`): the one whose view the
+ * column shows looks pressed, and only while the column is there. */
+@media (min-width: 768px) and (max-width: 1279px) {
+  html.side-flip [data-inspect][aria-pressed="true"] { @apply bg-black/10 text-brand-ink dark:bg-white/15 dark:text-white; }
+}
+@media (min-width: 1280px) {
+  html:not(.side-flip) [data-inspect][aria-pressed="true"] { @apply bg-black/10 text-brand-ink dark:bg-white/15 dark:text-white; }
+}
 /* The columns' widths: as wide as this browser last dragged them (the
  * server writes them on `<html>`, `Layouts.columns_style/1`), else these. */
 :root { --rail-w: 18rem; --side-w: 20rem; }

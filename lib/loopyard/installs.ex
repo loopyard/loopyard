@@ -1,6 +1,11 @@
 defmodule Loopyard.Installs do
   @moduledoc """
-  Installing a coding agent (Claude Code, Codex) on a machine, from its page.
+  Installing or updating a coding agent (Claude Code, Codex) on a machine,
+  from its page. Which agents can be installed, and with what, comes from
+  each harness's registration: its `install` names the runner's tool
+  (`LoopyardRunner.Tools`), whose installer does the work. An agent started
+  on a machine without its coding agent is installed there by the runner
+  itself (`LoopyardRunner.Proc`); this is the same, asked for by a person.
 
   The machine's runner is asked to start `loopyard runner install-agent
   NAME` as it starts an agent's process (the program its "acp" fact names),
@@ -26,7 +31,12 @@ defmodule Loopyard.Installs do
   @doc "Whether a process name is an install's."
   def proc?(proc), do: is_binary(proc) and String.starts_with?(proc, @prefix)
 
-  @doc "Install `name` (`claude` or `codex`) on a machine."
+  @doc """
+  Install `name` (a provider's kind, `claude` or `codex`, with `@VERSION` for
+  one version) on a machine. With no version it is the newest, installed
+  beside what is there, so it is also how an agent is updated: running
+  agents keep the version they started with.
+  """
   def start(machine_id, name) do
     if valid?(name),
       do: GenServer.call(__MODULE__, {:start, machine_id, name}),
@@ -34,7 +44,16 @@ defmodule Loopyard.Installs do
   end
 
   alias LoopyardRunner.Tools
-  def providers, do: Enum.filter(Loopyard.Inference.Providers.all(), &Tools.tool(&1.kind))
+  @doc "The providers whose harness registers a tool the runner installs."
+  def providers,
+    do: Enum.filter(Loopyard.Inference.Providers.all(), &(&1[:install] && Tools.tool(&1.install)))
+
+  @doc "The runner's tool a provider's registration names, or nil."
+  def tool(kind) do
+    with %{install: name} when is_binary(name) <- Enum.find(providers(), &(&1.kind == kind)),
+         do: Tools.tool(name),
+         else: (_ -> nil)
+  end
 
   def valid?(spec) when is_binary(spec) do
     names = Enum.map(providers(), & &1.kind)
@@ -162,7 +181,7 @@ defmodule Loopyard.Installs do
   defp learned(machine_id, spec, lines) do
     kind = hd(String.split(spec, "@", parts: 2))
     adapter = Loopyard.Inference.Providers.fetch(kind)
-    tool = Tools.tool(kind)
+    tool = tool(kind)
     pattern = ~r/^#{Regex.escape(adapter.cli)} (\S+) is installed: (.+)$/
     found = Enum.find_value(lines, &Regex.run(pattern, &1, capture: :all_but_first))
 
@@ -195,6 +214,11 @@ defmodule Loopyard.Installs do
   """
   def spec(%{"acp" => %{"command" => command, "args" => args} = acp} = facts, name) do
     base = Enum.take_while(args, &(&1 != "acp"))
+
+    # The runner knows the tool by the name the registration gives it.
+    [kind | version] = String.split(name, "@", parts: 2)
+    runner_name = with(%{kind: tool_kind} <- tool(kind), do: tool_kind, else: (_ -> kind))
+    name = Enum.join([runner_name | version], "@")
 
     %{
       cmd: command,

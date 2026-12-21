@@ -345,6 +345,9 @@ defmodule Loopyard.RunnerLink do
   def handle_cast({:start_failed, proc, reason} = m, peer) when proc(proc) and text(reason),
     do: take(m, peer, utf8?([proc, reason]))
 
+  def handle_cast({:installing, proc, line} = m, peer) when proc(proc) and text(line),
+    do: take(m, peer, utf8?([proc, line]))
+
   def handle_cast({:output, proc, seq, line} = m, peer)
       when proc(proc) and int(seq) and line(line),
       do: take(m, peer, utf8?([proc]))

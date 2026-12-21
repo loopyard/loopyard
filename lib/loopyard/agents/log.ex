@@ -14,7 +14,8 @@ defmodule Loopyard.Agents.Log do
       is waiting for a process; a later `"sent"` entry with `"of"` listing the
       numbers of what was waiting says they were handed over as one message. `"ly"` marks a message Loopyard wrote
       itself (around an account move) rather than the person.
-    * `"note"` — something Loopyard did or saw: `"e"` is `starting`, `started`,
+    * `"note"` — something Loopyard did or saw: `"e"` is `starting`, `installing`
+      (its machine installs the coding agent first: `"cli"`), `started`,
       `start_failed`, `exited`, `gone`, `moved` or `error`.
 
   Every entry has a number `"n"` and a time `"t"`. Tokens and environments are

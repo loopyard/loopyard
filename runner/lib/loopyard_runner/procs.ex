@@ -4,7 +4,9 @@ defmodule LoopyardRunner.Procs do
   alias LoopyardRunner.{Proc, Roots}
 
   @doc """
-  Start a process, answering with the wire message to send back. Asking again
+  Start a process, answering with the wire message to send back: `started`,
+  `start_failed`, or `installing` while the coding agent it runs is
+  installed first (`LoopyardRunner.Proc`). Asking again
   for an id that is already running answers `started` again and starts nothing.
 
   A folder outside the runner's roots is refused before anything starts
@@ -34,9 +36,12 @@ defmodule LoopyardRunner.Procs do
 
   defp failed(id, reason), do: failed(id, inspect(reason))
 
+  # A process whose coding agent is still being installed says so, and
+  # `started` follows from the process itself once it runs.
   defp started(id, pid) do
-    case Proc.row(pid) do
-      {^id, _seq, os_pid} -> {:started, id, os_pid}
+    case {Proc.installing(pid), Proc.row(pid)} do
+      {line, {^id, _seq, _}} when is_binary(line) -> {:installing, id, line}
+      {_, {^id, _seq, os_pid}} -> {:started, id, os_pid}
       _ -> {:start_failed, id, "the process ended as it started"}
     end
   end
@@ -45,12 +50,15 @@ defmodule LoopyardRunner.Procs do
   def rows, do: each(&Proc.row/1)
 
   @doc """
-  How many processes are running now. One that has ended but whose end
-  the mothership has not yet taken (it lingers for that) is not counted.
+  How many processes are running now, counting one whose coding agent is
+  still being installed first. One that has ended but whose end the
+  mothership has not yet taken (it lingers for that) is not counted.
   """
   def running do
     LoopyardRunner.Registry
-    |> Registry.select([{{:_, :_, :"$1"}, [{:is_port, :"$1"}], [true]}])
+    |> Registry.select([
+      {{:_, :_, :"$1"}, [{:orelse, {:is_port, :"$1"}, {:==, :"$1", nil}}], [true]}
+    ])
     |> length()
   end
 

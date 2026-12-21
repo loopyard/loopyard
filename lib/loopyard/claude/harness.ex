@@ -23,6 +23,8 @@ defmodule Loopyard.Claude.Harness do
         icon: %{file: "claude.svg", compact: true},
         maker: "Anthropic",
         launch: Loopyard.Claude,
+        # The runner's tool that installs and updates its CLI on a machine.
+        install: "claude",
         rewind: Loopyard.Inference.Rewind.Fork,
         checks: [Tools]
       },
