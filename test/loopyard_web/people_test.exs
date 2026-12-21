@@ -394,11 +394,11 @@ defmodule LoopyardWeb.PeopleTest do
       refute render(waiting) =~ ~s(id="welcome-paired")
 
       digits = String.replace(shown, " ", "")
-      Process.sleep(120)
-      refute has_element?(view, "#asking-0-allow[disabled]")
+      allow = ~s|#asking-0-allow[phx-value-code="#{digits}"]:not([disabled])|
+      Loopyard.Case.eventually(fn -> has_element?(view, allow) end, "Allow ready for this code")
 
       # Allowing the right one signs it in; the other is turned away.
-      view |> element("#asking-0-allow") |> render_click()
+      view |> element(allow) |> render_click()
       assert render(view) =~ "Safari on iPhone is signed in as #{person.name}"
       assert render(waiting) =~ ~s(id="welcome-paired")
       assert render(stranger) =~ "Another device was allowed"
