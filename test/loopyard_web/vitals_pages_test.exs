@@ -42,6 +42,41 @@ defmodule LoopyardWeb.VitalsPagesTest do
     })
   end
 
+  test "each core is a tile with its use, rose only when held high for five minutes",
+       %{conn: conn} = ctx do
+    now = Loopyard.now()
+
+    # Core 1 held at 97% for six minutes; core 2 at 100% only now; the sum,
+    # 2.3 cores of 3, and a load of 40 are never coloured.
+    for i <- 36..0//-1 do
+      Loopyard.Vitals.record(
+        ctx.machine.id,
+        %{
+          "load" => [40.0],
+          "cpus" => 3,
+          "cpu" => 230.0,
+          "per_cpu" => [97, if(i == 0, do: 100, else: 20), 13],
+          "procs" => []
+        },
+        now - i * 10_000
+      )
+    end
+
+    :sys.get_state(Loopyard.Vitals)
+    {:ok, page, _html} = live(conn, ~p"/machines/#{ctx.machine.id}")
+
+    assert has_element?(page, ~s|#machine-cores li[data-core="1"][data-hot]|, "97%")
+    assert has_element?(page, ~s|#machine-cores li[data-core="2"]:not([data-hot])|, "100%")
+    assert has_element?(page, ~s|#machine-cores li[data-core="3"]:not([data-hot])|, "13%")
+
+    assert has_element?(
+             page,
+             ~s|#machine-cores li[aria-label="Core 1: 97%, 97% over five minutes"]|
+           )
+
+    refute page |> element("#machine-cpu") |> render() =~ "rose"
+  end
+
   test "a machine's page draws its half hour and each agent's", %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "crunch"})
     {:ok, page, _html} = live(conn, ~p"/machines/#{ctx.machine.id}")

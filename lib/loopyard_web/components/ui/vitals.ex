@@ -209,6 +209,67 @@ defmodule LoopyardWeb.UI.Vitals do
 
   defp part(whole, by_at), do: for({at, v} <- whole, do: {at, min(Map.get(by_at, at, 0), v)})
 
+  attr :vitals, :map, required: true, doc: "`Loopyard.Vitals.machine/1`, with `per_cpu`"
+
+  @doc """
+  Each core as a tile with its use inside, filled to it. A core whose use
+  has been held at 90% or more for five minutes is rose (`Vitals.overloaded?/1`):
+  that is what says work should move. A moment's peak, the sum of all cores
+  and the load average never colour anything.
+  """
+  def cores(assigns) do
+    held = assigns.vitals[:held_per_cpu] || []
+
+    assigns =
+      assign(assigns,
+        tiles:
+          for {busy, i} <- Enum.with_index(assigns.vitals.per_cpu || []) do
+            held_at = Enum.at(held, i)
+            %{n: i + 1, busy: busy, held: held_at, hot: Loopyard.Vitals.overloaded?(held_at)}
+          end
+      )
+
+    ~H"""
+    <div :if={@tiles != []} id="machine-cores" class="px-mid pt-major">
+      <p class="flex items-baseline gap-mid">
+        <span class="placard min-w-0 flex-1 truncate">Cores</span>
+        <span class={["whitespace-nowrap text-meta", quiet_class()]}>Now</span>
+      </p>
+      <ul class="mt-minor grid grid-cols-[repeat(auto-fill,minmax(3.25rem,1fr))] gap-minor">
+        <li
+          :for={t <- @tiles}
+          class="relative flex h-11 items-center justify-center overflow-hidden rounded-md bg-black/5 dark:bg-white/10"
+          aria-label={
+            "Core #{t.n}: #{t.busy}%" <>
+              if(t.held, do: ", #{t.held}% over five minutes", else: "")
+          }
+          title={t.hot && "Held over 90% for five minutes"}
+          data-core={t.n}
+          data-hot={t.hot && "true"}
+        >
+          <span
+            class={[
+              "absolute inset-x-0 bottom-0",
+              if(t.hot,
+                do: "bg-rose-500/70 dark:bg-rose-400/60",
+                else: "bg-neutral-400/35 dark:bg-neutral-500/45"
+              )
+            ]}
+            style={"height: #{t.busy}%"}
+            aria-hidden="true"
+          ></span>
+          <span class={[
+            "relative tabular-nums text-meta",
+            t.hot && "font-semibold text-rose-950 dark:text-white"
+          ]}>
+            {t.busy}%
+          </span>
+        </li>
+      </ul>
+    </div>
+    """
+  end
+
   attr :id, :string, required: true
   attr :label, :string, required: true, doc: "what is measured"
   attr :figure, :string, default: nil, doc: "the figure now"

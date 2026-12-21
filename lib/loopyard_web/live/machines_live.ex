@@ -444,11 +444,9 @@ defmodule LoopyardWeb.MachinesLive do
 
   defp cpu_figure(_), do: nil
 
-  defp cpu_tone(%{cpu: cpu, cpus: cpus}) when is_number(cpu) and is_integer(cpus),
-    do: share_tone(cpu, cpus * 100)
-
+  # The whole machine's CPU is never coloured: a sum hides one core held at
+  # 100% and calls a busy minute trouble. The cores say it (`UI.Vitals.cores/1`).
   # A load average is not CPU use (`UI.load_reading/1`): never coloured.
-  defp cpu_tone(_), do: nil
 
   # Colour only when it says something: a warning or trouble.
   defp share_tone(used, total) when is_number(used) and is_number(total) and total > 0 do
@@ -942,7 +940,6 @@ defmodule LoopyardWeb.MachinesLive do
           label={if @series.cpu_by == :cpu, do: "CPU", else: "CPU, by the load"}
           figure={cpu_figure(@vitals)}
           of={@vitals.cpus && "of #{@vitals.cpus} cores"}
-          tone={cpu_tone(@vitals)}
           end_at={@vitals.at}
           top={@vitals.cpus && @vitals.cpus * 100}
           whole={@series.cpu}
@@ -951,6 +948,7 @@ defmodule LoopyardWeb.MachinesLive do
           say={&machine_share(&1, @vitals.cpus)}
           legend={cpu_legend(@vitals, @series, @agent_vitals)}
         />
+        <LoopyardWeb.UI.Vitals.cores :if={@vitals[:per_cpu]} vitals={@vitals} />
         <.chart
           id="machine-memory"
           label="Memory"

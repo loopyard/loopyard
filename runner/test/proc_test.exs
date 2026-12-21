@@ -372,6 +372,11 @@ defmodule LoopyardRunner.ProcTest do
     assert is_float(cpu) and cpu >= 0
     assert is_float(report["cpu"])
 
+    # Each core's own use, a whole percent, one per logical CPU.
+    assert [_ | _] = cores = report["per_cpu"]
+    assert length(cores) == report["cpus"]
+    assert Enum.all?(cores, &(is_integer(&1) and &1 in 0..100))
+
     assert Loopyard.Wire.Shapes.plain?(report)
   end
 

@@ -102,6 +102,9 @@ defmodule Loopyard.MixProject do
     [
       loopyard: [
         include_executables_for: [:unix],
+        # Loaded, never started: the runner starts os_mon's cpu_sup alone for
+        # each core's use (`LoopyardRunner.OS.per_cpu/0`), under the kernel too.
+        applications: [sasl: :load, os_mon: :load],
         steps: [&afresh/1, &kernel_boot/1, :assemble, &bundle/1, &pack/1]
       ]
     ]
@@ -134,7 +137,9 @@ defmodule Loopyard.MixProject do
 
     kernel = closure([:loopyard_kernel], needs, [])
     start = release.boot_scripts.start
-    script = for {app, mode} <- start, app in kernel, do: {app, mode}
+    # os_mon (and the sasl it needs) loaded beside the kernel, not carried by
+    # it: the runner may start its cpu_sup; a bundle never requires it.
+    script = for {app, mode} <- start, app in kernel or app in [:sasl, :os_mon], do: {app, mode}
     %{release | boot_scripts: Map.put(release.boot_scripts, :kernel, script)}
   end
 

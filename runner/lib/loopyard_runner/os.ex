@@ -439,6 +439,71 @@ defmodule LoopyardRunner.OS do
   end
 
   @doc """
+  Each logical CPU's use since this process last asked, a whole percent in
+  CPU order, as `%{"per_cpu" => [...]}`; nothing where it cannot tell. A
+  machine's sum hides one core held at 100% (a build on one thread) and nine
+  idle, and a load average counts threads waiting on the disk: a core's own
+  use is the figure that says it is busy (os_mon's `cpu_sup`, which reads
+  the kernel's per-CPU ticks on macOS and Linux).
+  """
+  def per_cpu do
+    if cpu_sup?(), do: per_cpu_now(), else: %{}
+  end
+
+  @compile {:no_warn_undefined, :cpu_sup}
+
+  # os_mon is not one of the runner's applications: a machine's kernel
+  # carries only its own, and a bundle that needed more would be refused by
+  # every kernel built before (`Loopyard.Bundle`). The packed program loads it
+  # beside the kernel (mix.exs, `kernel_boot/1`), and the runner starts its
+  # cpu_sup alone, once. A program from before says nothing about cores.
+  defp cpu_sup? do
+    case :persistent_term.get({__MODULE__, :cpu_sup}, nil) do
+      nil ->
+        started? =
+          with :ok <- loaded(:os_mon) do
+            for {key, value} <- [start_memsup: false, start_disksup: false, start_os_sup: false],
+                do: Application.put_env(:os_mon, key, value)
+
+            match?({:ok, _}, Application.ensure_all_started(:os_mon))
+          else
+            _ -> false
+          end
+
+        :persistent_term.put({__MODULE__, :cpu_sup}, started?)
+        started?
+
+      started? ->
+        started?
+    end
+  end
+
+  defp loaded(app) do
+    case Application.load(app) do
+      :ok -> :ok
+      {:error, {:already_loaded, ^app}} -> :ok
+      error -> error
+    end
+  end
+
+  defp per_cpu_now do
+    case :cpu_sup.util([:per_cpu]) do
+      [_ | _] = cpus ->
+        busy =
+          cpus
+          |> Enum.sort_by(&elem(&1, 0))
+          |> Enum.map(fn {_id, busy, _idle, _misc} -> busy |> round() |> max(0) |> min(100) end)
+
+        %{"per_cpu" => busy}
+
+      _ ->
+        %{}
+    end
+  catch
+    _, _ -> %{}
+  end
+
+  @doc """
   The disk agents work on (the home folder's): `disk_total_kb` and
   `disk_free_kb`, what a program may still write. One `df`, which reads the
   file system's own count and walks nothing; nothing when it will not say.

@@ -15,6 +15,8 @@ defmodule Loopyard.Vitals do
         cpus: 10,                       # logical CPUs
         load: 2.4,                      # one-minute load average
         cpu: 145.0,                     # every process, % of one core
+        per_cpu: [96, 12, ...],         # each core's use, percent
+        held_per_cpu: [94, 10, ...],    # its average over five minutes, once known
         mem_total_kb: ..., mem_used_kb: ..., mem_available_kb: ...,
         disk_total_kb: ..., disk_free_kb: ...,   # the disk agents work on
         headroom: %{cpus: 8.6, mem_kb: ...},   # what a new agent could have
@@ -173,7 +175,12 @@ defmodule Loopyard.Vitals do
 
   defp machine_figures(id, report, now, since, before, agents) do
     cpus = int(report["cpus"])
-    cpu = cpu_sample(report["cpu"], cpus)
+    per_cpu = per_cpu(report["per_cpu"])
+    # The cores' own use is the kernel's count: the machine's CPU is their
+    # sum when the runner measures them. Else the processes' sum, which a
+    # runner takes only while it has some, and the page falls back to the
+    # load, which is not CPU (`UI.load_reading/1`).
+    cpu = if per_cpu, do: Enum.sum(per_cpu) / 1, else: cpu_sample(report["cpu"], cpus)
     total = int(report["mem_total_kb"])
     used = int(report["mem_used_kb"])
 
@@ -190,7 +197,16 @@ defmodule Loopyard.Vitals do
     disk_free = int(report["disk_free_kb"])
     disk_used = if disk_total && disk_free, do: max(disk_total - disk_free, 0)
 
-    point = %{at: now, cpu: cpu, load: load, mem_used_kb: used, disk_used_kb: disk_used}
+    point = %{
+      at: now,
+      cpu: cpu,
+      load: load,
+      per_cpu: per_cpu,
+      mem_used_kb: used,
+      disk_used_kb: disk_used
+    }
+
+    history = trim(((before && before.history) || []) ++ [point], since)
 
     %{
       id: id,
@@ -212,9 +228,53 @@ defmodule Loopyard.Vitals do
           end,
         mem_kb: available
       },
+      per_cpu: per_cpu,
+      held_per_cpu: held_per_cpu(history, now),
       agents: Map.keys(agents),
-      history: trim(((before && before.history) || []) ++ [point], since)
+      history: history
     }
+  end
+
+  defp per_cpu([_ | _] = cores) do
+    if Enum.all?(cores, &is_number/1), do: Enum.map(cores, &(&1 |> round() |> max(0) |> min(100)))
+  end
+
+  defp per_cpu(_), do: nil
+
+  @held_ms :timer.minutes(5)
+  @overloaded 90
+
+  @doc """
+  Whether a core is overloaded: its use held at #{@overloaded}% or more over
+  the last five minutes (`held_per_cpu`), not a moment's peak. What says a
+  machine needs work moved off it; one figure for the whole machine, or a
+  load average, never does.
+  """
+  def overloaded?(held) when is_number(held), do: held >= @overloaded
+  def overloaded?(_held), do: false
+
+  # Each core's average use over the last five minutes, or nil until the
+  # history reaches that far back with the same cores throughout.
+  defp held_per_cpu(history, now) do
+    from = now - @held_ms
+    window = for %{at: at, per_cpu: [_ | _] = cores} <- history, at > from, do: cores
+
+    covered? =
+      Enum.any?(history, fn %{at: at} = point ->
+        at <= from + 15_000 and is_list(point[:per_cpu])
+      end)
+
+    case window do
+      [first | _] when covered? ->
+        if Enum.all?(window, &(length(&1) == length(first))) do
+          window
+          |> Enum.zip_with(& &1)
+          |> Enum.map(&round(Enum.sum(&1) / length(&1)))
+        end
+
+      _ ->
+        nil
+    end
   end
 
   # The agents in a report, by agent id: a process's id is the agent's id and
