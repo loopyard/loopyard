@@ -14,6 +14,16 @@ defmodule LoopyardRunner.CLITest do
     assert opts[:home] == "/tmp/r"
   end
 
+  test "a code or a name that begins with a dash is taken as given with =" do
+    assert {:ok, opts} =
+             CLI.parse(
+               ["--url", "https://10.0.0.5:4040", "--link", "10.0.0.5:4042", "--name=-mini", "--join=-Ab_c9"] ++ @path
+             )
+
+    assert opts[:join] == "-Ab_c9"
+    assert opts[:name] == "-mini"
+  end
+
   test "a machine asking to join says what it waits for, the end of its key, and what to do" do
     key = %{certificate: Tether.Authority.new("loopyard machine").certificate, key: nil}
     pin = LoopyardRunner.MachineKey.pin(key)

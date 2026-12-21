@@ -256,9 +256,9 @@ defmodule LoopyardWeb.InstallController do
       # keeping it going at every login: for trying a join without changing what
       # this Mac starts.
       if [ -n "${LOOPYARD_RUNNER_FOREGROUND:-}" ]; then
-        exec "$dir/loopyard" runner start --url "$url" --key "$key"#{ways} --name "$name" --path "$HOME" --join "$code" </dev/null
+        exec "$dir/loopyard" runner start --url "$url" --key "$key"#{ways} --name="$name" --path "$HOME" --join="$code" </dev/null
       fi
-      exec "$dir/loopyard" runner install --url "$url" --key "$key"#{ways} --name "$name" --path "$HOME" --join "$code" </dev/null
+      exec "$dir/loopyard" runner install --url "$url" --key "$key"#{ways} --name="$name" --path "$HOME" --join="$code" </dev/null
     }
 
     join_machine

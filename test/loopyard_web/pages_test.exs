@@ -894,6 +894,8 @@ defmodule LoopyardWeb.PagesTest do
     assert script =~ "scutil --get ComputerName"
     assert script =~ ~s(--path "$HOME")
     assert script =~ ~s(runner install --url "$url" --key "$key" #{link} --name)
+    # A code or a name may begin with a dash, so each is given with "=".
+    assert script =~ ~s(--name="$name" --path "$HOME" --join="$code")
     # Remote access is off: no way through the relay.
     refute script =~ "--relay"
     assert script =~ "LOOPYARD_RUNNER_FOREGROUND"

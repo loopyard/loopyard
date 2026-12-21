@@ -76,7 +76,15 @@ defmodule LoopyardRunner.Forward do
         :gen_tcp.shutdown(socket, :write)
 
       {:error, _reset} ->
-        :gen_tcp.close(socket)
+        cut(socket)
     end
+  end
+
+  # The stream ended without its other end closing it (a reset, the link
+  # gone): the socket is cut, not closed, so whoever is reading it sees a
+  # transfer that broke and never takes it for a whole one.
+  defp cut(socket) do
+    :inet.setopts(socket, linger: {true, 0})
+    :gen_tcp.close(socket)
   end
 end
