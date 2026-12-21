@@ -2039,6 +2039,40 @@ defmodule LoopyardWeb.PagesTest do
     refute Machines.get(machine.id)
   end
 
+  test "Remove machine cuts off a machine that has agents, and archives them",
+       %{conn: conn} = ctx do
+    {:ok, account} =
+      Loopyard.Accounts.add(
+        "kick-#{System.unique_integer([:positive])}",
+        "sk-ant-tok-k-" <> String.duplicate("x", 40)
+      )
+
+    {:ok, agent} =
+      Agents.create(%{
+        "folder" => System.tmp_dir!(),
+        "machine_id" => ctx.machine.id,
+        "account_id" => account.id
+      })
+
+    on_exit(fn -> Agents.archive(agent.id) end)
+
+    {:ok, page, html} = live(conn, "/machines/#{ctx.machine.id}")
+    assert html =~ "It is cut off at once. Its agent is stopped and archived."
+
+    {:ok, _list, html} =
+      page
+      |> element("button", "Remove machine")
+      |> render_click()
+      |> follow_redirect(conn, "/machines")
+
+    assert html =~ "#{ctx.machine.name} was removed."
+    refute html =~ "Agents still live"
+    refute Machines.get(ctx.machine.id)
+    refute Machines.attached?(ctx.machine.id)
+    assert %{archived: true} = Agents.get(agent.id)
+    refute Enum.any?(Agents.list(), &(&1.id == agent.id))
+  end
+
   test "Add a machine shows one command per owner: reloaded, in two tabs, reconnected", %{
     conn: conn
   } do

@@ -340,14 +340,18 @@ defmodule LoopyardWeb.MachinesLive do
   def handle_event("remove", %{"id" => id}, socket) do
     name = with %{name: name} <- Machines.get(id), do: name
 
-    cond do
-      Enum.any?(socket.assigns.agents, &(&1.machine_id == id)) ->
-        {:noreply, put_flash(socket, :error, "Agents still live on that machine.")}
-
-      match?({:error, _}, Machines.remove(id)) ->
+    # The machine goes first: its key is forgotten and its link closed
+    # before anything else, so removing is the way to cut off a machine
+    # that misbehaves. Its agents cannot run anywhere else, so they are
+    # archived, not left pointing at a machine that is gone.
+    case Machines.remove(id) do
+      {:error, _} ->
         {:noreply, put_flash(socket, :error, "This machine cannot be removed.")}
 
-      true ->
+      :ok ->
+        for %{machine_id: ^id, id: agent} <- Loopyard.Agents.list(),
+            do: Loopyard.Agents.archive(agent)
+
         # Said at the top of the list, where the page opens: the button was
         # at the foot of a long page, and the list kept that scroll.
         {:noreply,
@@ -355,6 +359,19 @@ defmodule LoopyardWeb.MachinesLive do
          |> put_flash(:info, "#{name || "The machine"} was removed.")
          |> push_navigate(to: ~p"/machines")}
     end
+  end
+
+  # What Remove machine asks first: what goes with it.
+  defp remove_question(machine, agents) do
+    with_it =
+      case Enum.count(agents, &(&1.machine_id == machine.id)) do
+        0 -> ""
+        1 -> " Its agent is stopped and archived."
+        n -> " Its #{n} agents are stopped and archived."
+      end
+
+    "Remove #{machine.name}? It is cut off at once." <>
+      with_it <> " It can come back only by asking to join again."
   end
 
   @impl true
@@ -1141,7 +1158,7 @@ defmodule LoopyardWeb.MachinesLive do
             kind={:danger}
             phx-click="remove"
             phx-value-id={@m.machine.id}
-            data-confirm={"Remove #{@m.machine.name}? Its runner is let go at once, and it can come back only by asking to join again."}
+            data-confirm={remove_question(@m.machine, @agents)}
           >
             Remove machine
           </.button>

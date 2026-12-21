@@ -192,7 +192,11 @@ reached the server could fill the list.
 
 Removing a machine, or giving its key to another with a new command (which
 asks and is allowed the same way), cuts the link of the runner holding that
-key at once and tells its agents. A removed machine's runner is told first
+key at once and tells its agents. Remove machine works whatever is on the
+machine, since it is how a machine that misbehaves is cut off: the machine
+goes first, then the agents that lived on it are archived (they cannot run
+anywhere else). A key the server does not know completes the TLS handshake
+and is turned away by the key check that follows, before any message. A removed machine's runner is told first
 (`{:removed, name}`, added to the vocabulary without moving its version):
 it logs "<Loopyard> removed this Mac.", forgets its key, stops with status
 0 and takes itself off launchd (its plist goes before the bootout, so the
