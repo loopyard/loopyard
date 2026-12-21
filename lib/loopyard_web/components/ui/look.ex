@@ -238,6 +238,9 @@ defmodule LoopyardWeb.UI.Look do
   def status_words(%{phase: :working} = status, _),
     do: {join_going("Working", going_words(status)), :live}
 
+  def status_words(%{phase: :starting, installing: cli}, _) when is_binary(cli),
+    do: {"Installing " <> cli, :live}
+
   def status_words(%{phase: :starting}, _), do: {"Starting", :live}
   def status_words(%{phase: :stopping}, _), do: {"Stopping", :warn}
 

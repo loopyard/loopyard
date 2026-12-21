@@ -67,6 +67,8 @@ defmodule Loopyard.Inference.Harness do
     |> Map.put_new(:checks, [])
     |> Map.put_new(:pricing, :tokens)
     |> Map.put_new(:sign_in, nil)
+    # A headless or experimental harness installs nothing on a machine.
+    |> Map.put_new(:install, nil)
   end
 
   def catalog(module), do: %{catalog: module, models: module.fallback()}

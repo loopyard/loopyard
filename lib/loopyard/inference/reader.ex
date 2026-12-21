@@ -756,6 +756,20 @@ defmodule Loopyard.Inference.Reader do
     {%{r | proc: :started, account: entry["account"]}, [{:put, item}]}
   end
 
+  defp note(r, %{"e" => "installing"} = entry),
+    do:
+      {r,
+       [
+         {:put,
+          note_item(
+            "n:#{entry["n"]}",
+            :info,
+            "#{entry["cli"] || "The coding agent"} is not on this machine yet, so Loopyard is installing it. The agent starts when it is there.",
+            nil,
+            entry
+          )}
+       ]}
+
   defp note(r, %{"e" => "start_failed"} = entry),
     do:
       ended(r, [
