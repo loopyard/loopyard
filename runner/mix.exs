@@ -19,10 +19,16 @@ defmodule LoopyardRunner.MixProject do
     [
       {:mint_web_socket, "~> 1.0"},
       {:castore, "~> 1.0"},
+      # What a machine keeps and never takes from the server: its key, the
+      # server's pin (`Loopyard.Pin`), and the kernel that runs this runner
+      # as a bundle (`LoopyardRunner.UnderKernel`).
+      {:loopyard_kernel, path: "../kernel"},
+      # Generic: bundles, their transfer and the contract (`keel/`).
+      {:keel, path: "../keel"},
       # The link to a mothership on the same machine (`Loopyard.Wire.Shapes`).
       {:tether,
        git: "https://github.com/loopyard/tether.git",
-       ref: "79abb424a79f6b5a00b5cc3ae8d4e1822f785357"}
+       ref: "ff3340c564dd2750b76663009393de4c26760571"}
     ]
   end
 end

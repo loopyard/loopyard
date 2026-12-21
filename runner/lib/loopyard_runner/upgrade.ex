@@ -49,7 +49,7 @@ defmodule LoopyardRunner.Upgrade do
 
   import Bitwise
 
-  @part 262_144
+  @part Keel.Transfer.part_bytes()
   # No build of Loopyard comes near this; a larger size is not one.
   @most 536_870_912
   # How long a new program has to attach and be acknowledged.
@@ -169,15 +169,25 @@ defmodule LoopyardRunner.Upgrade do
   """
   def take(exe, build, sha, size, call, progress \\ fn _ -> :ok end) do
     with :ok <- takeable(exe, sha, size),
-         {:ok, io, at} <- open_part(exe, sha, size) do
-      result =
-        try do
-          pull(io, call, div(at, @part), parts(size), size, progress)
-        after
-          File.close(io)
+         :ok <- want_record(exe, sha, size) do
+      ask = fn n ->
+        case call.(n) do
+          {:error, :unknown_build} -> {:error, :gone}
+          other -> other
         end
+      end
 
-      with :ok <- result, do: stage(exe, build, sha)
+      told = fn {have, _of} -> if rem(have, 8) == 0, do: progress.(have * @part) end
+
+      case Keel.Transfer.take(ask, size, partial(exe),
+             resume: resumable?(exe, sha, size),
+             told: told
+           ) do
+        :ok -> stage(exe, build, sha)
+        {:error, :gone, _} -> {:gone, "the server no longer has that build"}
+        {:error, :bad, text} -> {:error, text}
+        {:error, :cut, text} -> {:cut, text}
+      end
     end
   end
 
@@ -215,97 +225,25 @@ defmodule LoopyardRunner.Upgrade do
     end
   end
 
-  defp parts(size), do: div(size + @part - 1, @part)
-
-  # The part file to write to, and where it is up to. One kept from before
-  # is taken up only for the same build, when it is a plain file of this
-  # user's own whose whole parts are all there; it is opened and then
-  # checked to be the very file that was looked at, so a link put there in
-  # between is not written through. Anything else is removed and made anew,
-  # exclusively: a name that is taken by then is not written to.
-  defp open_part(exe, sha, size) do
-    part = partial(exe)
-
-    case resumable(exe, sha, size) do
-      {:ok, %File.Stat{inode: inode, size: at}} ->
-        with {:ok, io} <- File.open(part, [:append, :binary, :raw]) do
-          case :file.read_file_info(io) do
-            {:ok, info} ->
-              case File.Stat.from_record(info) do
-                %File.Stat{type: :regular, inode: ^inode, size: ^at} ->
-                  {:ok, io, at}
-
-                _ ->
-                  File.close(io)
-                  fresh(exe, sha, size)
-              end
-
-            _ ->
-              File.close(io)
-              fresh(exe, sha, size)
-          end
-        else
-          _ -> fresh(exe, sha, size)
-        end
-
-      :fresh ->
-        fresh(exe, sha, size)
-    end
+  # The part file beside the program is gone on from only when it was
+  # started for this same build (`exe.next.want`); how it is written, and
+  # when a part file is taken up, is `Keel.Transfer`'s, the same as a
+  # kernel's bundles.
+  defp resumable?(exe, sha, size) do
+    match?(%{"sha" => ^sha}, record(want(exe))) and
+      record(want(exe))["size"] == Integer.to_string(size)
   end
 
-  defp resumable(exe, sha, size) do
-    with %{"sha" => ^sha, "size" => want} <- record(want(exe)),
-         true <- want == Integer.to_string(size),
-         {:ok, %File.Stat{type: :regular, size: at, mode: mode} = stat} <-
-           File.lstat(partial(exe)),
-         {:ok, %File.Stat{uid: uid}} <- File.lstat(exe),
-         ^uid <- stat.uid,
-         0 <- mode &&& 0o077,
-         0 <- rem(at, @part),
-         true <- at < size do
-      {:ok, stat}
+  defp want_record(exe, sha, size) do
+    if resumable?(exe, sha, size) do
+      :ok
     else
-      _ -> :fresh
-    end
-  end
+      File.rm(partial(exe))
 
-  defp fresh(exe, sha, size) do
-    part = partial(exe)
-    File.rm(part)
-
-    with :ok <- write_record(want(exe), %{"sha" => sha, "size" => size}),
-         {:ok, io} <- File.open(part, [:write, :exclusive, :binary, :raw]),
-         :ok <- File.chmod(part, 0o600) do
-      {:ok, io, 0}
-    else
-      {:error, reason} -> {:error, "could not write beside #{exe}: #{inspect(reason)}"}
-    end
-  end
-
-  defp pull(_io, _call, n, n, _size, _progress), do: :ok
-
-  defp pull(io, call, n, last, size, progress) do
-    expected = if n == last - 1, do: size - n * @part, else: @part
-
-    case call.(n) do
-      {:ok, bytes} when is_binary(bytes) and byte_size(bytes) == expected ->
-        case :file.write(io, bytes) do
-          :ok ->
-            if rem(n + 1, 8) == 0, do: progress.((n + 1) * @part)
-            pull(io, call, n + 1, last, size, progress)
-
-          {:error, reason} ->
-            {:cut, "could not write the program here (#{inspect(reason)})"}
-        end
-
-      {:ok, _other} ->
-        {:error, "part #{n} of the program was not the size it should be"}
-
-      {:error, :unknown_build} ->
-        {:gone, "the server no longer has that build"}
-
-      {:error, reason} ->
-        {:cut, "the link went while taking the program (#{inspect(reason)})"}
+      case write_record(want(exe), %{"sha" => sha, "size" => size}) do
+        :ok -> :ok
+        {:error, reason} -> {:error, "could not write beside #{exe}: #{inspect(reason)}"}
+      end
     end
   end
 
@@ -340,15 +278,7 @@ defmodule LoopyardRunner.Upgrade do
   end
 
   @doc "The SHA-256 of a file, in lower-case hex, read a part at a time."
-  def hash(file) do
-    file
-    |> File.stream!(@part)
-    |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
-    |> :crypto.hash_final()
-    |> Base.encode16(case: :lower)
-  rescue
-    _ -> nil
-  end
+  defdelegate hash(file), to: Keel.Transfer, as: :sha_file
 
   # Run once, it starts (the first start unpacks it, which takes a while on
   # a slow disk) and says the build it was offered as.

@@ -302,6 +302,44 @@ defmodule Loopyard.MachineUpgradeTest do
       assert_receive {:said, {:run_build, "srv-B", ^sha, ^size, :idle}}, 10_000
     end
 
+    # A kernel carries Tether, so one on a Tether before streams (revision
+    # 5) is another kernel build: its program is replaced, never only its
+    # bundle, and until it is its ports say it needs its update
+    # (`Loopyard.PortStreamsTest`).
+    test "a runner on a kernel with a Tether before streams is offered the program", ctx do
+      bytes = serve(ctx, "srv-B", 2 * @part + 5)
+      program = LoopyardRunner.Update.build_name()
+      own = LoopyardKernel.about()
+
+      facts = %{
+        "build" => "run-A",
+        "program" => program,
+        "kernel" => %{
+          "build" => "0123456789abcdef",
+          "otp" => own["otp"],
+          "erts" => own["erts"],
+          "elixir" => own["elixir"],
+          "bundle" => String.duplicate("a", 64)
+        }
+      }
+
+      assert Machines.program_differs?(facts)
+      # The machine link as a Tether before streams speaks it: revision 5.
+      registrar = Tether.Listener.name(RunnerLink.network(), :registrar)
+      :sys.replace_state(registrar, &put_in(&1.peer.revisions, [5]))
+      on_exit(fn -> :sys.replace_state(registrar, &put_in(&1.peer.revisions, nil)) end)
+      client = probe(ctx, facts)
+      assert {:ok, %{revision: 5}} = Tether.info(client)
+      sha = :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
+      size = byte_size(bytes)
+      assert_receive {:said, {:run_build, "srv-B", ^sha, ^size, :idle}}, 10_000
+      refute RunnerLink.streams?(RunnerLink.peer(Machines.runner(ctx.machine.id)))
+
+      # One on this server's own kernel is never offered the program: its
+      # runner comes as a bundle over the kernel link.
+      refute Machines.program_differs?(put_in(facts, ["kernel", "build"], own["build"]))
+    end
+
     test "a runner on trial is told its build is good", ctx do
       serve(ctx, "srv-B", 2 * @part)
       program = LoopyardRunner.Update.build_name()

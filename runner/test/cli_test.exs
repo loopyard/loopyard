@@ -17,7 +17,14 @@ defmodule LoopyardRunner.CLITest do
   test "a code or a name that begins with a dash is taken as given with =" do
     assert {:ok, opts} =
              CLI.parse(
-               ["--url", "https://10.0.0.5:4040", "--link", "10.0.0.5:4042", "--name=-mini", "--join=-Ab_c9"] ++ @path
+               [
+                 "--url",
+                 "https://10.0.0.5:4040",
+                 "--link",
+                 "10.0.0.5:4042",
+                 "--name=-mini",
+                 "--join=-Ab_c9"
+               ] ++ @path
              )
 
     assert opts[:join] == "-Ab_c9"

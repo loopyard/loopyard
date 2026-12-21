@@ -1,0 +1,224 @@
+defmodule Keel.NodeTest do
+  # The state machine against an example mothership (`Keel.TestMothership`,
+  # built from `Keel.Mothership`), over TLS 1.3 as for real.
+  use Keel.Case, async: false
+
+  alias Keel.Mothership.Book
+
+  setup ctx do
+    m = TestMothership.start(self())
+    on_exit(fn -> TestMothership.stop(m) end)
+    :persistent_term.put(:demo_app_idle, true)
+    {:ok, m: m, store: ctx.store}
+  end
+
+  defp start(ctx, opts \\ []) do
+    way = TestMothership.way(ctx.m)
+
+    start_supervised!(
+      {Keel.Node,
+       Keyword.merge(
+         [
+           store: ctx.store,
+           protocol: "keel.test",
+           carried: carried(),
+           ways: fn _ -> [main: way] end,
+           context: fn _ -> %{from: :test} end,
+           gate_ms: 20_000,
+           switch_ms: 60_000,
+           running_env: "KEEL_TEST_RUNS"
+         ],
+         opts
+       )}
+    )
+  end
+
+  # Every step the book heard, until `until`.
+  defp heard_until(until, timeout \\ 20_000) do
+    receive do
+      {:kernel, _id, %{step: ^until} = kernel} ->
+        {kernel, [until]}
+
+      {:kernel, _id, %{step: other}} ->
+        with {k, rest} <- heard_until(until, timeout), do: {k, [other | rest]}
+    after
+      timeout -> flunk("never heard #{inspect(until)}")
+    end
+  end
+
+  defp good!(ctx, bundle) do
+    TestMothership.offer(bundle)
+    TestMothership.healthy(true)
+    {_k, events} = heard_until({:good, bundle.hash})
+    assert {:verifying, bundle.hash} in events
+    assert {:trial, bundle.hash} in events
+    assert started?()
+    ctx
+  end
+
+  test "first start: fetched, checked, started on trial, good when the health rule says", ctx do
+    bundle = TestBundles.demo("good", ctx.out)
+    start(ctx)
+    good!(ctx, bundle)
+    assert Store.state(ctx.store)["good"] == bundle.hash
+    assert Keel.running() == bundle.hash
+    assert System.get_env("KEEL_TEST_RUNS") == bundle.hash
+    assert %{from: :test, bundle: _} = :persistent_term.get(:demo_app_entered)
+    refute File.exists?(Store.download(ctx.store, bundle.hash))
+    [kernel] = Map.values(Book.all(ctx.m.book))
+    assert kernel.connected and kernel.state == :good
+  end
+
+  test "a bundle that does not start goes back, and is not fetched again until retried", ctx do
+    bundle = TestBundles.demo("crash", ctx.out)
+    TestMothership.offer(bundle)
+    start(ctx)
+    hash0 = bundle.hash
+    assert_receive {:kernel, _, %{step: {:rolled_back, ^hash0, nil, _}} = kernel}, 20_000
+    refute started?()
+    assert Store.state(ctx.store)["refused"][bundle.hash] =~ "demo_app did not start"
+
+    Keel.Mothership.ask_again(ctx.m.book, kernel.id)
+    hash = bundle.hash
+    assert_receive {:kernel, _, %{step: {:refused, ^hash, :already_failed, _}}}, 20_000
+
+    Keel.Mothership.retry(ctx.m.book, kernel.id, hash)
+    assert_receive {:kernel, _, %{step: {:fetching, ^hash, _, _}}}, 20_000
+    assert_receive {:kernel, _, %{step: {:rolled_back, ^hash, nil, _}}}, 20_000
+  end
+
+  test "a bundle never called good goes back to the good one", ctx do
+    first = TestBundles.demo("good", ctx.out, name: "first")
+    start(ctx)
+    good!(ctx, first)
+
+    second = TestBundles.demo("good", ctx.out, name: "second")
+    TestMothership.healthy(false)
+    TestMothership.offer(second)
+    :sys.replace_state(Keel.Node, &%{&1 | gate_ms: 1_000})
+    [kernel] = Map.values(Book.all(ctx.m.book))
+    Keel.Mothership.ask_again(ctx.m.book, kernel.id)
+    hash = second.hash
+    to = first.hash
+    assert_receive {:kernel, _, %{step: {:rolled_back, ^hash, ^to, why}}}, 20_000
+    assert why =~ "not called good"
+    assert Keel.running() == first.hash
+    assert started?()
+  end
+
+  test "busy: a fetched bundle waits for idle, or for the mothership to say now", ctx do
+    first = TestBundles.demo("good", ctx.out, name: "first")
+    start(ctx)
+    good!(ctx, first)
+
+    :persistent_term.put(:demo_app_idle, false)
+    second = TestBundles.demo("good", ctx.out, name: "second")
+    TestMothership.offer(second)
+    [kernel] = Map.values(Book.all(ctx.m.book))
+    Keel.Mothership.ask_again(ctx.m.book, kernel.id)
+    hash = second.hash
+    assert_receive {:kernel, _, %{step: {:waiting, ^hash}}}, 20_000
+    refute_receive {:kernel, _, %{step: {:loading, ^hash}}}, 500
+    assert Keel.running() == first.hash
+
+    Keel.Mothership.now(ctx.m.book, kernel.id, hash)
+    assert_receive {:kernel, _, %{step: {:good, ^hash}}}, 20_000
+  end
+
+  test "a host with no way yet is not waited on, and is dialed as soon as it gives one", ctx do
+    TestMothership.offer(TestBundles.demo("good", ctx.out))
+    way = TestMothership.way(ctx.m)
+    flag = :atomics.new(1, [])
+    ways = fn _ -> if :atomics.get(flag, 1) == 1, do: [main: way], else: [] end
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        start(ctx, ways: ways)
+        refute_receive {:kernel, _, %{connected: true}}, 2_500
+        :atomics.put(flag, 1, 1)
+        # At once, not after the time it gives a way that does not answer
+        # (a minute here).
+        assert_receive {:kernel, _, %{connected: true}}, 5_000
+      end)
+
+    refute log =~ "waiting to hear"
+  end
+
+  test "a bundle for another kernel is not offered, and so not fetched", ctx do
+    needs = %{TestBundles.needs() | "build" => "0000000000000000"}
+    bundle = TestBundles.demo("good", ctx.out, needs: needs)
+
+    TestMothership.offer(bundle)
+    start(ctx)
+    hash = bundle.hash
+    assert_receive {:kernel, _, %{connected: true, state: :first_boot}}, 20_000
+    refute_receive {:kernel, _, %{step: {:fetching, ^hash, _, _}}}, 1_000
+    refute started?()
+    # Were one offered all the same, the kernel would refuse it unfetched.
+    assert Keel.cannot_run(needs, Keel.Node.about()) =~ "cut for another kernel"
+  end
+
+  test "with no mothership it runs its good bundle; with nothing at all, the one it was shipped with",
+       ctx do
+    seed = TestBundles.demo("good", ctx.out, name: "seed")
+    TestMothership.stop(ctx.m)
+    start(ctx, seed: seed.file, ways: fn _ -> [] end)
+    eventually(&started?/0, "the shipped bundle starting")
+    assert Keel.Node.info().running == seed.hash
+    # Taken for good, so a restart runs it from the store.
+    assert Store.state(ctx.store)["good"] == seed.hash
+    refute Keel.Node.info().up
+  end
+
+  test "seed_first: a kernel that dials nothing runs the bundle shipped with it, not an older good one",
+       ctx do
+    old = TestBundles.demo("good", ctx.out, name: "old")
+    seed = TestBundles.demo("good", ctx.out, name: "new")
+    TestMothership.stop(ctx.m)
+    :ok = Store.usable(ctx.store)
+    {:ok, m1} = Store.install(ctx.store, old.hash, old.file)
+
+    Store.put_state(ctx.store, %{
+      Store.state(ctx.store)
+      | "good" => old.hash,
+        "manifests" => %{old.hash => m1}
+    })
+
+    start(ctx, seed: seed.file, seed_first: true, ways: fn _ -> [] end)
+    eventually(&started?/0, "the shipped bundle starting")
+    assert Keel.Node.info().running == seed.hash
+    assert Store.state(ctx.store)["good"] == seed.hash
+    assert Store.state(ctx.store)["previous"] == old.hash
+    stop_supervised!(Keel.Node)
+
+    # Without it, the good one in the store runs, as on a machine that
+    # takes its bundles from its mothership.
+    Store.put_state(ctx.store, %{Store.state(ctx.store) | "good" => old.hash})
+    start(ctx, seed: seed.file, ways: fn _ -> [] end)
+    eventually(&started?/0, "the stored bundle starting")
+    assert Keel.Node.info().running == old.hash
+  end
+
+  test "a trial left over at start: back to where it came from, and said at hello", ctx do
+    first = TestBundles.demo("good", ctx.out, name: "first")
+    second = TestBundles.demo("good", ctx.out, name: "second")
+    :ok = Store.usable(ctx.store)
+    {:ok, m1} = Store.install(ctx.store, first.hash, first.file)
+    {:ok, m2} = Store.install(ctx.store, second.hash, second.file)
+
+    Store.put_state(ctx.store, %{
+      Store.state(ctx.store)
+      | "good" => first.hash,
+        "trial" => %{"hash" => second.hash, "from" => first.hash},
+        "manifests" => %{first.hash => m1, second.hash => m2}
+    })
+
+    TestMothership.offer(first)
+    start(ctx)
+    hash = second.hash
+    assert_receive {:kernel, _, %{state: {:rolled_back, ^hash, why}, running: running}}, 20_000
+    assert running == first.hash
+    assert why =~ "stopped while it was on trial"
+    assert started?()
+  end
+end

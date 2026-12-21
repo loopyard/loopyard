@@ -607,14 +607,59 @@ defmodule Loopyard.Machines do
     facts = facts(id)
 
     cond do
-      not attached?(id) -> :offline
-      not upgradable?(facts) -> :unavailable
-      offer = Loopyard.Builds.offer(facts["program"]) -> offering(id, offer, how)
-      true -> :unavailable
+      # Its kernel is this server's: what it waits for, or went back from,
+      # is a bundle (`Loopyard.KernelLink`), whether its runner is attached
+      # or not.
+      kernel_here?(id) ->
+        bundle_again(id, how)
+
+      not attached?(id) ->
+        :offline
+
+      not upgradable?(facts) ->
+        :unavailable
+
+      offer = Loopyard.Builds.offer(facts["program"]) ->
+        offering(id, offer, how)
+
+      true ->
+        :unavailable
     end
   end
 
+  defp kernel_here?(id) do
+    match?(
+      %{connected: true, about: %{"build" => build}} when is_binary(build),
+      Loopyard.Kernels.get(id)
+    ) and
+      Loopyard.Kernels.get(id).about["build"] == own_kernel()
+  end
+
+  defp bundle_again(id, how) do
+    result =
+      if how == :now, do: Loopyard.KernelLink.now(id), else: Loopyard.KernelLink.retry(id)
+
+    if result == :ok, do: :ok, else: :unavailable
+  end
+
   defp upgradable?(facts), do: is_binary(facts["build"]) and is_binary(facts["program"])
+
+  @doc """
+  Whether machine `facts` need this server's program, not only its
+  bundle: a runner with no kernel (it is its program, `LoopyardRunner.Upgrade`),
+  or one whose kernel (runtime, Tether, the kernel's code) is not this
+  server's. A kernel that is this server's takes runner code as bundles
+  over the kernel link, and its program is never replaced for that.
+  """
+  def program_differs?(facts) do
+    case facts["kernel"] do
+      %{"build" => build} when is_binary(build) -> build != own_kernel()
+      _ -> true
+    end
+  end
+
+  # This server's kernel, as its own program carries it.
+  defp own_kernel, do: LoopyardKernel.about()["build"]
 
   defp offering(id, offer, how) do
     learned(id, &Map.put(&1, "update", %{"state" => "asked", "build" => offer.build}))
@@ -633,7 +678,7 @@ defmodule Loopyard.Machines do
 
         had = facts["build"]
 
-        case Loopyard.Builds.offer(facts["program"]) do
+        case program_differs?(facts) && Loopyard.Builds.offer(facts["program"]) do
           %{build: build} = offer when build != had ->
             send(pid, {:send, {:run_build, build, offer.sha, offer.size, :idle}})
 

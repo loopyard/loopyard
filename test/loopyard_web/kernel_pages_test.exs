@@ -1,0 +1,161 @@
+defmodule LoopyardWeb.KernelPagesTest do
+  # A machine's software in one quiet line (`LoopyardWeb.SoftwareLine`), on
+  # its page and in the Machines list, from what its kernel said
+  # (`Loopyard.Kernels`), set here as a kernel would say it. The program's
+  # own replacement, in the same line, is `MachineUpdatePageTest`; the
+  # kernel link itself is `Loopyard.KernelLinkTest`.
+  use Loopyard.Case, async: false
+  use LoopyardWeb, :verified_routes
+
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+
+  alias Loopyard.Kernels
+
+  @endpoint LoopyardWeb.Endpoint
+
+  @bundle String.duplicate("a1", 32)
+  @before String.duplicate("b2", 32)
+  @about %{
+    "build" => "0123456789abcdef",
+    "otp" => "28",
+    "erts" => "16.0",
+    "elixir" => "1.20.2",
+    "arch" => "aarch64-apple-darwin",
+    "os" => "darwin"
+  }
+
+  setup ctx do
+    # The kernel's connection: a process the page's state watches.
+    link = spawn(fn -> Process.sleep(:infinity) end)
+    on_exit(fn -> Process.exit(link, :kill) end)
+    {:ok, conn: Loopyard.TestSession.conn(build_conn()), kernel: link, id: ctx.machine.id}
+  end
+
+  defp said(ctx, running, state, steps) do
+    Kernels.checked_in(ctx.id, ctx.kernel, :direct, @about, running, state)
+    for step <- steps, do: Kernels.progress(ctx.id, step)
+    :sys.get_state(Kernels)
+  end
+
+  defp line(page, ctx, where) do
+    selector = if where == :page, do: "#machine-update", else: "#machine-software-#{ctx.id}"
+    page |> element(selector) |> render()
+  end
+
+  defp both(ctx) do
+    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}")
+    {:ok, list, _} = live(ctx.conn, ~p"/machines")
+    [page: page, list: list]
+  end
+
+  # Each state, in words, on both pages; amber only when it went back or
+  # would not take a bundle.
+  @states [
+    {"checked in", nil, :first_boot, [], "Checked in", false},
+    {"getting it", nil, :first_boot, [{:fetching, @bundle, 3, 12}],
+     "Getting the software, 3 of 12", false},
+    {"loading", nil, :first_boot, [{:loading, @bundle}], "Loading", false},
+    {"on trial", nil, :first_boot, [{:trial, @bundle}], "Starting a1a1a1a1", false},
+    {"running", @bundle, :good, [], "Running a1a1a1a1", false},
+    {"went back", @before, {:rolled_back, @bundle, "its entry raised: no such module"}, [],
+     "Went back to b2b2b2b2: its entry raised: no such module", true},
+    {"refused", @before, :good,
+     [{:refused, @bundle, :wrong_runtime, "it was built for OTP 27, and this is OTP 28"}],
+     "Did not take a1a1a1a1: it was built for OTP 27, and this is OTP 28", true}
+  ]
+
+  for {what, running, state, steps, words, warn} <- @states do
+    @tag running: running, state: state, steps: steps, words: words, warn: warn
+    test "#{what}", ctx do
+      said(ctx, ctx.running, ctx.state, ctx.steps)
+
+      for {where, page} <- both(ctx) do
+        html = line(page, ctx, where)
+        assert html =~ ctx.words, "#{where}: #{html}"
+        if where == :page, do: assert(html =~ "Kernel 01234567")
+        assert html =~ "text-brand-amber" == ctx.warn, "#{where}: tone"
+      end
+    end
+  end
+
+  test "the line follows the kernel live, and says when it is not heard from", ctx do
+    said(ctx, nil, :first_boot, [])
+    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}")
+    assert line(page, ctx, :page) =~ "Checked in"
+
+    Kernels.progress(ctx.id, {:fetching, @bundle, 7, 12})
+    eventually(fn -> line(page, ctx, :page) =~ "7 of 12" end, "the step, live")
+
+    Process.exit(ctx.kernel, :kill)
+
+    eventually(
+      fn -> line(page, ctx, :page) =~ "Waiting to hear from #{LoopyardWeb.Flow.name()}" end,
+      "the kernel away"
+    )
+  end
+
+  test "a bundle this server serves is named", ctx do
+    dir = Path.join(System.tmp_dir!(), "kernel-pages-#{System.unique_integer([:positive])}")
+    file = Path.join(dir, "runner.bundle")
+    lib = &List.to_string(:code.lib_dir(&1))
+    cut = Loopyard.Bundle.cut(lib, file, name: "2.0.7", apps: [:hpax], start: [])
+    Application.put_env(:loopyard, :bundle, file)
+
+    on_exit(fn ->
+      Application.delete_env(:loopyard, :bundle)
+      File.rm_rf!(dir)
+    end)
+
+    said(ctx, cut.hash, :good, [])
+    [page: page, list: list] = both(ctx)
+    assert line(page, ctx, :page) =~ "Running 2.0.7 (#{binary_part(cut.hash, 0, 8)})"
+    assert line(list, ctx, :list) =~ "Running 2.0.7"
+  end
+
+  test "a machine with no kernel has no line, as today", ctx do
+    [page: page, list: list] = both(ctx)
+    refute has_element?(page, "#machine-update")
+    refute has_element?(list, "#machine-software-#{ctx.id}")
+  end
+
+  # A forwarded port of a machine whose runner cannot carry ports sends
+  # people to its page (`Loopyard.Ports`): the line there says what it
+  # needs when nothing is bringing it up to date (a runner from before
+  # builds were taken over the link, which says no build).
+  test "a runner without streams, offered nothing, is told to be set up again", ctx do
+    registrar = Tether.Listener.name(Loopyard.RunnerLink.network(), :registrar)
+    :sys.replace_state(registrar, &put_in(&1.peer.revisions, [5]))
+    on_exit(fn -> :sys.replace_state(registrar, &put_in(&1.peer.revisions, nil)) end)
+
+    stop_supervised!(LoopyardRunner.Link)
+    eventually(fn -> not Machines.attached?(ctx.id) end)
+    start_supervised!({LoopyardRunner.Link, ctx.link})
+    eventually(fn -> Machines.attached?(ctx.id) end, "attaching on revision 5")
+    assert Machines.facts(ctx.id)["streams"] == false
+
+    [page: page, list: list] = both(ctx)
+
+    assert line(page, ctx, :page) =~
+             "runs an older Loopyard, so its agents&#39; ports cannot open"
+
+    assert line(page, ctx, :page) =~ "Set up again"
+    assert line(list, ctx, :list) =~ "runs an older Loopyard"
+    assert render(page) =~ "Show the command"
+  end
+
+  test "waiting for its agents: one Update now, which tells the kernel to switch", ctx do
+    said(ctx, @before, :good, [{:waiting, @bundle}])
+    [page: page, list: _] = both(ctx)
+    assert line(page, ctx, :page) =~ "is ready, waiting for its agents to finish"
+    button = page |> element("#machine-update-action") |> render()
+    assert button =~ "Update now"
+    assert button =~ "will be stopped"
+  end
+
+  test "went back: one Try again", ctx do
+    said(ctx, @before, {:rolled_back, @bundle, "it did not start"}, [])
+    [page: page, list: _] = both(ctx)
+    assert page |> element("#machine-update-action") |> render() =~ "Try again"
+  end
+end

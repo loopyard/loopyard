@@ -19,23 +19,10 @@ defmodule Loopyard.Application do
         serve(opts, argv != nil)
 
       {:runner, args} ->
-        # The runner's Loopyard tools are this same file (`runner mcp`).
-        if exe = CLI.exe(),
-          do: Application.put_env(:loopyard_runner, :program, {exe, ["runner"], %{}})
-
-        # Started beside the application rather than inside its start: a
-        # machine asking to join waits for an owner, as long as an hour.
-        spawn(fn ->
-          Process.group_leader(self(), Process.whereis(:user))
-          :io.setopts(:standard_io, encoding: :unicode)
-
-          case LoopyardRunner.CLI.start(args, removed: &removed/1, exe: CLI.exe()) do
-            :ok -> :ok
-            {:error, text} -> quit(LoopyardRunner.CLI.failed(args, text))
-            {:gone, text} -> gone(text)
-          end
-        end)
-
+        # From a checkout, or a program run without its kernel: the runner
+        # in this program. The packed program starts `runner start` as a
+        # kernel (`rel/launcher.sh`, `LoopyardKernel`).
+        LoopyardRunner.Program.start(args, CLI.exe())
         Supervisor.start_link([], strategy: :one_for_one)
 
       {:runner_install, args} ->
@@ -333,6 +320,7 @@ defmodule Loopyard.Application do
           Loopyard.SignInLog,
           Loopyard.Pairing,
           Loopyard.Machines,
+          Loopyard.Kernels,
           {Registry, keys: :unique, name: Loopyard.Agents.Registry},
           {DynamicSupervisor, name: Loopyard.Agents.Supervisor, strategy: :one_for_one},
           {Registry, keys: :unique, name: Loopyard.Attached.Previews},
@@ -345,7 +333,9 @@ defmodule Loopyard.Application do
            child_spec: Loopyard.ImageDelivery, name: Loopyard.ImageDelivery, partitions: 2},
           LoopyardWeb.Presence,
           LoopyardWeb.Endpoint
-        ] ++ guide(ip, port) ++ machine_link(ip, port) ++ remote(opts) ++ local_runner()
+        ] ++
+          guide(ip, port) ++
+          machine_link(ip, port) ++ kernel_link(ip, port) ++ remote(opts) ++ local_runner()
 
       # rest_for_one: the endpoint (and with it every runner's socket) comes up
       # only after the things a runner's first message needs.
@@ -433,6 +423,24 @@ defmodule Loopyard.Application do
       {:error, text} ->
         Logger.warning("machine link: not listening, so no other machine can join: #{text}")
         Application.delete_env(:loopyard, :link_port)
+        []
+    end
+  end
+
+  # Where machines' kernels link (`Loopyard.KernelLink`): beside the machine
+  # link, one port up, held the same way. Without it, kernels wait and run
+  # what they have; runners are not touched.
+  defp kernel_link(ip, port) do
+    link = Loopyard.KernelLink.port(port)
+
+    with :ok <- free(ip, link),
+         :ok <- Loopyard.PortLock.hold(link, ip) do
+      Application.put_env(:loopyard, :kernel_port, link)
+      [{Loopyard.KernelLink, {:network, ip, link}}]
+    else
+      {:error, text} ->
+        Logger.warning("kernel link: not listening, so no machine's kernel can reach it: #{text}")
+        Application.delete_env(:loopyard, :kernel_port)
         []
     end
   end
@@ -782,35 +790,7 @@ defmodule Loopyard.Application do
     IO.puts(text)
   end
 
-  defp quit(text) do
-    IO.puts(:stderr, text)
-    System.halt(1)
-  end
-
-  # A runner turned away, or whose request ran out, or with no key to run
-  # as: it says so and stops. One that launchd keeps going takes itself off
-  # first, or launchd would start it again, and it would ask nobody about
-  # nothing. One started by hand beside a login item says how to stop that.
-  defp gone(text, status \\ 1) do
-    launchd? = System.get_env("XPC_SERVICE_NAME") == Login.label(:runner)
-
-    text =
-      if !launchd? and Login.installed?(:runner),
-        do:
-          text <>
-            "\nIt is also set to start at login. To stop that: " <>
-            "#{CLI.exe() || "loopyard"} runner uninstall",
-        else: text
-
-    # Said first: taking itself off launchd stops this process.
-    if status == 0, do: say(text), else: IO.puts(:stderr, text)
-    if launchd?, do: Login.uninstall(:runner)
-    System.halt(status)
-  end
-
-  # An owner removed this machine while its runner ran: the runner forgets
-  # its key and stops for good, cleanly, and is not started again.
-  defp removed(server), do: gone(LoopyardRunner.CLI.removed(server), 0)
+  defp quit(text), do: LoopyardRunner.Program.quit(text)
 
   # Reached from anywhere through a relay: the one named here (`--relay`), or
   # the one the owner chose on the Remote access page.

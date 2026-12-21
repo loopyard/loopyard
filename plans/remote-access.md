@@ -395,6 +395,14 @@ Pairing  one-time code hash, kind (device | machine | person),
   certificate; the server looks the key up. No bearer token, nothing secret
   on the wire or in a hello. Everything above the link is the code the local
   runner's socket file uses.
+- **The kernel link** (branch `runner-kernel`, `docs/loopyard-v2.md`,
+  Kernel). The program a machine installs boots a kernel that keeps a
+  second link one port above the machine link (the web port plus three),
+  with the same key and the same pin, over which it is handed the
+  runner as a bundle. Through the relay it names `loopyard.kernel` by
+  ALPN and is handed to a loopback listener, as runners are by
+  `loopyard.wire`; served only while remote access is paid for. A
+  firewall in front of a server must pass both ports.
 - **Turned away as too old,** a runner fetches the server's build pinned,
   checks it starts, renames it over its own program and stops; launchd
   starts the new one.

@@ -438,11 +438,13 @@ defmodule Loopyard.RunnerLink do
     # offered builds as one elsewhere is: it is replaced, as one of another
     # vocabulary is. One elsewhere is let in and takes this server's build
     # (`Machines`); until then its ports say it needs its update.
-    if peer.assigns.via == :local and not streams?(peer.pid),
-      do: Loopyard.LocalRunner.outdated(machine)
+    streams? = streams?(peer.pid)
+    if peer.assigns.via == :local and not streams?, do: Loopyard.LocalRunner.outdated(machine)
 
     # The machine sends to its runner through a process of its own, which
-    # goes when the connection does: then the machine is detached.
+    # goes when the connection does: then the machine is detached. Whether
+    # it carries ports is this side's word, never the runner's.
+    facts = Map.put(facts, "streams", streams?)
     Machines.attach(machine, bridge(peer.pid), facts, procs, peer.assigns.via)
   end
 

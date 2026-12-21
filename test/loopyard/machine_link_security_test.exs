@@ -54,6 +54,8 @@ defmodule Loopyard.MachineLinkSecurityTest do
         "sk-ant-tok-#{@mark}-" <> String.duplicate("x", 40)
       )
 
+    # The machine's private key: never on the wire, in any form.
+    Process.put(:machine_key, link[:key].key)
     opts = link |> Keyword.delete(:link) |> Keyword.put(way, at)
     # Under the runner's own name, which its processes send through.
     start_supervised!({LoopyardRunner.Link, opts}, id: :marked)
@@ -142,6 +144,12 @@ defmodule Loopyard.MachineLinkSecurityTest do
     for {way, bytes} <- [up: up, down: down] do
       refute readable?(bytes, @mark), "the mark crossed #{way} in the clear"
       refute readable?(bytes, "sk-ant-tok-"), "a token crossed #{way} in the clear"
+
+      # The EC private key's DER and the 32-byte scalar inside it.
+      key = Process.get(:machine_key)
+      assert is_binary(key)
+      refute readable?(bytes, key), "the machine's key crossed #{way}"
+      refute readable?(bytes, binary_part(key, 7, 32)), "the machine's key crossed #{way}"
     end
 
     # Every connection opened with a TLS record offering TLS 1.3 alone.
@@ -403,9 +411,15 @@ defmodule Loopyard.MachineLinkSecurityTest do
 
     test "nothing offers TLS older than 1.3 but the certificate authority's proof" do
       older =
-        for path <- Enum.flat_map(~w(lib runner/lib packages), &Path.wildcard(&1 <> "/**/*.ex")),
+        for path <-
+              Enum.flat_map(
+                ~w(lib runner/lib kernel/lib keel/lib packages rel),
+                &Path.wildcard(&1 <> "/**/*.{ex,exs}")
+              ),
+            # Tests name TLS 1.2 to prove it is refused.
+            not String.contains?(path, "/test/"),
             {line, n} <- path |> File.read!() |> String.split("\n") |> Enum.with_index(1),
-            line =~ ~r/tlsv1(\.[012])?"/,
+            line =~ ~r/tlsv1(\.[012])?["']|sslv3|:tlsv1\b/,
             do: "#{path}:#{n}"
 
       # `Loopyard.Remote.prove/2`: loopback, acme-tls/1, no data (RFC 8737).

@@ -136,9 +136,24 @@ export ERL_CRASH_DUMP_SECONDS=0
 # is not JSON (2026-12-20: an agent's server restarted every five seconds).
 # Code is loaded when it is first used, which starts a short command three
 # times sooner than loading all of it up front.
+#
+# The runner and what it starts run as the machine's kernel: the kernel's
+# boot script loads only the runtime, Tether and the kernel (`keel`,
+# `loopyard_kernel`), never this program's own runner, and the kernel runs
+# the runner bundle it holds: the server's, or the one packed here
+# (`LoopyardKernel`). Everything else is the whole program.
+boot=start
+kernel=""
+case "${1:-} ${2:-}" in
+  "runner start" | "runner acp" | "runner mcp" | "runner install-agent")
+    boot=kernel
+    kernel="-loopyard_kernel boot true"
+    ;;
+esac
+# shellcheck disable=SC2086
 exec "$root/erts-@ERTS@/bin/erl" -noshell +Bd +fnu -mode interactive \
-  -kernel standard_io_encoding unicode \
-  -boot "$root/releases/@VSN@/start" -boot_var RELEASE_LIB "$root/lib" \
+  -kernel standard_io_encoding unicode $kernel \
+  -boot "$root/releases/@VSN@/$boot" -boot_var RELEASE_LIB "$root/lib" \
   -config "$root/releases/@VSN@/sys" \
   -extra "$@"
 exit 1

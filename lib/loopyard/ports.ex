@@ -735,8 +735,8 @@ defmodule Loopyard.Ports do
     name = machine_name(a.machine)
 
     {:say, "502 Bad Gateway", "#{name} needs its update",
-     "#{name} runs an older Loopyard, which cannot carry its agents' ports. It takes " <>
-       "this server's build by itself; its page under Machines says where that stands."}
+     "#{name} runs an older Loopyard, which cannot carry its agents' ports. Its page " <>
+       "under Machines says how it gets this server's build, and where that stands."}
   end
 
   defp said(busy, a) when busy in [:busy, {:refused, :busy}] do

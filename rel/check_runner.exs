@@ -22,6 +22,22 @@ defmodule CheckRunner do
       expected = for id <- ids, do: %{"id" => id, "result" => %{}, "jsonrpc" => "2.0"}
       ^expected = replies
 
+      # It ran through the kernel: the runner bundle packed in the program
+      # was taken into the kernel's store, and run from there.
+      [_] = Path.wildcard(Path.join([home, "kernel", "bundles", "*"]))
+
+      # How long a tool starts and answers, as every agent's does: the
+      # bundle is on disk now, so this is the hot path.
+      times =
+        for _ <- 1..5 do
+          {us, ^expected} =
+            :timer.tc(fn -> check(exe, home, ["mcp", "--home", home, "--agent", "check.1"]) end)
+
+          div(us, 1000)
+        end
+
+      IO.puts("Packed runner mcp: started, answered and ended in #{Enum.join(times, ", ")} ms")
+
       shot = "Inbox 📨.png"
 
       data =
