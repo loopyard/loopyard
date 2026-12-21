@@ -666,21 +666,32 @@ defmodule LoopyardWeb.PagesTest do
            )
   end
 
-  test "an agent is filed under a group there already with one press, or under a new one",
+  test "an agent's group is a menu before its name: one there already, a new one, or none",
        %{conn: conn} = ctx do
     agent(ctx, %{"name" => "billing", "group" => "shop"})
     agent = agent(ctx, %{"name" => "loose"})
     {:ok, view, _} = live(conn, "/agents/#{agent.id}/settings")
-    assert has_element?(view, ~s|#groups-panel button[name="group"][value="shop"]|)
-    view |> form("#groups-panel") |> render_submit(%{"group" => "shop"})
+    assert has_element?(view, ~s|#rename-panel select[name="group"] option[value="shop"]|)
+    refute has_element?(view, "#group-new-panel")
+
+    view |> form("#rename-panel") |> render_change(%{"name" => "loose", "group" => "shop"})
     assert Agents.get(agent.id).group == "shop"
 
-    view |> form("#group-new-panel", %{group: "ops"}) |> render_submit()
+    # "New group…" puts a box in the menu's place; nothing is filed yet.
+    view
+    |> form("#rename-panel")
+    |> render_change(%{"name" => "loose", "group" => "__new_group__"})
+
+    assert Agents.get(agent.id).group == "shop"
+    assert has_element?(view, "#rename-panel input#group-new-panel")
+    refute has_element?(view, ~s|#rename-panel select[name="group"]|)
+
+    view |> form("#rename-panel") |> render_submit(%{"name" => "loose", "group" => "ops"})
     assert Agents.get(agent.id).group == "ops"
     assert Agents.get(agent.id).name == "loose"
+    assert has_element?(view, ~s|#rename-panel select option[value="ops"][selected]|)
 
-    assert has_element?(view, ~s|#groups-panel button[value="ops"]|)
-    view |> form("#groups-panel") |> render_submit(%{"group" => ""})
+    view |> form("#rename-panel") |> render_change(%{"name" => "loose", "group" => ""})
     assert Agents.get(agent.id).group == nil
   end
 
@@ -2603,7 +2614,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(chat, "header #settings-open[href]")
     {:ok, settings, _} = live(ana, "/agents/#{agent.id}/settings")
-    assert has_element?(settings, "#panel #group-new-panel")
+    assert has_element?(settings, ~s(#panel #rename-panel select[name="group"]))
     assert has_element?(settings, "#panel #rename-panel input[name=name]")
     refute has_element?(settings, "#panel #rename-panel button")
 

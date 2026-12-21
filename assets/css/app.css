@@ -439,6 +439,10 @@ html.shell-pane-sidebar main { display: none !important; }
   padding-inline: clamp(var(--space-mid), 5% - var(--space-near), var(--space-major));
 }
 
+/* A page of settings that takes a wide window's room (`window wide`): the
+   column reading width is for a conversation, not for columns of settings. */
+.chat-column:has(> [data-wide-page]) { max-width: none; }
+
 /* Keep the sub-agent rule in the gutter without indenting its text. */
 .chat-nested::before {
   margin-right: clamp(calc(var(--space-near) - 2px), 2.5% - var(--space-minor), var(--space-mid));

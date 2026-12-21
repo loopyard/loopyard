@@ -482,6 +482,11 @@ defmodule LoopyardWeb.UI.Frame do
   attr :flash, :map, default: %{}
   attr :follow, :boolean, default: true
   attr :column, :boolean, default: false, doc: "what is in it is the settings page"
+
+  attr :wide, :boolean,
+    default: false,
+    doc: "a column that takes a wide window's room (three columns of settings)"
+
   slot :mark
   slot :status
   slot :action
@@ -517,7 +522,12 @@ defmodule LoopyardWeb.UI.Frame do
       <:action :if={@action != []}>{render_slot(@action)}</:action>
       <%!-- A column of settings: narrow in the middle, and its menus hang
       under what opened them at any width (`data-pane-page`, app.css). --%>
-      <div :if={@column} class="mx-auto max-w-4xl pb-major" data-pane-page>
+      <div
+        :if={@column}
+        class={["mx-auto max-w-4xl pb-major", @wide && "xl:max-w-6xl"]}
+        data-pane-page
+        data-wide-page={@wide}
+      >
         {render_slot(@inner_block)}
       </div>
       <%= if !@column do %>
