@@ -16,7 +16,7 @@ defmodule LoopyardRunner.Forward do
   the stream's direction (`Tether.Stream.close/1`), and the stream's end is
   a half-close of the socket (`:gen_tcp.shutdown(socket, :write)`), so the
   socket is opened with `exit_on_close: false`. Anything else (a reset, a
-  socket error, the link gone) ends both at once.
+  socket error, the link gone) ends both at once, the socket cut (`cut/1`).
   """
 
   alias Tether.Stream
@@ -80,11 +80,47 @@ defmodule LoopyardRunner.Forward do
     end
   end
 
-  # The stream ended without its other end closing it (a reset, the link
-  # gone): the socket is cut, not closed, so whoever is reading it sees a
-  # transfer that broke and never takes it for a whole one.
-  defp cut(socket) do
-    :inet.setopts(socket, linger: {true, 0})
+  @doc """
+  End `socket` so whoever reads it sees a transfer that broke, never a
+  whole one: a reset (linger 0). Used when a stream ends without its
+  other end closing it (a reset, the link gone), and by the door
+  (`Loopyard.Ports.Door`) for the visitor's connection.
+
+  A reset is one packet, sent once, and a peer whose window is shut (a
+  reader that fell behind) drops it and would wait for ever. So it goes
+  only once the peer has taken what was already sent, for as long as it
+  keeps taking it; a peer that takes nothing for `stall_ms` is closed
+  plainly instead: ended, if not visibly broken, rather than left hanging.
+  """
+  def cut(socket, stall_ms \\ 5_000) do
+    if taken?(socket, unsent(socket), stall_ms, stall_ms),
+      do: :inet.setopts(socket, linger: {true, 0})
+
     :gen_tcp.close(socket)
+  end
+
+  defp taken?(_socket, 0, _left, _stall_ms), do: true
+
+  defp taken?(socket, unsent, left, stall_ms) when is_integer(unsent) and left > 0 do
+    Process.sleep(20)
+
+    case unsent(socket) do
+      fewer when is_integer(fewer) and fewer < unsent -> taken?(socket, fewer, stall_ms, stall_ms)
+      same -> taken?(socket, same, left - 20, stall_ms)
+    end
+  end
+
+  defp taken?(_socket, _unsent, _left, _stall_ms), do: false
+
+  # Bytes written to the socket and not yet acknowledged by its peer: the
+  # port's queue and, on macOS, the kernel's (SO_NWRITE). Elsewhere only
+  # the port's is known.
+  defp unsent(socket) do
+    with {:ok, [send_pend: queued]} <- :inet.getstat(socket, [:send_pend]) do
+      case :inet.getopts(socket, [{:raw, 0xFFFF, 0x1024, 4}]) do
+        {:ok, [{:raw, _, _, <<kernel::native-signed-32>>}]} -> queued + kernel
+        _ -> queued
+      end
+    end
   end
 end

@@ -12,37 +12,43 @@ defmodule Relay.Splice do
   Carry bytes both ways until either side ends. `tap`, when given, is shown
   every chunk and which way it went (`:in` from `a`, `:out` from `b`): for
   showing what a relay can see, never for use in a service.
+
+  `cut`, when given, ends each side instead of a close when either side
+  ended in error (a reset, seen on a socket opened with `show_econnreset:
+  true`), so a reader of the other side sees a transfer that broke, never
+  a whole one.
   """
-  def run(a, b, tap \\ nil) do
+  def run(a, b, tap \\ nil, cut \\ nil) do
     once(a)
     once(b)
-    loop(a, b, tap)
+    loop(a, b, {tap, cut})
   end
 
-  defp loop({_, sa} = a, {_, sb} = b, tap) do
+  defp loop({_, sa} = a, {_, sb} = b, {tap, cut} = how) do
     receive do
       {kind, ^sa, data} when kind in [:tcp, :ssl] ->
         tap && tap.(:in, data)
-        forward(b, data, a, a, b, tap)
+        forward(b, data, a, a, b, how)
 
       {kind, ^sb, data} when kind in [:tcp, :ssl] ->
         tap && tap.(:out, data)
-        forward(a, data, b, a, b, tap)
+        forward(a, data, b, a, b, how)
 
       {closed, socket} when closed in [:tcp_closed, :ssl_closed] and socket in [sa, sb] ->
         close(a, b)
 
       {error, socket, _reason} when error in [:tcp_error, :ssl_error] and socket in [sa, sb] ->
-        close(a, b)
+        if cut, do: Enum.each([a, b], cut), else: close(a, b)
+        :ok
     end
   end
 
   # Write to one side; only when that is done is the other read again.
-  defp forward(to, data, from, a, b, tap) do
+  defp forward(to, data, from, a, b, how) do
     case write(to, data) do
       :ok ->
         once(from)
-        loop(a, b, tap)
+        loop(a, b, how)
 
       _ ->
         close(a, b)

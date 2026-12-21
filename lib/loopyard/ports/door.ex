@@ -35,6 +35,7 @@ defmodule Loopyard.Ports.Door do
   alias Loopyard.Ports.Grants
 
   @head_limit 64_000
+  @beneath {__MODULE__, :beneath}
   @timeout 10_000
   # How long a dev server has to begin its answer before the visitor is
   # told it is not answering, rather than left waiting on a blank page.
@@ -247,11 +248,17 @@ defmodule Loopyard.Ports.Door do
       {closed, ^n} when closed in [:tcp_closed, :ssl_closed] and head == "" ->
         say(visitor, near, nothing_answered())
 
+      {:tcp_error, ^n, _reason} when head == "" ->
+        say(visitor, near, nothing_answered())
+
       {closed, socket} when closed in [:tcp_closed, :ssl_closed] and socket in [v, n] ->
         Relay.Splice.close(visitor, near)
 
+      # A side broke (the machine's link went, the stream was reset): so
+      # does the visitor's connection, or a download cut short would pass
+      # for a whole one.
       {error, socket, _reason} when error in [:tcp_error, :ssl_error] and socket in [v, n] ->
-        Relay.Splice.close(visitor, near)
+        cut(visitor, near)
     after
       wait(head) ->
         say(
@@ -410,17 +417,39 @@ defmodule Loopyard.Ports.Door do
               end)
 
             out = [Enum.intersperse([line | kept], "\r\n"), "\r\n\r\n", rest]
-            with :ok <- Relay.Splice.write(visitor, out), do: Relay.Splice.run(visitor, near)
+            with :ok <- Relay.Splice.write(visitor, out), do: splice(visitor, near)
 
           _ ->
-            with :ok <- Relay.Splice.write(visitor, so_far), do: Relay.Splice.run(visitor, near)
+            with :ok <- Relay.Splice.write(visitor, so_far), do: splice(visitor, near)
         end
 
       {closed, socket} when closed in [:tcp_closed, :ssl_closed] and socket in [v, n] ->
         Relay.Splice.close(visitor, near)
 
       {error, socket, _} when error in [:tcp_error, :ssl_error] and socket in [v, n] ->
-        Relay.Splice.close(visitor, near)
+        cut(visitor, near)
+    end
+  end
+
+  defp splice(visitor, near), do: Relay.Splice.run(visitor, near, nil, &cut/1)
+
+  # Both ends cut rather than closed, so the visitor sees a connection that
+  # broke (`LoopyardRunner.Forward.cut/1`): a TCP reset, which for a TLS
+  # visitor comes from beneath the TLS (the socket `handshake/2` kept), with
+  # no close_notify. Only a reset reads as broken to every client: curl over
+  # LibreSSL takes a plain end without close_notify for a whole answer when
+  # no length says otherwise.
+  defp cut(visitor, near) do
+    cut(visitor)
+    cut(near)
+  end
+
+  defp cut({:tcp, socket}), do: LoopyardRunner.Forward.cut(socket)
+
+  defp cut({:ssl, tls}) do
+    case Process.get(@beneath) do
+      socket when is_port(socket) -> LoopyardRunner.Forward.cut(socket)
+      _ -> :ssl.close(tls)
     end
   end
 
@@ -457,6 +486,8 @@ defmodule Loopyard.Ports.Door do
       alpn_preferred_protocols: ["http/1.1"]
     ]
 
+    # The TCP socket beneath is kept, to cut it (`cut/1`).
+    Process.put(@beneath, client)
     with {:ok, tls} <- :ssl.handshake(client, options, @timeout), do: {:ok, {:ssl, tls}}
   end
 
@@ -809,7 +840,15 @@ defmodule Loopyard.Ports.Door do
       :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, exit_on_close: false])
 
     {:ok, port} = :inet.port(listener)
-    {:ok, near} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false, nodelay: true])
+    # A reset of the far end (a stream that broke) is told apart from a close.
+    {:ok, near} =
+      :gen_tcp.connect({127, 0, 0, 1}, port, [
+        :binary,
+        active: false,
+        nodelay: true,
+        show_econnreset: true
+      ])
+
     {:ok, far} = :gen_tcp.accept(listener, 2_000)
     :gen_tcp.close(listener)
     {:ok, {_, mine}} = :inet.sockname(near)

@@ -1224,6 +1224,25 @@ runner cannot open one to the server. Bytes then go both ways
 (`LoopyardRunner.Forward`, the same module at both ends), each direction
 ending by itself: a half-closed connection stays half closed.
 
+**A transfer that breaks looks broken.** When a stream ends without its
+other end closing it (the machine's link gone, the stream reset), `Forward`
+cuts its socket rather than closing it, and the door passes that on: the
+visitor's connection is reset too (linger 0), from beneath the TLS for a
+TLS visitor, with no close_notify. So curl says 56 ("Connection reset by
+peer") for an answer with a Content-Length and for one that runs to the
+close alike, plain or TLS, where before a close-delimited download cut
+short ended with 0, as if whole. Only a reset does this for every client:
+curl over LibreSSL (macOS's own) takes a TLS end without close_notify as
+a whole answer. A reset is one packet, sent once, and a reader whose window
+is shut drops it and would wait for ever (seen on loopback, three times in
+eight), so the cut waits while the peer keeps taking what was already sent
+and resets only once it has (`Forward.cut/1`); a peer that takes nothing
+for 5 s is closed plainly instead: ended, not hung. A clean end (the dev
+server done, a WebSocket closed, a half-close) is a clean end as before.
+Through the relay the visitor still sees a plain close after the door's
+TLS stops short: curl over OpenSSL says 56, over LibreSSL 0, until the relay
+passes a reset on.
+
 Tether holds each stream to a window of 1 MB that the reader opens as it
 reads, so a slow visitor slows the dev server and nothing piles up in
 between; streams take turns with each other a 64 KB frame at a time, and

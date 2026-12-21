@@ -32,9 +32,15 @@ defmodule Loopyard.PortStreamsTest do
     Enum.find(Ports.list(), &(&1.port == port)).listen
   end
 
+  # A reset is told apart from a close, as curl and a browser tell them.
   defp visit(listen, head \\ Loopyard.Ports.Door.probe_request()) do
     {:ok, client} =
-      :gen_tcp.connect({127, 0, 0, 1}, listen, [:binary, active: false], 5_000)
+      :gen_tcp.connect(
+        {127, 0, 0, 1},
+        listen,
+        [:binary, active: false, show_econnreset: true],
+        5_000
+      )
 
     :ok = :gen_tcp.send(client, head)
     client
@@ -291,18 +297,115 @@ defmodule Loopyard.PortStreamsTest do
     eventually(fn -> :sys.get_state(LoopyardRunner.Ports).carrying == %{} end, "carrying none")
   end
 
-  test "a machine that goes mid-transfer ends the visitor's connection, not hangs it",
+  test "a machine that goes mid-transfer breaks the visitor's connection, not hangs or ends it",
        %{proc: proc} = ctx do
     listen = register(proc, dev_server(source(500 * 1_048_576)))
     client = visit(listen)
     {:ok, _some} = :gen_tcp.recv(client, 0, 5_000)
 
+    # The visitor reads nothing while the machine goes: its window is shut,
+    # which is when a reset sent at once would be dropped.
     stop_supervised!(LoopyardRunner.Link)
     eventually(fn -> not Machines.attached?(ctx.machine.id) end)
 
-    # Ended soon, short of the whole: the answer's stated length says so.
-    assert {:ok, n} = drain(client)
+    # Ended soon, and as a reset: whatever the answer said of its length,
+    # it cannot be taken for a whole one.
+    assert {:error, :econnreset, n} = drain(client)
     assert n < 500 * 1_048_576
+  end
+
+  test "a stream that breaks mid-answer cuts a TLS visitor beneath the TLS; a clean end stays clean" do
+    {:ok, interfaces} = :inet.getifaddrs()
+    lan = for {_, facts} <- interfaces, {:addr, {a, _, _, _} = ip} <- facts, a != 127, do: ip
+    if lan == [], do: flunk("this machine has no address but loopback")
+
+    # The door alone, from another address (so TLS), its far end handed to
+    # the test as a stream would hold it.
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, ip: {0, 0, 0, 0}, active: false])
+    {:ok, port} = :inet.port(listener)
+    test = self()
+
+    ask = fn ->
+      spawn(fn ->
+        {:ok, client} = :gen_tcp.accept(listener, 5_000)
+
+        Loopyard.Ports.Door.run(client, fn far ->
+          :gen_tcp.controlling_process(far, test)
+          send(test, {:far, far})
+          :ok
+        end)
+      end)
+
+      {:ok, tls} =
+        :ssl.connect(
+          seen(hd(lan), port),
+          [:binary, active: false, verify: :verify_none, log_level: :none],
+          5_000
+        )
+
+      :ok = :ssl.send(tls, Loopyard.Ports.Door.probe_request())
+      assert_receive {:far, far}, 5_000
+      {:ok, _request} = :gen_tcp.recv(far, 0, 5_000)
+      :ok = :gen_tcp.send(far, "HTTP/1.1 200 OK\r\n\r\nsome of it")
+      assert {:ok, "HTTP/1.1 200 OK" <> _} = :ssl.recv(tls, 0, 5_000)
+      {tls, far}
+    end
+
+    # Broken (the stream's end is cut, as `Forward` cuts it): the visitor's
+    # TCP is reset under its TLS, with no close_notify before it.
+    {tls, far} = ask.()
+    :ok = :inet.setopts(far, linger: {true, 0})
+    :gen_tcp.close(far)
+    assert_receive {:door_ended, :econnreset}, 5_000
+    assert {:error, _} = :ssl.recv(tls, 0, 5_000)
+
+    # Clean: the dev server's end closes, the rest arrives and the TLS
+    # ends with its close_notify, then a plain close.
+    {tls, far} = ask.()
+    :ok = :gen_tcp.send(far, "the rest")
+    :gen_tcp.close(far)
+    assert {:ok, got} = :ssl.recv(tls, 0, 5_000)
+    assert got =~ "the rest"
+    assert {:error, :closed} = :ssl.recv(tls, 0, 5_000)
+    assert_receive {:door_ended, :closed}, 5_000
+  end
+
+  # A TCP socket to `ip:port` handed to the visitor's TLS, carried through a
+  # small pipe in this VM that tells the test how the door's side ended: a
+  # reset or a close.
+  defp seen(ip, port) do
+    test = self()
+    {:ok, door} = :gen_tcp.connect(ip, port, [:binary, active: false, show_econnreset: true])
+    {:ok, l} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
+    {:ok, here} = :inet.port(l)
+    {:ok, mine} = :gen_tcp.connect({127, 0, 0, 1}, here, [:binary, active: false])
+    {:ok, theirs} = :gen_tcp.accept(l, 5_000)
+    :gen_tcp.close(l)
+
+    pipe =
+      spawn(fn ->
+        receive do
+          :go -> Enum.each([door, theirs], &:inet.setopts(&1, active: true))
+        end
+
+        loop = fn loop ->
+          receive do
+            {:tcp, ^door, data} -> :gen_tcp.send(theirs, data) && loop.(loop)
+            {:tcp, ^theirs, data} -> :gen_tcp.send(door, data) && loop.(loop)
+            {:tcp_error, ^door, reason} -> send(test, {:door_ended, reason})
+            {:tcp_closed, ^door} -> send(test, {:door_ended, :closed})
+            {:tcp_closed, ^theirs} -> loop.(loop)
+          end
+        end
+
+        loop.(loop)
+        :gen_tcp.close(theirs)
+      end)
+
+    :gen_tcp.controlling_process(door, pipe)
+    :gen_tcp.controlling_process(theirs, pipe)
+    send(pipe, :go)
+    mine
   end
 
   test "a machine's link carries at most its share of streams; past it the visitor is told",
