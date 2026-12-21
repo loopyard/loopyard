@@ -1060,7 +1060,12 @@ defmodule LoopyardWeb.UI.Display do
 
   attr :use, :map, required: true, doc: "`Loopyard.Fleet.machine/2`"
 
-  @doc "A machine's load against its cores, as a reading."
+  @doc """
+  A machine's load against its cores, as a reading. Never coloured: a load
+  average counts threads waiting on the disk as well as running, so a Mac
+  whose cores are mostly idle reads many times its cores (2026-12-21: 77 on
+  10 cores at 27% CPU). Only measured CPU warns.
+  """
   def load_reading(assigns) do
     ~H"""
     <.reading
@@ -1071,7 +1076,6 @@ defmodule LoopyardWeb.UI.Display do
           else: load_average(@use.load)
       }
       used={@use.cores && min(@use.load / @use.cores, 1.0)}
-      tone={@use.cores && busy_tone(@use.load / @use.cores)}
     />
     """
   end

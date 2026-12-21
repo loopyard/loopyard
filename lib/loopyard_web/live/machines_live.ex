@@ -447,9 +447,7 @@ defmodule LoopyardWeb.MachinesLive do
   defp cpu_tone(%{cpu: cpu, cpus: cpus}) when is_number(cpu) and is_integer(cpus),
     do: share_tone(cpu, cpus * 100)
 
-  defp cpu_tone(%{load: load, cpus: cpus}) when is_number(load) and is_integer(cpus),
-    do: share_tone(load, cpus)
-
+  # A load average is not CPU use (`UI.load_reading/1`): never coloured.
   defp cpu_tone(_), do: nil
 
   # Colour only when it says something: a warning or trouble.
@@ -1443,7 +1441,6 @@ defmodule LoopyardWeb.MachinesLive do
         <.listing_meter
           :if={@m.attached and @use.load}
           used={@use.cores && min(@use.load / @use.cores, 1.0)}
-          tone={@use.cores && exceptional(busy_tone(@use.load / @use.cores))}
           label="Load"
         >
           {load_average(@use.load)}{@use.cores && " on #{@use.cores} cores"}
