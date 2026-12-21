@@ -483,6 +483,10 @@ defmodule LoopyardWeb.UI.Frame do
   attr :follow, :boolean, default: true
   attr :column, :boolean, default: false, doc: "what is in it is the settings page"
 
+  attr :fill, :boolean,
+    default: false,
+    doc: "what is in it takes the whole middle and scrolls itself (a terminal)"
+
   attr :wide, :boolean,
     default: false,
     doc: "a column that takes a wide window's room (three columns of settings)"
@@ -515,7 +519,8 @@ defmodule LoopyardWeb.UI.Frame do
       title={@title}
       facts={@facts}
       flash={@flash}
-      follow={@follow}
+      follow={@follow and !@fill}
+      fill={@fill}
     >
       <:mark :if={@mark != []}>{render_slot(@mark)}</:mark>
       <:status :if={@status != []}>{render_slot(@status)}</:status>
@@ -566,6 +571,11 @@ defmodule LoopyardWeb.UI.Frame do
 
   attr :flash, :map, default: %{}
   attr :follow, :boolean, default: true, doc: "keep to the newest as it arrives"
+
+  attr :fill, :boolean,
+    default: false,
+    doc: "what is in it takes the whole middle, edge to edge, and scrolls itself (a terminal)"
+
   slot :status, doc: "beside the title"
   slot :destination, doc: "a compact choice opposite the title, even beside a details column"
   slot :action, doc: "at the end of the bar"
@@ -734,7 +744,12 @@ defmodule LoopyardWeb.UI.Frame do
         column ends in one gap (`pb-major`), the same as the one between turns,
         so whatever is last (an answer, the working line) stands as far
         from the box as from what came before it. --%>
+        <div :if={@fill} class="pt-bar flex min-h-0 flex-1 flex-col">
+          <.flash_line flash={@flash} />
+          {render_slot(@inner_block)}
+        </div>
         <div
+          :if={!@fill}
           id="conversation"
           phx-hook={@follow && "Scroll"}
           phx-mounted={@follow && Phoenix.LiveView.JS.ignore_attributes(["data-away", "data-fresh"])}

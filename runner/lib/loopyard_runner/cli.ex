@@ -47,7 +47,10 @@ defmodule LoopyardRunner.CLI do
     name: :string,
     home: :string,
     token_file: :string,
-    socket: :string
+    socket: :string,
+    # `--no-shell`, `--no-screen` (OptionParser reads `--no-x` as x: false).
+    shell: :boolean,
+    screen: :boolean
   ]
 
   @usage """
@@ -78,6 +81,10 @@ defmodule LoopyardRunner.CLI do
                        file, proving --token-file's token. Loopyard passes both
                        to the runner it starts itself.
     --token-file FILE  the token for --socket
+    --no-shell         never give anyone a shell on this machine through the
+                       server (its Terminal). Kept with the other flags; only
+                       starting the runner again without it changes that.
+    --no-screen        the same for sharing this machine's screen
   """
 
   def usage, do: @usage
@@ -214,6 +221,7 @@ defmodule LoopyardRunner.CLI do
   def start(args, how \\ []) do
     with {:ok, opts, pin, credential} <- prepare(args, say: &IO.puts/1) do
       Application.put_env(:loopyard_runner, :roots, opts[:path])
+      Application.put_env(:loopyard_runner, :refused, refused(opts))
       quiet_dials()
 
       LoopyardRunner.attach(
@@ -254,7 +262,19 @@ defmodule LoopyardRunner.CLI do
     ["--url", opts[:url], "--name", name(opts), "--home", LoopyardRunner.state_dir()] ++
       if(pin, do: ["--key", pin], else: []) ++
       link_flag(opts[:link]) ++
-      Enum.flat_map(opts[:path], &["--path", &1])
+      Enum.flat_map(opts[:path], &["--path", &1]) ++
+      Enum.map(refused(opts), &("--no-" <> &1))
+  end
+
+  @doc """
+  The services this start refuses (`--no-shell`, `--no-screen`), by name
+  (`LoopyardRunner.Abilities`): the machine's own say, which nothing the
+  server sends changes.
+  """
+  def refused(opts) do
+    for name <- LoopyardRunner.Abilities.names(),
+        opts[String.to_existing_atom(name)] == false,
+        do: name
   end
 
   defp link_flag({host, port}),

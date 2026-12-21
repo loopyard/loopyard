@@ -51,8 +51,19 @@ defmodule LoopyardWeb.InstallController do
   `origin` (an https address of this server). Single-quoted, so a shell
   takes the key as it is.
   """
-  def line(origin, code) do
-    "curl -sSLk --pinnedpubkey #{quote_sh(Loopyard.ServerKey.pin())} #{origin}/machines/join/#{code} | bash"
+  def line(origin, code, without \\ []) do
+    "curl -sSLk --pinnedpubkey #{quote_sh(Loopyard.ServerKey.pin())} #{origin}/machines/join/#{code} | bash" <>
+      without_flags(without)
+  end
+
+  # The other command: a Mac set up without a terminal or screen sharing
+  # (`--no-shell`, `--no-screen`, `LoopyardRunner.Abilities`). The script
+  # passes on these two flags and nothing else.
+  defp without_flags(without) do
+    case for(name <- ["shell", "screen"], name in without, do: " --no-" <> name) do
+      [] -> ""
+      flags -> " -s --" <> Enum.join(flags)
+    end
   end
 
   def script(conn, %{"code" => code}) do
@@ -220,6 +231,15 @@ defmodule LoopyardWeb.InstallController do
     set -eu
 
     join_machine() {
+      # What this Mac is set up without, from the Add a machine page's
+      # other command: only these two flags are passed on.
+      without=""
+      for flag in "$@"; do
+        case "$flag" in
+          --no-shell|--no-screen) without="$without $flag" ;;
+          *) echo "This command takes --no-shell and --no-screen, not $flag." >&2; exit 1 ;;
+        esac
+      done
       url=#{quote_sh(origin)}
       key=#{quote_sh(Loopyard.ServerKey.pin())}
       code=#{quote_sh(code)}
@@ -256,12 +276,12 @@ defmodule LoopyardWeb.InstallController do
       # keeping it going at every login: for trying a join without changing what
       # this Mac starts.
       if [ -n "${LOOPYARD_RUNNER_FOREGROUND:-}" ]; then
-        exec "$dir/loopyard" runner start --url "$url" --key "$key"#{ways} --name="$name" --path "$HOME" --join="$code" </dev/null
+        exec "$dir/loopyard" runner start --url "$url" --key "$key"#{ways} --name="$name" --path "$HOME" --join="$code"$without </dev/null
       fi
-      exec "$dir/loopyard" runner install --url "$url" --key "$key"#{ways} --name="$name" --path "$HOME" --join="$code" </dev/null
+      exec "$dir/loopyard" runner install --url "$url" --key "$key"#{ways} --name="$name" --path "$HOME" --join="$code"$without </dev/null
     }
 
-    join_machine
+    join_machine "$@"
     """
   end
 

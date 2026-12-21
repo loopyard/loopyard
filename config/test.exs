@@ -39,3 +39,6 @@ config :loopyard, provider_modules: [Loopyard.TestProvider]
 # Nothing in a test asks launchd or changes what this Mac starts at login
 # (`LoopyardRunner.Login.Fake`).
 config :loopyard_runner, login_system: LoopyardRunner.Login.Fake
+
+# A terminal whose page went away ends this long after, not 30 s.
+config :loopyard, terminal_away_ms: 400

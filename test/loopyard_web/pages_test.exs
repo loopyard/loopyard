@@ -2150,7 +2150,7 @@ defmodule LoopyardWeb.PagesTest do
   } do
     code = Machines.invite()
     script = conn |> get("https://www.example.com:4040/machines/join/#{code}") |> response(200)
-    assert script |> String.trim_trailing() |> String.ends_with?("\njoin_machine")
+    assert script |> String.trim_trailing() |> String.ends_with?(~s(\njoin_machine "$@"))
 
     home = Path.join(System.tmp_dir!(), "join-home-#{System.unique_integer([:positive])}")
     File.mkdir_p!(home)

@@ -965,6 +965,22 @@ Hooks.Copy = {
   }
 }
 
+// A MACHINE'S TERMINAL (LoopyardWeb.TerminalLive). xterm.js is its own
+// file (`data-src`, terminal.js), fetched by the one page that has a
+// terminal, so it adds nothing to every other page. Given this file's
+// Phoenix Socket rather than carrying a second copy.
+Hooks.Terminal = {
+  mounted() {
+    const go = () => { if (this.el.isConnected) this.view = window.LoopyardTerminal.mount(this.el, Socket) }
+    if (window.LoopyardTerminal) return go()
+    const script = document.createElement("script")
+    script.src = this.el.dataset.src
+    script.onload = go
+    document.head.appendChild(script)
+  },
+  destroyed() { this.view?.destroy() }
+}
+
 // SHARE A LINK. The system's share sheet with the page's address (Messages,
 // Mail, AirDrop, Copy); where there is none, the address is copied.
 Hooks.ShareLink = {
