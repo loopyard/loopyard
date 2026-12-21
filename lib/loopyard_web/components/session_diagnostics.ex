@@ -4,12 +4,24 @@ defmodule LoopyardWeb.SessionDiagnostics do
 
   attr :session, :map, required: true
 
+  attr :compact, :boolean,
+    default: false,
+    doc: "in the column, under its own rows for the harness and its tools: only what needs saying"
+
   def diagnostics(assigns) do
     assigns = assign(assigns, :report, assigns.session.diagnostics)
 
     ~H"""
-    <div :if={@report.phase != :idle} id="session-diagnostics" class="mt-mid space-y-near">
-      <p role="status" class={["text-body", @report.tools == :down && tone_class(:bad)]}>
+    <div
+      :if={@report.phase != :idle}
+      id="session-diagnostics"
+      class={["space-y-near", if(@compact, do: "empty:hidden", else: "mt-mid")]}
+    >
+      <p
+        :if={!@compact}
+        role="status"
+        class={["text-body", @report.tools == :down && tone_class(:bad)]}
+      >
         {@report.cli}{@report.version && " " <> @report.version} · {connection(@report.tools)}
       </p>
       <p :if={@report.delayed} class={["text-meta", tone_class(:warn)]}>
@@ -33,7 +45,9 @@ defmodule LoopyardWeb.SessionDiagnostics do
         No session controls or commands reported. After a runner update, restart this agent to load them.
       </p>
       <p
-        :if={!@session.draining and @report.online and @report.phase in [:ready, :working]}
+        :if={
+          !@compact and !@session.draining and @report.online and @report.phase in [:ready, :working]
+        }
         class={["text-meta", quiet_class()]}
       >
         {if :steer in @session.features,
@@ -47,6 +61,14 @@ defmodule LoopyardWeb.SessionDiagnostics do
       </p>
     </div>
     """
+  end
+
+  @doc "The harness and its version, and its tools' state, as words: the column's rows."
+  def harness(session) do
+    report = session.diagnostics
+
+    {report.cli && report.cli <> ((report.version && " " <> report.version) || ""),
+     connection(report.tools), report.tools}
   end
 
   defp connection(:offline), do: "Machine disconnected"

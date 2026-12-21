@@ -739,18 +739,29 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(view, ~s|#port-#{listen} a[href="https://www.example.com:#{listen}/"]|)
 
     # And opens in a browser of the person's own: a link the app hands to
-    # the system's browser, with a ticket in it, and the plain address to
-    # copy, with none. That browser will warn about the certificate here.
-    assert has_element?(
-             view,
-             ~s|#port-#{listen}-browser-open[data-shell="external"][href^="https://www.example.com:#{listen}/.loopyard/open?ticket="]|,
-             "Open in browser"
-           )
+    # the system's browser, with a ticket in it, and a link to copy for any
+    # other browser, with a ticket of its own (the plain address opens for
+    # nobody: pasted, it was a blank page). That browser will warn about
+    # the certificate here.
+    [_, open] =
+      Regex.run(
+        ~r/href="([^"]+)"/,
+        view
+        |> element(~s|#port-#{listen}-browser-open[data-shell="external"]|, "Open in browser")
+        |> render()
+      )
 
-    assert has_element?(
-             view,
-             ~s|#port-#{listen}-browser-copy[data-text="https://www.example.com:#{listen}"]|
-           )
+    assert open =~ "https://www.example.com:#{listen}/.loopyard/open?ticket="
+
+    [_, copy] =
+      Regex.run(
+        ~r/data-text="([^"]+)"/,
+        view |> element(~s|#port-#{listen}-browser-copy|) |> render()
+      )
+
+    assert copy =~ "https://www.example.com:#{listen}/.loopyard/open?ticket="
+    assert copy != open, "each is good once: the copy has a ticket of its own"
+    assert html =~ "A copied link opens it once"
 
     assert html =~ "Your browser will warn about this address"
 
@@ -768,6 +779,12 @@ defmodule LoopyardWeb.PagesTest do
     one |> element("#anyone-on") |> render_click()
     assert render(one) =~ "Anyone with the link can open it"
     assert Loopyard.Ports.Grants.public?(listen)
+    # Then the plain address is what is copied: it opens for anyone.
+    assert has_element?(
+             one,
+             ~s|button[id$="-copy"][data-text="https://www.example.com:#{listen}"]|
+           )
+
     one |> element("#anyone-off") |> render_click()
     refute Loopyard.Ports.Grants.public?(listen)
     refute render(one) =~ "Anyone with the link can open it"
@@ -1150,7 +1167,7 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, ~s|a#settings-window[data-shell-toolbar="compact"]|)
     assert has_element?(view, ~s|#using[data-shell-toolbar="compact"]|)
 
-    for name <- ~w(activity inference agent) do
+    for name <- ~w(machine inference agent) do
       assert has_element?(
                view,
                ~s|button[hidden][data-shell-item="inspector"][data-shell-pane="/agents/#{agent.id}/side?view=#{name}"]|
@@ -1159,7 +1176,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(
              view,
-             ~s|[data-shell-inspector][data-shell-pane="/agents/#{agent.id}/side?view=activity"]|
+             ~s|[data-shell-inspector][data-shell-pane="/agents/#{agent.id}/side?view=machine"]|
            )
 
     refute has_element?(browser, ~s|[data-shell-item="inspector"][data-shell-pane]|)
@@ -1500,7 +1517,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(
              view,
-             ~s|aside[data-shell-inspector][data-shell-pane="/agents/#{agent.id}/side?view=activity"]|
+             ~s|aside[data-shell-inspector][data-shell-pane="/agents/#{agent.id}/side?view=machine"]|
            )
 
     # The details alone: the agent's settings, and no conversation.
@@ -1516,17 +1533,18 @@ defmodule LoopyardWeb.PagesTest do
     # A browser switches the column's views from the top right, Keynote's
     # way; the gear is the Agent view, with the process's controls in it.
     refute has_element?(view, "#column-settings")
-    assert has_element?(view, ~s(#view-activity[data-inspect="activity"][aria-pressed="true"]))
+    assert has_element?(view, ~s(#view-machine[data-inspect="machine"][aria-pressed="true"]))
     render_click(element(view, "#view-agent"))
     assert has_element?(view, ~s(#view-agent[aria-pressed="true"]))
-    assert has_element?(view, ~s(#view-activity[aria-pressed="false"]))
+    assert has_element?(view, ~s(#view-machine[aria-pressed="false"]))
     assert has_element?(view, "#agent-view #agent-restart")
     assert has_element?(view, ~s(#agent-view #rename-side select[name="group"]))
     refute has_element?(view, "#agent-view #setting-account-panel")
 
     # The app's column is a page whose view is in its address.
     {:ok, side, _html} = live(conn, ~p"/agents/#{agent.id}/side?view=inference")
-    assert has_element?(side, "#inference-picker")
+    # The models as a list of rows, each chosen in place.
+    assert has_element?(side, "#side-models [role=menuitemradio]")
     refute has_element?(side, "#agent-view")
   end
 
@@ -2982,7 +3000,7 @@ defmodule LoopyardWeb.PagesTest do
     # every account as a sheet, where the agent is moved. No list of what it
     # runs as.
     {:ok, beside, html} = live(conn, "/agents/#{agent.id}")
-    refute has_element?(beside, "#inference-side"), "Activity is the column's first view"
+    refute has_element?(beside, "#inference-side"), "Machine is the column's first view"
     render_click(element(beside, "#view-inference"))
 
     assert has_element?(
@@ -2990,8 +3008,8 @@ defmodule LoopyardWeb.PagesTest do
              ~s|#inference-side button[data-panel-head][popovertarget]:not([data-shell])|
            )
 
-    # The Inference view has the models as tiles, in place.
-    assert has_element?(beside, "#inference-picker [data-inference-picker]")
+    # The Inference view has the models as a list, chosen in place.
+    assert has_element?(beside, "#side-models [role=menuitemradio]")
 
     {:ok, sheet, _html} = live(conn, "/agents/#{agent.id}/account")
 

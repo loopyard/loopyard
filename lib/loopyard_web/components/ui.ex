@@ -95,19 +95,27 @@ defmodule LoopyardWeb.UI do
   A port opened in a browser of the person's own (Safari, Firefox) without
   signing that browser in to Loopyard: a link the app hands to the system's
   browser, carrying a ticket good once for a few minutes
-  (`Loopyard.Ports.Grants`), and the port's plain address to copy, which
-  opens for nobody without one. Says so when that browser will warn about
-  the certificate, and when the port is open to anyone.
+  (`Loopyard.Ports.Grants`), and a link to copy for any other browser.
+  The copied link carries a ticket of its own: the plain address opens for
+  nobody without one (a bare 404), so pasted into a browser it showed a
+  blank page. Only while the port is open to anyone is the plain address
+  copied, to hand to someone else. Says so when that browser will warn
+  about the certificate, and when the port is open to anyone.
   """
   def browser_actions(assigns) do
     {shared, _} = Loopyard.Ports.shared(assigns.host, assigns.listen) || {nil, nil}
     {_, cert} = Loopyard.Ports.browser(assigns.host, assigns.listen) || {nil, nil}
 
+    link = fn ->
+      Loopyard.Ports.browser_link(assigns.host, assigns.listen, assigns.person, assigns.tick)
+    end
+
     assigns =
       assign(assigns,
-        open:
-          Loopyard.Ports.browser_link(assigns.host, assigns.listen, assigns.person, assigns.tick),
-        shared: shared,
+        open: link.(),
+        # Each ticket is good once: the copy has its own, so opening one
+        # leaves the other good.
+        copy: if(assigns.public_until, do: shared, else: link.()),
         cert: cert
       )
 
@@ -125,16 +133,19 @@ defmodule LoopyardWeb.UI do
           <.line_icon name={:browser} class="h-4 w-4" weight="2" /> Open in browser
         </a>
         <button
-          :if={@shared}
+          :if={@copy}
           id={@id <> "-copy"}
           type="button"
           phx-hook="Copy"
-          data-text={@shared}
+          data-text={@copy}
           class={button_class(:quiet)}
         >
           Copy link
         </button>
       </div>
+      <p :if={@copy && !@public_until} class={["text-meta", quiet_class()]}>
+        A copied link opens it once, in any browser, for the next few minutes.
+      </p>
       <p :if={@public_until} class={["text-meta", tone_class(:live)]}>
         Anyone with the link can open it, for {ends_in(@public_until)} more.
       </p>
