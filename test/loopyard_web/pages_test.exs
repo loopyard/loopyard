@@ -1721,7 +1721,8 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(sheet, ~s|#account-sheet[data-shell-present="sheet"]|)
     refute has_element?(sheet, "#account-sheet", "Switching accounts can interrupt this turn.")
     {:ok, model, _html} = live(conn, "/agents/#{agent.id}/model")
-    assert has_element?(model, ~s|[data-shell-present="sheet"]|)
+    assert has_element?(model, ~s|#model-sheet[data-shell-present="popover"]|)
+    assert has_element?(model, "#model-sheet-account summary", ctx.a.name)
     assert has_element?(sheet, ~s|[data-account-choice="#{ctx.a.id}"][aria-checked=true]|)
 
     sheet |> element(~s|[data-account-choice="#{ctx.b.id}"]|) |> render_click()
@@ -1729,8 +1730,11 @@ defmodule LoopyardWeb.PagesTest do
     eventually(fn -> Agents.get(agent.id).account_id == ctx.b.id end, "the move")
 
     eventually(
-      fn -> has_element?(sheet, ~s|[data-account-choice="#{ctx.b.id}"][aria-checked=true]|) end,
-      "the tick following"
+      fn ->
+        has_element?(sheet, ~s|[data-account-choice="#{ctx.b.id}"][aria-checked=true]|) and
+          has_element?(model, "#model-sheet-account summary", ctx.b.name)
+      end,
+      "the account sheet and open resource menu following the move"
     )
   end
 
