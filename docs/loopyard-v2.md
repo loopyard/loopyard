@@ -205,7 +205,15 @@ it says the one command that removes that. A runner whose key the server
 does not know (removed while away, a home restored from before it joined)
 says so once in plain words and asks again every five minutes, and one
 started with no key at all stops the same way instead of being restarted
-by launchd for ever. Tether's own line for a refused dial is kept out of
+by launchd for ever. Its kernel does the same (2026-12-21): `Keel.Node`
+tells the key check's refusal (Tether's `dial_error` `{:refused,
+:not_allowed}`, said by the server in the handshake) from a dial that
+failed on the way (refused or cut connection, timeout, TLS alert), says
+the first once in the runner's words, lets the link go and dials again
+only every `unknown_ms:` (five minutes), running its bundle meanwhile;
+the second is dialed again at 0.5 to 5 s as before, so a machine is back
+within seconds of an ordinary outage or a server restart. It used to
+redial through the relay every few seconds for ever. Tether's own line for a refused dial is kept out of
 the runner's log (`LoopyardRunner.CLI.quiet_dials/0`): the link says it.
 
 **Start at login (2026-12-20).** Every machine's page, this server's own
@@ -1696,7 +1704,12 @@ its ports again (`ports`, after `hello`) and each is given the number it
 had, so an address an agent handed out still opens the same thing. They used
 to be numbered afresh in the order the runner said them, and an upgrade
 swapped two of Brad's (2026-12-05). A number kept for one port is not given
-to another while any other is free. `/ports` lists them beside Machines: Loopyard's port, the name, the
+to another while any other is free. A kept number outside the range this
+run was started with (`--ports` changed) is dropped and a new one given,
+and Remove port forgets the number kept for it (2026-12-21). Read through
+the relay, a port whose number the relay does not carry
+(`Loopyard.Remote.ports/0`) says it opens only on this server's network,
+never "In the Loopyard app". `/ports` lists them beside Machines: Loopyard's port, the name, the
 machine, the agent, what listens on the far side, and whether the machine is
 attached. Each opens its own page, `/ports/<number>`: whether anything
 answers there (`Ports.health/1` connects through Loopyard's own port, as a
