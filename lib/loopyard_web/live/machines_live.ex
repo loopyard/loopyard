@@ -1171,6 +1171,13 @@ defmodule LoopyardWeb.MachinesLive do
         <.users machine={@vitals} agents={@agent_vitals} series={@series} />
       </.section>
 
+      <.section :if={@m} id="machine-wire" label="Wire">
+        {live_render(@socket, LoopyardWeb.MachineWireLive,
+          id: "machine-wire-" <> @m.machine.id,
+          session: %{"id" => @m.machine.id}
+        )}
+      </.section>
+
       <.section :if={@m} label={"Agents on " <> @m.machine.name}>
         <.note :if={@use.agents == []} quiet class="px-mid">None yet.</.note>
         <.board
@@ -1581,6 +1588,17 @@ defmodule LoopyardWeb.MachinesLive do
     end
   end
 
+  attr :id, :string, required: true, doc: "the machine's"
+
+  # A word on the machine's row while its link is unsteady; nothing while it is well.
+  defp wire_word(assigns) do
+    assigns = assign(assigns, word: Loopyard.WireWatch.word(assigns.id))
+
+    ~H"""
+    <span :if={@word} id={"machine-wire-word-" <> @id} class={tone_class(:warn)}>{" · " <> @word}</span>
+    """
+  end
+
   attr :m, :map, required: true, doc: "a machine, as `Loopyard.Fleet.snapshot/0` gives it"
   attr :use, :map, required: true, doc: "`Loopyard.Fleet.machine/2`"
   attr :ports, :integer, required: true, doc: "how many ports its agents have open"
@@ -1624,7 +1642,10 @@ defmodule LoopyardWeb.MachinesLive do
           linked(@m)
         ]
         |> Enum.filter(& &1)
-        |> Enum.map_join(&(" · " <> &1))}<%!-- What kind of Mac it is matters least
+        |> Enum.map_join(&(" · " <> &1))}<.wire_word
+          :if={@m.attached}
+          id={@m.machine.id}
+        /><%!-- What kind of Mac it is matters least
         here (its page says it): left out on a phone, where the line has room
         for the state and the way only; beside the columns of a wide window
         the line may take two. --%><span

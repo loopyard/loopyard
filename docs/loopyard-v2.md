@@ -796,6 +796,71 @@ cannot open, and to run the command under Set up again on it. The server's
 own runner from before streams is replaced as it attaches, once
 (`local_runner_streams_test.exs`).
 
+### The wire
+
+A machine's page has a Wire section (`LoopyardWeb.MachineWireLive`, a
+LiveView of its own inside the page): one line on how its links are
+doing, then for the machine link and the kernel link each whether it is
+up and since when, how it is carried (on this Mac through the socket file,
+direct from the machine's address, or through the relay), TLS 1.3 and the
+Tether revision spoken, reconnects in the last hour and day and the last
+drop, messages waiting against the cast window, and the round trip, bytes
+each way and messages a minute over the last half hour; the streams open
+on the machine link (what each carries, for which agent, how long, bytes
+each way, and whether it waits for room); and what happened lately, each
+change with how long it lasted. Owners and members see the same; nothing
+in it lets anyone in. The Machines list says "link unsteady" on a row only
+while a link is degraded.
+
+What is measured, and where (`Loopyard.WireWatch`, `LoopyardRunner.WireMeter`,
+the same meter at both ends):
+
+- **Up and down, exactly.** The machine link is up when its runner is
+  welcomed (`RunnerLink`), the kernel link when its kernel checks in
+  (`Kernels`' `on_change:`); the server monitors that connection's process,
+  so its end is a down at once. A new connection taking an old one's place
+  (relay to direct) is a move, not a drop.
+- **The server's side, every 10 s**: `Tether.info/1` on each connection,
+  read from what the connection's process holds: bytes, when last heard,
+  casts not acknowledged and the window, the send queue, and the round trip
+  of Tether's own heartbeat ping (every 15 s at each end, there anyway).
+- **Messages handled** and **streams by kind**, from Tether's telemetry
+  (`[:tether, :handler, :stop]`, `[:tether, :stream, :open | :close]`):
+  a stream's kind is the tag of the term it was opened with, so a new kind
+  shows with no change.
+- **Each carried stream's bytes and waits**, from its pump
+  (`LoopyardRunner.Forward` counts what it moves, and marks the time it
+  spends inside `Tether.Stream.send/3`, which returns only once the other
+  side has room: a send that lasts is a stream waiting on credit).
+- **The machine's side**: its runner adds `"link"` to the vitals report it
+  sends every 10 s (its round trip and bytes on the machine link, messages
+  it handled on each link, its streams and their waits, and the kernel
+  link's figures from its last heartbeat): about 430 bytes, 570 with a
+  stream open, 4.5 KB with the 32 it carries at most; so about 2.6 KB a
+  minute per machine, 27 KB at the very most, the only thing the measuring
+  sends. The server's sampling reads its own processes and sends nothing.
+  Bundle-only: it is runner code; the kernel is unchanged.
+
+A link is **degraded** when for three samples in a row (30 s) one of
+these holds, and well again after three in a row with none, so it does
+not flap: nothing heard for 35 s (two heartbeats missed); a round trip, at
+either end, of 1 s or more; a stream waiting on credit 15 s or more; 80%
+of the cast window unacknowledged or 4 MB waiting to be written; three
+reconnects or more in the last hour (`Loopyard.WireWatch.Link`).
+
+Kept in memory, as vitals are: the half hour of samples, the last 40
+changes, a day of reconnects and drops; a restart starts again, and a
+removed machine is forgotten.
+
+Not measured: per-stream bytes and waits for a kind whose pump does not
+call `WireMeter.track/2` (it is counted by kind, open and closed, and its
+bytes once it ends); a stream's credit itself (Tether keeps it inside the
+connection); the kernel link's figures between heartbeats at the machine;
+how long a connection sat in Tether's backoff before it came up; anything
+on the relay's own hops. `Tether.info/1` gives neither the other end's
+address nor the TLS session's protocol: the address is the machine's own
+fact (`"address"`), and TLS 1.3 is what Tether's TLS link allows at all.
+
 ### Terminal
 
 A machine's page has Terminal: an owner opens a real login shell on that

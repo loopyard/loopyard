@@ -22,7 +22,10 @@ defmodule Loopyard.Kernels do
     Book.child_spec(
       name: __MODULE__,
       healthy?: &healthy?/2,
-      on_change: fn _id, _kernel -> Loopyard.broadcast(@topic, {:machines, :kernel}) end,
+      on_change: fn id, kernel ->
+        Loopyard.WireWatch.kernel(id, kernel)
+        Loopyard.broadcast(@topic, {:machines, :kernel})
+      end,
       subscribe: fn -> Loopyard.subscribe(@topic) end,
       recheck?: &match?({:machines, :changed}, &1)
     )
