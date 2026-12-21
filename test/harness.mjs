@@ -64,6 +64,21 @@ let phone
 try {
   const first = await viewer(process.env.VIEWER_1, true, 390)
   const second = await viewer(process.env.VIEWER_2, false, 1280)
+  // Match the available column, which changes independently of window width.
+  const home = await openPage(second, "/home")
+  for (const [width, columns] of [[320, 0], [390, 0], [820, 2], [1280, 2], [1440, 2], [2560, 4]]) {
+    await guard(home, width)
+    const cards = await home.locator("#home-cards").evaluate(grid => {
+      const list = [...grid.children]
+      const top = item => item.getBoundingClientRect().top
+      return {
+        columns: grid.scrollWidth > grid.clientWidth ? 0 : list.filter(item => top(item) === top(list[0])).length,
+        clipped: list.filter(item => item.scrollWidth > item.clientWidth + 1 || item.scrollHeight > item.clientHeight + 1).map(item => item.id)
+      }
+    })
+    assert.deepEqual(cards, {columns, clipped: []}, "Home at " + width)
+  }
+  await home.close()
   phone = await open(first)
   const desktop = await open(second)
   await desktop.evaluate(() => {

@@ -1024,17 +1024,21 @@ html.app .panel-popover.pop-page::backdrop { background: rgb(0 0 0 / 0.2); }
 /* In such a column a menu is as wide as the column allows. */
 [data-pane-page] .panel-popover { width: min(22rem, calc(100vw - 2rem)); }
 
-/* The sidebar can resize independently of the window. Home needs room for
- * two cards, then the links and setup buttons, then all four cards. */
+/* Use the space left by the sidebar. Give the figures and chart room
+ * beside each other before adding another column. */
 #home-summaries { container: home / inline-size; }
 @container home (min-width: 27rem) {
-  #home-cards { @apply mx-0 grid grid-cols-2 overflow-visible px-mid; }
+  #home-cards { @apply mx-0 grid grid-cols-2 auto-rows-fr overflow-visible px-mid pb-0; }
 }
 @container home (min-width: 36rem) {
   #home-links { @apply grid-cols-2; }
   #home-grow { @apply grid-flow-col auto-cols-fr; }
 }
-@container home (min-width: 56rem) {
+@container home (min-width: 48rem) {
+  .home-card { @apply flex-row items-center; }
+  .home-card-visual { @apply w-2/5; }
+}
+@container home (min-width: 96rem) {
   #home-cards { @apply grid-cols-4; }
 }
 

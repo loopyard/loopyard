@@ -63,9 +63,8 @@ defmodule LoopyardWeb.UI.Home do
   attr :device, :any, default: nil, doc: "the device in hand"
 
   @doc """
-  The fleet at a glance, as the system's apps lead their home: a row of
-  large cards, each a picture in colour of one part of it, its name and
-  one figure over it, the whole card the way in. On a phone they slide.
+  The four Home summaries. Each card opens its section. In a narrow
+  column the cards scroll horizontally.
   """
   def home_cards(assigns) do
     agents = assigns.fleet.agents
@@ -91,6 +90,7 @@ defmodule LoopyardWeb.UI.Home do
       assign(assigns,
         working: Enum.count(agents, &(tone.(&1) == :live)),
         asking: Enum.count(agents, &(tone.(&1) == :ask)),
+        day_cost: api_cost(assigns.fleet.spent, :day),
         series: series,
         keys: Enum.to_list(0..(length(top) - 1)//1) ++ if(rest != [], do: [:rest], else: []),
         week: week_used_share(Enum.map(rows, & &1.account)),
@@ -130,13 +130,13 @@ defmodule LoopyardWeb.UI.Home do
     ~H"""
     <div
       id="home-cards"
-      class="-mx-mid flex snap-x snap-mandatory scroll-px-6 gap-mid overflow-x-auto px-major pb-near"
+      class="-mx-mid flex snap-x snap-mandatory scroll-px-major gap-mid overflow-x-auto px-major pb-near"
     >
       <%!-- The ring shows quota, the heading shows actual usage. --%>
       <.big_card
         id="card-inference"
         to={~p"/inference"}
-        eyebrow="Inference this week"
+        eyebrow="Weekly inference"
         title={"#{count(@fleet.spent.tokens_week)} tokens"}
         detail={api_cost(@fleet.spent, :week)}
         class="bg-gradient-to-br from-fuchsia-600 via-purple-700 to-violet-950"
@@ -155,6 +155,7 @@ defmodule LoopyardWeb.UI.Home do
         to={~p"/activity"}
         eyebrow="Last 24 hours"
         title={"#{@working} working" <> if(@asking > 0, do: " · #{@asking} need you", else: "")}
+        detail={"#{count(@fleet.spent.tokens_day)} tokens"}
         class="bg-gradient-to-br from-violet-500 via-brand-iris to-indigo-900"
       >
         <.stack_spark
@@ -165,8 +166,8 @@ defmodule LoopyardWeb.UI.Home do
           label="What the agents did over the last 24 hours, hour by hour"
           class="h-28 w-full"
         />
-        <p :if={@series == []} class="text-lead text-white/70">All quiet today.</p>
-        <:foot>{spent_text(@fleet, :day)}</:foot>
+        <span :if={@series == []} class="text-body text-white/80">All quiet today.</span>
+        <:foot :if={@day_cost}>{@day_cost}</:foot>
       </.big_card>
       <.big_card
         id="card-machines"
@@ -187,7 +188,7 @@ defmodule LoopyardWeb.UI.Home do
           end
         }
       >
-        <span :if={@pool.on > 0} class="block space-y-mid">
+        <span :if={@pool.on > 0} class="block w-full space-y-near">
           <.card_bar label="CPU" pooled={@pool.cpu} />
           <.card_bar label="Memory" pooled={@pool.mem} />
           <.card_bar label="Disk" pooled={@pool.disk} />
@@ -239,7 +240,7 @@ defmodule LoopyardWeb.UI.Home do
         <span class="text-white/80">{@label}</span>
         <span class="font-semibold tabular-nums">{if @share, do: "#{round(@share * 100)}%", else: "–"}</span>
       </span>
-      <span class="mt-minor flex h-2.5 gap-minor overflow-hidden rounded-full bg-white/20">
+      <span class="mt-minor flex h-2 gap-minor overflow-hidden rounded-full bg-white/20">
         <span
           :for={part <- (@pooled && @pooled.parts) || []}
           class={[
@@ -324,8 +325,7 @@ defmodule LoopyardWeb.UI.Home do
   slot :inner_block, required: true
   slot :foot
 
-  # One large card: what it is, small; one line, large; its picture; a line
-  # under it. White on its colour; the whole card leads in.
+  # Keep the numbers together so they can wrap independently of the chart.
   defp big_card(assigns) do
     ~H"""
     <.link
@@ -333,15 +333,19 @@ defmodule LoopyardWeb.UI.Home do
       navigate={@to}
       data-shell="push"
       class={[
-        "focus-ring group relative flex h-80 basis-4/5 flex-none snap-start flex-col overflow-hidden rounded-2xl p-major text-white shadow-lg shadow-black/10 transition-transform hover:-translate-y-0.5 md:basis-auto",
+        "home-card focus-ring flex min-w-0 flex-none basis-4/5 snap-start flex-col justify-between gap-mid rounded-2xl p-major text-white shadow-lg shadow-black/10 transition-transform hover:-translate-y-0.5",
         @class
       ]}
     >
-      <span class="text-meta font-semibold uppercase tracking-wide text-white/70">{@eyebrow}</span>
-      <span class="mt-minor text-title font-semibold leading-tight">{@title}</span>
-      <span :if={@detail} class="text-body tabular-nums text-white/90">{@detail}</span>
-      <span class="mt-auto pt-mid">{render_slot(@inner_block)}</span>
-      <span :if={@foot != []} class="mt-mid truncate text-meta text-white/80">{render_slot(@foot)}</span>
+      <span class="flex min-w-0 flex-col gap-minor break-words tabular-nums">
+        <span class="text-meta font-semibold uppercase tracking-wide text-white/80">{@eyebrow}</span>
+        <span class="text-title font-semibold leading-tight text-balance">{@title}</span>
+        <span :if={@detail} class="text-body text-white/90">{@detail}</span>
+        <span :if={@foot != []} class="text-meta text-white/80">{render_slot(@foot)}</span>
+      </span>
+      <span class="home-card-visual flex min-w-0 flex-none items-center justify-center">
+        {render_slot(@inner_block)}
+      </span>
     </.link>
     """
   end
@@ -362,7 +366,7 @@ defmodule LoopyardWeb.UI.Home do
         )
       }
       track="stroke-white/20"
-      class="h-32 w-32"
+      class="size-28"
     >
       <span class="absolute inset-0 flex flex-col items-center justify-center leading-tight">
         <span class="text-title font-semibold tabular-nums">
