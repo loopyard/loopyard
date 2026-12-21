@@ -1243,17 +1243,24 @@ Through the relay the visitor still sees a plain close after the door's
 TLS stops short: curl over OpenSSL says 56, over LibreSSL 0, until the relay
 passes a reset on.
 
-Tether holds each stream to a window of 1 MB that the reader opens as it
-reads, so a slow visitor slows the dev server and nothing piles up in
+Tether holds each stream to a window that the reader opens as it reads
+(2 MB at the server, the way downloads come; Tether's 1 MB at a runner,
+`Loopyard.Wire.Shapes.stream_window_bytes/0`), so a slow visitor slows the dev server and nothing piles up in
 between; streams take turns with each other a 64 KB frame at a time, and
 messages go first, so a download never holds up an agent's messages or
 another port. A link carries at most 128 streams at once (`max_streams:`,
 `Loopyard.Wire.Shapes.max_streams/0`, Tether's default being 32): every
 connection to every port of that machine together, where a browser opens
 about six to a dev server at a time and the door closes each after one
-answer. Past it the visitor gets "This port is busy" (503). At most 128 MB
-is held for streams on a link, and only while readers are slower than
-writers. A process may have 16 ports and a port 64 connections at once.
+answer. Past it the visitor gets "This port is busy" (503). At most 256 MB
+is held for streams on a link at the server (128 at the runner), and only
+while readers are slower than writers. A window bounds a download on a
+slow link: Tether gives credit back once half a window is read, so about
+half a window crosses per round trip. Through a proxy holding each byte
+20 ms each way, one download came at 5 MB/s with 1 MB, 10 with 2 MB and 17
+with 4 MB (at 50 ms each way 2.4, 4 and 8): 2 MB doubles it for 128 MB
+more in the worst case, where 4 MB would cost 384 MB more, or fewer
+streams, which a browser's page needs. A process may have 16 ports and a port 64 connections at once.
 The connections went as messages (`tcp_open`, `tcp_data`, `tcp_ack`,
 `tcp_close`, `LoopyardRunner.Tunnel`) until 2026-12-20: eight 64 KB pieces
 in flight, at most 512 KB a round trip.

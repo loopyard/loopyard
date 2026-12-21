@@ -44,12 +44,27 @@ defmodule Loopyard.Wire.Shapes do
   server at a time and the door closes each after one answer, a page's
   WebSocket stays open, and a machine serves a few agents' ports to a few
   people: 128 leaves room for all of that where Tether's default of 32
-  would turn a busy page away. Each holds at most a window (1 MB) unread
-  at either end, only while its reader is slower than its writer, so a
-  link holds at most 128 MB for streams in the worst case. Past it the
-  visitor is told the machine is busy (`Loopyard.Ports`).
+  would turn a busy page away. Each holds at most a window unread at
+  either end (`stream_window_bytes/0`), only while its reader is slower
+  than its writer. Past it the visitor is told the machine is busy
+  (`Loopyard.Ports`).
   """
   def max_streams, do: 128
+
+  @doc """
+  How much of each stream the server holds unread (`stream_window_bytes:`
+  on its listeners): the window a download from a machine's dev server
+  comes in. Tether returns credit once half a window is read, so a sender
+  moves at most about one window per round trip, and about half of one as
+  measured: on a link 40 ms away 1 MB came at 5 MB/s, 2 MB at 10, 4 MB at
+  17 (2.4, 4 and 8 at 100 ms), each through the same slow proxy. 2 MB
+  doubles that while holding at most 256 MB per machine link in the worst
+  case (all 128 streams with a stalled reader), where 4 MB would hold 512.
+  Fewer streams for bigger windows would turn a browser's page away. A
+  runner keeps Tether's 1 MB: it receives only what a visitor uploads, and
+  holds it on a Mac someone works on.
+  """
+  def stream_window_bytes, do: 2_097_152
 
   @doc "The largest line in or out of a process: what a WebSocket frame takes."
   def max_line, do: 96_000_000

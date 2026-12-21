@@ -237,7 +237,8 @@ defmodule Loopyard.RunnerLink do
       handler: __MODULE__,
       max_frame_bytes: Shapes.max_frame_bytes(),
       max_casts: 50_000,
-      max_streams: Shapes.max_streams()
+      max_streams: Shapes.max_streams(),
+      stream_window_bytes: Shapes.stream_window_bytes()
     ]
   end
 
