@@ -860,7 +860,8 @@ defmodule Loopyard.AgentsTest do
     :ok = Agents.set_effort(agent.id, "high")
     :ok = Agents.set_model(agent.id, "opus")
     :ok = Agents.move(agent.id, codex.id)
-    assert %{session_id: nil, model: nil, effort: nil} = Agents.get(agent.id)
+    # On Codex: its first model, as New agent offers, not the CLI's default.
+    assert %{session_id: nil, model: "gpt-6.3-astra", effort: nil} = Agents.get(agent.id)
     [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
     Process.exit(pid, :kill)
 

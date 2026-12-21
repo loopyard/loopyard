@@ -171,19 +171,17 @@ defmodule Loopyard.Inference.Session do
     end
   end
 
-  # Another provider: the model its catalog prefers for coding (Opus on
-  # Claude), as New agent offers first. Left empty, the CLI chose the
-  # account's own default, which on Claude is Sonnet. A provider that
-  # prefers none (Codex) keeps its CLI's default.
+  # Another provider: the model New agent offers first, the one its catalog
+  # prefers for coding (Opus on Claude) or else its first (GPT-6.3 Astra on
+  # Codex). Left empty, the CLI chose the account's own default, which on
+  # Claude is Sonnet.
   defp preferred_model(nil), do: nil
 
   defp preferred_model(account) do
     provider = integrations(AgentVersions.kind(account))
 
-    with policy when not is_nil(policy) <- provider[:catalog],
-         %{value: value} <- Enum.find(provider[:models] || [], &policy.preferred?/1) do
-      value
-    else
+    case Loopyard.Inference.Catalog.initial(provider, []) do
+      {_, %{value: value}} when value not in [nil, ""] -> value
       _ -> nil
     end
   end
