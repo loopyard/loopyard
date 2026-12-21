@@ -43,8 +43,8 @@ const openPage = async (context, path) => {
   await page.waitForSelector(".phx-connected")
   return page
 }
-const guard = async (page, width) => {
-  await page.setViewportSize({width, height: 844})
+const guard = async (page, width, height = 844) => {
+  await page.setViewportSize({width, height})
   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
   await page.evaluate(() => Promise.allSettled(document.getAnimations()
     .filter(animation => animation instanceof CSSTransition)
@@ -273,7 +273,9 @@ try {
   const radios = '#new-agent input[name="agent[model]"]'
   const accountButton = create.locator("#new-account summary")
   assert.equal(await create.locator("#found-pop").count(), 0)
-  await guard(create, 320)
+  await guard(create, 320, 568)
+  const submit = await create.locator('#new-agent button[type="submit"]').boundingBox()
+  assert(submit.y + submit.height <= 568, "Create agent is cut off on a short phone")
   await folder.fill("")
   await create.locator('#found-pop[data-query=""]').waitFor()
   assert.equal(await folder.inputValue(), "")

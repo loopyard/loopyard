@@ -599,6 +599,7 @@ defmodule LoopyardWeb.NewAgentLive do
           {if @browsing, do: "Done", else: "Browse"}
         </.button>
       </div>
+      <input type="hidden" name="folder_machine" value={@form["machine_id"]} />
       <.recent_shortcuts
         :if={!@browsing && @recent != []}
         recent={@recent}
@@ -741,7 +742,6 @@ defmodule LoopyardWeb.NewAgentLive do
           phx-submit="create"
           class="px-mid"
         >
-          <input type="hidden" name="folder_machine" value={@form["machine_id"]} />
           <.section>
             <.group_label label="Workspace" flush />
             <div data-picker-group class="-mx-mid">
