@@ -168,9 +168,18 @@ defmodule Loopyard.Claude do
 
   @impl true
   def current_version(facts) do
+    # What `claude` on the machine's PATH says it is; without one (or one
+    # whose words hold no version), the newest build the machine keeps, as
+    # `LoopyardRunner.Tools.find/2` would run it.
     with v when is_binary(v) <- facts["claude"],
-         [version] <- Regex.run(~r/\d+\.\d+\.\d+/, v),
-         do: version,
-         else: (_ -> nil)
+         [version] <- Regex.run(~r/\d+\.\d+\.\d+[\w.-]*/, v) do
+      version
+    else
+      _ ->
+        case Map.keys(get_in(facts, ["acp", "versions", "claude"]) || %{}) do
+          [] -> nil
+          vs -> Enum.max(vs, &(LoopyardRunner.Tools.compare(&1, &2) != :lt))
+        end
+    end
   end
 end

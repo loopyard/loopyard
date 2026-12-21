@@ -1,0 +1,3 @@
+#!/bin/sh
+# A stand-in for a Claude Code update that starts and never answers.
+while IFS= read -r line; do :; done

@@ -1,0 +1,5 @@
+#!/bin/sh
+# A stand-in for a codex-acp update that does not work: it ends as it
+# starts, before answering ACP's initialize.
+echo "fake codex-acp: this version is broken" >&2
+exit 3

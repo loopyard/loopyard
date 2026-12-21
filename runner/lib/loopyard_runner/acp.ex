@@ -37,6 +37,8 @@ defmodule LoopyardRunner.Acp do
          {:ok, exe} <- find(cmd, opts[:agent_version]),
          {:ok, mcp} <- mcp(opts[:mcp]),
          {:ok, env} <- codex_home(opts) do
+      env = env ++ for({k, v} <- LoopyardRunner.Tools.run_env(cmd), do: {~c"#{k}", ~c"#{v}"})
+
       # The folder is said: started through `mix runner`, this program runs
       # in the checkout, not where the agent works.
       {mcp, env} =
@@ -50,6 +52,12 @@ defmodule LoopyardRunner.Acp do
       opts = opts |> Map.new() |> Map.put(:mcp, mcp) |> Map.put(:cwd, cwd)
       run(exe, cmd_args, env, opts)
     else
+      # The agent could not be had here (not there, and not fetched): not
+      # something the version did (`LoopyardRunner.Tools.unavailable/0`).
+      {:unavailable, text} ->
+        IO.puts(:stderr, text)
+        LoopyardRunner.Tools.unavailable()
+
       {:error, text} ->
         IO.puts(:stderr, text)
         1
@@ -71,22 +79,38 @@ defmodule LoopyardRunner.Acp do
   # version asked for, else the newest here, installed first when there is
   # none. With no version asked for it rolls forward: the newest is
   # installed in the background once a day, for the next start.
+  #
+  # Which version it runs is said on stderr first ("Running codex-acp
+  # 2.16.1."), so the mothership knows what it tried even when the agent
+  # ends before saying so itself.
   defp find(cmd, version) do
     say = &IO.puts(:stderr, &1)
 
-    cond do
-      String.contains?(cmd, "/") ->
-        if File.regular?(cmd), do: {:ok, cmd}, else: {:error, "#{cmd} is not there"}
+    found =
+      cond do
+        String.contains?(cmd, "/") ->
+          if File.regular?(cmd), do: {:ok, cmd}, else: {:error, "#{cmd} is not there"}
 
-      version ->
-        LoopyardRunner.Tools.ensure(cmd, version, say)
+        version ->
+          LoopyardRunner.Tools.ensure(cmd, version, say)
 
-      exe = LoopyardRunner.Tools.find(cmd) ->
-        LoopyardRunner.Tools.roll_forward(cmd)
+        exe = LoopyardRunner.Tools.find(cmd) ->
+          LoopyardRunner.Tools.roll_forward(cmd)
+          {:ok, exe}
+
+        true ->
+          LoopyardRunner.Tools.ensure(cmd, nil, say)
+      end
+
+    case found do
+      {:ok, exe} ->
+        with {v, _} <- Enum.find(LoopyardRunner.Tools.versions(cmd), &(elem(&1, 1) == exe)),
+             do: say.("Running #{cmd} #{v}.")
+
         {:ok, exe}
 
-      true ->
-        LoopyardRunner.Tools.ensure(cmd, nil, say)
+      {:error, text} ->
+        if String.contains?(cmd, "/"), do: {:error, text}, else: {:unavailable, text}
     end
   end
 

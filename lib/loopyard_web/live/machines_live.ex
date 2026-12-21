@@ -538,15 +538,15 @@ defmodule LoopyardWeb.MachinesLive do
       name = provider.kind
       title = provider.cli
       tool = Loopyard.Installs.tool(name)
-      have = provider.launch.current_version(m.facts) || (tool.fact && m.facts[tool.fact])
+      # The version agents run there (what the machine has on its PATH, or
+      # the newest it keeps): never a fact that holds no version.
+      version = provider.launch.current_version(m.facts)
       install = installs[{m.machine.id, name}] || Loopyard.Installs.state(m.machine.id, name)
-
-      version = if is_binary(have), do: String.replace(have, " (#{title})", "")
 
       %{
         name: name,
         title: title,
-        have: version,
+        have: version || (tool.fact && is_binary(m.facts[tool.fact]) && :unread),
         phase: install && install.phase,
         line: install && List.last(install.lines),
         pin: Loopyard.AgentVersions.info(name)
@@ -555,11 +555,34 @@ defmodule LoopyardWeb.MachinesLive do
   end
 
   defp pinned_line(%{auto: true, pin: pin, from: from}) when is_binary(from),
-    do: "Pinned to #{pin}: #{from} did not start, so agents went back"
+    do: "#{from} did not work, so agents went back to #{pin}"
 
   defp pinned_line(%{pin: pin}), do: "Pinned to #{pin}. Agents stay on it until unpinned"
 
   defp version?(text), do: text =~ ~r/\A\d+\.\d+\.\d+/
+
+  # What agents need from the machine that it lacks (its "needs" fact,
+  # `LoopyardRunner.Needs`), said before the first agent trips on it. The
+  # command line tools bring git with them, so only they are named then.
+  defp missing_needs(facts) do
+    missing = for {name, "missing"} <- facts["needs"] || %{}, do: name
+
+    cond do
+      "command-line-tools" in missing ->
+        [
+          "This Mac has no command line tools, which agents need for git and to build code. " <>
+            "Install them on it with xcode-select --install; Loopyard does not install them."
+        ]
+
+      "git" in missing ->
+        [
+          "This machine has no git, which agents need for most projects. Loopyard does not install it."
+        ]
+
+      true ->
+        []
+    end
+  end
 
   defp installed(facts) do
     # The coding agents have a section of their own; this is the rest.
@@ -1232,7 +1255,7 @@ defmodule LoopyardWeb.MachinesLive do
               <:trail>
                 <span :if={a.phase == :running} class={["text-body", quiet_class()]}>Installing…</span>
                 <span :if={a.phase != :running and a.have} class={["text-body", quiet_class()]}>
-                  {a.pin.pin || a.have}
+                  {a.pin.pin || if(a.have == :unread, do: "Installed, version not read", else: a.have)}
                 </span>
                 <.button :if={a.pin.pin} phx-click="unpin" phx-value-name={a.name}>Unpin</.button>
                 <.button
@@ -1258,6 +1281,7 @@ defmodule LoopyardWeb.MachinesLive do
               </:trail>
             </.row>
           </.rows>
+          <.note :for={line <- missing_needs(@m.facts)} small class="px-mid pt-near">{line}</.note>
         </div>
       </.section>
 

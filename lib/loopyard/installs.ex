@@ -136,14 +136,16 @@ defmodule Loopyard.Installs do
         lines =
           if tail != "", do: Enum.take(install.lines ++ [tail], -@keep_lines), else: install.lines
 
+        failed(machine_id, name, lines)
         %{install | phase: :failed, lines: lines}
       end
 
     %{put(state, key, install) | procs: Map.delete(state.procs, proc)}
   end
 
-  defp heard(state, key, _machine_id, {:start_failed, proc, reason}) do
+  defp heard(state, {_, name} = key, machine_id, {:start_failed, proc, reason}) do
     install = state.installs[key]
+    failed(machine_id, name, [reason])
 
     put(%{state | procs: Map.delete(state.procs, proc)}, key, %{
       install
@@ -152,8 +154,9 @@ defmodule Loopyard.Installs do
     })
   end
 
-  defp heard(state, key, _machine_id, {:gone, proc}) do
+  defp heard(state, {_, name} = key, machine_id, {:gone, proc}) do
     install = state.installs[key]
+    failed(machine_id, name, ["The install stopped."])
 
     put(%{state | procs: Map.delete(state.procs, proc)}, key, %{
       install
@@ -163,6 +166,19 @@ defmodule Loopyard.Installs do
   end
 
   defp heard(state, _key, _machine_id, _message), do: state
+
+  # An agent waiting for it hears, in the install's own last words.
+  defp failed(machine_id, name, lines) do
+    line =
+      lines
+      |> Enum.filter(&is_binary/1)
+      |> Enum.flat_map(&String.split(&1, "\n"))
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> List.last()
+
+    Loopyard.Agents.install_failed(machine_id, name, line)
+  end
 
   # An install from before this server started: let it finish, and say nothing.
   defp disown(state, machine_id, {:output, proc, seq, _line}) do
@@ -182,12 +198,22 @@ defmodule Loopyard.Installs do
     kind = hd(String.split(spec, "@", parts: 2))
     adapter = Loopyard.Inference.Providers.fetch(kind)
     tool = tool(kind)
-    pattern = ~r/^#{Regex.escape(adapter.cli)} (\S+) is installed: (.+)$/
+    pattern = ~r/^#{Regex.escape(adapter.cli)} (\d\S*) is installed: (.+)$/
     found = Enum.find_value(lines, &Regex.run(pattern, &1, capture: :all_but_first))
 
     Machines.learned(machine_id, fn facts ->
+      # The version the installer put on the PATH, as `--version` says it;
+      # never only its name. (A version fetched by number is not the PATH's.)
       facts =
-        if tool.fact, do: Map.put(facts, tool.fact, facts[tool.fact] || adapter.cli), else: facts
+        case {tool.fact, found} do
+          {fact, [version, _path]} when is_binary(fact) and kind == spec ->
+            if Regex.match?(~r/\d+\.\d+\.\d+/, facts[fact] || ""),
+              do: facts,
+              else: Map.put(facts, fact, "#{version} (#{adapter.cli})")
+
+          _ ->
+            facts
+        end
 
       case {facts["acp"], found} do
         {%{} = acp, [version, path]} ->

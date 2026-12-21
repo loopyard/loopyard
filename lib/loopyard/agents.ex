@@ -444,6 +444,21 @@ defmodule Loopyard.Agents do
     :ok
   end
 
+  @doc """
+  An install of a coding agent's CLI (`spec`, `"claude"` or
+  `"claude@2.1.300"`) did not finish on a machine: an agent there waiting
+  for it says so (`line`, the install's last words).
+  """
+  def install_failed(machine_id, spec, line) do
+    kind = spec |> String.split("@", parts: 2) |> hd()
+
+    for %Agent{machine_id: ^machine_id, id: id} <- list(),
+        [{pid, _}] <- [Registry.lookup(@registry, id)],
+        do: GenServer.cast(pid, {:install_failed, kind, line})
+
+    :ok
+  end
+
   def machine_detached(machine_id) do
     for %Agent{machine_id: ^machine_id, id: id} <- list(),
         [{pid, _}] <- [Registry.lookup(@registry, id)],

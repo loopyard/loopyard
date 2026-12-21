@@ -40,5 +40,11 @@ config :loopyard, provider_modules: [Loopyard.TestProvider]
 # (`LoopyardRunner.Login.Fake`).
 config :loopyard_runner, login_system: LoopyardRunner.Login.Fake
 
+# Nor the agents this Mac has: Loopyard's tools folder and Claude Code's
+# own builds are scratch folders.
+config :loopyard_runner,
+  tools_dir: Path.join(System.tmp_dir!(), "ly-test-tools"),
+  claude_versions_dir: Path.join(System.tmp_dir!(), "ly-test-claude-versions")
+
 # A terminal whose page went away ends this long after, not 30 s.
 config :loopyard, terminal_away_ms: 400

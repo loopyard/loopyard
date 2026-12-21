@@ -12,9 +12,14 @@ defmodule Loopyard.FakeInstaller do
 
   def program, do: @program
 
+  @impl true
+  def title, do: "Claude Code"
+
   @doc "Make this the runner's only tool, under a fresh tools folder, for `test`."
   def use(test) do
     dir = Path.join(System.tmp_dir!(), "ly-fake-tools-#{System.unique_integer([:positive])}")
+    # Put back as it was: without it, the tools folder is the real one.
+    was = Application.get_env(:loopyard_runner, :tools_dir)
     Application.put_env(:loopyard_runner, :tools_dir, dir)
 
     Application.put_env(:loopyard_runner, :tools, [
@@ -24,7 +29,10 @@ defmodule Loopyard.FakeInstaller do
     :persistent_term.put({__MODULE__, :test}, test)
 
     fn ->
-      Application.delete_env(:loopyard_runner, :tools_dir)
+      if was,
+        do: Application.put_env(:loopyard_runner, :tools_dir, was),
+        else: Application.delete_env(:loopyard_runner, :tools_dir)
+
       Application.delete_env(:loopyard_runner, :tools)
       :persistent_term.erase({__MODULE__, :test})
       File.rm_rf!(dir)

@@ -29,6 +29,8 @@ defmodule LoopyardRunner.ProcInstallTest.FakeInstaller do
     end
   end
 
+  def title, do: "Fake agent"
+
   def roll_forward, do: :ok
 end
 
@@ -43,6 +45,8 @@ defmodule LoopyardRunner.ProcInstallTest do
   setup do
     dir = Path.join(System.tmp_dir!(), "ly-proc-install-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
+    # Put back as it was: without it, the tools folder is the real one.
+    was = Application.get_env(:loopyard_runner, :tools_dir)
     Application.put_env(:loopyard_runner, :tools_dir, Path.join(dir, "tools"))
 
     Application.put_env(:loopyard_runner, :tools, [
@@ -58,7 +62,10 @@ defmodule LoopyardRunner.ProcInstallTest do
     :persistent_term.put({FakeInstaller, :test}, self())
 
     on_exit(fn ->
-      Application.delete_env(:loopyard_runner, :tools_dir)
+      if was,
+        do: Application.put_env(:loopyard_runner, :tools_dir, was),
+        else: Application.delete_env(:loopyard_runner, :tools_dir)
+
       Application.delete_env(:loopyard_runner, :tools)
       :persistent_term.erase({FakeInstaller, :test})
       File.rm_rf!(dir)
