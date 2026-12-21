@@ -13,7 +13,7 @@ defmodule Keel.Mothership do
           protocol: "thing.kernel",
           book: MyApp.Kernels,
           authenticate: fn _hello, identity -> {:ok, id_of(identity)} end,
-          offer: fn _peer -> Keel.Bundle.read("/opt/thing/runner.bundle") end))
+          offer: fn _peer -> Keel.Bundle.read("/opt/thing/app.bundle") end))
 
   Options of `listener/2`:
 

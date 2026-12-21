@@ -122,7 +122,7 @@ defmodule Keel do
 
   @doc """
   What a kernel says it is, in its hello and against a bundle's needs:
-  its `build`, the runtime, and the machine. Every value a short string.
+  its `build`, the runtime, and the system it runs on. Every value a short string.
   """
   def about(carried) do
     {family, name} = :os.type()
