@@ -149,6 +149,19 @@ defmodule Loopyard.Application do
           )
         end
 
+      {:shell, machine, opts} ->
+        put_home(opts)
+
+        # Beside the server, through its own socket file
+        # (`Loopyard.Terminals.Local`), as `server stop` is.
+        spawn(fn ->
+          {status, text} = Loopyard.Terminals.Command.run(machine)
+          if text != "", do: IO.puts(:stderr, text)
+          System.halt(status)
+        end)
+
+        Supervisor.start_link([], strategy: :one_for_one)
+
       {:install, opts} ->
         put_home(opts)
         port = opts[:port] || 4040
@@ -327,6 +340,12 @@ defmodule Loopyard.Application do
           {Registry, keys: :unique, name: Loopyard.Attached.Previews},
           Loopyard.Ports.Grants,
           Loopyard.Ports,
+          # Shells on machines (`Loopyard.Terminals`), and `loopyard shell`'s
+          # way in on this Mac.
+          {Registry, keys: :unique, name: Loopyard.Terminals.Registry},
+          {DynamicSupervisor, name: Loopyard.Terminals.Supervisor, strategy: :one_for_one},
+          Loopyard.Terminals,
+          {Loopyard.Terminals.Local, path: Loopyard.Terminals.Local.socket()},
           Loopyard.SignIn,
           Loopyard.CodexSignIn,
           Loopyard.Installs,

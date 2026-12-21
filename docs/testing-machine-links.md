@@ -405,6 +405,48 @@ What only the owner can do, on his own Macs, in this order:
    kernel links by ALPN `loopyard.kernel` ("kernel: linked to … (relayed)"),
    takes a bundle as in 6, and its ports work in the app.
 
+## G. Terminal
+
+A throwaway server and a scratch-home machine as in A (the packed program,
+`MIX_ENV=prod mix package`; a port outside 40xx; `--home` under /tmp).
+Sign in as the owner in a browser of its own (`agent-browser --session …
+--ignore-https-errors`).
+
+1. **The row.** On the joined machine's page and the server's own, the
+   Terminal row says Open with Turn off beside it. A member sees no row,
+   and `/machines/<id>/terminal` refuses them.
+2. **A shell.** Open it. Type `whoami`, `tty`, `stty size` and `echo $0
+   $HOME $PWD`: the person running that runner, a `/dev/ttys…`, the size
+   the page shows, `-zsh` (a login shell) and the machine's HOME. Run `top`
+   then `q`, and `vi` then `:q`: both draw and leave a clean prompt.
+3. **Copy and paste.** Paste a 4,000-character line into `wc -c`: 4000.
+   Select output and copy it: the clipboard has it.
+4. **Widths.** At 402 by 874 and 1440 by 900, `stty size` follows the
+   window, nothing scrolls sideways, and on the phone the key row (esc,
+   tab, ctrl, arrows) shows.
+5. **The link drops.** Kill the machine's runner: the page says the link to
+   the machine dropped, with Reconnect. `ps -ax -o pid,pgid,command` shows
+   nothing left of that shell. Start the runner again and Reconnect: a new
+   shell.
+6. **Ends at once.** With a terminal open in one tab, Turn off in another:
+   the first says Terminal is turned off for the machine. Turn it on.
+   Signing the device out and removing the machine end it the same way.
+   Nine tabs: the ninth is told eight are open.
+7. **The machine's say.** Add a machine with Without a terminal checked:
+   the command ends `bash -s -- --no-shell`. Join a second scratch machine
+   with it. Its row says Set up without it, with no switch; its terminal
+   page says how to change it. Started again without the flag, it offers
+   one.
+8. **The command line.** On the server's own Mac, `loopyard shell <name or
+   id> --home <the server's home>` (under `expect`, or by hand in a
+   terminal): the remote prompt; `stty size` is the terminal's, and a
+   resize is seen; `exit 5` gives status 5 and the terminal is back as it
+   was (`stty -a` shows `icanon` and `echo`). An unknown name lists the
+   machines and exits 1.
+9. **The log.** `grep terminal <home>/server.log`: one line at each open
+   and end, with who, which machine, how long and why. None of what was
+   typed or shown.
+
 ## In the automated suite
 
 What the checks above prove by hand, the suite proves on every run
@@ -445,6 +487,9 @@ loopback.
 | `machine_upgrade_test.exs`, a kernel before streams | A runner whose kernel has another build and whose link speaks revision 5 is offered the server's program, by size and hash, and cannot carry streams; one on this server's kernel is never offered the program. |
 | `kernel_pages_test.exs`, ports | A runner without streams that is offered nothing (from before builds over the link) says on its page and in the list that its agents' ports cannot open, and to run the command under Set up again. |
 | `keel/test`, `kernel/test`, the own machine and the join | With `seed_first:` a kernel that dials nothing runs the bundle shipped with it before an older good one (without it, the good one); the server's own runner (`--socket`) is started that way, a machine is not. The join line's dashed `--name=`/`--join=` read as values; started with `--join` the kernel dials only once the runner has kept the server's name (allowed). |
+| `runner/test/shell_test.exs` | The helper is built with the runner and carried in its priv, and a bundle's copy without its executable bit runs from a private 0700 copy; a shell stream is a login shell on a tty, as this user in HOME; a resize changes `stty size`; the stream ending hangs up the shell and everything it started (a `nohup` child too); the shell's exit status ends the stream after all it wrote; `--no-shell` refuses whatever the server asks, and is kept with the start's flags; a system without a shell, Windows and unknown systems say unsupported; a screen, an unknown service and a bad size are refused. |
+| `terminals_test.exs` | Owners only: a member, an unknown machine, a signed-out device, the switch off, a machine set up with `--no-shell` or reporting no shell are refused; Turn off, signing out and removing the machine end an open terminal, shell and all; a viewer gone past the grace ends it; eight at most; each open and end logged with who and where, never a byte; a runner cannot open a shell; the command line meets the same gate through the socket file; nothing typed or shown crosses the machine link in the clear (recording proxy). |
+| `terminal_channel_test.exs`, `terminal_page_test.exs` | Only a signed-in device connects to the terminal socket; bytes go both ways as binary frames; a member's join is refused with words. The Terminal row in each state (available, from before services were said, set up without it, unsupported), no row for a member, the page refusing them, the page's own script, and Add a machine's other command. |
 | `machine_link_security_test.exs`, key material; `no_clear_text_test.exs`, web | The machine's private key (its DER and the scalar inside it, as is and as base64) is in none of the bytes of the machine link, directly or relayed. The guard against older TLS reads `lib`, `runner/lib`, `kernel/lib`, `keel/lib`, `packages` and `rel`. The web listener's TLS is 1.3 alone (`Plug.SSL`'s strong suite), as the machine link's, the kernel link's and a forwarded port's are. |
 
 ## Results
@@ -494,3 +539,7 @@ loopback.
 | 2026-12-20 | 30 only ports code | pass | `Forward` alone changed: bundle a283f2e5 (430,502 bytes) for the same kernel 6aaefe1e; the server restarted on it, the idle machine linked at 19:34:51, fetched it, tried it at 19:35:05 and called it good a second later, in the same VM, with no program; page 200, 200 MB equal, 50 echoes (`/tmp/int-terminal-3-bundle.txt`) |
 | 2026-12-20 | 31 from 5d83e59c through a broken program | pass | server restarted on this build at 19:37:24; the old runner attached 14 s later and took the broken program; its port 502 "needs its update" in 10 ms; Update now and a restart: status 3, "did not prove itself", amber "Update failed, went back to 2.0.0-dev-241f1eb889a0", the agent answered; Try again took the good one in 15 s; after the restart the kernel ran the seed and the build was acknowledged at 19:43:38; 200 MB in 1.0 s equal, 50 echoes (`/tmp/int-terminal-4-*.txt`) |
 | 2026-12-20 | 32 own machine at a deploy | pass | a server on 6df2450d (the build :4040 runs) restarted on this build: "local runner … is from an older version; replacing it" once at 19:45:41, the new runner on the kernel at :44, attached at :45; none more in three minutes; the agent answered its next message; its port carried 200 MB equal in 1.0 s and 20 echoes (`/tmp/int-terminal-5-*.txt`) |
+| 2026-12-21 | G 1 to 5 terminal | pass | packed program, throwaway server on 5310, scratch machine over the TLS link: `bradgessler`, `/dev/ttys005`, `56 182`, `-zsh`; top and vi clean; 4000 pasted, 4000 counted; phone `51 49`, desktop `56 181`, no sideways scroll; runner killed: "The link to … dropped." with Reconnect, no process left; Reconnect gave a new shell; beam killed with `sleep 7777 &` running: both gone. Keystroke to echo, 20 keys: own machine median 173 ms (max 258), scratch machine 118 ms (205), with the Mac's load 120 to 370 |
+| 2026-12-21 | G 6, 7 | pass | Turn off in a second tab ended the first ("Terminal is turned off for …", log "ended after 12s: off"); a machine joined with Without a terminal said Set up without it, no switch, and its page said how to change it |
+| 2026-12-21 | G 8 command line | pass | own machine and the scratch one: prompt, `30 100` in 15 to 17 ms, resize to `45 120` seen, `exit 5` gave 5, `icanon` and `echo` after; unknown name listed both machines, exit 1; a new bundle (ea2943e1) for the same kernel was taken by the scratch machine with no program |
+| 2026-12-21 | G 9 log | pass | "terminal … opened on … by this Mac's command line" and "… ended after 1s: the shell exited (5)"; no bytes |

@@ -263,6 +263,8 @@ defmodule LoopyardWeb.MachineWireLive do
   defp what("port", [proc, port | _]) when is_binary(proc) and is_integer(port),
     do: {"Port #{port}", agent_name(proc)}
 
+  defp what("shell", _about), do: {"Terminal", nil}
+
   defp what(kind, about) do
     {proc, rest} = Enum.split_with(about, &(is_binary(&1) and agent_name(&1) != nil))
 

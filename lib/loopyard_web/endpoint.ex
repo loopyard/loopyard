@@ -22,6 +22,18 @@ defmodule LoopyardWeb.Endpoint do
       longpoll: [connect_info: info]
   end
 
+  # A terminal's bytes (`LoopyardWeb.TerminalSocket`): binary frames on a
+  # socket of its own, not the page's, signed in by the same session
+  # cookie and reached the same way (through the relay too: the same
+  # origin), with the same fallback.
+  for {path, scheme} <- [{"/terminal/secure", :https}, {"/terminal", :http}] do
+    info = [session: {LoopyardWeb.Session, :options, [scheme]}]
+
+    socket path, LoopyardWeb.TerminalSocket,
+      websocket: [connect_info: info],
+      longpoll: [connect_info: info]
+  end
+
   # Every answer says it is a Loopyard's. The app asks an address before it
   # opens it, and opens only one that says so (or presents the key the app
   # keeps for it): another site typed by mistake is never shown in the app,
