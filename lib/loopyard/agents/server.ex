@@ -121,6 +121,9 @@ defmodule Loopyard.Agents.Server do
       tools_connected: nil,
       repair: nil,
       delayed: nil,
+      # The last line its machine's runner said while installing its coding
+      # agent first (`installing`), until the process runs.
+      installing: nil,
       kind: AgentVersions.kind(Accounts.get(agent.account_id)),
       models: Reader.models(reader),
       model_now: model,
@@ -693,7 +696,7 @@ defmodule Loopyard.Agents.Server do
 
   @impl true
   def handle_cast({:runner, {:started, proc, os_pid}}, %{proc: proc, phase: :starting} = state) do
-    state = %{state | os_pid: os_pid}
+    state = %{state | os_pid: os_pid, installing: nil}
 
     # Said again when a start is asked for twice (see `reconcile/1`).
     state =
@@ -710,6 +713,17 @@ defmodule Loopyard.Agents.Server do
     # A start that is asked for twice is answered twice; hello is said once.
     state = if state.reader.input == 0, do: hello(state), else: resend(state)
     {:noreply, publish(state)}
+  end
+
+  # The machine has no copy of its coding agent, so its runner installs one
+  # first: said once in the conversation, and its latest line in the status.
+  def handle_cast({:runner, {:installing, proc, line}}, %{proc: proc, phase: :starting} = state) do
+    state =
+      if state.installing,
+        do: state,
+        else: record(state, note("installing", %{"cli" => Session.integrations(state.kind).cli}))
+
+    {:noreply, publish(%{state | installing: line}, true)}
   end
 
   def handle_cast({:runner, {:start_failed, proc, reason}}, %{proc: proc} = state) do
@@ -1874,6 +1888,7 @@ defmodule Loopyard.Agents.Server do
             tools_connected: nil,
             repair: nil,
             delayed: nil,
+            installing: nil,
             seq: 0,
             os_pid: nil,
             phase: :starting
@@ -2025,6 +2040,7 @@ defmodule Loopyard.Agents.Server do
         tools_connected: nil,
         repair: nil,
         delayed: nil,
+        installing: nil,
         os_pid: nil,
         phase: :idle,
         stopping: nil,
@@ -2345,6 +2361,8 @@ defmodule Loopyard.Agents.Server do
   defp status(state) do
     %{
       phase: state.phase,
+      # The coding agent being installed on its machine first, by name.
+      installing: state.installing && Session.integrations(state.kind).cli,
       steering: :steer in Session.features(state),
       waiting: MapSet.size(state.reader.asks) > 0 or state.proposals != %{},
       # Refused for a plan's limit and not past its reset.

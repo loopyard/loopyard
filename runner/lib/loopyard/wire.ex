@@ -74,6 +74,14 @@ defmodule Loopyard.Wire do
       the facts, "roots" lists the folders it may start processes in; a
       runner from before that was added leaves it out
     * `{:started, proc, os_pid}` / `{:start_failed, proc, reason}`
+    * `{:installing, proc, line}` — the coding agent that process runs is
+      not on this machine, so the runner installs it first with the tool's
+      own installer (`LoopyardRunner.Tools`): said in place of `started`,
+      then once per line the installer says; `started` (or `start_failed`)
+      follows when it is done. Input that arrives meanwhile is held and
+      written once the program runs. Added without moving the version: a
+      mothership from before drops it unread and simply hears `started`
+      later; a runner from before answers `start_failed` as it always did
     * `{:output, proc, seq, line}` — one line the process printed, untouched
     * `{:taken, proc, n}` — input up to line `n` has been written to the
       process; the mothership may stop keeping it
@@ -124,6 +132,23 @@ defmodule Loopyard.Wire do
       `:not_open`, `:busy` (that port's share of connections is taken) or
       `:closed` (nothing answers there). The runner opens no streams, and
       the mothership's handler takes none.
+
+    * `{:service, name, id, params}` — a person at the server opened a
+      service of this machine's (`LoopyardRunner.Abilities`): `"shell"`
+      with `%{rows:, cols:}`, a login shell on a pty whose bytes are the
+      stream's (`LoopyardRunner.Shell`). Refused `:refused` when the
+      machine was started without it (`--no-shell`), `:unsupported` when
+      its system has no way of doing it, `:busy` past 16. The shell
+      exiting resets the stream `{:exited, status}`; the stream ending
+      any other way hangs the shell up.
+
+  A cast, mothership to runner, for an open service:
+
+    * `{:resize, id, rows, cols}` — that shell's terminal is now this size
+
+  The service stream and `resize` were added without moving the version
+  too: a runner from before them refuses the stream as not understood,
+  which the server says as the machine needing its update.
 
   The port messages were added without moving the version: a runner from
   before them never sends them and drops them unread (they are not in its

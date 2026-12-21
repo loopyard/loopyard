@@ -12,9 +12,14 @@ defmodule Loopyard.Machine do
   `roots` are the folders its runner said it may start agents in, and `home`
   its home folder, both as the runner last said when it attached; nil when it
   did not say (a runner from before roots were said).
+
+  `terminal` is the server's switch for opening a shell on it from here
+  (`Loopyard.Terminals`): on unless an owner turned it off. The machine's
+  own say comes first: one started with `--no-shell` refuses a shell
+  whatever this says.
   """
   @derive Jason.Encoder
-  defstruct [:id, :name, :key, :created_at, :roots, :home, local: false]
+  defstruct [:id, :name, :key, :created_at, :roots, :home, local: false, terminal: true]
 end
 
 defmodule Loopyard.MachineRequest do
@@ -449,11 +454,31 @@ defmodule Loopyard.Machines do
     end
   end
 
+  @doc """
+  Turn Terminal on or off for machine `id` from the server's side, an
+  owner's to do (`Loopyard.Terminals`). Turning it off ends every
+  terminal open on it at once.
+  """
+  def set_terminal(id, on, %Person{} = person) when is_boolean(on) do
+    cond do
+      not People.owner?(person) ->
+        {:error, "Only an owner changes this."}
+
+      Store.update(Machine, id, &%{&1 | terminal: on}) == nil ->
+        {:error, "There is no such machine."}
+
+      true ->
+        Loopyard.broadcast(@topic, {:machines, :changed})
+        :ok
+    end
+  end
+
   def remove(@local), do: {:error, "This machine cannot be removed."}
 
   def remove(id) do
     GenServer.call(__MODULE__, {:remove, id})
     Loopyard.Vitals.forget(id)
+    Loopyard.WireWatch.forget(id)
     Loopyard.broadcast(@topic, {:machines, :changed})
     :ok
   end
@@ -542,6 +567,7 @@ defmodule Loopyard.Machines do
   def vitals(id, report) do
     # The history of what it takes is kept apart (`Loopyard.Vitals`).
     Loopyard.Vitals.record(id, report)
+    Loopyard.WireWatch.remote(id, report["link"])
     GenServer.cast(__MODULE__, {:vitals, id, report})
   end
 

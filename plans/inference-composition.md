@@ -166,10 +166,19 @@ completion. Log the phase only. Arbitrary output fragments may contain
 portions of an authorization code or token.
 
 Installation is optional. Register installable programs in
-`LoopyardRunner.Tools` and implement `LoopyardRunner.Tools.Installer`.
-The machine page and install requests use the intersection of the server
-providers and runner installers. The runner can operate independently of
-the server.
+`LoopyardRunner.Tools` and implement `LoopyardRunner.Tools.Installer`,
+then name the tool in the harness registration (`install: "kind"`). The
+machine page lists, installs and updates (Install / Update) exactly the
+providers whose registration names a tool the runner has. An agent
+started on a machine without its CLI is not refused: that machine's
+runner installs it with the tool's installer first, says `installing`
+over the link (the agent page shows "Installing <CLI>" and a note), holds
+queued input, and starts the agent when it is there
+(`LoopyardRunner.Proc`). The runner can operate independently of the
+server. Updates install the newest beside the others; running agents
+keep theirs, and the next start rolls forward. Only the CLI an agent
+needs is installed, only when it is missing or a person asks: no package
+managers, profile edits or other machine management.
 
 `test/support/test_provider.ex` is registered only in test builds. It
 answers offline over the runner link. The composition test checks its

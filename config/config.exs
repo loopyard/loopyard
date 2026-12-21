@@ -16,7 +16,11 @@ config :hyperkit, product: "LoopyardShell"
 config :esbuild,
   version: "0.17.11",
   loopyard: [
-    args: ~w(js/app.js --bundle --target=es2020 --outdir=../priv/static/assets),
+    # terminal.js is its own file, loaded only by a Terminal page (the
+    # `Terminal` hook), so xterm.js never weighs on the app's own JS. Its
+    # stylesheet goes in it as text (`--loader:.css=text`).
+    args:
+      ~w(js/app.js js/terminal.js --bundle --target=es2020 --outdir=../priv/static/assets --loader:.css=text),
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
   ]
@@ -38,9 +42,5 @@ config :phoenix, :json_library, Jason
 # Phoenix and LiveView both log parameters. Claude accepts a token or
 # code. The OpenAI form calls its API key "key". Device links carry codes.
 config :phoenix, :filter_parameters, ["password", "token", "secret", "code", "key", "ask"]
-
-# Only os_mon's cpu_sup, for each core's use (`LoopyardRunner.OS.per_cpu/0`):
-# its memory and disk watchers would raise alarms nobody reads.
-config :os_mon, start_memsup: false, start_disksup: false, start_os_sup: false
 
 import_config "#{config_env()}.exs"

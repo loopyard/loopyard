@@ -19,6 +19,10 @@ defmodule LoopyardRunner.Tools do
 
   `TOOLS` is `~/.local/share/loopyard-tools`, one folder whichever runner or
   command put it there. Nothing here touches what the person installed.
+
+  A process started with one of these programs on a machine that has none
+  installs it first (`LoopyardRunner.Proc`), with the same installer as
+  `loopyard install NAME`.
   """
 
   alias LoopyardRunner.OS
@@ -39,9 +43,17 @@ defmodule LoopyardRunner.Tools do
       fact: nil
     }
   ]
-  def registry, do: @tools
-  def tool(name), do: Enum.find(@tools, &(&1.kind == name or &1.program == name))
-  defp program(name), do: Enum.find(@tools, &(&1.program == name))
+  @doc """
+  Every tool this runner installs, each with its `installer`
+  (`LoopyardRunner.Tools.Installer`). A harness names its tool by `kind`
+  (its registration's `install`). `:tools` in the runner's environment
+  replaces the list, for a test's fake installer.
+  """
+  def registry, do: Application.get_env(:loopyard_runner, :tools, @tools)
+  def tool(name), do: Enum.find(registry(), &(&1.kind == name or &1.program == name))
+
+  @doc "The tool whose program is `name` (a bare name, as a process is started with), or nil."
+  def program(name), do: Enum.find(registry(), &(&1.program == name))
 
   def dir,
     do:
@@ -58,7 +70,7 @@ defmodule LoopyardRunner.Tools do
     end
   end
 
-  def installed, do: Map.new(@tools, &{&1.program, Map.new(versions(&1.program))})
+  def installed, do: Map.new(registry(), &{&1.program, Map.new(versions(&1.program))})
 
   @doc """
   The program for `name` at `version` (nil: the newest), or nil when it is
@@ -127,7 +139,7 @@ defmodule LoopyardRunner.Tools do
   end
 
   @doc "What can be installed, by the name a person types."
-  def names, do: Enum.map(@tools, & &1.kind)
+  def names, do: Enum.map(registry(), & &1.kind)
 
   @doc "The program for `name` at `version`, installed first when it is not here."
   def ensure(name, version \\ nil, say \\ &IO.puts/1)

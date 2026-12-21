@@ -53,10 +53,22 @@ defmodule LoopyardRunner.Vitals do
       |> Map.merge(%{
         "at" => System.system_time(:second),
         "every" => div(@every, 1000),
-        "procs" => Enum.map(rows, &Map.merge(&1, usage_of(usage, &1["os_pid"])))
+        "procs" => Enum.map(rows, &Map.merge(&1, usage_of(usage, &1["os_pid"]))),
+        # This end's side of its links, for the machine page's Wire section.
+        "link" => LoopyardRunner.WireMeter.report(link_peer())
       })
 
     {if(cpu, do: Map.put(report, "cpu", cpu), else: report), look}
+  end
+
+  # The machine link's connection now, or nil (no link, or not up).
+  defp link_peer do
+    case GenServer.whereis(Link) do
+      nil -> nil
+      link -> GenServer.call(link, :peer, 1_000) || nil
+    end
+  catch
+    :exit, _ -> nil
   end
 
   # A process `ps` no longer lists still says it has no memory figure.

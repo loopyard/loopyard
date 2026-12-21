@@ -60,7 +60,10 @@ defmodule LoopyardWeb.MachinesLive do
        editing: nil,
        address: nil,
        due: false,
-       installs: %{}
+       installs: %{},
+       # What the command sets the new Mac up without (`--no-shell`,
+       # `--no-screen`): none by default.
+       without: []
      )
      |> load()}
   end
@@ -225,7 +228,17 @@ defmodule LoopyardWeb.MachinesLive do
   # one a new key and removing one are an owner's (the moduledoc).
   @impl true
   def handle_event(event, _params, %{assigns: %{owner?: false}} = socket)
-      when event in ["another", "rejoin", "remove", "allow", "deny", "login", "update"],
+      when event in [
+             "another",
+             "rejoin",
+             "remove",
+             "allow",
+             "deny",
+             "login",
+             "update",
+             "terminal",
+             "without"
+           ],
       do: {:noreply, socket}
 
   # Allow names the card's own request, never its place in the list, and
@@ -287,6 +300,22 @@ defmodule LoopyardWeb.MachinesLive do
 
       :offline ->
         {:noreply, put_flash(socket, :error, "That machine is not linked now.")}
+    end
+  end
+
+  # The other command, for a Mac set up without a terminal or screen
+  # sharing: the same code, with the flags the runner keeps.
+  def handle_event("without", params, socket) do
+    without = Enum.filter(List.wrap(params["without"]), &(&1 in ["shell", "screen"]))
+    {:noreply, assign(socket, without: without)}
+  end
+
+  # Terminal, turned on or off from this server's side (`Machine.terminal`).
+  # Off ends every terminal open there at once (`Loopyard.Terminals`).
+  def handle_event("terminal", %{"id" => id, "on" => on}, socket) when on in ["true", "false"] do
+    case Machines.set_terminal(id, on == "true", socket.assigns.person) do
+      :ok -> {:noreply, socket |> assign(editing: nil) |> load()}
+      {:error, text} -> {:noreply, put_flash(socket, :error, text)}
     end
   end
 
@@ -464,11 +493,14 @@ defmodule LoopyardWeb.MachinesLive do
   defp cpu_legend(%{cpu: cpu, cpus: cpus} = vitals, %{cpu_by: :cpu}, agents)
        when is_number(cpu) do
     mine = min(now_sum(agents, :cpu), cpu)
+    # Drawn by core, the agents' part is not on the drawing: no swatches.
+    swatch = fn s -> if vitals[:per_cpu], do: nil, else: s end
 
     [
-      {:part, "Agents", machine_share(mine, cpus)},
-      {:whole, "Everything else", machine_share(cpu - mine, cpus)},
-      is_integer(cpus) && {:free, "Idle", machine_share(max(cpus * 100 - cpu, 0), cpus)},
+      {swatch.(:part), "Agents", machine_share(mine, cpus)},
+      {swatch.(:whole), "Everything else", machine_share(cpu - mine, cpus)},
+      is_integer(cpus) &&
+        {swatch.(:free), "Idle", machine_share(max(cpus * 100 - cpu, 0), cpus)},
       vitals.load && {nil, "Load", load_average(vitals.load)}
     ]
     |> Enum.filter(& &1)
@@ -498,12 +530,14 @@ defmodule LoopyardWeb.MachinesLive do
   defp disk_percent(_kb, _total), do: ""
 
   # The coding agents Loopyard runs, each as this machine has it: its
-  # version, or a button to install it, or the install going on.
+  # version and a button to update it, or a button to install it, or the
+  # install going on. Updating installs the newest beside the others, so
+  # agents running keep theirs and the next to start rolls forward.
   defp coding_agents(m, installs) do
     for provider <- Loopyard.Installs.providers() do
       name = provider.kind
       title = provider.cli
-      tool = LoopyardRunner.Tools.tool(name)
+      tool = Loopyard.Installs.tool(name)
       have = provider.launch.current_version(m.facts) || (tool.fact && m.facts[tool.fact])
       install = installs[{m.machine.id, name}] || Loopyard.Installs.state(m.machine.id, name)
 
@@ -824,6 +858,133 @@ defmodule LoopyardWeb.MachinesLive do
     """
   end
 
+  defp without_words(without) do
+    Enum.map_join(Enum.filter(["shell", "screen"], &(&1 in without)), " and ", fn
+      "shell" -> "a terminal"
+      "screen" -> "screen sharing"
+    end)
+  end
+
+  @doc """
+  Terminal on a machine's page, as an owner sees it (`Loopyard.Terminals`):
+  what the row says, the window it opens when a shell can be opened, the
+  line under it, what opening the row says, and the switch it offers
+  (`true` Turn on, `false` Turn off, nil none). The machine's own say
+  (`--no-shell`, a system with no shell) comes first and has no switch:
+  only running its command there again changes it.
+  """
+  def terminal_words(%{machine: machine} = m) do
+    name = machine.name
+    service = if m.attached, do: Loopyard.Terminals.service(machine.id)
+
+    cond do
+      service == "refused" ->
+        %{
+          value: "Set up without it",
+          window: nil,
+          line: nil,
+          offer: nil,
+          detail:
+            "#{name} was set up with --no-shell, so it refuses a terminal whatever this " <>
+              "server says. Running its command there again without --no-shell is the way to " <>
+              "change that."
+        }
+
+      service == "unsupported" ->
+        %{
+          value: "Not on this system",
+          window: nil,
+          line: nil,
+          offer: nil,
+          detail: "#{name}'s system has no terminal Loopyard can open yet."
+        }
+
+      machine.terminal == false ->
+        %{
+          value: "Off",
+          window: nil,
+          line: nil,
+          offer: true,
+          detail:
+            "Turned off here: nobody opens a shell on #{name} from Loopyard. Turned on, an " <>
+              "owner can, from this page."
+        }
+
+      service == nil ->
+        %{
+          value: "Not linked",
+          window: nil,
+          line: nil,
+          offer: false,
+          detail: "A shell opens here once #{name} is linked."
+        }
+
+      true ->
+        %{
+          value: "Open",
+          window: "/machines/#{machine.id}/terminal",
+          line: "A login shell on #{name}, for owners.",
+          offer: false,
+          detail: nil
+        }
+    end
+  end
+
+  attr :id, :string, required: true, doc: "the machine's"
+  attr :words, :map, required: true, doc: "`terminal_words/1`'s"
+  attr :editing, :string, default: nil
+
+  # Terminal: one row. Where a shell can be opened the row opens it, and
+  # the line under it has the switch; otherwise opening the row says why
+  # not, with the switch where there is one.
+  defp terminal_row(assigns) do
+    ~H"""
+    <div id="machine-terminal" class="space-y-near pt-mid">
+      <div class={box_class()}>
+        <.setting
+          :if={@words.window}
+          row="terminal"
+          label="Terminal"
+          value={@words.value}
+          window={@words.window}
+        />
+        <.setting
+          :if={!@words.window}
+          row="terminal"
+          label="Terminal"
+          value={@words.value}
+          editing={@editing}
+        >
+          <.note small class="pb-near">{@words.detail}</.note>
+          <.button
+            :if={@words.offer != nil}
+            id="terminal-change"
+            phx-click="terminal"
+            phx-value-id={@id}
+            phx-value-on={to_string(@words.offer)}
+          >
+            {if @words.offer, do: "Turn on", else: "Turn off"}
+          </.button>
+        </.setting>
+      </div>
+      <p :if={@words.line} id="terminal-line" class={["px-mid text-meta", soft_class()]}>
+        {@words.line}
+        <button
+          :if={@words.offer == false}
+          id="terminal-off"
+          type="button"
+          phx-click="terminal"
+          phx-value-id={@id}
+          phx-value-on="false"
+          class="underline"
+        >
+          Turn off
+        </button>
+      </p>
+    </div>
+    """
+  end
+
   # A machine turned away through the relay: the one thing on the list in
   # colour, and the way to what would let it in.
   attr :m, :map, required: true
@@ -839,8 +1000,8 @@ defmodule LoopyardWeb.MachinesLive do
 
   # The line to run there, for this page's code, or nil when no other
   # machine could reach this server.
-  defp join_line(address, code) do
-    if address && code && reachable?(), do: InstallController.line(address, code)
+  defp join_line(address, code, without \\ []) do
+    if address && code && reachable?(), do: InstallController.line(address, code, without)
   end
 
   # Whether a machine anywhere could link: directly or through the relay.
@@ -947,8 +1108,11 @@ defmodule LoopyardWeb.MachinesLive do
           ticks={[{0.5, "50%"}, {1.0, "100%"}]}
           say={&machine_share(&1, @vitals.cpus)}
           legend={cpu_legend(@vitals, @series, @agent_vitals)}
-        />
-        <LoopyardWeb.UI.Vitals.cores :if={@vitals[:per_cpu]} vitals={@vitals} />
+        >
+          <:plot :if={@vitals[:per_cpu]}>
+            <LoopyardWeb.UI.Vitals.cores vitals={@vitals} />
+          </:plot>
+        </.chart>
         <.chart
           id="machine-memory"
           label="Memory"
@@ -1005,6 +1169,13 @@ defmodule LoopyardWeb.MachinesLive do
 
       <.section :if={@m && @m.attached && @vitals} id="machine-users" label="What is using it">
         <.users machine={@vitals} agents={@agent_vitals} series={@series} />
+      </.section>
+
+      <.section :if={@m} id="machine-wire" label="Wire">
+        {live_render(@socket, LoopyardWeb.MachineWireLive,
+          id: "machine-wire-" <> @m.machine.id,
+          session: %{"id" => @m.machine.id}
+        )}
       </.section>
 
       <.section :if={@m} label={"Agents on " <> @m.machine.name}>
@@ -1073,12 +1244,16 @@ defmodule LoopyardWeb.MachinesLive do
                   Pin
                 </.button>
                 <.button
-                  :if={a.phase != :running and !a.have}
+                  :if={a.phase != :running and !a.pin.pin}
                   phx-click="install"
                   phx-value-id={@m.machine.id}
                   phx-value-name={a.name}
                 >
-                  {if a.phase == :failed, do: "Try again", else: "Install"}
+                  {cond do
+                    a.phase == :failed -> "Try again"
+                    a.have -> "Update"
+                    true -> "Install"
+                  end}
                 </.button>
               </:trail>
             </.row>
@@ -1126,6 +1301,12 @@ defmodule LoopyardWeb.MachinesLive do
             owner?={@owner?}
             editing={@editing}
             class={!@m.machine.local && "pt-mid"}
+          />
+          <.terminal_row
+            :if={@owner?}
+            id={@m.machine.id}
+            words={terminal_words(@m)}
+            editing={@editing}
           />
         </.section>
         <.section :if={@owner? and !@m.machine.local} label="Set up again" gutter>
@@ -1192,14 +1373,14 @@ defmodule LoopyardWeb.MachinesLive do
             title="Run this in Terminal on the Mac you are adding"
           >
             <.note :if={no_line(@address)}>{no_line(@address)}</.note>
-            <div :if={join_line(@address, @code)} class="space-y-mid">
-              <.code id="join-line" text={join_line(@address, @code)} />
+            <div :if={join_line(@address, @code, @without)} class="space-y-mid">
+              <.code id="join-line" text={join_line(@address, @code, @without)} />
               <div class="flex flex-wrap gap-near">
                 <button
                   id="join-line-copy"
                   type="button"
                   phx-hook="Copy"
-                  data-text={join_line(@address, @code)}
+                  data-text={join_line(@address, @code, @without)}
                   class={button_class(:primary)}
                 >
                   Copy
@@ -1209,7 +1390,7 @@ defmodule LoopyardWeb.MachinesLive do
                   id="join-line-share"
                   type="button"
                   phx-hook="ShareLink"
-                  data-text={join_line(@address, @code)}
+                  data-text={join_line(@address, @code, @without)}
                   class={button_class(:plain)}
                 >
                   Share
@@ -1221,6 +1402,30 @@ defmodule LoopyardWeb.MachinesLive do
               </p>
               <p :if={!@fetched} class={["text-meta", quiet_class()]}>
                 It installs Loopyard there, then asks to join. It works once, for an hour.
+              </p>
+              <form id="join-without" phx-change="without" class="space-y-minor">
+                <input type="hidden" name="without[]" value="" />
+                <label
+                  :for={
+                    {name, label} <- [
+                      {"shell", "Without a terminal"},
+                      {"screen", "Without screen sharing"}
+                    ]
+                  }
+                  class={["flex min-h-11 items-center gap-near text-meta", quiet_class()]}
+                >
+                  <input
+                    type="checkbox"
+                    name="without[]"
+                    value={name}
+                    checked={name in @without}
+                    id={"join-without-#{name}"}
+                  />
+                  {label}
+                </label>
+              </form>
+              <p :if={@without != []} id="join-without-line" class={["text-meta", quiet_class()]}>
+                That Mac refuses {without_words(@without)} through {Flow.name()} whatever is set here, until this command is run there again without it.
               </p>
               <p :if={@fetched} id="join-fetched" class={["text-meta", quiet_class()]}>
                 Loopyard is downloading on that Mac now. It asks to join next.
@@ -1383,6 +1588,17 @@ defmodule LoopyardWeb.MachinesLive do
     end
   end
 
+  attr :id, :string, required: true, doc: "the machine's"
+
+  # A word on the machine's row while its link is unsteady; nothing while it is well.
+  defp wire_word(assigns) do
+    assigns = assign(assigns, word: Loopyard.WireWatch.word(assigns.id))
+
+    ~H"""
+    <span :if={@word} id={"machine-wire-word-" <> @id} class={tone_class(:warn)}>{" · " <> @word}</span>
+    """
+  end
+
   attr :m, :map, required: true, doc: "a machine, as `Loopyard.Fleet.snapshot/0` gives it"
   attr :use, :map, required: true, doc: "`Loopyard.Fleet.machine/2`"
   attr :ports, :integer, required: true, doc: "how many ports its agents have open"
@@ -1426,7 +1642,10 @@ defmodule LoopyardWeb.MachinesLive do
           linked(@m)
         ]
         |> Enum.filter(& &1)
-        |> Enum.map_join(&(" · " <> &1))}<%!-- What kind of Mac it is matters least
+        |> Enum.map_join(&(" · " <> &1))}<.wire_word
+          :if={@m.attached}
+          id={@m.machine.id}
+        /><%!-- What kind of Mac it is matters least
         here (its page says it): left out on a phone, where the line has room
         for the state and the way only; beside the columns of a wide window
         the line may take two. --%><span
