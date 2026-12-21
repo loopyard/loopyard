@@ -464,6 +464,7 @@ defmodule LoopyardWeb.UI.Panel do
 
   attr :on, :boolean, default: false, doc: "the choice in force: ticked"
   attr :sub, :string, default: nil, doc: "a line under it"
+  attr :multiline, :boolean, default: false, doc: "align the check with the first line"
   attr :disabled, :boolean, default: false
   attr :size, :string, default: "text-body"
   attr :rest, :global, include: ~w(popovertarget popovertargetaction)
@@ -491,7 +492,10 @@ defmodule LoopyardWeb.UI.Panel do
       {@rest}
     >
       <span
-        class="flex w-5 flex-none justify-center text-brand-iris dark:text-brand-iris-bright"
+        class={[
+          "flex w-5 flex-none justify-center text-brand-iris dark:text-brand-iris-bright",
+          @multiline && "h-[1lh] items-center self-start"
+        ]}
         aria-hidden="true"
       >
         <.line_icon :if={@on} name={:check} class="h-3.5 w-3.5" weight="3.3" />
@@ -528,6 +532,7 @@ defmodule LoopyardWeb.UI.Panel do
         <.menu_choice
           :for={row <- rows}
           on={row.account.id == @current}
+          multiline
           disabled={@moving != nil or row.account.id == @current}
           phx-click="move"
           phx-value-to={row.account.id}

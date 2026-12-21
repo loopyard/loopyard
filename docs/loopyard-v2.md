@@ -1810,7 +1810,8 @@ fit in one row on a wide display.
 
 An agent's toolbar shows its name and status and one control for the model.
 Open it to see model, effort when available, account and machine. Change
-one setting at a time. The machine leads to its details. Additional controls
+one setting at a time. Machine shows the folder and reads that host's
+latest CPU, memory and disk usage in place. Additional controls
 live under Session settings. The small graph shows hourly token use by this
 agent over the last day, across accounts. Any dollar amount is an API
 estimate and is marked partial when some tokens have no price.

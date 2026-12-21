@@ -610,7 +610,7 @@ defmodule LoopyardWeb.UI.Frame do
         <%!-- Centre a title on its own. With a destination, give the title
         the leading edge and keep the choice at the other end. The app
         takes both from this same header for its native bar. --%>
-        <.bar class={(@side != [] and @destination == []) && "xl:hidden"}>
+        <.bar solid={@destination != []} class={(@side != [] and @destination == []) && "xl:hidden"}>
           <div class={[
             "min-h-14 items-center gap-near",
             if(@destination == [],
@@ -636,7 +636,13 @@ defmodule LoopyardWeb.UI.Frame do
                 <Brand.mark class="h-6 w-6" />
               </span>
             </div>
-            <span :if={@destination != [] and @mark != []} data-shell-mark class="flex-none">
+            <%!-- Keep both lines of text on the smallest phones. The mark
+            repeats the state written under the title. --%>
+            <span
+              :if={@destination != [] and @mark != []}
+              data-shell-mark
+              class="hidden flex-none min-[360px]:block"
+            >
               {render_slot(@mark)}
             </span>
             <div class={[
@@ -881,12 +887,13 @@ defmodule LoopyardWeb.UI.Frame do
   # --- the parts every frame is made of ---
 
   attr :title, :string, default: nil, doc: "the page's title, for the app's own bar"
+  attr :solid, :boolean, default: false, doc: "keep scrolling text out from behind the controls"
   attr :class, :any, default: nil
   slot :inner_block, required: true
 
   @doc """
   The bar over the middle column. It lies over what scrolls (`pt-bar` keeps
-  the start of that clear of it), blurred. The native app draws its own bar
+  the start of that clear of it), blurred by default. The native app draws its own bar
   in its place (`data-shell-chrome`), on every window.
   """
   def bar(assigns) do
@@ -894,7 +901,12 @@ defmodule LoopyardWeb.UI.Frame do
     <header
       data-shell-chrome="header"
       data-shell-title={@title}
-      class={["absolute inset-x-0 top-0 z-20 safe-area-top", glass_class(), bar_shadow(), @class]}
+      class={[
+        "absolute inset-x-0 top-0 z-20 safe-area-top",
+        if(@solid, do: "bg-brand-paper dark:bg-brand-ink", else: glass_class()),
+        bar_shadow(),
+        @class
+      ]}
     >
       {render_slot(@inner_block)}
     </header>

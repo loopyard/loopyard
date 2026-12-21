@@ -2969,11 +2969,26 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, "header #using-menu[role=dialog]")
     refute has_element?(view, "#composer #using, #composer #using-menu")
 
-    assert has_element?(
-             view,
-             ~s|#using-menu a[href="/machines/#{agent.machine_id}"][data-shell="push"]|,
-             "Machine"
-           )
+    assert has_element?(view, "#using-menu-machine summary", "Machine")
+    refute has_element?(view, "#using-menu a[href^='/machines/']")
+    refute has_element?(view, "#using-menu-usage", "CPU")
+
+    Loopyard.Vitals.record(agent.machine_id, %{
+      "cpus" => 8,
+      "cpu" => 200.0,
+      "mem_total_kb" => 16_000_000,
+      "mem_used_kb" => 8_000_000,
+      "disk_total_kb" => 100_000_000,
+      "disk_free_kb" => 40_000_000,
+      "procs" => []
+    })
+
+    :sys.get_state(Loopyard.Vitals)
+    view |> element("#using-menu-machine summary") |> render_click()
+
+    for text <- [agent.folder, "CPU", "25%", "Memory", "50%", "Disk", "60%"] do
+      assert has_element?(view, "#using-menu-usage", text)
+    end
 
     refute has_element?(view, "#using-menu [data-agent-usage]")
     assert has_element?(view, "#using-menu-model summary", "Opus")

@@ -176,24 +176,21 @@ defmodule LoopyardWeb.Models do
           popover={@target}
         />
       </.picker_field>
-      <.link
+      <.picker_field
         :if={@machine}
-        navigate={~p"/machines/#{@machine.id}"}
-        data-shell="push"
-        data-picker-caption
-        class={[
-          "focus-ring flex min-h-11 items-center gap-near rounded-md px-mid py-minor",
-          hover_class()
-        ]}
+        id={@scope <> "-machine"}
+        label="Machine"
+        value={@machine.name || @machine.id}
+        phx-click="read"
+        phx-target={"##{@scope}-usage"}
       >
-        <span>Machine</span>
-        <span class={["ml-auto truncate", quiet_class()]}>{@machine.name || @machine.id}</span>
-        <.line_icon
-          name={:back}
-          class={["h-3.5 w-3.5 shrink-0 rotate-180", faint_class()]}
-          weight="2"
+        <.live_component
+          module={LoopyardWeb.MachineUsage}
+          id={@scope <> "-usage"}
+          machine={@machine}
+          path={@agent.folder}
         />
-      </.link>
+      </.picker_field>
       <.picker_field
         :if={@agent.inference.controls != []}
         id={@scope <> "-session"}

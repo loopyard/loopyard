@@ -151,7 +151,9 @@ defmodule LoopyardWeb.SheetsTest do
     agent = agent(ctx)
     {:ok, sheet, html} = live(conn, ~p"/agents/#{agent.id}/model")
     assert has_element?(sheet, ~s|#model-sheet[data-shell-present="popover"]|)
-    assert has_element?(sheet, ~s|#model-sheet a[href="/machines/#{agent.machine_id}"]|)
+    assert has_element?(sheet, "#model-sheet-machine summary", "Machine")
+    sheet |> element("#model-sheet-machine summary") |> render_click()
+    assert has_element?(sheet, "#model-sheet-usage", agent.folder)
     refute html =~ "shell:sheet"
     assert html =~ "Effort"
 
