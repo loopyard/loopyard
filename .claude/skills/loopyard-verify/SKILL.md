@@ -26,6 +26,13 @@ machine link uses the one after that. A collision on the machine link can
 let the web listener start while runner tests time out in setup. The
 test agent port range starts 1,000 above the test port and spans 20 ports.
 
+Run `mix test test/loopyard_web/stay_signed_in_test.exs` by itself or in the
+full suite. Mixing a `file:line` selector for another test with this whole
+file makes ExUnit include the normally excluded `:remake_signed_in` case,
+which rewrites the frozen fixture. Check that `test/fixtures/signed_in`
+stays unchanged. Finish formatting before the test run so Mix keeps the
+compiled protocol files available to the bundle tests.
+
 ## Playwright WebKit
 
 Safari is WebKit, Chrome is not: scroll anchoring, `field-sizing`, and
