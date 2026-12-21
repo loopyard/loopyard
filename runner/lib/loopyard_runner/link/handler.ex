@@ -4,7 +4,8 @@ defmodule LoopyardRunner.Link.Handler do
   (`Loopyard.Wire.Shapes`) and handed to `LoopyardRunner.Link` as its
   `Loopyard.Wire` term. A message no clause matches is not understood, and
   Tether drops it; one whose strings or items are not what they should be
-  is dropped here.
+  is dropped here. The one stream a mothership opens, a forwarded port's
+  connection, is taken by `handle_stream/2` the same way.
   """
   @behaviour Tether.Handler
 
@@ -43,10 +44,6 @@ defmodule LoopyardRunner.Link.Handler do
       when proc(proc) and port(port) and text(reason),
       do: take(m, peer, utf8?([proc, reason]))
 
-  def handle_cast({:tcp_open, conn, proc, port} = m, peer)
-      when conn(conn) and proc(proc) and port(port),
-      do: take(m, peer, utf8?([proc]))
-
   def handle_cast({:files, owner} = m, peer) when ref(owner), do: take(m, peer, utf8?([owner]))
 
   def handle_cast({:file, owner, name, bytes} = m, peer)
@@ -82,11 +79,15 @@ defmodule LoopyardRunner.Link.Handler do
   def handle_cast({:relay_at, address} = m, peer) when bytes(address, 300),
     do: take(m, peer, utf8?([address]) and match?({:ok, _}, LoopyardRunner.CLI.address(address)))
 
-  def handle_cast({:tcp_data, conn, bytes} = m, peer) when conn(conn) and bytes(bytes, 1_048_576),
-    do: take(m, peer, true)
-
-  def handle_cast({:tcp_ack, conn} = m, peer) when conn(conn), do: take(m, peer, true)
-  def handle_cast({:tcp_close, conn} = m, peer) when conn(conn), do: take(m, peer, true)
+  # A connection someone made to Loopyard's port for that process's
+  # `port`, as a stream: carried to the port on this machine's loopback
+  # only, and only for a port that process registered
+  # (`LoopyardRunner.Ports.carry/2`). No other stream is taken: no clause,
+  # and Tether refuses it `:not_understood`.
+  @impl true
+  def handle_stream({:port, proc, port}, _peer) when proc(proc) and port(port) and port > 0 do
+    if utf8?([proc]), do: LoopyardRunner.Ports.carry(proc, port), else: {:refuse, :not_open}
+  end
 
   defp take(message, peer, true), do: Link.arrived(message, peer)
   defp take(_message, _peer, false), do: :dropped

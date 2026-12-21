@@ -229,14 +229,12 @@ defmodule LoopyardRunner.Link do
   # The machine link came up while on the relay: it is the link from now.
   def handle_info({:tether, ref, :up}, %{trial: {peer, ref, _since}} = state) do
     Logger.info("runner: #{where(state.link)} answers directly again; leaving the relay")
-    if state.up, do: Ports.link_down()
     state = stop(state)
     {:noreply, attached(%{state | peer: peer, watch: ref, on: :direct, up: true, trial: nil})}
   end
 
   def handle_info({:tether, ref, :down}, %{watch: ref, up: true} = state) do
     Logger.warning("runner: link down (the connection closed); processes keep running")
-    Ports.link_down()
     {:noreply, %{state | up: false, since: now()}}
   end
 
@@ -249,7 +247,6 @@ defmodule LoopyardRunner.Link do
       "runner: another runner attached as #{state.machine}; trying again in #{div(@backoff_max, 1000)} s"
     )
 
-    if state.up, do: Ports.link_down()
     Process.send_after(self(), {:redial, peer}, @backoff_max)
     {:noreply, %{state | up: false}}
   end
@@ -476,6 +473,7 @@ defmodule LoopyardRunner.Link do
           assigns: %{link: self()},
           max_frame_bytes: Shapes.max_frame_bytes(),
           max_casts: 50_000,
+          max_streams: Shapes.max_streams(),
           backoff_ms: {@backoff_min, @backoff_max}
         ]
     )
@@ -739,8 +737,6 @@ defmodule LoopyardRunner.Link do
   # said once, and the relay is left alone for a while rather than asked
   # every few seconds. The machine link goes on being tried.
   defp act({:refused, :needs_remote_access}, %{on: :relayed} = state) do
-    if state.up, do: Ports.link_down()
-
     state
     |> say(
       "the server turned this machine away through the relay: linking through the relay " <>
@@ -758,7 +754,6 @@ defmodule LoopyardRunner.Link do
   # machine's key and stop.
   defp act({:removed, server}, state) do
     Logger.warning("runner: #{server} removed this Mac.")
-    if state.up, do: Ports.link_down()
     if gone = state.gone, do: Task.start(fn -> gone.(server) end)
     state |> stop() |> Map.merge(%{removed: true, on: nil, trial: nil})
   end
@@ -809,20 +804,6 @@ defmodule LoopyardRunner.Link do
   defp act({:port_refused, id, port, why}, state) do
     Ports.refused(id, port, why)
     state
-  end
-
-  defp act({:tcp_open, conn, id, port}, state) do
-    case Ports.tcp_open(conn, id, port) do
-      :absent -> send_term(state, {:tcp_close, conn})
-      _answered -> state
-    end
-  end
-
-  defp act(tunnel, state) when elem(tunnel, 0) in [:tcp_data, :tcp_ack, :tcp_close] do
-    case Ports.tunnel(tunnel) do
-      :ok -> state
-      :closed -> send_term(state, {:tcp_close, elem(tunnel, 1)})
-    end
   end
 
   defp filed(:ok, _what, state), do: state

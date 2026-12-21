@@ -48,7 +48,10 @@ defmodule Loopyard.RunnerLink do
 
   This module is the listeners' handler: a clause for each message a runner
   sends, its guards the shape of each field (`Loopyard.Wire.Shapes`); a
-  message none matches is not understood, and dropped.
+  message none matches is not understood, and dropped. It has no
+  `handle_stream/2`: the server opens streams (a forwarded port's
+  connections, `Loopyard.Ports`), and Tether refuses every stream a runner
+  would open, `:not_understood`.
   """
   @behaviour Tether.Handler
 
@@ -233,7 +236,8 @@ defmodule Loopyard.RunnerLink do
       versions: Shapes.versions(),
       handler: __MODULE__,
       max_frame_bytes: Shapes.max_frame_bytes(),
-      max_casts: 50_000
+      max_casts: 50_000,
+      max_streams: Shapes.max_streams()
     ]
   end
 
@@ -380,12 +384,6 @@ defmodule Loopyard.RunnerLink do
   def handle_cast({:propose, proc, ref, request} = m, peer) when proc(proc) and ref(ref),
     do: take(m, peer, utf8?([proc, ref]) and plain?(request))
 
-  def handle_cast({:tcp_data, conn, bytes} = m, peer) when conn(conn) and bytes(bytes, 1_048_576),
-    do: take(m, peer, true)
-
-  def handle_cast({:tcp_ack, conn} = m, peer) when conn(conn), do: take(m, peer, true)
-  def handle_cast({:tcp_close, conn} = m, peer) when conn(conn), do: take(m, peer, true)
-
   # A part of this server's program for a machine, by its hash
   # (`Loopyard.Builds`), for a runner taking it (`LoopyardRunner.Upgrade`).
   # Only to a machine let in by its key on the machine link, directly or
@@ -434,6 +432,14 @@ defmodule Loopyard.RunnerLink do
   defp welcome(machine, peer, procs, facts) do
     Process.put(:loopyard_attached, true)
     seat(machine, peer.assigns[:run])
+    # A runner on this machine left over from a build without streams (its
+    # Tether speaks revision 5) cannot carry its agents' ports, and is not
+    # offered builds as one elsewhere is: it is replaced, as one of another
+    # vocabulary is. One elsewhere is let in and takes this server's build
+    # (`Machines`); until then its ports say it needs its update.
+    if peer.assigns.via == :local and not streams?(peer.pid),
+      do: Loopyard.LocalRunner.outdated(machine)
+
     # The machine sends to its runner through a process of its own, which
     # goes when the connection does: then the machine is detached.
     Machines.attach(machine, bridge(peer.pid), facts, procs, peer.assigns.via)
@@ -454,6 +460,16 @@ defmodule Loopyard.RunnerLink do
 
     _ = Tether.cast(peer.pid, {:unwelcome, Wire.version()})
     close(peer.pid)
+  end
+
+  @doc "Whether the connection `peer` can carry streams (Tether revision 6 or later)."
+  def streams?(peer) do
+    match?(
+      {:ok, %{revision: revision}} when is_integer(revision) and revision >= 6,
+      Tether.info(peer)
+    )
+  catch
+    :exit, _ -> false
   end
 
   # After the `unwelcome` has gone: a cast is sent in order, and stopping
@@ -477,16 +493,37 @@ defmodule Loopyard.RunnerLink do
   def deliver(machine, port) when elem(port, 0) in [:ports, :port_opened, :port_closed],
     do: Loopyard.Ports.from_runner(machine, port)
 
-  def deliver(machine, tunnel) when elem(tunnel, 0) in [:tcp_data, :tcp_ack, :tcp_close],
-    do: Loopyard.Ports.tunnel(machine, tunnel)
-
   def deliver(machine, {:vitals, report}), do: Machines.vitals(machine, report)
   def deliver(machine, {:login, report}), do: Machines.login(machine, report)
   def deliver(machine, {:update, report}), do: Machines.update(machine, report)
   def deliver(machine, message), do: Agents.from_runner(machine, message)
 
+  @doc """
+  The Tether connection behind `runner` (what `Machines.runner/1` gives),
+  for opening a stream on it; nil when it is gone.
+  """
+  def peer(runner) when is_pid(runner) do
+    ref = Process.monitor(runner)
+    send(runner, {:peer, self(), ref})
+
+    receive do
+      {^ref, peer} ->
+        Process.demonitor(ref, [:flush])
+        peer
+
+      {:DOWN, ^ref, _, _, _} ->
+        nil
+    after
+      5_000 ->
+        Process.demonitor(ref, [:flush])
+        nil
+    end
+  end
+
+  def peer(_runner), do: nil
+
   # `Machines` sends `{:send, term}` and `:close` to whatever a runner is
-  # attached through.
+  # attached through; `peer/1` asks it which connection that is.
   defp bridge(peer) do
     spawn(fn ->
       ref = Process.monitor(peer)
@@ -507,6 +544,10 @@ defmodule Loopyard.RunnerLink do
              do:
                Logger.warning("runner link: could not send #{elem(term, 0)}: #{inspect(reason)}")
 
+        relay(peer, ref)
+
+      {:peer, from, asked} ->
+        send(from, {asked, peer})
         relay(peer, ref)
 
       :close ->

@@ -8,9 +8,13 @@ defmodule Loopyard.Ports do
   is given a port from a small range (`--ports`, by default 4100 to 4199) on
   the address the web server listens on, and the runner is told the addresses
   (`port_ready`). Someone who connects there is carried over the link to that
-  port on the agent's machine (`LoopyardRunner.Tunnel` at both ends): the
-  mothership says `tcp_open`, and the bytes go both ways as `tcp_data` until
-  either end says `tcp_close`.
+  port on the agent's machine as a Tether stream (`Tether.Stream`,
+  `LoopyardRunner.Forward` at both ends): the mothership opens one for
+  `{:port, proc, port}` on the runner's own connection, inside its TLS, and
+  the bytes go both ways on it, each direction ending by itself. Only a
+  port of one of that machine's own agents is opened, on that machine's
+  link only; the runner connects only to a port its process registered,
+  on its loopback only (`LoopyardRunner.Ports.carry/2`).
 
   A forwarded port has the same door as Loopyard's own pages
   (`Loopyard.Ports.Door`): TLS for anyone not on this machine, a signed-in
@@ -27,10 +31,9 @@ defmodule Loopyard.Ports do
 
   alias Loopyard.{Agent, Agents, Machines}
   alias Loopyard.Ports.Grants
-  alias LoopyardRunner.Tunnel
+  alias LoopyardRunner.Forward
 
   @topic "ports"
-  @registry Loopyard.Ports.Registry
   @max_ports 16
   @max_conns 64
   @loopback ["localhost", "127.0.0.1", "[::1]"]
@@ -259,18 +262,6 @@ defmodule Loopyard.Ports do
   @doc "A process on `machine_id` ended: its ports close."
   def proc_ended(machine_id, proc), do: GenServer.cast(__MODULE__, {machine_id, {:ended, proc}})
 
-  @doc "What the runner on `machine_id` said about one of the connections it carries."
-  def tunnel(machine_id, term) do
-    conn = elem(term, 1)
-
-    with :none <- Tunnel.deliver(@registry, conn, machine_id, Tunnel.message(term)),
-         :tcp_data <- elem(term, 0) do
-      Machines.send_to(machine_id, {:tcp_close, conn})
-    end
-
-    :ok
-  end
-
   # --- server ---
 
   @impl true
@@ -379,6 +370,7 @@ defmodule Loopyard.Ports do
   # --- opening and closing ---
 
   defp open(state, machine, proc, port, info) do
+    state = forget_removed(state)
     key = {machine, proc, port}
 
     case {state.ports[key], agent_of(machine, proc)} do
@@ -545,6 +537,17 @@ defmodule Loopyard.Ports do
     end
   end
 
+  # The ports of a machine that was removed are not listed, and nothing
+  # carries them: their numbers go back to the range.
+  defp forget_removed(state) do
+    known = MapSet.new(Machines.list(), & &1.machine.id)
+
+    state.ports
+    |> Map.keys()
+    |> Enum.reject(&MapSet.member?(known, elem(&1, 0)))
+    |> Enum.reduce(state, &drop(&2, &1))
+  end
+
   defp changed(state) do
     Loopyard.broadcast(@topic, {:ports, :changed})
     state
@@ -576,7 +579,7 @@ defmodule Loopyard.Ports do
 
   # --- one port's listener ---
 
-  # Owns the listening socket, so ending it closes the port; the tunnels it
+  # Owns the listening socket, so ending it closes the port; the doors it
   # started are linked to it and end with it.
   # The second way in to a port, for visitors the relay carried
   # (`entrance/1`): loopback, a port of the system's choosing.
@@ -617,9 +620,8 @@ defmodule Loopyard.Ports do
     case :gen_tcp.accept(socket, 1_000) do
       {:ok, client} ->
         a = reap(a)
-        runner = Machines.runner(a.machine)
 
-        if runner == nil or MapSet.size(a.open) >= @max_conns do
+        if Machines.runner(a.machine) == nil or MapSet.size(a.open) >= @max_conns do
           :gen_tcp.close(client)
           accept(socket, a)
         else
@@ -629,7 +631,7 @@ defmodule Loopyard.Ports do
             spawn_link(fn ->
               receive do
                 :go ->
-                  forward = &carry(&1, runner, a)
+                  forward = &carry(&1, a)
 
                   if a.sealed,
                     do: Loopyard.Ports.Door.run_sealed(client, forward, a.listen),
@@ -650,7 +652,7 @@ defmodule Loopyard.Ports do
     end
   end
 
-  # Tunnels that ended, and the parent if it has.
+  # Doors that ended, and the parent if it has.
   defp reap(a) do
     receive do
       {:EXIT, pid, _reason} when pid == a.parent -> exit(:shutdown)
@@ -660,21 +662,98 @@ defmodule Loopyard.Ports do
     end
   end
 
-  defp carry(client, runner, a) do
-    conn = System.unique_integer([:positive, :monotonic])
-    machine = a.machine
+  # How long the runner has to take a connection: it dials the dev server
+  # on its loopback first, for at most five seconds.
+  @open_ms 10_000
 
-    {:ok, pid} =
-      Tunnel.start(
-        id: conn,
-        registry: @registry,
-        owner: machine,
-        send: &Machines.send_to(machine, &1),
-        watch: runner
-      )
+  # A visitor's connection, let in by the door, carried to the agent's port
+  # on a stream of its machine's link. Said back to the door: `:ok`, or
+  # what to tell the visitor instead.
+  defp carry(far, a) do
+    door = self()
+    ref = make_ref()
 
-    Tunnel.give(pid, client)
-    Machines.send_to(machine, {:tcp_open, conn, a.proc, a.port})
-    pid
+    {pid, monitor} =
+      spawn_monitor(fn ->
+        receive do
+          {^ref, :go} -> :ok
+        end
+
+        case open(a) do
+          {:ok, stream} ->
+            send(door, {ref, :ok})
+            # The door's end goes with the door: a visitor gone, or let
+            # out, ends the stream too, rather than leaving it half open.
+            carrier = self()
+
+            spawn(fn ->
+              watch = Process.monitor(door)
+              mine = Process.monitor(carrier)
+
+              receive do
+                {:DOWN, ^watch, _, _, _} -> Tether.Stream.reset(stream, :closed)
+                {:DOWN, ^mine, _, _, _} -> :ok
+              end
+            end)
+
+            Forward.both(far, stream)
+
+          {:error, why} ->
+            :gen_tcp.close(far)
+            send(door, {ref, said(why, a)})
+        end
+      end)
+
+    :ok = :gen_tcp.controlling_process(far, pid)
+    send(pid, {ref, :go})
+
+    receive do
+      {^ref, answer} ->
+        Process.demonitor(monitor, [:flush])
+        answer
+
+      {:DOWN, ^monitor, _, _, _} ->
+        said(:failed, a)
+    after
+      @open_ms + 2_000 -> said(:timeout, a)
+    end
+  end
+
+  # The machine's own link, for a port of one of its own agents.
+  defp open(a) do
+    with true <- agent_of(a.machine, a.proc) != nil || {:error, :not_open},
+         peer when is_pid(peer) <-
+           Loopyard.RunnerLink.peer(Machines.runner(a.machine)) || {:error, :disconnected} do
+      Tether.Stream.open(peer, {:port, a.proc, a.port}, @open_ms)
+    end
+  end
+
+  # What the visitor is told when the connection could not be carried.
+  # Nothing listening, or anything else that went wrong on the way, is the
+  # door's "Nothing answered", as when the dev server closes before a word.
+  defp said(:unsupported, a) do
+    name = machine_name(a.machine)
+
+    {:say, "502 Bad Gateway", "#{name} needs its update",
+     "#{name} runs an older Loopyard, which cannot carry its agents' ports. It takes " <>
+       "this server's build by itself; its page under Machines says where that stands."}
+  end
+
+  defp said(busy, a) when busy in [:busy, {:refused, :busy}] do
+    {:say, "503 Service Unavailable", "This port is busy",
+     "#{machine_name(a.machine)} is carrying as many connections as it takes at once. " <>
+       "Try again in a moment."}
+  end
+
+  defp said(_other, _a), do: Loopyard.Ports.Door.nothing_answered()
+
+  defp machine_name(id) do
+    text =
+      case Machines.get(id) do
+        %{name: name} when is_binary(name) -> name
+        _ -> "This machine"
+      end
+
+    text |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
   end
 end

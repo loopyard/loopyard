@@ -37,7 +37,6 @@ defmodule LoopyardRunner.Link.HandlerTest do
           {:unwelcome, 4},
           {:port_ready, "p1", 3000, ["http://localhost:4100"]},
           {:port_refused, "p1", 3000, "no free port"},
-          {:tcp_open, 17, "p1", 3000},
           {:proposed, "p1", "r1", {:ok, "Done: Name Bugs → Design."}},
           {:proposed, "p1", "r1", {:error, "Stopped."}},
           {:relay_at, "studio.loopyard.link:443"},
@@ -45,10 +44,7 @@ defmodule LoopyardRunner.Link.HandlerTest do
           {:refused, :needs_remote_access},
           {:removed, "Brad's Mac Studio"},
           {:set_login, true},
-          {:set_login, false},
-          {:tcp_data, 17, "bytes"},
-          {:tcp_ack, 17},
-          {:tcp_close, 17}
+          {:set_login, false}
         ] do
       assert taken?(message), "refused #{inspect(message, limit: 5)}"
     end
@@ -84,14 +80,11 @@ defmodule LoopyardRunner.Link.HandlerTest do
           {:port_ready, "p1", 3000, List.duplicate("u", 65)},
           {:port_ready, "p1", 3000, [@bad_utf8]},
           {:port_refused, "p1", 3000, long.(65_537)},
-          {:tcp_open, 17, "p1", -1},
           {:files, long.(257)},
           {:file, "abc", "x", :binary.copy("a", 41_943_041)},
           {:unfile, "abc", 1},
           {:proposed, "p1", "r1", {:maybe, "x"}},
           {:proposed, "p1", "r1", {:ok, @bad_utf8}},
-          {:tcp_data, 17, long.(1_048_577)},
-          {:tcp_ack, "17"},
           {:relay_at, "no port"},
           {:refused, :something_else},
           {:removed, :studio},

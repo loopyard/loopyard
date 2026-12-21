@@ -12,11 +12,13 @@ defmodule LoopyardRunner.Ports do
   `hello`), and the mothership answers with the addresses it serves the port
   at (`port_ready`).
 
-  When someone connects to one of those, the mothership says `tcp_open` and
-  this runner dials the port on its own loopback, never anywhere else, and
-  only a port that process registered (`LoopyardRunner.Tunnel` carries it).
-  A process has at most 16 ports, a port at most 64 connections at once, and
-  a process's ports close when it ends.
+  When someone connects to one of those, the mothership opens a Tether
+  stream on the link for `{:port, proc, port}` (`carry/2`, from
+  `LoopyardRunner.Link.Handler.handle_stream/2`), and this runner dials the
+  port on its own loopback, never anywhere else, and only a port that
+  process registered (`LoopyardRunner.Forward` carries it). A process has
+  at most 16 ports, a port at most 64 connections at once, and a process's
+  ports close when it ends, and their connections with them.
 
   The same socket carries a process's proposals (`propose`): something its
   Claude asks the person to allow, through the mothership (`Loopyard.Actions`).
@@ -26,7 +28,7 @@ defmodule LoopyardRunner.Ports do
   use GenServer
   require Logger
 
-  alias LoopyardRunner.{OS, Proc, Tunnel}
+  alias LoopyardRunner.{Forward, OS, Proc}
 
   @max_ports 16
   @max_conns 64
@@ -83,28 +85,36 @@ defmodule LoopyardRunner.Ports do
   def refused(proc, port, why),
     do: GenServer.cast(__MODULE__, {:answer, proc, port, {:error, why}})
 
-  @doc "The link dropped: every connection it carried is over."
-  def link_down, do: GenServer.cast(__MODULE__, :link_down)
-
   @doc """
-  The mothership asks for connection `conn` to `port` of `proc`. A refusal is
-  answered with `tcp_close` here; `:absent` means this runner is not taking
-  ports at all, and the caller says so.
+  The mothership opened a stream for a connection to `port` of `proc`
+  (`LoopyardRunner.Link.Handler.handle_stream/2`), in the process that is
+  to carry it: what Tether is to answer. Accepted only for a port that
+  process registered, below its share of connections, and only once the
+  port answers on this machine's own loopback: `{:refuse, :not_open}`,
+  `{:refuse, :busy}` or `{:refuse, :closed}` otherwise.
   """
-  def tcp_open(conn, proc, port) do
-    GenServer.call(__MODULE__, {:tcp_open, conn, proc, port})
+  def carry(proc, port) do
+    with :ok <- GenServer.call(__MODULE__, {:carry, proc, port}),
+         {:ok, socket} <- dial(port) do
+      {:accept, fn stream -> Forward.both(socket, stream) end}
+    else
+      {:error, :closed} -> {:refuse, :closed}
+      {:error, why} -> {:refuse, why}
+    end
   catch
-    :exit, _ -> :absent
+    :exit, _ -> {:refuse, :not_open}
   end
 
-  @doc "The mothership said something about connection `conn`."
-  def tunnel(term) do
-    conn = elem(term, 1)
+  # The machine's own loopback, and only there.
+  defp dial(port) do
+    Enum.find_value([{127, 0, 0, 1}, {0, 0, 0, 0, 0, 0, 0, 1}], {:error, :closed}, fn ip ->
+      family = if tuple_size(ip) == 8, do: [:inet6], else: []
 
-    case Tunnel.deliver(LoopyardRunner.Registry, conn, nil, Tunnel.message(term)) do
-      :ok -> :ok
-      :none -> if elem(term, 0) == :tcp_data, do: :closed, else: :ok
-    end
+      case :gen_tcp.connect(ip, port, family ++ Forward.options(), 5_000) do
+        {:ok, socket} -> {:ok, socket}
+        {:error, _} -> nil
+      end
+    end)
   end
 
   defp call(request, timeout \\ 5_000) do
@@ -117,7 +127,7 @@ defmodule LoopyardRunner.Ports do
 
   @impl true
   def init(opts) do
-    # A tunnel is linked to this process; one that ends must not end it.
+    # The socket file's acceptor is linked to this process.
     Process.flag(:trap_exit, true)
 
     state = %{
@@ -127,7 +137,9 @@ defmodule LoopyardRunner.Ports do
       waiting: %{},
       # Proposals waiting for the mothership: ref => %{proc, request, from}.
       asks: %{},
-      tunnels: %{},
+      # The processes carrying a connection: pid => {proc, port}, each
+      # monitored, so one that ends is forgotten.
+      carrying: %{},
       listener: nil
     }
 
@@ -220,24 +232,19 @@ defmodule LoopyardRunner.Ports do
     {:reply, rows, state}
   end
 
-  def handle_call({:tcp_open, conn, proc, port}, _from, state) do
-    open = Enum.count(state.tunnels, fn {_, t} -> t.proc == proc and t.port == port end)
+  def handle_call({:carry, proc, port}, {pid, _tag}, state) do
+    open = Enum.count(state.carrying, fn {_, held} -> held == {proc, port} end)
 
-    with true <- get_in(state.ports, [proc, port]) != nil and open < @max_conns,
-         {:ok, pid} <-
-           Tunnel.start(
-             id: conn,
-             registry: LoopyardRunner.Registry,
-             owner: nil,
-             send: state.sink,
-             # The machine's own loopback, and only there.
-             connect: [{{127, 0, 0, 1}, port}, {{0, 0, 0, 0, 0, 0, 0, 1}, port}]
-           ) do
-      {:reply, :ok, put_in(state.tunnels[conn], %{pid: pid, proc: proc, port: port})}
-    else
-      _ ->
-        state.sink.({:tcp_close, conn})
-        {:reply, :refused, state}
+    cond do
+      get_in(state.ports, [proc, port]) == nil ->
+        {:reply, {:error, :not_open}, state}
+
+      open >= @max_conns ->
+        {:reply, {:error, :busy}, state}
+
+      true ->
+        Process.monitor(pid)
+        {:reply, :ok, put_in(state.carrying[pid], {proc, port})}
     end
   end
 
@@ -265,11 +272,6 @@ defmodule LoopyardRunner.Ports do
     end
   end
 
-  def handle_cast(:link_down, state) do
-    for {_conn, t} <- state.tunnels, do: Process.exit(t.pid, :kill)
-    {:noreply, %{state | tunnels: %{}}}
-  end
-
   @impl true
   def handle_info({:lookup_expired, ref}, state) do
     case Map.pop(state.asks, ref) do
@@ -290,16 +292,11 @@ defmodule LoopyardRunner.Ports do
     {:noreply, answer(state, proc, port, {:ok, text})}
   end
 
-  def handle_info({:DOWN, _ref, :process, _pid, _reason} = down, state) do
-    case Enum.find(state.watched, fn {_proc, ref} -> ref == elem(down, 1) end) do
+  def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
+    case Enum.find(state.watched, fn {_proc, watched} -> watched == ref end) do
       {proc, _} -> {:noreply, drop_proc(state, proc)}
-      nil -> {:noreply, state}
+      nil -> {:noreply, %{state | carrying: Map.delete(state.carrying, pid)}}
     end
-  end
-
-  def handle_info({:EXIT, pid, _reason}, state) do
-    tunnels = Map.reject(state.tunnels, fn {_conn, t} -> t.pid == pid end)
-    {:noreply, %{state | tunnels: tunnels}}
   end
 
   def handle_info(_other, state), do: {:noreply, state}
@@ -328,13 +325,10 @@ defmodule LoopyardRunner.Ports do
   end
 
   defp drop(state, proc, port) do
-    {gone, kept} =
-      Enum.split_with(state.tunnels, fn {_, t} -> t.proc == proc and t.port == port end)
-
-    for {conn, t} <- gone do
-      Process.exit(t.pid, :kill)
-      state.sink.({:tcp_close, conn})
-    end
+    # Its connections end with it: each carrier's stream is reset as its
+    # owner goes.
+    {gone, kept} = Enum.split_with(state.carrying, fn {_, held} -> held == {proc, port} end)
+    for {pid, _} <- gone, do: Process.exit(pid, :kill)
 
     state.sink.({:port_closed, proc, port})
     mine = state.ports |> Map.get(proc, %{}) |> Map.delete(port)
@@ -342,7 +336,7 @@ defmodule LoopyardRunner.Ports do
     ports =
       if mine == %{}, do: Map.delete(state.ports, proc), else: Map.put(state.ports, proc, mine)
 
-    %{state | ports: ports, tunnels: Map.new(kept)}
+    %{state | ports: ports, carrying: Map.new(kept)}
   end
 
   defp answer(state, proc, port, reply) do

@@ -323,7 +323,7 @@ each hello, so paying lets the next one in.
 | to runner | `build_good` | a runner on trial with this build attached: it becomes the program |
 | to runner | `ack` / `resume` | "I have stored output up to line N" / "send again everything after line N" |
 | to runner | `port_ready` / `port_refused` | the answer to `port_opened`: the addresses Loopyard serves that port at, or why it will not |
-| to runner | `tcp_open` | someone connected to Loopyard's port for this process's port: dial it on this machine's loopback and carry it as connection N |
+| stream, to runner | `{:port, proc, port}` | someone connected to Loopyard's port for this process's port: dial it on this machine's loopback and carry the connection's bytes on this Tether stream, both ways |
 | to mothership | `hello` | which machine this is, the wire version, what is installed, the folders it may start processes in (`"roots"` among its facts; an older runner leaves it out), and the processes it is running with their last line number |
 | to mothership | `started` / `start_failed` | the answer to `start` |
 | to mothership | `output` | one line the process printed, untouched, numbered |
@@ -337,7 +337,6 @@ each hello, so paying lets the next one in.
 | to mothership | `vitals` | every ten seconds: each process tree's CPU and memory, and the machine's load, CPUs and memory |
 | to mothership | `ports` | every port its processes have registered, said once after every `hello` |
 | to mothership | `port_opened` / `port_closed` | a process registered a port it serves (with a name, and the pid and program name of what listens there if `lsof` can tell), or no longer does |
-| both ways | `tcp_data` / `tcp_ack` / `tcp_close` | bytes of connection N; "I wrote one piece of yours"; "this end closed or could not connect" |
 
 Both directions are numbered, and each side keeps what it sent until the other
 says it has it. The runner numbers output lines and keeps them until
@@ -1207,15 +1206,48 @@ nothing changes. Only the agent's page does this: a sub-agent's page, a
 message's own page and a watch link show the link as written.
 
 A connection to one of those ports is carried over the existing link, with
-no second connection: the mothership says `tcp_open`, the runner dials that
-port on its own loopback (127.0.0.1, then ::1), never anywhere else and only
-for a port that process registered, and the bytes go both ways as
-`tcp_data` until either side says `tcp_close`. Each end reads its socket
-only while fewer than eight of its pieces wait for a `tcp_ack`, so a slow
-reader at one end slows the other and nothing piles up in between
-(`LoopyardRunner.Tunnel`, the same module at both ends). A process may have
-16 ports and a port 64 connections at once. A port given by Loopyard is as
-open as Loopyard itself, with no password of its own; the Ports page says so.
+no second connection, as a Tether stream (`Tether.Stream`, Tether's wire
+revision 6): an ordered flow of bytes both ways inside the runner's own
+connection, on the same socket, TLS session and identity as its messages,
+whichever way it came (the socket file on the server's machine, the machine
+link directly, or through the relay, sealed). For each visitor the door let
+in, the mothership opens a stream to the runner of the port's machine with
+the open `{:port, proc, port}`, and only for a port of one of that
+machine's own agents, on that machine's own link. The runner's handler
+(`LoopyardRunner.Link.Handler.handle_stream/2`) accepts it only for a port
+that process registered, below 64 connections to it, and only once it has
+dialled that port on its own loopback (127.0.0.1, then ::1), never anywhere
+else: the open has no address in it. Otherwise it refuses (`:not_open`,
+`:busy`, `:closed`) and the door says "Nothing answered on this port" or
+"This port is busy". The mothership's handler takes no stream at all: a
+runner cannot open one to the server. Bytes then go both ways
+(`LoopyardRunner.Forward`, the same module at both ends), each direction
+ending by itself: a half-closed connection stays half closed.
+
+Tether holds each stream to a window of 1 MB that the reader opens as it
+reads, so a slow visitor slows the dev server and nothing piles up in
+between; streams take turns with each other a 64 KB frame at a time, and
+messages go first, so a download never holds up an agent's messages or
+another port. A link carries at most 128 streams at once (`max_streams:`,
+`Loopyard.Wire.Shapes.max_streams/0`, Tether's default being 32): every
+connection to every port of that machine together, where a browser opens
+about six to a dev server at a time and the door closes each after one
+answer. Past it the visitor gets "This port is busy" (503). At most 128 MB
+is held for streams on a link, and only while readers are slower than
+writers. A process may have 16 ports and a port 64 connections at once.
+The connections went as messages (`tcp_open`, `tcp_data`, `tcp_ack`,
+`tcp_close`, `LoopyardRunner.Tunnel`) until 2026-12-20: eight 64 KB pieces
+in flight, at most 512 KB a round trip.
+
+A runner from before streams (its Tether speaks only revision 5) is still
+let in, its agents run, and it is offered the server's build (`run_build`);
+until it has taken it, opening a stream there is `{:error, :unsupported}`
+with nothing sent, and the door says "<machine> needs its update" (502)
+at once. The server's own runner, left over from an earlier server, is
+replaced as it attaches, as one of another vocabulary is.
+
+A port given by Loopyard is as open as Loopyard itself, with no password
+of its own; the Ports page says so.
 
 Which number each agent's port was given is kept in `ports.json` in the
 home, by machine, agent and port. After a mothership restart the runner says

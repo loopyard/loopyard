@@ -48,7 +48,9 @@ defmodule Loopyard.Ports.Door do
   @doc """
   Take a visitor's connection through the door to the port at `listen`.
   `forward` is given a socket to send the request on to (it becomes the
-  tunnel's end); this process then carries bytes until either side closes.
+  stream's end, `Loopyard.Ports`), and answers `:ok` once it is carried,
+  or `{:say, status, title, words}`, a page for the visitor instead; this
+  process then carries bytes until either side closes.
   Runs in, and ends with, the calling process, which must own `client`.
   """
   def run(client, forward, listen \\ nil) when is_function(forward, 1) do
@@ -102,26 +104,25 @@ defmodule Loopyard.Ports.Door do
         # An upgrade (a WebSocket) is checked once: what follows on the
         # connection is not requests, and carries no cookies.
         header(request, "upgrade") != nil ->
-          {near, far} = pair()
-          forward.(far)
-          :ok = :gen_tcp.send(near, [rewrite(request), rest])
-          # Checked once, so it ends when what let it in ends.
-          until_let_out(who, here.listen)
+          carried(visitor, forward, [rewrite(request), rest], fn near ->
+            # Checked once, so it ends when what let it in ends.
+            until_let_out(who, here.listen)
 
-          # The answer to the upgrade is a head like any other: a cookie
-          # of Loopyard's own is taken out of it before the rest is carried.
-          once(visitor)
-          once({:tcp, near})
-          upgraded(visitor, {:tcp, near}, "")
+            # The answer to the upgrade is a head like any other: a cookie
+            # of Loopyard's own is taken out of it before the rest is carried.
+            once(visitor)
+            once({:tcp, near})
+            upgraded(visitor, {:tcp, near}, "")
+          end)
 
         true ->
           case body_length(request) do
             {:ok, length} ->
-              {near, far} = pair()
-              forward.(far)
               body = binary_part(rest, 0, min(length, byte_size(rest)))
-              :ok = :gen_tcp.send(near, [rewrite(request), body])
-              one(visitor, {:tcp, near}, length - byte_size(body))
+
+              carried(visitor, forward, [rewrite(request), body], fn near ->
+                one(visitor, {:tcp, near}, length - byte_size(body))
+              end)
 
             # A body whose end the door cannot see without reading all of
             # it: not carried, since what came after it would not be checked.
@@ -133,6 +134,26 @@ defmodule Loopyard.Ports.Door do
       _ -> close(visitor)
     end
   end
+
+  # The request goes on once `forward` has carried the far end to the
+  # port; when it could not, the visitor is told why instead.
+  defp carried(visitor, forward, request, then) do
+    {near, far} = pair()
+
+    with :ok <- forward.(far),
+         :ok <- :gen_tcp.send(near, request) do
+      then.(near)
+    else
+      {:say, status, title, words} -> say(visitor, {:tcp, near}, status, title, words)
+      {:error, _closed} -> say(visitor, {:tcp, near}, nothing_answered())
+    end
+  end
+
+  @doc "What the door says when nothing answered on the port: `{:say, status, title, words}`."
+  def nothing_answered,
+    do:
+      {:say, "502 Bad Gateway", "Nothing answered on this port",
+       "The dev server that was here isn't running. Ask the agent to start it again."}
 
   defp body_length(request) do
     case {header(request, "transfer-encoding"), header(request, "content-length")} do
@@ -224,13 +245,7 @@ defmodule Loopyard.Ports.Door do
       # The dev server's side went before a byte of an answer: nothing is
       # listening there, or it fell over. Said so, not left blank.
       {closed, ^n} when closed in [:tcp_closed, :ssl_closed] and head == "" ->
-        say(
-          visitor,
-          near,
-          "502 Bad Gateway",
-          "Nothing answered on this port",
-          "The dev server that was here isn't running. Ask the agent to start it again."
-        )
+        say(visitor, near, nothing_answered())
 
       {closed, socket} when closed in [:tcp_closed, :ssl_closed] and socket in [v, n] ->
         Relay.Splice.close(visitor, near)
@@ -256,6 +271,9 @@ defmodule Loopyard.Ports.Door do
   defp wait(_head), do: :infinity
 
   # A short page of Loopyard's own, in place of an answer that never came.
+  defp say(visitor, near, {:say, status, title, words}),
+    do: say(visitor, near, status, title, words)
+
   defp say(visitor, near, status, title, words) do
     page(visitor, status, title, words)
     Relay.Splice.close(visitor, near)
@@ -781,11 +799,15 @@ defmodule Loopyard.Ports.Door do
     _ -> %{}
   end
 
-  # Two ends of one connection on loopback: one for the tunnel, one this
+  # Two ends of one connection on loopback: one for the stream, one this
   # process writes the request to. The far end is checked to be the one this
   # process dialled, so nothing else on the machine can slip in between.
   defp pair do
-    {:ok, listener} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
+    # The far end, the stream's, is half closed when the dev server is done
+    # sending, so it is still written to after its own end is shut.
+    {:ok, listener} =
+      :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, exit_on_close: false])
+
     {:ok, port} = :inet.port(listener)
     {:ok, near} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false, nodelay: true])
     {:ok, far} = :gen_tcp.accept(listener, 2_000)

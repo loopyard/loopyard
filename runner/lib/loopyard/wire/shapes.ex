@@ -37,6 +37,20 @@ defmodule Loopyard.Wire.Shapes do
   """
   def max_frame_bytes, do: 100_663_296
 
+  @doc """
+  The most streams open on one runner's link at once (`max_streams:`, on
+  both ends): a forwarded port's connections, every port of every agent on
+  that machine together. A browser opens about six connections to a dev
+  server at a time and the door closes each after one answer, a page's
+  WebSocket stays open, and a machine serves a few agents' ports to a few
+  people: 128 leaves room for all of that where Tether's default of 32
+  would turn a busy page away. Each holds at most a window (1 MB) unread
+  at either end, only while its reader is slower than its writer, so a
+  link holds at most 128 MB for streams in the worst case. Past it the
+  visitor is told the machine is busy (`Loopyard.Ports`).
+  """
+  def max_streams, do: 128
+
   @doc "The largest line in or out of a process: what a WebSocket frame takes."
   def max_line, do: 96_000_000
 
@@ -63,7 +77,6 @@ defmodule Loopyard.Wire.Shapes do
   defguard line(v) when bytes(v, 96_000_000)
 
   defguard port(v) when is_integer(v) and v >= 0 and v <= 65_535
-  defguard conn(v) when int(v)
 
   # A list of at most `max` items; an improper list is no list.
   defguard list(v, max) when is_list(v) and length(v) <= max

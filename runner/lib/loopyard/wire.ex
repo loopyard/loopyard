@@ -28,10 +28,6 @@ defmodule Loopyard.Wire do
     * `{:port_ready, proc, port, urls}` — Loopyard serves the port that
       process registered at these addresses
     * `{:port_refused, proc, port, reason}` — and this one it will not serve
-    * `{:tcp_open, conn, proc, port}` — someone connected to Loopyard's port
-      for that process's `port`: connect to it on this machine's loopback
-      and carry the bytes as `conn`. The runner does so only for a port that
-      process registered
 
     * `{:files, owner}` — make the folder this machine keeps `owner`'s
       attached files in (`LoopyardRunner.Files`), so a program can be
@@ -118,17 +114,30 @@ defmodule Loopyard.Wire do
       holds one part in memory at each end and other messages go between
       the parts
 
-  Both ways, for a connection carried over the link (`LoopyardRunner.Tunnel`):
+  A stream (`Tether.Stream`), mothership to runner, on the same link:
 
-    * `{:tcp_data, conn, bytes}` — bytes that arrived on one end
-    * `{:tcp_ack, conn}` — one `tcp_data` was written out at this end; the
-      other end reads ahead only a few unacknowledged pieces
-    * `{:tcp_close, conn}` — this end closed, or could not connect
+    * `{:port, proc, port}` — someone connected to Loopyard's port for that
+      process's `port`: the runner connects to it on this machine's
+      loopback and carries the connection's bytes both ways on the stream
+      (`LoopyardRunner.Forward`), each direction ending by itself. It
+      accepts only a port that process registered, and refuses with
+      `:not_open`, `:busy` (that port's share of connections is taken) or
+      `:closed` (nothing answers there). The runner opens no streams, and
+      the mothership's handler takes none.
 
-  The port and connection messages were added without moving the version:
-  a runner from before them never sends them and drops them unread (they are
-  not in its vocabulary), so it keeps working and its processes simply have
-  no ports.
+  The port messages were added without moving the version: a runner from
+  before them never sends them and drops them unread (they are not in its
+  vocabulary), so it keeps working and its processes simply have no ports.
+
+  A port's connections went as messages (`tcp_open`, `tcp_data`, `tcp_ack`,
+  `tcp_close`) until Tether had streams; they went without moving the
+  version either. A runner from then is still let in, so it can take the
+  server's build over the link (`run_build`), and its agents run as
+  before; only its ports are not carried: its Tether speaks revision 5,
+  which has no streams, so opening one is `{:error, :unsupported}`
+  without a byte sent, and the door tells the visitor the machine needs
+  its update (`Loopyard.Ports`). Moving the version would turn every
+  joined machine away at once instead.
 
   The file messages were added the same way, and so were `propose`,
   `proposed`, `relay_at`, `refused` and `removed` (a runner from before

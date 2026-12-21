@@ -58,6 +58,7 @@ defmodule LoopyardWeb.SigninReview7Test do
 
       :ok = :gen_tcp.controlling_process(far, echo)
       send(echo, :go)
+      :ok
     end
 
     # The visitor's side of the forwarded port, through the door.

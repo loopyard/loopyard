@@ -76,9 +76,63 @@ defmodule Loopyard.MachineLinkSecurityTest do
     # inside the link.
     assert Enum.any?(said(agent.id), &(&1 =~ @mark))
     :ok = Machines.send_to(machine.id, {:file, agent.id, "#{@mark}.txt", "file #{@mark}"})
-    :ok = Machines.send_to(machine.id, {:tcp_data, 7, "tunnel #{@mark}"})
+    forwarded(agent)
     Process.sleep(500)
     machine
+  end
+
+  # A forwarded port of the agent's, carried on a stream of the link: the
+  # mark goes to the dev server and comes back.
+  defp forwarded(agent) do
+    dir = Path.join(System.tmp_dir!(), "lysec-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
+
+    start_supervised!(
+      {LoopyardRunner.Ports, path: Path.join(dir, "ports.sock"), owns?: fn _, _ -> true end}
+    )
+
+    {:ok, dev} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
+    {:ok, port} = :inet.port(dev)
+    proc = Agents.proc_id(Agents.get(agent.id))
+    task = Task.async(fn -> LoopyardRunner.Ports.open(proc, port, "web") end)
+    {:ok, _} = Task.await(task, 15_000)
+    eventually(fn -> Enum.any?(Loopyard.Ports.list(), &(&1.port == port)) end, "the port")
+    listen = Enum.find(Loopyard.Ports.list(), &(&1.port == port)).listen
+
+    {:ok, visitor} = :gen_tcp.connect({127, 0, 0, 1}, listen, [:binary, active: false], 5_000)
+
+    request =
+      String.replace(
+        Loopyard.Ports.Door.probe_request(),
+        "\r\n\r\n",
+        "\r\nUpgrade: echo\r\nConnection: Upgrade\r\nX-Mark: #{@mark}\r\n\r\n"
+      )
+
+    :ok = :gen_tcp.send(visitor, request)
+    {:ok, far} = :gen_tcp.accept(dev, 10_000)
+    {:ok, head} = :gen_tcp.recv(far, 0, 5_000)
+    assert head =~ @mark
+    :ok = :gen_tcp.send(far, "HTTP/1.1 101 Switching Protocols\r\nX-Mark: #{@mark}\r\n\r\n")
+    {:ok, answer} = :gen_tcp.recv(visitor, 0, 5_000)
+    assert answer =~ @mark
+
+    payload = "port payload #{@mark} " <> :binary.copy("p", 4_000)
+    :ok = :gen_tcp.send(visitor, payload)
+    {:ok, got} = recv_n(far, byte_size(payload))
+    assert got == payload
+    :ok = :gen_tcp.send(far, payload)
+    {:ok, ^payload} = recv_n(visitor, byte_size(payload))
+    :gen_tcp.close(visitor)
+    :gen_tcp.close(far)
+  end
+
+  defp recv_n(socket, n, acc \\ "") do
+    if byte_size(acc) >= n do
+      {:ok, acc}
+    else
+      with {:ok, more} <- :gen_tcp.recv(socket, 0, 5_000), do: recv_n(socket, n, acc <> more)
+    end
   end
 
   defp nothing_readable(proxy) do

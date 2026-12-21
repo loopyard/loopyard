@@ -391,7 +391,7 @@ defmodule Loopyard.PortGrantsTest do
 
       spawn(fn ->
         {:ok, client} = :gen_tcp.accept(listener, 5_000)
-        Door.run(client, fn far -> send(test, {:forwarded, far}) end, 64_998)
+        Door.run(client, fn far -> send(test, {:forwarded, far}) && :ok end, 64_998)
       end)
 
       for _ <- 1..Grants.limits().failed, do: Grants.failed(hd(lan))

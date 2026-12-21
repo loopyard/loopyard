@@ -96,8 +96,10 @@ defmodule Loopyard.RunnerLinkShapesTest do
           {:port_opened, "p", 65_536, %{}},
           {:port_closed, "p", -1},
           {:propose, long.(257), "r", %{}},
-          {:tcp_data, 1, long.(1_048_577)},
-          {:tcp_close, "1"},
+          # The old tunnel's messages, gone for streams: none is taken now.
+          {:tcp_data, 1, "bytes"},
+          {:tcp_ack, 1},
+          {:tcp_close, 1},
           {:start, "p", %{}},
           :hello
         ] do

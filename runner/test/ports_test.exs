@@ -403,38 +403,173 @@ defmodule LoopyardRunner.PortsTest do
     assert Bitwise.band(mode, 0o077) == 0
   end
 
-  test "a connection is made only to a port the process registered, and carries both ways",
-       ctx do
-    ports(ctx)
-    agent = agent(ctx)
-    {listener, port} = echo_server()
+  # A mothership's end in this VM: a Tether listener with no
+  # `handle_stream/2`, and the runner's handler on the client that dials it,
+  # over the socket file the same machine uses. The test opens streams as
+  # the mothership's `Loopyard.Ports` does.
+  defmodule Mothership do
+    @behaviour Tether.Handler
+    @impl true
+    def handle_cast(_message, _peer), do: :ok
+  end
 
-    # Not registered: refused, and the mothership told so.
-    assert Ports.tcp_open(1, agent, port) == :refused
-    assert_receive {:sent, {:tcp_close, 1}}
+  defp link(ctx) do
+    path = Path.join(ctx.dir, "l.sock")
+    secret = :crypto.strong_rand_bytes(32)
+    shapes = Loopyard.Wire.Shapes
 
-    task = Task.async(fn -> Ports.open(agent, port, "echo") end)
+    common = [
+      transport: :local,
+      path: path,
+      secret: secret,
+      protocol: shapes.protocol(),
+      versions: shapes.versions(),
+      max_streams: shapes.max_streams()
+    ]
+
+    {:ok, listener} =
+      Tether.listen(
+        common ++ [handler: Mothership, authenticate: fn hello -> {:ok, hello.machine, %{}} end]
+      )
+
+    on_exit(fn -> Tether.stop(listener) end)
+
+    {:ok, client} =
+      Tether.connect(
+        common ++ [handler: LoopyardRunner.Link.Handler, hello: %{machine: "m"}, assigns: %{}]
+      )
+
+    on_exit(fn -> Tether.stop(client) end)
+    assert wait_for(fn -> Tether.whereis(listener, "m") != nil end)
+    %{server: Tether.whereis(listener, "m"), client: client}
+  end
+
+  defp registered(agent, port) do
+    task = Task.async(fn -> Ports.open(agent, port, "web") end)
     assert_receive {:sent, {:port_opened, ^agent, ^port, _}}, 5_000
     Ports.ready(agent, port, [])
     assert {:ok, _} = Task.await(task)
+  end
 
-    assert Ports.tcp_open(2, agent, port) == :ok
+  defp read_all(stream, acc \\ []) do
+    case Tether.Stream.recv(stream, 10_000) do
+      {:ok, bytes} -> read_all(stream, [acc | bytes])
+      :eof -> {:eof, IO.iodata_to_binary(acc)}
+      {:error, reason} -> {:error, reason, IO.iodata_to_binary(acc)}
+    end
+  end
+
+  test "a stream is taken only for a port the process registered, on loopback, and carries both ways",
+       ctx do
+    ports(ctx)
+    agent = agent(ctx)
+    other = agent(ctx)
+    {listener, port} = echo_server()
+    %{server: server, client: client} = link(ctx)
+
+    # Not registered: refused before anything is dialled.
+    assert {:error, {:refused, :not_open}} = Tether.Stream.open(server, {:port, agent, port})
+    assert {:error, :timeout} = :gen_tcp.accept(listener, 200)
+
+    registered(agent, port)
+
+    # Another process's port, by the same number, is not this one's.
+    assert {:error, {:refused, :not_open}} = Tether.Stream.open(server, {:port, other, port})
+
+    # No open names an address: anything but `{:port, proc, port}` (a host,
+    # another shape, a port out of range) is not understood.
+    for open <- [
+          {:port, agent, port, "10.0.0.1"},
+          {:port, agent, {10, 0, 0, 1}, port},
+          {:tcp, port},
+          {:port, agent, 0},
+          {:port, agent, 70_000}
+        ] do
+      assert {:error, {:refused, :not_understood}} = Tether.Stream.open(server, open)
+    end
+
+    # The runner opens none: its mothership refuses every stream.
+    assert {:error, {:refused, :not_understood}} =
+             Tether.Stream.open(client, {:port, agent, port})
+
+    {:ok, stream} = Tether.Stream.open(server, {:port, agent, port})
     {:ok, far} = :gen_tcp.accept(listener, 5_000)
+    {:ok, {ip, _}} = :inet.peername(far)
+    assert ip == {127, 0, 0, 1}
     echo(far)
 
-    assert Ports.tunnel({:tcp_data, 2, "hello"}) == :ok
-    assert_receive {:sent, {:tcp_ack, 2}}, 5_000
-    assert_receive {:sent, {:tcp_data, 2, "hello"}}, 5_000
-    Ports.tunnel({:tcp_ack, 2})
+    big = :crypto.strong_rand_bytes(3_000_000)
+    :ok = Tether.Stream.send(stream, big)
+    :ok = Tether.Stream.close(stream)
+    assert {:eof, ^big} = read_all(stream)
 
-    # A connection that is not there is answered with a close.
-    assert Ports.tunnel({:tcp_data, 99, "x"}) == :closed
+    # Nothing listening at a registered port: refused, said as `:closed`.
+    :gen_tcp.close(listener)
+    assert {:error, {:refused, :closed}} = Tether.Stream.open(server, {:port, agent, port})
 
     # The process ends: its ports close, and their connections with them.
+    {listener, port} = echo_server()
+    registered(agent, port)
+    {:ok, stream} = Tether.Stream.open(server, {:port, agent, port})
+    {:ok, _far} = :gen_tcp.accept(listener, 5_000)
     Proc.stop(agent)
     assert_receive {:sent, {:port_closed, ^agent, ^port}}, 10_000
-    assert_receive {:sent, {:tcp_close, 2}}
-    assert Ports.rows() == []
+    assert {:error, {:reset, _}} = Tether.Stream.recv(stream, 10_000)
+    assert Ports.rows() |> Enum.filter(&(elem(&1, 0) == agent)) == []
+  end
+
+  test "each direction ends by itself: half closes both ways", ctx do
+    ports(ctx)
+    agent = agent(ctx)
+    {listener, port} = echo_server()
+    %{server: server} = link(ctx)
+    registered(agent, port)
+
+    # The mothership's side ends first: the dev server reads to its end and
+    # can still answer.
+    {:ok, stream} = Tether.Stream.open(server, {:port, agent, port})
+    {:ok, far} = :gen_tcp.accept(listener, 5_000)
+    :ok = Tether.Stream.send(stream, "request")
+    :ok = Tether.Stream.close(stream)
+    assert {:ok, "request"} = :gen_tcp.recv(far, 7, 5_000)
+    assert {:error, :closed} = :gen_tcp.recv(far, 0, 5_000)
+    :ok = :gen_tcp.send(far, "answer after the end")
+    :gen_tcp.close(far)
+    assert {:eof, "answer after the end"} = read_all(stream)
+
+    # The dev server ends first: the stream reads to :eof and the
+    # mothership can still send.
+    {:ok, far_listener} = {:ok, listener}
+    {:ok, stream} = Tether.Stream.open(server, {:port, agent, port})
+    {:ok, far} = :gen_tcp.accept(far_listener, 5_000)
+    :ok = :gen_tcp.send(far, "said first")
+    :ok = :gen_tcp.shutdown(far, :write)
+    assert {:ok, "said first"} = Tether.Stream.recv(stream, 5_000)
+    assert :eof = Tether.Stream.recv(stream, 5_000)
+    :ok = Tether.Stream.send(stream, "still heard")
+    :ok = Tether.Stream.close(stream)
+    assert {:ok, "still heard"} = :gen_tcp.recv(far, 11, 5_000)
+    assert {:error, :closed} = :gen_tcp.recv(far, 0, 5_000)
+  end
+
+  test "a port takes at most 64 connections at once", ctx do
+    ports(ctx)
+    agent = agent(ctx)
+    {listener, port} = echo_server()
+    %{server: server} = link(ctx)
+    registered(agent, port)
+
+    streams =
+      for _ <- 1..64 do
+        {:ok, stream} = Tether.Stream.open(server, {:port, agent, port})
+        {:ok, _far} = :gen_tcp.accept(listener, 5_000)
+        stream
+      end
+
+    assert {:error, {:refused, :busy}} = Tether.Stream.open(server, {:port, agent, port})
+    # One ends, and its place is free again.
+    :ok = Tether.Stream.reset(hd(streams))
+    assert wait_for(fn -> match?({:ok, _}, Tether.Stream.open(server, {:port, agent, port})) end)
   end
 
   test "a process has at most sixteen ports", ctx do
@@ -453,7 +588,9 @@ defmodule LoopyardRunner.PortsTest do
   end
 
   defp echo_server do
-    {:ok, listener} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
+    {:ok, listener} =
+      :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, exit_on_close: false])
+
     {:ok, port} = :inet.port(listener)
     {listener, port}
   end

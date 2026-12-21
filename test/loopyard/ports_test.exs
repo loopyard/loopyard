@@ -271,7 +271,7 @@ defmodule Loopyard.PortsTest do
       door = fn ->
         spawn(fn ->
           {:ok, client} = :gen_tcp.accept(listener, 5_000)
-          Loopyard.Ports.Door.run(client, fn far -> send(test, {:forwarded, far}) end)
+          Loopyard.Ports.Door.run(client, fn far -> send(test, {:forwarded, far}) && :ok end)
         end)
       end
 
