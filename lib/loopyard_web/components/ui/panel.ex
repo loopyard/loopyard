@@ -134,7 +134,9 @@ defmodule LoopyardWeb.UI.Panel do
 
   defp head(assigns) do
     ~H"""
-    <h2 class="flex-none text-body font-semibold">{@label}</h2>
+    <%!-- The one label voice (`group_label`), as the left column's
+    headings: weight and quieter ink, not size. --%>
+    <h2 class={["flex-none text-meta font-semibold", quiet_class()]}>{@label}</h2>
     <span :if={@identity} class="min-w-0 flex-1 truncate text-right text-meta capitalize">
       {@identity}
     </span>
@@ -600,6 +602,44 @@ defmodule LoopyardWeb.UI.Panel do
       _ ->
         nil
     end
+  end
+
+  attr :on, :boolean, default: false
+  attr :disabled, :boolean, default: false
+  attr :sub, :string, default: nil, doc: "a word after it: a limit reached"
+  attr :rest, :global, include: ~w(popovertarget popovertargetaction)
+  slot :icon, doc: "its sign, in the icons' column"
+  slot :inner_block, required: true
+
+  @doc """
+  One of a set chosen in place, in a group's list: the models, the
+  efforts. The row is the left column's (`list_row_class`), filled while
+  it is the one chosen, with a tick at its end.
+  """
+  def panel_choice(assigns) do
+    ~H"""
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={to_string(@on)}
+      disabled={@disabled}
+      class={[list_row_class(@on), "w-full gap-mid md:min-h-9", @disabled && !@on && "opacity-60"]}
+      {@rest}
+    >
+      <span :if={@icon != []} aria-hidden="true" class="flex w-5 flex-none justify-center">
+        {render_slot(@icon)}
+      </span>
+      <span class="min-w-0 flex-1 truncate">{render_slot(@inner_block)}</span>
+      <span :if={@sub} class={["flex-none text-meta", quiet_class()]}>{@sub}</span>
+      <span
+        :if={@on}
+        aria-hidden="true"
+        class="flex size-5 flex-none items-center justify-center rounded-full bg-brand-iris text-white dark:bg-brand-iris-bright"
+      >
+        <LoopyardWeb.UI.Display.line_icon name={:check} class="size-3" weight="3" />
+      </span>
+    </button>
+    """
   end
 
   defp grid, do: @grid

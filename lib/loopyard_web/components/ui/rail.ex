@@ -707,10 +707,5 @@ defmodule LoopyardWeb.UI.Rail do
   defp sign(:quiet), do: "M4.2 3.5v5M7.8 3.5v5"
   defp sign(_), do: "M6 2.5v4.5M6 9.8v.1"
 
-  defp row_class(on) do
-    [
-      "focus-ring flex min-h-11 items-center rounded-lg px-mid py-minor text-left text-body",
-      if(on, do: "bg-black/10 dark:bg-white/15", else: hover_class())
-    ]
-  end
+  defp row_class(on), do: list_row_class(on)
 end

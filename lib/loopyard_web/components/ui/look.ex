@@ -37,6 +37,18 @@ defmodule LoopyardWeb.UI.Look do
   def hover_class, do: "hover:bg-black/5 dark:hover:bg-white/10"
 
   @doc """
+  A row in a list in either column, that leads somewhere or is chosen:
+  the agents on the left, the models and efforts on the right. The one
+  chosen (or open) is filled; the rest are filled only under the pointer.
+  """
+  def list_row_class(on) do
+    [
+      "focus-ring flex min-h-11 items-center rounded-lg px-mid py-minor text-left text-body",
+      if(on, do: "bg-black/10 dark:bg-white/15", else: hover_class())
+    ]
+  end
+
+  @doc """
   A round button the size of a fingertip, one of a few kinds:
 
     * `:plain` — a sign alone, unfilled: attach, dictate

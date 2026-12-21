@@ -99,7 +99,7 @@ defmodule LoopyardWeb.Models do
     "fable" => :book,
     "haiku" => :peaks
   }
-  defp symbol(title) do
+  def symbol(title) do
     title
     |> String.downcase()
     |> String.split(~r/[^a-z]+/)
@@ -219,7 +219,7 @@ defmodule LoopyardWeb.Models do
     """
   end
 
-  defp effort_level(assigns) do
+  def effort_level(assigns) do
     assigns = assign(assigns, :index, Enum.find_index(assigns.levels, &(&1 == assigns.value)))
 
     ~H"""
