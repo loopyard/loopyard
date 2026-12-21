@@ -498,19 +498,33 @@ defmodule LoopyardWeb.UI.Home do
   # Original site icons from https://claude.com/icon.svg and
   # https://openai.com/favicon.svg. Keep provider identity separate from
   # the account colours used for tokens and spend.
-  attr :maker, :string, required: true
+  attr :icon, :map, default: nil
 
   def provider_mark(assigns) do
     ~H"""
-    <span :if={src = provider_icon(@maker)} class="flex size-5 flex-none items-center justify-center">
-      <img src={src} alt="" class={if @maker == "Anthropic", do: "size-4", else: "size-5"} />
+    <span :if={@icon} class="flex size-5 flex-none items-center justify-center">
+      <img
+        src={~p"/icons/providers/#{@icon.file}"}
+        alt=""
+        class={if @icon.compact, do: "size-4", else: "size-5"}
+      />
     </span>
     """
   end
 
-  defp provider_icon("Anthropic"), do: ~p"/icons/providers/claude.svg"
-  defp provider_icon("OpenAI"), do: ~p"/icons/providers/openai.svg"
-  defp provider_icon(_), do: nil
+  defp provider_group({maker, rows}) do
+    providers =
+      Enum.map(rows, fn {row, _} -> Loopyard.Inference.Providers.for_account(row.account) end)
+
+    names = providers |> Enum.map(& &1.cli) |> Enum.uniq() |> Enum.reject(&(&1 == maker))
+
+    %{
+      maker: maker,
+      rows: rows,
+      icon: Enum.find_value(providers, & &1[:icon]),
+      names: Enum.join(names, ", ")
+    }
+  end
 
   attr :fleet, :map, required: true
   attr :now, :integer, default: nil, doc: "unix seconds; now when not given"
@@ -526,6 +540,7 @@ defmodule LoopyardWeb.UI.Home do
       |> Enum.with_index()
       |> Enum.group_by(fn {row, _} -> Loopyard.Accounts.maker(row.account) end)
       |> Enum.sort_by(&elem(&1, 0))
+      |> Enum.map(&provider_group/1)
 
     assigns =
       assign(assigns, providers: providers, now: assigns.now || System.system_time(:second))
@@ -537,15 +552,15 @@ defmodule LoopyardWeb.UI.Home do
         <span class={["text-right text-meta font-medium", quiet_class()]}>Tokens</span>
         <span class={["text-right text-meta font-medium", quiet_class()]}>Est. cost</span>
       </div>
-      <section :for={{provider, rows} <- @providers} data-provider={provider} class="mb-major">
+      <section :for={provider <- @providers} data-provider={provider.maker} class="mb-major">
         <h3 class="flex items-center gap-near text-body font-medium">
-          <.provider_mark maker={provider} />
-          {provider}
-          <span :if={provider in ["Anthropic", "OpenAI"]} class={["text-meta", quiet_class()]}>
-            {if provider == "Anthropic", do: "Claude Code", else: "Codex"}
+          <.provider_mark icon={provider.icon} />
+          {provider.maker}
+          <span :if={provider.names != ""} class={["text-meta", quiet_class()]}>
+            {provider.names}
           </span>
         </h3>
-        <.account_detail :for={{row, i} <- rows} row={row} index={i} now={@now} />
+        <.account_detail :for={{row, i} <- provider.rows} row={row} index={i} now={@now} />
       </section>
       <div
         :if={other = @fleet.other_usage}

@@ -391,8 +391,11 @@ html.shell-pane-sidebar main { display: none !important; }
   overflow-x: auto;
   background: rgba(0, 0, 0, 0.05);
 }
-/* Lines kept whole: a tree or a table drawn in text scrolls, never wraps. */
+/* Let the code set its own line height. Size it to the longest line so
+ * the scrollable pre keeps its padding past the last character. */
 .markdown-body pre code {
+  display: block;
+  min-width: max-content;
   white-space: pre;
   padding: 0;
   background: transparent;
@@ -570,6 +573,14 @@ html.shell-pane-sidebar main { display: none !important; }
 [data-kind] ~ [data-kind="user"] { margin-top: var(--space-apart) !important; }
 [data-kind="user"] + :not([data-kind="user"]) { margin-top: var(--space-major) !important; }
 [data-kind="user"] + [data-kind="user"] { margin-top: var(--space-near) !important; }
+
+/* Reserve the sign's space so hovering never moves text. A stack can
+ * contain several links, each with its own row. Touch keeps the cue. */
+@media (hover: hover) and (pointer: fine) {
+  [data-popout] .popout-sign { opacity: 0; }
+  [data-popout]:is(:hover, :focus-visible) .popout-sign,
+  :is([data-turn-card], [data-step-head]):hover [data-popout] .popout-sign { opacity: 1; }
+}
 
 /* A wide page has no bar of its own over it (its phone's bar is `md:hidden`):
  * it starts at the top. Last, so it outranks `pt-bar`. */

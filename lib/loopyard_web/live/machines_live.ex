@@ -524,6 +524,10 @@ defmodule LoopyardWeb.MachinesLive do
   # Only said when it is off, and only about what it stops: a picture of the
   # Mac's own screen or of a Mac app's window. A web page in a headless
   # browser and an app in the iOS Simulator are pictured without it.
+  # A standalone probe tells us nothing about the app that takes pictures.
+  # Never suggest granting system-wide recording access to a script host.
+  defp screen_capture(%{"screen_capture_app" => "osascript"}), do: nil
+
   defp screen_capture(%{"screen_capture" => false} = facts) do
     app = facts["screen_capture_app"] || "the app Loopyard was started from"
 

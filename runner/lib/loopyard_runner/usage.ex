@@ -37,15 +37,9 @@ defmodule LoopyardRunner.Usage do
   # --- reading ---
 
   defp ps_table do
-    task =
-      Task.async(fn ->
-        System.cmd("ps", ["-axo", "pid=,ppid=,rss=,time=,stat="],
-          stderr_to_stdout: true,
-          env: [{"LC_ALL", "C"}]
-        )
-      end)
-
-    case Task.yield(task, 5_000) || Task.shutdown(task, :brutal_kill) do
+    case LoopyardRunner.OS.Probe.run("ps", ["-axo", "pid=,ppid=,rss=,time=,stat="], 5_000, [
+           {"LC_ALL", "C"}
+         ]) do
       {:ok, {out, 0}} -> parse_ps(out)
       _ -> %{}
     end
@@ -200,7 +194,10 @@ defmodule LoopyardRunner.Usage do
 
   defp cpu(_pids, _now, nil), do: nil
 
-  defp cpu(pids, {at, table}, {was_at, was}) when at > was_at do
+  # A timed-out ps returns an empty table. It cannot establish a baseline.
+  # The next sample would charge every process's lifetime to one interval.
+  defp cpu(pids, {at, table}, {was_at, was})
+       when at > was_at and map_size(table) > 0 and map_size(was) > 0 do
     used =
       Enum.reduce(pids, 0.0, fn pid, sum ->
         {_ppid, _rss, secs} = table[pid]

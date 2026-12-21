@@ -5,12 +5,13 @@ defmodule LoopyardWeb.AgentsLive do
   import LoopyardWeb.UI.Home
 
   alias Loopyard.{Accounts, Agents, Fleet, Folders, Machines}
+  alias Loopyard.Inference.{Catalog, Providers}
 
   @doc "The default agent's initial models."
   def models, do: models(nil)
 
   @doc "Initial choices before the harness reports its model list."
-  def models(account), do: Loopyard.Inference.Providers.for_account(account).models
+  def models(account), do: Providers.for_account(account).models
 
   @impl true
   def mount(_params, _session, socket) do
@@ -73,26 +74,17 @@ defmodule LoopyardWeb.AgentsLive do
     {:noreply, socket |> assign(error: nil) |> choose(form)}
   end
 
-  # The model a new agent starts on: Opus, since the work is mostly code and
-  # that is what it is for; else the one the account marks, else the first.
-  defp first_choice(models) do
-    Enum.find(models, &opus?/1) || Enum.find(models, hd(models), & &1[:note])
-  end
-
-  defp opus?(model),
-    do: String.contains?(String.downcase("#{model.value} #{model[:title]}"), "opus")
-
   # What has been chosen, and what follows from it: the models the account
   # offers (one is always chosen, so nothing is left to a default nobody can
   # see) and the folder being looked at.
   defp choose(socket, form) do
-    models = models_for(form["account_id"], socket.assigns)
+    {models, first} = models_for(form["account_id"], socket.assigns)
     values = Enum.map(models, & &1.value)
 
     form =
       if form["model"] in values,
         do: form,
-        else: Map.put(form, "model", first_choice(models).value)
+        else: Map.put(form, "model", first.value)
 
     roots = roots(form["machine_id"])
 
@@ -149,37 +141,28 @@ defmodule LoopyardWeb.AgentsLive do
   defp local?(%{"machine_id" => id}, machines),
     do: Enum.any?(machines, &(&1.machine.id == id and &1.machine.local))
 
-  # Claude's own list, from an agent on the account whose process is up:
-  # each model once, by its name and version.
+  # Live choices belong to the selected account. Use its own catalog before launch.
   defp models_for(account_id, assigns) do
+    provider = Providers.for_account(Accounts.get(account_id || ""))
+
     listed =
       Enum.find_value(assigns.agents, [], fn agent ->
         up? = assigns.statuses[agent.id][:phase] in [:ready, :working]
 
         with true <- up? and agent.account_id == account_id,
-             [_ | _] = models <- Agents.view(agent.id).models do
+             %{
+               agent: %{account_id: ^account_id},
+               session: %{draining: false, provider: kind},
+               models: [_ | _] = models
+             } <- Agents.summary(agent.id),
+             true <- kind == provider.kind do
           models
         else
           _ -> nil
         end
       end)
 
-    options =
-      for model <- listed, model.value != "default", is_binary(model[:description]) do
-        {title, line} =
-          case String.split(model.description, " · ", parts: 2) do
-            [title, line] -> {title, line}
-            [title] -> {title, nil}
-          end
-
-        %{
-          value: model.value,
-          title: title,
-          line: line
-        }
-      end
-
-    if options == [], do: models(Accounts.get(account_id || "")), else: options
+    Catalog.initial(provider, listed)
   end
 
   # Where the folder box has got to. A path is followed a folder at a time:
@@ -301,9 +284,21 @@ defmodule LoopyardWeb.AgentsLive do
   def handle_event("create", %{"agent" => form}, socket) do
     form = Map.merge(socket.assigns.form, form)
 
-    case Agents.create(Map.update(form, "folder", nil, &String.trim_trailing(&1 || "", "/"))) do
-      {:ok, agent} -> {:noreply, push_navigate(socket, to: ~p"/agents/#{agent.id}")}
-      {:error, text} -> {:noreply, socket |> assign(error: text) |> choose(form)}
+    {models, _} = models_for(form["account_id"], socket.assigns)
+
+    with true <- Enum.any?(models, &(&1.value == form["model"])),
+         {:ok, agent} <-
+           Agents.create(Map.update(form, "folder", nil, &String.trim_trailing(&1 || "", "/"))) do
+      {:noreply, push_navigate(socket, to: ~p"/agents/#{agent.id}")}
+    else
+      false ->
+        {:noreply,
+         socket
+         |> assign(error: "The model choices changed. Choose a model again.")
+         |> choose(form)}
+
+      {:error, text} ->
+        {:noreply, socket |> assign(error: text) |> choose(form)}
     end
   end
 
@@ -478,7 +473,7 @@ defmodule LoopyardWeb.AgentsLive do
     >
       <LoopyardWeb.JoinHTML.setup show={@agents == [] and @accounts != []} at={4}>
         <p :if={@accounts == []} class="mb-major px-mid text-body">
-          An agent runs on a Claude or Codex account.
+          An agent needs an inference account.
           <.text_link navigate={~p"/inference"}>Add an account</.text_link>
           first.
         </p>
@@ -490,9 +485,7 @@ defmodule LoopyardWeb.AgentsLive do
           class="space-y-apart"
         >
           <.alert :if={@error}>{@error}</.alert>
-          <%!-- Where first (the machine, then the folder on it), then who
-          thinks, then whose subscription pays: each account with its week as
-          a bar, as every list of accounts shows it. --%>
+          <%!-- The account determines which models are available. --%>
           <.step n={1} label="Machine and folder">
             <.pick
               label="Machine"
@@ -510,10 +503,7 @@ defmodule LoopyardWeb.AgentsLive do
               />
             </div>
           </.step>
-          <.step n={2} label="Model">
-            <.pick label="Model" name="agent[model]" value={@form["model"]} options={@models} />
-          </.step>
-          <.step n={3} label="Account">
+          <.step n={2} label="Account">
             <.pick
               label="Account"
               name="agent[account_id]"
@@ -528,6 +518,9 @@ defmodule LoopyardWeb.AgentsLive do
             >
               Manage accounts
             </.text_link>
+          </.step>
+          <.step n={3} label="Model">
+            <.pick label="Model" name="agent[model]" value={@form["model"]} options={@models} />
           </.step>
           <.actions>
             <.button type="submit" kind={:primary}>Create agent</.button>
@@ -575,7 +568,7 @@ defmodule LoopyardWeb.AgentsLive do
         </:action>
       </.empty>
       <.empty :if={@accounts != [] and @agents == []} id="home-empty" title="No agents yet">
-        Start a conversation with Claude or Codex in a project folder.
+        Start a conversation with {LoopyardWeb.UI.Words.provider_names()} in a project folder.
         <:action>
           <.link navigate={~p"/agents/new"} data-shell="sheet" class={button_class(:primary)}>
             New agent

@@ -8,7 +8,6 @@ defmodule Loopyard.TestProvider do
     Loopyard.Inference.Harness.compose(
       %{
         kind: "fixture",
-        account: "fixture",
         name: "Fixture",
         maker: "Local",
         cli: "Fixture",

@@ -1205,6 +1205,7 @@ defmodule LoopyardWeb.PagesTest do
     Agents.set_every_step(agent.id, true)
     assert render(view) =~ "data-step-head"
     assert has_element?(view, "#items [data-step-head]", "Read")
+    assert has_element?(view, "#items [data-step-head] [data-popout] svg.popout-sign")
     refute has_element?(view, "#items details[open]")
     Agents.set_every_step(agent.id, false)
     html = render(view)
@@ -1214,10 +1215,13 @@ defmodule LoopyardWeb.PagesTest do
     # The line leads to the turn: the message that began it and every step.
     [path] = Regex.run(~r|/agents/#{agent.id}/turns/[A-Za-z0-9_-]+|, html)
     # It opens in a window of its own: the app's window (a sheet on a phone
-    # or an iPad), a browser's tab. Every way out to one wears the same sign.
+    # or an iPad), a browser's tab. The sign can hide independently of the
+    # status icon, and the whole row remains a link.
+    assert has_element?(view, "#items [data-turn-card] [data-popout] svg.popout-sign")
+
     assert has_element?(
              view,
-             ~s(#items a[href="#{path}"][data-shell="window"][target="_blank"][data-popout] svg)
+             ~s(#items a[href="#{path}"][data-shell="window"][target="_blank"][data-popout] svg.popout-sign)
            )
 
     {:ok, direct, _html} = live(conn, path)
@@ -1844,6 +1848,7 @@ defmodule LoopyardWeb.PagesTest do
     # cannot allow it or turn it away.
     key = machine_key()
     {:ok, request} = Machines.ask(Machines.invite(), "Asking Mac", key.certificate)
+    track_request(request)
 
     for path <- ["/machines", "/machines/asking"] do
       {:ok, view, html} = live(get(member, "https://www.example.com:4040" <> path))
@@ -1867,6 +1872,20 @@ defmodule LoopyardWeb.PagesTest do
     :ok = Machines.refuse(request.id, owner())
   end
 
+  # A failed assertion must not leave an unanswered card in the next
+  # owner's test. Only clean up the request this test created.
+  defp track_request(request) do
+    on_exit(fn ->
+      if Machines.request(request.id), do: Machines.refuse(request.id, owner())
+    end)
+  end
+
+  defp allow_machine(view, id) do
+    selector = ~s|#asking-0-allow[phx-value-code="#{id}"]:not([disabled])|
+    eventually(fn -> has_element?(view, selector) end, "Allow ready for this machine")
+    view |> element(selector) |> render_click()
+  end
+
   test "a machine asking is said in every owner's column, and allowed from where it leads", %{
     conn: conn
   } do
@@ -1876,6 +1895,7 @@ defmodule LoopyardWeb.PagesTest do
 
     key = machine_key()
     {:ok, request} = Machines.ask(Machines.invite(), "Garage Mac", key.certificate)
+    track_request(request)
     tail = Loopyard.Pin.tail(LoopyardRunner.MachineKey.pin(key))
 
     eventually(fn ->
@@ -1892,8 +1912,7 @@ defmodule LoopyardWeb.PagesTest do
 
     {:ok, asking, _html} = live(conn, "/machines/asking")
     assert has_element?(asking, "#asking-0", "Garage Mac")
-    Process.sleep(120)
-    asking |> element("#asking-0-allow") |> render_click()
+    allow_machine(asking, request.id)
     machine = Machines.by_key(LoopyardRunner.MachineKey.pin(key))
     on_exit(fn -> Machines.remove(machine.id) end)
     assert has_element?(asking, "#start-on-joined[href='/agents/new?machine=#{machine.id}']")
@@ -2031,6 +2050,7 @@ defmodule LoopyardWeb.PagesTest do
     # Run on a Mac: the page opened again is at Allow, with that request.
     key = machine_key()
     {:ok, request} = Machines.ask(code, "Reopened Mac", key.certificate)
+    track_request(request)
     {:ok, reopened, html} = live(get(conn, at))
     refute html =~ "/machines/join/#{code}"
     eventually(fn -> has_element?(reopened, "#asking-0", "Reopened Mac") end, "its card")
@@ -2144,6 +2164,8 @@ defmodule LoopyardWeb.PagesTest do
 
     asked = post(build_conn(), "/machines/join/#{code}", params) |> response(200)
     assert asked =~ "asking\n"
+    assert {:asking, request} = Machines.answer(code, LoopyardRunner.MachineKey.pin(key))
+    track_request(request)
     # Asking is not being in: no machine, and its key opens nothing.
     refute Enum.find(Machines.list(), &(&1.machine.name == name))
     refute Machines.by_key(LoopyardRunner.MachineKey.pin(key))
@@ -2167,8 +2189,7 @@ defmodule LoopyardWeb.PagesTest do
     assert card =~ "Not mine"
 
     # Allow, once the card has been there a moment.
-    Process.sleep(120)
-    view |> element("#asking-0-allow") |> render_click()
+    allow_machine(view, request.id)
     machine = Enum.find(Machines.list(), &(&1.machine.name == name)).machine
     on_exit(fn -> Machines.remove(machine.id) end)
     assert machine.key == LoopyardRunner.MachineKey.pin(key)
@@ -2323,6 +2344,17 @@ defmodule LoopyardWeb.PagesTest do
     assert row.() =~ "allow Terminal under System Settings"
     # It is about the Mac's own screen only, and says what works without it.
     assert row.() =~ "headless browser"
+
+    # A detached screen probe may only be able to identify itself.
+    Machines.attach(
+      machine.id,
+      self(),
+      %{facts | "screen_capture_app" => "osascript"},
+      [],
+      :direct
+    )
+
+    refute row.() =~ "Screen Recording"
   end
 
   # An agent whose record already holds `n` messages, opened.

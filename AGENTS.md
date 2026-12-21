@@ -1,6 +1,6 @@
 # Working on Loopyard
 
-Loopyard runs Claude Code agents on your machines and accounts, from one page.
+Loopyard runs Claude Code and OpenAI Codex agents on your machines and accounts.
 This repository is the server (Phoenix LiveView) and the runner (`runner/`).
 The native app is a Hyperkit shell around these pages
 (`~/Projects/loopyard/apps-split`); Hyperkit itself is
@@ -54,6 +54,7 @@ it signs itself in again at any address that presents this server's key.
 |---|---|
 | `ui-build`, `ui-rhythm` | any markup or Tailwind |
 | `loopyard-chat-page` | the agent page: conversation, box, turn bar, pictures, Scroll/Composer hooks |
+| `loopyard-provider` | inference providers, CLI adapters, capabilities, credentials, handoffs and parity checks. See [prompts](.claude/skills/loopyard-provider/references/prompts.md) |
 | `loopyard-verify` | saying a page change works; diagnosing what an agent's screens showed |
 | `flow-walk` | a getting-in flow: setup, sign-in, Add a device, invitations, joining a machine |
 | `loopyard-ship` | deploying :4040, the demo server, a Hyperkit release, a TestFlight build |

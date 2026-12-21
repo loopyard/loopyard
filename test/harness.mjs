@@ -31,13 +31,14 @@ const viewer = async (cookie, touch, width) => {
   context.setDefaultTimeout(18000)
   return context
 }
-const open = async (context, path = "") => {
+const open = (context, path = "") => openPage(context, "/agents/" + id + path)
+const openPage = async (context, path) => {
   const page = await context.newPage()
   page.on("pageerror", e => errors.push(e.message))
   page.on("response", r => { if (r.status() >= 500) errors.push(r.status()) })
-  const response = await page.goto(url + path, {waitUntil: "commit", timeout: 60000})
+  const response = await page.goto(site + path, {waitUntil: "commit", timeout: 60000})
   assert.equal(response.status(), 200)
-  assert.equal(new URL(page.url()).pathname, "/agents/" + id + path)
+  assert.equal(new URL(page.url()).pathname, path)
   await page.waitForSelector(".phx-connected")
   return page
 }
@@ -163,6 +164,58 @@ try {
   }
   await settings.locator("#session-diagnostics").scrollIntoViewIfNeeded()
   await shot(settings, "settings")
+
+  // The account picker and Inference must use the same registrations as chat.
+  // Avoid a new connection to either provider just to browse these pages.
+  for (const [path, name] of [["/inference", "inference"], ["/accounts/new", "providers"]]) {
+    const page = await openPage(first, path)
+    for (const [kind, maker, cli] of [["claude", "Anthropic", "Claude"], ["codex", "OpenAI", "Codex"]]) {
+      const heading = page.locator(name === "inference" ? '[data-provider="' + maker + '"] h3' : "#provider-" + kind)
+      await heading.filter({hasText: maker}).filter({hasText: cli}).waitFor()
+      await heading.locator("img").evaluate(async img => {
+        await img.decode()
+        if (!img.naturalWidth || !img.naturalHeight) throw new Error("Provider icon did not load")
+      })
+    }
+    await guard(page, 390)
+    await shot(page, name)
+    await guard(page, 1440)
+    await page.close()
+  }
+  const create = await openPage(second, "/agents/new")
+  const radios = '#new-agent input[name="agent[model]"]'
+  for (const [account, model, absent] of [[claude, "opus", "gpt-"], [codex, "gpt-6.3-astra", "opus"]]) {
+    const radio = create.locator('input[name="agent[account_id]"][value="' + account + '"]')
+    await create.locator("label").filter({has: radio}).click()
+    await create.locator(radios + '[value="' + model + '"]:checked').waitFor({state: "attached"})
+    assert.equal(await create.locator(radios + '[value^="' + absent + '"]').count(), 0)
+    await guard(create, 402)
+    await guard(create, 1440)
+  }
+  const selected = create.locator(radios + ":checked")
+  const account = create.locator('input[name="agent[account_id]"]:checked')
+  assert((await selected.boundingBox()).y > (await account.boundingBox()).y, "Account must precede its models")
+  await guard(create, 402)
+  await selected.evaluate(el => el.closest("label").scrollIntoView({block: "center"}))
+  await shot(create, "new-agent")
+  await create.close()
+
+  // Codex's permission can carry just a reference to an earlier tool call.
+  // Both viewers must see the actual request before allowing it once.
+  await desktop.locator("#composer textarea").fill("check MCP permission")
+  await desktop.locator("#composer [aria-label=Send]").click()
+  for (const page of [phone, desktop]) {
+    const conversation = page.locator("#conversation")
+    await conversation.getByText("wants to use loopyard: confirm", {exact: false}).first().waitFor()
+    await conversation.getByText("Synthetic receipt check", {exact: false}).first().waitFor()
+    assert.equal(await conversation.getByText("wants to use Bash", {exact: false}).count(), 0)
+  }
+  await guard(phone, 402)
+  await shot(phone, "permission")
+  await desktop.locator("#conversation [phx-value-answer=allow]").click()
+  await displayed(phone, "Permitted once")
+  await ready(desktop)
+  assert.equal(await phone.locator("#conversation [phx-value-answer=allow]").count(), 0)
 
   await desktop.locator("#composer textarea").fill("save marigold")
   await desktop.locator("#composer [aria-label=Send]").click()

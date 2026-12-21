@@ -937,8 +937,7 @@ defmodule LoopyardWeb.Chat do
   # With somewhere to go, a row is a way out to a window of its own, to watch
   # it work: the app opens a window on a Mac, a sheet on a phone or an iPad
   # (`data-shell="window"`); a browser a tab (`target`), as a web page opens
-  # anything meant to stand beside it. Every such row ends in the same
-  # sign, grey at rest and lit under the pointer.
+  # anything meant to stand beside it. The whole row is the link.
   defp step_row(assigns) do
     ~H"""
     <a

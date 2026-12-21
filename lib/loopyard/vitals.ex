@@ -173,7 +173,7 @@ defmodule Loopyard.Vitals do
 
   defp machine_figures(id, report, now, since, before, agents) do
     cpus = int(report["cpus"])
-    cpu = num(report["cpu"])
+    cpu = cpu_sample(report["cpu"], cpus)
     total = int(report["mem_total_kb"])
     used = int(report["mem_used_kb"])
 
@@ -226,7 +226,7 @@ defmodule Loopyard.Vitals do
         row["exited"] == false,
         agent_id <- [agent_id(proc)],
         into: %{} do
-      cpu = num(row["tree_cpu"])
+      cpu = cpu_sample(row["tree_cpu"], report["cpus"])
       rss = int(row["tree_rss_kb"]) || int(row["rss_kb"])
 
       history =
@@ -263,6 +263,11 @@ defmodule Loopyard.Vitals do
 
   defp int(n) when is_integer(n), do: n
   defp int(_), do: nil
-  defp num(n) when is_number(n), do: n / 1
-  defp num(_), do: nil
+  # Older runners can report a lifetime total after a missed process
+  # sample. Leave a gap in the graph and use load for headroom.
+  defp cpu_sample(n, cpus) when is_number(n) and n >= 0 do
+    if not is_integer(cpus) or cpus <= 0 or n <= 100 * cpus, do: n / 1
+  end
+
+  defp cpu_sample(_, _), do: nil
 end

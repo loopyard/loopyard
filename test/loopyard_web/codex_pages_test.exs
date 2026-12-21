@@ -31,6 +31,8 @@ defmodule LoopyardWeb.CodexPagesTest do
     # The steps, each named for where it happens.
     assert html =~ "Open OpenAI&#39;s sign-in page"
     assert html =~ "Enter this code there"
+    assert html =~ "Settings → Security"
+    assert html =~ "workspace admin"
 
     assert codex |> form("#codex-key", %{key: "not a key"}) |> render_submit() =~
              "not an OpenAI API key"
@@ -63,6 +65,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     {:ok, again, html} = live(conn, ~p"/accounts/#{account.id}/codex")
     assert html =~ "Sign in to #{account.name} again"
     assert html =~ "Enter this code there"
+    assert html =~ "Settings → Security"
     refute has_element?(again, "#codex-key")
   end
 
@@ -494,7 +497,17 @@ defmodule LoopyardWeb.CodexPagesTest do
              Enum.map(items(id, :user), & &1.text)
 
     assert Enum.all?(items(id, :user), &(not &1.waiting))
-    assert ["Working on the first prompt", "Direction changed", "Fallback delivered"] == said(id)
+
+    assert [
+             "Working on the first prompt",
+             "I’ll keep the tests.",
+             "Direction changed",
+             "Fallback delivered"
+           ] == said(id)
+
+    {:ok, reloaded, _} = live(conn, ~p"/agents/#{id}")
+    assert render(reloaded) =~ "I’ll keep the tests."
+    refute render(reloaded) =~ "tests.Direction changed"
 
     assert [%{"of" => [_]}, %{"of" => [_]}] =
              Enum.filter(Loopyard.Agents.Log.read(id), &(&1["k"] == "sent"))
@@ -787,6 +800,25 @@ defmodule LoopyardWeb.CodexPagesTest do
 
     assert_push_event(chat, "command_refused", %{})
     assert Enum.count(items(id, :user), &(&1.text == "/status")) == 1
+  end
+
+  test "a Codex tool approval shows the actual MCP request and only grants one use", ctx do
+    id = live_session(ctx)
+    {:ok, chat, _} = live(ctx.conn, "/agents/#{id}")
+    :ok = Agents.send_message(id, "check MCP permission")
+    eventually(fn -> items(id, :permission) != [] end)
+    assert [%{status: :open, tool: "loopyard: confirm", request_id: rid}] = items(id, :permission)
+    # The log can lead the LiveView patch. Wait for this request's card
+    # and exercise the same one-time decision as the person in chat.
+    allow = ~s(#items button[phx-value-answer=allow][phx-value-id="#{rid}"])
+    eventually(fn -> has_element?(chat, allow) end, "Codex permission in the chat")
+    assert has_element?(chat, "#items", "wants to use loopyard: confirm")
+    assert has_element?(chat, "#items", "Synthetic receipt check")
+    refute has_element?(chat, "#items", "wants to use Bash")
+    chat |> element(allow) |> render_click()
+    eventually(fn -> "Permitted once" in said(id) and phase(id) == :ready end)
+    eventually(fn -> not has_element?(chat, allow) end, "removal of the answered request")
+    assert {:error, _} = Agents.answer(id, rid, :allow)
   end
 
   test "read-only asks for permission and a pending approval blocks mode changes", ctx do

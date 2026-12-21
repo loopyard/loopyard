@@ -251,38 +251,23 @@ defmodule LoopyardWeb.UI.Words do
   def agents(1), do: "1 agent"
   def agents(n), do: "#{n} agents"
 
-  @doc """
-  A model by its name, as a person says it: `claude-sonnet-5-5` and
-  `claude-fable-5-2[1m]` are `Sonnet 5.5` and `Fable 5.2`, `opus` is `Opus`;
-  OpenAI's `gpt-6.3-astra` is `GPT-6.3 Astra`. Anything else is left as it
-  is; nil when there is none to name.
-  """
-  def model_name(model) when model in [nil, ""], do: nil
+  @doc "The agents a person can connect through the provider chooser."
+  def provider_names do
+    case Enum.map(Loopyard.Inference.Providers.interactive(), & &1.name) do
+      [] ->
+        "an agent"
 
-  def model_name("gpt-" <> rest) do
-    [version | words] = String.split(rest, "-")
-    Enum.join(["GPT-" <> version | Enum.map(words, &String.capitalize/1)], " ")
-  end
+      [name] ->
+        name
 
-  def model_name(model) do
-    parts =
-      model
-      |> String.replace_prefix("claude-", "")
-      |> String.replace(~r/\[.*\]\z/, "")
-      |> String.replace(~r/-\d{8}\z/, "")
-      |> String.split("-")
-
-    case Enum.split_with(parts, &(not (&1 =~ ~r/\A\d+\z/))) do
-      {[family], []} when family in ~w(opus sonnet haiku fable) ->
-        String.capitalize(family)
-
-      {[family], version} when family in ~w(opus sonnet haiku fable) ->
-        String.capitalize(family) <> " " <> Enum.join(version, ".")
-
-      _ ->
-        model
+      names ->
+        {rest, [last]} = Enum.split(names, -1)
+        Enum.join(rest, ", ") <> " or " <> last
     end
   end
+
+  @doc "The human label for a recorded model ID, or its original text when unrecognized."
+  defdelegate model_name(model), to: Loopyard.Inference.Catalog, as: :name
 
   @doc "How an account stands, from its Fleet row's state: the word and its tone."
   def account_state(:out), do: {"At its limit", :warn}

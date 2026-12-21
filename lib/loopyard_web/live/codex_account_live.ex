@@ -182,7 +182,11 @@ defmodule LoopyardWeb.CodexAccountLive do
                 </.button>
               </form>
             </.step>
-            <.step n={2} label="Enter this code there" hint="It works once, for fifteen minutes.">
+            <.step
+              n={2}
+              label="Enter this code there"
+              hint="It works once, for fifteen minutes. If device code login is off, enable it in ChatGPT under Settings → Security or ask your workspace admin."
+            >
               <.code
                 :if={@new? and @sign_in.phase == :awaiting}
                 id="codex-code"

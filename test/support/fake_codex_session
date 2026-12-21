@@ -35,6 +35,12 @@ while IFS= read -r line; do
           update '{"sessionUpdate":"tool_call","toolCallId":"review","kind":"execute","title":"loopyard: confirm","status":"in_progress"}'
           update '{"sessionUpdate":"tool_call_update","toolCallId":"review","status":"failed"}'
           chunk "The request was declined." ;;
+        *'check MCP permission'*)
+          update '{"sessionUpdate":"tool_call","toolCallId":"mcp-call","kind":"execute","status":"in_progress","title":"loopyard: confirm","_meta":{"is_mcp_tool_call":true},"rawInput":{"server":"loopyard","tool":"confirm","arguments":{"what":"Synthetic receipt check","routine":false}}}'
+          echo '{"jsonrpc":"2.0","id":201,"method":"session/request_permission","params":{"sessionId":"session","_meta":{"is_mcp_tool_approval":true},"toolCall":{"toolCallId":"mcp-call","kind":"execute","status":"pending"},"options":[{"kind":"allow_always","optionId":"forever"},{"kind":"allow_once","optionId":"once"},{"kind":"reject_once","optionId":"no"}]}}'
+          read -r answer || exit 1
+          update '{"sessionUpdate":"tool_call_update","toolCallId":"mcp-call","status":"completed"}'
+          case "$answer" in *'"optionId":"once"'*) chunk "Permitted once" ;; *'"optionId":"no"'*) chunk "Declined" ;; *) chunk "Unexpected choice" ;; esac ;;
         *'supervised command'*)
           if [ "$supervised" = yes ]; then
             echo '{"jsonrpc":"2.0","id":200,"method":"session/request_permission","params":{"sessionId":"session","toolCall":{"toolCallId":"shell","kind":"execute","title":"Build","rawInput":{"command":"make"}},"options":[{"kind":"allow_once","optionId":"yes"},{"kind":"reject_once","optionId":"no"}]}}'

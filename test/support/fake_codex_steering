@@ -6,7 +6,7 @@ read -r session || exit 1
 echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"steering"}}'
 read -r prompt || exit 1
 chunk() {
-  printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"steering","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"%s"}}}}\n' "$1"
+  printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"steering","update":{"sessionUpdate":"agent_message_chunk","messageId":"%s","content":{"type":"text","text":"%s"}}}}\n' "${2:-message}" "$1"
 }
 chunk 'Working on the first prompt'
 read -r first || exit 2
@@ -18,7 +18,8 @@ case "$burst" in *'_session/steering'*) ;; *) exit 2 ;; esac
 case "$burst" in *'Keep the tests'*) ;; *) exit 2 ;; esac
 echo '{"jsonrpc":"2.0","id":4,"result":{"outcome":"injected"}}'
 echo '{"jsonrpc":"2.0","id":5,"result":{"outcome":"injected"}}'
-chunk 'Direction changed'
+chunk 'I’ll keep the tests.' progress
+chunk 'Direction changed' answer
 read -r second || exit 3
 case "$second" in *'_session/steering'*) ;; *) exit 3 ;; esac
 # The turn ended while the last steer was in transit.

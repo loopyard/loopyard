@@ -67,25 +67,13 @@ defmodule LoopyardWeb.Models do
     do: Loopyard.Inference.Session.available_models(view.session.provider, view.models)
 
   def model_choices(models, current) do
-    listed = for m <- models, m.value != "default", do: {listed_name(m), m.value}
+    listed =
+      for m <- models, m.value != "default", do: {Loopyard.Inference.Catalog.title(m), m.value}
 
     if current in [nil, "", "default"] or Enum.any?(listed, &(elem(&1, 1) == current)),
       do: listed,
       else: listed ++ [{model_name(current), current}]
   end
-
-  # "Opus 5.5": what the name resolves to, else the start of Claude's own
-  # line about it, else what Claude calls it.
-  defp listed_name(%{resolved: resolved}) when is_binary(resolved), do: model_name(resolved)
-
-  defp listed_name(%{description: line} = model) when is_binary(line),
-    do:
-      line
-      |> String.split(" · ", parts: 2)
-      |> hd()
-      |> then(&if(&1 == "", do: model.name, else: &1))
-
-  defp listed_name(model), do: model.name
 
   @doc """
   A model at a limit of its own on the agent's account, said for a picker:

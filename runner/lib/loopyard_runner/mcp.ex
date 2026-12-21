@@ -340,7 +340,7 @@ defmodule LoopyardRunner.MCP do
         {"health", _} ->
           with(
             {:ok, text} <- ask.({:propose, %{"kind" => "health"}}),
-            do: {:ok, text <> footprint()}
+            do: {:ok, text <> LoopyardRunner.MCP.Footprint.read()}
           )
 
         {"list_agents", _} ->
@@ -409,49 +409,6 @@ defmodule LoopyardRunner.MCP do
 
   defp text(value, max) when is_binary(value), do: String.slice(value, 0, max)
   defp text(_value, _max), do: nil
-
-  # This folder on disk, and what in it is largest: what an agent can clear
-  # of its own. Measured here, on its machine; given up after ten seconds.
-  defp footprint do
-    task =
-      Task.async(fn ->
-        System.cmd("du", ["-k", "-d", "1", "."], stderr_to_stdout: false)
-      end)
-
-    case Task.yield(task, 10_000) || Task.shutdown(task, :brutal_kill) do
-      {:ok, {out, _}} ->
-        sizes =
-          for line <- String.split(out, "\n", trim: true),
-              [kb, path] <- [String.split(line, "\t", parts: 2)],
-              {kb, ""} <- [Integer.parse(kb)],
-              do: {path, kb}
-
-        {whole, parts} = Enum.split_with(sizes, fn {path, _} -> path == "." end)
-
-        case whole do
-          [{_, kb}] ->
-            largest =
-              parts
-              |> Enum.sort_by(&(-elem(&1, 1)))
-              |> Enum.take(3)
-              |> Enum.filter(fn {_, k} -> k >= 1_048_576 end)
-              |> Enum.map_join(", ", fn {p, k} -> "#{String.trim_leading(p, "./")} #{size(k)}" end)
-
-            "\nThis folder: #{size(kb)}" <> if(largest != "", do: " (#{largest}).", else: ".")
-
-          _ ->
-            ""
-        end
-
-      _ ->
-        "\nThis folder: too large to measure quickly."
-    end
-  rescue
-    _ -> ""
-  end
-
-  defp size(kb) when kb >= 1_048_576, do: "#{Float.round(kb / 1_048_576, 1)} GB"
-  defp size(kb), do: "#{round(kb / 1024)} MB"
 
   defp port_error, do: {:error, "port must be a whole number from 1 to 65535."}
 

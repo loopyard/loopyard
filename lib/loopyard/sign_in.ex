@@ -17,6 +17,8 @@ defmodule Loopyard.SignIn do
   require Logger
 
   alias Loopyard.Accounts
+  alias Loopyard.Inference.SignInCLI
+  alias LoopyardRunner.Tools
 
   @topic "sign_in"
   @prefix "sk-ant-oat01-"
@@ -57,7 +59,8 @@ defmodule Loopyard.SignIn do
     url: nil,
     error: nil,
     port: nil,
-    os_pid: nil,
+    home: nil,
+    installer: nil,
     buffer: "",
     timer: nil
   }
@@ -105,12 +108,21 @@ defmodule Loopyard.SignIn do
   defp begin_sign_in(target, state) do
     stop(state)
 
-    with {:ok, port} <- open() do
-      os_pid = port |> Port.info(:os_pid) |> elem(1)
-      state = %{@idle | phase: :starting, target: target, port: port, os_pid: os_pid}
-      {:reply, :ok, state |> timer(@start_ms) |> tell()}
-    else
-      {:error, text} -> {:reply, {:error, text}, tell(%{@idle | phase: :failed, error: text})}
+    case Application.get_env(:loopyard, :sign_in_command) || Tools.find("claude") do
+      nil ->
+        state = %{
+          @idle
+          | phase: :installing,
+            target: target,
+            installer: SignInCLI.install("claude")
+        }
+
+        {:reply, :ok, state |> timer(300_000) |> tell()}
+
+      command ->
+        state = start_command(target, command)
+        reply = if state.phase == :failed, do: {:error, state.error}, else: :ok
+        {:reply, reply, state}
     end
   end
 
@@ -154,51 +166,50 @@ defmodule Loopyard.SignIn do
       # The command is a full-screen program reading keys. A long code
       # arrives as a paste, and an Enter inside the paste is part of it: Enter
       # (a carriage return) is pressed apart, a moment later.
-      Logger.info("sign-in: typed a code of #{byte_size(code)} characters")
       Port.command(state.port, code)
-      Process.send_after(self(), :enter, 700)
-
-      {:reply, :ok,
-       %{state | phase: :exchanging, buffer: "", error: nil} |> timer(@exchange_ms) |> tell()}
+      state = timer(%{state | phase: :exchanging, buffer: "", error: nil}, @exchange_ms)
+      Process.send_after(self(), {:enter, state.timer}, 700)
+      {:reply, :ok, tell(state)}
     else
       {:reply, {:error, "That does not look like the code Claude shows."}, state}
     end
   end
 
   @impl true
-  def handle_info({port, {:data, data}}, %{port: port} = state) do
-    # Everything Claude Code prints while signing in, secrets blanked, so a
-    # sign-in that goes wrong can be followed.
-    case data |> clean() |> blank() |> String.trim() do
-      "" -> :ok
-      text -> Logger.info("sign-in #{state.phase}: " <> String.slice(text, 0, 600))
-    end
+  def handle_info({:installed, pid, {:ok, path}}, %{installer: pid} = state) when is_pid(pid) do
+    Process.cancel_timer(state.timer)
+    {:noreply, start_command(state.target, path)}
+  end
 
+  def handle_info({:installed, pid, {:error, _}}, %{installer: pid} = state) when is_pid(pid),
+    do: {:noreply, fail(state, "Claude Code could not be installed here. Try again.")}
+
+  def handle_info({:EXIT, pid, _}, %{installer: pid} = state) when is_pid(pid),
+    do: {:noreply, fail(state, "Claude Code's installer stopped. Try again.")}
+
+  def handle_info({port, {:data, data}}, %{port: port} = state) when is_port(port) do
     buffer = state.buffer <> data
     buffer = binary_part(buffer, max(byte_size(buffer) - @keep, 0), min(byte_size(buffer), @keep))
     {:noreply, read(%{state | buffer: buffer})}
   end
 
-  def handle_info({port, {:exit_status, _status}}, %{port: port} = state) do
-    if state.phase in [:done, :failed],
-      do: {:noreply, %{state | port: nil, os_pid: nil}},
-      else:
-        {:noreply,
-         fail(
-           %{state | port: nil, os_pid: nil},
-           "Claude's sign-in stopped before it finished. Start it again."
-         )}
+  def handle_info({port, {:exit_status, _status}}, %{port: port} = state) when is_port(port) do
+    {:noreply,
+     fail(%{state | port: nil}, "Claude's sign-in stopped before it finished. Start it again.")}
   end
 
-  def handle_info(:late, %{phase: :starting} = state),
+  def handle_info({:timeout, ref, :late}, %{phase: :installing, timer: ref} = state),
+    do: {:noreply, fail(state, "Claude Code took too long to install. Try again.")}
+
+  def handle_info({:timeout, ref, :late}, %{phase: :starting, timer: ref} = state),
     do:
       {:noreply,
        fail(state, "Claude Code did not show a sign-in address. Is it installed on this machine?")}
 
-  def handle_info(:late, %{phase: :awaiting_code} = state),
+  def handle_info({:timeout, ref, :late}, %{phase: :awaiting_code, timer: ref} = state),
     do: {:noreply, fail(state, "The sign-in waited ten minutes for its code and was put away.")}
 
-  def handle_info(:late, %{phase: :exchanging} = state),
+  def handle_info({:timeout, ref, :late}, %{phase: :exchanging, timer: ref} = state),
     do:
       {:noreply,
        fail(
@@ -206,7 +217,8 @@ defmodule Loopyard.SignIn do
          "Claude did not accept that code. It may be from an earlier try. Sign in again for a new one."
        )}
 
-  def handle_info(:enter, %{phase: :exchanging, port: port} = state) when not is_nil(port) do
+  def handle_info({:enter, ref}, %{phase: :exchanging, port: port, timer: ref} = state)
+      when is_port(port) do
     Port.command(port, "\r")
     {:noreply, state}
   end
@@ -218,7 +230,7 @@ defmodule Loopyard.SignIn do
 
   # The command's output may hold the token.
   @impl true
-  def format_status(status), do: Map.update(status, :state, nil, &%{&1 | buffer: "[left out]"})
+  def format_status(status), do: SignInCLI.redact(status)
 
   # --- reading what the command prints ---
 
@@ -295,21 +307,8 @@ defmodule Loopyard.SignIn do
     end
   end
 
-  defp blank(text) do
-    text
-    |> String.replace(~r/sk-ant-[A-Za-z0-9_-]+/, "sk-ant-…")
-    |> String.replace(~r/[A-Za-z0-9_-]{20,}#[A-Za-z0-9_-]+/, "…#…")
-    |> String.replace(~r/(authorize\?)[^\s]+/, "\\1…")
-    |> String.replace(~r/[✻✶✳✢·✽*]\s*/u, "")
-    |> String.replace(~r/\n\s*\n+/, "\n")
-  end
-
   defp fail(state, text) do
-    # What the command last said, for finding out why: tokens, codes and
-    # addresses with secrets in them blanked out.
-    said = state.buffer |> clean() |> blank() |> String.slice(-1500, 1500)
-
-    Logger.warning("sign-in failed in #{state.phase}: #{text}\n--- Claude Code said:\n#{said}")
+    Logger.warning("Claude sign-in failed in #{state.phase}")
     tell(%{stop(state, false) | phase: :failed, error: text})
   end
 
@@ -339,42 +338,28 @@ defmodule Loopyard.SignIn do
   # Wide, so the address and the token are each on one line. BROWSER is a
   # program that does nothing: the owner may be on another device, and a
   # browser opening on this machine would help nobody.
-  defp open do
-    {exe, args} =
-      case Application.get_env(:loopyard, :sign_in_command) do
-        [exe | args] -> {exe, args}
-        nil -> command("stty cols 2000 rows 50; exec claude setup-token")
+  defp start_command(target, command) do
+    state = %{@idle | target: target}
+
+    {exe, args, env} =
+      case command do
+        [exe | args] ->
+          {exe, args, %{}}
+
+        path ->
+          {exe, args} =
+            command(~S(stty cols 2000 rows 50; exec "$LOOPYARD_SIGN_IN_CLI" setup-token))
+
+          {exe, args, %{"LOOPYARD_SIGN_IN_CLI" => path, "DISABLE_AUTOUPDATER" => "1"}}
       end
 
-    if exe && File.exists?(exe) do
-      home = System.user_home() || "/"
-
-      path =
-        Enum.join(
-          [
-            Path.join(home, ".local/bin"),
-            "/opt/homebrew/bin",
-            "/usr/local/bin",
-            System.get_env("PATH") || ""
-          ],
-          ":"
-        )
-
-      quiet = System.find_executable("true") || "/usr/bin/true"
-
-      {:ok,
-       Port.open({:spawn_executable, exe}, [
-         :binary,
-         :exit_status,
-         :stderr_to_stdout,
-         args: args,
-         env: [{~c"BROWSER", String.to_charlist(quiet)}, {~c"PATH", String.to_charlist(path)}]
-       ])}
+    with true <- is_binary(exe) and File.exists?(exe),
+         {:ok, port, home} <- SignInCLI.open(exe, args, "CLAUDE_CONFIG_DIR", env) do
+      %{state | phase: :starting, port: port, home: home} |> timer(@start_ms) |> tell()
     else
-      {:error, "This machine has no `script` program to run Claude's sign-in with."}
+      false -> fail(state, "This machine has no `script` program to run Claude's sign-in with.")
+      :error -> fail(state, "Claude's sign-in could not be started on this machine.")
     end
-  rescue
-    _ -> {:error, "Claude's sign-in could not be started on this machine."}
   end
 
   # `script` gives the command a terminal; its arguments differ by system.
@@ -388,29 +373,13 @@ defmodule Loopyard.SignIn do
   end
 
   defp stop(state, reset \\ true) do
-    if state.timer, do: Process.cancel_timer(state.timer)
-
-    if state.port do
-      try do
-        Port.close(state.port)
-      rescue
-        _ -> :ok
-      end
-    end
-
-    # Closing the port leaves the command running; end it and what it started.
-    if state.os_pid do
-      pid = Integer.to_string(state.os_pid)
-      System.cmd("pkill", ["-P", pid], stderr_to_stdout: true)
-      System.cmd("kill", [pid], stderr_to_stdout: true)
-    end
-
-    if reset, do: @idle, else: %{state | port: nil, os_pid: nil, buffer: "", timer: nil}
+    SignInCLI.stop(state)
+    if reset, do: @idle, else: %{@idle | target: state.target}
   end
 
   defp timer(state, ms) do
     if state.timer, do: Process.cancel_timer(state.timer)
-    %{state | timer: Process.send_after(self(), :late, ms)}
+    %{state | timer: :erlang.start_timer(ms, self(), :late)}
   end
 
   defp tell(state) do

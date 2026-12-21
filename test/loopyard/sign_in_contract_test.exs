@@ -43,6 +43,14 @@ defmodule Loopyard.SignInContractTest do
     assert state.phase == :awaiting_code, inspect(Map.take(state, [:phase, :error]))
     assert state.url =~ ~r{^https://claude\.(ai|com)/oauth/authorize\?}
 
+    # A short paste leaves the same sign-in available for another try.
+    assert :ok = SignIn.code("short")
+    retry = wait(&(&1.phase in [:awaiting_code, :failed]), 30_000)
+    assert retry.phase == :awaiting_code
+    assert retry.error =~ "whole code"
+    same_url = retry.url == state.url
+    assert same_url
+
     # As long as a real one: a long code arrives as a paste, and Enter must
     # come apart from it to be pressed.
     assert :ok =

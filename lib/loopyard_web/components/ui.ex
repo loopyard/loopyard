@@ -632,14 +632,18 @@ defmodule LoopyardWeb.UI do
     ~H"""
     <div id="sign-in" class="space-y-mid">
       <div
-        :if={@state.phase in [:starting, :exchanging]}
+        :if={@state.phase in [:installing, :starting, :exchanging]}
         class={["flex items-center gap-mid rounded-xl p-mid text-body", surface_class()]}
       >
         <span
           class="size-4 flex-none animate-spin rounded-full border-2 border-current border-t-transparent opacity-60"
           aria-hidden="true"
         ></span>
-        {if @state.phase == :starting, do: "Opening Claude sign-in…", else: "Checking with Claude…"}
+        {case @state.phase do
+          :installing -> "Installing Claude Code…"
+          :starting -> "Opening Claude sign-in…"
+          :exchanging -> "Checking with Claude…"
+        end}
       </div>
 
       <div :if={@state.phase == :awaiting_code} class="space-y-mid">
@@ -686,7 +690,10 @@ defmodule LoopyardWeb.UI do
         {@state.error}
       </div>
 
-      <div :if={@state.phase in [:starting, :awaiting_code, :exchanging]} class="text-center">
+      <div
+        :if={@state.phase in [:installing, :starting, :awaiting_code, :exchanging]}
+        class="text-center"
+      >
         <.button kind={:quiet} phx-click="sign_in_cancel">Cancel</.button>
       </div>
     </div>
@@ -785,15 +792,15 @@ defmodule LoopyardWeb.UI do
     ]
 
   @doc """
-  The sign at the end of anything that opens in a window of its own: grey
-  at rest, lit while its row is pointed at (`group`).
+  The sign for opening a window. Transcript links (`data-popout`) reveal
+  it on hover or keyboard focus when the pointer can hover.
   """
   def popout_sign(assigns) do
     ~H"""
     <.line_icon
       name={:window}
       class={[
-        "h-4 w-4 transition-colors group-hover:text-brand-iris group-focus-visible:text-brand-iris dark:group-hover:text-brand-iris-bright dark:group-focus-visible:text-brand-iris-bright",
+        "popout-sign h-4 w-4 transition-colors group-hover:text-brand-iris group-focus-visible:text-brand-iris dark:group-hover:text-brand-iris-bright dark:group-focus-visible:text-brand-iris-bright",
         faint_class()
       ]}
       weight="2"

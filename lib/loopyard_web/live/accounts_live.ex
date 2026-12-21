@@ -80,7 +80,7 @@ defmodule LoopyardWeb.AccountsLive do
               data-shell="push"
               chevron
             >
-              <:icon><.provider_mark maker={provider.maker} /></:icon>
+              <:icon><.provider_mark icon={provider[:icon]} /></:icon>
               <span class="min-w-0 grow">
                 <span class="block font-semibold">{provider.name}</span>
                 <span class={["block text-meta", quiet_class()]}>

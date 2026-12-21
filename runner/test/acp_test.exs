@@ -18,6 +18,29 @@ defmodule LoopyardRunner.AcpTest do
     |> Enum.map(& &1["msg"])
   end
 
+  test "recorded Codex messages stay separate even without the intervening commands" do
+    chunks =
+      for %{"params" => %{"update" => %{"sessionUpdate" => "agent_message_chunk"} = u}} <-
+            recorded(),
+          do: u
+
+    {frames, t} =
+      Enum.map_reduce(chunks, %Translate{session: "check"}, fn u, t ->
+        {t, frames} = Translate.stream_update(t, u)
+        {frames, t}
+      end)
+
+    messages =
+      for {:loopyard, %{"type" => "assistant", "message" => m}} <-
+            List.flatten(frames) ++ Translate.finish_stream(t),
+          do: {m["id"], hd(m["content"])["text"]}
+
+    assert [{a, "I’ll run those steps in order and verify the title."}, {b, "Ran " <> _}] =
+             messages
+
+    refute a == b
+  end
+
   # Start, let the agent answer `initialize` and `session/new`, and have the
   # person say something: as the runner sees it.
   defp started(opts \\ %{}) do
@@ -553,6 +576,91 @@ defmodule LoopyardRunner.AcpTest do
              "id" => 7,
              "result" => %{"outcome" => %{"outcome" => "selected", "optionId" => "no"}}
            }
+  end
+
+  test "a one-time permission never silently becomes a session or permanent grant" do
+    {t, _, session, _} = started()
+    {t, _} = Translate.from_agent(t, session)
+    once = %{"kind" => "allow_once", "optionId" => "this"}
+    always = %{"kind" => "allow_always", "optionId" => "all"}
+    never = %{"kind" => "reject_always", "optionId" => "never"}
+
+    ask = fn options ->
+      Translate.from_agent(t, %{
+        "id" => 15,
+        "method" => "session/request_permission",
+        "params" => %{
+          "sessionId" => t.session,
+          "options" => options,
+          "toolCall" => %{"toolCallId" => "exec-3", "kind" => "execute", "title" => "make"}
+        }
+      })
+    end
+
+    for choices <- [[], nil, [always, never], [once, %{always | "optionId" => "this"}]] do
+      assert {^t,
+              [{:agent, %{"id" => 15, "result" => %{"outcome" => %{"outcome" => "cancelled"}}}}]} =
+               ask.(choices)
+    end
+
+    {waiting, [{:loopyard, %{"request_id" => rid}}]} = ask.([always, never, once])
+
+    for {behavior, expected} <- [
+          {"allow", %{"outcome" => "selected", "optionId" => "this"}},
+          {"deny", %{"outcome" => "cancelled"}}
+        ] do
+      reply = %{
+        "type" => "control_response",
+        "response" => %{"request_id" => rid, "response" => %{"behavior" => behavior}}
+      }
+
+      assert {^t, [{:agent, %{"id" => 15, "result" => %{"outcome" => ^expected}}}]} =
+               Translate.from_loopyard(waiting, reply)
+    end
+  end
+
+  test "MCP approvals use the correlated server, tool and arguments, even for execute steps" do
+    call = %{
+      "sessionUpdate" => "tool_call",
+      "toolCallId" => "mcp-1",
+      "kind" => "execute",
+      "title" => "loopyard: confirm",
+      "_meta" => %{"is_mcp_tool_call" => true},
+      "rawInput" => %{
+        "server" => "loopyard",
+        "tool" => "confirm",
+        "arguments" => %{"what" => "Receipt", "command" => "test"}
+      }
+    }
+
+    {t, _} = Translate.stream_update(%Translate{session: "s"}, call)
+
+    {_, [{:loopyard, %{"request" => request}}]} =
+      Translate.from_agent(t, %{
+        "id" => 5,
+        "method" => "session/request_permission",
+        "params" => %{
+          "sessionId" => "s",
+          "_meta" => %{"is_mcp_tool_approval" => true},
+          "toolCall" => %{"toolCallId" => "mcp-1", "kind" => "execute", "status" => "pending"},
+          "options" => [%{"kind" => "allow_once", "optionId" => "ok"}]
+        }
+      })
+
+    assert request["tool_name"] == "loopyard: confirm"
+    assert request["input"] == %{"arguments" => %{"what" => "Receipt", "command" => "test"}}
+    assert request["description"] == nil
+
+    ordinary = Map.delete(call, "_meta")
+    assert Acp.Permission.request(ordinary, nil)["tool_name"] == "Bash"
+
+    standalone = %{
+      "kind" => "execute",
+      "rawInput" => %{"serverName" => "inventory", "description" => "Check stock"}
+    }
+
+    assert %{"tool_name" => "inventory", "input" => %{"description" => "Check stock"}} =
+             Acp.Permission.request(standalone, %{"is_mcp_tool_approval" => true})
   end
 
   test "requests for files or terminals are refused, so the agent does not wait" do

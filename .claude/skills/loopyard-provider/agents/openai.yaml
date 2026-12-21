@@ -1,0 +1,4 @@
+interface:
+  display_name: "Loopyard Providers"
+  short_description: "Add or verify an inference provider in Loopyard"
+  default_prompt: "Use $loopyard-provider to add an inference harness with isolated tests for supported features and handoff."

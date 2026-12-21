@@ -23,6 +23,7 @@ defmodule LoopyardRunner.Acp.Translate do
 
   alias LoopyardRunner.Acp.{
     Children,
+    Messages,
     Form,
     Steering,
     Tools,
@@ -50,9 +51,8 @@ defmodule LoopyardRunner.Acp.Translate do
             steering: false,
             prompting: nil,
             cancelled: false,
-            # The assistant message being streamed: `%{id:, text:}` or nil.
+            # The current ACP message for this session.
             msg: nil,
-            thought: nil,
             seq: 0,
             tools: %{},
             # Tool calls that are not shown (the agent's own review of a step).
@@ -102,7 +102,7 @@ defmodule LoopyardRunner.Acp.Translate do
   def from_loopyard(t, %{"type" => "user", "steer_id" => n, "message" => %{"content" => content}})
       when is_integer(n) do
     if t.steering and t.prompting != nil and not t.cancelled do
-      {t, flushed} = flush(t)
+      {t, flushed} = Messages.flush(t)
       params = Steering.params(t.session, prompt_blocks(content))
       {t, out} = call(t, "_session/steering", {:steer, n}, params)
       {t, flushed ++ out}
@@ -329,26 +329,24 @@ defmodule LoopyardRunner.Acp.Translate do
     tool_id = call["toolCallId"]
     stream = if owner, do: t.children[sid].stream, else: t
     known = stream.tools[tool_id] || %{}
-    {name, input} = Tools.tool_shape(Map.merge(known[:raw] || %{}, call))
+    options = p["options"]
 
-    ask_person(t, id, owner, p["options"] || [], %{
-      "subtype" => "can_use_tool",
-      "tool_name" => name,
-      "display_name" => name,
-      "input" => input,
-      "description" => call["title"] || known[:title],
-      "tool_use_id" => tool_id
-    })
+    if Permission.can_ask?(options) do
+      request = Permission.request(Map.merge(known[:raw] || %{}, call), p["_meta"])
+      ask_person(t, id, owner, options, request)
+    else
+      {t, [{:agent, reply(id, %{"outcome" => %{"outcome" => "cancelled"}})}]}
+    end
   end
 
   defp ask_person(t, id, owner, options, request) do
     {t, flushed} =
       if owner do
         {sid, child} = Enum.find(t.children, fn {_, child} -> child.key == owner end)
-        {stream, out} = flush(child.stream)
+        {stream, out} = Messages.flush(child.stream)
         {put_in(t.children[sid].stream, stream), Children.attach(out, owner)}
       else
-        flush(t)
+        Messages.flush(t)
       end
 
     rid = "acp_" <> Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
@@ -361,7 +359,7 @@ defmodule LoopyardRunner.Acp.Translate do
 
   @doc false
   def finish_stream(t) do
-    {t, flushed} = flush(t)
+    {t, flushed} = Messages.flush(t)
     {_, settled} = Tools.settle(t)
     flushed ++ settled
   end
@@ -444,7 +442,7 @@ defmodule LoopyardRunner.Acp.Translate do
     do: {%__MODULE__{}, [{:exit, 1, "The agent did not start: #{message(error)}"}]}
 
   defp answered(t, :prompt, m) do
-    {t, flushed} = flush(t)
+    {t, flushed} = Messages.flush(t)
     {t, settled} = Tools.settle(t)
 
     result =
@@ -533,27 +531,17 @@ defmodule LoopyardRunner.Acp.Translate do
 
   # --- session/update ---
 
-  defp update(t, %{
-         "sessionUpdate" => "agent_message_chunk",
-         "content" => %{"type" => "text", "text" => text}
-       }) do
-    {t, out} = flush_thought(t)
-    {t, id} = message_id(t)
-    sofar = if t.msg, do: t.msg.text, else: ""
-    {%{t | msg: %{id: id, text: sofar <> text}}, out ++ [{:loopyard, stream(id, text)}]}
-  end
+  defp update(t, %{"sessionUpdate" => "agent_message_chunk"} = chunk),
+    do: Messages.chunk(t, "text", chunk)
 
-  defp update(t, %{
-         "sessionUpdate" => "agent_thought_chunk",
-         "content" => %{"type" => "text", "text" => text}
-       }),
-       do: {%{t | thought: (t.thought || "") <> text}, []}
+  defp update(t, %{"sessionUpdate" => "agent_thought_chunk"} = chunk),
+    do: Messages.chunk(t, "thinking", chunk)
 
   defp update(t, %{"sessionUpdate" => "tool_call", "toolCallId" => id} = call) do
     if Tools.hidden?(call) do
       {%{t | hidden: MapSet.put(t.hidden, id)}, []}
     else
-      {t, flushed} = flush(t)
+      {t, flushed} = Messages.flush(t)
       {t, frames} = Tools.start(t, id, call)
       {t, flushed ++ frames}
     end
@@ -563,7 +551,7 @@ defmodule LoopyardRunner.Acp.Translate do
     do: Tools.update(t, update)
 
   defp update(t, %{"sessionUpdate" => "plan", "entries" => entries}) when is_list(entries) do
-    {t, flushed} = flush(t)
+    {t, flushed} = Messages.flush(t)
     {t, frames} = Plan.update(t, entries)
     {t, flushed ++ frames}
   end
@@ -594,57 +582,6 @@ defmodule LoopyardRunner.Acp.Translate do
     do:
       {:loopyard,
        %{"type" => "system", "subtype" => "available_commands", "commands" => commands}}
-
-  # --- the assistant message being streamed ---
-
-  defp message_id(%{msg: %{id: id}} = t), do: {t, id}
-
-  defp message_id(t) do
-    seq = t.seq + 1
-    {%{t | seq: seq}, "acp-msg-#{t.session}-#{seq}"}
-  end
-
-  defp stream(id, text),
-    do: %{
-      "type" => "stream_event",
-      "api_message_id" => id,
-      "parent_tool_use_id" => nil,
-      "event" => %{
-        "type" => "content_block_delta",
-        "index" => 0,
-        "delta" => %{"type" => "text_delta", "text" => text}
-      }
-    }
-
-  defp flush(t) do
-    {t, thought} = flush_thought(t)
-
-    case t.msg do
-      %{id: id, text: text} when text != "" ->
-        {%{t | msg: nil},
-         thought ++ [{:loopyard, assistant(id, [%{"type" => "text", "text" => text}])}]}
-
-      _ ->
-        {%{t | msg: nil}, thought}
-    end
-  end
-
-  defp flush_thought(%{thought: text} = t) when is_binary(text) and text != "" do
-    seq = t.seq + 1
-    id = "acp-thought-#{t.session}-#{seq}"
-
-    {%{t | thought: nil, seq: seq},
-     [{:loopyard, assistant(id, [%{"type" => "thinking", "thinking" => text}])}]}
-  end
-
-  defp flush_thought(t), do: {%{t | thought: nil}, []}
-
-  defp assistant(id, content),
-    do: %{
-      "type" => "assistant",
-      "parent_tool_use_id" => nil,
-      "message" => %{"id" => id, "role" => "assistant", "content" => content}
-    }
 
   defdelegate user_result(id, text, error?), to: Tools
   defdelegate image_result(id, content), to: Tools
