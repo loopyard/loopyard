@@ -597,25 +597,6 @@ html.shell-pane-sidebar main { display: none !important; }
   background-color: color-mix(in srgb, var(--focus-ring-color) 22%, transparent);
 }
 
-/* With a mouse the folder list is a list of suggestions: it drops down over
- * the page under the box while the box or the list has the keys, and is not
- * there otherwise, so the form under it does not move. */
-@media (pointer: fine) {
-  #folder-picker { position: relative; }
-  #folder-picker #found-pop {
-    position: absolute;
-    left: 0;
-    right: 0;
-    z-index: 30;
-    margin-top: var(--space-minor);
-    border-radius: 0.75rem;
-    @apply bg-brand-paper dark:bg-brand-ink-raised;
-    box-shadow: 0 12px 32px rgb(0 0 0 / 0.28), 0 0 0 1px rgb(127 127 127 / 0.25);
-    overflow: hidden;
-  }
-  #folder-picker:not(:focus-within) #found-pop { display: none; }
-}
-
 /* On a phone the message box has one roundness, keys up or down: moderately
  * round. It followed the screen's corners, and changed with the keyboard,
  * and both read as fussy; a perfect fit to the screen's corner would need a
@@ -940,15 +921,34 @@ html:not([data-hearing]) .dictation-mark {
   overscroll-behavior: contain;
 }
 .panel-popover::backdrop { background: transparent; }
-/* The picker shows either current values or the choices for one field.
-   Keep its summary in reach when a long account list scrolls. */
+/* On a short phone keep Create within reach. The machine and provider
+   still identify the two groups, with their headings for screen readers. */
+@media (max-height: 40rem) {
+  #new-agent > section > h2 { @apply sr-only; }
+  #new-agent > section + section { @apply pt-mid; }
+}
+/* Form radios before creation and live buttons after creation share one
+   face. A radio responds to the tap without waiting for a server update. */
+[data-model-grid] .model-check { visibility: hidden; }
+[data-model-grid] input:focus-visible + .model-face { @apply outline outline-2 outline-offset-2 outline-brand-iris dark:outline-brand-iris-bright; }
+[data-model-grid] button:disabled .model-face,
+[data-model-grid] input:disabled + .model-face { @apply cursor-not-allowed opacity-70; }
+[data-model-grid] button[aria-checked=true] .model-face,
+[data-model-grid] input:checked + .model-face {
+  @apply bg-brand-iris/10 ring-1 ring-inset ring-brand-iris/60 dark:bg-brand-iris-bright/15 dark:ring-brand-iris-bright/60;
+  > svg { @apply text-brand-iris dark:text-brand-iris-bright; }
+  .model-check { @apply visible bg-brand-iris text-white dark:bg-brand-iris-bright dark:text-brand-ink; }
+}
+/* The model choices are the first view. Opening another field replaces
+   them in place. Keep Back in reach while a long account list scrolls. */
 :is([data-inference-picker], [data-picker-group]):has(> [data-picker-field][open]) > :is([data-picker-caption], [data-picker-field]:not([open])),
 [data-picker-field]:has([data-picker-field][open]) > summary,
 [data-picker-field][open] > summary > .picker-value {
   display: none;
 }
 [data-picker-field][open] > summary > .picker-back { display: block; }
-[data-picker-field] [role=menuitemradio] { @apply min-h-11; }
+[data-picker-field]:not([open]) > summary > .picker-label { @apply sr-only; }
+[data-inference-picker] [role=menuitemradio] { @apply min-h-11; }
 [data-picker-field][open] > summary {
   @apply sticky top-0 z-10 bg-white dark:bg-brand-ink;
 }

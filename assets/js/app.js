@@ -987,12 +987,25 @@ Hooks.ShareLink = {
   }
 }
 
-// The folder search: the arrow keys move between the box and what was found,
-// and choosing something puts the cursor back in the box. Only the focus is
-// moved here; what is found and what a choice does are the server's.
+// One creation form. Keep its radios, keyboard and folder field in sync.
+// The server decides what can be picked on the selected machine and account.
 Hooks.Picker = {
   mounted() {
-    const box = () => this.el.querySelector("input[type=text]")
+    const box = () => this.el.querySelector('input[name="agent[folder]"]')
+    const picker = () => this.el.querySelector("#folder-picker")
+    const closeChoice = target => {
+      const field = target.closest("details[data-picker-field]")
+      if (field && target.type === "radio") {
+        field.open = false
+        field.querySelector("summary").focus({preventScroll: true})
+      }
+    }
+    // A tap on the current choice is still a choice, even though it
+    // doesn't fire change. Arrow keys can move freely before Enter.
+    let arrow = false
+    this.el.addEventListener("keyup", () => { arrow = false })
+    this.el.addEventListener("pointerdown", () => { arrow = false })
+    this.el.addEventListener("click", e => { if (!arrow) closeChoice(e.target) })
     // Opened for a machine (Start an agent on it): the box takes the typing,
     // after what is in it.
     const taken = box()
@@ -1001,19 +1014,59 @@ Hooks.Picker = {
       taken.setSelectionRange(taken.value.length, taken.value.length)
     }
     this.el.addEventListener("keydown", (e) => {
+      if (e.isComposing) return
+      arrow = e.key.startsWith("Arrow") && e.target.type === "radio"
+      if (e.key === "Enter" && e.target.type === "radio") {
+        e.preventDefault()
+        closeChoice(e.target)
+        return
+      }
+      if (e.key === "Escape") {
+        const field = e.target.closest("details[open]")
+        if (field) {
+          field.open = false
+          field.querySelector("summary").focus()
+        } else if (picker().contains(e.target)) {
+          this.pushEvent("done", {})
+          e.target.blur()
+        } else return
+        e.preventDefault()
+        return
+      }
+      if (!picker().contains(e.target)) return
+      const results = this.el.querySelector("#found-pop")
+      const current = results && results.dataset.query === box().value
+      if (e.target === box() && e.key === "ArrowDown" && !results) {
+        e.preventDefault()
+        this.pushEvent("browse", {})
+        return
+      }
       // Tab finishes what is being typed with the first folder that matches,
       // as a shell does. With nothing part-typed it moves on as Tab should.
       if (e.key === "Tab" && !e.shiftKey && !e.altKey && document.activeElement === box()) {
         const typed = box().value.trim()
         const part = typed !== "" && !typed.endsWith("/")
         const first = [...this.el.querySelectorAll("#found [phx-value-path]")].find((el) => el.textContent.trim() !== "..")
-        if (part && first) { e.preventDefault(); first.click() }
+        if (current && part && first) { e.preventDefault(); first.click() }
         return
       }
-      // Esc puts the list away: it is shown only while the keys are in here.
-      if (e.key === "Escape") { document.activeElement?.blur(); return }
+      // Return accepts a folder. Only the Create button submits the form,
+      // even while the server is still looking up the first few letters.
+      if (e.target === box() && e.key === "Enter") {
+        e.preventDefault()
+        if (!results) { box().blur(); return }
+        if (!current || results.querySelector('[role="status"]')) return
+        const match = results.querySelector("#found [phx-value-use]")
+        if (match) match.click()
+        else if (box().value.trim().match(/^(~(\/|$)|\/)/)) {
+          this.pushEvent("done", {})
+          box().blur()
+        }
+        return
+      }
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
-      const stops = [box(), ...this.el.querySelectorAll("#found button, #found a")]
+      if (!current) return
+      const stops = [box(), ...results.querySelectorAll("button")]
       const next = stops[stops.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1)]
       if (next) { e.preventDefault(); next.focus() }
     })
@@ -1021,9 +1074,12 @@ Hooks.Picker = {
     // written into the box here, whether or not the box is in focus. With a
     // keyboard the box is taken up again; on a touch screen the keys go away
     // so the list can be seen.
-    this.handleEvent("folder", ({path}) => {
+    this.handleEvent("folder", ({path, machine}) => {
+      if (machine !== picker().dataset.machine) return
       const b = box()
       b.value = path
+      const found = picker().querySelector("#found")
+      if (found) found.scrollTop = 0
       if (matchMedia("(pointer: fine)").matches) { b.focus(); b.setSelectionRange(path.length, path.length) }
       else b.blur()
     })

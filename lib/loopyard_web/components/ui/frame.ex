@@ -150,7 +150,8 @@ defmodule LoopyardWeb.UI.Frame do
             "min-w-0 px-mid pb-apart pt-major md:px-major xl:flex-1 xl:overflow-y-auto"
           ]}>
             <div class={[
-              @narrow && !@centered && "max-w-2xl",
+              @narrow && !@centered &&
+                if(@present == "sheet", do: "mx-auto max-w-lg", else: "max-w-2xl"),
               @centered && "mx-auto max-w-4xl md:pt-[8vh] xl:[zoom:1.15] min-[2000px]:[zoom:1.4]"
             ]}>
               <%!-- What is asking to be let in, on a phone's Home and

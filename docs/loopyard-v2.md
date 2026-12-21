@@ -1172,8 +1172,8 @@ says both between the paperclip and Send ("Opus 5.5 · High");
 pressing that opens the settings at Model. Tool output is `settings.json` in Loopyard's home
 (`Loopyard.Settings`) and applies to every agent.
 
-**A new agent asks for a folder and little else.** Account, machine and
-model are radio buttons (`UI.choice`). Name and group are not asked.
+**A new agent asks for a folder and little else.** Machine and account
+choices open in place. Models use the same tiles as the conversation.
 
 **An account is signed in from the page** (`Loopyard.SignIn`). It runs
 `claude setup-token` on the mothership's machine under a pseudo-terminal
@@ -1362,21 +1362,23 @@ on the next animation frame, and a tab in the background has none, so the
 title of a window left open would not move until it was looked at. Eight lines
 in `app.js` set it from the same message.
 
-**A new agent is made in steps.** Machine, folder, account, model, each a
-choice in view, in that order because each narrows the next. Models are
-named as Claude names them, with the version (`Sonnet 5.5`), read from the
-list a running Claude on that account gives; the one Claude would pick by
-default is marked and one is always chosen, so nothing is left to a default
-nobody can see. The folder is one box and one list. The box is the path, and the only
-place the path is written; the list is the folders inside it, with `..`
-first to go back up. Picking a folder puts it in the box. A few letters that
-are not a path are looked for by name (`Folders.search`). Only folders the
-machine's runner allows are offered. Nothing else is said unless the folder
-is not there yet or is not allowed. A pick is written into the box by the `Picker` hook from a
-`folder` event the server pushes, since a box in focus keeps its own text
-through an update and a phone leaves it in focus when a row is tapped; with
-a mouse the box is taken up again, on a touch screen the keys go away. The group is not asked: the plus beside a group's
-heading says it.
+**A new agent fits on one sheet.** `NewAgentLive` at `/agents/new` shows
+the machine and folder together, followed by the account and the available
+models. A single machine needs no menu. The plus beside a group carries
+the group into the sheet. The folder gives the agent its first name.
+
+The folder box starts at a permitted root. Up to three recent projects
+on that machine appear below it. Browse or type to see more. On the
+local machine a path lists folders inside it, with `..` to go up, and a
+name searches for matches (`Folders.search`). Only the latest lookup for
+the current machine and path can update the list. Picking a folder updates
+the focused input through the `Picker` hook. A remote folder needs its
+path on that machine. Changing machines starts at the new machine's root.
+
+The account determines the model list. The selected model is visible,
+including a usable default when the sheet first opens. A limit can make a
+choice unavailable. Create checks the selection again, opens the new
+conversation once, and leaves starting the process to the first message.
 
 **A conversation opens on its tail.** An agent's page draws the latest 60
 items and the count of the rest; scrolling to the top, or the button there,
@@ -2113,7 +2115,9 @@ toolbar, and the bar's glass no edge. Your name opens as a sheet in the app
 round from a tablet's width up (`--box-corner`): a phone's is as round as
 the phone.
 
-In that window a page's name is in the toolbar and nowhere else: a list page's own heading is not drawn there, and what it adds with (Accounts' "Add an account") is the toolbar's plus. A new agent's sheet is titled "New agent", and its model starts on Opus.
+In that window a list page shows its name once in the toolbar. The
+toolbar's plus adds an item, such as an account or agent. A new agent
+starts with the selected account's preferred available model.
 
 Home starts with weekly inference, the last day of activity, machines and
 the connection to this device. The space left by the sidebar sets the
@@ -2122,8 +2126,10 @@ they form two rows, with room for the charts beside the figures. All four
 fit in one row on a wide display.
 
 An agent's toolbar shows its name and status and one control for the model.
-Open it to see model, effort when available, account and machine. Change
-one setting at a time. Machine shows the folder and reads that host's
+Open it to pick a model directly. The checkmark follows the selected
+model. The account, effort when available, and machine open in place.
+In wide native windows the inspector toggle has its own button beside
+the model and settings group. Machine shows the folder and reads that host's
 latest CPU, memory and disk usage in place. Additional controls
 live under Session settings. The small graph shows hourly token use by this
 agent over the last day, across accounts. Any dollar amount is an API

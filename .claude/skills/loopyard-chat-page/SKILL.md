@@ -25,7 +25,12 @@ workaround. Each line below was a bug on the phone.
   height is correct. Keep the code block as wide as its longest line and
   check both ends of the scroll on a phone.
 - Exercise the toolbar's resource picker on an idle agent and a running one.
-  Only the model name belongs beside the agent. Open each resource on its own.
+  Only the model name belongs beside the agent. Pick a model straight from
+  the first view and check the effort choices after the provider replies.
+  In wide native windows, check the inspector toggle has its own glass
+  both before and after opening the inspector. Try the same models on
+  New agent, including a switch of account and reselecting the current
+  account on touch WebKit (no radio change event for the latter).
   Close the picker while inside Session settings and reopen it at the overview.
   Check the same choices through the native toolbar item and in a browser.
   A move between accounts of the same provider can leave every status

@@ -46,7 +46,7 @@ defmodule LoopyardWeb.AgentAccountLive do
       |> Enum.sort_by(&{Accounts.maker(&1), String.downcase(&1.name)})
       |> Enum.map(&account_choice/1)
 
-  defp account_choice(account) do
+  def account_choice(account) do
     windows = Accounts.windows(account)
     week = Enum.find(windows, &(&1.name == "seven_day"))
 

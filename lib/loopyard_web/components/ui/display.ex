@@ -1345,6 +1345,13 @@ defmodule LoopyardWeb.UI.Display do
       :dictation,
       :home,
       :usage,
+      :polar_star,
+      :sun,
+      :waves,
+      :quill,
+      :book,
+      :peaks,
+      :layers,
       :server,
       :sort,
       :person
@@ -1381,6 +1388,30 @@ defmodule LoopyardWeb.UI.Display do
 
   defp line(:home), do: "M3 11 12 3l9 8M5 10v11h5v-7h4v7h5V10"
   defp line(:usage), do: "M4 20v-6h3v6zM10.5 20V9h3v11zM17 20V4h3v16z"
+
+  defp line(:polar_star),
+    do:
+      "M12 1.5 14 10 22.5 12 14 14 12 22.5 10 14 1.5 12 10 10ZM5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"
+
+  defp line(:sun),
+    do:
+      "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2M12 20v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"
+
+  defp line(:waves),
+    do:
+      "M2 8c6 0 4-6 10-6s4 6 10 6M2 12c6 0 4-6 10-6s4 6 10 6M2 16c6 0 4-6 10-6s4 6 10 6M2 20c6 0 4-6 10-6s4 6 10 6"
+
+  defp line(:quill),
+    do: "M3 21 16 8M6 18v-6l8-8a4.25 4.25 0 0 1 6 6l-2 2h-5l2.5 2.5L12 18H6Z"
+
+  defp line(:book),
+    do: "M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4Q16 3 12 6v15M5 8q2-.2 4 1m6 0q2-1.2 4-1"
+
+  defp line(:peaks),
+    do:
+      "M2 19 9 7l7 12H2Zm11-5 3-5 6 10h-6M6 12l3 1.5 3-1.5M18 4a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z"
+
+  defp line(:layers), do: "m12 2 10 5-10 5L2 7Zm-10 10 10 5 10-5M2 17l10 5 10-5"
   defp line(:server), do: "M4 3h16v10H4zM12 13v3M3 16h18v5H3zM7 18.5h.01M10 18.5h.01M15 18.5h2"
   defp line(:dictation), do: line(:mic)
 

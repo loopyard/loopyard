@@ -1042,9 +1042,12 @@ defmodule LoopyardWeb.PagesTest do
     File.mkdir_p!(Path.join(folder, "inner"))
     on_exit(fn -> File.rm_rf(folder) end)
 
-    # The page is steps, each a choice in view; a model is always chosen, by
-    # its name and version, never left to a default nobody can see.
+    # A machine and account are already picked. Models are directly visible
+    # and directory listings only open on request.
     assert html =~ "Machine" and html =~ "Sonnet 5.5" and html =~ "Fable 5.2"
+    refute has_element?(view, "#found-pop")
+    assert has_element?(view, "#new-account summary")
+    assert has_element?(view, "#new-model [type=radio][checked]")
     assert view |> element(~s(input[name="agent[model]"][checked])) |> has_element?()
 
     # A folder is walked a level at a time in the one box, and the rest of the
@@ -1052,22 +1055,24 @@ defmodule LoopyardWeb.PagesTest do
     # Folders are walked on the machine Loopyard itself is on.
     here = Machines.local()
 
-    html =
-      view
-      |> form("#new-agent",
-        agent: %{machine_id: here.id, folder: folder <> "/", account_id: ctx.a.id, model: "haiku"}
-      )
-      |> render_change()
+    view
+    |> form("#new-agent",
+      agent: %{machine_id: here.id, folder: folder <> "/", account_id: ctx.a.id, model: "haiku"}
+    )
+    |> render_change()
+
+    html = render_async(view)
 
     # The path is written once, in the box, with the way back up in the list.
     assert html =~ "inner" and html =~ ~s(phx-value-path="#{Path.dirname(folder)}")
     refute html =~ "Claude will work in" or html =~ "Used before" or html =~ ~s(aria-label="Path")
-    html = view |> element("#found button", "inner") |> render_click()
+    view |> element("#found button", "inner") |> render_click()
+    html = render_async(view)
     assert html =~ ~s(value="#{folder}/inner/") and html =~ "No folders in here."
     assert view |> element(~s(input[name="agent[model]"][value=haiku][checked])) |> has_element?()
 
-    html = view |> form("#new-agent", agent: %{folder: folder <> "/new-one"}) |> render_change()
-    assert html =~ "Not there yet"
+    view |> form("#new-agent", agent: %{folder: folder <> "/new-one"}) |> render_change()
+    assert render_async(view) =~ "Not there yet"
 
     view
     |> form("#new-agent", agent: %{machine_id: ctx.machine.id, folder: folder <> "/"})
@@ -3031,7 +3036,7 @@ defmodule LoopyardWeb.PagesTest do
     end
 
     refute has_element?(view, "#using-menu [data-agent-usage]")
-    assert has_element?(view, "#using-menu-model summary", "Opus")
+    assert has_element?(view, "#using-menu-model button[aria-checked=true]", "Opus")
     assert has_element?(view, "#using-menu-effort summary", "Effort")
     assert has_element?(view, "#using-menu-account summary", ctx.a.name)
     refute has_element?(view, "#using-menu details[open]")

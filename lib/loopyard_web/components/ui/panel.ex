@@ -339,6 +339,7 @@ defmodule LoopyardWeb.UI.Panel do
   attr :value, :string, required: true
   attr :open, :boolean, default: nil
   attr :rest, :global
+  slot :face, doc: "A compact preview when closed. The label still names the control."
   slot :inner_block, required: true
 
   @doc """
@@ -362,8 +363,13 @@ defmodule LoopyardWeb.UI.Panel do
         {@rest}
       >
         <.line_icon name={:back} class="picker-back hidden h-3.5 w-3.5" weight="2" />
-        <span class="shrink-0">{@label}</span>
-        <span class={["picker-value ml-auto truncate", quiet_class()]}>{@value || "Choose"}</span>
+        <span class={["shrink-0", @face != [] && "picker-label"]}>{@label}</span>
+        <span :if={@face == []} class={["picker-value ml-auto truncate", quiet_class()]}>
+          {@value || "Choose"}
+        </span>
+        <span :if={@face != []} class="picker-value flex min-w-0 flex-1 items-center gap-near">
+          {render_slot(@face)}
+        </span>
         <.line_icon
           name={:back}
           class={["picker-value h-3.5 w-3.5 shrink-0 rotate-180", faint_class()]}

@@ -38,7 +38,8 @@ const openPage = async (context, path) => {
   page.on("response", r => { if (r.status() >= 500) errors.push(r.status()) })
   const response = await page.goto(site + path, {waitUntil: "commit", timeout: 60000})
   assert.equal(response.status(), 200)
-  assert.equal(new URL(page.url()).pathname, path)
+  const opened = new URL(page.url())
+  assert.equal(opened.pathname + opened.search, path)
   await page.waitForSelector(".phx-connected")
   return page
 }
@@ -100,7 +101,7 @@ try {
     if (dest === codex) {
       await desktop.locator("#using").click()
       await desktop.locator("#using-menu-account summary").click()
-      assert.equal(await desktop.locator("#using-menu-model summary").isVisible(), false)
+      assert.equal(await desktop.locator("#using-menu-model").isVisible(), false)
       await desktop.locator("#using-menu-account " + choice).click()
       await desktop.locator("#using-menu").waitFor({state: "hidden"})
     } else {
@@ -161,7 +162,7 @@ try {
   assert.equal(await palette.locator("*").count(), 0)
 
   const picker = phone.locator("#using-menu")
-  const model = picker.locator("#using-menu-model summary")
+  const model = picker.locator("#using-menu-model")
   const effort = picker.locator("#using-menu-effort summary")
   assert.equal(await phone.locator("#composer #using").count(), 0)
   for (const width of [320, 390]) {
@@ -183,7 +184,12 @@ try {
   await machine.tap()
   await model.filter({hasText: "Astra"}).waitFor()
   await picker.locator("#using-menu-account summary").filter({hasText: "Codex"}).waitFor()
-  assert.equal(await picker.locator('[role=menuitemradio]:visible').count(), 0)
+  assert.equal(await model.locator('[role=menuitemradio]:visible').count(), 2)
+  assert.equal(await model.locator('[aria-checked=true]').count(), 1)
+  for (const button of await model.getByRole("menuitemradio").all()) {
+    const size = await button.boundingBox()
+    assert(size.height >= 44 && size.width >= 44)
+  }
   await shot(phone, "picker")
   // In landscape this is an anchored popover. Even with session controls,
   // its first row must be reachable and the trigger must stay clear.
@@ -198,10 +204,8 @@ try {
   await phone.keyboard.press("Escape")
   await picker.waitFor({state: "hidden"})
   await phone.locator("#using").tap()
-  await model.tap()
   await phone.locator('#using-menu [aria-label="Codex model"] [aria-checked=true]').filter({hasText: "Astra"}).waitFor()
-  assert.equal(await effort.isVisible(), false)
-  await model.tap()
+  assert.equal(await effort.isVisible(), true)
   assert.equal(await controls(phone).isVisible(), false)
   await phone.locator("#using-menu-session > summary").tap()
   await models.locator("#model-sheet-session > summary").click()
@@ -264,22 +268,58 @@ try {
     await guard(page, 1440)
     await page.close()
   }
-  const create = await openPage(second, "/agents/new")
+  const create = await openPage(first, "/agents/new?group=Shop")
+  const folder = create.locator('input[name="agent[folder]"]')
   const radios = '#new-agent input[name="agent[model]"]'
+  const accountButton = create.locator("#new-account summary")
+  assert.equal(await create.locator("#found-pop").count(), 0)
+  await guard(create, 320)
+  await folder.fill("")
+  await create.locator('#found-pop[data-query=""]').waitFor()
+  assert.equal(await folder.inputValue(), "")
+  const project = process.env.PROJECT
+  await folder.fill(project.slice(0, -4))
+  await folder.press("Enter")
+  await create.locator("#found").getByText("Storefront", {exact: true}).tap()
+  await create.locator("#found").getByText("No folders in here.").waitFor()
+  assert.equal(await folder.inputValue(), process.env.LOCAL_PROJECT + "/")
+  await create.getByRole("button", {name: "Done", exact: true}).tap()
+  await create.locator("#found-pop").waitFor({state: "detached"})
+  await create.locator("#new-machine summary").tap()
+  await create.locator('#new-machine label:has(input[value="' + process.env.MACHINE + '"])').tap()
+  await create.locator("#far-note").waitFor()
+  assert.notEqual(await folder.inputValue(), process.env.LOCAL_PROJECT + "/", "a stale local path followed the machine switch")
+  await folder.fill(project)
+  await accountButton.click()
+  await create.locator("#new-account label:has(:checked)").click()
+  await create.locator("#new-model").waitFor()
   for (const [account, model, absent] of [[claude, "opus", "gpt-"], [codex, "gpt-6.3-astra", "opus"]]) {
+    await accountButton.click()
+    assert.equal(await create.locator("#new-model").isVisible(), false)
     const radio = create.locator('input[name="agent[account_id]"][value="' + account + '"]')
     await create.locator("label").filter({has: radio}).click()
+    await create.locator("#new-model").waitFor()
     await create.locator(radios + '[value="' + model + '"]:checked').waitFor({state: "attached"})
     assert.equal(await create.locator(radios + '[value^="' + absent + '"]').count(), 0)
     await guard(create, 402)
     await guard(create, 1440)
+    assert.equal(await folder.inputValue(), project)
   }
-  const selected = create.locator(radios + ":checked")
-  const account = create.locator('input[name="agent[account_id]"]:checked')
-  assert((await selected.boundingBox()).y > (await account.boundingBox()).y, "Account must precede its models")
+  const selected = create.locator("#new-model label:has(:checked)")
+  assert((await selected.boundingBox()).y > (await accountButton.boundingBox()).y, "Account must precede its models")
   await guard(create, 402)
-  await selected.evaluate(el => el.closest("label").scrollIntoView({block: "center"}))
+  await selected.scrollIntoViewIfNeeded()
   await shot(create, "new-agent")
+  await create.locator("#new-model label").filter({hasText: "Sol"}).tap()
+  await selected.filter({hasText: "Sol"}).waitFor()
+  // Submit twice before the response makes it back to the phone.
+  await create.locator("#new-agent").evaluate(form => {
+    form.requestSubmit()
+    form.requestSubmit()
+  })
+  await create.locator("#composer textarea").fill("Start the project")
+  await create.locator("#composer [aria-label=Send]").tap()
+  await displayed(create, "Ready to help.")
   await create.close()
 
   // Codex's permission can carry just a reference to an earlier tool call.
@@ -309,9 +349,8 @@ try {
   await editor.fill("/rev")
   await desktop.locator("#command-palette").getByText("/review", {exact: true}).click()
   await editor.fill("/review last release")
-  await models.locator("#model-sheet-model summary").click()
   await models.locator('[aria-label="Codex model"] button').filter({hasText: "Sol"}).click()
-  await models.locator("#model-sheet-model summary").filter({hasText: "Sol"}).waitFor()
+  await models.locator("#model-sheet-model [aria-checked=true]").filter({hasText: "Sol"}).waitFor()
   await models.locator("#model-sheet-account summary").filter({hasText: "Codex"}).waitFor()
   // Sol's acknowledgement supplies no effort choices. The old model's
   // levels can still be present between the local change and the reply.

@@ -106,7 +106,7 @@ defmodule LoopyardWeb.Router do
       live "/", AgentsLive, :index
       live "/home", AgentsLive, :home
       live "/agents", RailPageLive, :index
-      live "/agents/new", AgentsLive, :new
+      live "/agents/new", NewAgentLive, :new
       live "/agents/:id", AgentLive, :show
       live "/agents/:id/chat", AgentLive, :chat
       # The right column alone: the app's wide window shows it as the
