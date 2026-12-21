@@ -979,6 +979,18 @@ html:not([data-hearing]) .dictation-mark {
     left: anchor(left);
   }
 }
+/* In a short window the composer can leave less room than the popover's
+   normal height. Keep Back visible by measuring from the button up. */
+@media (min-width: 768px) {
+  @supports (position-area: top span-right) {
+    .panel-popover.pop-up {
+      inset: auto;
+      position-area: top span-right;
+      place-self: end start;
+      max-height: min(28rem, calc(100% - var(--safe-top) - var(--space-major)));
+    }
+  }
+}
 /* In the app's wide window the settings are opened from its own toolbar,
    which the page cannot hang anything from: a card in the middle of the
    window, the page dimmed a little behind it. */

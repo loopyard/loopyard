@@ -518,9 +518,9 @@ defmodule LoopyardWeb.UI.Panel do
 
   @doc """
   Every account as a choice in a menu: its name, and under it how it stands
-  ("3% used", "Used up"); the one in use ticked. Any other is a tap that
-  moves the agent there (`move`, after its turn); while a move is under way
-  the one it goes to says so and nothing can be tapped.
+  ("3% used", "Used up"). The current account is ticked. Choosing another
+  starts a handoff that can interrupt an active turn. Until it completes,
+  the destination shows "Moving…" and all choices are disabled.
   """
   def account_choices(assigns) do
     ~H"""

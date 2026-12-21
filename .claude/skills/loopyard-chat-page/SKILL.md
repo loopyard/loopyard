@@ -29,6 +29,9 @@ workaround. Each line below was a bug on the phone.
   field unchanged. Check the account label and the next choice in a second
   open viewer. The agent needs to publish the new session even in this case.
   Check the sheet at tablet widths too. Its rows still need 44px targets.
+  Rotate to 812 × 375 with the picker open. The sheet becomes an anchored
+  popover there. Its height must fit above the trigger so the top row and
+  Back stay visible even with many accounts.
 
 ## Draft and queued turns
 

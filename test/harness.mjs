@@ -152,6 +152,13 @@ try {
   await picker.locator("#using-menu-account summary").filter({hasText: "Codex"}).waitFor()
   assert.equal(await picker.locator('[role=menuitemradio]:visible').count(), 0)
   await shot(phone, "picker")
+  // In landscape this is an anchored popover. Even with session controls,
+  // its first row must be reachable and the trigger must stay clear.
+  await phone.setViewportSize({width: 812, height: 375})
+  const bounds = await picker.boundingBox()
+  const trigger = await phone.locator("#using").boundingBox()
+  assert(bounds.y >= 0 && bounds.y + bounds.height <= trigger.y, JSON.stringify({bounds, trigger}))
+  await guard(phone, 390)
   await effort.tap()
   await picker.locator('[aria-label=Effort] button').first().waitFor()
   assert.equal(await model.isVisible(), false)

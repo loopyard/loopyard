@@ -2392,7 +2392,7 @@ defmodule LoopyardWeb.AgentLive do
             </.note>
             <%!-- The same menu the Inference group opens: every account with
             its week as a bar, so they are compared at a glance, the one in
-            use ticked; a tap on another moves the agent after its turn. --%>
+            use ticked. Choosing another starts an account handoff. --%>
             <.account_choices
               :if={@choices != []}
               rows={@choices}
