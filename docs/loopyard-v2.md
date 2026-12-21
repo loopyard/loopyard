@@ -205,7 +205,15 @@ it says the one command that removes that. A runner whose key the server
 does not know (removed while away, a home restored from before it joined)
 says so once in plain words and asks again every five minutes, and one
 started with no key at all stops the same way instead of being restarted
-by launchd for ever. Tether's own line for a refused dial is kept out of
+by launchd for ever. Its kernel does the same (2026-12-21): `Keel.Node`
+tells the key check's refusal (Tether's `dial_error` `{:refused,
+:not_allowed}`, said by the server in the handshake) from a dial that
+failed on the way (refused or cut connection, timeout, TLS alert), says
+the first once in the runner's words, lets the link go and dials again
+only every `unknown_ms:` (five minutes), running its bundle meanwhile;
+the second is dialed again at 0.5 to 5 s as before, so a machine is back
+within seconds of an ordinary outage or a server restart. It used to
+redial through the relay every few seconds for ever. Tether's own line for a refused dial is kept out of
 the runner's log (`LoopyardRunner.CLI.quiet_dials/0`): the link says it.
 
 **Start at login (2026-12-20).** Every machine's page, this server's own
@@ -1696,7 +1704,12 @@ its ports again (`ports`, after `hello`) and each is given the number it
 had, so an address an agent handed out still opens the same thing. They used
 to be numbered afresh in the order the runner said them, and an upgrade
 swapped two of Brad's (2026-12-05). A number kept for one port is not given
-to another while any other is free. `/ports` lists them beside Machines: Loopyard's port, the name, the
+to another while any other is free. A kept number outside the range this
+run was started with (`--ports` changed) is dropped and a new one given,
+and Remove port forgets the number kept for it (2026-12-21). Read through
+the relay, a port whose number the relay does not carry
+(`Loopyard.Remote.ports/0`) says it opens only on this server's network,
+never "In the Loopyard app". `/ports` lists them beside Machines: Loopyard's port, the name, the
 machine, the agent, what listens on the far side, and whether the machine is
 attached. Each opens its own page, `/ports/<number>`: whether anything
 answers there (`Ports.health/1` connects through Loopyard's own port, as a
@@ -1864,6 +1877,86 @@ version newer than the failing one arrives; the person can pin and unpin on
 a machine's page. Claude at a pinned version runs from its updater's own
 `~/.local/share/claude/versions` or, when that has let it go, a copy
 fetched from Anthropic's release server and checked against its checksum.
+
+**When a harness fails on a machine (2026-12-21, #143).** The rule: a
+machine gets its coding agent's CLI running, upgrades it, and when an
+upgrade does not work goes back to the one that did, by itself, saying so
+in one calm line ("Claude Code 2.1.400 did not start. That's okay: went
+back to 2.1.300, the last version that worked."). How it decides:
+
+- A version is *proven* when its process answered and then finished a turn
+  or stayed up 30 s (`prove/2` in the agent server); only then is it
+  remembered as one that works. A process that ends before that is one the
+  version did not get going, unless the end says otherwise
+  (`AgentVersions.cause/2`): exit 77 or sign-in words (the account), exit
+  69 (`Tools.unavailable/0`: the version could not be had on the machine).
+  Neither of those changes a version; each says one line and waits for the
+  next message.
+- A first request unanswered for 180 s (`:hello_ms`), by a process that
+  has said nothing at all on its stream, on a version the machine has, while
+  its machine stays linked, is a hang: the process is stopped and counts as
+  not starting. One that has said something is slow, not broken: "still
+  starting" is said calmly and it is waited for as long again, then said
+  plainly, with nothing rolled back. (Only its stream is seen: a process
+  writing to stderr alone counts as silent.)
+- An end by SIGHUP, SIGINT, SIGKILL or SIGTERM (what the runner, a
+  restart, a build switch or the machine going down sends), or while the
+  machine's link was down, is never the version's fault. A build macOS
+  kills as it launches ends the same way, so it is said, not gone back from.
+- Going back happens once. If the version gone back to does not start
+  either, the pin is lifted ("so the version was not the problem") and
+  nothing restarts until the next message: never a loop. Two agents ending
+  on the same new version both go to the one pin; only the pin itself
+  failing lifts it.
+- The version a process ran is said first in its stderr ("Running
+  codex-acp 2.17.0."; `Proc` for a kept Claude build, `Acp` for Codex),
+  since the machine's facts are from its last hello and roll-forward may
+  have moved on since.
+- The handled end leaves no red line; the "went back" line is info, its
+  detail the stderr tail. A message the failed version had taken goes to
+  the one gone back to, as after a restart.
+
+The table, Claude Code and Codex (codex-acp over ACP, with a fetched Node)
+alike unless it says. "Today" is before this change, found by reading (R),
+a test with stand-ins (T) or a real run (X).
+
+| Way it fails | Today | Now | How |
+|---|---|---|---|
+| Not installed | Claude: installed first by the page's installer, the start waits (R). Codex: npm-installed inside the start (R) | The runner installs it as the agent starts (`installing` over the link, input held; `0e80f0a3`); a failed install is said calmly in the conversation, in the installer's words (T). A missing *pinned* version is still fetched by the mothership's install and waited for | `LoopyardRunner.Proc`, `start_failed` `wait`, `Agents.install_failed/3` |
+| Download cut short, checksum wrong | Claude: not kept, "could not be fetched, or did not match" (R). Codex: npm's own (R). A pinned fetch failing left the agent on "the agent starts by itself" forever (R) | Not kept, nothing written over, said plainly; the agent hears the install failed (T; X with a stand-in `curl` serving a short build) | `Tools.part/1`, `settle/3`, `install_failed` |
+| No network to the release server / npm / nodejs.org | Claude: "not a release Anthropic has" (R). Codex: exit 1 before answering → went back and then "did not start either": a false roll back (R) | "could not be reached"; Codex exits 69 → "is not on this machine and could not be fetched. Nothing was changed" (T) | `Tools.fetch/1`, `Acp` exit 69, `cause/2` |
+| Disk full | A raise in the install (`File.*!`), the start ending like a bad version (R) | Room checked first (`Tools.room/1`); any file error said, not raised; exit 69 (T for room and an unwritable folder; a full disk itself not staged) | `Tools.safely/3` |
+| No Node / old Node | No npm → Node fetched (R). An old Node used as it is, `codex-acp` (an ES module) failing with it → false roll back (R) | Machine Node used only at 20+, else Loopyard's own, first on the agent's PATH (T) | `Codex.machine_node/0`, `run_env/0` |
+| Wrong architecture | Builds for the BEAM's processor: x64 under Rosetta on Apple silicon (R) | The system profile says the Mac's own processor (`sysctl hw.optional.arm64`) (T) | `Systems.*.platform/0` |
+| Installed but does not start | Went back, but with a red "stopped unexpectedly" first (T, existing test) | Went back, one calm line, and works there (T; X: Claude stand-in builds, and a stand-in codex-acp 2.17.0 beside the real 2.16.1) | `did_not_work/4` |
+| Starts and exits within seconds | Not gone back from: it had printed a line, so it counted as up, and was even remembered as one that works (R) | Not proven → went back ("stopped seconds after it started"), and the message it had taken goes to the version gone back to (T, X) | `proven` |
+| Starts, cannot sign in | Claude: up, the turn ends with the 401, no roll back (X, real Claude 2.1.346 with a stand-in token). Codex: `session/new` refused (-32000 "Authentication required"), exit 1 before answering → false roll back (X, real codex-acp 2.16.1, no sign-in) | No version changed; "That is the account, not the version" when it ends; a 401 turn is a proven version (T; X: real Claude 2.1.346 and real codex-acp 2.16.1 with stand-in credentials) | `Translate` exit 77, `cause/2` |
+| The updater replacing or removing a version mid-run | Running process unharmed (unlink). The next start of a pin from the updater's folder: "is not installed" in red, stuck (R) | Builds the updater keeps are hard-linked into Loopyard's folder (no copy), newest 3 kept alone; a pin gone anyway is fetched once (T) | `Claude.keep/0`, `refetch/2` |
+| ACP handshake fails | `initialize` error: went back (R). `session/new` error: went back (R) | Same, except sign-in errors (above) | |
+| ACP handshake (or Claude) hangs | "has not confirmed a request" after 90 s, stuck starting forever (R) | Silent for 180 s: stopped, went back ("did not answer as it started") (T). Said something but never answered: "still starting", then a plain line, no roll back (T) | `{:protocol_timeout}`, `{:hello_late}` |
+| Slow machine (load in the hundreds) | Answering after 90 s was fine, with a red "has not confirmed" line (R) | Answering within 180 s is simply a start; after that, see the row above (T) | `hello_ms/0` |
+| Stopped from outside in its first seconds (runner stop, restart, build switch, machine down, link drop) | Not counted (no early rule then) (R) | Never counted against the version (T for a runner stop) | `@outside_signals`, `link_dropped` |
+| Last good version gone from disk | Claude: fetched (R). Codex: fetched by npm in the start; failing that, a false "did not start either" (R) | Fetched; failing that, said and the pin kept (T) | |
+| Two agents starting during an install | Codex: both npm into the same `VERSION.part`, one deleting the other's (R). Two failing on a new version: the second lifted the first's pin as "did not help" (R) | Each install in its own folder, the first to finish stays (T); both go to the one pin (T) | `part/1`, `roll_back/2` |
+| Machine offline from the mothership | Agents wait for it; pins live on the mothership, versions on the machine; roll-forward goes on there (R) | Same (R) | |
+| `claude --version` not a version (a banner first, a name only, none on the PATH) | First line taken; a page install wrote the fact as the name "Claude Code", shown where the version goes, no Pin (owner's Mac mini, 2026-12-21) | The line with a version; never a name as a version ("Installed, version not read"); none on the PATH: the newest the machine keeps (T) | `OS.version_line/1`, `Claude.current_version/1` |
+
+**What agents need from a new machine.** Each system's profile lists needs
+(`LoopyardRunner.Needs`): on a Mac, Apple's command line tools (asked of
+`xcode-select -p`, which opens nothing) and git (`/usr/bin/git` counts
+only with the tools: without them it is a stand-in that opens an install
+window on a Mac nobody may be at). The machine says them as its "needs"
+fact; its page says the missing one in a plain line under Coding agents.
+Loopyard installs no system software. `xcodebuild -version` is no longer
+run on a Mac without the tools, for the same window.
+
+Still open: a machine's facts (what `claude` on its PATH is, which versions
+it keeps) are from its last hello, so Claude Code's own updater moving the
+PATH's `claude` on is seen at the runner's next link; a pin lifts on a newer
+version only then. The version actually run is named in stderr, so going
+back is not misled by it. An install by number (`claude@2.1.300`) that
+fails is said in the conversation, not on the machine's row. Pins are the
+owner's, for every machine: a version that fails on one goes back on all.
 
 ### Composing inference sessions
 

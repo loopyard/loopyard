@@ -12,10 +12,24 @@ defmodule LoopyardRunner.Systems do
       RDP, behind the same abilities: the stream carries bytes and a size,
       nothing of a pty's own.
 
+  A profile also says which builds of a coding agent fit the machine
+  (`platform/0`, for `LoopyardRunner.Tools`) and what those agents need
+  from the system that Loopyard does not bring itself (`needs/0`, for
+  `LoopyardRunner.Needs`).
+
   `:loopyard_runner, :system` names another profile, for tests.
   """
 
   @callback abilities() :: %{optional(String.t()) => module()}
+
+  @doc """
+  The system and processor as release servers name them (`{"darwin",
+  "arm64"}`), or nil where Loopyard installs no agents.
+  """
+  @callback platform() :: {String.t(), String.t()} | nil
+
+  @doc "What agents need from this system (`LoopyardRunner.Needs` modules)."
+  @callback needs() :: [module()]
 
   @doc "This system's profile."
   def current,
@@ -26,11 +40,44 @@ defmodule LoopyardRunner.Systems do
   def for_os({:unix, :linux}), do: __MODULE__.Linux
   def for_os(_other), do: __MODULE__.None
 
+  @doc false
+  # The processor the BEAM was built for, as release servers name it.
+  def beam_arch do
+    case :erlang.system_info(:system_architecture) |> to_string() do
+      "aarch64" <> _ -> "arm64"
+      "arm64" <> _ -> "arm64"
+      "x86_64" <> _ -> "x64"
+      _ -> nil
+    end
+  end
+
   defmodule MacOS do
-    @moduledoc "macOS: a login shell on a pty."
+    @moduledoc """
+    macOS: a login shell on a pty. Agents for the Mac's own processor
+    (a runner under Rosetta still fetches Apple silicon builds on Apple
+    silicon), and they need the command line tools (git, and the
+    compilers a project builds with).
+    """
     @behaviour LoopyardRunner.Systems
     @impl true
     def abilities, do: %{"shell" => LoopyardRunner.Shell.Pty}
+
+    @impl true
+    def platform do
+      arch = if apple_silicon?(), do: "arm64", else: LoopyardRunner.Systems.beam_arch()
+      arch && {"darwin", arch}
+    end
+
+    # True on Apple silicon whatever the runner itself was built for.
+    defp apple_silicon? do
+      case LoopyardRunner.OS.Probe.run("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"], 3_000) do
+        {:ok, {"1" <> _, 0}} -> true
+        _ -> false
+      end
+    end
+
+    @impl true
+    def needs, do: [LoopyardRunner.Needs.CommandLineTools, LoopyardRunner.Needs.Git]
   end
 
   defmodule Linux do
@@ -38,6 +85,15 @@ defmodule LoopyardRunner.Systems do
     @behaviour LoopyardRunner.Systems
     @impl true
     def abilities, do: %{"shell" => LoopyardRunner.Shell.Pty}
+
+    @impl true
+    def platform do
+      arch = LoopyardRunner.Systems.beam_arch()
+      arch && {"linux", arch}
+    end
+
+    @impl true
+    def needs, do: [LoopyardRunner.Needs.Git]
   end
 
   defmodule None do
@@ -45,5 +101,9 @@ defmodule LoopyardRunner.Systems do
     @behaviour LoopyardRunner.Systems
     @impl true
     def abilities, do: %{}
+    @impl true
+    def platform, do: nil
+    @impl true
+    def needs, do: []
   end
 end

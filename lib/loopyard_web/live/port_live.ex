@@ -224,7 +224,11 @@ defmodule LoopyardWeb.PortLive do
             {"Name", @port.name},
             if(at = Loopyard.Ports.reach(@host, @listen),
               do: {"Opens at", URI.parse(at).authority, :literal},
-              else: {"Opens at", "the Loopyard app, or this server's own network"}
+              else:
+                if(Loopyard.Ports.in_app?(@host, @listen),
+                  do: {"Opens at", "the Loopyard app, or this server's own network"},
+                  else: {"Opens at", "this server's own network only"}
+                )
             ),
             {"Leads to", "port #{@port.port} on #{@m && @m.machine.name}"},
             {"Program", @port.command || "Not known", :literal},

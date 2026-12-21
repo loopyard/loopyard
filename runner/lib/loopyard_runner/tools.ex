@@ -18,7 +18,17 @@ defmodule LoopyardRunner.Tools do
       is none, one fetched into `TOOLS/node`.
 
   `TOOLS` is `~/.local/share/loopyard-tools`, one folder whichever runner or
-  command put it there. Nothing here touches what the person installed.
+  command put it there. Nothing here changes what the person installed:
+  a Claude Code build its updater keeps is linked into `TOOLS` (a hard
+  link, no copy, `keep/0`), so the updater letting it go later does not
+  take it from an agent pinned to it.
+
+  An install goes into a folder of its own (`part/1`) and is moved into
+  place whole, so a download cut short, a full disk or two installs at
+  once never leave a version half there. When one cannot be had, the text
+  says why in plain words; a program that ends for that reason ends with
+  `unavailable/0` (69), so the mothership can tell "this version could
+  not be fetched here" from "this version does not work".
 
   A process started with one of these programs on a machine that has none
   installs it first (`LoopyardRunner.Proc`), with the same installer as
@@ -70,7 +80,56 @@ defmodule LoopyardRunner.Tools do
     end
   end
 
-  def installed, do: Map.new(registry(), &{&1.program, Map.new(versions(&1.program))})
+  @doc """
+  `{program, version}` when `path` (or what it links to) is a version
+  of an agent kept here, else nil.
+  """
+  def version_of(path) do
+    with {:ok, %{inode: inode, major_device: dev}} <- File.stat(path) do
+      Enum.find_value(registry(), fn tool ->
+        Enum.find_value(tool.installer.versions(), fn {v, p} ->
+          match?({:ok, %{inode: ^inode, major_device: ^dev}}, File.stat(p)) && {tool.program, v}
+        end)
+      end)
+    else
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  def installed do
+    keep()
+    Map.new(registry(), &{&1.program, Map.new(versions(&1.program))})
+  end
+
+  @doc "Keep each tool's versions out of reach of its own updater (`keep/0` of each)."
+  def keep do
+    for tool <- registry(), exported?(tool.installer, :keep), do: tool.installer.keep()
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  defp exported?(module, fun),
+    do: Code.ensure_loaded?(module) and function_exported?(module, fun, 0)
+
+  @doc """
+  The exit status of a program that could not get the agent it was to
+  run (not there, and not fetched): not the version's fault.
+  """
+  def unavailable, do: 69
+
+  @doc "What to add to an agent's environment to run `name` from here."
+  def run_env(name) do
+    case program(name) do
+      %{installer: installer} ->
+        if exported?(installer, :run_env), do: installer.run_env(), else: []
+
+      nil ->
+        []
+    end
+  end
 
   @doc """
   The program for `name` at `version` (nil: the newest), or nil when it is
@@ -152,7 +211,7 @@ defmodule LoopyardRunner.Tools do
       tool ->
         case version && find(tool.program, version) do
           path when is_binary(path) -> {:ok, path}
-          _ -> tool.installer.install(version, say)
+          _ -> safely(tool, version, say)
         end
     end
   end
@@ -166,8 +225,99 @@ defmodule LoopyardRunner.Tools do
   def install(name, version, say) do
     case tool(name) do
       nil -> unsupported(name)
-      tool -> tool.installer.install(version, say)
+      tool -> safely(tool, version, say)
     end
+  end
+
+  # A failure the installer did not expect (the disk filling as it
+  # writes, a folder it may not write in) is said, not raised.
+  defp safely(tool, version, say) do
+    tool.installer.install(version, say)
+  rescue
+    e in [File.Error, File.RenameError, File.CopyError] ->
+      {:error, "#{what(tool, version)} could not be installed: #{file_reason(e.reason)}."}
+
+    e ->
+      {:error, "#{what(tool, version)} could not be installed: #{Exception.message(e)}"}
+  end
+
+  defp what(tool, nil), do: tool.installer.title()
+  defp what(tool, version), do: "#{tool.installer.title()} #{version}"
+
+  defp file_reason(:enospc), do: "this machine's disk is full"
+  defp file_reason(:eacces), do: "Loopyard may not write in its tools folder"
+  defp file_reason(reason), do: :file.format_error(reason) |> to_string()
+
+  @doc """
+  Whether there is room for `mb` megabytes in the tools folder: `:ok`, or
+  `{:error, text}` saying how much there is.
+  """
+  def room(mb) do
+    File.mkdir_p!(dir())
+
+    case System.cmd("df", ["-Pk", dir()], stderr_to_stdout: true) do
+      {out, 0} ->
+        with [_head, line | _] <- String.split(out, "\n", trim: true),
+             [_fs, _size, _used, free | _] <- String.split(line),
+             {kb, ""} <- Integer.parse(free),
+             true <- kb < mb * 1024 do
+          {:error,
+           "This machine's disk is full: #{div(kb, 1024)} MB free, and it needs about #{mb} MB."}
+        else
+          _ -> :ok
+        end
+
+      _ ->
+        :ok
+    end
+  end
+
+  @doc """
+  A folder of its own to install into beside `target` (`TARGET.part.N`),
+  with any left behind by an install that was stopped an hour or more ago
+  taken away first.
+  """
+  def part(target) do
+    parent = Path.dirname(target)
+    File.mkdir_p!(parent)
+    cutoff = System.os_time(:second) - 3_600
+
+    for name <- File.ls!(parent),
+        String.contains?(name, ".part"),
+        path = Path.join(parent, name),
+        match?({:ok, %{mtime: at}} when at < cutoff, File.stat(path, time: :posix)),
+        do: File.rm_rf(path)
+
+    part = "#{target}.part.#{System.unique_integer([:positive])}"
+    File.mkdir_p!(part)
+    part
+  end
+
+  @doc """
+  Move a finished install (`part`) into place at `target`. When another
+  install of the same version finished first (`ready?` says the one there
+  is whole), that one stays and this one is let go; a version is never
+  written over.
+  """
+  def settle(part, target, ready?) do
+    cond do
+      ready?.(target) ->
+        File.rm_rf!(part)
+
+      true ->
+        # Only what an earlier install left half done is here.
+        File.rm_rf!(target)
+
+        case File.rename(part, target) do
+          :ok ->
+            :ok
+
+          {:error, _} ->
+            if ready?.(target), do: File.rm_rf!(part), else: File.rename!(part, target)
+        end
+    end
+
+    :ok
   end
 
   def roll_forward(name) do
@@ -193,25 +343,28 @@ defmodule LoopyardRunner.Tools do
     do:
       if(v =~ ~r/\A\d+\.\d+\.\d+(-[\w.]+)?\z/, do: :ok, else: {:error, "#{v} is not a version."})
 
+  @doc """
+  The system and processor builds are fetched for, as this system's
+  profile says (`LoopyardRunner.Systems`): on Apple silicon, Apple silicon
+  builds even when the runner itself runs under Rosetta.
+  """
   def os_arch do
-    os =
-      case :os.type() do
-        {:unix, :darwin} -> "darwin"
-        {:unix, :linux} -> "linux"
-        _ -> nil
-      end
+    case LoopyardRunner.Systems.current().platform() do
+      {os, arch} -> {:ok, os, arch}
+      nil -> {:error, "Loopyard cannot install agents on this kind of machine."}
+    end
+  end
 
-    arch =
-      case :erlang.system_info(:system_architecture) |> to_string() do
-        "aarch64" <> _ -> "arm64"
-        "arm64" <> _ -> "arm64"
-        "x86_64" <> _ -> "x64"
-        _ -> nil
-      end
-
-    if os && arch,
-      do: {:ok, os, arch},
-      else: {:error, "Loopyard cannot install agents on this kind of machine."}
+  @doc """
+  Fetch `url` as text: `{:ok, body}`, `{:error, :missing}` when the server
+  has no such thing, or `{:error, :offline}` when it cannot be reached.
+  """
+  def fetch(url) do
+    case System.cmd("curl", ["-fsSL", "--connect-timeout", "20", url], stderr_to_stdout: true) do
+      {body, 0} -> {:ok, body}
+      {_, 22} -> {:error, :missing}
+      _ -> {:error, :offline}
+    end
   end
 
   # --- helpers ---

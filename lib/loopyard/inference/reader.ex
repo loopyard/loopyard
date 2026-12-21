@@ -756,6 +756,11 @@ defmodule Loopyard.Inference.Reader do
     {%{r | proc: :started, account: entry["account"]}, [{:put, item}]}
   end
 
+  # Waiting for a pinned version to be fetched (again) first: nothing has
+  # gone wrong, and it starts by itself.
+  defp note(r, %{"e" => "start_failed", "wait" => true} = entry),
+    do: ended(r, [{:put, note_item("n:#{entry["n"]}", :info, entry["reason"], nil, entry)}])
+
   defp note(r, %{"e" => "installing"} = entry),
     do:
       {r,
@@ -784,6 +789,11 @@ defmodule Loopyard.Inference.Reader do
           [{:put, note_item("n:#{entry["n"]}", :quiet, "Stopped.", nil, entry)}]
 
         "move" ->
+          []
+
+        # Ended before its version showed it works, and what happened next
+        # (going back, or why not) is the line that follows.
+        "handled" ->
           []
 
         _ ->
@@ -896,7 +906,16 @@ defmodule Loopyard.Inference.Reader do
 
   # Agents went back to an older version of their CLI, or forward again.
   defp note(r, %{"e" => "rolled_back"} = entry),
-    do: {r, [{:put, note_item("n:#{entry["n"]}", :info, entry["text"], nil, entry)}]}
+    do:
+      {r,
+       [{:put, note_item("n:#{entry["n"]}", :info, entry["text"], blank(entry["detail"]), entry)}]}
+
+  # About the coding agent's CLI on its machine, said calmly: a version
+  # that could not be fetched there, an install that did not finish.
+  defp note(r, %{"e" => "harness"} = entry),
+    do:
+      {r,
+       [{:put, note_item("n:#{entry["n"]}", :info, entry["text"], blank(entry["detail"]), entry)}]}
 
   defp note(r, %{"e" => "error"} = entry),
     do:

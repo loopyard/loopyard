@@ -77,6 +77,8 @@ defmodule LoopyardRunner.Acp.Translate do
   `effort`, `mode`, `brief` (appended to the agent's own system prompt) and
   `mcp` (ACP `mcpServers` entries).
   """
+  @not_signed_in 77
+
   def start(opts) do
     t = %__MODULE__{opts: Map.new(opts)}
 
@@ -429,14 +431,18 @@ defmodule LoopyardRunner.Acp.Translate do
     {t, [{:loopyard, init} | before ++ out]}
   end
 
-  defp answered(t, :session, %{"error" => error}) do
-    why =
-      if t.opts[:resume],
-        do: "No conversation found with session ID #{t.opts[:resume]}: #{message(error)}",
-        else: "The agent could not start a session: #{message(error)}"
-
-    {t, [{:exit, 1, why}]}
+  # The account, not the agent: it started, and could not sign in. Said
+  # with its own status (77, as sysexits' "no permission"), so going back
+  # to an older version is not what Loopyard does about it.
+  defp answered(t, :session, %{"error" => error}) when is_map(error) do
+    if sign_in?(error) do
+      {t, [{:exit, @not_signed_in, "The agent could not sign in: #{message(error)}"}]}
+    else
+      session_failed(t, error)
+    end
   end
+
+  defp answered(t, :session, %{"error" => error}), do: session_failed(t, error)
 
   defp answered(_t, :initialize, %{"error" => error}),
     do: {%__MODULE__{}, [{:exit, 1, "The agent did not start: #{message(error)}"}]}
@@ -615,6 +621,26 @@ defmodule LoopyardRunner.Acp.Translate do
   defp message(%{"data" => %{"message" => text}}) when is_binary(text), do: text
   defp message(%{"message" => text}) when is_binary(text), do: text
   defp message(other), do: inspect(other)
+
+  defp session_failed(t, error) do
+    why =
+      if t.opts[:resume],
+        do: "No conversation found with session ID #{t.opts[:resume]}: #{message(error)}",
+        else: "The agent could not start a session: #{message(error)}"
+
+    {t, [{:exit, 1, why}]}
+  end
+
+  @doc "The exit status for an agent that could not sign in."
+  def not_signed_in, do: @not_signed_in
+
+  # ACP's "authentication required" (-32000), or words that say the same.
+  defp sign_in?(%{"code" => -32000}), do: true
+
+  defp sign_in?(error),
+    do:
+      message(error) =~
+        ~r/auth(entication|orization)? required|not (logged|signed) in|unauthori[sz]ed|\b401\b|invalid api key|log ?in/i
 
   defp put_if(map, _key, nil), do: map
   defp put_if(map, _key, []), do: map

@@ -1,8 +1,28 @@
 defmodule LoopyardRunner.Tools.Claude do
   @behaviour LoopyardRunner.Tools.Installer
-  import LoopyardRunner.Tools, except: [install: 2, versions: 1, roll_forward: 1]
-  @claude_releases "https://downloads.claude.ai/claude-code-releases"
-  defp claude_own, do: Path.join([System.user_home() || "/", ".local/share/claude/versions"])
+  import LoopyardRunner.Tools, except: [install: 2, versions: 1, roll_forward: 1, keep: 0]
+
+  defp releases,
+    do:
+      Application.get_env(
+        :loopyard_runner,
+        :claude_releases,
+        "https://downloads.claude.ai/claude-code-releases"
+      )
+
+  # Where Claude Code's own updater keeps its builds.
+  defp claude_own,
+    do:
+      Application.get_env(:loopyard_runner, :claude_versions_dir) ||
+        Path.join([System.user_home() || "/", ".local/share/claude/versions"])
+
+  # A build is about 200 MB; room for it and a little more is asked.
+  @room_mb 400
+  # Builds kept only by Loopyard (its updater has let them go): the newest
+  # few, beside any it still has too, which cost nothing.
+  @keep_alone 3
+
+  def title, do: "Claude Code"
 
   def versions do
     own =
@@ -23,13 +43,32 @@ defmodule LoopyardRunner.Tools.Claude do
   # With no version, Anthropic's own installer, as a person would run it: it
   # sets up the `claude` its updater keeps current.
   def install(nil, say) do
+    with :ok <- room(@room_mb), do: installer(say)
+  end
+
+  # One version, fetched as the installer fetches it and kept as Loopyard's.
+  def install(version, say) do
+    with :ok <- version?(version),
+         {:ok, platform} <- claude_platform(),
+         {:ok, sum} <- claude_checksum(version, platform),
+         :ok <- room(@room_mb),
+         do: fetch_version(version, platform, sum, say)
+  end
+
+  defp installer(say) do
     say.("Installing Claude Code with Anthropic's installer (claude.ai/install.sh).")
 
     case run("/bin/sh", ["-c", "curl -fsSL https://claude.ai/install.sh | bash"], say) do
       0 ->
         case on_path("claude") do
-          nil -> {:error, "The installer finished, but claude is not where it said it would be."}
-          path -> done(say, "Claude Code", path)
+          nil ->
+            {:error, "The installer finished, but claude is not where it said it would be."}
+
+          path ->
+            case version_of(path) do
+              {_, v} -> done(say, "Claude Code #{v}", path)
+              nil -> done(say, "Claude Code", path)
+            end
         end
 
       status ->
@@ -37,35 +76,84 @@ defmodule LoopyardRunner.Tools.Claude do
     end
   end
 
-  # One version, fetched as the installer fetches it and kept as Loopyard's.
-  def install(version, say) do
-    with :ok <- version?(version),
-         {:ok, platform} <- claude_platform(),
-         {:ok, sum} <- claude_checksum(version, platform) do
-      target = Path.join([dir(), "claude", version])
-      part = target <> ".part"
-      File.rm_rf!(part)
-      File.mkdir_p!(part)
-      say.("Fetching Claude Code #{version}.")
-      file = Path.join(part, "claude")
+  defp fetch_version(version, platform, sum, say) do
+    target = Path.join([dir(), "claude", version])
+    part = part(target)
+    say.("Fetching Claude Code #{version}.")
+    file = Path.join(part, "claude")
 
-      with 0 <-
-             run(
-               "curl",
-               ["-fsSL", "-o", file, "#{@claude_releases}/#{version}/#{platform}/claude"],
-               say
-             ),
-           ^sum <- sha256(file) do
+    fetched =
+      run(
+        "curl",
+        [
+          "-fsSL",
+          "--connect-timeout",
+          "20",
+          "-o",
+          file,
+          "#{releases()}/#{version}/#{platform}/claude"
+        ],
+        say
+      )
+
+    cond do
+      fetched != 0 ->
+        File.rm_rf!(part)
+
+        {:error,
+         "Claude Code #{version} could not be fetched: #{curl_reason(fetched)}. Nothing was changed."}
+
+      sha256(file) != sum ->
+        File.rm_rf!(part)
+
+        {:error,
+         "Claude Code #{version} came down incomplete or changed (its checksum did not match), so it was not kept."}
+
+      true ->
         File.chmod!(file, 0o755)
-        File.rm_rf!(target)
-        File.rename!(part, target)
+        settle(part, target, &File.regular?(Path.join(&1, "claude")))
         done(say, "Claude Code #{version}", Path.join(target, "claude"))
-      else
-        _ ->
-          File.rm_rf!(part)
-          {:error, "Claude Code #{version} could not be fetched, or did not match its checksum."}
+    end
+  end
+
+  defp curl_reason(status) when status in [6, 7, 28, 35, 56],
+    do: "Anthropic's release server could not be reached"
+
+  defp curl_reason(23), do: "this machine's disk is full"
+  defp curl_reason(18), do: "the download was cut short"
+  defp curl_reason(22), do: "Anthropic's release server does not have it"
+  defp curl_reason(status), do: "the download stopped (curl #{status})"
+
+  @doc """
+  Each build Claude Code's updater keeps is linked into Loopyard's own
+  folder (a hard link: the same file, no copy, where both are on one
+  disk), so its updater letting it go does not take it from an agent
+  pinned there. Of the ones only Loopyard still has, the newest
+  #{@keep_alone} stay.
+  """
+  def keep do
+    for v <- ls(claude_own()),
+        from = Path.join(claude_own(), v),
+        File.regular?(from),
+        target = Path.join([dir(), "claude", v]),
+        not File.regular?(Path.join(target, "claude")) do
+      part = part(target)
+
+      case File.ln(from, Path.join(part, "claude")) do
+        :ok -> settle(part, target, &File.regular?(Path.join(&1, "claude")))
+        # Another disk: it is fetched again if it is ever needed.
+        {:error, _} -> File.rm_rf(part)
       end
     end
+
+    alone =
+      for v <- ls(Path.join(dir(), "claude")),
+          path = Path.join([dir(), "claude", v, "claude"]),
+          match?({:ok, %{links: 1}}, File.stat(path)),
+          do: {v, Path.join(dir(), "claude") |> Path.join(v)}
+
+    for {_v, folder} <- alone |> newest_first() |> Enum.drop(@keep_alone), do: File.rm_rf(folder)
+    :ok
   end
 
   defp claude_platform do
@@ -80,14 +168,16 @@ defmodule LoopyardRunner.Tools.Claude do
   end
 
   defp claude_checksum(version, platform) do
-    with {json, 0} <-
-           System.cmd("curl", ["-fsSL", "#{@claude_releases}/#{version}/manifest.json"],
-             stderr_to_stdout: true
-           ),
+    with {:ok, json} <- fetch("#{releases()}/#{version}/manifest.json"),
          {:ok, %{"platforms" => %{^platform => %{"checksum" => sum}}}} <- JSON.decode(json) do
       {:ok, String.downcase(sum)}
     else
-      _ -> {:error, "Claude Code #{version} is not a release Anthropic has for this machine."}
+      {:error, :offline} ->
+        {:error,
+         "Claude Code #{version} could not be fetched: Anthropic's release server could not be reached."}
+
+      _ ->
+        {:error, "Claude Code #{version} is not a release Anthropic has for this machine."}
     end
   end
 

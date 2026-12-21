@@ -201,6 +201,11 @@ defmodule LoopyardRunner.Proc do
   defp open(state, exe) do
     spec = state.spec
 
+    # Which version of a coding agent this is, first, so an agent that
+    # ends before saying so is still known by it.
+    with {program, version} <- LoopyardRunner.Tools.version_of(exe),
+         do: File.write(state.stderr, "Running #{program} #{version}.\n", [:append])
+
     port =
       Port.open({:spawn_executable, ~c"/bin/sh"}, [
         :binary,

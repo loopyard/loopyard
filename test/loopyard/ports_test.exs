@@ -6,6 +6,10 @@ defmodule Loopyard.PortsTest do
 
   alias Loopyard.{Claude, Ports}
 
+  import Phoenix.ConnTest, only: [get: 2]
+  import Phoenix.LiveViewTest, only: [live: 2, has_element?: 3]
+  @endpoint LoopyardWeb.Endpoint
+
   setup ctx do
     dir = Path.join(System.tmp_dir!(), "lyports-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
@@ -444,6 +448,82 @@ defmodule Loopyard.PortsTest do
     kept = file |> File.read!() |> Jason.decode!()
     assert kept["#{ctx.machine.id}/#{agent.id}/#{first}"] == now[first]
     assert kept["#{ctx.machine.id}/#{agent.id}/#{second}"] == last
+  end
+
+  test "a number kept from a run with another range is dropped, and one from this range given",
+       %{agent: agent, proc: proc} = ctx do
+    {_one, port} = echo_server()
+
+    # Kept by a run started with another `--ports`: a number free here, but
+    # outside this run's range.
+    {_free, outside} = echo_server()
+    refute outside in Ports.range()
+    file = Loopyard.path("ports.json")
+    on_exit(fn -> File.rm(file) end)
+    key = "#{ctx.machine.id}/#{agent.id}/#{port}"
+    File.write!(file, Jason.encode!(%{key => outside}))
+
+    assert {:ok, _} = register(proc, port, "web")
+    [entry] = Ports.list()
+    assert entry.listen in Ports.range()
+    assert (file |> File.read!() |> Jason.decode!())[key] == entry.listen
+  end
+
+  test "Remove port forgets the number kept for it", %{agent: agent, proc: proc} = ctx do
+    {_one, port} = echo_server()
+    file = Loopyard.path("ports.json")
+    on_exit(fn -> File.rm(file) end)
+    key = "#{ctx.machine.id}/#{agent.id}/#{port}"
+
+    assert {:ok, _} = register(proc, port, "web")
+    [%{listen: listen}] = Ports.list()
+    assert (file |> File.read!() |> Jason.decode!())[key] == listen
+
+    :ok = Ports.remove(listen)
+    assert Ports.list() == []
+    refute Map.has_key?(file |> File.read!() |> Jason.decode!(), key)
+  end
+
+  test "read through the relay, the list says the app opens a port only if the relay carries it",
+       %{proc: proc} do
+    {_listener, port} = echo_server()
+    assert {:ok, _} = register(proc, port, "web")
+    [%{listen: listen}] = Ports.list()
+
+    # This server at a relay that lets browsers in, read there by one.
+    :persistent_term.put({Loopyard.Remote, :host}, "home.relay.test")
+    :persistent_term.put({Loopyard.Remote, :browsers}, true)
+
+    on_exit(fn ->
+      for key <- [:host, :ports, :browsers], do: :persistent_term.erase({Loopyard.Remote, key})
+    end)
+
+    conn = Loopyard.TestSession.conn(Phoenix.ConnTest.build_conn())
+    row = "#port-#{listen}"
+
+    # The relay carries other numbers (a port kept from another range, or
+    # a relay that carries none): no way in through it, for the app either,
+    # and the list says where it does open.
+    :persistent_term.put({Loopyard.Remote, :ports}, (listen + 1)..(listen + 9))
+    refute Ports.in_app?("home.relay.test", listen)
+    {:ok, view, _html} = live(conn, "https://home.relay.test/ports")
+    assert has_element?(view, row, "Only on this server's network")
+    refute has_element?(view, row, "In the Loopyard app")
+    refute has_element?(view, row, "home.relay.test:#{listen}")
+    {:ok, _one, html} = live(conn, "https://home.relay.test/ports/#{listen}")
+    assert html =~ "this server&#39;s own network only"
+
+    # Carried: it opens at the relay, for the app and this browser.
+    :persistent_term.put({Loopyard.Remote, :ports}, listen..(listen + 9))
+    assert Ports.in_app?("home.relay.test", listen)
+    {:ok, view, _html} = live(conn, "https://home.relay.test/ports")
+    assert has_element?(view, row, "home.relay.test:#{listen}")
+    refute has_element?(view, row, "Only on this server's network")
+
+    # Browsers off: this browser is not given it, the app is.
+    :persistent_term.put({Loopyard.Remote, :browsers}, false)
+    assert Ports.reach("home.relay.test", listen, false) == nil
+    assert Ports.in_app?("home.relay.test", listen)
   end
 
   test "a port closes when the agent's process ends, and its address stops answering",

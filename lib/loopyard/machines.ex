@@ -108,7 +108,8 @@ defmodule Loopyard.Machines do
   runner holding it at once (`drop/1`), and its agents are told it went.
   A removed machine's runner is told so first (`{:removed, name}`), and
   stops; one away then finds its key unknown, says so once, and asks
-  again only every few minutes (`LoopyardRunner.Link`).
+  again only every few minutes (`LoopyardRunner.Link`), and so does its
+  kernel (`Keel.Node`'s `unknown_ms:`).
   """
   use GenServer
 

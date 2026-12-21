@@ -119,7 +119,8 @@ defmodule LoopyardWeb.PortsLive do
         word: word,
         tone: exceptional(tone),
         away: away,
-        at: Loopyard.Ports.reach(assigns.host, assigns.port.listen)
+        at: Loopyard.Ports.reach(assigns.host, assigns.port.listen),
+        app_opens: Loopyard.Ports.in_app?(assigns.host, assigns.port.listen)
       )
 
     ~H"""
@@ -151,7 +152,14 @@ defmodule LoopyardWeb.PortsLive do
             public_until={@port.public_until}
           />
         </div>
-        <span :if={!@at} class={["block truncate", quiet_class()]}>In the Loopyard app</span>
+        <%!-- Read through the relay: the app opens it there only if the
+             relay carries its number; else only this server's network does. --%>
+        <span :if={!@at and @app_opens} class={["block truncate", quiet_class()]}>
+          In the Loopyard app
+        </span>
+        <span :if={!@at and !@app_opens} class={["block truncate", quiet_class()]}>
+          Only on this server's network
+        </span>
       </:cell>
       <:cell label="Serving">
         <span :if={@port.command} class="literal block truncate">{@port.command}</span>

@@ -22,9 +22,10 @@ defmodule Loopyard.Ports do
   So they are for web servers; a port that speaks something else is not
   carried.
 
-  Nothing is kept on disk. After a restart the runners say again what is
-  open; the ports Loopyard gives may then be different ones. A runner from
-  before ports says nothing, and its agents have none.
+  After a restart the runners say again what is open, and each agent's
+  port is given the number it had (kept in `ports.json`), while that
+  number is still in the range; one outside it is given a new one. A
+  runner from before ports says nothing, and its agents have none.
   """
   use GenServer
   require Logger
@@ -86,6 +87,13 @@ defmodule Loopyard.Ports do
         "https://#{host}:#{listen}"
     end
   end
+
+  @doc """
+  Whether the app opens the port at `listen` for someone who reached
+  Loopyard at `host`: at the relay only while the relay carries its
+  number (`Loopyard.Remote.ports/0`), as `reach/3` says for the app.
+  """
+  def in_app?(host, listen) when is_binary(host), do: reach(host, listen, true) != nil
 
   @doc """
   Where a system browser (Safari, Firefox: one not signed in to Loopyard)
@@ -238,7 +246,8 @@ defmodule Loopyard.Ports do
   registers the port again, which it does when it starts its server again;
   the runner saying its list again (after a reconnect) does not bring it
   back. Not kept on disk: after Loopyard starts again, a port the runner
-  still holds is listed again.
+  still holds is listed again. Its number is forgotten: registered again,
+  it is given one as a new port is.
   """
   def remove(listen), do: GenServer.call(__MODULE__, {:remove, listen})
 
@@ -288,8 +297,11 @@ defmodule Loopyard.Ports do
 
   def handle_call({:remove, listen}, _from, state) do
     case Enum.find(state.ports, fn {_key, entry} -> entry.listen == listen end) do
-      {key, _entry} ->
+      {{machine, _proc, port} = key, entry} ->
         state = drop(%{state | removed: MapSet.put(state.removed, key)}, key)
+        # Its number is not kept for it either: registered again, it is
+        # given one as a new port is.
+        forget(kept_key(machine, entry.agent_id, port))
         {:reply, :ok, changed(state)}
 
       nil ->
@@ -398,7 +410,9 @@ defmodule Loopyard.Ports do
     taken = MapSet.new(state.ports, fn {_key, entry} -> entry.listen end)
     ip = ip()
     kept = kept()
-    mine = kept[kept_key(machine, agent.id, port)]
+    # Only from the range Loopyard was started with now (`--ports`): one
+    # kept from a run with another range is dropped, and a new one given.
+    mine = Enum.find([kept[kept_key(machine, agent.id, port)]], &(&1 in range()))
     others = MapSet.new(Map.values(kept))
 
     # The number it had before comes first, so an address an agent gave out
@@ -485,6 +499,15 @@ defmodule Loopyard.Ports do
       end)
       |> Map.put(key, listen)
 
+    write_kept(kept)
+  end
+
+  defp forget(key) do
+    kept = kept()
+    if Map.has_key?(kept, key), do: write_kept(Map.delete(kept, key)), else: :ok
+  end
+
+  defp write_kept(kept) do
     Loopyard.write_private!(kept_file(), Jason.encode_to_iodata!(kept, pretty: true))
     :ok
   rescue
