@@ -261,7 +261,11 @@ try {
   await models.locator("#model-sheet-model summary").click()
   await models.locator('[aria-label="Codex model"] button').filter({hasText: "Sol"}).click()
   await models.locator("#model-sheet-model summary").filter({hasText: "Sol"}).waitFor()
-  await models.locator("#model-sheet-effort summary").waitFor()
+  await models.locator("#model-sheet-account summary").filter({hasText: "Codex"}).waitFor()
+  // Sol's acknowledgement supplies no effort choices. The old model's
+  // levels can still be present between the local change and the reply.
+  await models.locator("#model-sheet-effort").waitFor({state: "detached"})
+  await desktop.locator("#using-menu-effort").waitFor({state: "detached"})
   await desktop.locator("#using").filter({hasText: "Sol"}).waitFor()
   await ready(desktop)
   await editor.evaluate(box => {
