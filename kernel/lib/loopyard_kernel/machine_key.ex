@@ -52,7 +52,19 @@ defmodule LoopyardKernel.MachineKey do
     root = Tether.Authority.new("loopyard machine")
     identity = Tether.Authority.issue(root, "loopyard machine", :client, days: :never)
 
-    Keel.Store.write_private!(file(dir), Tether.Authority.to_pem(identity))
-    %{certificate: identity.certificate, key: identity.key}
+    # Never over one that is there: two processes making a key at once
+    # (a kernel and its runner did, 2026-12-20) would otherwise each hold
+    # one, and the server would know only one of them. The second reads
+    # the first's.
+    case Keel.Store.create_private(file(dir), Tether.Authority.to_pem(identity)) do
+      :ok ->
+        %{certificate: identity.certificate, key: identity.key}
+
+      {:error, :eexist} ->
+        case read(dir) do
+          {:ok, identity} -> identity
+          :error -> raise "the machine's key file is there but cannot be read"
+        end
+    end
   end
 end

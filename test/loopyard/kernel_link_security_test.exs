@@ -112,9 +112,17 @@ defmodule Loopyard.KernelLinkSecurityTest do
     test "the kernel link, directly", ctx do
       {proxy, at} = proxy({"127.0.0.1", KernelLink.kernel_port()})
       direct(ctx, at)
-      ExUnit.CaptureLog.capture_log(fn -> kernel() && fetched_and_declined(ctx) end)
+      log = ExUnit.CaptureLog.capture_log(fn -> kernel() && fetched_and_declined(ctx) end)
       assert Kernels.get(ctx.kernel_machine.id).via == :direct
       nothing_readable(proxy)
+
+      # Nothing of the machine's private key is in what was logged.
+      # (The key as `:ssl` takes it: DER.)
+      {:ok, %{key: der}} = LoopyardKernel.MachineKey.read(ctx.home)
+      sample = binary_part(der, 7, 24)
+
+      for form <- [sample, Base.encode64(sample), Base.encode16(sample, case: :lower)],
+          do: refute(String.contains?(log, form), "the machine's key is in the log")
     end
 
     test "the kernel link through the relay, to the relayed listener", ctx do
@@ -161,6 +169,24 @@ defmodule Loopyard.KernelLinkSecurityTest do
         )
 
       assert {:error, _} = :ssl.recv(socket, 0, 5_000)
+    end
+
+    test "one address holds at most 16 connections; past it each is let go at once" do
+      sockets =
+        for _ <- 1..20 do
+          {:ok, socket} =
+            :gen_tcp.connect({127, 0, 0, 1}, KernelLink.kernel_port(), [:binary, active: false])
+
+          socket
+        end
+
+      # Those past the bound are closed well before the handshake's five
+      # seconds run out; the rest are still waiting for their hello.
+      closed =
+        Enum.count(sockets, fn socket -> :gen_tcp.recv(socket, 0, 1_500) == {:error, :closed} end)
+
+      assert closed >= 4
+      Enum.each(sockets, &:gen_tcp.close/1)
     end
 
     test "plain bytes to the kernel link are never answered in kind" do

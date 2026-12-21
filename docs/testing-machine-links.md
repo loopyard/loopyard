@@ -254,6 +254,56 @@ previous program back by hand: `mv ~/.local/bin/loopyard.previous
 ~/.local/bin/loopyard`, then `launchctl kickstart -k
 gui/$(id -u)/ai.loopyard2.runner`.
 
+## D. The kernel
+
+The installed program boots a kernel that runs the runner as a bundle
+(`docs/loopyard-v2.md`, Kernel). The machine link is `PORT+2` and the
+kernel link `PORT+3`; with `--lan` both listen on the network. As in C,
+everything runs in the foreground with scratch `HOME` and `XDG_DATA_HOME`,
+the shell loop of 16 standing in for launchd.
+
+On this Mac a shell cannot stand in for launchd's `XPC_SERVICE_NAME`:
+set by the loop, it reads `0` inside the program, so a runner never
+believes something restarts it and says "it is tried the next time this
+runner is started" instead of stopping itself. End the runner's VM
+(`pkill -f 'beam.smp.*-home <scratch> '`): the loop starts it again,
+which is what launchd does after the runner stops itself.
+
+22. **A fresh join runs the kernel.** Join a scratch home with the line
+    (4). While it asks, the terminal shows no kernel line beyond "kernel:
+    running … from disk" (the seed the program carries) and the kernel
+    dials nothing; `machine.pem` holds the key whose ending the terminal
+    shows. Allow: within a second "kernel: linked to LAN (direct)", then
+    the runner attaches. The page says "Running 2.0.0-dev (hash)" and
+    under it "Kernel xxxxxxxx · software …". An agent there answers.
+23. **A bundle while idle, and while an agent runs.** Cut a bundle from
+    the unpacked release under another name (`Keel.Bundle.cut/3` with the
+    `Loopyard.Bundle` options) and start the server with
+    `LOOPYARD_BUNDLE=<it>`. With an agent's process running the page says
+    "… is ready, waiting for its agents to finish" with Update now; press
+    it: "trying", "was called good" within a second, and the agent answers
+    its next message. With nothing running it is taken by itself.
+24. **A bad bundle.** Cut one whose entry is a module that is not there
+    and offer it: "went back to …: its entry raised UndefinedFunctionError"
+    within a second, and the page says so in amber with Try again; Try
+    again fetches and goes back again; a good one offered again is taken.
+25. **Server away, machine restarted.** Stop the server and restart the
+    machine: "kernel: running … from disk", then waiting. `runner mcp`
+    with the machine's folder answers a ping in about 300 ms and `runner
+    acp` runs its agent, both from the bundle on disk with no server.
+26. **From 5d83e59c.** Join a scratch home with that program (copied
+    from `~/.loopyard-releases`, run as `runner start … --join CODE`)
+    against a server of that build, then start the server on this build:
+    the runner takes it ("taking it over the link"), and after a restart
+    the new program boots the kernel and "the server acknowledged build
+    …". With a broken program in the server's `downloads/` (15) instead:
+    status 3, "the new program did not prove itself", and the page says
+    "Update failed, went back to …" in amber. A machine already on a
+    kernel of another build is offered the program, not a bundle, and
+    moves the same way.
+27. **Before 5d83e59c.** The oldest packaged runner joins and its agent
+    answers; nothing is offered to it.
+
 ## In the automated suite
 
 What the checks above prove by hand, the suite proves on every run
@@ -279,12 +329,13 @@ loopback.
 | `runner/test/fetch_test.exs` | Held to a key, the runner sends nothing over plain http (a fake listener receives zero bytes), for a fetch, a download and a join. |
 | `pages_test.exs` | A member cannot make a command, re-key or remove a machine, nor allow or turn away one asking (and sees it waiting for an owner); Add a machine shows its command as it opens, the same one on reload, in two tabs and for a reconnect, at Allow when reopened while its Mac asks, a new one once answered, and replaces one that ran out by itself; the request is one line of facts and one quiet key line, no tiles, and Allow moves it on to joined with Start an agent, which opens the form on that machine at `~/` with its box taken and the one line that the project must already be there; a machine asking is the column's row over a phone's Home and places; one name on Home, the column and Add a machine; a removed machine is said at the top of the list; a hostile Host is only ever text in the join script; the script cut short runs nothing. |
 | `machine_link_security_test.exs`, "a machine is allowed by hand" | An unallowed key is refused at the link, is no machine and learns only that it waits (and only with both its code and its key); Allow lets in the key that asked and no other; a second key with the same code is turned away; Not mine is heard and keeps nothing; a request runs out after an hour; a member cannot allow or refuse; at most ten ask at once; the wait is held, not hot, and ends at once on an answer; a line to set a machine up again asks too. The join over https through the recording proxy: asking, waiting and the Allow cross with nothing readable. |
-| `kernel_link_security_test.exs`, "no clear text on the wire" | The kernel's real link (`LoopyardKernel.Link`, a folder of its own) dials the kernel link through the recording proxy, directly and to the relayed listener, and fetches a bundle named with a marker: the marker is not in the recorded bytes, no 32-byte run of the bundle is, more than the bundle crossed down, and every connection offers TLS 1.3 alone. |
-| same file, "doors that stay shut" | On the kernel link a TLS 1.2 client is refused, a client with no certificate is refused, plain bytes get no answer in kind, and a server with the wrong key is shown no client certificate and no application bytes by the real kernel. |
+| `kernel_link_security_test.exs`, "no clear text on the wire" | The kernel as `LoopyardKernel` starts it (`Keel.Node`, a folder of its own) dials the kernel link through the recording proxy, directly and to the relayed listener, and fetches a bundle named with a marker: the marker is not in the recorded bytes, no 32-byte run of the bundle is, every connection offers TLS 1.3 alone, and nothing of the machine's private key is in the log. The bundle carries an application the server's VM has, and is declined. |
+| same file, "doors that stay shut" | On the kernel link a TLS 1.2 client is refused, a client with no certificate is refused, plain bytes get no answer in kind, one address holds at most 16 connections, and a server with the wrong key is shown no client certificate and no application bytes by the real kernel. |
 | `kernel_link_test.exs` | A kernel is offered the server's bundle and its parts reassemble to the offered hash; `:keep` when it runs that bundle or the server has none; hellos, parts and steps out of the contract's bounds are not understood or dropped; steps reach `Loopyard.Kernels`; a bundle on trial is told good only once the runner says it runs it; a retry is offered once, when asked; a kernel gone shows as away; an unknown key is refused; through the relay it is served alike, and not at all while remote access is unpaid. |
 | `bundle_test.exs` | Cut twice from one build, the same bytes; the manifest names the runner and its libraries less the kernel's, the entry, the wire version and the kernel build the beams on disk make (equal to the loaded kernel's); protocols consolidated; served parts are the bundle. |
-| `kernel_pages_test.exs` | Each kernel state in plain words on a machine's page and in the list, amber only for went back and did not take; live as it changes, "Waiting to hear from" when gone; the server's own bundle named; no line without a kernel. |
-| `kernel/test` (`cd kernel && mix test`) | Contract guards; the store (atomic installs, modes, a leftover trial rolled back, refused hashes kept); transfer (hash mismatch, cut and resumed); the loader's three traps (a derived `Inspect` hides its secret after mount, `JSON.Encoder` and `String.Chars` dispatch, the kernel's own protocols back after unmount); the link (first boot, a crash goes back and is not fetched again until a retry, the health gate times out, wrong runtime refused unfetched, runs from disk with no server, starts with a bundle on disk without hanging). |
+| `kernel_pages_test.exs` | Each state in one line on a machine's page and in the list, amber only for went back and did not take; waiting with Update now, went back with Try again; live as it changes, "Waiting to hear from" when gone; the server's own bundle named; no line without a kernel. |
+| `keel/test` (`cd keel && mix test`) | Generic, with an example mothership and bundle: the contract's guards; the store (atomic installs, modes, links, a hostile manifest, a bundle too large refused before unpacking, a leftover trial rolled back, refusals kept, a file made only if absent); the transfer (hash mismatch, cut and resumed, links); the loader (the consolidation traps, no application, module or non-protocol the kernel has, the code path confined); the node (first boot, waiting for idle and Update now, a crash goes back and is not fetched again until a retry, the health gate, a bundle for another kernel not offered, runs from disk with no mothership, the seed, dialing only once the host gives a way); the mothership (keep, run, refused, parts in range, a progress flood thinned); one-shot commands from disk; no options in a dial's error. |
+| `kernel/test` (`cd kernel && mix test`) | Loopyard's layer: what it reads of the runner's command line and folder (a link or a large file is not read), the ways (the kernel link beside the machine link, the relay by ALPN), none for the server's own runner, none before the machine is one and no key made, two making the key at once hold one. |
 
 ## Results
 
@@ -315,3 +366,11 @@ loopback.
 | 2026-12-20 | 21 deploy | pass | server restarted on a new build; the machine was offered it as it attached and acknowledged on it 6 s after its restart |
 | 2026-12-19 | 8b removed, unknown | pass | removed while attached: "Mac Studio removed this Mac.", key gone, process ended; started again: "not a machine of any Loopyard", exit 1; removed while away, started again: one plain line, no Tether line |
 | 2026-12-20 | kernel, for real | pass | a throwaway server (5830, kernel link 5833) and a kernel release with a scratch home: checked in, fetched 1,049,429 bytes, ran the runner, the demo agent answered; a new bundle taken after only the server restarted; a bad bundle went back by itself and the page said so in amber; server stopped and kernel restarted ran the last good bundle from disk (`/tmp/kern-terminal-*.txt`) |
+| 2026-12-20 | 26 from 5d83e59c | pass | joined on a 5d83e59c server; server restarted on this build; the runner took it in 13 s, and after a restart the kernel ran its seed and the server acknowledged the build 10 s after the start; a second 5d83e59c machine did the same after first going back from a broken program (status 3, amber "Update failed, went back to 2.0.0-dev-241f1eb889a0") |
+| 2026-12-20 | 26 a new kernel | pass | a machine on an earlier kernel (20f5949a) was offered the program, not a bundle; it went back from the broken one, then took the good one: the new kernel (3193a4f1) declined the old bundles on disk and ran its seed |
+| 2026-12-20 | 23 bundle | pass | waited with one agent's process running ("… is ready, waiting for its agents to finish"); Update now switched in under a second; the agent answered its next message; a broken bundle was later taken while idle |
+| 2026-12-20 | 24 bad bundle | pass | "went back to 502176f3: its entry raised UndefinedFunctionError" in amber with Try again; Try again fetched and went back again; the good one offered again was taken |
+| 2026-12-20 | 25 server away | pass | machine restarted with no server: ran its good bundle from disk; `runner mcp` answered in 318 to 425 ms, `runner acp` ran its agent |
+| 2026-12-20 | 22 fresh join | fail, fixed, pass | first: the kernel and the runner each made a key, the server knew the runner's and the kernel was refused for good; fixed (a key is made only if absent, the kernel dials only once allowed); then quiet while asking, linked within a second of Allow, and the agent answered |
+| 2026-12-20 | 27 oldest runner | pass | d52638e5 joined and its agent answered; offered nothing |
+| 2026-12-20 | own machine | pass | the server's runner, started again by the server, booted the kernel with no ways and ran the seed |

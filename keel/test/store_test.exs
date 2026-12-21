@@ -198,4 +198,22 @@ defmodule Keel.StoreTest do
            |> Enum.map(&Path.basename/1)
            |> Enum.sort() == ["a", "c"]
   end
+
+  test "a file made only if absent is never replaced, and is owner-only", %{store: store} do
+    path = Path.join(store, "id.pem")
+    assert :ok = Keel.Store.create_private(path, "first")
+    assert {:error, :eexist} = Keel.Store.create_private(path, "second")
+    assert File.read!(path) == "first"
+    assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
+    assert Path.wildcard(path <> ".part-*") == []
+
+    # Racing: one wins, every other is told so, and nothing is left over.
+    results =
+      1..8
+      |> Enum.map(fn n -> Task.async(fn -> Keel.Store.create_private(path <> "2", "#{n}") end) end)
+      |> Enum.map(&Task.await/1)
+
+    assert Enum.count(results, &(&1 == :ok)) == 1
+    assert Path.wildcard(path <> "2.part-*") == []
+  end
 end

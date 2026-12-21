@@ -389,6 +389,29 @@ defmodule Keel.Store do
     File.rename!(part, path)
   end
 
+  @doc """
+  `write_private!/2` for a file that must never be replaced, such as a
+  key: whole and owner-only, or `{:error, :eexist}` when one is there
+  already (another process made it first; read that one).
+  """
+  def create_private(path, bin) do
+    mkdir_private!(Path.dirname(path))
+    part = path <> ".part-#{System.unique_integer([:positive])}"
+    {:ok, io} = File.open(part, [:write, :exclusive, :binary, :raw])
+    :ok = File.chmod(part, 0o600)
+    :ok = IO.binwrite(io, bin)
+    :ok = File.close(io)
+
+    try do
+      case :file.make_link(String.to_charlist(part), String.to_charlist(path)) do
+        :ok -> :ok
+        {:error, :eexist} -> {:error, :eexist}
+      end
+    after
+      File.rm(part)
+    end
+  end
+
   @doc "Make `dir` (and what leads to it), and leave it the owner's alone."
   def mkdir_private!(dir) do
     File.mkdir_p!(dir)

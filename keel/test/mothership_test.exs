@@ -40,6 +40,11 @@ defmodule Keel.MothershipTest do
     assert Keel.Contract.offer?(offer)
     assert {:ok, :keep} = call(ctx.m, {:hello, about(), ctx.bundle.hash, :good})
 
+    # A kernel of another build is offered nothing it would only refuse:
+    # replacing that kernel is the host's.
+    other = Map.put(about(), "build", "0123456789abcdef")
+    assert {:ok, :keep} = call(ctx.m, {:hello, other, nil, :good})
+
     assert {:ok, {:refused, "not paid"}} =
              call(ctx.m, {:hello, about(), nil, :good}, fn _ -> {:refused, "not paid"} end)
 

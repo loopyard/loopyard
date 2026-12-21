@@ -187,36 +187,42 @@ defmodule LoopyardKernel do
 
   @doc """
   The ways to the server, direct first: none for the runner on the
-  server's own machine, or without a pin to hold the server to.
+  server's own machine, without a pin to hold the server to, or before
+  this machine is one: no key yet, or still asking to join (the runner
+  makes the key and asks; the kernel only ever reads the key, so one
+  turned away leaves none behind). Asked again before every dial, so the
+  kernel links as soon as an owner allows the machine.
   """
   def ways(%{local: true}, _node), do: []
   def ways(%{pin: nil}, _node), do: []
 
   def ways(set, node) do
-    direct = if set.link, do: [direct: dial(set, beside(set.link), node, [])], else: []
+    with false <- File.exists?(Path.join(set.home, "asking.json")),
+         {:ok, key} <- LoopyardKernel.MachineKey.read(set.home) do
+      direct = if set.link, do: [direct: dial(set, key, beside(set.link), node, [])], else: []
 
-    relayed =
-      if set.relay,
-        do: [relayed: dial(set, set.relay, node, alpn_advertised_protocols: [@protocol])],
-        else: []
+      relayed =
+        if set.relay,
+          do: [relayed: dial(set, key, set.relay, node, alpn_advertised_protocols: [@protocol])],
+          else: []
 
-    direct ++ relayed
+      direct ++ relayed
+    else
+      _ -> []
+    end
   end
 
   # TLS 1.3, this machine's key shown, the server held to its pin inside
   # the handshake. The key goes into `socket:`: Keel says a failure to
   # dial by its kind alone, never with these options.
-  defp dial(set, {host, port}, node, extra) do
+  defp dial(set, key, {host, port}, node, extra) do
     [
       transport: :tls,
       host: host,
       port: port,
       anyone: true,
       socket:
-        [
-          certs_keys:
-            LoopyardKernel.MachineKey.certs_keys(LoopyardKernel.MachineKey.ensure(set.home))
-        ] ++
+        [certs_keys: LoopyardKernel.MachineKey.certs_keys(key)] ++
           Loopyard.Pin.held_to(set.pin, fn -> Keel.Node.not_the_mothership(node) end) ++ extra,
       backoff_ms: {500, 5_000}
     ]

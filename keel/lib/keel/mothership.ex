@@ -132,9 +132,18 @@ defmodule Keel.Mothership do
             :keep
 
           bundle ->
-            if Book.retried?(keel.book, peer.id, bundle.hash),
-              do: {:retry, Keel.Bundle.offer(bundle)},
-              else: {:run, Keel.Bundle.offer(bundle)}
+            cond do
+              # Cut for another kernel: offered, it would only be refused.
+              # Such a kernel needs replacing, which is the host's to do.
+              Keel.cannot_run(bundle.needs, about) ->
+                :keep
+
+              Book.retried?(keel.book, peer.id, bundle.hash) ->
+                {:retry, Keel.Bundle.offer(bundle)}
+
+              true ->
+                {:run, Keel.Bundle.offer(bundle)}
+            end
         end
 
       {:refused, text} ->

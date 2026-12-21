@@ -70,14 +70,31 @@ defmodule LoopyardKernelTest do
         "r.example:443"
       ])
 
+    # The runner makes the machine's key; the kernel only reads it.
+    LoopyardKernel.MachineKey.ensure(home)
     [direct: direct, relayed: relayed] = LoopyardKernel.ways(set, self())
     assert direct[:transport] == :tls and relayed[:transport] == :tls
     assert {direct[:host], direct[:port]} == {"10.0.0.5", 4043}
     assert {relayed[:host], relayed[:port]} == {"r.example", 443}
     assert relayed[:socket][:alpn_advertised_protocols] == ["loopyard.kernel"]
     refute Keyword.has_key?(direct[:socket], :alpn_advertised_protocols)
-    # The key it shows was made in its folder, owner-only.
-    assert File.stat!(Path.join(home, "machine.pem")).mode |> Bitwise.band(0o777) == 0o600
+  end
+
+  test "before it is a machine it dials nothing, and makes no key", %{home: home} do
+    set = LoopyardKernel.settings(["--home", home, "--key", @pin, "--link", "h:1"])
+
+    # No key yet: none is made here (one turned away must leave none).
+    assert LoopyardKernel.ways(set, self()) == []
+    refute File.exists?(Path.join(home, "machine.pem"))
+
+    # Still asking to join: the server would turn the key away.
+    LoopyardKernel.MachineKey.ensure(home)
+    File.write!(Path.join(home, "asking.json"), "{}")
+    assert LoopyardKernel.ways(set, self()) == []
+
+    # Allowed: it dials.
+    File.rm!(Path.join(home, "asking.json"))
+    assert [direct: _] = LoopyardKernel.ways(set, self())
   end
 
   test "the runner the server starts on its own machine dials nothing; nor one with no key", %{
@@ -125,5 +142,15 @@ defmodule LoopyardKernelTest do
 
     assert Keel.Bundle.build(lib, kernel, LoopyardKernel.exact()) ==
              LoopyardKernel.about()["build"]
+  end
+
+  test "two making the machine's key at once hold the same one", %{home: home} do
+    keys =
+      1..6
+      |> Enum.map(fn _ -> Task.async(fn -> LoopyardKernel.MachineKey.ensure(home) end) end)
+      |> Enum.map(&Task.await/1)
+
+    assert keys |> Enum.uniq() |> length() == 1
+    assert {:ok, hd(keys)} == LoopyardKernel.MachineKey.read(home)
   end
 end

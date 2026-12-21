@@ -175,7 +175,7 @@ defmodule Keel.Node do
 
   def handle_info(:tick, s) do
     Process.send_after(self(), :tick, 1_000)
-    {:noreply, s |> waiting() |> next_way()}
+    {:noreply, s |> first_way() |> waiting() |> next_way()}
   end
 
   def handle_info(:not_the_mothership, s),
@@ -232,7 +232,15 @@ defmodule Keel.Node do
 
   @impl true
   def terminate(_reason, s) do
-    if s.running, do: unmount(s, s.running)
+    # A node that ends with the VM finds the application controller
+    # stopping everything already, and asking it to stop the bundle then
+    # exits: the VM takes the bundle with it either way.
+    try do
+      if s.running, do: unmount(s, s.running)
+    catch
+      :exit, _ -> :ok
+    end
+
     Keel.put_running(nil)
   end
 
@@ -601,6 +609,15 @@ defmodule Keel.Node do
     Process.exit(s.peer, :shutdown)
     %{s | peer: nil, watch: nil, up: false}
   end
+
+  # The host gave no way yet (its node is not one of the mothership's
+  # yet): nothing is waited for until it does, and then it is dialed at
+  # once.
+  defp first_way(%{peer: nil, way: nil} = s) do
+    if ways(s) == [], do: %{s | since: now()}, else: dial(s, nil)
+  end
+
+  defp first_way(s), do: s
 
   # Not up on one way for long enough: the next, if there is one.
   defp next_way(%{up: false} = s) do

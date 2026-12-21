@@ -129,7 +129,8 @@ over:
   the local join token proven as Tether's shared secret without being sent.
 - **The machine link**, for every other machine: Tether over TLS 1.3 on the
   mothership's port plus two (4042 beside 4040; the plain-http guide is plus
-  one), at the address it listens at (`--lan`, `--bind`). Each end is known by
+  one, and a machine's kernel link plus three, below), at the address it
+  listens at (`--lan`, `--bind`). Each end is known by
   its key. The mothership shows its own certificate (`Loopyard.ServerKey`);
   the runner checks the key in it against the pin it joined with inside the
   TLS handshake (`LoopyardRunner.Link.pinned/3`, its `verify_fun`): TLS 1.3
@@ -555,104 +556,207 @@ and content hash; no request can name a path.
 
 ## Kernel
 
-Built on branch `runner-kernel`, proven with a throwaway server and a kernel
-release in the foreground. Nothing installed runs it yet.
+Built on branch `runner-kernel` and proven by hand in the foreground
+(`docs/testing-machine-links.md`, D). Not deployed.
 
-**What it is.** A small, separate program on each machine (`kernel/`, app
-`:loopyard_kernel`, about 900 lines of code and 1,460 with docs) whose one
-job is to run the runner the mothership hands it. It says what it is and
-what it runs, and the mothership answers keep or run. So the mothership
-updates every machine by being updated itself, and nobody visits a machine.
-It carries only what never changes often: the machine's key and the server's
-pin (`LoopyardKernel.MachineKey`, `Loopyard.Pin`, which the runner now uses
-from here), the bundle store, the loader, and the link. Its folder is the
-runner's (`~/.loopyard-runner`), so a joined machine keeps its key, its pin
-and its relay.
+### One design for updating a machine
 
-**One transport.** Tether over TLS 1.3 with keys checked both ways, exactly
-as the machine link: the kernel holds the server to its pin inside the
-handshake (a wrong server never sees the machine's certificate) and the
-server looks the machine's key up among its machines (`Machines.by_key`).
-No https in the kernel.
+1. **The installed program is the kernel.** `~/.local/bin/loopyard`
+   started as `runner start`, `runner acp`, `runner mcp` or `runner
+   install-agent` boots
+   only the kernel's applications (Keel, `:loopyard_kernel`, Tether and the
+   OTP and Elixir they need); the runner is never part of that boot.
+2. **The kernel is replaced rarely, as programs always were.** When a
+   machine's kernel is not this server's (its build fingerprint differs,
+   or it has none because it is a runner from before the kernel) the
+   server offers its program over the machine link (`{:run_build, …}`),
+   and `LoopyardRunner.Upgrade` with the launcher's trial replaces it and
+   falls back by itself when the new one does not prove itself.
+3. **Bundles carry the runner, every build.** A kernel that is this
+   server's is never offered a program. It is offered this server's runner
+   bundle over the kernel link and swaps it in place, with no restart of
+   the program, going back by itself when the new one fails.
+4. **One way to move bytes.** Programs and bundles cross in the same 256 KB
+   parts, resumed the same way, written the same way (`Keel.Transfer`):
+   the runner's `build_part` and the kernel's `part` are two messages for
+   one transfer, not two transfers.
+5. **One line on the page.** A machine's page and its row say one thing
+   about its software (`LoopyardWeb.SoftwareLine`): a program being
+   replaced comes first, else what its kernel is doing, with the kernel's
+   build and the bundle it runs in a quiet line under it.
 
-**The contract** (`LoopyardKernel.Contract`, defined once and used by both
-ends, protocol `loopyard.kernel`, version 1). Every field is bounded and
-the server checks everything a kernel sends.
+The kernel's build fingerprint (`Keel.build/1`) is a hash of the runtime
+(ERTS), each carried application's version, and the MD5 of every module of
+Keel, `:loopyard_kernel` and Tether. The kernel works it out from what it
+has loaded; `mix package` works it out from the beams it cuts the bundle
+from; a test proves they agree. A bundle names the build it needs and a
+kernel of another build never runs it, and is not offered it.
 
-- Kernel asks `{:hello, about, running, state}`; the server answers `:keep`,
-  `{:run, offer}`, `{:retry, offer}` or `{:refused, :needs_remote_access}`.
-  `about` is the kernel's build, OTP, ERTS, Elixir, arch and OS; `state` is
-  `:first_boot`, `:good`, `:trial` or `{:rolled_back, from, why}`.
-- An offer is its hash, size, parts, name and what it needs (contract, OTP,
-  Elixir, and the kernel build it was cut against).
-- Kernel asks `{:part, hash, n}` (256 KB parts, at most 1,024); the server
-  answers `{:part, n, bytes}` or `:no_such_part`. A cut transfer resumes from
-  the last whole part.
-- Kernel tells `{:progress, event}`: fetching n of m, verifying, loading,
-  trial, good, rolled back (from, to, why) and refused (hash, why, reason).
-- Server tells `{:good, hash}` and `:ask_again`.
+### Keel, and Loopyard on it
 
-**The state machine** (`LoopyardKernel.Link`, `Store`, `Loader`). At start it
-runs its good bundle (else the previous) from disk, then dials. A trial left
-from a crash is refused and the machine goes back to where it came from.
-Offered a bundle it refused before, it declines until told to retry; one for
-another runtime or kernel build it declines unfetched. Otherwise it fetches,
-checks the hash and every file's hash, unpacks owner-only and atomically,
-writes the trial, mounts it and waits for the server to say good. Good means
-the runner it started reached the server on the machine link and said, among
-its facts, that it runs that bundle (`Loopyard.Kernels`). A bundle whose
-start fails, or which is not good within 60 s, rolls back by itself and is
-remembered as refused. With the server away it keeps running what it has
-and tries the direct way and the relay in turn.
+The kernel is two layers, so it can leave this repository as a move, not a
+rewrite.
 
-**The port.** The kernel link listens one above the machine link (the web
-port plus three) on the same key, and through the relay by ALPN name
-`loopyard.kernel` to a loopback listener, exactly as `loopyard.wire` is.
-A Tether listener speaks one protocol; sharing the machine link's port would
-put a splicer in front of every runner and lose the per-address bound. The
-relay needs no change: it carries any ALPN name sealed. Relayed kernels are
-served only while remote access is paid for.
+- **Keel** (`keel/`, app `:keel`, depends on Tether and the standard
+  library only) is generic. It knows a *node* (`Keel.Node`, the kernel
+  side), a *mothership* (`Keel.Mothership`, its book `Keel.Mothership.Book`),
+  *bundles* (`Keel.Bundle.cut/3`, `mix keel.bundle`), a *store*
+  (`Keel.Store`), a *loader* (`Keel.Loader`), one *transfer*
+  (`Keel.Transfer`), a one-shot runner (`Keel.Local`) and the contract
+  (`Keel.Contract`). No word of Loopyard, machines, runners, agents or
+  relays is in its names, messages, paths, logs or docs. Its tests stand
+  alone with an example mothership and an example bundle
+  (`keel/test/support`).
+- **The host supplies**, as options: the protocol name (`protocol:`), the
+  store's folder (`store:`), identity (the TLS options in `ways:`, a
+  function asked before every dial), what it carries (`carried:`), the
+  first bundle (`seed:`), the entry's context (`context:`), the idle rule
+  (`idle?:`, default the entry's `idle?/0`), the environment variable that
+  names the running bundle to one-shot commands (`running_env:`), log and
+  peer names, and on the mothership side who may connect (`authenticate:`),
+  what to offer (`offer:`), the gate (`served?:`) and the health rule
+  (`healthy?:` on the book).
+- **Loopyard's layer** (`kernel/`, `LoopyardKernel`): protocol
+  `loopyard.kernel`, store `~/.loopyard-runner/kernel`, the machine's key
+  (`LoopyardKernel.MachineKey`) and the server's pin (`Loopyard.Pin`), the
+  ways (the kernel link beside the machine link, then the relay by ALPN),
+  the seed (`priv/runner.bundle`) and `LOOPYARD_KERNEL_RUNS`. On the
+  server, `Loopyard.KernelLink` (the listeners and the gate),
+  `Loopyard.Kernels` (the book, healthy when the runner the bundle started
+  attached and says it runs that bundle) and `Loopyard.Bundle` (the cut:
+  the runner, entered at `LoopyardRunner.UnderKernel`).
 
-**How the loaded runner connects.** The bundle's entry
-(`LoopyardRunner.UnderKernel.enter/1`) starts the runner with what the
-kernel knows (server, pin, key, link, relay), and the runner opens its own
-`loopyard.wire` link as every runner does. A kernel connected while its
-runner is not is shown by its kernel line; the bundle is not called good.
+### What runs on a machine
 
-**Bundles** (`Loopyard.Bundle`, `mix loopyard.bundle`, and `mix package`,
-which cuts `priv/runner.bundle` from the release it assembled). The runner
-and its libraries less what the kernel carries, protocols consolidated over
-both, a JSON manifest. The same build gives the same bytes. About 1 MB.
-`mix package` now starts from a clean `lib` and `releases`, so libraries
-dropped from the server no longer linger in the package.
+**`runner start`.** The launcher boots the kernel (`-boot …/kernel`, a boot
+script `mix package` writes holding only the kernel's applications).
+`Keel.Loader.confine/0` then takes every other library of the release off
+the code path, so nothing of the runner can load except from a bundle. The
+kernel runs the last good bundle from disk (else the previous, else the
+seed the program carries, taken as good), then dials. The runner the
+bundle starts opens its own machine link with the same command line, as it
+always has. Offered another bundle, the kernel fetches and checks it at
+once, then switches when no process runs there (the entry's `idle?/0`),
+counting every five seconds; Update now (`{:now, hash}`) switches at once.
 
-**On the pages.** One quiet line per machine, on its page and in the list:
-Checked in; Getting the software, 3 of 12; Loading; Starting; Running;
-Went back to ...; Did not take ...; Waiting to hear from <server>. Amber
-only for went back and did not take. A machine with no kernel shows none.
+**A fresh machine** runs its seed at once. The kernel makes no key and
+dials nothing until the machine is one: the runner makes the key and asks
+to join; once allowed the kernel dials at its next second. (The first real
+join found the kernel and the runner each making a key at the same moment,
+each holding its own; a key is now made only if absent, and the kernel
+only reads it.)
 
-**Traps found.**
+**`runner acp`, `runner mcp`, `runner install-agent`** run the same
+bundle from disk
+and never connect (`Keel.Local`): the one the running kernel named in
+`LOOPYARD_KERNEL_RUNS`, else good, else previous, else the seed. Every
+file is checked against the manifest's hash first; the bundle is loaded
+without being entered, and its `run/1` is called. The tool is started,
+answers a ping and ends in 290 ms on a machine's own folder (the program
+before the kernel: 250 ms, measured alternately), and 310 to 380 ms in
+`mix package`'s check.
+
+**The server's own machine** is the same path. `Loopyard.LocalRunner`
+starts `loopyard runner start --socket …`, which boots the kernel; with
+`--socket` its ways are none, so it dials nothing and runs the seed, which
+is this server's own runner. A runner that outlived a server update keeps
+running, as before, and comes up through the kernel the next time it
+starts.
+
+### The link
+
+**The port.** The kernel link listens on the web port plus three, because
+a Tether listener owns its socket and speaks one protocol, so sharing the
+machine link's port by ALPN would put a splicer in every runner's bytes and
+make every runner come from 127.0.0.1, losing the per-address bound. With
+`--lan` or `--bind` it listens where the machine link does; a firewall
+that lets a machine reach the machine link must let it reach the port
+above too. The join script needs no change: the kernel derives its port
+from `--link`. Through the relay a kernel names `loopyard.kernel` by ALPN
+and is handed to a loopback listener, as runners are by `loopyard.wire`;
+the relay learns that name, the server's name, sizes and timing.
+
+**The contract** (`Keel.Contract`, version 1; every field bounded and
+checked on arrival). The kernel asks `{:hello, about, running, state}` and
+is answered `:keep`, `{:run, offer}`, `{:retry, offer}` or `{:refused,
+text}`; it asks `{:part, hash, n}` and is answered `{:part, n, bytes}` or
+`:no_such_part` (only of the bundle offered to it now, only while it is
+served); it tells `{:progress, event}` (fetching, verifying, loading,
+waiting, trial, good, rolled back, refused; a flood of counts is heard at
+most every 200 ms). The mothership tells `{:good, hash}`, `{:now, hash}`
+and `:ask_again`.
+
+**The state machine.** Fetch, check, unpack (owner-only, exclusive,
+renamed into place), stage, wait for idle, mount as a trial, and wait for
+the host's health rule; a bundle whose start fails, or that is not called
+good within 60 s, goes back to the bundle before and is remembered as
+refused until Try again. A trial left by a crash is refused at the next
+start.
+
+### Moving machines over
+
+**From 5d83e59c** (the program that takes builds over its link): it has
+no kernel fact, so the server offers its program; the runner takes it,
+the launcher tries it, the new program boots the kernel, runs its seed,
+attaches, and the server acknowledges the build. A new program that fails
+is gone back from by the old launcher, and the page says why in amber with
+Try again. Proven with two such machines and a deliberately broken
+program.
+
+**From before 5d83e59c** (a runner that cannot take a build): it says no
+build, so nothing is offered, and it keeps working on the unchanged wire.
+It moves when someone runs its Set up again line, or when the wire version
+next changes (`unwelcome`, the https download). Proven with the oldest
+packaged runner (d52638e5): it joined this server and its agent answered.
+
+### Security
+
+Nothing is loaded before the pin and the hashes are checked: the server is
+held to its pin inside the TLS handshake (a wrong server sees no
+certificate and no application byte), the whole bundle is checked against
+the offered hash, then every file against the manifest. The store refuses
+a folder that is a link, not the user's, or open to others; the state file
+is read only as a plain file; unpacked files are made exclusively,
+owner-only, in a unique folder renamed into place. A hostile manifest is
+refused before anything is unpacked: names outside `lib/<app>/ebin|priv`
+and `consolidated/`, `..`, more than 10,000 files or 256 MB, unlisted or
+duplicate files, wrong hashes, malformed apps, start or entry. The allow
+rule: a bundle may carry no application the kernel has or could load, no
+module the kernel has (its own, Tether's, OTP's), and only protocols in
+`consolidated/`. A hostile kernel meets bounded hellos, parts only of its
+own offer and in range, progress floods thinned, at most 16 connections
+per address and 5 s to prove itself. TLS 1.3 only, both ways, and no
+cleartext listener or dial (`no_clear_text_test.exs`). No log or error
+carries a key: a failure to dial or to enter a bundle is said by its kind
+alone. What the relay learns is above.
+
+### Traps found
 
 1. A manifest in ETF names atoms the kernel has never seen; JSON instead.
-2. Unmounting by deleting consolidated protocols left none in embedded mode;
-   the kernel's own are loaded back over them.
-3. Protocols consolidated without the bundle's implementations leak a derived
-   `Inspect`'s secrets; bundles carry their own consolidation.
-4. A crash in TLS options printed the machine's private key in the crash
-   report. The kernel's dial now reports only the kind of failure. The
-   runner's own link state still holds the key and would print it the same
-   way; Tether should redact it.
+2. Unmounting by deleting consolidated protocols left none in embedded
+   mode; the kernel's own are loaded back over them.
+3. Protocols consolidated without the bundle's implementations leak a
+   derived `Inspect`'s secrets; bundles carry their own consolidation.
+4. A crash in TLS options printed the machine's private key in a crash
+   report. The kernel says only the kind of failure; Tether should redact.
 5. Starting the bundle's applications inside the kernel's own start
-   deadlocked the application controller; it mounts after start now.
-6. Telemetry's beams differ by build folder (Erlang logger macros embed the
-   source path), so the kernel build fingerprint leaves it out.
-7. `mix package` kept libraries from earlier builds in the release.
+   deadlocked the application controller; it mounts after start.
+6. Telemetry's beams differ by build folder, so the fingerprint names
+   non-exact applications by version.
+7. In interactive mode a release puts every library on the code path, so
+   the kernel "had" the runner and refused its own seed; `confine/0`.
+8. The kernel and the runner made the machine's key at once on a fresh
+   join, and the server knew only the runner's (above).
+9. A kernel unmounting while the VM shut down crashed in its terminate.
+10. On this Mac, `XPC_SERVICE_NAME` set by a shell loop reads `0` inside
+    the program, so a stand-in for launchd cannot make a runner stop itself
+    to switch; a restart stands in (`docs/testing-machine-links.md`).
 
-**Not built yet.** The shipped program does not carry the kernel, and the
-login service, the join script and installed machines run the runner as
-before. `Fetch` stays. No join over the kernel, no kernel self-upgrade, no
-Tether streams or ports, no Try again button (`Loopyard.KernelLink.retry/1`
-exists).
+### Not built yet
+
+The relay path has run only in tests, against the relayed listener, not
+through a running relay. No telemetry events (the host gets
+`on_event:`). Keel is not yet its own repository.
 
 ## What was measured
 

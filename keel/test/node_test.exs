@@ -125,18 +125,37 @@ defmodule Keel.NodeTest do
     assert_receive {:kernel, _, %{step: {:good, ^hash}}}, 20_000
   end
 
-  test "a bundle for another kernel is refused unfetched", ctx do
-    bundle =
-      TestBundles.demo("good", ctx.out,
-        needs: %{TestBundles.needs() | "build" => "0000000000000000"}
-      )
+  test "a host with no way yet is not waited on, and is dialed as soon as it gives one", ctx do
+    TestMothership.offer(TestBundles.demo("good", ctx.out))
+    way = TestMothership.way(ctx.m)
+    flag = :atomics.new(1, [])
+    ways = fn _ -> if :atomics.get(flag, 1) == 1, do: [main: way], else: [] end
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        start(ctx, ways: ways)
+        refute_receive {:kernel, _, %{connected: true}}, 2_500
+        :atomics.put(flag, 1, 1)
+        # At once, not after the time it gives a way that does not answer
+        # (a minute here).
+        assert_receive {:kernel, _, %{connected: true}}, 5_000
+      end)
+
+    refute log =~ "waiting to hear"
+  end
+
+  test "a bundle for another kernel is not offered, and so not fetched", ctx do
+    needs = %{TestBundles.needs() | "build" => "0000000000000000"}
+    bundle = TestBundles.demo("good", ctx.out, needs: needs)
 
     TestMothership.offer(bundle)
     start(ctx)
     hash = bundle.hash
-    assert_receive {:kernel, _, %{step: {:refused, ^hash, :wrong_runtime, why}}}, 20_000
-    assert why =~ "cut for another kernel"
+    assert_receive {:kernel, _, %{connected: true, state: :first_boot}}, 20_000
+    refute_receive {:kernel, _, %{step: {:fetching, ^hash, _, _}}}, 1_000
     refute started?()
+    # Were one offered all the same, the kernel would refuse it unfetched.
+    assert Keel.cannot_run(needs, Keel.Node.about()) =~ "cut for another kernel"
   end
 
   test "with no mothership it runs its good bundle; with nothing at all, the one it was shipped with",
