@@ -1124,6 +1124,7 @@ defmodule LoopyardWeb.AgentLive do
       </section>
       <.about
         at="panel"
+        naming_group={@naming_group}
         id={@id}
         agent={@agent}
         accounts={@accounts}
@@ -2123,6 +2124,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :origin, :string, default: ""
   attr :watch_url, :string, default: nil
   attr :open, :boolean, default: false
+  attr :naming_group, :boolean, default: false, doc: "a box for a new group in the menu's place"
   attr :socket, :any, default: nil, doc: "for the line of what it takes, beside the conversation"
 
   # About the agent and what can be done to it. The same parts are the panel
@@ -2357,23 +2359,31 @@ defmodule LoopyardWeb.AgentLive do
                   phx-mounted={JS.focus()}
                   class="focus-ring w-28 min-w-0 rounded-sm bg-transparent px-minor py-minor text-right"
                 />
-                <select
+                <span
                   :if={!@naming_group}
-                  id={"group-" <> @at}
-                  name="group"
-                  aria-label="Group in the sidebar"
-                  class={[
-                    "focus-ring min-w-0 max-w-[45%] flex-none cursor-pointer appearance-none truncate rounded-sm bg-transparent px-minor py-minor text-right",
-                    hover_class(),
-                    (@agent.group && quiet_class()) || faint_class()
-                  ]}
+                  class="relative flex min-w-0 max-w-[45%] flex-none items-center"
                 >
-                  <option value="" selected={!@agent.group}>No group</option>
-                  <option :for={group <- @groups} value={group} selected={group == @agent.group}>
-                    {group}
-                  </option>
-                  <option value={new_group()}>New group…</option>
-                </select>
+                  <select
+                    id={"group-" <> @at}
+                    name="group"
+                    aria-label="Group in the sidebar"
+                    class={[
+                      "focus-ring w-full min-w-0 cursor-pointer appearance-none truncate rounded-sm bg-transparent py-minor pl-minor pr-5 text-right",
+                      hover_class(),
+                      (@agent.group && quiet_class()) || faint_class()
+                    ]}
+                  >
+                    <option value="" selected={!@agent.group}>No group</option>
+                    <option :for={group <- @groups} value={group} selected={group == @agent.group}>
+                      {group}
+                    </option>
+                    <option value={new_group()}>New group…</option>
+                  </select>
+                  <LoopyardWeb.UI.Display.line_icon
+                    name={:down}
+                    class={["pointer-events-none absolute right-minor h-3.5 w-3.5", faint_class()]}
+                  />
+                </span>
                 <span aria-hidden="true" class={["flex-none", faint_class()]}>/</span>
                 <input
                   id={"name-" <> @at}

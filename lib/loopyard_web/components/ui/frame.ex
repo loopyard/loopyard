@@ -524,8 +524,9 @@ defmodule LoopyardWeb.UI.Frame do
       under what opened them at any width (`data-pane-page`, app.css). --%>
       <div
         :if={@column}
-        class={["mx-auto max-w-4xl pb-major", @wide && "xl:max-w-7xl"]}
+        class={["mx-auto max-w-4xl pb-major", @wide && "xl:max-w-6xl"]}
         data-pane-page
+        data-wide-page={@wide}
       >
         {render_slot(@inner_block)}
       </div>
