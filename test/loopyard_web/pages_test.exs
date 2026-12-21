@@ -2962,12 +2962,20 @@ defmodule LoopyardWeb.PagesTest do
     assert policy =~ "default-src 'self'" and policy =~ "img-src 'self' data: blob:"
   end
 
-  test "the message box keeps one summary and separate model, effort and account choices", ctx do
+  test "the toolbar names the model and separates the agent's resources from the draft", ctx do
     agent = agent(ctx, %{"name" => "billing", "model" => "opus"})
     {:ok, view, _html} = live(ctx.conn, "/agents/#{agent.id}")
-    assert has_element?(view, "#composer button#using", "Opus")
-    # A menu over the box, not the settings: nothing else on the page opens.
-    assert has_element?(view, "#composer #using-menu[role=dialog]")
+    assert has_element?(view, "header button#using", "Opus")
+    assert has_element?(view, "header #using-menu[role=dialog]")
+    refute has_element?(view, "#composer #using, #composer #using-menu")
+
+    assert has_element?(
+             view,
+             ~s|#using-menu a[href="/machines/#{agent.machine_id}"][data-shell="push"]|,
+             "Machine"
+           )
+
+    refute has_element?(view, "#using-menu [data-agent-usage]")
     assert has_element?(view, "#using-menu-model summary", "Opus")
     assert has_element?(view, "#using-menu-effort summary", "Effort")
     assert has_element?(view, "#using-menu-account summary", ctx.a.name)
@@ -2979,12 +2987,12 @@ defmodule LoopyardWeb.PagesTest do
 
     view |> element("#using-menu-effort button", "Extra high") |> render_click()
     assert Loopyard.Agents.get(agent.id).effort == "xhigh"
-    assert has_element?(view, "#composer button#using", "Extra high")
+    refute has_element?(view, "#using", "Extra high")
     assert has_element?(view, "#using-menu-effort summary", "Extra high")
     assert has_element?(view, ~s|#using-menu button[aria-checked="true"]|, "Extra high")
   end
 
-  test "account choices in the composer and the native model sheet move the same agent", ctx do
+  test "account choices in the toolbar and native picker move the same agent", ctx do
     {agent, chat, _} = open_agent(ctx.conn, ctx)
     {:ok, sheet, _} = live(ctx.conn, "/agents/#{agent.id}/model")
 

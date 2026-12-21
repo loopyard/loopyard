@@ -556,6 +556,7 @@ defmodule LoopyardWeb.UI.Frame do
   attr :flash, :map, default: %{}
   attr :follow, :boolean, default: true, doc: "keep to the newest as it arrives"
   slot :status, doc: "beside the title"
+  slot :destination, doc: "a compact choice opposite the title, even beside a details column"
   slot :action, doc: "at the end of the bar"
   slot :inner_block, required: true
   slot :foot, doc: "pinned to the bottom"
@@ -606,16 +607,22 @@ defmodule LoopyardWeb.UI.Frame do
       <%!-- The whole column takes a dropped file; only the message box
       lights up while one is held over it (`[data-dropbox]` in app.css). --%>
       <div phx-drop-target={@drop} class="relative flex min-w-0 flex-1 flex-col">
-        <%!-- Beside a right column the bar would say again what that column
-        says (the name, the state, what is running), so it stands down there.
-        Three columns: the way back, the title, what is at the end. The outer
-        two are as wide as each other, so the title sits in the middle
-        whatever is beside it. The native app draws its own bar in its place,
-        with the back and what is at the end as its buttons
-        (`data-shell-item`) and the title and facts as its words. --%>
-        <.bar class={@side != [] && "xl:hidden"}>
-          <div class="mx-auto grid min-h-14 max-w-3xl grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] items-center gap-near px-mid md:px-major">
-            <div class="flex items-center justify-start">
+        <%!-- Centre a title on its own. With a destination, give the title
+        the leading edge and keep the choice at the other end. The app
+        takes both from this same header for its native bar. --%>
+        <.bar class={(@side != [] and @destination == []) && "xl:hidden"}>
+          <div class={[
+            "min-h-14 items-center gap-near",
+            if(@destination == [],
+              do:
+                "mx-auto grid max-w-3xl grid-cols-[minmax(2.75rem,1fr)_minmax(0,auto)_minmax(2.75rem,1fr)] px-mid md:px-major",
+              else: "chat-column flex"
+            )
+          ]}>
+            <div class={[
+              "flex items-center justify-start",
+              @destination != [] && @socket && "md:hidden"
+            ]}>
               <.back_link
                 :if={@back}
                 to={@back}
@@ -629,11 +636,21 @@ defmodule LoopyardWeb.UI.Frame do
                 <Brand.mark class="h-6 w-6" />
               </span>
             </div>
-            <div class="min-w-0 py-minor text-center">
+            <span :if={@destination != [] and @mark != []} data-shell-mark class="flex-none">
+              {render_slot(@mark)}
+            </span>
+            <div class={[
+              "min-w-0 py-minor",
+              if(@destination == [], do: "text-center", else: "flex-1")
+            ]}>
               <%!-- The state is short and always whole; a long name is what
               gets cut. --%>
-              <p class="flex items-center justify-center gap-near">
-                <span :if={@mark != []} data-shell-mark class="mr-minor flex-none">
+              <p class={["flex items-center gap-near", @destination == [] && "justify-center"]}>
+                <span
+                  :if={@destination == [] and @mark != []}
+                  data-shell-mark
+                  class="mr-minor flex-none"
+                >
                   {render_slot(@mark)}
                 </span>
                 <a
@@ -655,7 +672,11 @@ defmodule LoopyardWeb.UI.Frame do
                 {@facts}
               </p>
             </div>
-            <div class="flex items-center justify-end gap-minor">
+            <div class={[
+              "flex items-center justify-end gap-minor",
+              @destination != [] && "min-w-0 max-w-[50%]"
+            ]}>
+              {render_slot(@destination)}
               <.bar_add :if={@add} to={@add} label={@add_label} />
               <%!-- For the app's wide window alone (`data-shell-toolbar="only"`):
               the way home, the plus, and the right column's show and hide. --%>
@@ -702,7 +723,7 @@ defmodule LoopyardWeb.UI.Frame do
           phx-mounted={@follow && Phoenix.LiveView.JS.ignore_attributes(["data-away", "data-fresh"])}
           class={[
             "pt-bar isolate flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
-            @side != [] && "xl:!pt-0"
+            (@side != [] and @destination == []) && "xl:!pt-0"
           ]}
         >
           <div class="chat-column flex-1 pt-mid pb-major">
@@ -788,6 +809,7 @@ defmodule LoopyardWeb.UI.Frame do
 
   attr :title, :string, required: true, doc: "what it is: the app's sheet is titled so too"
   attr :close, :string, required: true, doc: "what it was opened over, where closing it goes"
+  attr :present, :string, default: "sheet", values: ["sheet", "popover"]
 
   attr :class, :any,
     default: "px-near pb-major",
@@ -806,7 +828,7 @@ defmodule LoopyardWeb.UI.Frame do
     ~H"""
     <div
       id={@id}
-      data-shell-present="sheet"
+      data-shell-present={@present}
       phx-hook="Dismiss"
       class="mx-auto max-w-md"
     >

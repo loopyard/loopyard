@@ -43,12 +43,8 @@ defmodule LoopyardWeb.AgentLive do
             # The app draws the bar and what opens from it: the gear there
             # opens the settings as a page the app shows its own way.
             app: LoopyardWeb.Shell.app?(socket),
-            # In the native app + and the model open sheets the app draws
-            # (`AttachLive`, `ModelLive`); in a browser, menus over the box.
-            # Off until they are walked on a real phone and Mac: on 0.15–0.17
-            # a fit sheet drew its page outside it on a phone, and on a Mac
-            # the page took the whole window with no way back.
-            # "native_sheets": true in settings.json turns them on.
+            # The attachment sheet remains opt-in. The model is a toolbar
+            # item with its own native presentation.
             native_sheets:
               LoopyardWeb.Shell.app?(socket) and Loopyard.Settings.get("native_sheets", false),
             upload_previews: %{},
@@ -1171,9 +1167,6 @@ defmodule LoopyardWeb.AgentLive do
 
   def render(assigns) do
     ~H"""
-    <%!-- The native app's bar says the agent's name alone; its state is in
-    the column of agents and the right column. The window's title (a
-    browser tab's) keeps both. --%>
     <.focus
       named={@agent.name}
       done="/"
@@ -1206,10 +1199,18 @@ defmodule LoopyardWeb.AgentLive do
         <% {word, tone} = status_words(@status, account(@accounts, @agent.account_id)) %>
         <.agent_mark tone={tone} label={word} />
       </:mark>
+      <:destination :if={@live_action == :show}>
+        <.using_menu
+          accounts={@accounts}
+          status={@status}
+          models={@models}
+          agent={@agent}
+          model_now={@model_now}
+          effort_now={@effort_now}
+          spent={@spent}
+        />
+      </:destination>
       <:action>
-        <%!-- On a wide screen what this opens is the right column, always there;
-        the chat alone has no right column, so it is always here. --%>
-        <%!-- In the native app its bar's button (`data-shell-item`): the gear, then Done. --%>
         <%!-- A picture's is to share it. The page's own stands in the bar over
         the picture; this one is the app's. --%>
         <%!-- The app's window for a turn or a picture has no buttons in the
@@ -1256,7 +1257,10 @@ defmodule LoopyardWeb.AgentLive do
           accesskey=","
           title="Agent settings"
           aria-label="Agent settings"
-          class="focus-ring tap-target inline-flex min-h-11 min-w-8 items-center justify-end text-lead"
+          class={[
+            "focus-ring tap-target inline-flex min-h-11 min-w-8 items-center justify-end text-lead",
+            @live_action == :show && "xl:hidden"
+          ]}
         >
           <.gear_icon class="h-6 w-6" />
         </.link>
@@ -1563,17 +1567,6 @@ defmodule LoopyardWeb.AgentLive do
                   <span class="sr-only">Attach files</span>
                   <.live_file_input upload={@uploads.files} class="sr-only" />
                 </label>
-                <.using_menu
-                  :if={@live_action != :chat}
-                  native_sheets={@native_sheets}
-                  accounts={@accounts}
-                  status={@status}
-                  id={@id}
-                  models={@models}
-                  agent={@agent}
-                  model_now={@model_now}
-                  effort_now={@effort_now}
-                />
                 <div class="ml-auto flex items-center gap-minor">
                   <%!-- Speech to text, shown by the Composer hook where an engine
                 can hear (dictation.js: today the app's, on the device). The hook
@@ -2128,11 +2121,8 @@ defmodule LoopyardWeb.AgentLive do
   # it has used; what is set. Each group is a `section` (one spacing between
   # groups, owned there); every word sits on the rows' left edge.
   defp about(assigns) do
-    day =
-      Enum.filter(assigns.spent, &(is_integer(&1.at) and &1.at >= Loopyard.now() - 86_400_000))
-
+    totals = Loopyard.Fleet.day_totals(assigns.spent, Loopyard.now())
     account = account(assigns.accounts, assigns.agent.account_id)
-    totals = Loopyard.Inference.Pricing.totals(day)
 
     assigns =
       assign(assigns,
@@ -2223,7 +2213,7 @@ defmodule LoopyardWeb.AgentLive do
           />
         </:popover>
         <%!-- The model it thinks with, and how hard: a menu in place, the
-        same one the message box opens. --%>
+        same two fields the toolbar opens. --%>
         <.panel_fact
           :if={@at != "panel"}
           label="Model"
@@ -2706,8 +2696,6 @@ defmodule LoopyardWeb.AgentLive do
     end
   end
 
-  attr :native_sheets, :boolean, default: false
-  attr :id, :string, default: nil
   attr :models, :list, required: true
   attr :agent, :map, required: true
   attr :model_now, :any, required: true
@@ -2716,53 +2704,48 @@ defmodule LoopyardWeb.AgentLive do
   attr :accounts, :list, required: true
   attr :status, :map, required: true
 
-  # Keep the composer to a single short summary, even with several accounts.
+  attr :spent, :list, required: true
+
+  # One short name in the bar. Hyperkit clicks this same button and
+  # presents the choice as its own page, rendered by ModelLive.
   defp using_menu(assigns) do
+    name = model_label(assigns.models, assigns.agent.model, assigns.model_now) || "Model"
+    assigns = assign(assigns, :name, name)
+
     ~H"""
-    <%!-- In the native app, a sheet of its own (`ModelLive`). --%>
-    <a
-      :if={@native_sheets}
-      href={~p"/agents/#{@id}/model"}
-      data-shell="sheet"
-      title="Model, effort and account"
+    <button
+      type="button"
+      id="using"
+      aria-label={"Resources, " <> @name}
+      aria-haspopup="dialog"
+      popovertarget="using-menu"
+      style="anchor-name: --using-menu"
+      title="Model, effort, account and machine"
+      data-shell-item="resources"
+      data-shell-label={@name}
+      data-shell="popover"
+      data-shell-href={~p"/agents/#{@agent.id}/model"}
       class={[
-        "focus-ring mr-auto flex min-h-11 min-w-0 items-center gap-minor rounded-full px-near text-meta md:!hidden",
+        "focus-ring flex min-h-11 min-w-0 items-center gap-minor rounded-lg px-near text-body font-medium",
         quiet_class(),
         hover_class()
       ]}
     >
-      <span class="truncate">{using(@models, @agent, @model_now, @effort_now)}</span>
-      <.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
-    </a>
-    <div class={["mr-auto min-w-0", @native_sheets && "max-md:!hidden"]}>
-      <button
-        type="button"
-        id="using"
-        aria-haspopup="dialog"
-        popovertarget="using-menu"
-        style="anchor-name: --using-menu"
-        title="Model, effort and account"
-        class={[
-          "focus-ring flex min-h-11 min-w-0 max-w-full items-center gap-minor rounded-full px-near text-meta",
-          quiet_class(),
-          hover_class()
-        ]}
-      >
-        <span class="truncate">{using(@models, @agent, @model_now, @effort_now)}</span>
-        <.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />
-      </button>
-      <.panel_popover id="using-menu" up role="dialog" aria-label="Inference">
-        <.model_picker
-          target="using-menu"
-          agent={@agent}
-          models={@models}
-          model_now={@model_now}
-          effort_now={@effort_now}
-          accounts={@accounts}
-          status={@status}
-        />
-      </.panel_popover>
-    </div>
+      <span class="truncate">{@name}</span>
+      <.line_icon name={:down} class="h-3.5 w-3.5 shrink-0" weight="2" />
+    </button>
+    <.panel_popover id="using-menu" role="dialog" aria-label="Resources" data-toolbar-popover>
+      <.model_picker
+        target="using-menu"
+        agent={@agent}
+        models={@models}
+        model_now={@model_now}
+        effort_now={@effort_now}
+        accounts={@accounts}
+        status={@status}
+        spent={@spent}
+      />
+    </.panel_popover>
     """
   end
 

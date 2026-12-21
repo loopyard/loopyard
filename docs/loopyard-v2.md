@@ -1802,7 +1802,25 @@ the phone.
 
 In that window a page's name is in the toolbar and nowhere else: a list page's own heading is not drawn there, and what it adds with (Accounts' "Add an account") is the toolbar's plus. A new agent's sheet is titled "New agent", and its model starts on Opus.
 
-There are two kinds of page. Home is the control plane and has the whole window: the fleet's four figures (working, waiting for a person, spent in a day, the fullest limit), then the agents, the accounts, the machines and who else is here. Home, the fleet in full, the accounts, the machines and the ports are tabs across the top of those pages from a tablet's width up; the tab in force is the page's title, the line is one height whatever is at its end (what the page can do, and you), so the tabs stand still from page to page. An agent's page is for the work, and it alone has the left column: Loopyard's mark (the way home) and a new agent, how the agents are listed, the agents, and at the foot only what is true everywhere, never a place: the week as a ring with what is left of it (one stretch per account, each filled as far as it is used; the way to the accounts), sound and you. In the app's wide window the way home is also a house in the toolbar. The message box says the model and effort at every width; pressed, a small menu opens over the box to choose each, the one in force ticked, and nothing else on the page moves. On a phone the box is one line at rest and stays out of the way; it opens to its tools (attach, the model, send) only while it has the keyboard or holds a draft. A tap anywhere outside it puts the keyboard away (a drag to read back does not), and the page is put back to its top whenever the keyboard has moved it, so the box is always on the keyboard and never left at the top of the screen. A phone's switcher keeps its own top (home, new agent, settings, you), and its settings lead to the places.
+Home starts with weekly inference, the last day of activity, machines and
+the connection to this device. The space left by the sidebar sets the
+layout. A phone scrolls through the cards horizontally. In a tiled window
+they form two rows, with room for the charts beside the figures. All four
+fit in one row on a wide display.
+
+An agent's toolbar shows its name and status and one control for the model.
+Open it to see model, effort when available, account and machine. Change
+one setting at a time. The machine leads to its details. Additional controls
+live under Session settings. The small graph shows hourly token use by this
+agent over the last day, across accounts. Any dollar amount is an API
+estimate and is marked partial when some tokens have no price.
+
+The browser opens a popover below the control or a sheet on a phone.
+Hyperkit takes the same button from the header and presents its
+`data-shell-href` page. Both use `LoopyardWeb.Models.model_picker/1`.
+The app knows how to present a toolbar item. The server supplies the
+resources, their labels and the rules for changing them. The message box
+keeps the draft, attachments, dictation and Send.
 
 **The app's pages leave no room for a browser bar.** A page is as tall as
 the large viewport and keeps clear of a browser's floating bar by `--bar`,

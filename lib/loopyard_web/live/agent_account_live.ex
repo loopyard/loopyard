@@ -1,7 +1,7 @@
 defmodule LoopyardWeb.AgentAccountLive do
   @moduledoc """
   Which account an agent draws on, in a sheet the native app draws itself
-  (`data-shell="sheet"`), as the model picker is: every account on one calm
+  (`data-shell="sheet"`). Every account has one
   row (its name, how much of its week is used, a tick beside the one in use),
   and a tap that moves the agent there. While a move is under way the row it
   is going to says so and nothing else can be tapped; the tick follows when

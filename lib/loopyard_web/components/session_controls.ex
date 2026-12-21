@@ -39,17 +39,8 @@ defmodule LoopyardWeb.SessionControls do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id={@id} class="min-w-0">
+    <div id={@id} class="min-w-0" data-picker-group={@picker}>
       <%= if @picker do %>
-        <p
-          data-picker-caption
-          class={[
-            "mt-minor border-t border-black/10 px-mid pb-minor pt-near text-meta font-medium dark:border-white/10",
-            quiet_class()
-          ]}
-        >
-          This session
-        </p>
         <.picker_field
           :for={field <- @session.controls}
           id={@id <> "-" <> field.key}

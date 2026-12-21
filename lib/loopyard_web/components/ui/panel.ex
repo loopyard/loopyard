@@ -293,10 +293,6 @@ defmodule LoopyardWeb.UI.Panel do
     doc:
       "a head that names it, with a cross: for a page of settings, which a choice does not close"
 
-  attr :up, :boolean,
-    default: false,
-    doc: "opens above its opener (the message box's), else below"
-
   attr :start, :boolean,
     default: false,
     doc:
@@ -320,7 +316,7 @@ defmodule LoopyardWeb.UI.Panel do
     <div
       id={@id}
       popover
-      class={["panel-popover", @up && "pop-up", @start && "pop-start", @title && "pop-page"]}
+      class={["panel-popover", @start && "pop-start", @title && "pop-page"]}
       style={"position-anchor: --#{@id}"}
       {@rest}
     >
@@ -357,7 +353,6 @@ defmodule LoopyardWeb.UI.Panel do
       data-picker-field
       open={@open}
       phx-mounted={if is_nil(@open), do: Phoenix.LiveView.JS.ignore_attributes("open")}
-      class="group/field"
     >
       <summary
         class={[
@@ -366,12 +361,12 @@ defmodule LoopyardWeb.UI.Panel do
         ]}
         {@rest}
       >
-        <.line_icon name={:back} class="hidden h-3.5 w-3.5 group-open/field:block" weight="2" />
+        <.line_icon name={:back} class="picker-back hidden h-3.5 w-3.5" weight="2" />
         <span class="shrink-0">{@label}</span>
-        <span class={["ml-auto truncate group-open/field:hidden", quiet_class()]}>{@value || "Choose"}</span>
+        <span class={["picker-value ml-auto truncate", quiet_class()]}>{@value || "Choose"}</span>
         <.line_icon
           name={:back}
-          class={["h-3.5 w-3.5 shrink-0 rotate-180 group-open/field:hidden", faint_class()]}
+          class={["picker-value h-3.5 w-3.5 shrink-0 rotate-180", faint_class()]}
           weight="2"
         />
       </summary>

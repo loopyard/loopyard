@@ -24,13 +24,16 @@ workaround. Each line below was a bug on the phone.
   a `pre` picks up the taller prose line box even when its computed line
   height is correct. Keep the code block as wide as its longest line and
   check both ends of the scroll on a phone.
-- Exercise the composer picker on an idle agent as well as a running one.
+- Exercise the toolbar's resource picker on an idle agent and a running one.
+  Only the model name belongs beside the agent. Open each resource on its own.
+  Close the picker while inside Session settings and reopen it at the overview.
+  Check the same choices through the native toolbar item and in a browser.
   A move between accounts of the same provider can leave every status
   field unchanged. Check the account label and the next choice in a second
   open viewer. The agent needs to publish the new session even in this case.
   Check the sheet at tablet widths too. Its rows still need 44px targets.
   Rotate to 812 × 375 with the picker open. The sheet becomes an anchored
-  popover there. Its height must fit above the trigger so the top row and
+  popover there. Its height must fit below the trigger so the top row and
   Back stay visible even with many accounts.
 
 ## Draft and queued turns

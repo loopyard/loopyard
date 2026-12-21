@@ -126,4 +126,21 @@ defmodule Loopyard.FleetTest do
     assert List.last(hours) == 2.5
     assert Enum.sum(hours) == 3.5
   end
+
+  test "an agent's hourly tokens and day totals include unpriced and live usage exactly once" do
+    now = 100 * 3_600_000
+    start = now - 24 * 3_600_000
+
+    turns = [
+      %{at: start - 1, tokens: 99, usd: 20},
+      %{at: start, tokens: 6, usd: 1.25, price: :reported},
+      %{at: now - 1000, tokens: 11, usd: 0, price: :unknown},
+      %{at: now, tokens: 3, usd: 0, price: :pending},
+      %{at: now + 1, tokens: 100, usd: 10},
+      %{at: nil, tokens: 50, usd: 2}
+    ]
+
+    assert Fleet.hourly(turns, now, :tokens) == [6] ++ List.duplicate(0, 22) ++ [14]
+    assert Fleet.day_totals(turns, now) == %{tokens: 20, usd: 1.25, unpriced: 14}
+  end
 end

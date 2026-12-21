@@ -1,7 +1,7 @@
 defmodule LoopyardWeb.ModelLive do
   @moduledoc """
-  The composer's inference picker in a native sheet. The chat underneath
-  hears the same model, effort and account changes as the web popover.
+  The toolbar's resources in a native popover. The chat underneath
+  hears the same model, effort and account changes as the web picker.
   """
   use LoopyardWeb, :live_view
 
@@ -19,7 +19,7 @@ defmodule LoopyardWeb.ModelLive do
 
         {:ok,
          socket
-         |> assign(id: id, page_title: "Inference", accounts: Accounts.list(), choice_error: nil)
+         |> assign(id: id, page_title: "Resources", accounts: Accounts.list(), choice_error: nil)
          |> load()}
 
       _ ->
@@ -37,6 +37,7 @@ defmodule LoopyardWeb.ModelLive do
       models: models,
       model_now: view.model_now,
       effort_now: effort_now,
+      spent: view.spent,
       status: view.status
     )
   end
@@ -81,10 +82,7 @@ defmodule LoopyardWeb.ModelLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <%!-- Not `shell:sheet` `fit` yet: Hyperkit 0.15.0 drew the page outside
-    a fit sheet on a phone (the page at the top of the screen, the sheet
-    empty below). A full sheet until that is fixed. --%>
-    <.sheet id="model-sheet" title="Inference" close={~p"/agents/#{@id}"}>
+    <.sheet id="model-sheet" title="Resources" present="popover" close={~p"/agents/#{@id}"}>
       <p :if={@choice_error} role="alert" class={["px-mid pb-minor text-body", tone_class(:bad)]}>
         {@choice_error}
       </p>
@@ -95,6 +93,7 @@ defmodule LoopyardWeb.ModelLive do
         effort_now={@effort_now}
         accounts={@accounts}
         status={@status}
+        spent={@spent}
       />
     </.sheet>
     """

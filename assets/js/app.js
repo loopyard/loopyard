@@ -16,7 +16,8 @@ const Hooks = {}
 // current values on each visit, including after Escape or a click outside.
 document.addEventListener("beforetoggle", event => {
   if (event.newState !== "closed" || !event.target.matches(".panel-popover")) return
-  event.target.querySelector("[data-picker-field][open] > summary")?.click()
+  const open = event.target.querySelectorAll("[data-picker-field][open] > summary")
+  for (const summary of [...open].reverse()) summary.click()
 }, true)
 
 // Chat blocks cross-origin images, including previews on another port.
