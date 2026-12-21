@@ -1184,7 +1184,7 @@ defmodule LoopyardWeb.AgentLive do
       current={@id}
       add_label="New agent"
       present={@live_action == :picture && "sheet"}
-      side_pane={~p"/agents/#{@id}/side"}
+      side_pane={~p"/agents/#{@id}/side?view=activity"}
       drop={!@alone && @uploads.files.ref}
       back={
         cond do
@@ -1212,6 +1212,7 @@ defmodule LoopyardWeb.AgentLive do
         Inference view for this (the buttons below); a phone, its popover. --%>
         <.using_menu
           class={!@app && "md:hidden"}
+          toolbar={@app && "compact"}
           accounts={@accounts}
           status={@status}
           models={@models}
@@ -1259,7 +1260,29 @@ defmodule LoopyardWeb.AgentLive do
           data-shell-item="action"
           data-shell-icon="gear"
           data-shell-label="Agent settings"
+          data-shell-toolbar="compact"
         ></a>
+        <%!-- A wide window's column switches between its views from the
+        toolbar (Hyperkit's inspector views): the app loads each view's page
+        in its inspector, so these are never pressed in the page. A phone has
+        the gear and the model's popover instead (`compact`). --%>
+        <button
+          :for={
+            {view, label, icon} <- [
+              {"activity", "Activity", "chart.bar"},
+              {"inference", model_label(@models, @agent.model, @model_now) || "Model", nil},
+              {"agent", "Agent", "gear"}
+            ]
+          }
+          :if={@app and @live_action == :show}
+          type="button"
+          hidden
+          id={"app-view-" <> view}
+          data-shell-item="inspector"
+          data-shell-pane={~p"/agents/#{@id}/side?view=#{view}"}
+          data-shell-icon={icon}
+          data-shell-label={label}
+        ></button>
         <.link
           :if={!@app and @live_action != :picture}
           navigate={~p"/agents/#{@id}/settings"}
@@ -2784,6 +2807,7 @@ defmodule LoopyardWeb.AgentLive do
 
   attr :spent, :list, required: true
   attr :class, :any, default: nil
+  attr :toolbar, :any, default: nil, doc: "`compact`: the app draws it in a phone's bar only"
 
   # One short name in the bar. Hyperkit clicks this same button and
   # presents the choice as its own page, rendered by ModelLive.
@@ -2801,6 +2825,7 @@ defmodule LoopyardWeb.AgentLive do
       style="anchor-name: --using-menu"
       title="Model, effort, account and machine"
       data-shell-item="resources"
+      data-shell-toolbar={@toolbar}
       data-shell-label={@name}
       data-shell="popover"
       data-shell-href={~p"/agents/#{@agent.id}/model"}
