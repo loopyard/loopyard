@@ -201,7 +201,12 @@ and is turned away by the key check that follows, before any message. A removed 
 it logs "<Loopyard> removed this Mac.", forgets its key, stops with status
 0 and takes itself off launchd (its plist goes before the bootout, so the
 next login does not start it again); started by hand beside a login item,
-it says the one command that removes that. A runner whose key the server
+it says the one command that removes that. The server closes the
+machine's kernel link from its end as it removes it
+(`Loopyard.Kernels.close/1`, and for both machines when a key is given to
+another), so a kernel linked while its runner was not attached does not
+stay up until its link next drops; it dials again and is turned away. A
+runner whose key the server
 does not know (removed while away, a home restored from before it joined)
 says so once in plain words and asks again every five minutes, and one
 started with no key at all stops the same way instead of being restarted

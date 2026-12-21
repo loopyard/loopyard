@@ -173,6 +173,36 @@ defmodule Loopyard.KernelLinkTest do
     eventually(fn -> Kernels.get(ctx.machine.id).connected == false end, "the kernel away")
   end
 
+  test "removing a machine whose runner is not attached closes its kernel's link, and a redial is turned away",
+       ctx do
+    # A machine with a kernel and no runner: nothing on the machine link to
+    # be told it was removed.
+    {machine, link} = joined("kernel-only-#{System.unique_integer([:positive])}")
+    peer = kernel(ctx, key: link[:key])
+    assert FakeKernel.up?(peer)
+    {:ok, _} = FakeKernel.hello(peer)
+    eventually(fn -> match?(%{connected: true}, Kernels.get(machine.id)) end, "linked")
+    refute Machines.attached?(machine.id)
+
+    ref = Tether.watch(peer)
+    # The first message says how it is now.
+    assert_receive {:tether, ^ref, :up}, 1_000
+    removed = System.monotonic_time(:millisecond)
+    :ok = Machines.remove(machine.id)
+    assert_receive {:tether, ^ref, :down}, 1_000
+    assert System.monotonic_time(:millisecond) - removed < 1_000
+
+    # It dials again by itself, and its key is no one's now.
+    eventually(
+      fn -> match?({:ok, %{status: :down, dial_error: {:refused, _}}}, Tether.info(peer)) end,
+      "the redial turned away",
+      200
+    )
+
+    refute_received {:tether, ^ref, :up}
+    refute match?(%{connected: true}, Kernels.get(machine.id))
+  end
+
   test "a key no machine joined with is turned away", ctx do
     peer = kernel(ctx, key: machine_key())
 
