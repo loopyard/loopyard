@@ -269,6 +269,27 @@ defmodule LoopyardRunner.PortsTest do
     assert text(reply) =~ ~r/This folder: [\d.]+ (MB|GB)/
   end
 
+  test "the health tool does not measure a home folder, which asks for Photos and iCloud" do
+    # A `du` that says so if it is ever run.
+    dir = Path.join(System.tmp_dir!(), "ly-du-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    marker = Path.join(dir, "ran")
+    du = Path.join(dir, "du")
+    File.write!(du, "#!/bin/sh\ntouch #{marker}\necho '1\t.'\n")
+    File.chmod!(du, 0o755)
+
+    home = System.user_home()
+    assert MCP.Footprint.read(du, 1_000, home) =~ "home folder, which is not measured"
+    assert MCP.Footprint.read(du, 1_000, Path.dirname(home)) =~ "not measured"
+    assert MCP.Footprint.read(du, 1_000, "/") =~ "not measured"
+    refute File.exists?(marker)
+
+    # A project inside it is still measured.
+    MCP.Footprint.read(du, 1_000, dir)
+    assert File.exists?(marker)
+    File.rm_rf!(dir)
+  end
+
   test "an agent's Claude registers, lists and closes a port through the runner", ctx do
     ports(ctx, owns?: fn _proc, _peer -> true end)
     agent = agent(ctx)
