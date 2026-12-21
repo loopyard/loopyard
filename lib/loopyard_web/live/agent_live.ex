@@ -17,6 +17,10 @@ defmodule LoopyardWeb.AgentLive do
   alias LoopyardWeb.Chat.Stack
   import LoopyardWeb.Models
 
+  # What the right column shows, switched from the top right: what the agent
+  # uses (Activity), what it thinks with (Inference), and what it is (Agent).
+  @views ~w(activity inference agent)
+
   # The group menu's "New group…": no name a person would type.
   @new_group "__new_group__"
   defp new_group, do: @new_group
@@ -59,6 +63,7 @@ defmodule LoopyardWeb.AgentLive do
             # once every file is up.
             send_waiting: nil,
             naming_group: false,
+            view: "activity",
             # A rewind being looked at: the message it goes back to before,
             # and what would go, said in the message box's place.
             rewinding: nil,
@@ -139,6 +144,15 @@ defmodule LoopyardWeb.AgentLive do
 
     at = at(params)
     socket = assign(socket, origin: "#{scheme}://#{authority}", at: at)
+
+    # The app's column is its own page: which view it shows is in its address.
+    # With none, it shows what it showed before views (Activity and Inference).
+    socket =
+      case params["view"] do
+        view when view in @views -> assign(socket, view: view)
+        _ when socket.assigns.live_action == :side -> assign(socket, view: "both")
+        _ -> socket
+      end
 
     # Led from a sheet's page to the conversation itself: it is drawn now.
     # Or led to an address that is not on the page, before it or after it:
@@ -852,6 +866,10 @@ defmodule LoopyardWeb.AgentLive do
         Agents.set_auto_approve(socket.assigns.id, auto == "true")
       )
 
+  # A view's button at the top right: the column shows that view.
+  def handle_event("inspect", %{"view" => view}, socket) when view in @views,
+    do: {:noreply, assign(socket, view: view)}
+
   # "New group…" in the name's menu: a box takes the menu's place.
   def handle_event("rename", %{"group" => @new_group}, socket),
     do: {:noreply, assign(socket, naming_group: true)}
@@ -1153,6 +1171,8 @@ defmodule LoopyardWeb.AgentLive do
     <.pane named={@agent.name}>
       <.about
         at="side"
+        view={@view}
+        naming_group={@naming_group}
         pane
         socket={@socket}
         id={@id}
@@ -1211,7 +1231,10 @@ defmodule LoopyardWeb.AgentLive do
         <.agent_mark tone={tone} label={word} />
       </:mark>
       <:destination :if={@live_action == :show}>
+        <%!-- A browser wide enough for the right column has the column's
+        Inference view for this (the buttons below); a phone, its popover. --%>
         <.using_menu
+          class={!@app && "md:hidden"}
           accounts={@accounts}
           status={@status}
           models={@models}
@@ -1270,11 +1293,16 @@ defmodule LoopyardWeb.AgentLive do
           aria-label="Agent settings"
           class={[
             "focus-ring tap-target inline-flex min-h-11 min-w-8 items-center justify-end text-lead",
-            @live_action == :show && "xl:hidden"
+            @live_action == :show && "md:hidden"
           ]}
         >
           <.gear_icon class="h-6 w-6" />
         </.link>
+        <.view_buttons
+          :if={!@app and @live_action == :show}
+          view={@view}
+          model={model_label(@models, @agent.model, @model_now) || "Model"}
+        />
       </:action>
       <:detail :if={@look}>
         <%!-- The app's window (a sheet on a phone) on one picture, whose bar
@@ -1310,6 +1338,8 @@ defmodule LoopyardWeb.AgentLive do
       <:side :if={@live_action != :chat and not @alone}>
         <.about
           at="side"
+          view={@view}
+          naming_group={@naming_group}
           socket={@socket}
           id={@id}
           agent={@agent}
@@ -2125,6 +2155,11 @@ defmodule LoopyardWeb.AgentLive do
   attr :watch_url, :string, default: nil
   attr :open, :boolean, default: false
   attr :naming_group, :boolean, default: false, doc: "a box for a new group in the menu's place"
+
+  attr :view, :string,
+    default: "both",
+    doc: "the right column's view: activity, inference, agent; both is the first two"
+
   attr :socket, :any, default: nil, doc: "for the line of what it takes, beside the conversation"
 
   # About the agent and what can be done to it. The same parts are the panel
@@ -2174,7 +2209,7 @@ defmodule LoopyardWeb.AgentLive do
           the gear in its toolbar instead (`in-toolbar` hides this one there),
           and its column of details is a page that draws none. --%>
           <.link
-            :if={!@pane}
+            :if={!@pane and @view == "both"}
             navigate={~p"/agents/#{@id}/settings"}
             data-shell="window"
             id="column-settings"
@@ -2191,7 +2226,7 @@ defmodule LoopyardWeb.AgentLive do
         </:action>
       </.column_head>
       <%!-- Live machine usage belongs in the inspector. --%>
-      {@socket && @at != "panel" &&
+      {@socket && @at != "panel" && @view in ~w(both activity) &&
         live_render(@socket, LoopyardWeb.AgentVitalsLive,
           id: "agent-vitals-" <> @id,
           session: %{
@@ -2205,7 +2240,7 @@ defmodule LoopyardWeb.AgentLive do
       every account, where the agent is moved. Beside the conversation on a
       wide screen; in the panel only where there is no right column. --%>
       <.panel_group
-        :if={@at != "panel"}
+        :if={@at != "panel" and @view in ~w(both inference)}
         id={"inference-" <> @at}
         label="Inference"
         identity={@account && moving_words(@account, @accounts, @status[:moving])}
@@ -2227,7 +2262,7 @@ defmodule LoopyardWeb.AgentLive do
         <%!-- The model it thinks with, and how hard: a menu in place, the
         same two fields the toolbar opens. --%>
         <.panel_fact
-          :if={@at != "panel"}
+          :if={@at != "panel" and @view == "both"}
           label="Model"
           popover={"model-" <> @at <> "-pop"}
           popup_role="dialog"
@@ -2239,7 +2274,7 @@ defmodule LoopyardWeb.AgentLive do
           )}</span>
         </.panel_fact>
         <.panel_popover
-          :if={@at != "panel"}
+          :if={@at != "panel" and @view == "both"}
           id={"model-" <> @at <> "-pop"}
           role="dialog"
           aria-label="Model and effort"
@@ -2281,15 +2316,30 @@ defmodule LoopyardWeb.AgentLive do
           title="This agent, last 24 hours, at API prices"
         />
       </.panel_group>
+      <%!-- The Inference view: the models as tiles and the effort, in place,
+      the same parts the phone's sheet has. --%>
+      <div :if={@at != "panel" and @view == "inference"} id="inference-picker" class="pt-mid">
+        <.model_picker
+          models={@models}
+          agent={@agent}
+          model_now={@model_now}
+          effort_now={@effort_now}
+          spent={@spent}
+        />
+      </div>
 
       <%!-- What the conversation shows: each run of steps as one line, or
       every step with what it was given and gave back. --%>
-      <.panel_group :if={@at != "panel"} label="Conversation" id="conversation-look">
+      <.panel_group
+        :if={@at != "panel" and @view == "both"}
+        label="Conversation"
+        id="conversation-look"
+      >
         <.panel_fact label="Steps" popover="steps-pop">
           {if @open, do: "Every step", else: "Summarised"}
         </.panel_fact>
       </.panel_group>
-      <.panel_popover :if={@at != "panel"} id="steps-pop" role="menu">
+      <.panel_popover :if={@at != "panel" and @view == "both"} id="steps-pop" role="menu">
         <.menu_group label="Steps">
           <.menu_choice
             on={!@open}
@@ -2313,15 +2363,23 @@ defmodule LoopyardWeb.AgentLive do
       </.panel_popover>
 
       <div
-        :if={@at == "panel"}
-        id="panel"
-        class="grid min-w-0 items-start gap-major pt-major md:grid-cols-2 md:gap-apart xl:grid-cols-3"
+        :if={@at == "panel" or @view == "agent"}
+        id={if @at == "panel", do: "panel", else: "agent-view"}
+        class={
+          if @at == "panel",
+            do:
+              "grid min-w-0 items-start gap-major pt-major md:grid-cols-2 md:gap-apart xl:grid-cols-3",
+            else: "flex min-w-0 flex-col gap-major pt-mid"
+        }
       >
         <%!-- Columns that stack on their own, so a long one (Inference)
         leaves no hole beside a short one: two from a tablet's width, three
         on a wide window. A phone has one, in the order that matters there
         (`contents` lets `order` reach the groups). --%>
-        <div class="flex min-w-0 flex-col gap-major max-md:contents md:gap-apart">
+        <div class={[
+          "flex min-w-0 flex-col gap-major",
+          @at == "panel" && "max-md:contents md:gap-apart"
+        ]}>
           <.settings_group title="Agent">
             <%!-- The name is changed where it stands: typed over, and kept a
             moment after the typing stops, on Enter, or on leaving the field.
@@ -2426,7 +2484,7 @@ defmodule LoopyardWeb.AgentLive do
             </.settings_field>
           </.settings_group>
         </div>
-        <.settings_group title="Inference">
+        <.settings_group :if={@at == "panel"} title="Inference">
           <p :if={@used} class={["text-meta tabular-nums", quiet_class()]}>
             Last 24 hours · {count(@used.tokens)} tokens<span :if={@api_estimate}> · API estimate {@api_estimate}</span>
           </p>
@@ -2494,7 +2552,11 @@ defmodule LoopyardWeb.AgentLive do
             size="text-body"
           />
         </.settings_group>
-        <div class="grid min-w-0 gap-major max-md:contents md:col-span-2 md:grid-cols-2 md:gap-apart xl:col-span-1 xl:grid-cols-1 xl:content-start">
+        <div class={[
+          "grid min-w-0 gap-major",
+          @at == "panel" &&
+            "max-md:contents md:col-span-2 md:grid-cols-2 md:gap-apart xl:col-span-1 xl:grid-cols-1 xl:content-start"
+        ]}>
           <.settings_group title="Sharing" class="max-md:order-2">
             <.settings_field
               id="setting-watch-panel"
@@ -2541,7 +2603,7 @@ defmodule LoopyardWeb.AgentLive do
         <%!-- The way to be rid of the agent, at the end of its settings where
         it is looked for, apart from the rows and asked about before it is
         done. (It is on the process's page too.) --%>
-        <.ruled class="max-md:order-3 md:col-span-2 xl:col-span-3">
+        <.ruled class={@at == "panel" && "max-md:order-3 md:col-span-2 xl:col-span-3"}>
           <.button
             id={"archive-" <> @at}
             kind={:danger}
@@ -2555,7 +2617,7 @@ defmodule LoopyardWeb.AgentLive do
 
       <%!-- Last, because it comes and goes: nothing under it to push about. --%>
       <.section
-        :if={@going != [] or @ports != []}
+        :if={(@going != [] or @ports != []) and @view in ~w(both activity)}
         id={@ports != [] && @at <> "-ports"}
         label="Running now"
       >
@@ -2733,6 +2795,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :status, :map, required: true
 
   attr :spent, :list, required: true
+  attr :class, :any, default: nil
 
   # One short name in the bar. Hyperkit clicks this same button and
   # presents the choice as its own page, rendered by ModelLive.
@@ -2756,7 +2819,8 @@ defmodule LoopyardWeb.AgentLive do
       class={[
         "focus-ring flex min-h-11 min-w-0 items-center gap-minor rounded-lg px-near text-body font-medium",
         quiet_class(),
-        hover_class()
+        hover_class(),
+        @class
       ]}
     >
       <span class="truncate">{@name}</span>
@@ -2774,6 +2838,44 @@ defmodule LoopyardWeb.AgentLive do
         spent={@spent}
       />
     </.panel_popover>
+    """
+  end
+
+  attr :view, :string, required: true
+  attr :model, :string, required: true
+
+  # The right column's views, Keynote's way: a press shows that view in the
+  # column, opening it if it is shut; a press on the one showing shuts it
+  # (`data-inspect`, app.js). One looks pressed only while the column shows
+  # it (app.css), so a shut column has none pressed.
+  defp view_buttons(assigns) do
+    ~H"""
+    <div id="views" role="group" aria-label="Details" class="hidden items-center gap-minor md:flex">
+      <button
+        :for={
+          {view, label, icon} <- [
+            {"activity", "Activity", :usage},
+            {"inference", @model, nil},
+            {"agent", "Agent", :gear}
+          ]
+        }
+        type="button"
+        id={"view-" <> view}
+        data-inspect={view}
+        aria-pressed={to_string(@view == view)}
+        aria-label={if icon, do: label, else: "Inference, " <> label}
+        title={if icon, do: label, else: "Inference"}
+        phx-click={JS.push("inspect", value: %{view: view})}
+        class={[
+          "focus-ring inline-flex min-h-9 min-w-9 items-center justify-center gap-minor rounded-lg px-near text-body font-medium",
+          quiet_class(),
+          hover_class()
+        ]}
+      >
+        <.line_icon :if={icon} name={icon} class="h-5 w-5" />
+        <span :if={!icon} class="max-w-40 truncate">{label}</span>
+      </button>
+    </div>
     """
   end
 

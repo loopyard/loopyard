@@ -930,6 +930,18 @@ Hooks.Subscribe = {
   destroyed() { this.stop && this.stop() },
 }
 
+// VIEWS. The right column's view buttons (`[data-inspect]`, Keynote's way):
+// shut, a press opens it (the server is told which view by the button's own
+// phx-click); open, a press on the view it shows shuts it. Which is open is
+// the one class the CSS reads (`side-flip`), so this only flips it.
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-inspect]")
+  const side = btn && document.querySelector("[data-side]")
+  if (!side) return
+  const open = getComputedStyle(side).visibility !== "hidden" && side.getBoundingClientRect().width > 0
+  if (!open || btn.getAttribute("aria-pressed") === "true") document.documentElement.classList.toggle("side-flip")
+})
+
 // COPY. Any `[data-copy-text]` button, on any page, LiveView or not (the
 // sign-in page is not): its text to the clipboard, a tick for a moment.
 document.addEventListener("click", (e) => {
