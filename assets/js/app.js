@@ -12,6 +12,13 @@ import * as purchases from "hyperkit/elixir/priv/static/purchases.js"
 
 const Hooks = {}
 
+// A dismissed popover can still have a disclosure open. Start with the
+// current values on each visit, including after Escape or a click outside.
+document.addEventListener("beforetoggle", event => {
+  if (event.newState !== "closed" || !event.target.matches(".panel-popover")) return
+  event.target.querySelector("[data-picker-field][open] > summary")?.click()
+}, true)
+
 // Chat blocks cross-origin images, including previews on another port.
 // Keep the original destination available on tap without fetching it for
 // the reader. A failed image may already be inside a link.

@@ -89,11 +89,26 @@ defmodule LoopyardWeb.Models do
     end
   end
 
+  # The account it is on, or while it moves, from where to where.
+  # The destination already owns the agent while its new CLI starts.
+  def moving_words(%{id: to, name: name}, _accounts, to), do: name
+
+  def moving_words(account, accounts, to) when is_binary(to) do
+    case Enum.find(accounts, &(&1.id == to)) do
+      %{name: name} -> "#{account.name} → #{name}"
+      _ -> account.name
+    end
+  end
+
+  def moving_words(account, _accounts, _to), do: account.name
+
   attr :target, :string, default: nil
   attr :agent, :map, required: true
   attr :models, :list, required: true
-  attr :model, :any, required: true
-  attr :effort, :any, required: true
+  attr :model_now, :any, required: true
+  attr :effort_now, :any, required: true
+  attr :accounts, :list, default: []
+  attr :status, :map, default: nil
 
   def model_picker(assigns) do
     choices =
@@ -103,6 +118,10 @@ defmodule LoopyardWeb.Models do
     assigns =
       assign(assigns,
         choices: choices,
+        scope: assigns.target || "model-sheet",
+        model: chosen(assigns.models, assigns.agent.model, assigns.model_now),
+        effort: assigns.agent.effort || assigns.effort_now,
+        account: Enum.find(assigns.accounts, &(&1.id == assigns.agent.account_id)),
         size: if(assigns.target, do: "text-body", else: "text-lead")
       )
 
@@ -114,46 +133,80 @@ defmodule LoopyardWeb.Models do
     >
       Model choices will return when the agent is ready.
     </p>
-    <%= unless @agent.inference.draining do %>
-      <.menu_group label={@agent.inference.name <> " model"}>
-        <.menu_choice
-          :for={{name, value, limit} <- @choices}
-          size={@size}
-          on={value == @model}
-          sub={limit}
-          disabled={value != @model and limit != nil}
-          phx-click={
-            JS.push("model", value: %{"generation" => @agent.inference.token, "model" => value})
-          }
-          popovertarget={@target}
-          popovertargetaction={@target && "hide"}
-        >
-          {name}
-        </.menu_choice>
-      </.menu_group>
-      <.menu_group :if={@agent.inference.efforts != []} label="Effort">
-        <.menu_choice
-          :for={effort <- @agent.inference.efforts}
-          size={@size}
-          on={effort == @effort}
-          phx-click={
-            JS.push("effort", value: %{"generation" => @agent.inference.token, "effort" => effort})
-          }
-          popovertarget={@target}
-          popovertargetaction={@target && "hide"}
-        >
-          {effort_name(effort)}
-        </.menu_choice>
-      </.menu_group>
+    <div :if={!@agent.inference.draining} data-inference-picker class={@size}>
+      <.picker_field
+        id={@scope <> "-model"}
+        label="Model"
+        value={model_label(@models, @agent.model, @model_now)}
+      >
+        <div role="menu" aria-label={@agent.inference.name <> " model"}>
+          <.menu_choice
+            :for={{name, value, limit} <- @choices}
+            size={@size}
+            on={value == @model}
+            sub={limit}
+            disabled={value != @model and limit != nil}
+            phx-click={pick(@target, @agent.inference.token, "model", value)}
+            popovertarget={@target}
+            popovertargetaction={@target && "hide"}
+          >
+            {name}
+          </.menu_choice>
+        </div>
+      </.picker_field>
+      <.picker_field
+        :if={@agent.inference.efforts != []}
+        id={@scope <> "-effort"}
+        label="Effort"
+        value={@effort && effort_name(@effort)}
+      >
+        <div role="menu" aria-label="Effort">
+          <.menu_choice
+            :for={effort <- @agent.inference.efforts}
+            size={@size}
+            on={effort == @effort}
+            phx-click={pick(@target, @agent.inference.token, "effort", effort)}
+            popovertarget={@target}
+            popovertargetaction={@target && "hide"}
+          >
+            {effort_name(effort)}
+          </.menu_choice>
+        </div>
+      </.picker_field>
+      <.picker_field
+        :if={@account && length(@accounts) > 1}
+        id={@scope <> "-account"}
+        label="Account"
+        value={moving_words(@account, @accounts, @status[:moving])}
+      >
+        <.account_choices
+          rows={LoopyardWeb.AgentAccountLive.choices(@accounts)}
+          current={@account.id}
+          moving={@status[:moving]}
+          working={@status.phase == :working}
+          popover={@target}
+        />
+      </.picker_field>
       <.live_component
         :if={@agent.inference.controls != []}
         module={LoopyardWeb.SessionControls}
-        id={(@target || "model-sheet") <> "-controls"}
+        id={@scope <> "-controls"}
         agent_id={@agent.id}
         session={@agent.inference}
         size={@size}
+        picker
       />
-    <% end %>
+    </div>
     """
+  end
+
+  # A web choice dismisses the popover. The sheet stays available for
+  # another adjustment, starting back at the current values.
+  defp pick(target, token, key, value) do
+    change = JS.push(key, value: %{"generation" => token, key => value})
+
+    if target,
+      do: change,
+      else: JS.dispatch(change, "click", to: "#model-sheet-#{key}[open] > summary")
   end
 end

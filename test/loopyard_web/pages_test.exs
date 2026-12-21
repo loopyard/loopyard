@@ -1674,7 +1674,18 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "A long build")
 
     {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
-    assert has_element?(settings, "#setting-account-panel", "Switches after the current turn.")
+
+    assert has_element?(
+             settings,
+             "#setting-account-panel",
+             "Switching accounts can interrupt this turn."
+           )
+
+    assert has_element?(
+             view,
+             "#using-menu-account",
+             "Switching accounts can interrupt this turn."
+           )
 
     # Every account as the same menu as elsewhere, each with its week as a
     # bar; the one in use ticked, another a tap that moves it.
@@ -1708,7 +1719,7 @@ defmodule LoopyardWeb.PagesTest do
     # It says it is a sheet: a page in a sheet that does not is taken by the
     # app as where the sheet's flow ends, and opened in the main window.
     assert has_element?(sheet, ~s|#account-sheet[data-shell-present="sheet"]|)
-    refute has_element?(sheet, "#account-sheet", "Switches after the current turn.")
+    refute has_element?(sheet, "#account-sheet", "Switching accounts can interrupt this turn.")
     {:ok, model, _html} = live(conn, "/agents/#{agent.id}/model")
     assert has_element?(model, ~s|[data-shell-present="sheet"]|)
     assert has_element?(sheet, ~s|[data-account-choice="#{ctx.a.id}"][aria-checked=true]|)
@@ -2951,20 +2962,58 @@ defmodule LoopyardWeb.PagesTest do
     assert policy =~ "default-src 'self'" and policy =~ "img-src 'self' data: blob:"
   end
 
-  test "the message box says the model and effort, and a menu at it sets them", ctx do
+  test "the message box keeps one summary and separate model, effort and account choices", ctx do
     agent = agent(ctx, %{"name" => "billing", "model" => "opus"})
     {:ok, view, _html} = live(ctx.conn, "/agents/#{agent.id}")
     assert has_element?(view, "#composer button#using", "Opus")
     # A menu over the box, not the settings: nothing else on the page opens.
-    assert has_element?(view, "#composer #using-menu[role=menu]")
+    assert has_element?(view, "#composer #using-menu[role=dialog]")
+    assert has_element?(view, "#using-menu-model summary", "Opus")
+    assert has_element?(view, "#using-menu-effort summary", "Effort")
+    assert has_element?(view, "#using-menu-account summary", ctx.a.name)
+    refute has_element?(view, "#using-menu details[open]")
+    refute has_element?(view, "#model-side-pop [data-account-choices]")
     refute has_element?(view, "#panel #using-menu")
     # A model goes by its name; "default" names nothing and is never shown.
     refute render(view) =~ ~r/default/i
 
-    view |> element("#using-menu button", "Extra high") |> render_click()
+    view |> element("#using-menu-effort button", "Extra high") |> render_click()
     assert Loopyard.Agents.get(agent.id).effort == "xhigh"
     assert has_element?(view, "#composer button#using", "Extra high")
+    assert has_element?(view, "#using-menu-effort summary", "Extra high")
     assert has_element?(view, ~s|#using-menu button[aria-checked="true"]|, "Extra high")
+  end
+
+  test "account choices in the composer and the native model sheet move the same agent", ctx do
+    {agent, chat, _} = open_agent(ctx.conn, ctx)
+    {:ok, sheet, _} = live(ctx.conn, "/agents/#{agent.id}/model")
+
+    for {view, scope, from, to} <- [
+          {chat, "#using-menu-account", ctx.a, ctx.b},
+          {sheet, "#model-sheet-account", ctx.b, ctx.a}
+        ] do
+      eventually(fn -> has_element?(view, scope <> " summary", from.name) end)
+
+      assert has_element?(
+               view,
+               ~s|#{scope} [data-account-choice="#{from.id}"][aria-checked=true][disabled]|
+             )
+
+      choice = ~s|#{scope} [data-account-choice="#{to.id}"][phx-value-mode=drain]:not([disabled])|
+      eventually(fn -> has_element?(view, choice) end)
+      view |> element(choice) |> render_click()
+      eventually(fn -> Agents.get(agent.id).account_id == to.id end)
+
+      eventually(
+        fn -> has_element?(chat, "#using-menu-account summary", to.name) end,
+        "chat showing #{to.name}"
+      )
+
+      eventually(
+        fn -> has_element?(sheet, "#model-sheet-account summary", to.name) end,
+        "sheet showing #{to.name}"
+      )
+    end
   end
 
   test "what was attached is listed with its folder and can be removed", %{conn: conn} = ctx do

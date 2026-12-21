@@ -152,6 +152,7 @@ defmodule LoopyardWeb.UI.Panel do
     default: nil,
     doc: "the id of a popover it opens, under it, to change it in place"
 
+  attr :popup_role, :string, default: "menu", values: ~w(menu dialog)
   attr :rest, :global
   slot :inner_block, required: true
 
@@ -165,7 +166,7 @@ defmodule LoopyardWeb.UI.Panel do
     <button
       type="button"
       popovertarget={@popover}
-      aria-haspopup="menu"
+      aria-haspopup={@popup_role}
       style={"anchor-name: --#{@popover}"}
       title={@title}
       class={[
@@ -334,6 +335,48 @@ defmodule LoopyardWeb.UI.Panel do
       </div>
       {render_slot(@inner_block)}
     </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :string, required: true
+  attr :open, :boolean, default: nil
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  @doc """
+  A setting and its current value. The summary doubles as Back.
+  A lazy list supplies `open` as it loads choices. For a local list the
+  browser owns that attribute, even while the conversation updates.
+  """
+  def picker_field(assigns) do
+    ~H"""
+    <details
+      id={@id}
+      data-picker-field
+      open={@open}
+      phx-mounted={if is_nil(@open), do: Phoenix.LiveView.JS.ignore_attributes("open")}
+      class="group/field"
+    >
+      <summary
+        class={[
+          "focus-ring flex min-h-11 cursor-pointer list-none items-center gap-near rounded-md px-mid py-minor [&::-webkit-details-marker]:hidden",
+          hover_class()
+        ]}
+        {@rest}
+      >
+        <.line_icon name={:back} class="hidden h-3.5 w-3.5 group-open/field:block" weight="2" />
+        <span class="shrink-0">{@label}</span>
+        <span class={["ml-auto truncate group-open/field:hidden", quiet_class()]}>{@value || "Choose"}</span>
+        <.line_icon
+          name={:back}
+          class={["h-3.5 w-3.5 shrink-0 rotate-180 group-open/field:hidden", faint_class()]}
+          weight="2"
+        />
+      </summary>
+      {render_slot(@inner_block)}
+    </details>
     """
   end
 
@@ -511,7 +554,7 @@ defmodule LoopyardWeb.UI.Panel do
       :if={@working and is_nil(@moving) and length(@rows) > 1}
       class={["px-mid pb-near pt-minor text-meta", quiet_class()]}
     >
-      Switches after the current turn.
+      Switching accounts can interrupt this turn.
     </p>
     """
   end

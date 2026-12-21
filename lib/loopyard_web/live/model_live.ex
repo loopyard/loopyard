@@ -1,22 +1,26 @@
 defmodule LoopyardWeb.ModelLive do
   @moduledoc """
-  The model and effort an agent works with, in a sheet the native app draws
-  itself (`data-shell="sheet"`, `shell:sheet` `fit`), as iOS's own pickers
-  are: a tick beside the one in force, and a tap that changes it at once.
-  The chat under the sheet hears the change. In a browser the chat's own
-  menu over the message box does this; here it is a page that leads back.
+  The composer's inference picker in a native sheet. The chat underneath
+  hears the same model, effort and account changes as the web popover.
   """
   use LoopyardWeb, :live_view
 
-  alias Loopyard.Agents
+  alias Loopyard.{Accounts, Agents}
   alias LoopyardWeb.Models
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
     case Loopyard.id?(id) && Agents.get(id) do
       %{archived: false} ->
-        if connected?(socket), do: Agents.subscribe(id)
-        {:ok, socket |> assign(id: id, page_title: "Model", choice_error: nil) |> load()}
+        if connected?(socket) do
+          Agents.subscribe(id)
+          Accounts.subscribe()
+        end
+
+        {:ok,
+         socket
+         |> assign(id: id, page_title: "Inference", accounts: Accounts.list(), choice_error: nil)
+         |> load()}
 
       _ ->
         {:ok, push_navigate(socket, to: ~p"/")}
@@ -31,8 +35,9 @@ defmodule LoopyardWeb.ModelLive do
     assign(socket,
       agent: agent,
       models: models,
-      model: Models.chosen(models, view.agent.model, view.model_now),
-      effort: agent.effort || effort_now
+      model_now: view.model_now,
+      effort_now: effort_now,
+      status: view.status
     )
   end
 
@@ -43,6 +48,16 @@ defmodule LoopyardWeb.ModelLive do
 
   def handle_event("effort", %{"effort" => effort} = params, socket) do
     choose(socket, params["generation"], :effort, effort)
+  end
+
+  def handle_event("move", %{"to" => to, "mode" => "drain"}, socket) do
+    case Agents.move(socket.assigns.id, to, :drain) do
+      :ok ->
+        {:noreply, socket |> assign(choice_error: nil) |> load() |> push_event("dismiss", %{})}
+
+      {:error, why} ->
+        {:noreply, assign(socket, choice_error: why)}
+    end
   end
 
   defp choose(socket, generation, key, value) do
@@ -57,6 +72,10 @@ defmodule LoopyardWeb.ModelLive do
 
   @impl true
   def handle_info({:agent_view, _id}, socket), do: {:noreply, load(socket)}
+
+  def handle_info({:accounts, _}, socket),
+    do: {:noreply, assign(socket, accounts: Accounts.list())}
+
   def handle_info(_other, socket), do: {:noreply, socket}
 
   @impl true
@@ -65,11 +84,18 @@ defmodule LoopyardWeb.ModelLive do
     <%!-- Not `shell:sheet` `fit` yet: Hyperkit 0.15.0 drew the page outside
     a fit sheet on a phone (the page at the top of the screen, the sheet
     empty below). A full sheet until that is fixed. --%>
-    <.sheet id="model-sheet" title="Model" close={~p"/agents/#{@id}"}>
+    <.sheet id="model-sheet" title="Inference" close={~p"/agents/#{@id}"}>
       <p :if={@choice_error} role="alert" class={["px-mid pb-minor text-body", tone_class(:bad)]}>
         {@choice_error}
       </p>
-      <Models.model_picker agent={@agent} models={@models} model={@model} effort={@effort} />
+      <Models.model_picker
+        agent={@agent}
+        models={@models}
+        model_now={@model_now}
+        effort_now={@effort_now}
+        accounts={@accounts}
+        status={@status}
+      />
     </.sheet>
     """
   end

@@ -40,9 +40,9 @@ defmodule LoopyardWeb.AgentAccountLive do
   end
 
   @doc "Every account as a row to choose from: `%{account, used, word}`."
-  def choices,
+  def choices(accounts \\ Accounts.list()),
     do:
-      Accounts.list()
+      accounts
       |> Enum.sort_by(&{Accounts.maker(&1), String.downcase(&1.name)})
       |> Enum.map(&account_choice/1)
 

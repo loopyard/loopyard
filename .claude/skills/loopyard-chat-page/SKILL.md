@@ -24,6 +24,11 @@ workaround. Each line below was a bug on the phone.
   a `pre` picks up the taller prose line box even when its computed line
   height is correct. Keep the code block as wide as its longest line and
   check both ends of the scroll on a phone.
+- Exercise the composer picker on an idle agent as well as a running one.
+  A move between accounts of the same provider can leave every status
+  field unchanged. Check the account label and the next choice in a second
+  open viewer. The agent needs to publish the new session even in this case.
+  Check the sheet at tablet widths too. Its rows still need 44px targets.
 
 ## Draft and queued turns
 

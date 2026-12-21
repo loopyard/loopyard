@@ -15,7 +15,7 @@ defmodule LoopyardWeb.SessionControls do
         do: socket,
         else: assign(socket, expanded: nil, error: nil)
 
-    {:ok, assign(socket, assigns)}
+    {:ok, assign(socket, Map.put_new(assigns, :picker, false))}
   end
 
   @impl true
@@ -40,48 +40,90 @@ defmodule LoopyardWeb.SessionControls do
   def render(assigns) do
     ~H"""
     <div id={@id} class="min-w-0">
-      <.menu_group label="This session">
-        <div :for={field <- @session.controls}>
-          <button
-            type="button"
-            class={[
-              "focus-ring flex min-h-11 w-full items-center justify-between gap-near rounded-md px-mid py-minor text-left",
-              @size
-            ]}
-            phx-target={@myself}
-            phx-click="expand"
-            phx-value-key={field.key}
-            aria-expanded={to_string(field.key == @expanded)}
-          >
-            {field.label}
-            <span class={["min-w-0 truncate", quiet_class()]}>
-              {selection(@session, field)}
-              <span aria-hidden="true">{if field.key == @expanded, do: "⌃", else: "⌄"}</span>
-            </span>
-          </button>
-          <div :if={field.key == @expanded} role="group" aria-label={field.label}>
-            <.menu_choice
-              :for={choice <- field.choices}
-              size={@size}
-              on={field.value == choice.value}
-              disabled={!@session.ready or field.value == choice.value}
-              phx-click="choose"
+      <%= if @picker do %>
+        <p
+          data-picker-caption
+          class={[
+            "mt-minor border-t border-black/10 px-mid pb-minor pt-near text-meta font-medium dark:border-white/10",
+            quiet_class()
+          ]}
+        >
+          This session
+        </p>
+        <.picker_field
+          :for={field <- @session.controls}
+          id={@id <> "-" <> field.key}
+          label={field.label}
+          value={selection(@session, field)}
+          open={field.key == @expanded}
+          phx-target={@myself}
+          phx-click="expand"
+          phx-value-key={field.key}
+        >
+          <.options
+            :if={field.key == @expanded}
+            field={field}
+            session={@session}
+            size={@size}
+            myself={@myself}
+          />
+        </.picker_field>
+      <% else %>
+        <.menu_group label="This session">
+          <div :for={field <- @session.controls}>
+            <button
+              type="button"
+              class={[
+                "focus-ring flex min-h-11 w-full items-center justify-between gap-near rounded-md px-mid py-minor text-left",
+                @size
+              ]}
               phx-target={@myself}
-              phx-value-generation={@session.token}
+              phx-click="expand"
               phx-value-key={field.key}
-              phx-value-choice={choice.value}
-              data-confirm={choice.confirm}
+              aria-expanded={to_string(field.key == @expanded)}
             >
-              {choice.name}
-            </.menu_choice>
-            <p class={["px-mid pb-near text-meta", quiet_class()]}>
-              {Enum.find(field.choices, &(&1.value == field.value)).hint}
-              <span :if={!@session.ready}>Changes are available when the agent is ready.</span>
-            </p>
+              {field.label}
+              <span class={["min-w-0 truncate", quiet_class()]}>
+                {selection(@session, field)}
+                <span aria-hidden="true">{if field.key == @expanded, do: "⌃", else: "⌄"}</span>
+              </span>
+            </button>
+            <.options
+              :if={field.key == @expanded}
+              field={field}
+              session={@session}
+              size={@size}
+              myself={@myself}
+            />
           </div>
-        </div>
-      </.menu_group>
+        </.menu_group>
+      <% end %>
       <p :if={@error} role="alert" class={["px-mid py-near text-meta", tone_class(:bad)]}>{@error}</p>
+    </div>
+    """
+  end
+
+  defp options(assigns) do
+    ~H"""
+    <div role="menu" aria-label={@field.label}>
+      <.menu_choice
+        :for={choice <- @field.choices}
+        size={@size}
+        on={@field.value == choice.value}
+        disabled={!@session.ready or @field.value == choice.value}
+        phx-click="choose"
+        phx-target={@myself}
+        phx-value-generation={@session.token}
+        phx-value-key={@field.key}
+        phx-value-choice={choice.value}
+        data-confirm={choice.confirm}
+      >
+        {choice.name}
+      </.menu_choice>
+      <p class={["px-mid pb-near text-meta", quiet_class()]}>
+        {Enum.find(@field.choices, &(&1.value == @field.value)).hint}
+        <span :if={!@session.ready}>Changes are available when the agent is ready.</span>
+      </p>
     </div>
     """
   end

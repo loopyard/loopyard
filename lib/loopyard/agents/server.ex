@@ -683,7 +683,9 @@ defmodule Loopyard.Agents.Server do
       Accounts.get(to) == nil -> {:reply, {:error, "No such account."}, state}
       to == state.agent.account_id -> {:reply, {:error, "It is already on that account."}, state}
       state.move != nil -> {:reply, {:error, "A move is already under way."}, state}
-      true -> {:reply, :ok, state |> begin_move(to, mode) |> publish()}
+      # An idle agent can switch accounts without a change of status.
+      # Every open picker still needs the new account and session token.
+      true -> {:reply, :ok, state |> begin_move(to, mode) |> publish(true)}
     end
   end
 
