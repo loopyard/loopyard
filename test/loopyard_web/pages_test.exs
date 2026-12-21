@@ -1539,7 +1539,9 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, ~s(#view-agent[aria-pressed="true"]))
     assert has_element?(view, ~s(#view-inference[aria-pressed="false"]))
     assert has_element?(view, "#agent-view #agent-restart")
-    assert has_element?(view, ~s(#agent-view #rename-side select[name="group"]))
+    # The group is a row with a menu; the name is changed in the head.
+    assert has_element?(view, "#agent-view #agent-group")
+    assert has_element?(view, "#side-group-pop")
     refute has_element?(view, "#agent-view #setting-account-panel")
     # The Machine view is headed by the machine, with what this agent has there.
     render_click(element(view, "#view-machine"))

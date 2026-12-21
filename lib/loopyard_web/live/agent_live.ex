@@ -2890,11 +2890,60 @@ defmodule LoopyardWeb.AgentLive do
         </div>
       </.panel_group>
 
+      <%!-- Its name is changed in the column's head; here, the group it
+      sits under in the sidebar, a row like every other, picked from a menu. --%>
       <.panel_group id="agent-name" label="Agent">
-        <div class="col-span-3">
-          <.name_form at={@at} agent={@agent} groups={@groups} naming_group={@naming_group} />
-        </div>
+        <form
+          :if={@naming_group}
+          id="group-new-form"
+          phx-submit="rename"
+          phx-change="rename"
+          class="col-span-3 flex min-h-8 items-center gap-mid text-body"
+        >
+          <label for="group-new-side" class={["flex-none", quiet_class()]}>Group</label>
+          <input
+            id="group-new-side"
+            name="group"
+            value=""
+            placeholder="New group"
+            autocomplete="off"
+            phx-debounce="blur"
+            phx-mounted={JS.focus()}
+            class="focus-ring min-w-0 flex-1 rounded-sm bg-transparent px-minor text-right"
+          />
+        </form>
+        <.panel_fact :if={!@naming_group} id="agent-group" label="Group" popover="side-group-pop">
+          {@agent.group || "No group"}
+        </.panel_fact>
       </.panel_group>
+      <.panel_popover id="side-group-pop" role="menu">
+        <.menu_group label="Group in the sidebar">
+          <.menu_choice
+            on={!@agent.group}
+            phx-click={JS.push("rename", value: %{"group" => ""})}
+            popovertarget="side-group-pop"
+            popovertargetaction="hide"
+          >
+            No group
+          </.menu_choice>
+          <.menu_choice
+            :for={group <- @groups}
+            on={group == @agent.group}
+            phx-click={JS.push("rename", value: %{"group" => group})}
+            popovertarget="side-group-pop"
+            popovertargetaction="hide"
+          >
+            {group}
+          </.menu_choice>
+          <.menu_choice
+            phx-click={JS.push("rename", value: %{"group" => new_group()})}
+            popovertarget="side-group-pop"
+            popovertargetaction="hide"
+          >
+            New group…
+          </.menu_choice>
+        </.menu_group>
+      </.panel_popover>
 
       <.panel_group id="agent-conversation" label="Conversation">
         <.panel_fact label="Steps" popover="side-steps-pop">
@@ -3250,7 +3299,7 @@ defmodule LoopyardWeb.AgentLive do
     for {view, label, icon} <- [
           {"inference", model, nil},
           {"machine", "Machine", "laptopcomputer"},
-          {"agent", "Agent", "gear"}
+          {"agent", "Agent", "info.circle"}
         ] do
       %{pane: ~p"/agents/#{assigns.id}/side?view=#{view}", label: label, icon: icon}
     end
@@ -3273,7 +3322,7 @@ defmodule LoopyardWeb.AgentLive do
           {view, label, icon} <- [
             {"inference", @model, nil},
             {"machine", "Machine", :laptop},
-            {"agent", "Agent", :gear}
+            {"agent", "Agent", :info}
           ]
         }
         type="button"
