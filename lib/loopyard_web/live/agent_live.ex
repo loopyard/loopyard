@@ -2180,7 +2180,14 @@ defmodule LoopyardWeb.AgentLive do
       state under it in its own colour, as every column's head has it. --%>
       <%!-- The Machine view is headed by the machine, and whose it is here. --%>
       <.column_head :if={@at != "panel" and @view == "machine" and @machine} class="pb-mid">
-        <span id="machine-head">{@machine.name || @machine.id}</span>
+        <.link
+          id="machine-head"
+          navigate={~p"/machines/#{@machine.id}"}
+          data-shell="push"
+          class="focus-ring rounded"
+        >
+          {@machine.name || @machine.id}
+        </.link>
         <:mark><.line_icon name={:laptop} class="size-5" /></:mark>
         <:sub>
           <span class={quiet_class()}>{@agent.name} · </span><.status
@@ -3124,16 +3131,21 @@ defmodule LoopyardWeb.AgentLive do
   # agent's last day, its hours as a spark line like an agent row's.
   defp inference_lists(assigns) do
     token = assigns.agent.inference.token
+    model = chosen(assigns.models, assigns.agent.model, assigns.model_now)
+
+    # What it runs is always a row with the check, even a model the
+    # account's list does not name (the default it resolved to).
+    shown = if model in [nil, ""], do: assigns.model_now, else: model
 
     assigns =
       assign(assigns,
         token: token,
         choices:
           for(
-            {name, value} <- model_choices(assigns.models, assigns.agent.model),
+            {name, value} <- model_choices(assigns.models, shown),
             do: %{title: name, value: value, limit: model_out(assigns.agent, name)}
           ),
-        model: chosen(assigns.models, assigns.agent.model, assigns.model_now),
+        model: shown,
         effort: assigns.agent.effort || assigns.effort_now
       )
 

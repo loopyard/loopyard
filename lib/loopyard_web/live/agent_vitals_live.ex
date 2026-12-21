@@ -31,7 +31,6 @@ defmodule LoopyardWeb.AgentVitalsLive do
     assign(socket,
       machine: agent && agent.machine,
       up: up,
-      machine_name: machine && machine.name,
       known: agent != nil or machine != nil,
       # Not running: the rows stay, still, with a dash, rather than come
       # and go with every turn.
@@ -63,8 +62,7 @@ defmodule LoopyardWeb.AgentVitalsLive do
     ~H"""
     <.panel_group
       :if={@known or @path}
-      label="Machine"
-      identity={@machine_name}
+      label="Resources"
       navigate={@up && ~p"/agents/#{@id}/process"}
       title={@up && "This agent's process"}
       class="!pt-0"
