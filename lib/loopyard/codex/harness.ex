@@ -23,6 +23,8 @@ defmodule Loopyard.Codex.Harness do
         icon: %{file: "openai.svg", compact: false},
         maker: "OpenAI",
         launch: Loopyard.Codex,
+        # The runner's tool that installs and updates its CLI on a machine.
+        install: "codex",
         rewind: Loopyard.Codex.Rewind,
         checks: [Tools, Images],
         approval_deadline: LoopyardRunner.Acp.CodexApprovals

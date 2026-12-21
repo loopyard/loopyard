@@ -123,6 +123,68 @@ defmodule Loopyard.AgentVersionsTest do
     calm!(agent.id)
   end
 
+  test "a machine waits a long while for a new process: three minutes by default" do
+    assert Loopyard.Agents.Server.hello_ms() == 180_000
+  end
+
+  # The scale of the next three: a first answer is waited for `ms` here,
+  # as 180 s on a machine.
+  defp slow_machine(ms \\ 1_200) do
+    Application.put_env(:loopyard, :hello_ms, ms)
+    on_exit(fn -> Application.delete_env(:loopyard, :hello_ms) end)
+  end
+
+  test "a slow start that answers late, but in time, is not gone back from", ctx do
+    # It answers after 1.5 s of 2.25: 120 s of 180.
+    slow_machine(2_250)
+    AgentVersions.worked("claude", "2.1.300")
+    claude_on_machine(ctx, "fake_claude_slow")
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+
+    eventually(fn -> said(agent.id) != [] end, "an answer from the slow start", 800)
+    assert AgentVersions.pin("claude") == nil
+    refute noted?(agent.id, "went back")
+  end
+
+  test "a start that says things but never answers is waited for, then said plainly, never gone back from",
+       ctx do
+    slow_machine()
+    AgentVersions.worked("claude", "2.1.300")
+    claude_on_machine(ctx, "fake_claude_chatty")
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+
+    eventually(
+      fn -> noted?(agent.id, "is still starting on this machine") end,
+      "the calm line",
+      800
+    )
+
+    eventually(fn -> noted?(agent.id, "has not answered") end, "the plain line", 800)
+    assert noted?(agent.id, "Nothing was rolled back")
+    assert AgentVersions.pin("claude") == nil
+    refute noted?(agent.id, "went back")
+  end
+
+  test "a process the runner stops in its first seconds is not counted against its version",
+       ctx do
+    AgentVersions.worked("claude", "2.1.300")
+    claude_on_machine(ctx, "fake_claude")
+    agent = agent(ctx)
+    # A turn that does not end: the version is not yet proven.
+    :ok = Agents.send_message(agent.id, "slow down")
+    eventually(fn -> phase(agent.id) == :working end, "the turn", 800)
+
+    # The runner stops it itself (a restart, a build switch, the machine
+    # going down), not the mothership.
+    LoopyardRunner.Proc.stop(Agents.proc_id(Agents.get(agent.id)))
+
+    eventually(fn -> phase(agent.id) == :idle end, "the end", 800)
+    assert AgentVersions.pin("claude") == nil
+    refute noted?(agent.id, "went back")
+  end
+
   test "an account that cannot sign in changes no version", ctx do
     AgentVersions.worked("claude", "2.1.300")
     claude_on_machine(ctx, "fake_claude_signin")

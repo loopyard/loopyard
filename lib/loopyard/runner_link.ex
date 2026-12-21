@@ -345,6 +345,9 @@ defmodule Loopyard.RunnerLink do
   def handle_cast({:start_failed, proc, reason} = m, peer) when proc(proc) and text(reason),
     do: take(m, peer, utf8?([proc, reason]))
 
+  def handle_cast({:installing, proc, line} = m, peer) when proc(proc) and text(line),
+    do: take(m, peer, utf8?([proc, line]))
+
   def handle_cast({:output, proc, seq, line} = m, peer)
       when proc(proc) and int(seq) and line(line),
       do: take(m, peer, utf8?([proc]))
@@ -446,6 +449,8 @@ defmodule Loopyard.RunnerLink do
     # it carries ports is this side's word, never the runner's.
     facts = Map.put(facts, "streams", streams?)
     Machines.attach(machine, bridge(peer.pid), facts, procs, peer.assigns.via)
+    # The wire's record of this link: up from now, down when this connection ends.
+    Loopyard.WireWatch.up(machine, :machine, peer.pid, peer.assigns.via)
   end
 
   defp unwelcome(machine, peer, wire) do

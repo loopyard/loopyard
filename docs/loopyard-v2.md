@@ -796,6 +796,71 @@ cannot open, and to run the command under Set up again on it. The server's
 own runner from before streams is replaced as it attaches, once
 (`local_runner_streams_test.exs`).
 
+### The wire
+
+A machine's page has a Wire section (`LoopyardWeb.MachineWireLive`, a
+LiveView of its own inside the page): one line on how its links are
+doing, then for the machine link and the kernel link each whether it is
+up and since when, how it is carried (on this Mac through the socket file,
+direct from the machine's address, or through the relay), TLS 1.3 and the
+Tether revision spoken, reconnects in the last hour and day and the last
+drop, messages waiting against the cast window, and the round trip, bytes
+each way and messages a minute over the last half hour; the streams open
+on the machine link (what each carries, for which agent, how long, bytes
+each way, and whether it waits for room); and what happened lately, each
+change with how long it lasted. Owners and members see the same; nothing
+in it lets anyone in. The Machines list says "link unsteady" on a row only
+while a link is degraded.
+
+What is measured, and where (`Loopyard.WireWatch`, `LoopyardRunner.WireMeter`,
+the same meter at both ends):
+
+- **Up and down, exactly.** The machine link is up when its runner is
+  welcomed (`RunnerLink`), the kernel link when its kernel checks in
+  (`Kernels`' `on_change:`); the server monitors that connection's process,
+  so its end is a down at once. A new connection taking an old one's place
+  (relay to direct) is a move, not a drop.
+- **The server's side, every 10 s**: `Tether.info/1` on each connection,
+  read from what the connection's process holds: bytes, when last heard,
+  casts not acknowledged and the window, the send queue, and the round trip
+  of Tether's own heartbeat ping (every 15 s at each end, there anyway).
+- **Messages handled** and **streams by kind**, from Tether's telemetry
+  (`[:tether, :handler, :stop]`, `[:tether, :stream, :open | :close]`):
+  a stream's kind is the tag of the term it was opened with, so a new kind
+  shows with no change.
+- **Each carried stream's bytes and waits**, from its pump
+  (`LoopyardRunner.Forward` counts what it moves, and marks the time it
+  spends inside `Tether.Stream.send/3`, which returns only once the other
+  side has room: a send that lasts is a stream waiting on credit).
+- **The machine's side**: its runner adds `"link"` to the vitals report it
+  sends every 10 s (its round trip and bytes on the machine link, messages
+  it handled on each link, its streams and their waits, and the kernel
+  link's figures from its last heartbeat): about 430 bytes, 570 with a
+  stream open, 4.5 KB with the 32 it carries at most; so about 2.6 KB a
+  minute per machine, 27 KB at the very most, the only thing the measuring
+  sends. The server's sampling reads its own processes and sends nothing.
+  Bundle-only: it is runner code; the kernel is unchanged.
+
+A link is **degraded** when for three samples in a row (30 s) one of
+these holds, and well again after three in a row with none, so it does
+not flap: nothing heard for 35 s (two heartbeats missed); a round trip, at
+either end, of 1 s or more; a stream waiting on credit 15 s or more; 80%
+of the cast window unacknowledged or 4 MB waiting to be written; three
+reconnects or more in the last hour (`Loopyard.WireWatch.Link`).
+
+Kept in memory, as vitals are: the half hour of samples, the last 40
+changes, a day of reconnects and drops; a restart starts again, and a
+removed machine is forgotten.
+
+Not measured: per-stream bytes and waits for a kind whose pump does not
+call `WireMeter.track/2` (it is counted by kind, open and closed, and its
+bytes once it ends); a stream's credit itself (Tether keeps it inside the
+connection); the kernel link's figures between heartbeats at the machine;
+how long a connection sat in Tether's backoff before it came up; anything
+on the relay's own hops. `Tether.info/1` gives neither the other end's
+address nor the TLS session's protocol: the address is the machine's own
+fact (`"address"`), and TLS 1.3 is what Tether's TLS link allows at all.
+
 ### Terminal
 
 A machine's page has Terminal: an owner opens a real login shell on that
@@ -1814,8 +1879,17 @@ back to 2.1.300, the last version that worked."). How it decides:
   69 (`Tools.unavailable/0`: the version could not be had on the machine).
   Neither of those changes a version; each says one line and waits for the
   next message.
-- A first request unanswered for 90 s (`:hello_ms`) on a version the
-  machine has is a hang: the process is stopped and counts as not starting.
+- A first request unanswered for 180 s (`:hello_ms`), by a process that
+  has said nothing at all on its stream, on a version the machine has, while
+  its machine stays linked, is a hang: the process is stopped and counts as
+  not starting. One that has said something is slow, not broken: "still
+  starting" is said calmly and it is waited for as long again, then said
+  plainly, with nothing rolled back. (Only its stream is seen: a process
+  writing to stderr alone counts as silent.)
+- An end by SIGHUP, SIGINT, SIGKILL or SIGTERM (what the runner, a
+  restart, a build switch or the machine going down sends), or while the
+  machine's link was down, is never the version's fault. A build macOS
+  kills as it launches ends the same way, so it is said, not gone back from.
 - Going back happens once. If the version gone back to does not start
   either, the pin is lifted ("so the version was not the problem") and
   nothing restarts until the next message: never a loop. Two agents ending
@@ -1835,7 +1909,7 @@ a test with stand-ins (T) or a real run (X).
 
 | Way it fails | Today | Now | How |
 |---|---|---|---|
-| Not installed | Claude: installed first by the page's installer, the start waits (R). Codex: npm-installed inside the start (R) | Same; the wait is an info line, not "Could not start" in red; a failed install is said in the conversation (T) | `start_failed` `wait`, `Agents.install_failed/3` |
+| Not installed | Claude: installed first by the page's installer, the start waits (R). Codex: npm-installed inside the start (R) | The runner installs it as the agent starts (`installing` over the link, input held; `0e80f0a3`); a failed install is said calmly in the conversation, in the installer's words (T). A missing *pinned* version is still fetched by the mothership's install and waited for | `LoopyardRunner.Proc`, `start_failed` `wait`, `Agents.install_failed/3` |
 | Download cut short, checksum wrong | Claude: not kept, "could not be fetched, or did not match" (R). Codex: npm's own (R). A pinned fetch failing left the agent on "the agent starts by itself" forever (R) | Not kept, nothing written over, said plainly; the agent hears the install failed (T; X with a stand-in `curl` serving a short build) | `Tools.part/1`, `settle/3`, `install_failed` |
 | No network to the release server / npm / nodejs.org | Claude: "not a release Anthropic has" (R). Codex: exit 1 before answering → went back and then "did not start either": a false roll back (R) | "could not be reached"; Codex exits 69 → "is not on this machine and could not be fetched. Nothing was changed" (T) | `Tools.fetch/1`, `Acp` exit 69, `cause/2` |
 | Disk full | A raise in the install (`File.*!`), the start ending like a bad version (R) | Room checked first (`Tools.room/1`); any file error said, not raised; exit 69 (T for room and an unwritable folder; a full disk itself not staged) | `Tools.safely/3` |
@@ -1846,7 +1920,9 @@ a test with stand-ins (T) or a real run (X).
 | Starts, cannot sign in | Claude: up, the turn ends with the 401, no roll back (X, real Claude 2.1.346 with a stand-in token). Codex: `session/new` refused (-32000 "Authentication required"), exit 1 before answering → false roll back (X, real codex-acp 2.16.1, no sign-in) | No version changed; "That is the account, not the version" when it ends; a 401 turn is a proven version (T; X: real Claude 2.1.346 and real codex-acp 2.16.1 with stand-in credentials) | `Translate` exit 77, `cause/2` |
 | The updater replacing or removing a version mid-run | Running process unharmed (unlink). The next start of a pin from the updater's folder: "is not installed" in red, stuck (R) | Builds the updater keeps are hard-linked into Loopyard's folder (no copy), newest 3 kept alone; a pin gone anyway is fetched once (T) | `Claude.keep/0`, `refetch/2` |
 | ACP handshake fails | `initialize` error: went back (R). `session/new` error: went back (R) | Same, except sign-in errors (above) | |
-| ACP handshake (or Claude) hangs | "has not confirmed a request" after 90 s, stuck starting forever (R) | Stopped, counted as not starting, went back ("did not answer as it started") (T) | `{:protocol_timeout}` in `:starting` |
+| ACP handshake (or Claude) hangs | "has not confirmed a request" after 90 s, stuck starting forever (R) | Silent for 180 s: stopped, went back ("did not answer as it started") (T). Said something but never answered: "still starting", then a plain line, no roll back (T) | `{:protocol_timeout}`, `{:hello_late}` |
+| Slow machine (load in the hundreds) | Answering after 90 s was fine, with a red "has not confirmed" line (R) | Answering within 180 s is simply a start; after that, see the row above (T) | `hello_ms/0` |
+| Stopped from outside in its first seconds (runner stop, restart, build switch, machine down, link drop) | Not counted (no early rule then) (R) | Never counted against the version (T for a runner stop) | `@outside_signals`, `link_dropped` |
 | Last good version gone from disk | Claude: fetched (R). Codex: fetched by npm in the start; failing that, a false "did not start either" (R) | Fetched; failing that, said and the pin kept (T) | |
 | Two agents starting during an install | Codex: both npm into the same `VERSION.part`, one deleting the other's (R). Two failing on a new version: the second lifted the first's pin as "did not help" (R) | Each install in its own folder, the first to finish stays (T); both go to the one pin (T) | `part/1`, `roll_back/2` |
 | Machine offline from the mothership | Agents wait for it; pins live on the mothership, versions on the machine; roll-forward goes on there (R) | Same (R) | |

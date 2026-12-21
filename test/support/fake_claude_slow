@@ -1,0 +1,5 @@
+#!/bin/sh
+# A stand-in for Claude Code on a machine under heavy load: it takes its
+# time before answering anything, then works.
+sleep "${FAKE_CLAUDE_SLOW:-1.5}"
+exec "$(dirname "$0")/fake_claude" "$@"

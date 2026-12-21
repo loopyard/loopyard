@@ -98,6 +98,8 @@ module.exports = {
         // A ranked row: its place, its name, its half hour, its figure on
         // one edge down the list.
         ranked: '1.5rem minmax(0, 1fr) auto 5rem',
+        // The same without a place: a figure over its own half hour.
+        series: 'minmax(0, 1fr) auto 5rem',
         // A board of tiles: as many columns as fit at a tile's least useful
         // width, on any screen, so no breakpoint decides it and no tile is
         // squeezed (a tablet beside the rail) or stretched (a 5K display).

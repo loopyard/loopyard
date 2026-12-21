@@ -1,0 +1,5 @@
+#!/bin/sh
+# A stand-in for Claude Code that is up and says things, but never
+# answers the first request.
+echo '{"type":"system","subtype":"status","status":"starting"}'
+while IFS= read -r line; do :; done

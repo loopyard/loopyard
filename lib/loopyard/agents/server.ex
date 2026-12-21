@@ -121,6 +121,9 @@ defmodule Loopyard.Agents.Server do
       tools_connected: nil,
       repair: nil,
       delayed: nil,
+      # The last line its machine's runner said while installing its coding
+      # agent first (`installing`), until the process runs.
+      installing: nil,
       kind: AgentVersions.kind(Accounts.get(agent.account_id)),
       models: Reader.models(reader),
       model_now: model,
@@ -155,6 +158,9 @@ defmodule Loopyard.Agents.Server do
       # then finished a turn or stayed up a while (`prove/1`). One that ends
       # before then is counted as the version not working.
       proven: false,
+      # Whether its machine's link dropped while this process ran: an end
+      # then is not counted against the version.
+      link_dropped: false,
       # The install a start is waiting for (`"claude@2.1.300"`), so a
       # failed one is said in the conversation.
       awaiting: nil,
@@ -703,7 +709,7 @@ defmodule Loopyard.Agents.Server do
 
   @impl true
   def handle_cast({:runner, {:started, proc, os_pid}}, %{proc: proc, phase: :starting} = state) do
-    state = %{state | os_pid: os_pid}
+    state = %{state | os_pid: os_pid, installing: nil}
 
     # Said again when a start is asked for twice (see `reconcile/1`).
     state =
@@ -722,8 +728,19 @@ defmodule Loopyard.Agents.Server do
     {:noreply, publish(state)}
   end
 
-  # Waiting for its CLI to be installed on the machine first: said calmly,
-  # and it starts by itself when the install is done (`install_failed/2`
+  # The machine has no copy of its coding agent, so its runner installs one
+  # first: said once in the conversation, and its latest line in the status.
+  def handle_cast({:runner, {:installing, proc, line}}, %{proc: proc, phase: :starting} = state) do
+    state =
+      if state.installing,
+        do: state,
+        else: record(state, note("installing", %{"cli" => Session.integrations(state.kind).cli}))
+
+    {:noreply, publish(%{state | installing: line}, true)}
+  end
+
+  # Waiting for a pinned version to be fetched on the machine first: said
+  # calmly, and it starts by itself when it is there (`install_failed/3`
   # says it when it is not).
   def handle_cast({:runner, {:start_failed, proc, {:wait, why}}}, %{proc: proc} = state) do
     state =
@@ -733,6 +750,27 @@ defmodule Loopyard.Agents.Server do
       )
 
     {:noreply, publish(state)}
+  end
+
+  # The runner installed its coding agent first and that did not finish:
+  # said calmly, in the installer's words; the next message tries again.
+  def handle_cast(
+        {:runner, {:start_failed, proc, reason}},
+        %{proc: proc, installing: line} = state
+      )
+      when is_binary(line) do
+    name = Session.integrations(state.kind).cli
+
+    text =
+      "#{name} could not be installed on this machine. #{reason} " <>
+        "Nothing else was changed; the next message tries again."
+
+    {:noreply,
+     state
+     |> retire_process()
+     |> Map.put(:move, nil)
+     |> record(note("harness", %{"text" => text}))
+     |> publish()}
   end
 
   def handle_cast({:runner, {:start_failed, proc, reason}}, %{proc: proc} = state) do
@@ -984,7 +1022,12 @@ defmodule Loopyard.Agents.Server do
     {:noreply, publish(state)}
   end
 
-  def handle_cast(:detached, state), do: {:noreply, publish(away(%{state | online: false}))}
+  def handle_cast(:detached, state),
+    do:
+      {:noreply,
+       publish(
+         away(%{state | online: false, link_dropped: state.link_dropped or state.proc != nil})
+       )}
 
   # A machine that has only just gone, or has not yet come back after
   # Loopyard started, is most likely on its way: for a moment it is said to
@@ -1139,14 +1182,46 @@ defmodule Loopyard.Agents.Server do
   def handle_info({:protocol_timeout, proc, id}, %{proc: proc, delayed: id} = state),
     do: {:noreply, state}
 
-  # The first request to a new process went unanswered: it started and
-  # hangs. It is stopped, and its end counts as the version not starting.
+  # The first request to a new process went unanswered, and it has said
+  # nothing at all since it started: it hangs. It is stopped, and its end
+  # counts as the version not starting. (Not while its machine is away, or
+  # while the version is still being fetched there.)
   def handle_info({:protocol_timeout, proc, id}, %{proc: proc, phase: :starting} = state)
       when is_map_key(state.requests, id) do
-    if on_machine?(state),
+    if on_machine?(state) and state.online,
       do: {:noreply, state |> stop_process(:hung) |> publish(true)},
       else: {:noreply, state}
   end
+
+  # It has said something, but not answered the first request: slow, not
+  # broken. Said calmly, and waited for as long again; then said plainly,
+  # and nothing is rolled back.
+  def handle_info({:protocol_timeout, proc, id}, %{proc: proc} = state)
+      when :erlang.map_get(id, state.requests) == :initialize do
+    name = Session.integrations(kind(state)).cli
+    Process.send_after(self(), {:hello_late, proc, id}, hello_ms())
+
+    text =
+      "#{name} is still starting on this machine. It is slow rather than broken, so Loopyard is waiting for it."
+
+    {:noreply, state |> record(note("harness", %{"text" => text})) |> publish(true)}
+  end
+
+  def handle_info({:hello_late, proc, id}, %{proc: proc} = state)
+      when is_map_key(state.requests, id) do
+    name = Session.integrations(kind(state)).cli
+    minutes = div(2 * hello_ms(), 60_000)
+    waited = if minutes > 0, do: "in #{minutes} minutes", else: "yet"
+
+    text =
+      "#{name} started but has not answered #{waited}. Nothing was rolled back: " <>
+        "stop the agent and send again, or look at the machine."
+
+    {:noreply,
+     state |> Map.put(:delayed, id) |> record(note("error", %{"text" => text})) |> publish(true)}
+  end
+
+  def handle_info({:hello_late, _proc, _id}, state), do: {:noreply, state}
 
   def handle_info({:prove, proc}, %{proc: proc} = state) do
     {:noreply, if(alive?(state), do: prove(state, true), else: state)}
@@ -1790,8 +1865,11 @@ defmodule Loopyard.Agents.Server do
   end
 
   # How long a new process has to answer the first thing said to it. One
-  # that has its version on the machine and has not answered by then hangs.
-  defp hello_ms, do: Application.get_env(:loopyard, :hello_ms, 90_000)
+  # that has its version on the machine, and has said nothing at all by
+  # then, hangs; one that has said something is slow (`{:hello_late, …}`).
+  # Long, for a machine under heavy load.
+  @doc false
+  def hello_ms, do: Application.get_env(:loopyard, :hello_ms, 180_000)
 
   # The first thing said to a new process. Its answer lists the models, and is
   # the line that shows the process is up.
@@ -1929,10 +2007,12 @@ defmodule Loopyard.Agents.Server do
             tools_connected: nil,
             repair: nil,
             delayed: nil,
+            installing: nil,
             seq: 0,
             os_pid: nil,
             phase: :starting,
             proven: false,
+            link_dropped: false,
             version_now: nil,
             awaiting: nil
         }
@@ -2039,6 +2119,11 @@ defmodule Loopyard.Agents.Server do
   # How long a process that answered must stay up, when it has not yet
   # finished a turn, before its version counts as one that works.
   defp prove_ms, do: Application.get_env(:loopyard, :prove_ms, 30_000)
+
+  # Exit statuses of a process ended by SIGHUP, SIGINT, SIGKILL or SIGTERM:
+  # what the runner, the system or a person sends. (A harness macOS kills
+  # as it launches also ends with SIGKILL: it is said, not gone back from.)
+  @outside_signals [129, 130, 137, 143]
 
   defp schedule_prove(state) do
     Process.send_after(self(), {:prove, state.proc}, prove_ms())
@@ -2205,6 +2290,7 @@ defmodule Loopyard.Agents.Server do
         tools_connected: nil,
         repair: nil,
         delayed: nil,
+        installing: nil,
         os_pid: nil,
         phase: :idle,
         stopping: nil,
@@ -2256,7 +2342,13 @@ defmodule Loopyard.Agents.Server do
     restart? = why == "stop" and state.stopping == :restart
     # It ended before showing its version works: before it answered, or
     # seconds after (`prove/2`).
-    early? = why == "unexpected" and not state.proven and not lost_session?
+    # Ended by a signal from outside it (the runner stopping it, a restart,
+    # the machine going down, a build switch) or while its machine's link
+    # was down: not the version's doing.
+    outside? = (status in @outside_signals and not hung?) or state.link_dropped
+
+    early? =
+      why == "unexpected" and not state.proven and not lost_session? and not outside?
 
     how =
       cond do
@@ -2539,6 +2631,8 @@ defmodule Loopyard.Agents.Server do
   defp status(state) do
     %{
       phase: state.phase,
+      # The coding agent being installed on its machine first, by name.
+      installing: state.installing && Session.integrations(state.kind).cli,
       steering: :steer in Session.features(state),
       waiting: MapSet.size(state.reader.asks) > 0 or state.proposals != %{},
       # Refused for a plan's limit and not past its reset.

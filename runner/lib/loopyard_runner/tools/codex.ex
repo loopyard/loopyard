@@ -63,11 +63,13 @@ defmodule LoopyardRunner.Tools.Codex do
 
   @doc """
   Codex runs with the Node it was installed with: the machine's when it is
-  new enough, else Loopyard's own, first on the PATH.
+  new enough, else Loopyard's own, first on the PATH. Either way the PATH
+  is the agents' own (`OS.path/0`), without the packed program's runtime
+  the bridge itself runs on.
   """
   def run_env do
     if machine_node(),
-      do: [],
+      do: [{"PATH", OS.path()}],
       else: [{"PATH", node_bin() <> ":" <> OS.path()}]
   end
 

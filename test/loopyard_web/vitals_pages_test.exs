@@ -42,7 +42,7 @@ defmodule LoopyardWeb.VitalsPagesTest do
     })
   end
 
-  test "each core is a tile with its use, rose only when held high for five minutes",
+  test "each core is a strip of its half hour, rose only where held high for five minutes",
        %{conn: conn} = ctx do
     now = Loopyard.now()
 
@@ -65,16 +65,30 @@ defmodule LoopyardWeb.VitalsPagesTest do
     :sys.get_state(Loopyard.Vitals)
     {:ok, page, _html} = live(conn, ~p"/machines/#{ctx.machine.id}")
 
+    # The cores are the CPU chart: no line for the sum.
+    refute page |> element("#machine-cpu") |> render() =~ "<path"
+    assert has_element?(page, ~s|#machine-cpu #machine-cores|)
+
     assert has_element?(page, ~s|#machine-cores li[data-core="1"][data-hot]|, "97%")
     assert has_element?(page, ~s|#machine-cores li[data-core="2"]:not([data-hot])|, "100%")
     assert has_element?(page, ~s|#machine-cores li[data-core="3"]:not([data-hot])|, "13%")
 
-    assert has_element?(
-             page,
-             ~s|#machine-cores li[aria-label="Core 1: 97%, 97% over five minutes"]|
-           )
+    core1 = page |> element(~s|#machine-cores li[data-core="1"]|) |> render()
+    core2 = page |> element(~s|#machine-cores li[data-core="2"]|) |> render()
+    assert core1 =~ "Core 1: 97%, 97% over five minutes, held over 90% for"
+    assert core1 =~ "var(--hot)"
+    # Rose from where the six minutes began, not only from five minutes in.
+    [from] =
+      Regex.run(~r/var\(--hot\) \d+%,transparent\) ([\d.]+)%/, core1, capture: :all_but_first)
 
-    refute page |> element("#machine-cpu") |> render() =~ "rose"
+    assert String.to_float(from) <= 81.0
+    refute core2 =~ "var(--hot)"
+    assert core2 =~ "var(--core)"
+    assert has_element?(page, "#machine-cores", "Held over 90% for five minutes")
+
+    # Only the held core is rose; the heading's figure for the sum is not.
+    refute page |> element("#machine-cpu h2") |> render() =~ "rose"
+    refute page |> element("#machine-cpu .text-hero") |> render() =~ "rose"
   end
 
   test "a machine's page draws its half hour and each agent's", %{conn: conn} = ctx do

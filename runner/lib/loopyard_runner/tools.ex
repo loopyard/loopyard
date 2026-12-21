@@ -29,6 +29,10 @@ defmodule LoopyardRunner.Tools do
   says why in plain words; a program that ends for that reason ends with
   `unavailable/0` (69), so the mothership can tell "this version could
   not be fetched here" from "this version does not work".
+
+  A process started with one of these programs on a machine that has none
+  installs it first (`LoopyardRunner.Proc`), with the same installer as
+  `loopyard install NAME`.
   """
 
   alias LoopyardRunner.OS
@@ -49,9 +53,17 @@ defmodule LoopyardRunner.Tools do
       fact: nil
     }
   ]
-  def registry, do: @tools
-  def tool(name), do: Enum.find(@tools, &(&1.kind == name or &1.program == name))
-  defp program(name), do: Enum.find(@tools, &(&1.program == name))
+  @doc """
+  Every tool this runner installs, each with its `installer`
+  (`LoopyardRunner.Tools.Installer`). A harness names its tool by `kind`
+  (its registration's `install`). `:tools` in the runner's environment
+  replaces the list, for a test's fake installer.
+  """
+  def registry, do: Application.get_env(:loopyard_runner, :tools, @tools)
+  def tool(name), do: Enum.find(registry(), &(&1.kind == name or &1.program == name))
+
+  @doc "The tool whose program is `name` (a bare name, as a process is started with), or nil."
+  def program(name), do: Enum.find(registry(), &(&1.program == name))
 
   def dir,
     do:
@@ -74,7 +86,7 @@ defmodule LoopyardRunner.Tools do
   """
   def version_of(path) do
     with {:ok, %{inode: inode, major_device: dev}} <- File.stat(path) do
-      Enum.find_value(@tools, fn tool ->
+      Enum.find_value(registry(), fn tool ->
         Enum.find_value(tool.installer.versions(), fn {v, p} ->
           match?({:ok, %{inode: ^inode, major_device: ^dev}}, File.stat(p)) && {tool.program, v}
         end)
@@ -88,12 +100,12 @@ defmodule LoopyardRunner.Tools do
 
   def installed do
     keep()
-    Map.new(@tools, &{&1.program, Map.new(versions(&1.program))})
+    Map.new(registry(), &{&1.program, Map.new(versions(&1.program))})
   end
 
   @doc "Keep each tool's versions out of reach of its own updater (`keep/0` of each)."
   def keep do
-    for tool <- @tools, exported?(tool.installer, :keep), do: tool.installer.keep()
+    for tool <- registry(), exported?(tool.installer, :keep), do: tool.installer.keep()
     :ok
   rescue
     _ -> :ok
@@ -186,7 +198,7 @@ defmodule LoopyardRunner.Tools do
   end
 
   @doc "What can be installed, by the name a person types."
-  def names, do: Enum.map(@tools, & &1.kind)
+  def names, do: Enum.map(registry(), & &1.kind)
 
   @doc "The program for `name` at `version`, installed first when it is not here."
   def ensure(name, version \\ nil, say \\ &IO.puts/1)

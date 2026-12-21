@@ -756,10 +756,24 @@ defmodule Loopyard.Inference.Reader do
     {%{r | proc: :started, account: entry["account"]}, [{:put, item}]}
   end
 
-  # Waiting for its CLI to be installed (or fetched again) first: nothing
-  # has gone wrong, and it starts by itself.
+  # Waiting for a pinned version to be fetched (again) first: nothing has
+  # gone wrong, and it starts by itself.
   defp note(r, %{"e" => "start_failed", "wait" => true} = entry),
     do: ended(r, [{:put, note_item("n:#{entry["n"]}", :info, entry["reason"], nil, entry)}])
+
+  defp note(r, %{"e" => "installing"} = entry),
+    do:
+      {r,
+       [
+         {:put,
+          note_item(
+            "n:#{entry["n"]}",
+            :info,
+            "#{entry["cli"] || "The coding agent"} is not on this machine yet, so Loopyard is installing it. The agent starts when it is there.",
+            nil,
+            entry
+          )}
+       ]}
 
   defp note(r, %{"e" => "start_failed"} = entry),
     do:

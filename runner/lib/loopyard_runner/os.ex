@@ -123,9 +123,21 @@ defmodule LoopyardRunner.OS do
         else: []
 
     (String.split(System.get_env("PATH", ""), ":", trim: true) ++ extra ++ own)
+    |> Enum.reject(&own_runtime?/1)
     |> Enum.uniq()
     |> Enum.join(":")
   end
+
+  # Erlang puts its own `bin` folders first on the PATH of everything it
+  # starts. In the packed program that is Loopyard's private runtime, which
+  # an agent must never find as `erl`: a project there gets the machine's
+  # own Erlang, or none. From a checkout the runtime is the machine's own
+  # and stays.
+  defp own_runtime?(entry) do
+    System.get_env("LOOPYARD_BUILD") != nil and under?(entry, to_string(:code.root_dir()))
+  end
+
+  defp under?(entry, root), do: entry == root or String.starts_with?(entry, root <> "/")
 
   @doc "What this machine is and has, for the hello message. String keys only."
   def facts do

@@ -224,7 +224,8 @@ defmodule LoopyardRunner.ToolsTest do
     bin(dir, [{"node", "echo v22.1.0"}, {"npm", @npm}])
     assert {:ok, program} = Tools.ensure("codex", nil, fn _ -> :ok end)
     assert program == Path.join([dir, "codex-acp", "2.16.1", "node_modules", ".bin", "codex-acp"])
-    assert Tools.run_env("codex-acp") == []
+    assert [{"PATH", path}] = Tools.run_env("codex-acp")
+    refute String.starts_with?(path, Tools.node_bin())
   end
 
   test "an old Node on the machine is passed over for Loopyard's own", %{dir: dir} do

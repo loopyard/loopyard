@@ -144,29 +144,22 @@ defmodule Loopyard.Claude do
   end
 
   # Claude Code as the machine has it: the `claude` its updater keeps
-  # current, or the version agents are pinned at. Either is installed first
-  # where it is missing, and the start waits for that.
+  # current, or the version agents are pinned at. A pinned version that is
+  # missing is fetched first, and the start waits for that. With none
+  # pinned, a machine without Claude Code has it installed by its runner as
+  # the agent starts (`LoopyardRunner.Proc`).
   defp claude_program(machine_id, facts, version, spec) do
     versions = get_in(facts, ["acp", "versions", "claude"]) || %{}
-    installs? = Installs.spec(facts, "claude") != nil
-    own_cmd? = Application.get_env(:loopyard, :claude_cmd) != nil
 
     cond do
       version && is_binary(versions[version]) ->
         %{spec | cmd: versions[version]}
 
-      version && installs? ->
+      version && Installs.spec(facts, "claude") != nil ->
         Installs.start(machine_id, "claude@" <> version)
 
         {:wait,
          "Fetching Claude Code #{version} on this machine first; the agent starts by itself when it is there."}
-
-      version == nil and not own_cmd? and facts["claude"] == nil and versions == %{} and
-          installs? ->
-        Installs.start(machine_id, "claude")
-
-        {:wait,
-         "Installing Claude Code on this machine first; the agent starts by itself when it is there."}
 
       true ->
         spec

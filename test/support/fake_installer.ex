@@ -1,0 +1,66 @@
+defmodule Loopyard.FakeInstaller do
+  @moduledoc """
+  A coding agent's installer for tests (`LoopyardRunner.Tools.Installer`):
+  "installs" the stand-in for Claude (`test/support/fake_claude`) into the
+  runner's tools folder as `fakeclaude`, once the test says go. Never runs a
+  real installer. `use/1` registers it as the runner's `claude` tool.
+  """
+  @behaviour LoopyardRunner.Tools.Installer
+
+  @program "fakeclaude"
+  @fake Path.expand("fake_claude", __DIR__)
+
+  def program, do: @program
+
+  @impl true
+  def title, do: "Claude Code"
+
+  @doc "Make this the runner's only tool, under a fresh tools folder, for `test`."
+  def use(test) do
+    dir = Path.join(System.tmp_dir!(), "ly-fake-tools-#{System.unique_integer([:positive])}")
+    # Put back as it was: without it, the tools folder is the real one.
+    was = Application.get_env(:loopyard_runner, :tools_dir)
+    Application.put_env(:loopyard_runner, :tools_dir, dir)
+
+    Application.put_env(:loopyard_runner, :tools, [
+      %{kind: "claude", program: @program, installer: __MODULE__, prefer_path: false, fact: nil}
+    ])
+
+    :persistent_term.put({__MODULE__, :test}, test)
+
+    fn ->
+      if was,
+        do: Application.put_env(:loopyard_runner, :tools_dir, was),
+        else: Application.delete_env(:loopyard_runner, :tools_dir)
+
+      Application.delete_env(:loopyard_runner, :tools)
+      :persistent_term.erase({__MODULE__, :test})
+      File.rm_rf!(dir)
+    end
+  end
+
+  defp path(dir), do: Path.join([dir, @program, "1.0.0", @program])
+  defp dir, do: Application.fetch_env!(:loopyard_runner, :tools_dir)
+
+  @impl true
+  def versions do
+    if File.regular?(path(dir())), do: [{"1.0.0", path(dir())}], else: []
+  end
+
+  @impl true
+  def install(_version, say) do
+    say.("Fetching the stand-in for Claude Code.")
+    send(:persistent_term.get({__MODULE__, :test}), {:installer, self()})
+
+    receive do
+      :go ->
+        File.mkdir_p!(Path.dirname(path(dir())))
+        File.cp!(@fake, path(dir()))
+        File.chmod!(path(dir()), 0o755)
+        LoopyardRunner.Tools.done(say, "Claude Code 1.0.0", path(dir()))
+    end
+  end
+
+  @impl true
+  def roll_forward, do: :ok
+end

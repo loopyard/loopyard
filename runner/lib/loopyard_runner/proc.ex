@@ -144,71 +144,160 @@ defmodule LoopyardRunner.Proc do
     File.write!(stderr, "")
     env = child_env(Map.delete(spec.env, "LOOPYARD_EXPECT_TOOLS"), stderr)
 
-    with :ok <- folder(spec.cwd),
-         {:ok, exe} <- find_executable(spec.cmd, env) do
-      # Which version of a coding agent this is, first, so an agent that
-      # ends before saying so is still known by it.
-      with {program, version} <- LoopyardRunner.Tools.version_of(exe),
-           do: File.write(stderr, "Running #{program} #{version}.\n")
+    base = %{
+      id: id,
+      spec: spec,
+      env: env,
+      tree_ms: Keyword.get(opts, :tree_ms, @tree_ms),
+      tree_watch: Keyword.get(opts, :tree_watch, LoopyardRunner.TreeWatch),
+      sample: nil,
+      port: nil,
+      os_pid: 0,
+      sink: sink,
+      stderr: stderr,
+      seq: 0,
+      acked: 0,
+      # How many lines of input have been written to the process.
+      taken: 0,
+      buffer: :queue.new(),
+      buffered: 0,
+      partial: [],
+      partial_size: 0,
+      dropping: false,
+      tool_helpers: MapSet.new(),
+      tools: if(spec.env["LOOPYARD_EXPECT_TOOLS"] == "1", do: :expected),
+      tree: [],
+      orphan_looks: 0,
+      stopping: false,
+      exited: false,
+      # While the coding agent it runs is being installed first: the
+      # installer's task, its last line, and input held until it runs.
+      installing: nil,
+      started_at: System.system_time(:second),
+      last_output_at: nil
+    }
 
-      port =
-        Port.open({:spawn_executable, ~c"/bin/sh"}, [
-          :binary,
-          :exit_status,
-          {:line, @chunk},
-          {:cd, String.to_charlist(spec.cwd)},
-          {:env, port_env(env)},
-          # stderr goes to a file so it can never interleave with the stream.
-          {:args, ["-c", ~s(exec "$0" "$@" 2>>"$LOOPYARD_STDERR"), exe | spec.args]}
-        ])
+    with :ok <- folder(spec.cwd) do
+      case missing_tool(spec, env) do
+        nil ->
+          case resolve(spec.cmd, env) do
+            {:ok, exe} -> {:ok, open(base, exe)}
+            {:error, reason} -> start_failed(stderr, reason)
+          end
 
-      Registry.update_value(LoopyardRunner.Registry, id, fn _ -> port end)
-
-      os_pid =
-        case Port.info(port, :os_pid) do
-          {:os_pid, pid} -> pid
-          _ -> 0
-        end
-
-      tree_ms = Keyword.get(opts, :tree_ms, @tree_ms)
-      schedule_watch(tree_ms)
-
-      {:ok,
-       %{
-         id: id,
-         tree_ms: tree_ms,
-         tree_watch: Keyword.get(opts, :tree_watch, LoopyardRunner.TreeWatch),
-         sample: nil,
-         port: port,
-         os_pid: os_pid,
-         sink: sink,
-         stderr: stderr,
-         seq: 0,
-         acked: 0,
-         # How many lines of input have been written to the process.
-         taken: 0,
-         buffer: :queue.new(),
-         buffered: 0,
-         partial: [],
-         partial_size: 0,
-         dropping: false,
-         tool_helpers: MapSet.new(),
-         tools: if(spec.env["LOOPYARD_EXPECT_TOOLS"] == "1", do: :expected),
-         tree: [],
-         orphan_looks: 0,
-         stopping: false,
-         exited: false,
-         started_at: System.system_time(:second),
-         last_output_at: nil
-       }}
+        tool ->
+          {:ok, install(base, tool)}
+      end
     else
-      {:error, reason} ->
-        File.rm(stderr)
-        {:stop, {:shutdown, {:start_failed, reason}}}
+      {:error, reason} -> start_failed(stderr, reason)
     end
   end
 
+  defp start_failed(stderr, reason) do
+    File.rm(stderr)
+    {:stop, {:shutdown, {:start_failed, reason}}}
+  end
+
+  defp open(state, exe) do
+    spec = state.spec
+
+    # Which version of a coding agent this is, first, so an agent that
+    # ends before saying so is still known by it.
+    with {program, version} <- LoopyardRunner.Tools.version_of(exe),
+         do: File.write(state.stderr, "Running #{program} #{version}.\n", [:append])
+
+    port =
+      Port.open({:spawn_executable, ~c"/bin/sh"}, [
+        :binary,
+        :exit_status,
+        {:line, @chunk},
+        {:cd, String.to_charlist(spec.cwd)},
+        {:env, port_env(state.env)},
+        # stderr goes to a file so it can never interleave with the stream.
+        {:args, ["-c", ~s(exec "$0" "$@" 2>>"$LOOPYARD_STDERR"), exe | spec.args]}
+      ])
+
+    Registry.update_value(LoopyardRunner.Registry, state.id, fn _ -> port end)
+
+    os_pid =
+      case Port.info(port, :os_pid) do
+        {:os_pid, pid} -> pid
+        _ -> 0
+      end
+
+    schedule_watch(state.tree_ms)
+    %{state | port: port, os_pid: os_pid}
+  end
+
+  # --- a coding agent installed first ---
+
+  # The coding agent this process runs (`LoopyardRunner.Tools`), when it is
+  # not on this machine: the program itself (`claude`), or the one after
+  # `--` when the runner's own `acp` bridge starts it (`codex-acp`). Only a
+  # bare name is looked for; a path is the person's own choice.
+  defp missing_tool(spec, env) do
+    after_dashes = spec.args |> Enum.drop_while(&(&1 != "--")) |> Enum.drop(1) |> Enum.take(1)
+
+    Enum.find_value([spec.cmd | after_dashes], fn name ->
+      with false <- String.contains?(name, "/"),
+           %{} = tool <- LoopyardRunner.Tools.program(name),
+           {:error, _} <- find_executable(name, env),
+           nil <- LoopyardRunner.Tools.find(name) do
+        tool
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  # Installed by the tool's own installer, as `loopyard install NAME`
+  # would, in the background: each line it says goes to the mothership as
+  # `installing`, and the process starts when it is there.
+  defp install(state, tool) do
+    proc = self()
+    id = state.id
+    sink = state.sink
+
+    say = fn line ->
+      line = line |> String.replace_invalid("?") |> String.slice(0, 2_000)
+      send(proc, {:installing_line, line})
+      sink.({:installing, id, line})
+    end
+
+    first = "Installing #{tool.kind} on this machine."
+    say.(first)
+
+    # One install of a tool at a time on this machine: a second agent
+    # starting meanwhile waits for the first, then finds it there.
+    task =
+      Task.async(fn ->
+        :global.trans(
+          {{__MODULE__, :install, tool.program}, self()},
+          fn ->
+            case LoopyardRunner.Tools.find(tool.program) do
+              nil -> LoopyardRunner.Tools.ensure(tool.program, nil, say)
+              path -> {:ok, path}
+            end
+          end,
+          [node()],
+          :infinity
+        )
+      end)
+
+    %{state | installing: %{task: task, line: first, inputs: %{}, tool: tool}}
+  end
+
+  @doc "The installer's last line while the program is installed first, or nil."
+  def installing(pid) do
+    GenServer.call(pid, :installing, 2_000)
+  catch
+    :exit, _ -> nil
+  end
+
   @impl true
+  def handle_call(:installing, _from, state),
+    do: {:reply, state.installing && state.installing.line, state}
+
   def handle_call(:row, _from, state), do: {:reply, {state.id, state.seq, state.os_pid}, state}
 
   def handle_call(:os_pid, _from, state),
@@ -243,6 +332,16 @@ defmodule LoopyardRunner.Proc do
 
   def handle_cast({:input, _n, _data}, %{exited: true} = state), do: {:noreply, state}
 
+  # Held until the program runs, then written in order.
+  def handle_cast({:input, n, data}, %{installing: %{} = installing} = state)
+      when n > state.taken,
+      do: {:noreply, %{state | installing: put_in(installing.inputs[n], data)}}
+
+  def handle_cast({:input, _n, _data}, %{installing: %{}} = state) do
+    state.sink.({:taken, state.id, state.taken})
+    {:noreply, state}
+  end
+
   def handle_cast({:input, n, data}, %{taken: taken} = state) when n == taken + 1 do
     Port.command(state.port, [data, "\n"])
     state.sink.({:taken, state.id, n})
@@ -262,6 +361,13 @@ defmodule LoopyardRunner.Proc do
 
   def handle_cast(:stop, %{exited: true} = state), do: {:noreply, state}
   def handle_cast(:stop, %{stopping: true} = state), do: {:noreply, state}
+
+  # Stopped before it ran: the install is let go and the end is said, as
+  # for any process.
+  def handle_cast(:stop, %{installing: %{task: task}} = state) do
+    Task.shutdown(task, :brutal_kill)
+    {:noreply, finish(%{state | installing: nil}, 143)}
+  end
 
   def handle_cast(:stop, state) do
     tree = Enum.uniq(OS.descendants(state.os_pid) ++ state.tree)
@@ -287,6 +393,28 @@ defmodule LoopyardRunner.Proc do
   end
 
   @impl true
+  def handle_info({:installing_line, line}, %{installing: %{} = installing} = state),
+    do: {:noreply, %{state | installing: %{installing | line: line}}}
+
+  def handle_info({ref, result}, %{installing: %{task: %{ref: ref}} = installing} = state) do
+    Process.demonitor(ref, [:flush])
+    state = %{state | installing: nil}
+
+    with {:ok, installed} <- result,
+         {:ok, exe} <- resolve(state.spec.cmd, state.env, installing.tool, installed) do
+      state = open(state, exe)
+      state.sink.({:started, state.id, state.os_pid})
+      {:noreply, write_held(state, installing.inputs)}
+    else
+      {:error, reason} -> {:stop, :normal, fail(state, reason)}
+    end
+  end
+
+  def handle_info({:DOWN, ref, :process, _, reason}, %{installing: %{task: %{ref: ref}}} = state),
+    do:
+      {:stop, :normal,
+       fail(%{state | installing: nil}, "the install stopped: #{inspect(reason)}")}
+
   def handle_info({:DOWN, ref, :process, _, _}, state) do
     helpers = MapSet.delete(state.tool_helpers, ref)
 
@@ -387,6 +515,22 @@ defmodule LoopyardRunner.Proc do
   def handle_info(:linger_over, state), do: {:stop, :normal, state}
   def handle_info(_other, state), do: {:noreply, state}
 
+  defp fail(state, reason) do
+    Registry.update_value(LoopyardRunner.Registry, state.id, fn _ -> :ended end)
+    File.rm(state.stderr)
+    state.sink.({:start_failed, state.id, String.replace_invalid(reason, "?")})
+    %{state | exited: true}
+  end
+
+  defp write_held(state, inputs) do
+    inputs
+    |> Enum.sort()
+    |> Enum.reduce(state, fn {n, data}, state ->
+      {:noreply, state} = handle_cast({:input, n, data}, state)
+      state
+    end)
+  end
+
   # Align periodic scans across agents. One listing covers all agents
   # on the same cadence, including those started minutes apart.
   defp schedule_watch(@tree_ms) do
@@ -397,6 +541,11 @@ defmodule LoopyardRunner.Proc do
   defp schedule_watch(ms), do: Process.send_after(self(), :watch, ms)
 
   @impl true
+  def terminate(_reason, %{installing: %{task: task}}) do
+    Task.shutdown(task, :brutal_kill)
+    :ok
+  end
+
   def terminate(_reason, %{exited: false} = state) do
     # The runner itself is going down: don't leave the tree behind.
     OS.signal("KILL", OS.remaining(OS.tree_snapshot(), state.os_pid, [state.os_pid | state.tree]))
@@ -537,6 +686,26 @@ defmodule LoopyardRunner.Proc do
           |> Enum.find(&File.regular?/1)
 
     if found, do: {:ok, found}, else: {:error, "#{cmd} is not installed on this machine"}
+  end
+
+  # A coding agent Loopyard installs may be where its installer put it
+  # rather than on the PATH (a version kept in Loopyard's own folder).
+  defp resolve(cmd, env, tool \\ nil, installed \\ nil) do
+    with {:error, _} = error <- find_executable(cmd, env) do
+      cond do
+        tool && tool.program == cmd ->
+          {:ok, installed}
+
+        String.contains?(cmd, "/") ->
+          error
+
+        LoopyardRunner.Tools.program(cmd) ->
+          with(nil <- LoopyardRunner.Tools.find(cmd), do: error, else: (exe -> {:ok, exe}))
+
+        true ->
+          error
+      end
+    end
   end
 
   defp safe_name(id), do: String.replace(id, ~r/[^A-Za-z0-9_.-]/, "_")

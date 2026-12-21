@@ -493,11 +493,14 @@ defmodule LoopyardWeb.MachinesLive do
   defp cpu_legend(%{cpu: cpu, cpus: cpus} = vitals, %{cpu_by: :cpu}, agents)
        when is_number(cpu) do
     mine = min(now_sum(agents, :cpu), cpu)
+    # Drawn by core, the agents' part is not on the drawing: no swatches.
+    swatch = fn s -> if vitals[:per_cpu], do: nil, else: s end
 
     [
-      {:part, "Agents", machine_share(mine, cpus)},
-      {:whole, "Everything else", machine_share(cpu - mine, cpus)},
-      is_integer(cpus) && {:free, "Idle", machine_share(max(cpus * 100 - cpu, 0), cpus)},
+      {swatch.(:part), "Agents", machine_share(mine, cpus)},
+      {swatch.(:whole), "Everything else", machine_share(cpu - mine, cpus)},
+      is_integer(cpus) &&
+        {swatch.(:free), "Idle", machine_share(max(cpus * 100 - cpu, 0), cpus)},
       vitals.load && {nil, "Load", load_average(vitals.load)}
     ]
     |> Enum.filter(& &1)
@@ -527,12 +530,14 @@ defmodule LoopyardWeb.MachinesLive do
   defp disk_percent(_kb, _total), do: ""
 
   # The coding agents Loopyard runs, each as this machine has it: its
-  # version, or a button to install it, or the install going on.
+  # version and a button to update it, or a button to install it, or the
+  # install going on. Updating installs the newest beside the others, so
+  # agents running keep theirs and the next to start rolls forward.
   defp coding_agents(m, installs) do
     for provider <- Loopyard.Installs.providers() do
       name = provider.kind
       title = provider.cli
-      tool = LoopyardRunner.Tools.tool(name)
+      tool = Loopyard.Installs.tool(name)
       # The version agents run there (what the machine has on its PATH, or
       # the newest it keeps): never a fact that holds no version.
       version = provider.launch.current_version(m.facts)
@@ -1126,8 +1131,11 @@ defmodule LoopyardWeb.MachinesLive do
           ticks={[{0.5, "50%"}, {1.0, "100%"}]}
           say={&machine_share(&1, @vitals.cpus)}
           legend={cpu_legend(@vitals, @series, @agent_vitals)}
-        />
-        <LoopyardWeb.UI.Vitals.cores :if={@vitals[:per_cpu]} vitals={@vitals} />
+        >
+          <:plot :if={@vitals[:per_cpu]}>
+            <LoopyardWeb.UI.Vitals.cores vitals={@vitals} />
+          </:plot>
+        </.chart>
         <.chart
           id="machine-memory"
           label="Memory"
@@ -1184,6 +1192,13 @@ defmodule LoopyardWeb.MachinesLive do
 
       <.section :if={@m && @m.attached && @vitals} id="machine-users" label="What is using it">
         <.users machine={@vitals} agents={@agent_vitals} series={@series} />
+      </.section>
+
+      <.section :if={@m} id="machine-wire" label="Wire">
+        {live_render(@socket, LoopyardWeb.MachineWireLive,
+          id: "machine-wire-" <> @m.machine.id,
+          session: %{"id" => @m.machine.id}
+        )}
       </.section>
 
       <.section :if={@m} label={"Agents on " <> @m.machine.name}>
@@ -1252,12 +1267,16 @@ defmodule LoopyardWeb.MachinesLive do
                   Pin
                 </.button>
                 <.button
-                  :if={a.phase != :running and !a.have}
+                  :if={a.phase != :running and !a.pin.pin}
                   phx-click="install"
                   phx-value-id={@m.machine.id}
                   phx-value-name={a.name}
                 >
-                  {if a.phase == :failed, do: "Try again", else: "Install"}
+                  {cond do
+                    a.phase == :failed -> "Try again"
+                    a.have -> "Update"
+                    true -> "Install"
+                  end}
                 </.button>
               </:trail>
             </.row>
@@ -1593,6 +1612,17 @@ defmodule LoopyardWeb.MachinesLive do
     end
   end
 
+  attr :id, :string, required: true, doc: "the machine's"
+
+  # A word on the machine's row while its link is unsteady; nothing while it is well.
+  defp wire_word(assigns) do
+    assigns = assign(assigns, word: Loopyard.WireWatch.word(assigns.id))
+
+    ~H"""
+    <span :if={@word} id={"machine-wire-word-" <> @id} class={tone_class(:warn)}>{" · " <> @word}</span>
+    """
+  end
+
   attr :m, :map, required: true, doc: "a machine, as `Loopyard.Fleet.snapshot/0` gives it"
   attr :use, :map, required: true, doc: "`Loopyard.Fleet.machine/2`"
   attr :ports, :integer, required: true, doc: "how many ports its agents have open"
@@ -1636,7 +1666,10 @@ defmodule LoopyardWeb.MachinesLive do
           linked(@m)
         ]
         |> Enum.filter(& &1)
-        |> Enum.map_join(&(" · " <> &1))}<%!-- What kind of Mac it is matters least
+        |> Enum.map_join(&(" · " <> &1))}<.wire_word
+          :if={@m.attached}
+          id={@m.machine.id}
+        /><%!-- What kind of Mac it is matters least
         here (its page says it): left out on a phone, where the line has room
         for the state and the way only; beside the columns of a wide window
         the line may take two. --%><span
