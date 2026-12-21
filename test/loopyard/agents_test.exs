@@ -873,7 +873,8 @@ defmodule Loopyard.AgentsTest do
     :ok = Agents.set_effort(agent.id, "xhigh")
     :ok = Agents.set_model(agent.id, "gpt-test")
     :ok = Agents.move(agent.id, ctx.a.id)
-    assert %{session_id: nil, model: nil, effort: nil} = Agents.get(agent.id)
+    # Back on Claude: Opus, as New agent offers first, not the account's default.
+    assert %{session_id: nil, model: "opus", effort: nil} = Agents.get(agent.id)
   end
 
   test "a Codex session id on the first line still gets the previous conversation", ctx do

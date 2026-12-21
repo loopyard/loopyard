@@ -167,7 +167,24 @@ defmodule Loopyard.Inference.Session do
     if from && to && AgentVersions.kind(from) == AgentVersions.kind(to) do
       agent
     else
-      %{agent | session_id: nil, resume_at: nil, model: nil, effort: nil}
+      %{agent | session_id: nil, resume_at: nil, model: preferred_model(to), effort: nil}
+    end
+  end
+
+  # Another provider: the model its catalog prefers for coding (Opus on
+  # Claude), as New agent offers first. Left empty, the CLI chose the
+  # account's own default, which on Claude is Sonnet. A provider that
+  # prefers none (Codex) keeps its CLI's default.
+  defp preferred_model(nil), do: nil
+
+  defp preferred_model(account) do
+    provider = integrations(AgentVersions.kind(account))
+
+    with policy when not is_nil(policy) <- provider[:catalog],
+         %{value: value} <- Enum.find(provider[:models] || [], &policy.preferred?/1) do
+      value
+    else
+      _ -> nil
     end
   end
 
