@@ -63,7 +63,7 @@ defmodule LoopyardWeb.AgentLive do
             # once every file is up.
             send_waiting: nil,
             naming_group: false,
-            view: "machine",
+            view: "inference",
             # A rewind being looked at: the message it goes back to before,
             # and what would go, said in the message box's place.
             rewinding: nil,
@@ -1186,7 +1186,7 @@ defmodule LoopyardWeb.AgentLive do
       current={@id}
       add_label="New agent"
       present={@live_action == :picture && "sheet"}
-      side_pane={~p"/agents/#{@id}/side?view=machine"}
+      side_pane={~p"/agents/#{@id}/side?view=inference"}
       side_views={app_views(assigns)}
       drop={!@alone && @uploads.files.ref}
       back={
@@ -2159,6 +2159,7 @@ defmodule LoopyardWeb.AgentLive do
     assigns =
       assign(assigns,
         account: account,
+        machine: assigns.agent.machine_id && Loopyard.Machines.get(assigns.agent.machine_id),
         groups: Agents.groups(),
         windows: if(account, do: Accounts.windows(account), else: []),
         # This agent's own spend, said as such (the bars above are the
@@ -2177,7 +2178,18 @@ defmodule LoopyardWeb.AgentLive do
       value that can be changed a tap that opens where it is changed. --%>
       <%!-- The name is the column's title, renamed where it stands, and the
       state under it in its own colour, as every column's head has it. --%>
-      <.column_head :if={@at != "panel"} class="pb-mid">
+      <%!-- The Machine view is headed by the machine, and whose it is here. --%>
+      <.column_head :if={@at != "panel" and @view == "machine" and @machine} class="pb-mid">
+        <span id="machine-head">{@machine.name || @machine.id}</span>
+        <:mark><.line_icon name={:laptop} class="size-5" /></:mark>
+        <:sub>
+          <span class={quiet_class()}>{@agent.name} · </span><.status
+            status={@status}
+            account={@account}
+          />
+        </:sub>
+      </.column_head>
+      <.column_head :if={@at != "panel" and (@view != "machine" or !@machine)} class="pb-mid">
         <.edit_in_place
           id={"title-rename-" <> @at}
           name="name"
@@ -2188,6 +2200,9 @@ defmodule LoopyardWeb.AgentLive do
         >
           <input type="hidden" name="group" value={@agent.group} />
         </.edit_in_place>
+        <:mark>
+          <LoopyardWeb.UI.Rail.agent_mark tone={elem(status_words(@status, @account), 1)} />
+        </:mark>
         <:sub><.status status={@status} account={@account} /></:sub>
         <:action>
           <%!-- Its settings, from the column's top right corner. The app has
@@ -2210,6 +2225,13 @@ defmodule LoopyardWeb.AgentLive do
           </.link>
         </:action>
       </.column_head>
+      <%!-- Its day, under its name: the hours drawn as its row on the left
+      draws its minutes, and what they came to. --%>
+      <.agent_day
+        :if={@at != "panel" and @view != "machine"}
+        spent={@spent}
+        live={@status.phase == :working}
+      />
       <%!-- Live machine usage belongs in the inspector. --%>
       <div :if={@socket && @at != "panel" && @view in ~w(both machine)} class="contents">
         {live_render(@socket, LoopyardWeb.AgentVitalsLive,
@@ -2222,6 +2244,33 @@ defmodule LoopyardWeb.AgentLive do
           container: {:div, class: "empty:hidden"}
         )}
       </div>
+      <%!-- What this agent has going on that machine. --%>
+      <.panel_group
+        :if={@at != "panel" and @view == "machine"}
+        id="agent-here"
+        label="This agent here"
+        class="pt-major"
+      >
+        <.panel_stat
+          label="Running"
+          figure={
+            case length(@going) do
+              0 -> "Nothing"
+              1 -> "1 command"
+              n -> "#{n} commands"
+            end
+          }
+        />
+        <.panel_fact :if={@ports != []} label="Serving">
+          {length(@ports)} {if length(@ports) == 1, do: "dev server", else: "dev servers"}
+        </.panel_fact>
+        <.panel_fact label="Files" navigate={~p"/agents/#{@id}/files"} shell="push">
+          {files_word(@id)}
+        </.panel_fact>
+        <.panel_fact label="Activity" navigate={~p"/agents/#{@id}/process"} shell="push">
+          Commands and output
+        </.panel_fact>
+      </.panel_group>
       <%!-- What it draws on: the account, named on the group's line, opens
       every account, where the agent is moved. Beside the conversation on a
       wide screen; in the panel only where there is no right column. --%>
@@ -2288,18 +2337,6 @@ defmodule LoopyardWeb.AgentLive do
           label="Plan"
           figure={elem(@account_state, 0)}
           tone={elem(@account_state, 1)}
-        />
-        <.panel_stat
-          :if={@used && @view != "inference"}
-          label="Tokens"
-          figure={count(@used.tokens)}
-          title="This agent, last 24 hours"
-        />
-        <.panel_stat
-          :if={@api_estimate && @view != "inference"}
-          label="API estimate"
-          figure={@api_estimate}
-          title="This agent, last 24 hours, at API prices"
         />
       </.panel_group>
       <%!-- The Inference view: the model and the effort as two lists of the
@@ -3036,6 +3073,45 @@ defmodule LoopyardWeb.AgentLive do
     """
   end
 
+  attr :spent, :list, default: []
+  attr :live, :boolean, default: false
+
+  # An agent's last day under its name in the right column: its tokens by
+  # hour as a spark line in the left column's look (purple while it works,
+  # grey at rest), and what they came to on one line.
+  defp agent_day(assigns) do
+    now = Loopyard.now()
+    totals = Loopyard.Fleet.day_totals(assigns.spent, now)
+    hours = Loopyard.Fleet.hourly(assigns.spent, now, :tokens)
+    peak = max(Enum.max(hours, fn -> 0 end), 1)
+
+    assigns =
+      assign(assigns,
+        tokens: totals.tokens,
+        cost: api_cost(totals.usd, totals.unpriced, totals.tokens),
+        bars: Enum.map(hours, &(&1 / peak))
+      )
+
+    ~H"""
+    <div :if={@tokens > 0} id="agent-day" class="px-mid pb-near">
+      <.spark
+        bars={@bars}
+        look={if @live, do: :vivid, else: :still}
+        live={@live}
+        label="Tokens by hour over the last 24 hours"
+        class={["h-8 w-full", !@live && "opacity-60"]}
+      />
+      <p class={[
+        "flex items-baseline justify-between gap-mid pt-minor text-meta tabular-nums",
+        quiet_class()
+      ]}>
+        <span>{count(@tokens)} tokens · 24 hours</span>
+        <span :if={@cost} title="At API prices">{@cost}</span>
+      </p>
+    </div>
+    """
+  end
+
   attr :agent, :map, required: true
   attr :models, :list, required: true
   attr :model_now, :string, default: nil
@@ -3047,10 +3123,6 @@ defmodule LoopyardWeb.AgentLive do
   # list each in the left column's rows, the one in use ticked; then this
   # agent's last day, its hours as a spark line like an agent row's.
   defp inference_lists(assigns) do
-    now = Loopyard.now()
-    totals = Loopyard.Fleet.day_totals(assigns.spent, now)
-    hours = Loopyard.Fleet.hourly(assigns.spent, now, :tokens)
-    peak = max(Enum.max(hours, fn -> 0 end), 1)
     token = assigns.agent.inference.token
 
     assigns =
@@ -3062,10 +3134,7 @@ defmodule LoopyardWeb.AgentLive do
             do: %{title: name, value: value, limit: model_out(assigns.agent, name)}
           ),
         model: chosen(assigns.models, assigns.agent.model, assigns.model_now),
-        effort: assigns.agent.effort || assigns.effort_now,
-        tokens: totals.tokens,
-        cost: api_cost(totals.usd, totals.unpriced, totals.tokens),
-        bars: Enum.map(hours, &(&1 / peak))
+        effort: assigns.agent.effort || assigns.effort_now
       )
 
     ~H"""
@@ -3077,7 +3146,7 @@ defmodule LoopyardWeb.AgentLive do
       Model choices will return when the agent is ready.
     </p>
     <.panel_group :if={!@agent.inference.draining and @choices != []} id="side-models" label="Model">
-      <div role="menu" aria-label="Model" class="col-span-3 -mx-mid space-y-minor">
+      <div role="menu" aria-label="Model" class="col-span-3 -mx-mid">
         <.panel_choice
           :for={choice <- @choices}
           on={choice.value == @model}
@@ -3085,7 +3154,7 @@ defmodule LoopyardWeb.AgentLive do
           sub={choice.limit && "Limit reached"}
           phx-click={JS.push("model", value: %{generation: @token, model: choice.value})}
         >
-          <:icon><.line_icon name={LoopyardWeb.Models.symbol(choice.title)} class="size-5" /></:icon>
+          <:icon><.line_icon name={LoopyardWeb.Models.symbol(choice.title)} class="size-4" /></:icon>
           {choice.title}
         </.panel_choice>
       </div>
@@ -3095,7 +3164,7 @@ defmodule LoopyardWeb.AgentLive do
       id="side-efforts"
       label="Effort"
     >
-      <div role="menu" aria-label="Effort" class="col-span-3 -mx-mid space-y-minor">
+      <div role="menu" aria-label="Effort" class="col-span-3 -mx-mid">
         <.panel_choice
           :for={effort <- @agent.inference.efforts}
           on={effort == @effort}
@@ -3106,23 +3175,6 @@ defmodule LoopyardWeb.AgentLive do
           </:icon>
           {effort_name(effort)}
         </.panel_choice>
-      </div>
-    </.panel_group>
-    <.panel_group
-      :if={@tokens > 0 or @cost}
-      id="side-agent-usage"
-      label="This agent"
-      identity="today"
-    >
-      <.panel_stat label="Tokens" figure={count(@tokens)} />
-      <.panel_stat :if={@cost} label="API estimate" figure={@cost} />
-      <div :if={@tokens > 0} class="col-span-3 pt-near">
-        <.spark
-          bars={@bars}
-          look={:vivid}
-          label="Tokens by hour over the last 24 hours"
-          class="h-10 w-full"
-        />
       </div>
     </.panel_group>
     """
@@ -3184,8 +3236,8 @@ defmodule LoopyardWeb.AgentLive do
     model = model_label(assigns.models, assigns.agent.model, assigns.model_now) || "Model"
 
     for {view, label, icon} <- [
-          {"machine", "Machine", "laptopcomputer"},
           {"inference", model, nil},
+          {"machine", "Machine", "laptopcomputer"},
           {"agent", "Agent", "gear"}
         ] do
       %{pane: ~p"/agents/#{assigns.id}/side?view=#{view}", label: label, icon: icon}
@@ -3207,8 +3259,8 @@ defmodule LoopyardWeb.AgentLive do
       <button
         :for={
           {view, label, icon} <- [
-            {"machine", "Machine", :laptop},
             {"inference", @model, nil},
+            {"machine", "Machine", :laptop},
             {"agent", "Agent", :gear}
           ]
         }

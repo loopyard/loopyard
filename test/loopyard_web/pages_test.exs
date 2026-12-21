@@ -823,6 +823,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, one, _html} = live(conn, "/ports/#{listen}")
 
     {:ok, page, _html} = live(conn, "/agents/#{agent.id}")
+    render_click(element(page, "#view-machine"))
 
     assert has_element?(
              page,
@@ -1176,7 +1177,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(
              view,
-             ~s|[data-shell-inspector][data-shell-pane="/agents/#{agent.id}/side?view=machine"]|
+             ~s|[data-shell-inspector][data-shell-pane="/agents/#{agent.id}/side?view=inference"]|
            )
 
     refute has_element?(browser, ~s|[data-shell-item="inspector"][data-shell-pane]|)
@@ -1517,7 +1518,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(
              view,
-             ~s|aside[data-shell-inspector][data-shell-pane="/agents/#{agent.id}/side?view=machine"]|
+             ~s|aside[data-shell-inspector][data-shell-pane="/agents/#{agent.id}/side?view=inference"]|
            )
 
     # The details alone: the agent's settings, and no conversation.
@@ -1533,13 +1534,16 @@ defmodule LoopyardWeb.PagesTest do
     # A browser switches the column's views from the top right, Keynote's
     # way; the gear is the Agent view, with the process's controls in it.
     refute has_element?(view, "#column-settings")
-    assert has_element?(view, ~s(#view-machine[data-inspect="machine"][aria-pressed="true"]))
+    assert has_element?(view, ~s(#view-inference[data-inspect="inference"][aria-pressed="true"]))
     render_click(element(view, "#view-agent"))
     assert has_element?(view, ~s(#view-agent[aria-pressed="true"]))
-    assert has_element?(view, ~s(#view-machine[aria-pressed="false"]))
+    assert has_element?(view, ~s(#view-inference[aria-pressed="false"]))
     assert has_element?(view, "#agent-view #agent-restart")
     assert has_element?(view, ~s(#agent-view #rename-side select[name="group"]))
     refute has_element?(view, "#agent-view #setting-account-panel")
+    # The Machine view is headed by the machine, with what this agent has there.
+    render_click(element(view, "#view-machine"))
+    assert has_element?(view, "#agent-here")
 
     # The app's column is a page whose view is in its address.
     {:ok, side, _html} = live(conn, ~p"/agents/#{agent.id}/side?view=inference")
@@ -2687,6 +2691,8 @@ defmodule LoopyardWeb.PagesTest do
   test "a background command has a page of its own, linked from the agent, that follows it",
        %{conn: conn} = ctx do
     {agent, view, _html} = open_agent(conn, ctx, %{"name" => "builder"})
+    # What is going on is the column's Machine view.
+    render_click(element(view, "#view-machine"))
     say(view, "bg please")
     shows(view, "it runs in the background")
 
@@ -2752,6 +2758,7 @@ defmodule LoopyardWeb.PagesTest do
   test "Claude stops the selected local child without interrupting the parent",
        %{conn: conn} = ctx do
     {agent, view, _} = open_agent(conn, ctx, %{"name" => "Child"})
+    render_click(element(view, "#view-machine"))
     say(view, "sub please")
     eventually(fn -> has_element?(view, "a[data-going]") end)
     [%{tool: key}] = Loopyard.Agents.summary(agent.id).going
@@ -2771,6 +2778,7 @@ defmodule LoopyardWeb.PagesTest do
   test "a sub-agent started in the middle of a turn is listed on a page already open",
        %{conn: conn} = ctx do
     {agent, view, _html} = open_agent(conn, ctx, %{"name" => "scout"})
+    render_click(element(view, "#view-machine"))
     say(view, "sub please")
 
     # The agent was already working when the sub-agent started: what is going
@@ -3000,8 +3008,7 @@ defmodule LoopyardWeb.PagesTest do
     # every account as a sheet, where the agent is moved. No list of what it
     # runs as.
     {:ok, beside, html} = live(conn, "/agents/#{agent.id}")
-    refute has_element?(beside, "#inference-side"), "Machine is the column's first view"
-    render_click(element(beside, "#view-inference"))
+    # Inference is the column's first view: the model matters most.
 
     assert has_element?(
              beside,

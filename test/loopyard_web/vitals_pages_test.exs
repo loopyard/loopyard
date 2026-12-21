@@ -207,6 +207,8 @@ defmodule LoopyardWeb.VitalsPagesTest do
   test "beside an agent, rows say what it takes and where", %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "crunch"})
     {:ok, view, _html} = live(conn, ~p"/agents/#{agent.id}")
+    # The machine's readings are the column's Machine view.
+    render_click(element(view, "#view-machine"))
     line = find_live_child(view, "agent-vitals-" <> agent.id)
     assert line
     # Not running: the rows are there, with a dash, so nothing comes and goes.

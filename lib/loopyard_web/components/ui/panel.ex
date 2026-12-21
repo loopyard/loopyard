@@ -415,6 +415,7 @@ defmodule LoopyardWeb.UI.Panel do
   attr :class, :any, default: nil
   slot :inner_block, required: true, doc: "what the column is about: its name"
   slot :sub, doc: "what it is doing, under the name"
+  slot :mark, doc: "before the name: its state as the left column's rows show it"
   slot :action, doc: "at the right: a button for the column"
 
   @doc """
@@ -424,7 +425,8 @@ defmodule LoopyardWeb.UI.Panel do
   """
   def column_head(assigns) do
     ~H"""
-    <div class={["flex items-center gap-near px-mid py-near", @class]}>
+    <div class={["flex items-center gap-mid px-mid py-near", @class]}>
+      <div :if={@mark != []} class="flex flex-none items-center">{render_slot(@mark)}</div>
       <div class="min-w-0 flex-1">
         <div class="truncate text-title font-semibold leading-tight">{render_slot(@inner_block)}</div>
         <div :if={@sub != []} class="truncate pt-minor text-meta leading-5">{render_slot(@sub)}</div>
@@ -623,7 +625,7 @@ defmodule LoopyardWeb.UI.Panel do
       role="menuitemradio"
       aria-checked={to_string(@on)}
       disabled={@disabled}
-      class={[list_row_class(@on), "w-full gap-mid md:min-h-9", @disabled && !@on && "opacity-60"]}
+      class={[list_row_class(@on, :line), "w-full gap-near", @disabled && !@on && "opacity-60"]}
       {@rest}
     >
       <span :if={@icon != []} aria-hidden="true" class="flex w-5 flex-none justify-center">
@@ -634,9 +636,9 @@ defmodule LoopyardWeb.UI.Panel do
       <span
         :if={@on}
         aria-hidden="true"
-        class="flex size-5 flex-none items-center justify-center rounded-full bg-brand-iris text-white dark:bg-brand-iris-bright"
+        class="flex size-4 flex-none items-center justify-center rounded-full bg-brand-iris text-white dark:bg-brand-iris-bright"
       >
-        <LoopyardWeb.UI.Display.line_icon name={:check} class="size-3" weight="3" />
+        <LoopyardWeb.UI.Display.line_icon name={:check} class="size-2.5" weight="3.3" />
       </span>
     </button>
     """
