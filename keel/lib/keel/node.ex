@@ -10,15 +10,20 @@ defmodule Keel.Node do
         │   with `seed_first:`, the one shipped with it first
         │
         └── dial ──up──> hello(about, running, state)
-                           ├─ keep
-                           └─ run H ── refused before? cannot run? ── say why
-                                └─ fetch parts ─> verify ─> unpack ─> idle?
-                                   (or the mothership says now) ─> switch:
-                                   trial written down, old unmounted, H mounted
-                                   ├─ mothership says good H in time ──> good
-                                   └─ mount fails, or no good in time ──>
-                                      roll back to where it came from; H is
-                                      refused until the mothership says retry
+             │             ├─ keep
+             │             └─ run H ── refused before? cannot run? ── say why
+             │                  └─ fetch parts ─> verify ─> unpack ─> idle?
+             │                     (or the mothership says now) ─> switch:
+             │                     trial written down, old unmounted, H mounted
+             │                     ├─ mothership says good H in time ──> good
+             │                     └─ mount fails, or no good in time ──>
+             │                        roll back to where it came from; H is
+             │                        refused until the mothership says retry
+             │
+             └─ refused by the mothership's authenticate (not known there):
+                said once, the link let go and dialed again only every
+                `unknown_ms:`, the bundle running meanwhile; dialing as
+                usual again the moment a dial is let in
 
   Started under the host's supervisor:
 
@@ -57,6 +62,16 @@ defmodule Keel.Node do
       now, so a command this VM starts (`Keel.Local`) runs the same one
     * `gate_ms:` how long a bundle on trial has to be called good (60 s)
     * `switch_ms:` how long one way has to come up (15 s)
+    * `unknown_ms:` how long a node the mothership does not know waits
+      between dials (five minutes). A dial its `authenticate:` refused
+      (Tether's `{:refused, :not_allowed}`) is the mothership saying who
+      this node is not, which dialing again every few seconds does not
+      change; a dial that fails on the way (nothing answers, the network
+      is down, the handshake is cut) is not that, and is dialed again at
+      the way's own backoff as before
+    * `not_known:` `fn unknown_ms -> text`, what the log says, once, when
+      the mothership does not know this node (a line naming the peer and
+      the interval by default)
     * `on_event:` `fn event -> any`, every step as the contract says it
       (also sent to the mothership while linked)
     * `log:` the word its log lines start with (`"keel"`)
@@ -74,6 +89,7 @@ defmodule Keel.Node do
   @hello_ms 15_000
   @part_ms 30_000
   @idle_ms 5_000
+  @unknown_ms 5 * 60_000
 
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -104,6 +120,7 @@ defmodule Keel.Node do
     # in the same VM finds none still mounted.
     Process.flag(:trap_exit, true)
     Code.ensure_loaded!(Keel.Node.Handler)
+    peer_name = Keyword.get(opts, :peer, "the mothership")
 
     s = %{
       store: store,
@@ -117,9 +134,14 @@ defmodule Keel.Node do
       env: Keyword.get(opts, :running_env),
       on_event: Keyword.get(opts, :on_event, fn _ -> :ok end),
       log: Keyword.get(opts, :log, "keel"),
-      peer_name: Keyword.get(opts, :peer, "the mothership"),
+      peer_name: peer_name,
       gate_ms: Keyword.get(opts, :gate_ms, @gate_ms),
       switch_ms: Keyword.get(opts, :switch_ms, @switch_ms),
+      unknown_ms: Keyword.get(opts, :unknown_ms, @unknown_ms),
+      not_known: Keyword.get(opts, :not_known, &not_known_words(peer_name, &1)),
+      # Not known to the mothership: false; `:waiting` while the link is
+      # let go until the next ask; `:asking` while that dial is out.
+      unknown: false,
       st: nil,
       running: nil,
       report: nil,
@@ -165,14 +187,23 @@ defmodule Keel.Node do
 
   @impl true
   def handle_call(:info, _from, s),
-    do: {:reply, Map.take(s, [:st, :running, :report, :up, :way, :fetching, :staged, :about]), s}
+    do:
+      {:reply,
+       Map.take(s, [:st, :running, :report, :up, :way, :fetching, :staged, :about, :unknown]), s}
 
   @impl true
   def handle_info(:dial, s), do: {:noreply, dial(s, nil)}
 
+  # The wait of a node the mothership did not know is over: it asks again,
+  # the way it was refused on.
+  def handle_info({:knock, way}, %{unknown: :waiting, peer: nil} = s),
+    do: {:noreply, dial(%{s | unknown: :asking}, way)}
+
+  def handle_info({:knock, _way}, s), do: {:noreply, s}
+
   def handle_info({:tether, ref, :up}, %{watch: ref} = s) do
     Logger.info("#{s.log}: linked to #{s.peer_name} (#{s.way})")
-    {:noreply, hello(%{s | up: true, said: MapSet.new()})}
+    {:noreply, hello(%{s | up: true, unknown: false, said: MapSet.new()})}
   end
 
   def handle_info({:tether, ref, status}, %{watch: ref} = s) when status != :up,
@@ -183,7 +214,7 @@ defmodule Keel.Node do
 
   def handle_info(:tick, s) do
     Process.send_after(self(), :tick, 1_000)
-    {:noreply, s |> first_way() |> waiting() |> next_way()}
+    {:noreply, s |> first_way() |> not_known() |> waiting() |> next_way()}
   end
 
   def handle_info(:not_the_mothership, s),
@@ -627,7 +658,56 @@ defmodule Keel.Node do
 
   defp first_way(s), do: s
 
-  # Not up on one way for long enough: the next, if there is one.
+  # Refused by the mothership's authenticate: it does not know this node.
+  # Tether keeps a dial's failure in `dial_error` until one succeeds, and
+  # tells this refusal (`{:refused, :not_allowed}`, said by the far end in
+  # the handshake) from a dial that failed on the way (a connection
+  # refused or cut, a timeout, a TLS alert: anything that is not the
+  # mothership's answer). Only the first is waited out: said once, the
+  # link let go, and asked again after `unknown_ms`, on the same way.
+  defp not_known(%{peer: peer, up: false} = s) when peer != nil do
+    case Tether.info(peer) do
+      {:ok, %{dial_error: {:refused, :not_allowed}}} ->
+        if s.unknown == false, do: warn(s, safely_said(s))
+        Process.send_after(self(), {:knock, s.way}, s.unknown_ms)
+        %{stop(s) | unknown: :waiting, since: now()}
+
+      _ ->
+        s
+    end
+  end
+
+  # A host that takes its ways away meanwhile (its node being made one of
+  # the mothership's again) is dialed as soon as it gives one, as at first
+  # (`first_way/1`), not when the wait is over.
+  defp not_known(%{unknown: :waiting, peer: nil} = s) do
+    if ways(s) == [], do: %{s | unknown: :asking, way: nil}, else: s
+  end
+
+  defp not_known(s), do: s
+
+  defp safely_said(s) do
+    case s.not_known.(s.unknown_ms) do
+      text when is_binary(text) -> text
+      _ -> not_known_words(s.peer_name, s.unknown_ms)
+    end
+  rescue
+    _ -> not_known_words(s.peer_name, s.unknown_ms)
+  end
+
+  defp not_known_words(peer, ms),
+    do: "#{peer} does not know this node, so it is not let in; asking again every #{every(ms)}"
+
+  defp every(ms) when ms >= 60_000 and rem(ms, 60_000) == 0,
+    do: if(ms == 60_000, do: "minute", else: "#{div(ms, 60_000)} minutes")
+
+  defp every(ms) when ms >= 1_000, do: "#{div(ms, 1_000)} s"
+  defp every(ms), do: "#{ms} ms"
+
+  # Not up on one way for long enough: the next, if there is one. Not while
+  # it waits to ask again as one not known.
+  defp next_way(%{unknown: :waiting} = s), do: s
+
   defp next_way(%{up: false} = s) do
     if now() - s.since > s.switch_ms and ways(s) != [],
       do: dial(%{s | since: now()}, if(s.peer, do: next(s), else: s.way)),
@@ -635,6 +715,8 @@ defmodule Keel.Node do
   end
 
   defp next_way(s), do: s
+
+  defp waiting(%{unknown: :waiting} = s), do: s
 
   defp waiting(%{up: false} = s) do
     if now() - s.since > s.switch_ms and ways(s) != [],

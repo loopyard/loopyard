@@ -23,6 +23,12 @@ defmodule LoopyardKernel do
       runner the server starts on its own machine (`--socket`) dials
       nothing: it runs the bundle shipped in the program, which is the
       server's own.
+    * **Not known.** A key the server turns away in its key check (the
+      machine removed while this Mac was away, a home restored from
+      before) is said once in the runner's words (`not_known/2`), and
+      asked again every five minutes, the bundle running meanwhile
+      (`Keel.Node`'s `unknown_ms:`); a server that does not answer is
+      dialed again within seconds, as always.
     * **The first bundle.** The packed program carries its own build's
       runner as a bundle (`seed/0`), so a fresh machine runs at once, with
       the kernel link blocked or not.
@@ -183,6 +189,9 @@ defmodule LoopyardKernel do
       running_env: @running_env,
       log: "kernel",
       peer: set.server,
+      # The server no longer knows this machine's key: said as the runner
+      # says it (`LoopyardRunner.Link`), and asked again as seldom.
+      not_known: &not_known(set, &1),
       ways: fn node -> ways(set, node) end,
       # The runner reads its key, its pin and the rest itself, as when it
       # is started by hand: the entry is given the command line and
@@ -190,6 +199,24 @@ defmodule LoopyardKernel do
       context: fn _hash -> %{args: args, home: set.home} end
     ]
   end
+
+  @doc """
+  What the kernel says, once, when the server turns its key away as one it
+  does not know (removed while this Mac was away, or a server set up again
+  or restored from before), asking again every `ms`: the runner's words.
+  """
+  def not_known(set, ms) do
+    server =
+      read(set.home, "server-name") ||
+        if set.server == "the server", do: "The Loopyard", else: "The Loopyard at #{set.server}"
+
+    "#{server} does not know this Mac's key, so it is not let in: it was removed there, " <>
+      "or that Loopyard was set up again. Asking again every #{minutes(ms)}. To join it " <>
+      "again, run the command from its Add a machine page on this Mac."
+  end
+
+  defp minutes(ms) when ms < 120_000, do: "minute"
+  defp minutes(ms), do: "#{div(ms, 60_000)} minutes"
 
   @doc """
   The ways to the server, direct first: none for the runner on the

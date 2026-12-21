@@ -184,6 +184,25 @@ defmodule LoopyardKernelTest do
     refute inspect(opts[:context].("h")) =~ "PRIVATE"
   end
 
+  # Keel waits out a key the server does not know (`unknown_ms:`, five
+  # minutes by default); the kernel gives it the runner's words for it.
+  test "a key the server does not know is said in the runner's words, asked again every five minutes",
+       %{home: home} do
+    args = ["--home", home, "--url", "https://studio.local:4040", "--key", @pin, "--link", "h:1"]
+    opts = LoopyardKernel.node_options(args)
+    refute Keyword.has_key?(opts, :unknown_ms)
+    said = opts[:not_known].(5 * 60_000)
+
+    assert said ==
+             "The Loopyard at studio.local does not know this Mac's key, so it is not let in: " <>
+               "it was removed there, or that Loopyard was set up again. Asking again every " <>
+               "5 minutes. To join it again, run the command from its Add a machine page on this Mac."
+
+    # Once joined, by the name the runner kept for the server.
+    File.write!(Path.join(home, "server-name"), "Studio\n")
+    assert LoopyardKernel.node_options(args)[:not_known].(5 * 60_000) =~ ~r/^Studio does not know/
+  end
+
   test "its build is the build a bundle cut from this checkout is for" do
     lib = fn app -> List.to_string(:code.lib_dir(app)) end
 

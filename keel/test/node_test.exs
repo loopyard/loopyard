@@ -144,6 +144,97 @@ defmodule Keel.NodeTest do
     refute log =~ "waiting to hear"
   end
 
+  # Every dial that reached the mothership's authenticate, until `ms` pass
+  # with none.
+  defp dials(ms, n \\ 0) do
+    receive do
+      {:dialed, _} -> dials(ms, n + 1)
+    after
+      ms -> n
+    end
+  end
+
+  test "a node the mothership does not know says so once, asks again only every unknown_ms, " <>
+         "runs its bundle meanwhile, and links the moment it is let in",
+       ctx do
+    seed = TestBundles.demo("good", ctx.out, name: "seed")
+    TestMothership.known(false)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        start(ctx,
+          seed: seed.file,
+          unknown_ms: 3_000,
+          not_known: &"not known here; every #{&1} ms"
+        )
+
+        assert_receive {:dialed, false}, 10_000
+        eventually(fn -> Keel.Node.info().unknown == :waiting end, "the node waiting")
+        # The way's own backoff (200 ms to 1 s here) is not dialed again: the
+        # link is let go until the wait is over.
+        dials(0)
+        assert dials(2_000) == 0
+        assert Keel.Node.info().running == seed.hash and started?()
+        refute Keel.Node.info().up
+
+        # Asked again after the wait, refused again: nothing new is said.
+        assert_receive {:dialed, false}, 3_000
+        eventually(fn -> Keel.Node.info().unknown == :waiting end, "the node waiting again")
+
+        # Let in at the next ask: linked, and dialing as any node again.
+        TestMothership.known(true)
+        assert_receive {:dialed, true}, 5_000
+        assert_receive {:kernel, _, %{connected: true}}, 5_000
+        assert Keel.Node.info().unknown == false
+      end)
+
+    assert length(String.split(log, "not known here; every 3000 ms")) == 2
+    refute log =~ "waiting to hear"
+  end
+
+  test "a mothership that cannot be reached is dialed again at the way's own pace, " <>
+         "never taken for one that does not know the node",
+       ctx do
+    start(ctx)
+    assert_receive {:kernel, _, %{connected: true}}, 10_000
+    port = ctx.m.port
+
+    # The mothership goes away (a restart, the network down) for a while.
+    TestMothership.stop(ctx.m)
+    eventually(fn -> not Keel.Node.info().up end, "the link down")
+    Process.sleep(2_500)
+    assert Keel.Node.info().unknown == false
+    {:ok, info} = Tether.info(:sys.get_state(Keel.Node).peer)
+    assert info.failed_dials >= 2
+    refute match?({:refused, _}, info.dial_error)
+
+    # Back at the same address: linked again within the backoff (1 s here).
+    m = TestMothership.start(self(), port: port)
+    on_exit(fn -> TestMothership.stop(m) end)
+    assert_receive {:kernel, _, %{connected: true}}, 3_000
+  end
+
+  test "a node not known whose host takes its ways away and gives them back is dialed at once",
+       ctx do
+    way = TestMothership.way(ctx.m)
+    flag = :atomics.new(1, [])
+    :atomics.put(flag, 1, 1)
+    ways = fn _ -> if :atomics.get(flag, 1) == 1, do: [main: way], else: [] end
+    TestMothership.known(false)
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      start(ctx, ways: ways, unknown_ms: 60_000)
+      eventually(fn -> Keel.Node.info().unknown == :waiting end, "the node waiting")
+
+      # Made one of the mothership's again: the host had no way while it asked.
+      :atomics.put(flag, 1, 0)
+      Process.sleep(1_500)
+      TestMothership.known(true)
+      :atomics.put(flag, 1, 1)
+      assert_receive {:kernel, _, %{connected: true}}, 5_000
+    end)
+  end
+
   test "a bundle for another kernel is not offered, and so not fetched", ctx do
     needs = %{TestBundles.needs() | "build" => "0000000000000000"}
     bundle = TestBundles.demo("good", ctx.out, needs: needs)
