@@ -596,6 +596,11 @@ defmodule LoopyardWeb.UI.Frame do
     doc:
       "the right column as a page of its own: the app's wide window shows that page in its split instead (`data-shell-pane`)"
 
+  attr :side_views, :list,
+    default: [],
+    doc:
+      "what the right column can show, each `%{pane:, label:, icon:}`: the app's toolbar picks between them (`data-shell-item=\"inspector\"` with a pane each)"
+
   slot :detail,
     doc: "one thing from the middle, opened: laid over the whole page"
 
@@ -768,6 +773,17 @@ defmodule LoopyardWeb.UI.Frame do
           {render_slot(@foot)}
         </div>
       </div>
+      <%!-- Never pressed in the page: the app draws them in its toolbar
+      and loads the one picked in its column. --%>
+      <button
+        :for={view <- @side_views}
+        type="button"
+        hidden
+        data-shell-item="inspector"
+        data-shell-pane={view.pane}
+        data-shell-icon={view[:icon]}
+        data-shell-label={view.label}
+      ></button>
       <aside
         :if={@side != [] and @detail == []}
         data-side

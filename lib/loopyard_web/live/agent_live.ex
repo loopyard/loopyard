@@ -1173,6 +1173,23 @@ defmodule LoopyardWeb.AgentLive do
     """
   end
 
+  # A wide app window's column switches between these from its toolbar
+  # (Hyperkit's inspector views). A phone has the gear and the model's
+  # popover instead (`compact`).
+  defp app_views(%{app: true, live_action: :show} = assigns) do
+    model = model_label(assigns.models, assigns.agent.model, assigns.model_now) || "Model"
+
+    for {view, label, icon} <- [
+          {"activity", "Activity", "chart.bar"},
+          {"inference", model, nil},
+          {"agent", "Agent", "gear"}
+        ] do
+      %{pane: ~p"/agents/#{assigns.id}/side?view=#{view}", label: label, icon: icon}
+    end
+  end
+
+  defp app_views(_assigns), do: []
+
   def render(assigns) do
     ~H"""
     <.focus
@@ -1185,6 +1202,7 @@ defmodule LoopyardWeb.AgentLive do
       add_label="New agent"
       present={@live_action == :picture && "sheet"}
       side_pane={~p"/agents/#{@id}/side?view=activity"}
+      side_views={app_views(assigns)}
       drop={!@alone && @uploads.files.ref}
       back={
         cond do
@@ -1262,27 +1280,6 @@ defmodule LoopyardWeb.AgentLive do
           data-shell-label="Agent settings"
           data-shell-toolbar="compact"
         ></a>
-        <%!-- A wide window's column switches between its views from the
-        toolbar (Hyperkit's inspector views): the app loads each view's page
-        in its inspector, so these are never pressed in the page. A phone has
-        the gear and the model's popover instead (`compact`). --%>
-        <button
-          :for={
-            {view, label, icon} <- [
-              {"activity", "Activity", "chart.bar"},
-              {"inference", model_label(@models, @agent.model, @model_now) || "Model", nil},
-              {"agent", "Agent", "gear"}
-            ]
-          }
-          :if={@app and @live_action == :show}
-          type="button"
-          hidden
-          id={"app-view-" <> view}
-          data-shell-item="inspector"
-          data-shell-pane={~p"/agents/#{@id}/side?view=#{view}"}
-          data-shell-icon={icon}
-          data-shell-label={label}
-        ></button>
         <.link
           :if={!@app and @live_action != :picture}
           navigate={~p"/agents/#{@id}/settings"}
@@ -2437,7 +2434,7 @@ defmodule LoopyardWeb.AgentLive do
                     name="group"
                     aria-label="Group in the sidebar"
                     class={[
-                      "focus-ring w-full min-w-0 cursor-pointer appearance-none truncate rounded-sm bg-transparent py-minor pl-minor pr-5 text-right",
+                      "focus-ring w-full min-w-0 cursor-pointer appearance-none truncate rounded-sm bg-transparent py-minor pl-minor pr-major text-right",
                       hover_class(),
                       (@agent.group && quiet_class()) || faint_class()
                     ]}

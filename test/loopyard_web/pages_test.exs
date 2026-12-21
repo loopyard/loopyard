@@ -1153,12 +1153,16 @@ defmodule LoopyardWeb.PagesTest do
     for name <- ~w(activity inference agent) do
       assert has_element?(
                view,
-               ~s|button#app-view-#{name}[hidden][data-shell-item="inspector"][data-shell-pane="/agents/#{agent.id}/side?view=#{name}"]|
+               ~s|button[hidden][data-shell-item="inspector"][data-shell-pane="/agents/#{agent.id}/side?view=#{name}"]|
              )
     end
 
-    assert has_element?(view, ~s|[data-shell-inspector][data-shell-pane="/agents/#{agent.id}/side?view=activity"]|)
-    refute has_element?(browser, "#app-view-activity")
+    assert has_element?(
+             view,
+             ~s|[data-shell-inspector][data-shell-pane="/agents/#{agent.id}/side?view=activity"]|
+           )
+
+    refute has_element?(browser, ~s|[data-shell-item="inspector"][data-shell-pane]|)
 
     # The page itself: the settings, no conversation, every page of it a sheet.
     {:ok, page, html} = live(app, "/agents/#{agent.id}/settings")
@@ -1496,7 +1500,7 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(
              view,
-             ~s|aside[data-shell-inspector][data-shell-pane="/agents/#{agent.id}/side"]|
+             ~s|aside[data-shell-inspector][data-shell-pane="/agents/#{agent.id}/side?view=activity"]|
            )
 
     # The details alone: the agent's settings, and no conversation.
