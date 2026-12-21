@@ -39,8 +39,4 @@ config :phoenix, :json_library, Jason
 # code. The OpenAI form calls its API key "key". Device links carry codes.
 config :phoenix, :filter_parameters, ["password", "token", "secret", "code", "key", "ask"]
 
-# Only os_mon's cpu_sup, for each core's use (`LoopyardRunner.OS.per_cpu/0`):
-# its memory and disk watchers would raise alarms nobody reads.
-config :os_mon, start_memsup: false, start_disksup: false, start_os_sup: false
-
 import_config "#{config_env()}.exs"

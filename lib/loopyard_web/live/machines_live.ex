@@ -464,11 +464,14 @@ defmodule LoopyardWeb.MachinesLive do
   defp cpu_legend(%{cpu: cpu, cpus: cpus} = vitals, %{cpu_by: :cpu}, agents)
        when is_number(cpu) do
     mine = min(now_sum(agents, :cpu), cpu)
+    # Drawn by core, the agents' part is not on the drawing: no swatches.
+    swatch = fn s -> if vitals[:per_cpu], do: nil, else: s end
 
     [
-      {:part, "Agents", machine_share(mine, cpus)},
-      {:whole, "Everything else", machine_share(cpu - mine, cpus)},
-      is_integer(cpus) && {:free, "Idle", machine_share(max(cpus * 100 - cpu, 0), cpus)},
+      {swatch.(:part), "Agents", machine_share(mine, cpus)},
+      {swatch.(:whole), "Everything else", machine_share(cpu - mine, cpus)},
+      is_integer(cpus) &&
+        {swatch.(:free), "Idle", machine_share(max(cpus * 100 - cpu, 0), cpus)},
       vitals.load && {nil, "Load", load_average(vitals.load)}
     ]
     |> Enum.filter(& &1)
@@ -947,8 +950,11 @@ defmodule LoopyardWeb.MachinesLive do
           ticks={[{0.5, "50%"}, {1.0, "100%"}]}
           say={&machine_share(&1, @vitals.cpus)}
           legend={cpu_legend(@vitals, @series, @agent_vitals)}
-        />
-        <LoopyardWeb.UI.Vitals.cores :if={@vitals[:per_cpu]} vitals={@vitals} />
+        >
+          <:plot :if={@vitals[:per_cpu]}>
+            <LoopyardWeb.UI.Vitals.cores vitals={@vitals} />
+          </:plot>
+        </.chart>
         <.chart
           id="machine-memory"
           label="Memory"
