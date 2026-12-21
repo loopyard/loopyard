@@ -20,6 +20,10 @@ workaround. Each line below was a bug on the phone.
 - `html { touch-action: manipulation }`: a quick second tap (Send) never zooms.
 - A running step shows only after a second (`.shows-late`, CSS only): a quick
   step never flashes a "Bash" row.
+- For Markdown fences, measure the actual gap between lines. Inline code in
+  a `pre` picks up the taller prose line box even when its computed line
+  height is correct. Keep the code block as wide as its longest line and
+  check both ends of the scroll on a phone.
 
 ## Draft and queued turns
 
@@ -109,6 +113,9 @@ A browser still gets the columns.
   sheet on a phone and an iPad, a tab in a browser. Never `sheet` for these
   (that one is attached to the window), and never a bare `_blank` (the app
   pushes it in the pane).
+- A stack can hold several `data-popout` links. Hover or focus one row at a
+  time and check that only its sign appears, without moving text. Keep the
+  cue on touch devices.
 - A pop-out page draws no rail. A page that declares a sidebar opens split on
   the Mac. Hyperkit 0.36.5 opens a `window` page alone, never from the
   remembered sidebar, so nothing folds after it shows.

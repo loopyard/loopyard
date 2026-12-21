@@ -170,6 +170,45 @@ defmodule LoopyardWeb.ChatBookTest do
     refute html =~ "<details"
   end
 
+  @tag :harness_browser
+  test "transcript line spacing and window links with a pointer, keyboard and touch" do
+    task = %{agent: false, summary: "Background tests", status: "completed"}
+    step = tool("Bash", %{"command" => "mix test"}, %{task: task})
+
+    text = """
+    Use `x` here.
+
+    ```elixir
+    x = 1
+
+    x + 1
+    ```
+
+    ```
+    #{String.duplicate("abc", 50)}
+    ```
+    """
+
+    html =
+      render_component(&LoopyardWeb.Chat.items/1,
+        id: "items",
+        base: "/agents/a1",
+        link: true,
+        items: [
+          {"stack", LoopyardWeb.Chat.Stack.new(step)},
+          {"reply", %{kind: :text, text: text}}
+        ]
+      )
+
+    {output, status} =
+      System.cmd("node", ["test/transcript.mjs"],
+        env: [{"TRANSCRIPT_HTML", html}],
+        stderr_to_stdout: true
+      )
+
+    assert status == 0, output
+  end
+
   test "a step still going in the conversation opens in a window of its own, as every step's row does" do
     running =
       tool("Bash", %{"command" => "sleep 9"}, %{

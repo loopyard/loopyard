@@ -785,15 +785,15 @@ defmodule LoopyardWeb.UI do
     ]
 
   @doc """
-  The sign at the end of anything that opens in a window of its own: grey
-  at rest, lit while its row is pointed at (`group`).
+  The sign for opening a window. Transcript links (`data-popout`) reveal
+  it on hover or keyboard focus when the pointer can hover.
   """
   def popout_sign(assigns) do
     ~H"""
     <.line_icon
       name={:window}
       class={[
-        "h-4 w-4 transition-colors group-hover:text-brand-iris group-focus-visible:text-brand-iris dark:group-hover:text-brand-iris-bright dark:group-focus-visible:text-brand-iris-bright",
+        "popout-sign h-4 w-4 transition-colors group-hover:text-brand-iris group-focus-visible:text-brand-iris dark:group-hover:text-brand-iris-bright dark:group-focus-visible:text-brand-iris-bright",
         faint_class()
       ]}
       weight="2"

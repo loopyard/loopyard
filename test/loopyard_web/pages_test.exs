@@ -1203,6 +1203,7 @@ defmodule LoopyardWeb.PagesTest do
     Agents.set_every_step(agent.id, true)
     assert render(view) =~ "data-step-head"
     assert has_element?(view, "#items [data-step-head]", "Read")
+    assert has_element?(view, "#items [data-step-head] [data-popout] svg.popout-sign")
     refute has_element?(view, "#items details[open]")
     Agents.set_every_step(agent.id, false)
     html = render(view)
@@ -1212,10 +1213,13 @@ defmodule LoopyardWeb.PagesTest do
     # The line leads to the turn: the message that began it and every step.
     [path] = Regex.run(~r|/agents/#{agent.id}/turns/[A-Za-z0-9_-]+|, html)
     # It opens in a window of its own: the app's window (a sheet on a phone
-    # or an iPad), a browser's tab. Every way out to one wears the same sign.
+    # or an iPad), a browser's tab. The sign can hide independently of the
+    # status icon, and the whole row remains a link.
+    assert has_element?(view, "#items [data-turn-card] [data-popout] svg.popout-sign")
+
     assert has_element?(
              view,
-             ~s(#items a[href="#{path}"][data-shell="window"][target="_blank"][data-popout] svg)
+             ~s(#items a[href="#{path}"][data-shell="window"][target="_blank"][data-popout] svg.popout-sign)
            )
 
     {:ok, direct, _html} = live(conn, path)
