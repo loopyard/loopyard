@@ -792,6 +792,33 @@ Hooks.Composer = {
     })
 
     form.addEventListener("submit", (e) => {
+      // The last words said are still being turned into text when Send is
+      // pressed (the engine hears a moment behind the voice): what was said
+      // before the press goes with this message, not the next. The send
+      // waits for the engine, then goes as it would have (never for long,
+      // and not at all when it has caught up). A second press meanwhile is
+      // the same send.
+      if (this.settling) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        return
+      }
+      if (!this.sending) {
+        const caught = this.dictation?.settle?.()
+        if (caught) {
+          e.preventDefault()
+          e.stopImmediatePropagation()
+          this.settling = true
+          form.setAttribute("data-settling", "")
+          const submitter = e.submitter
+          caught.finally(() => {
+            this.settling = false
+            form.removeAttribute("data-settling")
+            if (!this.gone) form.requestSubmit(submitter?.isConnected ? submitter : undefined)
+          })
+          return
+        }
+      }
       // Offline: the text stays where it is and is sent when the page is back.
       if (!window.liveSocket.isConnected()) {
         e.preventDefault()
