@@ -446,6 +446,8 @@ defmodule Loopyard.RunnerLink do
     # it carries ports is this side's word, never the runner's.
     facts = Map.put(facts, "streams", streams?)
     Machines.attach(machine, bridge(peer.pid), facts, procs, peer.assigns.via)
+    # The wire's record of this link: up from now, down when this connection ends.
+    Loopyard.WireWatch.up(machine, :machine, peer.pid, peer.assigns.via)
   end
 
   defp unwelcome(machine, peer, wire) do

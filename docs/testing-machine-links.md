@@ -313,6 +313,34 @@ from the network address over https (`curl -k`, the door's TLS 1.3).
     kernel and runs the seed; the agent answers its next message; its port,
     registered again by that message, carries a page and 200 MB whole.
 
+## E2. The wire
+
+The machine's page Wire section (`docs/loopyard-v2.md`, The wire), on a
+throwaway server and a machine joined as in A, with a stand-in agent
+serving a port (7) and the byte-copying proxy of 6 and 16 in front of the
+machine link.
+
+33. **At rest.** The section says "Healthy, up for …"; the machine link
+    "Direct, from LAN", "TLS 1.3, Tether revision 6", "None in the last
+    day", messages waiting "None (room for 50,000)"; the round trip has a
+    figure within 15 s (Tether's heartbeat). No amber or red anywhere.
+34. **Bytes move, both ends count.** `curl -sk -o /dev/null https://LAN:P1/big`
+    of a 50 MB file: while it runs, the stream is listed (Port N, the
+    agent, open for, received, sent); Received on the machine link climbs
+    to the file's rate, and the total grows by about 50 MB. Once it ends
+    the stream goes, and "carried and closed since Loopyard started" counts it.
+35. **Slow.** The proxy held to a few hundred kB/s with a delay of over a
+    second each way: within 30 s the top line turns amber, "Slow: round
+    trip 1.4 s", Lately has the period, and the Machines row says "link
+    unsteady". Undo the delay: three samples later it is well again.
+36. **Stalled.** A visitor that reads nothing (`curl … | sleep 600`): the
+    stream says "Waiting at the machine for …" after 5 s, in amber after
+    15 s, and within 30 s more the link says "A stream has been waiting …",
+    a period of its own in Lately.
+37. **Cut.** Kill the proxy and start it again, three times: each is a Down
+    in Lately with how long it lasted; Reconnects counts them; after the
+    third the link says "Reconnected 3 times in the last hour".
+
 ## F. On a real second Mac (the owner, once)
 
 Everything above stands in for launchd with a loop, for a second Mac with

@@ -600,18 +600,43 @@ defmodule LoopyardWeb.UI.Vitals do
 
   defp top_of(points), do: points |> Enum.map(&(elem(&1, 1) || 0)) |> Enum.max(fn -> 0 end)
 
+  attr :id, :string, default: nil
+  attr :rows, :list, required: true, doc: "`%{name:, note:, figure:, points: [{at, value}]}`"
+  attr :end_at, :integer, required: true, doc: "the right edge, ms"
+
+  @doc """
+  Figures that are not shares of one whole, each with its own half hour
+  as a line on its own scale (the wire's round trip, bytes, messages): the
+  same rows as `users/1`, unranked.
+  """
+  def series_rows(assigns) do
+    ~H"""
+    <div id={@id} class={box_class()}>
+      <.user
+        :for={row <- @rows}
+        row={row}
+        end_at={@end_at}
+        top={top_of(row.points)}
+        unranked
+      />
+    </div>
+    """
+  end
+
   attr :row, :map, required: true
   attr :rank, :integer, default: nil
   attr :end_at, :integer, required: true
   attr :top, :any, required: true
   attr :quiet, :boolean, default: false, doc: "not an agent: everything else on the machine"
+  attr :unranked, :boolean, default: false, doc: "in a list with no places: no place column"
 
   defp user(assigns) do
     assigns =
       assign(assigns,
         lines: assigns.row.points |> runs(assigns.end_at) |> Enum.map(&spark_line(&1, assigns)),
         class: [
-          "grid min-h-14 grid-cols-ranked items-center gap-x-mid px-mid py-near",
+          "grid min-h-14 items-center gap-x-mid px-mid py-near",
+          if(assigns.unranked, do: "grid-cols-series", else: "grid-cols-ranked"),
           assigns.quiet && "border-t border-black/5 dark:border-white/10"
         ]
       )
@@ -622,17 +647,17 @@ defmodule LoopyardWeb.UI.Vitals do
       navigate={@row.path}
       class={[@class, "focus-ring", hover_class()]}
     >
-      <.user_parts row={@row} rank={@rank} lines={@lines} quiet={@quiet} />
+      <.user_parts row={@row} rank={@rank} lines={@lines} quiet={@quiet} unranked={@unranked} />
     </.link>
     <div :if={!@row[:path]} class={@class}>
-      <.user_parts row={@row} rank={@rank} lines={@lines} quiet={@quiet} />
+      <.user_parts row={@row} rank={@rank} lines={@lines} quiet={@quiet} unranked={@unranked} />
     </div>
     """
   end
 
   defp user_parts(assigns) do
     ~H"""
-    <span class={["text-meta tabular-nums", quiet_class()]}>{@rank}</span>
+    <span :if={!@unranked} class={["text-meta tabular-nums", quiet_class()]}>{@rank}</span>
     <span class="min-w-0">
       <span class={["block truncate text-body", @quiet && soft_class()]}>{@row.name}</span>
       <span :if={@row.note} class={["block truncate text-meta", quiet_class()]}>{@row.note}</span>

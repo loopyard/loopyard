@@ -321,6 +321,7 @@ defmodule Loopyard.Application do
           Loopyard.Pairing,
           Loopyard.Machines,
           Loopyard.Kernels,
+          Loopyard.WireWatch,
           {Registry, keys: :unique, name: Loopyard.Agents.Registry},
           {DynamicSupervisor, name: Loopyard.Agents.Supervisor, strategy: :one_for_one},
           {Registry, keys: :unique, name: Loopyard.Attached.Previews},

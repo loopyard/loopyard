@@ -454,6 +454,7 @@ defmodule Loopyard.Machines do
   def remove(id) do
     GenServer.call(__MODULE__, {:remove, id})
     Loopyard.Vitals.forget(id)
+    Loopyard.WireWatch.forget(id)
     Loopyard.broadcast(@topic, {:machines, :changed})
     :ok
   end
@@ -542,6 +543,7 @@ defmodule Loopyard.Machines do
   def vitals(id, report) do
     # The history of what it takes is kept apart (`Loopyard.Vitals`).
     Loopyard.Vitals.record(id, report)
+    Loopyard.WireWatch.remote(id, report["link"])
     GenServer.cast(__MODULE__, {:vitals, id, report})
   end
 
