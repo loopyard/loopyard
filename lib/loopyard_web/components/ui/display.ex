@@ -983,7 +983,7 @@ defmodule LoopyardWeb.UI.Display do
       <:line>
         {[
           @m.machine.local && "This machine",
-          @m.attached && machine_kind(@m.facts),
+          @m.attached && machine_made(@m.facts),
           agents(length(@use.agents))
         ]
         |> Enum.filter(& &1)

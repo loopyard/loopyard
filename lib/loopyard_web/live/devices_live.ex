@@ -96,8 +96,8 @@ defmodule LoopyardWeb.DevicesLive do
       <:mark>
         <.line_icon
           name={Devices.icon(@device)}
-          class={["h-6 w-6 flex-none", quiet_class()]}
-          weight="1.5"
+          class={["size-9 flex-none", quiet_class()]}
+          weight="1.25"
         />
       </:mark>
       <:title>

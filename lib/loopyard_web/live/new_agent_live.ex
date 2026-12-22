@@ -470,6 +470,31 @@ defmodule LoopyardWeb.NewAgentLive do
     """
   end
 
+  # Under a machine's name in the choice: what it is and how it is linked,
+  # so two of one name are told apart; its link's trouble only when there
+  # is some, and Offline in place of it all when it is away.
+  defp machine_line(assigns) do
+    row = assigns.row
+
+    assigns =
+      assign(assigns,
+        words:
+          [row.machine.local && "This machine", machine_link(row), machine_made(row.facts)]
+          |> Enum.filter(&(is_binary(&1) and &1 != ""))
+          |> Enum.join(" · "),
+        unsteady: row.attached && Loopyard.WireWatch.word(row.machine.id)
+      )
+
+    ~H"""
+    <span class={["block truncate text-meta", quiet_class()]}>
+      <span :if={!@row.attached} class={tone_class(:warn)}>Offline</span><span :if={@row.attached}>{@words}</span><span
+        :if={@unsteady}
+        class={tone_class(:warn)}
+      >{" · " <> @unsteady}</span>
+    </span>
+    """
+  end
+
   defp workspace(assigns) do
     ~H"""
     <div :if={length(@machines) == 1 && @machine} class="flex min-h-11 items-center gap-near px-mid">
@@ -497,8 +522,9 @@ defmodule LoopyardWeb.NewAgentLive do
         <legend class="sr-only">Machine</legend>
         <label
           :for={row <- @machines}
+          id={"new-machine-" <> row.machine.id}
           class={[
-            "flex min-h-11 cursor-pointer items-center gap-near rounded-lg px-mid py-near",
+            "flex min-h-11 cursor-pointer items-center gap-mid rounded-lg px-mid py-near",
             hover_class()
           ]}
         >
@@ -509,16 +535,13 @@ defmodule LoopyardWeb.NewAgentLive do
             checked={row.machine.id == @form["machine_id"]}
             class="size-4 flex-none accent-brand-iris"
           />
+          <%!-- As tall as the name and its line, centred beside them. --%>
+          <span class="flex size-10 flex-none items-center justify-center">
+            <.line_icon name={:laptop} class={["size-9", quiet_class()]} weight="1.25" />
+          </span>
           <span class="min-w-0 flex-1">
-            <span class="flex items-center gap-near">
-              <.machine_face row={row} />
-            </span>
-            <span
-              :if={paths = machine_folders(row.machine)}
-              class={["literal block truncate text-meta", quiet_class()]}
-            >
-              {Enum.join(paths, ", ")}
-            </span>
+            <span class="block truncate font-medium">{row.machine.name}</span>
+            <.machine_line row={row} />
           </span>
         </label>
       </fieldset>
