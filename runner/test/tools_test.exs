@@ -10,11 +10,13 @@ defmodule LoopyardRunner.ToolsTest do
     File.mkdir_p!(own)
 
     was =
-      for k <- [:tools_dir, :claude_versions_dir, :claude_releases],
+      for k <- [:tools_dir, :claude_versions_dir, :claude_releases, :node_dist],
           do: {k, Application.get_env(:loopyard_runner, k)}
 
     Application.put_env(:loopyard_runner, :tools_dir, dir)
     Application.put_env(:loopyard_runner, :claude_versions_dir, own)
+    # Nothing here reaches nodejs.org: a Node is never really fetched.
+    Application.put_env(:loopyard_runner, :node_dist, "http://127.0.0.1:9/nowhere")
 
     on_exit(fn ->
       for {k, v} <- was,
@@ -101,6 +103,17 @@ defmodule LoopyardRunner.ToolsTest do
     assert path == Path.join([dir, "claude", "2.1.400", "claude"])
     assert File.read!(path) =~ "2.1.400"
     assert Tools.find("claude", "2.1.400") == path
+  end
+
+  test "the newest Claude Code is learned as Anthropic's installer learns it, and fetched as Loopyard's own",
+       %{dir: dir} do
+    releases(dir, "2.1.354", "#!/bin/sh\necho 2.1.354\n")
+    File.write!(Path.join(dir <> "-releases", "latest"), "2.1.354\n")
+    assert LoopyardRunner.Tools.Claude.latest() == {:ok, "2.1.354"}
+    assert {:ok, path} = Tools.install("claude", nil, fn _ -> :ok end)
+    assert path == Path.join([dir, "claude", "2.1.354", "claude"])
+    # Loopyard's own build comes before any `claude` on the PATH.
+    assert Tools.find("claude") == path
   end
 
   test "a download cut short is not kept, and nothing is written over", %{dir: dir} do

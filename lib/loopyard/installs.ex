@@ -55,6 +55,50 @@ defmodule Loopyard.Installs do
          else: (_ -> nil)
   end
 
+  @doc """
+  Whether a machine's runner keeps versions that failed to start apart
+  itself (its "acp" fact says "bad"): then a version that fails there is
+  marked bad on that machine only. A runner from before that is held back
+  by the version pin shared by every machine (`Loopyard.AgentVersions`).
+  """
+  def per_machine?(facts), do: match?(%{"acp" => %{"bad" => %{}}}, facts)
+
+  @doc "The versions of a provider's tool that failed to start on a machine."
+  def bad(facts, kind) do
+    with %{program: program} <- tool(kind),
+         list when is_list(list) <- get_in(facts, ["acp", "bad", program]),
+         do: list,
+         else: (_ -> [])
+  end
+
+  @doc "The versions of a provider's tool a machine keeps, newest first."
+  def versions(facts, kind) do
+    with %{program: program} <- tool(kind),
+         %{} = versions <- get_in(facts, ["acp", "versions", program]) do
+      versions |> Map.keys() |> Enum.sort(&(Tools.compare(&1, &2) != :lt))
+    else
+      _ -> []
+    end
+  end
+
+  @doc """
+  The version of a provider's tool a start that asks for none runs on a
+  machine: the newest it keeps that has not failed there, as the runner
+  chooses it (`LoopyardRunner.Tools.find/2`). Nil when it keeps none.
+  """
+  def in_use(facts, kind) do
+    bad = bad(facts, kind)
+    Enum.find(versions(facts, kind), &(&1 not in bad))
+  end
+
+  @doc "When a machine last looked for a provider's newest release (unix seconds), or nil."
+  def checked(facts, kind) do
+    with %{program: program} <- tool(kind),
+         at when is_integer(at) <- get_in(facts, ["acp", "checked", program]),
+         do: at,
+         else: (_ -> nil)
+  end
+
   def valid?(spec) when is_binary(spec) do
     names = Enum.map(providers(), & &1.kind)
 

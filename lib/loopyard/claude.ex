@@ -149,7 +149,8 @@ defmodule Loopyard.Claude do
   # pinned, a machine without Claude Code has it installed by its runner as
   # the agent starts (`LoopyardRunner.Proc`).
   defp claude_program(machine_id, facts, version, spec) do
-    versions = get_in(facts, ["acp", "versions", "claude"]) || %{}
+    program = with(%{program: p} <- Installs.tool("claude"), do: p, else: (_ -> "claude"))
+    versions = get_in(facts, ["acp", "versions", program]) || %{}
 
     cond do
       version && is_binary(versions[version]) ->
@@ -168,18 +169,20 @@ defmodule Loopyard.Claude do
 
   @impl true
   def current_version(facts) do
-    # What `claude` on the machine's PATH says it is; without one (or one
-    # whose words hold no version), the newest build the machine keeps, as
-    # `LoopyardRunner.Tools.find/2` would run it.
+    # A runner that keeps Loopyard's own builds first (`per_machine?`) runs
+    # the newest of them that has not failed there; one from before runs
+    # what `claude` on the machine's PATH says it is. Either falls back to
+    # the other.
+    own = Installs.in_use(facts, "claude")
+    path = path_version(facts)
+
+    if Installs.per_machine?(facts), do: own || path, else: path || own
+  end
+
+  defp path_version(facts) do
     with v when is_binary(v) <- facts["claude"],
-         [version] <- Regex.run(~r/\d+\.\d+\.\d+[\w.-]*/, v) do
-      version
-    else
-      _ ->
-        case Map.keys(get_in(facts, ["acp", "versions", "claude"]) || %{}) do
-          [] -> nil
-          vs -> Enum.max(vs, &(LoopyardRunner.Tools.compare(&1, &2) != :lt))
-        end
-    end
+         [version] <- Regex.run(~r/\d+\.\d+\.\d+[\w.-]*/, v),
+         do: version,
+         else: (_ -> nil)
   end
 end

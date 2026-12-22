@@ -1,9 +1,8 @@
 defmodule LoopyardRunner.Tools.Codex do
   @behaviour LoopyardRunner.Tools.Installer
-  import LoopyardRunner.Tools, except: [install: 2, versions: 1, roll_forward: 1, run_env: 1]
+  import LoopyardRunner.Tools, except: [install: 2, versions: 1, run_env: 1]
   alias LoopyardRunner.OS
   @codex "@agentclientprotocol/codex-acp"
-  @day_s 24 * 60 * 60
   # codex-acp is a JavaScript module for a current Node; an older Node on
   # the machine is left to the person, and Loopyard uses its own.
   @node_min 20
@@ -62,35 +61,47 @@ defmodule LoopyardRunner.Tools.Codex do
   end
 
   @doc """
-  Codex runs with the Node it was installed with: the machine's when it is
-  new enough, else Loopyard's own, first on the PATH. Either way the PATH
-  is the agents' own (`OS.path/0`), without the packed program's runtime
-  the bridge itself runs on.
+  Codex runs with Loopyard's own Node when it has fetched one (kept up to
+  date by `refresh/1`), else the machine's when it is new enough. Either
+  way the PATH is the agents' own (`OS.path/0`), without the packed
+  program's runtime the bridge itself runs on.
   """
   def run_env do
-    if machine_node(),
-      do: [{"PATH", OS.path()}],
-      else: [{"PATH", node_bin() <> ":" <> OS.path()}]
+    if own_node?(),
+      do: [{"PATH", node_bin() <> ":" <> OS.path()}],
+      else: [{"PATH", OS.path()}]
+  end
+
+  @doc "The newest codex-acp npm has: `{:ok, version}` or `{:error, text}`."
+  def latest do
+    with {:ok, npm} <- npm(fn _ -> :ok end), do: npm_version(npm, nil)
   end
 
   @doc """
-  Once a day at most, the newest codex-acp is installed beside the others,
-  in the background, so the next agent to start rolls forward onto it.
+  Loopyard's own Node, when it has one, moved on to the newest long-term
+  release: fetched beside the one in use (`TOOLS/node/VERSION`), which
+  agents already running keep; the two newest are kept. A machine whose
+  own Node Codex uses is left as it is.
   """
-  def roll_forward do
-    stamp = Path.join([dir(), "codex-acp", ".checked"])
-
-    fresh? =
-      case File.stat(stamp, time: :posix) do
-        {:ok, %{mtime: at}} -> System.os_time(:second) - at < @day_s
-        _ -> false
-      end
-
-    unless fresh? do
-      File.mkdir_p!(Path.dirname(stamp))
-      File.touch!(stamp)
-      Task.start(fn -> LoopyardRunner.Tools.install("codex", nil, fn _ -> :ok end) end)
+  def refresh(say) do
+    with true <- own_node?(),
+         {:ok, version} <- node_lts(),
+         false <- File.regular?(Path.join([dir(), "node", version, "bin", "node"])),
+         {:ok, _npm} <- fetch_node(version, say) do
+      prune_node()
+    else
+      {:error, _} = error -> error
+      _ -> :ok
     end
+  end
+
+  defp own_node?, do: File.regular?(Path.join(node_bin(), "node"))
+
+  defp prune_node do
+    root = Path.join(dir(), "node")
+
+    for {_v, name} <- node_dirs(root) |> Enum.drop(2),
+        do: File.rm_rf(Path.join(root, name))
 
     :ok
   end
@@ -117,17 +128,19 @@ defmodule LoopyardRunner.Tools.Codex do
     end
   end
 
-  # The machine's npm when its Node is new enough, else the one with the
-  # Node Loopyard keeps for itself (fetched once).
+  # Loopyard's own npm when it has fetched a Node, else the machine's when
+  # its Node is new enough, else a Node fetched for Loopyard's own use.
   defp npm(say) do
-    with node when is_binary(node) <- machine_node(),
+    own = Path.join(node_bin(), "npm")
+
+    with false <- own_node?(),
+         node when is_binary(node) <- machine_node(),
          npm = Path.join(Path.dirname(node), "npm"),
          true <- File.regular?(npm) do
       {:ok, npm}
     else
-      _ ->
-        own = Path.join(node_bin(), "npm")
-        if File.regular?(Path.join(node_bin(), "node")), do: {:ok, own}, else: fetch_node(say)
+      true -> {:ok, own}
+      _ -> with({:ok, version} <- node_lts(), do: fetch_node(version, say))
     end
   end
 
@@ -151,16 +164,13 @@ defmodule LoopyardRunner.Tools.Codex do
     end
   end
 
-  defp fetch_node(say) do
+  defp fetch_node(version, say) do
     with {:ok, os, arch} <- os_arch(),
-         {:ok, version} <- node_lts(),
          :ok <- room(200) do
       file = "node-#{version}-#{os}-#{arch}.tar.gz"
-      target = Path.join(dir(), "node")
+      target = Path.join([dir(), "node", version])
 
-      say.(
-        "This machine has no Node #{@node_min} or newer, which Codex needs. Fetching Node #{version} for Loopyard's own use."
-      )
+      say.("Fetching Node #{version} for Loopyard's own use.")
 
       tmp = part(target)
       script = ~s(curl -fsSL --connect-timeout 20 "$0" | tar xz -C "$1" --strip-components 1)
@@ -168,7 +178,7 @@ defmodule LoopyardRunner.Tools.Codex do
       case run("/bin/sh", ["-c", script, "#{node_dist()}/#{version}/#{file}", tmp], say) do
         0 ->
           settle(tmp, target, &File.regular?(Path.join([&1, "bin", "node"])))
-          {:ok, Path.join(node_bin(), "npm")}
+          {:ok, Path.join([target, "bin", "npm"])}
 
         _ ->
           File.rm_rf!(tmp)

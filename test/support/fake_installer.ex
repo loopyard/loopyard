@@ -44,7 +44,14 @@ defmodule Loopyard.FakeInstaller do
 
   @impl true
   def versions do
-    if File.regular?(path(dir())), do: [{"1.0.0", path(dir())}], else: []
+    root = Path.join(dir(), @program)
+
+    LoopyardRunner.Tools.newest_first(
+      for v <- LoopyardRunner.Tools.ls(root),
+          path = Path.join([root, v, @program]),
+          File.regular?(path),
+          do: {v, path}
+    )
   end
 
   @impl true
@@ -62,5 +69,5 @@ defmodule Loopyard.FakeInstaller do
   end
 
   @impl true
-  def roll_forward, do: :ok
+  def latest, do: {:ok, "1.0.0"}
 end

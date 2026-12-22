@@ -2,8 +2,14 @@ defmodule Loopyard.AgentVersions do
   @moduledoc """
   Which version of each coding agent (Claude Code, Codex) agents run.
 
-  Agents roll forward by default: Claude Code updates itself, and the
-  newest codex-acp is installed as agents start (`LoopyardRunner.Tools`).
+  Agents roll forward by default: each machine fetches the newest release
+  of every harness piece into Loopyard's own folder once a day as agents
+  start (`LoopyardRunner.Tools.roll_forward/2`). On a machine whose runner
+  keeps failed versions apart (`Loopyard.Installs.per_machine?/1`), a new
+  version that does not start is marked bad on that machine only and the
+  agent starts once more on the version before
+  (`Loopyard.Agents.Server`); the pin below is for runners from before
+  that, and for a person's own Pin.
   Every version an agent showed works on (it answered, then finished a
   turn or stayed up a while) is remembered as one that works (`worked/2`). When an agent will not come up on a newer one, Loopyard
   goes back to the newest that worked and pins it there (`roll_back/2`),

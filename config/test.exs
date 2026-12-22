@@ -44,7 +44,12 @@ config :loopyard_runner, login_system: LoopyardRunner.Login.Fake
 # own builds are scratch folders.
 config :loopyard_runner,
   tools_dir: Path.join(System.tmp_dir!(), "ly-test-tools"),
-  claude_versions_dir: Path.join(System.tmp_dir!(), "ly-test-claude-versions")
+  claude_versions_dir: Path.join(System.tmp_dir!(), "ly-test-claude-versions"),
+  # and nothing is fetched by itself: no daily look for a newer release,
+  # and Anthropic's and Node's servers out of reach.
+  roll_forward: false,
+  claude_releases: "http://127.0.0.1:9/nowhere",
+  node_dist: "http://127.0.0.1:9/nowhere"
 
 # A terminal whose page went away ends this long after, not 30 s.
 config :loopyard, terminal_away_ms: 400

@@ -376,6 +376,9 @@ defmodule Loopyard.RunnerLink do
   def handle_cast({:update, report} = m, peer) when is_map(report),
     do: take(m, peer, plain?(report))
 
+  def handle_cast({:tools, report} = m, peer) when is_map(report),
+    do: take(m, peer, plain?(report))
+
   def handle_cast({:ports, rows} = m, peer) when list(rows, 10_000),
     do: take(m, peer, port_rows?(rows))
 
@@ -504,6 +507,7 @@ defmodule Loopyard.RunnerLink do
   def deliver(machine, {:vitals, report}), do: Machines.vitals(machine, report)
   def deliver(machine, {:login, report}), do: Machines.login(machine, report)
   def deliver(machine, {:update, report}), do: Machines.update(machine, report)
+  def deliver(machine, {:tools, report}), do: Machines.tools(machine, report)
   def deliver(machine, message), do: Agents.from_runner(machine, message)
 
   @doc """

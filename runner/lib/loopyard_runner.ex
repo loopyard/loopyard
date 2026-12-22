@@ -49,18 +49,19 @@ defmodule LoopyardRunner do
   How to start an agent that speaks the Agent Client Protocol
   (`LoopyardRunner.Acp`) on this machine: `"command"`, `"args"` and `"env"`,
   to which the mothership adds its flags, `--` and the agent. `"versions"`
-  says which versions of each agent are here (`LoopyardRunner.Tools`).
+  says which versions of each agent are here, "bad" which failed to start
+  here and "checked" when the newest was last looked for
+  (`LoopyardRunner.Tools.report/0`).
   Nil when the runner was not told what program it is.
   """
   def acp do
     case Application.get_env(:loopyard_runner, :program) do
       {command, args, env} ->
-        %{
+        Map.merge(LoopyardRunner.Tools.report(), %{
           "command" => command,
           "args" => args ++ ["acp", "--home", state_dir()],
-          "env" => env,
-          "versions" => LoopyardRunner.Tools.installed()
-        }
+          "env" => env
+        })
 
       nil ->
         nil

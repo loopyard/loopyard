@@ -175,8 +175,20 @@ runner installs it with the tool's installer first, says `installing`
 over the link (the agent page shows "Installing <CLI>" and a note), holds
 queued input, and starts the agent when it is there
 (`LoopyardRunner.Proc`). The runner can operate independently of the
-server. Updates install the newest beside the others; running agents
-keep theirs, and the next start rolls forward. Only the CLI an agent
+server. Loopyard owns every piece: agents run the newest version in
+Loopyard's tools folder that has not failed on that machine, the
+PATH's only when nothing could be fetched. Once a day, as an agent
+starts, `LoopyardRunner.Tools.roll_forward/2` refreshes the piece's
+runtime (`refresh/1`, Codex's own Node) and fetches its newest release
+(`latest/0`, checksummed for Claude Code) beside the others; running
+agents keep theirs and the next start rolls forward, with the models the
+new version lists. A version that ends before it shows it works (the
+start, an exit before its first turn, a hung handshake;
+`AgentVersions.cause/2` keeps account and fetch failures out) is marked
+bad on that machine (`bad_version`), and the agent starts once more on
+the newest older version that has worked; if that fails too, the mark
+is taken back. The machine page shows the version in use, a fallback,
+and when it last looked. Only the CLI an agent
 needs is installed, only when it is missing or a person asks: no package
 managers, profile edits or other machine management.
 

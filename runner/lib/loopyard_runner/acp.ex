@@ -76,9 +76,9 @@ defmodule LoopyardRunner.Acp do
   end
 
   # A path, or an agent Loopyard installs (`LoopyardRunner.Tools`): the
-  # version asked for, else the newest here, installed first when there is
-  # none. With no version asked for it rolls forward: the newest is
-  # installed in the background once a day, for the next start.
+  # version asked for, else the newest here that has not failed, installed
+  # first when there is none. (The runner that started this rolls the
+  # tool forward, `LoopyardRunner.Proc`.)
   #
   # Which version it runs is said on stderr first ("Running codex-acp
   # 2.16.1."), so the mothership knows what it tried even when the agent
@@ -95,7 +95,6 @@ defmodule LoopyardRunner.Acp do
           LoopyardRunner.Tools.ensure(cmd, version, say)
 
         exe = LoopyardRunner.Tools.find(cmd) ->
-          LoopyardRunner.Tools.roll_forward(cmd)
           {:ok, exe}
 
         true ->

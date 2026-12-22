@@ -96,10 +96,6 @@ defmodule Loopyard.Codex do
   end
 
   @impl true
-  def current_version(facts) do
-    case Map.keys(get_in(facts, ["acp", "versions", "codex-acp"]) || %{}) do
-      [] -> nil
-      vs -> Enum.max(vs, &(LoopyardRunner.Tools.compare(&1, &2) != :lt))
-    end
-  end
+  # The newest codex-acp the machine keeps that has not failed there.
+  def current_version(facts), do: Loopyard.Installs.in_use(facts, "codex")
 end

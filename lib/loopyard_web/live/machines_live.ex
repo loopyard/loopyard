@@ -549,10 +549,32 @@ defmodule LoopyardWeb.MachinesLive do
         have: version || (tool.fact && is_binary(m.facts[tool.fact]) && :unread),
         phase: install && install.phase,
         line: install && List.last(install.lines),
-        pin: Loopyard.AgentVersions.info(name)
+        pin: Loopyard.AgentVersions.info(name),
+        fallback: fallback_line(title, version, Loopyard.Installs.bad(m.facts, name)),
+        checked: checked_line(Loopyard.Installs.checked(m.facts, name))
       }
     end
   end
+
+  # A version newer than the one in use that did not start here: said, with
+  # the one agents use instead, until a newer one comes.
+  defp fallback_line(title, using, bad) when is_binary(using) do
+    case Enum.filter(bad, &(LoopyardRunner.Tools.compare(&1, using) == :gt)) do
+      [] ->
+        nil
+
+      newer ->
+        "#{title} #{Enum.max(newer, &(LoopyardRunner.Tools.compare(&1, &2) != :lt))} failed to start; using #{using}"
+    end
+  end
+
+  defp fallback_line(_title, _using, _bad), do: nil
+
+  # When the machine last looked for a newer release by itself.
+  defp checked_line(at) when is_integer(at),
+    do: "Checked for updates " <> LoopyardWeb.UI.Words.ago(at * 1000)
+
+  defp checked_line(_), do: nil
 
   defp pinned_line(%{auto: true, pin: pin, from: from}) when is_binary(from),
     do: "#{from} did not work, so agents went back to #{pin}"
@@ -1251,6 +1273,15 @@ defmodule LoopyardWeb.MachinesLive do
               </span>
               <span :if={a.phase != :running and a.pin.pin} class={["block text-meta", quiet_class()]}>
                 {pinned_line(a.pin)}
+              </span>
+              <span :if={a.phase != :running and a.fallback} class="block text-meta">
+                {a.fallback}
+              </span>
+              <span
+                :if={a.phase != :running and !a.fallback and a.checked}
+                class={["block text-meta", quiet_class()]}
+              >
+                {a.checked}
               </span>
               <:trail>
                 <span :if={a.phase == :running} class={["text-body", quiet_class()]}>Installing…</span>

@@ -594,7 +594,7 @@ defmodule LoopyardRunner.Link do
     state
     |> send_term(
       {:hello, state.machine, Wire.version(), Procs.rows(),
-       facts(state) |> login(state) |> program(state)}
+       facts(state) |> login(state) |> program(state) |> tools()}
     )
     # The ports open now, for a mothership that has just started or that
     # missed what was said while the link was down.
@@ -609,6 +609,14 @@ defmodule LoopyardRunner.Link do
   defp act({:start, id, spec}, state), do: send_term(state, Procs.start(id, spec))
   defp act({:input, id, n, data}, state), do: gone(Proc.input(id, n, data), id, state)
   defp act({:stop, id}, state), do: gone(Proc.stop(id), id, state)
+
+  # A version of a coding agent did not start here (or, `false`, it was not
+  # the version's fault after all): passed over until a newer one comes.
+  defp act({:bad_version, program, version, bad?}, state) do
+    LoopyardRunner.Tools.mark(program, version, bad?)
+    send_term(state, {:tools, LoopyardRunner.Tools.report()})
+  end
+
   defp act({:resume, id, seq}, state), do: gone(Proc.resume(id, seq), id, state)
 
   defp act({:ack, id, seq}, state) do
@@ -987,6 +995,15 @@ defmodule LoopyardRunner.Link do
   end
 
   defp facts(state), do: state.facts
+
+  # What it has of each coding agent, read again at every hello: versions
+  # fetched, or marked bad, since the runner started.
+  defp tools(facts) do
+    case LoopyardRunner.acp() do
+      %{} = acp -> Map.put(facts, "acp", acp)
+      nil -> facts
+    end
+  end
 
   # Whether it starts at login, read from launchd at every hello, so a
   # change made on this Mac (`runner uninstall`) is true on the page the

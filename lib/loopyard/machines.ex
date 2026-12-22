@@ -587,6 +587,47 @@ defmodule Loopyard.Machines do
   def login(id, report) when is_map(report), do: learned(id, &Map.put(&1, "login", report))
 
   @doc """
+  What machine `id` has of each coding agent now, as its runner says after
+  a daily look for a newer release, an install or a version marked bad
+  (`LoopyardRunner.Tools.report/0`): "versions", "bad" and "checked" in
+  its "acp" fact, until it says hello again.
+  """
+  def tools(id, report) when is_map(report) do
+    learned(id, fn facts ->
+      case facts["acp"] do
+        %{} = acp ->
+          Map.put(facts, "acp", Map.merge(acp, Map.take(report, ~w(versions bad checked))))
+
+        _ ->
+          facts
+      end
+    end)
+  end
+
+  @doc """
+  Tell machine `id`'s runner that `version` of `program` did not start
+  there (`bad?` true), or that it was not the version's fault after all
+  (false). Its runner passes over a bad one until a newer one comes, and
+  answers with what it has (`tools/2`). What the server holds is changed
+  at once, so the next start already knows.
+  """
+  def bad_version(id, program, version, bad?) do
+    learned(id, fn facts ->
+      case facts["acp"] do
+        %{"bad" => %{} = bad} = acp ->
+          now = bad[program] || []
+          list = if bad?, do: Enum.uniq([version | now]), else: List.delete(now, version)
+          Map.put(facts, "acp", Map.put(acp, "bad", Map.put(bad, program, list)))
+
+        _ ->
+          facts
+      end
+    end)
+
+    send_to(id, {:bad_version, program, version, bad?})
+  end
+
+  @doc """
   Turn starting at login on or off for machine `id`, an owner's to do. This
   server's own machine is this server's launchd agent, changed here; any
   other is its runner's, asked over its link (`{:set_login, on}`), which

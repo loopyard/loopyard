@@ -13,7 +13,10 @@ if config_env() == :test,
   do:
     config(:loopyard_runner,
       tools_dir: Path.join(System.tmp_dir!(), "ly-test-tools"),
-      claude_versions_dir: Path.join(System.tmp_dir!(), "ly-test-claude-versions")
+      claude_versions_dir: Path.join(System.tmp_dir!(), "ly-test-claude-versions"),
+      # and nothing is fetched from Anthropic's or Node's servers.
+      claude_releases: "http://127.0.0.1:9/nowhere",
+      node_dist: "http://127.0.0.1:9/nowhere"
     )
 
 # Only os_mon's cpu_sup, for each core's use (`LoopyardRunner.OS.per_cpu/0`):
