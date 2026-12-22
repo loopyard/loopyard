@@ -54,6 +54,14 @@ defmodule Loopyard.Wire do
       relay (`"host:port"`), for the runner to fall back to when it cannot
       reach it directly; nil when it uses no relay. Said to a runner on
       another machine as it attaches, and again whenever it changes
+    * `{:link_at, addresses}` — every address this server's machine link
+      can be reached at directly now (`["host:port", ...]`, at most 16):
+      the addresses it listens at, best first. The runner keeps them beside
+      the one it joined with and dials each in turn (`LoopyardRunner.LinkAt`),
+      so it finds the server again when its address changes. Hints only:
+      what answers is held to the server's key. Said to a runner on another
+      machine as it attaches, and again whenever they change; not said
+      while there are none
     * `{:set_login, on}` — an owner turned starting at login on (`true`) or
       off on this machine's page: the runner enables or disables its
       launchd agent (`LoopyardRunner.Login`), keeps running either way,
@@ -184,7 +192,7 @@ defmodule Loopyard.Wire do
   joined machine away at once instead.
 
   The file messages were added the same way, and so were `propose`,
-  `proposed`, `relay_at`, `refused` and `removed` (a runner from before
+  `proposed`, `relay_at`, `link_at`, `refused` and `removed` (a runner from before
   it is told nothing, and is let go as before), and `set_login` and
   `login`: a runner from before them says no "login" fact, and the server
   sends it no `set_login` (its page says the setting comes with an update);
