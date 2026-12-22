@@ -1007,11 +1007,38 @@ what was typed or shown.
 
 ### Screen sharing
 
-A machine's page has Screen: an owner opens that machine's screen in the
-page (`/machines/:id/screen`), pointer and keyboard, in a browser or the
-app, phone included. It is a light integration, port forwarding of a
-sort: the machine's own screen sharing service is a named port of the
-machine, carried exactly as an agent's port is, behind Terminal's gate.
+A machine's page has Screen: an owner opens that machine's screen in
+Apple's Screen Sharing on the Mac they are sitting at, which does its own
+sign-in; Loopyard draws no login. It is a light integration, port
+forwarding of a sort: the machine's own screen sharing service is a named
+port of the machine, carried exactly as an agent's port is, behind
+Terminal's gate. Where the person is at no machine here (a phone, a
+tablet, a Mac that is not joined) the in-page viewer is the fallback
+(`/machines/:id/screen`).
+
+**In Screen Sharing** (`Loopyard.Screens.Forward`,
+`LoopyardRunner.ScreenViewer`). Screen Sharing on the person's machine
+connects to `127.0.0.1:PORT` there; that machine's runner carries the
+connection on its own link (TLS, or the socket file on the server's own
+machine) as a stream `{:service, "screen-viewer", id, %{}}`; the server
+splices it to the other machine's `"screen"` stream. Nothing in the clear
+leaves a machine, and it works through the relay because it rides the
+links that are already there. The runner decides the stream by listening
+on its loopback only (a port the system picks), opening the system's
+viewer (`LoopyardRunner.Opener`, in each profile: macOS `open vnc://…`,
+Linux `xdg-open` where there is a desktop, Windows none), taking the
+first connection within a minute and closing the listener at once. Only
+then does the server open the screen itself (`Screens.open/2`: the same
+gate again, the cap, the log, the ends), so a viewer that never connects
+never touches the other machine. The server sends only the id. Which
+machine the person is at is derived, never set (`Loopyard.Screens.at/2`):
+a request from this computer is the server's own machine; otherwise the
+one machine whose link comes from the request's address (`seen_at`, as
+the server saw the link, direct links only). Through the relay, or where
+several machines share an address, the row opens to Open on, a list of
+the machines that can show it and In this page. A phone or a tablet
+always gets the in-page viewer. The page line says what is happening:
+Opening Screen Sharing on this Mac, open, or what went wrong.
 
 **On the machine** (`LoopyardRunner.MachinePort`). A system's profile names
 the port: macOS `"screen" => {:port, 5900}`, where Screen Sharing (or

@@ -748,6 +748,8 @@ defmodule LoopyardWeb.UI do
   attr :at, :string, default: "page"
   attr :navigate, :string, default: nil, doc: "changed on a page of its own, which this opens"
   attr :window, :string, default: nil, doc: "a page this opens in a window of its own"
+  attr :click, :string, default: nil, doc: "an event this sends when pressed, done at once"
+  attr :click_at, :string, default: nil, doc: "sent with `click` as `at`"
   slot :inner_block
 
   @doc """
@@ -781,6 +783,24 @@ defmodule LoopyardWeb.UI do
       <span class="min-w-0 flex-1 truncate text-right">{@value}</span>
       <.popout_sign />
     </a>
+    """
+  end
+
+  # Something this page does at once when pressed (`click`, with `at`):
+  # nothing to change in place, no page to go to.
+  def setting(%{click: event} = assigns) when is_binary(event) do
+    ~H"""
+    <button
+      type="button"
+      phx-click={@click}
+      phx-value-at={@click_at}
+      id={"setting-#{@row}-#{@at}"}
+      class={setting_class()}
+    >
+      <span class={["flex-none", quiet_class()]}>{@label}</span>
+      <span class="min-w-0 flex-1 truncate text-right">{@value}</span>
+      <span aria-hidden="true" class={["w-3 flex-none text-center", faint_class()]}>›</span>
+    </button>
     """
   end
 

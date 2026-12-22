@@ -1,10 +1,11 @@
 defmodule Loopyard.Screens do
   @moduledoc """
   A machine's screen, for an owner: every front end opens one here, with
-  `open/2`, and nothing else opens one. Today that is the screen socket
-  (`LoopyardWeb.ScreenSocket`), which the Screen page's viewer
-  (`LoopyardWeb.ScreenLive`, noVNC) speaks; a native app could speak it
-  too.
+  `open/2`, and nothing else opens one. The usual one is the system's own
+  viewer (Apple's Screen Sharing) on the machine the person is at
+  (`Loopyard.Screens.Forward`, that machine told by `at/2`); the fallback
+  is the screen socket (`LoopyardWeb.ScreenSocket`), which the Screen
+  page's viewer (`LoopyardWeb.ScreenLive`, noVNC) speaks.
 
   The machine's side is its own screen sharing service, reached by its
   runner on its own loopback as a named machine port
@@ -137,6 +138,87 @@ defmodule Loopyard.Screens do
     end
   end
 
+  @doc """
+  Whether machine `at` can show another machine's screen in its own
+  viewer now (`LoopyardRunner.ScreenViewer`, `Loopyard.Screens.Forward`):
+  `:ok`, or `{:error, reason}`. A runner from before it says nothing,
+  which is no.
+  """
+  def viewer(at) do
+    cond do
+      not is_binary(at) or Machines.get(at) == nil -> {:error, :viewer_unknown}
+      not Machines.attached?(at) -> {:error, :viewer_offline}
+      viewer_service(at) == "available" -> :ok
+      true -> {:error, :viewer_unsupported}
+    end
+  end
+
+  defp viewer_service(at), do: (Machines.facts(at)["services"] || %{})["screen-viewer"]
+
+  @doc """
+  Which machine a person is at, for showing a screen there: told from
+  their page's request, never from a setting. `seen` is
+  `%{here: bool, relayed: bool, peer: ip | nil, kind: "phone" | "tablet"
+  | "computer"}` (`LoopyardWeb.MachinesLive` reads it at mount).
+
+    * `{:at, id}`: one machine that can show it. The server's own
+      ("local") for a request from this computer (a loopback, or one of
+      this computer's own addresses); otherwise the one machine whose link
+      comes from the request's address ("seen_at", as this side saw its
+      connection).
+    * `{:choose, ids}`: it cannot be told, through the relay or where
+      several machines share the address: the person picks.
+    * `:none`: a phone or a tablet, an address no machine links from, or
+      no machine that can show one. The in-page viewer is the way then.
+  """
+  def at(seen, machines \\ Machines.list()) do
+    viewers =
+      for %{attached: true, machine: machine, facts: facts} <- machines,
+          (facts["services"] || %{})["screen-viewer"] == "available",
+          do: {machine, facts}
+
+    peer = seen[:peer] && to_string(:inet.ntoa(plain_ip(seen[:peer])))
+
+    cond do
+      seen[:kind] in ["phone", "tablet"] or viewers == [] ->
+        :none
+
+      seen[:relayed] ->
+        {:choose, viewers |> Enum.sort_by(fn {m, _} -> {!m.local, m.name} end) |> ids()}
+
+      seen[:here] or (seen[:peer] && own_address?(plain_ip(seen[:peer]))) ->
+        case Enum.find(viewers, fn {m, _} -> m.local end) do
+          {m, _} -> {:at, m.id}
+          nil -> :none
+        end
+
+      peer ->
+        case Enum.filter(viewers, fn {_, f} -> f["seen_at"] == peer end) do
+          [{m, _}] -> {:at, m.id}
+          [] -> :none
+          several -> {:choose, several |> Enum.sort_by(fn {m, _} -> m.name end) |> ids()}
+        end
+
+      true ->
+        :none
+    end
+  end
+
+  defp ids(viewers), do: Enum.map(viewers, fn {m, _} -> m.id end)
+
+  # An IPv4 address seen through an IPv6 socket is the IPv4 one.
+  defp plain_ip({0, 0, 0, 0, 0, 0xFFFF, a, b}),
+    do: {Bitwise.bsr(a, 8), Bitwise.band(a, 255), Bitwise.bsr(b, 8), Bitwise.band(b, 255)}
+
+  defp plain_ip(ip), do: ip
+
+  defp own_address?(ip) do
+    case :inet.getifaddrs() do
+      {:ok, ifs} -> Enum.any?(ifs, fn {_, opts} -> {:addr, ip} in opts end)
+      _ -> false
+    end
+  end
+
   @doc "Bytes the viewer sends to screen `id`: only its viewer may."
   def input(id, bytes) when is_binary(bytes), do: cast(id, {:in, self(), bytes})
 
@@ -206,7 +288,37 @@ defmodule Loopyard.Screens do
   def words(:ended_there, name), do: "Screen Sharing on #{name} ended the connection."
   def words(:closed, _), do: "The screen was closed."
   def words(:timeout, name), do: "#{name} did not answer in time."
+  # The person's own machine, which shows the screen (`Screens.Forward`):
+  # `name` is that machine's.
+  def words(:viewer_unknown, _), do: "There is no such machine to open it on."
+  def words(:viewer_offline, name), do: "#{name} is not linked right now."
+  def words(:viewer_unsupported, name), do: "#{name} cannot open Screen Sharing."
+
+  def words(:viewer_needs_update, name),
+    do: "#{name} needs its update before it can open Screen Sharing."
+
+  def words(:viewer_not_opened, name), do: "Screen Sharing did not open on #{name}."
+
+  def words(:viewer_expired, name),
+    do: "Screen Sharing on #{name} did not connect within a minute."
+
+  def words(:viewer_busy, name), do: "#{name} is opening as many screens as it takes at once."
+  def words(:closed_there, name), do: "Screen Sharing on #{name} was closed."
   def words(_other, name), do: "Could not open #{name}'s screen."
+
+  @doc "Whether `reason` is about the person's own machine (`words/2` takes its name)."
+  def viewer_reason?(reason),
+    do:
+      reason in [
+        :viewer_unknown,
+        :viewer_offline,
+        :viewer_unsupported,
+        :viewer_needs_update,
+        :viewer_not_opened,
+        :viewer_expired,
+        :viewer_busy,
+        :closed_there
+      ]
 
   # --- the count, held in one place so two opens cannot both take the last ---
 

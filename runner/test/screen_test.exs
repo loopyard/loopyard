@@ -6,7 +6,7 @@ defmodule LoopyardRunner.ScreenTest do
   # do. The screen is a named machine port (`LoopyardRunner.MachinePort`).
   use ExUnit.Case, async: false
 
-  alias LoopyardRunner.{Abilities, CLI, MachinePort}
+  alias LoopyardRunner.{Abilities, CLI, MachinePort, WireMeter}
   alias Tether.Stream
 
   defmodule Mothership do
@@ -40,6 +40,8 @@ defmodule LoopyardRunner.ScreenTest do
     File.mkdir_p!(dir)
     File.chmod!(dir, 0o700)
     Application.put_env(:loopyard_runner, :system, MacLike)
+    # What another test's look at this Mac's own 5900 found is not this one's.
+    MachinePort.forget("screen")
 
     on_exit(fn ->
       MachinePort.forget("screen")
@@ -174,20 +176,22 @@ defmodule LoopyardRunner.ScreenTest do
     assert wait_for(fn -> MachinePort.open("screen") == 0 end)
   end
 
-  test "the stream is tracked on the Wire as Screen", ctx do
+  test "the stream is on the Wire as Screen, its bytes counted", ctx do
     {port, _, _} = stand_in()
     Application.put_env(:loopyard_runner, :machine_ports, %{"screen" => port})
     server = link(ctx)
     {:ok, stream} = screen(server, "s-wire")
     _ = read(stream, 12)
 
-    # Its kind is "screen", with nothing else said about it (the Wire
-    # names it "Screen"), and its bytes are counted.
+    # What the Wire reads (`Tether.streams/1`, through the meter): its
+    # kind is a service, named "screen" (the Wire says "Screen"), and the
+    # id; the bytes each way are Tether's own count.
     tracked = fn ->
-      :ets.match_object(:loopyard_wire_streams, {:_, "screen", [], :_, :_, :_, :_, :_})
+      for %{kind: "service", about: ["screen", "s-wire"]} = s <- WireMeter.streams(server) || [],
+          do: s
     end
 
-    assert wait_for(fn -> match?([{_, _, _, _, _in, out, _, _}] when out >= 12, tracked.()) end)
+    assert wait_for(fn -> match?([%{in: got}] when got >= 12, tracked.()) end)
     Stream.reset(stream, :closed)
     assert wait_for(fn -> tracked.() == [] end)
   end

@@ -310,6 +310,10 @@ defmodule LoopyardWeb.MachineWireLive do
     do: {"Port #{port}", agent_name(proc)}
 
   defp what("service", ["shell" | _]), do: {"Terminal", nil}
+
+  defp what("service", ["screen-viewer" | _]),
+    do: {"Screen Sharing", "Another machine's screen, shown here"}
+
   defp what("service", [name | _]) when is_binary(name), do: {String.capitalize(name), nil}
   defp what("shell", _about), do: {"Terminal", nil}
 

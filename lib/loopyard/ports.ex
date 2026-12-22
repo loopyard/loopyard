@@ -752,11 +752,12 @@ defmodule Loopyard.Ports do
   A stream opened on machine `machine`'s own link for `open` (an agent's
   `{:port, proc, port}`, or a named machine port's `{:service, name, id,
   %{}}`, `Loopyard.Screens`): what `Tether.Stream.open/3` says, or
-  `{:error, :disconnected}` when it is not linked.
+  `{:error, :disconnected}` when it is not linked. `timeout` is how long
+  the machine may take to decide (a viewer waits for a person).
   """
-  def stream(machine, open) do
+  def stream(machine, open, timeout \\ @open_ms) do
     case Loopyard.RunnerLink.peer(Machines.runner(machine)) do
-      peer when is_pid(peer) -> Tether.Stream.open(peer, open, @open_ms)
+      peer when is_pid(peer) -> Tether.Stream.open(peer, open, timeout)
       _ -> {:error, :disconnected}
     end
   end

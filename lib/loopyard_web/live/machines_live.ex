@@ -63,9 +63,34 @@ defmodule LoopyardWeb.MachinesLive do
        installs: %{},
        # What the command sets the new Mac up without (`--no-shell`,
        # `--no-screen`): none by default.
-       without: []
+       without: [],
+       # Where this page's request came from, for which machine Screen
+       # opens in (`Loopyard.Screens.at/2`), and that opening as it goes.
+       seen: seen(socket),
+       sharing: nil
      )
      |> load()}
+  end
+
+  # What this page's request says of where the person is: read at mount,
+  # the only time a live page can. A first, static render has none.
+  defp seen(socket) do
+    if connected?(socket) do
+      peer =
+        case get_connect_info(socket, :peer_data) do
+          %{address: address} -> address
+          _ -> nil
+        end
+
+      {_what, kind} = People.describe(Hyperkit.Shell.user_agent(socket))
+
+      %{
+        here: LoopyardWeb.Remote.here?(socket),
+        relayed: LoopyardWeb.Remote.relayed?(socket),
+        peer: peer,
+        kind: kind
+      }
+    end
   end
 
   # The address a machine joins at: the one this page was opened at, which
@@ -238,6 +263,7 @@ defmodule LoopyardWeb.MachinesLive do
              "update",
              "terminal",
              "screen",
+             "screen_share",
              "without"
            ],
       do: {:noreply, socket}
@@ -326,6 +352,39 @@ defmodule LoopyardWeb.MachinesLive do
     case Machines.set_screen(id, on == "true", socket.assigns.person) do
       :ok -> {:noreply, socket |> assign(editing: nil) |> load()}
       {:error, text} -> {:noreply, put_flash(socket, :error, text)}
+    end
+  end
+
+  # Screen, opened in the viewer of the machine the person is at (or
+  # picked from Open on): `Loopyard.Screens.Forward`. What happens next
+  # comes back as `{:screen_forward, id, said}`.
+  def handle_event("screen_share", %{"at" => at}, socket) when is_binary(at) do
+    %{id: machine, person: person, device: device} = socket.assigns
+
+    # Only where this page offered: the machine it told the person is at,
+    # or one from Open on.
+    named =
+      case screen_opens(nil, socket.assigns.seen, socket.assigns.machines) do
+        {:at, ^at, here} -> {:ok, here}
+        {:choose, list} -> if List.keymember?(list, at, 0), do: {:ok, nil}, else: :no
+        _ -> :no
+      end
+
+    case named do
+      {:ok, named} ->
+        sharing =
+          case Loopyard.Screens.Forward.start(machine, {:person, person.id, device.id}, at) do
+            {:ok, id} ->
+              %{id: id, machine: machine, at: at, named: named, said: :waiting}
+
+            {:error, why} ->
+              %{id: nil, machine: machine, at: at, named: named, said: {:refused, why}}
+          end
+
+        {:noreply, assign(socket, sharing: sharing, editing: nil)}
+
+      :no ->
+        {:noreply, socket}
     end
   end
 
@@ -439,6 +498,11 @@ defmodule LoopyardWeb.MachinesLive do
 
     {:noreply, load(socket)}
   end
+
+  def handle_info({:screen_forward, id, said}, %{assigns: %{sharing: %{id: id}}} = socket),
+    do: {:noreply, update(socket, :sharing, &%{&1 | said: said})}
+
+  def handle_info({:screen_forward, _id, _said}, socket), do: {:noreply, socket}
 
   def handle_info({:asking_ready, id, mark}, socket),
     do: {:noreply, assign(socket, asking: Asking.ready(socket.assigns.asking, id, mark))}
@@ -1062,24 +1126,115 @@ defmodule LoopyardWeb.MachinesLive do
     end
   end
 
+  @doc """
+  Where Screen opens, where a screen can be opened (`screen_words/1` has
+  a window), told from where this page's request came
+  (`Loopyard.Screens.at/2`): `{:at, id, name}`, the machine the person is
+  at, in its own viewer (Screen Sharing on a Mac); `{:choose, [{id,
+  name}]}`, Open on, when that cannot be told; or `:page`, the in-page
+  viewer, for a phone, a tablet or a computer that is no machine here.
+  """
+  def screen_opens(_m, nil, _machines), do: :page
+
+  def screen_opens(_m, seen, machines) do
+    names = Map.new(machines, &{&1.machine.id, &1.machine.name})
+
+    case Loopyard.Screens.at(seen, machines) do
+      {:at, id} -> {:at, id, here_words(Enum.find(machines, &(&1.machine.id == id)))}
+      {:choose, ids} -> {:choose, Enum.map(ids, &{&1, names[&1]})}
+      :none -> :page
+    end
+  end
+
+  # The machine the person is at, as they would say it.
+  defp here_words(%{facts: %{"os" => "unix/darwin"}}), do: "this Mac"
+  defp here_words(_m), do: "this computer"
+
+  # What Screen opened in Screen Sharing is doing now, for the machine
+  # `machine` whose page this is; nil when nothing was opened here.
+  defp sharing_words(%{machine: id, at: at, said: said} = sharing, %{id: id} = machine, machines) do
+    there = Enum.find(machines, &(&1.machine.id == at))
+
+    at_name =
+      cond do
+        sharing[:named] -> sharing.named
+        there -> there.machine.name
+        true -> "that machine"
+      end
+
+    text =
+      case said do
+        :waiting ->
+          "Opening Screen Sharing on #{at_name}."
+
+        :open ->
+          "Screen Sharing is open on #{at_name}. It asks for #{machine.name}'s own login."
+
+        {_, reason} ->
+          if Loopyard.Screens.viewer_reason?(reason),
+            do: Loopyard.Screens.words(reason, at_name),
+            else: Loopyard.Screens.words(reason, machine.name)
+      end
+
+    upcase_first(text)
+  end
+
+  defp sharing_words(_sharing, _machine, _machines), do: nil
+
+  defp upcase_first(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
+
   attr :id, :string, required: true, doc: "the machine's"
   attr :words, :map, required: true, doc: "`screen_words/1`'s"
+  attr :opens, :any, default: :page, doc: "`screen_opens/3`'s"
+  attr :said, :string, default: nil, doc: "what Screen Sharing opened from here is doing"
   attr :editing, :string, default: nil
 
   # Screen: one row, as Terminal's. Where a screen can be opened the row
-  # opens it, and the line under it has the switch; otherwise opening the
+  # opens it: in Screen Sharing on the machine the person is at, in Open
+  # on's list when that cannot be told, or else in the page. The line
+  # under it says how that goes and has the switch; otherwise opening the
   # row says why not, with the switch where there is one.
   defp screen_row(assigns) do
     ~H"""
     <div id="machine-screen" class="space-y-near pt-mid">
       <div class={box_class()}>
         <.setting
-          :if={@words.window}
+          :if={@words.window && @opens == :page}
           row="screen"
           label="Screen"
           value={@words.value}
           window={@words.window}
         />
+        <.setting
+          :if={@words.window && match?({:at, _, _}, @opens)}
+          row="screen"
+          label="Screen"
+          value={@words.value}
+          click="screen_share"
+          click_at={elem(@opens, 1)}
+        />
+        <.setting
+          :if={@words.window && match?({:choose, _}, @opens)}
+          row="screen"
+          label="Screen"
+          value={@words.value}
+          editing={@editing}
+        >
+          <p class={["text-meta", soft_class()]}>Open on</p>
+          <ul id="screen-open-on" class="pt-minor">
+            <.row
+              :for={{at, name} <- elem(@opens, 1)}
+              id={"screen-on-#{at}"}
+              phx-click="screen_share"
+              phx-value-at={at}
+            >
+              {name}
+            </.row>
+            <.row id="screen-in-page" href={@words.window} target="_blank" data-shell="window">
+              In this page
+            </.row>
+          </ul>
+        </.setting>
         <.setting
           :if={!@words.window}
           row="screen"
@@ -1099,8 +1254,13 @@ defmodule LoopyardWeb.MachinesLive do
           </.button>
         </.setting>
       </div>
-      <p :if={@words.line} id="screen-line" class={["px-mid text-meta", soft_class()]}>
-        {@words.line}
+      <p
+        :if={@words.line}
+        id="screen-line"
+        role="status"
+        class={["px-mid text-meta", soft_class()]}
+      >
+        {@said || screen_line(@words, @opens)}
         <button
           :if={@words.offer == false}
           id="screen-off"
@@ -1116,6 +1276,15 @@ defmodule LoopyardWeb.MachinesLive do
     </div>
     """
   end
+
+  # The line under an open Screen row: where it opens, and whose login.
+  defp screen_line(words, {:at, _, here}),
+    do: String.replace(words.line, ", for owners.", ", in Screen Sharing on #{here}, for owners.")
+
+  defp screen_line(words, {:choose, _}),
+    do: String.replace(words.line, ", for owners.", ", in Screen Sharing, for owners.")
+
+  defp screen_line(words, _page), do: words.line
 
   attr :id, :string, required: true, doc: "the machine's"
   attr :words, :map, required: true, doc: "`terminal_words/1`'s"
@@ -1288,7 +1457,13 @@ defmodule LoopyardWeb.MachinesLive do
       <.section :if={@m && @owner?} id="machine-get-in" label="Get in">
         <div class="max-w-2xl">
           <.terminal_row id={@m.machine.id} words={terminal_words(@m)} editing={@editing} />
-          <.screen_row id={@m.machine.id} words={screen_words(@m)} editing={@editing} />
+          <.screen_row
+            id={@m.machine.id}
+            words={screen_words(@m)}
+            opens={screen_opens(@m, @seen, @machines)}
+            said={sharing_words(@sharing, @m.machine, @machines)}
+            editing={@editing}
+          />
         </div>
       </.section>
 

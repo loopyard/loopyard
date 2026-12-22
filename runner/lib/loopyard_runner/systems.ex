@@ -7,16 +7,19 @@ defmodule LoopyardRunner.Systems do
 
     * macOS: a shell on a pty (`LoopyardRunner.Shell.Pty`), and its screen
       as a named machine port: Screen Sharing's RFB on its loopback at
-      5900 (`LoopyardRunner.MachinePort`). Its High Performance mode also
+      5900 (`LoopyardRunner.MachinePort`), and another machine's screen
+      shown in Screen Sharing (`LoopyardRunner.Opener.MacOS`). Its High Performance mode also
       needs UDP 5900 to 5902, which a stream does not carry: standard
       mode only.
     * Linux: the same shell code (forkpty and the login shell are the same
       there, and the helper builds with `-lutil`). Not run on Linux yet.
       No screen yet: a desktop there has no one VNC server to count on; a
       way would be one line naming the port its VNC server listens on.
+      Another machine's screen opens in the desktop's own `vnc://`
+      handler (`xdg-open`), where there is a desktop.
     * Windows: nothing yet. A shell there would be ConPTY. Its screen
       would be RDP, another protocol, so another service and viewer, not
-      `"screen"` (which is RFB).
+      `"screen"` or `"screen-viewer"` (which are RFB).
 
   A profile also says which builds of a coding agent fit the machine
   (`platform/0`, for `LoopyardRunner.Tools`) and what those agents need
@@ -27,10 +30,14 @@ defmodule LoopyardRunner.Systems do
   """
 
   @doc """
-  The ways this system has, by service name: a module, or `{:port, n}`
-  for a named port of the machine itself (`LoopyardRunner.MachinePort`).
+  The ways this system has, by service name: a module, `{:port, n}`
+  for a named port of the machine itself (`LoopyardRunner.MachinePort`),
+  or `{:viewer, opener}` for showing another machine's screen here
+  (`LoopyardRunner.ScreenViewer`, `LoopyardRunner.Opener`).
   """
-  @callback abilities() :: %{optional(String.t()) => module() | {:port, 1..65_535}}
+  @callback abilities() :: %{
+              optional(String.t()) => module() | {:port, 1..65_535} | {:viewer, module()}
+            }
 
   @doc """
   The system and processor as release servers name them (`{"darwin",
@@ -72,7 +79,11 @@ defmodule LoopyardRunner.Systems do
     @behaviour LoopyardRunner.Systems
     @impl true
     def abilities,
-      do: %{"shell" => LoopyardRunner.Shell.Pty, "screen" => {:port, 5900}}
+      do: %{
+        "shell" => LoopyardRunner.Shell.Pty,
+        "screen" => {:port, 5900},
+        "screen-viewer" => {:viewer, LoopyardRunner.Opener.MacOS}
+      }
 
     @impl true
     def platform do
@@ -96,7 +107,11 @@ defmodule LoopyardRunner.Systems do
     @moduledoc "Linux: the same pty shell as macOS (assumed, not yet run there)."
     @behaviour LoopyardRunner.Systems
     @impl true
-    def abilities, do: %{"shell" => LoopyardRunner.Shell.Pty}
+    def abilities,
+      do: %{
+        "shell" => LoopyardRunner.Shell.Pty,
+        "screen-viewer" => {:viewer, LoopyardRunner.Opener.Linux}
+      }
 
     @impl true
     def platform do

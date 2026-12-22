@@ -450,11 +450,30 @@ defmodule Loopyard.RunnerLink do
     # The machine sends to its runner through a process of its own, which
     # goes when the connection does: then the machine is detached. Whether
     # it carries ports is this side's word, never the runner's.
-    facts = Map.put(facts, "streams", streams?)
+    facts = facts |> Map.put("streams", streams?) |> seen_at(peer)
     Machines.attach(machine, bridge(peer.pid), facts, procs, peer.assigns.via)
     # The wire's record of this link: up from now, down when this connection ends.
     Loopyard.WireWatch.up(machine, :machine, peer.pid, peer.assigns.via)
   end
+
+  # Where a machine linked directly is, as this side saw its connection
+  # (never what it says of itself): "seen_at", the address a page's
+  # request is matched against to tell which machine a person sits at
+  # (`Loopyard.Screens.at/2`). Through the relay or the socket file it
+  # would say nothing true, so it is not kept.
+  defp seen_at(facts, %{assigns: %{via: :direct}, pid: pid}) do
+    case Tether.info(pid) do
+      {:ok, %{address: {ip, _port}}} ->
+        Map.put(facts, "seen_at", ip |> :inet.ntoa() |> to_string())
+
+      _ ->
+        Map.delete(facts, "seen_at")
+    end
+  catch
+    :exit, _ -> Map.delete(facts, "seen_at")
+  end
+
+  defp seen_at(facts, _peer), do: Map.delete(facts, "seen_at")
 
   defp unwelcome(machine, peer, wire) do
     # A runner from another version: the one this server started is

@@ -212,21 +212,29 @@ defmodule LoopyardRunner.ShellTest do
   test "a system without a shell says so and refuses one", ctx do
     server = link(ctx)
     Application.put_env(:loopyard_runner, :system, NoSystem)
-    assert Abilities.offered() == %{"shell" => "unsupported", "screen" => "unsupported"}
+    assert Abilities.offered() == %{
+             "shell" => "unsupported",
+             "screen" => "unsupported",
+             "screen-viewer" => "unsupported"
+           }
     assert {:error, {:refused, :unsupported}} = shell(server, "t6")
   end
 
-  test "Windows and unknown systems compose no abilities; macOS a shell and a screen, Linux a shell" do
+  test "Windows and unknown systems compose no abilities; macOS a shell, a screen and a viewer, Linux a shell and a viewer" do
     alias LoopyardRunner.Systems
     assert Systems.for_os({:win32, :nt}).abilities() == %{}
     assert Systems.for_os({:unix, :freebsd}).abilities() == %{}
 
     assert Systems.for_os({:unix, :darwin}).abilities() == %{
              "shell" => LoopyardRunner.Shell.Pty,
-             "screen" => {:port, 5900}
+             "screen" => {:port, 5900},
+             "screen-viewer" => {:viewer, LoopyardRunner.Opener.MacOS}
            }
 
-    assert Systems.for_os({:unix, :linux}).abilities() == %{"shell" => LoopyardRunner.Shell.Pty}
+    assert Systems.for_os({:unix, :linux}).abilities() == %{
+             "shell" => LoopyardRunner.Shell.Pty,
+             "screen-viewer" => {:viewer, LoopyardRunner.Opener.Linux}
+           }
   end
 
   test "an unknown service and a malformed size are refused", ctx do
