@@ -237,6 +237,7 @@ defmodule LoopyardWeb.MachinesLive do
              "login",
              "update",
              "terminal",
+             "screen",
              "without"
            ],
       do: {:noreply, socket}
@@ -314,6 +315,15 @@ defmodule LoopyardWeb.MachinesLive do
   # Off ends every terminal open there at once (`Loopyard.Terminals`).
   def handle_event("terminal", %{"id" => id, "on" => on}, socket) when on in ["true", "false"] do
     case Machines.set_terminal(id, on == "true", socket.assigns.person) do
+      :ok -> {:noreply, socket |> assign(editing: nil) |> load()}
+      {:error, text} -> {:noreply, put_flash(socket, :error, text)}
+    end
+  end
+
+  # Screen, turned on or off from this server's side (`Machine.screen`).
+  # Off ends every screen open there at once (`Loopyard.Screens`).
+  def handle_event("screen", %{"id" => id, "on" => on}, socket) when on in ["true", "false"] do
+    case Machines.set_screen(id, on == "true", socket.assigns.person) do
       :ok -> {:noreply, socket |> assign(editing: nil) |> load()}
       {:error, text} -> {:noreply, put_flash(socket, :error, text)}
     end
@@ -975,6 +985,138 @@ defmodule LoopyardWeb.MachinesLive do
     end
   end
 
+  @doc """
+  Screen on a machine's page, as an owner sees it (`Loopyard.Screens`):
+  the same shape as `terminal_words/1`. Where a screen can be opened the
+  row opens its page (`/machines/:id/screen`) in a window of its own; the
+  machine's own say (`--no-screen`, a system with no way) comes first and
+  has no switch; Screen Sharing off on that Mac says where it is turned
+  on, which only someone at that Mac can do.
+  """
+  def screen_words(%{machine: machine} = m) do
+    name = machine.name
+    service = if m.attached, do: Loopyard.Screens.service(machine.id)
+
+    cond do
+      service == "refused" ->
+        %{
+          value: "Set up without it",
+          window: nil,
+          line: nil,
+          offer: nil,
+          detail:
+            "#{name} was set up with --no-screen, so it refuses screen sharing whatever this " <>
+              "server says. Running its command there again without --no-screen is the way to " <>
+              "change that."
+        }
+
+      service == "unsupported" ->
+        %{
+          value: "Not on this system",
+          window: nil,
+          line: nil,
+          offer: nil,
+          detail: "#{name}'s system has no screen sharing Loopyard can open yet."
+        }
+
+      machine.screen == false ->
+        %{
+          value: "Off",
+          window: nil,
+          line: nil,
+          offer: true,
+          detail:
+            "Turned off here: nobody opens #{name}'s screen from Loopyard. Turned on, an " <>
+              "owner can, from this page."
+        }
+
+      service == nil ->
+        %{
+          value: "Not linked",
+          window: nil,
+          line: nil,
+          offer: false,
+          detail: "The screen opens here once #{name} is linked."
+        }
+
+      service == "off" ->
+        %{
+          value: "Off on that Mac",
+          window: nil,
+          line: nil,
+          offer: false,
+          detail:
+            "Screen Sharing is off on #{name}. Someone at that Mac turns it on, as an " <>
+              "administrator, in System Settings, General, Sharing. This page sees it within " <>
+              "a minute."
+        }
+
+      true ->
+        %{
+          value: "Open",
+          window: "/machines/#{machine.id}/screen",
+          line: "#{name}'s screen, for owners. #{name} asks for its own login.",
+          offer: false,
+          detail: nil
+        }
+    end
+  end
+
+  attr :id, :string, required: true, doc: "the machine's"
+  attr :words, :map, required: true, doc: "`screen_words/1`'s"
+  attr :editing, :string, default: nil
+
+  # Screen: one row, as Terminal's. Where a screen can be opened the row
+  # opens it, and the line under it has the switch; otherwise opening the
+  # row says why not, with the switch where there is one.
+  defp screen_row(assigns) do
+    ~H"""
+    <div id="machine-screen" class="space-y-near pt-mid">
+      <div class={box_class()}>
+        <.setting
+          :if={@words.window}
+          row="screen"
+          label="Screen"
+          value={@words.value}
+          window={@words.window}
+        />
+        <.setting
+          :if={!@words.window}
+          row="screen"
+          label="Screen"
+          value={@words.value}
+          editing={@editing}
+        >
+          <.note small class="pb-near">{@words.detail}</.note>
+          <.button
+            :if={@words.offer != nil}
+            id="screen-change"
+            phx-click="screen"
+            phx-value-id={@id}
+            phx-value-on={to_string(@words.offer)}
+          >
+            {if @words.offer, do: "Turn on", else: "Turn off"}
+          </.button>
+        </.setting>
+      </div>
+      <p :if={@words.line} id="screen-line" class={["px-mid text-meta", soft_class()]}>
+        {@words.line}
+        <button
+          :if={@words.offer == false}
+          id="screen-off"
+          type="button"
+          phx-click="screen"
+          phx-value-id={@id}
+          phx-value-on="false"
+          class="underline"
+        >
+          Turn off
+        </button>
+      </p>
+    </div>
+    """
+  end
+
   attr :id, :string, required: true, doc: "the machine's"
   attr :words, :map, required: true, doc: "`terminal_words/1`'s"
   attr :editing, :string, default: nil
@@ -1361,6 +1503,12 @@ defmodule LoopyardWeb.MachinesLive do
             :if={@owner?}
             id={@m.machine.id}
             words={terminal_words(@m)}
+            editing={@editing}
+          />
+          <.screen_row
+            :if={@owner?}
+            id={@m.machine.id}
+            words={screen_words(@m)}
             editing={@editing}
           />
         </.section>

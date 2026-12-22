@@ -881,13 +881,14 @@ new size is a cast on the same link, `{:resize, id, rows, cols}`. Nothing
 in either is a pty's own (no signals, no termios): bytes and a size.
 
 **On the machine** (`LoopyardRunner.Abilities`). What a machine offers is
-composed, not switched on: an ability per service (`LoopyardRunner.Shell`,
-and `LoopyardRunner.Screen`, named for screen sharing, which has no way of
-doing it yet), a module per way of doing one (`LoopyardRunner.Shell.Pty`),
-and a small profile per operating system listing the ways it has
-(`LoopyardRunner.Systems`: macOS and Linux the pty shell, Windows and any
-other none). The runner says what each service is in its facts
-("services"): `available`, `refused` (started with `--no-shell` or
+composed, not switched on: a small profile per operating system lists
+the way it has of each service (`LoopyardRunner.Systems`): a module
+(`LoopyardRunner.Shell.Pty`) or a named port of the machine itself
+(`"screen" => {:port, 5900}`, `LoopyardRunner.MachinePort`, below). macOS
+has the pty shell and the screen, Linux the pty shell, Windows and any
+other none. The runner says what each
+service is in its facts ("services"): `available`, `off` (a screen whose
+service is off there), `refused` (started with `--no-shell` or
 `--no-screen`) or `unsupported`. The server and the pages only read those
 words. A runner from before them says nothing, which counts as allowing;
 its runner refuses the stream as not understood, said as needing its
@@ -961,6 +962,79 @@ would need a way for a command line to be a signed-in owner's device
 with the terminal, the machine, who ("Pat (person …, device …)" or "this
 Mac's command line") and, at the end, how long and why. Never a byte of
 what was typed or shown.
+
+### Screen sharing
+
+A machine's page has Screen: an owner opens that machine's screen in the
+page (`/machines/:id/screen`), pointer and keyboard, in a browser or the
+app, phone included. It is a light integration, port forwarding of a
+sort: the machine's own screen sharing service is a named port of the
+machine, carried exactly as an agent's port is, behind Terminal's gate.
+
+**On the machine** (`LoopyardRunner.MachinePort`). A system's profile names
+the port: macOS `"screen" => {:port, 5900}`, where Screen Sharing (or
+Remote Management) listens while it is on in System Settings, General,
+Sharing. Another named port is one more line there. The stream
+`{:service, "screen", id, %{}}` is dialled as an agent's port is
+(`LoopyardRunner.Ports.dial/1`, loopback only) and pumped by
+`LoopyardRunner.Forward`, raw bytes both ways, metered at both ends
+(the server's session counts its side too) and shown on the Wire as
+"Screen". The server sends only the name: a stream whose params
+name anything (a port, a host) is refused as not understood. Whether it
+is on is whether something takes a connection there: asked at most once a
+minute for the "services" fact (which rides the vitals report every 10 s;
+the server changes the fact only when it differs), and again at each open,
+so turning Screen Sharing on or off shows without a restart. A stream to
+a port nothing listens on is refused `:off`, and the page hears it at once.
+Loopyard never tries to turn it on: that needs an administrator at that
+Mac, and the page says where the switch is. At most 8 are carried at once
+on a machine. Runner code only: **a bundle change, not a new program**.
+
+The bytes are RFB, whatever program speaks it: nothing on the server or
+the page is a Mac's. A Linux way would be one line naming its VNC server's
+port. Windows' screen would be RDP, another protocol, so another service
+and viewer: not designed. Only Screen Sharing's standard mode rides this:
+High Performance mode (Apple silicon at both ends, macOS 14 or later) also
+needs UDP 5900 to 5902, which a stream does not carry.
+
+**The gate is the server** (`Loopyard.Screens`), Terminal's, asked the same
+way (at open, and whenever a person, a device or a machine changes): an
+owner on a device still theirs (`Loopyard.Terminals.who/1`); the machine
+exists and its Screen switch is on (`Machine.screen`, its own); the machine
+does not say `refused` or `unsupported` (`off` is still asked: the machine
+looks again); fewer than four open on it. Turning the switch off, removing
+the machine, signing the device out or no longer being an owner ends an
+open screen at once. No grace for a viewer that goes: its connection is
+the RFB session, which cannot be taken back halfway. The stream is opened
+as a forwarded port's is (`Loopyard.Ports.stream/2`). Each open, refusal
+and end is logged with the screen, the machine, who and, at the end, how
+long and why. Never a byte.
+
+**The socket** (`LoopyardWeb.ScreenSocket`, `/screen/secure` over https,
+`/screen` over http) is the one entry, a plain WebSocket per screen:
+`GET …/websocket?machine=ID&_csrf_token=TOKEN` with the page's session
+cookie (Phoenix checks the token against the session; anything else is a
+403 before the upgrade). The server's first frame is text,
+`{"opened":"NAME"}` or `{"refused":"…"}` then a close; then binary frames
+both ways are RFB, raw; the end is `{"ended":"…"}` then a close. A text
+frame from the viewer is dropped unread. Same origin as the pages, so it
+works through the relay with nothing new there. A native app could speak
+it too.
+
+**The page** (`LoopyardWeb.ScreenLive`) is noVNC 1.7.0, vendored unmodified
+(`assets/vendor/novnc`, MPL-2.0 core, MIT pako, licence files kept) and
+bundled into `screen.js`, a module of its own fetched only by the `Screen`
+hook (noVNC awaits at its top level, which only a module can). The hook
+hands noVNC the socket less Loopyard's text frames. Fit to the window, a
+Keyboard button on a phone, Reconnect; nothing else (no clipboard, no
+files, no recording). The machine's own login is asked for in a form with
+no LiveView binding and no field names, given to noVNC, and goes only
+inside RFB: for Apple's (security type 30, Diffie-Hellman then AES) noVNC
+encrypts it before it leaves the page; for classic VNC auth the password
+never leaves the page at all. The Machines page's Screen row opens it
+(Open, Off on that Mac with where the switch is, Off here, Set up without
+it, Not on this system, Not linked), and the Ports page lists each
+machine's screen as a port of the machine, "Screen sharing", for owners.
 
 ### Not built yet
 

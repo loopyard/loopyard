@@ -5,10 +5,14 @@ defmodule LoopyardWeb.PortsLive do
   where it opens, what listens on the far side, its agent and its machine,
   a row each in the one list every set of things is drawn as
   (`LoopyardWeb.UI.Listing`). It keeps itself current.
+
+  An owner also sees each machine's own named ports there, a machine's
+  screen (`Loopyard.Screens`): "Screen sharing" on that machine, opening
+  its Screen page.
   """
   use LoopyardWeb, :live_view
 
-  alias Loopyard.{Agents, Machines, Ports}
+  alias Loopyard.{Agents, Machines, People, Ports, Screens}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -49,8 +53,22 @@ defmodule LoopyardWeb.PortsLive do
       ports: Ports.list(),
       agents: agents,
       statuses: Map.new(agents, fn {id, agent} -> {id, Agents.status(agent)} end),
-      machines: Map.new(Machines.list(), &{&1.machine.id, &1})
+      machines: Map.new(Machines.list(), &{&1.machine.id, &1}),
+      screens: screens(socket.assigns.person)
     )
+  end
+
+  # The machines whose screen an owner can open from here, and those whose
+  # Screen Sharing is off there (said, not hidden).
+  defp screens(person) do
+    if People.owner?(person) do
+      for %{machine: machine} <- Machines.list(),
+          machine.screen != false,
+          (service = Screens.service(machine.id)) in ["available", "off"],
+          do: %{machine: machine, off: service == "off"}
+    else
+      []
+    end
   end
 
   @impl true
@@ -78,7 +96,7 @@ defmodule LoopyardWeb.PortsLive do
         </:action>
       </.empty>
       <.listing
-        :if={@ports != []}
+        :if={@ports != [] or @screens != []}
         id="ports"
         lead="Port"
         cols={["Opens at", "Serving", "Agent", "Machine"]}
@@ -93,8 +111,52 @@ defmodule LoopyardWeb.PortsLive do
           person={@person.id}
           tick={@tick}
         />
+        <.screen_row :for={s <- @screens} machine={s.machine} off={s.off} />
       </.listing>
     </.shell>
+    """
+  end
+
+  attr :machine, :map, required: true
+  attr :off, :boolean, required: true
+
+  # A machine's screen, a port of the machine itself: where an agent's port
+  # opens in a browser, this opens the Screen page (in a window of its own
+  # in the app).
+  defp screen_row(assigns) do
+    ~H"""
+    <.listing_row id={"screen-#{@machine.id}"}>
+      <:mark>
+        <.line_icon name={:laptop} class={["h-6 w-6 flex-none", quiet_class()]} weight="1.5" />
+      </:mark>
+      <:title>
+        <.listing_link navigate={~p"/machines/#{@machine.id}"}>Screen sharing</.listing_link>
+      </:title>
+      <:sub>{@machine.name}'s screen</:sub>
+      <:cell label="Opens at">
+        <a
+          :if={!@off}
+          href={~p"/machines/#{@machine.id}/screen"}
+          target="_blank"
+          rel="noopener"
+          data-shell="window"
+          id={"screen-#{@machine.id}-open"}
+          class={button_class(:plain)}
+        >
+          Open
+        </a>
+        <span :if={@off} class={["block truncate", quiet_class()]}>Off on the machine</span>
+      </:cell>
+      <:cell label="Serving">
+        <span class={["block truncate", quiet_class()]}>The machine's own</span>
+      </:cell>
+      <:cell label="Agent" blank={true}></:cell>
+      <:cell label="Machine">
+        <.listing_link navigate={~p"/machines/#{@machine.id}"} block>
+          <span class="block truncate">{@machine.name}</span>
+        </.listing_link>
+      </:cell>
+    </.listing_row>
     """
   end
 

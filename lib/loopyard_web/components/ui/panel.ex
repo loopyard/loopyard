@@ -286,6 +286,124 @@ defmodule LoopyardWeb.UI.Panel do
     """
   end
 
+  attr :sign, :atom,
+    default: nil,
+    values: [nil, :page, :window, :menu],
+    doc: "what pressing it does: a page (›), a window or browser (↗), a menu here (⌄)"
+
+  attr :detail, :string, default: nil, doc: "a short quiet word at the right: a port, a count"
+  attr :mono, :boolean, default: false, doc: "the name is an address or a command"
+  attr :popover, :string, default: nil, doc: "the id of the menu it opens, under it"
+  attr :rest, :global, include: ~w(href target rel navigate)
+  slot :icon, doc: "its kind, in the icons' column"
+  slot :inner_block, required: true
+
+  @doc """
+  One thing in a list in the column: a background command, a sub-agent, a
+  dev server. A line like every other row of a group (`panel_fact`), the
+  thing's name in the body ink where a fact has its word, its kind as a
+  small sign before it, a quiet word after it, and the sign of what a press
+  does. The things of a group read as a list because they are rows of one
+  height and one inset, nothing between them.
+  """
+  def panel_item(assigns) do
+    ~H"""
+    <button
+      :if={@popover}
+      type="button"
+      popovertarget={@popover}
+      aria-haspopup="menu"
+      style={"anchor-name: --#{@popover}"}
+      class={[item_class(), hover_class()]}
+      {@rest}
+    >
+      <.item_inside icon={@icon} detail={@detail} mono={@mono} sign={:menu}>
+        {render_slot(@inner_block)}
+      </.item_inside>
+    </button>
+    <.link :if={!@popover} class={[item_class(), hover_class()]} {@rest}>
+      <.item_inside icon={@icon} detail={@detail} mono={@mono} sign={@sign}>
+        {render_slot(@inner_block)}
+      </.item_inside>
+    </.link>
+    """
+  end
+
+  defp item_class,
+    do:
+      "focus-ring col-span-3 -mx-mid flex min-h-7 min-w-0 items-center gap-near rounded-md px-mid text-left"
+
+  defp item_inside(assigns) do
+    ~H"""
+    <span
+      :if={@icon != []}
+      aria-hidden="true"
+      class={["flex w-4 flex-none justify-center", quiet_class()]}
+    >
+      {render_slot(@icon)}
+    </span>
+    <span class={["min-w-0 flex-1 truncate", @mono && "literal"]}>{render_slot(@inner_block)}</span>
+    <span :if={@detail} class={["flex-none tabular-nums", quiet_class()]}>{@detail}</span>
+    <span
+      :if={@sign}
+      aria-hidden="true"
+      class={["flex w-3.5 flex-none justify-center", faint_class()]}
+    >
+      <span :if={@sign == :page}>›</span>
+      <LoopyardWeb.UI.Display.line_icon
+        :if={@sign == :window}
+        name={:window}
+        class="h-3.5 w-3.5"
+        weight="2"
+      />
+      <LoopyardWeb.UI.Display.line_icon
+        :if={@sign == :menu}
+        name={:down}
+        class="h-3.5 w-3.5"
+        weight="2"
+      />
+    </span>
+    """
+  end
+
+  attr :rest, :global,
+    include: ~w(href target rel popovertarget popovertargetaction phx-hook data-text data-shell)
+
+  slot :icon
+  slot :inner_block, required: true
+
+  @doc """
+  One thing to do in a menu (open, copy): the same row as a choice
+  (`menu_choice`), its sign where a choice has its tick. A link when it
+  has an `href`, else a button.
+  """
+  def menu_item(assigns) do
+    link? = assigns.rest[:href] != nil
+
+    assigns =
+      assign(assigns,
+        tag: if(link?, do: "a", else: "button"),
+        rest: if(link?, do: assigns.rest, else: Map.put(assigns.rest, :type, "button"))
+      )
+
+    ~H"""
+    <.dynamic_tag
+      tag_name={@tag}
+      role="menuitem"
+      class={[
+        "focus-ring flex min-h-11 w-full items-center gap-minor rounded-md py-minor pl-minor pr-mid text-left text-body md:min-h-9",
+        "[@media(hover:hover)]:hover:bg-black/5 active:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10 dark:active:bg-white/15"
+      ]}
+      {@rest}
+    >
+      <span class={["flex w-5 flex-none justify-center", quiet_class()]} aria-hidden="true">
+        {render_slot(@icon)}
+      </span>
+      <span class="min-w-0 flex-1 truncate">{render_slot(@inner_block)}</span>
+    </.dynamic_tag>
+    """
+  end
+
   attr :id, :string,
     required: true,
     doc: "its opener says `popovertarget` with it, and is anchored as `--<id>`"

@@ -34,6 +34,16 @@ defmodule LoopyardWeb.Endpoint do
       longpoll: [connect_info: info]
   end
 
+  # A machine's screen (`LoopyardWeb.ScreenSocket`): one WebSocket per
+  # screen, raw bytes in binary frames, signed in by the same session
+  # cookie and CSRF token. No long-poll: its viewer is a native app's
+  # bridge, never a page falling back.
+  for {path, scheme} <- [{"/screen/secure", :https}, {"/screen", :http}] do
+    socket path, LoopyardWeb.ScreenSocket,
+      websocket: [connect_info: [session: {LoopyardWeb.Session, :options, [scheme]}]],
+      longpoll: false
+  end
+
   # Every answer says it is a Loopyard's. The app asks an address before it
   # opens it, and opens only one that says so (or presents the key the app
   # keeps for it): another site typed by mistake is never shown in the app,

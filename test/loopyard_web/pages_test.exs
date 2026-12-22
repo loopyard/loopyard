@@ -825,17 +825,29 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, page, _html} = live(conn, "/agents/#{agent.id}")
     render_click(element(page, "#view-machine"))
 
+    # One row by its name, opening a menu of its ways in: here, in a
+    # browser of the person's own, or a link to copy.
     assert has_element?(
              page,
-             ~s|#side-ports a[href^="https://www.example.com:#{listen}/.loopyard/open?ticket="]|,
+             ~s|#side-ports button[popovertarget="side-port-#{listen}-pop"]|,
              "Rails app"
            )
 
     assert has_element?(
              page,
-             ~s|#side-ports a[data-shell="external"][href*=":#{listen}/.loopyard/open?ticket="]|,
+             ~s|#side-port-#{listen}-pop a[href^="https://www.example.com:#{listen}/.loopyard/open?ticket="]|,
+             "Open"
+           )
+
+    assert has_element?(
+             page,
+             ~s|#side-port-#{listen}-pop a[data-shell="external"][href*=":#{listen}/.loopyard/open?ticket="]|,
              "Open in browser"
            )
+
+    assert has_element?(page, ~s|#side-port-#{listen}-pop [phx-hook="Copy"]|, "Copy link")
+    # A list in the column, not a grey box of buttons and sentences.
+    refute render(element(page, "#side-ports")) =~ LoopyardWeb.UI.Look.box_class()
 
     # It goes when its agent's process does.
     :ok = Agents.stop(agent.id)
@@ -1539,7 +1551,9 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, ~s(#view-agent[aria-pressed="true"]))
     assert has_element?(view, ~s(#view-inference[aria-pressed="false"]))
     assert has_element?(view, "#agent-view #agent-restart")
-    assert has_element?(view, ~s(#agent-view #rename-side select[name="group"]))
+    # The group is a row with a menu; the name is changed in the head.
+    assert has_element?(view, "#agent-view #agent-group")
+    assert has_element?(view, "#side-group-pop")
     refute has_element?(view, "#agent-view #setting-account-panel")
     # The Machine view is headed by the machine, with what this agent has there.
     render_click(element(view, "#view-machine"))
@@ -1550,6 +1564,22 @@ defmodule LoopyardWeb.PagesTest do
     # The models as a list of rows, each chosen in place.
     assert has_element?(side, "#side-models [role=menuitemradio]")
     refute has_element?(side, "#agent-view")
+  end
+
+  # Both side columns speak one language, in the app's panes and in a
+  # browser alike: a head with a mark, groups headed in the label voice,
+  # rows that open where things change. No native select, no grey box, no
+  # heading in a size of its own (ui-build, "Side columns").
+  test "every view of the right column is built from the shared side parts",
+       %{conn: conn} = ctx do
+    agent = agent(ctx)
+
+    for view <- ~w(inference machine agent) do
+      {:ok, _side, html} = live(conn, ~p"/agents/#{agent.id}/side?view=#{view}")
+      refute html =~ "<select", "#{view}: a native select in a column"
+      refute html =~ LoopyardWeb.UI.Look.box_class(), "#{view}: a grey box in a column"
+      refute html =~ ~r/<h[1-6][^>]*class="[^"]*\btext-(lead|title)\b/, "#{view}: a big heading"
+    end
   end
 
   test "where the app draws the columns as panes, the page's copies stay empty",
@@ -2715,6 +2745,8 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(view, ~s|#items a[href="#{path}"][data-shell="window"]|)
     refute has_element?(view, ~s|a[data-going] [aria-hidden]|, "›")
+    # Under a heading in the column's label voice, rows like any group's.
+    assert has_element?(view, "[data-going-group] h2", "Background commands")
     # Its title is the agent switcher too, as the agent's name is.
     refute has_element?(task, "a#switch")
     # Nothing is folded: there is no choice to make.

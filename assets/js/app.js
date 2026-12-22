@@ -993,6 +993,27 @@ Hooks.Terminal = {
   destroyed() { this.view?.destroy() }
 }
 
+// A MACHINE'S SCREEN (LoopyardWeb.ScreenLive). noVNC is its own module
+// (`data-src`, screen.js), fetched by the one page that shows a screen, so
+// it adds nothing to every other page. Nothing it carries passes through
+// this hook or LiveView: it opens its own socket.
+Hooks.Screen = {
+  mounted() {
+    const go = () => { if (this.el.isConnected) this.view = window.LoopyardScreen.mount(this.el) }
+    if (window.LoopyardScreen) return go()
+    // A module's load event comes before its top-level await is done:
+    // screen.js says when it is ready.
+    window.addEventListener("loopyard:screen", go, {once: true})
+    if (document.querySelector("script[data-screen-js]")) return
+    const script = document.createElement("script")
+    script.type = "module"
+    script.dataset.screenJs = ""
+    script.src = this.el.dataset.src
+    document.head.appendChild(script)
+  },
+  destroyed() { this.view?.destroy() }
+}
+
 // SHARE A LINK. The system's share sheet with the page's address (Messages,
 // Mail, AirDrop, Copy); where there is none, the address is copied.
 Hooks.ShareLink = {

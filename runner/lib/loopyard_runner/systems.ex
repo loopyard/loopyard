@@ -5,12 +5,18 @@ defmodule LoopyardRunner.Systems do
   runner's abilities ask which system this is; everything above it asks
   the profile.
 
-    * macOS: a shell on a pty (`LoopyardRunner.Shell.Pty`).
-    * Linux: the same code (forkpty and the login shell are the same
+    * macOS: a shell on a pty (`LoopyardRunner.Shell.Pty`), and its screen
+      as a named machine port: Screen Sharing's RFB on its loopback at
+      5900 (`LoopyardRunner.MachinePort`). Its High Performance mode also
+      needs UDP 5900 to 5902, which a stream does not carry: standard
+      mode only.
+    * Linux: the same shell code (forkpty and the login shell are the same
       there, and the helper builds with `-lutil`). Not run on Linux yet.
-    * Windows: nothing yet. A shell there would be ConPTY, and a screen
-      RDP, behind the same abilities: the stream carries bytes and a size,
-      nothing of a pty's own.
+      No screen yet: a desktop there has no one VNC server to count on; a
+      way would be one line naming the port its VNC server listens on.
+    * Windows: nothing yet. A shell there would be ConPTY. Its screen
+      would be RDP, another protocol, so another service and viewer, not
+      `"screen"` (which is RFB).
 
   A profile also says which builds of a coding agent fit the machine
   (`platform/0`, for `LoopyardRunner.Tools`) and what those agents need
@@ -20,7 +26,11 @@ defmodule LoopyardRunner.Systems do
   `:loopyard_runner, :system` names another profile, for tests.
   """
 
-  @callback abilities() :: %{optional(String.t()) => module()}
+  @doc """
+  The ways this system has, by service name: a module, or `{:port, n}`
+  for a named port of the machine itself (`LoopyardRunner.MachinePort`).
+  """
+  @callback abilities() :: %{optional(String.t()) => module() | {:port, 1..65_535}}
 
   @doc """
   The system and processor as release servers name them (`{"darwin",
@@ -53,14 +63,16 @@ defmodule LoopyardRunner.Systems do
 
   defmodule MacOS do
     @moduledoc """
-    macOS: a login shell on a pty. Agents for the Mac's own processor
+    macOS: a login shell on a pty, and the screen through Screen Sharing
+    (when someone at the Mac turned it on). Agents for the Mac's own processor
     (a runner under Rosetta still fetches Apple silicon builds on Apple
     silicon), and they need the command line tools (git, and the
     compilers a project builds with).
     """
     @behaviour LoopyardRunner.Systems
     @impl true
-    def abilities, do: %{"shell" => LoopyardRunner.Shell.Pty}
+    def abilities,
+      do: %{"shell" => LoopyardRunner.Shell.Pty, "screen" => {:port, 5900}}
 
     @impl true
     def platform do
