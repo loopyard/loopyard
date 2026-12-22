@@ -2253,13 +2253,28 @@ defmodule LoopyardWeb.AgentLive do
         spent={@spent}
         live={@status.phase == :working}
       />
+      <%!-- Sub-agents are the model's work; background commands are
+      processes on the machine, with its dev servers. --%>
       <.running_now
         :if={@at != "panel" and @view in ~w(both inference)}
-        at={@at}
+        kinds={if @view == "both", do: ~w(agents commands)a, else: [:agents]}
         id={@id}
         going={@going}
-        ports={@ports}
         links={@links}
+        origin={@origin}
+      />
+      <.running_now
+        :if={@at != "panel" and @view == "machine"}
+        kinds={[:commands]}
+        id={@id}
+        going={@going}
+        links={@links}
+        origin={@origin}
+      />
+      <.dev_servers
+        :if={@at != "panel" and @view in ~w(both machine)}
+        at={@at}
+        ports={@ports}
         origin={@origin}
         person={@person}
         tick={@tick}
@@ -2287,7 +2302,7 @@ defmodule LoopyardWeb.AgentLive do
         navigate={@account && ~p"/agents/#{@id}/account"}
         shell="sheet"
         title="Every account, and moving this agent"
-        class="pt-major"
+        class="pt-apart"
       >
         <:popover :if={@account}>
           <.account_choices
@@ -2382,7 +2397,8 @@ defmodule LoopyardWeb.AgentLive do
       <%!-- The column's Agent view: the same groups and rows as its other
       views, every setting a row that opens where it is changed. --%>
       <.agent_view
-        :if={@at != "panel" and @view == "inference"}
+        :if={@at != "panel" and @view in ~w(inference machine)}
+        part={@view}
         id={@id}
         at={@at}
         agent={@agent}
@@ -2601,7 +2617,12 @@ defmodule LoopyardWeb.AgentLive do
 
     {newest, older} =
       for({name, value} <- model_choices(assigns.models, shown),
-        do: %{title: name, value: value, limit: model_out(assigns.agent, name)}
+        do: %{
+          title: name,
+          value: value,
+          limit: model_out(assigns.agent, name),
+          line: model_line(assigns.models, value)
+        }
       )
       |> LoopyardWeb.Models.newest_first(shown)
 
@@ -2617,8 +2638,8 @@ defmodule LoopyardWeb.AgentLive do
       )
 
     ~H"""
-    <.panel_popover id={@model_pop} role="menu">
-      <.menu_group label="Model">
+    <.panel_popover id={@model_pop} role="menu" aria-label="Model">
+      <.menu_group>
         <.model_choice :for={c <- @newest} choice={c} model={@model} token={@token} pop={@model_pop} />
         <.menu_choice
           :if={@older != []}
@@ -2632,7 +2653,7 @@ defmodule LoopyardWeb.AgentLive do
         </.menu_choice>
       </.menu_group>
       <div :if={@older != []} id={@model_pop <> "-older"} class="hidden">
-        <.menu_group label="Older">
+        <.menu_group label="Older models">
           <.model_choice :for={c <- @older} choice={c} model={@model} token={@token} pop={@model_pop} />
         </.menu_group>
       </div>
@@ -2646,6 +2667,7 @@ defmodule LoopyardWeb.AgentLive do
           popovertarget={@effort_pop}
           popovertargetaction="hide"
         >
+          <:icon><.effort_level levels={@agent.inference.efforts} value={effort} /></:icon>
           {effort_name(effort)}
         </.menu_choice>
       </.menu_group>
@@ -2663,7 +2685,7 @@ defmodule LoopyardWeb.AgentLive do
     <.menu_choice
       on={@choice.value == @model}
       disabled={@choice.value != @model and !!@choice.limit}
-      sub={@choice.limit}
+      sub={@choice.limit || @choice[:line]}
       phx-click={JS.push("model", value: %{generation: @token, model: @choice.value})}
       popovertarget={@pop}
       popovertargetaction="hide"
@@ -2673,23 +2695,19 @@ defmodule LoopyardWeb.AgentLive do
     """
   end
 
-  attr :at, :string, required: true
   attr :id, :string, required: true
   attr :going, :list, required: true
-  attr :ports, :list, required: true
   attr :links, :any, required: true
   attr :origin, :string, required: true
-  attr :person, :any, default: nil
-  attr :tick, :any, default: nil
+  attr :kinds, :list, default: [:agents, :commands], doc: "`:agents`, `:commands`: which to show"
 
   # What the agent has going right now, under its day: its sub-agents and
-  # background commands, each kind a group of its own, then the dev servers
-  # it serves. They are the agent's, not the machine's, so they are in its
-  # view; each row one height (`panel_item`), as every other group's.
+  # background commands, each kind a group of its own; each row one height
+  # (`panel_item`), as every other group's.
   defp running_now(assigns) do
     ~H"""
       <.panel_group
-        :for={{label, tasks} <- going_groups(@going)}
+        :for={{label, tasks} <- going_groups(@going, @kinds)}
         label={label}
         identity={to_string(length(tasks))}
         data-going-group
@@ -2702,6 +2720,19 @@ defmodule LoopyardWeb.AgentLive do
           origin={@origin}
         />
       </.panel_group>
+    """
+  end
+
+  attr :at, :string, required: true
+  attr :ports, :list, required: true
+  attr :origin, :string, required: true
+  attr :person, :any, default: nil
+  attr :tick, :any, default: nil
+
+  # The dev servers in the agent's folder. They are the machine's to serve,
+  # not the model's, so they are in the machine view, under its name.
+  defp dev_servers(assigns) do
+    ~H"""
       <.panel_group
         :if={@ports != []}
         id={@at <> "-ports"}
@@ -2820,11 +2851,12 @@ defmodule LoopyardWeb.AgentLive do
     end)
   end
 
-  defp going_groups(going) do
+  defp going_groups(going, kinds) do
     {agents, commands} = Enum.split_with(going, & &1.agent)
 
-    [{"Sub-agents", agents}, {"Background commands", commands}]
-    |> Enum.reject(fn {_label, tasks} -> tasks == [] end)
+    [{:agents, "Sub-agents", agents}, {:commands, "Background commands", commands}]
+    |> Enum.filter(fn {kind, _label, tasks} -> kind in kinds and tasks != [] end)
+    |> Enum.map(fn {_kind, label, tasks} -> {label, tasks} end)
   end
 
   attr :task, :map, required: true
@@ -2955,10 +2987,13 @@ defmodule LoopyardWeb.AgentLive do
   attr :naming_group, :boolean, default: false
   attr :open, :boolean, default: false
   attr :watch_url, :string, default: nil
+  attr :part, :string, required: true, doc: "`inference` or `machine`: which view of the column"
 
-  # The right column's Agent view, in the column's own parts (a group's
-  # label, rows of word | value): its process, its name, how the
-  # conversation shows, who may watch, and archiving it last.
+  # The agent's own rows, in the column's own parts (a group's label, rows
+  # of word | value). The model view is all about the model: how the
+  # conversation shows and what it may change. Everything else goes with
+  # the machine: its process, its group, who may watch, and archiving it
+  # last.
   defp agent_view(assigns) do
     assigns =
       assign(assigns,
@@ -2970,8 +3005,8 @@ defmodule LoopyardWeb.AgentLive do
       )
 
     ~H"""
-    <div id="agent-view">
-      <.panel_group id="agent-process" label="Process" class="!pt-major">
+    <div id={"agent-view-" <> @part}>
+      <.panel_group :if={@part == "machine"} id="agent-process" label="Process" class="!pt-apart">
         <.panel_fact :if={@harness && elem(@harness, 0)} label="Runs">
           {elem(@harness, 0)}
         </.panel_fact>
@@ -3013,8 +3048,9 @@ defmodule LoopyardWeb.AgentLive do
       </.panel_group>
 
       <%!-- Its name is changed in the column's head; here, the group it
-      sits under in the sidebar, a row like every other, picked from a menu. --%>
-      <.panel_group id="agent-name" label="Agent">
+      sits under in the sidebar, a row like every other, picked from a menu,
+      then who may watch it; archiving it is last, under them. --%>
+      <.panel_group :if={@part == "machine"} id="agent-name" label="Agent">
         <form
           :if={@naming_group}
           id="group-new-form"
@@ -3037,90 +3073,6 @@ defmodule LoopyardWeb.AgentLive do
         <.panel_fact :if={!@naming_group} id="agent-group" label="Group" popover="side-group-pop">
           {@agent.group || "No group"}
         </.panel_fact>
-      </.panel_group>
-      <.panel_popover id="side-group-pop" role="menu">
-        <.menu_group label="Group in the sidebar">
-          <.menu_choice
-            on={!@agent.group}
-            phx-click={JS.push("rename", value: %{"group" => ""})}
-            popovertarget="side-group-pop"
-            popovertargetaction="hide"
-          >
-            No group
-          </.menu_choice>
-          <.menu_choice
-            :for={group <- @groups}
-            on={group == @agent.group}
-            phx-click={JS.push("rename", value: %{"group" => group})}
-            popovertarget="side-group-pop"
-            popovertargetaction="hide"
-          >
-            {group}
-          </.menu_choice>
-          <.menu_choice
-            phx-click={JS.push("rename", value: %{"group" => new_group()})}
-            popovertarget="side-group-pop"
-            popovertargetaction="hide"
-          >
-            New group…
-          </.menu_choice>
-        </.menu_group>
-      </.panel_popover>
-
-      <.panel_group id="agent-conversation" label="Conversation">
-        <.panel_fact label="Steps" popover="side-steps-pop">
-          {if @open, do: "Every step", else: "Summarised"}
-        </.panel_fact>
-        <.panel_fact label="Changes" popover="side-approve-pop">
-          {if @agent.auto_approve == true, do: "Routine ones made", else: "Ask me"}
-        </.panel_fact>
-      </.panel_group>
-      <.panel_popover id="side-steps-pop" role="menu">
-        <.menu_group label="Steps">
-          <.menu_choice
-            on={!@open}
-            sub="A run of steps is one line; open it to see each"
-            phx-click={JS.push("open_tools", value: %{"open" => "false"})}
-            popovertarget="side-steps-pop"
-            popovertargetaction="hide"
-          >
-            Summarised
-          </.menu_choice>
-          <.menu_choice
-            on={@open}
-            sub="Each command and edit, with what it gave back"
-            phx-click={JS.push("open_tools", value: %{"open" => "true"})}
-            popovertarget="side-steps-pop"
-            popovertargetaction="hide"
-          >
-            Every step
-          </.menu_choice>
-        </.menu_group>
-      </.panel_popover>
-      <.panel_popover id="side-approve-pop" role="menu">
-        <.menu_group label="Changes it asks for">
-          <.menu_choice
-            on={@agent.auto_approve != true}
-            sub="Each request waits for you"
-            phx-click={JS.push("auto_approve", value: %{"auto" => "false"})}
-            popovertarget="side-approve-pop"
-            popovertargetaction="hide"
-          >
-            Ask me
-          </.menu_choice>
-          <.menu_choice
-            on={@agent.auto_approve == true}
-            sub="Routine ones are made; other actions still ask"
-            phx-click={JS.push("auto_approve", value: %{"auto" => "true"})}
-            popovertarget="side-approve-pop"
-            popovertargetaction="hide"
-          >
-            Make routine ones
-          </.menu_choice>
-        </.menu_group>
-      </.panel_popover>
-
-      <.panel_group id="agent-sharing" label="Sharing">
         <.panel_stat
           label="Watching"
           figure={
@@ -3162,8 +3114,94 @@ defmodule LoopyardWeb.AgentLive do
           <.button phx-click="watch_link" small>Make a watch link</.button>
         </div>
       </.panel_group>
+      <.panel_popover :if={@part == "machine"} id="side-group-pop" role="menu">
+        <.menu_group label="Group in the sidebar">
+          <.menu_choice
+            on={!@agent.group}
+            phx-click={JS.push("rename", value: %{"group" => ""})}
+            popovertarget="side-group-pop"
+            popovertargetaction="hide"
+          >
+            No group
+          </.menu_choice>
+          <.menu_choice
+            :for={group <- @groups}
+            on={group == @agent.group}
+            phx-click={JS.push("rename", value: %{"group" => group})}
+            popovertarget="side-group-pop"
+            popovertargetaction="hide"
+          >
+            {group}
+          </.menu_choice>
+          <.menu_choice
+            phx-click={JS.push("rename", value: %{"group" => new_group()})}
+            popovertarget="side-group-pop"
+            popovertargetaction="hide"
+          >
+            New group…
+          </.menu_choice>
+        </.menu_group>
+      </.panel_popover>
 
-      <.ruled class="mx-mid mt-major">
+      <.panel_group
+        :if={@part == "inference"}
+        id="agent-conversation"
+        label="Conversation"
+        class="!pt-apart"
+      >
+        <.panel_fact label="Steps" popover="side-steps-pop">
+          {if @open, do: "Every step", else: "Summarised"}
+        </.panel_fact>
+        <.panel_fact label="Changes" popover="side-approve-pop">
+          {if @agent.auto_approve == true, do: "Routine ones made", else: "Ask me"}
+        </.panel_fact>
+      </.panel_group>
+      <.panel_popover :if={@part == "inference"} id="side-steps-pop" role="menu">
+        <.menu_group label="Steps">
+          <.menu_choice
+            on={!@open}
+            sub="A run of steps is one line; open it to see each"
+            phx-click={JS.push("open_tools", value: %{"open" => "false"})}
+            popovertarget="side-steps-pop"
+            popovertargetaction="hide"
+          >
+            Summarised
+          </.menu_choice>
+          <.menu_choice
+            on={@open}
+            sub="Each command and edit, with what it gave back"
+            phx-click={JS.push("open_tools", value: %{"open" => "true"})}
+            popovertarget="side-steps-pop"
+            popovertargetaction="hide"
+          >
+            Every step
+          </.menu_choice>
+        </.menu_group>
+      </.panel_popover>
+      <.panel_popover :if={@part == "inference"} id="side-approve-pop" role="menu">
+        <.menu_group label="Changes it asks for">
+          <.menu_choice
+            on={@agent.auto_approve != true}
+            sub="Each request waits for you"
+            phx-click={JS.push("auto_approve", value: %{"auto" => "false"})}
+            popovertarget="side-approve-pop"
+            popovertargetaction="hide"
+          >
+            Ask me
+          </.menu_choice>
+          <.menu_choice
+            on={@agent.auto_approve == true}
+            sub="Routine ones are made; other actions still ask"
+            phx-click={JS.push("auto_approve", value: %{"auto" => "true"})}
+            popovertarget="side-approve-pop"
+            popovertargetaction="hide"
+          >
+            Make routine ones
+          </.menu_choice>
+        </.menu_group>
+      </.panel_popover>
+
+      <.ruled :if={@part == "machine"} class="mx-mid mt-major">
         <.button
           id={"archive-" <> @at}
           kind={:danger}

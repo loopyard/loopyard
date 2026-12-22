@@ -53,6 +53,17 @@ defmodule LoopyardWeb.Models do
   def available(view),
     do: Loopyard.Inference.Session.available_models(view.session.provider, view.models)
 
+  @doc """
+  What a model is for, in a line under its name ("Most capable, for
+  complex work"), as its provider describes it; nil when it does not.
+  """
+  def model_line(models, value) do
+    case Enum.find(models, &(&1.value == value)) do
+      nil -> nil
+      model -> Loopyard.Inference.Catalog.line(model)
+    end
+  end
+
   def model_choices(models, current) do
     listed =
       for m <- models, m.value != "default", do: {Loopyard.Inference.Catalog.title(m), m.value}
