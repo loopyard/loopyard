@@ -741,7 +741,7 @@ defmodule LoopyardWeb.Chat do
     <div class="rounded-xl bg-brand-moss/10 p-mid dark:bg-brand-moss-bright/10" data-moved>
       <p class={["placard", tone_class(:good)]}>Moved to another account</p>
       <p
-        class="flex flex-wrap items-center gap-x-near gap-y-minor pt-near text-lead font-semibold"
+        class="flex flex-wrap items-center gap-x-near gap-y-minor pt-minor text-title font-semibold"
         aria-label={"Moved from #{@was.name} to #{@now.name}."}
       >
         <span class={["flex min-w-0 items-center gap-near font-normal", quiet_class()]}>
@@ -758,10 +758,7 @@ defmodule LoopyardWeb.Chat do
           <span class="truncate">{@now.name}</span>
         </span>
       </p>
-      <p
-        :if={@item.detail}
-        class={["whitespace-pre-wrap break-words pt-near text-meta", quiet_class()]}
-      >
+      <p :if={@item.detail} class={["break-words pt-near text-meta", quiet_class()]}>
         {@item.detail}
       </p>
     </div>
