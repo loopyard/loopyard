@@ -727,6 +727,47 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
+  # Moved to another account: the wait card's own frame, settled (moss, not
+  # amber), with the move drawn as one account to the other, so the card a
+  # limit raised and the card that answered it read as one story.
+  def item(%{item: %{kind: :note, from: _, to: to}} = assigns) when is_binary(to) do
+    assigns =
+      assign(assigns,
+        was: account_of(assigns.accounts, assigns.item.from),
+        now: account_of(assigns.accounts, to)
+      )
+
+    ~H"""
+    <div class="rounded-xl bg-brand-moss/10 p-mid dark:bg-brand-moss-bright/10" data-moved>
+      <p class={["placard", tone_class(:good)]}>Moved to another account</p>
+      <p
+        class="flex flex-wrap items-center gap-x-near gap-y-minor pt-near text-lead font-semibold"
+        aria-label={"Moved from #{@was.name} to #{@now.name}."}
+      >
+        <span class={["flex min-w-0 items-center gap-near font-normal", quiet_class()]}>
+          <LoopyardWeb.UI.Home.provider_mark icon={@was.icon} />
+          <span class="truncate">{@was.name}</span>
+        </span>
+        <LoopyardWeb.UI.Display.line_icon
+          name={:arrow_right}
+          class={["size-5", tone_class(:good)]}
+          weight="2.2"
+        />
+        <span class="flex min-w-0 items-center gap-near">
+          <LoopyardWeb.UI.Home.provider_mark icon={@now.icon} />
+          <span class="truncate">{@now.name}</span>
+        </span>
+      </p>
+      <p
+        :if={@item.detail}
+        class={["whitespace-pre-wrap break-words pt-near text-meta", quiet_class()]}
+      >
+        {@item.detail}
+      </p>
+    </div>
+    """
+  end
+
   def item(%{item: %{kind: :note}} = assigns) do
     ~H"""
     <div class={["text-meta", note_tone(@item.tone)]}>
@@ -1171,9 +1212,6 @@ defmodule LoopyardWeb.Chat do
   defp note_text(%{account: id}, accounts) when is_binary(id),
     do: "Started on #{name(accounts, id)}."
 
-  defp note_text(%{from: from, to: to}, accounts) when is_binary(to),
-    do: "Moved from #{name(accounts, from)} to #{name(accounts, to)}."
-
   defp note_text(%{refused: wanted, still: now, why: why}, _accounts),
     do:
       "Couldn't switch to #{model_name(wanted)}: #{why}. " <>
@@ -1228,6 +1266,17 @@ defmodule LoopyardWeb.Chat do
 
   defp name(accounts, id),
     do: Enum.find_value(accounts, "an account that was removed", &(&1.id == id && &1.name))
+
+  # An account as the move card draws it: its name and its provider's mark.
+  defp account_of(accounts, id) do
+    case Enum.find(accounts || [], &(&1.id == id)) do
+      nil ->
+        %{name: "An account that was removed", icon: nil}
+
+      account ->
+        %{name: account.name, icon: Loopyard.Inference.Providers.for_account(account)[:icon]}
+    end
+  end
 
   @doc """
   Who wrote a message or made a decision, by the person's id kept with it:

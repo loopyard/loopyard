@@ -1855,7 +1855,11 @@ defmodule LoopyardWeb.PagesTest do
     |> render_click()
 
     shows(view, "Moved from #{ctx.a.name} to #{ctx.b.name}.")
+    # One card, in the wait card's frame: the account it left, then the one
+    # it went to; the start on the new account is the move's own, unsaid.
+    assert has_element?(view, "[data-moved] .placard", "Moved to another account")
     shows(view, "token sk-ant-tok-b-")
+    refute render(view) =~ "Started on #{ctx.b.name}."
     assert Agents.get(agent.id).account_id == ctx.b.id
 
     eventually(fn ->
