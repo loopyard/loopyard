@@ -762,6 +762,9 @@ defmodule LoopyardRunner.Link do
   # machine's key and stop.
   defp act({:removed, server}, state) do
     Logger.warning("runner: #{server} removed this Mac.")
+    # Its shells end with it; its agents' processes end as the program
+    # stops (`LoopyardRunner.Program.gone/2`).
+    LoopyardRunner.Shell.end_all()
     if gone = state.gone, do: Task.start(fn -> gone.(server) end)
     state |> stop() |> Map.merge(%{removed: true, on: nil, trial: nil})
   end
@@ -864,10 +867,12 @@ defmodule LoopyardRunner.Link do
     |> send_term({:update, %{"state" => "taking", "build" => build, "done" => 0, "size" => size}})
   end
 
-  # A staged build is tried once no process runs here, or at once after
+  # A staged build is tried at once when every process here is held by a
+  # keeper (so runs on through the stop) and none waits on an answer
+  # (`Procs.waits_for/0`); else once those are done, or at once after
   # Update now.
   defp gate(%{upgrade: %{phase: :staged} = upgrade} = state) do
-    running = Procs.running()
+    running = Procs.waits_for()
 
     if upgrade.now or running == 0 do
       switch(state)
@@ -909,8 +914,13 @@ defmodule LoopyardRunner.Link do
 
           Process.send_after(self(), :restart, 1_000)
 
+          # How many run on through it, held by their keepers.
+          kept = Procs.running() - Procs.unkept()
+
           %{state | upgrade: %{upgrade | phase: :switching}}
-          |> send_term({:update, %{"state" => "switching", "build" => upgrade.build}})
+          |> send_term(
+            {:update, %{"state" => "switching", "build" => upgrade.build, "kept" => kept}}
+          )
         else
           Logger.warning(
             "runner: build #{upgrade.build} is ready; it is tried the next time this runner " <>

@@ -654,7 +654,8 @@ defmodule LoopyardWeb.MachinesLive do
       bundle,
       Flow.name(),
       m.machine.name,
-      not stuck_without_ports?(m)
+      not stuck_without_ports?(m),
+      m.kept
     )
   end
 
@@ -1250,7 +1251,7 @@ defmodule LoopyardWeb.MachinesLive do
           Its runner is from another version of Loopyard and was turned away. Run the install line on that machine again to bring it up to date.
         </p>
         <p :if={@m.switching} id="machine-switching" class="text-body">
-          Updating to {@m.switching}. Its runner stopped to start it; if the new build does not attach within three minutes, the one before starts again by itself.
+          {LoopyardWeb.SoftwareLine.updating(@m.switching, @m.kept)}
         </p>
         <p
           :if={!@m.switching and !@m.outdated and @m.refused == :needs_remote_access}
@@ -1803,7 +1804,7 @@ defmodule LoopyardWeb.MachinesLive do
   attr :m, :map, required: true, doc: "a machine, as `Loopyard.Fleet.snapshot/0` gives it"
   attr :use, :map, required: true, doc: "`Loopyard.Fleet.machine/2`"
   attr :ports, :integer, required: true, doc: "how many ports its agents have open"
-  attr :software, :map, default: nil, doc: "`LoopyardWeb.SoftwareLine.words/5`, or nil"
+  attr :software, :map, default: nil, doc: "`LoopyardWeb.SoftwareLine.words/7`, or nil"
 
   # A machine in the list of them: whether its runner is attached, how many
   # agents are on it and what they are at (a count, never one mark each: a

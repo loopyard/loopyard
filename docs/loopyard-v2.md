@@ -1119,14 +1119,21 @@ cut by a restart: a switch waits while one waits.
 detaches and attaches again, its agents `resume` as after a link drop, and
 an exit seen while the link was down never counts against a harness
 (`link_dropped`). A terminal whose stream drops waits up to a minute for
-its machine to come back and opens the same shell again from the offset it
-had.
+its machine to come back (`Loopyard.Terminals.Session`), and opens the
+same shell again from the bytes it had (`from:` beside the size); what is
+typed meanwhile, up to 64 KiB, is typed once it is back. The runner keeps
+a shell nobody opens again for two minutes, then ends it.
 
 **Switching.** A fetched and checked bundle or program is switched to at
-once when every process on the machine is held by a keeper and nothing
-waits on the runner; otherwise it waits as before, with Update now. The
-first switch onto a bundle with keepers still waits: the agents running
-then were started without them.
+once when every process on the machine is held by a keeper and no
+proposal waits for an answer (`LoopyardRunner.Procs.waits_for/0`, which
+both the kernel's `idle?/0` and the program's gate ask); otherwise it waits
+as before, with Update now, which stops only the processes no keeper
+holds. The machine's page says it in one line, "Updating to X, its 2
+agents kept running", and says the second half only while a switch goes on
+and only for processes a keeper holds (the runner's count as it stops, then
+its vitals' `kept`). The first switch onto a bundle with keepers still
+waits: the agents running then were started without them.
 
 ### Not built yet
 

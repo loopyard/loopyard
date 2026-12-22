@@ -113,11 +113,18 @@ defmodule Loopyard.MachineUpgradeTest do
       # goes nowhere.
       hold = "install-upgrade-hold-#{System.unique_integer([:positive])}"
 
+      # Started as a system with no keeper starts it (Windows): a port,
+      # which a switch would end, so the switch waits for it.
+      Application.put_env(:loopyard_runner, :system, LoopyardRunner.Systems.None)
+
       LoopyardRunner.Procs.start(
         hold,
         %{cmd: "/bin/sleep", args: ["120"], cwd: cwd, env: %{}},
         sink: fn _ -> :ok end
       )
+
+      Application.delete_env(:loopyard_runner, :system)
+      refute LoopyardRunner.Proc.kept?(hold)
 
       on_exit(fn -> LoopyardRunner.Proc.stop(hold) end)
       eventually(fn -> LoopyardRunner.Procs.running() >= 1 end, "the process running")
@@ -153,6 +160,32 @@ defmodule Loopyard.MachineUpgradeTest do
       assert_receive :restarted, 30_000
       assert length(LoopyardRunner.Procs.rows()) >= 1
     end
+  end
+
+  test "agents a keeper holds do not hold a switch back: it goes at once, saying they run on",
+       ctx do
+    hold = "install-upgrade-kept-#{System.unique_integer([:positive])}"
+
+    LoopyardRunner.Procs.start(
+      hold,
+      %{cmd: "/bin/sleep", args: ["120"], cwd: System.tmp_dir!(), env: %{}},
+      sink: fn _ -> :ok end
+    )
+
+    on_exit(fn -> LoopyardRunner.Proc.stop(hold) end)
+    assert LoopyardRunner.Proc.kept?(hold)
+    assert LoopyardRunner.Procs.waits_for() == 0
+
+    serve(ctx, "srv-B", 3 * @part)
+    runner(ctx)
+    assert_receive :restarted, 60_000
+
+    eventually(
+      fn -> match?(%{"state" => "switching", "kept" => n} when n >= 1, update(ctx)) end,
+      "the page told how many run on"
+    )
+
+    assert LoopyardRunner.Proc.kept?(hold)
   end
 
   test "a build refused here is said and not taken, until Try again", ctx do

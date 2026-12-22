@@ -153,6 +153,22 @@ defmodule LoopyardWeb.KernelPagesTest do
     assert button =~ "will be stopped"
   end
 
+  test "a switch its agents run on through says so, and only then", ctx do
+    said(ctx, @before, :good, [{:trial, @bundle}])
+    row = &%{"id" => &1, "os_pid" => 1, "kept" => true}
+    Machines.vitals(ctx.id, %{"procs" => [row.("a"), row.("b")]})
+
+    eventually(fn ->
+      line(elem(live(ctx.conn, ~p"/machines/#{ctx.id}"), 1), ctx, :page) =~
+        "Starting a1a1a1a1, its 2 agents kept running"
+    end)
+
+    Kernels.progress(ctx.id, {:good, @bundle})
+    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}")
+    assert line(page, ctx, :page) =~ "Running a1a1a1a1"
+    refute line(page, ctx, :page) =~ "kept running"
+  end
+
   test "went back: one Try again", ctx do
     said(ctx, @before, {:rolled_back, @bundle, "it did not start"}, [])
     [page: page, list: _] = both(ctx)

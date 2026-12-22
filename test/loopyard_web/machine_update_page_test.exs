@@ -66,6 +66,30 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
 
     attach(ctx, %{"state" => "switching", "build" => "srv-B"})
     assert line(page(ctx.conn, ctx)) == "Updating to srv-B"
+
+    # Its agents held by keepers run on through it, and it says so then.
+    attach(ctx, %{"state" => "switching", "build" => "srv-B", "kept" => 2})
+    assert line(page(ctx.conn, ctx)) == "Updating to srv-B, its 2 agents kept running"
+    attach(ctx, %{"state" => "switching", "build" => "srv-B", "kept" => 1})
+    assert line(page(ctx.conn, ctx)) == "Updating to srv-B, its agent kept running"
+    attach(ctx, %{"state" => "switching", "build" => "srv-B", "kept" => 0})
+    assert line(page(ctx.conn, ctx)) == "Updating to srv-B"
+  end
+
+  test "trying the new build: the agents its vitals say are kept are said kept", ctx do
+    attach(ctx, %{"state" => "trying", "build" => "srv-B"})
+    row = &%{"id" => &1, "os_pid" => 1, "kept" => &2}
+    Machines.vitals(ctx.mac.id, %{"procs" => [row.("a", true), row.("b", true)]})
+
+    eventually(fn ->
+      line(page(ctx.conn, ctx)) == "Updating to srv-B, its 2 agents kept running"
+    end)
+
+    # One no keeper holds would not have run on: it is not said for it.
+    Machines.vitals(ctx.mac.id, %{"procs" => [row.("a", true), row.("b", false)]})
+    eventually(fn -> line(page(ctx.conn, ctx)) == "Updating to srv-B, its agent kept running" end)
+    Machines.vitals(ctx.mac.id, %{"procs" => []})
+    eventually(fn -> line(page(ctx.conn, ctx)) == "Updating to srv-B" end)
   end
 
   test "waiting for agents: Update now, saying they will be stopped", ctx do
@@ -94,7 +118,7 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
     runner = spawn(fn -> Process.sleep(:infinity) end)
     facts = %{"build" => "run-A", "program" => LoopyardRunner.Update.build_name()}
     :ok = Machines.attach(ctx.mac.id, runner, facts, [], :direct)
-    Machines.update(ctx.mac.id, %{"state" => "switching", "build" => "srv-B"})
+    Machines.update(ctx.mac.id, %{"state" => "switching", "build" => "srv-B", "kept" => 3})
     Process.exit(runner, :kill)
 
     eventually(
@@ -103,7 +127,10 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
     )
 
     view = page(ctx.conn, ctx)
-    assert view |> element("#machine-switching") |> render() |> text() =~ "Updating to srv-B."
+
+    assert view |> element("#machine-switching") |> render() |> text() ==
+             "Updating to srv-B, its 3 agents kept running."
+
     refute render(view) =~ "No runner is attached"
 
     attach(ctx, nil)

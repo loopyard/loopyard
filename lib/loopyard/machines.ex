@@ -161,6 +161,10 @@ defmodule Loopyard.Machines do
         # The build its runner stopped to start, while none is attached:
         # the new build is starting, or the one before is coming back.
         switching: if(attached == nil, do: switching(machine.id)),
+        # How many of its processes run on through a switch, held by
+        # their keepers: as its runner said when it stopped to switch,
+        # else as its vitals say now.
+        kept: kept(attached, machine.id),
         # How its runner is linked now: `:local` (the socket file on this
         # machine), `:direct` (the machine link) or `:relayed` (the machine
         # link through the relay); nil when none is attached.
@@ -180,8 +184,25 @@ defmodule Loopyard.Machines do
 
   defp switching(id) do
     case live({:switching, id}) do
-      {build, at} -> if System.monotonic_time(:millisecond) - at < @switching_ms, do: build
+      {build, at, _kept} -> if System.monotonic_time(:millisecond) - at < @switching_ms, do: build
       nil -> nil
+    end
+  end
+
+  defp kept(nil, id) do
+    case live({:switching, id}) do
+      {_build, _at, kept} -> kept
+      nil -> 0
+    end
+  end
+
+  defp kept(attached, _id) do
+    case attached[:vitals] do
+      %{"procs" => rows} when is_list(rows) ->
+        Enum.count(rows, &(is_map(&1) and &1["kept"] == true))
+
+      _ ->
+        0
     end
   end
 
@@ -704,8 +725,10 @@ defmodule Loopyard.Machines do
     # Switching: the runner stops next, and the new build has until its
     # deadline to attach. Kept while it is away, so the page says it is
     # updating rather than only that nothing is attached.
-    with %{"state" => "switching", "build" => build} when is_binary(build) <- report,
-         do: GenServer.cast(__MODULE__, {:switching, id, build})
+    with %{"state" => "switching", "build" => build} when is_binary(build) <- report do
+      kept = if is_integer(report["kept"]) and report["kept"] > 0, do: report["kept"], else: 0
+      GenServer.cast(__MODULE__, {:switching, id, build, kept})
+    end
 
     learned(id, &Map.put(&1, "update", report))
   end
@@ -991,8 +1014,8 @@ defmodule Loopyard.Machines do
     {:noreply, state}
   end
 
-  def handle_cast({:switching, id, build}, state) do
-    :ets.insert(@live, {{:switching, id}, {build, System.monotonic_time(:millisecond)}})
+  def handle_cast({:switching, id, build, kept}, state) do
+    :ets.insert(@live, {{:switching, id}, {build, System.monotonic_time(:millisecond), kept}})
     Loopyard.broadcast(@topic, {:machines, :changed})
     {:noreply, state}
   end

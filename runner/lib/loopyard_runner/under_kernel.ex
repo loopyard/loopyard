@@ -27,8 +27,12 @@ defmodule LoopyardRunner.UnderKernel do
   @doc "A one-shot command: its exit status."
   def run(args), do: LoopyardRunner.Program.run(args)
 
-  @doc "Whether no process runs here."
-  def idle?, do: LoopyardRunner.Procs.running() == 0
+  @doc """
+  Whether the bundle may be switched now: every process here is held by a
+  keeper, so runs on through it, and none waits on an answer
+  (`LoopyardRunner.Procs.waits_for/0`).
+  """
+  def idle?, do: LoopyardRunner.Procs.waits_for() == 0
 
   @doc """
   What the runner adds to its facts when a kernel runs it: the bundle,
