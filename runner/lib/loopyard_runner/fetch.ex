@@ -96,9 +96,29 @@ defmodule LoopyardRunner.Fetch do
     else
       {:error, text} when is_binary(text) -> {:error, text}
       {:error, _conn, reason} -> {:error, "Cannot reach the server: #{describe(reason)}"}
-      {:error, reason} -> {:error, "Cannot reach the server: #{describe(reason)}"}
+      {:error, reason} -> {:error, unreached(host, port, reason)}
     end
   end
+
+  @doc false
+  # Nothing was connected, so the address is the useful part. macOS gives
+  # "host is unreachable" to a program it does not let onto the local
+  # network, even while other programs there reach the same address.
+  def unreached(host, port, reason) do
+    "Cannot reach the server: #{describe(reason)} (#{host}:#{port})" <> hint(reason)
+  end
+
+  defp hint(%{reason: :ehostunreach}) do
+    if match?({:unix, :darwin}, :os.type()) do
+      "\nIf other programs on this Mac reach that address, this one is not allowed onto " <>
+        "the local network: turn on your terminal app under System Settings, " <>
+        "Privacy & Security, Local Network, reopen it and run this again."
+    else
+      ""
+    end
+  end
+
+  defp hint(_reason), do: ""
 
   # The handshake proved the server holds the key of the certificate it
   # showed; this checks that key is the one this runner was given. Before
