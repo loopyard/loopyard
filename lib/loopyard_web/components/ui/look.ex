@@ -201,6 +201,28 @@ defmodule LoopyardWeb.UI.Look do
     """
   end
 
+  attr :class, :any, default: nil
+  attr :rest, :global, include: ~w(navigate)
+  slot :inner_block, required: true
+
+  @doc """
+  A thing named in a line of words (a person, a machine, an agent) that has
+  a page of its own: the line's own ink, underlined faintly, so the line
+  still reads as a line; opened as a page pushed on, as every list's are.
+  """
+  def name_link(assigns) do
+    ~H"""
+    <.link
+      data-shell="push"
+      class={[
+        "focus-ring rounded-sm underline decoration-current/30 underline-offset-2 hover:decoration-current",
+        @class
+      ]}
+      {@rest}
+    >{render_slot(@inner_block)}</.link>
+    """
+  end
+
   # --- states ---
 
   attr :status, :map, required: true

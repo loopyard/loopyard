@@ -1101,10 +1101,10 @@ defmodule LoopyardWeb.AgentLive do
           <.status status={@status} account={account} />
         </div>
         <p class={["mt-minor break-words text-meta", quiet_class()]}>
-          {Enum.join(
-            Enum.filter([@agent.group, machine && machine.name, Agents.full_folder(@agent)], & &1),
-            " · "
-          )}
+          <span :if={@agent.group}>{@agent.group} · </span><.name_link
+            :if={machine}
+            navigate={~p"/machines/#{machine.id}"}
+          >{machine.name}</.name_link><span :if={machine}> · </span>{Agents.full_folder(@agent)}
         </p>
         <p class="mt-mid break-words text-body">
           {Enum.join(
@@ -2259,6 +2259,7 @@ defmodule LoopyardWeb.AgentLive do
         :if={@at != "panel" and @view in ~w(both inference)}
         kinds={if @view == "both", do: ~w(agents commands)a, else: [:agents]}
         id={@id}
+        name={@agent.name}
         going={@going}
         links={@links}
         origin={@origin}
@@ -2267,6 +2268,7 @@ defmodule LoopyardWeb.AgentLive do
         :if={@at != "panel" and @view == "machine"}
         kinds={[:commands]}
         id={@id}
+        name={@agent.name}
         going={@going}
         links={@links}
         origin={@origin}
@@ -2313,6 +2315,19 @@ defmodule LoopyardWeb.AgentLive do
             working={@status.phase == :working}
             popover={"inference-" <> @at <> "-pop"}
           />
+          <%!-- The account's own page: its limits and every agent on it. --%>
+          <.menu_group>
+            <.menu_item
+              id={"inference-" <> @at <> "-account"}
+              href={~p"/accounts/#{@account.id}"}
+              data-phx-link="redirect"
+              data-phx-link-state="push"
+              data-shell="push"
+            >
+              <:icon><.line_icon name={:usage} class="size-4" weight="2" /></:icon>
+              About {@account.name}
+            </.menu_item>
+          </.menu_group>
         </:popover>
         <%!-- The model it thinks with, and how hard: two rows, each its own
         plain menu, so one is changed without the other in the way. --%>
@@ -2700,6 +2715,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :links, :any, required: true
   attr :origin, :string, required: true
   attr :kinds, :list, default: [:agents, :commands], doc: "`:agents`, `:commands`: which to show"
+  attr :name, :string, default: nil, doc: "the agent's name: whose a command is, when not a sub-agent's"
 
   # What the agent has going right now, under its day: its sub-agents and
   # background commands, each kind a group of its own; each row one height
@@ -2718,6 +2734,7 @@ defmodule LoopyardWeb.AgentLive do
           id={@id}
           links={@links}
           origin={@origin}
+          by={!task.agent && started_by(task, @going, @name)}
         />
       </.panel_group>
     """
@@ -2793,7 +2810,7 @@ defmodule LoopyardWeb.AgentLive do
 
     ~H"""
     <.panel_popover id={@id} role="menu">
-      <.menu_group label={URI.parse(@at).authority}>
+      <.menu_group label={URI.parse(@at).authority} keep_label>
         <.menu_item
           id={@id <> "-here"}
           href={@here || @at <> "/"}
@@ -2821,6 +2838,17 @@ defmodule LoopyardWeb.AgentLive do
         <.menu_item :if={@links.copy} id={@id <> "-copy"} phx-hook="Copy" data-text={@links.copy}>
           <:icon><.line_icon name={:copy} class="size-4" weight="2" /></:icon>
           Copy link
+        </.menu_item>
+        <%!-- Its own page: who serves it, what it leads to, sharing it. --%>
+        <.menu_item
+          id={@id <> "-page"}
+          href={~p"/ports/#{@port.listen}"}
+          data-phx-link="redirect"
+          data-phx-link-state="push"
+          data-shell="push"
+        >
+          <:icon><.line_icon name={:plug} class="size-4" weight="2" /></:icon>
+          About this port
         </.menu_item>
       </.menu_group>
       <p
@@ -2851,6 +2879,18 @@ defmodule LoopyardWeb.AgentLive do
     end)
   end
 
+  # Who started a command: the sub-agent whose call it was (by what it was
+  # sent to do), one gone since, or the agent itself.
+  defp started_by(%{by: by}, going, _name) when is_binary(by) do
+    case Enum.find(going, &(&1.agent and &1.tool == by)) do
+      %{description: what} when is_binary(what) -> "By the sub-agent: " <> what
+      _ -> "By a sub-agent"
+    end
+  end
+
+  defp started_by(_task, _going, name) when is_binary(name), do: "By " <> name
+  defp started_by(_task, _going, _name), do: nil
+
   defp going_groups(going, kinds) do
     {agents, commands} = Enum.split_with(going, & &1.agent)
 
@@ -2863,6 +2903,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :id, :string, required: true
   attr :links, :map, required: true
   attr :origin, :string, required: true
+  attr :by, :any, default: nil, doc: "who started it, said under it"
 
   # One thing running now, as a line: what kind it is drawn at its head (a
   # sub-agent as the mark, a command as a prompt), what the agent said it
@@ -2879,6 +2920,7 @@ defmodule LoopyardWeb.AgentLive do
       data-shell="window"
       data-going
       title="Open in a window of its own"
+      sub={@by || nil}
       sign={:window}
     >
       <:icon>

@@ -46,13 +46,15 @@ defmodule Loopyard.Inference.Tasks do
 
   @doc """
   The sub-agents and background commands going on now, each with the id of
-  the call that started it: `%{tool: id, description: text, agent: boolean}`.
+  the call that started it and, when a sub-agent started it, that
+  sub-agent's call: `%{tool: id, description: text, agent: boolean, by: id
+  or nil}`.
   """
   def going(%{open: open}) do
     for {_id, %{tool: tool} = task} <- open,
         is_binary(tool),
         task.agent or task.background,
-        do: Map.take(task, [:tool, :description, :agent])
+        do: Map.merge(%{by: nil}, Map.take(task, [:tool, :description, :agent, :by]))
   end
 
   @doc """
@@ -99,7 +101,8 @@ defmodule Loopyard.Inference.Tasks do
         tool: tool,
         description: fields.description,
         agent: fields.agent,
-        background: m["is_backgrounded"] == true
+        background: m["is_backgrounded"] == true,
+        by: Map.get(r.callers, tool)
       })
 
     {%{r | tasks: Map.put(r.tasks, task, tool), open: open},
@@ -150,6 +153,16 @@ defmodule Loopyard.Inference.Tasks do
 
     r = if over?, do: %{r | open: Map.delete(r.open, task)}, else: r
 
+    # A sub-agent over: what it called is no longer asked about.
+    r =
+      case over? && r.tasks[task] do
+        tool when is_binary(tool) ->
+          %{r | callers: Map.reject(r.callers, fn {_call, parent} -> parent == tool end)}
+
+        _ ->
+          r
+      end
+
     case r.tasks[task] do
       nil ->
         {r, []}
@@ -166,7 +179,7 @@ defmodule Loopyard.Inference.Tasks do
           is_binary(tool),
           do: {:merge, "t:" <> tool, :task, %{status: "stopped", ended: r.at}}
 
-    {%{r | open: %{}, tasks: %{}}, ops}
+    {%{r | open: %{}, tasks: %{}, callers: %{}}, ops}
   end
 end
 

@@ -424,6 +424,70 @@ defmodule Loopyard.Inference.ReaderTest do
         do: assert_in_delta(got, want, 1.0e-9)
   end
 
+  test "a background command a sub-agent starts says whose it is, and the agent's says none" do
+    call = fn id, parent ->
+      %{
+        "k" => "out",
+        "m" => %{
+          "type" => "assistant",
+          "message" => %{
+            "id" => "m-" <> id,
+            "content" => [%{"type" => "tool_use", "id" => id, "name" => "Bash", "input" => %{}}]
+          },
+          "parent_tool_use_id" => parent
+        }
+      }
+    end
+
+    started = fn task, tool, agent? ->
+      %{
+        "k" => "out",
+        "m" => %{
+          "type" => "system",
+          "subtype" => "task_started",
+          "task_id" => task,
+          "tool_use_id" => tool,
+          "description" => task,
+          "agent" => agent?,
+          "is_backgrounded" => not agent?
+        }
+      }
+    end
+
+    over = fn task ->
+      %{
+        "k" => "out",
+        "m" => %{
+          "type" => "system",
+          "subtype" => "task_notification",
+          "task_id" => task,
+          "status" => "completed"
+        }
+      }
+    end
+
+    read = fn r, entries -> Enum.reduce(entries, r, &(Reader.read(&2, &1) |> elem(0))) end
+
+    r =
+      read.(%Reader{}, [
+        call.("sub", nil),
+        started.("helper", "sub", true),
+        call.("inside", "sub"),
+        started.("bg-inside", "inside", false),
+        call.("mine", nil),
+        started.("bg-mine", "mine", false)
+      ])
+
+    going = Map.new(Loopyard.Inference.Tasks.going(r), &{&1.tool, &1})
+    assert going["inside"].by == "sub"
+    assert going["mine"].by == nil
+    assert going["sub"].agent
+
+    # The sub-agent over, what it called is no longer kept.
+    r = read.(r, [over.("helper")])
+    assert r.callers == %{}
+  end
+
   test "the same record always reads the same" do
     assert read("turns").items == read("turns").items
   end

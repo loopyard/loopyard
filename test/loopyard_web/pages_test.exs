@@ -108,6 +108,9 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, other, _html} = live(ana, "/")
     eventually(fn -> other |> element("#people-here") |> render() =~ "billing" end)
     assert other |> element("#people-here") |> render() =~ "Pat"
+    # Who is named there and what they have open are each a link to its page.
+    assert has_element?(other, ~s|#people-here a[href^="/people/"]|, "Pat")
+    assert has_element?(other, ~s|#people-here a[href="/agents/#{agent.id}"]|, "billing")
     {:ok, _overview, html} = live(ana, "/")
     assert html =~ "people-here"
 
@@ -183,6 +186,8 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, ~s|header a[data-shell-title][href="/agents/#{agent.id}/settings"]|)
     {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
     assert has_element?(settings, "#agent-restart[disabled]")
+    # The machine it runs on, named under its name, is a link to the machine.
+    assert has_element?(settings, ~s|a[href="/machines/#{ctx.machine.id}"][data-shell="push"]|)
     refute has_element?(settings, "#conversation[phx-hook=Scroll]")
     assert has_element?(view, "#conversation[phx-hook=Scroll]")
     assert has_element?(settings, ~s|#agent-controls a[href="/agents/#{agent.id}/process"]|)
@@ -849,6 +854,10 @@ defmodule LoopyardWeb.PagesTest do
            )
 
     assert has_element?(page, ~s|#side-port-#{listen}-pop [phx-hook="Copy"]|, "Copy link")
+    # Its own page, from its menu; and from its machine's page.
+    assert has_element?(page, ~s|#side-port-#{listen}-pop a[href="/ports/#{listen}"]|, "About this port")
+    {:ok, machine, _html} = live(conn, "/machines/#{ctx.machine.id}")
+    assert has_element?(machine, ~s|#machine-ports a[href="/ports/#{listen}"]|, "Rails app")
     # A list in the column, not a grey box of buttons and sentences.
     refute render(element(page, "#side-ports")) =~ LoopyardWeb.UI.Look.box_class()
 
@@ -1559,6 +1568,8 @@ defmodule LoopyardWeb.PagesTest do
     assert view |> element("#views") |> render() |> then(&Regex.scan(~r/data-inspect=/, &1)) |> length() == 2
     assert has_element?(view, "#inference-side [data-runs-on]")
     assert has_element?(view, "#agent-view-inference #agent-conversation")
+    # The account's own page, from the menu its line opens.
+    assert has_element?(view, ~s|#inference-side-pop a[href^="/accounts/"][data-shell="push"]|)
     refute has_element?(view, "#agent-restart")
     refute has_element?(view, "#agent-group")
     refute has_element?(view, "#agent-name")
@@ -2755,6 +2766,8 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(view, "[data-going-group]")
     render_click(view, "inspect", %{"view" => "machine"})
     eventually(fn -> has_element?(view, "a[data-going]") end, "the list of what is going on")
+    # Under it, whose it is: the agent's own here, not a sub-agent's.
+    assert has_element?(view, "a[data-going]", "By builder")
     [path] = Regex.run(~r"/agents/#{agent.id}/tasks/tool_[A-Za-z0-9_]+", render(view))
 
     {:ok, task, html} = live(conn, path)

@@ -1503,7 +1503,8 @@ defmodule LoopyardWeb.MachinesLive do
         use: use,
         vitals: vitals,
         agent_vitals: agent_vitals,
-        series: vitals && UIVitals.series(vitals, Enum.map(agent_vitals, &elem(&1, 2)))
+        series: vitals && UIVitals.series(vitals, Enum.map(agent_vitals, &elem(&1, 2))),
+        ports: if(m, do: Enum.filter(Loopyard.Ports.list(), &(&1.machine_id == m.machine.id)), else: [])
       )
 
     ~H"""
@@ -1679,6 +1680,24 @@ defmodule LoopyardWeb.MachinesLive do
             Start an agent here
           </.link>
         </div>
+      </.section>
+
+      <%!-- The ports its agents serve, each to its own page; where it is
+      reached from, who serves it and sharing it are there. --%>
+      <.section :if={@m && @ports != []} id="machine-ports" label="Ports">
+        <.rows>
+          <.row
+            :for={port <- @ports}
+            id={"machine-port-#{port.listen}"}
+            navigate={~p"/ports/#{port.listen}"}
+            data-shell="push"
+            chevron
+          >
+            <:icon><.line_icon name={:plug} class={["size-5", quiet_class()]} /></:icon>
+            {port.name || "Port #{port.port}"}
+            <:trail><span class={["text-meta tabular-nums", quiet_class()]}>port {port.port}</span></:trail>
+          </.row>
+        </.rows>
       </.section>
 
       <.section :if={@m} id="machine-folders" label="Folders agents may use">

@@ -994,7 +994,9 @@ defmodule LoopyardWeb.UI.Home do
         <ul class="flex flex-wrap gap-x-major gap-y-minor pt-mid text-meta">
           <li :for={{row, i} <- @top} class="flex items-center gap-near">
             <span class={["size-2 flex-none rounded-sm", shade(i)]}></span>
-            <span class="font-medium">{row.agent.name}</span>
+            <.name_link navigate={~p"/agents/#{row.agent.id}"} class="font-medium">
+              {row.agent.name}
+            </.name_link>
             <span class={["tabular-nums", quiet_class()]}>{spent_text(row, :day)}</span>
           </li>
           <li :if={@rest != []} class="flex items-center gap-near">
@@ -1084,10 +1086,17 @@ defmodule LoopyardWeb.UI.Home do
         id="people-here"
         class={["flex flex-wrap gap-x-mid gap-y-minor px-mid pt-mid text-meta", quiet_class()]}
       >
-        <span :for={{name, where} <- @here} class="flex items-center gap-minor">
+        <span :for={{person, where} <- @here} class="flex items-center gap-minor">
           <.lamp tone={:good} />
-          <span class="font-semibold text-neutral-900 dark:text-neutral-100">{name}</span>
-          {where}
+          <.name_link
+            navigate={~p"/people/#{person.id}"}
+            class="font-semibold text-neutral-900 dark:text-neutral-100"
+          >{person.name}</.name_link>
+          <span :if={is_binary(where)}>{where}</span>
+          <span :if={is_list(where)}>
+            in
+            <%= for {agent, i} <- Enum.with_index(where) do %>{if i > 0, do: ", "}<.name_link navigate={~p"/agents/#{agent.id}"}>{agent.name}</.name_link><% end %>
+          </span>
         </span>
       </p>
     </.home_section>
@@ -1106,13 +1115,13 @@ defmodule LoopyardWeb.UI.Home do
     mine? = &(&1.id == my_id)
 
     if Enum.any?(people, &(not mine?.(&1))) do
-      for %{name: name, agents: ids} = person <- people do
+      for %{agents: ids} = person <- people do
         if mine?.(person) do
-          {name, "you"}
+          {person, "you"}
         else
-          case for(row <- agents, row.agent.id in ids, do: row.agent.name) do
-            [] -> {name, "home"}
-            names -> {name, "in " <> Enum.join(names, ", ")}
+          case for(row <- agents, row.agent.id in ids, do: row.agent) do
+            [] -> {person, "home"}
+            open -> {person, open}
           end
         end
       end

@@ -88,6 +88,15 @@ defmodule LoopyardWeb.AgentAccountLive do
     >
       <p :if={@error} class={["px-mid pb-near text-meta", tone_class(:bad)]}>{@error}</p>
       <.account_choices rows={@rows} current={@current} moving={@moving} working={@working} />
+      <.link
+        :if={@current}
+        id="account-page"
+        navigate={~p"/accounts/#{@current}"}
+        data-shell="push"
+        class={["inline-flex min-h-11 items-center px-mid text-meta", tone_class(:live)]}
+      >
+        About this account
+      </.link>
       <%!-- A restored main window has no sheet to dismiss and hides the web header. --%>
       <.link
         href={~p"/agents/#{@id}"}

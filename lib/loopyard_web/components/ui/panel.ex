@@ -293,6 +293,7 @@ defmodule LoopyardWeb.UI.Panel do
     doc: "what pressing it does: a page (›), a window or browser (↗), a menu here (⌄)"
 
   attr :detail, :string, default: nil, doc: "a short quiet word at the right: a port, a count"
+  attr :sub, :string, default: nil, doc: "a quiet line under its name: whose it is"
   attr :mono, :boolean, default: false, doc: "the name is an address or a command"
   attr :popover, :string, default: nil, doc: "the id of the menu it opens, under it"
   attr :rest, :global, include: ~w(href target rel navigate)
@@ -318,12 +319,12 @@ defmodule LoopyardWeb.UI.Panel do
       class={[item_class(), hover_class()]}
       {@rest}
     >
-      <.item_inside icon={@icon} detail={@detail} mono={@mono} sign={:menu}>
+      <.item_inside icon={@icon} detail={@detail} mono={@mono} sub={@sub} sign={:menu}>
         {render_slot(@inner_block)}
       </.item_inside>
     </button>
     <.link :if={!@popover} class={[item_class(), hover_class()]} {@rest}>
-      <.item_inside icon={@icon} detail={@detail} mono={@mono} sign={@sign}>
+      <.item_inside icon={@icon} detail={@detail} mono={@mono} sub={@sub} sign={@sign}>
         {render_slot(@inner_block)}
       </.item_inside>
     </.link>
@@ -343,7 +344,11 @@ defmodule LoopyardWeb.UI.Panel do
     >
       {render_slot(@icon)}
     </span>
-    <span class={["min-w-0 flex-1 truncate", @mono && "literal"]}>{render_slot(@inner_block)}</span>
+    <span :if={!@sub} class={["min-w-0 flex-1 truncate", @mono && "literal"]}>{render_slot(@inner_block)}</span>
+    <span :if={@sub} class="min-w-0 flex-1 py-minor">
+      <span class={["block truncate", @mono && "literal"]}>{render_slot(@inner_block)}</span>
+      <span class={["block truncate", quiet_class()]}>{@sub}</span>
+    </span>
     <span :if={@detail} class={["flex-none tabular-nums", quiet_class()]}>{@detail}</span>
     <span
       :if={@sign}
@@ -503,6 +508,11 @@ defmodule LoopyardWeb.UI.Panel do
   end
 
   attr :label, :string, default: nil, doc: "what the choices are of (a heading over them)"
+
+  attr :keep_label, :boolean,
+    default: false,
+    doc: "show the heading even alone: it says something the opener does not (an address)"
+
   attr :class, :any, default: nil
   slot :inner_block, required: true
 
@@ -527,7 +537,8 @@ defmodule LoopyardWeb.UI.Panel do
       <p
         :if={@label}
         class={[
-          "px-mid pb-minor pt-near text-meta font-medium [[role=group]:only-child>&]:sr-only",
+          "px-mid pb-minor pt-near text-meta font-medium",
+          !@keep_label && "[[role=group]:only-child>&]:sr-only",
           quiet_class()
         ]}
       >
