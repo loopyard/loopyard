@@ -108,17 +108,6 @@ defmodule LoopyardWeb.AccountsLive do
       add={~p"/accounts/new"}
       add_label="Add an account"
     >
-      <:action>
-        <%!-- A phone has it as the plus in its bar, and the app in its
-        toolbar (`in-toolbar` hides this one there). --%>
-        <.link
-          navigate={~p"/accounts/new"}
-          data-shell="push"
-          class={[button_class(:primary), "in-toolbar max-md:hidden"]}
-        >
-          Add an account
-        </.link>
-      </:action>
       <.empty :if={@fleet.accounts == []} id="accounts-empty" title="No accounts yet">
         Add an account to start an agent.
         <:action>

@@ -329,9 +329,16 @@ defmodule LoopyardWeb.PeopleTest do
   describe "the People page" do
     test "an owner invites someone with a link; a member cannot" do
       {conn, _owner, _device} = signed_in(unique("Olu"))
-      {:ok, view, html} = live(conn, "/people")
+      # The place's add opens a page of its own (the app's +), as every
+      # place's does; opening it makes nothing.
+      {:ok, list, _html} = live(conn, "/people")
+      assert has_element?(list, ~s(a#place-add[href="/people/new"]), "Invite someone")
+      assert has_element?(list, ~s(a[data-shell-item="add"][href="/people/new"]))
+      refute has_element?(list, ~s([phx-click="invite"]))
+      {:ok, view, html} = live(conn, "/people/new")
+      refute html =~ "/join/"
       assert html =~ ~s(phx-click="invite")
-      render_click(view, "invite", %{})
+      view |> element("#invite-make") |> render_click()
       [_, code] = Regex.run(~r"/join/([\w-]{40,})", view |> element("#made-link") |> render())
       assert {:ok, %{"kind" => "person"}} = Links.peek(code)
 
@@ -340,7 +347,9 @@ defmodule LoopyardWeb.PeopleTest do
       assert :error = Links.peek(code)
 
       {member, _person, _device} = signed_in(unique("Mia"), "member")
-      {:ok, view, html} = live(member, "/people")
+      {:ok, list, _html} = live(member, "/people")
+      refute has_element?(list, "#place-add")
+      {:ok, view, html} = live(member, "/people/new")
       refute html =~ ~s(phx-click="invite")
       render_click(view, "invite", %{})
       refute has_element?(view, "#made-link")

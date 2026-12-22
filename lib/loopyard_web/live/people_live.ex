@@ -89,8 +89,11 @@ defmodule LoopyardWeb.PeopleLive do
       else: Connect.guide(direct(at, code))
   end
 
+  # Invite someone: a page of its own, which the place's + opens (the
+  # app's toolbar, as every place's add). Opening it makes nothing; the
+  # link is made by its one button, and works once.
   @impl true
-  def render(assigns) do
+  def render(%{live_action: :new} = assigns) do
     ~H"""
     <.shell
       panes={assigns[:panes] == true}
@@ -98,26 +101,22 @@ defmodule LoopyardWeb.PeopleLive do
       socket={@socket}
       me={assigns[:person]}
       flash={@flash}
-      title="People"
-      tabs
+      title="Invite someone"
+      back={~p"/people"}
+      back_label="People"
+      narrow
     >
-      <:action :if={@owner? and !@made}>
-        <.button phx-click="invite" kind={:primary}>
-          Invite someone
-        </.button>
-      </:action>
-      <%!-- Everyone who can use this Loopyard, you first. Each opens to
-      their devices. --%>
-      <.listing id="people-list" lead="Person" cols={["Role", "Devices", "Last seen"]}>
-        <.person_row
-          :for={{person, devices} <- ordered(@people, @person)}
-          person={person}
-          devices={devices}
-          me?={person.id == @person.id}
-        />
-      </.listing>
-
-      <.section :if={@made} id="made" label="Invite someone" gutter>
+      <.section :if={!@made} id="invite" gutter>
+        <.note :if={@owner?}>
+          Make a link and send it to the person. It asks their name and lets them in. It works
+          once, for a day.
+        </.note>
+        <.note :if={!@owner?}>Only an owner can invite someone.</.note>
+        <.actions :if={@owner?}>
+          <.button id="invite-make" phx-click="invite" kind={:primary}>Make an invite link</.button>
+        </.actions>
+      </.section>
+      <.section :if={@made} id="made" gutter>
         <Flow.problem
           :if={@addresses == []}
           id="invite-unreachable"
@@ -164,6 +163,33 @@ defmodule LoopyardWeb.PeopleLive do
           in, so send it only to who it is for.
         </.note>
       </.section>
+    </.shell>
+    """
+  end
+
+  def render(assigns) do
+    ~H"""
+    <.shell
+      panes={assigns[:panes] == true}
+      active={:people}
+      socket={@socket}
+      me={assigns[:person]}
+      flash={@flash}
+      title="People"
+      tabs
+      add={if @owner?, do: ~p"/people/new"}
+      add_label="Invite someone"
+    >
+      <%!-- Everyone who can use this Loopyard, you first. Each opens to
+      their devices. --%>
+      <.listing id="people-list" lead="Person" cols={["Role", "Devices", "Last seen"]}>
+        <.person_row
+          :for={{person, devices} <- ordered(@people, @person)}
+          person={person}
+          devices={devices}
+          me?={person.id == @person.id}
+        />
+      </.listing>
     </.shell>
     """
   end

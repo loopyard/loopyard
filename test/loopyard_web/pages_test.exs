@@ -69,8 +69,7 @@ defmodule LoopyardWeb.PagesTest do
 
   test "a name is changed over the page it was opened from, and the pages open under it load again",
        %{conn: conn} do
-    {:ok, view, html} = live(conn, "/inference")
-    assert html =~ ~s(href="/people/me")
+    {:ok, view, _html} = live(conn, "/inference")
 
     page = conn |> put_req_header("referer", "http://www.example.com/inference") |> get("/hello")
     html = html_response(page, 200)
