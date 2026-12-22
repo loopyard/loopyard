@@ -38,7 +38,7 @@ defmodule LoopyardKernel.MixProject do
       {:keel, path: "../keel"},
       {:tether,
        git: "https://github.com/loopyard/tether.git",
-       ref: "ff3340c564dd2750b76663009393de4c26760571"}
+       ref: "1529987295d349d705b9face6f74a5283f26f2e6"}
     ]
   end
 end

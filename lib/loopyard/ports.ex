@@ -719,7 +719,7 @@ defmodule Loopyard.Ports do
               end
             end)
 
-            Forward.both(far, stream, {:port, a.proc, a.port})
+            Forward.both(far, stream)
 
           {:error, why} ->
             :gen_tcp.close(far)

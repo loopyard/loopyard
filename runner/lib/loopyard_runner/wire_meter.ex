@@ -13,95 +13,78 @@ defmodule LoopyardRunner.WireMeter do
       many of each kind are open (the kind is the tag of the term a stream
       was opened with, so a new kind is counted with no change here), and
       the bytes of those that ended.
-    * **Each carried stream's own bytes and waits** (`track/2`,
-      `counted/3`, `sending/2`): a pump that carries a stream
-      (`LoopyardRunner.Forward`) says what it moved and when it is inside a
-      `Tether.Stream.send/3`, which returns only once the other side has
-      room (stream credit). A send that has not returned for a while is a
-      stream waiting on credit: the thing to make visible.
+    * **Every open stream, one by one** (`streams/1`), from
+      `Tether.streams/1`: what it was opened with (so its kind and what it
+      is for), its bytes each way, and how long a send on it has waited
+      for the other side's credit (`credit_wait_ms`). Tether keeps these in
+      the connection, so no pump counts anything: a stream of any kind is
+      shown with no change here.
     * **A client's own heartbeat figures**, from `[:tether, :connection,
       :stats]` (every 15 s, Tether's own ping, its round trip included) and
       `[:tether, :connection, :up]`: for the kernel link, which the runner
       under a kernel has no handle on but shares a VM with.
 
-  Kept in two public ETS tables owned by this process; entries of streams
-  and connections that ended are dropped each minute.
+  Kept in a public ETS table owned by this process.
   """
   use GenServer
 
-  @streams :loopyard_wire_streams
   @counts :loopyard_wire_counts
   @handler "loopyard-wire-meter"
-  @prune_ms 60_000
   # The most streams a report carries.
   @report_streams 32
 
   def start_link(_opts \\ []), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
-  # --- streams a pump carries ---
+  # --- streams, as Tether keeps them ---
+
+  @doc false
+  # Pumps counted their streams by hand before `Tether.streams/1` (and a
+  # bundle from then may still call these): they do nothing now.
+  def track(_stream, _open), do: :ok
+  @doc false
+  def untrack(_stream), do: :ok
+  @doc false
+  def counted(_stream, _way, _n), do: :ok
+  @doc false
+  def sending(_stream, _on?), do: :ok
 
   @doc """
-  A pump starts carrying `stream`, opened with `open` (the term it was
-  opened with, at either end). `:ok`, and nothing happens while the meter
-  is not running.
-  """
-  def track(%Tether.Stream{peer: peer, id: id}, open) do
-    :ets.insert(@streams, {{peer, id}, kind(open), about(open), now(), 0, 0, 0, self()})
-    :ok
-  rescue
-    ArgumentError -> :ok
-  end
-
-  @doc "The pump is done with `stream`."
-  def untrack(%Tether.Stream{peer: peer, id: id}) do
-    :ets.delete(@streams, {peer, id})
-    :ok
-  rescue
-    ArgumentError -> :ok
-  end
-
-  @doc "`n` bytes of `stream` moved, `:in` (read from it) or `:out` (sent on it)."
-  def counted(%Tether.Stream{peer: peer, id: id}, way, n) when way in [:in, :out] do
-    _ = :ets.update_counter(@streams, {peer, id}, {if(way == :in, do: 5, else: 6), n})
-    :ok
-  rescue
-    ArgumentError -> :ok
-  end
-
-  @doc """
-  Whether the pump is inside a send on `stream` now: a send waits for the
-  other side's credit, so one that lasts is a stream held up.
-  """
-  def sending(%Tether.Stream{peer: peer, id: id}, on?) do
-    _ = :ets.update_element(@streams, {peer, id}, {7, if(on?, do: now(), else: 0)})
-    :ok
-  rescue
-    ArgumentError -> :ok
-  end
-
-  @doc """
-  The streams pumps carry on the connection `peer` (a Tether peer's pid),
-  each `%{id:, kind:, about:, opened_at:, in:, out:, waiting_ms:}`:
-  `waiting_ms` how long a send has been waiting, 0 when none is.
+  The streams open on the connection `peer` (a Tether peer's pid), from
+  `Tether.streams/1`, oldest first, each `%{id:, kind:, about:, side:,
+  opened_at:, age_ms:, in:, out:, waiting_ms:}`: `waiting_ms` how long a
+  send on it has waited for the other side's credit, 0 when none waits.
+  nil when the connection cannot say (gone, or too busy to answer).
   """
   def streams(peer) do
-    at = now()
+    case safe_streams(peer) do
+      {:ok, streams} ->
+        at = now()
 
-    for {{^peer, id}, kind, about, opened, bytes_in, bytes_out, since, _pump} <-
-          :ets.match_object(@streams, {{peer, :_}, :_, :_, :_, :_, :_, :_, :_}) do
-      %{
-        id: id,
-        kind: kind,
-        about: about,
-        opened_at: opened,
-        in: bytes_in,
-        out: bytes_out,
-        waiting_ms: if(since > 0, do: max(at - since, 0), else: 0)
-      }
+        streams
+        |> Enum.map(fn s ->
+          %{
+            id: s.id,
+            kind: if(s.open == nil, do: kind(s.name), else: kind(s.open)),
+            about: about(s.open),
+            side: s.side,
+            opened_at: at - s.open_ms,
+            age_ms: s.open_ms,
+            in: s.bytes_in,
+            out: s.bytes_out,
+            waiting_ms: s.credit_wait_ms || 0
+          }
+        end)
+        |> Enum.sort_by(&{&1.opened_at, &1.id})
+
+      _ ->
+        nil
     end
-    |> Enum.sort_by(& &1.opened_at)
-  rescue
-    ArgumentError -> []
+  end
+
+  defp safe_streams(peer) do
+    Tether.streams(peer)
+  catch
+    :exit, _ -> {:error, :disconnected}
   end
 
   # --- what Tether says ---
@@ -183,6 +166,10 @@ defmodule LoopyardRunner.WireMeter do
         "kernel" => %{"rtt_ms" => ..., "bytes_in" => ..., "messages" => n, "at" => s, ...},
         "streams" => [%{"id" => 3, "kind" => "port", "about" => ["agent.1", 3000],
                         "age_ms" => ..., "in" => ..., "out" => ..., "waiting_ms" => 0}]}
+
+  The machine's and the kernel's figures carry `"answered_ms"` (since a
+  ping was last answered) and `"unanswered_pings"`; a runner from before
+  `Tether.streams/1` sent neither, and only the streams its pumps counted.
   """
   def report(peer) do
     machine = Loopyard.Wire.Shapes.protocol()
@@ -205,19 +192,16 @@ defmodule LoopyardRunner.WireMeter do
           nil
       end
 
-    at = now()
-
     streams =
       if is_pid(peer) do
-        peer
-        |> streams()
+        (streams(peer) || [])
         |> Enum.take(@report_streams)
         |> Enum.map(fn s ->
           %{
             "id" => s.id,
             "kind" => s.kind,
             "about" => s.about,
-            "age_ms" => max(at - s.opened_at, 0),
+            "age_ms" => s.age_ms,
             "in" => s.in,
             "out" => s.out,
             "waiting_ms" => s.waiting_ms
@@ -247,7 +231,7 @@ defmodule LoopyardRunner.WireMeter do
     :exit, _ -> {:error, :disconnected}
   end
 
-  @figures ~w(rtt_ms bytes_in bytes_out up_ms quiet_ms unacknowledged unhandled send_queue pending)a
+  @figures ~w(rtt_ms answered_ms unanswered_pings bytes_in bytes_out up_ms quiet_ms unacknowledged unhandled send_queue pending)a
 
   defp figures(info) do
     base =
@@ -292,10 +276,8 @@ defmodule LoopyardRunner.WireMeter do
 
   @impl true
   def init(nil) do
-    for {name, type} <- [{@streams, :set}, {@counts, :set}] do
-      if :ets.whereis(name) == :undefined,
-        do: :ets.new(name, [:named_table, type, :public, write_concurrency: true])
-    end
+    if :ets.whereis(@counts) == :undefined,
+      do: :ets.new(@counts, [:named_table, :set, :public, write_concurrency: true])
 
     :telemetry.detach(@handler)
 
@@ -313,30 +295,14 @@ defmodule LoopyardRunner.WireMeter do
         nil
       )
 
-    Process.send_after(self(), :prune, @prune_ms)
     {:ok, nil}
   end
 
   @impl true
-  def handle_info(:prune, state) do
-    Process.send_after(self(), :prune, @prune_ms)
-    prune()
-    {:noreply, state}
-  end
-
   def handle_info(_other, state), do: {:noreply, state}
 
   @impl true
   def terminate(_reason, _state), do: :telemetry.detach(@handler)
-
-  # A stream whose connection or pump has gone is no longer carried.
-  defp prune do
-    for {{peer, _id} = key, _, _, _, _, _, _, pump} <- :ets.tab2list(@streams),
-        not (Process.alive?(peer) and Process.alive?(pump)),
-        do: :ets.delete(@streams, key)
-
-    :ok
-  end
 
   @doc false
   # In whichever process Tether emits it: kept to an ETS write or two.
