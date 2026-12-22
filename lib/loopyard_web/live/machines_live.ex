@@ -237,6 +237,7 @@ defmodule LoopyardWeb.MachinesLive do
              "login",
              "update",
              "terminal",
+             "screen",
              "without"
            ],
       do: {:noreply, socket}
@@ -314,6 +315,15 @@ defmodule LoopyardWeb.MachinesLive do
   # Off ends every terminal open there at once (`Loopyard.Terminals`).
   def handle_event("terminal", %{"id" => id, "on" => on}, socket) when on in ["true", "false"] do
     case Machines.set_terminal(id, on == "true", socket.assigns.person) do
+      :ok -> {:noreply, socket |> assign(editing: nil) |> load()}
+      {:error, text} -> {:noreply, put_flash(socket, :error, text)}
+    end
+  end
+
+  # Screen, turned on or off from this server's side (`Machine.screen`).
+  # Off ends every screen open there at once (`Loopyard.Screens`).
+  def handle_event("screen", %{"id" => id, "on" => on}, socket) when on in ["true", "false"] do
+    case Machines.set_screen(id, on == "true", socket.assigns.person) do
       :ok -> {:noreply, socket |> assign(editing: nil) |> load()}
       {:error, text} -> {:noreply, put_flash(socket, :error, text)}
     end
@@ -549,10 +559,32 @@ defmodule LoopyardWeb.MachinesLive do
         have: version || (tool.fact && is_binary(m.facts[tool.fact]) && :unread),
         phase: install && install.phase,
         line: install && List.last(install.lines),
-        pin: Loopyard.AgentVersions.info(name)
+        pin: Loopyard.AgentVersions.info(name),
+        fallback: fallback_line(title, version, Loopyard.Installs.bad(m.facts, name)),
+        checked: checked_line(Loopyard.Installs.checked(m.facts, name))
       }
     end
   end
+
+  # A version newer than the one in use that did not start here: said, with
+  # the one agents use instead, until a newer one comes.
+  defp fallback_line(title, using, bad) when is_binary(using) do
+    case Enum.filter(bad, &(LoopyardRunner.Tools.compare(&1, using) == :gt)) do
+      [] ->
+        nil
+
+      newer ->
+        "#{title} #{Enum.max(newer, &(LoopyardRunner.Tools.compare(&1, &2) != :lt))} failed to start; using #{using}"
+    end
+  end
+
+  defp fallback_line(_title, _using, _bad), do: nil
+
+  # When the machine last looked for a newer release by itself.
+  defp checked_line(at) when is_integer(at),
+    do: "Checked for updates " <> LoopyardWeb.UI.Words.ago(at * 1000)
+
+  defp checked_line(_), do: nil
 
   defp pinned_line(%{auto: true, pin: pin, from: from}) when is_binary(from),
     do: "#{from} did not work, so agents went back to #{pin}"
@@ -953,6 +985,138 @@ defmodule LoopyardWeb.MachinesLive do
     end
   end
 
+  @doc """
+  Screen on a machine's page, as an owner sees it (`Loopyard.Screens`):
+  the same shape as `terminal_words/1`. Where a screen can be opened the
+  row opens its page (`/machines/:id/screen`) in a window of its own; the
+  machine's own say (`--no-screen`, a system with no way) comes first and
+  has no switch; Screen Sharing off on that Mac says where it is turned
+  on, which only someone at that Mac can do.
+  """
+  def screen_words(%{machine: machine} = m) do
+    name = machine.name
+    service = if m.attached, do: Loopyard.Screens.service(machine.id)
+
+    cond do
+      service == "refused" ->
+        %{
+          value: "Set up without it",
+          window: nil,
+          line: nil,
+          offer: nil,
+          detail:
+            "#{name} was set up with --no-screen, so it refuses screen sharing whatever this " <>
+              "server says. Running its command there again without --no-screen is the way to " <>
+              "change that."
+        }
+
+      service == "unsupported" ->
+        %{
+          value: "Not on this system",
+          window: nil,
+          line: nil,
+          offer: nil,
+          detail: "#{name}'s system has no screen sharing Loopyard can open yet."
+        }
+
+      machine.screen == false ->
+        %{
+          value: "Off",
+          window: nil,
+          line: nil,
+          offer: true,
+          detail:
+            "Turned off here: nobody opens #{name}'s screen from Loopyard. Turned on, an " <>
+              "owner can, from this page."
+        }
+
+      service == nil ->
+        %{
+          value: "Not linked",
+          window: nil,
+          line: nil,
+          offer: false,
+          detail: "The screen opens here once #{name} is linked."
+        }
+
+      service == "off" ->
+        %{
+          value: "Off on that Mac",
+          window: nil,
+          line: nil,
+          offer: false,
+          detail:
+            "Screen Sharing is off on #{name}. Someone at that Mac turns it on, as an " <>
+              "administrator, in System Settings, General, Sharing. This page sees it within " <>
+              "a minute."
+        }
+
+      true ->
+        %{
+          value: "Open",
+          window: "/machines/#{machine.id}/screen",
+          line: "#{name}'s screen, for owners. #{name} asks for its own login.",
+          offer: false,
+          detail: nil
+        }
+    end
+  end
+
+  attr :id, :string, required: true, doc: "the machine's"
+  attr :words, :map, required: true, doc: "`screen_words/1`'s"
+  attr :editing, :string, default: nil
+
+  # Screen: one row, as Terminal's. Where a screen can be opened the row
+  # opens it, and the line under it has the switch; otherwise opening the
+  # row says why not, with the switch where there is one.
+  defp screen_row(assigns) do
+    ~H"""
+    <div id="machine-screen" class="space-y-near pt-mid">
+      <div class={box_class()}>
+        <.setting
+          :if={@words.window}
+          row="screen"
+          label="Screen"
+          value={@words.value}
+          window={@words.window}
+        />
+        <.setting
+          :if={!@words.window}
+          row="screen"
+          label="Screen"
+          value={@words.value}
+          editing={@editing}
+        >
+          <.note small class="pb-near">{@words.detail}</.note>
+          <.button
+            :if={@words.offer != nil}
+            id="screen-change"
+            phx-click="screen"
+            phx-value-id={@id}
+            phx-value-on={to_string(@words.offer)}
+          >
+            {if @words.offer, do: "Turn on", else: "Turn off"}
+          </.button>
+        </.setting>
+      </div>
+      <p :if={@words.line} id="screen-line" class={["px-mid text-meta", soft_class()]}>
+        {@words.line}
+        <button
+          :if={@words.offer == false}
+          id="screen-off"
+          type="button"
+          phx-click="screen"
+          phx-value-id={@id}
+          phx-value-on="false"
+          class="underline"
+        >
+          Turn off
+        </button>
+      </p>
+    </div>
+    """
+  end
+
   attr :id, :string, required: true, doc: "the machine's"
   attr :words, :map, required: true, doc: "`terminal_words/1`'s"
   attr :editing, :string, default: nil
@@ -1118,6 +1282,16 @@ defmodule LoopyardWeb.MachinesLive do
         owner?={@owner?}
       />
 
+      <%!-- In the page itself, near its top: the side column is an
+      inspector, closed on a phone, and these are what a person comes here
+      to open. --%>
+      <.section :if={@m && @owner?} id="machine-get-in" label="Get in">
+        <div class="max-w-2xl">
+          <.terminal_row id={@m.machine.id} words={terminal_words(@m)} editing={@editing} />
+          <.screen_row id={@m.machine.id} words={screen_words(@m)} editing={@editing} />
+        </div>
+      </.section>
+
       <div :if={@m && @m.attached && @vitals} id="machine-vitals" class="pt-major">
         <.chart
           id="machine-cpu"
@@ -1252,6 +1426,18 @@ defmodule LoopyardWeb.MachinesLive do
               <span :if={a.phase != :running and a.pin.pin} class={["block text-meta", quiet_class()]}>
                 {pinned_line(a.pin)}
               </span>
+              <span :if={a.phase != :running and a.fallback} class="block text-meta">
+                {a.fallback}
+              </span>
+              <span :if={a.phase == :done and a.line} class={["block text-meta", quiet_class()]}>
+                {a.line}
+              </span>
+              <span
+                :if={a.phase not in [:running, :done] and !a.fallback and a.checked}
+                class={["block text-meta", quiet_class()]}
+              >
+                {a.checked}
+              </span>
               <:trail>
                 <span :if={a.phase == :running} class={["text-body", quiet_class()]}>Installing…</span>
                 <span :if={a.phase != :running and a.have} class={["text-body", quiet_class()]}>
@@ -1274,7 +1460,7 @@ defmodule LoopyardWeb.MachinesLive do
                 >
                   {cond do
                     a.phase == :failed -> "Try again"
-                    a.have -> "Update"
+                    a.have -> "Check for updates"
                     true -> "Install"
                   end}
                 </.button>
@@ -1325,12 +1511,6 @@ defmodule LoopyardWeb.MachinesLive do
             owner?={@owner?}
             editing={@editing}
             class={!@m.machine.local && "pt-mid"}
-          />
-          <.terminal_row
-            :if={@owner?}
-            id={@m.machine.id}
-            words={terminal_words(@m)}
-            editing={@editing}
           />
         </.section>
         <.section :if={@owner? and !@m.machine.local} label="Set up again" gutter>

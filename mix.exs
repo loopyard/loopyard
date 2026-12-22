@@ -296,8 +296,13 @@ defmodule Loopyard.MixProject do
       ],
       setup: ["deps.get", "cmd --cd runner mix deps.get", "assets.setup", "assets.build"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
-      "assets.build": ["tailwind loopyard", "esbuild loopyard"],
-      "assets.deploy": ["tailwind loopyard --minify", "esbuild loopyard --minify", "phx.digest"]
+      "assets.build": ["tailwind loopyard", "esbuild loopyard", "esbuild loopyard_screen"],
+      "assets.deploy": [
+        "tailwind loopyard --minify",
+        "esbuild loopyard --minify",
+        "esbuild loopyard_screen --minify",
+        "phx.digest"
+      ]
     ]
   end
 end

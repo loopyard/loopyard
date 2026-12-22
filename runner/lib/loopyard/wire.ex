@@ -16,6 +16,10 @@ defmodule Loopyard.Wire do
       mothership numbers them from 1 and may send one more than once; the
       runner writes each number once, in order
     * `{:stop, proc}` — end the process and everything it started
+    * `{:bad_version, program, version, bad}` — that version of a coding
+      agent did not start on this machine (`true`): the runner passes over
+      it (`LoopyardRunner.Tools.mark/3`) until a newer one comes; `false`
+      takes that back. Answered with `tools`
     * `{:ack, proc, seq}` — output up to `seq` is stored; the runner may drop it
     * `{:resume, proc, seq}` — send again everything after `seq`
     * `{:peek, proc, ref, path}` — the end of the file a background command
@@ -74,6 +78,10 @@ defmodule Loopyard.Wire do
       the facts, "roots" lists the folders it may start processes in; a
       runner from before that was added leaves it out
     * `{:started, proc, os_pid}` / `{:start_failed, proc, reason}`
+    * `{:tools, report}` — what it has of each coding agent now (a plain
+      map, the same as the "versions", "bad" and "checked" of its "acp"
+      fact): said after a daily look for a newer release, an install, or
+      `bad_version`
     * `{:installing, proc, line}` — the coding agent that process runs is
       not on this machine, so the runner installs it first with the tool's
       own installer (`LoopyardRunner.Tools`): said in place of `started`,
@@ -149,6 +157,12 @@ defmodule Loopyard.Wire do
   The service stream and `resize` were added without moving the version
   too: a runner from before them refuses the stream as not understood,
   which the server says as the machine needing its update.
+
+  `installing`, `tools` and `bad_version` were added without moving the
+  version either: each end drops what it does not know, so an older
+  runner simply never marks a version bad (the mothership then holds
+  agents back across machines instead), and an older mothership hears
+  what a machine has at its next hello.
 
   The port messages were added without moving the version: a runner from
   before them never sends them and drops them unread (they are not in its

@@ -65,10 +65,11 @@ defmodule LoopyardWeb.NewAgentLive do
     # for a fresh session summary. Refresh on account/catalog changes.
     {models, first} =
       if !refresh && socket.assigns[:form] &&
-           socket.assigns.form["account_id"] == form["account_id"] do
+           socket.assigns.form["account_id"] == form["account_id"] &&
+           socket.assigns.form["machine_id"] == form["machine_id"] do
         socket.assigns.catalog
       else
-        models_for(form["account_id"], socket.assigns)
+        models_for(form["account_id"], socket.assigns, form["machine_id"])
       end
 
     values = for model <- models, !model.limit, do: model.value
@@ -135,13 +136,17 @@ defmodule LoopyardWeb.NewAgentLive do
   defp local?(%{"machine_id" => id}, machines),
     do: Enum.any?(machines, &(&1.machine.id == id and &1.machine.local))
 
-  # Live choices belong to the selected account. Use its own catalog before launch.
-  defp models_for(account_id, assigns) do
+  # Live choices belong to the selected account. Use its own catalog before
+  # launch. An agent on the chosen machine is asked first: machines update
+  # their CLI on their own, so one may offer models another does not yet.
+  defp models_for(account_id, assigns, machine_id) do
     account = Accounts.get(account_id || "")
     provider = Providers.for_account(account)
 
     listed =
-      Enum.find_value(assigns.agents, [], fn agent ->
+      assigns.agents
+      |> Enum.sort_by(&(&1.machine_id != machine_id))
+      |> Enum.find_value([], fn agent ->
         with true <- agent.account_id == account_id,
              true <- Agents.status(agent).phase in [:ready, :working],
              %{
@@ -352,7 +357,7 @@ defmodule LoopyardWeb.NewAgentLive do
 
     path = if String.match?(folder, ~r|^/+$|), do: "/", else: String.trim_trailing(folder, "/")
 
-    {models, _} = models_for(form["account_id"], socket.assigns)
+    {models, _} = models_for(form["account_id"], socket.assigns, form["machine_id"])
 
     with :ok <- check_folder(path, form, socket.assigns.machines),
          true <- Enum.any?(models, &(&1.value == form["model"] and !&1.limit)),

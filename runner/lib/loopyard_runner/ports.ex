@@ -105,8 +105,13 @@ defmodule LoopyardRunner.Ports do
     :exit, _ -> {:refuse, :not_open}
   end
 
-  # The machine's own loopback, and only there.
-  defp dial(port) do
+  @doc """
+  A connection to `port` on this machine's own loopback (127.0.0.1, then
+  ::1), and nowhere else: `{:ok, socket}` opened as `Forward` carries one,
+  or `{:error, :closed}`. Also how a named machine port is reached
+  (`LoopyardRunner.MachinePort`).
+  """
+  def dial(port) do
     Enum.find_value([{127, 0, 0, 1}, {0, 0, 0, 0, 0, 0, 0, 1}], {:error, :closed}, fn ip ->
       family = if tuple_size(ip) == 8, do: [:inet6], else: []
 

@@ -25,6 +25,10 @@ defmodule LoopyardRunner.Link.Handler do
 
   def handle_cast({:stop, proc} = m, peer) when proc(proc), do: take(m, peer, utf8?([proc]))
 
+  def handle_cast({:bad_version, program, version, bad} = m, peer)
+      when bytes(program, 256) and bytes(version, 256) and is_boolean(bad),
+      do: take(m, peer, utf8?([program, version]))
+
   def handle_cast({:ack, proc, seq} = m, peer) when proc(proc) and int(seq),
     do: take(m, peer, utf8?([proc]))
 
@@ -98,8 +102,8 @@ defmodule LoopyardRunner.Link.Handler do
     if utf8?([proc]), do: LoopyardRunner.Ports.carry(proc, port), else: {:refuse, :not_open}
   end
 
-  # A service this machine offers a person at the server: a shell (and,
-  # later, its screen). Taken only for a service it offers now
+  # A service this machine offers a person at the server: a shell or its
+  # screen. Taken only for a service it offers now
   # (`LoopyardRunner.Abilities`): one it was started without is refused
   # `:refused` whatever the server says, one this system cannot do
   # `:unsupported`.

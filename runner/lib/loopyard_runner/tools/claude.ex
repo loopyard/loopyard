@@ -1,6 +1,6 @@
 defmodule LoopyardRunner.Tools.Claude do
   @behaviour LoopyardRunner.Tools.Installer
-  import LoopyardRunner.Tools, except: [install: 2, versions: 1, roll_forward: 1, keep: 0]
+  import LoopyardRunner.Tools, except: [install: 2, versions: 1, keep: 0]
 
   defp releases,
     do:
@@ -40,10 +40,11 @@ defmodule LoopyardRunner.Tools.Claude do
     newest_first(ours ++ own)
   end
 
-  # With no version, Anthropic's own installer, as a person would run it: it
-  # sets up the `claude` its updater keeps current.
+  # With no version, the newest release, fetched as Anthropic's installer
+  # fetches it (its `latest`, then that version's checksummed build) and
+  # kept as Loopyard's own. The person's own `claude` is never touched.
   def install(nil, say) do
-    with :ok <- room(@room_mb), do: installer(say)
+    with {:ok, version} <- latest(), do: install(version, say)
   end
 
   # One version, fetched as the installer fetches it and kept as Loopyard's.
@@ -55,24 +56,19 @@ defmodule LoopyardRunner.Tools.Claude do
          do: fetch_version(version, platform, sum, say)
   end
 
-  defp installer(say) do
-    say.("Installing Claude Code with Anthropic's installer (claude.ai/install.sh).")
+  @doc "The newest release, as Anthropic's installer learns it (`RELEASES/latest`)."
+  def latest do
+    case fetch("#{releases()}/latest") do
+      {:ok, body} ->
+        v = String.trim(body)
 
-    case run("/bin/sh", ["-c", "curl -fsSL https://claude.ai/install.sh | bash"], say) do
-      0 ->
-        case on_path("claude") do
-          nil ->
-            {:error, "The installer finished, but claude is not where it said it would be."}
+        if version?(v) == :ok,
+          do: {:ok, v},
+          else: {:error, "Anthropic's release server did not say which Claude Code is newest."}
 
-          path ->
-            case version_of(path) do
-              {_, v} -> done(say, "Claude Code #{v}", path)
-              nil -> done(say, "Claude Code", path)
-            end
-        end
-
-      status ->
-        {:error, "Claude Code's installer stopped (status #{status})."}
+      _ ->
+        {:error,
+         "Claude Code could not be fetched: Anthropic's release server could not be reached."}
     end
   end
 
@@ -188,6 +184,4 @@ defmodule LoopyardRunner.Tools.Claude do
     |> :crypto.hash_final()
     |> Base.encode16(case: :lower)
   end
-
-  def roll_forward, do: :ok
 end

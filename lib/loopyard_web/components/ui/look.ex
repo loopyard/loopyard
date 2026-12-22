@@ -41,9 +41,13 @@ defmodule LoopyardWeb.UI.Look do
   the agents on the left, the models and efforts on the right. The one
   chosen (or open) is filled; the rest are filled only under the pointer.
   """
-  def list_row_class(on) do
+  def list_row_class(on, size \\ :row) do
     [
-      "focus-ring flex min-h-11 items-center rounded-lg px-mid py-minor text-left text-body",
+      "focus-ring flex items-center rounded-lg px-mid text-left text-body",
+      # A row of two lines (an agent) is a fingertip tall; a row of one
+      # word in a short list chosen from (a model, an effort) is a line
+      # tall, or it read loose beside the agents (Brad, 2026-12-21).
+      if(size == :line, do: "min-h-8 py-px", else: "min-h-11 py-minor"),
       if(on, do: "bg-black/10 dark:bg-white/15", else: hover_class())
     ]
   end

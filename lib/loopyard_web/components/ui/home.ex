@@ -549,20 +549,32 @@ defmodule LoopyardWeb.UI.Home do
       assign(assigns, providers: providers, now: assigns.now || System.system_time(:second))
 
     ~H"""
-    <section id="account-rows" class="px-mid" aria-labelledby="accounts-title">
-      <div class={[account_columns(), "mb-mid items-baseline"]}>
-        <h2 id="accounts-title" class="col-span-2 text-lead font-semibold">Accounts</h2>
-        <span class={["text-right text-meta font-medium", quiet_class()]}>Tokens</span>
-        <span class={["text-right text-meta font-medium", quiet_class()]}>Est. cost</span>
-      </div>
-      <section :for={provider <- @providers} data-provider={provider.maker} class="mb-major">
-        <h3 class="flex items-center gap-near text-body font-medium">
-          <.provider_mark icon={provider.icon} />
-          {provider.maker}
-          <span :if={provider.names != ""} class={["text-meta", quiet_class()]}>
-            {provider.names}
-          </span>
-        </h3>
+    <section id="account-rows" class="px-mid" aria-label="Accounts">
+      <%!-- Each provider a section of the page, headed as "Last 7 days" is:
+      its mark and name in the section size, what runs on it under them, and
+      on the same line the columns its accounts fill. The accounts are rows
+      under it, a size smaller, so the provider is never one more row. --%>
+      <section
+        :for={provider <- @providers}
+        data-provider={provider.maker}
+        class="pb-major"
+      >
+        <div class={[account_columns(), "items-end pb-near"]}>
+          <h3 class="col-span-2 min-w-0">
+            <span class="flex items-center gap-near text-lead font-semibold">
+              <.provider_mark icon={provider.icon} />
+              <span class="truncate">{provider.maker}</span>
+            </span>
+            <span
+              :if={provider.names != ""}
+              class={["block truncate text-meta", quiet_class()]}
+            >
+              {provider.names}
+            </span>
+          </h3>
+          <span class={["text-right text-meta", quiet_class()]}>Tokens</span>
+          <span class={["text-right text-meta", quiet_class()]}>Est. cost</span>
+        </div>
         <.account_detail :for={{row, i} <- provider.rows} row={row} index={i} now={@now} />
       </section>
       <div

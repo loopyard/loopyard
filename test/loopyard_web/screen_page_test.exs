@@ -1,0 +1,166 @@
+defmodule LoopyardWeb.ScreenPageTest do
+  # Screen on a machine's page: the row reads what the machine says of its
+  # screen (its "services" fact) and the server's switch, only an owner
+  # sees it, and where a screen can be opened the row opens its page, which
+  # draws noVNC (its own script) for an owner. Machines are attached as the
+  # test process.
+  use Loopyard.Case, async: false
+
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+
+  @endpoint LoopyardWeb.Endpoint
+
+  setup do
+    {machine, _link} = joined("Studio #{System.unique_integer([:positive])}")
+    on_exit(fn -> Machines.remove(machine.id) end)
+    {:ok, conn: Loopyard.TestSession.conn(build_conn(), "Pat", "owner"), mac: machine}
+  end
+
+  defp attach(ctx, services) do
+    facts = if services, do: %{"services" => services}, else: %{}
+    :ok = Machines.attach(ctx.mac.id, self(), facts, [], :direct)
+  end
+
+  defp page(conn, ctx) do
+    {:ok, view, _html} = live(conn, "/machines/#{ctx.mac.id}")
+    view
+  end
+
+  defp row(view), do: view |> element("#setting-screen-page") |> render() |> text()
+
+  defp text(html),
+    do:
+      html
+      |> String.replace(~r/<[^>]*>/, " ")
+      |> String.replace("&#39;", "'")
+      |> String.split()
+      |> Enum.join(" ")
+
+  test "available and on: the row opens the screen in a window of its own", ctx do
+    attach(ctx, %{"shell" => "available", "screen" => "available"})
+    view = page(ctx.conn, ctx)
+    assert row(view) =~ "Screen Open"
+    html = view |> element("#setting-screen-page") |> render()
+    assert html =~ ~s(href="/machines/#{ctx.mac.id}/screen")
+    assert html =~ ~s(data-shell="window")
+    line = view |> element("#screen-line") |> render() |> text()
+    assert line =~ "asks for its own login"
+    refute render(view) =~ "—"
+
+    # Turned off here: Off, with Turn on; the terminal's switch untouched.
+    view |> element("#screen-off") |> render_click()
+    assert Machines.get(ctx.mac.id).screen == false
+    assert Machines.get(ctx.mac.id).terminal == true
+    assert row(view) =~ "Screen Off"
+    view |> element("#setting-screen-page") |> render_click()
+    view |> element("#screen-change") |> render_click()
+    assert Machines.get(ctx.mac.id).screen == true
+    assert row(view) =~ "Screen Open"
+  end
+
+  test "the screen page draws the viewer for an owner, its script its own", ctx do
+    attach(ctx, %{"shell" => "available", "screen" => "available"})
+    {:ok, view, html} = live(ctx.conn, "/machines/#{ctx.mac.id}/screen")
+    assert has_element?(view, ~s(#screen[phx-hook="Screen"][data-machine="#{ctx.mac.id}"]))
+    assert html =~ ~s(data-src="/assets/screen.js)
+    assert html =~ "asks for its own user name and password"
+    assert html |> String.split() |> Enum.join(" ") =~ "Loopyard does not see or keep them"
+    assert html =~ "Reconnect"
+
+    # The machine's login form has no LiveView binding and no field names:
+    # nothing typed in it can become an event or a form's params.
+    form = view |> element("#screen form") |> render()
+    refute form =~ "phx-"
+    refute form =~ "name="
+
+    # noVNC is in screen.js alone, not in the app's own script.
+    app = File.read!(Application.app_dir(:loopyard, "priv/static/assets/app.js"))
+    screen = File.read!(Application.app_dir(:loopyard, "priv/static/assets/screen.js"))
+    assert screen =~ "credentialsrequired"
+    refute app =~ "credentialsrequired"
+    assert screen =~ "LoopyardScreen"
+  end
+
+  test "the screen page refuses a member, and says why it cannot open", ctx do
+    attach(ctx, %{"shell" => "available", "screen" => "available"})
+    member = Loopyard.TestSession.conn(build_conn(), "Morgan", "member")
+    {:ok, _view, html} = live(member, "/machines/#{ctx.mac.id}/screen")
+    assert html =~ "Only an owner opens a machine&#39;s screen."
+    refute html =~ ~s(phx-hook="Screen")
+
+    :ok = Machines.set_screen(ctx.mac.id, false, owner())
+    {:ok, _view, html} = live(ctx.conn, "/machines/#{ctx.mac.id}/screen")
+    assert html =~ "Screen sharing is turned off for"
+    refute html =~ ~s(phx-hook="Screen")
+
+    :ok = Machines.set_screen(ctx.mac.id, true, owner())
+    attach(ctx, %{"shell" => "available", "screen" => "refused"})
+    {:ok, _view, html} = live(ctx.conn, "/machines/#{ctx.mac.id}/screen")
+    assert html =~ "--no-screen"
+
+    {:ok, _view, html} = live(ctx.conn, "/machines/nothing-here/screen")
+    assert html =~ "There is no such machine."
+  end
+
+  test "Screen Sharing off on that Mac says where the switch is, and never turns it on", ctx do
+    attach(ctx, %{"shell" => "available", "screen" => "off"})
+    view = page(ctx.conn, ctx)
+    assert row(view) =~ "Screen Off on that Mac"
+    view |> element("#setting-screen-page") |> render_click()
+    said = view |> element("#machine-screen") |> render() |> text()
+    assert said =~ "Screen Sharing is off on #{ctx.mac.name}"
+    assert said =~ "as an administrator, in System Settings, General, Sharing"
+    # Loopyard's own switch is still there.
+    assert has_element?(view, "#screen-change")
+  end
+
+  test "set up with --no-screen, or a system with none: says so, with no switch", ctx do
+    attach(ctx, %{"shell" => "available", "screen" => "refused"})
+    view = page(ctx.conn, ctx)
+    assert row(view) =~ "Screen Set up without it"
+    view |> element("#setting-screen-page") |> render_click()
+    assert render(view) =~ "--no-screen"
+    refute has_element?(view, "#screen-change")
+    refute has_element?(view, "#screen-off")
+
+    attach(ctx, %{"shell" => "available", "screen" => "unsupported"})
+    view = page(ctx.conn, ctx)
+    assert row(view) =~ "Screen Not on this system"
+    refute has_element?(view, "#screen-off")
+  end
+
+  test "not linked says so", ctx do
+    view = page(ctx.conn, ctx)
+    assert row(view) =~ "Screen Not linked"
+  end
+
+  test "the Ports page lists a machine's screen as a port of the machine, for owners", ctx do
+    attach(ctx, %{"shell" => "available", "screen" => "available"})
+    {:ok, view, _} = live(ctx.conn, "/ports")
+    row = view |> element("#screen-#{ctx.mac.id}") |> render()
+    assert text(row) =~ "Screen sharing"
+    assert text(row) =~ ctx.mac.name
+
+    assert view |> element("#screen-#{ctx.mac.id}-open") |> render() =~
+             ~s(href="/machines/#{ctx.mac.id}/screen")
+
+    member = Loopyard.TestSession.conn(build_conn(), "Morgan", "member")
+    {:ok, view, _} = live(member, "/ports")
+    refute has_element?(view, "#screen-#{ctx.mac.id}")
+
+    :ok = Machines.set_screen(ctx.mac.id, false, owner())
+    {:ok, view, _} = live(ctx.conn, "/ports")
+    refute has_element?(view, "#screen-#{ctx.mac.id}")
+  end
+
+  test "a member sees no Screen row", ctx do
+    attach(ctx, %{"shell" => "available", "screen" => "available"})
+    member = Loopyard.TestSession.conn(build_conn(), "Morgan", "member")
+    {:ok, view, _} = live(member, "/machines/#{ctx.mac.id}")
+    refute has_element?(view, "#machine-screen")
+    # And a member's event changes nothing.
+    render_click(view, "screen", %{"id" => ctx.mac.id, "on" => "false"})
+    assert Machines.get(ctx.mac.id).screen == true
+  end
+end

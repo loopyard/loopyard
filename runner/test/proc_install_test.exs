@@ -31,7 +31,7 @@ defmodule LoopyardRunner.ProcInstallTest.FakeInstaller do
 
   def title, do: "Fake agent"
 
-  def roll_forward, do: :ok
+  def latest, do: {:ok, "1.0.0"}
 end
 
 defmodule LoopyardRunner.ProcInstallTest do
@@ -93,7 +93,7 @@ defmodule LoopyardRunner.ProcInstallTest do
     {id, reply} = start(ctx, "fakeagent", [])
     assert {:installing, ^id, line} = reply
     assert line in ["Installing fake on this machine.", "Fetching the fake agent."]
-    assert_receive {:installer, installer, nil}, 2_000
+    assert_receive {:installer, installer, _}, 2_000
     assert_receive {:installing, ^id, "Fetching the fake agent."}, 2_000
 
     # Asked again (a reconnect): still installing, nothing started twice.
@@ -130,7 +130,7 @@ defmodule LoopyardRunner.ProcInstallTest do
   test "two agents starting at once install it once", ctx do
     {one, {:installing, one, _}} = start(ctx, "fakeagent", [])
     {two, {:installing, two, _}} = start(ctx, "fakeagent", [])
-    assert_receive {:installer, installer, nil}, 2_000
+    assert_receive {:installer, installer, _}, 2_000
     refute_receive {:installer, _, _}, 200
     send(installer, :go)
     assert_receive {:started, ^one, _}, 2_000
@@ -141,7 +141,7 @@ defmodule LoopyardRunner.ProcInstallTest do
 
   test "an install that fails is a failed start, with the installer's words", ctx do
     {id, {:installing, id, _}} = start(ctx, "fakeagent", [])
-    assert_receive {:installer, installer, nil}, 2_000
+    assert_receive {:installer, installer, _}, 2_000
     send(installer, :fail)
     assert_receive {:start_failed, ^id, "The fake installer stopped (status 7)."}, 2_000
     refute Proc.here?(id)
@@ -149,7 +149,7 @@ defmodule LoopyardRunner.ProcInstallTest do
 
   test "stopped while installing: the install is let go and the end is said", ctx do
     {id, {:installing, id, _}} = start(ctx, "fakeagent", [])
-    assert_receive {:installer, installer, nil}, 2_000
+    assert_receive {:installer, installer, _}, 2_000
     ref = Process.monitor(installer)
     Proc.stop(id)
     assert_receive {:exited, ^id, 1, 143, _}, 2_000
@@ -158,7 +158,7 @@ defmodule LoopyardRunner.ProcInstallTest do
 
   test "the agent a bridge starts after -- is installed first too", ctx do
     {id, {:installing, id, _}} = start(ctx, "/bin/sh", ["-c", "exec cat", "--", "fakeagent"])
-    assert_receive {:installer, installer, nil}, 2_000
+    assert_receive {:installer, installer, _}, 2_000
     send(installer, :go)
     assert_receive {:started, ^id, _}, 2_000
     stopped(id)

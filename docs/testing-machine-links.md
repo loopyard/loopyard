@@ -421,6 +421,19 @@ What only the owner can do, on his own Macs, in this order:
 8. **Through the relay.** A Mac joined through the relay (B, 11): its
    kernel links by ALPN `loopyard.kernel` ("kernel: linked to … (relayed)"),
    takes a bundle as in 6, and its ports work in the app.
+9. **Screen sharing, for real.** On the Mac mini (joined through the
+   relay), after the deploy that carries Screen: with Screen Sharing on in
+   its System Settings, General, Sharing (on the mini, in Terminal,
+   `nc -z 127.0.0.1 5900; echo $?` says 0), open the mini's page from the
+   Studio (or the phone) and its Screen row: Open. The page asks for the
+   mini's own user name and password (Apple's sign-in, security type 30);
+   it shows the mini's screen, and a click and typing reach it. Note how
+   smooth it is (Apple's server may offer only encodings noVNC draws
+   slowly) and whether the Wire's Screen stream waits on credit. If the
+   sign-in is refused with the right password, or nothing draws after it,
+   that is the one thing no stand-in can show: say exactly what the page
+   said. Turn Screen Sharing off on the mini: within a minute its page
+   says Off on that Mac.
 
 ## G. Terminal
 
@@ -464,6 +477,36 @@ Sign in as the owner in a browser of its own (`agent-browser --session …
    and end, with who, which machine, how long and why. None of what was
    typed or shown.
 
+## H. Screen sharing
+
+As G: a throwaway server and a scratch-home machine, the packed program.
+Where this Mac's Screen Sharing is off (do not turn it on for a test, and
+never change a system setting), a stand-in takes its port: a script
+listening on 127.0.0.1:5900 that speaks RFB as Apple's server does
+(`RFB 003.889`, security type 30 only: Diffie-Hellman, then the user name
+and password AES-encrypted, checked against a made-up pair), with a
+320x240 framebuffer that paints a square where it is clicked and logs
+every key. That is the one thing it changes: Apple's own server is checked
+on real Macs in F 9.
+
+1. **The row.** On the machine's page the Screen row says Off on that Mac
+   while nothing listens (with where the switch is: System Settings,
+   General, Sharing), and Open within a minute of something listening,
+   without a restart. Ports lists "Screen sharing" for that machine, with
+   Open. A member sees neither.
+2. **The screen.** Open: the page asks for that machine's user name and
+   password in its own form; a wrong one is "did not accept that"; the
+   right one draws the framebuffer. A click paints a square there; typed
+   letters reach the log as key events. The machine's Wire shows a Screen
+   stream while it is open. The password is in no request to the server,
+   no LiveView event and no log (the stand-in logs only whether it matched).
+3. **Ends at once.** With one open, Turn off on the machine's page: the
+   screen page says Screen sharing is turned off, with Reconnect.
+4. **Phone width.** At 390 wide the screen fits the width, the Keyboard
+   button brings up the keys, and a tap is a click.
+5. **The log.** `grep screen <home>/server.log`: one line at each open,
+   refusal and end, with who, which machine, how long and why. No bytes.
+
 ## In the automated suite
 
 What the checks above prove by hand, the suite proves on every run
@@ -505,9 +548,10 @@ loopback.
 | `machine_upgrade_test.exs`, a kernel before streams | A runner whose kernel has another build and whose link speaks revision 5 is offered the server's program, by size and hash, and cannot carry streams; one on this server's kernel is never offered the program. |
 | `kernel_pages_test.exs`, ports | A runner without streams that is offered nothing (from before builds over the link) says on its page and in the list that its agents' ports cannot open, and to run the command under Set up again. |
 | `keel/test`, `kernel/test`, the own machine and the join | With `seed_first:` a kernel that dials nothing runs the bundle shipped with it before an older good one (without it, the good one); the server's own runner (`--socket`) is started that way, a machine is not. The join line's dashed `--name=`/`--join=` read as values; started with `--join` the kernel dials only once the runner has kept the server's name (allowed). |
-| `runner/test/shell_test.exs` | The helper is built with the runner and carried in its priv, and a bundle's copy without its executable bit runs from a private 0700 copy; a shell stream is a login shell on a tty, as this user in HOME; a resize changes `stty size`; the stream ending hangs up the shell and everything it started (a `nohup` child too); the shell's exit status ends the stream after all it wrote; `--no-shell` refuses whatever the server asks, and is kept with the start's flags; a system without a shell, Windows and unknown systems say unsupported; a screen, an unknown service and a bad size are refused. |
-| `terminals_test.exs` | Owners only: a member, an unknown machine, a signed-out device, the switch off, a machine set up with `--no-shell` or reporting no shell are refused; Turn off, signing out and removing the machine end an open terminal, shell and all; a viewer gone past the grace ends it; eight at most; each open and end logged with who and where, never a byte; a runner cannot open a shell; the command line meets the same gate through the socket file; nothing typed or shown crosses the machine link in the clear (recording proxy). |
-| `terminal_channel_test.exs`, `terminal_page_test.exs` | Only a signed-in device connects to the terminal socket; bytes go both ways as binary frames; a member's join is refused with words. The Terminal row in each state (available, from before services were said, set up without it, unsupported), no row for a member, the page refusing them, the page's own script, and Add a machine's other command. |
+| `runner/test/shell_test.exs` | The helper is built with the runner and carried in its priv, and a bundle's copy without its executable bit runs from a private 0700 copy; a shell stream is a login shell on a tty, as this user in HOME; a resize changes `stty size`; the stream ending hangs up the shell and everything it started (a `nohup` child too); the shell's exit status ends the stream after all it wrote; `--no-shell` refuses whatever the server asks, and is kept with the start's flags; a system without a shell, Windows and unknown systems say unsupported; an unknown service and a bad size are refused. |
+| `runner/test/screen_test.exs` | The screen is a named machine port (macOS's profile: `"screen" => {:port, 5900}`): its stream reaches that port on loopback (a stand-in that says `RFB 003.889` and echoes) and carries 200 KB of every byte value both ways, tracked on the Wire as kind `screen` with nothing else said; the server naming a port, a host or anything else is refused and nothing connects; `off` when nothing listens and `available` once something does, without a restart; the vitals report carries what it offers; `--no-screen` refuses whatever the server asks; a system with no way (Linux, Windows) refuses it. |
+| `screens_test.exs` | Owners only: a member, an unknown machine, a signed-out device, the switch off (its own, not Terminal's), a machine set up with `--no-screen` or reporting none are refused; Turn off, signing out and removing the machine end an open screen; the viewer going ends it at once; four at most; each open, refusal and end logged with who and where, never a byte; Screen Sharing off at the Mac is refused with where to turn it on, and turning it on works at the next open; a change in the machine's report reaches its facts; nothing that passes crosses the machine link in the clear (recording proxy). |
+| `screen_socket_test.exs`, `screen_page_test.exs` | A real WebSocket to the test server: an owner's page cookie and CSRF token open the screen, RFB and 150 KB both ways intact, the screen ending with the socket; no session, a wrong or missing token or no machine is a 403 before the upgrade; a member is refused with words; the switch and signing out end it with words; a text frame from the viewer is dropped and the session receives only the binary bytes (traced). The Screen row in each state, the screen page for an owner (the hook, its own script, a login form with no LiveView binding and no field names, noVNC only in `screen.js`), refusing a member and saying why it cannot open, and the Ports page's "Screen sharing" row for owners only. |
 | `machine_link_security_test.exs`, key material; `no_clear_text_test.exs`, web | The machine's private key (its DER and the scalar inside it, as is and as base64) is in none of the bytes of the machine link, directly or relayed. The guard against older TLS reads `lib`, `runner/lib`, `kernel/lib`, `keel/lib`, `packages` and `rel`. The web listener's TLS is 1.3 alone (`Plug.SSL`'s strong suite), as the machine link's, the kernel link's and a forwarded port's are. |
 
 ## Results

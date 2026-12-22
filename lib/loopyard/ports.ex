@@ -745,9 +745,19 @@ defmodule Loopyard.Ports do
   # The machine's own link, for a port of one of its own agents.
   defp open(a) do
     with true <- agent_of(a.machine, a.proc) != nil || {:error, :not_open},
-         peer when is_pid(peer) <-
-           Loopyard.RunnerLink.peer(Machines.runner(a.machine)) || {:error, :disconnected} do
-      Tether.Stream.open(peer, {:port, a.proc, a.port}, @open_ms)
+         do: stream(a.machine, {:port, a.proc, a.port})
+  end
+
+  @doc """
+  A stream opened on machine `machine`'s own link for `open` (an agent's
+  `{:port, proc, port}`, or a named machine port's `{:service, name, id,
+  %{}}`, `Loopyard.Screens`): what `Tether.Stream.open/3` says, or
+  `{:error, :disconnected}` when it is not linked.
+  """
+  def stream(machine, open) do
+    case Loopyard.RunnerLink.peer(Machines.runner(machine)) do
+      peer when is_pid(peer) -> Tether.Stream.open(peer, open, @open_ms)
+      _ -> {:error, :disconnected}
     end
   end
 

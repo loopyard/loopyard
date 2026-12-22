@@ -180,6 +180,8 @@ defmodule LoopyardRunner.Proc do
     with :ok <- folder(spec.cwd) do
       case missing_tool(spec, env) do
         nil ->
+          roll_forward(spec, sink)
+
           case resolve(spec.cmd, env) do
             {:ok, exe} -> {:ok, open(base, exe)}
             {:error, reason} -> start_failed(stderr, reason)
@@ -235,19 +237,36 @@ defmodule LoopyardRunner.Proc do
   # not on this machine: the program itself (`claude`), or the one after
   # `--` when the runner's own `acp` bridge starts it (`codex-acp`). Only a
   # bare name is looked for; a path is the person's own choice.
-  defp missing_tool(spec, env) do
+  #
+  # Loopyard's own builds are what agents run; one on the PATH (the
+  # person's own install) only when none could be fetched.
+  defp missing_tool(spec, _env) do
+    with %{} = tool <- tool_of(spec),
+         nil <- LoopyardRunner.Tools.current(tool.program) do
+      tool
+    else
+      _ -> nil
+    end
+  end
+
+  defp tool_of(spec) do
     after_dashes = spec.args |> Enum.drop_while(&(&1 != "--")) |> Enum.drop(1) |> Enum.take(1)
 
     Enum.find_value([spec.cmd | after_dashes], fn name ->
-      with false <- String.contains?(name, "/"),
-           %{} = tool <- LoopyardRunner.Tools.program(name),
-           {:error, _} <- find_executable(name, env),
-           nil <- LoopyardRunner.Tools.find(name) do
-        tool
-      else
-        _ -> nil
-      end
+      not String.contains?(name, "/") && LoopyardRunner.Tools.program(name)
     end)
+  end
+
+  # The coding agent this process runs is looked at for a newer release
+  # (not while it is installed first: that fetches the newest anyway),
+  # once a day at most, in the background (`LoopyardRunner.Tools.roll_forward/2`);
+  # the mothership hears what the machine has after.
+  defp roll_forward(spec, sink) do
+    with %{} = tool <- tool_of(spec) do
+      LoopyardRunner.Tools.roll_forward(tool.program, fn ->
+        sink.({:tools, LoopyardRunner.Tools.report()})
+      end)
+    end
   end
 
   # Installed by the tool's own installer, as `loopyard install NAME`
@@ -274,9 +293,9 @@ defmodule LoopyardRunner.Proc do
         :global.trans(
           {{__MODULE__, :install, tool.program}, self()},
           fn ->
-            case LoopyardRunner.Tools.find(tool.program) do
+            case LoopyardRunner.Tools.current(tool.program) do
               nil -> LoopyardRunner.Tools.ensure(tool.program, nil, say)
-              path -> {:ok, path}
+              {_version, path} -> {:ok, path}
             end
           end,
           [node()],
@@ -400,10 +419,21 @@ defmodule LoopyardRunner.Proc do
     Process.demonitor(ref, [:flush])
     state = %{state | installing: nil}
 
+    # Nothing could be fetched: the person's own install, when there is one.
+    result =
+      with {:error, _} <- result,
+           true <- installing.tool.program == state.spec.cmd,
+           {:ok, path} <- find_executable(state.spec.cmd, state.env) do
+        {:ok, path}
+      else
+        _ -> result
+      end
+
     with {:ok, installed} <- result,
          {:ok, exe} <- resolve(state.spec.cmd, state.env, installing.tool, installed) do
       state = open(state, exe)
       state.sink.({:started, state.id, state.os_pid})
+      state.sink.({:tools, LoopyardRunner.Tools.report()})
       {:noreply, write_held(state, installing.inputs)}
     else
       {:error, reason} -> {:stop, :normal, fail(state, reason)}
@@ -690,21 +720,21 @@ defmodule LoopyardRunner.Proc do
 
   # A coding agent Loopyard installs may be where its installer put it
   # rather than on the PATH (a version kept in Loopyard's own folder).
+  # A coding agent by its bare name is the newest of Loopyard's own builds
+  # that has not failed here (`LoopyardRunner.Tools.find/2`), before the PATH.
   defp resolve(cmd, env, tool \\ nil, installed \\ nil) do
-    with {:error, _} = error <- find_executable(cmd, env) do
-      cond do
-        tool && tool.program == cmd ->
-          {:ok, installed}
+    cond do
+      tool && tool.program == cmd && is_binary(installed) ->
+        {:ok, installed}
 
-        String.contains?(cmd, "/") ->
-          error
+      not String.contains?(cmd, "/") and LoopyardRunner.Tools.program(cmd) != nil ->
+        case LoopyardRunner.Tools.find(cmd) do
+          nil -> find_executable(cmd, env)
+          exe -> {:ok, exe}
+        end
 
-        LoopyardRunner.Tools.program(cmd) ->
-          with(nil <- LoopyardRunner.Tools.find(cmd), do: error, else: (exe -> {:ok, exe}))
-
-        true ->
-          error
-      end
+      true ->
+        find_executable(cmd, env)
     end
   end
 

@@ -166,7 +166,10 @@ defmodule Loopyard.Agents.Server do
       awaiting: nil,
       # Versions a start fetched again because they had gone from the
       # machine: once each, never in a loop.
-      refetched: MapSet.new()
+      refetched: MapSet.new(),
+      # Gone back on this machine from a version that did not start:
+      # `{from, to}`, until `to` shows it works. Once, never in a loop.
+      fell_back: nil
     }
 
     schedule_minute()
@@ -2081,6 +2084,8 @@ defmodule Loopyard.Agents.Server do
   # The pinned version, if any. A pin Loopyard made itself, going back from
   # a version that did not start, lasts until a newer one than that is on
   # the machine: the newer one may be the fix, so agents roll forward again.
+  defp version_to_run(%{fell_back: {_from, to}} = state), do: {to, state}
+
   defp version_to_run(state) do
     kind = kind(state)
 
@@ -2136,7 +2141,7 @@ defmodule Loopyard.Agents.Server do
 
   defp prove(state, true) do
     if state.version_now, do: AgentVersions.worked(kind(state), state.version_now)
-    %{state | proven: true}
+    %{state | proven: true, fell_back: nil}
   end
 
   # It ended before it showed its version works. Why decides what happens:
@@ -2175,7 +2180,72 @@ defmodule Loopyard.Agents.Server do
   # If the version is what changed, agents go back to the last one that
   # worked, and it starts again there. Once, never in a loop: if that one
   # does not start either, the version was not the problem.
-  defp roll_back(state, tried, named, status, tail, {how, working?}) do
+  defp roll_back(state, tried, named, status, tail, how_working) do
+    facts = Machines.facts(state.agent.machine_id)
+
+    if Loopyard.Installs.per_machine?(facts) and Loopyard.Installs.tool(kind(state)) != nil,
+      do: roll_back_here(state, facts, tried, status, tail, how_working),
+      else: roll_back_everywhere(state, tried, named, status, tail, how_working)
+  end
+
+  # On a machine whose runner keeps failed versions apart: the version that
+  # did not start is marked bad there, and it starts once more on the
+  # newest older one there that has worked. If that does not start either,
+  # the version was not the problem: the mark is taken back.
+  defp roll_back_here(state, facts, tried, status, tail, {how, working?}) do
+    handled = note("exited", %{"why" => "handled", "status" => status})
+    name = Session.integrations(kind(state)).cli
+    machine = state.agent.machine_id
+    program = Loopyard.Installs.tool(kind(state)).program
+
+    case state.fell_back do
+      {from, to} ->
+        Machines.bad_version(machine, program, from, false)
+
+        text =
+          "#{name} #{to} #{how} either, so the version was not the problem. " <>
+            "Agents here use #{from} again."
+
+        state
+        |> Map.put(:fell_back, nil)
+        |> record(handled)
+        |> record(
+          note("rolled_back", %{"text" => text, "from" => to, "to" => from, "detail" => tail})
+        )
+
+      nil ->
+        good = AgentVersions.info(kind(state)).good
+        bad = Loopyard.Installs.bad(facts, kind(state))
+
+        to =
+          is_binary(tried) &&
+            Enum.find(
+              Loopyard.Installs.versions(facts, kind(state)),
+              &(LoopyardRunner.Tools.compare(&1, tried) == :lt and &1 not in bad and &1 in good)
+            )
+
+        if to do
+          Machines.bad_version(machine, program, tried, true)
+
+          text =
+            "#{name} #{tried} failed to start; using #{to}. " <>
+              "Agents on this machine stay on it until a newer version comes."
+
+          state
+          |> Map.put(:fell_back, {tried, to})
+          |> record(handled)
+          |> record(
+            note("rolled_back", %{"text" => text, "from" => tried, "to" => to, "detail" => tail})
+          )
+          |> start()
+          |> continue_on(working?, to)
+        end
+    end
+  end
+
+  # A runner from before it kept failed versions apart: agents go back to
+  # the last version that worked on every machine (a pin).
+  defp roll_back_everywhere(state, tried, named, status, tail, {how, working?}) do
     handled = note("exited", %{"why" => "handled", "status" => status})
 
     case AgentVersions.roll_back(kind(state), tried) do

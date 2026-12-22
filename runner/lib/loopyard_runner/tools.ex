@@ -3,10 +3,16 @@ defmodule LoopyardRunner.Tools do
   The coding agents Loopyard runs, and which versions of each are on this
   machine.
 
-  Agents roll forward: Claude Code updates itself, and the newest codex-acp
-  is installed beside the others once a day as agents start. A version that
-  turns out to break is rolled back from by running an earlier one, so
-  versions are kept side by side and never written over:
+  Loopyard keeps every piece of each harness itself and updates it: agents
+  run the newest version in `TOOLS` that has not failed on this machine,
+  never the person's own install unless nothing could be fetched. Once a
+  day at most, as an agent starts, each tool's newest release is fetched
+  beside the others in the background (`roll_forward/2`, through the
+  tool's `LoopyardRunner.Tools.Installer`), so the next start runs it and
+  agents already running are untouched. A version that does not start is
+  marked bad here (`mark/3`, told by the mothership) and passed over
+  (`find/2`) until a newer one arrives. Versions are kept side by side and
+  never written over:
 
     * Claude Code's own updater keeps its builds in
       `~/.local/share/claude/versions/VERSION`; one it has let go, or one it
@@ -42,7 +48,7 @@ defmodule LoopyardRunner.Tools do
       kind: "claude",
       program: "claude",
       installer: LoopyardRunner.Tools.Claude,
-      prefer_path: true,
+      prefer_path: false,
       fact: "claude"
     },
     %{
@@ -70,8 +76,37 @@ defmodule LoopyardRunner.Tools do
       Application.get_env(:loopyard_runner, :tools_dir) ||
         Path.join(System.user_home() || System.tmp_dir!(), ".local/share/loopyard-tools")
 
-  @doc "Where Loopyard's own Node is, when it fetched one."
-  def node_bin, do: Path.join([dir(), "node", "bin"])
+  @doc """
+  Where Loopyard's own Node is, when it fetched one: the newest of
+  `TOOLS/node/VERSION/bin`, or `TOOLS/node/bin` as an earlier Loopyard
+  kept a single one.
+  """
+  def node_bin do
+    root = Path.join(dir(), "node")
+
+    case node_dirs(root) do
+      [{_v, name} | _] -> Path.join([root, name, "bin"])
+      [] -> Path.join(root, "bin")
+    end
+  end
+
+  @doc false
+  # Node's own folders under `root` (`v22.11.0`), newest first: `{version, name}`.
+  def node_dirs(root) do
+    case File.ls(root) do
+      {:ok, names} ->
+        for(
+          "v" <> v = name <- names,
+          version?(v) == :ok,
+          File.regular?(Path.join([root, name, "bin", "node"])),
+          do: {v, name}
+        )
+        |> Enum.sort_by(&elem(&1, 0), &(compare(&1, &2) != :lt))
+
+      _ ->
+        []
+    end
+  end
 
   def versions(name) do
     case program(name) do
@@ -111,8 +146,8 @@ defmodule LoopyardRunner.Tools do
     _ -> :ok
   end
 
-  defp exported?(module, fun),
-    do: Code.ensure_loaded?(module) and function_exported?(module, fun, 0)
+  defp exported?(module, fun, arity \\ 0),
+    do: Code.ensure_loaded?(module) and function_exported?(module, fun, arity)
 
   @doc """
   The exit status of a program that could not get the agent it was to
@@ -132,21 +167,88 @@ defmodule LoopyardRunner.Tools do
   end
 
   @doc """
-  The program for `name` at `version` (nil: the newest), or nil when it is
-  not here. Claude Code with no version is whatever `claude` is on the PATH:
-  the one its updater keeps current.
+  The program for `name` at `version` (nil: the newest that has not failed
+  here), or nil when it is not here. With no version, Loopyard's own
+  builds come first; the PATH's (the person's own install) only when none
+  is here, and not when it is a version marked bad.
   """
   def find(name, version \\ nil)
 
-  def find(name, nil) do
-    if match?(%{prefer_path: true}, program(name)),
-      do: on_path(name) || newest(name),
-      else: newest(name) || on_path(name)
-  end
+  def find(name, nil), do: newest(name) || path_unless_bad(name)
 
   def find(name, version), do: Enum.find_value(versions(name), fn {v, p} -> v == version && p end)
 
-  defp newest(name), do: with([{_, path} | _] <- versions(name), do: path, else: (_ -> nil))
+  @doc "The newest version of `name` here that has not failed on this machine: `{version, path}` or nil."
+  def current(name) do
+    bad = bad(name)
+    Enum.find(versions(name), fn {v, _} -> v not in bad end)
+  end
+
+  defp newest(name), do: with({_, path} <- current(name), do: path)
+
+  defp path_unless_bad(name) do
+    with path when is_binary(path) <- on_path(name) do
+      case version_of(path) do
+        {_, v} -> if v in bad(name), do: nil, else: path
+        nil -> path
+      end
+    end
+  end
+
+  # --- versions that failed here, and when the newest was looked for ---
+
+  defp state_file(name, file), do: Path.join([dir(), name, file])
+
+  @doc "The versions of `name` (its program) that did not start on this machine."
+  def bad(name) do
+    case File.read(state_file(name, ".bad")) do
+      {:ok, text} -> text |> String.split("\n", trim: true) |> Enum.filter(&(version?(&1) == :ok))
+      _ -> []
+    end
+  end
+
+  @doc """
+  Mark `version` of `name` (its program) bad on this machine (`true`), or
+  good again (`false`). `find/2` passes over a bad one; a newer version is
+  not bad, so agents move on to it when it comes.
+  """
+  def mark(name, version, bad?) do
+    with %{} <- program(name), :ok <- version?(version) do
+      now = bad(name)
+      list = if bad?, do: Enum.uniq([version | now]), else: List.delete(now, version)
+      File.mkdir_p!(Path.dirname(state_file(name, ".bad")))
+      File.write!(state_file(name, ".bad"), Enum.join(list, "\n"))
+      :ok
+    else
+      _ -> :error
+    end
+  rescue
+    _ -> :error
+  end
+
+  @doc "When the newest release of `name` was last looked for (unix seconds), or nil."
+  def checked(name) do
+    case File.stat(state_file(name, ".checked"), time: :posix) do
+      {:ok, %{mtime: at}} -> at
+      _ -> nil
+    end
+  end
+
+  @doc """
+  What this machine has of each tool, for the mothership: "versions"
+  (program => version => path), "bad" (program => versions) and "checked"
+  (program => unix seconds). Said in `acp` at hello, and as `tools` after
+  anything changes it.
+  """
+  def report do
+    programs = Enum.map(registry(), & &1.program)
+
+    %{
+      "versions" => installed(),
+      "bad" => Map.new(programs, &{&1, bad(&1)}),
+      "checked" => for(p <- programs, at = checked(p), into: %{}, do: {p, at})
+    }
+  end
 
   def on_path(name) do
     OS.path()
@@ -200,7 +302,11 @@ defmodule LoopyardRunner.Tools do
   @doc "What can be installed, by the name a person types."
   def names, do: Enum.map(registry(), & &1.kind)
 
-  @doc "The program for `name` at `version`, installed first when it is not here."
+  @doc """
+  The program for `name` at `version`, installed first when it is not
+  here. With no version, the newest release (`update/2`): what Update on a
+  machine's page and `loopyard install NAME` do.
+  """
   def ensure(name, version \\ nil, say \\ &IO.puts/1)
 
   def ensure(name, version, say) do
@@ -208,8 +314,40 @@ defmodule LoopyardRunner.Tools do
       nil ->
         unsupported(name)
 
+      tool when is_nil(version) ->
+        # The newest: fetched unless it is here already.
+        case update(tool, say) do
+          :current ->
+            case current(tool.program) do
+              {v, path} ->
+                with {:ok, _} = ok <- done(say, "#{tool.installer.title()} #{v}", path) do
+                  say.("Up to date: #{tool.installer.title()} #{v} is the newest.")
+                  ok
+                end
+
+              nil ->
+                safely(tool, nil, say)
+            end
+
+          {:ok, path} = ok ->
+            case Enum.find(versions(tool.program), fn {_, p} -> p == path end) do
+              {v, _} ->
+                say.(
+                  "Updated to #{tool.installer.title()} #{v}. Agents use it from their next start."
+                )
+
+              nil ->
+                :ok
+            end
+
+            ok
+
+          other ->
+            other
+        end
+
       tool ->
-        case version && find(tool.program, version) do
+        case find(tool.program, version) do
           path when is_binary(path) -> {:ok, path}
           _ -> safely(tool, version, say)
         end
@@ -320,11 +458,90 @@ defmodule LoopyardRunner.Tools do
     :ok
   end
 
-  def roll_forward(name) do
-    case tool(name) do
-      nil -> :ok
-      tool -> tool.installer.roll_forward()
+  @day_s 24 * 60 * 60
+
+  @doc """
+  Once a day at most, as an agent starts: in the background, the newest
+  release of `name` (and anything it runs on, `refresh/1` of its
+  installer) is fetched beside the others, checked as its installer
+  checks it, so the next start runs it. Nothing running is touched. A
+  release marked bad here is not fetched again. `done` is called when the
+  look is over, whatever it found. Answers `:started` or `:fresh`.
+  """
+  def roll_forward(name, done \\ fn -> :ok end) do
+    with true <- Application.get_env(:loopyard_runner, :roll_forward, true),
+         %{} = tool <- tool(name),
+         false <- fresh?(tool.program) do
+      stamp(tool.program)
+
+      Task.start(fn ->
+        try do
+          update(tool, fn _ -> :ok end)
+        after
+          done.()
+        end
+      end)
+
+      :started
+    else
+      _ -> :fresh
     end
+  rescue
+    _ -> :fresh
+  end
+
+  # When this machine last looked for a newer release of `program`.
+  defp stamp(program) do
+    stamp = state_file(program, ".checked")
+    File.mkdir_p!(Path.dirname(stamp))
+    File.touch!(stamp)
+  end
+
+  @doc """
+  Each tool this machine has, looked at for a newer release once a day at
+  most (`roll_forward/2`), whether or not an agent starts: a machine left
+  alone still keeps up. A tool it does not have is not installed for it.
+  `done` is called with the tool's name after each look.
+  """
+  def roll_forward_all(done \\ fn _ -> :ok end) do
+    for %{program: program} <- registry(), current(program) do
+      roll_forward(program, fn -> done.(program) end)
+    end
+
+    :ok
+  end
+
+  defp fresh?(program) do
+    case checked(program) do
+      at when is_integer(at) -> System.os_time(:second) - at < @day_s
+      _ -> false
+    end
+  end
+
+  @doc """
+  Bring `tool` up to date now: its runtime pieces (`refresh/1`), then its
+  newest release (`latest/0`) unless that is here already or failed here.
+  An installer without `latest/0` installs its newest itself
+  (`install(nil, say)`). Answers `{:ok, path}`, `:current` or `{:error, text}`.
+  """
+  def update(tool, say) do
+    stamp(tool.program)
+    installer = tool.installer
+    if exported?(installer, :refresh, 1), do: installer.refresh(say)
+
+    if exported?(installer, :latest, 0) do
+      with {:ok, v} <- installer.latest() do
+        cond do
+          v in bad(tool.program) -> :current
+          find(tool.program, v) -> :current
+          true -> safely(tool, v, say)
+        end
+      end
+    else
+      safely(tool, nil, say)
+    end
+  rescue
+    e -> {:error, Exception.message(e)}
   end
 
   defp unsupported(name),

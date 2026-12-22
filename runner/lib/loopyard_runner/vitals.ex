@@ -55,7 +55,10 @@ defmodule LoopyardRunner.Vitals do
         "every" => div(@every, 1000),
         "procs" => Enum.map(rows, &Map.merge(&1, usage_of(usage, &1["os_pid"]))),
         # This end's side of its links, for the machine page's Wire section.
-        "link" => LoopyardRunner.WireMeter.report(link_peer())
+        "link" => LoopyardRunner.WireMeter.report(link_peer()),
+        # What it offers now (`LoopyardRunner.Abilities`): Screen Sharing
+        # turned on or off at this Mac shows without a restart.
+        "services" => LoopyardRunner.Abilities.offered()
       })
 
     {if(cpu, do: Map.put(report, "cpu", cpu), else: report), look}
