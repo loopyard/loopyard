@@ -13,6 +13,10 @@ defmodule Loopyard.Inference.Tasks do
   def in_conversation?(%{child: true, kind: :tool, images: [], task: nil, status: status})
       when status in [:running, :ok], do: false
 
+  # Allowed by the shared settings (reading, a rule): nothing to show but
+  # the step itself.
+  def in_conversation?(%{kind: :permission, by: :settings, status: :allowed}), do: false
+
   def in_conversation?(_), do: true
 
   @callback controls() :: [:cancel_task | :background]

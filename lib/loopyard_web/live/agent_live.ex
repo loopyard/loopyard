@@ -799,6 +799,9 @@ defmodule LoopyardWeb.AgentLive do
       do:
         act(socket, Agents.answer(socket.assigns.id, request_id, String.to_existing_atom(answer)))
 
+  def handle_event("always_allow", %{"id" => request_id}, socket),
+    do: act(socket, Agents.always_allow(socket.assigns.id, request_id))
+
   def handle_event(
         "answer_question",
         %{"request_id" => request_id, "text" => texts} = params,

@@ -40,6 +40,17 @@ Choose the smallest matching integration under `lib/loopyard/inference/`. Inspec
 
 The session snapshot drives every viewer and server-side validation. Reconcile on capability withdrawal, stop, crash, move and reconnect. Preserve history but discard obsolete authority. Keep provider branches out of shared chat and the agent server. Use the image server, width variants and a single keyed preview per artifact. Never point a phone at an agent's local filesystem.
 
+## Shared settings and permissions
+
+`Loopyard.AgentSettings` keeps one record per kind (never ask, always ask, refuse, `pass`). Never ask is decided on the mothership when the permission request arrives (`Agents.Server.settled/2`, live only, answer tagged `"ly" => "settings"` so replay shows the same). The shell is read by `AgentSettings.Shell`, which refuses anything it cannot prove. Always ask and refuse are decided there too and also go to Claude Code as `--settings` `ask`/`deny` rules. Claude Code gets `pass` merged into `--settings`; Codex gets it as `CODEX_CONFIG`, which the bridge merges with its tools. Codex has no launch-time command rules, because execpolicy reads only `.rules` files. Its always-ask and refuse rules therefore apply only to what Codex itself asks about.
+
+How Claude Code 2.1.346 matches rules. This was probed with a fake Messages API (`ANTHROPIC_BASE_URL` to a local stub that returns one Bash `tool_use`, a throwaway `CLAUDE_CONFIG_DIR` and `HOME`, and `--permission-prompt-tool stdio`). No account was used:
+- `ls`, `stat` and `cat` of a path outside the working folder ask, even with `Bash(ls:*)` allowed by `--settings`. A path check runs after the rule. `du` and `uname` run, and `sw_vers` asks.
+- `Read(//**)` in allow lets its built-in read-only commands run anywhere, but it also opens the Read tool everywhere and still asks for `sw_vers`. It is not used.
+- These all ask (`subcommandResults` or `other`) even when the first word is allowed: compound commands, pipes into `tee`, `> file`, `$(...)`, backticks, `git -c`, `FOO=1 ls`, `find -delete` and `find -exec`.
+- An `ask` rule from `--settings` (`flagSettings`) asks even when the machine's user file allows the command. A `deny` rule refuses without asking. `Bash(npm publish:*)` matches the command with and without arguments.
+- A `can_use_tool` request carries `decision_reason_type` (`rule`, `subcommandResults`, `other`, `safetyCheck`). The shared settings never answer `safetyCheck`.
+
 ## When a harness version fails
 
 Going back from a version is one mechanism for every harness (`Loopyard.AgentVersions`, `did_not_work/4` in the agent server; the failure table is in `docs/loopyard-v2.md`). A new harness keeps it by: answering the first request only once really up; ending 77 when it cannot sign in and 69 (`Tools.unavailable/0`) when its program cannot be had; saying "Running PROGRAM VERSION." first on stderr. Tests stage each way with stand-ins (`test/support/fake_claude_*`, `fake_codex_*`; a codex-acp bridge with its own tools folder in `agent_versions_test.exs`). Traps: `function_exported?/3` is false for a module not yet loaded (`Code.ensure_loaded?` first); an `elixir` bridge given its own `PATH` still needs `erl` on it; tests must set `:tools_dir` and `:claude_versions_dir` (both configs do) or they write into the real `~/.local/share`.

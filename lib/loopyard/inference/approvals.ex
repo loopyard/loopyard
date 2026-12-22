@@ -63,6 +63,9 @@ defmodule Loopyard.Inference.Approvals do
             # safety check on an rm it cannot read, a hook): asked even in
             # bypass mode, so the person is told what tripped it.
             reason: request["decision_reason"],
+            # Claude Code's own safety check stopped it: never answered by
+            # the shared settings (`Loopyard.AgentSettings`).
+            safety: request["decision_reason_type"] == "safetyCheck",
             status: :open
           }
       end
