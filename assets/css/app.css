@@ -159,6 +159,11 @@ label.focus-ring:has(input:focus-visible) {
 .phx-submit-loading textarea {
   pointer-events: none;
 }
+/* A file's ✕ still takes it off: a send waiting on a file that never came
+   up otherwise held its only way out (agent_live.ex, `unattach`). */
+.phx-submit-loading button[data-drop-name] {
+  pointer-events: auto;
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

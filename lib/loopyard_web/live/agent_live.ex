@@ -65,6 +65,14 @@ defmodule LoopyardWeb.AgentLive do
             # Sent while a file was still on its way up: the words, sent
             # once every file is up.
             send_waiting: nil,
+            # When a file on its way up last moved: a message waiting on
+            # files that stopped moving is given back (`:upload_check`).
+            upload_moved_at: nil,
+            # Files the device could not read, left out of the message:
+            # said in one line over the box, through the send they were
+            # left out of, until the one after it (`files_note_sent`).
+            files_note: nil,
+            files_note_sent: false,
             naming_group: false,
             view: "inference",
             # A rewind being looked at: the message it goes back to before,
@@ -583,7 +591,51 @@ defmodule LoopyardWeb.AgentLive do
     end
   end
 
+  # A message waiting on its files: sent when they are up, and the page told
+  # when they stopped moving (an upload that errored on the device, which
+  # LiveView does not tell the server, a read that never answered, a link
+  # that stalled). Waited for without a word, it said "Sending attachment…"
+  # for good (2026-12-22). The page watches too (app.js): LiveView there
+  # holds a submit back until the files are up, so this sees only a send
+  # that got here first.
+  def handle_info(:upload_check, %{assigns: %{send_waiting: text}} = socket)
+      when is_binary(text) do
+    socket = drop_failed(socket)
+    {_done, coming} = uploaded_entries(socket, :files)
+    coming = Enum.reject(coming, & &1.cancelled?)
+    idle = System.monotonic_time(:millisecond) - (socket.assigns.upload_moved_at || 0)
+
+    cond do
+      coming == [] ->
+        send_message(assign(socket, send_waiting: nil), text)
+
+      # Still waiting: the page takes the files off (Send without it), or
+      # gives copies first (Try again), and the message goes from here.
+      idle >= stall_ms() ->
+        check_uploads()
+
+        {:noreply,
+         socket
+         |> assign(upload_moved_at: System.monotonic_time(:millisecond))
+         |> push_event("send_stalled", %{
+           stamp: socket.assigns[:stamp],
+           refs: Enum.map(coming, & &1.ref),
+           pictures: Enum.all?(coming, &String.starts_with?(&1.client_type || "", "image/")),
+           count: length(coming)
+         })}
+
+      true ->
+        check_uploads()
+        {:noreply, socket}
+    end
+  end
+
   def handle_info(_other, socket), do: {:noreply, socket}
+
+  defp stall_ms, do: Application.get_env(:loopyard, :upload_stall_ms) || 30_000
+
+  defp check_uploads,
+    do: Process.send_after(self(), :upload_check, max(div(stall_ms(), 3), 100))
 
   # --- from the person ---
 
@@ -664,8 +716,15 @@ defmodule LoopyardWeb.AgentLive do
   # Taken off: and a message that was waiting for it goes now, with what
   # is up. A file that never came up (one the device could no longer read)
   # kept the message waiting for good.
+  # Pressed twice, or for a file the server never heard of (one the device
+  # could not read): nothing to cancel, and the page process stays up.
   def handle_event("drop_file", %{"ref" => ref}, socket) do
-    socket = cancel_upload(forget_preview(ref, socket), :files, ref)
+    socket = forget_preview(ref, socket)
+
+    socket =
+      if Enum.any?(socket.assigns.uploads.files.entries, &(&1.ref == ref)),
+        do: cancel_upload(socket, :files, ref),
+        else: socket
 
     # A cancelled entry stays listed until the page lets go of it.
     {_done, coming} = uploaded_entries(socket, :files)
@@ -717,9 +776,21 @@ defmodule LoopyardWeb.AgentLive do
     socket = drop_failed(socket) |> assign(stamp: params["stamp"])
 
     case uploaded_entries(socket, :files) do
-      {_done, [_ | _]} -> {:noreply, assign(socket, send_waiting: text)}
-      _ -> send_message(socket, text)
+      {_done, [_ | _]} ->
+        check_uploads()
+
+        {:noreply,
+         assign(socket, send_waiting: text, upload_moved_at: System.monotonic_time(:millisecond))}
+
+      _ ->
+        send_message(socket, text)
     end
+  end
+
+  # Files the device could not read (app.js): left out, and said so.
+  def handle_event("files_left_out", %{"pictures" => pictures, "files" => files}, socket)
+      when is_integer(pictures) and is_integer(files) do
+    {:noreply, assign(socket, files_note: left_out(pictures, files), files_note_sent: false)}
   end
 
   def handle_event("stop_and_send", %{"n" => n, "since" => since}, socket) do
@@ -915,7 +986,10 @@ defmodule LoopyardWeb.AgentLive do
     {:noreply, leave(socket)}
   end
 
-  defp up(:files, _entry, %{assigns: %{send_waiting: text}} = socket) when is_binary(text) do
+  defp up(:files, entry, socket),
+    do: progressed(entry, assign(socket, upload_moved_at: System.monotonic_time(:millisecond)))
+
+  defp progressed(_entry, %{assigns: %{send_waiting: text}} = socket) when is_binary(text) do
     socket = drop_failed(socket)
 
     case uploaded_entries(socket, :files) do
@@ -925,8 +999,7 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   # Older shells preview by URL. Postpone consumption so Send still owns the file.
-  defp up(
-         :files,
+  defp progressed(
          %{done?: true, cancelled?: false} = entry,
          %{assigns: %{app: true, local_preview: false}} = socket
        ) do
@@ -951,7 +1024,7 @@ defmodule LoopyardWeb.AgentLive do
     end
   end
 
-  defp up(:files, _entry, socket), do: {:noreply, socket}
+  defp progressed(_entry, socket), do: {:noreply, socket}
 
   defp forget_preview(ref, socket) do
     case Map.pop(socket.assigns.upload_previews, ref) do
@@ -1007,6 +1080,11 @@ defmodule LoopyardWeb.AgentLive do
     files = for {:ok, file} <- fitted, do: file
     text = String.trim(text)
 
+    socket =
+      if socket.assigns.files_note_sent,
+        do: assign(socket, files_note: nil, files_note_sent: false),
+        else: assign(socket, files_note_sent: socket.assigns.files_note != nil)
+
     # A file Claude cannot take is said, by name; the rest still goes.
     socket = if lost == [], do: socket, else: put_flash(socket, :error, Enum.join(lost, " "))
 
@@ -1058,6 +1136,12 @@ defmodule LoopyardWeb.AgentLive do
   # --- wording ---
 
   defp account(accounts, id), do: Enum.find(accounts, &(&1.id == id))
+
+  defp left_out(0, 0), do: nil
+  defp left_out(1, 0), do: "A picture could not be read and was left out."
+  defp left_out(n, 0), do: "#{n} pictures could not be read and were left out."
+  defp left_out(0, 1), do: "A file could not be read and was left out."
+  defp left_out(p, f), do: "#{p + f} files could not be read and were left out."
 
   defp upload_error(:too_large), do: "That file is larger than 80 MB."
   defp upload_error(:too_many_files), do: "Ten files at most."
@@ -1399,6 +1483,17 @@ defmodule LoopyardWeb.AgentLive do
             <.turn_card state="sending">
               <p data-send-state class={["placard pb-minor", quiet_class()]}>Queued</p>
               <.turn_excerpt />
+              <%!-- Its files stopped coming up (app.js, `send_stalled`): the
+              message is kept, to try again or to send without them. --%>
+              <div data-send-stalled hidden>
+                <div class="flex flex-wrap items-center gap-near pt-near">
+                  <span data-stalled-words class={["placard mr-auto", tone_class(:warn)]}></span>
+                  <div class="flex gap-near">
+                    <.button data-send-retry>Try again</.button>
+                    <.button data-send-without>Send without it</.button>
+                  </div>
+                </div>
+              </div>
             </.turn_card>
           </div>
         </template>
@@ -1409,13 +1504,19 @@ defmodule LoopyardWeb.AgentLive do
         <%!-- What Claude waits on the person to allow takes the box's place
         until it is answered: Claude is paused on it, and nothing else here
         moves it on. The draft stays in the box, hidden. --%>
-        <.proposals :if={assigns[:proposals] not in [nil, []]} proposals={@proposals} />
+        <.proposals
+          :if={assigns[:proposals] not in [nil, []]}
+          proposals={@proposals}
+          base={~p"/agents/#{@id}"}
+          pictures={@pictures}
+        />
         <form
           id="composer"
           phx-hook="Composer"
           phx-change="validate"
           phx-submit="send"
           data-agent={@id}
+          data-upload-stall={stall_ms()}
           data-command-token={if @agent.inference.command_count > 0, do: @agent.inference.token}
           data-command-ready={to_string(@agent.inference.ready)}
           class={["pb-safe", assigns[:proposals] not in [nil, []] && "hidden"]}
@@ -1430,6 +1531,9 @@ defmodule LoopyardWeb.AgentLive do
               class={["pt-near text-meta", tone_class(:bad)]}
             >
               {upload_error(error)}
+            </p>
+            <p :if={@files_note} data-files-note class={["pt-near text-meta", tone_class(:bad)]}>
+              {@files_note}
             </p>
             <div
               data-dropbox
@@ -1481,6 +1585,9 @@ defmodule LoopyardWeb.AgentLive do
                   id={"file-" <> entry.ref}
                   class="relative min-w-0 max-w-full"
                   data-upload-entry
+                  data-ref={entry.ref}
+                  data-progress={entry.progress}
+                  data-picture={String.starts_with?(entry.client_type || "", "image/")}
                   data-attachment
                 >
                   <.dynamic_tag
@@ -1710,6 +1817,8 @@ defmodule LoopyardWeb.AgentLive do
   defp proposal_expiry(plan), do: plan
 
   attr :proposals, :list, required: true
+  attr :base, :string, required: true
+  attr :pictures, :string, default: nil
 
   # The message box becomes the decision bar while Claude waits on the
   # person (`Loopyard.Actions`): the same place and shape, in the orange of
@@ -1757,9 +1866,22 @@ defmodule LoopyardWeb.AgentLive do
               class="max-h-56 space-y-near overflow-y-auto overscroll-contain pt-near"
             >
               <p class={["break-words text-meta", quiet_class()]}>{p.recipient}</p>
-              <p class="whitespace-pre-wrap break-words text-body" data-message-preview>
-                {p.preview}
-              </p>
+              <p
+                class="whitespace-pre-wrap break-words text-body"
+                data-message-preview
+                phx-no-format
+              >{p.preview}</p>
+            </div>
+            <%!-- What goes with it, as the recipient will get it: the
+            person approves the files too, not only the words. Outside the
+            words' scroller, so a long message never hides one. --%>
+            <div :if={p[:attachments] not in [nil, []]} data-message-attachments>
+              <.attachments
+                id={"proposal-" <> p.ref <> "-files"}
+                files={p.attachments}
+                base={@base}
+                pictures={@pictures}
+              />
             </div>
             <p :if={p.why} class={["pt-near text-body", quiet_class()]}>{p.why}</p>
           </div>
@@ -1932,10 +2054,14 @@ defmodule LoopyardWeb.AgentLive do
   # from the box at the press: on a slow link the server's word comes only
   # after the piece of the file already on its way, seconds later, and the
   # ✕ looked like it did nothing.
+  # Not one of the form's own controls (`form` names no form): LiveView turns
+  # a form's buttons off while a send is on its way, and a send waiting on a
+  # file that never came up left that file's ✕ off for good (2026-12-22).
   defp unattach(assigns) do
     ~H"""
     <button
       type="button"
+      form="unattached"
       phx-click={
         JS.push(@event, value: %{ref: @ref})
         |> JS.hide(to: {:closest, "[data-attachment]"})
@@ -2612,7 +2738,6 @@ defmodule LoopyardWeb.AgentLive do
           </.button>
         </.ruled>
       </div>
-
     </div>
     """
   end
@@ -2631,7 +2756,8 @@ defmodule LoopyardWeb.AgentLive do
     shown = if model in [nil, ""], do: assigns.model_now, else: model
 
     {newest, older} =
-      for({name, value} <- model_choices(assigns.models, shown),
+      for(
+        {name, value} <- model_choices(assigns.models, shown),
         do: %{
           title: name,
           value: value,
@@ -2715,28 +2841,31 @@ defmodule LoopyardWeb.AgentLive do
   attr :links, :any, required: true
   attr :origin, :string, required: true
   attr :kinds, :list, default: [:agents, :commands], doc: "`:agents`, `:commands`: which to show"
-  attr :name, :string, default: nil, doc: "the agent's name: whose a command is, when not a sub-agent's"
+
+  attr :name, :string,
+    default: nil,
+    doc: "the agent's name: whose a command is, when not a sub-agent's"
 
   # What the agent has going right now, under its day: its sub-agents and
   # background commands, each kind a group of its own; each row one height
   # (`panel_item`), as every other group's.
   defp running_now(assigns) do
     ~H"""
-      <.panel_group
-        :for={{label, tasks} <- going_groups(@going, @kinds)}
-        label={label}
-        identity={to_string(length(tasks))}
-        data-going-group
-      >
-        <.going_row
-          :for={task <- tasks}
-          task={task}
-          id={@id}
-          links={@links}
-          origin={@origin}
-          by={!task.agent && started_by(task, @going, @name)}
-        />
-      </.panel_group>
+    <.panel_group
+      :for={{label, tasks} <- going_groups(@going, @kinds)}
+      label={label}
+      identity={to_string(length(tasks))}
+      data-going-group
+    >
+      <.going_row
+        :for={task <- tasks}
+        task={task}
+        id={@id}
+        links={@links}
+        origin={@origin}
+        by={!task.agent && started_by(task, @going, @name)}
+      />
+    </.panel_group>
     """
   end
 
@@ -2750,30 +2879,30 @@ defmodule LoopyardWeb.AgentLive do
   # not the model's, so they are in the machine view, under its name.
   defp dev_servers(assigns) do
     ~H"""
-      <.panel_group
-        :if={@ports != []}
-        id={@at <> "-ports"}
-        label="Dev servers"
-        identity={to_string(length(@ports))}
-      >
-        <%= for port <- @ports, host = LoopyardWeb.PortsLive.host(@origin) do %>
-          <.panel_item
-            id={"#{@at}-port-#{port.listen}"}
-            popover={"#{@at}-port-#{port.listen}-pop"}
-            detail={"port #{port.port}"}
-          >
-            <:icon><.line_icon name={:globe} class="size-4" /></:icon>
-            {port.name || "Port #{port.port}"}
-          </.panel_item>
-          <.port_menu
-            id={"#{@at}-port-#{port.listen}-pop"}
-            port={port}
-            host={host}
-            person={@person}
-            tick={@tick}
-          />
-        <% end %>
-      </.panel_group>
+    <.panel_group
+      :if={@ports != []}
+      id={@at <> "-ports"}
+      label="Dev servers"
+      identity={to_string(length(@ports))}
+    >
+      <%= for port <- @ports, host = LoopyardWeb.PortsLive.host(@origin) do %>
+        <.panel_item
+          id={"#{@at}-port-#{port.listen}"}
+          popover={"#{@at}-port-#{port.listen}-pop"}
+          detail={"port #{port.port}"}
+        >
+          <:icon><.line_icon name={:globe} class="size-4" /></:icon>
+          {port.name || "Port #{port.port}"}
+        </.panel_item>
+        <.port_menu
+          id={"#{@at}-port-#{port.listen}-pop"}
+          port={port}
+          host={host}
+          person={@person}
+          tick={@tick}
+        />
+      <% end %>
+    </.panel_group>
     """
   end
 

@@ -49,6 +49,24 @@ defmodule Loopyard.Attachments do
     end
   end
 
+  @doc """
+  Whether `bytes` would go in the message itself (`fit/3`): a picture, a
+  PDF or text small enough. Anything else is only saved on the machine.
+  """
+  def inline?(bytes, type, name) do
+    cond do
+      String.starts_with?(type || "", "image/") ->
+        true
+
+      pdf?(type, name) ->
+        byte_size(bytes) <= @pdf_max
+
+      true ->
+        byte_size(bytes) <= @text_max and String.valid?(bytes) and
+          not String.contains?(bytes, <<0>>)
+    end
+  end
+
   # Kept as a file on the agent's machine and nowhere in the message.
   defp saved_only(path, type, name),
     do: {:ok, %{file: File.read!(path), media_type: type, name: name}}
