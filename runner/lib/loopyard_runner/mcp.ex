@@ -145,7 +145,11 @@ defmodule LoopyardRunner.MCP do
       "description" =>
         @intro <>
           "Propose sending plain text to another Loopyard agent. Get its exact ID from list_agents. " <>
-          "The person reviews the full message before delivery. Never retry uncertain delivery. " <>
+          "To pass on a file (a screenshot, an image, a PDF, a log), put its path in attachments " <>
+          "instead of writing the path in the message: the recipient may be on another machine, " <>
+          "and gets the file itself, as it would from the person. When you forward a person's " <>
+          "message that had attachments, attach those files too. The person reviews the full " <>
+          "message and its attachments before delivery. Never retry uncertain delivery. " <>
           "Delivery does not wait for a reply.",
       "inputSchema" => %{
         "type" => "object",
@@ -155,6 +159,15 @@ defmodule LoopyardRunner.MCP do
             "type" => "string",
             "maxLength" => 1200,
             "description" => "The message for the agent."
+          },
+          "attachments" => %{
+            "type" => "array",
+            "maxItems" => LoopyardRunner.Enclosures.most(),
+            "items" => %{"type" => "string"},
+            "description" =>
+              "Absolute paths of files to send with it, up to 30 MB each and 60 MB in all: " <>
+                "from your working folder, the folder of files the person sent you, or " <>
+                "attach_file's staging folder. Copy anything else into the staging folder first."
           }
         },
         "required" => ["recipient", "message"]
@@ -198,6 +211,13 @@ defmodule LoopyardRunner.MCP do
                   {:ok, dir} -> LoopyardRunner.Outbox.attach(dir, name, &ask(socket, {&1, proc}))
                   _ -> {:error, "Could not prepare a folder for attachments."}
                 end
+
+              # Read here, as this agent's own helper, and sent up as bytes.
+              {{:enclose, request, paths}, proc} ->
+                roots = LoopyardRunner.Enclosures.roots(home, proc, outbox)
+
+                with {:ok, files} <- LoopyardRunner.Enclosures.read(paths, roots),
+                     do: ask(socket, {{:propose, Map.put(request, "attachments", files)}, proc})
 
               other ->
                 ask(socket, other)
@@ -285,8 +305,9 @@ defmodule LoopyardRunner.MCP do
 
   @doc """
   The answer to one JSON-RPC message, or nil for a notification. `ask` is
-  given `{:open, port, name}`, `{:close, port}`, `{:list}` or
-  `{:propose, request}` and answers
+  given `{:open, port, name}`, `{:close, port}`, `{:list}`,
+  `{:attach, name}`, `{:enclose, request, paths}` (a message with files
+  to read first) or `{:propose, request}` and answers
   `{:ok, text}` or `{:error, text}`.
   """
   def handle(%{"id" => id, "method" => method} = message, ask) do
@@ -347,14 +368,17 @@ defmodule LoopyardRunner.MCP do
           ask.({:propose, %{"kind" => "agents"}})
 
         {"send_message", _} ->
-          ask.(
-            {:propose,
-             %{
-               "kind" => "message",
-               "recipient" => args["recipient"],
-               "message" => args["message"]
-             }}
-          )
+          request = %{
+            "kind" => "message",
+            "recipient" => args["recipient"],
+            "message" => args["message"]
+          }
+
+          case args["attachments"] do
+            empty when empty in [nil, []] -> ask.({:propose, request})
+            paths when is_list(paths) -> ask.({:enclose, request, paths})
+            _ -> {:error, "attachments is a list of absolute file paths."}
+          end
 
         {"list_actions", _} ->
           ask.({:propose, %{"kind" => "list"}})

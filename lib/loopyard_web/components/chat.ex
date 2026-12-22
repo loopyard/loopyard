@@ -776,6 +776,36 @@ defmodule LoopyardWeb.Chat do
 
   def item(assigns), do: ~H""
 
+  attr :id, :string, required: true
+  attr :files, :list, required: true, doc: "`%{name:, sha:, type:, width:, height:}` each"
+  attr :base, :string, required: true
+  attr :pictures, :string, default: nil
+
+  @doc """
+  Files kept by hash for an agent, drawn as a message's are, but small:
+  pictures as square thumbnails that open whole, anything else by name. For what is shown
+  before it is sent, such as a message one agent proposes to another.
+  """
+  def attachments(assigns) do
+    {images, files} =
+      Enum.split_with(assigns.files, &Loopyard.Artifacts.image?(&1.type))
+
+    assigns =
+      assign(assigns,
+        images:
+          Enum.map(
+            images,
+            &%{sha: &1.sha, media_type: &1.type, width: &1[:width], height: &1[:height]}
+          ),
+        others: Enum.map(files, &%{name: &1.name, sha: &1.sha})
+      )
+
+    ~H"""
+    <.images id={@id} images={@images} base={@base} shell={@pictures} thumbs />
+    <.files files={@others} base={@base} preview={@pictures == "preview"} />
+    """
+  end
+
   attr :files, :list, required: true
   attr :base, :string, required: true
 
@@ -800,6 +830,7 @@ defmodule LoopyardWeb.Chat do
   attr :images, :list, required: true
   attr :base, :string, required: true
   attr :shell, :string, default: "window"
+  attr :thumbs, :boolean, default: false, doc: "squares even for one picture"
 
   # A picture is drawn from a copy the size the screen needs (`srcset`: the
   # browser asks, `ArtifactController` makes it once), never the original,
@@ -834,7 +865,8 @@ defmodule LoopyardWeb.Chat do
         Map.put(image, :size, size)
       end)
 
-    assigns = assign(assigns, images: images, grid: match?([_, _ | _], images))
+    assigns =
+      assign(assigns, images: images, grid: assigns.thumbs or match?([_, _ | _], images))
 
     ~H"""
     <div

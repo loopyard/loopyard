@@ -301,13 +301,18 @@ defmodule Loopyard.Agents.Server do
   def handle_call({:receive_message, message, stamp}, _, state) do
     extra = %{"stamp" => stamp, "sender" => message.sender, "peer_text" => message.text}
     text = AgentMessages.input(message)
+    # Its files go in as a person's do: pictures and documents in the
+    # message, anything else to this agent's own files folder.
+    files = message[:fitted] || []
 
     case AgentMessages.admit(state, message) do
       :now ->
-        deliver(text, [], extra, put_in(state.stamps[stamp], true))
+        deliver(text, files, extra, put_in(state.stamps[stamp], true))
 
       :later ->
-        {:reply, :ok, state} = deliver(text, [], extra, put_in(state.stamps[stamp], true), :hold)
+        {:reply, :ok, state} =
+          deliver(text, files, extra, put_in(state.stamps[stamp], true), :hold)
+
         {:reply, :later, state}
 
       :refuse ->
