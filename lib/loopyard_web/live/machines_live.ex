@@ -2041,17 +2041,6 @@ defmodule LoopyardWeb.MachinesLive do
       add={if @owner?, do: ~p"/machines/new"}
       add_label="Add a machine"
     >
-      <%!-- As on Devices and Inference: a phone has it as the plus in its
-      bar, the app in its toolbar (`in-toolbar` hides this one there). --%>
-      <:action :if={@owner?}>
-        <.link
-          navigate={~p"/machines/new"}
-          data-shell="push"
-          class={[button_class(:primary), "in-toolbar max-md:hidden"]}
-        >
-          Add a machine
-        </.link>
-      </:action>
       <.section :if={@asking != []} id="machines-asking" label="Asking to join" gutter>
         <div class="max-w-md pb-major">
           <Asking.cards entries={@asking} wrong={@wrong} allow={@owner?} />

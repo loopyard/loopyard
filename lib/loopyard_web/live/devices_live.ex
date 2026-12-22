@@ -48,15 +48,6 @@ defmodule LoopyardWeb.DevicesLive do
       add={~p"/devices/new"}
       add_label="Add a device"
     >
-      <:action>
-        <.link
-          navigate={~p"/devices/new"}
-          data-shell="push"
-          class={[button_class(:primary), "in-toolbar max-md:hidden"]}
-        >
-          Add a device
-        </.link>
-      </:action>
       <.listing id="devices" lead="Device" cols={["Last used", "Uses", "Added"]}>
         <.device_row
           :for={device <- @devices}

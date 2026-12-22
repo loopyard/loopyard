@@ -75,6 +75,8 @@ defmodule LoopyardWeb.FleetLive do
       flash={@flash}
       title="Agents"
       tabs
+      add={~p"/agents/new"}
+      add_label="New agent"
     >
       <LoopyardWeb.UI.Home.agents_day :if={@fleet.agents != []} fleet={@fleet} />
 

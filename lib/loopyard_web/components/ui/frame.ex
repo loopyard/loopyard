@@ -174,7 +174,22 @@ defmodule LoopyardWeb.UI.Frame do
               themselves, whose titles the tabs stand for; a page within one
               keeps its title, and its action beside it, once. --%>
               <.place_tabs :if={@tabs or @within} active={@active} me={@me}>
-                {if @tabs, do: render_slot(@action)}
+                <%= if @tabs do %>
+                  {render_slot(@action)}
+                  <%!-- The place's add, one way everywhere: the app's
+                  toolbar has it as its +, a phone's bar as its + (`bar_add`),
+                  and a wide browser here, at the end of the tabs, in words.
+                  `in-toolbar` hides this one in the app. --%>
+                  <.link
+                    :if={@add}
+                    id="place-add"
+                    navigate={@add}
+                    data-shell={add_shell(@add)}
+                    class={[LoopyardWeb.UI.button_class(:primary), "in-toolbar"]}
+                  >
+                    {@add_label}
+                  </.link>
+                <% end %>
               </.place_tabs>
               <header
                 :if={@title}
@@ -229,35 +244,6 @@ defmodule LoopyardWeb.UI.Frame do
     """
   end
 
-  attr :me, :any, default: nil
-
-  @doc """
-  You, as your initial. Over the page, not in place of it: the native app
-  shows it as a sheet (in the drawer a plain link would load inside the
-  drawer; a popover hung off a Mac's toolbar title, far from this).
-  """
-  def you(assigns) do
-    ~H"""
-    <a
-      :if={@me}
-      href="/people/me"
-      title={"You are " <> @me.name <> ". Your devices and name"}
-      class={[face_class(), "focus-ring tap-target", tone_class(:live)]}
-    >
-      <span aria-hidden="true">{String.first(@me.name)}</span>
-      <span class="sr-only">You are {@me.name}. Your devices and name</span>
-    </a>
-    """
-  end
-
-  # A person as a round tile with their initial.
-  defp face_class do
-    [
-      "inline-flex h-7 w-7 flex-none items-center justify-center rounded-full text-meta font-semibold uppercase ring-2 ring-brand-paper-shade dark:ring-brand-ink-raised",
-      inset_class()
-    ]
-  end
-
   attr :active, :atom, required: true
   attr :me, :any, default: nil
   slot :inner_block, doc: "at the end of the tabs' line: what the page can do"
@@ -300,9 +286,8 @@ defmodule LoopyardWeb.UI.Frame do
           {label}
         </.link>
       </div>
-      <span class="ml-auto flex items-center gap-mid self-center">
+      <span class="ml-auto flex items-center gap-mid self-end">
         {render_slot(@inner_block)}
-        <.you me={@me} />
       </span>
     </nav>
     """
