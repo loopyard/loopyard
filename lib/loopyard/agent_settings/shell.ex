@@ -79,9 +79,20 @@ defmodule Loopyard.AgentSettings.Shell do
   @doc "Whether `command` only reads and measures, as far as can be proven."
   def read_only?(command) do
     case parse(unwrap(command)) do
-      {:ok, segments} -> Enum.all?(segments, &read_only_segment?/1)
+      {:ok, segments} -> Enum.all?(segments, &(read_only_segment?(&1) and not private?(&1)))
       :unknown -> false
     end
+  end
+
+  # Reading changes nothing, but what is read goes to the model. A word that
+  # names where keys and sign-ins are kept keeps the question, so does asking
+  # jq for the environment. This is a net for the plain cases, not a wall: a
+  # search across a whole home folder still passes over such files.
+  @private ~r/(\.ssh|\.aws|\.gnupg|\.netrc|\.npmrc|\.pgpass|\.docker\/config|\.kube|\.config\/gh|\.loopyard|\.claude\/\.credentials|\.codex\/auth|keychain|id_rsa|id_ed25519|id_ecdsa|\.pem\b|\.p12\b|\.key\b|\.env\b|credential|secret|token|password|passwd|shadow)/i
+
+  defp private?(%{words: [name | args]}) do
+    Enum.any?(args, &(&1 =~ @private)) or
+      (name == "jq" and Enum.any?(args, &(&1 =~ ~r/env/i)))
   end
 
   @doc "Whether one simple command (`parse/1`) only reads."

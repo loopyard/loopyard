@@ -354,4 +354,31 @@ defmodule Loopyard.AgentSettingsTest do
       refute Map.has_key?(AgentSettings.claude_settings(%{})["permissions"], "allow")
     end
   end
+
+  describe "where keys and sign-ins are kept" do
+    alias Loopyard.AgentSettings.Shell
+
+    test "reading there still asks" do
+      for command <- [
+            "cat ~/.ssh/id_ed25519",
+            "ls -la ~/.ssh",
+            "cat /Users/someone/.aws/credentials",
+            "head -5 .env",
+            "grep -r key ~/.config/gh",
+            "cat server.pem",
+            "jq -n env",
+            "jq -n '$ENV'",
+            "cat ~/.loopyard2/secret_key_base",
+            "ls ~ && cat ~/.netrc"
+          ] do
+        refute Shell.read_only?(command), command
+      end
+    end
+
+    test "ordinary reading does not" do
+      for command <- ["ls -lhtA /Users/someone/Downloads", "cat README.md", "jq .name package.json", "du -sh ~/Projects"] do
+        assert Shell.read_only?(command), command
+      end
+    end
+  end
 end
