@@ -27,9 +27,17 @@ defmodule LoopyardRunner.Pty do
   it does not build on). `dir` is the private folder a copy goes into
   when the helper cannot be run in place.
   """
-  def path(dir \\ LoopyardRunner.state_dir()) do
+  def path(dir \\ LoopyardRunner.state_dir()), do: helper(@name, dir)
+
+  @doc """
+  A helper of the runner's `priv` by `name`, ready to run, as `path/1`.
+  `always_copy: true` runs it from the private copy even when it could
+  run in place: for a helper that outlives the runner
+  (`LoopyardRunner.Keeper`), whose program folder may be gone by then.
+  """
+  def helper(name, dir, opts \\ []) do
     case :code.priv_dir(:loopyard_runner) do
-      priv when is_list(priv) -> path_for(Path.join(List.to_string(priv), @name), dir)
+      priv when is_list(priv) -> path_for(Path.join(List.to_string(priv), name), dir, opts)
       _ -> :error
     end
   end
@@ -37,18 +45,25 @@ defmodule LoopyardRunner.Pty do
   @doc false
   # The helper at `source`, run in place when it can be, else from a copy
   # in `dir`.
-  def path_for(source, dir) do
+  def path_for(source, dir, opts \\ []) do
+    copy? = Keyword.get(opts, :always_copy, false)
+
     case File.stat(source) do
-      {:ok, %File.Stat{type: :regular, mode: mode}} when (mode &&& 0o100) != 0 -> {:ok, source}
-      {:ok, %File.Stat{type: :regular}} -> copy(source, dir)
-      _ -> :error
+      {:ok, %File.Stat{type: :regular, mode: mode}} when (mode &&& 0o100) != 0 and not copy? ->
+        {:ok, source}
+
+      {:ok, %File.Stat{type: :regular}} ->
+        copy(source, dir)
+
+      _ ->
+        :error
     end
   end
 
-  @doc "Whether this runner carries the helper at all."
-  def carried? do
+  @doc "Whether this runner carries the helper at all (`name`, by default this one)."
+  def carried?(name \\ @name) do
     case :code.priv_dir(:loopyard_runner) do
-      priv when is_list(priv) -> File.regular?(Path.join(List.to_string(priv), @name))
+      priv when is_list(priv) -> File.regular?(Path.join(List.to_string(priv), name))
       _ -> false
     end
   end
@@ -57,7 +72,7 @@ defmodule LoopyardRunner.Pty do
     bytes = File.read!(source)
     hash = :sha256 |> :crypto.hash(bytes) |> Base.encode16(case: :lower) |> binary_part(0, 16)
     bin = Path.join(dir, "bin")
-    target = Path.join(bin, "#{@name}-#{hash}")
+    target = Path.join(bin, "#{Path.basename(source)}-#{hash}")
 
     if File.regular?(target) and File.read!(target) == bytes do
       {:ok, target}

@@ -1036,6 +1036,98 @@ never leaves the page at all. The Machines page's Screen row opens it
 it, Not on this system, Not linked), and the Ports page lists each
 machine's screen as a port of the machine, "Screen sharing", for owners.
 
+### Keepers: agents run on through a switch (2026-12-21, #145)
+
+Until now an agent's process (Claude Code, `runner acp` with codex-acp
+under it, a terminal's shell) was a port of the runner's VM, joined to it
+by pipes: when the runner stopped (a bundle switch, which stops the
+runner's applications inside the same VM; a new program, which ends the
+VM and lets launchd start the program again; a crash) they ended, so a
+machine switched only when no process ran there (`idle?/0`, the count of
+processes), or when an owner pressed Update now.
+
+**The keeper.** Each long-lived child is held by `loopyard-keeper`
+(`runner/c_src/loopyard_keeper.c`), a small C program (about 40 KB, no
+VM: an agent costs one more small process, not an Erlang VM), built by
+`mix compile` into the runner's `priv` beside `loopyard-pty`, so it
+travels in the bundle and is run from a private copy named by its hash
+(`~/.loopyard-runner/bin/`). It answers its starter once and lives on in a
+session of its own, outside the runner's process group, so the runner
+stopping, crashing or being restarted by launchd leaves it and its child
+running. It owns the child's stdin and stdout pipes (stderr goes to the
+file it always went to), or for a shell the pty. A runner talks to it over
+a socket file in `~/.loopyard-runner/keep/` (0700; the file 0600; a
+connection only from this user, by the peer's credentials, checked both
+ways), one runner at a time: a second is told no.
+
+**Resuming by numbers, both ways.** Output is numbered by byte offset from
+the child's first byte. The runner says where to send from, and releases
+what it has passed on for good, with a cookie the keeper hands to the next
+runner. For an agent, a release is made when the mothership acknowledges
+lines (`ack`), at the end of the last of them, and the cookie is that line's
+number: a runner that starts again reads the same bytes from the same
+offset, cuts them into the same lines and numbers them the same, so the
+mothership's `resume` after the link comes back finds exactly what it
+asks for, nothing missing and nothing twice. Input lines carry the
+mothership's numbers to the keeper, which writes each once, in order, and
+says how many it took (`taken`, as before). A shell keeps, besides, the last
+4 MiB it already passed on, so a viewer that comes back is given what it
+missed from the offset the server last got.
+
+**Bounds, and back-pressure rather than loss.** Output not yet released is
+at most 64 MiB for an agent (one line may be 48 MB) and 256 KiB for a
+shell. Past it the keeper stops reading, and a child that floods while
+nobody passes its output on waits in its write; nothing is dropped. (The
+runner's old rule, letting the oldest unacknowledged lines go past 128 MB,
+can no longer happen.) Input waiting for the child is at most 16 MiB;
+past it the runner waits.
+
+**No orphans.** The keeper forks a guard beside the child that holds one
+end of a pipe; if the keeper dies however it dies (`kill -9` included), the
+guard reads the end of the pipe and kills the child, every process in its
+session and every process below it. An ended child's status is kept until
+a runner says it passed it on (at most a day), then the keeper goes. Told
+to end, a keeper ends the child (TERM, two seconds, KILL) with its session
+and everything below it.
+
+**Versions.** The keeper says its protocol version first (now 1). A running
+keeper is the program of the runner that started it, so the runner speaks
+every version it lists (`LoopyardRunner.Keeper.versions/0`), and a keeper
+change takes effect for agents started after it.
+
+**Composed per system** (`LoopyardRunner.Systems`): macOS and Linux keep
+children this way; Windows, and any system without the helper, start them
+as ports, as before, and a switch there waits for idle or Update now.
+
+**The runner.** It starts each agent's process through a keeper when its
+system has one (`LoopyardRunner.Proc`); vitals, usage and ports find the
+process tree under the child as before. When the runner stops for any
+reason but an ended process, it lets go of its keepers rather than ending
+them. On start, before it dials, it attaches to every keeper in its
+folder and takes each back under the same process id, with the line number
+and the input count it had; the mothership's `hello` reconcile already
+stops a process no live agent of that incarnation answers for, and a
+process nothing claims within ten minutes of being linked is ended by the
+runner itself. Removing the machine and `runner uninstall` end every
+keeper. Registered ports are kept on disk with their process
+(`ports.term`), so they are still there after a restart; a connection being
+carried at that moment is cut, as a link drop always cut it. A proposal
+waiting for a person (an agent's tool call) is held in the runner and is
+cut by a restart: a switch waits while one waits.
+
+**The mothership.** Nothing ends an agent on a runner switch: the machine
+detaches and attaches again, its agents `resume` as after a link drop, and
+an exit seen while the link was down never counts against a harness
+(`link_dropped`). A terminal whose stream drops waits up to a minute for
+its machine to come back and opens the same shell again from the offset it
+had.
+
+**Switching.** A fetched and checked bundle or program is switched to at
+once when every process on the machine is held by a keeper and nothing
+waits on the runner; otherwise it waits as before, with Update now. The
+first switch onto a bundle with keepers still waits: the agents running
+then were started without them.
+
 ### Not built yet
 
 The relay path has run only in tests, against the relayed listener, not
