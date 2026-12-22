@@ -259,6 +259,18 @@ defmodule Loopyard.Installs do
             facts
         end
 
+      # A look for the newest (no version asked for) is the machine's latest
+      # check, whatever it found.
+      facts =
+        case facts["acp"] do
+          %{} = acp when kind == spec ->
+            checked = Map.put(acp["checked"] || %{}, tool.program, System.os_time(:second))
+            Map.put(facts, "acp", Map.put(acp, "checked", checked))
+
+          _ ->
+            facts
+        end
+
       case {facts["acp"], found} do
         {%{} = acp, [version, path]} ->
           versions =

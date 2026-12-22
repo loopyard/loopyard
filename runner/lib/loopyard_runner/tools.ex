@@ -319,9 +319,28 @@ defmodule LoopyardRunner.Tools do
         case update(tool, say) do
           :current ->
             case current(tool.program) do
-              {v, path} -> done(say, "#{tool.installer.title()} #{v}", path)
-              nil -> safely(tool, nil, say)
+              {v, path} ->
+                with {:ok, _} = ok <- done(say, "#{tool.installer.title()} #{v}", path) do
+                  say.("Up to date: #{tool.installer.title()} #{v} is the newest.")
+                  ok
+                end
+
+              nil ->
+                safely(tool, nil, say)
             end
+
+          {:ok, path} = ok ->
+            case Enum.find(versions(tool.program), fn {_, p} -> p == path end) do
+              {v, _} ->
+                say.(
+                  "Updated to #{tool.installer.title()} #{v}. Agents use it from their next start."
+                )
+
+              nil ->
+                :ok
+            end
+
+            ok
 
           other ->
             other
@@ -453,9 +472,7 @@ defmodule LoopyardRunner.Tools do
     with true <- Application.get_env(:loopyard_runner, :roll_forward, true),
          %{} = tool <- tool(name),
          false <- fresh?(tool.program) do
-      stamp = state_file(tool.program, ".checked")
-      File.mkdir_p!(Path.dirname(stamp))
-      File.touch!(stamp)
+      stamp(tool.program)
 
       Task.start(fn ->
         try do
@@ -473,6 +490,27 @@ defmodule LoopyardRunner.Tools do
     _ -> :fresh
   end
 
+  # When this machine last looked for a newer release of `program`.
+  defp stamp(program) do
+    stamp = state_file(program, ".checked")
+    File.mkdir_p!(Path.dirname(stamp))
+    File.touch!(stamp)
+  end
+
+  @doc """
+  Each tool this machine has, looked at for a newer release once a day at
+  most (`roll_forward/2`), whether or not an agent starts: a machine left
+  alone still keeps up. A tool it does not have is not installed for it.
+  `done` is called with the tool's name after each look.
+  """
+  def roll_forward_all(done \\ fn _ -> :ok end) do
+    for %{program: program} <- registry(), current(program) do
+      roll_forward(program, fn -> done.(program) end)
+    end
+
+    :ok
+  end
+
   defp fresh?(program) do
     case checked(program) do
       at when is_integer(at) -> System.os_time(:second) - at < @day_s
@@ -487,6 +525,7 @@ defmodule LoopyardRunner.Tools do
   (`install(nil, say)`). Answers `{:ok, path}`, `:current` or `{:error, text}`.
   """
   def update(tool, say) do
+    stamp(tool.program)
     installer = tool.installer
     if exported?(installer, :refresh, 1), do: installer.refresh(say)
 

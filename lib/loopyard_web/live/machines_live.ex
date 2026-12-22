@@ -1419,8 +1419,11 @@ defmodule LoopyardWeb.MachinesLive do
               <span :if={a.phase != :running and a.fallback} class="block text-meta">
                 {a.fallback}
               </span>
+              <span :if={a.phase == :done and a.line} class={["block text-meta", quiet_class()]}>
+                {a.line}
+              </span>
               <span
-                :if={a.phase != :running and !a.fallback and a.checked}
+                :if={a.phase not in [:running, :done] and !a.fallback and a.checked}
                 class={["block text-meta", quiet_class()]}
               >
                 {a.checked}
@@ -1447,7 +1450,7 @@ defmodule LoopyardWeb.MachinesLive do
                 >
                   {cond do
                     a.phase == :failed -> "Try again"
-                    a.have -> "Update"
+                    a.have -> "Check for updates"
                     true -> "Install"
                   end}
                 </.button>

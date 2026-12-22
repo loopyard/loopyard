@@ -58,12 +58,15 @@ defmodule LoopyardWeb.InstallOnStartTest do
     assert has_element?(page, "#coding-agent-claude", "2.1.0")
     refute has_element?(page, "#coding-agent-claude button", "Install")
 
-    page |> element("#coding-agent-claude button", "Update") |> render_click()
+    page |> element("#coding-agent-claude button", "Check for updates") |> render_click()
     # Run on the machine by its runner (`install-agent claude`), and done.
     eventually(fn ->
       match?(%{phase: :done}, Loopyard.Installs.state(ctx.machine.id, "claude"))
     end)
 
-    assert has_element?(page, "#coding-agent-claude button", "Update")
+    assert has_element?(page, "#coding-agent-claude button", "Check for updates")
+    # It counts as the machine's latest check (what it found is the
+    # runner's last line: `ToolsUpdateTest`).
+    assert is_integer(Loopyard.Installs.checked(Machines.facts(ctx.machine.id), "claude"))
   end
 end
