@@ -830,7 +830,11 @@ defmodule LoopyardWeb.PagesTest do
 
     # A dev server is the machine's to serve, not the model's: it is in the
     # machine view, not the agent's.
-    eventually(fn -> not has_element?(page, "#side-ports") end, "no dev servers in the agent view")
+    eventually(
+      fn -> not has_element?(page, "#side-ports") end,
+      "no dev servers in the agent view"
+    )
+
     render_click(page, "inspect", %{"view" => "machine"})
 
     # One row by its name, opening a menu of its ways in: here, in a
@@ -855,7 +859,12 @@ defmodule LoopyardWeb.PagesTest do
 
     assert has_element?(page, ~s|#side-port-#{listen}-pop [phx-hook="Copy"]|, "Copy link")
     # Its own page, from its menu; and from its machine's page.
-    assert has_element?(page, ~s|#side-port-#{listen}-pop a[href="/ports/#{listen}"]|, "About this port")
+    assert has_element?(
+             page,
+             ~s|#side-port-#{listen}-pop a[href="/ports/#{listen}"]|,
+             "About this port"
+           )
+
     {:ok, machine, _html} = live(conn, "/machines/#{ctx.machine.id}")
     assert has_element?(machine, ~s|#machine-ports a[href="/ports/#{listen}"]|, "Rails app")
     # A list in the column, not a grey box of buttons and sentences.
@@ -1565,7 +1574,13 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(view, "#column-settings")
     assert has_element?(view, ~s(#view-inference[data-inspect="inference"][aria-pressed="true"]))
     refute has_element?(view, "#view-agent")
-    assert view |> element("#views") |> render() |> then(&Regex.scan(~r/data-inspect=/, &1)) |> length() == 2
+
+    assert view
+           |> element("#views")
+           |> render()
+           |> then(&Regex.scan(~r/data-inspect=/, &1))
+           |> length() == 2
+
     assert has_element?(view, "#inference-side [data-runs-on]")
     assert has_element?(view, "#agent-view-inference #agent-conversation")
     # The account's own page, from the menu its line opens.
@@ -2762,7 +2777,11 @@ defmodule LoopyardWeb.PagesTest do
 
     # A background command is a process on the machine, not the model's
     # work: it is listed in the machine view, not the model's, each a link.
-    eventually(fn -> has_element?(view, ~s(#items a[href*="/tasks/tool_"])) end, "the command in the conversation")
+    eventually(
+      fn -> has_element?(view, ~s(#items a[href*="/tasks/tool_"])) end,
+      "the command in the conversation"
+    )
+
     refute has_element?(view, "[data-going-group]")
     render_click(view, "inspect", %{"view" => "machine"})
     eventually(fn -> has_element?(view, "a[data-going]") end, "the list of what is going on")

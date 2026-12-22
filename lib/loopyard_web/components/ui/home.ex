@@ -1095,7 +1095,9 @@ defmodule LoopyardWeb.UI.Home do
           <span :if={is_binary(where)}>{where}</span>
           <span :if={is_list(where)}>
             in
-            <%= for {agent, i} <- Enum.with_index(where) do %>{if i > 0, do: ", "}<.name_link navigate={~p"/agents/#{agent.id}"}>{agent.name}</.name_link><% end %>
+            <%= for {agent, i} <- Enum.with_index(where) do %>
+              {if i > 0, do: ", "}<.name_link navigate={~p"/agents/#{agent.id}"}>{agent.name}</.name_link>
+            <% end %>
           </span>
         </span>
       </p>

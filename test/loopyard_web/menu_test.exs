@@ -26,7 +26,9 @@ defmodule LoopyardWeb.MenuTest do
 
     one =
       rendered_to_string(~H"""
-      <.menu_group label="Effort"><.menu_choice>Low</.menu_choice></.menu_group>
+      <.menu_group label="Effort">
+        <.menu_choice>Low</.menu_choice>
+      </.menu_group>
       """)
 
     assert one =~ "[[role=group]:only-child&gt;&amp;]:sr-only"

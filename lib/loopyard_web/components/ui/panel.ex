@@ -344,7 +344,9 @@ defmodule LoopyardWeb.UI.Panel do
     >
       {render_slot(@icon)}
     </span>
-    <span :if={!@sub} class={["min-w-0 flex-1 truncate", @mono && "literal"]}>{render_slot(@inner_block)}</span>
+    <span :if={!@sub} class={["min-w-0 flex-1 truncate", @mono && "literal"]}>{render_slot(
+      @inner_block
+    )}</span>
     <span :if={@sub} class="min-w-0 flex-1 py-minor">
       <span class={["block truncate", @mono && "literal"]}>{render_slot(@inner_block)}</span>
       <span class={["block truncate", quiet_class()]}>{@sub}</span>

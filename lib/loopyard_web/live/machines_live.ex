@@ -1504,7 +1504,11 @@ defmodule LoopyardWeb.MachinesLive do
         vitals: vitals,
         agent_vitals: agent_vitals,
         series: vitals && UIVitals.series(vitals, Enum.map(agent_vitals, &elem(&1, 2))),
-        ports: if(m, do: Enum.filter(Loopyard.Ports.list(), &(&1.machine_id == m.machine.id)), else: [])
+        ports:
+          if(m,
+            do: Enum.filter(Loopyard.Ports.list(), &(&1.machine_id == m.machine.id)),
+            else: []
+          )
       )
 
     ~H"""
@@ -1695,7 +1699,9 @@ defmodule LoopyardWeb.MachinesLive do
           >
             <:icon><.line_icon name={:plug} class={["size-5", quiet_class()]} /></:icon>
             {port.name || "Port #{port.port}"}
-            <:trail><span class={["text-meta tabular-nums", quiet_class()]}>port {port.port}</span></:trail>
+            <:trail>
+              <span class={["text-meta tabular-nums", quiet_class()]}>port {port.port}</span>
+            </:trail>
           </.row>
         </.rows>
       </.section>

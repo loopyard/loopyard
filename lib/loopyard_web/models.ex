@@ -194,90 +194,90 @@ defmodule LoopyardWeb.Models do
 
     ~H"""
     <div>
-    <div
-      id={@id}
-      role={if @name, do: "radiogroup", else: "menu"}
-      aria-label={@label}
-      data-model-grid
-      data-picker-caption
-      class="grid grid-cols-2 gap-near"
-    >
-      <%= for option <- @options do %>
-        <% on = @value == option.value %>
-        <% disabled = !on && !!option[:limit] %>
-        <%= if @name do %>
-          <label class="min-w-0 cursor-pointer last:odd:col-span-2">
-            <input
-              type="radio"
-              name={@name}
-              value={option.value}
-              checked={on}
+      <div
+        id={@id}
+        role={if @name, do: "radiogroup", else: "menu"}
+        aria-label={@label}
+        data-model-grid
+        data-picker-caption
+        class="grid grid-cols-2 gap-near"
+      >
+        <%= for option <- @options do %>
+          <% on = @value == option.value %>
+          <% disabled = !on && !!option[:limit] %>
+          <%= if @name do %>
+            <label class="min-w-0 cursor-pointer last:odd:col-span-2">
+              <input
+                type="radio"
+                name={@name}
+                value={option.value}
+                checked={on}
+                disabled={disabled}
+                class="sr-only"
+              />
+              <.model_face option={option} compact={@compact} />
+            </label>
+          <% else %>
+            <button
+              type="button"
+              class="focus-ring min-w-0 rounded-xl text-left last:odd:col-span-2"
+              role="menuitemradio"
+              aria-checked={to_string(on)}
               disabled={disabled}
-              class="sr-only"
-            />
-            <.model_face option={option} compact={@compact} />
-          </label>
-        <% else %>
+              phx-click={JS.push("model", value: %{generation: @token, model: option.value})}
+              popovertarget={@target}
+              popovertargetaction={@target && "hide"}
+            >
+              <.model_face option={option} compact={@compact} />
+            </button>
+          <% end %>
+        <% end %>
+      </div>
+      <%!-- Older versions, behind More models, by name: opened by the reader,
+    and it stays open (`JS.toggle`). --%>
+      <div :if={@older != []} class="pt-near">
+        <button
+          type="button"
+          id={@id <> "-more"}
+          aria-expanded="false"
+          aria-controls={@id <> "-older"}
+          class={[
+            "focus-ring flex min-h-9 w-full items-center gap-near rounded-lg px-near text-left text-body coarse:min-h-11",
+            quiet_class(),
+            hover_class()
+          ]}
+          phx-click={
+            JS.toggle(to: "#" <> @id <> "-older")
+            |> JS.toggle_attribute({"aria-expanded", "true", "false"})
+            |> JS.toggle_class("rotate-180", to: "#" <> @id <> "-more-sign")
+          }
+        >
+          <span class="min-w-0 flex-1">More models</span>
+          <span id={@id <> "-more-sign"} class="flex size-4 items-center justify-center">
+            <.line_icon name={:down} class="size-4" />
+          </span>
+        </button>
+        <div id={@id <> "-older"} class="hidden">
           <button
+            :for={option <- @older}
             type="button"
-            class="focus-ring min-w-0 rounded-xl text-left last:odd:col-span-2"
             role="menuitemradio"
-            aria-checked={to_string(on)}
-            disabled={disabled}
+            aria-checked="false"
+            disabled={!!option[:limit]}
+            class={[
+              "focus-ring flex min-h-9 w-full items-center gap-near rounded-lg px-near text-left text-body disabled:opacity-50 coarse:min-h-11",
+              hover_class()
+            ]}
             phx-click={JS.push("model", value: %{generation: @token, model: option.value})}
             popovertarget={@target}
             popovertargetaction={@target && "hide"}
           >
-            <.model_face option={option} compact={@compact} />
+            <.line_icon name={symbol(option.title)} class={["size-4", quiet_class()]} />
+            <span class="min-w-0 flex-1 truncate">{option.title}</span>
+            <span :if={option[:limit]} class={["text-meta", tone_class(:warn)]}>Limit reached</span>
           </button>
-        <% end %>
-      <% end %>
-    </div>
-    <%!-- Older versions, behind More models, by name: opened by the reader,
-    and it stays open (`JS.toggle`). --%>
-    <div :if={@older != []} class="pt-near">
-      <button
-        type="button"
-        id={@id <> "-more"}
-        aria-expanded="false"
-        aria-controls={@id <> "-older"}
-        class={[
-          "focus-ring flex min-h-9 w-full items-center gap-near rounded-lg px-near text-left text-body coarse:min-h-11",
-          quiet_class(),
-          hover_class()
-        ]}
-        phx-click={
-          JS.toggle(to: "#" <> @id <> "-older")
-          |> JS.toggle_attribute({"aria-expanded", "true", "false"})
-          |> JS.toggle_class("rotate-180", to: "#" <> @id <> "-more-sign")
-        }
-      >
-        <span class="min-w-0 flex-1">More models</span>
-        <span id={@id <> "-more-sign"} class="flex size-4 items-center justify-center">
-          <.line_icon name={:down} class="size-4" />
-        </span>
-      </button>
-      <div id={@id <> "-older"} class="hidden">
-        <button
-          :for={option <- @older}
-          type="button"
-          role="menuitemradio"
-          aria-checked="false"
-          disabled={!!option[:limit]}
-          class={[
-            "focus-ring flex min-h-9 w-full items-center gap-near rounded-lg px-near text-left text-body disabled:opacity-50 coarse:min-h-11",
-            hover_class()
-          ]}
-          phx-click={JS.push("model", value: %{generation: @token, model: option.value})}
-          popovertarget={@target}
-          popovertargetaction={@target && "hide"}
-        >
-          <.line_icon name={symbol(option.title)} class={["size-4", quiet_class()]} />
-          <span class="min-w-0 flex-1 truncate">{option.title}</span>
-          <span :if={option[:limit]} class={["text-meta", tone_class(:warn)]}>Limit reached</span>
-        </button>
+        </div>
       </div>
-    </div>
     </div>
     """
   end
