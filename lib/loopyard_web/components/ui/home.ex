@@ -1095,8 +1095,8 @@ defmodule LoopyardWeb.UI.Home do
           <span :if={is_binary(where)}>{where}</span>
           <span :if={is_list(where)}>
             in
-            <%= for {agent, i} <- Enum.with_index(where) do %>
-              {if i > 0, do: ", "}<.name_link navigate={~p"/agents/#{agent.id}"}>{agent.name}</.name_link>
+            <%= for {agent, sep} <- where do %>
+              <.name_link navigate={~p"/agents/#{agent.id}"}>{agent.name}</.name_link>{sep}
             <% end %>
           </span>
         </span>
@@ -1123,7 +1123,7 @@ defmodule LoopyardWeb.UI.Home do
         else
           case for(row <- agents, row.agent.id in ids, do: row.agent) do
             [] -> {person, "home"}
-            open -> {person, open}
+            open -> {person, Enum.zip(open, List.duplicate(",", length(open) - 1) ++ [""])}
           end
         end
       end
