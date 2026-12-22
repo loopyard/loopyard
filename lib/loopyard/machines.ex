@@ -17,9 +17,22 @@ defmodule Loopyard.Machine do
   (`Loopyard.Terminals`): on unless an owner turned it off. The machine's
   own say comes first: one started with `--no-shell` refuses a shell
   whatever this says.
+
+  `screen` is the same switch for its screen (`Loopyard.Screens`), with
+  `--no-screen` as the machine's own say.
   """
   @derive Jason.Encoder
-  defstruct [:id, :name, :key, :created_at, :roots, :home, local: false, terminal: true]
+  defstruct [
+    :id,
+    :name,
+    :key,
+    :created_at,
+    :roots,
+    :home,
+    local: false,
+    terminal: true,
+    screen: true
+  ]
 end
 
 defmodule Loopyard.MachineRequest do
@@ -474,6 +487,25 @@ defmodule Loopyard.Machines do
     end
   end
 
+  @doc """
+  Turn Screen on or off for machine `id` from the server's side, an
+  owner's to do (`Loopyard.Screens`). Turning it off ends every screen
+  open on it at once.
+  """
+  def set_screen(id, on, %Person{} = person) when is_boolean(on) do
+    cond do
+      not People.owner?(person) ->
+        {:error, "Only an owner changes this."}
+
+      Store.update(Machine, id, &%{&1 | screen: on}) == nil ->
+        {:error, "There is no such machine."}
+
+      true ->
+        Loopyard.broadcast(@topic, {:machines, :changed})
+        :ok
+    end
+  end
+
   def remove(@local), do: {:error, "This machine cannot be removed."}
 
   def remove(id) do
@@ -569,8 +601,22 @@ defmodule Loopyard.Machines do
     # The history of what it takes is kept apart (`Loopyard.Vitals`).
     Loopyard.Vitals.record(id, report)
     Loopyard.WireWatch.remote(id, report["link"])
+    services(id, report["services"])
     GenServer.cast(__MODULE__, {:vitals, id, report})
   end
+
+  # What the machine offers, as its runner says with its vitals (Screen
+  # Sharing turned on or off at that Mac): its "services" fact, changed
+  # only when it differs, so the pages and open screens hear a change and
+  # nothing else.
+  defp services(id, said) when is_map(said) and map_size(said) <= 8 do
+    plain? = Enum.all?(said, fn {k, v} -> is_binary(k) and is_binary(v) end)
+
+    if plain? and facts(id)["services"] != said,
+      do: learned(id, &Map.put(&1, "services", said))
+  end
+
+  defp services(_id, _said), do: :ok
 
   @doc """
   What changed about a machine since its runner said hello, as learned here

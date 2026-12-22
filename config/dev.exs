@@ -5,6 +5,8 @@ config :loopyard, LoopyardWeb.Endpoint,
   debug_errors: true,
   watchers: [
     esbuild: {Esbuild, :install_and_run, [:loopyard, ~w(--sourcemap=inline --watch)]},
+    esbuild_screen:
+      {Esbuild, :install_and_run, [:loopyard_screen, ~w(--sourcemap=inline --watch)]},
     tailwind: {Tailwind, :install_and_run, [:loopyard, ~w(--watch)]}
   ],
   live_reload: [

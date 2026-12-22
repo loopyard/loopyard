@@ -1,0 +1,8 @@
+noVNC 1.7.0, unmodified: core/, vendor/pako/, AUTHORS, README.md,
+LICENSE.txt and docs/LICENSE.* from
+https://github.com/novnc/noVNC/archive/refs/tags/v1.7.0.tar.gz
+(sha256 b1003a11b6e6e8d8f7f5e5586daae7f8ca651d8aee0aa155ff9ac841c48f52c6).
+
+The core library is MPL-2.0 (docs/LICENSE.MPL-2.0); vendor/pako is MIT
+(vendor/pako/LICENSE). Bundled as it is into priv/static/assets/screen.js
+by assets/js/screen.js; change nothing here, replace it whole to update.

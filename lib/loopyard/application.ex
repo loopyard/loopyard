@@ -346,6 +346,10 @@ defmodule Loopyard.Application do
           {DynamicSupervisor, name: Loopyard.Terminals.Supervisor, strategy: :one_for_one},
           Loopyard.Terminals,
           {Loopyard.Terminals.Local, path: Loopyard.Terminals.Local.socket()},
+          # Machines' screens (`Loopyard.Screens`).
+          {Registry, keys: :unique, name: Loopyard.Screens.Registry},
+          {DynamicSupervisor, name: Loopyard.Screens.Supervisor, strategy: :one_for_one},
+          Loopyard.Screens,
           Loopyard.SignIn,
           Loopyard.CodexSignIn,
           Loopyard.Installs,

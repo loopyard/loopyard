@@ -23,6 +23,13 @@ config :esbuild,
       ~w(js/app.js js/terminal.js --bundle --target=es2020 --outdir=../priv/static/assets --loader:.css=text),
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
+  ],
+  # screen.js is noVNC (assets/vendor/novnc), loaded only by a Screen page
+  # (the `Screen` hook) as a module of its own: noVNC awaits at its top
+  # level, which only a module can.
+  loopyard_screen: [
+    args: ~w(js/screen.js --bundle --format=esm --target=es2022 --outdir=../priv/static/assets),
+    cd: Path.expand("../assets", __DIR__)
   ]
 
 config :tailwind,

@@ -255,10 +255,10 @@ defmodule Loopyard.TerminalsTest do
   test "the machine reports what it offers in its facts", ctx do
     eventually(fn -> is_map(Machines.facts(ctx.machine.id)["services"]) end)
 
-    assert Machines.facts(ctx.machine.id)["services"] == %{
-             "shell" => "available",
-             "screen" => "unsupported"
-           }
+    services = Machines.facts(ctx.machine.id)["services"]
+    assert services["shell"] == "available"
+    # This Mac's Screen Sharing, as it is now (`Loopyard.ScreensTest`).
+    assert services["screen"] in ["available", "off"]
   end
 
   test "a machine cannot open a shell: the server takes no stream a runner opens" do

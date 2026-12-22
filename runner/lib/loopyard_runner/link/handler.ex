@@ -98,8 +98,8 @@ defmodule LoopyardRunner.Link.Handler do
     if utf8?([proc]), do: LoopyardRunner.Ports.carry(proc, port), else: {:refuse, :not_open}
   end
 
-  # A service this machine offers a person at the server: a shell (and,
-  # later, its screen). Taken only for a service it offers now
+  # A service this machine offers a person at the server: a shell or its
+  # screen. Taken only for a service it offers now
   # (`LoopyardRunner.Abilities`): one it was started without is refused
   # `:refused` whatever the server says, one this system cannot do
   # `:unsupported`.

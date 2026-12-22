@@ -144,6 +144,7 @@ defmodule LoopyardWeb.Router do
       live "/machines/asking", MachinesLive, :asking
       live "/machines/:id", MachinesLive, :show
       live "/machines/:id/terminal", TerminalLive, :show
+      live "/machines/:id/screen", ScreenLive, :show
       live "/ports", PortsLive, :index
       live "/ports/:listen", PortLive, :show
       live "/people", PeopleLive, :index

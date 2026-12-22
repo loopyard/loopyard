@@ -122,9 +122,15 @@ defmodule Loopyard.Terminals do
     end
   end
 
-  defp who(:command_line), do: :ok
+  @doc """
+  Whether `viewer` is someone a machine's shell or screen is for: `:ok`
+  for an owner on a device still theirs, or this Mac's command line;
+  otherwise `{:error, :not_owner | :signed_out}`. `Loopyard.Screens` asks
+  the same.
+  """
+  def who(:command_line), do: :ok
 
-  defp who({:person, person_id, device_id}) when is_binary(person_id) and is_binary(device_id) do
+  def who({:person, person_id, device_id}) when is_binary(person_id) and is_binary(device_id) do
     with %{person_id: ^person_id} <- People.device(device_id) || {:error, :signed_out},
          person when not is_nil(person) <- People.get(person_id) || {:error, :signed_out},
          true <- People.owner?(person) || {:error, :not_owner} do
@@ -135,7 +141,7 @@ defmodule Loopyard.Terminals do
     end
   end
 
-  defp who(_), do: {:error, :not_owner}
+  def who(_), do: {:error, :not_owner}
 
   # What the machine says of its shell, while it is linked: a machine
   # that says nothing (from before services were said) counts as

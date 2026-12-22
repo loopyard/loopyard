@@ -110,7 +110,7 @@ defmodule LoopyardRunner.ShellTest do
     assert Pty.carried?()
     assert {:ok, _path} = Pty.path()
     assert Abilities.offered()["shell"] == "available"
-    assert Abilities.offered()["screen"] == "unsupported"
+    assert Abilities.offered()["screen"] in ["available", "off"]
   end
 
   test "a shell stream is a working login shell on a terminal, as this user in HOME", ctx do
@@ -216,19 +216,21 @@ defmodule LoopyardRunner.ShellTest do
     assert {:error, {:refused, :unsupported}} = shell(server, "t6")
   end
 
-  test "Windows and unknown systems compose no abilities; macOS and Linux a pty shell" do
+  test "Windows and unknown systems compose no abilities; macOS a shell and a screen, Linux a shell" do
     alias LoopyardRunner.Systems
     assert Systems.for_os({:win32, :nt}).abilities() == %{}
     assert Systems.for_os({:unix, :freebsd}).abilities() == %{}
-    assert Systems.for_os({:unix, :darwin}).abilities() == %{"shell" => LoopyardRunner.Shell.Pty}
+
+    assert Systems.for_os({:unix, :darwin}).abilities() == %{
+             "shell" => LoopyardRunner.Shell.Pty,
+             "screen" => {:port, 5900}
+           }
+
     assert Systems.for_os({:unix, :linux}).abilities() == %{"shell" => LoopyardRunner.Shell.Pty}
   end
 
-  test "a screen, an unknown service and a malformed size are refused", ctx do
+  test "an unknown service and a malformed size are refused", ctx do
     server = link(ctx)
-
-    assert {:error, {:refused, :unsupported}} =
-             Stream.open(server, {:service, "screen", "s1", %{}}, 5_000)
 
     assert {:error, {:refused, :unsupported}} =
              Stream.open(server, {:service, "printer", "s2", %{}}, 5_000)
