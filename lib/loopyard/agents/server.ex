@@ -294,12 +294,24 @@ defmodule Loopyard.Agents.Server do
   def handle_call({:receive_message, _, stamp}, _, state) when is_map_key(state.stamps, stamp),
     do: {:reply, :ok, state}
 
+  # A message another agent sent, which a person approved: in now, or kept
+  # in the durable queue while this agent is busy, going in once its turn is
+  # over (`AgentMessages.admit/2`). Never refused for being busy: each
+  # refusal was another approval for the person, again and again.
   def handle_call({:receive_message, message, stamp}, _, state) do
-    if AgentMessages.accepts?(state, message) do
-      extra = %{"stamp" => stamp, "sender" => message.sender, "peer_text" => message.text}
-      deliver(AgentMessages.input(message), [], extra, put_in(state.stamps[stamp], true))
-    else
-      {:reply, {:error, :changed}, state}
+    extra = %{"stamp" => stamp, "sender" => message.sender, "peer_text" => message.text}
+    text = AgentMessages.input(message)
+
+    case AgentMessages.admit(state, message) do
+      :now ->
+        deliver(text, [], extra, put_in(state.stamps[stamp], true))
+
+      :later ->
+        {:reply, :ok, state} = deliver(text, [], extra, put_in(state.stamps[stamp], true), :hold)
+        {:reply, :later, state}
+
+      :refuse ->
+        {:reply, {:error, :changed}, state}
     end
   end
 
@@ -1725,7 +1737,7 @@ defmodule Loopyard.Agents.Server do
   # Asked of the machines themselves, not of what this server last heard: a
   # link can have dropped a moment ago.
   # A message from the person, sent: saved, and handed to Claude.
-  defp deliver(text, images, by, state) do
+  defp deliver(text, images, by, state, how \\ :as_session) do
     extra = by_extra(by)
 
     # Files that are only saved come last, so the note's names after the
@@ -1744,8 +1756,11 @@ defmodule Loopyard.Agents.Server do
 
     # Only a steering-capable session can take another message mid-turn.
     # Keep the rest in the durable queue until this turn or handoff ends.
+    # `:hold`: kept in the durable queue whatever the session could take.
+    delivery = if how == :hold, do: :queue, else: Session.delivery(state)
+
     state =
-      case Session.delivery(state) do
+      case delivery do
         :queue ->
           record(state, Map.put(stored(state, message, extra), "d", false))
 

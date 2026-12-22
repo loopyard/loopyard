@@ -55,11 +55,29 @@ defmodule Loopyard.Inference.AgentMessages do
   def identity(agent),
     do: Map.take(agent, [:id, :name, :account_id, :machine_id, :folder, :group, :incarnation])
 
-  def accepts?(state, message) do
-    message.target == identity(state.agent) and message.sender["id"] != state.id and
+  @doc """
+  Whether the agent `state` takes `message`, which a person approved:
+  `:now`, or `:later` while it is busy (asking the person something,
+  waiting on an approval, moving, stopping or rewound), when it waits in
+  the agent's durable queue and goes in once the turn is over, or
+  `:refuse` when it is no longer that agent (gone, archived) or is the
+  sender. Approved once is sent once: busy is never a refusal, nor is a
+  restart, a move or a new account, which leave the agent the same one.
+  """
+  def admit(state, message) do
+    cond do
+      message.target.id != state.agent.id or message.sender["id"] == state.id or
+          Map.get(state.agent, :archived, false) ->
+        :refuse
+
       is_nil(state.move) and is_nil(state.stopping) and is_nil(state.agent.rewind_note) and
-      MapSet.size(state.reader.asks) == 0 and map_size(state.proposals) == 0 and
-      :agent_messages in Session.features(state)
+        MapSet.size(state.reader.asks) == 0 and map_size(state.proposals) == 0 and
+          :agent_messages in Session.features(state) ->
+        :now
+
+      true ->
+        :later
+    end
   end
 
   def input(message) do
@@ -90,6 +108,7 @@ defmodule Loopyard.Inference.AgentMessages do
   defp send_once(message, proc, ref) do
     case Agents.receive_message(message, stamp(proc, ref)) do
       :ok -> "delivered"
+      :later -> "queued"
       {:error, :changed} -> "changed"
       _ -> "unknown"
     end
@@ -107,10 +126,18 @@ defmodule Loopyard.Inference.AgentMessages do
   end
 
   def reply("delivered"), do: {:ok, "Delivered to the receiving agent's conversation."}
+
+  def reply("queued"),
+    do:
+      {:ok,
+       "Delivered. The receiving agent is busy and reads it as soon as its current turn is over. Do not send it again."}
+
   def reply("declined"), do: {:error, "The person declined. Nothing was sent."}
 
   def reply("changed"),
-    do: {:error, "The receiving agent changed or is unavailable. Nothing was sent."}
+    do:
+      {:error,
+       "The receiving agent was archived or is gone. Nothing was sent. Do not propose it again; tell the person instead."}
 
   def reply(_),
     do: {:error, "Delivery is unconfirmed. Check the receiving conversation before trying again."}

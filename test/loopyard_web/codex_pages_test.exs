@@ -1054,10 +1054,11 @@ defmodule LoopyardWeb.CodexPagesTest do
     end
   end
 
-  test "a declined or stale recipient, self and a pending question cannot get a peer message",
+  test "a peer message approved once goes once: renamed, busy or not, never asked again",
        ctx do
     %{id: a} = agent(ctx, %{"name" => "Reviewer"})
     %{id: b} = agent(ctx, %{"name" => "Reviewer"})
+    %{id: c} = agent(ctx, %{"name" => "Archived"})
     :ok = Agents.send_message(a, "hello")
     eventually(fn -> phase(a) == :ready end)
     assert [] == ask_message(a, a, "hello", "self")
@@ -1066,11 +1067,16 @@ defmodule LoopyardWeb.CodexPagesTest do
     [%{generation: gen}] = ask_message(a, b, "no", "declined")
     :ok = Agents.decide(a, "declined", false, nil, gen)
     assert [] == ask_message(a, b, "no", "declined")
-    [%{generation: gen}] = ask_message(a, b, "stale", "changed")
+
+    # Renamed between the proposal and the approval: the same agent, so it
+    # goes (it used to be refused, and the sender asked again).
+    [%{generation: gen}] = ask_message(a, b, "renamed", "renamed")
     :ok = Agents.update(b, %{"name" => "Someone else"})
-    :ok = Agents.decide(a, "changed", true, nil, gen)
-    eventually(fn -> Enum.any?(items(a, :note), &(&1[:text] =~ "receiving agent changed")) end)
-    assert [] == items(b, :user)
+    :ok = Agents.decide(a, "renamed", true, nil, gen)
+    eventually(fn -> Enum.any?(items(b, :user), &(&1.text == "renamed")) end)
+
+    # Busy asking the person something: kept, and read once the turn is
+    # over, not refused and not taken as the answer.
     :ok = Agents.send_message(b, "ask here")
     eventually(fn -> items(b, :question) != [] end)
     [%{generation: gen}] = ask_message(a, b, "not an answer", "busy")
@@ -1079,14 +1085,24 @@ defmodule LoopyardWeb.CodexPagesTest do
     eventually(fn ->
       Enum.any?(
         Loopyard.Agents.Log.read(a),
-        &match?(%{"e" => "delivery", "ref" => "busy", "result" => "changed"}, &1)
+        &match?(%{"e" => "delivery", "ref" => "busy", "result" => "queued"}, &1)
       )
     end)
 
     assert [%{status: :open}] = items(b, :question)
-    assert [%{text: "ask here"}] = items(b, :user)
-    :ok = Agents.archive(b)
-    assert [] == ask_message(a, b, "gone", "archived")
+
+    assert Enum.any?(
+             Loopyard.Agents.Log.read(b),
+             &match?(%{"peer_text" => "not an answer", "d" => false}, &1)
+           )
+
+    # Archived after the approval: refused, and the sender is told not to
+    # propose it again.
+    [%{generation: gen}] = ask_message(a, c, "gone soon", "archived")
+    :ok = Agents.archive(c)
+    :ok = Agents.decide(a, "archived", true, nil, gen)
+    eventually(fn -> Enum.any?(items(a, :note), &(&1[:text] =~ "archived or is gone")) end)
+    assert [] == ask_message(a, c, "gone", "archived again")
   end
 
   test "only the local packed server supplies a missing bridge" do
