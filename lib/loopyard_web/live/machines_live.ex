@@ -1282,6 +1282,16 @@ defmodule LoopyardWeb.MachinesLive do
         owner?={@owner?}
       />
 
+      <%!-- In the page itself, near its top: the side column is an
+      inspector, closed on a phone, and these are what a person comes here
+      to open. --%>
+      <.section :if={@m && @owner?} id="machine-get-in" label="Get in">
+        <div class="max-w-2xl">
+          <.terminal_row id={@m.machine.id} words={terminal_words(@m)} editing={@editing} />
+          <.screen_row id={@m.machine.id} words={screen_words(@m)} editing={@editing} />
+        </div>
+      </.section>
+
       <div :if={@m && @m.attached && @vitals} id="machine-vitals" class="pt-major">
         <.chart
           id="machine-cpu"
@@ -1498,18 +1508,6 @@ defmodule LoopyardWeb.MachinesLive do
             owner?={@owner?}
             editing={@editing}
             class={!@m.machine.local && "pt-mid"}
-          />
-          <.terminal_row
-            :if={@owner?}
-            id={@m.machine.id}
-            words={terminal_words(@m)}
-            editing={@editing}
-          />
-          <.screen_row
-            :if={@owner?}
-            id={@m.machine.id}
-            words={screen_words(@m)}
-            editing={@editing}
           />
         </.section>
         <.section :if={@owner? and !@m.machine.local} label="Set up again" gutter>
