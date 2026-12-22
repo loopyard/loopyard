@@ -102,7 +102,7 @@ defmodule LoopyardRunner.Ports do
   def carry(proc, port) do
     with :ok <- GenServer.call(__MODULE__, {:carry, proc, port}),
          {:ok, socket} <- dial(port) do
-      {:accept, fn stream -> Forward.both(socket, stream, {:port, proc, port}) end}
+      {:accept, fn stream -> Forward.both(socket, stream) end}
     else
       {:error, :closed} -> {:refuse, :closed}
       {:error, why} -> {:refuse, why}

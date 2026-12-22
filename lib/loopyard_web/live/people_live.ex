@@ -195,7 +195,7 @@ defmodule LoopyardWeb.PeopleLive do
       <:mark>
         <span
           class={[
-            "inline-flex h-6 w-6 flex-none items-center justify-center rounded-full text-meta font-semibold uppercase",
+            "inline-flex size-10 flex-none items-center justify-center rounded-full text-body font-semibold uppercase",
             inset_class(),
             quiet_class()
           ]}

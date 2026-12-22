@@ -91,6 +91,12 @@ defmodule LoopyardWeb.VitalsPagesTest do
     refute page |> element("#machine-cpu .text-hero") |> render() =~ "rose"
   end
 
+  test "a machine's page says its state once, beside its name", %{conn: conn} = ctx do
+    {:ok, _page, html} = live(conn, ~p"/machines/#{ctx.machine.id}")
+    words = Regex.scan(~r/>\s*(Attached|Offline)\s*</, html) |> length()
+    assert words == 1, "the state is said #{words} times"
+  end
+
   test "a machine's page draws its half hour and each agent's", %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "crunch"})
     {:ok, page, _html} = live(conn, ~p"/machines/#{ctx.machine.id}")
@@ -234,6 +240,22 @@ defmodule LoopyardWeb.VitalsPagesTest do
     # agent on it.
     assert render(line) =~ "Disk"
     assert render(line) =~ "60% used"
+
+    # And how the machine is connected: its own group, its way said in
+    # full, then its round trip and the data each way. The machine Loopyard
+    # runs on is connected over nothing, and has none.
+    if Machines.get(ctx.machine.id).local do
+      refute has_element?(line, "#agent-connection")
+    else
+      connection = line |> element("#agent-connection") |> render()
+      assert connection =~ "Connection"
+      assert connection =~ ~r/Direct|Through the relay/
+      assert connection =~ "Round trip"
+      assert connection =~ "Received"
+      assert connection =~ "Sent"
+    end
+
+    refute render(view) =~ "Where crunch runs"
 
     # Its process ends: the rows stay, their figures a dash.
     report(ctx, agent, %{"exited" => true})

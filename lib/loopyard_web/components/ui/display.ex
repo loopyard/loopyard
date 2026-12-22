@@ -225,7 +225,7 @@ defmodule LoopyardWeb.UI.Display do
 
   defp row_class(true, tone),
     do: [
-      "flex min-h-11 items-center gap-near px-mid py-minor text-meta md:min-h-9",
+      "flex min-h-9 items-center gap-near px-mid py-minor text-meta coarse:min-h-11",
       row_tone(tone)
     ]
 
@@ -666,7 +666,7 @@ defmodule LoopyardWeb.UI.Display do
       navigate={@to}
       title={@label}
       class={[
-        "focus-ring inline-flex min-h-11 min-w-0 max-w-full items-center gap-near rounded px-near text-meta md:min-h-8",
+        "focus-ring inline-flex min-h-8 min-w-0 max-w-full items-center gap-near rounded px-near text-meta coarse:min-h-11",
         inset_class(),
         "hover:bg-black/10 dark:hover:bg-white/15"
       ]}
@@ -983,7 +983,7 @@ defmodule LoopyardWeb.UI.Display do
       <:line>
         {[
           @m.machine.local && "This machine",
-          @m.attached && machine_kind(@m.facts),
+          @m.attached && machine_made(@m.facts),
           agents(length(@use.agents))
         ]
         |> Enum.filter(& &1)

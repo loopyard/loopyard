@@ -7,7 +7,6 @@ defmodule Loopyard.ScreensTest do
   use Loopyard.Case, async: false
 
   import ExUnit.CaptureLog
-  require Logger
 
   alias Loopyard.{People, RecordingProxy, RfbStandIn, Screens, TestSession}
 
@@ -85,12 +84,17 @@ defmodule Loopyard.ScreensTest do
     assert read(id, byte_size(bytes)) == bytes
 
     # Both ends of the stream (this VM holds the server and the machine)
-    # are on the Wire as "screen", their bytes counted.
+    # are on the Wire, as the machine page's Wire reads them
+    # (`Tether.streams/1`, through `WireMeter.streams/1`): a "screen"
+    # service (the page says "Screen"), its bytes counted each way.
     screens = fn ->
-      for {_key, "screen", _about, _at, bytes_in, bytes_out, _, pump} <-
-            :ets.tab2list(:loopyard_wire_streams),
-          Process.alive?(pump),
-          do: {bytes_in, bytes_out}
+      peer = Loopyard.RunnerLink.peer(Machines.runner(ctx.machine.id))
+      client = :sys.get_state(LoopyardRunner.Link).peer
+
+      for p <- [peer, client],
+          %{kind: "service", about: ["screen" | _]} = s <-
+            LoopyardRunner.WireMeter.streams(p) || [],
+          do: {s.in, s.out}
     end
 
     eventually(fn ->

@@ -169,6 +169,88 @@ defmodule Loopyard.WireWatch.LinkTest do
     assert Link.problem(sampled.(info(), []), now) == nil
   end
 
+  test "pings going unanswered degrade it, at either end, and say when a round trip last finished" do
+    link = Link.up(nil, :machine, pid(), :direct, @t0)
+    now = @t0 + 100_000
+    sampled = fn info -> Link.sample(link, info, [], 0, now) end
+
+    # One or two unanswered is a busy link: nothing said.
+    assert Link.problem(sampled.(info(%{unanswered_pings: 2, answered_ms: 20_000})), now) == nil
+
+    assert Link.problem(sampled.(info(%{unanswered_pings: 3, answered_ms: 46_000})), now) ==
+             "3 pings unanswered; last round trip 46 s ago"
+
+    # None waiting, but none answered for 50 s (a new count on the far end).
+    assert Link.problem(sampled.(info(%{unanswered_pings: 0, answered_ms: 55_000})), now) ==
+             "No ping answered for 55 s"
+
+    # Frames still arriving (quiet is low) does not hide it.
+    assert Link.problem(
+             sampled.(info(%{quiet_ms: 100, unanswered_pings: 4, answered_ms: 61_000})),
+             now
+           ) =~ "4 pings unanswered"
+
+    # The machine's own count, from its report.
+    there = Link.remote(link, %{"unanswered_pings" => 3, "answered_ms" => 47_000}, now)
+
+    assert Link.problem(Link.sample(there, info(), [], 0, now), now) ==
+             "3 pings unanswered; last round trip 47 s ago"
+
+    # Three samples of it: degraded; then answered again, well after three more.
+    {link, at} = samples(link, 3, @t0, info(%{unanswered_pings: 3, answered_ms: 50_000}))
+    assert link.state == :degraded
+    {link, _} = samples(link, 3, at, info(%{unanswered_pings: 0, answered_ms: 3_000}))
+    assert link.state == :up
+  end
+
+  test "a machine whose report says nothing of pings or the TLS session (the program before) is judged on the rest" do
+    link = Link.up(nil, :machine, pid(), :direct, @t0)
+    now = @t0 + 100_000
+
+    old_info =
+      Map.drop(info(), [:tls, :address, :answered_ms, :unanswered_pings])
+
+    there =
+      Link.remote(
+        link,
+        %{
+          "rtt_ms" => 30,
+          "streams" => [%{"id" => 3, "kind" => "port", "waiting_ms" => 0}]
+        },
+        now
+      )
+
+    sampled = Link.sample(there, old_info, nil, 0, now)
+    assert Link.problem(sampled, now) == nil
+    assert Link.unanswered(sampled) == 0
+    assert Link.answered_ago(sampled, now) == nil
+    assert Link.longest_wait(sampled) == 0
+    assert sampled.streams == nil
+    assert sampled.tls == nil
+  end
+
+  test "the session's TLS and the far end's address are kept from Tether, and forgotten on a new connection" do
+    link = Link.up(nil, :machine, pid(), :direct, @t0)
+    tls = %{version: :"tlsv1.3", cipher: "TLS_AES_128_GCM_SHA256"}
+
+    link =
+      Link.sample(
+        link,
+        info(%{tls: tls, address: {{10, 0, 1, 77}, 50_000}, answered_ms: 2_000}),
+        [],
+        0,
+        @t0 + 10_000
+      )
+
+    assert link.tls == tls
+    assert link.address == {{10, 0, 1, 77}, 50_000}
+    assert Link.answered_ago(link, @t0 + 15_000) == 7_000
+
+    link = Link.down(link, link.pid, @t0 + 20_000)
+    link = Link.up(link, :machine, pid(), :relayed, @t0 + 30_000)
+    assert link.tls == nil and link.address == nil and link.answered_at == nil
+  end
+
   test "repeated reconnects degrade it" do
     link =
       Enum.reduce(1..3, Link.up(nil, :machine, pid(), :direct, @t0), fn n, l ->

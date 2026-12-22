@@ -524,6 +524,24 @@ defmodule Loopyard.Agents.Server do
     end
   end
 
+  # Allow this, and never ask again for its kind of command, on any machine:
+  # the rule is kept with the shared settings first, so it is saved even if
+  # the answer no longer reaches the agent.
+  def handle_call({:always_allow, request_id}, _from, state) do
+    item = Transcript.get(state.transcript, "ask:" <> request_id)
+
+    with {:open, %{status: :open, kind: :permission, messaging: nil}} <- {:open, item},
+         %{} = rule <- Loopyard.AgentSettings.suggest(item.tool, item.input),
+         :ok <- Loopyard.AgentSettings.add(kind(state), "never_ask", rule),
+         {:alive, true} <- {:alive, alive?(state)} do
+      {:reply, :ok, state |> tell(Approvals.reply(request_id, item, :allow)) |> publish()}
+    else
+      {:open, _} -> {:reply, {:error, "That is no longer waiting for an answer."}, state}
+      {:alive, false} -> {:reply, {:error, "The agent is not running."}, state}
+      _ -> {:reply, {:error, "That cannot be always allowed."}, state}
+    end
+  end
+
   def handle_call({:readdress, request_id, to}, _from, state) do
     with %{status: :open, kind: :permission} = item <-
            Transcript.get(state.transcript, "ask:" <> request_id),
@@ -1612,6 +1630,9 @@ defmodule Loopyard.Agents.Server do
           else:
             tell(state, Protocol.deny(rid, "This session cannot display questions. Ask in chat."))
 
+      %{kind: :permission, status: :open, messaging: nil, safety: false} = item ->
+        settled(state, item)
+
       _ ->
         state
     end
@@ -1624,6 +1645,27 @@ defmodule Loopyard.Agents.Server do
     do: tell(state, Protocol.unsupported(request_id))
 
   defp apply_op(_other, state), do: state
+
+  # A request the shared settings answer (`Loopyard.AgentSettings`): reading
+  # and measuring, and what the person said to always allow or refuse. Live
+  # only (replay never calls this), and written into the record as the
+  # settings' answer, so the conversation read again shows what happened then.
+  defp settled(state, item) do
+    case Loopyard.AgentSettings.decide(kind(state), item.tool, item.input) do
+      :allow ->
+        tell(state, Protocol.allow(item.request_id, item.input), %{"ly" => "settings"})
+
+      :refuse ->
+        tell(
+          state,
+          Protocol.deny(item.request_id, "Loopyard's settings for coding agents refuse this."),
+          %{"ly" => "settings"}
+        )
+
+      :ask ->
+        state
+    end
+  end
 
   # Ask Claude what it will use for its next message: the effort in force
   # is its to say (a default, a model without effort, a cap).
@@ -1798,12 +1840,12 @@ defmodule Loopyard.Agents.Server do
 
   # A line that only means something to the process that is up now (an answer,
   # an interrupt). With no process it is dropped.
-  defp tell(state, message) do
+  defp tell(state, message, extra \\ %{}) do
     if alive?(state),
       do:
         write(
           state,
-          %{"k" => "in", "m" => message, "d" => true},
+          Map.merge(extra, %{"k" => "in", "m" => message, "d" => true}),
           Session.encode(state.kind, message, state.proc)
         ),
       else: state

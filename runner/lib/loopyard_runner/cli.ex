@@ -272,8 +272,12 @@ defmodule LoopyardRunner.CLI do
   server sends changes.
   """
   def refused(opts) do
+    # Only a service with a flag of its own: "screen-viewer" has none.
+    flags = Map.new(Keyword.keys(opts), &{Atom.to_string(&1), &1})
+
     for name <- LoopyardRunner.Abilities.names(),
-        opts[String.to_existing_atom(name)] == false,
+        flag = flags[name],
+        opts[flag] == false,
         do: name
   end
 

@@ -299,6 +299,13 @@ defmodule Loopyard.Agents do
   @doc "Answer a question (`{:answers, map}`) or a permission (`:allow`, `:deny`)."
   def answer(id, request_id, answer), do: call(id, {:answer, request_id, answer})
 
+  @doc """
+  Allow what the agent asked, and keep a rule with the shared settings so
+  that kind of command never asks again on any machine
+  (`Loopyard.AgentSettings.suggest/2`).
+  """
+  def always_allow(id, request_id), do: call(id, {:always_allow, request_id})
+
   @doc "Send a hand-off (SendMessage) Claude is asking about to another agent instead."
   def readdress(id, request_id, to) when is_binary(to), do: call(id, {:readdress, request_id, to})
 

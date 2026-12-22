@@ -221,8 +221,6 @@ defmodule LoopyardRunner.Shell do
 
   defp carry(conn, stream, id, from) do
     owner = self()
-    # Shown on the machine's Wire as a terminal, with its bytes and waits.
-    LoopyardRunner.WireMeter.track(stream, {:shell})
     :ok = Keeper.from(conn, from)
     Keeper.active(conn)
     {reader, watch} = spawn_monitor(fn -> typed(stream, conn, owner) end)
@@ -251,7 +249,6 @@ defmodule LoopyardRunner.Shell do
   defp typed(stream, conn, owner) do
     case Stream.recv(stream, :infinity) do
       {:ok, bytes} ->
-        LoopyardRunner.WireMeter.counted(stream, :in, byte_size(bytes))
 
         if Keeper.data(conn, bytes) == :ok,
           do: typed(stream, conn, owner),
@@ -270,13 +267,10 @@ defmodule LoopyardRunner.Shell do
       {:tcp, conn, frame} when conn == s.conn ->
         case Keeper.decode(frame) do
           {:output, at, bytes} ->
-            LoopyardRunner.WireMeter.sending(s.stream, true)
             sent = Stream.send(s.stream, bytes, :infinity)
-            LoopyardRunner.WireMeter.sending(s.stream, false)
 
             case sent do
               :ok ->
-                LoopyardRunner.WireMeter.counted(s.stream, :out, byte_size(bytes))
                 Keeper.release(s.conn, at + byte_size(bytes), "")
                 loop(s)
 

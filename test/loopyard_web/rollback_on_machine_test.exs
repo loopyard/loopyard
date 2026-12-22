@@ -83,7 +83,7 @@ defmodule LoopyardWeb.RollbackOnMachineTest do
     row = machine |> element("#coding-agent-claude") |> render()
     assert row =~ "Claude Code 1.1.0 failed to start; using 1.0.0"
     assert row =~ "1.0.0"
-    assert has_element?(machine, "#coding-agent-claude button", "Update")
+    assert has_element?(machine, "#coding-agent-claude button", "Check for updates")
   end
 
   test "when the version before does not start either, the mark is taken back", ctx do

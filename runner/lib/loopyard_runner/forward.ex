@@ -19,7 +19,6 @@ defmodule LoopyardRunner.Forward do
   socket error, the link gone) ends both at once, the socket cut (`cut/1`).
   """
 
-  alias LoopyardRunner.WireMeter
   alias Tether.Stream
 
   @doc """
@@ -33,37 +32,27 @@ defmodule LoopyardRunner.Forward do
   directions have ended, then close the socket. Run by the stream's owner,
   which also controls the socket; returns when it is over.
 
-  `open` is the term the stream was opened with: what it carries, and
-  each send's wait for the other side's room, are counted for the machine
-  page's Wire section (`LoopyardRunner.WireMeter`) while it is carried.
+  What it carries, its bytes and how long a send waits for the other
+  side's room are Tether's to say (`Tether.streams/1`, shown on the
+  machine page's Wire section): nothing here counts them. A third
+  argument (the term it was opened with, from when this counted) is
+  ignored.
   """
-  def both(socket, stream, open \\ nil) do
-    if open, do: WireMeter.track(stream, open)
-
-    try do
-      sending = Task.async(fn -> up(socket, stream) end)
-      down(socket, stream)
-      Task.await(sending, :infinity)
-      :gen_tcp.close(socket)
-      :ok
-    after
-      if open, do: WireMeter.untrack(stream)
-    end
+  def both(socket, stream, _open \\ nil) do
+    sending = Task.async(fn -> up(socket, stream) end)
+    down(socket, stream)
+    Task.await(sending, :infinity)
+    :gen_tcp.close(socket)
+    :ok
   end
 
   # The socket's bytes into the stream, until its peer stops sending. A
-  # send returns once the other side has room for it: the time inside it
-  # is the stream waiting on credit.
+  # send returns once the other side has room for it.
   defp up(socket, stream) do
     case :gen_tcp.recv(socket, 0) do
       {:ok, bytes} ->
-        WireMeter.sending(stream, true)
-        sent = Stream.send(stream, bytes, :infinity)
-        WireMeter.sending(stream, false)
-
-        case sent do
+        case Stream.send(stream, bytes, :infinity) do
           :ok ->
-            WireMeter.counted(stream, :out, byte_size(bytes))
             up(socket, stream)
 
           {:error, _over} ->
@@ -84,8 +73,6 @@ defmodule LoopyardRunner.Forward do
   defp down(socket, stream) do
     case Stream.recv(stream, :infinity) do
       {:ok, bytes} ->
-        WireMeter.counted(stream, :in, byte_size(bytes))
-
         case :gen_tcp.send(socket, bytes) do
           :ok ->
             down(socket, stream)

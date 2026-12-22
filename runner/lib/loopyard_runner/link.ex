@@ -80,6 +80,12 @@ defmodule LoopyardRunner.Link do
   @return_ms 60_000
   # How often the way is looked at.
   @tick_ms 1_000
+  # Each coding agent is looked at for a newer release once a day at most
+  # (`LoopyardRunner.Tools.roll_forward_all/1`): asked hourly, so a machine
+  # asleep at the hour catches up soon after it wakes. The first look waits
+  # a few minutes, out of the way of a start.
+  @look_ms :timer.hours(1)
+  @first_look_ms :timer.minutes(5)
   # How long a runner whose key the server does not know waits between asks.
   @unknown_ms 5 * 60_000
 
@@ -177,6 +183,7 @@ defmodule LoopyardRunner.Link do
 
     send(self(), :connect)
     Process.send_after(self(), :tick, @tick_ms)
+    Process.send_after(self(), :look_for_updates, @first_look_ms)
     {:ok, state}
   end
 
@@ -203,6 +210,19 @@ defmodule LoopyardRunner.Link do
   end
 
   def handle_info(:connect, state), do: {:noreply, state}
+
+  def handle_info(:look_for_updates, state) do
+    Process.send_after(self(), :look_for_updates, @look_ms)
+    link = self()
+
+    if Application.get_env(:loopyard_runner, :roll_forward, true),
+      do: LoopyardRunner.Tools.roll_forward_all(fn _ -> send(link, :tools_changed) end)
+
+    {:noreply, state}
+  end
+
+  def handle_info(:tools_changed, state),
+    do: {:noreply, send_term(state, {:tools, LoopyardRunner.Tools.report()})}
 
   def handle_info(:tick, state) do
     Process.send_after(self(), :tick, @tick_ms)

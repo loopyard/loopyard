@@ -13,7 +13,7 @@ defmodule LoopyardWeb.FilesLive do
   @impl true
   def mount(%{"id" => id}, _session, socket) do
     if connected?(socket), do: Process.send_after(self(), :look, @every)
-    {:ok, socket |> assign(id: id) |> load()}
+    {:ok, socket |> assign(id: id, app: LoopyardWeb.Shell.app?(socket)) |> load()}
   end
 
   # The machine comes and goes, and a message sent elsewhere adds a file.
@@ -77,16 +77,16 @@ defmodule LoopyardWeb.FilesLive do
 
   def render(assigns) do
     ~H"""
-    <.shell
-      panes={assigns[:panes] == true}
-      active={:agents}
-      socket={@socket}
-      me={assigns[:person]}
-      flash={@flash}
-      title={@agent.name <> " · Files"}
+    <%!-- A window of its own (a sheet on a phone), as every page the
+    agent's column opens. --%>
+    <.window
+      app={@app}
       back={~p"/agents/#{@id}"}
-      back_label={@agent.name}
-      narrow
+      back_label={"Back to " <> @agent.name}
+      title="Files"
+      named={@agent.name <> " · Files"}
+      facts={@agent.name}
+      flash={@flash}
     >
       <.section :if={@files == [] or !@dir} gutter>
         <.note :if={@dir} quiet>
@@ -143,7 +143,7 @@ defmodule LoopyardWeb.FilesLive do
           A picture stays in the conversation after its file is removed.
         </.note>
       </.section>
-    </.shell>
+    </.window>
     """
   end
 end

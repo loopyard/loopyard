@@ -127,7 +127,7 @@ defmodule LoopyardWeb.PortsLive do
     ~H"""
     <.listing_row id={"screen-#{@machine.id}"}>
       <:mark>
-        <.line_icon name={:laptop} class={["h-6 w-6 flex-none", quiet_class()]} weight="1.5" />
+        <.line_icon name={:laptop} class={["size-9 flex-none", quiet_class()]} weight="1.25" />
       </:mark>
       <:title>
         <.listing_link navigate={~p"/machines/#{@machine.id}"}>Screen sharing</.listing_link>
@@ -190,8 +190,8 @@ defmodule LoopyardWeb.PortsLive do
       <:mark>
         <.line_icon
           name={:plug}
-          class={["h-6 w-6 flex-none", if(@away, do: tone_class(:bad), else: quiet_class())]}
-          weight="1.5"
+          class={["size-9 flex-none", if(@away, do: tone_class(:bad), else: quiet_class())]}
+          weight="1.25"
         />
       </:mark>
       <:title>

@@ -324,7 +324,7 @@ defmodule LoopyardWeb.RemoteSubscriptionLive do
             phx-click="restore"
             disabled={@buying != nil}
             class={[
-              "focus-ring inline-flex min-h-11 items-center text-meta underline md:min-h-9",
+              "focus-ring inline-flex min-h-9 items-center text-meta underline coarse:min-h-11",
               quiet_class()
             ]}
           >

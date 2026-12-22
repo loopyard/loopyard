@@ -122,6 +122,41 @@ defmodule LoopyardRunner.ToolsUpdateTest do
     refute_received {:installed, _}
   end
 
+  test "a machine left alone still looks daily, at each tool it has and no other" do
+    test = self()
+    # Nothing installed: nothing is looked at, nothing installed for it.
+    Tools.roll_forward_all(fn name -> send(test, {:looked, name}) end)
+    refute_receive {:looked, _}, 200
+    refute_received {:installed, _}
+
+    Fake.put("1.0.0")
+    Tools.roll_forward_all(fn name -> send(test, {:looked, name}) end)
+    assert_receive {:installed, "1.1.0"}, 2_000
+    assert_receive {:looked, "fakeagent"}, 2_000
+
+    # Not again the same day.
+    Tools.roll_forward_all(fn name -> send(test, {:looked, name}) end)
+    refute_receive {:looked, _}, 200
+  end
+
+  test "checking now always looks, and says what it found", %{dir: dir} do
+    Fake.put("1.0.0")
+    File.mkdir_p!(Path.join([dir, "tools", "fakeagent"]))
+    File.touch!(Path.join([dir, "tools", "fakeagent", ".checked"]), {{2020, 1, 1}, {0, 0, 0}})
+    test = self()
+    say = fn line -> send(test, {:said, line}) end
+
+    assert {:ok, _} = Tools.ensure("fake", nil, say)
+    assert_receive {:installed, "1.1.0"}
+    assert_receive {:said, "Updated to Fake agent 1.1.0. Agents use it from their next start."}
+    assert System.os_time(:second) - Tools.checked("fakeagent") < 60
+
+    # Checked again at once, even the same day: nothing newer.
+    assert {:ok, _} = Tools.ensure("fake", nil, say)
+    refute_received {:installed, _}
+    assert_receive {:said, "Up to date: Fake agent 1.1.0 is the newest."}
+  end
+
   test "the maker's server out of reach changes nothing" do
     Fake.put("1.0.0")
     :persistent_term.put({Fake, :latest}, {:error, "could not be reached"})

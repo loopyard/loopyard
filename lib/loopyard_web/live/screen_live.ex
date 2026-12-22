@@ -100,6 +100,7 @@ defmodule LoopyardWeb.ScreenLive do
         class="flex min-h-0 flex-1 flex-col bg-brand-ink text-neutral-200"
       >
         <form
+          id="screen-login"
           data-login
           style="display: none"
           class="mx-auto w-full max-w-md space-y-near px-mid py-mid"

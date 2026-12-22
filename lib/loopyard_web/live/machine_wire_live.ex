@@ -94,9 +94,7 @@ defmodule LoopyardWeb.MachineWireLive do
           else: [
             %{
               name: "Round trip",
-              note:
-                (is_integer(remote["rtt_ms"]) && "#{ms(remote["rtt_ms"])} at the machine") ||
-                  "Tether's ping, every 15 s",
+              note: round_trip_note(link, remote, now),
               figure: link.rtt_ms && ms(link.rtt_ms),
               points: points(link, :rtt)
             },
@@ -147,18 +145,64 @@ defmodule LoopyardWeb.MachineWireLive do
 
   defp carried(%{via: :relayed}, _facts), do: "Through the relay"
 
-  defp carried(%{via: :direct}, facts),
-    do: if(from = facts["address"], do: "Direct, from #{from}", else: "Direct")
+  # Where the connection comes from, as Tether saw it; the machine's own
+  # word for its address when Tether has not said (no sample yet).
+  defp carried(%{via: :direct} = link, facts) do
+    case address(link[:address]) || facts["address"] do
+      nil -> "Direct"
+      from -> "Direct, from #{from}"
+    end
+  end
 
   defp carried(_link, _facts), do: nil
 
-  defp secured(%{carrier: :tls, revision: r}), do: "TLS 1.3, Tether revision #{r || "?"}"
+  defp address({ip, _port}) do
+    case :inet.ntoa(ip) do
+      {:error, _} -> nil
+      text -> List.to_string(text)
+    end
+  end
 
+  defp address(_), do: nil
+
+  # The session's own TLS version and cipher, as Tether read them when
+  # the connection came up.
   defp secured(%{carrier: :local, revision: r}),
-    do: "No TLS needed within one Mac, Tether revision #{r || "?"}"
+    do: "On this Mac, through its socket file: no TLS. Tether revision #{r || "?"}"
 
+  defp secured(%{tls: %{version: version, cipher: cipher}, revision: r}),
+    do: "#{tls_version(version)}, #{cipher}, Tether revision #{r || "?"}"
+
+  defp secured(%{carrier: :tls, revision: r}), do: "TLS, Tether revision #{r || "?"}"
   defp secured(%{revision: r}) when is_integer(r), do: "Tether revision #{r}"
   defp secured(_link), do: nil
+
+  defp tls_version(version) do
+    case to_string(version) do
+      "tlsv" <> n -> "TLS " <> n
+      other -> other
+    end
+  end
+
+  defp round_trip_note(link, remote, now) do
+    [
+      is_integer(remote["rtt_ms"]) && "#{ms(remote["rtt_ms"])} at the machine",
+      case Link.answered_ago(link, now) do
+        nil -> nil
+        age -> "last answered #{ago(now - age, now)}"
+      end,
+      case Link.unanswered(link) do
+        0 -> nil
+        1 -> "1 ping unanswered"
+        n -> "#{n} pings unanswered"
+      end
+    ]
+    |> Enum.filter(& &1)
+    |> case do
+      [] -> "Tether's ping, every 15 s"
+      parts -> Enum.join(parts, ", ")
+    end
+  end
 
   defp reconnects(link, now) do
     hour = Link.reconnects(link, now, :timer.hours(1))
@@ -205,46 +249,28 @@ defmodule LoopyardWeb.MachineWireLive do
 
   defp streams(id, link, now) do
     there = Map.new(get_in(link, [:remote, "streams"]) || [], &{&1["id"], &1})
-    carried = link[:streams] || []
-
-    rows =
-      for s <- carried do
-        remote = there[s.id] || %{}
-        wait = max(s.waiting_ms, remote["waiting_ms"] || 0)
-
-        where =
-          if (remote["waiting_ms"] || 0) > s.waiting_ms, do: "at the machine", else: "here"
-
-        {title, sub} = what(s.kind, s.about)
-
-        %{
-          id: s.id,
-          title: title,
-          sub: sub,
-          open_for: Link.seconds(max(now - s.opened_at, 0)),
-          in: bytes(s.in),
-          out: bytes(s.out),
-          wait: wait >= @say_wait_ms && "Waiting #{where} for #{Link.seconds(wait)}",
-          wait_tone: if(wait >= Link.thresholds().stream_wait_ms, do: :warn)
-        }
-      end
-
-    tracked = Enum.frequencies_by(carried, & &1.kind)
     kinds = WireMeter.kinds(:server, Loopyard.Wire.Shapes.protocol(), id)
 
-    # Kinds no pump here counts one by one: open, by count alone.
-    others =
-      for {kind, %{open: open}} <- kinds, (n = open - Map.get(tracked, kind, 0)) > 0 do
-        %{
-          id: kind,
-          title: "#{n} #{kind} #{if n == 1, do: "stream", else: "streams"}",
-          sub: "Counted by kind",
-          open_for: nil,
-          in: nil,
-          out: nil,
-          wait: nil,
-          wait_tone: nil
-        }
+    rows =
+      case link[:streams] do
+        # Every stream open on the link, one row each, as Tether keeps it.
+        open when is_list(open) ->
+          for s <- open, do: stream_row(s, there[s.id] || %{}, now)
+
+        # The connection could not say: by kind, as its telemetry counts them.
+        nil ->
+          for {kind, %{open: n}} <- kinds, n > 0 do
+            %{
+              id: kind,
+              title: "#{n} #{kind} #{if n == 1, do: "stream", else: "streams"}",
+              sub: "Counted by kind",
+              open_for: nil,
+              in: nil,
+              out: nil,
+              wait: nil,
+              wait_tone: nil
+            }
+          end
       end
 
     {closed, bytes_in, bytes_out} =
@@ -253,16 +279,42 @@ defmodule LoopyardWeb.MachineWireLive do
       end)
 
     %{
-      rows: rows ++ others,
+      rows: rows,
       closed:
         closed > 0 &&
           "#{thousands(closed)} carried and closed since Loopyard started: #{bytes(bytes_in)} received, #{bytes(bytes_out)} sent."
     }
   end
 
+  # A send waiting on credit here is this side's; there, the machine's
+  # (its report's, which a machine on an older program may not have).
+  defp stream_row(s, remote, now) do
+    there = if is_integer(remote["waiting_ms"]), do: remote["waiting_ms"], else: 0
+    wait = max(s.waiting_ms, there)
+    where = if there > s.waiting_ms, do: "at the machine", else: "here"
+    {title, sub} = what(s.kind, s.about)
+
+    %{
+      id: s.id,
+      title: title,
+      sub: sub,
+      open_for: Link.seconds(max(now - s.opened_at, 0)),
+      in: bytes(s.in),
+      out: bytes(s.out),
+      wait: wait >= @say_wait_ms && "Waiting #{where} for #{Link.seconds(wait)}",
+      wait_tone: if(wait >= Link.thresholds().stream_wait_ms, do: :warn)
+    }
+  end
+
   defp what("port", [proc, port | _]) when is_binary(proc) and is_integer(port),
     do: {"Port #{port}", agent_name(proc)}
 
+  defp what("service", ["shell" | _]), do: {"Terminal", nil}
+
+  defp what("service", ["screen-viewer" | _]),
+    do: {"Screen Sharing", "Another machine's screen, shown here"}
+
+  defp what("service", [name | _]) when is_binary(name), do: {String.capitalize(name), nil}
   defp what("shell", _about), do: {"Terminal", nil}
 
   defp what(kind, about) do
@@ -323,8 +375,12 @@ defmodule LoopyardWeb.MachineWireLive do
 
   # --- words and figures ---
 
-  defp up_for(%{state: state, up_at: at}, now) when state != :down,
-    do: "up for #{Link.seconds(now - at)}"
+  defp up_for(%{state: state, up_at: at} = link, now) when state != :down do
+    case Link.answered_ago(link, now) do
+      nil -> "up for #{Link.seconds(now - at)}"
+      age -> "up for #{Link.seconds(now - at)}, last round trip #{ago(now - age, now)}"
+    end
+  end
 
   defp up_for(_link, _now), do: nil
 
@@ -344,16 +400,6 @@ defmodule LoopyardWeb.MachineWireLive do
   defp per_minute(n) when is_number(n), do: "#{round(n)}/min"
   defp per_minute(_), do: nil
 
-  defp rate(nil), do: nil
-  defp rate(n), do: bytes(round(n)) <> "/s"
-
-  defp bytes(n) when is_integer(n) and n >= 1_000_000_000,
-    do: "#{Float.round(n / 1_000_000_000, 1)} GB"
-
-  defp bytes(n) when is_integer(n) and n >= 1_000_000, do: "#{Float.round(n / 1_000_000, 1)} MB"
-  defp bytes(n) when is_integer(n) and n >= 1_000, do: "#{div(n, 1_000)} KB"
-  defp bytes(n) when is_integer(n), do: "#{n} B"
-  defp bytes(_), do: nil
 
   @impl true
   def render(assigns) do

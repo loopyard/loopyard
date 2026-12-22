@@ -391,7 +391,7 @@ defmodule LoopyardWeb.UI.Panel do
       tag_name={@tag}
       role="menuitem"
       class={[
-        "focus-ring flex min-h-11 w-full items-center gap-minor rounded-md py-minor pl-minor pr-mid text-left text-body md:min-h-9",
+        "focus-ring flex min-h-9 w-full items-center gap-minor rounded-md py-minor pl-minor pr-mid text-left text-body coarse:min-h-11",
         "[@media(hover:hover)]:hover:bg-black/5 active:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10 dark:active:bg-white/15"
       ]}
       {@rest}
@@ -543,11 +543,15 @@ defmodule LoopyardWeb.UI.Panel do
   """
   def column_head(assigns) do
     ~H"""
-    <div class={["flex items-center gap-mid px-mid py-near", @class]}>
-      <div :if={@mark != []} class="flex flex-none items-center">{render_slot(@mark)}</div>
+    <%!-- The left column's row, a size up: the name and its line set close
+    as one block, the mark centred on both. --%>
+    <div class={["flex items-center gap-near px-mid py-near", @class]}>
+      <div :if={@mark != []} class="flex size-10 flex-none items-center justify-center">
+        {render_slot(@mark)}
+      </div>
       <div class="min-w-0 flex-1">
-        <div class="truncate text-title font-semibold leading-tight">{render_slot(@inner_block)}</div>
-        <div :if={@sub != []} class="truncate pt-minor text-meta leading-5">{render_slot(@sub)}</div>
+        <div class="truncate text-lead font-semibold leading-snug">{render_slot(@inner_block)}</div>
+        <div :if={@sub != []} class="truncate text-meta leading-4">{render_slot(@sub)}</div>
       </div>
       {render_slot(@action)}
     </div>
@@ -611,7 +615,7 @@ defmodule LoopyardWeb.UI.Panel do
       aria-checked={to_string(@on)}
       disabled={@disabled}
       class={[
-        "focus-ring flex min-h-11 w-full items-center gap-minor rounded-md py-minor pl-minor pr-mid text-left md:min-h-9",
+        "focus-ring flex min-h-9 w-full items-center gap-minor rounded-md py-minor pl-minor pr-mid text-left coarse:min-h-11",
         !@disabled &&
           "[@media(hover:hover)]:hover:bg-black/5 active:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10 dark:active:bg-white/15",
         @disabled && !@on && "opacity-60",

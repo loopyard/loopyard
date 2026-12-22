@@ -320,15 +320,23 @@ throwaway server and a machine joined as in A, with a stand-in agent
 serving a port (7) and the byte-copying proxy of 6 and 16 in front of the
 machine link.
 
-33. **At rest.** The section says "Healthy, up for …"; the machine link
-    "Direct, from LAN", "TLS 1.3, Tether revision 6", "None in the last
-    day", messages waiting "None (room for 50,000)"; the round trip has a
-    figure within 15 s (Tether's heartbeat). No amber or red anywhere.
+33. **At rest.** The section says "Healthy, up for …", and once a ping is
+    answered ", last round trip … ago"; the machine link "Direct, from LAN"
+    (the address Tether sees), "TLS 1.3, TLS_AES_256_GCM_SHA384, Tether
+    revision 6" (the session's own: the cipher the runner's Erlang and
+    the server agreed; `openssl s_client` from LibreSSL agrees another,
+    CHACHA20, for its own session), "None in the last day", messages waiting "None (room
+    for 50,000)"; the round trip has a figure within 15 s (Tether's
+    heartbeat) and "last answered … ago". No amber or red anywhere. The
+    server's own machine: "On this Mac, through its socket file: no TLS".
 34. **Bytes move, both ends count.** `curl -sk -o /dev/null https://LAN:P1/big`
     of a 50 MB file: while it runs, the stream is listed (Port N, the
     agent, open for, received, sent); Received on the machine link climbs
     to the file's rate, and the total grows by about 50 MB. Once it ends
     the stream goes, and "carried and closed since Loopyard started" counts it.
+    A terminal open on the same machine at once is a row of its own
+    ("Terminal", its bytes), as is any stream of a kind the page has
+    never heard of (`Tether.streams/1`).
 35. **Slow.** The proxy held to a few hundred kB/s with a delay of over a
     second each way: within 30 s the top line turns amber, "Slow: round
     trip 1.4 s", Lately has the period, and the Machines row says "link
@@ -337,6 +345,15 @@ machine link.
     stream says "Waiting at the machine for …" after 5 s, in amber after
     15 s, and within 30 s more the link says "A stream has been waiting …",
     a period of its own in Lately.
+36b. **Pings unanswered.** `kill -STOP` the machine's VM for a minute:
+    "Not heard from for …" first (nothing at all arrives), and the round
+    trip row counts the pings waiting; `kill -CONT` and three samples
+    later it is well.
+36c. **The program before.** A machine still on the previous program
+    (its kernel's Tether has no `streams/1`) attached to this server: its
+    page shows its streams and figures from the server's side, with no
+    pings from the machine, and nothing in amber for it; it is offered
+    this server's program and comes back on it.
 37. **Cut.** Kill the proxy and start it again, three times: each is a Down
     in Lately with how long it lasted; Reconnects counts them; after the
     third the link says "Reconnected 3 times in the last hour".

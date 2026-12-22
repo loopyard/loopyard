@@ -14,7 +14,7 @@ defmodule LoopyardWeb.ProcessLive do
   @impl true
   def mount(%{"id" => id}, _session, socket) do
     if connected?(socket), do: Process.send_after(self(), :look, @every)
-    {:ok, socket |> assign(id: id) |> load()}
+    {:ok, socket |> assign(id: id, app: LoopyardWeb.Shell.app?(socket)) |> load()}
   end
 
   defp load(socket) do
@@ -38,7 +38,7 @@ defmodule LoopyardWeb.ProcessLive do
     # Its agent went while this was open (archived from its settings): a
     # page of a place goes home rather than stand saying there is none.
     if was && !socket.assigns.row,
-      do: {:noreply, push_navigate(socket, to: ~p"/")},
+      do: {:noreply, LoopyardWeb.Shell.done(socket)},
       else: {:noreply, socket}
   end
 
@@ -54,7 +54,7 @@ defmodule LoopyardWeb.ProcessLive do
 
   def handle_event("archive", _params, socket) do
     Agents.archive(socket.assigns.id)
-    {:noreply, push_navigate(socket, to: ~p"/")}
+    {:noreply, LoopyardWeb.Shell.done(socket)}
   end
 
   defp started(%{proc: %{"started_at" => at}}) when is_integer(at),
@@ -88,18 +88,19 @@ defmodule LoopyardWeb.ProcessLive do
     assigns = assign(assigns, word: word, tone: tone)
 
     ~H"""
-    <.shell
-      panes={assigns[:panes] == true}
-      active={:agents}
-      socket={@socket}
-      me={assigns[:person]}
-      flash={@flash}
-      title={@row.agent.name <> " · Process"}
+    <%!-- A window of its own (a sheet on a phone), opened from the agent's
+    column: nothing pushed over the conversation, and closing it is going
+    back. --%>
+    <.window
+      app={@app}
       back={~p"/agents/#{@id}"}
-      back_label={@row.agent.name}
-      narrow
+      back_label={"Back to " <> @row.agent.name}
+      title="Process"
+      named={@row.agent.name <> " · Process"}
+      facts={@row.agent.name}
+      flash={@flash}
     >
-      <:sub><.status status={@row.status} /></:sub>
+      <:status><.status status={@row.status} /></:status>
       <.figures id="process-figures">
         <.annunciator label="Process" tone={@tone != :quiet && @tone}>
           {@word}
@@ -140,7 +141,7 @@ defmodule LoopyardWeb.ProcessLive do
           >Archive agent</.button>
         </.actions>
       </.section>
-    </.shell>
+    </.window>
     """
   end
 end

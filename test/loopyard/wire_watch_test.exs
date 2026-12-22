@@ -138,11 +138,17 @@ defmodule Loopyard.WireWatchTest do
     assert link.via == :direct
     assert link.carrier == :tls
     assert link.revision >= 6
+    # The session's own TLS, as Tether read it, and where the runner dialled from.
+    assert %{version: :"tlsv1.3", cipher: "TLS_" <> _} = link.tls
+    assert {{127, 0, 0, 1}, port} = link.address
+    assert is_integer(port)
+    assert link.unanswered == 0
+    assert link.streams == []
     assert link.bytes_in > 0 and link.bytes_out > 0
     assert WireWatch.health(WireWatch.machine(ctx.machine.id), false) == {nil, "Healthy"}
   end
 
-  test "a forwarded port's bytes are counted each way at both ends, and its stream comes and goes",
+  test "a forwarded port's bytes are counted each way at both ends by Tether, and its stream comes and goes",
        ctx do
     n = 3_000_000
     listen = register(ctx.proc, dev_server(send_and_hold(n)))
@@ -177,6 +183,7 @@ defmodule Loopyard.WireWatchTest do
 
     assert here.kind == "port" and there.kind == "port"
     assert here.id == there.id
+    assert here.side == :opened and there.side == :accepted
     assert [proc, port] = here.about
     assert proc == ctx.proc and is_integer(port)
     assert there.about == here.about

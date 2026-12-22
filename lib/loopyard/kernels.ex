@@ -44,6 +44,26 @@ defmodule Loopyard.Kernels do
   @doc "A kernel said a step."
   def progress(id, event), do: Book.progress(__MODULE__, id, event)
 
+  @doc """
+  Close machine `id`'s kernel link from this end, if it has one (the
+  machine was removed). Its kernel dials again, its key is no longer
+  known, and it is turned away at the gate (`Loopyard.KernelLink`), so
+  nothing of a removed machine stays linked even when its runner was not
+  attached to be told.
+  """
+  def close(id) do
+    case Book.get(__MODULE__, id) do
+      %{connected: true, pid: pid} when is_pid(pid) ->
+        Tether.kick(pid)
+        :ok
+
+      _ ->
+        :ok
+    end
+  catch
+    :exit, _ -> :ok
+  end
+
   defp shape(kernel), do: Map.merge(kernel, %{machine: kernel.id, via: kernel.assigns[:via]})
 
   @doc false

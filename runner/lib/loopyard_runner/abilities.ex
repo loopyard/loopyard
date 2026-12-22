@@ -1,14 +1,17 @@
 defmodule LoopyardRunner.Abilities do
   @moduledoc """
   What this machine offers a person through the server, by service name:
-  `"shell"` (a login shell, `LoopyardRunner.Shell`) and `"screen"` (its
-  screen, a named machine port: `LoopyardRunner.MachinePort`).
+  `"shell"` (a login shell, `LoopyardRunner.Shell`), `"screen"` (its
+  screen, a named machine port: `LoopyardRunner.MachinePort`) and
+  `"screen-viewer"` (another machine's screen shown here, in this
+  system's own viewer: `LoopyardRunner.ScreenViewer`).
 
   It is composed, not switched on: each operating system's profile
   (`LoopyardRunner.Systems`) lists the ways it has, by name. A way is a
-  module (`LoopyardRunner.Shell.Pty`) or a named port of the machine,
+  module (`LoopyardRunner.Shell.Pty`), a named port of the machine,
   `{:port, n}` (macOS: `"screen" => {:port, 5900}`), carried as an agent's
-  port is; another named port is one line in a profile. What the machine
+  port is (another named port is one line in a profile), or a viewer,
+  `{:viewer, opener}` (`LoopyardRunner.Opener`). What the machine
   says it offers (its "services" fact, `offered/0`) is derived from that,
   from what the way finds on this machine, and from what the machine was
   started without:
@@ -31,10 +34,10 @@ defmodule LoopyardRunner.Abilities do
   its way, or refuses it `:refused` or `:unsupported`.
   """
 
-  alias LoopyardRunner.{MachinePort, Shell}
+  alias LoopyardRunner.{MachinePort, ScreenViewer, Shell}
 
   # Every machine says these, offered or not.
-  @named ["screen", "shell"]
+  @named ["screen", "screen-viewer", "shell"]
 
   @doc "The services there are, by name: the named ones and any its profile adds."
   def names, do: Enum.sort(Enum.uniq(@named ++ Map.keys(ways())))
@@ -52,10 +55,20 @@ defmodule LoopyardRunner.Abilities do
 
   defp status(name, way) do
     cond do
-      name in refused() -> "refused"
-      match?({:port, _}, way) -> MachinePort.state(name, elem(way, 1))
-      way != nil and way.available?() -> "available"
-      true -> "unsupported"
+      name in refused() ->
+        "refused"
+
+      match?({:port, _}, way) ->
+        MachinePort.state(name, elem(way, 1))
+
+      match?({:viewer, _}, way) ->
+        if elem(way, 1).available?(), do: "available", else: "unsupported"
+
+      way != nil and way.available?() ->
+        "available"
+
+      true ->
+        "unsupported"
     end
   end
 
@@ -68,6 +81,7 @@ defmodule LoopyardRunner.Abilities do
       said when said in ["available", "off"] ->
         case ways()[name] do
           {:port, port} -> MachinePort.accept(name, port, id, params)
+          {:viewer, opener} -> ScreenViewer.accept(opener, id, params)
           way -> Shell.accept(way, id, params)
         end
 

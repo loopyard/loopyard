@@ -322,6 +322,9 @@ defmodule Loopyard.Inference.Reader do
           %{status: :cancelled}
       end
 
+    # Answered by the shared settings, not by a person (`Loopyard.AgentSettings`).
+    fields = if entry["ly"] == "settings", do: Map.put(fields, :by, :settings), else: fields
+
     r = fly(r, entry, nil, m)
     {%{r | asks: MapSet.delete(r.asks, rid)}, [{:patch, "ask:" <> rid, fields}]}
   end

@@ -210,7 +210,7 @@ defmodule LoopyardWeb.UI do
 
   defp file_chip_class,
     do: [
-      "literal inline-flex min-h-11 max-w-full items-center gap-near rounded-md px-mid text-meta md:min-h-8",
+      "literal inline-flex min-h-8 max-w-full items-center gap-near rounded-md px-mid text-meta coarse:min-h-11",
       inset_class()
     ]
 
@@ -279,7 +279,7 @@ defmodule LoopyardWeb.UI do
         {%{"phx-value-#{@name}" => value}}
         aria-pressed={to_string(@value == value)}
         class={[
-          "focus-ring -mb-px min-h-11 border-b-2 text-meta font-semibold md:min-h-9",
+          "focus-ring -mb-px min-h-9 border-b-2 text-meta font-semibold coarse:min-h-11",
           if(@value == value,
             do: "border-neutral-900 dark:border-neutral-100",
             else: [
@@ -393,6 +393,10 @@ defmodule LoopyardWeb.UI do
   attr :type, :string, default: "button"
   attr :class, :string, default: nil
 
+  attr :small, :boolean,
+    default: false,
+    doc: "among a column's rows: their text's size, still a finger's height on a touch screen"
+
   attr :rest, :global,
     include:
       ~w(id disabled name value form data-earlier data-later data-url phx-hook phx-click phx-value-id phx-value-n phx-value-to phx-value-mode phx-value-answer phx-value-name data-confirm popovertarget popovertargetaction)
@@ -404,7 +408,7 @@ defmodule LoopyardWeb.UI do
     ~H"""
     <button
       type={@type}
-      class={[button_class(@kind), @class]}
+      class={[button_class(@kind), @small && small_button_class(), @class]}
       {@rest}
     >
       {render_slot(@inner_block)}
@@ -418,7 +422,7 @@ defmodule LoopyardWeb.UI do
   """
   def button_class(kind \\ :plain) do
     [
-      "focus-ring inline-flex min-h-11 flex-none items-center justify-center whitespace-nowrap rounded-lg px-mid text-body disabled:opacity-50 md:min-h-9",
+      "focus-ring inline-flex min-h-9 flex-none items-center justify-center whitespace-nowrap rounded-lg px-mid text-body disabled:opacity-50 coarse:min-h-11",
       kind == :primary &&
         "bg-brand-iris text-white font-medium hover:bg-brand-iris-deep dark:bg-brand-iris-deep dark:hover:bg-brand-iris",
       kind == :plain &&
@@ -434,6 +438,11 @@ defmodule LoopyardWeb.UI do
         "bg-brand-rose/10 text-brand-rose hover:bg-brand-rose/15 dark:text-brand-rose-bright"
     ]
   end
+
+  @doc "A button set among a column's rows: their meta text, a little less room."
+  # As tall as a row's text, not a finger: `tap-target` keeps the place to
+  # press a finger's size around it.
+  def small_button_class, do: "tap-target !min-h-8 !px-near !text-meta"
 
   slot :inner_block, required: true
 
@@ -609,7 +618,7 @@ defmodule LoopyardWeb.UI do
         <label
           :for={option <- @options}
           class={[
-            "flex min-h-11 cursor-pointer items-center gap-mid py-minor md:min-h-9",
+            "flex min-h-9 cursor-pointer items-center gap-mid py-minor coarse:min-h-11",
             if(@compact,
               do:
                 "flex-auto justify-center rounded-lg px-near text-meta font-medium has-[:checked]:bg-brand-iris/15 has-[:checked]:text-brand-iris dark:has-[:checked]:text-brand-iris-bright focus-within:ring-2 focus-within:ring-inset focus-within:ring-brand-iris",
@@ -641,7 +650,7 @@ defmodule LoopyardWeb.UI do
   @doc "The classes of a text input or select, so every one looks the same."
   def input_class,
     do: [
-      "focus-ring block min-h-11 w-full rounded-lg border-0 px-mid text-body md:min-h-9",
+      "focus-ring block min-h-9 w-full rounded-lg border-0 px-mid text-body coarse:min-h-11",
       inset_class()
     ]
 
@@ -748,6 +757,8 @@ defmodule LoopyardWeb.UI do
   attr :at, :string, default: "page"
   attr :navigate, :string, default: nil, doc: "changed on a page of its own, which this opens"
   attr :window, :string, default: nil, doc: "a page this opens in a window of its own"
+  attr :click, :string, default: nil, doc: "an event this sends when pressed, done at once"
+  attr :click_at, :string, default: nil, doc: "sent with `click` as `at`"
   slot :inner_block
 
   @doc """
@@ -781,6 +792,24 @@ defmodule LoopyardWeb.UI do
       <span class="min-w-0 flex-1 truncate text-right">{@value}</span>
       <.popout_sign />
     </a>
+    """
+  end
+
+  # Something this page does at once when pressed (`click`, with `at`):
+  # nothing to change in place, no page to go to.
+  def setting(%{click: event} = assigns) when is_binary(event) do
+    ~H"""
+    <button
+      type="button"
+      phx-click={@click}
+      phx-value-at={@click_at}
+      id={"setting-#{@row}-#{@at}"}
+      class={setting_class()}
+    >
+      <span class={["flex-none", quiet_class()]}>{@label}</span>
+      <span class="min-w-0 flex-1 truncate text-right">{@value}</span>
+      <span aria-hidden="true" class={["w-3 flex-none text-center", faint_class()]}>›</span>
+    </button>
     """
   end
 

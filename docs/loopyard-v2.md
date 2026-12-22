@@ -201,7 +201,12 @@ and is turned away by the key check that follows, before any message. A removed 
 it logs "<Loopyard> removed this Mac.", forgets its key, stops with status
 0 and takes itself off launchd (its plist goes before the bootout, so the
 next login does not start it again); started by hand beside a login item,
-it says the one command that removes that. A runner whose key the server
+it says the one command that removes that. The server closes the
+machine's kernel link from its end as it removes it
+(`Loopyard.Kernels.close/1`, and for both machines when a key is given to
+another), so a kernel linked while its runner was not attached does not
+stay up until its link next drops; it dials again and is turned away. A
+runner whose key the server
 does not know (removed while away, a home restored from before it joined)
 says so once in plain words and asks again every five minutes, and one
 started with no key at all stops the same way instead of being restarted
@@ -808,20 +813,27 @@ own runner from before streams is replaced as it attaches, once
 
 A machine's page has a Wire section (`LoopyardWeb.MachineWireLive`, a
 LiveView of its own inside the page): one line on how its links are
-doing, then for the machine link and the kernel link each whether it is
-up and since when, how it is carried (on this Mac through the socket file,
-direct from the machine's address, or through the relay), TLS 1.3 and the
-Tether revision spoken, reconnects in the last hour and day and the last
-drop, messages waiting against the cast window, and the round trip, bytes
-each way and messages a minute over the last half hour; the streams open
-on the machine link (what each carries, for which agent, how long, bytes
-each way, and whether it waits for room); and what happened lately, each
+doing (when healthy, how long up and when a round trip last finished),
+then for the machine link and the kernel link each whether it is up and
+since when, how it is carried (on this Mac through the socket file,
+direct from the address Tether sees, or through the relay), how it is
+secured (the TLS session's own version and cipher, as Tether read them
+when the connection came up, and the Tether revision spoken; on this Mac
+"through its socket file: no TLS"), reconnects in the last hour and day
+and the last drop, messages waiting against the cast window, and the
+round trip (with when a ping was last answered and any waiting for an
+answer), bytes each way and messages a minute over the last half hour;
+every stream open on the machine link, one row each, of any kind (what
+it carries, for which agent, how long, bytes each way, and whether it
+waits for room, here or at the machine); and what happened lately, each
 change with how long it lasted. Owners and members see the same; nothing
 in it lets anyone in. The Machines list says "link unsteady" on a row only
 while a link is degraded.
 
 What is measured, and where (`Loopyard.WireWatch`, `LoopyardRunner.WireMeter`,
-the same meter at both ends):
+the same meter at both ends), all of it Tether's own (`Tether.info/1`,
+`Tether.streams/1` and its telemetry, since Tether's PR #100; no wire
+change, revision 6):
 
 - **Up and down, exactly.** The machine link is up when its runner is
   welcomed (`RunnerLink`), the kernel link when its kernel checks in
@@ -829,45 +841,75 @@ the same meter at both ends):
   so its end is a down at once. A new connection taking an old one's place
   (relay to direct) is a move, not a drop.
 - **The server's side, every 10 s**: `Tether.info/1` on each connection,
-  read from what the connection's process holds: bytes, when last heard,
-  casts not acknowledged and the window, the send queue, and the round trip
-  of Tether's own heartbeat ping (every 15 s at each end, there anyway).
+  read from what the connection's process holds: the far end's address
+  (`address`, over TCP and TLS: shown for a direct link; through the
+  relay it is the relay's loopback hand-over, not shown), the TLS
+  session's version and cipher (`tls`), bytes, when last heard, casts not
+  acknowledged and the window, the send queue, and Tether's own heartbeat
+  ping (every 15 s at each end, there anyway): its round trip (`rtt_ms`),
+  since one was last answered (`answered_ms`) and how many wait for an
+  answer (`unanswered_pings`).
+- **Every stream on the machine link**, from `Tether.streams/1` at the
+  same moment: what it was opened with (its kind is the tag of that term,
+  so a new kind, the terminal's `{:service, "shell", …}` or a screen,
+  is a row with no change here), which side opened it, how long it has
+  been open, its own bytes each way, and `credit_wait_ms`: how long a send
+  on it has waited for the other side's credit. The same stream has the
+  same id at both ends, so the machine's figures for it join the row.
+  Nothing carries a stream by hand to count it any more
+  (`LoopyardRunner.Forward` and the shell only move bytes;
+  `WireMeter.track/2` and its kin are kept as calls that do nothing).
 - **Messages handled** and **streams by kind**, from Tether's telemetry
-  (`[:tether, :handler, :stop]`, `[:tether, :stream, :open | :close]`):
-  a stream's kind is the tag of the term it was opened with, so a new kind
-  shows with no change.
-- **Each carried stream's bytes and waits**, from its pump
-  (`LoopyardRunner.Forward` counts what it moves, and marks the time it
-  spends inside `Tether.Stream.send/3`, which returns only once the other
-  side has room: a send that lasts is a stream waiting on credit).
+  (`[:tether, :handler, :stop]`, `[:tether, :stream, :open | :close]`,
+  which carry the stream's id): the open and closed counts and the bytes
+  of those that ended, for "carried and closed since Loopyard started",
+  and the rows by kind when a connection cannot list its streams.
 - **The machine's side**: its runner adds `"link"` to the vitals report it
-  sends every 10 s (its round trip and bytes on the machine link, messages
-  it handled on each link, its streams and their waits, and the kernel
-  link's figures from its last heartbeat): about 430 bytes, 570 with a
-  stream open, 4.5 KB with the 32 it carries at most; so about 2.6 KB a
-  minute per machine, 27 KB at the very most, the only thing the measuring
-  sends. The server's sampling reads its own processes and sends nothing.
-  Bundle-only: it is runner code; the kernel is unchanged.
+  sends every 10 s (its round trip, last answered ping and unanswered
+  pings and bytes on the machine link, messages it handled on each link,
+  its streams and their waits from `Tether.streams/1`, and the kernel
+  link's figures from its last heartbeat, pings included): about 470
+  bytes, 610 with a stream open, 4.5 KB with the 32 it carries at most; so
+  under 3 KB a minute per machine, 27 KB at the very most, the only thing
+  the measuring sends. The server's sampling reads its own processes and
+  sends nothing.
 
 A link is **degraded** when for three samples in a row (30 s) one of
 these holds, and well again after three in a row with none, so it does
-not flap: nothing heard for 35 s (two heartbeats missed); a round trip, at
-either end, of 1 s or more; a stream waiting on credit 15 s or more; 80%
-of the cast window unacknowledged or 4 MB waiting to be written; three
-reconnects or more in the last hour (`Loopyard.WireWatch.Link`).
+not flap: nothing heard for 35 s (two heartbeats missed); pings going
+unanswered at either end, three in a row (`unanswered_pings` 3: one or
+two is a busy link), or none answered for 50 s (`answered_ms`; frames
+can still arrive while pings wait behind them, which the 35 s rule does
+not see); a round trip, at either end, of 1 s or more; a stream waiting
+on credit 15 s or more; 80% of the cast window unacknowledged or 4 MB
+waiting to be written; three reconnects or more in the last hour
+(`Loopyard.WireWatch.Link`, `thresholds/0`). The words say which, as
+"3 pings unanswered; last round trip 47 s ago".
 
 Kept in memory, as vitals are: the half hour of samples, the last 40
 changes, a day of reconnects and drops; a restart starts again, and a
 removed machine is forgotten.
 
-Not measured: per-stream bytes and waits for a kind whose pump does not
-call `WireMeter.track/2` (it is counted by kind, open and closed, and its
-bytes once it ends); a stream's credit itself (Tether keeps it inside the
-connection); the kernel link's figures between heartbeats at the machine;
-how long a connection sat in Tether's backoff before it came up; anything
-on the relay's own hops. `Tether.info/1` gives neither the other end's
-address nor the TLS session's protocol: the address is the machine's own
-fact (`"address"`), and TLS 1.3 is what Tether's TLS link allows at all.
+**A machine on the program before** (its kernel's Tether is from before
+`Tether.streams/1`; it is offered this server's program, below) runs a
+runner whose report has no pings and only the streams its pumps counted.
+The server's own figures for its connections are whole all the same (the
+server's Tether says them); the machine's side shows what it said, its
+pings are not judged, and a connection that cannot list its streams is
+shown by kind, as before.
+
+Not measured: a stream's credit itself as a figure on the page (only its
+wait); the kernel link's figures at the machine between heartbeats; how
+long a connection sat in Tether's backoff before it came up; anything on
+the relay's own hops.
+
+**This Tether is a new program for every machine.** The kernel carries
+Tether, and its build fingerprint names Tether's modules
+(`Keel.build/1`), so taking this Tether made the kernel's build
+`051e6176d00676ab` (main at 3018b1e5) `4fcf296bae10cdab`. Every joined machine is offered the
+server's program over its machine link (`{:run_build, …}`), never a
+bundle, tries it and comes back on it (One design for updating a
+machine, above).
 
 ### Terminal
 
@@ -965,11 +1007,38 @@ what was typed or shown.
 
 ### Screen sharing
 
-A machine's page has Screen: an owner opens that machine's screen in the
-page (`/machines/:id/screen`), pointer and keyboard, in a browser or the
-app, phone included. It is a light integration, port forwarding of a
-sort: the machine's own screen sharing service is a named port of the
-machine, carried exactly as an agent's port is, behind Terminal's gate.
+A machine's page has Screen: an owner opens that machine's screen in
+Apple's Screen Sharing on the Mac they are sitting at, which does its own
+sign-in; Loopyard draws no login. It is a light integration, port
+forwarding of a sort: the machine's own screen sharing service is a named
+port of the machine, carried exactly as an agent's port is, behind
+Terminal's gate. Where the person is at no machine here (a phone, a
+tablet, a Mac that is not joined) the in-page viewer is the fallback
+(`/machines/:id/screen`).
+
+**In Screen Sharing** (`Loopyard.Screens.Forward`,
+`LoopyardRunner.ScreenViewer`). Screen Sharing on the person's machine
+connects to `127.0.0.1:PORT` there; that machine's runner carries the
+connection on its own link (TLS, or the socket file on the server's own
+machine) as a stream `{:service, "screen-viewer", id, %{}}`; the server
+splices it to the other machine's `"screen"` stream. Nothing in the clear
+leaves a machine, and it works through the relay because it rides the
+links that are already there. The runner decides the stream by listening
+on its loopback only (a port the system picks), opening the system's
+viewer (`LoopyardRunner.Opener`, in each profile: macOS `open vnc://…`,
+Linux `xdg-open` where there is a desktop, Windows none), taking the
+first connection within a minute and closing the listener at once. Only
+then does the server open the screen itself (`Screens.open/2`: the same
+gate again, the cap, the log, the ends), so a viewer that never connects
+never touches the other machine. The server sends only the id. Which
+machine the person is at is derived, never set (`Loopyard.Screens.at/2`):
+a request from this computer is the server's own machine; otherwise the
+one machine whose link comes from the request's address (`seen_at`, as
+the server saw the link, direct links only). Through the relay, or where
+several machines share an address, the row opens to Open on, a list of
+the machines that can show it and In this page. A phone or a tablet
+always gets the in-page viewer. The page line says what is happening:
+Opening Screen Sharing on this Mac, open, or what went wrong.
 
 **On the machine** (`LoopyardRunner.MachinePort`). A system's profile names
 the port: macOS `"screen" => {:port, 5900}`, where Screen Sharing (or
@@ -2718,7 +2787,12 @@ picture is the picture's.
   restart or a crash, work that was mid-turn or in the background stays
   stopped until the next message.
 - **Permission mode** is not Loopyard's to set yet. An agent runs with the
-  machine's own Claude settings; where those ask, the request shows as a card.
+  machine's own Claude settings; where those ask, the request shows as a card,
+  unless the shared settings for coding agents (`Loopyard.AgentSettings`, on
+  Machines) answer it: reading and measuring anywhere, and what was always
+  allowed. Their always-ask and refused rules go to Claude Code at launch and
+  win over the machine's file. Per-machine overrides, drift and a live update
+  of a running agent's own rules are not built.
 - **No real phone yet.** Safari and the home-screen app were checked in the
   iOS simulator; a desktop dock app was not opened. Reaching it from a phone is `loopyard server password` once,
   then `loopyard server start --bind` with an address the phone can reach.

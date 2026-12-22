@@ -9,8 +9,8 @@ defmodule Brand do
   brand "Do") rather than inverting a fixed asset (a brand "Don't"). Do not redraw,
   add fills/gradients/shadows, or rotate the static mark.
 
-  The wordmark is always lowercase **"loopyard"** — "Loopyard"/"LOOPYARD" violates
-  brand, so callers must not capitalize it.
+  The wordmark is **"Loopyard"**, a proper name: capital L, the rest
+  lowercase, never "loopyard" or "LOOPYARD" (Brad, 2026-12-21).
   """
   use Phoenix.Component
 
@@ -76,7 +76,7 @@ defmodule Brand do
   end
 
   @doc """
-  Mark + lowercase wordmark, as a unit. `wordmark_class` styles the text; omit the
+  Mark + wordmark ("Loopyard"), as a unit. `wordmark_class` styles the text; omit the
   mark with `mark={false}` when only the word is wanted.
   """
   attr :mark, :boolean, default: true
@@ -87,7 +87,7 @@ defmodule Brand do
     ~H"""
     <span class="inline-flex items-center gap-2 min-w-0">
       <.mark :if={@mark} class={@mark_class} />
-      <span class={["lowercase", @wordmark_class]}>loopyard</span>
+      <span class={@wordmark_class}>Loopyard</span>
     </span>
     """
   end

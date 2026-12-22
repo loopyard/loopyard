@@ -615,6 +615,13 @@ defmodule LoopyardWeb.Chat do
   end
 
   def item(%{item: %{kind: :permission}} = assigns) do
+    assigns =
+      assign(assigns,
+        keep:
+          assigns.item.status == :open &&
+            Loopyard.AgentSettings.suggest(assigns.item.tool, assigns.item.input)
+      )
+
     ~H"""
     <div class={
       if(@item.status == :open, do: ask_class(), else: ["rounded-xl p-mid", surface_class()])
@@ -628,16 +635,36 @@ defmodule LoopyardWeb.Chat do
         {@item.reason}
       </p>
       <.code kind={:output} max={:short} class="mt-near" text={tool_input(@item)} />
-      <div :if={@item.status == :open} class="flex gap-mid pt-mid">
+      <%!-- What Always allow keeps, before it is pressed: the rule, not
+      the command. --%>
+      <p :if={@keep} class={["pt-near text-meta", quiet_class()]} data-keep>
+        Always allow: never ask for
+        <span class="literal">{Loopyard.AgentSettings.describe(@keep)}</span>
+        on any machine.
+      </p>
+      <div :if={@item.status == :open} class="flex flex-wrap gap-near pt-mid">
         <.button
           kind={:primary}
           phx-click="answer"
           phx-value-id={@item.request_id}
           phx-value-answer="allow"
         >Allow</.button>
-        <.button phx-click="answer" phx-value-id={@item.request_id} phx-value-answer="deny">Deny</.button>
+        <.button :if={@keep} phx-click="always_allow" phx-value-id={@item.request_id}>
+          Always allow
+        </.button>
+        <%!-- The discard furthest from the primary. --%>
+        <.button
+          phx-click="answer"
+          phx-value-id={@item.request_id}
+          phx-value-answer="deny"
+          class="ml-auto"
+        >Deny</.button>
       </div>
-      <.note :if={@item.status != :open} small quiet class="pt-near">{closed(@item.status)}</.note>
+      <.note :if={@item.status != :open} small quiet class="pt-near">
+        {if @item[:by] == :settings,
+          do: "Refused by the settings for coding agents.",
+          else: closed(@item.status)}
+      </.note>
     </div>
     """
   end

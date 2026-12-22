@@ -823,7 +823,6 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, one, _html} = live(conn, "/ports/#{listen}")
 
     {:ok, page, _html} = live(conn, "/agents/#{agent.id}")
-    render_click(element(page, "#view-machine"))
 
     # One row by its name, opening a menu of its ways in: here, in a
     # browser of the person's own, or a link to copy.
@@ -1180,12 +1179,15 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, ~s|a#settings-window[data-shell-toolbar="compact"]|)
     assert has_element?(view, ~s|#using[data-shell-toolbar="compact"]|)
 
-    for name <- ~w(machine inference agent) do
-      assert has_element?(
-               view,
-               ~s|button[hidden][data-shell-item="inspector"][data-shell-pane="/agents/#{agent.id}/side?view=#{name}"]|
-             )
-    end
+    # Two: the agent, named by its model (what matters most), then its machine.
+    panes =
+      view
+      |> render()
+      |> LazyHTML.from_document()
+      |> LazyHTML.query(~s|button[hidden][data-shell-item="inspector"][data-shell-pane]|)
+      |> Enum.map(&(&1 |> LazyHTML.attribute("data-shell-pane") |> hd()))
+
+    assert panes == for(v <- ~w(inference machine), do: "/agents/#{agent.id}/side?view=#{v}")
 
     assert has_element?(
              view,
@@ -1543,26 +1545,32 @@ defmodule LoopyardWeb.PagesTest do
     # No gear of its own: the app's toolbar has the agent's settings.
     refute has_element?(side, "#column-settings")
 
-    # A browser switches the column's views from the top right, Keynote's
-    # way; the gear is the Agent view, with the process's controls in it.
+    # A browser switches the column's two views from the top right,
+    # Keynote's way: the agent, named in its button by its model (the part
+    # that matters most), then its machine. The agent's view holds the model
+    # and effort as one row with a menu, and the process's controls.
     refute has_element?(view, "#column-settings")
     assert has_element?(view, ~s(#view-inference[data-inspect="inference"][aria-pressed="true"]))
-    render_click(element(view, "#view-agent"))
-    assert has_element?(view, ~s(#view-agent[aria-pressed="true"]))
-    assert has_element?(view, ~s(#view-inference[aria-pressed="false"]))
+    refute has_element?(view, "#view-agent")
+    assert view |> element("#views") |> render() |> then(&Regex.scan(~r/data-inspect=/, &1)) |> length() == 2
     assert has_element?(view, "#agent-view #agent-restart")
+    assert has_element?(view, "#inference-side [data-runs-on]")
     # The group is a row with a menu; the name is changed in the head.
     assert has_element?(view, "#agent-view #agent-group")
     assert has_element?(view, "#side-group-pop")
     refute has_element?(view, "#agent-view #setting-account-panel")
-    # The Machine view is headed by the machine, with what this agent has there.
+    # The Machine view is headed by the machine and is about it alone: what
+    # the agent has going is in the agent's view.
     render_click(element(view, "#view-machine"))
-    assert has_element?(view, "#agent-here")
+    assert has_element?(view, "#machine-head")
+    refute has_element?(view, "#agent-view")
 
-    # The app's column is a page whose view is in its address.
-    {:ok, side, _html} = live(conn, ~p"/agents/#{agent.id}/side?view=inference")
-    # The models as a list of rows, each chosen in place.
-    assert has_element?(side, "#side-models [role=menuitemradio]")
+    # The app's column is a page whose view is in its address; the old
+    # Agent view's address lands on the one that took it in.
+    {:ok, side, _html} = live(conn, ~p"/agents/#{agent.id}/side?view=agent")
+    assert has_element?(side, "#agent-view")
+    assert has_element?(side, "#model-side-pop [role=menuitemradio]")
+    {:ok, side, _html} = live(conn, ~p"/agents/#{agent.id}/side?view=machine")
     refute has_element?(side, "#agent-view")
   end
 
@@ -2115,6 +2123,11 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, form, _html} = live(conn, "/agents/new?machine=#{machine.id}")
     assert has_element?(form, ~s(input[name="agent[machine_id]"][value="#{machine.id}"][checked]))
     assert has_element?(form, ~s(input[name="agent[folder]"][value="~/"][data-take]))
+    # Each choice says, under its name, how it is linked (two of one name
+    # are told apart by it), not its folders.
+    choice = form |> element("#new-machine-#{machine.id}") |> render()
+    assert choice =~ machine.name
+    assert choice =~ ~r/Direct|Through the relay|This machine|Offline/
     note = form |> element("#far-note") |> render()
     assert note =~ "Type its path on #{machine.name}: the project must already be there."
     refute note =~ "copied"
@@ -2721,8 +2734,7 @@ defmodule LoopyardWeb.PagesTest do
   test "a background command has a page of its own, linked from the agent, that follows it",
        %{conn: conn} = ctx do
     {agent, view, _html} = open_agent(conn, ctx, %{"name" => "builder"})
-    # What is going on is the column's Machine view.
-    render_click(element(view, "#view-machine"))
+    # What is going on is in the agent's own view, under its day.
     say(view, "bg please")
     shows(view, "it runs in the background")
 
@@ -2790,7 +2802,6 @@ defmodule LoopyardWeb.PagesTest do
   test "Claude stops the selected local child without interrupting the parent",
        %{conn: conn} = ctx do
     {agent, view, _} = open_agent(conn, ctx, %{"name" => "Child"})
-    render_click(element(view, "#view-machine"))
     say(view, "sub please")
     eventually(fn -> has_element?(view, "a[data-going]") end)
     [%{tool: key}] = Loopyard.Agents.summary(agent.id).going
@@ -2810,7 +2821,6 @@ defmodule LoopyardWeb.PagesTest do
   test "a sub-agent started in the middle of a turn is listed on a page already open",
        %{conn: conn} = ctx do
     {agent, view, _html} = open_agent(conn, ctx, %{"name" => "scout"})
-    render_click(element(view, "#view-machine"))
     say(view, "sub please")
 
     # The agent was already working when the sub-agent started: what is going
@@ -3047,8 +3057,11 @@ defmodule LoopyardWeb.PagesTest do
              ~s|#inference-side button[data-panel-head][popovertarget]:not([data-shell])|
            )
 
-    # The Inference view has the models as a list, chosen in place.
-    assert has_element?(beside, "#side-models [role=menuitemradio]")
+    # Model and effort are two rows, each with a plain menu of its own,
+    # chosen in place.
+    assert has_element?(beside, ~s|#inference-side [popovertarget="model-side-pop"]|)
+    assert has_element?(beside, "#model-side-pop [role=menuitemradio]")
+    refute has_element?(beside, "#model-side-pop [data-model-grid]")
 
     {:ok, sheet, _html} = live(conn, "/agents/#{agent.id}/account")
 

@@ -75,6 +75,10 @@ module.exports = {
       // only because a full-bleed bar across an ultrawide monitor looks silly.
       screens: {
         wide: '1920px',
+        // A touch screen: a control is a finger's height there, and the
+        // height of the text beside it under a pointer. Height follows the
+        // pointer, never the width (a narrow pane on a Mac is still a Mac).
+        coarse: { raw: '(pointer: coarse)' },
       },
       // A value used in three places is a DESIGN DECISION, not a one-off, and
       // it needs a name or it drifts: two Stop buttons ended up with 2px and

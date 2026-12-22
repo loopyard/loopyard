@@ -59,6 +59,18 @@ export function mount(el, Socket) {
   term.open(screen)
   fit.fit()
 
+  // ⌘K clears the screen and what scrolled off, as a Mac's own terminal
+  // does. Nothing is sent to the shell; its prompt line stays.
+  term.attachCustomKeyEventHandler((e) => {
+    const k = e.metaKey && !e.ctrlKey && !e.altKey && (e.key || "").toLowerCase() === "k"
+    if (!k) return true
+    if (e.type === "keydown") {
+      e.preventDefault()
+      term.clear()
+    }
+    return false
+  })
+
   const token = document.querySelector("meta[name='csrf-token']")?.getAttribute("content")
   const socket = new Socket(location.protocol === "https:" ? "/terminal/secure" : "/terminal", {
     params: {_csrf_token: token},

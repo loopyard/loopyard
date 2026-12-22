@@ -17,17 +17,22 @@ defmodule Loopyard.WireWatch do
       move, not a drop.
     * **Every ten seconds, this side's figures**: `Tether.info/1` on each
       connection, read from what the connection's process holds already:
+      the far end's address and the TLS session's version and cipher,
       bytes each way, when the other side was last heard, casts not yet
-      acknowledged against the window, the send queue, and the round trip
-      of Tether's own heartbeat ping (every 15 s, each side, whether
-      anyone looks or not). Nothing is sent for it.
-    * **Messages handled here**, and **streams by kind**, from Tether's
-      telemetry, and **each carried stream's bytes and waits** from its
-      pump (`LoopyardRunner.WireMeter`).
+      acknowledged against the window, the send queue, and Tether's own
+      heartbeat ping (every 15 s, each side, whether anyone looks or not):
+      its round trip, when one was last answered and how many wait for an
+      answer. Nothing is sent for it.
+    * **Every stream open on the machine link**, of any kind, from
+      `Tether.streams/1` at the same moment: what it was opened with, its
+      bytes each way, and how long a send on it has waited for credit.
+    * **Messages handled here**, and **streams by kind** (open, and the
+      bytes of those that ended), from Tether's telemetry
+      (`LoopyardRunner.WireMeter`).
     * **The machine's side**: its runner adds a small `"link"` map to the
-      vitals report it sends every ten seconds anyway (its round trip,
-      bytes, messages it handled, its streams and their waits, and the
-      kernel link's last heartbeat figures), a few hundred bytes.
+      vitals report it sends every ten seconds anyway (its round trip and
+      pings, bytes, messages it handled, its streams and their waits, and
+      the kernel link's last heartbeat figures), a few hundred bytes.
 
   Read with `get/2` and `machine/1`. Said on the "wire" topic as
   `{:wire, machine_id}` after each sample.
@@ -265,6 +270,7 @@ defmodule Loopyard.WireWatch do
         end
 
       streams = if which == :machine, do: WireMeter.streams(link.pid), else: []
+
       messages = WireMeter.messages(:server, protocol(which), id)
       put(id, which, Link.sample(link, info, streams, messages, now))
       id

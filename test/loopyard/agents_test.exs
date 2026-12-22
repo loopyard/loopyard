@@ -193,6 +193,79 @@ defmodule Loopyard.AgentsTest do
     assert [%{status: :denied}] = items(agent.id, :permission)
   end
 
+  describe "the shared settings for coding agents" do
+    setup do
+      was = Loopyard.Settings.get("agent_settings")
+      on_exit(fn -> Loopyard.Settings.put("agent_settings", was) end)
+      Loopyard.Settings.put("agent_settings", %{})
+      :ok
+    end
+
+    test "reading outside the project is allowed without a card; a deletion still asks", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "run ls -lhtA /Users/someone/Downloads")
+      eventually(fn -> "you answered" in said(agent.id) end, "Claude allowed")
+
+      # Answered by the settings, and kept out of the conversation.
+      assert [%{status: :allowed, by: :settings} = ask] = items(agent.id, :permission)
+      refute Loopyard.Inference.Tasks.in_conversation?(ask)
+      record = File.read!(Loopyard.Agents.Log.file(agent.id))
+      assert record =~ ~s("ly":"settings")
+
+      :ok = Agents.send_message(agent.id, "run ls ~/Downloads; rm -rf x")
+
+      eventually(
+        fn -> Enum.any?(items(agent.id, :permission), &(&1.status == :open)) end,
+        "a permission card"
+      )
+    end
+
+    test "Always allow keeps the rule, and a second agent is not asked", ctx do
+      first = agent(ctx)
+      :ok = Agents.send_message(first.id, "run mix test test/a_test.exs")
+      eventually(fn -> items(first.id, :permission) != [] end, "a permission card")
+      assert [%{status: :open, request_id: request}] = items(first.id, :permission)
+
+      :ok = Agents.always_allow(first.id, request)
+      eventually(fn -> "you answered" in said(first.id) end, "the first allowed")
+      assert [%{status: :allowed}] = items(first.id, :permission)
+
+      assert %{"tool" => "Bash", "command" => "mix test"} in Loopyard.AgentSettings.get("claude")[
+               "never_ask"
+             ]
+
+      second = agent(ctx)
+      :ok = Agents.send_message(second.id, "run mix test test/b_test.exs --only fast")
+      eventually(fn -> "you answered" in said(second.id) end, "the second allowed")
+      assert [%{status: :allowed, by: :settings}] = items(second.id, :permission)
+
+      # A rule for "mix test" is not one for anything joined to it.
+      :ok = Agents.send_message(second.id, "run mix test && rm -rf x")
+
+      eventually(
+        fn -> Enum.any?(items(second.id, :permission), &(&1.status == :open)) end,
+        "a permission card"
+      )
+    end
+
+    test "a refused command is refused without the person, and says so", ctx do
+      :ok = Loopyard.AgentSettings.add("claude", "refuse", %{"tool" => "Bash", "command" => "rm"})
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "run rm -rf build")
+      eventually(fn -> "you said no" in said(agent.id) end, "Claude refused")
+      assert [%{status: :denied, by: :settings}] = items(agent.id, :permission)
+    end
+
+    test "Always allow is not offered for a deletion", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "permit this")
+      eventually(fn -> items(agent.id, :permission) != [] end, "a permission card")
+      assert [%{request_id: request}] = items(agent.id, :permission)
+      assert {:error, _} = Agents.always_allow(agent.id, request)
+      assert Loopyard.AgentSettings.get("claude")["never_ask"] == [%{"reading" => true}]
+    end
+  end
+
   test "Claude Code's own safety check is allowed without stopping the person", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "risky delete")

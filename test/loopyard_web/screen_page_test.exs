@@ -163,4 +163,121 @@ defmodule LoopyardWeb.ScreenPageTest do
     render_click(view, "screen", %{"id" => ctx.mac.id, "on" => "false"})
     assert Machines.get(ctx.mac.id).screen == true
   end
+
+  # --- which thing Screen offers, by where the page was opened ---
+
+  @mac_ua "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15"
+  @iphone_ua "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
+
+  # A machine that can show a screen in Screen Sharing, attached through a
+  # process of its own (gone when the test is).
+  defp viewer_machine(id, extra) do
+    holder = spawn(fn -> Process.sleep(:infinity) end)
+    on_exit(fn -> Process.exit(holder, :kill) end)
+
+    facts =
+      Map.merge(
+        %{"os" => "unix/darwin", "services" => %{"screen-viewer" => "available"}},
+        extra
+      )
+
+    :ok = Machines.attach(id, holder, facts, [], if(id == "local", do: :local, else: :direct))
+  end
+
+  defp desk(seen_at) do
+    {machine, _} = joined("Desk #{System.unique_integer([:positive])}")
+    on_exit(fn -> Machines.remove(machine.id) end)
+    viewer_machine(machine.id, %{"seen_at" => seen_at})
+    machine
+  end
+
+  defp from(conn, ip, ua) do
+    conn
+    |> Plug.Test.put_peer_data(%{address: ip, port: 50_000, ssl_cert: nil})
+    |> Plug.Conn.put_req_header("user-agent", ua)
+  end
+
+  test "on this server's own Mac, Screen opens Screen Sharing here", ctx do
+    attach(ctx, %{"screen" => "available"})
+    Machines.local()
+    viewer_machine("local", %{})
+    view = page(from(ctx.conn, {127, 0, 0, 1}, @mac_ua), ctx)
+
+    row = view |> element("#setting-screen-page") |> render()
+    assert row =~ ~s(phx-click="screen_share")
+    assert row =~ ~s(phx-value-at="local")
+    refute row =~ "/screen\""
+
+    assert view |> element("#screen-line") |> render() |> text() =~
+             "in Screen Sharing on this Mac"
+
+    # Pressed: the one calm line says what is happening. (The server's own
+    # runner here is only a stand-in, so it goes no further.)
+    view |> element("#setting-screen-page") |> render_click()
+
+    assert view |> element("#screen-line") |> render() |> text() =~
+             "Opening Screen Sharing on this Mac."
+  end
+
+  test "on a joined Mac, matched by the address its link comes from", ctx do
+    attach(ctx, %{"screen" => "available"})
+    desk = desk("192.168.1.20")
+    view = page(from(ctx.conn, {192, 168, 1, 20}, @mac_ua), ctx)
+    row = view |> element("#setting-screen-page") |> render()
+    assert row =~ ~s(phx-value-at="#{desk.id}")
+    refute has_element?(view, "#screen-open-on")
+
+    # An event naming a machine the page did not offer does nothing.
+    render_click(view, "screen_share", %{"at" => ctx.mac.id})
+    refute view |> element("#screen-line") |> render() =~ "Opening"
+  end
+
+  test "where it cannot be told, Open on lists the machines, and the page's viewer last", ctx do
+    attach(ctx, %{"screen" => "available"})
+    one = desk("192.168.1.20")
+    two = desk("192.168.1.20")
+    view = page(from(ctx.conn, {192, 168, 1, 20}, @mac_ua), ctx)
+
+    view |> element("#setting-screen-page") |> render_click()
+    list = view |> element("#screen-open-on") |> render()
+    assert text(list) =~ "#{one.name}"
+    assert text(list) =~ "#{two.name}"
+    assert list =~ ~s(phx-value-at="#{one.id}")
+
+    assert view |> element("#screen-in-page") |> render() =~
+             ~s(href="/machines/#{ctx.mac.id}/screen")
+
+    assert view |> element("#screen-line") |> render() |> text() =~
+             "in Screen Sharing, for owners"
+
+    refute render(view) =~ "—"
+  end
+
+  test "through the relay, Open on lists the machines that can", ctx do
+    attach(ctx, %{"screen" => "available"})
+    one = desk("10.0.0.5")
+    app = @mac_ua <> " LoopyardShell/140"
+    conn = ctx.conn |> from({127, 0, 0, 1}, app) |> LoopyardWeb.Relayed.mark()
+    view = page(conn, ctx)
+    view |> element("#setting-screen-page") |> render_click()
+    assert view |> element("#screen-open-on") |> render() =~ ~s(phx-value-at="#{one.id}")
+  end
+
+  test "a phone, or a computer that is no machine here, keeps the page's own viewer", ctx do
+    attach(ctx, %{"screen" => "available"})
+    Machines.local()
+    viewer_machine("local", %{})
+    desk("192.168.1.20")
+
+    for conn <- [
+          from(ctx.conn, {127, 0, 0, 1}, @iphone_ua),
+          from(ctx.conn, {192, 168, 1, 99}, @mac_ua)
+        ] do
+      view = page(conn, ctx)
+      html = view |> element("#setting-screen-page") |> render()
+      assert html =~ ~s(href="/machines/#{ctx.mac.id}/screen")
+      refute html =~ "screen_share"
+      assert view |> element("#screen-line") |> render() |> text() =~ "asks for its own login"
+    end
+  end
 end

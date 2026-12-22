@@ -118,7 +118,10 @@ defmodule Loopyard.Machines do
   machine the new key and lets go of a runner holding the old one.
 
   Removing a machine, or giving its key to another, cuts the link of the
-  runner holding it at once (`drop/1`), and its agents are told it went.
+  runner holding it at once (`drop/1`), and its agents are told it went;
+  its kernel's link is closed from this end too (`Loopyard.Kernels.close/1`),
+  whether or not its runner was attached, and dialling again it is turned
+  away.
   A removed machine's runner is told so first (`{:removed, name}`), and
   stops; one away then finds its key unknown, says so once, and asks
   again only every few minutes (`LoopyardRunner.Link`), and so does its
@@ -531,6 +534,9 @@ defmodule Loopyard.Machines do
 
   def remove(id) do
     GenServer.call(__MODULE__, {:remove, id})
+    # Its key is gone from the store now, so the kernel dialling again is
+    # turned away.
+    Loopyard.Kernels.close(id)
     Loopyard.Vitals.forget(id)
     Loopyard.WireWatch.forget(id)
     Loopyard.broadcast(@topic, {:machines, :changed})
@@ -1237,7 +1243,11 @@ defmodule Loopyard.Machines do
           end
 
           drop(meant.id)
-          Store.put(%{get(meant.id) | key: pin})
+          machine = Store.put(%{get(meant.id) | key: pin})
+          # Their kernels' links too, now that the old keys are no one's.
+          if known, do: Loopyard.Kernels.close(known.id)
+          Loopyard.Kernels.close(meant.id)
+          machine
 
         true ->
           Store.put(%Machine{
