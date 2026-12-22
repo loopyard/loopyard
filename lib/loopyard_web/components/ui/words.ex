@@ -181,6 +181,19 @@ defmodule LoopyardWeb.UI.Words do
   def size(bytes) when is_integer(bytes), do: "#{bytes} B"
   def size(_), do: nil
 
+  @doc "Bytes as they are said: `12 KB`, `1.4 MB`, or nil."
+  def bytes(n) when is_integer(n) and n >= 1_000_000_000,
+    do: "#{Float.round(n / 1_000_000_000, 1)} GB"
+
+  def bytes(n) when is_integer(n) and n >= 1_000_000, do: "#{Float.round(n / 1_000_000, 1)} MB"
+  def bytes(n) when is_integer(n) and n >= 1_000, do: "#{div(n, 1_000)} KB"
+  def bytes(n) when is_integer(n), do: "#{n} B"
+  def bytes(_), do: nil
+
+  @doc "Bytes a second: `12 KB/s`, or nil."
+  def rate(n) when is_number(n), do: bytes(round(n)) <> "/s"
+  def rate(_), do: nil
+
   @doc "Memory given in kilobytes, as `412 MB` or `1.4 GB`, or nil."
   def memory(kb) when is_integer(kb) and kb >= 1_048_576,
     do: "#{Float.round(kb / 1_048_576, 1)} GB"

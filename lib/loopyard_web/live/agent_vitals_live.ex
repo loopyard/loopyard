@@ -50,39 +50,41 @@ defmodule LoopyardWeb.AgentVitalsLive do
     |> assign(link_words((agent && agent.machine) || socket.assigns.home))
   end
 
-  # How the machine is linked here: the way (Direct, Relay) and its round
-  # trip now, over a line of it for the half hour; a tone only while it is
-  # unsteady or gone, and the why in its title. The machine Loopyard runs
-  # on is linked to nothing.
-  defp link_words(nil), do: %{link: nil, link_line: nil, link_tone: nil, link_title: nil}
-
+  # How the machine is connected to Loopyard: which way, how long a round
+  # trip takes and how much is moving each way, each over the half hour;
+  # trouble only while there is some. The machine Loopyard runs on is not
+  # connected over anything, and has no group.
   defp link_words(id) do
-    row = Enum.find(Machines.list(), &(&1.machine.id == id))
-    wire = Loopyard.WireWatch.get(id, :machine)
+    row = id && Enum.find(Machines.list(), &(&1.machine.id == id))
 
     cond do
-      row == nil ->
-        link_words(nil)
-
-      row.machine.local ->
-        %{link: "This machine", link_line: nil, link_tone: nil, link_title: nil}
+      row == nil or row.machine.local ->
+        %{wire: nil}
 
       !row.attached ->
-        %{link: "Offline", link_line: nil, link_tone: :bad, link_title: nil}
+        %{wire: %{way: "Offline", tone: :bad, rtt: nil, received: nil, sent: nil, trouble: nil}}
 
       true ->
-        way = if row.via == :relayed, do: "Relay", else: "Direct"
-        rtt = wire && wire.rtt_ms
+        link = Loopyard.WireWatch.get(id, :machine)
+        history = (link && link.history) || []
+        last = fn key -> history |> Enum.reverse() |> Enum.find_value(& &1[key]) end
         {tone, words} = Loopyard.WireWatch.health(Loopyard.WireWatch.machine(id), false)
 
         %{
-          link: if(is_number(rtt), do: "#{way} · #{round(rtt)} ms", else: way),
-          link_line: wire && bars(points(wire.history, :rtt), 200),
-          link_tone: tone,
-          link_title: UI.Words.machine_link(row) <> " · " <> words
+          wire: %{
+            way: UI.Words.machine_link(row),
+            tone: nil,
+            rtt: {link && is_number(link.rtt_ms) && "#{round(link.rtt_ms)} ms", line(history, :rtt, 200)},
+            received: {UI.Words.rate(last.(:in)), line(history, :in, 10_000)},
+            sent: {UI.Words.rate(last.(:out)), line(history, :out, 10_000)},
+            trouble: tone && {tone, words}
+          }
         }
     end
   end
+
+  defp line([], _key, _floor), do: nil
+  defp line(history, key, floor), do: bars(points(history, key), floor)
 
   defp points(history, key),
     do: for(%{at: at} = p <- history, is_number(p[key]), do: {at, p[key]})
@@ -106,6 +108,7 @@ defmodule LoopyardWeb.AgentVitalsLive do
       :if={@known or @path}
       label="Resources"
       navigate={@up && ~p"/agents/#{@id}/process"}
+      shell="window"
       title={@up && "This agent's process"}
       class="!pt-0"
       data-agent-vitals
@@ -135,15 +138,37 @@ defmodule LoopyardWeb.AgentVitalsLive do
         tone={@disk_tone}
         title="The disk of the machine this agent is on"
       />
+    </.panel_group>
+    <%!-- How it reaches Loopyard. The whole story (each link, its drops)
+    is on the machine's own page, which its name over this view opens. --%>
+    <.panel_group :if={@wire} id="agent-connection" label="Connection">
+      <.panel_fact label="Way">
+        <span class={@wire.tone && tone_class(@wire.tone)}>{@wire.way}</span>
+      </.panel_fact>
       <.panel_stat
-        :if={@link}
-        id="agent-link"
-        label="Link"
-        figure={@link}
-        bars={@link_line}
-        tone={@link_tone}
-        title={@link_title}
+        :if={@wire.rtt}
+        label="Round trip"
+        figure={elem(@wire.rtt, 0) || "—"}
+        bars={elem(@wire.rtt, 1)}
+        title="How long a message takes there and back, over the last 30 minutes"
       />
+      <.panel_stat
+        :if={@wire.received}
+        label="Received"
+        figure={elem(@wire.received, 0) || "—"}
+        bars={elem(@wire.received, 1)}
+        title="What Loopyard is getting from this machine, over the last 30 minutes"
+      />
+      <.panel_stat
+        :if={@wire.sent}
+        label="Sent"
+        figure={elem(@wire.sent, 0) || "—"}
+        bars={elem(@wire.sent, 1)}
+        title="What Loopyard is sending to this machine, over the last 30 minutes"
+      />
+      <.panel_fact :if={@wire.trouble} label="Trouble" title={elem(@wire.trouble, 1)}>
+        <span class={tone_class(elem(@wire.trouble, 0))}>{elem(@wire.trouble, 1)}</span>
+      </.panel_fact>
     </.panel_group>
     """
   end

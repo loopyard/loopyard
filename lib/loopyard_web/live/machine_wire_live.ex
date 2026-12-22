@@ -344,16 +344,6 @@ defmodule LoopyardWeb.MachineWireLive do
   defp per_minute(n) when is_number(n), do: "#{round(n)}/min"
   defp per_minute(_), do: nil
 
-  defp rate(nil), do: nil
-  defp rate(n), do: bytes(round(n)) <> "/s"
-
-  defp bytes(n) when is_integer(n) and n >= 1_000_000_000,
-    do: "#{Float.round(n / 1_000_000_000, 1)} GB"
-
-  defp bytes(n) when is_integer(n) and n >= 1_000_000, do: "#{Float.round(n / 1_000_000, 1)} MB"
-  defp bytes(n) when is_integer(n) and n >= 1_000, do: "#{div(n, 1_000)} KB"
-  defp bytes(n) when is_integer(n), do: "#{n} B"
-  defp bytes(_), do: nil
 
   @impl true
   def render(assigns) do

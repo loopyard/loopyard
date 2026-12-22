@@ -241,11 +241,21 @@ defmodule LoopyardWeb.VitalsPagesTest do
     assert render(line) =~ "Disk"
     assert render(line) =~ "60% used"
 
-    # And how the machine is linked here: its way, and its round trip
-    # once one is known.
-    link = line |> element("#agent-link") |> render()
-    assert link =~ "Link"
-    assert link =~ ~r/Direct|Relay|This machine/
+    # And how the machine is connected: its own group, its way said in
+    # full, then its round trip and the data each way. The machine Loopyard
+    # runs on is connected over nothing, and has none.
+    if Machines.get(ctx.machine.id).local do
+      refute has_element?(line, "#agent-connection")
+    else
+      connection = line |> element("#agent-connection") |> render()
+      assert connection =~ "Connection"
+      assert connection =~ ~r/Direct|Through the relay/
+      assert connection =~ "Round trip"
+      assert connection =~ "Received"
+      assert connection =~ "Sent"
+    end
+
+    refute render(view) =~ "Where crunch runs"
 
     # Its process ends: the rows stay, their figures a dash.
     report(ctx, agent, %{"exited" => true})
