@@ -1,14 +1,17 @@
 defmodule LoopyardRunner.Pty do
   @moduledoc """
-  `loopyard-pty`, the small C program that makes a terminal, which Erlang
-  cannot (`c_src/loopyard_pty.c`, built with the runner into its `priv`
-  by `mix compile`, so it is packed into the program and cut into the
-  runner bundle like any other file of the runner's).
+  The runner's small C helpers in its `priv`, built by `mix compile` with
+  the runner (so they are packed into the program and cut into the runner
+  bundle like any other file of the runner's), and run from here:
+  `loopyard-pty` (`c_src/loopyard_pty.c`), the person's own terminal in
+  raw mode for `loopyard shell`, which Erlang cannot do, and, through
+  `helper/3`, `loopyard-keeper` (`LoopyardRunner.Keeper`), which holds a
+  shell or an agent's process past the runner.
 
-  It speaks frames on its stdin and stdout, as a port opened with
-  `{:packet, 4}` reads and writes them: a kind byte, then what goes with
-  it (`d` bytes, `r` rows and columns as two 16-bit numbers, `a` a
-  32-bit count of output passed on).
+  `loopyard-pty` speaks frames on its stdin and stdout, as a port opened
+  with `{:packet, 4}` reads and writes them: a kind byte, then what goes
+  with it (`d` bytes, `r` rows and columns as two 16-bit numbers, `q`
+  done).
 
   A bundle's files are unpacked owner-only and not executable
   (`Keel.Store`), so a helper that cannot be run where it is is copied,
@@ -111,20 +114,10 @@ defmodule LoopyardRunner.Pty do
   @doc "Bytes for the helper."
   def data(port, bytes), do: command(port, ["d", bytes])
 
-  @doc "A new size for the terminal."
-  def size(port, rows, cols),
-    do: command(port, ["r", <<clamp(rows)::16, clamp(cols)::16>>])
-
-  @doc "Room for `n` more bytes of output."
-  def taken(port, n) when n > 0, do: command(port, ["a", <<n::32>>])
-
   defp command(port, frame) do
     Port.command(port, frame)
     :ok
   rescue
     ArgumentError -> :closed
   end
-
-  @doc "A size as the helper takes it: 1 to 1000."
-  def clamp(n) when is_integer(n), do: n |> max(1) |> min(1000)
 end

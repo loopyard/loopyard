@@ -24,8 +24,21 @@ defmodule LoopyardRunner.Proc do
 
   The process's exit is the last numbered item in its output, so it is
   replayed like a line and the mothership cannot miss it.
+
+  **Held by a keeper.** Where this system has one (`LoopyardRunner.Systems.keeper/0`)
+  the process is started by `loopyard-keeper` (`LoopyardRunner.Keeper`) and
+  is the keeper's child, not this VM's: it outlives the runner. Output then
+  arrives by byte offset and is cut into lines here (a line is everything up
+  to a newline; one longer than `@max_line` becomes the marker), and a line
+  the mothership acknowledges is released in the keeper with its number, so
+  a runner started again (`adopt/2`) cuts the same bytes into the same
+  numbered lines. When the runner stops it lets go of the keeper rather
+  than ending the process; only a process that ended, a stop, or this
+  server crashing ends it. Elsewhere the process is a port, as it was.
   """
   use GenServer, restart: :temporary
+
+  require Logger
 
   alias LoopyardRunner.OS
 
@@ -44,14 +57,32 @@ defmodule LoopyardRunner.Proc do
   @stopping_ms 200
   # Looks after the root is gone before giving up on the port saying so.
   @orphan_looks 5
+  # Minutes, linked, that a process taken back from a keeper may go
+  # without the mothership speaking of it before it is ended.
+  @claim_minutes 10
 
   # The base environment a process starts from. Everything else the runner
   # itself holds is unset, so a stray ANTHROPIC_API_KEY on the machine can't
   # change who pays, and nothing of the runner's own leaks in.
   @passthrough ~w(HOME USER LOGNAME LANG LC_ALL SHELL TMPDIR TERM)
 
+  def start_link({:adopt, socket, opts}),
+    do: GenServer.start_link(__MODULE__, {:adopt, socket, opts})
+
   def start_link({id, spec, opts}),
     do: GenServer.start_link(__MODULE__, {id, spec, opts}, name: via(id))
+
+  @doc """
+  Take back the process a keeper holds at `socket` (`LoopyardRunner.Procs.adopt/1`):
+  `{:ok, pid}`, or `{:error, reason}` when it is not a process's keeper, is
+  gone, or another runner holds it.
+  """
+  def adopt(socket, opts \\ []),
+    do:
+      DynamicSupervisor.start_child(
+        LoopyardRunner.ProcSupervisor,
+        Supervisor.child_spec({__MODULE__, {:adopt, socket, opts}}, id: socket)
+      )
 
   def via(id), do: {:via, Registry, {LoopyardRunner.Registry, id}}
 
@@ -70,6 +101,11 @@ defmodule LoopyardRunner.Proc do
       [{pid, _}] -> Process.alive?(pid)
       _ -> false
     end
+  end
+
+  @doc "Whether process `id` is held by a keeper, so it outlives this runner."
+  def kept?(id) do
+    match?([{_, {:kept, _}}], Registry.lookup(LoopyardRunner.Registry, id))
   end
 
   @doc "`{id, last_seq, os_pid}` for the hello message, or nil."
@@ -92,6 +128,9 @@ defmodule LoopyardRunner.Proc do
         else
           _ -> nil
         end
+
+      [{_pid, {:kept, root}}] ->
+        root
 
       # A helper can arrive during init, before the port is registered.
       [{pid, nil}] ->
@@ -133,6 +172,77 @@ defmodule LoopyardRunner.Proc do
   # --- server ---
 
   @impl true
+  # A process a keeper holds, taken back after this runner started again.
+  def init({:adopt, socket, opts}) do
+    Process.flag(:trap_exit, true)
+    keeper = Keyword.get(opts, :keeper, LoopyardRunner.Keeper)
+
+    with {:ok, conn, hello} <- attach(keeper, socket, 50),
+         {:ok, id, label} <- proc_label(conn, hello),
+         {:ok, _} <- register(conn, id, hello) do
+      {seq, dropping} = uncookie(hello.cookie)
+
+      state = %{
+        id: id,
+        spec: %{cmd: "", args: [], cwd: "", env: %{}},
+        env: %{},
+        state_dir: Keyword.get(opts, :state_dir, LoopyardRunner.state_dir()),
+        tree_ms: Keyword.get(opts, :tree_ms, @tree_ms),
+        tree_watch: Keyword.get(opts, :tree_watch, LoopyardRunner.TreeWatch),
+        sample: nil,
+        port: nil,
+        os_pid: hello.child,
+        sink: Keyword.get(opts, :sink, &LoopyardRunner.Link.push/1),
+        stderr: label["stderr"],
+        seq: seq,
+        acked: seq,
+        taken: hello.taken,
+        buffer: :queue.new(),
+        buffered: 0,
+        partial: [],
+        partial_size: 0,
+        dropping: dropping,
+        tool_helpers: MapSet.new(),
+        tools: nil,
+        tree: [],
+        orphan_looks: 0,
+        stopping: false,
+        exited: false,
+        installing: nil,
+        started_at: label["started_at"],
+        last_output_at: nil,
+        keeper: keeper,
+        conn: conn,
+        read_off: hello.base,
+        released: hello.base,
+        claimed: false,
+        unclaimed: 0,
+        claim_ms: Keyword.get(opts, :claim_ms, 60_000),
+        linked?: Keyword.get(opts, :linked?, &linked?/0)
+      }
+
+      # Its Loopyard tools find this runner again by themselves; until
+      # they do, the minute they are given at a start.
+      state =
+        if label["tools"] == true do
+          ref = make_ref()
+          Process.send_after(self(), {:tools_lost, ref}, 60_000)
+          %{state | tools: ref}
+        else
+          state
+        end
+
+      :ok = keeper.from(conn, hello.base)
+      keeper.active(conn)
+      schedule_watch(state.tree_ms)
+      Process.send_after(self(), :claim, state.claim_ms)
+      {:ok, state}
+    else
+      {:error, reason} -> {:stop, {:shutdown, reason}}
+      :ignore -> :ignore
+    end
+  end
+
   def init({id, spec, opts}) do
     # So `terminate/2` runs when the runner shuts down and the tree is cleaned up.
     Process.flag(:trap_exit, true)
@@ -148,6 +258,7 @@ defmodule LoopyardRunner.Proc do
       id: id,
       spec: spec,
       env: env,
+      state_dir: dir,
       tree_ms: Keyword.get(opts, :tree_ms, @tree_ms),
       tree_watch: Keyword.get(opts, :tree_watch, LoopyardRunner.TreeWatch),
       sample: nil,
@@ -174,7 +285,16 @@ defmodule LoopyardRunner.Proc do
       # installer's task, its last line, and input held until it runs.
       installing: nil,
       started_at: System.system_time(:second),
-      last_output_at: nil
+      last_output_at: nil,
+      # Held by a keeper: its connection, the offset of the next byte it
+      # sends, how far it has been released, and whether the mothership
+      # has spoken of this process since it was taken back (`adopt/2`).
+      keeper: nil,
+      conn: nil,
+      read_off: 0,
+      released: 0,
+      claimed: true,
+      unclaimed: 0
     }
 
     with :ok <- folder(spec.cwd) do
@@ -195,18 +315,93 @@ defmodule LoopyardRunner.Proc do
     end
   end
 
+  # Another runner may still be letting go of it (a bundle switch closes
+  # its connections a moment before the new runner looks).
+  defp attach(keeper, socket, tries) do
+    case keeper.attach(socket) do
+      {:error, :taken} when tries > 0 ->
+        Process.sleep(200)
+        attach(keeper, socket, tries - 1)
+
+      other ->
+        other
+    end
+  end
+
+  defp proc_label(conn, %{mode: :pipes, label: %{"kind" => "proc", "id" => id} = label})
+       when is_binary(id) and byte_size(id) in 1..200 do
+    if is_binary(label["stderr"]) and is_integer(label["started_at"]),
+      do: {:ok, id, label},
+      else: ignore(conn)
+  end
+
+  defp proc_label(conn, _hello), do: ignore(conn)
+
+  defp register(conn, id, hello) do
+    value = if hello.exited, do: :ended, else: {:kept, hello.child}
+
+    case Registry.register(LoopyardRunner.Registry, id, value) do
+      {:ok, _} = ok -> ok
+      _ -> ignore(conn)
+    end
+  end
+
+  defp ignore(conn) do
+    :gen_tcp.close(conn)
+    :ignore
+  end
+
   defp start_failed(stderr, reason) do
     File.rm(stderr)
     {:stop, {:shutdown, {:start_failed, reason}}}
   end
 
   defp open(state, exe) do
-    spec = state.spec
-
     # Which version of a coding agent this is, first, so an agent that
     # ends before saying so is still known by it.
     with {program, version} <- LoopyardRunner.Tools.version_of(exe),
          do: File.write(state.stderr, "Running #{program} #{version}.\n", [:append])
+
+    case LoopyardRunner.Systems.keeper() do
+      nil -> open_port(state, exe)
+      keeper -> open_kept(state, exe, keeper)
+    end
+  end
+
+  # Through a keeper, so it outlives this runner. A keeper that cannot be
+  # started leaves the process a port, as on a system without one: it
+  # runs all the same, and a switch waits for it.
+  defp open_kept(state, exe, keeper) do
+    spec = state.spec
+
+    label = %{
+      "kind" => "proc",
+      "id" => state.id,
+      "stderr" => state.stderr,
+      "started_at" => state.started_at,
+      "tools" => state.tools == :expected
+    }
+
+    held = %{exe: exe, args: spec.args, cwd: spec.cwd, stderr: state.stderr, env: state.env}
+
+    with {:ok, dir} <- keeper.dir(state.state_dir),
+         {:ok, socket, _keeper_pid, child} <-
+           keeper.start_pipes(dir, state.id, label, held, state_dir: state.state_dir),
+         {:ok, conn, _hello} <- keeper.attach(socket) do
+      :ok = keeper.from(conn, 0)
+      keeper.active(conn)
+      Registry.update_value(LoopyardRunner.Registry, state.id, fn _ -> {:kept, child} end)
+      schedule_watch(state.tree_ms)
+      %{state | keeper: keeper, conn: conn, os_pid: child}
+    else
+      {:error, why} ->
+        Logger.warning("runner: #{state.id} runs without a keeper: #{inspect(why)}")
+        open_port(state, exe)
+    end
+  end
+
+  defp open_port(state, exe) do
+    spec = state.spec
 
     port =
       Port.open({:spawn_executable, ~c"/bin/sh"}, [
@@ -319,6 +514,14 @@ defmodule LoopyardRunner.Proc do
 
   def handle_call(:row, _from, state), do: {:reply, {state.id, state.seq, state.os_pid}, state}
 
+  def handle_call(:end_kept, _from, %{conn: conn} = state) when conn != nil do
+    state.keeper.quit(conn)
+    _ = :gen_tcp.recv(conn, 0, 5_000)
+    {:stop, :normal, :ok, %{state | conn: nil, exited: true}}
+  end
+
+  def handle_call(:end_kept, _from, state), do: {:reply, :ok, state}
+
   def handle_call(:os_pid, _from, state),
     do: {:reply, if(state.exited or state.os_pid == 0, do: nil, else: state.os_pid), state}
 
@@ -332,7 +535,8 @@ defmodule LoopyardRunner.Proc do
       "started_at" => state.started_at,
       "last_output_at" => state.last_output_at,
       "exited" => state.exited,
-      "children" => length(state.tree)
+      "children" => length(state.tree),
+      "kept" => state.conn != nil
     }
 
     row =
@@ -361,6 +565,13 @@ defmodule LoopyardRunner.Proc do
     {:noreply, state}
   end
 
+  # The keeper writes it and says so (`{:taken, n}`).
+  def handle_cast({:input, n, data}, %{taken: taken, conn: conn} = state)
+      when n == taken + 1 and conn != nil do
+    state.keeper.input(conn, n, [data, "\n"])
+    {:noreply, claim(%{state | taken: n})}
+  end
+
   def handle_cast({:input, n, data}, %{taken: taken} = state) when n == taken + 1 do
     Port.command(state.port, [data, "\n"])
     state.sink.({:taken, state.id, n})
@@ -375,10 +586,10 @@ defmodule LoopyardRunner.Proc do
   # told where things stand and sends what is missing, in order.
   def handle_cast({:input, _n, _data}, state) do
     state.sink.({:taken, state.id, state.taken})
-    {:noreply, state}
+    {:noreply, claim(state)}
   end
 
-  def handle_cast(:stop, %{exited: true} = state), do: {:noreply, state}
+  def handle_cast(:stop, %{exited: true} = state), do: {:noreply, claim(state)}
   def handle_cast(:stop, %{stopping: true} = state), do: {:noreply, state}
 
   # Stopped before it ran: the install is let go and the end is said, as
@@ -389,6 +600,7 @@ defmodule LoopyardRunner.Proc do
   end
 
   def handle_cast(:stop, state) do
+    state = claim(state)
     tree = Enum.uniq(OS.descendants(state.os_pid) ++ state.tree)
     OS.signal("TERM", [state.os_pid])
     Process.send_after(self(), :kill, @grace_ms)
@@ -398,16 +610,20 @@ defmodule LoopyardRunner.Proc do
   end
 
   def handle_cast({:ack, seq}, state) do
-    state = drop_through(state, seq)
+    state = state |> claim() |> drop_through(seq)
 
-    if state.exited and state.acked >= state.seq,
-      do: {:stop, :normal, state},
-      else: {:noreply, state}
+    if state.exited and state.acked >= state.seq do
+      collected(state)
+      {:stop, :normal, state}
+    else
+      {:noreply, state}
+    end
   end
 
   def handle_cast({:resume, seq}, state) do
-    state = drop_through(state, seq)
+    state = state |> claim() |> drop_through(seq)
     for item <- :queue.to_list(state.buffer), do: state.sink.(wire(state.id, item))
+
     {:noreply, state}
   end
 
@@ -461,6 +677,44 @@ defmodule LoopyardRunner.Proc do
     do: {:noreply, %{state | tools: false}}
 
   def handle_info({:tools_lost, _}, state), do: {:noreply, state}
+
+  # --- from a keeper ---
+
+  def handle_info({:tcp, conn, frame}, %{conn: conn} = state) do
+    case state.keeper.decode(frame) do
+      {:output, at, bytes} -> {:noreply, output(state, at, bytes)}
+      {:taken, n} -> {:noreply, taken(state, n)}
+      {:ended, status} -> {:noreply, if(state.exited, do: state, else: finish(state, status))}
+      _ -> {:noreply, state}
+    end
+  end
+
+  # The keeper is gone: so is the process (its guard ends it). Said as a
+  # kill from outside, which it was.
+  def handle_info({:tcp_closed, conn}, %{conn: conn} = state) do
+    state = %{state | conn: nil}
+    {:noreply, if(state.exited, do: state, else: finish(state, 137))}
+  end
+
+  def handle_info({:tcp_error, conn, _}, %{conn: conn} = state),
+    do: handle_info({:tcp_closed, conn}, state)
+
+  # Taken back and not yet spoken of by the mothership: counted each
+  # minute the link is up; ten, and nobody wants it (an agent archived
+  # while the runner was away), so it is ended.
+  def handle_info(:claim, %{claimed: false, exited: false} = state) do
+    unclaimed = if state.linked?.(), do: state.unclaimed + 1, else: state.unclaimed
+
+    if unclaimed >= @claim_minutes do
+      Logger.warning("runner: #{state.id} was kept, and nothing has asked for it; ending it")
+      handle_cast(:stop, %{state | unclaimed: unclaimed})
+    else
+      Process.send_after(self(), :claim, state.claim_ms)
+      {:noreply, %{state | unclaimed: unclaimed}}
+    end
+  end
+
+  def handle_info(:claim, state), do: {:noreply, state}
 
   def handle_info({port, {:data, {:eol, _}}} = line, %{port: port, tools: :expected} = state) do
     # Start the grace period only after the CLI starts speaking. Installation
@@ -531,7 +785,12 @@ defmodule LoopyardRunner.Proc do
       state.orphan_looks >= @orphan_looks ->
         # The root is long gone and the port still has not said so: something
         # outside the tree we know holds the pipe. Stop waiting for it.
-        if Port.info(state.port), do: Port.close(state.port)
+        cond do
+          state.conn -> state.keeper.quit(state.conn)
+          Port.info(state.port) -> Port.close(state.port)
+          true -> :ok
+        end
+
         {:noreply, finish(state, -1)}
 
       true ->
@@ -542,8 +801,126 @@ defmodule LoopyardRunner.Proc do
     end
   end
 
-  def handle_info(:linger_over, state), do: {:stop, :normal, state}
+  def handle_info(:linger_over, state) do
+    collected(state)
+    {:stop, :normal, state}
+  end
+
   def handle_info(_other, state), do: {:noreply, state}
+
+  defp collected(%{conn: nil}), do: :ok
+
+  defp collected(state) do
+    File.rm(state.stderr)
+    state.keeper.collected(state.conn)
+  end
+
+  # --- output from a keeper, by offset ---
+
+  # Bytes from offset `at`: what was read already is passed over, and the
+  # rest is cut into lines exactly as a runner before this one cut them.
+  defp output(state, at, bytes) do
+    size = byte_size(bytes)
+
+    {state, bytes} =
+      cond do
+        at == state.read_off ->
+          {state, bytes}
+
+        at < state.read_off and at + size > state.read_off ->
+          {state, binary_part(bytes, state.read_off - at, at + size - state.read_off)}
+
+        at < state.read_off ->
+          {state, ""}
+
+        # Let go of in the keeper before this runner read it: cannot happen
+        # while releases follow the mothership's acknowledgements. Said, and
+        # the line in progress is not finished from the wrong bytes.
+        true ->
+          Logger.warning("runner: #{state.id} lost output #{state.read_off}..#{at}")
+          {%{state | read_off: at, partial: [], partial_size: 0, dropping: true}, bytes}
+      end
+
+    seq = state.seq
+    state = cut(state, bytes)
+
+    state =
+      if state.seq > seq do
+        state = %{state | last_output_at: System.system_time(:second)}
+
+        # As for a port: the minute for the Loopyard tools to connect
+        # starts once the process has said something.
+        if state.tools == :expected do
+          ref = make_ref()
+          Process.send_after(self(), {:tools_lost, ref}, 60_000)
+          %{state | tools: ref}
+        else
+          state
+        end
+      else
+        state
+      end
+
+    release(state, nil)
+  end
+
+  defp cut(state, ""), do: state
+
+  defp cut(state, bytes) do
+    case :binary.split(bytes, "\n") do
+      [rest] ->
+        read_off = state.read_off + byte_size(rest)
+        size = state.partial_size + byte_size(rest)
+
+        cond do
+          state.dropping ->
+            %{state | read_off: read_off}
+
+          size > @max_line ->
+            %{state | read_off: read_off, dropping: true, partial: [], partial_size: 0}
+
+          true ->
+            %{state | read_off: read_off, partial: [rest | state.partial], partial_size: size}
+        end
+
+      [line, rest] ->
+        upto = state.read_off + byte_size(line) + 1
+        long? = state.dropping or state.partial_size + byte_size(line) > @max_line
+
+        whole =
+          if long?,
+            do: too_long(),
+            else: IO.iodata_to_binary(Enum.reverse([line | state.partial]))
+
+        state = %{state | read_off: upto, dropping: false, partial: [], partial_size: 0}
+        cut(emit(state, {:line, whole}, upto), rest)
+    end
+  end
+
+  defp taken(state, n) do
+    state.sink.({:taken, state.id, n})
+    %{state | taken: max(state.taken, n)}
+  end
+
+  defp linked? do
+    LoopyardRunner.Link.up?()
+  catch
+    :exit, _ -> false
+  end
+
+  @doc """
+  End the process `pid` holds through its keeper, now: the machine was
+  removed, or its runner is being taken off. A port is left to the
+  runner's own stop.
+  """
+  def end_kept(pid) do
+    GenServer.call(pid, :end_kept, 10_000)
+  catch
+    :exit, _ -> :ok
+  end
+
+  defp claim(%{claimed: true} = state), do: state
+  defp claim(state), do: %{state | claimed: true}
 
   defp fail(state, reason) do
     Registry.update_value(LoopyardRunner.Registry, state.id, fn _ -> :ended end)
@@ -576,9 +953,25 @@ defmodule LoopyardRunner.Proc do
     :ok
   end
 
+  # The runner is stopping (a switch, a restart): a keeper is let go of,
+  # and keeps the process for the next runner. Anything else (this server
+  # crashed) ends it, as the runner always did.
+  def terminate(reason, %{exited: false, conn: conn} = state) when conn != nil do
+    if reason in [:normal, :shutdown] or match?({:shutdown, _}, reason),
+      do: :gen_tcp.close(conn),
+      else: state.keeper.quit(conn)
+
+    :ok
+  end
+
   def terminate(_reason, %{exited: false} = state) do
     # The runner itself is going down: don't leave the tree behind.
     OS.signal("KILL", OS.remaining(OS.tree_snapshot(), state.os_pid, [state.os_pid | state.tree]))
+    :ok
+  end
+
+  def terminate(_reason, %{conn: conn}) when conn != nil do
+    :gen_tcp.close(conn)
     :ok
   end
 
@@ -592,7 +985,9 @@ defmodule LoopyardRunner.Proc do
     OS.signal("KILL", OS.remaining(OS.tree_snapshot(), state.os_pid, state.tree))
 
     state = emit(state, {:exit, status, stderr_tail(state.stderr)})
-    File.rm(state.stderr)
+    # A runner that starts again before this end is passed on reads its
+    # tail again: the file goes with the keeper's end.
+    unless state.conn, do: File.rm(state.stderr)
     LoopyardRunner.Ports.proc_ended(state.id)
     Process.send_after(self(), :linger_over, @linger_ms)
     %{state | exited: true, tree: []}
@@ -600,9 +995,11 @@ defmodule LoopyardRunner.Proc do
 
   # --- output bookkeeping ---
 
-  defp emit(state, body) do
+  # `upto`: the offset just past the bytes this item was cut from, for a
+  # process a keeper holds (nil for an exit, and for a port).
+  defp emit(state, body, upto \\ nil) do
     seq = state.seq + 1
-    item = {seq, body}
+    item = {seq, body, upto}
     state.sink.(wire(state.id, item))
 
     %{
@@ -614,32 +1011,74 @@ defmodule LoopyardRunner.Proc do
     |> trim()
   end
 
-  defp wire(id, {seq, {:line, line}}), do: {:output, id, seq, line}
-  defp wire(id, {seq, {:exit, status, tail}}), do: {:exited, id, seq, status, tail}
+  defp wire(id, {seq, {:line, line}, _upto}), do: {:output, id, seq, line}
+  defp wire(id, {seq, {:exit, status, tail}, _upto}), do: {:exited, id, seq, status, tail}
 
   defp size({:line, line}), do: byte_size(line)
   defp size({:exit, _status, tail}), do: byte_size(tail)
 
   defp drop_through(state, seq) do
-    {buffer, freed} = drop(state.buffer, seq, 0)
+    {buffer, freed, upto} = drop(state.buffer, seq, 0, nil)
+
     %{state | buffer: buffer, buffered: state.buffered - freed, acked: max(state.acked, seq)}
+    |> release(upto)
   end
 
-  defp drop(queue, seq, freed) do
+  defp drop(queue, seq, freed, upto) do
     case :queue.peek(queue) do
-      {:value, {s, body}} when s <= seq -> drop(:queue.drop(queue), seq, freed + size(body))
-      _ -> {queue, freed}
+      {:value, {s, body, at}} when s <= seq ->
+        drop(:queue.drop(queue), seq, freed + size(body), at || upto)
+
+      _ ->
+        {queue, freed, upto}
     end
   end
+
+  # What the mothership has stored is let go of in the keeper too, with
+  # the number of the last line it holds: the next runner starts there.
+  # While a line too long to keep is being passed over and nothing waits,
+  # what was passed over is let go of as well, so the keeper never holds
+  # more of it than it must.
+  defp release(%{conn: nil} = state, _upto), do: state
+
+  defp release(state, upto) do
+    upto =
+      if state.dropping and :queue.is_empty(state.buffer) and state.acked >= state.seq,
+        do: state.read_off,
+        else: upto
+
+    if is_integer(upto) and upto > state.released do
+      state.keeper.release(state.conn, upto, cookie(state, upto))
+      %{state | released: upto}
+    else
+      state
+    end
+  end
+
+  # Version 1: the number of the last line before the offset, and whether
+  # the bytes from there on belong to a line being passed over.
+  defp cookie(state, upto) do
+    dropping = if state.dropping and upto == state.read_off, do: 1, else: 0
+    <<1, last_line(state, upto)::64, dropping>>
+  end
+
+  defp last_line(state, upto) do
+    if upto == state.read_off and :queue.is_empty(state.buffer),
+      do: state.seq,
+      else: state.acked
+  end
+
+  defp uncookie(<<1, seq::64, dropping, _::binary>>), do: {seq, dropping == 1}
+  defp uncookie(_), do: {0, false}
 
   # Nobody acknowledged for a very long time and the buffer is full: let the
   # oldest lines go. The mothership sees the gap as a jump in `seq`.
   defp trim(%{buffered: buffered} = state) when buffered > @max_buffer do
     case :queue.out(state.buffer) do
-      {{:value, {_seq, {:exit, _, _}} = item}, rest} ->
+      {{:value, {_seq, {:exit, _, _}, _} = item}, rest} ->
         %{state | buffer: :queue.in_r(item, rest)}
 
-      {{:value, {_seq, body}}, rest} ->
+      {{:value, {_seq, body, _}}, rest} ->
         trim(%{state | buffer: rest, buffered: buffered - size(body)})
 
       {:empty, _} ->

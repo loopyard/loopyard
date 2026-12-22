@@ -10,7 +10,9 @@ defmodule LoopyardRunner.Application do
       # What this end sees of its links (`LoopyardRunner.WireMeter`).
       LoopyardRunner.WireMeter,
       LoopyardRunner.TreeWatch,
-      {DynamicSupervisor, name: LoopyardRunner.ProcSupervisor, strategy: :one_for_one}
+      {DynamicSupervisor, name: LoopyardRunner.ProcSupervisor, strategy: :one_for_one},
+      # Shells a keeper holds while no stream carries them (`LoopyardRunner.Shell`).
+      {Task.Supervisor, name: LoopyardRunner.Kept}
     ]
 
     # one_for_one: the link to the mothership can drop and come back without

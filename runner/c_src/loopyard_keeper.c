@@ -551,16 +551,41 @@ static void finish(int code) {
   exit(code);
 }
 
-static void end_child(void) {
-  if (!exited && child > 0) {
-    end_family(child, child, 2000);
-    int st;
-    if (waitpid(child, &st, 0) == child) {
+static void reap(void) {
+  int st;
+  pid_t p;
+  while ((p = waitpid(-1, &st, WNOHANG)) > 0) {
+    if (p == child && !exited) {
       exited = 1;
       status = st;
     }
-  } else if (child > 0) {
-    end_family(-1, child, 1000);
+  }
+}
+
+/* Let go of the child's end of things first, so that nothing it does on
+ * its way out waits for this keeper: a terminal drains what was written
+ * to it before its last holder may exit, and a full pipe blocks its
+ * writer. A shell's session is hung up by the terminal closing. */
+static void let_go_of_child(void) {
+  if (child_out >= 0) close(child_out);
+  if (child_in >= 0 && child_in != child_out) close(child_in);
+  child_in = child_out = -1;
+  in_len = 0;
+}
+
+static void end_child(void) {
+  let_go_of_child();
+  if (child > 0) end_family(exited ? -1 : child, child, 2000);
+  /* Collected if it goes in time; the keeper ends either way, never
+   * waiting on a process the system will not let finish. */
+  struct timespec t0, t1;
+  clock_gettime(CLOCK_MONOTONIC, &t0);
+  for (;;) {
+    reap();
+    if (exited) break;
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    if ((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000 > 3000) break;
+    sleep_ms(50);
   }
   finish(0);
 }
@@ -750,16 +775,6 @@ static void write_child(void) {
   }
 }
 
-static void reap(void) {
-  int st;
-  pid_t p;
-  while ((p = waitpid(-1, &st, WNOHANG)) > 0) {
-    if (p == child && !exited) {
-      exited = 1;
-      status = st;
-    }
-  }
-}
 
 /* --- starting ----------------------------------------------------------- */
 
@@ -1080,10 +1095,8 @@ int main(int argc, char **argv) {
     write_conn();
 
     if (shell_mode && exited && !out_eof && ready_n == 0 && (size_t)(out_end() - base) < cap()) {
+      let_go_of_child();
       end_family(-1, child, 1000);
-      if (child_out >= 0) close(child_out);
-      child_out = child_in = -1;
-      in_len = 0;
       out_eof = 1;
     }
     if (ended()) {

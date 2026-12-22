@@ -5,11 +5,16 @@ defmodule LoopyardRunner.ProcTest do
   alias LoopyardRunner.{OS, Proc, Procs}
 
   setup do
-    dir =
-      Path.join(System.tmp_dir!(), "loopyard-runner-test-#{System.unique_integer([:positive])}")
+    # Short: a keeper's socket is in it (`LoopyardRunner.Keeper.dir/1`).
+    dir = Path.join("/tmp", "lyrt-#{System.unique_integer([:positive])}")
 
     File.mkdir_p!(dir)
-    on_exit(fn -> remove(dir, 40) end)
+
+    on_exit(fn ->
+      LoopyardRunner.Procs.end_all(state_dir: Path.join(dir, "state"))
+      remove(dir, 40)
+    end)
+
     {:ok, dir: dir}
   end
 
@@ -113,8 +118,8 @@ defmodule LoopyardRunner.ProcTest do
 
   test "a busy owner cannot block identity checks, and an exited port is never reused", ctx do
     {id, {:started, _, root}} = start(ctx, "/bin/cat", [])
-    [{pid, port}] = Registry.lookup(LoopyardRunner.Registry, id)
-    assert is_port(port)
+    [{pid, held}] = Registry.lookup(LoopyardRunner.Registry, id)
+    assert is_port(held) or held == {:kept, root}
     :ok = :sys.suspend(pid)
 
     try do
@@ -409,5 +414,173 @@ defmodule LoopyardRunner.ProcTest do
   defp pgid(pid) do
     {out, 0} = System.cmd("ps", ["-o", "pgid=", "-p", Integer.to_string(pid)])
     out |> String.trim() |> String.to_integer()
+  end
+
+  describe "held by a keeper" do
+    # The runner stopping, as a switch or a restart stops it: its
+    # processes are let go of, not ended.
+    defp runner_stops(id) do
+      [{pid, _}] = Registry.lookup(LoopyardRunner.Registry, id)
+      :ok = DynamicSupervisor.terminate_child(LoopyardRunner.ProcSupervisor, pid)
+    end
+
+    defp runner_starts(ctx, opts \\ []) do
+      test = self()
+
+      Procs.adopt([sink: &send(test, &1), state_dir: Path.join(ctx.dir, "state")] ++ opts)
+    end
+
+    test "a process outlives its runner and is taken back with its numbers, both ways", ctx do
+      {id, {:started, _, root}} = start(ctx, "/bin/cat", [])
+      assert Proc.kept?(id)
+      Proc.input(id, 1, "one")
+      Proc.input(id, 2, "two")
+      assert_receive {:output, ^id, 1, "one"}, 5_000
+      assert_receive {:output, ^id, 2, "two"}, 5_000
+      assert_receive {:taken, ^id, 2}, 5_000
+      # The mothership has stored line 1.
+      Proc.ack(id, 1)
+      Process.sleep(100)
+
+      runner_stops(id)
+      refute Proc.here?(id)
+      assert OS.alive([root]) == [root]
+      # Typed while no runner ran: nothing reads it until one does.
+      assert [^id] = runner_starts(ctx)
+      assert Proc.kept?(id)
+      assert {^id, 2, ^root} = Enum.find(Procs.rows(), &(elem(&1, 0) == id))
+
+      # Read again from where line 1 ended: line 2, numbered the same.
+      assert_receive {:output, ^id, 2, "two"}, 5_000
+      # The mothership asks for what it does not have: line 2 again, never 1.
+      Proc.resume(id, 1)
+      assert_receive {:output, ^id, 2, "two"}, 5_000
+      refute_receive {:output, ^id, 1, _}, 300
+      # A line it sends again is not written again; the next one is.
+      Proc.input(id, 2, "two")
+      assert_receive {:taken, ^id, 2}, 5_000
+      Proc.input(id, 3, "three")
+      assert_receive {:output, ^id, 3, "three"}, 5_000
+      refute_receive {:output, ^id, _, "two"}, 300
+    end
+
+    test "what it printed while no runner ran arrives after, numbered on", ctx do
+      {id, {:started, _, _}} =
+        start(ctx, "/bin/sh", [
+          "-c",
+          "read go; i=0; while [ $i -lt 5 ]; do i=$((i+1)); echo n$i; done; cat"
+        ])
+
+      Proc.input(id, 1, "go")
+      assert_receive {:output, ^id, 1, "n1"}, 5_000
+      Proc.ack(id, 1)
+      Process.sleep(200)
+      runner_stops(id)
+      assert [^id] = runner_starts(ctx)
+      Proc.resume(id, 1)
+      for n <- 2..5, do: assert_receive({:output, ^id, ^n, "n" <> _}, 5_000)
+      refute_receive {:output, ^id, 1, _}, 300
+    end
+
+    test "a line cut in two by the runner stopping arrives whole, once", ctx do
+      {id, {:started, _, _}} =
+        start(ctx, "/bin/sh", ["-c", "read go; printf 'abc'; read more; printf 'def\\n'; cat"])
+
+      Proc.input(id, 1, "go")
+      Process.sleep(300)
+      runner_stops(id)
+      [^id] = runner_starts(ctx)
+      Proc.input(id, 2, "more")
+      assert_receive {:output, ^id, 1, "abcdef"}, 5_000
+    end
+
+    test "an end while no runner ran is said after, with its status and stderr", ctx do
+      {id, {:started, _, _}} =
+        start(ctx, "/bin/sh", ["-c", "read go; echo last; echo oops >&2; exit 3"])
+
+      runner_stops(id)
+      # Taken back, then the process ends.
+      [^id] = runner_starts(ctx)
+      Proc.input(id, 1, "go")
+      assert_receive {:output, ^id, 1, "last"}, 5_000
+      assert_receive {:exited, ^id, 2, 3, tail}, 5_000
+      assert tail =~ "oops"
+      # Not acknowledged before the next runner: said again, the same.
+      runner_stops(id)
+      [^id] = runner_starts(ctx)
+      Proc.resume(id, 0)
+      assert_receive {:output, ^id, 1, "last"}, 5_000
+      assert_receive {:exited, ^id, 2, 3, tail}, 5_000
+      assert tail =~ "oops"
+      Proc.ack(id, 2)
+      assert wait(fn -> not Proc.here?(id) end)
+      {:ok, keep} = LoopyardRunner.Keeper.dir(Path.join(ctx.dir, "state"))
+      assert wait(fn -> LoopyardRunner.Keeper.list(keep) == [] end)
+    end
+
+    test "a keeper that dies takes the process with it, and the end is said", ctx do
+      {id, {:started, _, root}} = start(ctx, "/bin/sh", ["-c", "sleep 300 & exec sleep 301"])
+      Process.sleep(200)
+      below = OS.descendants(root)
+      # The keeper is the process's parent.
+      {ppid, 0} = System.cmd("ps", ["-o", "ppid=", "-p", Integer.to_string(root)])
+      keeper = ppid |> String.trim() |> String.to_integer()
+      assert keeper != String.to_integer(System.pid())
+      System.cmd("kill", ["-KILL", Integer.to_string(keeper)])
+      assert_receive {:exited, ^id, 1, 137, _}, 5_000
+      assert gone?(root)
+      assert Enum.all?(below, &gone?/1)
+    end
+
+    test "stop ends a kept process and everything below it, as before", ctx do
+      {id, {:started, _, root}} = start(ctx, "/bin/sh", ["-c", "sleep 300 & exec sleep 301"])
+      Process.sleep(200)
+      below = OS.descendants(root)
+      Proc.stop(id)
+      assert_receive {:exited, ^id, 1, status, _}, 10_000
+      assert status in [143, -1]
+      assert gone?(root)
+      assert Enum.all?(below, &gone?/1)
+    end
+
+    test "kept processes do not hold a switch; one being installed or a port would", ctx do
+      {_id, {:started, _, _}} = start(ctx, "/bin/cat", [])
+      assert Procs.running() >= 1
+      assert Procs.unkept() == 0
+    end
+
+    test "one nothing asks for, once linked, is ended after its minutes", ctx do
+      {id, {:started, _, root}} = start(ctx, "/bin/cat", [])
+      runner_stops(id)
+      [^id] = runner_starts(ctx, claim_ms: 20, linked?: fn -> true end)
+      assert_receive {:exited, ^id, _, _, _}, 10_000
+      assert gone?(root)
+    end
+
+    test "one the mothership asks for is kept", ctx do
+      {id, {:started, _, root}} = start(ctx, "/bin/cat", [])
+      runner_stops(id)
+      [^id] = runner_starts(ctx, claim_ms: 50, linked?: fn -> true end)
+      Proc.resume(id, 0)
+      refute_receive {:exited, ^id, _, _, _}, 1_500
+      assert OS.alive([root]) == [root]
+    end
+
+    test "end_all leaves nothing running", ctx do
+      {_a, {:started, _, a}} = start(ctx, "/bin/cat", [])
+      {b, {:started, _, bp}} = start(ctx, "/bin/cat", [])
+      runner_stops(b)
+      Procs.end_all(state_dir: Path.join(ctx.dir, "state"))
+      assert gone?(a)
+      assert gone?(bp)
+    end
+  end
+
+  defp wait(fun, tries \\ 100) do
+    cond do
+      fun.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(50) && wait(fun, tries - 1)
+    end
   end
 end

@@ -12,6 +12,9 @@ if config_env() == :test,
 if config_env() == :test,
   do:
     config(:loopyard_runner,
+      # The runner's own folder (stderr files, keepers' sockets) is a
+      # scratch one of this run's; short, for socket paths.
+      state_dir: "/tmp/ly-test-runner-#{:os.getpid()}",
       tools_dir: Path.join(System.tmp_dir!(), "ly-test-tools"),
       claude_versions_dir: Path.join(System.tmp_dir!(), "ly-test-claude-versions"),
       # and nothing is fetched from Anthropic's or Node's servers.

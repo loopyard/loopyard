@@ -18,6 +18,11 @@ defmodule LoopyardRunner.Systems do
       would be RDP, another protocol, so another service and viewer, not
       `"screen"` (which is RFB).
 
+  macOS and Linux keep an agent's process and a shell running past the
+  runner by `loopyard-keeper` (`keeper/0`, `LoopyardRunner.Keeper`), the
+  same C program on both; Windows has no way yet, so there they end with
+  the runner, as before.
+
   A profile also says which builds of a coding agent fit the machine
   (`platform/0`, for `LoopyardRunner.Tools`) and what those agents need
   from the system that Loopyard does not bring itself (`needs/0`, for
@@ -40,6 +45,22 @@ defmodule LoopyardRunner.Systems do
 
   @doc "What agents need from this system (`LoopyardRunner.Needs` modules)."
   @callback needs() :: [module()]
+
+  @doc """
+  How this system keeps a long-lived child (an agent's process, a shell)
+  running past its runner (`LoopyardRunner.Keeper`), or nil: then a child
+  is a port of the runner's VM and ends with it, and a switch waits for
+  idle or Update now.
+  """
+  @callback keeper() :: module() | nil
+
+  @doc "The way this machine keeps children past its runner, when it has one and carries it."
+  def keeper do
+    case current().keeper() do
+      nil -> nil
+      way -> if way.carried?(), do: way
+    end
+  end
 
   @doc "This system's profile."
   def current,
@@ -90,6 +111,9 @@ defmodule LoopyardRunner.Systems do
 
     @impl true
     def needs, do: [LoopyardRunner.Needs.CommandLineTools, LoopyardRunner.Needs.Git]
+
+    @impl true
+    def keeper, do: LoopyardRunner.Keeper
   end
 
   defmodule Linux do
@@ -106,6 +130,9 @@ defmodule LoopyardRunner.Systems do
 
     @impl true
     def needs, do: [LoopyardRunner.Needs.Git]
+
+    @impl true
+    def keeper, do: LoopyardRunner.Keeper
   end
 
   defmodule None do
@@ -117,5 +144,7 @@ defmodule LoopyardRunner.Systems do
     def platform, do: nil
     @impl true
     def needs, do: []
+    @impl true
+    def keeper, do: nil
   end
 end

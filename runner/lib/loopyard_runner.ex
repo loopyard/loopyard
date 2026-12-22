@@ -11,6 +11,8 @@ defmodule LoopyardRunner do
   becoming a runner.
   """
 
+  require Logger
+
   @doc "Where the runner keeps its few files (stderr of running processes)."
   def state_dir do
     Application.get_env(:loopyard_runner, :state_dir) ||
@@ -71,20 +73,37 @@ defmodule LoopyardRunner do
   @doc """
   Start keeping a link to a mothership: `url`, `token` and `machine`. One
   runner at most works out of a state directory (`LoopyardRunner.Single`).
+  Once it holds the folder, and before it links, it takes back the
+  processes their keepers kept while no runner ran here
+  (`LoopyardRunner.Procs.adopt/1`): a switch, a restart or a crash leaves
+  them running, and the `hello` that follows lists them.
   """
   def attach(link) do
     children = [
       LoopyardRunner.Single,
+      :adopt,
       LoopyardRunner.Ports,
       {LoopyardRunner.Link, link},
       LoopyardRunner.Vitals
     ]
 
-    Enum.reduce_while(children, :ok, fn child, :ok ->
-      case Supervisor.start_child(LoopyardRunner.Supervisor, child) do
-        {:ok, _} -> {:cont, :ok}
-        {:error, reason} -> {:halt, {:error, "The runner could not start: #{inspect(reason)}"}}
-      end
+    Enum.reduce_while(children, :ok, fn
+      :adopt, :ok ->
+        case LoopyardRunner.Procs.adopt() do
+          [] -> :ok
+          ids -> Logger.info("runner: took back #{length(ids)} processes from their keepers")
+        end
+
+        # A terminal's shell, for its stream to be opened again.
+        LoopyardRunner.Shell.adopt()
+
+        {:cont, :ok}
+
+      child, :ok ->
+        case Supervisor.start_child(LoopyardRunner.Supervisor, child) do
+          {:ok, _} -> {:cont, :ok}
+          {:error, reason} -> {:halt, {:error, "The runner could not start: #{inspect(reason)}"}}
+        end
     end)
   end
 end

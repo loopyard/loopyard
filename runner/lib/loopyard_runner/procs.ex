@@ -57,9 +57,84 @@ defmodule LoopyardRunner.Procs do
   def running do
     LoopyardRunner.Registry
     |> Registry.select([
-      {{:_, :_, :"$1"}, [{:orelse, {:is_port, :"$1"}, {:==, :"$1", nil}}], [true]}
+      {{:"$1", :_, :"$2"},
+       [
+         {:is_binary, :"$1"},
+         {:orelse, {:orelse, {:is_port, :"$2"}, {:==, :"$2", nil}},
+          {:andalso, {:is_tuple, :"$2"}, {:==, {:element, 1, :"$2"}, :kept}}}
+       ], [true]}
     ])
     |> length()
+  end
+
+  @doc """
+  How many of the processes running now would end if this runner stopped:
+  those no keeper holds (a port, or one still being installed). A switch
+  that stops the runner may happen at once when this is 0.
+  """
+  def unkept do
+    LoopyardRunner.Registry
+    |> Registry.select([
+      {{:"$1", :_, :"$2"}, [{:is_binary, :"$1"}, {:orelse, {:is_port, :"$2"}, {:==, :"$2", nil}}],
+       [true]}
+    ])
+    |> length()
+  end
+
+  @doc """
+  What a switch that stops this runner waits for: every process no
+  keeper holds (`unkept/0`), and every proposal a process waits on an
+  answer to (`LoopyardRunner.Ports`), whose asker the stop would cut. At
+  0 a switch happens at once, and the processes run on through it.
+  """
+  def waits_for do
+    proposals =
+      try do
+        length(LoopyardRunner.Ports.proposals())
+      catch
+        :exit, _ -> 0
+      end
+
+    unkept() + proposals
+  end
+
+  @doc """
+  Take back every process a keeper holds in this runner's folder
+  (`LoopyardRunner.Keeper`), each under the id, line number and input
+  count it had: done as the runner starts, before it links, so the
+  `hello` that follows lists them. A keeper that is gone leaves a socket
+  file that goes with it; one that holds a shell is the shell's
+  (`LoopyardRunner.Shell`). Answers the ids taken back.
+  """
+  def adopt(opts \\ []) do
+    state_dir = Keyword.get(opts, :state_dir, LoopyardRunner.state_dir())
+
+    with keeper when keeper != nil <- Keyword.get(opts, :keeper, LoopyardRunner.Systems.keeper()),
+         {:ok, dir} <- keeper.dir(state_dir) do
+      for socket <- keeper.list(dir),
+          {:ok, pid} when is_pid(pid) <- [Proc.adopt(socket, [keeper: keeper] ++ opts)],
+          {id, _seq, _os_pid} <- [Proc.row(pid)],
+          do: id
+    else
+      _ -> []
+    end
+  end
+
+  @doc """
+  End every process a keeper holds, and every other keeper in this
+  runner's folder (a shell's, one nothing took back): the machine was
+  removed, or the runner is taken off it. Nothing is left running.
+  """
+  def end_all(opts \\ []) do
+    each(&Proc.end_kept/1)
+    state_dir = Keyword.get(opts, :state_dir, LoopyardRunner.state_dir())
+
+    with keeper when keeper != nil <- Keyword.get(opts, :keeper, LoopyardRunner.Systems.keeper()),
+         {:ok, dir} <- keeper.dir(state_dir) do
+      keeper.end_all(dir)
+    end
+
+    :ok
   end
 
   @doc "A vitals row for every process."

@@ -335,28 +335,37 @@ defmodule LoopyardRunner.Keeper do
   @doc """
   End every keeper in `dir` that answers: the machine was removed, or its
   runner is being taken off. A keeper held by another runner (`:taken`)
-  is told nothing. Answers how many were told.
+  is asked again for a few seconds (a runner just stopped may not have
+  let go yet), then told nothing. Answers how many were told.
   """
   def end_all(dir) do
     dir
     |> list()
-    |> Enum.count(fn socket ->
-      case attach(socket, 2_000) do
-        {:ok, conn, _hello} ->
-          quit(conn)
-          # It answers by going: wait for that, briefly.
-          _ = :gen_tcp.recv(conn, 0, 3_000)
-          :gen_tcp.close(conn)
-          true
+    |> Enum.count(&end_one(&1, 20))
+  end
 
-        {:error, reason} when reason in [:econnrefused, :enoent] ->
-          File.rm(socket)
-          false
+  # A runner that was just stopped may not have let go yet: asked again,
+  # for a few seconds.
+  defp end_one(socket, tries) do
+    case attach(socket, 2_000) do
+      {:ok, conn, _hello} ->
+        quit(conn)
+        # It answers by going: wait for that, briefly.
+        _ = :gen_tcp.recv(conn, 0, 3_000)
+        :gen_tcp.close(conn)
+        true
 
-        _ ->
-          false
-      end
-    end)
+      {:error, reason} when reason in [:econnrefused, :enoent] ->
+        File.rm(socket)
+        false
+
+      {:error, :taken} when tries > 0 ->
+        Process.sleep(250)
+        end_one(socket, tries - 1)
+
+      _ ->
+        false
+    end
   end
 
   # --- what a keeper says ---

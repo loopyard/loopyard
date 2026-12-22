@@ -23,6 +23,8 @@ defmodule LoopyardRunner.ScreenTest do
     def platform, do: nil
     @impl true
     def needs, do: []
+    @impl true
+    def keeper, do: nil
   end
 
   defmodule MacLike do
@@ -33,6 +35,8 @@ defmodule LoopyardRunner.ScreenTest do
     def platform, do: nil
     @impl true
     def needs, do: []
+    @impl true
+    def keeper, do: nil
   end
 
   setup do

@@ -20,6 +20,12 @@ defmodule LoopyardRunner.Ports do
   at most 16 ports, a port at most 64 connections at once, and a process's
   ports close when it ends, and their connections with them.
 
+  The ports registered are kept on disk too (`ports.term` beside the
+  socket file, 0600), so a process that outlives its runner in a keeper
+  (`LoopyardRunner.Keeper`) still has them when the runner starts again
+  and takes it back; one for a process not taken back is forgotten. The
+  connections carried at that moment are cut, as a dropped link cuts them.
+
   The same socket carries a process's proposals (`propose`): something its
   Claude asks the person to allow, through the mothership (`Loopyard.Actions`).
   The asker waits, without limit, until the mothership answers (`proposed`);
@@ -145,10 +151,12 @@ defmodule LoopyardRunner.Ports do
       # The processes carrying a connection: pid => {proc, port}, each
       # monitored, so one that ends is forgotten.
       carrying: %{},
-      listener: nil
+      listener: nil,
+      kept: nil
     }
 
     path = Keyword.get(opts, :path, socket(LoopyardRunner.state_dir()))
+    state = recall(%{state | kept: Path.join(Path.dirname(path), "ports.term")})
     owns? = Keyword.get(opts, :owns?, &owns?/2)
 
     case listen(path) do
@@ -181,7 +189,10 @@ defmodule LoopyardRunner.Ports do
       true ->
         info = if name, do: Map.put(info, "name", name), else: info
         entry = %{info: info, urls: Map.get(mine, port, %{urls: nil}).urls}
-        state = state |> put_in([:ports, proc], Map.put(mine, port, entry)) |> watch(proc)
+
+        state =
+          state |> put_in([:ports, proc], Map.put(mine, port, entry)) |> watch(proc) |> keep()
+
         state.sink.({:port_opened, proc, port, info})
         Process.send_after(self(), {:no_answer, proc, port}, @answer_ms)
 
@@ -259,7 +270,7 @@ defmodule LoopyardRunner.Ports do
   def handle_cast({:answer, proc, port, answer}, state) do
     state =
       case {answer, get_in(state.ports, [proc, port])} do
-        {{:ok, urls}, %{} = entry} -> put_in(state.ports[proc][port], %{entry | urls: urls})
+        {{:ok, urls}, %{} = entry} -> keep(put_in(state.ports[proc][port], %{entry | urls: urls}))
         _ -> state
       end
 
@@ -341,7 +352,41 @@ defmodule LoopyardRunner.Ports do
     ports =
       if mine == %{}, do: Map.delete(state.ports, proc), else: Map.put(state.ports, proc, mine)
 
-    %{state | ports: ports, carrying: Map.new(kept)}
+    keep(%{state | ports: ports, carrying: Map.new(kept)})
+  end
+
+  # The ports, on disk, for the next start of this runner.
+  defp keep(%{kept: nil} = state), do: state
+
+  defp keep(state) do
+    part = state.kept <> ".part"
+    File.rm(part)
+
+    with :ok <- File.write(part, :erlang.term_to_binary(state.ports), [:exclusive]),
+         :ok <- File.chmod(part, 0o600),
+         do: File.rename(part, state.kept)
+
+    state
+  end
+
+  # Those of processes running here now: taken back from their keepers
+  # before this started (`LoopyardRunner.Procs.adopt/1`).
+  defp recall(state) do
+    ports =
+      with {:ok, %File.Stat{type: :regular}} <- File.lstat(state.kept),
+           {:ok, bytes} <- File.read(state.kept),
+           %{} = ports <- :erlang.binary_to_term(bytes, [:safe]) do
+        for {proc, mine} when is_binary(proc) and is_map(mine) <- ports,
+            Proc.os_pid(proc) != nil,
+            into: %{},
+            do: {proc, mine}
+      else
+        _ -> %{}
+      end
+
+    Enum.reduce(Map.keys(ports), %{state | ports: ports}, &watch(&2, &1))
+  rescue
+    _ -> state
   end
 
   defp answer(state, proc, port, reply) do

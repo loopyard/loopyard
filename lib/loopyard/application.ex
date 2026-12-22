@@ -68,8 +68,13 @@ defmodule Loopyard.Application do
         end
 
       :runner_uninstall ->
-        case Login.uninstall(:runner) do
-          :ok -> say("The runner has stopped and no longer starts at login.")
+        result = Login.uninstall(:runner)
+        # The processes its keepers held past it end too: nothing of
+        # Loopyard is left running (`LoopyardRunner.Keeper`).
+        LoopyardRunner.Procs.end_all()
+
+        case result do
+          :ok -> say("The runner has stopped, with its agents, and no longer starts at login.")
           :not_installed -> say("No runner was set to start at login.")
           {:error, text} -> quit(text)
         end

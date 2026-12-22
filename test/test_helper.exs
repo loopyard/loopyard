@@ -9,3 +9,11 @@ ExUnit.start(
     [:claude_cli, :codex_cli, :remake_signed_in, :harness_browser, :harness_cli] ++
       if(Code.ensure_loaded?(Relay.Server), do: [], else: [:relay])
 )
+
+# Whatever a test left held by a keeper ends with the run, and so does the
+# run's scratch runner folder (config/test.exs): a keeper outlives the VM
+# by design, so a test run must not leave one behind.
+ExUnit.after_suite(fn _ ->
+  LoopyardRunner.Procs.end_all()
+  File.rm_rf(LoopyardRunner.state_dir())
+end)

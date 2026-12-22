@@ -43,6 +43,9 @@ config :loopyard_runner, login_system: LoopyardRunner.Login.Fake
 # Nor the agents this Mac has: Loopyard's tools folder and Claude Code's
 # own builds are scratch folders.
 config :loopyard_runner,
+  # The runner's own folder (stderr files, keepers' sockets) is a scratch
+  # one of this run's, never ~/.loopyard-runner; short, for socket paths.
+  state_dir: "/tmp/ly-test-runner-#{:os.getpid()}",
   tools_dir: Path.join(System.tmp_dir!(), "ly-test-tools"),
   claude_versions_dir: Path.join(System.tmp_dir!(), "ly-test-claude-versions"),
   # and nothing is fetched by itself: no daily look for a newer release,

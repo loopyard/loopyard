@@ -21,10 +21,13 @@ defmodule LoopyardRunner.ShellTest do
     def platform, do: nil
     @impl true
     def needs, do: []
+    @impl true
+    def keeper, do: nil
   end
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "lysh-#{System.unique_integer([:positive])}")
+    # Short: the keepers' sockets are in it.
+    dir = Path.join("/tmp", "lysh-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     File.chmod!(dir, 0o700)
     previous = Application.get_env(:loopyard_runner, :state_dir)
@@ -38,14 +41,21 @@ defmodule LoopyardRunner.ShellTest do
         do: Application.put_env(:loopyard_runner, :state_dir, previous),
         else: Application.delete_env(:loopyard_runner, :state_dir)
 
+      # A shell its keeper still holds goes with the test, and so does
+      # the wait for it to be opened again.
+      for pid <- Task.Supervisor.children(LoopyardRunner.Kept), do: Process.exit(pid, :kill)
+      LoopyardRunner.Procs.end_all(state_dir: Path.join(dir, "state"))
       File.rm_rf(dir)
     end)
 
     {:ok, dir: dir}
   end
 
-  defp link(ctx) do
-    path = Path.join(ctx.dir, "l.sock")
+  defp link(ctx), do: elem(link_both(ctx), 0)
+
+  # The server's end, and the runner's connection (to drop it).
+  defp link_both(ctx) do
+    path = Path.join(ctx.dir, "l#{System.unique_integer([:positive])}.sock")
     secret = :crypto.strong_rand_bytes(32)
     shapes = Loopyard.Wire.Shapes
 
@@ -70,9 +80,9 @@ defmodule LoopyardRunner.ShellTest do
         common ++ [handler: LoopyardRunner.Link.Handler, hello: %{machine: "m"}, assigns: %{}]
       )
 
-    on_exit(fn -> Tether.stop(client) end)
+    on_exit(fn -> if Process.alive?(client), do: Tether.stop(client) end)
     assert wait_for(fn -> Tether.whereis(listener, "m") != nil end)
-    Tether.whereis(listener, "m")
+    {Tether.whereis(listener, "m"), client}
   end
 
   defp shell(server, id, rows \\ 24, cols \\ 80) do
@@ -258,5 +268,69 @@ defmodule LoopyardRunner.ShellTest do
     assert Bitwise.band(dir_mode, 0o777) == 0o700
     # The same bytes again use the same copy.
     assert {:ok, ^copy} = Pty.path_for(plain, Path.join(ctx.dir, "private"))
+  end
+
+  test "a dropped link lets go of the shell; opened again, it goes on from where it was", ctx do
+    {server, client} = link_both(ctx)
+    {:ok, stream} = shell(server, "t9")
+    type(stream, "echo PID=$$; echo ONE-$((1+1))")
+    out = until(stream, ~r/ONE-2\r?\n/)
+    [_, pid] = Regex.run(~r/PID=(\d+)/, out)
+    got = byte_size(out)
+    type(stream, "sleep 1; echo TWO-$((2+2))")
+    Process.sleep(200)
+    # The link drops (or the runner stops): the shell is held, not hung up.
+    Tether.stop(client)
+    assert wait_for(fn -> Registry.lookup(LoopyardRunner.Registry, {:shell_kept, "t9"}) != [] end)
+    assert alive?(pid)
+    assert LoopyardRunner.Shell.open() == 1
+
+    # The server opens it again from the bytes it had: what it missed
+    # comes, and nothing it had comes twice.
+    server = link(ctx)
+
+    assert {:ok, stream} =
+             Stream.open(
+               server,
+               {:service, "shell", "t9", %{rows: 24, cols: 80, from: got}},
+               10_000
+             )
+
+    again = until(stream, ~r/TWO-4/)
+    refute again =~ "ONE-2"
+    type(stream, "echo SAME=$$")
+    assert until(stream, ~r/SAME=\d+/) =~ "SAME=#{pid}"
+    Stream.reset(stream, :closed)
+    assert wait_for(fn -> not alive?(pid) end)
+  end
+
+  test "a shell let go of and not opened again is ended", ctx do
+    Application.put_env(:loopyard_runner, :shell_kept_ms, 300)
+    on_exit(fn -> Application.delete_env(:loopyard_runner, :shell_kept_ms) end)
+    {server, client} = link_both(ctx)
+    {:ok, stream} = shell(server, "t10")
+    type(stream, "echo PID=$$")
+    [_, pid] = Regex.run(~r/PID=(\d+)/, until(stream, ~r/PID=\d+/))
+    Tether.stop(client)
+    assert wait_for(fn -> not alive?(pid) end)
+    assert wait_for(fn -> LoopyardRunner.Shell.open() == 0 end)
+  end
+
+  test "a shell that is not here is refused as ended when asked for again", ctx do
+    server = link(ctx)
+
+    assert {:error, {:refused, :ended}} =
+             Stream.open(
+               server,
+               {:service, "shell", "t11", %{rows: 24, cols: 80, from: 5}},
+               5_000
+             )
+
+    assert {:error, {:refused, :not_understood}} =
+             Stream.open(
+               server,
+               {:service, "shell", "t12", %{rows: 24, cols: 80, from: -1}},
+               5_000
+             )
   end
 end

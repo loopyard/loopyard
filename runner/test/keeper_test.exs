@@ -253,7 +253,7 @@ defmodule LoopyardRunner.KeeperTest do
     below = OS.descendants(k.child)
     {conn, _} = attach(k)
     :ok = Keeper.quit(conn)
-    assert {:error, :closed} = :gen_tcp.recv(conn, 0, 5_000)
+    assert {:error, :closed} = :gen_tcp.recv(conn, 0, 10_000)
     assert gone?([k.keeper, k.child | below])
     refute File.exists?(k.socket)
   end
