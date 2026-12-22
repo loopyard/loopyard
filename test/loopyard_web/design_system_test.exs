@@ -67,11 +67,46 @@ defmodule LoopyardWeb.DesignSystemTest do
     refute menu.([%{reported | at: now - 86_401_000}]) =~ "data-agent-usage"
   end
 
+  # One approach to a control's height, everywhere: the text's height under
+  # a pointer, a finger's (`coarse:min-h-11`) on a touch screen. Never by
+  # width: a narrow pane on a Mac is still a Mac, and its buttons were 44px
+  # tall there. And no page overriding a button's height: a button is
+  # `button/1` or `button_class/1`, regular or `small`.
+  test "a control's height follows the pointer, never the width, and is never overridden" do
+    for path <- @sources, source = File.read!(path) do
+      refute source =~ ~r/\bmd:!?min-h-\d/, "#{path}: a height set by width"
+
+      unless path == "lib/loopyard_web/components/ui.ex" do
+        refute source =~ ~r/!min-h-/, "#{path}: a button's height overridden"
+      end
+    end
+  end
+
+  test "the wordmark is the name, Loopyard, never lowercased" do
+    import Phoenix.LiveViewTest
+    html = render_component(&Brand.logo/1, %{})
+    assert html =~ ">Loopyard<"
+    refute html =~ "lowercase"
+  end
+
+  test "a column's small button is a row's height, still a finger's place to press" do
+    import Phoenix.LiveViewTest
+
+    html =
+      render_component(&LoopyardWeb.UI.button/1,
+        small: true,
+        inner_block: [%{inner_block: fn _, _ -> "Stop" end}]
+      )
+
+    assert html =~ "!min-h-8"
+    assert html =~ "tap-target"
+  end
+
   test "new agent and a live session offer the same provider choices and limits" do
     import Phoenix.LiveViewTest
 
+    # Five of their own names: versions of one would show only its newest.
     options =
-      # Five of their own names: versions of one would show only its newest.
       for {name, i} <- Enum.with_index(~w(Alder Birch Cedar Dogwood Elm), 1) do
         %{value: "engine-#{i}", title: name, limit: if(i == 4, do: "At limit")}
       end

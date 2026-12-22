@@ -823,7 +823,6 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, one, _html} = live(conn, "/ports/#{listen}")
 
     {:ok, page, _html} = live(conn, "/agents/#{agent.id}")
-    render_click(element(page, "#view-machine"))
 
     # One row by its name, opening a menu of its ways in: here, in a
     # browser of the person's own, or a link to copy.
@@ -1560,15 +1559,17 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, "#agent-view #agent-group")
     assert has_element?(view, "#side-group-pop")
     refute has_element?(view, "#agent-view #setting-account-panel")
-    # The Machine view is headed by the machine, with what this agent has there.
+    # The Machine view is headed by the machine and is about it alone: what
+    # the agent has going is in the agent's view.
     render_click(element(view, "#view-machine"))
-    assert has_element?(view, "#agent-here")
+    assert has_element?(view, "#machine-head")
+    refute has_element?(view, "#agent-view")
 
     # The app's column is a page whose view is in its address; the old
     # Agent view's address lands on the one that took it in.
     {:ok, side, _html} = live(conn, ~p"/agents/#{agent.id}/side?view=agent")
     assert has_element?(side, "#agent-view")
-    assert has_element?(side, "[data-model-grid] [role=menuitemradio]")
+    assert has_element?(side, "#model-side-pop [role=menuitemradio]")
     {:ok, side, _html} = live(conn, ~p"/agents/#{agent.id}/side?view=machine")
     refute has_element?(side, "#agent-view")
   end
@@ -2733,8 +2734,7 @@ defmodule LoopyardWeb.PagesTest do
   test "a background command has a page of its own, linked from the agent, that follows it",
        %{conn: conn} = ctx do
     {agent, view, _html} = open_agent(conn, ctx, %{"name" => "builder"})
-    # What is going on is the column's Machine view.
-    render_click(element(view, "#view-machine"))
+    # What is going on is in the agent's own view, under its day.
     say(view, "bg please")
     shows(view, "it runs in the background")
 
@@ -2802,7 +2802,6 @@ defmodule LoopyardWeb.PagesTest do
   test "Claude stops the selected local child without interrupting the parent",
        %{conn: conn} = ctx do
     {agent, view, _} = open_agent(conn, ctx, %{"name" => "Child"})
-    render_click(element(view, "#view-machine"))
     say(view, "sub please")
     eventually(fn -> has_element?(view, "a[data-going]") end)
     [%{tool: key}] = Loopyard.Agents.summary(agent.id).going
@@ -2822,7 +2821,6 @@ defmodule LoopyardWeb.PagesTest do
   test "a sub-agent started in the middle of a turn is listed on a page already open",
        %{conn: conn} = ctx do
     {agent, view, _html} = open_agent(conn, ctx, %{"name" => "scout"})
-    render_click(element(view, "#view-machine"))
     say(view, "sub please")
 
     # The agent was already working when the sub-agent started: what is going
@@ -3059,8 +3057,11 @@ defmodule LoopyardWeb.PagesTest do
              ~s|#inference-side button[data-panel-head][popovertarget]:not([data-shell])|
            )
 
-    # The models are in the Model row's menu, chosen in place.
-    assert has_element?(beside, "#inference-side [data-model-grid] [role=menuitemradio]")
+    # Model and effort are two rows, each with a plain menu of its own,
+    # chosen in place.
+    assert has_element?(beside, ~s|#inference-side [popovertarget="model-side-pop"]|)
+    assert has_element?(beside, "#model-side-pop [role=menuitemradio]")
+    refute has_element?(beside, "#model-side-pop [data-model-grid]")
 
     {:ok, sheet, _html} = live(conn, "/agents/#{agent.id}/account")
 
