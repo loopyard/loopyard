@@ -170,8 +170,11 @@ defmodule LoopyardWeb.UI.Frame do
               <%!-- No link back drawn in the page: it named one place, and was
               wrong whenever the reader had come from another. The browser's
               back and the app's own ‹ go where the reader really was. --%>
+              <%!-- What can be done sits in the tabs' line only on the places
+              themselves, whose titles the tabs stand for; a page within one
+              keeps its title, and its action beside it, once. --%>
               <.place_tabs :if={@tabs or @within} active={@active} me={@me}>
-                {render_slot(@action)}
+                {if @tabs, do: render_slot(@action)}
               </.place_tabs>
               <header
                 :if={@title}

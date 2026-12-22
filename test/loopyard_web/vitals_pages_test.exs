@@ -91,6 +91,12 @@ defmodule LoopyardWeb.VitalsPagesTest do
     refute page |> element("#machine-cpu .text-hero") |> render() =~ "rose"
   end
 
+  test "a machine's page says its state once, beside its name", %{conn: conn} = ctx do
+    {:ok, _page, html} = live(conn, ~p"/machines/#{ctx.machine.id}")
+    words = Regex.scan(~r/>\s*(Attached|Offline)\s*</, html) |> length()
+    assert words == 1, "the state is said #{words} times"
+  end
+
   test "a machine's page draws its half hour and each agent's", %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "crunch"})
     {:ok, page, _html} = live(conn, ~p"/machines/#{ctx.machine.id}")
