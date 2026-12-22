@@ -125,6 +125,7 @@ defmodule LoopyardWeb.Router do
       live "/agents/:id/account", AgentAccountLive, :show
       live "/agents/:id/tasks/:task", TaskLive, :show
       live "/settings", SettingsLive, :index
+      live "/permissions", PermissionsLive, :index
       live "/remote", RemoteLive, :index
       # What a subscription to remote access gets, and buying one.
       live "/remote/subscription", RemoteSubscriptionLive, :show
