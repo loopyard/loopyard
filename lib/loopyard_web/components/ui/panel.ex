@@ -391,7 +391,7 @@ defmodule LoopyardWeb.UI.Panel do
       tag_name={@tag}
       role="menuitem"
       class={[
-        "focus-ring flex min-h-11 w-full items-center gap-minor rounded-md py-minor pl-minor pr-mid text-left text-body md:min-h-9",
+        "focus-ring flex min-h-9 w-full items-center gap-minor rounded-md py-minor pl-minor pr-mid text-left text-body coarse:min-h-11",
         "[@media(hover:hover)]:hover:bg-black/5 active:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10 dark:active:bg-white/15"
       ]}
       {@rest}
@@ -615,7 +615,7 @@ defmodule LoopyardWeb.UI.Panel do
       aria-checked={to_string(@on)}
       disabled={@disabled}
       class={[
-        "focus-ring flex min-h-11 w-full items-center gap-minor rounded-md py-minor pl-minor pr-mid text-left md:min-h-9",
+        "focus-ring flex min-h-9 w-full items-center gap-minor rounded-md py-minor pl-minor pr-mid text-left coarse:min-h-11",
         !@disabled &&
           "[@media(hover:hover)]:hover:bg-black/5 active:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10 dark:active:bg-white/15",
         @disabled && !@on && "opacity-60",

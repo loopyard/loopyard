@@ -443,7 +443,7 @@ defmodule LoopyardWeb.NewAgentLive do
       <.button
         :for={path <- @recent}
         kind={:quiet}
-        class="!min-h-11 min-w-11 max-w-full gap-minor !px-near"
+        class="max-w-full gap-minor !px-near"
         title={path}
         aria-label={path}
         phx-click="folder"
@@ -606,7 +606,7 @@ defmodule LoopyardWeb.NewAgentLive do
             value={@form["folder"]}
             aria-label="Folder"
             literal
-            class="pl-apart md:!min-h-11"
+            class="pl-apart"
             placeholder={if @place.mode == :far, do: "~/Projects", else: "Path or folder name"}
             autocomplete="off"
             autocapitalize="off"
@@ -619,7 +619,6 @@ defmodule LoopyardWeb.NewAgentLive do
         <.button
           :if={@place.mode != :far}
           kind={:quiet}
-          class="md:!min-h-11"
           phx-click={if @browsing, do: "done", else: "browse"}
           aria-expanded={to_string(@browsing)}
           aria-controls="found-pop"
@@ -808,7 +807,7 @@ defmodule LoopyardWeb.NewAgentLive do
               <.button
                 type="submit"
                 kind={:primary}
-                class="grow md:!min-h-11"
+                class="grow"
                 disabled={is_nil(@form["model"]) or is_nil(@account) or is_nil(@machine)}
                 phx-disable-with="Creating…"
               >
@@ -817,7 +816,7 @@ defmodule LoopyardWeb.NewAgentLive do
               <.link
                 navigate={~p"/"}
                 data-shell="dismiss"
-                class={[button_class(:quiet), "browser-only md:!min-h-11"]}
+                class={[button_class(:quiet), "browser-only"]}
               >
                 Cancel
               </.link>

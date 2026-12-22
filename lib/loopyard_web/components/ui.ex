@@ -210,7 +210,7 @@ defmodule LoopyardWeb.UI do
 
   defp file_chip_class,
     do: [
-      "literal inline-flex min-h-11 max-w-full items-center gap-near rounded-md px-mid text-meta md:min-h-8",
+      "literal inline-flex min-h-8 max-w-full items-center gap-near rounded-md px-mid text-meta coarse:min-h-11",
       inset_class()
     ]
 
@@ -279,7 +279,7 @@ defmodule LoopyardWeb.UI do
         {%{"phx-value-#{@name}" => value}}
         aria-pressed={to_string(@value == value)}
         class={[
-          "focus-ring -mb-px min-h-11 border-b-2 text-meta font-semibold md:min-h-9",
+          "focus-ring -mb-px min-h-9 border-b-2 text-meta font-semibold coarse:min-h-11",
           if(@value == value,
             do: "border-neutral-900 dark:border-neutral-100",
             else: [
@@ -422,7 +422,7 @@ defmodule LoopyardWeb.UI do
   """
   def button_class(kind \\ :plain) do
     [
-      "focus-ring inline-flex min-h-11 flex-none items-center justify-center whitespace-nowrap rounded-lg px-mid text-body disabled:opacity-50 md:min-h-9",
+      "focus-ring inline-flex min-h-9 flex-none items-center justify-center whitespace-nowrap rounded-lg px-mid text-body disabled:opacity-50 coarse:min-h-11",
       kind == :primary &&
         "bg-brand-iris text-white font-medium hover:bg-brand-iris-deep dark:bg-brand-iris-deep dark:hover:bg-brand-iris",
       kind == :plain &&
@@ -440,7 +440,9 @@ defmodule LoopyardWeb.UI do
   end
 
   @doc "A button set among a column's rows: their meta text, a little less room."
-  def small_button_class, do: "!px-near !text-meta pointer-fine:!min-h-8"
+  # As tall as a row's text, not a finger: `tap-target` keeps the place to
+  # press a finger's size around it.
+  def small_button_class, do: "tap-target !min-h-8 !px-near !text-meta"
 
   slot :inner_block, required: true
 
@@ -616,7 +618,7 @@ defmodule LoopyardWeb.UI do
         <label
           :for={option <- @options}
           class={[
-            "flex min-h-11 cursor-pointer items-center gap-mid py-minor md:min-h-9",
+            "flex min-h-9 cursor-pointer items-center gap-mid py-minor coarse:min-h-11",
             if(@compact,
               do:
                 "flex-auto justify-center rounded-lg px-near text-meta font-medium has-[:checked]:bg-brand-iris/15 has-[:checked]:text-brand-iris dark:has-[:checked]:text-brand-iris-bright focus-within:ring-2 focus-within:ring-inset focus-within:ring-brand-iris",
@@ -648,7 +650,7 @@ defmodule LoopyardWeb.UI do
   @doc "The classes of a text input or select, so every one looks the same."
   def input_class,
     do: [
-      "focus-ring block min-h-11 w-full rounded-lg border-0 px-mid text-body md:min-h-9",
+      "focus-ring block min-h-9 w-full rounded-lg border-0 px-mid text-body coarse:min-h-11",
       inset_class()
     ]
 

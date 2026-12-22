@@ -219,7 +219,7 @@ defmodule LoopyardWeb.Models do
         aria-expanded="false"
         aria-controls={@id <> "-older"}
         class={[
-          "focus-ring flex min-h-11 w-full items-center gap-near rounded-lg px-near text-left text-body md:min-h-9",
+          "focus-ring flex min-h-9 w-full items-center gap-near rounded-lg px-near text-left text-body coarse:min-h-11",
           quiet_class(),
           hover_class()
         ]}
@@ -242,7 +242,7 @@ defmodule LoopyardWeb.Models do
           aria-checked="false"
           disabled={!!option[:limit]}
           class={[
-            "focus-ring flex min-h-11 w-full items-center gap-near rounded-lg px-near text-left text-body disabled:opacity-50 md:min-h-9",
+            "focus-ring flex min-h-9 w-full items-center gap-near rounded-lg px-near text-left text-body disabled:opacity-50 coarse:min-h-11",
             hover_class()
           ]}
           phx-click={JS.push("model", value: %{generation: @token, model: option.value})}
