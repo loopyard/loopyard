@@ -63,6 +63,45 @@ defmodule LoopyardWeb.Models do
   end
 
   @doc """
+  Choices (maps with `:title`) split for a list: the newest of each family
+  first, in the order given, then the older ones by name (a family's
+  newest of them first). The model in use stays with the newest, where its
+  check is seen; a title with no version is never called older.
+  """
+  def newest_first(choices, current) do
+    newest =
+      choices
+      |> Enum.group_by(&(family(&1.title) || {:own, &1.title}))
+      |> Map.new(fn {_, same} -> {Enum.max_by(same, &version(&1.title)).value, true} end)
+
+    {top, older} =
+      Enum.split_with(choices, &(newest[&1.value] || &1.value == current || !family(&1.title)))
+
+    {top, Enum.sort(older, &by_name/2)}
+  end
+
+  defp by_name(a, b) do
+    case {family(a.title), family(b.title)} do
+      {same, same} -> version(a.title) >= version(b.title)
+      {fa, fb} -> fa <= fb
+    end
+  end
+
+  defp family(title) do
+    case Regex.run(~r/^(.*\S)\s+\d+(?:\.\d+)*$/, title) do
+      [_, family] -> family
+      _ -> nil
+    end
+  end
+
+  defp version(title) do
+    case Regex.run(~r/\s(\d+(?:\.\d+)*)$/, title) do
+      [_, v] -> v |> String.split(".") |> Enum.map(&String.to_integer/1)
+      _ -> []
+    end
+  end
+
+  @doc """
   A model at a limit of its own on the agent's account, said for a picker:
   "Limit reached · back in 3 days". Nil when it is free to pick.
   """
@@ -116,9 +155,22 @@ defmodule LoopyardWeb.Models do
 
   @doc "The same models as form radios before creation and immediate choices in a chat."
   def model_grid(assigns) do
-    assigns = assign(assigns, compact: length(assigns.options) > 4)
+    # Cards for the newest of each family (and the one chosen); a grid of
+    # every version ever offered was a wall. The side column's list keeps
+    # the older ones, behind More models.
+    {options, older} = newest_first(assigns.options, assigns.value)
+
+    assigns =
+      assign(assigns,
+        options: options,
+        compact: length(options) > 4,
+        # Only where a choice takes at once (a menu): a form's radios keep
+        # to the newest.
+        older: if(assigns.name, do: [], else: older)
+      )
 
     ~H"""
+    <div>
     <div
       id={@id}
       role={if @name, do: "radiogroup", else: "menu"}
@@ -157,6 +209,52 @@ defmodule LoopyardWeb.Models do
           </button>
         <% end %>
       <% end %>
+    </div>
+    <%!-- Older versions, behind More models, by name: opened by the reader,
+    and it stays open (`JS.toggle`). --%>
+    <div :if={@older != []} class="pt-near">
+      <button
+        type="button"
+        id={@id <> "-more"}
+        aria-expanded="false"
+        aria-controls={@id <> "-older"}
+        class={[
+          "focus-ring flex min-h-9 w-full items-center gap-near rounded-lg px-near text-left text-body coarse:min-h-11",
+          quiet_class(),
+          hover_class()
+        ]}
+        phx-click={
+          JS.toggle(to: "#" <> @id <> "-older")
+          |> JS.toggle_attribute({"aria-expanded", "true", "false"})
+          |> JS.toggle_class("rotate-180", to: "#" <> @id <> "-more-sign")
+        }
+      >
+        <span class="min-w-0 flex-1">More models</span>
+        <span id={@id <> "-more-sign"} class="flex size-4 items-center justify-center">
+          <.line_icon name={:down} class="size-4" />
+        </span>
+      </button>
+      <div id={@id <> "-older"} class="hidden">
+        <button
+          :for={option <- @older}
+          type="button"
+          role="menuitemradio"
+          aria-checked="false"
+          disabled={!!option[:limit]}
+          class={[
+            "focus-ring flex min-h-9 w-full items-center gap-near rounded-lg px-near text-left text-body disabled:opacity-50 coarse:min-h-11",
+            hover_class()
+          ]}
+          phx-click={JS.push("model", value: %{generation: @token, model: option.value})}
+          popovertarget={@target}
+          popovertargetaction={@target && "hide"}
+        >
+          <.line_icon name={symbol(option.title)} class={["size-4", quiet_class()]} />
+          <span class="min-w-0 flex-1 truncate">{option.title}</span>
+          <span :if={option[:limit]} class={["text-meta", tone_class(:warn)]}>Limit reached</span>
+        </button>
+      </div>
+    </div>
     </div>
     """
   end

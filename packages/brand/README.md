@@ -8,7 +8,7 @@ is the *source*.
 ## What's here
 
 - `lib/brand.ex` — `Brand.mark/1` (the trefoil; `animated` for the
-  thinking variant) and `Brand.logo/1` (mark + lowercase wordmark).
+  thinking variant) and `Brand.logo/1` (mark + the wordmark "Loopyard").
 - `assets/brand.css` — the mark's motion (`.loop-thinking`: the knot comes
   undone and re-loops while slowly swirling; reduced-motion safe).
 - `tailwind.preset.js` — the palette as `colors.brand.*` tokens.
@@ -47,7 +47,7 @@ preset + css imports. Render the mark with `Brand.mark/1` / `Brand.logo/1`.
 
 ## Rules (from loopyard.ai/branding)
 
-Lowercase "loopyard" always. Never redraw, fill, gradient, shadow, or
+"Loopyard", capital L, always: a proper name, never "loopyard". Never redraw, fill, gradient, shadow, or
 CSS-invert the mark; stroke is `currentColor` (dark-on-light /
 light-on-dark). Minimum 24px on screen; clear space = ¼ mark height.
 Motion on the mark is reserved for the `animated` thinking variant — it

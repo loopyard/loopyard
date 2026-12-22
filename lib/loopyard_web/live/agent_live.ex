@@ -19,7 +19,10 @@ defmodule LoopyardWeb.AgentLive do
 
   # What the right column shows, switched from the top right: what the agent
   # uses (Activity), what it thinks with (Inference), and what it is (Agent).
-  @views ~w(machine inference agent)
+  # The column's two views: the agent and what it thinks with (named in
+  # its button by its model, the part that matters most), and its machine.
+  # "agent" was a third, folded into the first; an old address still lands.
+  @views ~w(inference machine)
 
   # The group menu's "New group…": no name a person would type.
   @new_group "__new_group__"
@@ -150,6 +153,7 @@ defmodule LoopyardWeb.AgentLive do
     socket =
       case params["view"] do
         view when view in @views -> assign(socket, view: view)
+        "agent" -> assign(socket, view: "inference")
         _ when socket.assigns.live_action == :side -> assign(socket, view: "both")
         _ -> socket
       end
@@ -871,6 +875,9 @@ defmodule LoopyardWeb.AgentLive do
   # A view's button at the top right: the column shows that view.
   def handle_event("inspect", %{"view" => view}, socket) when view in @views,
     do: {:noreply, assign(socket, view: view)}
+
+  def handle_event("inspect", %{"view" => "agent"}, socket),
+    do: {:noreply, assign(socket, view: "inference")}
 
   # "New group…" in the name's menu: a box takes the menu's place.
   def handle_event("rename", %{"group" => @new_group}, socket),
@@ -2189,7 +2196,11 @@ defmodule LoopyardWeb.AgentLive do
           {@machine.name || @machine.id}
         </.link>
         <:mark><.line_icon name={:laptop} class="size-5" /></:mark>
-        <:sub><span class={quiet_class()}>Where {@agent.name} runs</span></:sub>
+        <%!-- What it is, as its maker names it: a second Mac of the same
+        name is told apart by it. Nothing when its runner has not said. --%>
+        <:sub :if={machine_made(Loopyard.Machines.facts(@machine.id)) != ""}>
+          <span class={quiet_class()}>{machine_made(Loopyard.Machines.facts(@machine.id))}</span>
+        </:sub>
       </.column_head>
       <.column_head :if={@at != "panel" and (@view != "machine" or !@machine)} class="pb-mid">
         <.edit_in_place
@@ -2239,6 +2250,17 @@ defmodule LoopyardWeb.AgentLive do
         spent={@spent}
         live={@status.phase == :working}
       />
+      <.running_now
+        :if={@at != "panel" and @view in ~w(both inference)}
+        at={@at}
+        id={@id}
+        going={@going}
+        ports={@ports}
+        links={@links}
+        origin={@origin}
+        person={@person}
+        tick={@tick}
+      />
       <%!-- Live machine usage belongs in the inspector. --%>
       <div :if={@socket && @at != "panel" && @view in ~w(both machine)} class="contents">
         {live_render(@socket, LoopyardWeb.AgentVitalsLive,
@@ -2251,33 +2273,6 @@ defmodule LoopyardWeb.AgentLive do
           container: {:div, class: "empty:hidden"}
         )}
       </div>
-      <%!-- What this agent has going on that machine. --%>
-      <.panel_group
-        :if={@at != "panel" and @view == "machine"}
-        id="agent-here"
-        label="This agent here"
-        class="pt-major"
-      >
-        <.panel_stat
-          label="Running"
-          figure={
-            case length(@going) do
-              0 -> "Nothing"
-              1 -> "1 command"
-              n -> "#{n} commands"
-            end
-          }
-        />
-        <.panel_fact :if={@ports != []} label="Serving">
-          {length(@ports)} {if length(@ports) == 1, do: "dev server", else: "dev servers"}
-        </.panel_fact>
-        <.panel_fact label="Files" navigate={~p"/agents/#{@id}/files"} shell="push">
-          {files_word(@id)}
-        </.panel_fact>
-        <.panel_fact label="Activity" navigate={~p"/agents/#{@id}/process"} shell="push">
-          Commands and output
-        </.panel_fact>
-      </.panel_group>
       <%!-- What it draws on: the account, named on the group's line, opens
       every account, where the agent is moved. Beside the conversation on a
       wide screen; in the panel only where there is no right column. --%>
@@ -2301,34 +2296,26 @@ defmodule LoopyardWeb.AgentLive do
             popover={"inference-" <> @at <> "-pop"}
           />
         </:popover>
-        <%!-- The model it thinks with, and how hard: a menu in place, the
-        same two fields the toolbar opens. --%>
+        <%!-- The model it thinks with, and how hard: two rows, each its own
+        plain menu, so one is changed without the other in the way. --%>
         <.panel_fact
-          :if={@at != "panel" and @view == "both"}
+          :if={@at != "panel" and @view in ~w(both inference) and !@agent.inference.draining}
           label="Model"
           popover={"model-" <> @at <> "-pop"}
-          popup_role="dialog"
           data-runs-on
         >
-          {model_label(@models, @agent.model, @model_now)}<span :if={@agent.effort || @effort_now}> · {effort_label(
-            @agent.effort,
-            @effort_now
-          )}</span>
+          {model_label(@models, @agent.model, @model_now) || "Default"}
         </.panel_fact>
-        <.panel_popover
-          :if={@at != "panel" and @view == "both"}
-          id={"model-" <> @at <> "-pop"}
-          role="dialog"
-          aria-label="Model and effort"
+        <.panel_fact
+          :if={
+            @at != "panel" and @view in ~w(both inference) and !@agent.inference.draining and
+              @agent.inference.efforts != []
+          }
+          label="Effort"
+          popover={"effort-" <> @at <> "-pop"}
         >
-          <.model_picker
-            target={"model-" <> @at <> "-pop"}
-            models={@models}
-            agent={@agent}
-            model_now={@model_now}
-            effort_now={@effort_now}
-          />
-        </.panel_popover>
+          {effort_label(@agent.effort, @effort_now)}
+        </.panel_fact>
         <.panel_stat
           :for={window <- windows_in_order(@windows)}
           label={first_up(window_name(window.name))}
@@ -2346,17 +2333,13 @@ defmodule LoopyardWeb.AgentLive do
           tone={elem(@account_state, 1)}
         />
       </.panel_group>
-      <%!-- The Inference view: the model and the effort as two lists of the
-      same rows, each chosen in place and ticked, then what this agent has
-      used, with its hours drawn as the agents' rows draw theirs. --%>
-      <.inference_lists
-        :if={@at != "panel" and @view == "inference"}
+      <.model_menus
+        :if={@at != "panel" and @view in ~w(both inference) and !@agent.inference.draining}
+        at={@at}
         agent={@agent}
         models={@models}
         model_now={@model_now}
         effort_now={@effort_now}
-        spent={@spent}
-        working={@status.phase == :working}
       />
 
       <%!-- What the conversation shows: each run of steps as one line, or
@@ -2396,7 +2379,7 @@ defmodule LoopyardWeb.AgentLive do
       <%!-- The column's Agent view: the same groups and rows as its other
       views, every setting a row that opens where it is changed. --%>
       <.agent_view
-        :if={@at != "panel" and @view == "agent"}
+        :if={@at != "panel" and @view == "inference"}
         id={@id}
         at={@at}
         agent={@agent}
@@ -2596,50 +2579,150 @@ defmodule LoopyardWeb.AgentLive do
         </.ruled>
       </div>
 
-      <%!-- Last, because it comes and goes: nothing under it to push about.
-      Each kind a group of the column's own, its things rows of one height
-      (`panel_item`), as every other group's rows are. --%>
-      <%= if @view in ~w(both machine) do %>
-        <.panel_group
-          :for={{label, tasks} <- going_groups(@going)}
-          label={label}
-          identity={to_string(length(tasks))}
-          data-going-group
-        >
-          <.going_row
-            :for={task <- tasks}
-            task={task}
-            id={@id}
-            links={@links}
-            origin={@origin}
-          />
-        </.panel_group>
-        <.panel_group
-          :if={@ports != []}
-          id={@at <> "-ports"}
-          label="Dev servers"
-          identity={to_string(length(@ports))}
-        >
-          <%= for port <- @ports, host = LoopyardWeb.PortsLive.host(@origin) do %>
-            <.panel_item
-              id={"#{@at}-port-#{port.listen}"}
-              popover={"#{@at}-port-#{port.listen}-pop"}
-              detail={"port #{port.port}"}
-            >
-              <:icon><.line_icon name={:globe} class="size-4" /></:icon>
-              {port.name || "Port #{port.port}"}
-            </.panel_item>
-            <.port_menu
-              id={"#{@at}-port-#{port.listen}-pop"}
-              port={port}
-              host={host}
-              person={@person}
-              tick={@tick}
-            />
-          <% end %>
-        </.panel_group>
-      <% end %>
     </div>
+    """
+  end
+
+  attr :at, :string, required: true
+  attr :agent, :map, required: true
+  attr :models, :list, required: true
+  attr :model_now, :string, default: nil
+  attr :effort_now, :string, default: nil
+
+  # The Model and Effort rows' menus: plain lists, the one in force ticked.
+  # Models: the newest of each family, and the older behind More models,
+  # by name (`LoopyardWeb.Models.newest_first/2`).
+  defp model_menus(assigns) do
+    model = chosen(assigns.models, assigns.agent.model, assigns.model_now)
+    shown = if model in [nil, ""], do: assigns.model_now, else: model
+
+    {newest, older} =
+      for({name, value} <- model_choices(assigns.models, shown),
+        do: %{title: name, value: value, limit: model_out(assigns.agent, name)}
+      )
+      |> LoopyardWeb.Models.newest_first(shown)
+
+    assigns =
+      assign(assigns,
+        newest: newest,
+        older: older,
+        model: shown,
+        effort: assigns.agent.effort || assigns.effort_now,
+        token: assigns.agent.inference.token,
+        model_pop: "model-" <> assigns.at <> "-pop",
+        effort_pop: "effort-" <> assigns.at <> "-pop"
+      )
+
+    ~H"""
+    <.panel_popover id={@model_pop} role="menu">
+      <.menu_group label="Model">
+        <.model_choice :for={c <- @newest} choice={c} model={@model} token={@token} pop={@model_pop} />
+        <.menu_choice
+          :if={@older != []}
+          id={@model_pop <> "-more"}
+          phx-click={
+            JS.toggle(to: "#" <> @model_pop <> "-older")
+            |> JS.hide(to: "#" <> @model_pop <> "-more")
+          }
+        >
+          More models…
+        </.menu_choice>
+      </.menu_group>
+      <div :if={@older != []} id={@model_pop <> "-older"} class="hidden">
+        <.menu_group label="Older">
+          <.model_choice :for={c <- @older} choice={c} model={@model} token={@token} pop={@model_pop} />
+        </.menu_group>
+      </div>
+    </.panel_popover>
+    <.panel_popover :if={@agent.inference.efforts != []} id={@effort_pop} role="menu">
+      <.menu_group label="Effort">
+        <.menu_choice
+          :for={effort <- @agent.inference.efforts}
+          on={effort == @effort}
+          phx-click={JS.push("effort", value: %{generation: @token, effort: effort})}
+          popovertarget={@effort_pop}
+          popovertargetaction="hide"
+        >
+          {effort_name(effort)}
+        </.menu_choice>
+      </.menu_group>
+    </.panel_popover>
+    """
+  end
+
+  attr :choice, :map, required: true
+  attr :model, :string, default: nil
+  attr :token, :any, required: true
+  attr :pop, :string, required: true
+
+  defp model_choice(assigns) do
+    ~H"""
+    <.menu_choice
+      on={@choice.value == @model}
+      disabled={@choice.value != @model and !!@choice.limit}
+      sub={@choice.limit}
+      phx-click={JS.push("model", value: %{generation: @token, model: @choice.value})}
+      popovertarget={@pop}
+      popovertargetaction="hide"
+    >
+      {@choice.title}
+    </.menu_choice>
+    """
+  end
+
+  attr :at, :string, required: true
+  attr :id, :string, required: true
+  attr :going, :list, required: true
+  attr :ports, :list, required: true
+  attr :links, :any, required: true
+  attr :origin, :string, required: true
+  attr :person, :any, default: nil
+  attr :tick, :any, default: nil
+
+  # What the agent has going right now, under its day: its sub-agents and
+  # background commands, each kind a group of its own, then the dev servers
+  # it serves. They are the agent's, not the machine's, so they are in its
+  # view; each row one height (`panel_item`), as every other group's.
+  defp running_now(assigns) do
+    ~H"""
+      <.panel_group
+        :for={{label, tasks} <- going_groups(@going)}
+        label={label}
+        identity={to_string(length(tasks))}
+        data-going-group
+      >
+        <.going_row
+          :for={task <- tasks}
+          task={task}
+          id={@id}
+          links={@links}
+          origin={@origin}
+        />
+      </.panel_group>
+      <.panel_group
+        :if={@ports != []}
+        id={@at <> "-ports"}
+        label="Dev servers"
+        identity={to_string(length(@ports))}
+      >
+        <%= for port <- @ports, host = LoopyardWeb.PortsLive.host(@origin) do %>
+          <.panel_item
+            id={"#{@at}-port-#{port.listen}"}
+            popover={"#{@at}-port-#{port.listen}-pop"}
+            detail={"port #{port.port}"}
+          >
+            <:icon><.line_icon name={:globe} class="size-4" /></:icon>
+            {port.name || "Port #{port.port}"}
+          </.panel_item>
+          <.port_menu
+            id={"#{@at}-port-#{port.listen}-pop"}
+            port={port}
+            host={host}
+            person={@person}
+            tick={@tick}
+          />
+        <% end %>
+      </.panel_group>
     """
   end
 
@@ -2885,7 +2968,7 @@ defmodule LoopyardWeb.AgentLive do
 
     ~H"""
     <div id="agent-view">
-      <.panel_group id="agent-process" label="Process" class="pt-major">
+      <.panel_group id="agent-process" label="Process" class="!pt-major">
         <.panel_fact :if={@harness && elem(@harness, 0)} label="Runs">
           {elem(@harness, 0)}
         </.panel_fact>
@@ -2896,10 +2979,10 @@ defmodule LoopyardWeb.AgentLive do
           tone={elem(@harness, 2) == :down && :bad}
         />
         <.panel_stat :if={@status.phase == :idle} label="State" figure="Stopped" />
-        <.panel_fact label="Activity" navigate={~p"/agents/#{@id}/process"} shell="push">
+        <.panel_fact label="Activity" navigate={~p"/agents/#{@id}/process"} shell="window">
           Commands and output
         </.panel_fact>
-        <.panel_fact label="Files" navigate={~p"/agents/#{@id}/files"} shell="push">
+        <.panel_fact label="Files" navigate={~p"/agents/#{@id}/files"} shell="window">
           {files_word(@id)}
         </.panel_fact>
         <div class="col-span-3 flex flex-wrap gap-near pt-near">
@@ -2918,6 +3001,7 @@ defmodule LoopyardWeb.AgentLive do
             phx-value-action={action}
             phx-value-proc={Agents.proc_id(@agent)}
             data-confirm={confirm}
+            small
           >{label}</.button>
         </div>
         <div :if={@inference} class="col-span-3">
@@ -3072,7 +3156,7 @@ defmodule LoopyardWeb.AgentLive do
           </button>
         </div>
         <div class="col-span-3 pt-near">
-          <.button phx-click="watch_link">Make a watch link</.button>
+          <.button phx-click="watch_link" small>Make a watch link</.button>
         </div>
       </.panel_group>
 
@@ -3080,6 +3164,7 @@ defmodule LoopyardWeb.AgentLive do
         <.button
           id={"archive-" <> @at}
           kind={:danger}
+          small
           phx-click="archive"
           data-confirm={"Archive #{@agent.name}? Its process is stopped and it leaves the list."}
         >
@@ -3106,8 +3191,8 @@ defmodule LoopyardWeb.AgentLive do
       phx-submit="rename"
       phx-change="rename"
       class={[
-        "flex min-h-11 w-full items-center gap-mid px-mid py-minor text-body",
-        if(@boxed, do: box_class(), else: ["-mx-mid rounded-lg md:min-h-9", hover_class()])
+        "flex min-h-9 w-full items-center gap-mid px-mid py-minor text-body coarse:min-h-11",
+        if(@boxed, do: box_class(), else: ["-mx-mid rounded-lg", hover_class()])
       ]}
     >
       <label for={"name-" <> @at} class={["flex-none", quiet_class()]}>Name</label>
@@ -3213,79 +3298,6 @@ defmodule LoopyardWeb.AgentLive do
     """
   end
 
-  attr :agent, :map, required: true
-  attr :models, :list, required: true
-  attr :model_now, :string, default: nil
-  attr :effort_now, :string, default: nil
-  attr :spent, :list, default: []
-  attr :working, :boolean, default: false
-
-  # The column's Inference view, below the account: Model and Effort, one
-  # list each in the left column's rows, the one in use ticked; then this
-  # agent's last day, its hours as a spark line like an agent row's.
-  defp inference_lists(assigns) do
-    token = assigns.agent.inference.token
-    model = chosen(assigns.models, assigns.agent.model, assigns.model_now)
-
-    # What it runs is always a row with the check, even a model the
-    # account's list does not name (the default it resolved to).
-    shown = if model in [nil, ""], do: assigns.model_now, else: model
-
-    assigns =
-      assign(assigns,
-        token: token,
-        choices:
-          for(
-            {name, value} <- model_choices(assigns.models, shown),
-            do: %{title: name, value: value, limit: model_out(assigns.agent, name)}
-          ),
-        model: shown,
-        effort: assigns.agent.effort || assigns.effort_now
-      )
-
-    ~H"""
-    <p
-      :if={@agent.inference.draining}
-      role="status"
-      class={["px-mid pt-major text-meta", quiet_class()]}
-    >
-      Model choices will return when the agent is ready.
-    </p>
-    <.panel_group :if={!@agent.inference.draining and @choices != []} id="side-models" label="Model">
-      <div role="menu" aria-label="Model" class="col-span-3 -mx-mid">
-        <.panel_choice
-          :for={choice <- @choices}
-          on={choice.value == @model}
-          disabled={choice.value != @model and !!choice.limit}
-          sub={choice.limit && "Limit reached"}
-          phx-click={JS.push("model", value: %{generation: @token, model: choice.value})}
-        >
-          <:icon><.line_icon name={LoopyardWeb.Models.symbol(choice.title)} class="size-4" /></:icon>
-          {choice.title}
-        </.panel_choice>
-      </div>
-    </.panel_group>
-    <.panel_group
-      :if={!@agent.inference.draining and @agent.inference.efforts != []}
-      id="side-efforts"
-      label="Effort"
-    >
-      <div role="menu" aria-label="Effort" class="col-span-3 -mx-mid">
-        <.panel_choice
-          :for={effort <- @agent.inference.efforts}
-          on={effort == @effort}
-          phx-click={JS.push("effort", value: %{generation: @token, effort: effort})}
-        >
-          <:icon>
-            <LoopyardWeb.Models.effort_level levels={@agent.inference.efforts} value={effort} />
-          </:icon>
-          {effort_name(effort)}
-        </.panel_choice>
-      </div>
-    </.panel_group>
-    """
-  end
-
   attr :id, :string, required: true
   attr :agent, :map, required: true
   attr :status, :map, required: true
@@ -3343,8 +3355,7 @@ defmodule LoopyardWeb.AgentLive do
 
     for {view, label, icon} <- [
           {"inference", model, nil},
-          {"machine", "Machine", "laptopcomputer"},
-          {"agent", "Agent", "info.circle"}
+          {"machine", "Machine", "laptopcomputer"}
         ] do
       %{pane: ~p"/agents/#{assigns.id}/side?view=#{view}", label: label, icon: icon}
     end
@@ -3366,16 +3377,15 @@ defmodule LoopyardWeb.AgentLive do
         :for={
           {view, label, icon} <- [
             {"inference", @model, nil},
-            {"machine", "Machine", :laptop},
-            {"agent", "Agent", :info}
+            {"machine", "Machine", :laptop}
           ]
         }
         type="button"
         id={"view-" <> view}
         data-inspect={view}
         aria-pressed={to_string(@view == view)}
-        aria-label={if icon, do: label, else: "Inference, " <> label}
-        title={if icon, do: label, else: "Inference"}
+        aria-label={if icon, do: label, else: "Agent and model, " <> label}
+        title={if icon, do: label, else: "Agent and model"}
         phx-click={JS.push("inspect", value: %{view: view})}
         class={[
           "focus-ring inline-flex min-h-9 min-w-9 items-center justify-center gap-minor rounded-lg px-near text-body font-medium",

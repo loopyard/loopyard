@@ -255,7 +255,7 @@ defmodule LoopyardWeb.UI.Vitals do
       id="machine-cores"
       class={["rounded-lg px-mid pb-mid pt-mid", surface_class()]}
     >
-      <ul class="grid grid-cols-[auto_1fr_auto] items-center gap-x-mid gap-y-px [--core:#525252] [--hot:#e11d48] dark:[--core:#d4d4d4] dark:[--hot:#fb7185]">
+      <ul class="grid grid-cols-[auto_1fr_auto] items-center gap-x-mid gap-y-minor [--core:#525252] [--hot:#e11d48] dark:[--core:#d4d4d4] dark:[--hot:#fb7185]">
         <li
           :for={r <- @rows}
           class="contents"

@@ -181,12 +181,47 @@ defmodule LoopyardWeb.UI.Words do
   def size(bytes) when is_integer(bytes), do: "#{bytes} B"
   def size(_), do: nil
 
+  @doc "Bytes as they are said: `12 KB`, `1.4 MB`, or nil."
+  def bytes(n) when is_integer(n) and n >= 1_000_000_000,
+    do: "#{Float.round(n / 1_000_000_000, 1)} GB"
+
+  def bytes(n) when is_integer(n) and n >= 1_000_000, do: "#{Float.round(n / 1_000_000, 1)} MB"
+  def bytes(n) when is_integer(n) and n >= 1_000, do: "#{div(n, 1_000)} KB"
+  def bytes(n) when is_integer(n), do: "#{n} B"
+  def bytes(_), do: nil
+
+  @doc "Bytes a second: `12 KB/s`, or nil."
+  def rate(n) when is_number(n), do: bytes(round(n)) <> "/s"
+  def rate(_), do: nil
+
   @doc "Memory given in kilobytes, as `412 MB` or `1.4 GB`, or nil."
   def memory(kb) when is_integer(kb) and kb >= 1_048_576,
     do: "#{Float.round(kb / 1_048_576, 1)} GB"
 
   def memory(kb) when is_integer(kb) and kb > 0, do: "#{div(kb, 1024)} MB"
   def memory(_), do: nil
+
+  @doc """
+  What a machine is, as its maker names it: `Mac mini · Apple M2 Pro`, or
+  `machine_kind/1`'s words where its runner did not say its model and chip.
+  Two machines of one name are told apart by it.
+  """
+  def machine_made(facts) do
+    case [facts["model"], facts["chip"]] |> Enum.filter(&(is_binary(&1) and &1 != "")) do
+      [] -> machine_kind(facts)
+      made -> Enum.join(made, " · ")
+    end
+  end
+
+  @doc """
+  How a machine's runner is linked here, in words: `Direct, from 10.0.1.192`,
+  `Through the relay`, or nil when it is this machine or not attached.
+  """
+  def machine_link(%{attached: true, via: :direct, facts: facts}),
+    do: if(from = facts["address"], do: "Direct, from #{from}", else: "Direct")
+
+  def machine_link(%{attached: true, via: :relayed}), do: "Through the relay"
+  def machine_link(_m), do: nil
 
   @doc "What a machine is, from its runner's facts: `macOS · Apple silicon`."
   def machine_kind(facts) do

@@ -932,11 +932,6 @@ defmodule LoopyardWeb.MachinesLive do
 
   # How a machine's runner is linked, in words: nil when none is attached,
   # and for this machine itself, which says so already.
-  defp linked(%{attached: true, via: :direct, facts: facts}),
-    do: if(from = facts["address"], do: "Direct, from #{from}", else: "Direct")
-
-  defp linked(%{attached: true, via: :relayed}), do: "Through the relay"
-  defp linked(_m), do: nil
 
   attr :id, :string, required: true, doc: "the machine's"
   attr :words, :map, required: true, doc: "`at_login/1`'s"
@@ -1650,7 +1645,7 @@ defmodule LoopyardWeb.MachinesLive do
         <div class="max-w-2xl space-y-near">
           <.facts facts={[
             {"System", machine_kind(@m.facts)},
-            {"Link", linked(@m)},
+            {"Link", machine_link(@m)},
             {"Build", @m.facts["build"], :literal},
             {"Installed", installed(@m.facts)},
             {"Runner", @use.runner_kb && "#{memory(@use.runner_kb)}, Loopyard's own process"}
@@ -2000,7 +1995,7 @@ defmodule LoopyardWeb.MachinesLive do
     ~H"""
     <.listing_row id={"machine-" <> @m.machine.id} wrap>
       <:mark>
-        <.line_icon name={:laptop} class={["h-6 w-6 flex-none", quiet_class()]} weight="1.5" />
+        <.line_icon name={:laptop} class={["size-9 flex-none", quiet_class()]} weight="1.25" />
       </:mark>
       <:title>
         <.listing_link navigate={~p"/machines/#{@m.machine.id}"}>
@@ -2018,7 +2013,7 @@ defmodule LoopyardWeb.MachinesLive do
           true -> "Offline"
         end}</span>{[
           @m.machine.local && "this machine",
-          linked(@m)
+          machine_link(@m)
         ]
         |> Enum.filter(& &1)
         |> Enum.map_join(&(" · " <> &1))}<.wire_word
@@ -2028,9 +2023,9 @@ defmodule LoopyardWeb.MachinesLive do
         here (its page says it): left out on a phone, where the line has room
         for the state and the way only; beside the columns of a wide window
         the line may take two. --%><span
-          :if={@m.attached && machine_kind(@m.facts) != ""}
+          :if={@m.attached && machine_made(@m.facts) != ""}
           class="max-md:hidden"
-        >{" · " <> machine_kind(@m.facts)}</span>
+        >{" · " <> machine_made(@m.facts)}</span>
       </:sub>
       <:aside :if={@software}>
         <span id={"machine-software-" <> @m.machine.id}>
