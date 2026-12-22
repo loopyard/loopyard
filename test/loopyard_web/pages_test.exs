@@ -2122,6 +2122,11 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, form, _html} = live(conn, "/agents/new?machine=#{machine.id}")
     assert has_element?(form, ~s(input[name="agent[machine_id]"][value="#{machine.id}"][checked]))
     assert has_element?(form, ~s(input[name="agent[folder]"][value="~/"][data-take]))
+    # Each choice says, under its name, how it is linked (two of one name
+    # are told apart by it), not its folders.
+    choice = form |> element("#new-machine-#{machine.id}") |> render()
+    assert choice =~ machine.name
+    assert choice =~ ~r/Direct|Through the relay|This machine|Offline/
     note = form |> element("#far-note") |> render()
     assert note =~ "Type its path on #{machine.name}: the project must already be there."
     refute note =~ "copied"
