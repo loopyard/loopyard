@@ -146,7 +146,7 @@ defmodule LoopyardRunner.KeeperTest do
     k =
       start(ctx, "/bin/sh", [
         "-c",
-        "i=0; while [ $i -lt 40 ]; do i=$((i+1)); echo line$i; sleep 0.02; done"
+        "i=0; while [ $i -lt 40 ]; do i=$((i+1)); echo line$i; sleep 0.15; done"
       ])
 
     {conn, _} = attach(k)
