@@ -207,6 +207,8 @@ defmodule LoopyardWeb.VitalsPagesTest do
   test "beside an agent, rows say what it takes and where", %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "crunch"})
     {:ok, view, _html} = live(conn, ~p"/agents/#{agent.id}")
+    # The machine's readings are the column's Machine view.
+    render_click(element(view, "#view-machine"))
     line = find_live_child(view, "agent-vitals-" <> agent.id)
     assert line
     # Not running: the rows are there, with a dash, so nothing comes and goes.
@@ -219,11 +221,14 @@ defmodule LoopyardWeb.VitalsPagesTest do
       fn ->
         html = render(line)
 
-        html =~ ctx.machine.name and html =~ "12%" and html =~ "480 MB" and
+        html =~ "12%" and html =~ "480 MB" and
           html =~ ~s|href="/agents/#{agent.id}/process"|
       end,
       "the agent's rows"
     )
+
+    # Where: the column's head names the machine, above the rows.
+    assert has_element?(view, "#machine-head", ctx.machine.name)
 
     # The machine's disk is beside them, as a share: a full one stops every
     # agent on it.
