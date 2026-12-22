@@ -471,18 +471,6 @@ const tray = {
       if (!kept) await write(s => s.delete(agent))
     } catch (_) {}
   },
-  // The files that can still be read. A file kept across a restart of the
-  // app can have lost what it holds: it drew as a broken picture, never
-  // went up, and was given to the box again at every load.
-  // Read whole: WebKit can give back a file whose first byte reads and
-  // whose rest is gone (an app updated or restarted), or one with nothing
-  // in it at all. Those drew as broken pictures that never went up, held
-  // the message waiting, and came back at every load (2026-12-15).
-  async readable(files) {
-    const ok = await Promise.all(files.map(f =>
-      f.size > 0 ? f.arrayBuffer().then(b => b.byteLength === f.size, () => false) : false))
-    return files.filter((_, i) => ok[i])
-  },
   async get(agent) {
     try {
       const db = await this.open()
@@ -494,6 +482,25 @@ const tray = {
     } catch (_) { return [] }
   }
 }
+
+// Files sorted into those that can still be read and those that cannot. A
+// file kept across a restart of the app can have lost what it holds, and
+// so can one given straight from another app: it drew as a broken picture,
+// never went up (LiveView's reader has no word for a failed read, so the
+// upload waits for good), held the message waiting, and came back at every
+// load (2026-12-15, the Design agent 2026-12-22).
+// Read whole: WebKit can give back a file whose first byte reads and whose
+// rest is gone (an app updated or restarted), or one with nothing in it.
+const canRead = f => f.size > 0
+  ? f.arrayBuffer().then(b => b.byteLength === f.size, () => false)
+  : Promise.resolve(false)
+const sift = async files => {
+  const ok = await Promise.all(files.map(canRead))
+  return [files.filter((_, i) => ok[i]), files.filter((_, i) => !ok[i])]
+}
+// A copy: LiveView skips a file it already took on this input, though the
+// process that took it is gone.
+const copy = f => new File([f], f.name, {type: f.type, lastModified: f.lastModified})
 
 // The message box: grows with its text, sends on Enter where there is a real
 // keyboard, keeps an unsent draft, and never clears text it could not send.
@@ -546,18 +553,49 @@ Hooks.Composer = {
     // reconnect (a restart, a dropped link) lost them. Given again then.
     this.held = []
     const keep = () => tray.put(form.dataset.agent, this.held)
-    this.give = files => {
-      files = [...files]
-      if (!files.length) return
-      this.held.push(...files)
-      keep()
-      try { this.upload("files", files) } catch (e) { console.error(e) }
+    const push = (event, payload) => {
+      try { this.pushEvent(event, payload) } catch (_) {}
     }
+    // A file taken off a message on its way: LiveView, holding the send back
+    // until its files were up, drops the send altogether when the last one
+    // goes. Sent again then, with its stamp (the server sends a stamp once).
+    this.release = () => setTimeout(() => {
+      if (this.gone || !this.sending || form.classList.contains("phx-submit-loading")) return
+      this.retry = this.sending
+      this.sending = null
+      form.requestSubmit()
+    }, 500)
+    // A file that cannot be read is left out, and the box says so in a
+    // line: never a tile that waits for good.
+    this.leftOut = bad => {
+      if (!bad.length || this.gone) return
+      const pictures = bad.filter(f => f.type?.startsWith("image/")).length
+      push("files_left_out", {pictures, files: bad.length - pictures})
+    }
+    this.give = async files => {
+      const [good, bad] = await sift([...files])
+      if (this.gone) return
+      this.leftOut(bad)
+      if (!good.length) return
+      this.held.push(...good)
+      keep()
+      try { this.upload("files", good) } catch (e) { console.error(e) }
+    }
+    // Picked with the +: LiveView has them already. One that cannot be read
+    // is taken back off (its ref is known by the time it has been read).
     form.addEventListener("change", e => {
       const input = e.target
       if (input.type === "file" && input.files?.length) {
-        for (const f of input.files) if (!this.held.includes(f)) this.held.push(f)
+        const picked = [...input.files]
+        for (const f of picked) if (!this.held.includes(f)) this.held.push(f)
         keep()
+        sift(picked).then(([, bad]) => {
+          if (!bad.length || this.gone) return
+          this.held = this.held.filter(f => !bad.includes(f))
+          for (const f of bad) if (f._phxRef != null) push("drop_file", {ref: f._phxRef})
+          keep()
+          this.leftOut(bad)
+        })
       }
     }, true)
     // Quick Look can read the original before its upload finishes. Let the
@@ -582,6 +620,12 @@ Hooks.Composer = {
       const i = by >= 0 ? by : this.held.findIndex(f => f.name === button.dataset.dropName)
       if (i >= 0) this.held.splice(i, 1)
       keep()
+      // The file a message stopped on: taken off, the message goes without it.
+      if (this.stalled) {
+        const stalled = this.stalled
+        stalled.refs = stalled.refs.filter(r => r !== ref)
+        if (!stalled.refs.length) this.resume(true)
+      } else if (this.sending) this.release()
     })
     // The server's page process is new (this page's first, or one after a
     // restart) and holds no files: give it every file held here, or kept
@@ -593,22 +637,26 @@ Hooks.Composer = {
     this.handleEvent("fresh", async ({build}) => {
       const mine = document.querySelector("script[phx-track-static]")?.getAttribute("src")
       if (build && mine && build !== mine) { location.reload(); return }
-      if (!this.held.length) this.held = await tray.readable(await tray.get(form.dataset.agent))
-      for (const f of this.carried || []) if (!this.held.some(h => h.name === f.name && h.size === f.size)) this.held.push(f)
+      let files = this.held.length ? this.held : await tray.get(form.dataset.agent)
+      for (const f of this.carried || []) if (!files.some(h => h.name === f.name && h.size === f.size)) files = [...files, f]
       this.carried = null
-      // Copies: LiveView skips a file it already took on this input, though
-      // the process that took it is gone.
-      this.held = this.held.map(f => new File([f], f.name, {type: f.type, lastModified: f.lastModified}))
+      // Every file is read again, those held here too: one can stop being
+      // readable while the page is open (the app updated under it).
+      const [good, bad] = await sift(files)
+      if (this.gone) return
+      this.held = good.map(copy)
       // Written either way: a tray that held only files that cannot be read is emptied.
       tray.put(form.dataset.agent, this.held)
       if (this.held.length) {
         try { this.upload("files", this.held) } catch (e) { console.error(e) }
       }
+      this.leftOut(bad)
       // A message that was on its way when the page or the link went: sent
       // again with its stamp. If it went, the server says so and that is all.
       let pending = null
       try { pending = JSON.parse(localStorage.getItem("sending:" + form.dataset.agent) || "null") } catch (_) {}
       if (pending?.stamp && !this.sending && !this.retry) this.retry = pending
+      if (this.retry) this.unstall()
       if (this.retry || this.owed) setTimeout(() => {
         if (!this.gone && (this.retry || this.owed)) form.requestSubmit()
       }, 300)
@@ -647,6 +695,81 @@ Hooks.Composer = {
       const card = echoes.get(stamp)
       if (card) card.querySelector("[data-send-state]").textContent = "Waiting for connection"
     }
+    // Its files stopped coming up: the card says so, with the message kept
+    // (here and in `sending:`), to try again or to send without them. The
+    // send itself is still on its way (LiveView holds it back until the
+    // files are up, or the server waits for them): taking the files off
+    // lets it go.
+    const stalledCard = (stamp, stalled) => {
+      const card = echoes.get(stamp)
+      if (!card) return
+      const count = stalled?.refs.length || 0
+      const what = stalled?.pictures ? (count > 1 ? "pictures" : "picture") : (count > 1 ? "files" : "file")
+      card.querySelector("[data-send-state]").hidden = !!stalled
+      card.querySelector("[data-stalled-words]").textContent = "Couldn't send the " + what
+      card.querySelector("[data-send-without]").textContent = count > 1 ? "Send without them" : "Send without it"
+      card.querySelector("[data-send-stalled]").hidden = !stalled
+    }
+    this.unstall = () => {
+      if (this.stalled) stalledCard(this.stalled.stamp, null)
+      this.stalled = null
+    }
+    this.stall = (stamp, refs, pictures) => {
+      if (!this.sending || this.sending.stamp !== stamp || !refs.length) return
+      this.stalled = {stamp, refs, pictures}
+      stalledCard(stamp, this.stalled)
+    }
+    this.handleEvent("send_stalled", ({stamp, refs, pictures}) => this.stall(stamp, refs || [], pictures))
+    // Watched here too: a file whose read never answers, or whose upload
+    // errored, never moves again, and LiveView holds the send back for it
+    // without a word to anyone. Each file's progress is on its tile.
+    const stallMs = Number(form.dataset.uploadStall) || 30000
+    let moved = {at: 0, seen: ""}
+    this.watch = setInterval(() => {
+      if (!this.sending || this.stalled) { moved = {at: 0, seen: ""}; return }
+      const coming = [...form.querySelectorAll("[data-upload-entry]")]
+        .filter(t => !t.hidden && t.offsetParent !== null && Number(t.dataset.progress) < 100)
+      const seen = coming.map(t => t.dataset.ref + ":" + t.dataset.progress).join()
+      const now = Date.now()
+      if (!coming.length || seen !== moved.seen || !moved.at) { moved = {at: now, seen}; return }
+      if (now - moved.at >= stallMs)
+        this.stall(this.sending.stamp, coming.map(t => t.dataset.ref), coming.every(t => t.hasAttribute("data-picture")))
+    }, Math.min(1000, Math.max(100, stallMs / 4)))
+    // Try again: copies of the files that stopped, read first (one that
+    // cannot be read is left out, said in a line), given before the old
+    // ones are taken off so the message waits for them. Without: taken off.
+    this.resume = async without => {
+      const stalled = this.stalled
+      if (!stalled) return
+      this.stalled = null
+      stalledCard(stalled.stamp, null)
+      const stuck = this.held.filter(f => stalled.refs.includes(f._phxRef))
+      this.held = this.held.filter(f => !stuck.includes(f))
+      if (!without) {
+        const [good, bad] = await sift(stuck)
+        if (this.gone) return
+        const copies = good.map(copy)
+        this.held.push(...copies)
+        this.leftOut(bad)
+        if (copies.length) {
+          try { this.upload("files", copies) } catch (e) { console.error(e) }
+          // The server has them once their tiles are drawn.
+          const drawn = () => copies.every(f => f._phxRef != null && form.querySelector(`[data-ref="${CSS.escape(f._phxRef)}"]`))
+          for (let i = 0; i < 50 && !drawn(); i++) await new Promise(r => setTimeout(r, 100))
+        }
+      }
+      keep()
+      for (const ref of stalled.refs) {
+        form.querySelector(`[data-ref="${CSS.escape(ref)}"]`)?.setAttribute("hidden", "")
+        push("drop_file", {ref})
+      }
+      this.release()
+    }
+    this.stalledClick = e => {
+      if (e.target.closest("[data-send-retry]")) this.resume(false)
+      else if (e.target.closest("[data-send-without]")) this.resume(true)
+    }
+    outgoing?.addEventListener("click", this.stalledClick)
     const echo = ({stamp, text}) => {
       const template = outgoing?.querySelector("template")
       if (!template) return
@@ -673,6 +796,7 @@ Hooks.Composer = {
     })
     this.handleEvent("send_empty", () => {
       this.sending = null
+      this.stalled = null
       this.clearEchoes()
       try { localStorage.removeItem("sending:" + form.dataset.agent) } catch (_) {}
     })
@@ -683,6 +807,7 @@ Hooks.Composer = {
     // on its way, or not yet up when it went, stays for the next.
     this.handleEvent("sent", ({files, refs} = {}) => {
       this.sending = null
+      this.stalled = null
       try { localStorage.removeItem("sending:" + form.dataset.agent) } catch (_) {}
       form.querySelector("[data-stamp]").value = ""
       this.commands.updated()
@@ -870,6 +995,8 @@ Hooks.Composer = {
     removeEventListener("touchstart", this.touchStart)
     removeEventListener("touchmove", this.touchMove)
     this.clearEchoes()
+    document.getElementById("outgoing")?.removeEventListener("click", this.stalledClick)
+    clearInterval(this.watch)
     this.boxSized?.disconnect()
     this.dictation?.destroy()
   },
@@ -882,6 +1009,7 @@ Hooks.Composer = {
   // the way back, with its files given again first.
   disconnected() {
     this.commands.close()
+    this.unstall()
     if (this.sending) {
       this.retry = this.sending
       this.waitForConnection(this.retry.stamp)

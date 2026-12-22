@@ -66,6 +66,27 @@ workaround. Each line below was a bug on the phone.
   text as buttons. Give the summary the name and hide only the inner text
   from accessibility.
 
+## Files in the box
+
+- LiveView's chunk reader has no `onerror`: a File WebKit can no longer
+  read (an app updated under it) uploads forever. Every file is read
+  whole (`sift`) before it is given, at `fresh`, and after a pick with
+  the +. One that fails is left out with a line over the box
+  (`files_left_out`).
+- LiveView's client holds a submit back until the form's uploads finish
+  (`scheduleSubmit`), so the server never hears a send waiting on a
+  stuck file. The hook watches each tile's `data-progress` and says so
+  on the card after `data-upload-stall` ms. When the last preflighted
+  upload is cancelled, LiveView drops that held submit silently, so
+  `release()` sends again with the stamp.
+- While a submit is held, LiveView disables the form's buttons and
+  app.css turns their pointer events off. The ✕ is outside the form
+  (`form="unattached"`) and is exempt in app.css. Without that, a
+  stuck file had no way out.
+- Test with `test/composer_files.mjs` (harness_browser). Playwright's
+  WebKit keeps no Blobs in IndexedDB in a private context, so use a
+  persistent profile or the tray stays silently empty.
+
 ## Scrolling (the Scroll hook)
 
 - Earlier messages load by an IntersectionObserver on the scroller
