@@ -58,9 +58,10 @@ defmodule Loopyard.Inference.Catalog do
     end
   end
 
-  defp line(%{line: line}), do: line
+  @doc "What a model is for, as its provider says it: the words after its name."
+  def line(%{line: line}), do: line
 
-  defp line(model) do
+  def line(model) do
     case split(model) do
       [_, line] -> line
       [text] when text != "" -> if text != title(model), do: text

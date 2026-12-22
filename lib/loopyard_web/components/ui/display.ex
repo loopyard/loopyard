@@ -664,6 +664,7 @@ defmodule LoopyardWeb.UI.Display do
     ~H"""
     <.link
       navigate={@to}
+      data-shell="push"
       title={@label}
       class={[
         "focus-ring inline-flex min-h-8 min-w-0 max-w-full items-center gap-near rounded px-near text-meta coarse:min-h-11",

@@ -108,6 +108,9 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, other, _html} = live(ana, "/")
     eventually(fn -> other |> element("#people-here") |> render() =~ "billing" end)
     assert other |> element("#people-here") |> render() =~ "Pat"
+    # Who is named there and what they have open are each a link to its page.
+    assert has_element?(other, ~s|#people-here a[href^="/people/"]|, "Pat")
+    assert has_element?(other, ~s|#people-here a[href="/agents/#{agent.id}"]|, "billing")
     {:ok, _overview, html} = live(ana, "/")
     assert html =~ "people-here"
 
@@ -183,6 +186,8 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, ~s|header a[data-shell-title][href="/agents/#{agent.id}/settings"]|)
     {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
     assert has_element?(settings, "#agent-restart[disabled]")
+    # The machine it runs on, named under its name, is a link to the machine.
+    assert has_element?(settings, ~s|a[href="/machines/#{ctx.machine.id}"][data-shell="push"]|)
     refute has_element?(settings, "#conversation[phx-hook=Scroll]")
     assert has_element?(view, "#conversation[phx-hook=Scroll]")
     assert has_element?(settings, ~s|#agent-controls a[href="/agents/#{agent.id}/process"]|)
@@ -823,6 +828,15 @@ defmodule LoopyardWeb.PagesTest do
 
     {:ok, page, _html} = live(conn, "/agents/#{agent.id}")
 
+    # A dev server is the machine's to serve, not the model's: it is in the
+    # machine view, not the agent's.
+    eventually(
+      fn -> not has_element?(page, "#side-ports") end,
+      "no dev servers in the agent view"
+    )
+
+    render_click(page, "inspect", %{"view" => "machine"})
+
     # One row by its name, opening a menu of its ways in: here, in a
     # browser of the person's own, or a link to copy.
     assert has_element?(
@@ -844,6 +858,15 @@ defmodule LoopyardWeb.PagesTest do
            )
 
     assert has_element?(page, ~s|#side-port-#{listen}-pop [phx-hook="Copy"]|, "Copy link")
+    # Its own page, from its menu; and from its machine's page.
+    assert has_element?(
+             page,
+             ~s|#side-port-#{listen}-pop a[href="/ports/#{listen}"]|,
+             "About this port"
+           )
+
+    {:ok, machine, _html} = live(conn, "/machines/#{ctx.machine.id}")
+    assert has_element?(machine, ~s|#machine-ports a[href="/ports/#{listen}"]|, "Rails app")
     # A list in the column, not a grey box of buttons and sentences.
     refute render(element(page, "#side-ports")) =~ LoopyardWeb.UI.Look.box_class()
 
@@ -1546,31 +1569,47 @@ defmodule LoopyardWeb.PagesTest do
 
     # A browser switches the column's two views from the top right,
     # Keynote's way: the agent, named in its button by its model (the part
-    # that matters most), then its machine. The agent's view holds the model
-    # and effort as one row with a menu, and the process's controls.
+    # that matters most), then its machine. The model view is all about the
+    # model; the process, the group, sharing and archiving are the machine's.
     refute has_element?(view, "#column-settings")
     assert has_element?(view, ~s(#view-inference[data-inspect="inference"][aria-pressed="true"]))
     refute has_element?(view, "#view-agent")
-    assert view |> element("#views") |> render() |> then(&Regex.scan(~r/data-inspect=/, &1)) |> length() == 2
-    assert has_element?(view, "#agent-view #agent-restart")
+
+    assert view
+           |> element("#views")
+           |> render()
+           |> then(&Regex.scan(~r/data-inspect=/, &1))
+           |> length() == 2
+
     assert has_element?(view, "#inference-side [data-runs-on]")
-    # The group is a row with a menu; the name is changed in the head.
-    assert has_element?(view, "#agent-view #agent-group")
-    assert has_element?(view, "#side-group-pop")
-    refute has_element?(view, "#agent-view #setting-account-panel")
-    # The Machine view is headed by the machine and is about it alone: what
-    # the agent has going is in the agent's view.
+    assert has_element?(view, "#agent-view-inference #agent-conversation")
+    # The account's own page, from the menu its line opens.
+    assert has_element?(view, ~s|#inference-side-pop a[href^="/accounts/"][data-shell="push"]|)
+    refute has_element?(view, "#agent-restart")
+    refute has_element?(view, "#agent-group")
+    refute has_element?(view, "#agent-name")
+    refute has_element?(view, "#archive-side")
+    refute has_element?(view, "#agent-view-inference #setting-account-panel")
+    # The Machine view is headed by the machine; the agent's process, its
+    # group (a row with a menu; the name is changed in the head), who may
+    # watch, and archiving it come after the machine's own rows.
     render_click(element(view, "#view-machine"))
     assert has_element?(view, "#machine-head")
-    refute has_element?(view, "#agent-view")
+    assert has_element?(view, "#agent-view-machine #agent-restart")
+    assert has_element?(view, "#agent-view-machine #agent-group")
+    assert has_element?(view, "#side-group-pop")
+    assert has_element?(view, "#agent-view-machine #agent-name", "Watching")
+    assert has_element?(view, "#agent-view-machine #archive-side")
+    refute has_element?(view, "#agent-conversation")
+    refute has_element?(view, "#model-side-pop")
 
     # The app's column is a page whose view is in its address; the old
     # Agent view's address lands on the one that took it in.
     {:ok, side, _html} = live(conn, ~p"/agents/#{agent.id}/side?view=agent")
-    assert has_element?(side, "#agent-view")
+    assert has_element?(side, "#agent-view-inference")
     assert has_element?(side, "#model-side-pop [role=menuitemradio]")
     {:ok, side, _html} = live(conn, ~p"/agents/#{agent.id}/side?view=machine")
-    refute has_element?(side, "#agent-view")
+    assert has_element?(side, "#agent-view-machine")
   end
 
   # Both side columns speak one language, in the app's panes and in a
@@ -2733,12 +2772,21 @@ defmodule LoopyardWeb.PagesTest do
   test "a background command has a page of its own, linked from the agent, that follows it",
        %{conn: conn} = ctx do
     {agent, view, _html} = open_agent(conn, ctx, %{"name" => "builder"})
-    # What is going on is in the agent's own view, under its day.
     say(view, "bg please")
     shows(view, "it runs in the background")
 
-    # The agent's page lists what is going on inside it, each a link.
+    # A background command is a process on the machine, not the model's
+    # work: it is listed in the machine view, not the model's, each a link.
+    eventually(
+      fn -> has_element?(view, ~s(#items a[href*="/tasks/tool_"])) end,
+      "the command in the conversation"
+    )
+
+    refute has_element?(view, "[data-going-group]")
+    render_click(view, "inspect", %{"view" => "machine"})
     eventually(fn -> has_element?(view, "a[data-going]") end, "the list of what is going on")
+    # Under it, whose it is: the agent's own here, not a sub-agent's.
+    assert has_element?(view, "a[data-going]", "By builder")
     [path] = Regex.run(~r"/agents/#{agent.id}/tasks/tool_[A-Za-z0-9_]+", render(view))
 
     {:ok, task, html} = live(conn, path)

@@ -115,7 +115,9 @@ defmodule LoopyardWeb.DeviceLive do
           <div class="min-w-0">
             <p class="truncate text-lead font-semibold">{@shown.name}</p>
             <p :if={@here?} class={["text-meta", tone_class(:good)]}>This device</p>
-            <p :if={@whose && @whose.name} class={["text-meta", quiet_class()]}>{@whose.name}'s</p>
+            <p :if={@whose && @whose.name} class={["text-meta", quiet_class()]}>
+              <.name_link navigate={~p"/people/#{@whose.id}"}>{@whose.name}</.name_link>'s
+            </p>
           </div>
         </div>
 
