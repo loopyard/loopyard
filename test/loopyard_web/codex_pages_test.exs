@@ -1054,6 +1054,123 @@ defmodule LoopyardWeb.CodexPagesTest do
     end
   end
 
+  defp ask_with_files(sender, recipient, text, ref, files) do
+    from = Agents.get(sender)
+
+    attachments =
+      for {name, bytes} <- files, do: %{"name" => name, "data" => Base.encode64(bytes)}
+
+    request = %{
+      "kind" => "message",
+      "recipient" => recipient,
+      "message" => text,
+      "attachments" => attachments
+    }
+
+    Agents.from_runner(from.machine_id, {:propose, Agents.proc_id(from), ref, request})
+    Agents.summary(sender).proposals
+  end
+
+  test "a peer message carries its files to either provider, shown before and after", ctx do
+    codex = live_session(ctx)
+    %{id: claude} = agent(ctx, %{"name" => "Reviewer"})
+    :ok = Agents.send_message(claude, "hello")
+    eventually(fn -> phase(claude) == :ready end)
+
+    png =
+      Base.decode64!(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+      )
+
+    zip = <<80, 75, 3, 4, 0, 255>>
+    files = [{"Screenshot 1.png", png}, {"notes.txt", "steps to see it"}, {"trace.zip", zip}]
+
+    for {sender, recipient} <- [{claude, codex}, {codex, claude}] do
+      ref = Loopyard.new_id()
+      text = "Feedback for you, with the screenshot."
+      {:ok, page, _} = live(ctx.conn, "/agents/#{sender}")
+      {:ok, other, _} = live(ctx.conn, "/agents/#{recipient}")
+
+      assert [%{attachments: attached, generation: gen}] =
+               ask_with_files(sender, recipient, text, ref, files)
+
+      assert [%{name: "Screenshot 1.png", sha: sha, type: "image/png"}, _, _] = attached
+
+      # The person sees the picture and the files' names before deciding.
+      eventually(fn -> has_element?(page, "[data-message-attachments] img") end)
+
+      assert has_element?(
+               page,
+               ~s|[data-message-attachments] img[src^="/agents/#{sender}/artifacts/#{sha}"]|
+             )
+
+      assert has_element?(page, "[data-message-attachments]", "notes.txt")
+      assert has_element?(page, "[data-message-attachments]", "trace.zip")
+      assert get(ctx.conn, "/agents/#{sender}/artifacts/#{sha}").resp_body == png
+
+      :ok = Agents.decide(sender, ref, true, nil, gen)
+
+      card =
+        eventually(fn ->
+          Enum.find(items(recipient, :user), &(&1[:sender] && &1.text == text))
+        end)
+
+      # The recipient has its own copy of the picture, by hash, and the
+      # file it cannot read inline in its own files folder, by name.
+      assert [%{sha: own}] = card.images
+      assert {:ok, _, "image/png"} = Loopyard.Artifacts.find(recipient, own)
+      assert Enum.map(card.files, & &1.name) == ["notes.txt", "trace.zip"]
+
+      eventually(fn ->
+        has_element?(
+          other,
+          ~s|[data-turn-card] img[src^="/agents/#{recipient}/artifacts/#{own}"]|
+        )
+      end)
+
+      assert has_element?(other, "[data-turn-card]", "Agent · " <> Agents.get(sender).name)
+      folder = Loopyard.Uploads.dir(Agents.get(recipient))
+      eventually(fn -> File.read(Path.join(folder, "trace.zip")) == {:ok, zip} end)
+
+      [entry] =
+        for %{"sender" => %{"id" => ^sender}, "peer_text" => ^text} = e <-
+              Loopyard.Agents.Log.read(recipient),
+            do: e
+
+      content = entry["m"]["message"]["content"]
+      assert [%{"type" => "text", "text" => "[Message from Loopyard agent " <> _} | _] = content
+      assert Enum.any?(content, &match?(%{"type" => "image"}, &1))
+      assert Enum.any?(content, &match?(%{"type" => "document", "title" => "notes.txt"}, &1))
+      # The only path it is told is one in its own folder.
+      note = List.last(content)["text"]
+      assert note =~ Path.join(folder, "trace.zip")
+      refute inspect(content) =~ "/agents/#{sender}/"
+      eventually(fn -> phase(recipient) == :ready end)
+    end
+  end
+
+  test "a peer message's files are refused past the limits, or as files nowhere to keep them",
+       ctx do
+    %{id: a} = agent(ctx, %{"name" => "Sender"})
+    %{id: b} = agent(ctx, %{"name" => "Recipient"})
+    :ok = Agents.send_message(a, "hello")
+    eventually(fn -> phase(a) == :ready end)
+    big = :binary.copy(<<0>>, 30_000_001)
+    assert [] == ask_with_files(a, b, "too big", "big", [{"big.bin", big}])
+    many = for i <- 1..11, do: {"n#{i}.txt", "x"}
+    assert [] == ask_with_files(a, b, "too many", "many", many)
+    assert [] == ask_with_files(a, b, "bad name", "name", [{"../x.txt", "x"}])
+    assert [] == ask_with_files(a, b, "empty", "empty", [{"x.txt", ""}])
+
+    # A machine that keeps no files takes pictures and text, not a zip.
+    Machines.learned(ctx.machine.id, &Map.delete(&1, "files"))
+    eventually(fn -> Loopyard.Uploads.dir(Agents.get(b)) == nil end)
+    assert [] == ask_with_files(a, b, "a zip", "zip", [{"x.zip", <<80, 75, 3, 4, 0, 255>>}])
+
+    assert [%{attachments: [%{name: "x.txt"}]}] =
+             ask_with_files(a, b, "text", "text", [{"x.txt", "plain words"}])
+  end
+
   test "a declined or stale recipient, self and a pending question cannot get a peer message",
        ctx do
     %{id: a} = agent(ctx, %{"name" => "Reviewer"})

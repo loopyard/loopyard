@@ -297,7 +297,10 @@ defmodule Loopyard.Agents.Server do
   def handle_call({:receive_message, message, stamp}, _, state) do
     if AgentMessages.accepts?(state, message) do
       extra = %{"stamp" => stamp, "sender" => message.sender, "peer_text" => message.text}
-      deliver(AgentMessages.input(message), [], extra, put_in(state.stamps[stamp], true))
+      # Its files go in as a person's do: pictures and documents in the
+      # message, anything else to this agent's own files folder.
+      files = message[:fitted] || []
+      deliver(AgentMessages.input(message), files, extra, put_in(state.stamps[stamp], true))
     else
       {:reply, {:error, :changed}, state}
     end

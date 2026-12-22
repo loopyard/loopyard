@@ -44,7 +44,7 @@ the same model and effort choices.
 | Background output | Validated task files | Streamed tool output only |
 | Questions | Structured questions | Supported ACP forms |
 | Native messages | Compatible Claude sessions on the same machine | No native recipient addressing registered |
-| Peer messages | Loopyard `send_message`, approved by the person | Same |
+| Peer messages | Loopyard `send_message`, approved by the person; files go as attachments, carried as bytes and delivered like a person's | Same |
 | Permissions | Default, plan, accept edits | Live ACP mode choices |
 | Planning | Permission mode | Collaboration mode when advertised |
 | Speed | Fast with an eligible session and model | Only the tiers offered by the current model |

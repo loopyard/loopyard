@@ -1409,7 +1409,12 @@ defmodule LoopyardWeb.AgentLive do
         <%!-- What Claude waits on the person to allow takes the box's place
         until it is answered: Claude is paused on it, and nothing else here
         moves it on. The draft stays in the box, hidden. --%>
-        <.proposals :if={assigns[:proposals] not in [nil, []]} proposals={@proposals} />
+        <.proposals
+          :if={assigns[:proposals] not in [nil, []]}
+          proposals={@proposals}
+          base={~p"/agents/#{@id}"}
+          pictures={@pictures}
+        />
         <form
           id="composer"
           phx-hook="Composer"
@@ -1710,6 +1715,8 @@ defmodule LoopyardWeb.AgentLive do
   defp proposal_expiry(plan), do: plan
 
   attr :proposals, :list, required: true
+  attr :base, :string, required: true
+  attr :pictures, :string, default: nil
 
   # The message box becomes the decision bar while Claude waits on the
   # person (`Loopyard.Actions`): the same place and shape, in the orange of
@@ -1757,9 +1764,22 @@ defmodule LoopyardWeb.AgentLive do
               class="max-h-56 space-y-near overflow-y-auto overscroll-contain pt-near"
             >
               <p class={["break-words text-meta", quiet_class()]}>{p.recipient}</p>
-              <p class="whitespace-pre-wrap break-words text-body" data-message-preview>
-                {p.preview}
-              </p>
+              <p
+                class="whitespace-pre-wrap break-words text-body"
+                data-message-preview
+                phx-no-format
+              >{p.preview}</p>
+            </div>
+            <%!-- What goes with it, as the recipient will get it: the
+            person approves the files too, not only the words. Outside the
+            words' scroller, so a long message never hides one. --%>
+            <div :if={p[:attachments] not in [nil, []]} data-message-attachments>
+              <.attachments
+                id={"proposal-" <> p.ref <> "-files"}
+                files={p.attachments}
+                base={@base}
+                pictures={@pictures}
+              />
             </div>
             <p :if={p.why} class={["pt-near text-body", quiet_class()]}>{p.why}</p>
           </div>
