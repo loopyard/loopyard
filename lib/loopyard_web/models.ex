@@ -60,8 +60,20 @@ defmodule LoopyardWeb.Models do
   def model_line(models, value) do
     case Enum.find(models, &(&1.value == value)) do
       nil -> nil
-      model -> Loopyard.Inference.Catalog.line(model)
+      model -> Loopyard.Inference.Catalog.line(model) || known_line(model)
     end
+  end
+
+  # A model its provider listed without a word about it: the line our own
+  # list keeps for the same model, by its name ("Opus 5.5").
+  defp known_line(model) do
+    title = Loopyard.Inference.Catalog.title(model)
+
+    Enum.find_value(Loopyard.Inference.Providers.all(), fn provider ->
+      catalog = provider[:catalog]
+      known = if catalog, do: catalog.fallback(), else: []
+      Enum.find_value(known, &(&1[:title] == title && &1[:line]))
+    end)
   end
 
   def model_choices(models, current) do

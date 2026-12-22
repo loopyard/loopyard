@@ -49,6 +49,10 @@ defmodule LoopyardWeb.MenuTest do
              "opus"
            ) == "Most capable, for complex work"
 
-    assert LoopyardWeb.Models.model_line([%{value: "opus", title: "Opus 5.5"}], "opus") == nil
+    # Listed with no word about it: our own line for the same model.
+    assert LoopyardWeb.Models.model_line([%{value: "opus", title: "Opus 5.5"}], "opus") ==
+             "Best for everyday, complex tasks"
+
+    assert LoopyardWeb.Models.model_line([%{value: "x", title: "Alder 2"}], "x") == nil
   end
 end
