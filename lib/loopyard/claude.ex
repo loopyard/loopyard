@@ -21,8 +21,8 @@ defmodule Loopyard.Claude do
   # talking to the sub-agents it started itself: `Loopyard.Claude.Approvals.route/2` tells those apart,
   # and they are answered without the person.
   @base ~w(-p --input-format stream-json --output-format stream-json --verbose
-           --include-partial-messages --forward-subagent-text --permission-prompt-tool stdio
-           --settings {"permissions":{"ask":["SendMessage"]}})
+           --include-partial-messages --forward-subagent-text --permission-prompt-tool stdio)
+  @own_settings %{"permissions" => %{"ask" => ["SendMessage"]}}
 
   # Appended to Claude's own system prompt. The one thing it must know is that
   # nobody is looking at a terminal.
@@ -73,6 +73,7 @@ defmodule Loopyard.Claude do
       cmd: Application.get_env(:loopyard, :claude_cmd, "claude"),
       args:
         @base ++
+          settings() ++
           named(agent) ++
           resume(agent) ++
           model(agent) ++
@@ -87,6 +88,12 @@ defmodule Loopyard.Claude do
   end
 
   defp named(%Agent{} = agent), do: ["--name", session_name(agent)]
+
+  # The settings every Claude Code agent starts with, on every machine
+  # (`Loopyard.AgentSettings`), with Loopyard's own. Given at launch they
+  # sit above the machine's own settings file (Claude Code's "flagSettings").
+  defp settings,
+    do: ["--settings", Jason.encode!(Loopyard.AgentSettings.claude_settings(@own_settings))]
 
   defdelegate session_name(agent), to: Loopyard.Claude.Messaging
   defdelegate addressed(to), to: Loopyard.Claude.Messaging

@@ -48,11 +48,30 @@ defmodule Loopyard.Codex do
         cmd: command,
         args: args ++ flags ++ ["--", @agent],
         cwd: cwd,
-        env: Map.merge(acp["env"] || %{}, %{"LOOPYARD_CODEX_AUTH" => auth_json(credential)})
+        env:
+          (acp["env"] || %{})
+          |> config(Loopyard.AgentSettings.codex_config())
+          |> Map.put("LOOPYARD_CODEX_AUTH", auth_json(credential))
       }
     else
       _ -> nil
     end
+  end
+
+  # The settings every Codex agent starts with (`Loopyard.AgentSettings`),
+  # as the JSON codex-acp merges into the session's config (its
+  # `CODEX_CONFIG`; the runner's bridge adds Loopyard's tools to it). Over
+  # anything the machine's bridge was started with.
+  defp config(env, pass) when map_size(pass) == 0, do: env
+
+  defp config(env, pass) do
+    was =
+      with json when is_binary(json) <- env["CODEX_CONFIG"],
+           {:ok, %{} = map} <- Jason.decode(json),
+           do: map,
+           else: (_ -> %{})
+
+    Map.put(env, "CODEX_CONFIG", Jason.encode!(Map.merge(was, pass)))
   end
 
   @doc """

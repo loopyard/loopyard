@@ -2619,7 +2619,12 @@ picture is the picture's.
   restart or a crash, work that was mid-turn or in the background stays
   stopped until the next message.
 - **Permission mode** is not Loopyard's to set yet. An agent runs with the
-  machine's own Claude settings; where those ask, the request shows as a card.
+  machine's own Claude settings; where those ask, the request shows as a card,
+  unless the shared settings for coding agents (`Loopyard.AgentSettings`, on
+  Machines) answer it: reading and measuring anywhere, and what was always
+  allowed. Their always-ask and refused rules go to Claude Code at launch and
+  win over the machine's file. Per-machine overrides, drift and a live update
+  of a running agent's own rules are not built.
 - **No real phone yet.** Safari and the home-screen app were checked in the
   iOS simulator; a desktop dock app was not opened. Reaching it from a phone is `loopyard server password` once,
   then `loopyard server start --bind` with an address the phone can reach.
