@@ -12,7 +12,10 @@ defmodule LoopyardWeb.AgentVitalsLive do
 
   @impl true
   def mount(_params, %{"id" => id} = session, socket) do
-    if connected?(socket), do: Vitals.subscribe()
+    if connected?(socket) do
+      Vitals.subscribe()
+      Loopyard.WireWatch.subscribe()
+    end
 
     {:ok,
      socket
@@ -44,6 +47,41 @@ defmodule LoopyardWeb.AgentVitalsLive do
       cpu_line: bars(points(history, :cpu), 100),
       memory_line: bars(points(history, :rss_kb), 2_097_152)
     )
+    |> assign(link_words((agent && agent.machine) || socket.assigns.home))
+  end
+
+  # How the machine is linked here: the way (Direct, Relay) and its round
+  # trip now, over a line of it for the half hour; a tone only while it is
+  # unsteady or gone, and the why in its title. The machine Loopyard runs
+  # on is linked to nothing.
+  defp link_words(nil), do: %{link: nil, link_line: nil, link_tone: nil, link_title: nil}
+
+  defp link_words(id) do
+    row = Enum.find(Machines.list(), &(&1.machine.id == id))
+    wire = Loopyard.WireWatch.get(id, :machine)
+
+    cond do
+      row == nil ->
+        link_words(nil)
+
+      row.machine.local ->
+        %{link: "This machine", link_line: nil, link_tone: nil, link_title: nil}
+
+      !row.attached ->
+        %{link: "Offline", link_line: nil, link_tone: :bad, link_title: nil}
+
+      true ->
+        way = if row.via == :relayed, do: "Relay", else: "Direct"
+        rtt = wire && wire.rtt_ms
+        {tone, words} = Loopyard.WireWatch.health(Loopyard.WireWatch.machine(id), false)
+
+        %{
+          link: if(is_number(rtt), do: "#{way} · #{round(rtt)} ms", else: way),
+          link_line: wire && bars(points(wire.history, :rtt), 200),
+          link_tone: tone,
+          link_title: UI.Words.machine_link(row) <> " · " <> words
+        }
+    end
   end
 
   defp points(history, key),
@@ -53,6 +91,10 @@ defmodule LoopyardWeb.AgentVitalsLive do
   @impl true
   def handle_info({:vitals, id}, %{assigns: %{machine: machine}} = socket)
       when machine in [nil, id],
+      do: {:noreply, look(socket)}
+
+  def handle_info({:wire, id}, %{assigns: %{machine: machine, home: home}} = socket)
+      when id in [machine, home],
       do: {:noreply, look(socket)}
 
   def handle_info(_other, socket), do: {:noreply, socket}
@@ -92,6 +134,15 @@ defmodule LoopyardWeb.AgentVitalsLive do
         used={@disk}
         tone={@disk_tone}
         title="The disk of the machine this agent is on"
+      />
+      <.panel_stat
+        :if={@link}
+        id="agent-link"
+        label="Link"
+        figure={@link}
+        bars={@link_line}
+        tone={@link_tone}
+        title={@link_title}
       />
     </.panel_group>
     """

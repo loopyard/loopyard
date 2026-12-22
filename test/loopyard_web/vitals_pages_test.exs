@@ -241,6 +241,12 @@ defmodule LoopyardWeb.VitalsPagesTest do
     assert render(line) =~ "Disk"
     assert render(line) =~ "60% used"
 
+    # And how the machine is linked here: its way, and its round trip
+    # once one is known.
+    link = line |> element("#agent-link") |> render()
+    assert link =~ "Link"
+    assert link =~ ~r/Direct|Relay|This machine/
+
     # Its process ends: the rows stay, their figures a dash.
     report(ctx, agent, %{"exited" => true})
     eventually(fn -> render(line) =~ "—" end, "the figures going to a dash")

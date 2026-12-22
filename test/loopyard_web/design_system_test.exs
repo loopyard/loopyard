@@ -71,8 +71,9 @@ defmodule LoopyardWeb.DesignSystemTest do
     import Phoenix.LiveViewTest
 
     options =
-      for i <- 1..5 do
-        %{value: "engine-#{i}", title: "Custom model #{i}", limit: if(i == 4, do: "At limit")}
+      # Five of their own names: versions of one would show only its newest.
+      for {name, i} <- Enum.with_index(~w(Alder Birch Cedar Dogwood Elm), 1) do
+        %{value: "engine-#{i}", title: name, limit: if(i == 4, do: "At limit")}
       end
 
     render = fn name ->
@@ -99,8 +100,8 @@ defmodule LoopyardWeb.DesignSystemTest do
 
     assert LazyHTML.attribute(LazyHTML.query(form, "input[checked]"), "value") == ["engine-3"]
     assert LazyHTML.attribute(LazyHTML.query(form, "input[disabled]"), "value") == ["engine-4"]
-    assert LazyHTML.text(LazyHTML.query(menu, "[aria-checked=true]")) =~ "Custom model 3"
-    assert LazyHTML.text(LazyHTML.query(menu, "button[disabled]")) =~ "Custom model 4"
+    assert LazyHTML.text(LazyHTML.query(menu, "[aria-checked=true]")) =~ "Cedar"
+    assert LazyHTML.text(LazyHTML.query(menu, "button[disabled]")) =~ "Dogwood"
   end
 
   test "sidebar rows retain a compact two-line tap target" do

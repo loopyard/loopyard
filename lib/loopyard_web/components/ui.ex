@@ -393,6 +393,10 @@ defmodule LoopyardWeb.UI do
   attr :type, :string, default: "button"
   attr :class, :string, default: nil
 
+  attr :small, :boolean,
+    default: false,
+    doc: "among a column's rows: their text's size, still a finger's height on a touch screen"
+
   attr :rest, :global,
     include:
       ~w(id disabled name value form data-earlier data-later data-url phx-hook phx-click phx-value-id phx-value-n phx-value-to phx-value-mode phx-value-answer phx-value-name data-confirm popovertarget popovertargetaction)
@@ -404,7 +408,7 @@ defmodule LoopyardWeb.UI do
     ~H"""
     <button
       type={@type}
-      class={[button_class(@kind), @class]}
+      class={[button_class(@kind), @small && small_button_class(), @class]}
       {@rest}
     >
       {render_slot(@inner_block)}
@@ -434,6 +438,9 @@ defmodule LoopyardWeb.UI do
         "bg-brand-rose/10 text-brand-rose hover:bg-brand-rose/15 dark:text-brand-rose-bright"
     ]
   end
+
+  @doc "A button set among a column's rows: their meta text, a little less room."
+  def small_button_class, do: "!px-near !text-meta pointer-fine:!min-h-8"
 
   slot :inner_block, required: true
 

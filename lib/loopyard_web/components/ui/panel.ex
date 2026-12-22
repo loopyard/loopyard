@@ -543,11 +543,15 @@ defmodule LoopyardWeb.UI.Panel do
   """
   def column_head(assigns) do
     ~H"""
-    <div class={["flex items-center gap-mid px-mid py-near", @class]}>
-      <div :if={@mark != []} class="flex flex-none items-center">{render_slot(@mark)}</div>
+    <%!-- The left column's row, a size up: the name and its line set close
+    as one block, the mark centred on both. --%>
+    <div class={["flex items-center gap-near px-mid py-near", @class]}>
+      <div :if={@mark != []} class="flex size-10 flex-none items-center justify-center">
+        {render_slot(@mark)}
+      </div>
       <div class="min-w-0 flex-1">
-        <div class="truncate text-title font-semibold leading-tight">{render_slot(@inner_block)}</div>
-        <div :if={@sub != []} class="truncate pt-minor text-meta leading-5">{render_slot(@sub)}</div>
+        <div class="truncate text-lead font-semibold leading-snug">{render_slot(@inner_block)}</div>
+        <div :if={@sub != []} class="truncate text-meta leading-4">{render_slot(@sub)}</div>
       </div>
       {render_slot(@action)}
     </div>
