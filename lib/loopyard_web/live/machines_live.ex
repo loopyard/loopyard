@@ -2218,9 +2218,12 @@ defmodule LoopyardWeb.MachinesLive do
     assigns = assign(assigns, states: states, n: length(assigns.use.agents))
 
     ~H"""
-    <.listing_row id={"machine-" <> @m.machine.id} wrap>
+    <.listing_row id={"machine-" <> @m.machine.id} wrap big_mark>
       <:mark>
-        <.line_icon name={:laptop} class={["size-9 flex-none", quiet_class()]} weight="1.25" />
+        <LoopyardWeb.UI.Home.machine_chip
+          chip={LoopyardWeb.UI.Home.machine_chip_of(@m)}
+          size={:small}
+        />
       </:mark>
       <:title>
         <.listing_link navigate={~p"/machines/#{@m.machine.id}"}>

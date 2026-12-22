@@ -2426,13 +2426,20 @@ defmodule LoopyardWeb.AgentLive do
         :if={@at != "panel" and @view in ~w(both inference)}
         id={"inference-" <> @at}
         label="Inference"
-        identity={@account && moving_words(@account, @accounts, @status[:moving])}
-        navigate={@account && ~p"/agents/#{@id}/account"}
-        shell="sheet"
-        title="Every account, and moving this agent"
         class="pt-apart"
       >
-        <:popover :if={@account}>
+        <%!-- The account it draws on, a row like Model and Effort: its menu
+        moves the agent to another, and leads to the account's own page. --%>
+        <.panel_fact
+          :if={@account}
+          id={"inference-" <> @at <> "-account"}
+          label="Account"
+          popover={"inference-" <> @at <> "-pop"}
+          title="Every account, and moving this agent"
+        >
+          {moving_words(@account, @accounts, @status[:moving])}
+        </.panel_fact>
+        <.panel_popover :if={@account} id={"inference-" <> @at <> "-pop"} role="menu">
           <.account_choices
             label="Move this agent to"
             rows={@choices}
@@ -2444,7 +2451,7 @@ defmodule LoopyardWeb.AgentLive do
           <%!-- The account's own page: its limits and every agent on it. --%>
           <.menu_group>
             <.menu_item
-              id={"inference-" <> @at <> "-account"}
+              id={"inference-" <> @at <> "-account-page"}
               href={~p"/accounts/#{@account.id}"}
               data-phx-link="redirect"
               data-phx-link-state="push"
@@ -2454,7 +2461,7 @@ defmodule LoopyardWeb.AgentLive do
               About {@account.name}
             </.menu_item>
           </.menu_group>
-        </:popover>
+        </.panel_popover>
         <%!-- The model it thinks with, and how hard: two rows, each its own
         plain menu, so one is changed without the other in the way. --%>
         <.panel_fact

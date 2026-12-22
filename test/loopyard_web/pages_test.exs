@@ -3093,15 +3093,14 @@ defmodule LoopyardWeb.PagesTest do
              ~s|#account-agent-#{agent.id} a[href="/machines/#{ctx.machine.id}"]|
            )
 
-    # Beside the agent: the account it is on, one thing to tap that opens
-    # every account as a sheet, where the agent is moved. No list of what it
-    # runs as.
+    # Beside the agent: under Inference, the account it is on, a row like
+    # Model and Effort whose menu moves it to another account.
     {:ok, beside, html} = live(conn, "/agents/#{agent.id}")
     # Inference is the column's first view: the model matters most.
 
     assert has_element?(
              beside,
-             ~s|#inference-side button[data-panel-head][popovertarget]:not([data-shell])|
+             ~s|#inference-side button#inference-side-account[popovertarget="inference-side-pop"]|
            )
 
     # Model and effort are two rows, each with a plain menu of its own,
