@@ -38,6 +38,57 @@ native); in a browser the frame draws them itself, phone to desktop.
 
 What was merged, and why, is in `plans/ui-reconciliation.md`.
 
+### Side columns: one language left and right
+
+The agents column (left) and the details column (right) are the same kind
+of thing and are built from the same parts, in the app's panes and in a
+browser, phone to desktop. The left is the reference. Anything new in
+either column takes its parts from `LoopyardWeb.UI.Panel`, `Look` and `Graph`:
+
+- **Head:** `column_head` with a `:mark` (the agent's `Rail.agent_mark`, or a
+  `line_icon` for a machine), the title in `text-title`, and one `:sub` line in
+  `text-meta`. Each view has its own head: the agent on Inference and Agent,
+  and the machine (a link to its page) on Machine.
+- **Under the head:** what it costs over a day, as `Graph.spark` in the left
+  column's look (vivid and live while working, otherwise still), then one meta line.
+- **Groups:** `panel_group`, whose heading is the label voice
+  (`text-meta font-semibold` quiet), separated by `pt-major`. Rows inside sit tight.
+- **Rows:** `panel_fact` / `panel_stat`, with the label left and the value
+  right. Something that changes is a row that opens a `panel_popover` menu of
+  `menu_choice` (`popover=`) or goes somewhere (`navigate=`). Never a native
+  `<select>`, and never an input sitting in a row (a name changes in place in
+  the head, via `edit_in_place`).
+- **Lists of things** (background commands, sub-agents, dev servers):
+  `panel_item` rows inside a `panel_group`. Each row has a small sign of its
+  kind, the name in body ink, an optional quiet `detail`, and the sign of
+  what a press does (`:page` ›, `:window` ↗, or a `popover` ⌄). A thing's
+  actions (open, open in browser, copy link) live in its `panel_popover`
+  menu as `menu_item` rows, never as buttons and sentences under the row.
+  Use one row height and one inset, with nothing between rows. Groups sit
+  side by side as siblings: a wrapper div makes a group `first:` and takes
+  away its `pt-major`.
+- **Lists picked from** (models, efforts): `panel_choice`, a line-tall
+  `list_row_class(on, :line)` row with a size-4 sign and a check circle when
+  on. The left column's agent rows use the same `list_row_class`.
+- **Colour only for the exceptional.** The pressed view button is a faint
+  capsule, not the brand colour. There are no grey boxes (`box_class`) in a
+  column and no headings above `text-title`.
+- **Views are switched from the bar** (`view_buttons` in a browser,
+  `data-shell-item="inspector"` natively). The order is Inference (the model's
+  name), Machine (laptop), then Agent (ⓘ, `:info` / `info.circle`). Pressing the
+  active one hides the column.
+
+**Look at a busy agent, not an empty one.** Lists only show up when there is
+something to list, so a quiet demo agent hides them. Before calling a column
+change done, screenshot it on the demo (:4143) with an agent that is working
+and has a sub-agent (pg-upgrade: send it a message) and one that serves a dev
+server (api-docs). Open each menu too. The owner's screenshots of the live
+column caught a grey box and a cramped head that the quiet agent never showed
+(Dec 2026).
+
+A rendered check of every view lives in pages_test ("every view of the right
+column is built from the shared side parts"). Extend it when you add a rule.
+
 ---
 
 ## 1. The type scale — six sizes, and only six

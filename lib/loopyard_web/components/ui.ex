@@ -103,20 +103,16 @@ defmodule LoopyardWeb.UI do
   about the certificate, and when the port is open to anyone.
   """
   def browser_actions(assigns) do
-    {shared, _} = Loopyard.Ports.shared(assigns.host, assigns.listen) || {nil, nil}
-    {_, cert} = Loopyard.Ports.browser(assigns.host, assigns.listen) || {nil, nil}
-
-    link = fn ->
-      Loopyard.Ports.browser_link(assigns.host, assigns.listen, assigns.person, assigns.tick)
-    end
-
     assigns =
-      assign(assigns,
-        open: link.(),
-        # Each ticket is good once: the copy has its own, so opening one
-        # leaves the other good.
-        copy: if(assigns.public_until, do: shared, else: link.()),
-        cert: cert
+      assign(
+        assigns,
+        browser_links(
+          assigns.host,
+          assigns.listen,
+          assigns.person,
+          assigns.tick,
+          assigns.public_until
+        )
       )
 
     ~H"""
@@ -156,6 +152,22 @@ defmodule LoopyardWeb.UI do
     </div>
     """
   end
+
+  @doc """
+  A port's links for a browser of the person's own: `open` (a ticket link
+  to hand to the system's browser), `copy` (one of its own, or the plain
+  address while it is open to anyone) and `cert` (`:own_key` when that
+  browser will warn). Each ticket is good once, so the two differ.
+  """
+  def browser_links(host, listen, person, tick, public_until) do
+    {shared, _} = Loopyard.Ports.shared(host, listen) || {nil, nil}
+    {_, cert} = Loopyard.Ports.browser(host, listen) || {nil, nil}
+    link = fn -> Loopyard.Ports.browser_link(host, listen, person, tick) end
+    %{open: link.(), copy: if(public_until, do: shared, else: link.()), cert: cert}
+  end
+
+  @doc "How long a port open to anyone stays open: \"a day\", \"3 hours\"."
+  def public_left(until), do: ends_in(until)
 
   # How long something that lasts a day has left: "a day" until it is
   # plainly less, then hours and minutes.
