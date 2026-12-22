@@ -5,6 +5,13 @@ defmodule Loopyard.Terminals.Session do
   takes what the shell writes and hands it here, held until the viewer
   has room; a writer types what the viewer sends, in order, so a shell
   that is not reading makes only the writer wait.
+
+  The machine's keeper holds the shell through a dropped link or a
+  runner switch (`LoopyardRunner.Shell`). So the link dropping does not
+  end the terminal: it waits up to a minute (`@back_ms`) for the machine,
+  then opens the same shell again from the bytes it has had (`from:`),
+  so nothing is lost or shown twice. What is typed meanwhile waits here
+  (at most `@typed_max` bytes; more is not taken).
   """
   use GenServer, restart: :temporary
   require Logger
@@ -18,6 +25,12 @@ defmodule Loopyard.Terminals.Session do
   @away_ms Application.compile_env(:loopyard, :terminal_away_ms, 30_000)
   # How long the machine has to start the shell.
   @open_ms 15_000
+  # How long a dropped link has to come back before the terminal ends,
+  # and how often it is tried meanwhile.
+  @back_ms Application.compile_env(:loopyard, :terminal_back_ms, 60_000)
+  @retry_ms 2_000
+  # What may be typed while the link is down.
+  @typed_max 65_536
 
   def start_link(args), do: GenServer.start_link(__MODULE__, args)
 
@@ -47,7 +60,14 @@ defmodule Loopyard.Terminals.Session do
       unshown: 0,
       held: nil,
       away: nil,
-      opened_at: nil
+      opened_at: nil,
+      # Bytes had from the shell, all streams together: where it is
+      # taken up again.
+      got: 0,
+      # While the link is down: the deadline, and what was typed.
+      dropped: nil,
+      typed: [],
+      typed_size: 0
     }
 
     {:ok, state, {:continue, :open}}
@@ -61,11 +81,8 @@ defmodule Loopyard.Terminals.Session do
     with {:viewer, {:person, _, device}} <- {:viewer, state.viewer},
          do: Phoenix.PubSub.subscribe(Loopyard.PubSub, People.socket_id(device))
 
-    case connect(state) do
+    case connect(state, state.size) do
       {:ok, peer, stream} ->
-        session = self()
-        reader = spawn_link(fn -> read(stream, session) end)
-        writer = spawn_link(fn -> write(stream) end)
         send(state.viewer_pid, {:terminal, state.id, :opened})
 
         Logger.info(
@@ -73,15 +90,7 @@ defmodule Loopyard.Terminals.Session do
             "by #{Terminals.who_words(state.viewer)}"
         )
 
-        {:noreply,
-         %{
-           state
-           | peer: peer,
-             stream: stream,
-             reader: reader,
-             writer: writer,
-             opened_at: System.monotonic_time(:millisecond)
-         }}
+        {:noreply, carry(%{state | opened_at: System.monotonic_time(:millisecond)}, peer, stream)}
 
       {:error, reason} ->
         Logger.info(
@@ -94,9 +103,17 @@ defmodule Loopyard.Terminals.Session do
     end
   end
 
-  # The machine's own link, and a shell on it.
-  defp connect(state) do
-    open = {:service, "shell", state.id, state.size}
+  defp carry(state, peer, stream) do
+    session = self()
+    reader = spawn_link(fn -> read(stream, session) end)
+    writer = spawn_link(fn -> write(stream, session) end)
+    %{state | peer: peer, stream: stream, reader: reader, writer: writer}
+  end
+
+  # The machine's own link, and a shell on it: a new one, or with
+  # `from:` the one it holds, taken up from that byte.
+  defp connect(state, params) do
+    open = {:service, "shell", state.id, params}
 
     with peer when is_pid(peer) <-
            Loopyard.RunnerLink.peer(Machines.runner(state.machine)) || {:error, :offline} do
@@ -107,6 +124,7 @@ defmodule Loopyard.Terminals.Session do
         {:error, {:refused, :refused}} -> {:error, :refused_here}
         {:error, {:refused, :unsupported}} -> {:error, :unsupported}
         {:error, {:refused, :busy}} -> {:error, :busy}
+        {:error, {:refused, :ended}} -> {:error, :ended}
         {:error, :busy} -> {:error, :busy}
         {:error, :timeout} -> {:error, :timeout}
         {:error, _} -> {:error, :failed}
@@ -126,30 +144,48 @@ defmodule Loopyard.Terminals.Session do
       :eof ->
         GenServer.cast(session, {:exited, nil})
 
+      {:error, :disconnected} ->
+        GenServer.cast(session, {:dropped, self()})
+
       {:error, _} ->
         GenServer.cast(session, {:ended, :link})
     end
   end
 
-  defp write(stream) do
+  defp write(stream, session) do
     receive do
       {:in, bytes} ->
         case Stream.send(stream, bytes, :infinity) do
-          :ok -> write(stream)
-          {:error, _} -> :ok
+          :ok ->
+            write(stream, session)
+
+          {:error, :disconnected} ->
+            GenServer.cast(session, {:dropped, self()})
+            # Waits to be let go of, so its exit is not taken for the end.
+            Process.sleep(:infinity)
+
+          {:error, _} ->
+            :ok
         end
     end
   end
 
   @impl true
-  def handle_call({:out, bytes}, from, state) do
+  def handle_call({:out, bytes}, {pid, _} = from, %{reader: pid} = state) do
+    state = %{state | got: state.got + byte_size(bytes)}
+
     if state.away == nil and state.unshown < @window do
       send(state.viewer_pid, {:terminal, state.id, {:out, bytes}})
       {:reply, :ok, %{state | unshown: state.unshown + byte_size(bytes)}}
     else
-      {:noreply, %{state | held: {from, bytes}}}
+      # Behind what a reader let go of was holding, if any.
+      before = if state.held, do: elem(state.held, 1), else: ""
+      {:noreply, %{state | held: {from, before <> bytes}}}
     end
   end
+
+  # From a stream already let go of: had again from `got`.
+  def handle_call({:out, _bytes}, _from, state), do: {:reply, :ok, state}
 
   def handle_call({:attach, viewer, pid}, _from, %{viewer: viewer} = state)
       when state.away != nil do
@@ -174,23 +210,44 @@ defmodule Loopyard.Terminals.Session do
        id: state.id,
        machine: state.machine,
        viewer: state.viewer,
-       open: state.stream != nil,
+       open: state.stream != nil and state.dropped == nil,
        away: state.away != nil
      }, state}
   end
 
   @impl true
-  def handle_cast({:in, pid, bytes}, %{viewer_pid: pid, writer: writer} = state)
+  def handle_cast({:in, pid, bytes}, %{viewer_pid: pid, dropped: nil, writer: writer} = state)
       when is_pid(writer) do
     send(writer, {:in, bytes})
     {:noreply, state}
   end
 
-  def handle_cast({:resize, pid, rows, cols}, %{viewer_pid: pid, peer: peer} = state)
+  def handle_cast({:in, pid, bytes}, %{viewer_pid: pid} = state) when state.dropped != nil do
+    if state.typed_size + byte_size(bytes) <= @typed_max,
+      do:
+        {:noreply,
+         %{state | typed: [state.typed, bytes], typed_size: state.typed_size + byte_size(bytes)}},
+      else: {:noreply, state}
+  end
+
+  def handle_cast(
+        {:resize, pid, rows, cols},
+        %{viewer_pid: pid, dropped: nil, peer: peer} = state
+      )
       when is_pid(peer) do
     _ = Tether.cast(peer, {:resize, state.id, rows, cols})
     {:noreply, %{state | size: %{rows: rows, cols: cols}}}
   end
+
+  # Said with the size when the shell is opened again.
+  def handle_cast({:resize, pid, rows, cols}, %{viewer_pid: pid} = state)
+      when state.dropped != nil,
+      do: {:noreply, %{state | size: %{rows: rows, cols: cols}}}
+
+  def handle_cast({:dropped, pid}, state) when pid in [state.reader, state.writer],
+    do: {:noreply, drop(state)}
+
+  def handle_cast({:dropped, _pid}, state), do: {:noreply, state}
 
   def handle_cast({:taken, pid, n}, %{viewer_pid: pid} = state),
     do: {:noreply, release(%{state | unshown: max(state.unshown - n, 0)})}
@@ -201,6 +258,9 @@ defmodule Loopyard.Terminals.Session do
     send(state.viewer_pid, {:terminal, state.id, {:exited, status}})
     finish(state, {:exited, status}, false)
   end
+
+  def handle_cast({:ended, :link}, %{dropped: dropped} = state) when dropped != nil,
+    do: {:noreply, state}
 
   def handle_cast({:ended, reason}, state), do: finish(state, reason)
   def handle_cast(_other, state), do: {:noreply, state}
@@ -213,22 +273,104 @@ defmodule Loopyard.Terminals.Session do
   def handle_info(:away, %{away: timer} = state) when timer != nil, do: finish(state, :away)
 
   # The gate, asked again whenever a person, a device or a machine changes.
-  def handle_info({:machines, _}, state), do: recheck(state)
+  def handle_info({:machines, _}, %{dropped: nil} = state), do: recheck(state)
+  def handle_info({:machines, _}, state), do: reopen(state, false)
+
+  def handle_info(:retry, %{dropped: dropped} = state) when dropped != nil,
+    do: reopen(state, true)
+
   def handle_info({:people, _}, state), do: recheck(state)
 
   def handle_info(%Phoenix.Socket.Broadcast{event: "disconnect"}, state),
     do: finish(state, :signed_out)
 
-  def handle_info({:EXIT, pid, _reason}, state) when pid in [state.reader, state.writer],
-    do: finish(state, :link)
+  def handle_info({:EXIT, pid, _reason}, state)
+      when is_pid(pid) and pid in [state.reader, state.writer],
+      do: finish(state, :link)
 
   def handle_info(_other, state), do: {:noreply, state}
 
   defp recheck(state) do
     case Terminals.gate(state.machine, state.viewer) do
       :ok -> {:noreply, state}
+      # The keeper holds the shell; the link may well be back.
+      {:error, :offline} -> {:noreply, drop(state)}
       {:error, :unknown_machine} -> finish(state, :removed)
       {:error, reason} -> finish(state, reason)
+    end
+  end
+
+  # The link dropped (a switch, a restart, the network): this stream is
+  # over, the shell is not. Its reader and writer are let go of quietly.
+  defp drop(%{dropped: nil} = state) do
+    for pid <- [state.reader, state.writer], is_pid(pid) do
+      Process.unlink(pid)
+      Process.exit(pid, :kill)
+    end
+
+    Logger.info(
+      "terminal #{state.id}: the link to #{Terminals.machine_words(state.machine)} dropped; " <>
+        "waiting for it"
+    )
+
+    Process.send_after(self(), :retry, @retry_ms)
+
+    %{
+      state
+      | held: state.held && {nil, elem(state.held, 1)},
+        reader: nil,
+        writer: nil,
+        stream: nil,
+        peer: nil,
+        dropped: System.monotonic_time(:millisecond) + @back_ms
+    }
+  end
+
+  defp drop(state), do: state
+
+  # The same shell again, from the bytes had; tried whenever a machine
+  # changes and every `@retry_ms`, until `@back_ms` is over.
+  defp reopen(state, timer?) do
+    case Terminals.gate(state.machine, state.viewer) do
+      ok_or_offline when ok_or_offline in [:ok, {:error, :offline}] ->
+        size = %{rows: state.size.rows, cols: state.size.cols, from: state.got}
+
+        case ok_or_offline == :ok && connect(state, size) do
+          {:ok, peer, stream} ->
+            Logger.info(
+              "terminal #{state.id} taken up again on " <>
+                "#{Terminals.machine_words(state.machine)} from byte #{state.got}"
+            )
+
+            state = carry(%{state | dropped: nil}, peer, stream)
+
+            if state.typed_size > 0,
+              do: send(state.writer, {:in, IO.iodata_to_binary(state.typed)})
+
+            {:noreply, %{state | typed: [], typed_size: 0}}
+
+          {:error, why} when why in [:ended, :needs_update] ->
+            finish(state, :link)
+
+          _not_yet ->
+            cond do
+              System.monotonic_time(:millisecond) >= state.dropped ->
+                finish(state, :link)
+
+              timer? ->
+                Process.send_after(self(), :retry, @retry_ms)
+                {:noreply, state}
+
+              true ->
+                {:noreply, state}
+            end
+        end
+
+      {:error, :unknown_machine} ->
+        finish(state, :removed)
+
+      {:error, reason} ->
+        finish(state, reason)
     end
   end
 
@@ -236,7 +378,7 @@ defmodule Loopyard.Terminals.Session do
   defp release(%{held: {from, bytes}} = state)
        when state.away == nil and state.unshown < @window do
     send(state.viewer_pid, {:terminal, state.id, {:out, bytes}})
-    GenServer.reply(from, :ok)
+    if from, do: GenServer.reply(from, :ok)
     %{state | held: nil, unshown: state.unshown + byte_size(bytes)}
   end
 
@@ -251,9 +393,9 @@ defmodule Loopyard.Terminals.Session do
 
   @impl true
   def terminate(reason, state) do
-    if state.stream do
-      Stream.reset(state.stream, :closed)
+    if state.stream, do: Stream.reset(state.stream, :closed)
 
+    if state.opened_at do
       why =
         case reason do
           {:shutdown, {:exited, status}} -> "the shell exited (#{inspect(status)})"

@@ -364,6 +364,42 @@ defmodule Loopyard.AgentsTest do
     assert Agents.get(agent.id).incarnation == 1
   end
 
+  test "the runner restarting mid-turn leaves Claude running: the turn completes, once", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "later please")
+    eventually(fn -> phase(agent.id) == :working end, "the turn starting")
+
+    mine = fn ->
+      Enum.filter(LoopyardRunner.Procs.rows(), &String.starts_with?(elem(&1, 0), agent.id))
+    end
+
+    [{proc, _seq, os_pid}] = mine.()
+    assert LoopyardRunner.Proc.kept?(proc)
+
+    # What a runner switch does: the link goes, the runner's process goes
+    # (its keeper stays), and a new runner takes it back.
+    stop_supervised!(LoopyardRunner.Link)
+    [{pid, _}] = Registry.lookup(LoopyardRunner.Registry, proc)
+    :ok = DynamicSupervisor.terminate_child(LoopyardRunner.ProcSupervisor, pid)
+    assert mine.() == []
+    # The answer is printed now, with no runner holding the process.
+    Process.sleep(1_300)
+    {:ok, dir} = LoopyardRunner.Keeper.dir(LoopyardRunner.state_dir())
+    {:ok, _} = LoopyardRunner.Proc.adopt(LoopyardRunner.Keeper.socket(dir, proc))
+    start_supervised!({LoopyardRunner.Link, ctx.link})
+
+    eventually(fn -> answers(agent.id, "later:") != [] end, "the answer after the switch")
+    ready(agent.id)
+    assert [_once] = answers(agent.id, "later:")
+    assert [{^proc, _, ^os_pid}] = mine.()
+
+    # The same process goes on: no new incarnation, nothing said to have ended.
+    :ok = Agents.send_message(agent.id, "next")
+    eventually(fn -> answers(agent.id, "turn 2") != [] end, "the same process answering")
+    assert Agents.get(agent.id).incarnation == 1
+    refute Enum.any?(items(agent.id, :note), &(&1.text =~ ~r/ended|exited|stopped/i))
+  end
+
   test "a message sent again with its stamp goes once, also after the server restarts", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "only once", [], "Pat", "stamp-1")

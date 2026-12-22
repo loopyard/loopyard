@@ -89,6 +89,34 @@ defmodule Loopyard.TerminalsTest do
     eventually(fn -> Terminals.count(ctx.machine.id) == 0 end)
   end
 
+  test "the link dropping (a runner switch) leaves the shell: it is taken up again, nothing lost or twice",
+       ctx do
+    {viewer, _, _} = owner_viewer()
+    {:ok, id} = Terminals.open(ctx.machine.id, viewer, @size)
+    pid = shell_pid(id)
+
+    type(id, "for i in $(seq 1 40); do echo N$i; sleep 0.05; done; echo DONE-$((40+2))")
+    before = until(id, ~r/N3\r?\n/)
+
+    stop_supervised!(LoopyardRunner.Link)
+    eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
+    # Typed while the link is down: kept, and typed once it is back.
+    type(id, "echo AFTER-$((5+5))")
+    Process.sleep(2_500)
+    start_supervised!({LoopyardRunner.Link, ctx.link})
+
+    out = before <> until(id, ~r/AFTER-10/)
+    assert out =~ "DONE-42"
+    # Every line once, in order: nothing lost or shown twice across the drop.
+    numbers = Regex.scan(~r/^N(\d+)\r?$/m, out, capture: :all_but_first) |> List.flatten()
+    assert numbers == Enum.map(1..40, &Integer.to_string/1)
+    assert shell_pid(id) == pid
+
+    Terminals.close(id)
+    eventually(fn -> Terminals.count(ctx.machine.id) == 0 end)
+    eventually(fn -> not alive?(pid) end, "the shell ending with its terminal")
+  end
+
   test "a member, an unknown machine, a signed-out device and the switch off are refused", ctx do
     assert {:error, :not_owner} = Terminals.open(ctx.machine.id, member_viewer(), @size)
 
