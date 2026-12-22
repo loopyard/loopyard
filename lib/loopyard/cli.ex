@@ -122,6 +122,8 @@ defmodule Loopyard.CLI do
                       the other flags; running the command again without it
                       is the only way to change it.
       --no-screen     the same for sharing this machine's screen
+      --no-awake      let this machine sleep as its system says, rather than
+                      keeping it awake while the runner runs (the default)
   """
 
   @server_flags [

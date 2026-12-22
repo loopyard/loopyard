@@ -71,6 +71,7 @@ defmodule LoopyardRunner.Program do
     # Nothing of it is left running: the processes its keepers hold
     # past it end too (`LoopyardRunner.Keeper`).
     LoopyardRunner.Procs.end_all()
+    LoopyardRunner.Awake.let_go()
     if launchd?, do: Login.uninstall(:runner)
     System.halt(status)
   end

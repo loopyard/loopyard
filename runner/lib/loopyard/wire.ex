@@ -58,6 +58,11 @@ defmodule Loopyard.Wire do
       off on this machine's page: the runner enables or disables its
       launchd agent (`LoopyardRunner.Login`), keeps running either way,
       and answers with `login`
+    * `{:set_awake, on}` — whether this machine is kept awake while its
+      runner runs (`LoopyardRunner.Awake`): said as a runner that offers
+      it (its "awake" service) attaches, and again when an owner turns it
+      on (`true`) or off on its page. Unanswered: the "services" fact
+      already says whether it can
     * `{:run_build, build, sha, size, how}` — this server runs `build`,
       another than the one the runner said in its hello ("build"): its
       program for that machine ("program") is `size` bytes with this
@@ -183,7 +188,10 @@ defmodule Loopyard.Wire do
   it is told nothing, and is let go as before), and `set_login` and
   `login`: a runner from before them says no "login" fact, and the server
   sends it no `set_login` (its page says the setting comes with an update);
-  an older server never sends one, so a newer runner never answers. A runner that keeps files
+  an older server never sends one, so a newer runner never answers.
+  `set_awake` the same way: a runner from before it says no "awake"
+  service and is sent none; an older server sends none, and a newer runner
+  keeps its machine awake, as by default. A runner that keeps files
   says where in its facts ("files"), and the mothership sends none to a
   runner that does not.
 

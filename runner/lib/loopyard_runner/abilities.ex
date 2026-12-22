@@ -4,7 +4,9 @@ defmodule LoopyardRunner.Abilities do
   `"shell"` (a login shell, `LoopyardRunner.Shell`), `"screen"` (its
   screen, a named machine port: `LoopyardRunner.MachinePort`) and
   `"screen-viewer"` (another machine's screen shown here, in this
-  system's own viewer: `LoopyardRunner.ScreenViewer`).
+  system's own viewer: `LoopyardRunner.ScreenViewer`) and `"awake"`
+  (this machine kept from sleeping while its runner runs:
+  `LoopyardRunner.Awake`).
 
   It is composed, not switched on: each operating system's profile
   (`LoopyardRunner.Systems`) lists the ways it has, by name. A way is a
@@ -20,8 +22,8 @@ defmodule LoopyardRunner.Abilities do
     * `"off"`: a named port nothing listens on now (Screen Sharing turned
       off in System Settings). A stream is still taken to it, which looks
       again and refuses `:off` if it still is;
-    * `"refused"`: started with `--no-shell` or `--no-screen` on this
-      machine. The runner itself refuses that stream, whatever the server
+    * `"refused"`: started with `--no-shell`, `--no-screen` or
+      `--no-awake` on this machine. The runner itself refuses that stream, whatever the server
       says; only running the command again here without it changes that;
     * `"unsupported"`: this system has no way of doing it (yet).
 
@@ -37,14 +39,14 @@ defmodule LoopyardRunner.Abilities do
   alias LoopyardRunner.{MachinePort, ScreenViewer, Shell}
 
   # Every machine says these, offered or not.
-  @named ["screen", "screen-viewer", "shell"]
+  @named ["awake", "screen", "screen-viewer", "shell"]
 
   @doc "The services there are, by name: the named ones and any its profile adds."
   def names, do: Enum.sort(Enum.uniq(@named ++ Map.keys(ways())))
 
   defp ways, do: LoopyardRunner.Systems.current().abilities()
 
-  @doc "The service names this machine was started without (`--no-shell`, `--no-screen`)."
+  @doc "The service names this machine was started without (`--no-shell`, `--no-screen`, `--no-awake`)."
   def refused, do: Application.get_env(:loopyard_runner, :refused, [])
 
   @doc "What each service is here, in the words above."
@@ -61,7 +63,7 @@ defmodule LoopyardRunner.Abilities do
       match?({:port, _}, way) ->
         MachinePort.state(name, elem(way, 1))
 
-      match?({:viewer, _}, way) ->
+      match?({:viewer, _}, way) or match?({:hold, _}, way) ->
         if elem(way, 1).available?(), do: "available", else: "unsupported"
 
       way != nil and way.available?() ->
@@ -80,6 +82,8 @@ defmodule LoopyardRunner.Abilities do
     case offered()[name] do
       said when said in ["available", "off"] ->
         case ways()[name] do
+          # Held while the runner runs, not opened.
+          {:hold, _} -> {:refuse, :unsupported}
           {:port, port} -> MachinePort.accept(name, port, id, params)
           {:viewer, opener} -> ScreenViewer.accept(opener, id, params)
           way -> Shell.accept(way, id, params)

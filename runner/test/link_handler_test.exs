@@ -44,7 +44,9 @@ defmodule LoopyardRunner.Link.HandlerTest do
           {:refused, :needs_remote_access},
           {:removed, "Brad's Mac Studio"},
           {:set_login, true},
-          {:set_login, false}
+          {:set_login, false},
+          {:set_awake, true},
+          {:set_awake, false}
         ] do
       assert taken?(message), "refused #{inspect(message, limit: 5)}"
     end
@@ -56,6 +58,8 @@ defmodule LoopyardRunner.Link.HandlerTest do
     for message <- [
           {:set_login, "yes"},
           {:set_login, nil},
+          {:set_awake, "yes"},
+          {:set_awake, nil},
           {:start, long.(257), @spec_},
           {:start, "p1", Map.put(@spec_, :cmd, long.(4_097))},
           {:start, "p1", Map.put(@spec_, :args, List.duplicate("a", 10_001))},

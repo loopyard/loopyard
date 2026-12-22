@@ -798,6 +798,15 @@ defmodule LoopyardRunner.Link do
 
   defp act({:set_login, _on}, state), do: state
 
+  # An owner turned keeping this machine awake on or off on its page, or
+  # the server said what it holds as this runner attached: done at once
+  # (`LoopyardRunner.Awake`), and kept for the next start. `--no-awake`
+  # here refuses it whatever this says.
+  defp act({:set_awake, on}, state) do
+    LoopyardRunner.Awake.set(on)
+    state
+  end
+
   # Where the server is through the relay now, kept for the next start too.
   defp act({:relay_at, text}, state) do
     state =

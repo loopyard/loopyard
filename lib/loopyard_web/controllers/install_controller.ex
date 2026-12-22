@@ -56,11 +56,12 @@ defmodule LoopyardWeb.InstallController do
       without_flags(without)
   end
 
-  # The other command: a Mac set up without a terminal or screen sharing
-  # (`--no-shell`, `--no-screen`, `LoopyardRunner.Abilities`). The script
-  # passes on these two flags and nothing else.
+  # The other command: a Mac set up without a terminal, screen sharing or
+  # staying awake (`--no-shell`, `--no-screen`, `--no-awake`,
+  # `LoopyardRunner.Abilities`). The script passes on these flags and
+  # nothing else.
   defp without_flags(without) do
-    case for(name <- ["shell", "screen"], name in without, do: " --no-" <> name) do
+    case for(name <- ["shell", "screen", "awake"], name in without, do: " --no-" <> name) do
       [] -> ""
       flags -> " -s --" <> Enum.join(flags)
     end
@@ -232,12 +233,12 @@ defmodule LoopyardWeb.InstallController do
 
     join_machine() {
       # What this Mac is set up without, from the Add a machine page's
-      # other command: only these two flags are passed on.
+      # other command: only these flags are passed on.
       without=""
       for flag in "$@"; do
         case "$flag" in
-          --no-shell|--no-screen) without="$without $flag" ;;
-          *) echo "This command takes --no-shell and --no-screen, not $flag." >&2; exit 1 ;;
+          --no-shell|--no-screen|--no-awake) without="$without $flag" ;;
+          *) echo "This command takes --no-shell, --no-screen and --no-awake, not $flag." >&2; exit 1 ;;
         esac
       done
       url=#{quote_sh(origin)}

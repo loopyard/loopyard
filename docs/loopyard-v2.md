@@ -337,6 +337,7 @@ each hello, so paying lets the next one in.
 | to runner | `refused` | said to a runner that came through the relay while remote access is not paid for (`:needs_remote_access`), just before the link is closed |
 | to runner | `relay_at` | where the mothership is reached through the relay (`host:port`), or nil: said as a runner elsewhere attaches, and whenever it changes |
 | to runner | `set_login` | an owner turned start at login on or off on the machine's page: enable or disable the runner's launchd agent, and keep running |
+| to runner | `set_awake` | whether the runner keeps its machine awake (Stay awake on its page): said as a runner offering it attaches, and when an owner changes it |
 | to runner | `run_build` | the server runs another build than the runner's: its build, the program's SHA-256 and size, and `:idle`, `:now` (Update now) or `:retry` (Try again) |
 | to runner | `build_good` | a runner on trial with this build attached: it becomes the program |
 | to runner | `ack` / `resume` | "I have stored output up to line N" / "send again everything after line N" |
@@ -372,7 +373,8 @@ does not know unread, so it keeps working and its agents simply have no ports.
 
 The file messages (`files`, `file`, `unfile`) were added the same way, and so
 were `set_login` and `login`: the server sends `set_login` only to a runner
-whose hello said a "login" fact.
+whose hello said a "login" fact. `set_awake` likewise goes only to a runner
+whose "services" fact names "awake".
 
 The two sides must speak the same wire version (now 3). A runner from another
 build is turned away. The one the mothership starts on its own machine is
@@ -964,7 +966,7 @@ helper and says `unsupported`. Switching bundles stops the runner, and an
 open terminal with it (the page says the link dropped).
 
 **The machine's say comes first.** `runner start` and `runner install`
-take `--no-shell` and `--no-screen`; Add a machine offers that command as
+take `--no-shell` and `--no-screen` (and `--no-awake`, Stay awake below); Add a machine offers that command as
 a quiet choice (the line ends `| bash -s -- --no-shell`). They are kept
 with the start's other flags (in the login item's arguments, as `--path`
 is), so a restart and an update keep them; the runner refuses the stream
@@ -1104,6 +1106,34 @@ never leaves the page at all. The Machines page's Screen row opens it
 (Open, Off on that Mac with where the switch is, Off here, Set up without
 it, Not on this system, Not linked), and the Ports page lists each
 machine's screen as a port of the machine, "Screen sharing", for owners.
+
+### Stay awake (2026-12-22)
+
+A Mac joined as a machine slept when nobody was at it, dropped off the
+network and showed as offline. Now the runner holds it awake while it runs:
+the `"awake"` ability (`LoopyardRunner.Awake`), composed per system as
+shell and screen are, `{:hold, way}` in the profile. On macOS it holds
+`/usr/bin/caffeinate -i -s -w <the VM's pid>` as a child: idle sleep held
+off, system sleep held off on mains power, the display free to sleep, no
+privileges. Linux is shaped (`systemd-inhibit --what=idle:sleep` around
+`tail --pid`, unsupported without systemd) and not run there yet; Windows
+says unsupported. It lives in the bundle, not the kernel.
+
+One child at most, started again after a growing pause if it ends. `-w`
+ends it with the VM however the VM ends (a restart, `runner uninstall`,
+removal, a crash); a bundle switch, which keeps the VM, ends it in the
+holder's `terminate/2`, and the next holder ends one noted and left
+behind before starting its own. Removal lets go explicitly before the
+program halts.
+
+On by default. `Machine.awake` is the server's switch, an owner's, on the
+machine's page under This machine ("Stay awake": On, Off, Turned off on
+this machine, Not available on this system); it goes to the runner as
+`{:set_awake, on}` as it attaches and when it changes, and the runner keeps
+the last word in `awake-off` in its folder for a start while the server is
+away. `--no-awake` (and Add a machine's "Without staying awake") is the
+machine's own say, reported `refused`. A runner from before it says no
+"awake" service: no row, nothing sent.
 
 ### Keepers: agents run on through a switch (2026-12-21, #145)
 

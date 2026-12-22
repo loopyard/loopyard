@@ -48,9 +48,11 @@ defmodule LoopyardRunner.CLI do
     home: :string,
     token_file: :string,
     socket: :string,
-    # `--no-shell`, `--no-screen` (OptionParser reads `--no-x` as x: false).
+    # `--no-shell`, `--no-screen`, `--no-awake` (OptionParser reads
+    # `--no-x` as x: false).
     shell: :boolean,
-    screen: :boolean
+    screen: :boolean,
+    awake: :boolean
   ]
 
   @usage """
@@ -85,6 +87,8 @@ defmodule LoopyardRunner.CLI do
                        server (its Terminal). Kept with the other flags; only
                        starting the runner again without it changes that.
     --no-screen        the same for sharing this machine's screen
+    --no-awake         let this machine sleep as its system says, rather than
+                       keeping it awake while the runner runs (the default)
   """
 
   def usage, do: @usage
@@ -267,7 +271,8 @@ defmodule LoopyardRunner.CLI do
   end
 
   @doc """
-  The services this start refuses (`--no-shell`, `--no-screen`), by name
+  The services this start refuses (`--no-shell`, `--no-screen`,
+  `--no-awake`), by name
   (`LoopyardRunner.Abilities`): the machine's own say, which nothing the
   server sends changes.
   """

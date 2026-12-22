@@ -81,6 +81,8 @@ defmodule LoopyardRunner do
   def attach(link) do
     children = [
       LoopyardRunner.Single,
+      # Holds this machine awake while the runner runs (`LoopyardRunner.Awake`).
+      LoopyardRunner.Awake,
       :adopt,
       LoopyardRunner.Ports,
       {LoopyardRunner.Link, link},

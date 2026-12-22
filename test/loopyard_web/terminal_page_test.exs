@@ -151,13 +151,13 @@ defmodule LoopyardWeb.TerminalPageTest do
              ~r/\| bash -s -- --no-screen\z/
   end
 
-  test "the join script passes on --no-shell and --no-screen and nothing else" do
+  test "the join script passes on --no-shell, --no-screen and --no-awake and nothing else" do
     code = Machines.invite()
 
     script =
       build_conn() |> get("https://www.example.com:4040/machines/join/#{code}") |> response(200)
 
-    assert script =~ ~s(--no-shell|--no-screen\) without="$without $flag")
+    assert script =~ ~s(--no-shell|--no-screen|--no-awake\) without="$without $flag")
     assert script =~ ~s(--join="$code"$without </dev/null)
     assert script |> String.trim_trailing() |> String.ends_with?(~s(\njoin_machine "$@"))
   end

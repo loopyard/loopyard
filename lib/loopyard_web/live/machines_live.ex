@@ -262,6 +262,7 @@ defmodule LoopyardWeb.MachinesLive do
              "allow",
              "deny",
              "login",
+             "awake",
              "update",
              "terminal",
              "screen",
@@ -353,10 +354,19 @@ defmodule LoopyardWeb.MachinesLive do
     end
   end
 
-  # The other command, for a Mac set up without a terminal or screen
-  # sharing: the same code, with the flags the runner keeps.
+  # Stay awake, on or off: kept here and said to the machine's runner
+  # (`Machines.set_awake/3`).
+  def handle_event("awake", %{"id" => id, "on" => on}, socket) when on in ["true", "false"] do
+    case Machines.set_awake(id, on == "true", socket.assigns.person) do
+      :ok -> {:noreply, socket |> assign(editing: nil) |> load()}
+      {:error, text} -> {:noreply, put_flash(socket, :error, text)}
+    end
+  end
+
+  # The other command, for a Mac set up without a terminal, screen
+  # sharing or staying awake: the same code, with the flags the runner keeps.
   def handle_event("without", params, socket) do
-    without = Enum.filter(List.wrap(params["without"]), &(&1 in ["shell", "screen"]))
+    without = Enum.filter(List.wrap(params["without"]), &(&1 in ["shell", "screen", "awake"]))
     {:noreply, assign(socket, without: without)}
   end
 
@@ -997,10 +1007,92 @@ defmodule LoopyardWeb.MachinesLive do
   end
 
   defp without_words(without) do
-    Enum.map_join(Enum.filter(["shell", "screen"], &(&1 in without)), " and ", fn
+    Enum.map_join(Enum.filter(["shell", "screen", "awake"], &(&1 in without)), " and ", fn
       "shell" -> "a terminal"
       "screen" -> "screen sharing"
+      "awake" -> "staying awake"
     end)
+  end
+
+  @doc """
+  Stay awake on a machine's page (`LoopyardRunner.Awake`): what the row
+  says, what opening it says, and the switch it offers (`true` Turn on,
+  `false` Turn off, nil none). Nil, and no row, when its runner does not
+  say it can (one from before it, or none attached). The machine's own
+  say (`--no-awake`, a system with no way) comes first and has no switch.
+  """
+  def awake_words(%{machine: machine, attached: true, facts: facts}) do
+    name = machine.name
+
+    case (facts["services"] || %{})["awake"] do
+      nil ->
+        nil
+
+      "refused" ->
+        %{
+          value: "Turned off on this machine",
+          offer: nil,
+          detail:
+            "#{name} was set up with --no-awake, so it sleeps as its system says whatever " <>
+              "this server says. Running its command there again without --no-awake is the " <>
+              "way to change that."
+        }
+
+      "unsupported" ->
+        %{
+          value: "Not available on this system",
+          offer: nil,
+          detail: "#{name}'s system has no way Loopyard can keep it awake yet."
+        }
+
+      _ ->
+        if machine.awake == false,
+          do: %{
+            value: "Off",
+            offer: true,
+            detail:
+              "#{name} sleeps as its system says, and its agents cannot be reached until it " <>
+                "wakes. Turned on, it stays awake while Loopyard runs there."
+          },
+          else: %{
+            value: "On",
+            offer: false,
+            detail:
+              "#{name} stays awake while Loopyard runs there, so its agents can be reached. " <>
+                "Its display can still sleep."
+          }
+    end
+  end
+
+  def awake_words(_m), do: nil
+
+  attr :id, :string, required: true, doc: "the machine's"
+  attr :words, :map, required: true, doc: "`awake_words/1`'s"
+  attr :owner?, :boolean, required: true
+  attr :editing, :string, default: nil
+
+  # Stay awake: the row says how it is, and opening it says what that
+  # means, with the one button that changes it (an owner's).
+  defp stay_awake(assigns) do
+    ~H"""
+    <div id="stay-awake" class="pt-mid">
+      <div class={box_class()}>
+        <.setting row="awake" label="Stay awake" value={@words.value} editing={@editing}>
+          <.note small class="pb-near">{@words.detail}</.note>
+          <.button
+            :if={@owner? and @words.offer != nil}
+            id="awake-change"
+            phx-click="awake"
+            phx-value-id={@id}
+            phx-value-on={to_string(@words.offer)}
+          >
+            {if @words.offer, do: "Turn on", else: "Turn off"}
+          </.button>
+          <.note :if={!@owner? and @words.offer != nil} small>Only an owner changes this.</.note>
+        </.setting>
+      </div>
+    </div>
+    """
   end
 
   @doc """
@@ -1706,6 +1798,13 @@ defmodule LoopyardWeb.MachinesLive do
             editing={@editing}
             class={!@m.machine.local && "pt-mid"}
           />
+          <.stay_awake
+            :if={awake_words(@m)}
+            id={@m.machine.id}
+            words={awake_words(@m)}
+            owner?={@owner?}
+            editing={@editing}
+          />
         </.section>
         <.section :if={@owner? and !@m.machine.local} label="Set up again" gutter>
           <.note small>
@@ -1807,7 +1906,8 @@ defmodule LoopyardWeb.MachinesLive do
                   :for={
                     {name, label} <- [
                       {"shell", "Without a terminal"},
-                      {"screen", "Without screen sharing"}
+                      {"screen", "Without screen sharing"},
+                      {"awake", "Without staying awake"}
                     ]
                   }
                   class={["flex min-h-11 items-center gap-near text-meta", quiet_class()]}

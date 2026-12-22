@@ -10,13 +10,14 @@ defmodule LoopyardRunner.Systems do
       5900 (`LoopyardRunner.MachinePort`), and another machine's screen
       shown in Screen Sharing (`LoopyardRunner.Opener.MacOS`). Its High Performance mode also
       needs UDP 5900 to 5902, which a stream does not carry: standard
-      mode only.
+      mode only. Kept awake by `caffeinate` (`LoopyardRunner.Awake`).
     * Linux: the same shell code (forkpty and the login shell are the same
       there, and the helper builds with `-lutil`). Not run on Linux yet.
       No screen yet: a desktop there has no one VNC server to count on; a
       way would be one line naming the port its VNC server listens on.
       Another machine's screen opens in the desktop's own `vnc://`
-      handler (`xdg-open`), where there is a desktop.
+      handler (`xdg-open`), where there is a desktop. Kept awake by
+      `systemd-inhibit` where systemd is (shaped, not run there yet).
     * Windows: nothing yet. A shell there would be ConPTY. Its screen
       would be RDP, another protocol, so another service and viewer, not
       `"screen"` or `"screen-viewer"` (which are RFB).
@@ -37,11 +38,14 @@ defmodule LoopyardRunner.Systems do
   @doc """
   The ways this system has, by service name: a module, `{:port, n}`
   for a named port of the machine itself (`LoopyardRunner.MachinePort`),
-  or `{:viewer, opener}` for showing another machine's screen here
-  (`LoopyardRunner.ScreenViewer`, `LoopyardRunner.Opener`).
+  `{:viewer, opener}` for showing another machine's screen here
+  (`LoopyardRunner.ScreenViewer`, `LoopyardRunner.Opener`), or
+  `{:hold, way}` for what the runner holds while it runs
+  (`LoopyardRunner.Awake`).
   """
   @callback abilities() :: %{
-              optional(String.t()) => module() | {:port, 1..65_535} | {:viewer, module()}
+              optional(String.t()) =>
+                module() | {:port, 1..65_535} | {:viewer, module()} | {:hold, module()}
             }
 
   @doc """
@@ -103,7 +107,8 @@ defmodule LoopyardRunner.Systems do
       do: %{
         "shell" => LoopyardRunner.Shell.Pty,
         "screen" => {:port, 5900},
-        "screen-viewer" => {:viewer, LoopyardRunner.Opener.MacOS}
+        "screen-viewer" => {:viewer, LoopyardRunner.Opener.MacOS},
+        "awake" => {:hold, LoopyardRunner.Awake.Caffeinate}
       }
 
     @impl true
@@ -134,7 +139,8 @@ defmodule LoopyardRunner.Systems do
     def abilities,
       do: %{
         "shell" => LoopyardRunner.Shell.Pty,
-        "screen-viewer" => {:viewer, LoopyardRunner.Opener.Linux}
+        "screen-viewer" => {:viewer, LoopyardRunner.Opener.Linux},
+        "awake" => {:hold, LoopyardRunner.Awake.SystemdInhibit}
       }
 
     @impl true

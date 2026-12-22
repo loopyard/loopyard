@@ -20,6 +20,11 @@ defmodule Loopyard.Machine do
 
   `screen` is the same switch for its screen (`Loopyard.Screens`), with
   `--no-screen` as the machine's own say.
+
+  `awake` is whether its runner keeps it from sleeping while it runs
+  (`LoopyardRunner.Awake`): on unless an owner turned it off, and sent to
+  the runner (`{:set_awake, on}`) as it attaches and when it changes.
+  `--no-awake` is the machine's own say.
   """
   @derive Jason.Encoder
   defstruct [
@@ -31,7 +36,8 @@ defmodule Loopyard.Machine do
     :home,
     local: false,
     terminal: true,
-    screen: true
+    screen: true,
+    awake: true
   ]
 end
 
@@ -529,6 +535,30 @@ defmodule Loopyard.Machines do
         :ok
     end
   end
+
+  @doc """
+  Keep machine `id` awake while its runner runs, or not, an owner's to do
+  (`LoopyardRunner.Awake`). Kept here, and said to its runner at once if
+  it is attached and offers it; one attached later is told as it attaches.
+  """
+  def set_awake(id, on, %Person{} = person) when is_boolean(on) do
+    cond do
+      not People.owner?(person) ->
+        {:error, "Only an owner changes this."}
+
+      Store.update(Machine, id, &%{&1 | awake: on}) == nil ->
+        {:error, "There is no such machine."}
+
+      true ->
+        if awake_offered?(facts(id)), do: send_to(id, {:set_awake, on})
+        Loopyard.broadcast(@topic, {:machines, :changed})
+        :ok
+    end
+  end
+
+  # Whether a runner says it can be kept awake: one from before it says
+  # nothing, and is sent nothing.
+  defp awake_offered?(facts), do: is_map(facts) and is_map_key(facts["services"] || %{}, "awake")
 
   def remove(@local), do: {:error, "This machine cannot be removed."}
 
@@ -1118,6 +1148,11 @@ defmodule Loopyard.Machines do
     # A runner elsewhere is told where it finds this server through the
     # relay, to fall back to when it cannot reach it directly.
     if via != :local, do: send(pid, {:send, {:relay_at, state.relay}})
+    # Whether to keep the machine awake, as an owner last set it.
+    with %Machine{awake: on} <- get(id),
+         true <- awake_offered?(facts),
+         do: send(pid, {:send, {:set_awake, on}})
+
     offer_on_attach(pid, facts, via)
     Loopyard.broadcast(@topic, {:machines, :changed})
     Loopyard.Agents.machine_attached(id, procs)

@@ -72,6 +72,8 @@ defmodule LoopyardRunner.Link.Handler do
 
   def handle_cast({:set_login, on} = m, peer) when is_boolean(on), do: take(m, peer, true)
 
+  def handle_cast({:set_awake, on} = m, peer) when is_boolean(on), do: take(m, peer, true)
+
   def handle_cast({:run_build, build, sha, size, how} = m, peer)
       when bytes(build, 128) and bytes(sha, 64) and int(size, 1) and how in [:idle, :now, :retry],
       do: take(m, peer, utf8?([build]) and LoopyardRunner.Upgrade.sha?(sha))
