@@ -112,6 +112,8 @@ defmodule LoopyardWeb.Router do
       # The right column alone: the app's wide window shows it as the
       # split's inspector beside the agent (`data-shell-pane`).
       live "/agents/:id/side", AgentLive, :side
+      # The same column on a phone, where the app opens it as a sheet.
+      live "/agents/:id/details", AgentLive, :details
       # The agent's settings as a page of their own: the app opens it in a
       # window on a Mac and a sheet on a phone or an iPad.
       live "/agents/:id/settings", AgentLive, :settings

@@ -22,7 +22,7 @@ defmodule LoopyardWeb.SheetsTest do
     agent = agent(ctx)
 
     item =
-      ~s|header [data-shell-item="resources"][data-shell="popover"][data-shell-href="/agents/#{agent.id}/model"][popovertarget="using-menu"]|
+      ~s|header [data-shell-item="resources"][data-shell="sheet"][data-shell-href="/agents/#{agent.id}/details"][popovertarget="using-menu"]|
 
     {:ok, view, html} = live(app(conn), ~p"/agents/#{agent.id}")
     refute html =~ ~s(href="/agents/#{agent.id}/attach" data-shell="sheet")
@@ -160,5 +160,23 @@ defmodule LoopyardWeb.SheetsTest do
     sheet |> element(~s(button[phx-value-effort], button), "Extra high") |> render_click()
     eventually(fn -> Agents.get(agent.id).effort == "xhigh" end, "the effort set")
     assert render(sheet) =~ ~r/aria-checked="true"[^>]*>(?:(?!<\/button>).)*Extra high/s
+  end
+
+  test "a phone's details are the wide window's column, in a sheet", %{conn: conn} = ctx do
+    agent = agent(ctx)
+    {:ok, sheet, _html} = live(app(conn), ~p"/agents/#{agent.id}/details")
+    assert has_element?(sheet, ~s|#details-sheet[data-shell-present="sheet"]|)
+    # The conversation is not drawn again under it.
+    refute has_element?(sheet, "#composer")
+
+    assert has_element?(sheet, "#inference-side-account", ctx.a.name)
+    refute has_element?(sheet, "#machine-head")
+
+    sheet |> element("#details-sheet [phx-value-view=machine]") |> render_click()
+    assert has_element?(sheet, "#machine-head")
+    assert has_element?(sheet, "#agent-view-machine")
+    # What a thumb presses is a finger tall there.
+    assert has_element?(sheet, "#agent-view-machine [class~='coarse:min-h-11']")
+    refute has_element?(sheet, "#inference-side-account")
   end
 end

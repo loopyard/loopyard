@@ -95,7 +95,7 @@ defmodule LoopyardWeb.AgentLive do
             # The right column alone (`:side`) draws no conversation at all,
             # and neither does a page of its settings (`:settings`).
             alone =
-              socket.assigns.live_action in [:side, :settings] or
+              socket.assigns.live_action in [:side, :details, :settings] or
                 (socket.assigns.live_action == :picture and
                    LoopyardWeb.Shell.app?(socket))
 
@@ -163,6 +163,7 @@ defmodule LoopyardWeb.AgentLive do
         view when view in @views -> assign(socket, view: view)
         "agent" -> assign(socket, view: "inference")
         _ when socket.assigns.live_action == :side -> assign(socket, view: "both")
+        _ when socket.assigns.live_action == :details -> assign(socket, view: "inference")
         _ -> socket
       end
 
@@ -172,7 +173,8 @@ defmodule LoopyardWeb.AgentLive do
     # render: a stream drawn again keeps what was put in it before.)
     socket =
       cond do
-        socket.assigns.alone and socket.assigns.live_action not in [:picture, :side, :settings] ->
+        socket.assigns.alone and
+            socket.assigns.live_action not in [:picture, :side, :details, :settings] ->
           items = Agents.conversation(socket.assigns.id).items
           socket |> assign(alone: false) |> tail(items, opening(items, at))
 
@@ -998,6 +1000,48 @@ defmodule LoopyardWeb.AgentLive do
     """
   end
 
+  # The right column on a phone: the same two views, in a sheet that comes
+  # up from the bottom, with the switch between them in the page (a wide
+  # window's is in its toolbar).
+  def render(%{live_action: :details} = assigns) do
+    ~H"""
+    <.sheet id="details-sheet" title="Details" close={~p"/agents/#{@id}"} class="pb-major">
+      <.segmented
+        label="Details"
+        event="inspect"
+        name="view"
+        value={@view}
+        options={[{"inference", "Inference"}, {"machine", "Machine"}]}
+        class="mx-major"
+      />
+      <.about
+        at="side"
+        view={@view}
+        naming_group={@naming_group}
+        inference={@inference}
+        pane
+        socket={@socket}
+        id={@id}
+        agent={@agent}
+        accounts={@accounts}
+        status={@status}
+        models={@models}
+        model_now={@model_now}
+        effort_now={@effort_now}
+        going={@going}
+        spent={@spent}
+        links={@links}
+        ports={@ports}
+        person={@person.id}
+        tick={@port_tick}
+        origin={@origin}
+        watch_url={@watch_url}
+        open={@open}
+      />
+    </.sheet>
+    """
+  end
+
   # The right column as a page of its own: what the agent page's column
   # shows, and nothing else, for the app's split to stand beside it.
   def render(%{live_action: :side} = assigns) do
@@ -1071,7 +1115,7 @@ defmodule LoopyardWeb.AgentLive do
         Inference view for this (the buttons below); a phone, its popover. --%>
         <.using_menu
           class={!@app && "md:hidden"}
-          toolbar={@app && "compact"}
+          app={@app}
           accounts={@accounts}
           status={@status}
           models={@models}
@@ -2141,7 +2185,7 @@ defmodule LoopyardWeb.AgentLive do
             "path" => Agents.full_folder(@agent),
             "machine" => @agent.machine_id
           },
-          container: {:div, class: "empty:hidden"}
+          container: {:div, class: "pt-apart empty:hidden"}
         )}
       </div>
       <%!-- What it draws on: the account, named on the group's line, opens
@@ -2834,10 +2878,11 @@ defmodule LoopyardWeb.AgentLive do
 
   attr :spent, :list, required: true
   attr :class, :any, default: nil
-  attr :toolbar, :any, default: nil, doc: "`compact`: the app draws it in a phone's bar only"
+  attr :app, :boolean, default: false
 
-  # One short name in the bar. Hyperkit clicks this same button and
-  # presents the choice as its own page, rendered by ModelLive.
+  # One short name in the bar. In the app it is a phone's alone (`compact`:
+  # a wide window has the column) and opens the column itself as a sheet; a
+  # browser's phone opens the popover under it.
   defp using_menu(assigns) do
     name = model_label(assigns.models, assigns.agent.model, assigns.model_now) || "Model"
     assigns = assign(assigns, :name, name)
@@ -2852,10 +2897,10 @@ defmodule LoopyardWeb.AgentLive do
       style="anchor-name: --using-menu"
       title="Model, effort, account and machine"
       data-shell-item="resources"
-      data-shell-toolbar={@toolbar}
+      data-shell-toolbar={@app && "compact"}
       data-shell-label={@name}
-      data-shell="popover"
-      data-shell-href={~p"/agents/#{@agent.id}/model"}
+      data-shell="sheet"
+      data-shell-href={~p"/agents/#{@agent.id}/details"}
       class={[
         "focus-ring flex min-h-11 min-w-0 items-center gap-minor rounded-lg px-near text-body font-medium",
         quiet_class(),

@@ -173,7 +173,7 @@ defmodule LoopyardWeb.UI.Panel do
       style={"anchor-name: --#{@popover}"}
       title={@title}
       class={[
-        "focus-ring graph-host col-span-3 -mx-mid grid min-h-7 grid-cols-subgrid items-center rounded-md px-mid text-left",
+        "focus-ring graph-host col-span-3 -mx-mid grid min-h-7 coarse:min-h-11 grid-cols-subgrid items-center rounded-md px-mid text-left",
         hover_class()
       ]}
       {@rest}
@@ -274,7 +274,7 @@ defmodule LoopyardWeb.UI.Panel do
         navigate={@navigate}
         data-shell={@shell}
         class={[
-          "focus-ring col-span-3 -mx-mid grid min-h-7 grid-cols-subgrid items-center rounded-lg px-mid",
+          "focus-ring col-span-3 -mx-mid grid min-h-7 coarse:min-h-11 grid-cols-subgrid items-center rounded-lg px-mid",
           hover_class()
         ]}
       >
@@ -333,7 +333,7 @@ defmodule LoopyardWeb.UI.Panel do
 
   defp item_class,
     do:
-      "focus-ring col-span-3 -mx-mid flex min-h-7 min-w-0 items-center gap-near rounded-md px-mid text-left"
+      "focus-ring col-span-3 -mx-mid flex min-h-7 coarse:min-h-11 min-w-0 items-center gap-near rounded-md px-mid text-left"
 
   defp item_inside(assigns) do
     ~H"""
