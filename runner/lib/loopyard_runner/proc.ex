@@ -489,8 +489,16 @@ defmodule LoopyardRunner.Proc do
           {{__MODULE__, :install, tool.program}, self()},
           fn ->
             case LoopyardRunner.Tools.current(tool.program) do
-              nil -> LoopyardRunner.Tools.ensure(tool.program, nil, say)
-              {_version, path} -> {:ok, path}
+              # The version the mothership names, else the newest.
+              nil ->
+                LoopyardRunner.Tools.ensure(
+                  tool.program,
+                  LoopyardRunner.Tools.named(tool.program),
+                  say
+                )
+
+              {_version, path} ->
+                {:ok, path}
             end
           end,
           [node()],

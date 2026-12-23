@@ -12,11 +12,17 @@ defmodule LoopyardRunner.Tools.Installer do
   `{:error, text}`. Without it, the daily update installs `nil` (the newest).
   """
   @callback latest() :: {:ok, binary()} | {:error, binary()}
+  @doc """
+  The newest release, learned without anything installed (no npm, no
+  Node): what the mothership asks each piece for once a day
+  (`Loopyard.Harnesses`). Without it, `latest/0` is asked.
+  """
+  @callback release() :: {:ok, binary()} | {:error, binary()}
   @doc "Bring what the tool runs on (a runtime Loopyard fetched) up to date."
   @callback refresh((binary() -> term())) :: :ok | {:error, binary()}
   @doc "Keep versions where the tool's own updater cannot take them."
   @callback keep() :: :ok
   @doc "What to add to the environment of a process that runs the tool."
   @callback run_env() :: [{binary(), binary()}]
-  @optional_callbacks latest: 0, refresh: 1, keep: 0, run_env: 0
+  @optional_callbacks latest: 0, release: 0, refresh: 1, keep: 0, run_env: 0
 end

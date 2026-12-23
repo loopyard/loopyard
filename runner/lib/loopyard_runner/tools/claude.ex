@@ -57,6 +57,9 @@ defmodule LoopyardRunner.Tools.Claude do
   end
 
   @doc "The newest release, as Anthropic's installer learns it (`RELEASES/latest`)."
+  def release, do: latest()
+
+  @doc "The same as `release/0`."
   def latest do
     case fetch("#{releases()}/latest") do
       {:ok, body} ->

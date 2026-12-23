@@ -29,6 +29,10 @@ defmodule LoopyardRunner.Link.Handler do
       when bytes(program, 256) and bytes(version, 256) and is_boolean(bad),
       do: take(m, peer, utf8?([program, version]))
 
+  def handle_cast({:harness, versions} = m, peer)
+      when is_map(versions) and map_size(versions) <= 32,
+      do: take(m, peer, harness?(versions))
+
   def handle_cast({:ack, proc, seq} = m, peer) when proc(proc) and int(seq),
     do: take(m, peer, utf8?([proc]))
 
@@ -118,4 +122,17 @@ defmodule LoopyardRunner.Link.Handler do
 
   defp take(message, peer, true), do: Link.arrived(message, peer)
   defp take(_message, _peer, false), do: :dropped
+
+  # The versions a mothership names: short names to versions.
+  defp harness?(versions),
+    do:
+      Enum.all?(versions, fn
+        {name, v}
+        when is_binary(name) and byte_size(name) <= 64 and is_binary(v) and
+               byte_size(v) <= 64 ->
+          String.valid?(name) and String.valid?(v)
+
+        _ ->
+          false
+      end)
 end

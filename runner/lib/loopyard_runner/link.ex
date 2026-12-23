@@ -80,7 +80,9 @@ defmodule LoopyardRunner.Link do
   @return_ms 60_000
   # How often the way is looked at.
   @tick_ms 1_000
-  # Each coding agent is looked at for a newer release once a day at most
+  # A machine the mothership leads fetches what it named and could not
+  # fetch before, hourly. One it does not lead looks at each coding agent
+  # for a newer release once a day at most
   # (`LoopyardRunner.Tools.roll_forward_all/1`): asked hourly, so a machine
   # asleep at the hour catches up soon after it wakes. The first look waits
   # a few minutes, out of the way of a start.
@@ -147,6 +149,9 @@ defmodule LoopyardRunner.Link do
       # phase}`, the phase `:taking`, `:staged`, `:switching` or `:ready`
       # (waiting for a start by hand); nil when there is none.
       upgrade: nil,
+      # Fetching the versions the mothership names: `{ref, again?}`, or nil.
+      catching_up: nil,
+      opts: Keyword.take(opts, [:catch_up]),
       # When the processes were last counted for a staged build.
       counted: 0,
       # Removed: nothing is dialled again.
@@ -215,11 +220,27 @@ defmodule LoopyardRunner.Link do
     Process.send_after(self(), :look_for_updates, @look_ms)
     link = self()
 
-    if Application.get_env(:loopyard_runner, :roll_forward, true),
-      do: LoopyardRunner.Tools.roll_forward_all(fn _ -> send(link, :tools_changed) end)
+    cond do
+      # Led by the mothership: what it named and could not be fetched
+      # before is tried again.
+      LoopyardRunner.Tools.led?() ->
+        {:noreply, catch_up(state)}
 
-    {:noreply, state}
+      Application.get_env(:loopyard_runner, :roll_forward, true) ->
+        LoopyardRunner.Tools.roll_forward_all(fn _ -> send(link, :tools_changed) end)
+        {:noreply, state}
+
+      true ->
+        {:noreply, state}
+    end
   end
+
+  def handle_info({:caught_up, ref}, %{catching_up: {ref, again?}} = state) do
+    state = send_term(%{state | catching_up: nil}, {:tools, LoopyardRunner.Tools.report()})
+    {:noreply, if(again?, do: catch_up(state), else: state)}
+  end
+
+  def handle_info({:caught_up, _ref}, state), do: {:noreply, state}
 
   def handle_info(:tools_changed, state),
     do: {:noreply, send_term(state, {:tools, LoopyardRunner.Tools.report()})}
@@ -637,6 +658,15 @@ defmodule LoopyardRunner.Link do
     send_term(state, {:tools, LoopyardRunner.Tools.report()})
   end
 
+  # The versions of each coding agent the mothership names for every
+  # machine: kept, and fetched in the background, one look at a time; what
+  # the machine has then is said (`tools`). While it is said, the machine
+  # looks for no release by itself (`LoopyardRunner.Tools.follow/1`).
+  defp act({:harness, versions}, state) do
+    LoopyardRunner.Tools.follow(versions)
+    catch_up(state)
+  end
+
   defp act({:resume, id, seq}, state), do: gone(Proc.resume(id, seq), id, state)
 
   defp act({:ack, id, seq}, state) do
@@ -1034,6 +1064,25 @@ defmodule LoopyardRunner.Link do
   end
 
   defp facts(state), do: state.facts
+
+  # One look at a time: told again while fetching, it looks once more after.
+  defp catch_up(%{catching_up: {ref, _}} = state), do: %{state | catching_up: {ref, true}}
+
+  defp catch_up(state) do
+    link = self()
+    ref = make_ref()
+    catch_up = Keyword.get(state.opts, :catch_up, &LoopyardRunner.Tools.catch_up/0)
+
+    Task.start(fn ->
+      try do
+        catch_up.()
+      after
+        send(link, {:caught_up, ref})
+      end
+    end)
+
+    %{state | catching_up: {ref, false}}
+  end
 
   # What it has of each coding agent, read again at every hello: versions
   # fetched, or marked bad, since the runner started.

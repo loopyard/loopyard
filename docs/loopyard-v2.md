@@ -2138,17 +2138,50 @@ claude|codex[@VERSION]` installs either on any machine, into
 (`LoopyardRunner.Tools`); a machine's page has an Install button that runs
 the same command through its runner as an ordinary process (an `install-`
 proc, `Loopyard.Installs`), so the wire did not change. An agent whose CLI
-is missing installs it first and starts when it is there. Agents roll
-forward: Claude Code updates itself (Loopyard never fights its updater),
-and the newest codex-acp is installed beside the others once a day as
-agents start. Every version an agent came up on is remembered
-(`Loopyard.AgentVersions`); an agent that does not come up on a newer one
-goes back to the newest that worked, pinned, and says so in the
-conversation. The pin lifts by itself when it did not help, or when a
-version newer than the failing one arrives; the person can pin and unpin on
-a machine's page. Claude at a pinned version runs from its updater's own
-`~/.local/share/claude/versions` or, when that has let it go, a copy
-fetched from Anthropic's release server and checked against its checksum.
+is missing installs it first and starts when it is there. Every version
+an agent came up on is remembered (`Loopyard.AgentVersions`). Claude at a
+named version runs from its updater's own `~/.local/share/claude/versions`
+or, when that has let it go, a copy fetched from Anthropic's release
+server and checked against its checksum.
+
+**One version for every machine (2026-12-22, #146, #150).** The mothership
+names the version of each harness piece every machine runs
+(`AgentVersions.fleet/1`): Claude Code, codex-acp, and the Node Loopyard
+fetches for Codex where a machine has none of its own.
+
+- *Looking.* `Loopyard.Harnesses` asks each maker for its newest release
+  once a day and on Check for updates (Machines page): Anthropic's
+  `latest`, the npm registry's `latest` tag, nodejs.org's newest LTS
+  (`release/0` of each installer, so the server needs no npm or Node).
+  Only those few bytes; never a build. A look that fails keeps the release
+  known before and says why on the page.
+- *Naming.* An owner's pin; else the newest release unless it is held;
+  else, while something is held, the newest version that worked and is not
+  held. Nil before the server has found any release: each machine runs its
+  own newest, as before.
+- *Telling.* Each attached machine is told when the named version changes,
+  and a machine as it attaches. A runner whose tools report says "follows"
+  gets `{:harness, versions}`, keeps it (`Tools.follow/1`, a file in the
+  tools folder, so `runner acp` started by an agent reads it too), fetches
+  exactly those with the same installers and checksums (`Tools.catch_up/1`;
+  Node is now checked against nodejs.org's `SHASUMS256.txt` too) and stops
+  looking for releases by itself; it retries a failed fetch hourly and says
+  it in its report ("failed"). A runner no mothership has told for three
+  days keeps up by itself again, as before. A runner from before is asked
+  to start `install-agent NAME@VERSION` for each piece it has but lacks;
+  it still rolls forward by itself, but its agents start on the named
+  version all the same (by path for Claude Code, `--agent-version` for
+  Codex).
+- *Starting.* An agent starts on the named version. A machine that could
+  not fetch it runs its own newest meanwhile, and the page says it lags.
+- *Holding back.* A version that does not start on any machine (the
+  signal below) is held for every machine: they stay on, or go back to,
+  the newest that worked, until a newer release comes. If that one does not
+  start either, the version was not the problem and the hold is taken
+  back. Holds from before (an automatic pin) are read as holds.
+- *The page.* Machines lists each piece: the version, any hold or pin, how
+  many machines run it and which lag or could not fetch it, and when the
+  server last looked. A machine's page says how that machine stands.
 
 **When a harness fails on a machine (2026-12-21, #143).** The rule: a
 machine gets its coding agent's CLI running, upgrades it, and when an
@@ -2176,10 +2209,10 @@ back to 2.1.300, the last version that worked."). How it decides:
   machine's link was down, is never the version's fault. A build macOS
   kills as it launches ends the same way, so it is said, not gone back from.
 - Going back happens once. If the version gone back to does not start
-  either, the pin is lifted ("so the version was not the problem") and
-  nothing restarts until the next message: never a loop. Two agents ending
-  on the same new version both go to the one pin; only the pin itself
-  failing lifts it.
+  either, the hold is taken back ("so the version was not the problem")
+  and nothing restarts until the next message: never a loop. Two agents
+  ending on the same new version both go to the one version gone back to;
+  only that one failing takes the hold back.
 - The version a process ran is said first in its stderr ("Running
   codex-acp 2.17.0."; `Proc` for a kept Claude build, `Acp` for Codex),
   since the machine's facts are from its last hello and roll-forward may

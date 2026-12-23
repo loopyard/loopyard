@@ -395,4 +395,83 @@ defmodule LoopyardRunner.ToolsTest do
     assert %{"claude" => %{"2.1.346" => path}} = Tools.installed()
     assert Tools.find("claude", "2.1.346") == path
   end
+
+  # --- what the mothership learns, and Node checked as Claude Code is ---
+
+  test "the newest codex-acp is learned from the npm registry itself", %{dir: dir} do
+    registry = dir <> "-npm"
+    # A file URL's %2f is read as the folder it names.
+    File.mkdir_p!(Path.join(registry, "@agentclientprotocol/codex-acp"))
+
+    File.write!(
+      Path.join([registry, "@agentclientprotocol/codex-acp", "latest"]),
+      JSON.encode!(%{"name" => "@agentclientprotocol/codex-acp", "version" => "0.9.4"})
+    )
+
+    was = Application.get_env(:loopyard_runner, :npm_registry)
+    Application.put_env(:loopyard_runner, :npm_registry, "file://" <> registry)
+
+    on_exit(fn ->
+      Application.put_env(:loopyard_runner, :npm_registry, was)
+      File.rm_rf!(registry)
+    end)
+
+    assert LoopyardRunner.Tools.Codex.release() == {:ok, "0.9.4"}
+    File.rm_rf!(registry)
+    assert {:error, _} = LoopyardRunner.Tools.Codex.release()
+  end
+
+  # nodejs.org as it lays a release out: the build, and SHASUMS256.txt.
+  defp node_dist(dir, version, opts \\ []) do
+    {:ok, os, arch} = Tools.os_arch()
+    name = "node-#{version}-#{os}-#{arch}"
+    dist = dir <> "-node"
+    stage = Path.join(dist, "stage")
+    File.mkdir_p!(Path.join([stage, name, "bin"]))
+    File.write!(Path.join([stage, name, "bin", "node"]), "#!/bin/sh\necho #{version}\n")
+    File.chmod!(Path.join([stage, name, "bin", "node"]), 0o755)
+    File.mkdir_p!(Path.join(dist, version))
+    tarball = Path.join([dist, version, name <> ".tar.gz"])
+    {_, 0} = System.cmd("tar", ["czf", tarball, "-C", stage, name])
+    bytes = File.read!(tarball)
+    sum = Keyword.get(opts, :sum, :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower))
+    File.write!(Path.join([dist, version, "SHASUMS256.txt"]), "#{sum}  #{name}.tar.gz\n")
+    Application.put_env(:loopyard_runner, :node_dist, "file://" <> dist)
+    on_exit(fn -> File.rm_rf!(dist) end)
+  end
+
+  defp own_node(dir, version) do
+    bin = Path.join([dir, "node", version, "bin"])
+    File.mkdir_p!(bin)
+    File.write!(Path.join(bin, "node"), "#!/bin/sh\n")
+    File.chmod!(Path.join(bin, "node"), 0o755)
+  end
+
+  test "Loopyard's own Node at the version named is fetched, checked against nodejs.org's sums",
+       %{dir: dir} do
+    own_node(dir, "v22.1.0")
+    node_dist(dir, "v24.2.0")
+    Tools.follow(%{"node" => "v24.2.0"})
+
+    assert LoopyardRunner.Tools.Codex.node("v24.2.0", fn _ -> :ok end) == :ok
+    assert File.read!(Path.join([dir, "node", "v24.2.0", "bin", "node"])) =~ "v24.2.0"
+    assert Tools.node_bin() == Path.join([dir, "node", "v24.2.0", "bin"])
+    assert %{"node" => ["v24.2.0", "v22.1.0"]} = Tools.report()
+  end
+
+  test "a Node whose sum does not match is not kept", %{dir: dir} do
+    own_node(dir, "v22.1.0")
+    node_dist(dir, "v24.2.0", sum: String.duplicate("0", 64))
+
+    assert {:error, text} = LoopyardRunner.Tools.Codex.node("v24.2.0", fn _ -> :ok end)
+    assert text =~ "checksum did not match"
+    refute File.exists?(Path.join([dir, "node", "v24.2.0"]))
+    assert Tools.node_bin() == Path.join([dir, "node", "v22.1.0", "bin"])
+  end
+
+  test "a machine whose own Node Codex uses is left as it is", %{dir: dir} do
+    node_dist(dir, "v24.2.0")
+    assert LoopyardRunner.Tools.Codex.node("v24.2.0", fn _ -> :ok end) == :ok
+    refute File.exists?(Path.join([dir, "node"]))
+  end
 end

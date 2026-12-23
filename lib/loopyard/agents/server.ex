@@ -167,7 +167,7 @@ defmodule Loopyard.Agents.Server do
       # Versions a start fetched again because they had gone from the
       # machine: once each, never in a loop.
       refetched: MapSet.new(),
-      # Gone back on this machine from a version that did not start:
+      # Gone back from a version that did not start (held for every machine):
       # `{from, to}`, until `to` shows it works. Once, never in a loop.
       fell_back: nil
     }
@@ -2123,33 +2123,52 @@ defmodule Loopyard.Agents.Server do
 
   defp kind(state), do: state.kind
 
-  # The pinned version, if any. A pin Loopyard made itself, going back from
-  # a version that did not start, lasts until a newer one than that is on
-  # the machine: the newer one may be the fix, so agents roll forward again.
+  # The version every machine runs (`Loopyard.AgentVersions.fleet/1`), or
+  # nil while none is known (each machine runs its own newest). Before the
+  # server has found a release itself, a version newer than every held one
+  # on this machine moves the fleet onto it: the newer one may be the fix.
+  # A machine that could not fetch the named version runs its own newest,
+  # and its page says it lags.
   defp version_to_run(%{fell_back: {_from, to}} = state), do: {to, state}
 
   defp version_to_run(state) do
     kind = kind(state)
+    info = AgentVersions.info(kind)
+    now = current_version(state)
 
-    case AgentVersions.info(kind) do
-      %{pin: pin, auto: true, from: from} when is_binary(from) ->
-        now = current_version(state)
+    state =
+      if info.held != [] and is_binary(now) and AgentVersions.seen(kind, now) do
+        name = Session.integrations(kind).cli
+        from = hd(info.held)
 
-        if now && LoopyardRunner.Tools.compare(now, from) == :gt do
-          AgentVersions.unpin(kind)
-          name = Session.integrations(kind).cli
+        text =
+          "#{name} #{now} is here, newer than #{from}, which did not start. Agents roll forward onto it."
 
-          text =
-            "#{name} #{now} is here, newer than #{from}, which did not start. Agents roll forward onto it."
+        record(state, note("rolled_back", %{"text" => text, "from" => info.fleet, "to" => now}))
+      else
+        state
+      end
 
-          {nil, record(state, note("rolled_back", %{"text" => text, "from" => pin, "to" => now}))}
-        else
-          {pin, state}
-        end
-
-      %{pin: pin} ->
-        {pin, state}
+    case AgentVersions.fleet(kind) do
+      nil -> {nil, state}
+      v -> {unless(fetch_failed?(state, v), do: v, else: now), state}
     end
+  end
+
+  # The named version could not be fetched on this machine, and it has
+  # another to run meanwhile.
+  defp fetch_failed?(state, version) do
+    machine = state.agent.machine_id
+    facts = Machines.facts(machine)
+    program = with(%{program: p} <- Loopyard.Installs.tool(kind(state)), do: p, else: (_ -> nil))
+    install = Loopyard.Installs.state(machine, "#{kind(state)}@#{version}")
+
+    failed? =
+      match?(%{phase: :failed}, install) or
+        get_in(facts, ["acp", "failed", program || "", "version"]) == version
+
+    failed? and Loopyard.Installs.versions(facts, kind(state)) != [] and
+      version not in Loopyard.Installs.versions(facts, kind(state))
   end
 
   # The version a start that asked for none would have run: the newest the
@@ -2219,34 +2238,21 @@ defmodule Loopyard.Agents.Server do
     end
   end
 
-  # If the version is what changed, agents go back to the last one that
-  # worked, and it starts again there. Once, never in a loop: if that one
-  # does not start either, the version was not the problem.
-  defp roll_back(state, tried, named, status, tail, how_working) do
-    facts = Machines.facts(state.agent.machine_id)
-
-    if Loopyard.Installs.per_machine?(facts) and Loopyard.Installs.tool(kind(state)) != nil,
-      do: roll_back_here(state, facts, tried, status, tail, how_working),
-      else: roll_back_everywhere(state, tried, named, status, tail, how_working)
-  end
-
-  # On a machine whose runner keeps failed versions apart: the version that
-  # did not start is marked bad there, and it starts once more on the
-  # newest older one there that has worked. If that does not start either,
-  # the version was not the problem: the mark is taken back.
-  defp roll_back_here(state, facts, tried, status, tail, {how, working?}) do
+  # If the version is what changed, it is held back for every machine, and
+  # agents go back to the last one that worked, starting again there. Once,
+  # never in a loop: if that one does not start either, the version was
+  # not the problem, and the hold is taken back.
+  defp roll_back(state, tried, named, status, tail, {how, working?}) do
     handled = note("exited", %{"why" => "handled", "status" => status})
     name = Session.integrations(kind(state)).cli
-    machine = state.agent.machine_id
-    program = Loopyard.Installs.tool(kind(state)).program
 
-    case state.fell_back do
-      {from, to} ->
-        Machines.bad_version(machine, program, from, false)
+    case state.fell_back || AgentVersions.hold(kind(state), tried) do
+      {from, to} when is_binary(from) ->
+        AgentVersions.unhold(kind(state), from)
 
         text =
           "#{name} #{to} #{how} either, so the version was not the problem. " <>
-            "Agents here use #{from} again."
+            "Agents use #{from} again."
 
         state
         |> Map.put(:fell_back, nil)
@@ -2255,48 +2261,13 @@ defmodule Loopyard.Agents.Server do
           note("rolled_back", %{"text" => text, "from" => to, "to" => from, "detail" => tail})
         )
 
-      nil ->
-        good = AgentVersions.info(kind(state)).good
-        bad = Loopyard.Installs.bad(facts, kind(state))
-
-        to =
-          is_binary(tried) &&
-            Enum.find(
-              Loopyard.Installs.versions(facts, kind(state)),
-              &(LoopyardRunner.Tools.compare(&1, tried) == :lt and &1 not in bad and &1 in good)
-            )
-
-        if to do
-          Machines.bad_version(machine, program, tried, true)
-
-          text =
-            "#{name} #{tried} failed to start; using #{to}. " <>
-              "Agents on this machine stay on it until a newer version comes."
-
-          state
-          |> Map.put(:fell_back, {tried, to})
-          |> record(handled)
-          |> record(
-            note("rolled_back", %{"text" => text, "from" => tried, "to" => to, "detail" => tail})
-          )
-          |> start()
-          |> continue_on(working?, to)
-        end
-    end
-  end
-
-  # A runner from before it kept failed versions apart: agents go back to
-  # the last version that worked on every machine (a pin).
-  defp roll_back_everywhere(state, tried, named, status, tail, {how, working?}) do
-    handled = note("exited", %{"why" => "handled", "status" => status})
-
-    case AgentVersions.roll_back(kind(state), tried) do
-      {:rolled_back, to} ->
+      {:held, to} ->
         text =
-          "#{named} #{how}. That's okay: went back to #{to}, the last version that worked. " <>
+          "#{named} #{how}. That's okay: every machine went back to #{to}, the last version that worked. " <>
             "Agents stay on it until a newer one comes."
 
         state
+        |> Map.put(:fell_back, {tried, to})
         |> record(handled)
         |> record(
           note("rolled_back", %{"text" => text, "from" => tried, "to" => to, "detail" => tail})
@@ -2304,7 +2275,7 @@ defmodule Loopyard.Agents.Server do
         |> start()
         |> continue_on(working?, to)
 
-      :unpinned ->
+      :released ->
         text =
           "#{named} #{how} either, so the version was not the problem. " <>
             "Agents roll forward again."

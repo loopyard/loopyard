@@ -39,6 +39,7 @@ defmodule LoopyardWeb.MachinesLive do
       Vitals.subscribe()
       Loopyard.Installs.subscribe()
       Loopyard.AgentVersions.subscribe()
+      Loopyard.Harnesses.subscribe()
       Loopyard.AgentSettings.subscribe()
     end
 
@@ -209,6 +210,8 @@ defmodule LoopyardWeb.MachinesLive do
       kernels: Loopyard.Kernels.all(),
       bundle: Loopyard.Bundle.current(),
       agent_rules: agent_rules(),
+      harnesses: harnesses(fleet.machines),
+      checking: Loopyard.Harnesses.checking?(),
       due: false
     )
     |> asking()
@@ -449,7 +452,20 @@ defmodule LoopyardWeb.MachinesLive do
     {:noreply, load(socket)}
   end
 
+  # Every machine's coding agents looked for once, by the server.
+  def handle_event("check_harnesses", _params, socket) do
+    Loopyard.Harnesses.check()
+    {:noreply, assign(socket, checking: true)}
+  end
+
+  # The version every machine runs, when one is named; else the newest.
   def handle_event("install", %{"id" => id, "name" => name}, socket) do
+    name =
+      case name in @kinds && Loopyard.AgentVersions.fleet(name) do
+        v when is_binary(v) -> "#{name}@#{v}"
+        _ -> name
+      end
+
     case Loopyard.Installs.start(id, name) do
       :ok -> {:noreply, socket}
       {:error, text} -> {:noreply, put_flash(socket, :error, text)}
@@ -637,9 +653,8 @@ defmodule LoopyardWeb.MachinesLive do
   defp disk_percent(_kb, _total), do: ""
 
   # The coding agents Loopyard runs, each as this machine has it: its
-  # version and a button to update it, or a button to install it, or the
-  # install going on. Updating installs the newest beside the others, so
-  # agents running keep theirs and the next to start rolls forward.
+  # version, how it stands against the version every machine runs, and a
+  # button to install it, or the install going on.
   defp coding_agents(m, installs) do
     for provider <- Loopyard.Installs.providers() do
       name = provider.kind
@@ -648,47 +663,147 @@ defmodule LoopyardWeb.MachinesLive do
       # The version agents run there (what the machine has on its PATH, or
       # the newest it keeps): never a fact that holds no version.
       version = provider.launch.current_version(m.facts)
-      install = installs[{m.machine.id, name}] || Loopyard.Installs.state(m.machine.id, name)
+      info = Loopyard.AgentVersions.info(name)
+      fleet = info.fleet
+
+      install =
+        installs[{m.machine.id, name}] || Loopyard.Installs.state(m.machine.id, name) ||
+          (fleet && Loopyard.Installs.state(m.machine.id, "#{name}@#{fleet}"))
+
+      have =
+        if fleet && fleet in Loopyard.Installs.versions(m.facts, name), do: fleet, else: version
 
       %{
         name: name,
         title: title,
-        have: version || (tool.fact && is_binary(m.facts[tool.fact]) && :unread),
+        have: have || (tool.fact && is_binary(m.facts[tool.fact]) && :unread),
         phase: install && install.phase,
         line: install && List.last(install.lines),
-        pin: Loopyard.AgentVersions.info(name),
-        fallback: fallback_line(title, version, Loopyard.Installs.bad(m.facts, name)),
-        checked: checked_line(Loopyard.Installs.checked(m.facts, name))
+        pin: info,
+        standing: standing_lines(title, Loopyard.Harnesses.standing(m, name), fleet, info)
       }
     end
   end
 
-  # A version newer than the one in use that did not start here: said, with
-  # the one agents use instead, until a newer one comes.
-  defp fallback_line(title, using, bad) when is_binary(using) do
-    case Enum.filter(bad, &(LoopyardRunner.Tools.compare(&1, using) == :gt)) do
-      [] ->
-        nil
+  # This machine against the version every machine runs: what is held
+  # back or pinned for every machine, then how this one stands.
+  defp standing_lines(title, standing, fleet, info) do
+    every =
+      cond do
+        is_nil(fleet) ->
+          nil
 
-      newer ->
-        "#{title} #{Enum.max(newer, &(LoopyardRunner.Tools.compare(&1, &2) != :lt))} failed to start; using #{using}"
+        info.pin ->
+          "Pinned to #{fleet} on every machine"
+
+        info.held != [] ->
+          "#{title} #{hd(info.held)} did not work, so every machine went back to #{fleet}"
+
+        true ->
+          nil
+      end
+
+    here =
+      case standing do
+        :on when is_nil(every) -> "Every machine runs #{fleet}"
+        {:fetching, have} -> "Has #{have}; fetching #{fleet}, which every machine runs"
+        {:failed, why} -> "Could not fetch #{fleet}" <> if(why, do: ": #{why}", else: "")
+        _ -> nil
+      end
+
+    Enum.reject([every, here], &is_nil/1)
+  end
+
+  # Each harness piece as every machine runs it: the version, what is held
+  # back and why, when the server last looked, and which machines lag.
+  defp harnesses(machines) do
+    kinds =
+      for provider <- Loopyard.Installs.providers() do
+        name = provider.kind
+        info = Loopyard.AgentVersions.info(name)
+        rows = for m <- machines, m.attached, do: {m, Loopyard.Harnesses.standing(m, name)}
+        harness_row(name, provider.cli, info, rows)
+      end
+
+    node = Loopyard.AgentVersions.info("node")
+
+    node_rows =
+      for m <- machines,
+          node.fleet,
+          m.attached,
+          own = get_in(m.facts, ["acp", "node"]),
+          is_list(own) and own != [],
+          do: {m, if(node.fleet in own, do: :on, else: {:fetching, hd(own)})}
+
+    kinds ++ [harness_row("node", "Node", node, node_rows)]
+  end
+
+  defp harness_row(piece, title, info, rows) do
+    counted = for {m, st} <- rows, st not in [:none, :unknown, :offline, nil], do: {m, st}
+    on = Enum.count(counted, &(elem(&1, 1) == :on))
+
+    behind =
+      for {m, st} <- counted, st != :on do
+        case st do
+          {:failed, _} -> "#{m.machine.name} could not fetch it"
+          {:fetching, have} -> "#{m.machine.name} on #{have}"
+        end
+      end
+
+    %{
+      piece: piece,
+      title: title,
+      version: info.fleet,
+      pin: info.pin,
+      kind?: piece in @kinds,
+      line: harness_line(piece, title, info),
+      machines:
+        cond do
+          info.fleet == nil -> nil
+          counted == [] -> if(piece == "node", do: "Not needed", else: "None yet")
+          behind == [] -> "All #{on}"
+          true -> "#{on} of #{length(counted)}"
+        end,
+      behind: behind
+    }
+  end
+
+  defp harness_line(piece, title, info) do
+    cond do
+      info.pin ->
+        "Pinned by an owner: every machine stays on it until unpinned"
+
+      info.held != [] ->
+        "#{title} #{hd(info.held)} did not start on a machine, so every machine went back to #{info.fleet}. " <>
+          "They stay on it until a newer one comes"
+
+      info.fleet == nil and info.error ->
+        info.error
+
+      info.fleet == nil ->
+        "Each machine runs its own newest until the server has looked"
+
+      piece == "node" ->
+        "For Codex, on machines without a Node of their own"
+
+      true ->
+        nil
     end
   end
 
-  defp fallback_line(_title, _using, _bad), do: nil
+  defp checked_words(checking?, harnesses) do
+    at =
+      harnesses
+      |> Enum.map(&Loopyard.AgentVersions.info(&1.piece).checked)
+      |> Enum.filter(&is_integer/1)
+      |> Enum.max(fn -> nil end)
 
-  # When the machine last looked for a newer release by itself.
-  defp checked_line(at) when is_integer(at),
-    do: "Checked for updates " <> LoopyardWeb.UI.Words.ago(at * 1000)
-
-  defp checked_line(_), do: nil
-
-  defp pinned_line(%{auto: true, pin: pin, from: from}) when is_binary(from),
-    do: "#{from} did not work, so agents went back to #{pin}"
-
-  defp pinned_line(%{pin: pin}), do: "Pinned to #{pin}. Agents stay on it until unpinned"
-
-  defp version?(text), do: text =~ ~r/\A\d+\.\d+\.\d+/
+    cond do
+      checking? -> "Looking for new versions…"
+      at -> "Looked for new versions " <> LoopyardWeb.UI.Words.ago(at * 1000)
+      true -> "Not looked for new versions yet"
+    end
+  end
 
   # What agents need from the machine that it lacks (its "needs" fact,
   # `LoopyardRunner.Needs`), said before the first agent trips on it. The
@@ -1709,46 +1824,35 @@ defmodule LoopyardWeb.MachinesLive do
               <span :if={a.phase == :failed} class="block text-meta">
                 {a.line || "The install did not finish."}
               </span>
-              <span :if={a.phase != :running and a.pin.pin} class={["block text-meta", quiet_class()]}>
-                {pinned_line(a.pin)}
-              </span>
-              <span :if={a.phase != :running and a.fallback} class="block text-meta">
-                {a.fallback}
+              <span
+                :for={line <- a.standing}
+                :if={a.phase != :running}
+                class={["block text-meta", quiet_class()]}
+              >
+                {line}
               </span>
               <span :if={a.phase == :done and a.line} class={["block text-meta", quiet_class()]}>
                 {a.line}
               </span>
-              <span
-                :if={a.phase not in [:running, :done] and !a.fallback and a.checked}
-                class={["block text-meta", quiet_class()]}
-              >
-                {a.checked}
-              </span>
               <:trail>
                 <span :if={a.phase == :running} class={["text-body", quiet_class()]}>Installing…</span>
                 <span :if={a.phase != :running and a.have} class={["text-body", quiet_class()]}>
-                  {a.pin.pin || if(a.have == :unread, do: "Installed, version not read", else: a.have)}
+                  {if(a.have == :unread, do: "Installed, version not read", else: a.have)}
                 </span>
-                <.button :if={a.pin.pin} phx-click="unpin" phx-value-name={a.name}>Unpin</.button>
                 <.button
-                  :if={!a.pin.pin and a.phase != :running and is_binary(a.have) and version?(a.have)}
-                  phx-click="pin"
-                  phx-value-name={a.name}
-                  phx-value-version={a.have}
-                >
-                  Pin
-                </.button>
-                <.button
-                  :if={a.phase != :running and !a.pin.pin}
+                  :if={a.phase != :running and !a.have}
                   phx-click="install"
                   phx-value-id={@m.machine.id}
                   phx-value-name={a.name}
                 >
-                  {cond do
-                    a.phase == :failed -> "Try again"
-                    a.have -> "Check for updates"
-                    true -> "Install"
-                  end}
+                  {if a.phase == :failed, do: "Try again", else: "Install"}
+                </.button>
+                <.button
+                  :if={a.phase != :running and a.have}
+                  phx-click="check_harnesses"
+                  disabled={@checking}
+                >
+                  {if @checking, do: "Checking…", else: "Check for updates"}
                 </.button>
               </:trail>
             </.row>
@@ -2062,6 +2166,45 @@ defmodule LoopyardWeb.MachinesLive do
       <.note :if={!@owner?} id="machines-owner-only" class="px-mid pt-major" small quiet>
         {owner_only()}
       </.note>
+      <.section id="coding-agent-versions" label="Coding agents">
+        <.note small quiet class="max-w-2xl px-mid">
+          Every machine runs the same version of each. The server looks for new ones once a day.
+        </.note>
+        <.listing id="harness-versions" lead="Agent" cols={["Version", "Machines", ""]}>
+          <.listing_row :for={h <- @harnesses} id={"harness-" <> h.piece} wrap>
+            <:title>{h.title}</:title>
+            <:sub :if={h.line}>{h.line}</:sub>
+            <:aside :if={h.behind != []}>
+              <span class={tone_class(:warn)}>{Enum.join(h.behind, " · ")}</span>
+            </:aside>
+            <:cell label="Version">{h.version || "None yet"}</:cell>
+            <:cell label="Machines" blank={!h.machines}>{h.machines}</:cell>
+            <:cell end blank={!(@owner? and h.kind? and (h.pin || h.version))}>
+              <.button
+                :if={@owner? and h.kind? and h.pin}
+                phx-click="unpin"
+                phx-value-name={h.piece}
+              >
+                Unpin
+              </.button>
+              <.button
+                :if={@owner? and h.kind? and !h.pin and h.version}
+                phx-click="pin"
+                phx-value-name={h.piece}
+                phx-value-version={h.version}
+              >
+                Pin
+              </.button>
+            </:cell>
+          </.listing_row>
+        </.listing>
+        <div class="flex flex-wrap items-center gap-near px-mid pt-near">
+          <.button :if={@owner?} id="check-harnesses" phx-click="check_harnesses" disabled={@checking}>
+            {if @checking, do: "Checking…", else: "Check for updates"}
+          </.button>
+          <.note small quiet>{checked_words(@checking, @harnesses)}</.note>
+        </div>
+      </.section>
       <.section id="coding-agent-settings" label="Coding agent settings">
         <.note small quiet class="max-w-2xl px-mid">
           Every agent on every machine starts with these. They count over a machine's own settings file.

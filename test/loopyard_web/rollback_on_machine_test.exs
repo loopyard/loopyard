@@ -1,7 +1,8 @@
 defmodule LoopyardWeb.RollbackOnMachineTest do
-  # A machine keeps its coding agent up to date by itself. A new version that
-  # does not start there is marked bad on that machine only, the agent
-  # starts again on the version before, and both pages say so.
+  # Every machine runs the version of its coding agent the mothership names.
+  # A version that does not start on a machine is held back for every
+  # machine, the agent starts again on the version before, the runner is
+  # told, and the pages say so. Check for updates looks once for all.
   use Loopyard.Case, async: false
 
   use LoopyardWeb, :verified_routes
@@ -26,7 +27,7 @@ defmodule LoopyardWeb.RollbackOnMachineTest do
     on_exit(fn -> Loopyard.Settings.put("agent_versions", versions) end)
     Loopyard.Settings.put("agent_versions", %{})
 
-    # 1.0.0 has worked; 1.1.0, fetched since, does not start.
+    # 1.0.0 has worked; 1.1.0, the newest release, does not start.
     dir = Application.fetch_env!(:loopyard_runner, :tools_dir)
 
     for {v, script} <- [{"1.0.0", "fake_claude"}, {"1.1.0", "fake_claude_broken"}] do
@@ -36,12 +37,9 @@ defmodule LoopyardWeb.RollbackOnMachineTest do
       File.chmod!(path, 0o755)
     end
 
-    # Looked for today already: nothing is fetched while the test runs.
-    File.touch!(Path.join([dir, FakeInstaller.program(), ".checked"]))
     AgentVersions.worked("claude", "1.0.0")
 
-    # The machine's runner says what it has, as one that keeps failed
-    # versions apart does.
+    # The machine's runner says what it has, as one that follows does.
     Machines.learned(ctx.machine.id, fn facts ->
       Map.put(
         facts,
@@ -53,40 +51,45 @@ defmodule LoopyardWeb.RollbackOnMachineTest do
       )
     end)
 
-    eventually(fn -> Loopyard.Installs.per_machine?(Machines.facts(ctx.machine.id)) end)
+    eventually(fn -> match?(%{"acp" => %{"follows" => true}}, Machines.facts(ctx.machine.id)) end)
+    AgentVersions.released("claude", {:ok, "1.1.0"})
     {:ok, conn: Loopyard.TestSession.conn(build_conn())}
   end
 
-  test "a version that fails to start is marked bad on its machine, and the agent goes on on the one before",
+  test "a version that fails to start is held for every machine, and the agent goes on on the one before",
        %{conn: conn} = ctx do
-    assert Loopyard.Claude.current_version(Machines.facts(ctx.machine.id)) == "1.1.0"
+    assert AgentVersions.fleet("claude") == "1.1.0"
+    # The runner is told the version every machine runs.
+    eventually(fn -> Tools.named(FakeInstaller.program()) == "1.1.0" end)
+
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "hello")
 
     eventually(fn -> Enum.any?(said(agent.id), &(&1 =~ "echo:")) end, "an answer on 1.0.0", 800)
 
-    # Marked on the machine itself: its runner passes over 1.1.0 now.
-    assert Tools.bad(FakeInstaller.program()) == ["1.1.0"]
+    assert %{fleet: "1.0.0", held: ["1.1.0"], pin: nil} = AgentVersions.info("claude")
+    # And told again: agents asking for no version run 1.0.0 there too.
+    eventually(fn -> Tools.named(FakeInstaller.program()) == "1.0.0" end)
     assert Tools.find(FakeInstaller.program()) =~ "1.0.0"
 
-    eventually(fn ->
-      Loopyard.Claude.current_version(Machines.facts(ctx.machine.id)) == "1.0.0"
-    end)
-
-    # Nothing was pinned for every machine.
-    assert AgentVersions.pin("claude") == nil
-
     {:ok, page, _} = live(conn, ~p"/agents/#{agent.id}")
-    assert render(page) =~ "Claude Code 1.1.0 failed to start; using 1.0.0."
+    html = render(page)
+    assert html =~ "Claude Code 1.1.0 did not start."
+    assert html =~ "every machine went back to 1.0.0, the last version that worked"
 
     {:ok, machine, _} = live(conn, ~p"/machines/#{ctx.machine.id}")
     row = machine |> element("#coding-agent-claude") |> render()
-    assert row =~ "Claude Code 1.1.0 failed to start; using 1.0.0"
-    assert row =~ "1.0.0"
+    assert row =~ "Claude Code 1.1.0 did not work, so every machine went back to 1.0.0"
     assert has_element?(machine, "#coding-agent-claude button", "Check for updates")
+
+    {:ok, index, _} = live(conn, ~p"/machines")
+    harness = index |> element("#harness-claude") |> render()
+    assert harness =~ "1.0.0"
+    assert harness =~ "1.1.0 did not start on a machine, so every machine went back to 1.0.0"
+    assert harness =~ "All 1"
   end
 
-  test "when the version before does not start either, the mark is taken back", ctx do
+  test "when the version before does not start either, the hold is taken back", ctx do
     dir = Application.fetch_env!(:loopyard_runner, :tools_dir)
     old = Path.join([dir, FakeInstaller.program(), "1.0.0", FakeInstaller.program()])
     File.cp!(support("fake_claude_broken"), old)
@@ -104,15 +107,76 @@ defmodule LoopyardWeb.RollbackOnMachineTest do
       800
     )
 
-    eventually(fn -> Tools.bad(FakeInstaller.program()) == [] end)
+    assert AgentVersions.info("claude").held == []
+    assert AgentVersions.fleet("claude") == "1.1.0"
     # Once, never in a loop.
-    assert Enum.count(items(agent.id, :note), &(&1[:text] =~ "failed to start; using")) == 1
+    assert Enum.count(items(agent.id, :note), &(&1[:text] =~ "every machine went back")) == 1
   end
 
-  test "a machine page says when it last looked for a newer version", %{conn: conn} = ctx do
+  test "Check for updates looks once for every machine; a machine fetching it is said, then on it",
+       %{conn: conn} = ctx do
+    test = self()
+
+    Application.put_env(:loopyard, :harness_releases, fn ->
+      send(test, :looked)
+      [{"claude", {:ok, "1.2.0"}}, {"node", {:error, "nodejs.org could not be reached."}}]
+    end)
+
+    on_exit(fn -> Application.delete_env(:loopyard, :harness_releases) end)
+
+    {:ok, index, _} = live(conn, ~p"/machines")
+    index |> element("#check-harnesses") |> render_click()
+    assert_receive :looked, 2_000
+
+    # The runner is told, and fetches exactly 1.2.0.
+    assert_receive {:installer, installer, "1.2.0"}, 5_000
+    assert AgentVersions.fleet("claude") == "1.2.0"
+
+    eventually(fn -> render(index) =~ "Looked for new versions" end)
+    assert index |> element("#harness-claude") |> render() =~ "1.2.0"
+
     {:ok, machine, _} = live(conn, ~p"/machines/#{ctx.machine.id}")
-    row = machine |> element("#coding-agent-claude") |> render()
-    assert row =~ "Checked for updates"
-    assert row =~ "1.1.0"
+
+    # It said what it has before the fetch: it lags, and is said to.
+    Machines.tools(ctx.machine.id, Tools.report())
+
+    eventually(fn ->
+      render(machine) =~ "Has 1.1.0; fetching 1.2.0, which every machine runs"
+    end)
+
+    eventually(fn ->
+      index |> element("#harness-claude") |> render() =~ "on 1.1.0"
+    end)
+
+    send(installer, :go)
+
+    eventually(fn ->
+      get_in(Machines.facts(ctx.machine.id), ["acp", "versions", FakeInstaller.program(), "1.2.0"])
+    end)
+
+    eventually(fn -> index |> element("#harness-claude") |> render() =~ "All 1" end)
+
+    # A new agent starts on it.
+    assert Tools.find(FakeInstaller.program()) =~ "1.2.0"
+  end
+
+  test "a named version the machine could not fetch is said, and the machine runs its own meanwhile",
+       %{conn: conn} = ctx do
+    Application.put_env(:loopyard, :harness_releases, fn -> [{"claude", {:ok, "1.3.0"}}] end)
+    on_exit(fn -> Application.delete_env(:loopyard, :harness_releases) end)
+    Loopyard.Harnesses.check()
+    assert_receive {:installer, installer, "1.3.0"}, 5_000
+    send(installer, :fail)
+
+    eventually(fn ->
+      get_in(Machines.facts(ctx.machine.id), ["acp", "failed", FakeInstaller.program(), "version"]) ==
+        "1.3.0"
+    end)
+
+    {:ok, machine, _} = live(conn, ~p"/machines/#{ctx.machine.id}")
+    assert render(machine) =~ "Could not fetch 1.3.0: Claude Code 1.3.0 could not be fetched"
+
+    {:ok, index, _} = live(conn, ~p"/machines")
+    assert index |> element("#harness-claude") |> render() =~ "could not fetch it"
   end
 end
