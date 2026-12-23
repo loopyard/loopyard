@@ -379,46 +379,61 @@ for (const kind of ["dragenter", "dragover", "drop"])
     if ([...(e.dataTransfer?.types || [])].includes(OWN)) e.stopImmediatePropagation()
   }, true)
 
-// FILES DROPPED ON AN AGENT in the left column go to that agent: the page
-// goes there and its message box takes them. Files cannot be sent ahead of
-// the page that will hold them, so they are carried here across the change
-// of page, which is not a reload.
-let carried = null
+// FILES DROPPED ON AN AGENT in the left column go into that agent's message
+// box, and the page stays where it is: drop on one agent, then another,
+// and each keeps its own. Into the box itself where it is on this page;
+// otherwise into the agent's tray (below), added to what it holds, and its
+// box starts from the tray when it is opened. Before (2026-12-22, "sidebar
+// drag and drop is still broken"): a drop took the page to the agent and
+// the files were carried in a page variable, so a second drop before the
+// page got there replaced the first, one that came in while the box was
+// being set up was written over, and a drop on the agent already open
+// loaded its page again under the files on their way.
+const toAgent = (agent, files) => {
+  const here = document.querySelector(`#composer[data-agent="${CSS.escape(agent)}"]`)
+  if (here) here.dispatchEvent(new CustomEvent("loopyard:files", {detail: files}))
+  else return tray.add(agent, files)
+}
 const dropRow = e => e.target.closest?.("[data-drop-agent]")
 const withFiles = e => [...(e.dataTransfer?.types || [])].includes("Files")
+// A file let go anywhere that does not take one is nothing: the browser,
+// and the app's web views, otherwise opened the file in the page's place.
+const takesFiles = e => dropRow(e) || e.target.closest?.("[phx-drop-target]")
 addEventListener("dragover", e => {
-  const row = dropRow(e)
-  if (!row || !withFiles(e)) return
+  if (!withFiles(e)) return
   e.preventDefault()
+  const row = dropRow(e)
+  if (!takesFiles(e)) e.dataTransfer.dropEffect = "none"
+  if (!row) return
   e.dataTransfer.dropEffect = "copy"
   row.toggleAttribute("data-over", true)
 })
-addEventListener("dragleave", e => dropRow(e)?.removeAttribute("data-over"))
-addEventListener("drop", e => {
+// Lit only while the files are over it: leaving for one of its own parts
+// is not leaving.
+addEventListener("dragleave", e => {
   const row = dropRow(e)
-  if (!row || !withFiles(e)) return
+  if (row && !row.contains(e.relatedTarget)) row.removeAttribute("data-over")
+})
+addEventListener("drop", e => {
+  if (!withFiles(e)) return
   e.preventDefault()
-  row.removeAttribute("data-over")
+  for (const lit of document.querySelectorAll("[data-drop-agent][data-over]")) lit.removeAttribute("data-over")
+  const row = dropRow(e)
+  if (!row) return
   const files = [...e.dataTransfer.files], agent = row.dataset.dropAgent
   if (!files.length) return
-  const here = document.querySelector(`#composer[data-agent="${CSS.escape(agent)}"]`)
-  if (here) here.dispatchEvent(new CustomEvent("loopyard:files", {detail: files}))
   // The app's sidebar is a page of its own beside the main one: the files
-  // go to it over the app's bus, and the row takes it to the agent.
-  else if (document.documentElement.classList.contains("shell-pane-sidebar") && window.shellBus) {
-    window.shellBus.post("main", "files", {agent, files})
-    row.click()
-  }
-  else { carried = {agent, files}; row.click() }
+  // go to the main one over the app's bus, which has the agent's box if it
+  // is open there. Too big for the bus: into the tray from here.
+  if (document.documentElement.classList.contains("shell-pane-sidebar") && window.shellBus)
+    window.shellBus.post("main", "files", {agent, files}).catch(() => tray.add(agent, files))
+  else toAgent(agent, files)
 })
-// Files that came from the sidebar beside this page (above): taken as if
-// dropped here, by the agent's box now or once the page has gone to it.
+// Files dropped on a row in the sidebar beside this page (above).
 addEventListener("shell:message", e => {
   const {name, detail} = e.detail || {}
   if (name !== "files" || !detail?.agent || !detail.files?.length) return
-  const here = document.querySelector(`#composer[data-agent="${CSS.escape(detail.agent)}"]`)
-  if (here) here.dispatchEvent(new CustomEvent("loopyard:files", {detail: detail.files}))
-  else carried = {agent: detail.agent, files: detail.files}
+  toAgent(detail.agent, detail.files)
 })
 
 // How long Claude has been at its turn, from when it began (data-since, ms),
@@ -445,8 +460,21 @@ Hooks.Dismiss = {
 // Files given to a message and not yet sent, kept in the browser (IndexedDB,
 // which holds File objects as they are) by agent: a page reloaded (a new
 // version of the app, a crash, a closed tab) gives them back to the box.
+// One change at a time, in the order asked: a read in the middle of
+// another's write gave a box that missed a file just added.
 const tray = {
   db: null,
+  chain: Promise.resolve(),
+  turn(f) { return (this.chain = this.chain.then(f, f)) },
+  put(agent, files) { return this.turn(() => this.write(agent, files)) },
+  get(agent) { return this.turn(() => this.read(agent)) },
+  // Added to what the tray holds for the agent, never over it.
+  add(agent, files) {
+    return this.turn(async () => {
+      const kept = await this.read(agent)
+      await this.write(agent, [...kept, ...files.filter(f => !kept.includes(f))])
+    })
+  },
   open() {
     return this.db ||= new Promise((ok, no) => {
       const r = indexedDB.open("loopyard-tray", 1)
@@ -458,7 +486,7 @@ const tray = {
   // Kept, or if they cannot be (a file that can no longer be read, no
   // room), forgotten: never left as they were before, which gave a file
   // taken off back to the box at the next load.
-  async put(agent, files) {
+  async write(agent, files) {
     try {
       const db = await this.open()
       const write = f => new Promise(ok => {
@@ -471,7 +499,7 @@ const tray = {
       if (!kept) await write(s => s.delete(agent))
     } catch (_) {}
   },
-  async get(agent) {
+  async read(agent) {
     try {
       const db = await this.open()
       return await new Promise(ok => {
@@ -492,15 +520,19 @@ const tray = {
 // Read whole: WebKit can give back a file whose first byte reads and whose
 // rest is gone (an app updated or restarted), or one with nothing in it.
 const canRead = f => f.size > 0
-  ? f.arrayBuffer().then(b => b.byteLength === f.size, () => false)
+  ? f.arrayBuffer().then(b => b.byteLength === f.size && b, () => false)
   : Promise.resolve(false)
+// The third list: a copy of each good one (LiveView skips a file it already
+// took on this input, though the process that took it is gone), made from
+// the bytes just read. A copy of the file itself only points at it: one
+// kept in the tray read whole here and then failed when LiveView read it
+// (WebKitBlobResource).
 const sift = async files => {
-  const ok = await Promise.all(files.map(canRead))
-  return [files.filter((_, i) => ok[i]), files.filter((_, i) => !ok[i])]
+  const read = await Promise.all(files.map(canRead))
+  const good = files.filter((_, i) => read[i])
+  const copies = read.filter(Boolean).map((b, i) => new File([b], good[i].name, {type: good[i].type, lastModified: good[i].lastModified}))
+  return [good, files.filter((_, i) => !read[i]), copies]
 }
-// A copy: LiveView skips a file it already took on this input, though the
-// process that took it is gone.
-const copy = f => new File([f], f.name, {type: f.type, lastModified: f.lastModified})
 
 // The message box: grows with its text, sends on Enter where there is a real
 // keyboard, keeps an unsent draft, and never clears text it could not send.
@@ -551,8 +583,24 @@ Hooks.Composer = {
     // Every file given to this message, kept here until it is sent: the
     // server holds a file only while this page's process lives, and a
     // reconnect (a restart, a dropped link) lost them. Given again then.
+    // The tray is where they are kept: the box starts from what it holds
+    // (a visit before, a drop on this agent's row), and every change to
+    // the box goes through one line (`queue`), in order, so a file given
+    // while the box was still reading the tray, or while the server's new
+    // page process was being given the rest (`fresh`), is added to them,
+    // never written over (2026-12-22: "the files don't accumulate").
     this.held = []
-    const keep = () => tray.put(form.dataset.agent, this.held)
+    let line = Promise.resolve()
+    const queue = f => (line = line.then(f).catch(e => console.error(e)))
+    const keep = () => queue(() => tray.put(form.dataset.agent, this.held))
+    queue(async () => {
+      const kept = await tray.get(form.dataset.agent)
+      this.held = [...kept, ...this.held.filter(f => !kept.includes(f))]
+    })
+    // Up to the server only once its page process is ready (`fresh`), which
+    // gives it every file held: given sooner, while the page was still being
+    // joined, the upload threw and the same files went up twice.
+    this.joined = false
     const push = (event, payload) => {
       try { this.pushEvent(event, payload) } catch (_) {}
     }
@@ -572,23 +620,26 @@ Hooks.Composer = {
       const pictures = bad.filter(f => f.type?.startsWith("image/")).length
       push("files_left_out", {pictures, files: bad.length - pictures})
     }
-    this.give = async files => {
+    this.give = files => queue(async () => {
       const [good, bad] = await sift([...files])
       if (this.gone) return
       this.leftOut(bad)
-      if (!good.length) return
-      this.held.push(...good)
-      keep()
-      try { this.upload("files", good) } catch (e) { console.error(e) }
-    }
+      const added = good.filter(f => !this.held.includes(f))
+      if (!added.length) return
+      this.held.push(...added)
+      await tray.put(form.dataset.agent, this.held)
+      if (this.joined) try { this.upload("files", added) } catch (e) { console.error(e) }
+    })
     // Picked with the +: LiveView has them already. One that cannot be read
     // is taken back off (its ref is known by the time it has been read).
     form.addEventListener("change", e => {
       const input = e.target
       if (input.type === "file" && input.files?.length) {
         const picked = [...input.files]
-        for (const f of picked) if (!this.held.includes(f)) this.held.push(f)
-        keep()
+        queue(() => {
+          for (const f of picked) if (!this.held.includes(f)) this.held.push(f)
+          return tray.put(form.dataset.agent, this.held)
+        })
         sift(picked).then(([, bad]) => {
           if (!bad.length || this.gone) return
           this.held = this.held.filter(f => !bad.includes(f))
@@ -637,20 +688,21 @@ Hooks.Composer = {
     this.handleEvent("fresh", async ({build}) => {
       const mine = document.querySelector("script[phx-track-static]")?.getAttribute("src")
       if (build && mine && build !== mine) { location.reload(); return }
-      let files = this.held.length ? this.held : await tray.get(form.dataset.agent)
-      for (const f of this.carried || []) if (!files.some(h => h.name === f.name && h.size === f.size)) files = [...files, f]
-      this.carried = null
-      // Every file is read again, those held here too: one can stop being
-      // readable while the page is open (the app updated under it).
-      const [good, bad] = await sift(files)
+      await queue(async () => {
+        // Every file is read again: one can stop being readable while the
+        // page is open (the app updated under it).
+        const [, bad, copies] = await sift(this.held)
+        if (this.gone) return
+        this.held = copies
+        this.joined = true
+        // Written either way: a tray that held only files that cannot be read is emptied.
+        await tray.put(form.dataset.agent, this.held)
+        if (this.held.length) {
+          try { this.upload("files", this.held) } catch (e) { console.error(e) }
+        }
+        this.leftOut(bad)
+      })
       if (this.gone) return
-      this.held = good.map(copy)
-      // Written either way: a tray that held only files that cannot be read is emptied.
-      tray.put(form.dataset.agent, this.held)
-      if (this.held.length) {
-        try { this.upload("files", this.held) } catch (e) { console.error(e) }
-      }
-      this.leftOut(bad)
       // A message that was on its way when the page or the link went: sent
       // again with its stamp. If it went, the server says so and that is all.
       let pending = null
@@ -746,9 +798,8 @@ Hooks.Composer = {
       const stuck = this.held.filter(f => stalled.refs.includes(f._phxRef))
       this.held = this.held.filter(f => !stuck.includes(f))
       if (!without) {
-        const [good, bad] = await sift(stuck)
+        const [, bad, copies] = await sift(stuck)
         if (this.gone) return
-        const copies = good.map(copy)
         this.held.push(...copies)
         this.leftOut(bad)
         if (copies.length) {
@@ -849,15 +900,10 @@ Hooks.Composer = {
       this.give(files)
     }
     addEventListener("drop", this.dropped, true)
-    // Files dropped on this agent in the left column: now, or carried here.
+    // Files dropped on this agent in the left column while it is open (before,
+    // they went into its tray, and the box starts from that).
     const take = files => { this.give(files); box.focus() }
     form.addEventListener("loopyard:files", e => take(e.detail))
-    // Carried here from a drop on this agent's row: held, and given to the
-    // server with the rest when it says it is ready (`fresh`, below). Given
-    // now, while the page was still being joined, the upload threw and the
-    // rest of the box was never set up (no mic, no +), and `fresh` then gave
-    // the same files a second time.
-    if (carried?.agent === form.dataset.agent) { this.carried = carried.files; carried = null }
 
     // A tap anywhere else puts the keys away, as a click elsewhere does
     // with a mouse (a touch screen leaves the box in focus). A tap here; a

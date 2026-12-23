@@ -535,8 +535,8 @@ defmodule LoopyardWeb.UI.Rail do
         "gap-mid data-[over]:ring-2 data-[over]:ring-inset data-[over]:ring-brand-iris/50"
       ]}
     >
-      <%!-- Files dropped on the row go to this agent's message box: the
-      page goes there and takes them (`data-drop-agent`, in app.js). --%>
+      <%!-- Files dropped on the row go to this agent's message box, and
+      the page stays where it is (`data-drop-agent`, in app.js). --%>
       <% {doing, tone} = status_words(@status) %>
       <%!-- The mark holds the icons' column, so the names fall on one line down the page. --%>
       <.agent_mark tone={tone} />
