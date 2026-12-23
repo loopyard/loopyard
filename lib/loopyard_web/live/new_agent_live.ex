@@ -562,6 +562,9 @@ defmodule LoopyardWeb.NewAgentLive do
     """
   end
 
+  # A list as a menu is drawn: rows with a hairline between, no box.
+  defp list_rule, do: "[&>*+*]:border-t [&>*+*]:border-black/5 dark:[&>*+*]:border-white/5"
+
   defp choice_class,
     do: [
       "group flex cursor-pointer items-center gap-mid rounded-lg px-mid py-near has-[:disabled]:cursor-default has-[:disabled]:opacity-60 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-iris",
@@ -660,7 +663,7 @@ defmodule LoopyardWeb.NewAgentLive do
         class="pt-major"
       >
         <.group_label label="Recent" />
-        <menu class="[&>*+*]:border-t [&>*+*]:border-black/5 dark:[&>*+*]:border-white/5">
+        <menu class={list_rule()}>
           <li :for={{path, names} <- @recent}>
             <button
               type="button"
@@ -707,7 +710,7 @@ defmodule LoopyardWeb.NewAgentLive do
           Searching folders…
         </p>
         <.group_label :if={@place.mode == :path} label={"Folders on " <> @machine} />
-        <.rows :if={@place.mode == :path} id="found">
+        <ul :if={@place.mode == :path} id="found" class={list_rule()}>
           <.row
             :if={up = up(@place.dir, @roots)}
             phx-click="folder"
@@ -731,9 +734,9 @@ defmodule LoopyardWeb.NewAgentLive do
           <.row :if={@place.kids == [] && @place.there} tone={:quiet}>
             {if @place.rest == "", do: "No folders in here.", else: "Nothing in here is called that."}
           </.row>
-        </.rows>
+        </ul>
         <.group_label :if={@place.mode == :search} label="Folders with that in their name" />
-        <.rows :if={@place.mode == :search} id="found">
+        <ul :if={@place.mode == :search} id="found" class={list_rule()}>
           <.row
             :for={path <- @place.found}
             phx-click="folder"
@@ -746,7 +749,7 @@ defmodule LoopyardWeb.NewAgentLive do
             <span class={["literal block truncate text-meta", quiet_class()]}>{Path.dirname(path)}</span>
           </.row>
           <.row :if={@place.found == []} tone={:quiet}>No folder with that in its name.</.row>
-        </.rows>
+        </ul>
       </div>
       <p
         :if={@place.mode == :closed and @recent == []}
