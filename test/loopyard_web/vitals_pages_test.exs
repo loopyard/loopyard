@@ -190,12 +190,83 @@ defmodule LoopyardWeb.VitalsPagesTest do
 
     assert chips =~ "Disk 400 GB free"
 
+    # The chip shows the disk too, under its memory.
+    assert chips =~
+             ~r/aria-label="Disk on [^"]+"[^>]*aria-valuenow="60"|aria-valuenow="60"[^>]*aria-label="Disk on/
+
     {:ok, machines, _html} = live(conn, ~p"/machines")
     assert render(machines) =~ "60% used"
+    # Each machine in the list is drawn as its chip: cores, memory and disk.
+    assert has_element?(
+             machines,
+             ~s|#machine-#{ctx.machine.id} [role="img"][aria-label*="cores busy"]|
+           )
+
+    assert has_element?(
+             machines,
+             ~s|#machine-#{ctx.machine.id} [role="meter"][aria-label^="Disk on"]|
+           )
 
     assert Loopyard.Vitals.disk_used(%{disk_total_kb: 1000, disk_free_kb: 200}) == 0.8
     assert Loopyard.Vitals.disk_used(%{disk_total_kb: nil, disk_free_kb: 200}) == nil
     assert Loopyard.Vitals.disk_used(%{}) == nil
+  end
+
+  test "a maxed-out machine is called out in red wherever machines are summed up",
+       %{conn: conn} = ctx do
+    # The rule: maxed is red, getting there amber, else nothing.
+    assert %{cpu: :bad, mem: nil, disk: nil} =
+             Loopyard.Vitals.strain(%{
+               cpus: 10,
+               cpu: 120.0,
+               load: [310.0],
+               mem_total_kb: 100,
+               mem_used_kb: 50
+             })
+
+    assert %{mem: :bad, disk: :bad} =
+             Loopyard.Vitals.strain(%{
+               "mem_total_kb" => 100,
+               "mem_used_kb" => 95,
+               "disk_total_kb" => 2_000_000_000,
+               "disk_free_kb" => 120_000_000
+             })
+
+    assert %{cpu: :warn, mem: :warn, disk: :warn} =
+             Loopyard.Vitals.strain(%{
+               cpus: 4,
+               cpu: 310.0,
+               mem_total_kb: 100,
+               mem_used_kb: 85,
+               disk_total_kb: 1_000_000_000,
+               disk_free_kb: 150_000_000
+             })
+
+    assert Loopyard.Vitals.strain(nil) == %{cpu: nil, mem: nil, disk: nil}
+
+    # A machine 94% full and loaded far past its cores.
+    Machines.vitals(ctx.machine.id, %{
+      "load" => [310.0],
+      "cpus" => 10,
+      "cpu" => 300.0,
+      "mem_total_kb" => 16_777_216,
+      "mem_used_kb" => 8_388_608,
+      "disk_total_kb" => 2_000_000_000,
+      "disk_free_kb" => 120_000_000,
+      "procs" => []
+    })
+
+    {:ok, machines, _html} = live(conn, ~p"/machines")
+    row = ~s|#machine-#{ctx.machine.id}|
+    # Its Load and Disk in red, words and bars; its memory, fine, stays calm.
+    assert render(element(machines, row)) =~ "text-brand-rose"
+
+    assert render(element(machines, row)) =~ "94% used"
+
+    {:ok, home, _html} = live(conn, ~p"/")
+    eventually(fn -> render(home) =~ "Maxed out:" end, "the callout on Home")
+    assert render(home) =~ "CPU and disk on"
+    assert render(home) =~ "bg-rose-400"
   end
 
   test "a machine's words" do

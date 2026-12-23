@@ -108,6 +108,9 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, other, _html} = live(ana, "/")
     eventually(fn -> other |> element("#people-here") |> render() =~ "billing" end)
     assert other |> element("#people-here") |> render() =~ "Pat"
+    # Who is named there and what they have open are each a link to its page.
+    assert has_element?(other, ~s|#people-here a[href^="/people/"]|, "Pat")
+    assert has_element?(other, ~s|#people-here a[href="/agents/#{agent.id}"]|, "billing")
     {:ok, _overview, html} = live(ana, "/")
     assert html =~ "people-here"
 
@@ -183,6 +186,8 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, ~s|header a[data-shell-title][href="/agents/#{agent.id}/settings"]|)
     {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
     assert has_element?(settings, "#agent-restart[disabled]")
+    # The machine it runs on, named under its name, is a link to the machine.
+    assert has_element?(settings, ~s|a[href="/machines/#{ctx.machine.id}"][data-shell="push"]|)
     refute has_element?(settings, "#conversation[phx-hook=Scroll]")
     assert has_element?(view, "#conversation[phx-hook=Scroll]")
     assert has_element?(settings, ~s|#agent-controls a[href="/agents/#{agent.id}/process"]|)
@@ -206,7 +211,7 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(process, ~s|button[phx-click="stop"][disabled]|)
 
     process |> element("button", "Archive agent") |> render_click()
-    assert_redirect(process, "/")
+    assert_push_event(process, "shell-close", %{to: "/"})
     assert Agents.list() |> Enum.all?(&(&1.id != agent.id))
   end
 
@@ -823,6 +828,15 @@ defmodule LoopyardWeb.PagesTest do
 
     {:ok, page, _html} = live(conn, "/agents/#{agent.id}")
 
+    # A dev server is the machine's to serve, not the model's: it is in the
+    # machine view, not the agent's.
+    eventually(
+      fn -> not has_element?(page, "#side-ports") end,
+      "no dev servers in the agent view"
+    )
+
+    render_click(page, "inspect", %{"view" => "machine"})
+
     # One row by its name, opening a menu of its ways in: here, in a
     # browser of the person's own, or a link to copy.
     assert has_element?(
@@ -844,6 +858,15 @@ defmodule LoopyardWeb.PagesTest do
            )
 
     assert has_element?(page, ~s|#side-port-#{listen}-pop [phx-hook="Copy"]|, "Copy link")
+    # Its own page, from its menu; and from its machine's page.
+    assert has_element?(
+             page,
+             ~s|#side-port-#{listen}-pop a[href="/ports/#{listen}"]|,
+             "About this port"
+           )
+
+    {:ok, machine, _html} = live(conn, "/machines/#{ctx.machine.id}")
+    assert has_element?(machine, ~s|#machine-ports a[href="/ports/#{listen}"]|, "Rails app")
     # A list in the column, not a grey box of buttons and sentences.
     refute render(element(page, "#side-ports")) =~ LoopyardWeb.UI.Look.box_class()
 
@@ -1085,7 +1108,7 @@ defmodule LoopyardWeb.PagesTest do
     # and directory listings only open on request.
     assert html =~ "Machine" and html =~ "Sonnet 5.5" and html =~ "Fable 5.2"
     refute has_element?(view, "#found-pop")
-    assert has_element?(view, "#new-account summary")
+    assert has_element?(view, "#new-model-line[popovertarget=new-model-pop]")
     assert has_element?(view, "#new-model [type=radio][checked]")
     assert view |> element(~s(input[name="agent[model]"][checked])) |> has_element?()
 
@@ -1214,7 +1237,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, view, _} = live(conn, "/agents/#{agent.id}/settings")
     assert has_element?(view, "#archive-panel[data-confirm]", "Archive agent")
     view |> element("#archive-panel") |> render_click()
-    assert_redirect(view, "/")
+    assert_push_event(view, "shell-close", %{to: "/"})
     assert Agents.get(agent.id).archived
   end
 
@@ -1225,14 +1248,9 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, chat, _html} = live(app, "/agents/#{agent.id}")
     {:ok, settings, html} = live(app, "/agents/#{agent.id}/settings")
 
-    # The window's page: its name, its flow, and the way out the server presses.
+    # The window's page: its name and its flow.
     assert html =~ ~s(<meta name="shell:title" content="#{agent.name} settings")
     assert html =~ ~s(data-shell-present="sheet")
-
-    assert has_element?(
-             settings,
-             ~s|#done[phx-hook="Dismiss"] a[data-dismiss][data-shell="dismiss"]|
-           )
 
     settings |> element("#archive-panel") |> render_click()
     assert Agents.get(agent.id).archived
@@ -1240,16 +1258,15 @@ defmodule LoopyardWeb.PagesTest do
     # The settings' window closes, and so does what holds the conversation:
     # neither turns into another page (a settings window went to Home and
     # became a second main window, 2026-12-14).
-    assert_push_event(settings, "dismiss", %{})
-    assert_push_event(chat, "dismiss", %{})
+    assert_push_event(settings, "shell-close", %{to: "/"})
     # With nothing holding the conversation (a Mac's main window) its way
     # out is Home, never the list of agents, which is the sidebar's own
     # page and left the window with no sidebar.
-    assert has_element?(chat, ~s|#done a[data-dismiss][href="/"]|)
+    assert_push_event(chat, "shell-close", %{to: "/"})
     refute_redirected(settings, "/")
     refute_redirected(chat, "/")
-    # A browser has nothing to close: it goes to the list.
-    assert_redirect(browser, "/")
+    # A browser hears the same, has nothing to close, and goes to the list.
+    assert_push_event(browser, "shell-close", %{to: "/"})
   end
 
   test "a run of steps is one line that opens the turn it is in", %{conn: conn} = ctx do
@@ -1546,31 +1563,47 @@ defmodule LoopyardWeb.PagesTest do
 
     # A browser switches the column's two views from the top right,
     # Keynote's way: the agent, named in its button by its model (the part
-    # that matters most), then its machine. The agent's view holds the model
-    # and effort as one row with a menu, and the process's controls.
+    # that matters most), then its machine. The model view is all about the
+    # model; the process, the group, sharing and archiving are the machine's.
     refute has_element?(view, "#column-settings")
     assert has_element?(view, ~s(#view-inference[data-inspect="inference"][aria-pressed="true"]))
     refute has_element?(view, "#view-agent")
-    assert view |> element("#views") |> render() |> then(&Regex.scan(~r/data-inspect=/, &1)) |> length() == 2
-    assert has_element?(view, "#agent-view #agent-restart")
+
+    assert view
+           |> element("#views")
+           |> render()
+           |> then(&Regex.scan(~r/data-inspect=/, &1))
+           |> length() == 2
+
     assert has_element?(view, "#inference-side [data-runs-on]")
-    # The group is a row with a menu; the name is changed in the head.
-    assert has_element?(view, "#agent-view #agent-group")
-    assert has_element?(view, "#side-group-pop")
-    refute has_element?(view, "#agent-view #setting-account-panel")
-    # The Machine view is headed by the machine and is about it alone: what
-    # the agent has going is in the agent's view.
+    assert has_element?(view, "#agent-view-inference #agent-conversation")
+    # The account's own page, from the menu its line opens.
+    assert has_element?(view, ~s|#inference-side-pop a[href^="/accounts/"][data-shell="push"]|)
+    refute has_element?(view, "#agent-restart")
+    refute has_element?(view, "#agent-group")
+    refute has_element?(view, "#agent-name")
+    refute has_element?(view, "#archive-side")
+    refute has_element?(view, "#agent-view-inference #setting-account-panel")
+    # The Machine view is headed by the machine; the agent's process, its
+    # group (a row with a menu; the name is changed in the head), who may
+    # watch, and archiving it come after the machine's own rows.
     render_click(element(view, "#view-machine"))
     assert has_element?(view, "#machine-head")
-    refute has_element?(view, "#agent-view")
+    assert has_element?(view, "#agent-view-machine #agent-restart")
+    assert has_element?(view, "#agent-view-machine #agent-group")
+    assert has_element?(view, "#side-group-pop")
+    assert has_element?(view, "#agent-view-machine #agent-name", "Watching")
+    assert has_element?(view, "#agent-view-machine #archive-side")
+    refute has_element?(view, "#agent-conversation")
+    refute has_element?(view, "#model-side-pop")
 
     # The app's column is a page whose view is in its address; the old
     # Agent view's address lands on the one that took it in.
     {:ok, side, _html} = live(conn, ~p"/agents/#{agent.id}/side?view=agent")
-    assert has_element?(side, "#agent-view")
+    assert has_element?(side, "#agent-view-inference")
     assert has_element?(side, "#model-side-pop [role=menuitemradio]")
     {:ok, side, _html} = live(conn, ~p"/agents/#{agent.id}/side?view=machine")
-    refute has_element?(side, "#agent-view")
+    assert has_element?(side, "#agent-view-machine")
   end
 
   # Both side columns speak one language, in the app's panes and in a
@@ -1731,6 +1764,8 @@ defmodule LoopyardWeb.PagesTest do
     # Held over the message box too, however far the conversation moves on.
     assert has_element?(view, "#asks", "Which color?")
     assert has_element?(view, ~s|#asks a[href$="?at=ask-#{request}"]|, "Answer")
+    # The whole bar is that link.
+    assert has_element?(view, "#asks [data-ask].relative a[class~='after:inset-0']")
     # The way to its card leads to the card: the page marks it.
     view |> element("#asks a") |> render_click()
     assert has_element?(view, "#i-ask-#{request}")
@@ -1757,7 +1792,8 @@ defmodule LoopyardWeb.PagesTest do
 
     say(view, "permit this")
     shows(view, "Claude wants to use Bash")
-    assert has_element?(view, "#asks button[phx-value-answer=allow]")
+    # Allow and Deny stand over the link the bar is.
+    assert has_element?(view, "#asks button.relative.z-10[phx-value-answer=allow]")
     view |> element("#asks button[phx-value-answer=deny]") |> render_click()
     shows(view, "you said no")
     assert render(view) =~ "Denied."
@@ -1816,7 +1852,11 @@ defmodule LoopyardWeb.PagesTest do
     |> render_click()
 
     shows(view, "Moved from #{ctx.a.name} to #{ctx.b.name}.")
+    # One card, in the wait card's frame: the account it left, then the one
+    # it went to; the start on the new account is the move's own, unsaid.
+    assert has_element?(view, "[data-moved] .placard", "Moved to another account")
     shows(view, "token sk-ant-tok-b-")
+    refute render(view) =~ "Started on #{ctx.b.name}."
     assert Agents.get(agent.id).account_id == ctx.b.id
 
     eventually(fn ->
@@ -2649,6 +2689,105 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "sent from back up")
   end
 
+  test "a watch link opens on the end of a long conversation, drawn as the agent's page draws it, and follows it",
+       %{conn: conn} = ctx do
+    {agent, owner} = long_agent(conn, ctx, 300)
+    {:ok, token} = Loopyard.Agents.watch_link(agent.id)
+    {:ok, watcher, html} = live(build_conn(), "/watch/" <> token)
+
+    # Only the end, the same piece the agent's page opens on, not all 300.
+    assert numbers(watcher) == Enum.to_list(241..300)
+    assert numbers(watcher) == numbers(owner)
+    refute html =~ "note 1."
+
+    # The same parts on both: the conversation the Scroll hook follows, the
+    # line that loads what is above, and the arrow back to the latest.
+    for view <- [owner, watcher] do
+      assert has_element?(
+               view,
+               "#conversation[phx-hook=Scroll] #earlier[data-earlier]",
+               "240 earlier"
+             )
+
+      assert has_element?(view, "#conversation[phx-hook=Scroll] #items[phx-update=stream]")
+      assert has_element?(view, ~s([data-bottom][aria-label="Go to the latest"]))
+    end
+
+    # Scrolled up, the piece before, and never more than the window.
+    for _ <- 1..4, do: watcher |> element("#earlier") |> render_click()
+    assert numbers(watcher) == Enum.to_list(1..120)
+    assert has_element?(watcher, "#later", "180 later")
+
+    # Away from the end, what arrives is held below; the arrow goes to it.
+    say(owner, "said while scrolled up")
+
+    eventually(fn ->
+      [_, n] = Regex.run(~r/(\d+) later/, render(watcher))
+      String.to_integer(n) > 180
+    end)
+
+    refute has_element?(watcher, "#items", "said while scrolled up")
+    render_hook(watcher, "latest", %{})
+    refute has_element?(watcher, "#later")
+    assert has_element?(watcher, "#items", "said while scrolled up")
+
+    # At the end, what arrives is drawn after it, live, as it comes.
+    say(owner, "said at the end")
+    eventually(fn -> has_element?(watcher, "#items", "said at the end") end)
+    refute has_element?(watcher, "#later")
+    assert length(on_page(watcher)) <= 120
+
+    [last] =
+      watcher
+      |> element("#items")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#items > [data-kind]:last-child")
+      |> Enum.map(&LazyHTML.text/1)
+
+    assert last =~ "said at the end" or last =~ "echo: "
+
+    # Reading is all a watcher's page answers: nothing that writes.
+    socket = %Phoenix.LiveView.Socket{assigns: %{id: agent.id, __changed__: %{}}}
+
+    for event <- ~w(send stop archive watch_link unwatch rename) do
+      assert_raise FunctionClauseError, fn ->
+        LoopyardWeb.WatchLive.handle_event(event, %{}, socket)
+      end
+    end
+  end
+
+  test "a watch link is given at the Loopyard Link when browsers can open it there",
+       %{conn: conn} = ctx do
+    agent = agent(ctx)
+    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
+
+    on_exit(fn ->
+      for key <- [:host, :browsers], do: :persistent_term.erase({Loopyard.Remote, key})
+    end)
+
+    made = fn ->
+      render_click(settings, "watch_link")
+      [url] = Regex.run(~r"https?://[^\"/]+/watch/[A-Za-z0-9_-]{43}", render(settings))
+      url
+    end
+
+    # No link: the address the page was opened at.
+    assert made.() =~ ~r"\Ahttp://www\.example\.com/watch/"
+
+    # A link that browsers are not let in at yet is no address to give.
+    :persistent_term.put({Loopyard.Remote, :host}, "home.relay.test")
+    :persistent_term.put({Loopyard.Remote, :browsers}, false)
+    assert made.() =~ ~r"\Ahttp://www\.example\.com/watch/"
+
+    # With browsers carried there, the link works from any network.
+    :persistent_term.put({Loopyard.Remote, :browsers}, true)
+    url = made.()
+    assert url =~ ~r"\Ahttps://home\.relay\.test/watch/"
+    "/watch/" <> token = URI.parse(url).path
+    assert Loopyard.Agents.watched(token).id == agent.id
+  end
+
   test "two windows open on one agent both follow it", %{conn: conn} = ctx do
     {agent, first, _html} = open_agent(conn, ctx, %{"name" => "watched"})
     {:ok, second, _html} = live(conn, ~p"/agents/#{agent.id}")
@@ -2733,12 +2872,21 @@ defmodule LoopyardWeb.PagesTest do
   test "a background command has a page of its own, linked from the agent, that follows it",
        %{conn: conn} = ctx do
     {agent, view, _html} = open_agent(conn, ctx, %{"name" => "builder"})
-    # What is going on is in the agent's own view, under its day.
     say(view, "bg please")
     shows(view, "it runs in the background")
 
-    # The agent's page lists what is going on inside it, each a link.
+    # A background command is a process on the machine, not the model's
+    # work: it is listed in the machine view, not the model's, each a link.
+    eventually(
+      fn -> has_element?(view, ~s(#items a[href*="/tasks/tool_"])) end,
+      "the command in the conversation"
+    )
+
+    refute has_element?(view, "[data-going-group]")
+    render_click(view, "inspect", %{"view" => "machine"})
     eventually(fn -> has_element?(view, "a[data-going]") end, "the list of what is going on")
+    # Under it, whose it is: the agent's own here, not a sub-agent's.
+    assert has_element?(view, "a[data-going]", "By builder")
     [path] = Regex.run(~r"/agents/#{agent.id}/tasks/tool_[A-Za-z0-9_]+", render(view))
 
     {:ok, task, html} = live(conn, path)
@@ -2809,6 +2957,11 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, token} = Loopyard.Agents.watch_link(agent.id)
     {:ok, viewer, _} = live(conn, "/watch/#{token}/tasks/#{key}")
     refute has_element?(viewer, "[phx-click=stop_task]")
+    # A link ended by its owner stops the viewer's page on the server: it is
+    # never only asked to leave, or it would go on being sent the work.
+    [%{"id" => link}] = Loopyard.Agents.get(agent.id).watch
+    Loopyard.Agents.unwatch(agent.id, link)
+    assert_redirect(viewer, "/watch/#{token}")
     generation = Loopyard.Agents.summary(agent.id).session.token
     task |> element("[phx-click=stop_task]") |> render_click()
     eventually(fn -> render(task) =~ "Stopped" end)
@@ -2880,10 +3033,9 @@ defmodule LoopyardWeb.PagesTest do
     say(owner, "typed by the owner")
     shows(watcher, "typed by the owner")
 
-    # Nothing on a watcher's pages writes: neither has any event to answer.
-    Code.ensure_loaded!(LoopyardWeb.WatchLive)
+    # Nothing on a watcher's pages writes: a task's has no event to answer,
+    # and the agent's only its scrolling (see the long-conversation test).
     Code.ensure_loaded!(LoopyardWeb.TaskLive)
-    refute function_exported?(LoopyardWeb.WatchLive, :handle_event, 3)
     refute function_exported?(LoopyardWeb.TaskLive, :handle_event, 3)
 
     # Its tasks have pages under the same link, with their output.
@@ -3045,15 +3197,14 @@ defmodule LoopyardWeb.PagesTest do
              ~s|#account-agent-#{agent.id} a[href="/machines/#{ctx.machine.id}"]|
            )
 
-    # Beside the agent: the account it is on, one thing to tap that opens
-    # every account as a sheet, where the agent is moved. No list of what it
-    # runs as.
+    # Beside the agent: under Inference, the account it is on, a row like
+    # Model and Effort whose menu moves it to another account.
     {:ok, beside, html} = live(conn, "/agents/#{agent.id}")
     # Inference is the column's first view: the model matters most.
 
     assert has_element?(
              beside,
-             ~s|#inference-side button[data-panel-head][popovertarget]:not([data-shell])|
+             ~s|#inference-side button#inference-side-account[popovertarget="inference-side-pop"]|
            )
 
     # Model and effort are two rows, each with a plain menu of its own,

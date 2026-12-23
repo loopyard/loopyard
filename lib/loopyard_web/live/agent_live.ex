@@ -14,7 +14,7 @@ defmodule LoopyardWeb.AgentLive do
   import LoopyardWeb.Chat
 
   alias Loopyard.{Accounts, Agents, Ports}
-  alias LoopyardWeb.Chat.Stack
+  alias LoopyardWeb.Chat.Window
   import LoopyardWeb.Models
 
   # What the right column shows, switched from the top right: what the agent
@@ -95,7 +95,7 @@ defmodule LoopyardWeb.AgentLive do
             # The right column alone (`:side`) draws no conversation at all,
             # and neither does a page of its settings (`:settings`).
             alone =
-              socket.assigns.live_action in [:side, :settings] or
+              socket.assigns.live_action in [:side, :details, :settings] or
                 (socket.assigns.live_action == :picture and
                    LoopyardWeb.Shell.app?(socket))
 
@@ -163,6 +163,7 @@ defmodule LoopyardWeb.AgentLive do
         view when view in @views -> assign(socket, view: view)
         "agent" -> assign(socket, view: "inference")
         _ when socket.assigns.live_action == :side -> assign(socket, view: "both")
+        _ when socket.assigns.live_action == :details -> assign(socket, view: "inference")
         _ -> socket
       end
 
@@ -172,7 +173,8 @@ defmodule LoopyardWeb.AgentLive do
     # render: a stream drawn again keeps what was put in it before.)
     socket =
       cond do
-        socket.assigns.alone and socket.assigns.live_action not in [:picture, :side, :settings] ->
+        socket.assigns.alone and
+            socket.assigns.live_action not in [:picture, :side, :details, :settings] ->
           items = Agents.conversation(socket.assigns.id).items
           socket |> assign(alone: false) |> tail(items, opening(items, at))
 
@@ -223,52 +225,13 @@ defmodule LoopyardWeb.AgentLive do
 
   defp look_changed(socket), do: socket
 
-  # A conversation opens on its end: only the latest items are drawn, which
-  # is what is looked at and is quick however long the conversation is.
-  # Scrolled up to, the piece before is drawn (`earlier`); scrolled back down
-  # to, the piece after (`later`), `@tail` items at a time. The page is a
-  # window that never holds more than `@window` items (a stack is one), so
-  # what a piece adds at one end comes off the other: a phone kept every
-  # item it had been scrolled past, and on a long conversation dropped
-  # frames and grew hot (Brad, 2026-12-08: "treat DOM as a very scarce
-  # resource... render what's coming and remove what's gone").
-  #
-  # `page` is what is on the page, top to bottom: the ids of its items and
-  # stacks. `held` is every item that is not, above it or below it, so a
-  # late change to one of those is not mistaken for something new; `earlier`
-  # and `later` count them. While `later` is not 0 the page does not reach
-  # the newest item, and what arrives is held too, not drawn after a gap.
-  @tail 60
-  @window 120
+  # The part of the conversation on the page (`Chat.Window`, the same on a
+  # watch link's page), and the questions open in it.
+  defp tail(socket, items, from \\ nil, to \\ nil),
+    do: socket |> Window.tail(items, from, to) |> assign(asks: Enum.filter(items, &open_ask?/1))
 
-  defp tail(socket, items, from \\ nil, to \\ nil) do
-    said = said(items)
-    total = length(said)
-    to = min(to || if(from, do: from + @tail, else: total), total)
-    # Never more than the window, even where every step is drawn.
-    from = (from || to - @tail) |> max(to - @window) |> max(0) |> min(to)
-    {before, rest} = Enum.split(said, from)
-    {shown, beyond} = Enum.split(rest, to - from)
-
-    {shown, stacks, in_stack, last} = stacked(shown, socket)
-
-    socket
-    |> assign(
-      earlier: from,
-      later: length(beyond),
-      held: MapSet.new(before ++ beyond, & &1.id),
-      queued: Enum.filter(items, & &1[:waiting]),
-      asks: Enum.filter(items, &open_ask?/1),
-      page: Enum.map(shown, & &1.id),
-      stacks: stacks,
-      in_stack: in_stack,
-      last: if(beyond == [], do: last)
-    )
-    |> stream(:items, shown, reset: true)
-  end
-
-  # The conversation, without the messages still waiting to be sent.
-  defp said(items), do: Enum.reject(items, & &1[:waiting])
+  defp said(items), do: Window.said(items)
+  defp opening(items, at), do: Window.opening(items, at)
 
   # Come from one message's or command's own page (`ItemLive`, "View in
   # chat"): the conversation opens on it and marks it for a moment. Only
@@ -278,162 +241,6 @@ defmodule LoopyardWeb.AgentLive do
     do: if(item =~ ~r/\A[A-Za-z0-9_-]+\z/, do: "i-" <> item)
 
   defp at(_params), do: nil
-
-  # Where the page starts to show the item at an address: just before it,
-  # unless the conversation's end already shows it.
-  defp opening(_items, nil), do: nil
-
-  defp opening(items, at) do
-    said = said(items)
-
-    case Enum.find_index(said, &(dom_id(&1) == at)) do
-      index when is_integer(index) and index < length(said) - @tail -> max(index - 3, 0)
-      _ -> nil
-    end
-  end
-
-  # Where the page lies in the conversation: the index of its first item and
-  # one past its last. Found by id, since the conversation the agent gives
-  # is its latest few hundred items, which move on as it grows.
-  defp bounds(%{assigns: %{page: []}} = socket, said) do
-    at = min(socket.assigns.earlier, length(said))
-    {at, at}
-  end
-
-  defp bounds(%{assigns: %{page: page, stacks: stacks}}, said) do
-    first = page |> hd() |> sources(stacks) |> hd()
-    last = page |> List.last() |> sources(stacks) |> List.last()
-    from = Enum.find_index(said, &(&1.id == first)) || 0
-    {from, (Enum.find_index(said, &(&1.id == last)) || length(said) - 1) + 1}
-  end
-
-  # The items one thing on the page stands for: a stack's steps, or itself.
-  defp sources(id, stacks) do
-    case stacks do
-      %{^id => stack} -> Enum.map(stack.steps, & &1.id)
-      _ -> [id]
-    end
-  end
-
-  defp on_page?(socket, id),
-    do: Map.has_key?(socket.assigns.in_stack, id) or id in socket.assigns.page
-
-  # The stack the page ends on, if it does: where the next step goes.
-  defp ending(page, stacks) do
-    last = List.last(page)
-    if is_map_key(stacks, last), do: last
-  end
-
-  # Over the window, things come off the page at one end, whole (a stack
-  # with all its steps), and are held, counted on that side.
-  defp trim(socket, side) do
-    %{page: page, stacks: stacks, in_stack: in_stack, held: held} = socket.assigns
-    over = length(page) - @window
-
-    if over <= 0 do
-      socket
-    else
-      {gone, kept} =
-        case side do
-          :top -> Enum.split(page, over)
-          :bottom -> page |> Enum.split(-over) |> then(fn {kept, gone} -> {gone, kept} end)
-        end
-
-      ids = Enum.flat_map(gone, &sources(&1, stacks))
-
-      gone
-      |> Enum.reduce(socket, &stream_delete_by_dom_id(&2, :items, dom_id(%{id: &1})))
-      |> assign(
-        page: kept,
-        stacks: Map.drop(stacks, gone),
-        in_stack: Map.drop(in_stack, ids),
-        held: MapSet.union(held, MapSet.new(ids))
-      )
-      |> then(fn socket ->
-        case side do
-          :top -> update(socket, :earlier, &(&1 + length(ids)))
-          :bottom -> socket |> update(:later, &(&1 + length(ids))) |> assign(last: nil)
-        end
-      end)
-    end
-  end
-
-  # Runs of steps are stacks (`Chat.Stack`), unless the owner chose to see
-  # what every tool was given and gave back: then each step is drawn.
-  defp stacked(items, socket) do
-    if socket.assigns.open, do: {items, %{}, %{}, nil}, else: Stack.fold(items)
-  end
-
-  # One item onto the page. A step joins the stack it is in, or the one the
-  # page ends on, or begins one; anything else is drawn as itself and ends
-  # the run.
-  defp show(socket, item, opts \\ []) do
-    %{stacks: stacks, in_stack: in_stack, last: last, open: open} = socket.assigns
-
-    cond do
-      item.kind == :plan and item.id in socket.assigns.page ->
-        stream_insert(socket, :items, item)
-
-      open or not Stack.stackable?(item) ->
-        socket |> assign(last: nil) |> stream_insert(:items, item, opts) |> drawn(item.id)
-
-      id = in_stack[item.id] || last ->
-        stack = Stack.put(stacks[id], item)
-
-        socket
-        |> assign(stacks: Map.put(stacks, id, stack), in_stack: Map.put(in_stack, item.id, id))
-        |> stream_insert(:items, stack)
-
-      true ->
-        stack = Stack.new(item)
-
-        socket
-        |> assign(
-          stacks: Map.put(stacks, stack.id, stack),
-          in_stack: Map.put(in_stack, item.id, stack.id),
-          last: stack.id
-        )
-        |> stream_insert(:items, stack, at: -1)
-        |> drawn(stack.id)
-    end
-  end
-
-  # Something new at the end of the page: the oldest goes once it is over.
-  defp drawn(socket, id) do
-    if id in socket.assigns.page,
-      do: socket,
-      else: socket |> update(:page, &(&1 ++ [id])) |> trim(:top)
-  end
-
-  # A message that is waiting is not in the conversation yet: it is held over
-  # the message box, and takes its place at the end when it is sent.
-  defp arrive(item, socket) do
-    queued = Enum.reject(socket.assigns.queued, &(&1.id == item.id))
-    was? = length(queued) != length(socket.assigns.queued)
-
-    cond do
-      MapSet.member?(socket.assigns.held, item.id) ->
-        socket
-
-      item[:waiting] ->
-        assign(socket, queued: Enum.sort_by([item | queued], & &1.n))
-
-      item[:gone] ->
-        assign(socket, queued: queued)
-
-      # The page stops short of the end: what is new there is held below it.
-      socket.assigns.later > 0 and (was? or not on_page?(socket, item.id)) ->
-        socket
-        |> assign(queued: queued, held: MapSet.put(socket.assigns.held, item.id))
-        |> update(:later, &(&1 + 1))
-
-      was? ->
-        socket |> assign(queued: queued) |> show(item, at: -1)
-
-      true ->
-        show(socket, item)
-    end
-  end
 
   defp summary(socket, view) do
     {agent, effort_now} = for_session(view)
@@ -521,14 +328,13 @@ defmodule LoopyardWeb.AgentLive do
 
       true ->
         items = Agents.conversation(socket.assigns.id).items
-        {from, to} = bounds(socket, said(items))
-        socket |> assign(open: open) |> tail(items, from, to)
+        socket |> Window.regroup(items, open) |> assign(asks: Enum.filter(items, &open_ask?/1))
     end
   end
 
   # Once: archiving here and hearing of it are the same leaving.
   defp leave(%{assigns: %{left: true}} = socket), do: socket
-  defp leave(socket), do: socket |> assign(left: true) |> LoopyardWeb.Shell.done()
+  defp leave(socket), do: socket |> assign(left: true) |> Hyperkit.Shell.close()
 
   # --- from the agent ---
 
@@ -538,7 +344,7 @@ defmodule LoopyardWeb.AgentLive do
       {:noreply,
        items
        |> Enum.filter(&in_conversation?/1)
-       |> Enum.reduce(socket, &arrive/2)
+       |> Enum.reduce(socket, &Window.arrive/2)
        |> asked(items)
        |> look_changed()}
 
@@ -650,63 +456,16 @@ defmodule LoopyardWeb.AgentLive do
     {:noreply, socket}
   end
 
-  # The piece before what is on the page, put above it; as much comes off
-  # the bottom as the page is then over the window.
-  def handle_event("earlier", _params, socket) do
-    said = said(Agents.conversation(socket.assigns.id).items)
-    {from, _to} = bounds(socket, said)
-    piece = Enum.slice(said, max(from - @tail, 0), min(from, @tail))
-    {shown, stacks, in_stack, _last} = stacked(piece, socket)
+  # Nearing either end of the page, or the arrow to the latest: the piece
+  # there (`Chat.Window`).
+  def handle_event("earlier", _params, socket),
+    do: {:noreply, Window.earlier(socket, Agents.conversation(socket.assigns.id).items)}
 
-    socket =
-      shown
-      |> Enum.reverse()
-      |> Enum.reduce(socket, &stream_insert(&2, :items, &1, at: 0))
+  def handle_event("later", _params, socket),
+    do: {:noreply, Window.later(socket, Agents.conversation(socket.assigns.id).items)}
 
-    {:noreply,
-     socket
-     |> assign(
-       earlier: from - length(piece),
-       page: Enum.map(shown, & &1.id) ++ socket.assigns.page,
-       held: Enum.reduce(piece, socket.assigns.held, &MapSet.delete(&2, &1.id)),
-       stacks: Map.merge(socket.assigns.stacks, stacks),
-       in_stack: Map.merge(socket.assigns.in_stack, in_stack)
-     )
-     |> trim(:bottom)}
-  end
-
-  # The piece after what is on the page, put below it, and as much off the
-  # top. Once the page reaches the end it follows what arrives again.
-  def handle_event("later", _params, socket) do
-    said = said(Agents.conversation(socket.assigns.id).items)
-    {_from, to} = bounds(socket, said)
-    piece = Enum.slice(said, to, @tail)
-    rest = max(length(said) - to - length(piece), 0)
-    {shown, stacks, in_stack, _last} = stacked(piece, socket)
-    socket = Enum.reduce(shown, socket, &stream_insert(&2, :items, &1, at: -1))
-    page = socket.assigns.page ++ Enum.map(shown, & &1.id)
-    stacks = Map.merge(socket.assigns.stacks, stacks)
-
-    {:noreply,
-     socket
-     |> assign(
-       later: rest,
-       page: page,
-       held: Enum.reduce(piece, socket.assigns.held, &MapSet.delete(&2, &1.id)),
-       stacks: stacks,
-       in_stack: Map.merge(socket.assigns.in_stack, in_stack),
-       last: if(rest == 0, do: ending(page, stacks))
-     )
-     |> trim(:top)}
-  end
-
-  # The arrow to the latest, from a page that stops short of it: the page is
-  # drawn again on the conversation's end.
-  def handle_event("latest", _params, socket) do
-    if socket.assigns.later > 0,
-      do: {:noreply, tail(socket, Agents.conversation(socket.assigns.id).items)},
-      else: {:noreply, socket}
-  end
+  def handle_event("latest", _params, socket),
+    do: {:noreply, Window.latest(socket, fn -> Agents.conversation(socket.assigns.id).items end)}
 
   def handle_event("drop_attached", %{"ref" => ref}, socket) do
     Loopyard.Attached.drop(socket.assigns.id, attaching(socket), ref)
@@ -967,11 +726,16 @@ defmodule LoopyardWeb.AgentLive do
 
   def handle_event("rename", params, socket), do: rename(socket, params)
 
-  # The token is shown once, here, and kept nowhere.
+  # The token is shown once, here, and kept nowhere. The link is given to
+  # someone else, wherever they are: at the Loopyard Link when there is one
+  # (`Loopyard.Connect.share/1`).
   def handle_event("watch_link", _params, socket) do
     case Agents.watch_link(socket.assigns.id) do
       {:ok, token} ->
-        {:noreply, assign(socket, watch_url: "#{socket.assigns.origin}/watch/#{token}")}
+        {:noreply,
+         assign(socket,
+           watch_url: Loopyard.Connect.share(socket.assigns.origin) <> "/watch/" <> token
+         )}
 
       other ->
         act(socket, other)
@@ -1185,10 +949,10 @@ defmodule LoopyardWeb.AgentLive do
           <.status status={@status} account={account} />
         </div>
         <p class={["mt-minor break-words text-meta", quiet_class()]}>
-          {Enum.join(
-            Enum.filter([@agent.group, machine && machine.name, Agents.full_folder(@agent)], & &1),
-            " · "
-          )}
+          <span :if={@agent.group}>{@agent.group} · </span><.name_link
+            :if={machine}
+            navigate={~p"/machines/#{machine.id}"}
+          >{machine.name}</.name_link><span :if={machine}> · </span>{Agents.full_folder(@agent)}
         </p>
         <p class="mt-mid break-words text-body">
           {Enum.join(
@@ -1236,6 +1000,48 @@ defmodule LoopyardWeb.AgentLive do
     """
   end
 
+  # The right column on a phone: the same two views, in a sheet that comes
+  # up from the bottom, with the switch between them in the page (a wide
+  # window's is in its toolbar).
+  def render(%{live_action: :details} = assigns) do
+    ~H"""
+    <.sheet id="details-sheet" title="Details" close={~p"/agents/#{@id}"} class="pb-major">
+      <.segmented
+        label="Details"
+        event="inspect"
+        name="view"
+        value={@view}
+        options={[{"inference", "Inference"}, {"machine", "Machine"}]}
+        class="mx-major"
+      />
+      <.about
+        at="side"
+        view={@view}
+        naming_group={@naming_group}
+        inference={@inference}
+        pane
+        socket={@socket}
+        id={@id}
+        agent={@agent}
+        accounts={@accounts}
+        status={@status}
+        models={@models}
+        model_now={@model_now}
+        effort_now={@effort_now}
+        going={@going}
+        spent={@spent}
+        links={@links}
+        ports={@ports}
+        person={@person.id}
+        tick={@port_tick}
+        origin={@origin}
+        watch_url={@watch_url}
+        open={@open}
+      />
+    </.sheet>
+    """
+  end
+
   # The right column as a page of its own: what the agent page's column
   # shows, and nothing else, for the app's split to stand beside it.
   def render(%{live_action: :side} = assigns) do
@@ -1273,7 +1079,6 @@ defmodule LoopyardWeb.AgentLive do
     ~H"""
     <.focus
       named={@agent.name}
-      done="/"
       socket={@live_action != :chat && !@alone && @socket}
       panes={assigns[:panes] == true}
       me={assigns[:person]}
@@ -1309,7 +1114,7 @@ defmodule LoopyardWeb.AgentLive do
         Inference view for this (the buttons below); a phone, its popover. --%>
         <.using_menu
           class={!@app && "md:hidden"}
-          toolbar={@app && "compact"}
+          app={@app}
           accounts={@accounts}
           status={@status}
           models={@models}
@@ -1439,12 +1244,11 @@ defmodule LoopyardWeb.AgentLive do
       <style :if={@at}>
         #<%= @at %> { outline: 2px solid transparent; outline-offset: 6px; border-radius: 12px; animation: at-flash 2.4s ease-out; }
       </style>
-      <%!-- Reaching the top asks for the piece before (the Scroll hook presses
-      this, and keeps the place); it can be pressed as well. --%>
-      <.more :if={@earlier > 0 and not @alone} id="earlier" count={@earlier} way="earlier" />
-      <.items
+      <.conversation
         id="items"
         items={@streams.items}
+        earlier={if @alone, do: 0, else: @earlier}
+        later={if @alone, do: 0, else: @later}
         base={~p"/agents/#{@id}"}
         link
         pictures={@pictures}
@@ -1454,11 +1258,7 @@ defmodule LoopyardWeb.AgentLive do
         Nothing yet. {@agent.inference.name} starts in
         <span class="literal">{Agents.full_folder(@agent)}</span>
         when you send the first message.
-      </.items>
-      <%!-- The page stops short of the end: reaching the bottom asks for the
-      piece after (the Scroll hook presses this); the arrow to the latest
-      goes to the end itself. --%>
-      <.more :if={@later > 0 and not @alone} id="later" count={@later} way="later" />
+      </.conversation>
       <.waiting
         :if={
           @queued != [] or @status.phase == :working or @going != [] or
@@ -1504,7 +1304,12 @@ defmodule LoopyardWeb.AgentLive do
         <%!-- What Claude waits on the person to allow takes the box's place
         until it is answered: Claude is paused on it, and nothing else here
         moves it on. The draft stays in the box, hidden. --%>
-        <.proposals :if={assigns[:proposals] not in [nil, []]} proposals={@proposals} />
+        <.proposals
+          :if={assigns[:proposals] not in [nil, []]}
+          proposals={@proposals}
+          base={~p"/agents/#{@id}"}
+          pictures={@pictures}
+        />
         <form
           id="composer"
           phx-hook="Composer"
@@ -1812,6 +1617,8 @@ defmodule LoopyardWeb.AgentLive do
   defp proposal_expiry(plan), do: plan
 
   attr :proposals, :list, required: true
+  attr :base, :string, required: true
+  attr :pictures, :string, default: nil
 
   # The message box becomes the decision bar while Claude waits on the
   # person (`Loopyard.Actions`): the same place and shape, in the orange of
@@ -1859,9 +1666,22 @@ defmodule LoopyardWeb.AgentLive do
               class="max-h-56 space-y-near overflow-y-auto overscroll-contain pt-near"
             >
               <p class={["break-words text-meta", quiet_class()]}>{p.recipient}</p>
-              <p class="whitespace-pre-wrap break-words text-body" data-message-preview>
-                {p.preview}
-              </p>
+              <p
+                class="whitespace-pre-wrap break-words text-body"
+                data-message-preview
+                phx-no-format
+              >{p.preview}</p>
+            </div>
+            <%!-- What goes with it, as the recipient will get it: the
+            person approves the files too, not only the words. Outside the
+            words' scroller, so a long message never hides one. --%>
+            <div :if={p[:attachments] not in [nil, []]} data-message-attachments>
+              <.attachments
+                id={"proposal-" <> p.ref <> "-files"}
+                files={p.attachments}
+                base={@base}
+                pictures={@pictures}
+              />
             </div>
             <p :if={p.why} class={["pt-near text-body", quiet_class()]}>{p.why}</p>
           </div>
@@ -1916,7 +1736,7 @@ defmodule LoopyardWeb.AgentLive do
         :for={ask <- @asks}
         id={"pin-" <> dom_id(ask)}
         data-ask={dom_id(ask)}
-        class="rounded-xl bg-brand-paper shadow-md dark:bg-brand-ink"
+        class="relative rounded-xl bg-brand-paper shadow-md dark:bg-brand-ink"
       >
         <div class={[
           ask_class(),
@@ -1943,11 +1763,13 @@ defmodule LoopyardWeb.AgentLive do
               phx-click="answer"
               phx-value-id={ask.request_id}
               phx-value-answer="allow"
+              class="relative z-10"
             >
               Allow
             </.button>
             <.button
               :if={ask.kind == :permission and !handoff?(ask)}
+              class="relative z-10"
               phx-click="answer"
               phx-value-id={ask.request_id}
               phx-value-answer="deny"
@@ -1955,46 +1777,18 @@ defmodule LoopyardWeb.AgentLive do
               Deny
             </.button>
             <%!-- To its card in the conversation (`?at=` takes the item's
-            key, without the page's `i-`). --%>
-            <.link patch={~p"/agents/#{@id}?at=#{key(ask)}"} class={button_class()}>
+            key, without the page's `i-`). A press anywhere on the bar is a
+            press on this: it is stretched over it, under Allow and Deny. --%>
+            <.link
+              patch={~p"/agents/#{@id}?at=#{key(ask)}"}
+              class={[button_class(), "after:absolute after:inset-0 after:rounded-xl"]}
+            >
               {if ask.kind == :question, do: "Answer", else: "Show"}
             </.link>
           </span>
         </div>
       </div>
     </section>
-    """
-  end
-
-  attr :id, :string, required: true
-  attr :count, :integer, required: true
-  attr :way, :string, required: true, doc: "\"earlier\" or \"later\""
-
-  # Where the page stops short of the conversation: a quiet line across it,
-  # what is past it in the middle. It loads by itself as it comes near (the
-  # Scroll hook presses it), so it is mostly passed by: no button's fill,
-  # only a tint when pointed at.
-  defp more(assigns) do
-    ~H"""
-    <button
-      id={@id}
-      type="button"
-      phx-click={@way}
-      data-earlier={@way == "earlier"}
-      data-later={@way == "later"}
-      class={[
-        "focus-ring group flex w-full items-center gap-mid rounded-full py-near text-meta",
-        quiet_class(),
-        if(@way == "earlier", do: "mb-mid", else: "mt-mid")
-      ]}
-    >
-      <span class="h-px flex-1 bg-black/10 dark:bg-white/10" aria-hidden="true"></span>
-      <span class="flex items-center gap-minor rounded-full px-mid py-minor transition-colors group-hover:bg-black/5 group-hover:text-neutral-900 dark:group-hover:bg-white/10 dark:group-hover:text-neutral-100">
-        <.line_icon name={if @way == "earlier", do: :up, else: :down} class="h-3.5 w-3.5" weight="2" />
-        {@count} {@way}
-      </span>
-      <span class="h-px flex-1 bg-black/10 dark:bg-white/10" aria-hidden="true"></span>
-    </button>
     """
   end
 
@@ -2359,13 +2153,30 @@ defmodule LoopyardWeb.AgentLive do
         spent={@spent}
         live={@status.phase == :working}
       />
+      <%!-- Sub-agents are the model's work; background commands are
+      processes on the machine, with its dev servers. --%>
       <.running_now
         :if={@at != "panel" and @view in ~w(both inference)}
-        at={@at}
+        kinds={if @view == "both", do: ~w(agents commands)a, else: [:agents]}
         id={@id}
+        name={@agent.name}
         going={@going}
-        ports={@ports}
         links={@links}
+        origin={@origin}
+      />
+      <.running_now
+        :if={@at != "panel" and @view == "machine"}
+        kinds={[:commands]}
+        id={@id}
+        name={@agent.name}
+        going={@going}
+        links={@links}
+        origin={@origin}
+      />
+      <.dev_servers
+        :if={@at != "panel" and @view in ~w(both machine)}
+        at={@at}
+        ports={@ports}
         origin={@origin}
         person={@person}
         tick={@tick}
@@ -2379,7 +2190,7 @@ defmodule LoopyardWeb.AgentLive do
             "path" => Agents.full_folder(@agent),
             "machine" => @agent.machine_id
           },
-          container: {:div, class: "empty:hidden"}
+          container: {:div, class: "pt-apart empty:hidden"}
         )}
       </div>
       <%!-- What it draws on: the account, named on the group's line, opens
@@ -2389,13 +2200,20 @@ defmodule LoopyardWeb.AgentLive do
         :if={@at != "panel" and @view in ~w(both inference)}
         id={"inference-" <> @at}
         label="Inference"
-        identity={@account && moving_words(@account, @accounts, @status[:moving])}
-        navigate={@account && ~p"/agents/#{@id}/account"}
-        shell="sheet"
-        title="Every account, and moving this agent"
-        class="pt-major"
+        class="pt-apart"
       >
-        <:popover :if={@account}>
+        <%!-- The account it draws on, a row like Model and Effort: its menu
+        moves the agent to another, and leads to the account's own page. --%>
+        <.panel_fact
+          :if={@account}
+          id={"inference-" <> @at <> "-account"}
+          label="Account"
+          popover={"inference-" <> @at <> "-pop"}
+          title="Every account, and moving this agent"
+        >
+          {moving_words(@account, @accounts, @status[:moving])}
+        </.panel_fact>
+        <.panel_popover :if={@account} id={"inference-" <> @at <> "-pop"} role="menu">
           <.account_choices
             label="Move this agent to"
             rows={@choices}
@@ -2404,7 +2222,20 @@ defmodule LoopyardWeb.AgentLive do
             working={@status.phase == :working}
             popover={"inference-" <> @at <> "-pop"}
           />
-        </:popover>
+          <%!-- The account's own page: its limits and every agent on it. --%>
+          <.menu_group>
+            <.menu_item
+              id={"inference-" <> @at <> "-account-page"}
+              href={~p"/accounts/#{@account.id}"}
+              data-phx-link="redirect"
+              data-phx-link-state="push"
+              data-shell="push"
+            >
+              <:icon><.line_icon name={:usage} class="size-4" weight="2" /></:icon>
+              About {@account.name}
+            </.menu_item>
+          </.menu_group>
+        </.panel_popover>
         <%!-- The model it thinks with, and how hard: two rows, each its own
         plain menu, so one is changed without the other in the way. --%>
         <.panel_fact
@@ -2488,7 +2319,8 @@ defmodule LoopyardWeb.AgentLive do
       <%!-- The column's Agent view: the same groups and rows as its other
       views, every setting a row that opens where it is changed. --%>
       <.agent_view
-        :if={@at != "panel" and @view == "inference"}
+        :if={@at != "panel" and @view in ~w(inference machine)}
+        part={@view}
         id={@id}
         at={@at}
         agent={@agent}
@@ -2707,7 +2539,12 @@ defmodule LoopyardWeb.AgentLive do
     {newest, older} =
       for(
         {name, value} <- model_choices(assigns.models, shown),
-        do: %{title: name, value: value, limit: model_out(assigns.agent, name)}
+        do: %{
+          title: name,
+          value: value,
+          limit: model_out(assigns.agent, name),
+          line: model_line(assigns.models, value)
+        }
       )
       |> LoopyardWeb.Models.newest_first(shown)
 
@@ -2723,8 +2560,8 @@ defmodule LoopyardWeb.AgentLive do
       )
 
     ~H"""
-    <.panel_popover id={@model_pop} role="menu">
-      <.menu_group label="Model">
+    <.panel_popover id={@model_pop} role="menu" aria-label="Model">
+      <.menu_group>
         <.model_choice :for={c <- @newest} choice={c} model={@model} token={@token} pop={@model_pop} />
         <.menu_choice
           :if={@older != []}
@@ -2738,7 +2575,7 @@ defmodule LoopyardWeb.AgentLive do
         </.menu_choice>
       </.menu_group>
       <div :if={@older != []} id={@model_pop <> "-older"} class="hidden">
-        <.menu_group label="Older">
+        <.menu_group label="Older models">
           <.model_choice :for={c <- @older} choice={c} model={@model} token={@token} pop={@model_pop} />
         </.menu_group>
       </div>
@@ -2752,6 +2589,7 @@ defmodule LoopyardWeb.AgentLive do
           popovertarget={@effort_pop}
           popovertargetaction="hide"
         >
+          <:icon><.effort_level levels={@agent.inference.efforts} value={effort} /></:icon>
           {effort_name(effort)}
         </.menu_choice>
       </.menu_group>
@@ -2769,7 +2607,7 @@ defmodule LoopyardWeb.AgentLive do
     <.menu_choice
       on={@choice.value == @model}
       disabled={@choice.value != @model and !!@choice.limit}
-      sub={@choice.limit}
+      sub={@choice.limit || @choice[:line]}
       phx-click={JS.push("model", value: %{generation: @token, model: @choice.value})}
       popovertarget={@pop}
       popovertargetaction="hide"
@@ -2779,23 +2617,23 @@ defmodule LoopyardWeb.AgentLive do
     """
   end
 
-  attr :at, :string, required: true
   attr :id, :string, required: true
   attr :going, :list, required: true
-  attr :ports, :list, required: true
   attr :links, :any, required: true
   attr :origin, :string, required: true
-  attr :person, :any, default: nil
-  attr :tick, :any, default: nil
+  attr :kinds, :list, default: [:agents, :commands], doc: "`:agents`, `:commands`: which to show"
+
+  attr :name, :string,
+    default: nil,
+    doc: "the agent's name: whose a command is, when not a sub-agent's"
 
   # What the agent has going right now, under its day: its sub-agents and
-  # background commands, each kind a group of its own, then the dev servers
-  # it serves. They are the agent's, not the machine's, so they are in its
-  # view; each row one height (`panel_item`), as every other group's.
+  # background commands, each kind a group of its own; each row one height
+  # (`panel_item`), as every other group's.
   defp running_now(assigns) do
     ~H"""
     <.panel_group
-      :for={{label, tasks} <- going_groups(@going)}
+      :for={{label, tasks} <- going_groups(@going, @kinds)}
       label={label}
       identity={to_string(length(tasks))}
       data-going-group
@@ -2806,8 +2644,22 @@ defmodule LoopyardWeb.AgentLive do
         id={@id}
         links={@links}
         origin={@origin}
+        by={!task.agent && started_by(task, @going, @name)}
       />
     </.panel_group>
+    """
+  end
+
+  attr :at, :string, required: true
+  attr :ports, :list, required: true
+  attr :origin, :string, required: true
+  attr :person, :any, default: nil
+  attr :tick, :any, default: nil
+
+  # The dev servers in the agent's folder. They are the machine's to serve,
+  # not the model's, so they are in the machine view, under its name.
+  defp dev_servers(assigns) do
+    ~H"""
     <.panel_group
       :if={@ports != []}
       id={@at <> "-ports"}
@@ -2868,7 +2720,7 @@ defmodule LoopyardWeb.AgentLive do
 
     ~H"""
     <.panel_popover id={@id} role="menu">
-      <.menu_group label={URI.parse(@at).authority}>
+      <.menu_group label={URI.parse(@at).authority} keep_label>
         <.menu_item
           id={@id <> "-here"}
           href={@here || @at <> "/"}
@@ -2896,6 +2748,17 @@ defmodule LoopyardWeb.AgentLive do
         <.menu_item :if={@links.copy} id={@id <> "-copy"} phx-hook="Copy" data-text={@links.copy}>
           <:icon><.line_icon name={:copy} class="size-4" weight="2" /></:icon>
           Copy link
+        </.menu_item>
+        <%!-- Its own page: who serves it, what it leads to, sharing it. --%>
+        <.menu_item
+          id={@id <> "-page"}
+          href={~p"/ports/#{@port.listen}"}
+          data-phx-link="redirect"
+          data-phx-link-state="push"
+          data-shell="push"
+        >
+          <:icon><.line_icon name={:plug} class="size-4" weight="2" /></:icon>
+          About this port
         </.menu_item>
       </.menu_group>
       <p
@@ -2926,17 +2789,31 @@ defmodule LoopyardWeb.AgentLive do
     end)
   end
 
-  defp going_groups(going) do
+  # Who started a command: the sub-agent whose call it was (by what it was
+  # sent to do), one gone since, or the agent itself.
+  defp started_by(%{by: by}, going, _name) when is_binary(by) do
+    case Enum.find(going, &(&1.agent and &1.tool == by)) do
+      %{description: what} when is_binary(what) -> "By the sub-agent: " <> what
+      _ -> "By a sub-agent"
+    end
+  end
+
+  defp started_by(_task, _going, name) when is_binary(name), do: "By " <> name
+  defp started_by(_task, _going, _name), do: nil
+
+  defp going_groups(going, kinds) do
     {agents, commands} = Enum.split_with(going, & &1.agent)
 
-    [{"Sub-agents", agents}, {"Background commands", commands}]
-    |> Enum.reject(fn {_label, tasks} -> tasks == [] end)
+    [{:agents, "Sub-agents", agents}, {:commands, "Background commands", commands}]
+    |> Enum.filter(fn {kind, _label, tasks} -> kind in kinds and tasks != [] end)
+    |> Enum.map(fn {_kind, label, tasks} -> {label, tasks} end)
   end
 
   attr :task, :map, required: true
   attr :id, :string, required: true
   attr :links, :map, required: true
   attr :origin, :string, required: true
+  attr :by, :any, default: nil, doc: "who started it, said under it"
 
   # One thing running now, as a line: what kind it is drawn at its head (a
   # sub-agent as the mark, a command as a prompt), what the agent said it
@@ -2953,6 +2830,7 @@ defmodule LoopyardWeb.AgentLive do
       data-shell="window"
       data-going
       title="Open in a window of its own"
+      sub={@by || nil}
       sign={:window}
     >
       <:icon>
@@ -3005,10 +2883,11 @@ defmodule LoopyardWeb.AgentLive do
 
   attr :spent, :list, required: true
   attr :class, :any, default: nil
-  attr :toolbar, :any, default: nil, doc: "`compact`: the app draws it in a phone's bar only"
+  attr :app, :boolean, default: false
 
-  # One short name in the bar. Hyperkit clicks this same button and
-  # presents the choice as its own page, rendered by ModelLive.
+  # One short name in the bar. In the app it is a phone's alone (`compact`:
+  # a wide window has the column) and opens the column itself as a sheet; a
+  # browser's phone opens the popover under it.
   defp using_menu(assigns) do
     name = model_label(assigns.models, assigns.agent.model, assigns.model_now) || "Model"
     assigns = assign(assigns, :name, name)
@@ -3023,10 +2902,10 @@ defmodule LoopyardWeb.AgentLive do
       style="anchor-name: --using-menu"
       title="Model, effort, account and machine"
       data-shell-item="resources"
-      data-shell-toolbar={@toolbar}
+      data-shell-toolbar={@app && "compact"}
       data-shell-label={@name}
-      data-shell="popover"
-      data-shell-href={~p"/agents/#{@agent.id}/model"}
+      data-shell="sheet"
+      data-shell-href={~p"/agents/#{@agent.id}/details"}
       class={[
         "focus-ring flex min-h-11 min-w-0 items-center gap-minor rounded-lg px-near text-body font-medium",
         quiet_class(),
@@ -3061,10 +2940,13 @@ defmodule LoopyardWeb.AgentLive do
   attr :naming_group, :boolean, default: false
   attr :open, :boolean, default: false
   attr :watch_url, :string, default: nil
+  attr :part, :string, required: true, doc: "`inference` or `machine`: which view of the column"
 
-  # The right column's Agent view, in the column's own parts (a group's
-  # label, rows of word | value): its process, its name, how the
-  # conversation shows, who may watch, and archiving it last.
+  # The agent's own rows, in the column's own parts (a group's label, rows
+  # of word | value). The model view is all about the model: how the
+  # conversation shows and what it may change. Everything else goes with
+  # the machine: its process, its group, who may watch, and archiving it
+  # last.
   defp agent_view(assigns) do
     assigns =
       assign(assigns,
@@ -3076,8 +2958,8 @@ defmodule LoopyardWeb.AgentLive do
       )
 
     ~H"""
-    <div id="agent-view">
-      <.panel_group id="agent-process" label="Process" class="!pt-major">
+    <div id={"agent-view-" <> @part}>
+      <.panel_group :if={@part == "machine"} id="agent-process" label="Process" class="!pt-apart">
         <.panel_fact :if={@harness && elem(@harness, 0)} label="Runs">
           {elem(@harness, 0)}
         </.panel_fact>
@@ -3119,8 +3001,9 @@ defmodule LoopyardWeb.AgentLive do
       </.panel_group>
 
       <%!-- Its name is changed in the column's head; here, the group it
-      sits under in the sidebar, a row like every other, picked from a menu. --%>
-      <.panel_group id="agent-name" label="Agent">
+      sits under in the sidebar, a row like every other, picked from a menu,
+      then who may watch it; archiving it is last, under them. --%>
+      <.panel_group :if={@part == "machine"} id="agent-name" label="Agent">
         <form
           :if={@naming_group}
           id="group-new-form"
@@ -3143,90 +3026,6 @@ defmodule LoopyardWeb.AgentLive do
         <.panel_fact :if={!@naming_group} id="agent-group" label="Group" popover="side-group-pop">
           {@agent.group || "No group"}
         </.panel_fact>
-      </.panel_group>
-      <.panel_popover id="side-group-pop" role="menu">
-        <.menu_group label="Group in the sidebar">
-          <.menu_choice
-            on={!@agent.group}
-            phx-click={JS.push("rename", value: %{"group" => ""})}
-            popovertarget="side-group-pop"
-            popovertargetaction="hide"
-          >
-            No group
-          </.menu_choice>
-          <.menu_choice
-            :for={group <- @groups}
-            on={group == @agent.group}
-            phx-click={JS.push("rename", value: %{"group" => group})}
-            popovertarget="side-group-pop"
-            popovertargetaction="hide"
-          >
-            {group}
-          </.menu_choice>
-          <.menu_choice
-            phx-click={JS.push("rename", value: %{"group" => new_group()})}
-            popovertarget="side-group-pop"
-            popovertargetaction="hide"
-          >
-            New group…
-          </.menu_choice>
-        </.menu_group>
-      </.panel_popover>
-
-      <.panel_group id="agent-conversation" label="Conversation">
-        <.panel_fact label="Steps" popover="side-steps-pop">
-          {if @open, do: "Every step", else: "Summarised"}
-        </.panel_fact>
-        <.panel_fact label="Changes" popover="side-approve-pop">
-          {if @agent.auto_approve == true, do: "Routine ones made", else: "Ask me"}
-        </.panel_fact>
-      </.panel_group>
-      <.panel_popover id="side-steps-pop" role="menu">
-        <.menu_group label="Steps">
-          <.menu_choice
-            on={!@open}
-            sub="A run of steps is one line; open it to see each"
-            phx-click={JS.push("open_tools", value: %{"open" => "false"})}
-            popovertarget="side-steps-pop"
-            popovertargetaction="hide"
-          >
-            Summarised
-          </.menu_choice>
-          <.menu_choice
-            on={@open}
-            sub="Each command and edit, with what it gave back"
-            phx-click={JS.push("open_tools", value: %{"open" => "true"})}
-            popovertarget="side-steps-pop"
-            popovertargetaction="hide"
-          >
-            Every step
-          </.menu_choice>
-        </.menu_group>
-      </.panel_popover>
-      <.panel_popover id="side-approve-pop" role="menu">
-        <.menu_group label="Changes it asks for">
-          <.menu_choice
-            on={@agent.auto_approve != true}
-            sub="Each request waits for you"
-            phx-click={JS.push("auto_approve", value: %{"auto" => "false"})}
-            popovertarget="side-approve-pop"
-            popovertargetaction="hide"
-          >
-            Ask me
-          </.menu_choice>
-          <.menu_choice
-            on={@agent.auto_approve == true}
-            sub="Routine ones are made; other actions still ask"
-            phx-click={JS.push("auto_approve", value: %{"auto" => "true"})}
-            popovertarget="side-approve-pop"
-            popovertargetaction="hide"
-          >
-            Make routine ones
-          </.menu_choice>
-        </.menu_group>
-      </.panel_popover>
-
-      <.panel_group id="agent-sharing" label="Sharing">
         <.panel_stat
           label="Watching"
           figure={
@@ -3268,8 +3067,94 @@ defmodule LoopyardWeb.AgentLive do
           <.button phx-click="watch_link" small>Make a watch link</.button>
         </div>
       </.panel_group>
+      <.panel_popover :if={@part == "machine"} id="side-group-pop" role="menu">
+        <.menu_group label="Group in the sidebar">
+          <.menu_choice
+            on={!@agent.group}
+            phx-click={JS.push("rename", value: %{"group" => ""})}
+            popovertarget="side-group-pop"
+            popovertargetaction="hide"
+          >
+            No group
+          </.menu_choice>
+          <.menu_choice
+            :for={group <- @groups}
+            on={group == @agent.group}
+            phx-click={JS.push("rename", value: %{"group" => group})}
+            popovertarget="side-group-pop"
+            popovertargetaction="hide"
+          >
+            {group}
+          </.menu_choice>
+          <.menu_choice
+            phx-click={JS.push("rename", value: %{"group" => new_group()})}
+            popovertarget="side-group-pop"
+            popovertargetaction="hide"
+          >
+            New group…
+          </.menu_choice>
+        </.menu_group>
+      </.panel_popover>
 
-      <.ruled class="mx-mid mt-major">
+      <.panel_group
+        :if={@part == "inference"}
+        id="agent-conversation"
+        label="Conversation"
+        class="!pt-apart"
+      >
+        <.panel_fact label="Steps" popover="side-steps-pop">
+          {if @open, do: "Every step", else: "Summarised"}
+        </.panel_fact>
+        <.panel_fact label="Changes" popover="side-approve-pop">
+          {if @agent.auto_approve == true, do: "Routine ones made", else: "Ask me"}
+        </.panel_fact>
+      </.panel_group>
+      <.panel_popover :if={@part == "inference"} id="side-steps-pop" role="menu">
+        <.menu_group label="Steps">
+          <.menu_choice
+            on={!@open}
+            sub="A run of steps is one line; open it to see each"
+            phx-click={JS.push("open_tools", value: %{"open" => "false"})}
+            popovertarget="side-steps-pop"
+            popovertargetaction="hide"
+          >
+            Summarised
+          </.menu_choice>
+          <.menu_choice
+            on={@open}
+            sub="Each command and edit, with what it gave back"
+            phx-click={JS.push("open_tools", value: %{"open" => "true"})}
+            popovertarget="side-steps-pop"
+            popovertargetaction="hide"
+          >
+            Every step
+          </.menu_choice>
+        </.menu_group>
+      </.panel_popover>
+      <.panel_popover :if={@part == "inference"} id="side-approve-pop" role="menu">
+        <.menu_group label="Changes it asks for">
+          <.menu_choice
+            on={@agent.auto_approve != true}
+            sub="Each request waits for you"
+            phx-click={JS.push("auto_approve", value: %{"auto" => "false"})}
+            popovertarget="side-approve-pop"
+            popovertargetaction="hide"
+          >
+            Ask me
+          </.menu_choice>
+          <.menu_choice
+            on={@agent.auto_approve == true}
+            sub="Routine ones are made; other actions still ask"
+            phx-click={JS.push("auto_approve", value: %{"auto" => "true"})}
+            popovertarget="side-approve-pop"
+            popovertargetaction="hide"
+          >
+            Make routine ones
+          </.menu_choice>
+        </.menu_group>
+      </.panel_popover>
+
+      <.ruled :if={@part == "machine"} class="mx-mid mt-major">
         <.button
           id={"archive-" <> @at}
           kind={:danger}

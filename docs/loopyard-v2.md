@@ -1506,10 +1506,15 @@ not yet over; "left in the background" and "going on now" are both read from
 it, where there used to be two lists.
 
 **Watching is a page with no way to act, not a switch.** A watch link opens
-`WatchLive` and the task page under `/watch/<token>`. Neither module has a
-single `handle_event`, so there is nothing a watcher's browser could send
-that would be acted on; a test holds that. The pages are built from the same
-components as the owner's (`UI.focus`, `Chat.items`), which take the address
+`WatchLive` and the task page under `/watch/<token>`. The task page has no
+`handle_event`, and `WatchLive` answers only the reader's own scrolling
+(`earlier`, `later`, `latest`), so there is nothing a watcher's browser could
+send that would change anything; a test holds that. The pages are built from
+the same components as the owner's (`UI.focus`, `Chat.conversation`, the
+`Scroll` hook, and `Chat.Window` for the part of the conversation on the
+page: the latest 60 items, more as the reader scrolls). The link is made at
+the Loopyard Link while browsers are let in there, else at the address a
+browser on the network uses (`Loopyard.Connect.share/1`). They take the address
 they hang off (`/agents/<id>` or `/watch/<token>`) and whether to show an
 open question without its buttons. The token is 32 random bytes, shown once
 and stored only as its SHA-256; it is checked when a page opens and again
@@ -2313,7 +2318,7 @@ after a switch. See `plans/inference-composition.md` for verification scope.
 ## The native app
 
 Loopyard runs as an iPhone, iPad and Mac app made with
-[Hyperkit](https://github.com/gbrainio/hyperkit) (0.6.0). The pages stay these pages, in a
+[Hyperkit](https://github.com/hyperkitapp/hyperkit) (0.6.0). The pages stay these pages, in a
 web view; the frame around them (a bar over each screen with its back button
 and buttons, the agents to its left, sheets) is drawn natively from what each
 page declares. The app's code is in the private repository `loopyard/apps`,
@@ -2838,7 +2843,8 @@ picture is the picture's.
   re-read every two seconds while the page is open, not a stream.
 - **A task cannot be stopped from its page.** Stopping is still the agent's.
 - **A watch link is for one agent, and shows all of it.** Whoever has the
-  link sees the whole conversation, tool output included. There are still no
+  link sees the whole conversation, tool output included, every step
+  written out (a watcher has no turn page to open a run of steps in). There are still no
   users: a link does not say who is watching, how many are, or when it was
   last used, and there is no link for the fleet page.
 - **Spending is counted per account only from records that say which account

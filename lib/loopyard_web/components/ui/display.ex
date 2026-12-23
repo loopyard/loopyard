@@ -664,6 +664,7 @@ defmodule LoopyardWeb.UI.Display do
     ~H"""
     <.link
       navigate={@to}
+      data-shell="push"
       title={@label}
       class={[
         "focus-ring inline-flex min-h-8 min-w-0 max-w-full items-center gap-near rounded px-near text-meta coarse:min-h-11",
@@ -1344,6 +1345,7 @@ defmodule LoopyardWeb.UI.Display do
       :camera,
       :arrow_down,
       :arrow_up,
+      :arrow_right,
       :reply,
       :bell,
       :mic,
@@ -1388,6 +1390,7 @@ defmodule LoopyardWeb.UI.Display do
   defp line(:down), do: "m6 9 6 6 6-6"
   defp line(:arrow_down), do: "M12 5v14M5.5 12.5 12 19l6.5-6.5"
   defp line(:arrow_up), do: "M12 19V5M5.5 11.5 12 5l6.5 6.5"
+  defp line(:arrow_right), do: "M5 12h14M12.5 5.5 19 12l-6.5 6.5"
   defp line(:reply), do: "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"
   defp line(:bell), do: "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"
 

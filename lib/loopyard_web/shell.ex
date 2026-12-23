@@ -15,7 +15,7 @@ defmodule LoopyardWeb.Shell do
   136). An earlier build would do nothing with the link, so it is not
   shown one.
   """
-  def servers?(conn_or_socket), do: (Hyperkit.Shell.build(conn_or_socket) || 0) >= 136
+  def servers?(conn_or_socket), do: Hyperkit.Shell.at_least?(conn_or_socket, 136)
 
   @doc """
   Whether this app chooses the way it connects (by itself, only directly,
@@ -24,7 +24,7 @@ defmodule LoopyardWeb.Shell do
   else: how a device connects is the device's, and remote access is only
   whether the relay is there to use.
   """
-  def chooses_way?(conn_or_socket), do: (Hyperkit.Shell.build(conn_or_socket) || 0) >= 137
+  def chooses_way?(conn_or_socket), do: Hyperkit.Shell.at_least?(conn_or_socket, 137)
 
   @doc """
   The app's own screens a page of this request can ask for, or nil in a
@@ -39,22 +39,6 @@ defmodule LoopyardWeb.Shell do
         servers: servers?(socket)
       }
     end
-  end
-
-  @doc """
-  This page is finished (what it was about is gone, its work is done). It
-  never says where to go: that is right in a tab and wrong in a window or
-  a sheet. In the app whatever holds the page closes (its window, its
-  sheet, the screen pushed for it), and a page with nothing over it goes to
-  `to`; a browser goes to `to`. The page's frame carries the way out
-  (`UI.Frame.done/1`, in every `focus` and `window`), and the page keeps
-  whether it is drawn for the app as `@app`, from its mount (the only
-  place a live page can ask).
-  """
-  def done(%{assigns: %{app: app}} = socket, to \\ "/") when is_boolean(app) do
-    if app,
-      do: Phoenix.LiveView.push_event(socket, "dismiss", %{}),
-      else: Phoenix.LiveView.push_navigate(socket, to: to)
   end
 
   @doc "Who sent a probe report (`Hyperkit.Probe.Plug`): the person's id, behind the front door."

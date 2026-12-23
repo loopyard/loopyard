@@ -82,7 +82,7 @@ defmodule LoopyardWeb.UI.Panel do
     <section
       id={@id}
       class={[
-        "pt-major first:pt-0",
+        "pt-apart first:pt-0",
         @class
       ]}
       {@rest}
@@ -125,7 +125,7 @@ defmodule LoopyardWeb.UI.Panel do
       >
         <.head label={@label} identity={@identity} />
       </div>
-      <dl class={[grid(), "gap-y-minor px-mid text-meta"]}>
+      <dl class={[grid(), "px-mid text-meta"]}>
         {render_slot(@inner_block)}
       </dl>
     </section>
@@ -134,9 +134,10 @@ defmodule LoopyardWeb.UI.Panel do
 
   defp head(assigns) do
     ~H"""
-    <%!-- The one label voice (`group_label`), as the left column's
-    headings: weight and quieter ink, not size. --%>
-    <h2 class={["flex-none text-meta font-semibold", quiet_class()]}>{@label}</h2>
+    <%!-- A group's name in full ink and weight, over rows whose words are
+    quiet: the heading is what the eye finds first, and the groups are told
+    apart by the space between them (apart) against none between rows. --%>
+    <h2 class="flex-none text-meta font-semibold text-neutral-900 dark:text-neutral-100">{@label}</h2>
     <span :if={@identity} class="min-w-0 flex-1 truncate text-right text-meta capitalize">
       {@identity}
     </span>
@@ -172,7 +173,7 @@ defmodule LoopyardWeb.UI.Panel do
       style={"anchor-name: --#{@popover}"}
       title={@title}
       class={[
-        "focus-ring graph-host col-span-3 -mx-mid grid min-h-7 grid-cols-subgrid items-center rounded-md px-mid text-left",
+        "focus-ring graph-host col-span-3 -mx-mid grid min-h-7 coarse:min-h-11 grid-cols-subgrid items-center rounded-md px-mid text-left",
         hover_class()
       ]}
       {@rest}
@@ -273,7 +274,7 @@ defmodule LoopyardWeb.UI.Panel do
         navigate={@navigate}
         data-shell={@shell}
         class={[
-          "focus-ring col-span-3 -mx-mid grid min-h-7 grid-cols-subgrid items-center rounded-lg px-mid",
+          "focus-ring col-span-3 -mx-mid grid min-h-7 coarse:min-h-11 grid-cols-subgrid items-center rounded-lg px-mid",
           hover_class()
         ]}
       >
@@ -292,6 +293,7 @@ defmodule LoopyardWeb.UI.Panel do
     doc: "what pressing it does: a page (›), a window or browser (↗), a menu here (⌄)"
 
   attr :detail, :string, default: nil, doc: "a short quiet word at the right: a port, a count"
+  attr :sub, :string, default: nil, doc: "a quiet line under its name: whose it is"
   attr :mono, :boolean, default: false, doc: "the name is an address or a command"
   attr :popover, :string, default: nil, doc: "the id of the menu it opens, under it"
   attr :rest, :global, include: ~w(href target rel navigate)
@@ -317,12 +319,12 @@ defmodule LoopyardWeb.UI.Panel do
       class={[item_class(), hover_class()]}
       {@rest}
     >
-      <.item_inside icon={@icon} detail={@detail} mono={@mono} sign={:menu}>
+      <.item_inside icon={@icon} detail={@detail} mono={@mono} sub={@sub} sign={:menu}>
         {render_slot(@inner_block)}
       </.item_inside>
     </button>
     <.link :if={!@popover} class={[item_class(), hover_class()]} {@rest}>
-      <.item_inside icon={@icon} detail={@detail} mono={@mono} sign={@sign}>
+      <.item_inside icon={@icon} detail={@detail} mono={@mono} sub={@sub} sign={@sign}>
         {render_slot(@inner_block)}
       </.item_inside>
     </.link>
@@ -331,7 +333,7 @@ defmodule LoopyardWeb.UI.Panel do
 
   defp item_class,
     do:
-      "focus-ring col-span-3 -mx-mid flex min-h-7 min-w-0 items-center gap-near rounded-md px-mid text-left"
+      "focus-ring col-span-3 -mx-mid flex min-h-7 coarse:min-h-11 min-w-0 items-center gap-near rounded-md px-mid text-left"
 
   defp item_inside(assigns) do
     ~H"""
@@ -342,7 +344,13 @@ defmodule LoopyardWeb.UI.Panel do
     >
       {render_slot(@icon)}
     </span>
-    <span class={["min-w-0 flex-1 truncate", @mono && "literal"]}>{render_slot(@inner_block)}</span>
+    <span :if={!@sub} class={["min-w-0 flex-1 truncate", @mono && "literal"]}>{render_slot(
+      @inner_block
+    )}</span>
+    <span :if={@sub} class="min-w-0 flex-1 py-minor">
+      <span class={["block truncate", @mono && "literal"]}>{render_slot(@inner_block)}</span>
+      <span class={["block truncate", quiet_class()]}>{@sub}</span>
+    </span>
     <span :if={@detail} class={["flex-none tabular-nums", quiet_class()]}>{@detail}</span>
     <span
       :if={@sign}
@@ -418,6 +426,11 @@ defmodule LoopyardWeb.UI.Panel do
     doc:
       "hangs from its opener's leading edge (an opener at the left of the page), else its trailing"
 
+  attr :wide, :boolean,
+    default: false,
+    doc:
+      "a picker to look through before choosing (a machine, a folder): a window in the middle of a wide screen, a sheet on a phone"
+
   attr :rest, :global
   slot :inner_block, required: true
 
@@ -436,7 +449,7 @@ defmodule LoopyardWeb.UI.Panel do
     <div
       id={@id}
       popover
-      class={["panel-popover", @start && "pop-start", @title && "pop-page"]}
+      class={["panel-popover", @start && "pop-start", @title && "pop-page", @wide && "pop-wide"]}
       style={"position-anchor: --#{@id}"}
       {@rest}
     >
@@ -502,13 +515,19 @@ defmodule LoopyardWeb.UI.Panel do
   end
 
   attr :label, :string, default: nil, doc: "what the choices are of (a heading over them)"
+
+  attr :keep_label, :boolean,
+    default: false,
+    doc: "show the heading even alone: it says something the opener does not (an address)"
+
   attr :class, :any, default: nil
   slot :inner_block, required: true
 
   @doc """
-  A group of choices in a menu, under its heading. Choices are rows of one
-  weight with a hairline between them, as a system's menus are: what reads as
-  a list of things to tap, not a page of text with one line in bold.
+  A group of choices in a menu, under its heading (seen only when the menu
+  has more than one group). Choices are rows of one weight with a hairline
+  between them, as a system's menus are: what reads as a list of things to
+  tap, not a page of text with one line in bold.
   """
   def menu_group(assigns) do
     ~H"""
@@ -520,7 +539,16 @@ defmodule LoopyardWeb.UI.Panel do
         @class
       ]}
     >
-      <p :if={@label} class={["px-mid pb-minor pt-near text-meta font-medium", quiet_class()]}>
+      <%!-- A menu of one group needs no heading: the row that opened it
+      already says what it is. Screen readers still hear it. --%>
+      <p
+        :if={@label}
+        class={[
+          "px-mid pb-minor pt-near text-meta font-medium",
+          !@keep_label && "[[role=group]:only-child>&]:sr-only",
+          quiet_class()
+        ]}
+      >
         {@label}
       </p>
       <div class="[&>*+*]:border-t [&>*+*]:border-black/5 dark:[&>*+*]:border-white/5">
@@ -596,16 +624,19 @@ defmodule LoopyardWeb.UI.Panel do
 
   attr :on, :boolean, default: false, doc: "the choice in force: ticked"
   attr :sub, :string, default: nil, doc: "a line under it"
-  attr :multiline, :boolean, default: false, doc: "align the check with the first line"
+  attr :multiline, :boolean, default: false, doc: "align the tick with the first line"
   attr :disabled, :boolean, default: false
   attr :size, :string, default: "text-body"
   attr :rest, :global, include: ~w(popovertarget popovertargetaction)
+  slot :icon, doc: "before the choice: what it is, drawn (an effort's bars)"
   slot :inner_block, required: true
 
   @doc """
-  One choice in a menu: a tick column at the leading edge (empty but for the
-  one in force), the choice in plain weight, and a line under it if it has
-  one. The row lights on hover where there is hover, and as it is pressed.
+  One choice in a menu: the choice in plain weight, a line under it if it
+  has one, and a tick at the trailing edge for the one in force. Nothing is
+  held open at the leading edge, so a menu's words line up with its
+  heading and with the row that opened it. The row lights on hover where
+  there is hover, and as it is pressed.
   """
   def menu_choice(assigns) do
     ~H"""
@@ -615,7 +646,7 @@ defmodule LoopyardWeb.UI.Panel do
       aria-checked={to_string(@on)}
       disabled={@disabled}
       class={[
-        "focus-ring flex min-h-9 w-full items-center gap-minor rounded-md py-minor pl-minor pr-mid text-left coarse:min-h-11",
+        "focus-ring flex min-h-9 w-full items-center gap-mid rounded-md px-mid py-minor text-left coarse:min-h-11",
         !@disabled &&
           "[@media(hover:hover)]:hover:bg-black/5 active:bg-black/10 dark:[@media(hover:hover)]:hover:bg-white/10 dark:active:bg-white/15",
         @disabled && !@on && "opacity-60",
@@ -624,17 +655,24 @@ defmodule LoopyardWeb.UI.Panel do
       {@rest}
     >
       <span
+        :if={@icon != []}
+        class={["flex flex-none items-center", @multiline && "h-[1lh] self-start"]}
+        aria-hidden="true"
+      >
+        {render_slot(@icon)}
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="block truncate">{render_slot(@inner_block)}</span>
+        <span :if={@sub} class={["block text-meta", quiet_class()]}>{@sub}</span>
+      </span>
+      <span
         class={[
-          "flex w-5 flex-none justify-center text-brand-iris dark:text-brand-iris-bright",
+          "flex w-4 flex-none justify-center text-brand-iris dark:text-brand-iris-bright",
           @multiline && "h-[1lh] items-center self-start"
         ]}
         aria-hidden="true"
       >
         <.line_icon :if={@on} name={:check} class="h-3.5 w-3.5" weight="3.3" />
-      </span>
-      <span class="min-w-0 flex-1">
-        <span class="block truncate">{render_slot(@inner_block)}</span>
-        <span :if={@sub} class={["block truncate text-meta", quiet_class()]}>{@sub}</span>
       </span>
     </button>
     """

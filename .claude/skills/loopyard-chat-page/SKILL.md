@@ -83,12 +83,33 @@ workaround. Each line below was a bug on the phone.
   app.css turns their pointer events off. The ✕ is outside the form
   (`form="unattached"`) and is exempt in app.css. Without that, a
   stuck file had no way out.
+- The tray (IndexedDB, by agent) is the one list of an agent's files.
+  The box starts from it at mount, and every change to the box goes
+  through one queue (`queue` in the hook), so a file given while the box
+  is still reading the tray, or during `fresh`, is added, never written
+  over. Nothing goes up to the server before `fresh`.
+- A drop on an agent's row never navigates: into its box if it is on
+  this page, else `tray.add`. In the app the sidebar pane sends it over
+  `shellBus` to the main pane, which decides. Following the row of the
+  agent already open reloaded its page under the files on their way.
+- A file dropped where nothing takes it is cancelled on `window`
+  (`dropEffect = "none"`). Otherwise the web view opens the file in
+  the page's place.
+- Make a copy for upload from the bytes `sift` has just read, never
+  `new File([f])`. A copy of a tray file only points at it, and
+  LiveView's read then failed (`WebKitBlobResource error 1`).
 - Test with `test/composer_files.mjs` (harness_browser). Playwright's
   WebKit keeps no Blobs in IndexedDB in a private context, so use a
   persistent profile or the tray stays silently empty.
 
 ## Scrolling (the Scroll hook)
 
+- The window on the conversation is `Chat.Window` (server) and
+  `Chat.conversation/1` (markup), shared by the agent page and a watch
+  link's page. Change paging there, never in one page. A watch link drew
+  every item (400, 2 MB of HTML) and sat at the top until it connected.
+- The stream's last child is `#items-empty`, not the newest item: select
+  `#items > [data-kind]` and take the last of those.
 - Earlier messages load by an IntersectionObserver on the scroller
   (`root: el`, `rootMargin: 1500px`), not a scroll listener.
 - Observe the **content's** size too (ResizeObserver on `el.firstElementChild`).

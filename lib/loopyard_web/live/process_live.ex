@@ -38,7 +38,7 @@ defmodule LoopyardWeb.ProcessLive do
     # Its agent went while this was open (archived from its settings): a
     # page of a place goes home rather than stand saying there is none.
     if was && !socket.assigns.row,
-      do: {:noreply, LoopyardWeb.Shell.done(socket)},
+      do: {:noreply, Hyperkit.Shell.close(socket)},
       else: {:noreply, socket}
   end
 
@@ -54,7 +54,7 @@ defmodule LoopyardWeb.ProcessLive do
 
   def handle_event("archive", _params, socket) do
     Agents.archive(socket.assigns.id)
-    {:noreply, LoopyardWeb.Shell.done(socket)}
+    {:noreply, Hyperkit.Shell.close(socket)}
   end
 
   defp started(%{proc: %{"started_at" => at}}) when is_integer(at),

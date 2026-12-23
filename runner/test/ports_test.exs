@@ -246,6 +246,81 @@ defmodule LoopyardRunner.PortsTest do
     assert text(reply) == "Delivered"
   end
 
+  test "send_message reads its attachments here and sends them up as bytes" do
+    args = %{"recipient" => "dest", "message" => "see this", "attachments" => ["/w/shot.png"]}
+
+    reply =
+      MCP.handle(call(1, "send_message", args), fn {:enclose, request, paths} ->
+        assert request == %{"kind" => "message", "recipient" => "dest", "message" => "see this"}
+        assert paths == ["/w/shot.png"]
+        {:ok, "Delivered"}
+      end)
+
+    assert text(reply) == "Delivered"
+
+    bad = MCP.handle(call(2, "send_message", Map.put(args, "attachments", "/w/shot.png")), & &1)
+    assert bad["result"]["isError"] and text(bad) =~ "list of absolute file paths"
+
+    [tool] = for %{"name" => "send_message"} = t <- MCP.tools(), do: t
+    assert tool["description"] =~ "instead of writing the path in the message"
+    assert tool["inputSchema"]["properties"]["attachments"]["maxItems"] == 10
+  end
+
+  test "only files the agent can already read are attached, through links resolved", %{dir: dir} do
+    alias LoopyardRunner.Enclosures
+    home = Path.join(dir, "home")
+    work = Path.join(dir, "work")
+    files = Path.join([home, "files", "agent1"])
+    other = Path.join([home, "files", "agent2"])
+    outside = Path.join(dir, "outside")
+    for d <- [work, files, other, outside, Path.join(work, ".git")], do: File.mkdir_p!(d)
+    write = fn path, bytes -> tap(path, &File.write!(&1, bytes)) end
+
+    shot = write.(Path.join(files, "Screenshot 1.png"), "png")
+    log = write.(Path.join(work, "build.log"), "log")
+    secret = write.(Path.join(outside, "id_rsa"), "secret")
+    theirs = write.(Path.join(other, "theirs.png"), "theirs")
+    hidden = write.(Path.join([work, ".git", "config"]), "token")
+    env = write.(Path.join(work, ".env"), "KEY=1")
+    File.ln_s!(secret, Path.join(work, "innocent.txt"))
+    File.ln_s!(outside, Path.join(work, "linked"))
+
+    roots = Enclosures.roots(home, "agent1.3", :error, {:ok, work})
+
+    assert {:ok, [%{"name" => "Screenshot 1.png", "data" => "cG5n"}, %{"name" => "build.log"}]} =
+             Enclosures.read([shot, log], roots)
+
+    for path <- [
+          secret,
+          theirs,
+          hidden,
+          env,
+          Path.join(work, "innocent.txt"),
+          Path.join([work, "linked", "id_rsa"]),
+          Path.join(work, "../outside/id_rsa"),
+          "build.log",
+          Path.join(work, "missing.png"),
+          work
+        ] do
+      assert {:error, why} = Enclosures.read([path], roots), path
+      assert is_binary(why)
+    end
+
+    assert {:error, "Attach at most 10 files" <> _} =
+             Enclosures.read(List.duplicate(log, 11), roots)
+
+    big = Path.join(work, "big.bin")
+    {:ok, f} = File.open(big, [:write])
+    :ok = :file.pwrite(f, Enclosures.max(), <<0>>)
+    File.close(f)
+    assert {:error, why} = Enclosures.read([big], roots)
+    assert why =~ "larger than 30 MB"
+
+    # The whole disk or the home folder is never a working folder to take from.
+    assert Enclosures.roots(home, "agent1.3", :error, {:ok, "/"}) ==
+             [elem(Enclosures.realpath(files), 1)]
+  end
+
   test "list_agents asks the mothership for the other agents" do
     ask = fn {:propose, %{"kind" => "agents"}} -> {:ok, "- Email (Boringware): ready."} end
     reply = MCP.handle(call(1, "list_agents", %{}), ask)

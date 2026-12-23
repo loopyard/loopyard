@@ -68,8 +68,15 @@ defmodule Loopyard.Inference.Reader do
             tasks: %{},
             # Every task not yet over (a sub-agent or a command): task =>
             # `%{tool: id or nil, description: text, agent: boolean,
-            # background: boolean}`. One in the background outlives its turn.
+            # background: boolean, by: the sub-agent's call or nil}`. One in
+            # the background outlives its turn.
             open: %{},
+            # The account a move just went to: the start on it that follows
+            # is the move's own, already said by its card.
+            moved_to: nil,
+            # A call made inside a sub-agent => that sub-agent's call, kept
+            # while the sub-agent runs, so a task it starts says whose it is.
+            callers: %{},
             # When the entry being read was written.
             at: nil,
             turn_open: false,
@@ -150,6 +157,7 @@ defmodule Loopyard.Inference.Reader do
          plans: %{},
          plan_calls: %{},
          open: %{},
+         callers: %{},
          running: %{},
          turn_open: false
      }, [{:rewind, "u:#{n}", note_item("rewind:#{n}", :info, nil, nil, entry)}]}
@@ -686,6 +694,7 @@ defmodule Loopyard.Inference.Reader do
       task: nil
     }
 
+    r = if item.child, do: %{r | callers: Map.put(r.callers, tool, parent)}, else: r
     Plans.start(r, tool, item, Providers.fetch(r.provider))
   end
 
@@ -761,7 +770,8 @@ defmodule Loopyard.Inference.Reader do
       note_item("n:#{entry["n"]}", :quiet, "Started", nil, entry)
       |> Map.put(:account, entry["account"])
 
-    {%{r | proc: :started, account: entry["account"]}, [{:put, item}]}
+    ops = if r.moved_to == entry["account"], do: [], else: [{:put, item}]
+    {%{r | proc: :started, account: entry["account"], moved_to: nil}, ops}
   end
 
   # Waiting for a pinned version to be fetched (again) first: nothing has
@@ -899,6 +909,8 @@ defmodule Loopyard.Inference.Reader do
 
     # Close the old account's wait even if starting the new process fails.
     # This also repairs the displayed state when replaying earlier moves.
+    r = %{r | moved_to: entry["to"]}
+
     {r, ops} =
       wait_passed(%{
         r

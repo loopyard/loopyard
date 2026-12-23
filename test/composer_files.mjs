@@ -9,8 +9,10 @@ import {mkdtempSync, rmSync} from "node:fs"
 import {tmpdir} from "node:os"
 
 const {webkit} = createRequire(import.meta.url)("playwright-core")
-const [port, id] = process.argv.slice(2)
-assert(port && port !== "4040" && process.env.VIEWER)
+// id: the agent the first four take place on; other: a second agent, whose
+// row and box must never take the first one's files (5).
+const [port, id, other] = process.argv.slice(2)
+assert(port && port !== "4040" && other && process.env.VIEWER)
 const site = "http://127.0.0.1:" + port
 const url = site + "/agents/" + id
 
@@ -189,6 +191,108 @@ try {
     assert.equal(await tiles(), 0)
     assert.deepEqual(await tray(), [])
     assert.equal(await pending(), null)
+
+    step("5 " + tag)
+    // 5. Files dropped on an agent's row in the sidebar go into its box,
+    // and the page stays: more on its row, on another agent's row, then
+    // more on the open conversation, and each box holds its own, with what
+    // its tray already held (2026-12-22: "the files don't accumulate",
+    // "sidebar drag and drop is still broken").
+    const names = (n, who = "acc") => n.map(i => who + i + "-" + tag + ".png")
+    const trayOf = agent => within(page.evaluate(agent => new Promise(ok => {
+      const r = indexedDB.open("loopyard-tray", 1)
+      r.onupgradeneeded = () => r.result.createObjectStore("files")
+      r.onsuccess = () => {
+        const g = r.result.transaction("files").objectStore("files").get(agent)
+        g.onsuccess = () => ok((g.result || []).map(f => f.name).sort())
+      }
+    }), agent), "reading a tray")
+    const until = async (what, f, want) => {
+      for (let i = 0; i < 50; i++) {
+        if (JSON.stringify(await f()) === JSON.stringify(want)) return
+        await page.waitForTimeout(100)
+      }
+      assert.deepEqual(await f(), want, what)
+    }
+    // A drag over a place with files: what the page said to it.
+    const drag = (selector, kind, names) => within(page.evaluate(([selector, kind, names, png]) => {
+      const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0))
+      const dt = new DataTransfer()
+      for (const n of names) dt.items.add(new File([bytes], n, {type: "image/png"}))
+      const e = new DragEvent(kind, {bubbles: true, cancelable: true, dataTransfer: dt})
+      document.querySelector(selector).dispatchEvent(e)
+      return {prevented: e.defaultPrevented, effect: dt.dropEffect}
+    }, [selector, kind, names, png]), kind + " on " + selector)
+    const rowA = `[data-drop-agent="${id}"]`, rowB = `[data-drop-agent="${other}"]`
+
+    // One already in A's tray, from a visit before.
+    await give(names([0]))
+    await until("A's tray before", () => trayOf(id), names([0]))
+    // Another agent's page: both rows in its sidebar.
+    await page.goto(site + "/agents/" + other)
+    await page.waitForSelector("[data-phx-main].phx-connected", {state: "attached"})
+    const at = page.url()
+    // Lit while files are over it, and not after they leave.
+    assert.equal((await drag(rowA, "dragover", ["x.png"])).prevented, true)
+    assert.equal(await page.locator(rowA).getAttribute("data-over"), "")
+    await shot(page, "5-row-lit-" + tag)
+    await drag(rowA, "dragleave", ["x.png"])
+    assert.equal(await page.locator(rowA).getAttribute("data-over"), null)
+    // Dropped on A's row twice, and on B's (the page open) between.
+    await drag(rowA, "drop", names([1]))
+    await drag(rowB, "drop", names([1], "bee"))
+    await drag(rowA, "drop", names([2]))
+    await until("A's tray", () => trayOf(id), names([0, 1, 2]))
+    assert.equal(page.url(), at)
+    assert.equal(await page.locator(rowA).getAttribute("data-over"), null)
+    // B's page is open: its box took its file, not A's.
+    await page.waitForFunction(() => document.querySelectorAll("#composer [data-upload-entry]").length === 1)
+    assert.deepEqual(await page.locator("#composer [data-drop-name]").evaluateAll(b => b.map(b => b.dataset.dropName)), names([1], "bee"))
+    await until("B's tray", () => trayOf(other), names([1], "bee"))
+    // A file let go anywhere else is nothing: not opened in the page's place.
+    const off = await drag("body", "dragover", ["x.png"])
+    assert.deepEqual(off, {prevented: true, effect: "none"})
+    assert.equal((await drag("body", "drop", ["x.png"])).prevented, true)
+    assert.equal(page.url(), at)
+
+    // Open A from its row: the box holds all three. In the app the row is
+    // in a pane of its own, and files dropped there come over the bus to
+    // this page; these land while the box is still asking the tray.
+    await page.locator(rowA).first().evaluate(a => a.click())
+    await page.waitForSelector(`#composer[data-agent="${id}"]`, {state: "attached"})
+    await within(page.evaluate(([agent, names, png]) => {
+      const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0))
+      const files = names.map(n => new File([bytes], n, {type: "image/png"}))
+      dispatchEvent(new CustomEvent("shell:message", {detail: {from: "sidebar", name: "files", detail: {agent, files}}}))
+    }, [id, names([3]), png]), "files over the bus")
+    await page.waitForTimeout(500)
+    // More on its row, now open, and on the conversation itself.
+    await drag(rowA, "drop", names([4]))
+    await drag("[phx-drop-target]", "drop", names([5]))
+    const all = names([0, 1, 2, 3, 4, 5])
+    const up = () => page.waitForFunction(n => {
+      const t = [...document.querySelectorAll("#composer [data-upload-entry]")].filter(t => t.checkVisibility())
+      return t.length === n && t.every(t => t.dataset.progress === "100")
+    }, all.length)
+    await up()
+    await shot(page, "5-accumulated-" + tag)
+    assert.deepEqual(await trayOf(id), all)
+    assert.deepEqual(await trayOf(other), names([1], "bee"))
+    // Kept across a reload too.
+    await open()
+    await up()
+    assert.deepEqual(await trayOf(id), all)
+    await send("six " + tag)
+    await delivered("six " + tag)
+    assert.equal(await tiles(), 0)
+    assert.deepEqual(await trayOf(id), [])
+    // B's box still holds only its own.
+    await page.goto(site + "/agents/" + other)
+    await page.waitForSelector("[data-phx-main].phx-connected", {state: "attached"})
+    await page.waitForFunction(() => document.querySelectorAll("#composer [data-upload-entry][data-progress='100']").length === 1)
+    await send("seven " + tag)
+    await delivered("seven " + tag)
+    assert.deepEqual(await trayOf(other), [])
 
     await context.close()
   }
