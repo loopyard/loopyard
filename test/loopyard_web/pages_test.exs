@@ -1108,7 +1108,7 @@ defmodule LoopyardWeb.PagesTest do
     # and directory listings only open on request.
     assert html =~ "Machine" and html =~ "Sonnet 5.5" and html =~ "Fable 5.2"
     refute has_element?(view, "#found-pop")
-    assert has_element?(view, "#new-account summary")
+    assert has_element?(view, "#new-model-line[popovertarget=new-model-pop]")
     assert has_element?(view, "#new-model [type=radio][checked]")
     assert view |> element(~s(input[name="agent[model]"][checked])) |> has_element?()
 

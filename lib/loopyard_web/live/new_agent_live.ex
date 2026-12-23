@@ -330,7 +330,11 @@ defmodule LoopyardWeb.NewAgentLive do
          form: Map.put(form, "folder", folder)
        )
        |> locate()
-       |> push_event("folder", %{path: folder, machine: form["machine_id"]})}
+       |> push_event("folder", %{
+         path: folder,
+         machine: form["machine_id"],
+         use: params["use"] == "yes"
+       })}
     else
       {:noreply, socket}
     end
@@ -432,44 +436,6 @@ defmodule LoopyardWeb.NewAgentLive do
     |> Enum.take(3)
   end
 
-  defp recent_shortcuts(assigns) do
-    ~H"""
-    <div
-      role="group"
-      aria-label="Recent folders"
-      class="flex min-w-0 items-center gap-minor overflow-x-auto"
-    >
-      <span class={["pr-minor text-meta", quiet_class()]}>Recent</span>
-      <.button
-        :for={path <- @recent}
-        kind={:quiet}
-        class="max-w-full gap-minor !px-near"
-        title={path}
-        aria-label={path}
-        phx-click="folder"
-        phx-value-path={path}
-        phx-value-machine={@machine}
-        phx-value-use="yes"
-      >
-        <.line_icon name={:folder} class="hidden size-4 min-[384px]:block" />
-        <span class="truncate text-meta">
-          {if Enum.count(@recent, &(Path.basename(&1) == Path.basename(path))) > 1,
-            do: path,
-            else: Path.basename(path)}
-        </span>
-      </.button>
-    </div>
-    """
-  end
-
-  defp machine_face(assigns) do
-    ~H"""
-    <.line_icon name={:laptop} class={["size-5", quiet_class()]} />
-    <span class="min-w-0 flex-1 truncate font-medium">{@row.machine.name}</span>
-    <span :if={!@row.attached} class={["text-meta", tone_class(:warn)]}>Offline</span>
-    """
-  end
-
   # Under a machine's name in the choice: what it is and how it is linked,
   # so two of one name are told apart; its link's trouble only when there
   # is some, and Offline in place of it all when it is away.
@@ -495,165 +461,237 @@ defmodule LoopyardWeb.NewAgentLive do
     """
   end
 
-  defp workspace(assigns) do
+  # The recent folders, each with the agents already working in it, so a
+  # second agent in one project is a choice made knowingly.
+  defp recent_with_agents(agents, form, roots) do
+    home = machine_home(form["machine_id"])
+    on = Enum.filter(agents, &(&1.machine_id == form["machine_id"] and !&1.archived))
+
+    for path <- recent_folders(agents, form, roots) do
+      {path, for(a <- on, Folders.tilde(a.folder, home) == path, do: a.name)}
+    end
+  end
+
+  defp machine_home(id) do
+    case Machines.get(id) do
+      %{home: home} when is_binary(home) -> home
+      _ -> home()
+    end
+  end
+
+  # Who already works on a machine: how many agents, how many busy now.
+  defp crew(agents, id) do
+    on = Enum.filter(agents, &(&1.machine_id == id and !&1.archived))
+    working = Enum.count(on, &(Agents.status(&1).phase == :working))
+
+    case {length(on), working} do
+      {0, _} -> "No agents yet"
+      {n, 0} -> "#{n} #{if n == 1, do: "agent", else: "agents"}, none working"
+      {n, w} -> "#{n} #{if n == 1, do: "agent", else: "agents"}, #{w} working"
+    end
+  end
+
+  # What is running short on a machine, in words, worst first. Only the
+  # exceptional: a machine with room says nothing.
+  defp short(strain) do
+    for {key, word} <- [cpu: "CPU", mem: "memory", disk: "disk"],
+        tone = strain[key],
+        tone in [:bad, :warn],
+        do: {tone, word}
+  end
+
+  defp short_words(strain) do
+    case short(strain) do
+      [] ->
+        nil
+
+      list ->
+        tone = if Enum.any?(list, &(elem(&1, 0) == :bad)), do: :bad, else: :warn
+        words = list |> Enum.map(&elem(&1, 1)) |> join_words()
+
+        {tone, upcase_first(words) <> if(tone == :bad, do: " maxed out", else: " running high")}
+    end
+  end
+
+  defp upcase_first(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
+
+  defp join_words([one]), do: one
+  defp join_words(list), do: Enum.join(Enum.drop(list, -1), ", ") <> " and " <> List.last(list)
+
+  attr :id, :string, required: true
+  attr :pop, :string, required: true, doc: "the picker it opens"
+  attr :label, :string, required: true
+  attr :rest, :global, include: ~w(phx-click)
+  slot :mark, required: true
+  slot :inner_block, required: true
+  slot :sub
+
+  # One line of the summary: what was chosen, and a word about it. A press
+  # opens its picker, where there is room to choose well.
+  defp summary_line(assigns) do
     ~H"""
-    <div :if={length(@machines) == 1 && @machine} class="flex min-h-11 items-center gap-near px-mid">
-      <input
-        type="radio"
-        class="sr-only"
-        tabindex="-1"
-        aria-label="Machine"
-        name="agent[machine_id]"
-        value={@machine.machine.id}
-        checked
-      />
-      <.machine_face row={@machine} />
-    </div>
-    <.picker_field
-      :if={length(@machines) > 1 || !@machine}
-      id="new-machine"
-      label="Machine"
-      value={@machine && @machine.machine.name}
+    <button
+      type="button"
+      id={@id}
+      popovertarget={@pop}
+      class={[
+        "focus-ring flex w-full items-center gap-mid rounded-lg px-mid py-near text-left",
+        hover_class()
+      ]}
+      {@rest}
     >
-      <:face :if={@machine}>
-        <.machine_face row={@machine} />
-      </:face>
-      <fieldset>
-        <legend class="sr-only">Machine</legend>
-        <label
-          :for={row <- @machines}
-          id={"new-machine-" <> row.machine.id}
-          class={[
-            "flex min-h-11 cursor-pointer items-center gap-mid rounded-lg px-mid py-near",
-            hover_class()
-          ]}
-        >
-          <input
-            type="radio"
-            name="agent[machine_id]"
-            value={row.machine.id}
-            checked={row.machine.id == @form["machine_id"]}
-            class="size-4 flex-none accent-brand-iris"
-          />
-          <%!-- As tall as the name and its line, centred beside them. --%>
-          <span class="flex size-10 flex-none items-center justify-center">
-            <.line_icon name={:laptop} class={["size-9", quiet_class()]} weight="1.25" />
-          </span>
-          <span class="min-w-0 flex-1">
-            <span class="block truncate font-medium">{row.machine.name}</span>
-            <.machine_line row={row} />
-          </span>
-        </label>
-      </fieldset>
-    </.picker_field>
+      <span class="flex size-14 flex-none items-center justify-center">{render_slot(@mark)}</span>
+      <span class="min-w-0 flex-1">
+        <span class={["block text-meta", quiet_class()]}>{@label}</span>
+        <span class="block truncate text-body font-medium">{render_slot(@inner_block)}</span>
+        <span :if={@sub != []} class={["block truncate text-meta", quiet_class()]}>
+          {render_slot(@sub)}
+        </span>
+      </span>
+      <.line_icon name={:down} class={["size-4 flex-none", faint_class()]} />
+    </button>
     """
   end
 
-  defp account_picker(assigns) do
+  # A choice's mark at the end of its row, as a menu's: seen when chosen.
+  defp chosen_tick(assigns) do
     ~H"""
-    <.picker_field id="new-account" label="Account" value={@account && @account.name}>
-      <:face :if={@account}>
-        <Models.account_face account={@account} name={@account.name} />
-      </:face>
-      <fieldset>
-        <legend class="sr-only">Account</legend>
-        <label
-          :for={row <- LoopyardWeb.AgentAccountLive.choices(@accounts)}
-          class={[
-            "flex min-h-11 cursor-pointer items-start gap-mid rounded-lg px-mid py-mid",
-            hover_class()
-          ]}
-        >
-          <input
-            type="radio"
-            name="agent[account_id]"
-            value={row.account.id}
-            checked={@account && row.account.id == @account.id}
-            class="mt-minor size-4 flex-none accent-brand-iris"
-          />
-          <.provider_mark icon={Providers.for_account(row.account)[:icon]} />
-          <.account_use
-            class="flex-1"
-            name={row.account.name}
-            used={row.used}
-            word={row.word}
-            limits={row.limits}
-            strong
-          />
-        </label>
-      </fieldset>
-      <.text_link
-        :if={@manage}
-        navigate={~p"/inference"}
-        class="inline-flex min-h-11 items-center px-mid"
-      >
-        Manage accounts
-      </.text_link>
-    </.picker_field>
+    <span class="invisible flex size-5 flex-none items-center justify-center text-brand-iris group-has-[:checked]:visible dark:text-brand-iris-bright">
+      <.line_icon name={:check} class="size-4" weight="2.5" />
+    </span>
     """
   end
 
-  defp folder_step(assigns) do
+  defp choice_class,
+    do: [
+      "group flex cursor-pointer items-center gap-mid rounded-lg px-mid py-near has-[:disabled]:cursor-default has-[:disabled]:opacity-60 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-iris",
+      "[@media(hover:hover)]:hover:bg-black/5 dark:[@media(hover:hover)]:hover:bg-white/10"
+    ]
+
+  # Every machine as itself: its chip (cores, memory, disk), how it is
+  # linked, who works on it, and what is running short.
+  defp machine_picker(assigns) do
+    ~H"""
+    <fieldset id="new-machine">
+      <legend class="sr-only">Machine</legend>
+      <label :for={row <- @machines} id={"new-machine-" <> row.machine.id} class={choice_class()}>
+        <input
+          type="radio"
+          name="agent[machine_id]"
+          value={row.machine.id}
+          checked={row.machine.id == @form["machine_id"]}
+          class="sr-only"
+          data-close
+        />
+        <% chip = machine_chip_of(row) %>
+        <% short = short_words(chip.strain) %>
+        <.machine_chip chip={chip} size={:small} />
+        <span class="min-w-0 flex-1">
+          <span class="block truncate font-medium">{row.machine.name}</span>
+          <.machine_line row={row} />
+          <span class={["block truncate text-meta", quiet_class()]}>
+            <span :if={short} class={tone_class(elem(short, 0))}>{elem(short, 1) <> " · "}</span>{crew(
+              @agents,
+              row.machine.id
+            )}
+          </span>
+        </span>
+        <.chosen_tick />
+      </label>
+    </fieldset>
+    <p class="px-mid">
+      <.text_link navigate={~p"/machines/new"} class="inline-flex min-h-11 items-center">
+        Add a machine
+      </.text_link>
+    </p>
+    """
+  end
+
+  defp folder_picker(assigns) do
     ~H"""
     <div id="folder-picker" data-machine={@form["machine_id"]} data-browsing={@browsing}>
-      <div class="flex items-center gap-minor">
-        <span class="relative block min-w-0 flex-1">
-          <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center">
-            <.folder_icon />
-          </span>
-          <.input
-            name="agent[folder]"
-            value={@form["folder"]}
-            aria-label="Folder"
-            literal
-            class="pl-apart"
-            placeholder={if @place.mode == :far, do: "~/Projects", else: "Path or folder name"}
-            autocomplete="off"
-            autocapitalize="off"
-            enterkeyhint="done"
-            spellcheck="false"
-            phx-debounce="120"
-            data-take={@focus}
-          />
+      <span class="relative block px-mid">
+        <span class="pointer-events-none absolute inset-y-0 left-6 flex items-center">
+          <.folder_icon />
         </span>
-        <.button
-          :if={@place.mode != :far}
-          kind={:quiet}
-          phx-click={if @browsing, do: "done", else: "browse"}
-          aria-expanded={to_string(@browsing)}
-          aria-controls="found-pop"
-        >
-          {if @browsing, do: "Done", else: "Browse"}
-        </.button>
-      </div>
+        <.input
+          name="agent[folder]"
+          value={@form["folder"]}
+          aria-label="Folder"
+          literal
+          class="pl-apart"
+          placeholder={if @place.mode == :far, do: "~/Projects", else: "Path or folder name"}
+          autocomplete="off"
+          autocapitalize="off"
+          enterkeyhint="done"
+          spellcheck="false"
+          phx-debounce="120"
+          data-take={@focus}
+        />
+      </span>
       <input type="hidden" name="folder_machine" value={@form["machine_id"]} />
-      <.recent_shortcuts
-        :if={!@browsing && @recent != []}
-        recent={@recent}
-        machine={@form["machine_id"]}
-      />
-      <p :if={@place.mode == :far} id="far-note" class={["pt-near text-meta", quiet_class()]}>
+      <p :if={@place.mode == :far} id="far-note" class={["px-mid pt-near text-meta", quiet_class()]}>
         Type its path on {@machine}: the project must already be there.
       </p>
+      <p
+        :if={@place.mode == :path and not (@place.allowed and @place.there)}
+        id="folder-note"
+        class="px-mid pt-near text-meta"
+      >
+        <span :if={@place.allowed && @place.file} class={tone_class(:bad)}>
+          That path is a file. Choose a folder.
+        </span>
+        <span :if={@place.allowed && !@place.file} class={quiet_class()}>
+          Not there yet. Your first message creates this folder.
+        </span>
+        <span :if={not @place.allowed} class={tone_class(:bad)}>
+          This machine's agents may only work in {Enum.map_join(@roots, ", ", &Folders.tilde/1)}.
+        </span>
+      </p>
       <div
-        :if={@browsing && @place.mode != :far}
+        :if={
+          @recent != [] &&
+            (!@browsing || @place.mode in [:closed, :far] ||
+               (@place.mode == :path && @place.rest == "" &&
+                  (@place.dir == home() || !up(@place.dir, @roots))))
+        }
+        role="group"
+        aria-label="Recent folders"
+        class="pt-major"
+      >
+        <.group_label label="Recent" />
+        <menu class="[&>*+*]:border-t [&>*+*]:border-black/5 dark:[&>*+*]:border-white/5">
+          <li :for={{path, names} <- @recent}>
+            <button
+              type="button"
+              class={[
+                "focus-ring flex w-full items-center gap-mid px-mid py-near text-left",
+                hover_class()
+              ]}
+              title={path}
+              phx-click="folder"
+              phx-value-path={path}
+              phx-value-machine={@form["machine_id"]}
+              phx-value-use="yes"
+            >
+              <.folder_icon />
+              <span class="min-w-0 flex-1">
+                <span class="block truncate">{Path.basename(path)}</span>
+                <span class={["literal block truncate text-meta", quiet_class()]}>
+                  {Path.dirname(path)}<span :if={names != []} class="font-sans">{" · " <>
+                    Enum.join(names, ", ")}</span>
+                </span>
+              </span>
+            </button>
+          </li>
+        </menu>
+      </div>
+      <div
+        :if={@browsing && @place.mode not in [:far, :closed]}
         id="found-pop"
-        class="pt-near"
+        class="pt-major"
         data-query={@form["folder"]}
       >
-        <div :if={
-          @recent != [] && @place.mode in [:closed, :path] &&
-            (@place.mode == :closed ||
-               (@place.rest == "" && (@place.dir == home() || !up(@place.dir, @roots))))
-        }>
-          <.group_label label="Recent folders" />
-          <.rows id="recent">
-            <.folder_result :for={path <- @recent} path={path} machine={@form["machine_id"]} />
-          </.rows>
-        </div>
-        <p :if={@place.mode == :closed} class={["px-mid py-near text-meta", quiet_class()]}>
-          Search by name or type a path starting with ~/ or /.
-        </p>
         <p
           :if={@place.mode == :failed}
           role="alert"
@@ -668,14 +706,8 @@ defmodule LoopyardWeb.NewAgentLive do
         >
           Searching folders…
         </p>
-        <p
-          :if={@place.mode == :path}
-          id="found-where"
-          class={["px-mid pb-minor pt-near text-meta", quiet_class()]}
-        >
-          Folders on {@machine}
-        </p>
-        <.rows :if={@place.mode == :path} id="found" class="max-h-64 overflow-y-auto">
+        <.group_label :if={@place.mode == :path} label={"Folders on " <> @machine} />
+        <.rows :if={@place.mode == :path} id="found">
           <.row
             :if={up = up(@place.dir, @roots)}
             phx-click="folder"
@@ -700,42 +732,159 @@ defmodule LoopyardWeb.NewAgentLive do
             {if @place.rest == "", do: "No folders in here.", else: "Nothing in here is called that."}
           </.row>
         </.rows>
-        <.rows
-          :if={@place.mode == :search}
-          id="found"
-          class="max-h-64 overflow-y-auto"
-        >
-          <.folder_result :for={path <- @place.found} path={path} machine={@form["machine_id"]} />
+        <.group_label :if={@place.mode == :search} label="Folders with that in their name" />
+        <.rows :if={@place.mode == :search} id="found">
+          <.row
+            :for={path <- @place.found}
+            phx-click="folder"
+            phx-value-path={path}
+            phx-value-machine={@form["machine_id"]}
+            phx-value-use="yes"
+          >
+            <:icon><.folder_icon /></:icon>
+            {Path.basename(path)}
+            <span class={["literal block truncate text-meta", quiet_class()]}>{Path.dirname(path)}</span>
+          </.row>
           <.row :if={@place.found == []} tone={:quiet}>No folder with that in its name.</.row>
         </.rows>
       </div>
       <p
-        :if={@place.mode == :path and not (@place.allowed and @place.there)}
-        id="folder-note"
-        class="pt-near text-meta"
+        :if={@place.mode == :closed and @recent == []}
+        class={["px-mid pt-near text-meta", quiet_class()]}
       >
-        <span :if={@place.allowed && @place.file} class={tone_class(:bad)}>
-          That path is a file. Choose a folder.
-        </span>
-        <span :if={@place.allowed && !@place.file} class={quiet_class()}>
-          Not there yet. Your first message creates this folder.
-        </span>
-        <span :if={not @place.allowed} class={tone_class(:bad)}>
-          This machine's agents may only work in {Enum.map_join(@roots, ", ", &Folders.tilde/1)}.
-        </span>
+        Search by name or type a path starting with ~/ or /.
       </p>
+      <div class="px-mid pt-major">
+        <.button
+          kind={:primary}
+          class="w-full"
+          popovertarget="new-folder-pop"
+          popovertargetaction="hide"
+        >
+          Use this folder
+        </.button>
+      </div>
     </div>
     """
   end
 
-  defp folder_result(assigns) do
+  # The account first (the models are its), then the models, each with a
+  # line about what it is for.
+  defp model_picker(assigns) do
+    {top, older} = Models.newest_first(assigns.models, assigns.form["model"])
+    assigns = assign(assigns, top: top, older: older)
+
     ~H"""
-    <.row phx-click="folder" phx-value-path={@path} phx-value-machine={@machine} phx-value-use="yes">
-      <:icon><.folder_icon /></:icon>
-      {Path.basename(@path)}
-      <span class={["literal block truncate text-meta", quiet_class()]}>{Path.dirname(@path)}</span>
-    </.row>
+    <fieldset id="new-account">
+      <legend class="px-mid pb-minor text-meta font-semibold">
+        <span class={quiet_class()}>Account</span>
+      </legend>
+      <label :for={row <- LoopyardWeb.AgentAccountLive.choices(@accounts)} class={choice_class()}>
+        <input
+          type="radio"
+          name="agent[account_id]"
+          value={row.account.id}
+          checked={@account && row.account.id == @account.id}
+          class="sr-only"
+        />
+        <.provider_mark icon={Providers.for_account(row.account)[:icon]} />
+        <.account_use
+          class="min-w-0 flex-1"
+          name={row.account.name}
+          used={row.used}
+          word={row.word}
+          limits={row.limits}
+          strong
+        />
+        <.chosen_tick />
+      </label>
+    </fieldset>
+    <div :if={@account} class="pt-major">
+      <fieldset id="new-model">
+        <legend class="px-mid pb-minor text-meta font-semibold">
+          <span class={quiet_class()}>Model</span>
+        </legend>
+        <.model_choice :for={option <- @top} option={option} models={@models} form={@form} />
+        <details :if={@older != []} id="new-model-older" class="group/older">
+          <summary class={[
+            "focus-ring flex min-h-11 cursor-pointer list-none items-center gap-near rounded-lg px-mid [&::-webkit-details-marker]:hidden",
+            quiet_class(),
+            hover_class()
+          ]}>
+            <span class="min-w-0 flex-1">Older versions</span>
+            <.line_icon name={:down} class="size-4 group-open/older:rotate-180" />
+          </summary>
+          <.model_choice :for={option <- @older} option={option} models={@models} form={@form} />
+        </details>
+      </fieldset>
+    </div>
+    <p :if={@manage} class="px-mid">
+      <.text_link navigate={~p"/inference"} class="inline-flex min-h-11 items-center">
+        Manage accounts
+      </.text_link>
+    </p>
     """
+  end
+
+  defp model_choice(assigns) do
+    assigns = assign(assigns, line: Models.model_line(assigns.models, assigns.option.value))
+
+    ~H"""
+    <label class={choice_class()}>
+      <input
+        type="radio"
+        name="agent[model]"
+        value={@option.value}
+        checked={@form["model"] == @option.value}
+        disabled={@form["model"] != @option.value && !!@option[:limit]}
+        class="sr-only"
+        data-close
+      />
+      <span class="flex size-10 flex-none items-center justify-center">
+        <.line_icon name={Models.symbol(@option.title)} class={["size-6", quiet_class()]} />
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="block truncate font-medium">{@option.title}</span>
+        <span :if={@option[:limit]} class={["block text-meta", tone_class(:warn)]}>
+          {@option.limit}
+        </span>
+        <span
+          :if={!@option[:limit] && @line}
+          class={["block text-meta", quiet_class()]}
+        >
+          {@line}
+        </span>
+      </span>
+      <.chosen_tick />
+    </label>
+    """
+  end
+
+  defp folder_words(folder) do
+    case String.trim(folder || "") do
+      "" -> {nil, nil}
+      "/" -> {"/", nil}
+      "~" <> rest when rest in ["", "/"] -> {"~", "Home folder"}
+      path -> path |> String.trim_trailing("/") |> then(&{Path.basename(&1), Path.dirname(&1)})
+    end
+  end
+
+  # Who already works in the folder chosen.
+  defp also_here(agents, form) do
+    home = machine_home(form["machine_id"])
+    folder = form["folder"] |> to_string() |> String.trim() |> String.trim_trailing("/")
+
+    for a <- agents,
+        a.machine_id == form["machine_id"] and !a.archived,
+        folder != "" and Folders.tilde(a.folder, home) == folder,
+        do: a.name
+  end
+
+  defp model_title(models, value) do
+    case Enum.find(models, &(&1.value == value)) do
+      nil -> nil
+      model -> model.title
+    end
   end
 
   @impl true
@@ -767,41 +916,87 @@ defmodule LoopyardWeb.NewAgentLive do
           phx-hook="Picker"
           phx-change="change"
           phx-submit="create"
-          class="px-mid"
         >
-          <.section>
-            <.group_label label="Workspace" flush />
-            <div data-picker-group class="-mx-mid">
-              <.workspace machines={@machines} machine={@machine} form={@form} />
-              <div data-picker-caption class="px-mid">
-                <.folder_step
-                  form={@form}
-                  place={@place}
-                  roots={@roots}
-                  machine={if @machine, do: @machine.machine.name, else: "that machine"}
-                  focus={@focus}
-                  browsing={@browsing}
-                  recent={recent_folders(@agents, @form, @roots)}
-                />
-              </div>
-            </div>
-          </.section>
-          <.section>
-            <.group_label label="Inference" flush />
-            <div data-picker-group class="-mx-mid">
-              <.account_picker accounts={@accounts} account={@account} manage={@agents != []} />
-              <div :if={@account} data-picker-caption class="px-mid pt-near">
-                <Models.model_grid
-                  id="new-model"
-                  name="agent[model]"
-                  label="Model"
-                  options={@models}
-                  value={@form["model"]}
-                />
-              </div>
-            </div>
-          </.section>
-          <div class="pt-major">
+          <%!-- What the agent will be: three lines, each opening a picker
+          with room to choose. Create is one press away. --%>
+          <div id="new-summary" class="space-y-minor">
+            <.summary_line id="new-machine-line" pop="new-machine-pop" label="Machine">
+              <:mark>
+                <.machine_chip :if={@machine} chip={machine_chip_of(@machine)} size={:small} />
+              </:mark>
+              {if @machine, do: @machine.machine.name, else: "Choose a machine"}
+              <:sub :if={@machine}>
+                <% short = short_words(machine_chip_of(@machine).strain) %>
+                <span :if={!@machine.attached} class={tone_class(:warn)}>Offline ·</span>
+                <span :if={@machine.attached && short} class={tone_class(elem(short, 0))}>{elem(short, 1) <> " · "}</span>{crew(
+                  @agents,
+                  @machine.machine.id
+                )}
+              </:sub>
+            </.summary_line>
+            <% {name, where} = folder_words(@form["folder"]) %>
+            <% here = also_here(@agents, @form) %>
+            <.summary_line
+              id="new-folder-line"
+              pop="new-folder-pop"
+              label="Folder"
+              phx-click="browse"
+            >
+              <:mark>
+                <.line_icon name={:folder} class={["size-8", quiet_class()]} weight="1.25" />
+              </:mark>
+              <span class={name && "literal"}>{name || "Choose a folder"}</span>
+              <:sub :if={where || here != []}>
+                <span :if={where} class={String.starts_with?(where, ["~", "/"]) && "literal"}>{where}</span>{if where &&
+                                                                                                                  here !=
+                                                                                                                    [],
+                                                                                                                do:
+                                                                                                                  " · "}<span :if={
+                  here != []
+                }>{"Also here: " <> Enum.join(here, ", ")}</span>
+              </:sub>
+            </.summary_line>
+            <.summary_line id="new-model-line" pop="new-model-pop" label="Model">
+              <:mark>
+                <.provider_mark :if={@account} icon={Providers.for_account(@account)[:icon]} />
+              </:mark>
+              {model_title(@models, @form["model"]) || "Choose a model"}
+              <:sub :if={@account}>
+                <% row = LoopyardWeb.AgentAccountLive.account_choice(@account) %>
+                <% row = if row.word == "Not read yet", do: %{row | word: nil}, else: row %>
+                {@account.name}<span
+                  :if={row.word || is_number(row.used)}
+                  class={(row.word && tone_class(:warn)) || tone_class(quota_tone(row.used))}
+                >{" · " <> (row.word || percent_text(row.used) <> "% of the week used")}</span>
+              </:sub>
+            </.summary_line>
+          </div>
+
+          <.panel_popover id="new-machine-pop" title="Machine" wide>
+            <.machine_picker machines={@machines} agents={@agents} form={@form} />
+          </.panel_popover>
+          <.panel_popover id="new-folder-pop" title="Folder" wide>
+            <.folder_picker
+              form={@form}
+              place={@place}
+              roots={@roots}
+              machine={if @machine, do: @machine.machine.name, else: "that machine"}
+              focus={@focus}
+              browsing={@browsing}
+              recent={recent_with_agents(@agents, @form, @roots)}
+            />
+          </.panel_popover>
+          <.panel_popover id="new-model-pop" title="Inference" wide>
+            <.model_picker
+              accounts={@accounts}
+              account={@account}
+              models={@models}
+              form={@form}
+              manage={@agents != []}
+            />
+          </.panel_popover>
+
+          <div class="px-mid pt-major">
             <.alert :if={@error}>{@error}</.alert>
             <.actions>
               <.button

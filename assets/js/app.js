@@ -1170,12 +1170,16 @@ Hooks.Picker = {
   mounted() {
     const box = () => this.el.querySelector('input[name="agent[folder]"]')
     const picker = () => this.el.querySelector("#folder-picker")
+    // A picker closes once its choice is made (a machine, a model), and
+    // its line in the summary takes the focus back. Choosing an account
+    // keeps it open: its models are chosen next.
+    const closePicker = pop => {
+      if (!pop?.matches(":popover-open")) return
+      pop.hidePopover()
+      this.el.querySelector(`[popovertarget="${pop.id}"]`)?.focus({preventScroll: true})
+    }
     const closeChoice = target => {
-      const field = target.closest("details[data-picker-field]")
-      if (field && target.type === "radio") {
-        field.open = false
-        field.querySelector("summary").focus({preventScroll: true})
-      }
+      if (target.type === "radio" && target.hasAttribute("data-close")) closePicker(target.closest("[popover]"))
     }
     // A tap on the current choice is still a choice, even though it
     // doesn't fire change. Arrow keys can move freely before Enter.
@@ -1185,8 +1189,13 @@ Hooks.Picker = {
     this.el.addEventListener("click", e => { if (!arrow) closeChoice(e.target) })
     // Opened for a machine (Start an agent on it): the box takes the typing,
     // after what is in it.
+    // Folders are read only while their picker is open.
+    this.el.querySelector("#new-folder-pop")?.addEventListener("toggle", e => {
+      if (e.newState === "closed") this.pushEvent("done", {})
+    })
     const taken = box()
     if (taken?.hasAttribute("data-take")) {
+      taken.closest("[popover]")?.showPopover()
       taken.focus()
       taken.setSelectionRange(taken.value.length, taken.value.length)
     }
@@ -1198,18 +1207,8 @@ Hooks.Picker = {
         closeChoice(e.target)
         return
       }
-      if (e.key === "Escape") {
-        const field = e.target.closest("details[open]")
-        if (field) {
-          field.open = false
-          field.querySelector("summary").focus()
-        } else if (picker().contains(e.target)) {
-          this.pushEvent("done", {})
-          e.target.blur()
-        } else return
-        e.preventDefault()
-        return
-      }
+      // Escape closes the picker, as the web's popover does by itself.
+      if (e.key === "Escape") return
       if (!picker().contains(e.target)) return
       const results = this.el.querySelector("#found-pop")
       const current = results && results.dataset.query === box().value
@@ -1231,14 +1230,11 @@ Hooks.Picker = {
       // even while the server is still looking up the first few letters.
       if (e.target === box() && e.key === "Enter") {
         e.preventDefault()
-        if (!results) { box().blur(); return }
+        if (!results) { closePicker(box().closest("[popover]")); return }
         if (!current || results.querySelector('[role="status"]')) return
         const match = results.querySelector("#found [phx-value-use]")
         if (match) match.click()
-        else if (box().value.trim().match(/^(~(\/|$)|\/)/)) {
-          this.pushEvent("done", {})
-          box().blur()
-        }
+        else if (box().value.trim().match(/^(~(\/|$)|\/)/)) closePicker(box().closest("[popover]"))
         return
       }
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
@@ -1251,10 +1247,11 @@ Hooks.Picker = {
     // written into the box here, whether or not the box is in focus. With a
     // keyboard the box is taken up again; on a touch screen the keys go away
     // so the list can be seen.
-    this.handleEvent("folder", ({path, machine}) => {
+    this.handleEvent("folder", ({path, machine, use}) => {
       if (machine !== picker().dataset.machine) return
       const b = box()
       b.value = path
+      if (use) { closePicker(b.closest("[popover]")); return }
       const found = picker().querySelector("#found")
       if (found) found.scrollTop = 0
       if (matchMedia("(pointer: fine)").matches) { b.focus(); b.setSelectionRange(path.length, path.length) }

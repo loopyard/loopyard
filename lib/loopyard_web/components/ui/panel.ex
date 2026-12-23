@@ -426,6 +426,11 @@ defmodule LoopyardWeb.UI.Panel do
     doc:
       "hangs from its opener's leading edge (an opener at the left of the page), else its trailing"
 
+  attr :wide, :boolean,
+    default: false,
+    doc:
+      "a picker to look through before choosing (a machine, a folder): a window in the middle of a wide screen, a sheet on a phone"
+
   attr :rest, :global
   slot :inner_block, required: true
 
@@ -444,7 +449,7 @@ defmodule LoopyardWeb.UI.Panel do
     <div
       id={@id}
       popover
-      class={["panel-popover", @start && "pop-start", @title && "pop-page"]}
+      class={["panel-popover", @start && "pop-start", @title && "pop-page", @wide && "pop-wide"]}
       style={"position-anchor: --#{@id}"}
       {@rest}
     >
