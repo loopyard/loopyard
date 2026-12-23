@@ -83,8 +83,8 @@ try {
   phone = await open(first)
   const desktop = await open(second)
   await desktop.evaluate(() => {
-    const identity = () => document.querySelector("#inference-side [data-panel-head]")?.textContent
-    if (!identity()) throw new Error("Missing inference panel heading")
+    const identity = () => document.querySelector("#inference-side-account")?.textContent
+    if (!identity()) throw new Error("Missing the agent's Account row")
     window.moveLabels = []
     const observer = new MutationObserver(() => {
       const text = identity()?.replace(/\s+/g, " ").trim()

@@ -802,6 +802,44 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
+  # Moved to another account: the wait card's own frame, settled (moss, not
+  # amber), with the move drawn as one account to the other, so the card a
+  # limit raised and the card that answered it read as one story.
+  def item(%{item: %{kind: :note, from: _, to: to}} = assigns) when is_binary(to) do
+    assigns =
+      assign(assigns,
+        was: account_of(assigns.accounts, assigns.item.from),
+        now: account_of(assigns.accounts, to)
+      )
+
+    ~H"""
+    <div class="rounded-xl bg-brand-moss/10 p-mid dark:bg-brand-moss-bright/10" data-moved>
+      <p class={["placard", tone_class(:good)]}>Moved to another account</p>
+      <p
+        class="flex flex-wrap items-center gap-x-near gap-y-minor pt-minor text-title font-semibold"
+        aria-label={"Moved from #{@was.name} to #{@now.name}."}
+      >
+        <span class={["flex min-w-0 items-center gap-near font-normal", quiet_class()]}>
+          <LoopyardWeb.UI.Home.provider_mark icon={@was.icon} />
+          <span class="truncate">{@was.name}</span>
+        </span>
+        <LoopyardWeb.UI.Display.line_icon
+          name={:arrow_right}
+          class={["size-5", tone_class(:good)]}
+          weight="2.2"
+        />
+        <span class="flex min-w-0 items-center gap-near">
+          <LoopyardWeb.UI.Home.provider_mark icon={@now.icon} />
+          <span class="truncate">{@now.name}</span>
+        </span>
+      </p>
+      <p :if={@item.detail} class={["break-words pt-near text-meta", quiet_class()]}>
+        {@item.detail}
+      </p>
+    </div>
+    """
+  end
+
   def item(%{item: %{kind: :note}} = assigns) do
     ~H"""
     <div class={["text-meta", note_tone(@item.tone)]}>
@@ -851,6 +889,36 @@ defmodule LoopyardWeb.Chat do
 
   def item(assigns), do: ~H""
 
+  attr :id, :string, required: true
+  attr :files, :list, required: true, doc: "`%{name:, sha:, type:, width:, height:}` each"
+  attr :base, :string, required: true
+  attr :pictures, :string, default: nil
+
+  @doc """
+  Files kept by hash for an agent, drawn as a message's are, but small:
+  pictures as square thumbnails that open whole, anything else by name. For what is shown
+  before it is sent, such as a message one agent proposes to another.
+  """
+  def attachments(assigns) do
+    {images, files} =
+      Enum.split_with(assigns.files, &Loopyard.Artifacts.image?(&1.type))
+
+    assigns =
+      assign(assigns,
+        images:
+          Enum.map(
+            images,
+            &%{sha: &1.sha, media_type: &1.type, width: &1[:width], height: &1[:height]}
+          ),
+        others: Enum.map(files, &%{name: &1.name, sha: &1.sha})
+      )
+
+    ~H"""
+    <.images id={@id} images={@images} base={@base} shell={@pictures} thumbs />
+    <.files files={@others} base={@base} preview={@pictures == "preview"} />
+    """
+  end
+
   attr :files, :list, required: true
   attr :base, :string, required: true
 
@@ -875,6 +943,7 @@ defmodule LoopyardWeb.Chat do
   attr :images, :list, required: true
   attr :base, :string, required: true
   attr :shell, :string, default: "window"
+  attr :thumbs, :boolean, default: false, doc: "squares even for one picture"
 
   # A picture is drawn from a copy the size the screen needs (`srcset`: the
   # browser asks, `ArtifactController` makes it once), never the original,
@@ -909,7 +978,8 @@ defmodule LoopyardWeb.Chat do
         Map.put(image, :size, size)
       end)
 
-    assigns = assign(assigns, images: images, grid: match?([_, _ | _], images))
+    assigns =
+      assign(assigns, images: images, grid: assigns.thumbs or match?([_, _ | _], images))
 
     ~H"""
     <div
@@ -1214,9 +1284,6 @@ defmodule LoopyardWeb.Chat do
   defp note_text(%{account: id}, accounts) when is_binary(id),
     do: "Started on #{name(accounts, id)}."
 
-  defp note_text(%{from: from, to: to}, accounts) when is_binary(to),
-    do: "Moved from #{name(accounts, from)} to #{name(accounts, to)}."
-
   defp note_text(%{refused: wanted, still: now, why: why}, _accounts),
     do:
       "Couldn't switch to #{model_name(wanted)}: #{why}. " <>
@@ -1271,6 +1338,17 @@ defmodule LoopyardWeb.Chat do
 
   defp name(accounts, id),
     do: Enum.find_value(accounts, "an account that was removed", &(&1.id == id && &1.name))
+
+  # An account as the move card draws it: its name and its provider's mark.
+  defp account_of(accounts, id) do
+    case Enum.find(accounts || [], &(&1.id == id)) do
+      nil ->
+        %{name: "An account that was removed", icon: nil}
+
+      account ->
+        %{name: account.name, icon: Loopyard.Inference.Providers.for_account(account)[:icon]}
+    end
+  end
 
   @doc """
   Who wrote a message or made a decision, by the person's id kept with it:

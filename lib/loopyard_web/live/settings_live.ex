@@ -89,6 +89,13 @@ defmodule LoopyardWeb.SettingsLive do
           detail={@remote}
         />
         <.destination
+          id="settings-permissions"
+          navigate={~p"/permissions"}
+          icon={:lock}
+          label="Permissions"
+          detail={LoopyardWeb.PermissionsLive.summary()}
+        />
+        <.destination
           id="settings-add-device"
           navigate={~p"/devices/new"}
           icon={:phone}

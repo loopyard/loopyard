@@ -190,8 +190,22 @@ defmodule LoopyardWeb.VitalsPagesTest do
 
     assert chips =~ "Disk 400 GB free"
 
+    # The chip shows the disk too, under its memory.
+    assert chips =~
+             ~r/aria-label="Disk on [^"]+"[^>]*aria-valuenow="60"|aria-valuenow="60"[^>]*aria-label="Disk on/
+
     {:ok, machines, _html} = live(conn, ~p"/machines")
     assert render(machines) =~ "60% used"
+    # Each machine in the list is drawn as its chip: cores, memory and disk.
+    assert has_element?(
+             machines,
+             ~s|#machine-#{ctx.machine.id} [role="img"][aria-label*="cores busy"]|
+           )
+
+    assert has_element?(
+             machines,
+             ~s|#machine-#{ctx.machine.id} [role="meter"][aria-label^="Disk on"]|
+           )
 
     assert Loopyard.Vitals.disk_used(%{disk_total_kb: 1000, disk_free_kb: 200}) == 0.8
     assert Loopyard.Vitals.disk_used(%{disk_total_kb: nil, disk_free_kb: 200}) == nil

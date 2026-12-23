@@ -337,8 +337,14 @@ defmodule Loopyard.Agents do
   def set_model(id, model), do: call(id, {:model, clean(model)})
 
   @doc false
-  def receive_message(message, stamp),
-    do: call(message.target.id, {:receive_message, message, stamp}, 1)
+  def receive_message(message, stamp) do
+    # Archived or gone: refused, said as such, never "unconfirmed" (which
+    # invites the sender to try again).
+    case get(message.target.id) do
+      %{archived: false} -> call(message.target.id, {:receive_message, message, stamp}, 1)
+      _ -> {:error, :changed}
+    end
+  end
 
   def command_page(id, token, query, page), do: call(id, {:commands, token, query, page})
 

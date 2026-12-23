@@ -39,7 +39,6 @@ defmodule LoopyardWeb.MachinesLive do
       Vitals.subscribe()
       Loopyard.Installs.subscribe()
       Loopyard.AgentVersions.subscribe()
-      Loopyard.AgentSettings.subscribe()
     end
 
     {:ok,
@@ -208,7 +207,6 @@ defmodule LoopyardWeb.MachinesLive do
       ports: Loopyard.Ports.list(),
       kernels: Loopyard.Kernels.all(),
       bundle: Loopyard.Bundle.current(),
-      agent_rules: agent_rules(),
       due: false
     )
     |> asking()
@@ -299,27 +297,6 @@ defmodule LoopyardWeb.MachinesLive do
     end
 
     {:noreply, socket |> assign(wrong: nil) |> load()}
-  end
-
-  # A rule taken out of the settings every coding agent starts with: named
-  # by what it is, never by its place in the list.
-  def handle_event("remove_rule", %{"kind" => kind, "list" => list, "rule" => json}, socket)
-      when kind in @kinds do
-    with true <- socket.assigns.owner?,
-         true <- list in Loopyard.AgentSettings.lists(),
-         {:ok, rule} <- Jason.decode(json),
-         {:ok, rule} <- Loopyard.AgentSettings.valid(rule) do
-      Loopyard.AgentSettings.remove(kind, list, rule)
-    end
-
-    {:noreply, load(socket)}
-  end
-
-  def handle_event("add_reading", %{"kind" => kind}, socket) when kind in @kinds do
-    if socket.assigns.owner?,
-      do: Loopyard.AgentSettings.add(kind, "never_ask", Loopyard.AgentSettings.reading())
-
-    {:noreply, load(socket)}
   end
 
   # Joined or turned away, Add another shows the next command: the last
@@ -1503,7 +1480,12 @@ defmodule LoopyardWeb.MachinesLive do
         use: use,
         vitals: vitals,
         agent_vitals: agent_vitals,
-        series: vitals && UIVitals.series(vitals, Enum.map(agent_vitals, &elem(&1, 2)))
+        series: vitals && UIVitals.series(vitals, Enum.map(agent_vitals, &elem(&1, 2))),
+        ports:
+          if(m,
+            do: Enum.filter(Loopyard.Ports.list(), &(&1.machine_id == m.machine.id)),
+            else: []
+          )
       )
 
     ~H"""
@@ -1679,6 +1661,26 @@ defmodule LoopyardWeb.MachinesLive do
             Start an agent here
           </.link>
         </div>
+      </.section>
+
+      <%!-- The ports its agents serve, each to its own page; where it is
+      reached from, who serves it and sharing it are there. --%>
+      <.section :if={@m && @ports != []} id="machine-ports" label="Ports">
+        <.rows>
+          <.row
+            :for={port <- @ports}
+            id={"machine-port-#{port.listen}"}
+            navigate={~p"/ports/#{port.listen}"}
+            data-shell="push"
+            chevron
+          >
+            <:icon><.line_icon name={:plug} class={["size-5", quiet_class()]} /></:icon>
+            {port.name || "Port #{port.port}"}
+            <:trail>
+              <span class={["text-meta tabular-nums", quiet_class()]}>port {port.port}</span>
+            </:trail>
+          </.row>
+        </.rows>
       </.section>
 
       <.section :if={@m} id="machine-folders" label="Folders agents may use">
@@ -2062,96 +2064,9 @@ defmodule LoopyardWeb.MachinesLive do
       <.note :if={!@owner?} id="machines-owner-only" class="px-mid pt-major" small quiet>
         {owner_only()}
       </.note>
-      <.section id="coding-agent-settings" label="Coding agent settings">
-        <.note small quiet class="max-w-2xl px-mid">
-          Every agent on every machine starts with these. They count over a machine's own settings file.
-        </.note>
-        <.agent_rules
-          :for={{kind, name, rules} <- @agent_rules}
-          kind={kind}
-          name={name}
-          rules={rules}
-          owner?={@owner?}
-        />
-      </.section>
     </.shell>
     """
   end
-
-  # The rules of each kind of coding agent, as one list of them each
-  # (`Loopyard.AgentSettings`).
-  defp agent_rules do
-    for kind <- @kinds do
-      provider = Loopyard.Inference.Providers.fetch(kind)
-      entry = Loopyard.AgentSettings.get(kind)
-      rules = for list <- Loopyard.AgentSettings.lists(), rule <- entry[list], do: {list, rule}
-      {kind, provider.cli, rules}
-    end
-  end
-
-  attr :kind, :string, required: true
-  attr :name, :string, required: true
-  attr :rules, :list, required: true, doc: "`{list, rule}` pairs"
-  attr :owner?, :boolean, required: true
-
-  # One kind's rules: what each covers and the answer it gives, and a way
-  # to take it out.
-  defp agent_rules(assigns) do
-    assigns =
-      assign(assigns, reading?: Enum.any?(assigns.rules, &match?({_, %{"reading" => true}}, &1)))
-
-    ~H"""
-    <div class="pt-major">
-      <.group_label label={@name} />
-      <.listing id={"agent-rules-" <> @kind} lead="Rule" cols={["Answer", ""]}>
-        <.listing_row
-          :for={{list, rule} <- @rules}
-          id={"agent-rule-#{@kind}-#{list}-#{:erlang.phash2(rule)}"}
-          wrap
-        >
-          <:title>
-            <span class={rule["command"] && "literal"}>{Loopyard.AgentSettings.describe(rule)}</span>
-          </:title>
-          <:sub>{rule_line(rule)}</:sub>
-          <:cell label="Answer">
-            <span class={list == "refuse" && tone_class(:bad)}>{answer_word(list)}</span>
-          </:cell>
-          <:cell end blank={!@owner?}>
-            <.button
-              :if={@owner?}
-              phx-click="remove_rule"
-              phx-value-kind={@kind}
-              phx-value-list={list}
-              phx-value-rule={Jason.encode!(rule)}
-              aria-label={"Remove " <> Loopyard.AgentSettings.describe(rule)}
-            >
-              Remove
-            </.button>
-          </:cell>
-        </.listing_row>
-      </.listing>
-      <div
-        :if={@rules == [] or (@owner? and !@reading?)}
-        class="flex flex-wrap items-center gap-near px-mid pt-near"
-      >
-        <.note :if={@rules == []} small quiet>Every command asks first.</.note>
-        <.button :if={@owner? and !@reading?} phx-click="add_reading" phx-value-kind={@kind}>
-          Never ask for reading and measuring
-        </.button>
-      </div>
-    </div>
-    """
-  end
-
-  defp answer_word("never_ask"), do: "Never asks"
-  defp answer_word("always_ask"), do: "Always asks"
-  defp answer_word("refuse"), do: "Refused"
-
-  defp rule_line(%{"reading" => true}),
-    do: "ls, du, cat, grep, find, git status and the like, anywhere. Writing still asks."
-
-  defp rule_line(%{"command" => _}), do: "This command with anything after it"
-  defp rule_line(%{"tool" => _}), do: "Every use of this tool"
 
   # Step two's name: what is happening there now.
   defp step_two(assigns) do
@@ -2193,9 +2108,12 @@ defmodule LoopyardWeb.MachinesLive do
     assigns = assign(assigns, states: states, n: length(assigns.use.agents))
 
     ~H"""
-    <.listing_row id={"machine-" <> @m.machine.id} wrap>
+    <.listing_row id={"machine-" <> @m.machine.id} wrap big_mark>
       <:mark>
-        <.line_icon name={:laptop} class={["size-9 flex-none", quiet_class()]} weight="1.25" />
+        <LoopyardWeb.UI.Home.machine_chip
+          chip={LoopyardWeb.UI.Home.machine_chip_of(@m)}
+          size={:small}
+        />
       </:mark>
       <:title>
         <.listing_link navigate={~p"/machines/#{@m.machine.id}"}>

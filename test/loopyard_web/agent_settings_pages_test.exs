@@ -60,16 +60,23 @@ defmodule LoopyardWeb.AgentSettingsPagesTest do
     refute has_element?(view, "#items [data-keep]")
   end
 
-  test "Machines lists each kind's rules, and a rule can be removed and reading put back", %{
+  test "Permissions lists each kind's rules, and a rule can be removed and reading put back", %{
     conn: conn
   } do
     :ok = AgentSettings.add("claude", "never_ask", %{"tool" => "Bash", "command" => "mix test"})
     :ok = AgentSettings.add("codex", "refuse", %{"tool" => "Bash", "command" => "git push"})
 
-    {:ok, view, _} = live(conn, ~p"/machines")
-    assert has_element?(view, "#coding-agent-settings", "Coding agent settings")
-    assert has_element?(view, "#coding-agent-settings h2", "Claude Code")
-    assert has_element?(view, "#coding-agent-settings h2", "Codex")
+    # Reached from the agents and from Settings; not from the machines.
+    {:ok, fleet, _} = live(conn, ~p"/activity")
+    assert has_element?(fleet, ~s(#fleet-permissions[href="/permissions"]), "rules")
+    {:ok, settings, _} = live(conn, ~p"/settings")
+    assert has_element?(settings, ~s(#settings-permissions[href="/permissions"]))
+    {:ok, machines, _} = live(conn, ~p"/machines")
+    refute has_element?(machines, "#agent-rules-claude")
+
+    {:ok, view, _} = live(conn, ~p"/permissions")
+    assert has_element?(view, "#agent-rules-claude h2", "Claude Code")
+    assert has_element?(view, "#agent-rules-codex h2", "Codex")
     assert has_element?(view, "#agent-rules-codex", "Refused")
     assert has_element?(view, "#agent-rules-claude", "Reading and measuring")
     assert has_element?(view, "#agent-rules-claude .literal", "mix test …")
@@ -87,13 +94,13 @@ defmodule LoopyardWeb.AgentSettingsPagesTest do
     |> element(~s(#agent-rules-claude button[phx-click=remove_rule][phx-value-rule*="reading"]))
     |> render_click()
 
-    assert has_element?(view, "#coding-agent-settings", "Every command asks first.")
+    assert has_element?(view, "#agent-rules-claude", "Every command asks first.")
     view |> element(~s(button[phx-click=add_reading][phx-value-kind=claude])) |> render_click()
     assert has_element?(view, "#agent-rules-claude", "Reading and measuring")
   end
 
   test "a rule sent that is not one is refused", %{conn: conn} do
-    {:ok, view, _} = live(conn, ~p"/machines")
+    {:ok, view, _} = live(conn, ~p"/permissions")
 
     render_click(view, "remove_rule", %{
       "kind" => "claude",
