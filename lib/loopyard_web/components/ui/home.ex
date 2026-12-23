@@ -189,12 +189,12 @@ defmodule LoopyardWeb.UI.Home do
         }
       >
         <span :if={@pool.on > 0} class="block w-full space-y-near">
-          <.card_bar label="CPU" pooled={@pool.cpu} />
-          <.card_bar label="Memory" pooled={@pool.mem} />
-          <.card_bar label="Disk" pooled={@pool.disk} />
+          <.card_bar label="CPU" pooled={@pool.cpu} total={&"#{&1} cores"} />
+          <.card_bar label="Memory" pooled={@pool.mem} total={&whole_memory/1} />
+          <.card_bar label="Disk" pooled={@pool.disk} total={&storage/1} />
         </span>
         <span :if={@pool.on == 0 and @machines > 0} class="text-lead text-white/70">Offline</span>
-        <:foot :if={@short}>On {elem(@short, 0)} · agents stop when it fills</:foot>
+        <:foot :if={@short}>{storage(elem(@short, 1).free_kb)} free on {elem(@short, 0)}</:foot>
         <:foot :if={!@short and @maxed}>
           <span class="text-rose-300">Maxed out:</span> {@maxed}
         </:foot>
@@ -228,10 +228,11 @@ defmodule LoopyardWeb.UI.Home do
   end
 
   attr :label, :string, required: true
-  attr :pooled, :any, required: true, doc: "`%{share, parts: [%{share, i, tone}]}`, or nil"
+  attr :pooled, :any, required: true, doc: "`%{share, total, parts: [%{share, i, tone}]}`, or nil"
+  attr :total, :any, required: true, doc: "says the pooled total in words: \"32 cores\""
 
-  # One resource across every machine on a coloured card: its name and the
-  # pooled share, then a thick bar, each machine its own segment in its own
+  # One resource across every machine on a coloured card: its name, how
+  # much of it there is and the share used, then a thick bar, each machine its own segment in its own
   # white, as the inference ring has each account; a filling disk's in
   # amber or red.
   defp card_bar(assigns) do
@@ -240,7 +241,11 @@ defmodule LoopyardWeb.UI.Home do
     ~H"""
     <span class="block" role="meter" aria-label={@label} aria-valuenow={@share && round(@share * 100)}>
       <span class="flex justify-between text-meta">
-        <span class="text-white/80">{@label}</span>
+        <span class="text-white/80">
+          {@label}<span :if={@pooled} class="ml-near tabular-nums text-white/60">{@total.(
+            @pooled.total
+          )}</span>
+        </span>
         <span class={[
           "font-semibold tabular-nums",
           @pooled && Enum.any?(@pooled.parts, &(&1.tone == :bad)) && "text-rose-300"
@@ -322,6 +327,7 @@ defmodule LoopyardWeb.UI.Home do
 
     if total > 0 do
       %{
+        total: total,
         share: (parts |> Enum.map(&elem(&1, 0)) |> Enum.sum()) / total,
         parts: for({used, _, i, tone} <- parts, do: %{share: used / total, i: i, tone: tone})
       }
@@ -1196,7 +1202,9 @@ defmodule LoopyardWeb.UI.Home do
 
     ~H"""
     <.home_section id="home-machines" label="Machines" to={~p"/machines"}>
-      <div class="flex flex-wrap gap-mid px-mid">
+      <%!-- Each row's own padding is its gutter and the space to the next:
+      the chips stand under the heading's first letter. --%>
+      <div class="flex flex-wrap gap-minor">
         <.link
           :for={chip <- @chips}
           navigate={~p"/machines/#{chip.id}"}
@@ -1209,23 +1217,7 @@ defmodule LoopyardWeb.UI.Home do
           <.machine_chip chip={chip} />
           <span class="min-w-0 flex-1">
             <span class="block truncate text-lead font-semibold">{chip.name}</span>
-            <span class={["block text-meta", quiet_class()]}>
-              {Enum.join(
-                Enum.reject([chip.cpus && "#{chip.cpus} cores", chip.gb && "#{chip.gb} GB"], &(!&1)),
-                " · "
-              )}
-            </span>
-            <span :if={chip.on} class="mt-near block text-meta tabular-nums">
-              CPU {if chip.busy, do: "#{round(chip.busy * 100)}%", else: "–"}
-              <span class={quiet_class()}>·</span>
-              Memory {if chip.mem, do: "#{round(chip.mem * 100)}%", else: "–"}
-              <span class={quiet_class()}>·</span>
-              <span class={
-                chip.disk && chip.disk.tone && ["font-semibold", tone_class(chip.disk.tone)]
-              }>
-                Disk {if chip.disk, do: "#{storage(chip.disk.free_kb)} free", else: "–"}
-              </span>
-            </span>
+            <.machine_room :if={chip.on} room={chip.room} />
             <span :if={!chip.on} class={["mt-near block text-meta", tone_class(:bad)]}>Not attached</span>
           </span>
         </.link>
@@ -1255,8 +1247,68 @@ defmodule LoopyardWeb.UI.Home do
       gb: is_number(total) && round(total / 1_048_576),
       mem: is_number(v[:mem_used_kb]) && is_number(total) && total > 0 && v[:mem_used_kb] / total,
       disk: disk(v),
-      strain: Loopyard.Vitals.strain(v)
+      strain: Loopyard.Vitals.strain(v),
+      room: room(v, cpus, busy)
     }
+  end
+
+  # Each resource as `{icon, name, "40 of 64 GB", "24 GB free", tone}`: what
+  # is used of what there is, and what is left. What it has not said is left
+  # out. The parts come from one rounding, so they add up.
+  defp room(v, cpus, busy) do
+    strain = Loopyard.Vitals.strain(v)
+    total = v[:mem_total_kb]
+    used = v[:mem_used_kb]
+
+    [
+      if(cpus && busy) do
+        n = round(busy * cpus)
+        {:cpu, "CPU", "#{n} of #{cpus} cores", "#{cpus - n} free", strain.cpu}
+      end,
+      if(is_number(total) and total > 0 and is_number(used)) do
+        gb = round(total / 1_048_576)
+        n = min(round(used / 1_048_576), gb)
+        {:memory, "Memory", "#{n} of #{gb} GB", "#{gb - n} GB free", strain.mem}
+      end,
+      if(Loopyard.Vitals.disk_used(v)) do
+        all = v.disk_total_kb
+
+        {:disk, "Disk", of(storage(all - v.disk_free_kb), storage(all)),
+         "#{storage(v.disk_free_kb)} free", strain.disk}
+      end
+    ]
+    |> Enum.filter(& &1)
+  end
+
+  # Memory comes in powers of two, so 64 GB is 64, not 69.
+  defp whole_memory(kb) do
+    gb = round(kb / 1_048_576)
+    if gb < 1024, do: "#{gb} GB", else: "#{Float.round(gb / 1024, 1)} TB"
+  end
+
+  # "592 of 994 GB", the unit once where both have it: "1.9 of 2 TB".
+  defp of(nil, all), do: "0 of #{all}"
+
+  defp of(used, all) do
+    [n, unit] = String.split(used, " ")
+    if String.ends_with?(all, " " <> unit), do: "#{n} of #{all}", else: "#{used} of #{all}"
+  end
+
+  attr :room, :list, required: true, doc: "as `machine_chip_of/1` gives it"
+
+  # A machine's resources, a line each under its sign, in columns: read
+  # across for one of them, down for what is left. Only what runs short is
+  # in colour, the colour its bar on the chip has.
+  defp machine_room(assigns) do
+    ~H"""
+    <span class="mt-minor grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-near text-meta tabular-nums">
+      <span :for={{icon, name, used, free, tone} <- @room} data-room={icon} class="contents">
+        <.line_icon name={icon} class={["size-4", tone_class(exceptional(tone))]} />
+        <span class="truncate"><span class="sr-only">{name} </span>{used}</span>
+        <span class={["text-right", tone_class(exceptional(tone))]}>{free}</span>
+      </span>
+    </span>
+    """
   end
 
   attr :chip, :map, required: true, doc: "as `machine_chip_of/1` gives it"
