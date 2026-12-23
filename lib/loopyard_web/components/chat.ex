@@ -60,6 +60,81 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
+  attr :id, :string, required: true
+  attr :items, :any, required: true, doc: "a LiveView stream of items, held by `Chat.Window`"
+  attr :earlier, :integer, required: true, doc: "how many items are above the page"
+  attr :later, :integer, required: true, doc: "how many items are below it"
+  attr :base, :string, required: true
+  attr :watching, :boolean, default: false
+  attr :accounts, :list, default: []
+  attr :link, :boolean, default: false
+  attr :there, :any, default: nil
+  attr :pictures, :string, default: nil
+  slot :inner_block, doc: "what to say while there is nothing"
+
+  @doc """
+  The part of a conversation a page holds (`Chat.Window`), between the
+  lines that say how much is past either end of it. The agent's page and a
+  watch link's draw it so. Inside `UI.Frame.focus/1` the `Scroll` hook
+  presses those lines as they come near, follows the end as items arrive,
+  and shows the arrow back to the latest once the reader leaves it.
+  """
+  def conversation(assigns) do
+    ~H"""
+    <%!-- Reaching the top asks for the piece before (the Scroll hook presses
+    this, and keeps the place); it can be pressed as well. --%>
+    <.more :if={@earlier > 0} id="earlier" count={@earlier} way="earlier" />
+    <.items
+      id={@id}
+      items={@items}
+      base={@base}
+      watching={@watching}
+      accounts={@accounts}
+      link={@link}
+      there={@there}
+      pictures={@pictures}
+    >
+      {render_slot(@inner_block)}
+    </.items>
+    <%!-- The page stops short of the end: reaching the bottom asks for the
+    piece after (the Scroll hook presses this); the arrow to the latest
+    goes to the end itself. --%>
+    <.more :if={@later > 0} id="later" count={@later} way="later" />
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :count, :integer, required: true
+  attr :way, :string, required: true, doc: "\"earlier\" or \"later\""
+
+  # Where the page stops short of the conversation: a quiet line across it,
+  # what is past it in the middle. It loads by itself as it comes near (the
+  # Scroll hook presses it), so it is mostly passed by: no button's fill,
+  # only a tint when pointed at.
+  defp more(assigns) do
+    ~H"""
+    <button
+      id={@id}
+      type="button"
+      phx-click={@way}
+      data-earlier={@way == "earlier"}
+      data-later={@way == "later"}
+      class={[
+        "focus-ring group flex w-full items-center gap-mid rounded-full py-near text-meta",
+        quiet_class(),
+        if(@way == "earlier", do: "mb-mid", else: "mt-mid")
+      ]}
+    >
+      <span class="h-px flex-1 bg-black/10 dark:bg-white/10" aria-hidden="true"></span>
+      <span class="flex items-center gap-minor rounded-full px-mid py-minor transition-colors group-hover:bg-black/5 group-hover:text-neutral-900 dark:group-hover:bg-white/10 dark:group-hover:text-neutral-100">
+        <.line_icon name={if @way == "earlier", do: :up, else: :down} class="h-3.5 w-3.5" weight="2" />
+        {@count} {@way}
+      </span>
+      <span class="h-px flex-1 bg-black/10 dark:bg-white/10" aria-hidden="true"></span>
+    </button>
+    """
+  end
+
   attr :item, :map, required: true
 
   # A rewind being looked at, in the conversation at the point it goes back

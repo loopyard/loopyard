@@ -108,8 +108,17 @@ Hooks.Scroll = {
     // the keeping below.
     const anchored = CSS.supports?.("overflow-anchor", "auto")
     // The box's shape as last dealt with: what a scroll is told apart by.
-    const seen = () => { this.shape = el.clientHeight + "/" + el.scrollHeight }
-    const bottom = () => { el.scrollTop = el.scrollHeight; seen() }
+    const seen = () => {
+      this.shape = el.clientHeight + "/" + el.scrollHeight
+      this.end = el.scrollHeight - el.clientHeight
+    }
+    // Back at the very end by hand, measured against the end as last seen:
+    // output that came in the same frame moved the end on before the scroll
+    // was looked at, and a reader scrolling down to it never caught it.
+    const reached = () => !short() && el.scrollTop >= (this.end ?? Infinity) - 1
+    // Where the scroll was last seen, ours or the reader's: a scroll up from
+    // it is the reader's, as nothing here ever scrolls up while following.
+    const bottom = () => { el.scrollTop = el.scrollHeight; seen(); this.top = el.scrollTop }
     // Following the end as words come in: the end stays where it is, in
     // the same frame as the words, and what came before moves up. What
     // stands at the end (Claude's working line, the message box) never
@@ -214,15 +223,48 @@ Hooks.Scroll = {
     // Once a frame, however many scroll events came: a phone sends several a
     // frame, and each measured the page (the probe's reports showed the
     // conversation's own scrolling some 40 ms late a second).
+    // Following lets go at the reader's first move up, however small, as a
+    // terminal does: judged by a distance from the end, a nudge up still
+    // counted as the end and the next words pulled it back down (Brad,
+    // 2026-12-22: "it keeps getting pushed down during the tail"). It takes
+    // hold again only at the very end, or from the arrow.
+    const release = () => {
+      if (!this.pinned) return
+      this.pinned = false
+      this.mark()
+      note()
+    }
+    // Told by the hand itself, before the scroll it makes: while the page
+    // grows every frame, the scroll alone reads as the page changing shape.
+    el.addEventListener("wheel", e => { if (e.deltaY < 0) release() }, {passive: true})
+    let finger = null
+    el.addEventListener("touchstart", e => { finger = e.touches[0]?.clientY ?? null }, {passive: true})
+    el.addEventListener("touchmove", e => {
+      const y = e.touches[0]?.clientY
+      if (finger != null && y != null && y > finger + 2) release()
+      finger = y ?? finger
+    }, {passive: true})
+    el.addEventListener("touchend", () => { finger = null }, {passive: true})
+    this.keyed = e => {
+      if (e.target.closest?.("input, textarea, select, [contenteditable]")) return
+      if (["ArrowUp", "PageUp", "Home"].includes(e.key) || (e.key === " " && e.shiftKey)) release()
+    }
+    document.addEventListener("keydown", this.keyed)
     let scrolled = false
     const onScroll = () => {
       scrolled = false
       const was = this.shape
+      const back = !this.pinned && reached()
       seen()
+      this.top = el.scrollTop
       if (was !== this.shape && this.pinned) return bottom()
       const left = below()
       this.below = left
-      this.pinned = left < 120 && !short()
+      if (short()) this.pinned = false
+      else if (!this.pinned && (left < 2 || back)) {
+        this.pinned = true
+        if (left >= 2) bottom()
+      }
       this.mark()
       // Measured after a change and before it is kept, the item would be
       // where the change left it: it is noted again once that is done.
@@ -252,6 +294,15 @@ Hooks.Scroll = {
     }
     el.addEventListener("click", this.readTurn)
     el.addEventListener("scroll", () => {
+      // Up from where it was (a scrollbar dragged, anything the hand did
+      // that sent no event above), told at once: by the next frame output
+      // may have taken it back to the end. A bounce past the end settling
+      // back is not a move up: measured from the end at most. Nor is the
+      // browser keeping what is seen in place while the oldest leaves above
+      // (`overflow-anchor`): only a scroll with the page its known shape.
+      const top = el.scrollTop
+      if (this.pinned && el.clientHeight + "/" + el.scrollHeight === this.shape &&
+          top < Math.min(this.top ?? top, el.scrollHeight - el.clientHeight) - 1) release()
       if (!scrolled) { scrolled = true; requestAnimationFrame(onScroll) }
     }, {passive: true})
     // Where the reader is, measured again, as a scroll would: on coming back
@@ -272,6 +323,7 @@ Hooks.Scroll = {
       // tick, a hand scrolling slowly near the end jittered, and lost its
       // rubber band.
       if (el.clientHeight + "/" + el.scrollHeight === this.shape) return
+      if (!this.pinned && this.top != null && el.scrollTop > this.top + 1 && reached()) { this.pinned = true; this.mark() }
       if (this.pinned) bottom()
       else {
         const was = this.below ?? below()
@@ -311,6 +363,7 @@ Hooks.Scroll = {
       if (!item) return
       item.scrollIntoView({block: "nearest"})
       this.pinned = below() < 120 && !short()
+      this.top = this.el.scrollTop
       this.mark()
       note()
     })
@@ -348,6 +401,7 @@ Hooks.Scroll = {
   reconnected() { this.rewatch(); requestAnimationFrame(this.sync) },
   destroyed() {
     document.removeEventListener("visibilitychange", this.shown)
+    document.removeEventListener("keydown", this.keyed)
     this.el.removeEventListener("click", this.readTurn)
     this.observer.disconnect()
     this.sized.disconnect()

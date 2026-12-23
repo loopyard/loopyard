@@ -89,6 +89,12 @@ workaround. Each line below was a bug on the phone.
 
 ## Scrolling (the Scroll hook)
 
+- The window on the conversation is `Chat.Window` (server) and
+  `Chat.conversation/1` (markup), shared by the agent page and a watch
+  link's page. Change paging there, never in one page. A watch link drew
+  every item (400, 2 MB of HTML) and sat at the top until it connected.
+- The stream's last child is `#items-empty`, not the newest item: select
+  `#items > [data-kind]` and take the last of those.
 - Earlier messages load by an IntersectionObserver on the scroller
   (`root: el`, `rootMargin: 1500px`), not a scroll listener.
 - Observe the **content's** size too (ResizeObserver on `el.firstElementChild`).

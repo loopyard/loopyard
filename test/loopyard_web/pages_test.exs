@@ -1551,7 +1551,13 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(view, "#column-settings")
     assert has_element?(view, ~s(#view-inference[data-inspect="inference"][aria-pressed="true"]))
     refute has_element?(view, "#view-agent")
-    assert view |> element("#views") |> render() |> then(&Regex.scan(~r/data-inspect=/, &1)) |> length() == 2
+
+    assert view
+           |> element("#views")
+           |> render()
+           |> then(&Regex.scan(~r/data-inspect=/, &1))
+           |> length() == 2
+
     assert has_element?(view, "#agent-view #agent-restart")
     assert has_element?(view, "#inference-side [data-runs-on]")
     # The group is a row with a menu; the name is changed in the head.
@@ -2649,6 +2655,105 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "sent from back up")
   end
 
+  test "a watch link opens on the end of a long conversation, drawn as the agent's page draws it, and follows it",
+       %{conn: conn} = ctx do
+    {agent, owner} = long_agent(conn, ctx, 300)
+    {:ok, token} = Loopyard.Agents.watch_link(agent.id)
+    {:ok, watcher, html} = live(build_conn(), "/watch/" <> token)
+
+    # Only the end, the same piece the agent's page opens on, not all 300.
+    assert numbers(watcher) == Enum.to_list(241..300)
+    assert numbers(watcher) == numbers(owner)
+    refute html =~ "note 1."
+
+    # The same parts on both: the conversation the Scroll hook follows, the
+    # line that loads what is above, and the arrow back to the latest.
+    for view <- [owner, watcher] do
+      assert has_element?(
+               view,
+               "#conversation[phx-hook=Scroll] #earlier[data-earlier]",
+               "240 earlier"
+             )
+
+      assert has_element?(view, "#conversation[phx-hook=Scroll] #items[phx-update=stream]")
+      assert has_element?(view, ~s([data-bottom][aria-label="Go to the latest"]))
+    end
+
+    # Scrolled up, the piece before, and never more than the window.
+    for _ <- 1..4, do: watcher |> element("#earlier") |> render_click()
+    assert numbers(watcher) == Enum.to_list(1..120)
+    assert has_element?(watcher, "#later", "180 later")
+
+    # Away from the end, what arrives is held below; the arrow goes to it.
+    say(owner, "said while scrolled up")
+
+    eventually(fn ->
+      [_, n] = Regex.run(~r/(\d+) later/, render(watcher))
+      String.to_integer(n) > 180
+    end)
+
+    refute has_element?(watcher, "#items", "said while scrolled up")
+    render_hook(watcher, "latest", %{})
+    refute has_element?(watcher, "#later")
+    assert has_element?(watcher, "#items", "said while scrolled up")
+
+    # At the end, what arrives is drawn after it, live, as it comes.
+    say(owner, "said at the end")
+    eventually(fn -> has_element?(watcher, "#items", "said at the end") end)
+    refute has_element?(watcher, "#later")
+    assert length(on_page(watcher)) <= 120
+
+    [last] =
+      watcher
+      |> element("#items")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#items > [data-kind]:last-child")
+      |> Enum.map(&LazyHTML.text/1)
+
+    assert last =~ "said at the end" or last =~ "echo: "
+
+    # Reading is all a watcher's page answers: nothing that writes.
+    socket = %Phoenix.LiveView.Socket{assigns: %{id: agent.id, __changed__: %{}}}
+
+    for event <- ~w(send stop archive watch_link unwatch rename) do
+      assert_raise FunctionClauseError, fn ->
+        LoopyardWeb.WatchLive.handle_event(event, %{}, socket)
+      end
+    end
+  end
+
+  test "a watch link is given at the Loopyard Link when browsers can open it there",
+       %{conn: conn} = ctx do
+    agent = agent(ctx)
+    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
+
+    on_exit(fn ->
+      for key <- [:host, :browsers], do: :persistent_term.erase({Loopyard.Remote, key})
+    end)
+
+    made = fn ->
+      render_click(settings, "watch_link")
+      [url] = Regex.run(~r"https?://[^\"/]+/watch/[A-Za-z0-9_-]{43}", render(settings))
+      url
+    end
+
+    # No link: the address the page was opened at.
+    assert made.() =~ ~r"\Ahttp://www\.example\.com/watch/"
+
+    # A link that browsers are not let in at yet is no address to give.
+    :persistent_term.put({Loopyard.Remote, :host}, "home.relay.test")
+    :persistent_term.put({Loopyard.Remote, :browsers}, false)
+    assert made.() =~ ~r"\Ahttp://www\.example\.com/watch/"
+
+    # With browsers carried there, the link works from any network.
+    :persistent_term.put({Loopyard.Remote, :browsers}, true)
+    url = made.()
+    assert url =~ ~r"\Ahttps://home\.relay\.test/watch/"
+    "/watch/" <> token = URI.parse(url).path
+    assert Loopyard.Agents.watched(token).id == agent.id
+  end
+
   test "two windows open on one agent both follow it", %{conn: conn} = ctx do
     {agent, first, _html} = open_agent(conn, ctx, %{"name" => "watched"})
     {:ok, second, _html} = live(conn, ~p"/agents/#{agent.id}")
@@ -2880,10 +2985,9 @@ defmodule LoopyardWeb.PagesTest do
     say(owner, "typed by the owner")
     shows(watcher, "typed by the owner")
 
-    # Nothing on a watcher's pages writes: neither has any event to answer.
-    Code.ensure_loaded!(LoopyardWeb.WatchLive)
+    # Nothing on a watcher's pages writes: a task's has no event to answer,
+    # and the agent's only its scrolling (see the long-conversation test).
     Code.ensure_loaded!(LoopyardWeb.TaskLive)
-    refute function_exported?(LoopyardWeb.WatchLive, :handle_event, 3)
     refute function_exported?(LoopyardWeb.TaskLive, :handle_event, 3)
 
     # Its tasks have pages under the same link, with their output.
