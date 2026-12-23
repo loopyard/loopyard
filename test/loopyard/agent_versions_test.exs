@@ -252,6 +252,40 @@ defmodule Loopyard.AgentVersionsTest do
     calm!(agent.id)
   end
 
+  test "an agent with a dev server open is not moved on a runner that would close it", ctx do
+    versions_here(ctx, %{
+      "2.1.346" => claude_saying("2.1.346"),
+      "2.1.355" => claude_saying("2.1.355")
+    })
+
+    AgentVersions.released("claude", {:ok, "2.1.346"})
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> said(agent.id) != [] end, "an answer on 2.1.346", 800)
+    before = Agents.get(agent.id).incarnation
+
+    # A runner from before ports stayed with their agent.
+    Machines.learned(ctx.machine.id, &Map.delete(&1, "ports_stay"))
+    proc = Agents.proc_id(Agents.get(agent.id))
+    Loopyard.Ports.from_runner(ctx.machine.id, {:port_opened, proc, 4567, %{}})
+    eventually(fn -> Loopyard.Ports.for_agent(agent.id) != [] end, "the port")
+
+    AgentVersions.released("claude", {:ok, "2.1.355"})
+    :ok = Agents.send_message(agent.id, "again")
+    eventually(fn -> length(said(agent.id)) >= 2 end, "the second answer", 800)
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    send(pid, :minute)
+    Process.sleep(500)
+    assert Agents.get(agent.id).incarnation == before
+    assert Loopyard.Ports.for_agent(agent.id) != []
+
+    # One that keeps them: it moves.
+    Machines.learned(ctx.machine.id, &Map.put(&1, "ports_stay", true))
+    Process.sleep(100)
+    send(pid, :minute)
+    eventually(fn -> noted?(agent.id, "Moving from Claude Code 2.1.346 to 2.1.355") end, "", 800)
+  end
+
   test "an agent never moves backwards, nor on a version it has not said", ctx do
     versions_here(ctx, %{
       "2.1.355" => claude_saying("2.1.355"),

@@ -20,6 +20,14 @@ defmodule LoopyardRunner.Ports do
   at most 16 ports, a port at most 64 connections at once, and a process's
   ports close when it ends, and their connections with them.
 
+  A dev server often outlives the process that registered it: an agent
+  started again (a new version of its CLI, a restart) is the same agent
+  serving the same thing. So the ports a process had as it ended are
+  remembered for its agent (`agent.N`, the same `agent`), and its next
+  process has them again (`proc_started/1`) where the very same program
+  still listens there; `"again"` in the port's info says so. One the agent
+  closed, or whose server is gone or is another program, is not.
+
   The ports registered are kept on disk too (`ports.term` beside the
   socket file, 0600), so a process that outlives its runner in a keeper
   (`LoopyardRunner.Keeper`) still has them when the runner starts again
@@ -84,6 +92,13 @@ defmodule LoopyardRunner.Ports do
 
   @doc "Process `proc` ended: its ports close."
   def proc_ended(proc), do: GenServer.cast(__MODULE__, {:proc_ended, proc})
+
+  @doc """
+  Process `proc` started: the ports its agent's last process had are its
+  own, where the same program still listens (looked up away from here, as
+  it takes a moment).
+  """
+  def proc_started(proc), do: GenServer.cast(__MODULE__, {:proc_started, proc})
 
   @doc "The mothership serves a port at `urls`, or will not."
   def ready(proc, port, urls), do: GenServer.cast(__MODULE__, {:answer, proc, port, {:ok, urls}})
@@ -151,6 +166,9 @@ defmodule LoopyardRunner.Ports do
       # The processes carrying a connection: pid => {proc, port}, each
       # monitored, so one that ends is forgotten.
       carrying: %{},
+      # What each agent's last process had open as it ended: agent =>
+      # %{port => info}.
+      left: %{},
       listener: nil,
       kept: nil
     }
@@ -271,6 +289,34 @@ defmodule LoopyardRunner.Ports do
   @impl true
   def handle_cast({:proc_ended, proc}, state), do: {:noreply, drop_proc(state, proc)}
 
+  def handle_cast({:proc_started, proc}, state) do
+    {left, rest} = Map.pop(state.left, agent(proc), %{})
+
+    for {port, info} <- left do
+      spawn(fn ->
+        if same_server?(info, OS.listener(port)),
+          do: GenServer.cast(__MODULE__, {:again, proc, port, info})
+      end)
+    end
+
+    {:noreply, %{state | left: rest}}
+  end
+
+  def handle_cast({:again, proc, port, info}, state) do
+    mine = Map.get(state.ports, proc, %{})
+
+    # Not one registered since by the new process itself, which said more.
+    if Proc.os_pid(proc) != nil and not is_map_key(mine, port) and map_size(mine) < @max_ports do
+      info = Map.put(info, "again", true)
+      mine = Map.put(mine, port, %{info: info, urls: nil})
+      state = state |> put_in([:ports, proc], mine) |> watch(proc) |> keep()
+      state.sink.({:port_opened, proc, port, info})
+      {:noreply, state}
+    else
+      {:noreply, state}
+    end
+  end
+
   def handle_cast({:answer, proc, port, answer}, state) do
     state =
       case {answer, get_in(state.ports, [proc, port])} do
@@ -344,12 +390,27 @@ defmodule LoopyardRunner.Ports do
     {gone, asks} = Enum.split_with(state.asks, fn {_ref, a} -> a.proc == proc end)
     for {_ref, a} <- gone, do: GenServer.reply(a.from, {:error, "The process ended."})
     state = %{state | watched: Map.delete(state.watched, proc), asks: Map.new(asks)}
+    state = leave(state, proc)
 
     state.ports
     |> Map.get(proc, %{})
     |> Map.keys()
     |> Enum.reduce(state, &drop(&2, proc, &1))
   end
+
+  defp leave(state, proc) do
+    case Map.get(state.ports, proc, %{}) do
+      none when none == %{} -> state
+      mine -> put_in(state.left[agent(proc)], Map.new(mine, fn {p, e} -> {p, e.info} end))
+    end
+  end
+
+  defp agent(proc), do: proc |> String.split(".") |> hd()
+
+  # Only when both looks could tell, and by its process id: another program
+  # that took the port since is not what the agent registered.
+  defp same_server?(%{"pid" => pid}, %{"pid" => pid}) when is_integer(pid), do: true
+  defp same_server?(_was, _now), do: false
 
   defp drop(state, proc, port) do
     # Its connections end with it: each carrier's stream is reset as its

@@ -2067,7 +2067,7 @@ defmodule Loopyard.Agents.Server do
 
     if is_binary(to) and is_binary(running) and newer?(to, running) and
          state.moved_to != to and between_turns?(state) and
-         is_binary(state.agent.session_id) do
+         is_binary(state.agent.session_id) and ports_stay?(state) do
       name = Session.integrations(kind).cli
 
       text =
@@ -2109,6 +2109,14 @@ defmodule Loopyard.Agents.Server do
   end
 
   defp said_after_move(state, _version), do: state
+
+  # A port ends with the process that registered it, unless its runner gives
+  # it to the agent's next one: on an older runner, an agent with a dev
+  # server open is not moved, or the person's address for it would go dead.
+  defp ports_stay?(state) do
+    Machines.facts(state.agent.machine_id)["ports_stay"] == true or
+      Loopyard.Ports.for_agent(state.agent.id) == []
+  end
 
   defp between_turns?(state) do
     alive?(state) and state.phase == :ready and is_nil(state.move) and

@@ -24,7 +24,9 @@ defmodule Loopyard.Ports do
 
   After a restart the runners say again what is open, and each agent's
   port is given the number it had (kept in `ports.json`), while that
-  number is still in the range; one outside it is given a new one. A
+  number is still in the range; one outside it is given a new one. An agent
+  started again has its ports again at the same numbers, where the same
+  server still listens (`LoopyardRunner.Ports.proc_started/1`). A
   runner from before ports says nothing, and its agents have none.
   """
   use GenServer
@@ -393,6 +395,13 @@ defmodule Loopyard.Ports do
         entry = Map.merge(entry, described(info))
         ready(entry)
         put_in(state.ports[key], entry)
+
+      # An agent started again has the ports it had, but not one the person
+      # took off the list since: that one's number was forgotten (`remove/1`).
+      {nil, agent} when :erlang.map_get("again", info) == true ->
+        if is_map_key(kept(), kept_key(machine, agent.id, port)),
+          do: open(state, machine, proc, port, Map.delete(info, "again")),
+          else: state
 
       {nil, _agent} when port not in 1..65_535 ->
         refuse(state, key, "a port is a number from 1 to 65535.")

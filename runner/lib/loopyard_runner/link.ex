@@ -1117,6 +1117,8 @@ defmodule LoopyardRunner.Link do
     |> put_fact("acp", LoopyardRunner.acp())
     |> put_fact("files", Files.dir())
     |> put_fact("services", LoopyardRunner.Abilities.offered())
+    # An agent started again has its ports again (`Ports.proc_started/1`).
+    |> put_fact("ports_stay", true)
   end
 
   defp facts(%{on: :direct, link: {host, _port} = link} = state) do

@@ -362,10 +362,14 @@ defmodule LoopyardRunner.Proc do
     with {program, version} <- LoopyardRunner.Tools.version_of(exe),
          do: File.write(state.stderr, "Running #{program} #{version}.\n", [:append])
 
-    case LoopyardRunner.Systems.keeper() do
-      nil -> open_port(state, exe)
-      keeper -> open_kept(state, exe, keeper)
-    end
+    state =
+      case LoopyardRunner.Systems.keeper() do
+        nil -> open_port(state, exe)
+        keeper -> open_kept(state, exe, keeper)
+      end
+
+    LoopyardRunner.Ports.proc_started(state.id)
+    state
   end
 
   # Through a keeper, so it outlives this runner. A keeper that cannot be
