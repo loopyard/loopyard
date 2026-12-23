@@ -211,7 +211,7 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(process, ~s|button[phx-click="stop"][disabled]|)
 
     process |> element("button", "Archive agent") |> render_click()
-    assert_redirect(process, "/")
+    assert_push_event(process, "shell-close", %{to: "/"})
     assert Agents.list() |> Enum.all?(&(&1.id != agent.id))
   end
 
@@ -1237,7 +1237,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, view, _} = live(conn, "/agents/#{agent.id}/settings")
     assert has_element?(view, "#archive-panel[data-confirm]", "Archive agent")
     view |> element("#archive-panel") |> render_click()
-    assert_redirect(view, "/")
+    assert_push_event(view, "shell-close", %{to: "/"})
     assert Agents.get(agent.id).archived
   end
 
@@ -1248,14 +1248,9 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, chat, _html} = live(app, "/agents/#{agent.id}")
     {:ok, settings, html} = live(app, "/agents/#{agent.id}/settings")
 
-    # The window's page: its name, its flow, and the way out the server presses.
+    # The window's page: its name and its flow.
     assert html =~ ~s(<meta name="shell:title" content="#{agent.name} settings")
     assert html =~ ~s(data-shell-present="sheet")
-
-    assert has_element?(
-             settings,
-             ~s|#done[phx-hook="Dismiss"] a[data-dismiss][data-shell="dismiss"]|
-           )
 
     settings |> element("#archive-panel") |> render_click()
     assert Agents.get(agent.id).archived
@@ -1263,16 +1258,15 @@ defmodule LoopyardWeb.PagesTest do
     # The settings' window closes, and so does what holds the conversation:
     # neither turns into another page (a settings window went to Home and
     # became a second main window, 2026-12-14).
-    assert_push_event(settings, "dismiss", %{})
-    assert_push_event(chat, "dismiss", %{})
+    assert_push_event(settings, "shell-close", %{to: "/"})
     # With nothing holding the conversation (a Mac's main window) its way
     # out is Home, never the list of agents, which is the sidebar's own
     # page and left the window with no sidebar.
-    assert has_element?(chat, ~s|#done a[data-dismiss][href="/"]|)
+    assert_push_event(chat, "shell-close", %{to: "/"})
     refute_redirected(settings, "/")
     refute_redirected(chat, "/")
-    # A browser has nothing to close: it goes to the list.
-    assert_redirect(browser, "/")
+    # A browser hears the same, has nothing to close, and goes to the list.
+    assert_push_event(browser, "shell-close", %{to: "/"})
   end
 
   test "a run of steps is one line that opens the turn it is in", %{conn: conn} = ctx do
@@ -2963,6 +2957,11 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, token} = Loopyard.Agents.watch_link(agent.id)
     {:ok, viewer, _} = live(conn, "/watch/#{token}/tasks/#{key}")
     refute has_element?(viewer, "[phx-click=stop_task]")
+    # A link ended by its owner stops the viewer's page on the server: it is
+    # never only asked to leave, or it would go on being sent the work.
+    [%{"id" => link}] = Loopyard.Agents.get(agent.id).watch
+    Loopyard.Agents.unwatch(agent.id, link)
+    assert_redirect(viewer, "/watch/#{token}")
     generation = Loopyard.Agents.summary(agent.id).session.token
     task |> element("[phx-click=stop_task]") |> render_click()
     eventually(fn -> render(task) =~ "Stopped" end)

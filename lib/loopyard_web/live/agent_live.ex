@@ -334,7 +334,7 @@ defmodule LoopyardWeb.AgentLive do
 
   # Once: archiving here and hearing of it are the same leaving.
   defp leave(%{assigns: %{left: true}} = socket), do: socket
-  defp leave(socket), do: socket |> assign(left: true) |> LoopyardWeb.Shell.done()
+  defp leave(socket), do: socket |> assign(left: true) |> Hyperkit.Shell.close()
 
   # --- from the agent ---
 
@@ -1079,7 +1079,6 @@ defmodule LoopyardWeb.AgentLive do
     ~H"""
     <.focus
       named={@agent.name}
-      done="/"
       socket={@live_action != :chat && !@alone && @socket}
       panes={assigns[:panes] == true}
       me={assigns[:person]}

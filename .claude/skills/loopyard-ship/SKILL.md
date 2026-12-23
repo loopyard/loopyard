@@ -149,7 +149,7 @@ relay.revoke` takes one off. Changing the relay is outward: ask first.
    or GitHub's `main` will not move:
    ```bash
    git tag 0.33.4
-   git push https://github.com/gbrainio/hyperkit.git HEAD:refs/heads/main 0.33.4
+   git push https://github.com/hyperkitapp/hyperkit.git HEAD:refs/heads/main 0.33.4
    git branch -f main HEAD
    ```
 4. Server: set `tag:` for `:hyperkit` in `mix.exs`, `mix deps.update hyperkit`,

@@ -2268,7 +2268,7 @@ after a switch. See `plans/inference-composition.md` for verification scope.
 ## The native app
 
 Loopyard runs as an iPhone, iPad and Mac app made with
-[Hyperkit](https://github.com/gbrainio/hyperkit) (0.6.0). The pages stay these pages, in a
+[Hyperkit](https://github.com/hyperkitapp/hyperkit) (0.6.0). The pages stay these pages, in a
 web view; the frame around them (a bar over each screen with its back button
 and buttons, the agents to its left, sheets) is drawn natively from what each
 page declares. The app's code is in the private repository `loopyard/apps`,

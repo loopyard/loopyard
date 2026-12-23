@@ -128,7 +128,8 @@ defmodule LoopyardWeb.SheetsTest do
       ])
 
     render_upload(file, "notes.md")
-    assert_push_event(sheet, "dismiss", %{})
+    back = "/agents/#{agent.id}"
+    assert_push_event(sheet, "shell-close", %{to: ^back})
 
     eventually(fn -> render(chat) =~ "notes.md" end, "the file in the chat's box")
 

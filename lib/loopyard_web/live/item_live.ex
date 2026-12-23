@@ -50,7 +50,7 @@ defmodule LoopyardWeb.ItemLive do
 
   # Its agent was archived: nothing here is of anything now.
   def handle_info({:agent_archived, _id}, socket),
-    do: {:noreply, LoopyardWeb.Shell.done(socket)}
+    do: {:noreply, Hyperkit.Shell.close(socket)}
 
   def handle_info(_other, socket), do: {:noreply, socket}
 

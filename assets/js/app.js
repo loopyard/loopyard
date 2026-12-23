@@ -7,7 +7,7 @@ import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
 import {dictate, dictating, draftsChanged} from "./dictation"
 import {keepListening, sharesMicrophone} from "hyperkit/elixir/priv/static/dictation.js"
-import {settle, openOutside} from "hyperkit/elixir/priv/static/shell.js"
+import {settle, fromServer, onMessage} from "hyperkit/elixir/priv/static/shell.js"
 import * as purchases from "hyperkit/elixir/priv/static/purchases.js"
 
 const Hooks = {}
@@ -484,10 +484,8 @@ addEventListener("drop", e => {
   else toAgent(agent, files)
 })
 // Files dropped on a row in the sidebar beside this page (above).
-addEventListener("shell:message", e => {
-  const {name, detail} = e.detail || {}
-  if (name !== "files" || !detail?.agent || !detail.files?.length) return
-  toAgent(detail.agent, detail.files)
+onMessage("files", detail => {
+  if (detail?.agent && detail.files?.length) toAgent(detail.agent, detail.files)
 })
 
 // How long Claude has been at its turn, from when it began (data-since, ms),
@@ -502,13 +500,6 @@ Hooks.Elapsed = {
     const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60
     this.el.textContent = s < 60 ? `${s}s` : h > 0 ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`
   }
-}
-
-// A sheet that is done closes itself (the server says when): its link back
-// says `data-shell="dismiss"`, which the app takes as closing the sheet, and
-// a browser as going back to the page.
-Hooks.Dismiss = {
-  mounted() { this.handleEvent("dismiss", () => this.el.querySelector("[data-dismiss]")?.click()) }
 }
 
 // Files given to a message and not yet sent, kept in the browser (IndexedDB,
@@ -1379,37 +1370,9 @@ if (navigator.standalone) document.documentElement.classList.add("app")
 // the box at the top of the screen over a blank page. (Leaving this to a
 // native hold in the app, Hyperkit 0.33, brought that back: Brad,
 // 2026-12-10.)
-// Hyperkit's settle() does it; `.app` is both the app and the home screen.
-const settlePage = settle({page: ".h-page", pinned: () => document.documentElement.classList.contains("app")})
-// A docked iPad keyboard can pan the document farther than the remaining
-// window is tall. The window itself resizes even if WebKit misses the
-// visual viewport events. Recheck the document before the next paint.
-// On iPad the web view can also be panned entirely out of sight. WebKit
-// then reports both height and scroll position as zero, so scrollTo(0, 0)
-// alone does nothing. Give the pinned document one real scroll step and
-// return it to the origin. Leave the transcript and focused draft alone.
-let recoveringPage = false
-function recoverComposer() {
-  const root = document.documentElement
-  if (recoveringPage || innerHeight || !root.classList.contains("app") ||
-      !document.activeElement?.matches("#composer textarea")) return
-  const height = document.querySelector(".h-page")?.offsetHeight
-  if (!height) return
-  recoveringPage = true
-  const previous = root.style.minHeight
-  root.style.minHeight = (height + 2) + "px"
-  scrollTo(0, 1)
-  requestAnimationFrame(() => {
-    scrollTo(0, 0)
-    root.style.minHeight = previous
-    recoveringPage = false
-  })
-}
-window.visualViewport?.addEventListener("resize", recoverComposer)
-addEventListener("resize", () => {
-  recoverComposer()
-  requestAnimationFrame(settlePage)
-})
+// Hyperkit's settle() does it, and brings back a page an iPad's docked
+// keyboard panned out of sight; `.app` is both the app and the home screen.
+settle({page: ".h-page", pinned: () => document.documentElement.classList.contains("app")})
 
 let audio = null, rest = null
 // The sound output is open only while a tone plays. Left running, even
@@ -1455,17 +1418,12 @@ const play = kind => {
 // where that screen is whenever it moves, and the server lights its row.
 Hooks.MainPane = {
   mounted() {
-    this.on = e => {
-      const {from, name, detail} = e.detail || {}
-      if (from !== "shell" || name !== "main" || !detail?.url) return
+    this.stop = onMessage("main", (detail, from) => {
+      if (from !== "shell" || !detail?.url) return
       try { this.pushEvent("main_at", {path: new URL(detail.url).pathname}) } catch (_) {}
-    }
-    addEventListener("shell:message", this.on)
-    // Said before this page was listening: the last word stands.
-    const last = window.shellBus?.last?.main
-    if (last) this.on({detail: last})
+    })
   },
-  destroyed() { removeEventListener("shell:message", this.on) },
+  destroyed() { this.stop() },
 }
 
 Hooks.Asks = {
@@ -1534,10 +1492,9 @@ Hooks.Sound = {
   }
 }
 
-// The server asks for a page to be opened outside (a sign-in address): a
-// link that says so is clicked, which the app takes to the system's browser
-// and a browser to a new tab.
-window.addEventListener("phx:open_url", ({detail}) => openOutside(detail?.url))
+// The server says a page is finished (a sheet closes) or opens an address
+// outside (a sign-in): `Hyperkit.Shell.close/2` and `open_outside/2`.
+fromServer()
 
 // What the page itself marks while dictation listens (the box listening, how
 // loud the voice is) the server knows nothing of: a patch keeps them
