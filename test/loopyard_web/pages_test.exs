@@ -415,7 +415,10 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, home, _html} = live(conn, "/")
 
     assert has_element?(home, "#card-machines", "Disk almost full")
-    assert has_element?(home, "#card-machines", "On #{ctx.machine.name}")
+    assert has_element?(home, "#card-machines", "free on #{ctx.machine.name}")
+    # How much there is of each, beside its name.
+    assert has_element?(home, "#card-machines", "10 cores")
+    assert has_element?(home, "#card-machines", "64 GB")
     assert has_element?(home, "#rail-disk", "Disk almost full on #{ctx.machine.name}")
   end
 

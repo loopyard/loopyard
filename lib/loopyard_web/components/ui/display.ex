@@ -1335,6 +1335,9 @@ defmodule LoopyardWeb.UI.Display do
       :gear,
       :info,
       :laptop,
+      :cpu,
+      :memory,
+      :disk,
       :phone,
       :tablet,
       :plug,
@@ -1474,6 +1477,19 @@ defmodule LoopyardWeb.UI.Display do
 
   defp line(:laptop),
     do: "M5 6.5A1.5 1.5 0 0 1 6.5 5h11A1.5 1.5 0 0 1 19 6.5V15H5V6.5ZM2.5 18.5h19"
+
+  # A machine's three: a processor on its pins, a stick of memory, a drive.
+  defp line(:cpu),
+    do:
+      "M8 6.5h8A1.5 1.5 0 0 1 17.5 8v8a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 16V8A1.5 1.5 0 0 1 8 6.5ZM10 10h4v4h-4ZM9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21"
+
+  defp line(:memory),
+    do:
+      "M3.5 7h17A1 1 0 0 1 21.5 8v8h-19V8A1 1 0 0 1 3.5 7ZM7 10.5v2M12 10.5v2M17 10.5v2M6 16v2.5M10 16v2.5M14 16v2.5M18 16v2.5"
+
+  defp line(:disk),
+    do:
+      "M6.5 5h11L21 13v4.5A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5V13L6.5 5ZM3 13h18M16.5 16h.5M7 16h5"
 
   defp line(:phone),
     do:

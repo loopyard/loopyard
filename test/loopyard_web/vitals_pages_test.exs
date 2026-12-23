@@ -188,7 +188,10 @@ defmodule LoopyardWeb.VitalsPagesTest do
         }
       )
 
-    assert chips =~ "Disk 400 GB free"
+    # A line each: what is used of what there is, and what is left.
+    assert chips =~ ~r/data-room="disk".*600 GB of 1 TB.*400 GB free/s
+    assert chips =~ ~r/data-room="cpu".* of \d+ cores.*\d+ free/s
+    assert chips =~ ~r/data-room="memory".*\d+ of \d+ GB.*\d+ GB free/s
 
     # The chip shows the disk too, under its memory.
     assert chips =~
