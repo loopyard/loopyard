@@ -754,7 +754,7 @@ defmodule LoopyardWeb.Chat do
     ~H"""
     <div class="rounded-xl bg-brand-amber/10 p-mid dark:bg-brand-amber-bright/10" data-wait>
       <p class={["placard", tone_class(:warn)]}>{@title}</p>
-      <p class="pt-minor text-title font-semibold tabular-nums">{@headline}</p>
+      <p class="pt-minor text-title tabular-nums">{@headline}</p>
       <.gauge :if={@done} used={@done} tone={:warn} label="Time to the reset" class="mt-near" />
       <p class={["pt-near text-meta", quiet_class()]}>{@detail}</p>
       <div :if={!@watching} class="flex flex-wrap items-center gap-near pt-mid">
@@ -819,7 +819,7 @@ defmodule LoopyardWeb.Chat do
         class="flex flex-wrap items-center gap-x-near gap-y-minor pt-minor text-title font-semibold"
         aria-label={"Moved from #{@was.name} to #{@now.name}."}
       >
-        <span class={["flex min-w-0 items-center gap-near font-normal", quiet_class()]}>
+        <span class={["flex min-w-0 items-center gap-near", quiet_class()]}>
           <LoopyardWeb.UI.Home.provider_mark icon={@was.icon} />
           <span class="truncate">{@was.name}</span>
         </span>
@@ -830,7 +830,7 @@ defmodule LoopyardWeb.Chat do
         />
         <span class="flex min-w-0 items-center gap-near">
           <LoopyardWeb.UI.Home.provider_mark icon={@now.icon} />
-          <span class="truncate">{@now.name}</span>
+          <span class="truncate font-semibold">{@now.name}</span>
         </span>
       </p>
       <p :if={@item.detail} class={["break-words pt-near text-meta", quiet_class()]}>

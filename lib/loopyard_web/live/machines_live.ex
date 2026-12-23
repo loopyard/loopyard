@@ -2160,6 +2160,7 @@ defmodule LoopyardWeb.MachinesLive do
         <.listing_meter
           :if={@m.attached and @use.load}
           used={@use.cores && min(@use.load / @use.cores, 1.0)}
+          tone={exceptional(@use.strain.cpu)}
           label="Load"
         >
           {load_average(@use.load)}{@use.cores && " on #{@use.cores} cores"}
@@ -2169,7 +2170,7 @@ defmodule LoopyardWeb.MachinesLive do
         <.listing_meter
           :if={(@m.attached and @use.total_kb) && @use.used_kb}
           used={@use.used_kb / @use.total_kb}
-          tone={exceptional(busy_tone(@use.used_kb / @use.total_kb))}
+          tone={exceptional(@use.strain.mem)}
           label="Memory"
         >
           {memory(@use.used_kb)} of {memory(@use.total_kb)}
@@ -2179,7 +2180,7 @@ defmodule LoopyardWeb.MachinesLive do
         <.listing_meter
           :if={@m.attached and @use.disk}
           used={@use.disk}
-          tone={exceptional(@use[:disk_tone])}
+          tone={exceptional(@use.strain.disk)}
           label="Disk"
         >
           {round(@use.disk * 100)}% used

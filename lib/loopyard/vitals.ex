@@ -92,6 +92,68 @@ defmodule Loopyard.Vitals do
 
   def disk_tone(_vitals), do: nil
 
+  @doc """
+  How strained a machine is, each of CPU, memory and disk: `:bad` when it
+  is maxed out, `:warn` when it is getting there, nil when it is fine. The
+  one rule every view of machines colours by, so a maxed machine is called
+  out the same way on Home, in the list of machines and on its chip.
+
+  - CPU: busy 90% of all its cores, or a load twice its cores (`:bad`);
+    75%, or a load as high as its cores (`:warn`).
+  - Memory: 90% used (`:bad`); 80% (`:warn`).
+  - Disk: 90% used or under 20 GB free (`:bad`); 80% or under 50 GB
+    (`:warn`).
+
+  Takes a machine's figures with atom or string keys; `cores` when the
+  figures do not say.
+  """
+  def strain(vitals, cores \\ nil)
+
+  def strain(vitals, cores) when is_map(vitals) do
+    get = fn key -> Map.get(vitals, key, Map.get(vitals, Atom.to_string(key))) end
+    cpus = get.(:cpus) || cores
+
+    load =
+      case get.(:load) do
+        [one | _] when is_number(one) -> one
+        one when is_number(one) -> one
+        _ -> nil
+      end
+
+    busy = (is_integer(cpus) and cpus > 0 and is_number(get.(:cpu))) && get.(:cpu) / (cpus * 100)
+    over = (is_integer(cpus) and cpus > 0 and is_number(load)) && load / cpus
+
+    total = get.(:mem_total_kb)
+    used = get.(:mem_used_kb)
+    mem = (is_number(total) and total > 0 and is_number(used)) && used / total
+
+    disk = %{disk_total_kb: get.(:disk_total_kb), disk_free_kb: get.(:disk_free_kb)}
+
+    %{
+      cpu:
+        worst([
+          share_tone(busy, 0.9, 0.75),
+          share_tone(over, 2.0, 1.0)
+        ]),
+      mem: share_tone(mem, 0.9, 0.8),
+      disk: worst([disk_tone(disk), share_tone(disk_used(disk), 0.9, 0.8)])
+    }
+  end
+
+  def strain(_vitals, _cores), do: %{cpu: nil, mem: nil, disk: nil}
+
+  defp share_tone(share, bad, _warn) when is_number(share) and share >= bad, do: :bad
+  defp share_tone(share, _bad, warn) when is_number(share) and share >= warn, do: :warn
+  defp share_tone(_share, _bad, _warn), do: nil
+
+  defp worst(tones) do
+    cond do
+      :bad in tones -> :bad
+      :warn in tones -> :warn
+      true -> nil
+    end
+  end
+
   @doc "Every machine that has reported."
   def machines do
     for {{:machine, _id}, machine} <- :ets.tab2list(@table), do: machine
