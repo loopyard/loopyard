@@ -1770,6 +1770,8 @@ defmodule LoopyardWeb.PagesTest do
     # Held over the message box too, however far the conversation moves on.
     assert has_element?(view, "#asks", "Which color?")
     assert has_element?(view, ~s|#asks a[href$="?at=ask-#{request}"]|, "Answer")
+    # The whole bar is that link.
+    assert has_element?(view, "#asks [data-ask].relative a[class~='after:inset-0']")
     # The way to its card leads to the card: the page marks it.
     view |> element("#asks a") |> render_click()
     assert has_element?(view, "#i-ask-#{request}")
@@ -1796,7 +1798,8 @@ defmodule LoopyardWeb.PagesTest do
 
     say(view, "permit this")
     shows(view, "Claude wants to use Bash")
-    assert has_element?(view, "#asks button[phx-value-answer=allow]")
+    # Allow and Deny stand over the link the bar is.
+    assert has_element?(view, "#asks button.relative.z-10[phx-value-answer=allow]")
     view |> element("#asks button[phx-value-answer=deny]") |> render_click()
     shows(view, "you said no")
     assert render(view) =~ "Denied."

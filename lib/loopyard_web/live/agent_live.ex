@@ -1737,7 +1737,7 @@ defmodule LoopyardWeb.AgentLive do
         :for={ask <- @asks}
         id={"pin-" <> dom_id(ask)}
         data-ask={dom_id(ask)}
-        class="rounded-xl bg-brand-paper shadow-md dark:bg-brand-ink"
+        class="relative rounded-xl bg-brand-paper shadow-md dark:bg-brand-ink"
       >
         <div class={[
           ask_class(),
@@ -1764,11 +1764,13 @@ defmodule LoopyardWeb.AgentLive do
               phx-click="answer"
               phx-value-id={ask.request_id}
               phx-value-answer="allow"
+              class="relative z-10"
             >
               Allow
             </.button>
             <.button
               :if={ask.kind == :permission and !handoff?(ask)}
+              class="relative z-10"
               phx-click="answer"
               phx-value-id={ask.request_id}
               phx-value-answer="deny"
@@ -1776,8 +1778,12 @@ defmodule LoopyardWeb.AgentLive do
               Deny
             </.button>
             <%!-- To its card in the conversation (`?at=` takes the item's
-            key, without the page's `i-`). --%>
-            <.link patch={~p"/agents/#{@id}?at=#{key(ask)}"} class={button_class()}>
+            key, without the page's `i-`). A press anywhere on the bar is a
+            press on this: it is stretched over it, under Allow and Deny. --%>
+            <.link
+              patch={~p"/agents/#{@id}?at=#{key(ask)}"}
+              class={[button_class(), "after:absolute after:inset-0 after:rounded-xl"]}
+            >
               {if ask.kind == :question, do: "Answer", else: "Show"}
             </.link>
           </span>
