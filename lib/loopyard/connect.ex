@@ -112,6 +112,24 @@ defmodule Loopyard.Connect do
     %{browser: browser, app: Loopyard.Remote.origin() || secure}
   end
 
+  @doc """
+  Where a link made on a page opened at `here` (an origin) points, for
+  someone else's browser, which may be on any network: this server's
+  Loopyard Link while browsers are carried there (`Loopyard.Remote.browsers?/0`,
+  a certificate any browser trusts), else the address a browser on this
+  network uses (`reach/2`), else `here`.
+  """
+  def share(here) do
+    with host when is_binary(host) <- Loopyard.Remote.host(),
+         true <- Loopyard.Remote.browsers?() do
+      "https://" <> host
+    else
+      _ ->
+        relayed? = Loopyard.Remote.relayed?(URI.parse(here).host || "")
+        reach(here, relayed?).browser || here
+    end
+  end
+
   defp local_addresses do
     endpoint = Application.get_env(:loopyard, LoopyardWeb.Endpoint, [])
     https = endpoint[:https]

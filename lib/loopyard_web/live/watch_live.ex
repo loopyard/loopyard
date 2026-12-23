@@ -6,13 +6,21 @@ defmodule LoopyardWeb.WatchLive do
   the owner ends stops working while it is open.
 
   There is no event here that writes. That is the whole of "watch-only": not
-  a switch on the owner's page, a page that has no way to act.
+  a switch on the owner's page, a page that has no way to act. The only
+  events are the reader's own scrolling: the piece of the conversation
+  before or after what is on the page, drawn as on the agent's page
+  (`Chat.Window`, `Chat.conversation/1` and the `Scroll` hook). Every step
+  is written out, as a watcher has no turn's page to open a run of them in.
   """
   use LoopyardWeb, :live_view
 
   import LoopyardWeb.Chat
 
   alias Loopyard.Agents
+  alias LoopyardWeb.Chat.Window
+
+  # The reader's scrolling, and nothing else (see the moduledoc).
+  @reads ~w(earlier later latest)
 
   @impl true
   def mount(%{"token" => token}, _session, socket) do
@@ -24,9 +32,10 @@ defmodule LoopyardWeb.WatchLive do
         {:ok,
          socket
          |> assign(id: id, token: token, base: "/watch/" <> token)
+         |> assign(open: true)
          |> summary(view)
          |> stream_configure(:items, dom_id: &dom_id/1)
-         |> stream(:items, view.items)}
+         |> Window.tail(view.items)}
 
       nil ->
         {:ok, assign(socket, id: nil, page_title: "Watch link")}
@@ -56,7 +65,11 @@ defmodule LoopyardWeb.WatchLive do
       {:noreply,
        items
        |> Enum.filter(&in_conversation?/1)
-       |> Enum.reduce(socket, &stream_insert(&2, :items, &1))}
+       |> Enum.reduce(socket, &Window.arrive/2)}
+
+  # A rewind took items away: drawn again from what is left, on its end.
+  def handle_info({:agent_rewound, id}, %{assigns: %{id: id}} = socket),
+    do: {:noreply, Window.tail(socket, Agents.conversation(id).items)}
 
   # The agent changed: its status, its name, or its watch links.
   def handle_info({:agent_view, id}, %{assigns: %{id: id, token: token}} = socket) do
@@ -69,6 +82,20 @@ defmodule LoopyardWeb.WatchLive do
   end
 
   def handle_info(_other, socket), do: {:noreply, socket}
+
+  # Scrolled near either end of the page, or the arrow to the latest.
+  @impl true
+  def handle_event(read, _params, %{assigns: %{id: id}} = socket)
+      when read in @reads and is_binary(id) do
+    items = fn -> Agents.conversation(id).items end
+
+    {:noreply,
+     case read do
+       "earlier" -> Window.earlier(socket, items.())
+       "later" -> Window.later(socket, items.())
+       "latest" -> Window.latest(socket, items)
+     end}
+  end
 
   @impl true
   def render(%{id: nil} = assigns) do
@@ -89,9 +116,16 @@ defmodule LoopyardWeb.WatchLive do
         <% {word, tone} = status_words(@status) %>
         <.agent_mark tone={tone} label={word} />
       </:mark>
-      <.items id="items" items={@streams.items} base={@base} watching>
+      <.conversation
+        id="items"
+        items={@streams.items}
+        earlier={@earlier}
+        later={@later}
+        base={@base}
+        watching
+      >
         Nothing yet.
-      </.items>
+      </.conversation>
     </.focus>
     """
   end

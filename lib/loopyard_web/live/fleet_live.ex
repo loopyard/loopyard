@@ -105,6 +105,16 @@ defmodule LoopyardWeb.FleetLive do
           machines={@fleet.machines}
         />
       </div>
+      <%!-- What every agent may do without asking: theirs, so here. --%>
+      <.rows class="mt-apart max-w-2xl">
+        <.destination
+          id="fleet-permissions"
+          navigate={~p"/permissions"}
+          icon={:lock}
+          label="Permissions"
+          detail={LoopyardWeb.PermissionsLive.summary()}
+        />
+      </.rows>
     </.shell>
     """
   end

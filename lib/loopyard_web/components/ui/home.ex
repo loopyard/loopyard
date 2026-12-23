@@ -113,6 +113,7 @@ defmodule LoopyardWeb.UI.Home do
           |> Enum.sort_by(fn {_, d} -> d.free_kb end)
           |> List.first(),
         machines: length(assigns.fleet.machines),
+        maxed: maxed(assigns.fleet.machines),
         # How the device in hand is connected now, in the words its own
         # page uses: by how this page came, else by where it came from.
         route:
@@ -194,6 +195,9 @@ defmodule LoopyardWeb.UI.Home do
         </span>
         <span :if={@pool.on == 0 and @machines > 0} class="text-lead text-white/70">Offline</span>
         <:foot :if={@short}>On {elem(@short, 0)} · agents stop when it fills</:foot>
+        <:foot :if={!@short and @maxed}>
+          <span class="text-rose-300">Maxed out:</span> {@maxed}
+        </:foot>
       </.big_card>
       <%!-- The device in hand and how it reaches this Loopyard now: in
       colour only when it is away, through the relay, under its lock. --%>
@@ -237,7 +241,10 @@ defmodule LoopyardWeb.UI.Home do
     <span class="block" role="meter" aria-label={@label} aria-valuenow={@share && round(@share * 100)}>
       <span class="flex justify-between text-meta">
         <span class="text-white/80">{@label}</span>
-        <span class="font-semibold tabular-nums">{if @share, do: "#{round(@share * 100)}%", else: "–"}</span>
+        <span class={[
+          "font-semibold tabular-nums",
+          @pooled && Enum.any?(@pooled.parts, &(&1.tone == :bad)) && "text-rose-300"
+        ]}>{if @share, do: "#{round(@share * 100)}%", else: "–"}</span>
       </span>
       <span class="mt-minor flex h-2 gap-minor overflow-hidden rounded-full bg-white/20">
         <span
@@ -245,8 +252,8 @@ defmodule LoopyardWeb.UI.Home do
           class={[
             "block h-full flex-none",
             case part.tone do
-              :bad -> "bg-rose-200"
-              :warn -> "bg-amber-200"
+              :bad -> "bg-rose-400"
+              :warn -> "bg-amber-300"
               _ -> white_shade(part.i)
             end
           ]}
@@ -256,6 +263,28 @@ defmodule LoopyardWeb.UI.Home do
     </span>
     """
   end
+
+  # What is maxed out, and where, in a line for the Machines card's foot:
+  # "CPU and disk on Studio, disk on Mac mini"; nil when nothing is.
+  defp maxed(machines) do
+    words =
+      for m <- machines,
+          m.attached,
+          strain = Loopyard.Vitals.strain(Loopyard.Vitals.machine(m.machine.id)),
+          parts =
+            for(
+              {key, word} <- [cpu: "CPU", mem: "memory", disk: "disk"],
+              strain[key] == :bad,
+              do: word
+            ),
+          parts != [] do
+        Enum.join(parts, " and ") <> " on " <> (m.machine.name || m.machine.id)
+      end
+
+    if words != [], do: words |> Enum.join(", ") |> first_up()
+  end
+
+  defp first_up(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
 
   @doc """
   Every machine's CPU, memory and disk pooled: for each, the share used of
@@ -272,17 +301,17 @@ defmodule LoopyardWeb.UI.Home do
 
     cpu =
       for {v, i} <- rows, is_integer(v[:cpus]) and v[:cpus] > 0, is_number(v[:cpu]) do
-        {min(v.cpu / 100, v.cpus), v.cpus, i, nil}
+        {min(v.cpu / 100, v.cpus), v.cpus, i, Loopyard.Vitals.strain(v).cpu}
       end
 
     mem =
       for {v, i} <- rows, is_number(v[:mem_used_kb]), is_number(v[:mem_total_kb]) do
-        {v.mem_used_kb, v.mem_total_kb, i, nil}
+        {v.mem_used_kb, v.mem_total_kb, i, Loopyard.Vitals.strain(v).mem}
       end
 
     disk =
       for {v, i} <- rows, d = disk(v), d != nil do
-        {d.total_kb - d.free_kb, d.total_kb, i, d.tone}
+        {d.total_kb - d.free_kb, d.total_kb, i, Loopyard.Vitals.strain(v).disk}
       end
 
     %{on: length(rows), cpu: pooled(cpu), mem: pooled(mem), disk: pooled(disk)}
@@ -1157,31 +1186,11 @@ defmodule LoopyardWeb.UI.Home do
   attr :fleet, :map, required: true
 
   @doc """
-  The machines, each drawn as a chip: a cell for every core, as many lit as
-  the machine has busy, and its memory as a bar along the foot.
+  The machines, each drawn as a chip (`machine_chip/1`) beside its name and
+  what it is at.
   """
   def home_machines(assigns) do
-    chips =
-      for m <- assigns.fleet.machines do
-        v = (m.attached && Loopyard.Vitals.machine(m.machine.id)) || %{}
-        cpus = if is_integer(v[:cpus]) and v[:cpus] > 0, do: v[:cpus], else: nil
-        busy = cpus && is_number(v[:cpu]) && min(v[:cpu] / (cpus * 100), 1.0)
-        total = v[:mem_total_kb]
-
-        %{
-          id: m.machine.id,
-          name: m.machine.name || m.machine.id,
-          on: m.attached,
-          cpus: cpus,
-          busy: busy,
-          lit: if(busy, do: round(busy * cpus), else: 0),
-          cores: cores(v),
-          gb: is_number(total) && round(total / 1_048_576),
-          mem:
-            is_number(v[:mem_used_kb]) && is_number(total) && total > 0 && v[:mem_used_kb] / total,
-          disk: disk(v)
-        }
-      end
+    chips = Enum.map(assigns.fleet.machines, &machine_chip_of/1)
 
     assigns = assign(assigns, chips: chips)
 
@@ -1197,50 +1206,7 @@ defmodule LoopyardWeb.UI.Home do
             hover_class()
           ]}
         >
-          <span class={[
-            "flex h-24 w-24 flex-none flex-col justify-between rounded-xl p-near ring-1",
-            if(chip.on,
-              do: "bg-neutral-900 ring-black/10 dark:bg-black dark:ring-white/15",
-              else: "bg-black/5 ring-black/5 dark:bg-white/5 dark:ring-white/10"
-            )
-          ]}>
-            <%!-- Each core its own lamp: lit by its own use, rose only when
-            held high for five minutes. Never coloured by the machine's sum. --%>
-            <span
-              :if={chip.on && chip.cores}
-              class={["grid gap-minor", cols(length(chip.cores))]}
-              role="img"
-              aria-label={cores_words(chip.cores)}
-            >
-              <span
-                :for={core <- chip.cores}
-                class={["aspect-square rounded-sm", core_lamp(core)]}
-              ></span>
-            </span>
-            <span
-              :if={chip.on && chip.cpus && !chip.cores}
-              class={["grid gap-minor", cols(chip.cpus)]}
-              role="img"
-              aria-label={"#{chip.lit} of #{chip.cpus} cores busy"}
-            >
-              <span
-                :for={i <- 1..chip.cpus}
-                class={[
-                  "aspect-square rounded-sm",
-                  if(i <= chip.lit, do: lamp_class(:live), else: "bg-white/15")
-                ]}
-              ></span>
-            </span>
-            <span :if={!chip.on} class={["text-meta", quiet_class()]}>Offline</span>
-            <.fill
-              :if={chip.on}
-              used={chip.mem || nil}
-              look={:vivid}
-              tone={chip.mem && chip.mem >= 0.9 && :warn}
-              label={"Memory on " <> chip.name}
-              class="bg-white/15"
-            />
-          </span>
+          <.machine_chip chip={chip} />
           <span class="min-w-0 flex-1">
             <span class="block truncate text-lead font-semibold">{chip.name}</span>
             <span class={["block text-meta", quiet_class()]}>
@@ -1265,6 +1231,109 @@ defmodule LoopyardWeb.UI.Home do
         </.link>
       </div>
     </.home_section>
+    """
+  end
+
+  @doc """
+  What a machine is at, from its fleet entry and its vitals: its cores,
+  how busy, its memory and its disk, for `machine_chip/1`.
+  """
+  def machine_chip_of(m) do
+    v = (m.attached && Loopyard.Vitals.machine(m.machine.id)) || %{}
+    cpus = if is_integer(v[:cpus]) and v[:cpus] > 0, do: v[:cpus], else: nil
+    busy = cpus && is_number(v[:cpu]) && min(v[:cpu] / (cpus * 100), 1.0)
+    total = v[:mem_total_kb]
+
+    %{
+      id: m.machine.id,
+      name: m.machine.name || m.machine.id,
+      on: m.attached,
+      cpus: cpus,
+      busy: busy,
+      lit: if(busy, do: round(busy * cpus), else: 0),
+      cores: cores(v),
+      gb: is_number(total) && round(total / 1_048_576),
+      mem: is_number(v[:mem_used_kb]) && is_number(total) && total > 0 && v[:mem_used_kb] / total,
+      disk: disk(v),
+      strain: Loopyard.Vitals.strain(v)
+    }
+  end
+
+  attr :chip, :map, required: true, doc: "as `machine_chip_of/1` gives it"
+  attr :size, :atom, default: :large, values: [:large, :small]
+
+  @doc """
+  A machine drawn as a chip: a cell for every core, lit by its own use; its
+  memory as a bar along the foot, and its disk under that. The whole of the
+  machine at a glance, as Home and the list of machines show it.
+  """
+  def machine_chip(assigns) do
+    ~H"""
+    <span class={[
+      "flex flex-none flex-col justify-between ring-1",
+      if(@size == :large,
+        do: "h-24 w-24 rounded-xl p-near",
+        else: "size-14 rounded-lg p-minor"
+      ),
+      if(@chip.on,
+        do: "bg-neutral-900 ring-black/10 dark:bg-black dark:ring-white/15",
+        else: "bg-black/5 ring-black/5 dark:bg-white/5 dark:ring-white/10"
+      )
+    ]}>
+      <%!-- Each core its own lamp: lit by its own use, rose only when
+            held high for five minutes. Never coloured by the machine's sum. --%>
+      <span
+        :if={@chip.on && @chip.cores}
+        class={[
+          "grid",
+          if(@size == :large, do: "gap-minor", else: "gap-px"),
+          cols(length(@chip.cores))
+        ]}
+        role="img"
+        aria-label={cores_words(@chip.cores)}
+      >
+        <span
+          :for={core <- @chip.cores}
+          class={["aspect-square rounded-sm", core_lamp(core)]}
+        ></span>
+      </span>
+      <span
+        :if={@chip.on && @chip.cpus && !@chip.cores}
+        class={["grid", if(@size == :large, do: "gap-minor", else: "gap-px"), cols(@chip.cpus)]}
+        role="img"
+        aria-label={"#{@chip.lit} of #{@chip.cpus} cores busy"}
+      >
+        <span
+          :for={i <- 1..@chip.cpus}
+          class={[
+            "aspect-square rounded-sm",
+            if(i <= @chip.lit, do: lamp_class(:live), else: "bg-white/15")
+          ]}
+        ></span>
+      </span>
+      <span :if={!@chip.on && @size == :large} class={["text-meta", quiet_class()]}>Offline</span>
+      <%!-- Memory, then the disk: how full each is. The disk is
+            quieter, until little is left on it. --%>
+      <span
+        :if={@chip.on}
+        class={["flex flex-col", if(@size == :large, do: "gap-minor", else: "gap-px")]}
+      >
+        <.fill
+          used={@chip.mem || nil}
+          look={:vivid}
+          tone={exceptional(@chip.strain.mem)}
+          label={"Memory on " <> @chip.name}
+          class="bg-white/15"
+        />
+        <.fill
+          :if={@chip.disk}
+          used={@chip.disk.used}
+          tone={exceptional(@chip.strain.disk)}
+          label={"Disk on " <> @chip.name}
+          class="bg-white/15"
+        />
+      </span>
+    </span>
     """
   end
 

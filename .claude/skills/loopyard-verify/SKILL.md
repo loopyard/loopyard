@@ -44,7 +44,9 @@ PW=$(ls -d ~/.npm/_npx/*/node_modules/playwright-core | head -1)
 node -e "const {webkit}=require('$PW'); …"
 ```
 
-Keep scripts in `/tmp/pwtest/`. Sign in to the demo with a link (`server link`, in loopyard-ship), open an
+Keep scripts in `/tmp/pwtest/`. Reach a server from source at
+`127.0.0.1:<port>`, not `localhost`: `Loopyard.PortLock` holds `[::1]` on
+the same port and accepts without answering, so a request hangs. Sign in to the demo with a link (`server link`, in loopyard-ship), open an
 agent, then drive and read: `page.evaluate(() => el.scrollTop)`, wait on real
 signals (a stream item appearing), not sleeps.
 

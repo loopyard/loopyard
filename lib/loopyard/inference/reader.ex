@@ -71,6 +71,9 @@ defmodule Loopyard.Inference.Reader do
             # background: boolean, by: the sub-agent's call or nil}`. One in
             # the background outlives its turn.
             open: %{},
+            # The account a move just went to: the start on it that follows
+            # is the move's own, already said by its card.
+            moved_to: nil,
             # A call made inside a sub-agent => that sub-agent's call, kept
             # while the sub-agent runs, so a task it starts says whose it is.
             callers: %{},
@@ -762,7 +765,8 @@ defmodule Loopyard.Inference.Reader do
       note_item("n:#{entry["n"]}", :quiet, "Started", nil, entry)
       |> Map.put(:account, entry["account"])
 
-    {%{r | proc: :started, account: entry["account"]}, [{:put, item}]}
+    ops = if r.moved_to == entry["account"], do: [], else: [{:put, item}]
+    {%{r | proc: :started, account: entry["account"], moved_to: nil}, ops}
   end
 
   # Waiting for a pinned version to be fetched (again) first: nothing has
@@ -900,6 +904,8 @@ defmodule Loopyard.Inference.Reader do
 
     # Close the old account's wait even if starting the new process fails.
     # This also repairs the displayed state when replaying earlier moves.
+    r = %{r | moved_to: entry["to"]}
+
     {r, ops} =
       wait_passed(%{
         r
