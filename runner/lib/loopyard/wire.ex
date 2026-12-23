@@ -79,6 +79,15 @@ defmodule Loopyard.Wire do
       runs there), `:now` (an owner pressed Update now: switch, stopping
       them) or `:retry` (an owner pressed Try again: forget that this build
       was refused there). Said as it attaches, and when an owner asks
+    * `{:restart, build, how}` — to the runner the server starts on its own
+      machine (one whose hello says "restarts"): the server's program is now
+      `build`. The runner stops once every process is held by a keeper and
+      none waits on an answer (`:idle`), or at once (`:now`), saying where it
+      stands as `update` ("waiting" with "agents" no keeper holds and
+      "asking" answers waited for, then "switching"); the server then starts
+      the new program, whose runner takes the processes back. Added without
+      moving the version: a runner from before drops it, and the server
+      replaces that one only while it runs nothing
     * `{:build_good, build}` — a runner on trial with `build` attached:
       it is good, and becomes the program
 

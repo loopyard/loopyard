@@ -82,6 +82,10 @@ defmodule LoopyardRunner.Link.Handler do
       when bytes(build, 128) and bytes(sha, 64) and int(size, 1) and how in [:idle, :now, :retry],
       do: take(m, peer, utf8?([build]) and LoopyardRunner.Upgrade.sha?(sha))
 
+  def handle_cast({:restart, build, how} = m, peer)
+      when bytes(build, 128) and how in [:idle, :now],
+      do: take(m, peer, utf8?([build]))
+
   def handle_cast({:build_good, build} = m, peer) when bytes(build, 128),
     do: take(m, peer, utf8?([build]))
 

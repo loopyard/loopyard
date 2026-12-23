@@ -231,6 +231,8 @@ defmodule LoopyardRunner.ToolsUpdateTest do
     test = self()
     assert Tools.roll_forward("fakeagent", fn -> send(test, :looked) end) == :started
     assert_receive {:installed, "1.1.0"}, 2_000
+    # The install has finished writing before the folder goes.
+    assert_receive :looked, 2_000
   end
 
   test "a named version that cannot be fetched is said, and tried again next time" do

@@ -149,6 +149,10 @@ defmodule LoopyardRunner.Link do
       # phase}`, the phase `:taking`, `:staged`, `:switching` or `:ready`
       # (waiting for a start by hand); nil when there is none.
       upgrade: nil,
+      # The runner the server starts on its own machine, told the server's
+      # program is another build (`{:restart, build, how}`): `%{build, now}`
+      # while it waits to stop for the server to start the new one.
+      replacing: nil,
       # Fetching the versions the mothership names: `{ref, again?}`, or nil.
       catching_up: nil,
       opts: Keyword.take(opts, [:catch_up]),
@@ -768,6 +772,28 @@ defmodule LoopyardRunner.Link do
     end
   end
 
+  # The runner the server starts on its own machine (`--socket`): the
+  # server's program is now `build`, another than this one. It stops once
+  # every process here is held by a keeper and none waits on an answer
+  # (`Procs.waits_for/0`), or at once for Update now, and the server starts
+  # the new program, whose kernel runs the new runner, which takes the
+  # processes back. Until then it says what it waits for.
+  defp act({:restart, build, how}, %{socket: socket} = state) when is_binary(socket) do
+    cond do
+      build == state.build ->
+        state
+
+      match?(%{phase: :stopping}, state.replacing) ->
+        state
+
+      true ->
+        now? = how == :now or (state.replacing != nil and state.replacing.now)
+        replace_gate(%{state | replacing: %{build: build, now: now?, phase: :waiting}})
+    end
+  end
+
+  defp act({:restart, _build, _how}, state), do: state
+
   # The server saw this build attach: if it is on trial, it is the program now.
   defp act({:build_good, build}, %{build: build} = state) do
     if upgradable?(state) and LoopyardRunner.Upgrade.on_trial?(state.exe, build) do
@@ -950,7 +976,43 @@ defmodule LoopyardRunner.Link do
     if now() - state.counted >= 5_000, do: gate(state), else: state
   end
 
+  defp idle_yet(%{replacing: %{phase: :waiting}} = state) do
+    if now() - state.counted >= 5_000, do: replace_gate(state), else: state
+  end
+
   defp idle_yet(state), do: state
+
+  defp replace_gate(%{replacing: replacing} = state) do
+    unkept = Procs.unkept()
+    asking = Procs.waits_for() - unkept
+
+    if replacing.now or unkept + asking == 0 do
+      kept = Procs.running() - unkept
+
+      Logger.warning(
+        "runner: stopping so the server starts build #{replacing.build}; " <>
+          "#{kept} processes run on through it"
+      )
+
+      Process.send_after(self(), :restart, 1_000)
+
+      %{state | replacing: %{replacing | phase: :stopping}}
+      |> send_term(
+        {:update, %{"state" => "switching", "build" => replacing.build, "kept" => kept}}
+      )
+    else
+      send_term(
+        %{state | counted: now()},
+        {:update,
+         %{
+           "state" => "waiting",
+           "build" => replacing.build,
+           "agents" => unkept,
+           "asking" => asking
+         }}
+      )
+    end
+  end
 
   # The trial is written down, then the runner stops for launchd to start
   # the program at its fixed path, whose launcher tries the new one. A
@@ -1106,6 +1168,9 @@ defmodule LoopyardRunner.Link do
   # can take the server's, which program it runs and where that stands.
   defp program(facts, state) do
     facts = put_fact(facts, "build", state.build)
+    # The runner the server starts here stops for a new program when told
+    # (`{:restart, build, how}`).
+    facts = if state.socket, do: Map.put(facts, "restarts", true), else: facts
 
     if upgradable?(state) do
       facts

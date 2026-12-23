@@ -95,6 +95,23 @@ defmodule LoopyardRunner.PortsTest do
     assert {:error, :timeout} = :gen_tcp.accept(listener, 200)
   end
 
+  test "an ask whose tools' connection closes is dropped, so nothing waits on it", ctx do
+    ports(ctx, owns?: fn _, _ -> true end)
+    id = agent(ctx)
+
+    {:ok, conn} =
+      :gen_tcp.connect({:local, Ports.socket(ctx.dir)}, 0, [:binary, active: false, packet: 4])
+
+    :ok = :gen_tcp.send(conn, :erlang.term_to_binary({:propose, id, %{"kind" => "confirm"}}))
+    assert_receive {:sent, {:propose, ^id, _ref, %{"kind" => "confirm"}}}, 3000
+    assert length(Ports.proposals()) == 1
+    assert Procs.waits_for() == 1
+
+    :gen_tcp.close(conn)
+    assert wait_for(fn -> Ports.proposals() == [] end)
+    assert Procs.waits_for() == 0
+  end
+
   test "a slow lookup cannot block a ping and expires independently", ctx do
     ports(ctx, owns?: fn _, _ -> true end)
     agent = agent(ctx)

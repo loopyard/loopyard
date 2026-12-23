@@ -179,6 +179,47 @@ defmodule Loopyard.AgentVersionsTest do
     calm!(agent.id)
   end
 
+  test "between turns, an agent on another version moves to the one every machine runs, once",
+       ctx do
+    newer = Path.join(System.tmp_dir!(), "ly-fleet-claude-#{System.unique_integer([:positive])}")
+    File.cp!(support("fake_claude"), newer)
+    File.chmod!(newer, 0o755)
+    on_exit(fn -> File.rm(newer) end)
+
+    Machines.learned(ctx.machine.id, fn facts ->
+      Map.put(facts, "acp", %{
+        "versions" => %{"claude" => %{"2.1.346" => support("fake_claude"), "2.1.355" => newer}}
+      })
+    end)
+
+    eventually(fn -> get_in(Machines.facts(ctx.machine.id), ["acp", "versions"]) end)
+    AgentVersions.released("claude", {:ok, "2.1.346"})
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> said(agent.id) != [] end, "an answer on 2.1.346", 800)
+    before = Agents.get(agent.id).incarnation
+
+    # A newer version for every machine: not mid-turn, but after the next.
+    AgentVersions.released("claude", {:ok, "2.1.355"})
+    :ok = Agents.send_message(agent.id, "again")
+
+    eventually(
+      fn -> noted?(agent.id, "Moving to Claude Code 2.1.355, the version every machine runs") end,
+      "the move said",
+      800
+    )
+
+    eventually(fn -> Agents.get(agent.id).incarnation == before + 1 end, "started again", 800)
+    eventually(fn -> phase(agent.id) == :ready end)
+    # The stand-in still says 2.1.346: moved once, never in a loop.
+    :ok = Agents.send_message(agent.id, "and again")
+    eventually(fn -> length(said(agent.id)) >= 3 end, "the third answer", 800)
+    Process.sleep(500)
+    assert Agents.get(agent.id).incarnation == before + 1
+    assert Enum.count(notes(agent.id), fn {_, t} -> t =~ "Moving to" end) == 1
+    calm!(agent.id)
+  end
+
   test "a machine waits a long while for a new process: three minutes by default" do
     assert Loopyard.Agents.Server.hello_ms() == 180_000
   end

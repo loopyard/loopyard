@@ -169,7 +169,10 @@ defmodule Loopyard.Agents.Server do
       refetched: MapSet.new(),
       # Gone back from a version that did not start (held for every machine):
       # `{from, to}`, until `to` shows it works. Once, never in a loop.
-      fell_back: nil
+      fell_back: nil,
+      # The version every machine runs that this agent was last restarted
+      # onto between turns, so it is moved once per version, never in a loop.
+      moved_to: nil
     }
 
     schedule_minute()
@@ -1280,7 +1283,8 @@ defmodule Loopyard.Agents.Server do
     cutoff = minute() - 11
     steps = Map.reject(state.steps, fn {m, _} -> m < cutoff end)
     timed? = Enum.any?(state.proposals, fn {_, p} -> is_integer(p.plan[:expires_at]) end)
-    {:noreply, publish(%{state | steps: steps, activity: activity(steps)}, timed?)}
+    state = %{state | steps: steps, activity: activity(steps)} |> move_to_fleet()
+    {:noreply, publish(state, timed?)}
   end
 
   def handle_info(:flush, state) do
@@ -1504,7 +1508,7 @@ defmodule Loopyard.Agents.Server do
     state = %{state | doing: nil, since: nil, interrupt: nil}
     # What was typed while the turn ran goes now.
     if alive?(state),
-      do: state |> keep_active_at() |> turn_closed() |> flush_queue(),
+      do: state |> keep_active_at() |> turn_closed() |> flush_queue() |> move_to_fleet(),
       else: state
   end
 
@@ -2026,6 +2030,45 @@ defmodule Loopyard.Agents.Server do
 
   # --- the process ---
 
+  # Between turns, an agent whose process runs another version of its CLI
+  # than the one every machine runs (`AgentVersions.fleet/1`), or one
+  # started without a version named, is started again on it, resuming its
+  # session: only when nothing would be cut (no
+  # turn, question, approval, queued message, sub-agent or background
+  # command), the version is on its machine already, and once per version.
+  defp move_to_fleet(state) do
+    kind = kind(state)
+    fleet = kind in AgentVersions.kinds() && AgentVersions.fleet(kind)
+    # What it said it is, else what its start asked for. Neither (started
+    # before a version was named, the machine choosing): not the named one.
+    running = state.version_now || state.trying || state.reader.started_version
+
+    if is_binary(fleet) and fleet != running and
+         state.moved_to != fleet and between_turns?(state) and
+         is_binary(state.agent.session_id) and
+         fleet in Loopyard.Installs.versions(Machines.facts(state.agent.machine_id), kind) do
+      name = Session.integrations(kind).cli
+
+      text =
+        "Moving to #{name} #{fleet}, the version every machine runs, between turns. " <>
+          "The conversation carries on."
+
+      %{state | moved_to: fleet}
+      |> record(note("harness", %{"text" => text, "to" => fleet}))
+      |> stop_process(:fleet)
+    else
+      state
+    end
+  end
+
+  defp between_turns?(state) do
+    alive?(state) and state.phase == :ready and is_nil(state.move) and
+      is_nil(state.stopping) and is_nil(state.interrupt) and
+      MapSet.size(state.reader.asks) == 0 and state.proposals == %{} and
+      map_size(state.reader.pending) == 0 and Reader.background(state.reader) == [] and
+      Reader.going(state.reader) == []
+  end
+
   defp stop_process(state, reason) do
     send_runner(state, {:stop, state.proc})
     Process.send_after(self(), {:stop_timeout, state.proc}, @stop_ms)
@@ -2407,7 +2450,7 @@ defmodule Loopyard.Agents.Server do
     why =
       cond do
         match?(%{stage: :stopping}, state.move) -> "move"
-        state.stopping in [:user, :rewind, :restart, :manual_restart] -> "stop"
+        state.stopping in [:user, :rewind, :restart, :manual_restart, :fleet] -> "stop"
         true -> "unexpected"
       end
 
@@ -2421,7 +2464,7 @@ defmodule Loopyard.Agents.Server do
       why == "unexpected" and state.phase == :starting and state.agent.session_id != nil and
         tail =~ ~r/No conversation found/i
 
-    manual? = why == "stop" and state.stopping == :manual_restart
+    manual? = why == "stop" and state.stopping in [:manual_restart, :fleet]
     restart? = why == "stop" and state.stopping == :restart
     # It ended before showing its version works: before it answered, or
     # seconds after (`prove/2`).

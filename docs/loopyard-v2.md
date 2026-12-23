@@ -2174,6 +2174,23 @@ fetches for Codex where a machine has none of its own.
   Codex).
 - *Starting.* An agent starts on the named version. A machine that could
   not fetch it runs its own newest meanwhile, and the page says it lags.
+- *Moving.* An agent already running another version (or started before a
+  version was named) is started again on the named one between turns,
+  resuming its session, once per named version (`Agents.Server`
+  `move_to_fleet/1`, on turn close and each minute). Never mid-turn, never
+  while a question, approval, task or background command is waiting, and
+  only once the machine has that version.
+- *The server's own machine.* The kernel offers bundles to every machine
+  but the server's, so `LocalRunner` follows the server's build itself. A
+  runner that says "restarts" is told `{:restart, build, :idle}` (again each
+  minute): its keepers hold every agent, so it stops once nothing it runs is
+  unkept and no tool request waits for an answer, and the server starts the
+  new one, which adopts them. Until then it says what it waits on
+  ("waiting", agents, asking) and the machine page offers Update now
+  (`{:restart, build, :now}`). An ask whose tools' connection closes, or
+  whose caller dies, is dropped, so a stale request cannot hold it forever.
+  A runner from before is replaced when it runs nothing; until then the
+  page says how many agents it waits on, and Update now stops them.
 - *Holding back.* A version that does not start on any machine (the
   signal below) is held for every machine: they stay on, or go back to,
   the newest that worked, until a newer release comes. If that one does not

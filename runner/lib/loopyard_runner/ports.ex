@@ -235,7 +235,11 @@ defmodule LoopyardRunner.Ports do
         Process.send_after(self(), {:lookup_expired, ref}, 25_000)
       end
 
-      {:noreply, put_in(state.asks[ref], %{proc: proc, request: request, from: from})}
+      # Whoever asked (the tools' connection) may go first: its ask goes
+      # with it, so a switch never waits on an answer nobody can take.
+      mon = Process.monitor(elem(from, 0))
+
+      {:noreply, put_in(state.asks[ref], %{proc: proc, request: request, from: from, mon: mon})}
     end
   end
 
@@ -308,14 +312,21 @@ defmodule LoopyardRunner.Ports do
     {:noreply, answer(state, proc, port, {:ok, text})}
   end
 
-  def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
+  def handle_info({:DOWN, ref, :process, pid, reason}, state) do
+    case Enum.find(state.asks, fn {_ref, a} -> a[:mon] == ref end) do
+      {ask, _} -> {:noreply, %{state | asks: Map.delete(state.asks, ask)}}
+      nil -> down(ref, pid, reason, state)
+    end
+  end
+
+  def handle_info(_other, state), do: {:noreply, state}
+
+  defp down(ref, pid, _reason, state) do
     case Enum.find(state.watched, fn {_proc, watched} -> watched == ref end) do
       {proc, _} -> {:noreply, drop_proc(state, proc)}
       nil -> {:noreply, %{state | carrying: Map.delete(state.carrying, pid)}}
     end
   end
-
-  def handle_info(_other, state), do: {:noreply, state}
 
   # --- keeping track ---
 
@@ -456,7 +467,16 @@ defmodule LoopyardRunner.Ports do
           :error -> {:error, "This runner cannot tell which process is asking on this system."}
         end
 
+      reply =
+        case reply do
+          {:propose_wait, proc, request} -> await_answer(client, proc, request)
+          other -> other
+        end
+
       case reply do
+        :closed ->
+          :ok
+
         :watch_tools ->
           # The socket worker ends on EOF, even if the helper crashed.
           :inet.setopts(client, packet: :raw)
@@ -468,6 +488,37 @@ defmodule LoopyardRunner.Ports do
     end
 
     :gen_tcp.close(client)
+  end
+
+  # A proposal waits for a person, maybe for hours. Its tools' connection
+  # closing meanwhile (the agent's process gone, its tools restarted) ends
+  # the wait, and with it the ask (`handle_info/2`'s monitor): a runner
+  # switch never waits on an answer nobody can take.
+  defp await_answer(client, proc, request) do
+    me = self()
+    {pid, mref} = spawn_monitor(fn -> send(me, {:answer, self(), propose(proc, request)}) end)
+    :inet.setopts(client, active: :once)
+    awaiting(client, pid, mref)
+  end
+
+  defp awaiting(client, pid, mref) do
+    receive do
+      {:answer, ^pid, reply} ->
+        Process.demonitor(mref, [:flush])
+        :inet.setopts(client, active: false)
+        reply
+
+      {:tcp_closed, ^client} ->
+        Process.exit(pid, :kill)
+        :closed
+
+      {:tcp, ^client, _} ->
+        :inet.setopts(client, active: :once)
+        awaiting(client, pid, mref)
+
+      {:DOWN, ^mref, :process, ^pid, _} ->
+        {:error, "This runner is not taking ports right now."}
+    end
   end
 
   @doc false
@@ -510,7 +561,7 @@ defmodule LoopyardRunner.Ports do
           {:close, proc, port} -> close(proc, port)
           {:watch_tools, proc} -> Proc.watch_tools(proc)
           {:list, proc} -> list(proc)
-          {:propose, proc, request} -> propose(proc, request)
+          {:propose, proc, request} -> {:propose_wait, proc, request}
         end
     end
   end

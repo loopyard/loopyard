@@ -757,6 +757,8 @@ defmodule Loopyard.Machines do
   `:unavailable` when its runner cannot take a build this way or this
   server has none for it.
   """
+  def offer_build(@local, :now), do: Loopyard.LocalRunner.replace_now()
+
   def offer_build(id, how) when how in [:now, :retry] do
     facts = facts(id)
 

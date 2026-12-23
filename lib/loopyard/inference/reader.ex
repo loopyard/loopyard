@@ -90,6 +90,10 @@ defmodule Loopyard.Inference.Reader do
             session: nil,
             usage_model: nil,
             legacy_usage: false,
+            # The version of its CLI the last start asked for (its "starting"
+            # note), or nil when it asked for none: what it runs, as far as
+            # Loopyard knows, across a restart of the server.
+            started_version: nil,
             cost: 0,
             # Every running total Claude has reported since Loopyard last
             # started it afresh.
@@ -745,6 +749,7 @@ defmodule Loopyard.Inference.Reader do
        | incarnation: entry["i"],
          provider: Providers.recorded(entry),
          usage_model: nil,
+         started_version: entry["version"],
          legacy_usage: is_nil(entry["provider"]) and is_nil(entry["harness"]),
          harness: entry["harness"],
          proc: :starting
